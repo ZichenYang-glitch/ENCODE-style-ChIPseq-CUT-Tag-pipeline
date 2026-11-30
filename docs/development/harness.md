@@ -9,8 +9,7 @@ opaque command.
 
 | Layer | Triggers | Selection and purpose |
 | --- | --- | --- |
-| PR fast | Pull requests | Deterministic unit, contract, validator, and scientific DAG smoke tests, executed as two mutually exclusive path-hash shards with one combined coverage artifact; excludes `full_main` and all three real-execution markers. Changed Python lines must be at least 80% covered. |
-| Full main | Push to `main`, `workflow_dispatch`, nightly schedule, published release | The complete deterministic suite in the same two-shard form, including `full_main`; excludes all three real-execution markers. Enforces the repository and core-module floors in the [coverage policy](coverage-policy.md). |
+| Complete deterministic | Pull requests, push to `main`, `workflow_dispatch`, nightly schedule, published release | Unit, contract, validator, migration, and scientific DAG tests in two mutually exclusive path-hash shards, including `full_main`. Excludes all three real-execution markers. Enforces the repository and core-module floors in the [coverage policy](coverage-policy.md). PRs also require at least 80% coverage of changed Python lines. |
 | Platform real | `workflow_dispatch`, nightly schedule, published release | Real Redis/RQ, SIGALRM timeout, process-group cancellation, and tiny Snakemake execution under `platform_real_execution`. |
 | Scientific real | `workflow_dispatch`, nightly schedule, published release | Complete `test/real_execution` suite with real scientific tools under `real_execution`. |
 | Bulk RNA-seq real | Explicit `workflow_dispatch` opt-in on a protected self-hosted runner | Verifies the pre-staged nf-core/rnaseq 3.26.0 closure, then runs rapid quantification, full STAR+Salmon/SortMeRNA, and lifecycle gates under `bulk_rnaseq_real_execution`. |
@@ -28,7 +27,7 @@ exhaustive physical shards. `scripts/split_deterministic_shards.py` assigns
 every collected `test_*.py` file to a shard by `SHA-256(relative POSIX path)
 % 2`; the partition is a pure function of the checkout, so both shards are
 reproducible anywhere and their union is the complete tree. Each shard job
-checks out the exact event SHA, runs only its own files with the event's
+checks out the exact event SHA, runs only its own files with the shared
 marker expression, and produces a shard JUnit report plus an unrendered
 `.coverage.shard-N` data file:
 
@@ -36,19 +35,13 @@ marker expression, and produces a shard JUnit report plus an unrendered
 python3 scripts/split_deterministic_shards.py --root test --shard 1 --of 2
 ```
 
-The pull-request shards select:
-
-```bash
--m "not full_main and not platform_real_execution and not real_execution and not bulk_rnaseq_real_execution"
-```
-
-Full-main shards select:
+Every deterministic shard uses this selection:
 
 ```bash
 -m "not platform_real_execution and not real_execution and not bulk_rnaseq_real_execution"
 ```
 
-Both shard selections keep `--cov-config=pyproject.toml --cov-context=test`,
+Both shards use `--cov-config=pyproject.toml --cov-context=test`,
 `--cov-fail-under=0`, and an empty `--cov-report=`; no shard renders XML, JSON,
 or terminal coverage output. The `fast-checks` aggregate job waits for both
 shards, requires the exact two-shard evidence set, reruns the zero-skip JUnit
@@ -56,12 +49,12 @@ gate over both reports, and then runs `coverage combine` once to produce the
 canonical `.coverage`, `coverage.xml`, and `coverage.json`.
 
 The `coverage` job consumes the canonical artifact from that aggregate. It
-enforces changed lines on PRs and the global/core floors on complete-suite
-events; it does not invoke pytest a second time. These reports are uploaded as
+enforces the global/core floors on every event and checks changed lines on PRs
+using the same artifact. These reports are uploaded as
 short-lived CI artifacts and are never committed.
 
-All five pytest entry points—PR fast, full main, platform real, scientific
-real, and bulk RNA-seq real—must report zero skips and zero xfails in CI.
+The deterministic suite and all real-execution pytest jobs must report zero
+skips and zero xfails in CI.
 Markers are registered and checked strictly, and XPASS is a failure. The bulk
 RNA-seq tier is dispatched only when its protected self-hosted runner and
 pre-staged immutable assets are available; missing coordinates fail instead
@@ -89,16 +82,15 @@ Hard timeouts only stop hangs.
 
 | Check or tier | Soft budget | Hard timeout |
 | --- | ---: | ---: |
-| PR `fast-checks` shards | 5 min | 25 min |
-| PR `fast-checks` aggregate | 1 min | 10 min |
+| Deterministic Python shards | 20 min | 45 min |
+| `fast-checks` aggregate | 1 min | 10 min |
 | Coverage artifact gate | 1 min | 5 min |
-| Full-main Python | 20 min | 25 min |
 | Frontend | 2 min | 8 min |
-| Browser E2E | 4 min | 10 min |
+| Browser E2E | 4 min | 20 min |
 | Lint | 1 min | 5 min |
 | Lock check | 1 min | 3 min |
 | Platform real execution | 6 min | 12 min |
-| Scientific real execution | 20 min | 30 min |
+| Scientific real execution | 20 min | 45 min |
 | Container smoke | 20 min | 30 min |
 
 ## Lint
@@ -128,8 +120,8 @@ python3 -I -S scripts/checkout_bootstrap.py --repository-root . \
 
 ## DAG snapshots and smoke profiles
 
-- `test/workflow/test_smoke_profiles.py` is the PR-fast scientific validator
-  and dry-run smoke.
+- `test/workflow/test_smoke_profiles.py` provides scientific validator and
+  dry-run smoke tests.
 - `test/test_dag_snapshots.py` and the broader assay DAG contracts carry the
   `full_main` marker.
 
@@ -174,15 +166,31 @@ the recipe in
 [local platform runtime](local-platform-runtime.md) and the rules in
 [Python source provenance](source-provenance.md).
 
-The one silent failure mode left is the Snakemake channel: the Snakefile
-imports `encode_pipeline` with a conditional `ImportError` fallback, so if you
-drive a worktree's `workflow/Snakefile` with a shared environment whose
-editable install points at another checkout (for example the main checkout's
-`.local/envs/ci-fast`), the import succeeds against that other checkout and
-the fallback never fires. The result is mixed execution — the worktree's
-rules and config with the other checkout's package code — with no error and
-no warning.
+`workflow/Snakefile` calls `import_checkout_package` in the Snakemake process
+before configuration and rules. That call checks the package loaded by this
+process. It does not certify child-rule interpreters or the rest of the tool
+chain. The loaded initializer must be this checkout's
+`src/encode_pipeline/__init__.py`. A foreign editable install, `PYTHONPATH`
+entry, or console-script interpreter exits 2 with a path-free provenance line
+and does not build the DAG. This checkout's `src/` is added only when no
+top-level `encode_pipeline` can be located. A located package that fails while
+initializing exits 2 as `module_initialization_failed` and is left in place.
 
-Note the asymmetry: `pytest` in the same situation fails loudly, because
-checkout provenance rejects a sibling worktree by design. Never infer from a
-passing pytest run that a snakemake run used the correct package code.
+`verify-checkout` covers the interpreter that runs the bootstrap under
+`-I -S`. It ignores `PYTHONPATH` and does not read a `snakemake` script's
+shebang, so a later `bin/snakemake` process can still be a different
+interpreter. For a multi-checkout environment, run the workflow with the same
+interpreter and with explicit profiles:
+
+```bash
+"$HELIXWEAVE_CHECKOUT_ENV/bin/python" -I -S scripts/checkout_bootstrap.py \
+  --repository-root . verify-checkout
+env -u PYTHONPATH -u PYTHONHOME \
+  "$HELIXWEAVE_CHECKOUT_ENV/bin/python" -m snakemake \
+  -s workflow/Snakefile --configfile config/config.yaml \
+  --profile none --workflow-profile none -n
+```
+
+Record the Snakemake process's interpreter and the `encode_pipeline` import
+line from that process. A passing `verify-checkout` describes only the
+bootstrap process.

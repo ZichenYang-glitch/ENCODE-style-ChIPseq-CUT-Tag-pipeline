@@ -31,8 +31,8 @@ concurrency:
 
 jobs:
   fast-checks-shard:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +46,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.sha }}
 
+      - name: Verify supported deployment Python
+        run: |
+          if [ ! -x /usr/bin/python3.12 ]; then
+            sudo apt-get update
+            sudo apt-get install -y python3.12
+          fi
+          /usr/bin/python3.12 -I -c 'import sys; assert sys.version_info[:2] == (3, 12)'
+
       - name: Confirm exact checkout and tier
         env:
           EXPECTED_SHA: ${{ github.sha }}
@@ -56,7 +64,7 @@ jobs:
           actual_sha=$(git rev-parse HEAD)
           test "$actual_sha" = "$EXPECTED_SHA"
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            tier="pr-fast"
+            tier="pr-complete"
           else
             tier="full-main"
           fi
@@ -100,10 +108,20 @@ jobs:
           echo "shard ${{ matrix.shard }} owns $(wc -l < shard-files.txt) test files"
           echo "shard ${{ matrix.shard }} owns $(wc -l < shard-files.txt) test files" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Prepare locked readers for the WashU fixture tests
+        shell: micromamba-shell {0}
+        run: |
+          set -euo pipefail
+          if grep -Fxq 'test/browser/test_local_overlay_fixtures.py' shard-files.txt; then
+            fixture_prefix="$RUNNER_TEMP/washu-fixture-tools"
+            micromamba create --yes --prefix "$fixture_prefix" --file workflow/envs/deeptools.lock
+            "$fixture_prefix/bin/python" -I -c "import pysam, pyBigWig"
+            echo "WASHU_FIXTURE_PYTHON=$fixture_prefix/bin/python" >> "$GITHUB_ENV"
+          fi
+
       - name: Run deterministic Python shard
         shell: micromamba-shell {0}
         env:
-          EVENT_NAME: ${{ github.event_name }}
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
         run: |
@@ -115,15 +133,10 @@ jobs:
           }
           trap cleanup_coverage_migration_root EXIT
           export HELIXWEAVE_COVERAGE_MIGRATION_ROOT="$coverage_migration_root"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            marker='not full_main and not platform_real_execution and not real_execution and not bulk_rnaseq_real_execution'
-          else
-            marker='not platform_real_execution and not real_execution and not bulk_rnaseq_real_execution'
-          fi
           mapfile -t shard_files < shard-files.txt
           python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest \
             "${shard_files[@]}" -ra \
-            -m "$marker" \
+            -m 'not platform_real_execution and not real_execution and not bulk_rnaseq_real_execution' \
             --durations=25 --durations-min=1.0 \
             --junitxml=pytest-report-shard-${{ matrix.shard }}.xml \
             --cov=src/encode_pipeline \
@@ -161,14 +174,11 @@ jobs:
 
       - name: Report shard wall time
         if: always()
-        env:
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED ))
-          if [ "$EVENT_NAME" = "pull_request" ]; then budget=300; else budget=1200; fi
           echo "### fast-checks shard ${{ matrix.shard }} timing" >> "$GITHUB_STEP_SUMMARY"
           echo "- Wall time: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Soft budget: ${budget}s (informational)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Soft budget: 1200s (informational)" >> "$GITHUB_STEP_SUMMARY"
 
   fast-checks:
     needs: fast-checks-shard
@@ -203,7 +213,7 @@ jobs:
           actual_sha=$(git rev-parse HEAD)
           test "$actual_sha" = "$EXPECTED_SHA"
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            tier="pr-fast"
+            tier="pr-complete"
           else
             tier="full-main"
           fi
@@ -371,6 +381,7 @@ jobs:
           path: .
 
       - name: Setup micromamba
+        id: coverage-environment
         if: needs.fast-checks.result == 'success'
         uses: mamba-org/setup-micromamba@v3
         with:
@@ -379,28 +390,21 @@ jobs:
           cache-environment: true
           cache-environment-key: coverage-${{ runner.os }}-${{ hashFiles('workflow/envs/ci-fast.lock') }}
 
-      - name: Enforce changed-line coverage
-        if: needs.fast-checks.result == 'success' && github.event_name == 'pull_request'
-        shell: micromamba-shell {0}
-        run: >-
-          diff-cover coverage.xml
-          --compare-branch='${{ github.event.pull_request.base.sha }}'
-          --fail-under=80
-
       - name: Enforce complete-suite coverage ratchets
-        if: needs.fast-checks.result == 'success' && github.event_name != 'pull_request'
+        if: needs.fast-checks.result == 'success'
         shell: micromamba-shell {0}
         run: |
           set -euo pipefail
-          python3 -m coverage report --fail-under=83
+          result=0
+          python3 -m coverage report --fail-under=83 || result=1
           python3 -m coverage report \
-            --include='src/encode_pipeline/platform/*' --fail-under=88.45
+            --include='src/encode_pipeline/platform/*' --fail-under=88.45 || result=1
           python3 -m coverage report \
-            --include='src/encode_pipeline/services/*' --fail-under=87.28
+            --include='src/encode_pipeline/services/*' --fail-under=87.28 || result=1
           python3 -m coverage report \
-            --include='src/encode_pipeline/persistence/*' --fail-under=89.06
+            --include='src/encode_pipeline/persistence/*' --fail-under=89.06 || result=1
           python3 -m coverage report \
-            --include='src/encode_pipeline/workers/*' --fail-under=82.37
+            --include='src/encode_pipeline/workers/*' --fail-under=82.37 || result=1
           python3 -m coverage report \
             --include='src/encode_pipeline/adapters/*' --fail-under=0
           python3 -m coverage report \
@@ -409,6 +413,15 @@ jobs:
           python3 -m coverage report --include='scripts/*' --fail-under=0
           python3 -m coverage report --include='workflow/lib/*' --fail-under=0
           python3 -m coverage report --include='containers/*' --fail-under=0
+          exit "$result"
+
+      - name: Enforce changed-line coverage
+        if: ${{ !cancelled() && steps.coverage-environment.outcome == 'success' && github.event_name == 'pull_request' }}
+        shell: micromamba-shell {0}
+        run: >-
+          diff-cover coverage.xml
+          --compare-branch='${{ github.event.pull_request.base.sha }}'
+          --fail-under=80
 
       - name: Report coverage wall time
         if: always()
@@ -494,8 +507,8 @@ jobs:
           echo "- Soft budget: 120s (informational)" >> "$GITHUB_STEP_SUMMARY"
 
   browser-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     services:
       redis:
         image: redis:7.4.9-alpine
@@ -559,11 +572,30 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright operating-system dependencies
+        timeout-minutes: 12
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: |
+          set -euo pipefail
+          # ubuntu-24.04 runners send every apt source through
+          # mirror+file:/etc/apt/apt-mirrors.txt. Its priority-1 host is the
+          # Azure Ubuntu mirror. A DNS failure there aborts install-deps
+          # before archive.ubuntu.com is used. This rewrite is job-local.
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            printf '%s\n' \
+              $'https://archive.ubuntu.com/ubuntu/\tpriority:1' \
+              $'https://security.ubuntu.com/ubuntu/\tpriority:2' \
+              | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          fi
+          npx playwright install-deps chromium
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 3
+        working-directory: frontend
+        run: npx playwright install chromium
 
       - name: Schema-default submission and ENCODE cores smoke
+        timeout-minutes: 6
         shell: micromamba-shell {0}
         run: |
           python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest \
@@ -573,6 +605,7 @@ jobs:
             --label "schema-default submission and ENCODE cores smoke"
 
       - name: Real browser durable execution gate
+        timeout-minutes: 8
         shell: micromamba-shell {0}
         working-directory: frontend
         env:
@@ -597,6 +630,7 @@ jobs:
           echo "### browser-e2e timing" >> "$GITHUB_STEP_SUMMARY"
           echo "- Wall time: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
           echo "- Soft budget: 240s (informational)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Hard timeout: 1200s" >> "$GITHUB_STEP_SUMMARY"
 
   platform-real-execution:
     if: >-
@@ -697,8 +731,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
       github.event_name == 'release'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Record job start
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -751,6 +785,27 @@ jobs:
           cache-environment: true
           cache-environment-key: chipseq-${{ runner.os }}-${{ hashFiles('workflow/envs/chipseq.lock') }}
 
+      - name: Generate a result manifest in its isolated rule environment
+        shell: micromamba-shell {0}
+        run: |
+          manifest_env="$RUNNER_TEMP/manifest-rule-env"
+          manifest="$RUNNER_TEMP/result_manifest.tsv"
+          micromamba create --yes --prefix "$manifest_env" --file workflow/envs/python.lock
+          "$manifest_env/bin/python" -I scripts/make_manifest.py \
+            --config-json '{"samples":"test/profiles/chipseq_se_noctrl/samples.tsv"}' \
+            --output "$manifest"
+          awk -F '\t' '$1 == "T1" && $6 == "final_bam" { found = 1 } END { exit !found }' "$manifest"
+
+      - name: Setup scientific conda CLI
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-file: workflow/envs/ci-conda.lock
+          environment-name: scientific-conda
+          init-shell: none
+          generate-run-shell: false
+          cache-environment: true
+          cache-environment-key: scientific-conda-${{ runner.os }}-${{ hashFiles('workflow/envs/ci-conda.lock') }}
+
       - name: Setup duplicate toolchain
         uses: mamba-org/setup-micromamba@v3
         with:
@@ -796,8 +851,24 @@ jobs:
         env:
           HELIXWEAVE_REQUIRE_REAL_EXECUTION: "1"
         run: |
-          export PATH="$MAMBA_ROOT_PREFIX/envs/chipseq/bin:$MAMBA_ROOT_PREFIX/envs/chipseq-duplicate/bin:$PATH"
-          export SNAKEMAKE="$MAMBA_ROOT_PREFIX/envs/chipseq/bin/snakemake"
+          python3 - <<'PY'
+          import os
+          import shlex
+          from pathlib import Path
+
+          bindir = Path(os.environ["RUNNER_TEMP"]) / "scientific-harness-bin"
+          bindir.mkdir()
+          executable = Path(os.environ["MAMBA_ROOT_PREFIX"]) / "envs/chipseq/bin/snakemake"
+          wrapper = bindir / "snakemake"
+          wrapper.write_text(
+              "#!/bin/sh\nexec " + shlex.quote(str(executable))
+              + ' --workflow-profile none --profile none "$@"\n',
+              encoding="utf-8",
+          )
+          wrapper.chmod(0o755)
+          PY
+          export PATH="$RUNNER_TEMP/scientific-harness-bin:$MAMBA_ROOT_PREFIX/envs/chipseq/bin:$MAMBA_ROOT_PREFIX/envs/chipseq-duplicate/bin:$MAMBA_ROOT_PREFIX/envs/scientific-conda/bin:$MAMBA_ROOT_PREFIX/envs/chipseq-multiqc/bin:$MAMBA_ROOT_PREFIX/envs/chipseq-preseq/bin:$MAMBA_ROOT_PREFIX/envs/chipseq-phantompeakqualtools/bin:$PATH"
+          export SNAKEMAKE="$RUNNER_TEMP/scientific-harness-bin/snakemake"
           export SAMTOOLS="$MAMBA_ROOT_PREFIX/envs/chipseq/bin/samtools"
           export PICARD="$MAMBA_ROOT_PREFIX/envs/chipseq-duplicate/bin/picard"
           export BAMCOVERAGE="$MAMBA_ROOT_PREFIX/envs/chipseq/bin/bamCoverage"
@@ -807,9 +878,12 @@ jobs:
           export FASTQC="$MAMBA_ROOT_PREFIX/envs/chipseq/bin/fastqc"
           export TRIM_GALORE="$MAMBA_ROOT_PREFIX/envs/chipseq/bin/trim_galore"
           export MULTIQC="$MAMBA_ROOT_PREFIX/envs/chipseq-multiqc/bin/multiqc"
+          conda --version
+          conda info --json > "$RUNNER_TEMP/scientific-conda-info.json"
           micromamba run -n ci-fast \
             python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest \
             -m real_execution test/real_execution test/workflow/test_consensus_execution.py -ra \
+            --maxfail=1 \
             --durations=25 --durations-min=1.0 \
             --junitxml=scientific-real-report.xml
 
@@ -906,12 +980,39 @@ jobs:
           python3 -m pip install --no-index --no-deps --no-build-isolation -e ".[api]"
           python3 -m pip check
 
+      - name: Bind optional Bulk container identity
+        shell: micromamba-shell {0}
+        env:
+          CONFIGURED_BULK_CONTAINER_UID: ${{ vars.ENCODE_PIPELINE_BULK_CONTAINER_UID }}
+          CONFIGURED_BULK_CONTAINER_GID: ${{ vars.ENCODE_PIPELINE_BULK_CONTAINER_GID }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from encode_pipeline.adapters.bulk_rnaseq.deployment import _container_identity
+
+          bindings = {}
+          for kind in ("UID", "GID"):
+              coordinate = f"ENCODE_PIPELINE_BULK_CONTAINER_{kind}"
+              value = os.environ[f"CONFIGURED_BULK_CONTAINER_{kind}"]
+              # Unconfigured GitHub variables resolve to an empty string.
+              # Leave runner-provided coordinates and rootful defaults intact.
+              if not value:
+                  continue
+              try:
+                  bindings[coordinate] = _container_identity(value)
+              except ValueError:
+                  raise SystemExit(f"{coordinate} must be a non-negative ASCII decimal integer") from None
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              for coordinate, value in bindings.items():
+                  handle.write(f"{coordinate}={value}\n")
+          PY
+
       - name: Require runner-owned runtime coordinates
         shell: micromamba-shell {0}
         env:
           HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
           HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
-          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
           ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
         run: |
@@ -928,11 +1029,27 @@ jobs:
               exit 1
             }
           done
+          case "$ENCODE_PIPELINE_TEST_REDIS_URL" in
+            *$'\n'*|*$'\r'*)
+              echo "::error::ENCODE_PIPELINE_TEST_REDIS_URL must be a single line"
+              exit 1
+              ;;
+          esac
+          # The environment secret is masked before this step's env header.
+          # Register it again for any later copy, and pass it to the precheck
+          # through a temp file so that step omits the variable from its env.
+          redis_mask=${ENCODE_PIPELINE_TEST_REDIS_URL//%/%25}
+          printf '::add-mask::%s\n' "$redis_mask"
           test -d "$HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT"
           test -f "$HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST"
           test -x /usr/bin/unshare
           test -x "$ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE"
           test -S "$ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET"
+          (
+            umask 077
+            printf '%s' "$ENCODE_PIPELINE_TEST_REDIS_URL" \
+              > "$RUNNER_TEMP/helixweave-gate-redis-url"
+          )
 
       - name: Verify pinned runtime admission without mutation or network
         shell: micromamba-shell {0}
@@ -947,13 +1064,39 @@ jobs:
           --docker-socket "$ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET"
           --phase verify
 
+      - name: Verify Redis before scientific execution
+        shell: micromamba-shell {0}
+        env:
+          HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION: "1"
+          HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
+          HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
+          ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
+          ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
+        run: |
+          python3 - <<'PY'
+          import sys
+
+          sys.tracebacklimit = 0
+          sys.path.insert(0, "test")
+          try:
+              from bulk_rnaseq_real_execution.support import require_gate_settings
+
+              require_gate_settings()
+          except AssertionError as error:
+              sys.stderr.write(f"{error}\n")
+              raise SystemExit(1) from None
+          except Exception:
+              sys.stderr.write("Redis precheck failed\n")
+              raise SystemExit(1) from None
+          PY
+
       - name: Run rapid, STAR Salmon, and lifecycle acceptance
         shell: micromamba-shell {0}
         env:
           HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION: "1"
           HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
           HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
-          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
           ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
         run: >-
@@ -1018,10 +1161,10 @@ jobs:
           HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION: "1"
           HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
           HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
-          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
           ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
-          ENCODE_PIPELINE_E2E_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_E2E_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_JOB_TIMEOUT_SECONDS: "7200"
           ENCODE_PIPELINE_E2E_SCREENSHOT_DIR: ${{ runner.temp }}/helixweave-bulk-rnaseq-real-${{ github.run_id }}/product/evidence/screenshots
           HELIXWEAVE_BULK_RNASEQ_PRODUCT_EVIDENCE_DIR: ${{ runner.temp }}/helixweave-bulk-rnaseq-real-${{ github.run_id }}/product/evidence

@@ -95,6 +95,171 @@ EXPECTED_OPERATIONS = {
         "POST",
         "/api/v1/auth/accounts/{user_id}/sessions/revoke",
     ): "revoke_account_sessions",
+    ("GET", "/api/v1/runs/{run_id}/browser-session"): "getRunBrowserSession",
+    (
+        "POST",
+        "/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/derivative",
+    ): "prepareRunBrowserTrack",
+    (
+        "GET",
+        "/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/region-summary/{generation}/{revision}",
+    ): "summarizeRunBrowserTrackRegion",
+    (
+        "GET",
+        "/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/bytes/{generation}/{file_token}",
+    ): "readRunBrowserTrackBytes",
+    (
+        "HEAD",
+        "/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/bytes/{generation}/{file_token}",
+    ): "headRunBrowserTrackBytes",
+    ("GET", "/api/v1/projects"): "authoringListProjects",
+    ("GET", "/api/v1/projects/{project_id}/samples"): "authoringListProjectSamples",
+    (
+        "GET",
+        "/api/v1/projects/{project_id}/input-revisions",
+    ): "authoringListProjectInputRevisions",
+    ("GET", "/api/v1/agent/authoring-sessions"): "authoringListSessions",
+    ("POST", "/api/v1/agent/authoring-sessions"): "authoringCreateSession",
+    ("GET", "/api/v1/agent/authoring-sessions/{sid}"): "authoringGetSession",
+    (
+        "GET",
+        "/api/v1/agent/authoring-sessions/{sid}/receipts",
+    ): "authoringListReceipts",
+    ("PUT", "/api/v1/agent/authoring-sessions/{sid}/draft"): "authoringSaveDraft",
+    (
+        "POST",
+        "/api/v1/agent/authoring-sessions/{sid}/connection",
+    ): "authoringOpenConnection",
+    (
+        "DELETE",
+        "/api/v1/agent/authoring-sessions/{sid}/connection",
+    ): "authoringCloseConnection",
+    ("POST", "/api/v1/agent/authoring-sessions/{sid}/turns"): "authoringCreateTurn",
+    (
+        "GET",
+        "/api/v1/agent/authoring-sessions/{sid}/turns/{turn_id}",
+    ): "authoringGetTurn",
+    (
+        "POST",
+        "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/adopt",
+    ): "authoringAdoptProposal",
+    (
+        "POST",
+        "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/reject",
+    ): "authoringRejectProposal",
+    (
+        "POST",
+        "/api/v1/agent/authoring-sessions/{sid}/validate",
+    ): "authoringValidateDraft",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/registered-results",
+    ): "catalogListRegisteredResults",
+    (
+        "POST",
+        "/api/v1/catalog/projects/{project_id}/registered-results",
+    ): "catalogRegisterRegisteredResult",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/registered-results/{result_id}/revisions",
+    ): "catalogListRegisteredResultRevisions",
+    (
+        "POST",
+        "/api/v1/catalog/projects/{project_id}/registered-results/{result_id}/revisions",
+    ): "catalogReviseRegisteredResult",
+    (
+        "POST",
+        "/api/v1/catalog/projects/{project_id}/registered-results/{result_id}/archive",
+    ): "catalogArchiveRegisteredResult",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/registered-result-revisions/{result_revision_id}",
+    ): "catalogGetRegisteredResultRevision",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/registered-result-revisions/{result_revision_id}/content",
+    ): "catalogDownloadRegisteredResultRevision",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/experiments",
+    ): "catalogListExperiments",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/samples",
+    ): "catalogListSamples",
+    (
+        "GET",
+        "/api/v1/catalog/samples/{sample_id}/revisions",
+    ): "catalogListSampleRevisions",
+    (
+        "GET",
+        "/api/v1/catalog/samples/{sample_id}/revisions/{sample_revision_id}",
+    ): "catalogGetSampleRevision",
+    (
+        "GET",
+        "/api/v1/catalog/experiments/{experiment_id}/revisions",
+    ): "catalogListExperimentRevisions",
+    (
+        "GET",
+        "/api/v1/catalog/experiments/{experiment_id}/revisions/{experiment_revision_id}",
+    ): "catalogGetExperimentRevision",
+    ("GET", "/api/v1/catalog/terms"): "catalogListTerms",
+    ("GET", "/api/v1/catalog/terms/{term_id}"): "catalogGetTerm",
+    ("POST", "/api/v1/catalog/terms"): "catalogCreateTerm",
+    (
+        "POST",
+        "/api/v1/catalog/terms/{term_id}/revisions",
+    ): "catalogReviseTerm",
+    ("POST", "/api/v1/catalog/terms/{term_id}/archive"): "catalogArchiveTerm",
+    (
+        "POST",
+        "/api/v1/catalog/projects/{project_id}/experiments",
+    ): "catalogCreateExperiment",
+    (
+        "POST",
+        "/api/v1/catalog/experiments/{experiment_id}/revisions",
+    ): "catalogReviseExperiment",
+    (
+        "POST",
+        "/api/v1/catalog/experiments/{experiment_id}/archive",
+    ): "catalogArchiveExperiment",
+    (
+        "POST",
+        "/api/v1/catalog/samples/{sample_id}/catalog-revisions",
+    ): "catalogReviseSampleCatalog",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/sample-revisions/{sample_revision_id}/run-results",
+    ): "catalogListSampleRevisionRunResults",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/experiment-revisions/{experiment_revision_id}/run-results",
+    ): "catalogListExperimentRevisionRunResults",
+    (
+        "POST",
+        "/api/v1/catalog/projects/{project_id}/proposals",
+    ): "catalogRegisterProposal",
+    ("GET", "/api/v1/catalog/proposals/{proposal_id}"): "catalogGetProposal",
+    (
+        "POST",
+        "/api/v1/catalog/proposals/{proposal_id}/preview",
+    ): "catalogPreviewProposal",
+    (
+        "POST",
+        "/api/v1/catalog/proposals/{proposal_id}/adoptions",
+    ): "catalogAdoptProposal",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/adoption-receipts",
+    ): "catalogListAdoptionReceipts",
+    (
+        "GET",
+        "/api/v1/catalog/projects/{project_id}/artifact-publications/{run_id}/{artifact_id}/experiment-trace",
+    ): "catalogGetArtifactPublicationExperimentTrace",
+    (
+        "GET",
+        "/api/v1/agent/projects/{project_id}/artifact-publications/{run_id}/{artifact_id}/context",
+    ): "readPublishedResultContext",
 }
 
 HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}

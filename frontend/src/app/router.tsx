@@ -22,6 +22,12 @@ const NewRunWorkbenchPage = lazy(() =>
   })),
 );
 
+const ConfigurationDraftsPage = lazy(() =>
+  import('../routes/workflows/configuration-drafts').then((module) => ({
+    default: module.ConfigurationDraftsPage,
+  })),
+);
+
 const RunHistoryPage = lazy(() =>
   import('../routes/runs').then((module) => ({
     default: module.RunHistoryPage,
@@ -37,6 +43,12 @@ const ArtifactPublicationsPage = lazy(() =>
 const ArtifactPublicationDetailPage = lazy(() =>
   import('../routes/artifacts').then((module) => ({
     default: module.ArtifactPublicationDetailPage,
+  })),
+);
+
+const ExperimentCatalogPage = lazy(() =>
+  import('../routes/catalog').then((module) => ({
+    default: module.ExperimentCatalogPage,
   })),
 );
 
@@ -56,6 +68,18 @@ function NewRunWorkbenchRoute() {
   return (
     <Suspense fallback={<WorkbenchRouteLoading />}>
       <NewRunWorkbenchPage key={workflowId} workflowId={workflowId} />
+    </Suspense>
+  );
+}
+
+function ConfigurationDraftsRoute() {
+  const { workflowId } = useParams<{ workflowId: string }>();
+  if (!workflowId) {
+    return <NotFoundPage />;
+  }
+  return (
+    <Suspense fallback={<ConfigurationDraftsRouteLoading />}>
+      <ConfigurationDraftsPage key={workflowId} workflowId={workflowId} />
     </Suspense>
   );
 }
@@ -112,6 +136,10 @@ export const appRoutes: RouteObject[] = [
         children: [
           { index: true, element: <WorkflowsIndexPage /> },
           { path: ':workflowId/new-run', element: <NewRunWorkbenchRoute /> },
+          {
+            path: ':workflowId/configuration-drafts',
+            element: <ConfigurationDraftsRoute />,
+          },
           { path: ':workflowId', element: <WorkflowDetailRoute /> },
         ],
       },
@@ -140,6 +168,14 @@ export const appRoutes: RouteObject[] = [
           </Suspense>
         ),
       },
+      {
+        path: 'catalog',
+        element: (
+          <Suspense fallback={<ExperimentCatalogRouteLoading />}>
+            <ExperimentCatalogPage />
+          </Suspense>
+        ),
+      },
           { path: '*', element: <NotFoundPage /> },
         ],
       },
@@ -151,6 +187,19 @@ export function createAppRouter() {
   return createBrowserRouter(appRoutes);
 }
 
+function ConfigurationDraftsRouteLoading() {
+  return (
+    <section
+      className="min-h-64 min-w-0 flex-1 animate-pulse rounded-[6px] border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+      aria-label="Loading configuration drafts"
+    >
+      <div className="h-5 w-48 rounded-[4px] bg-[var(--color-skeleton)]" />
+      <div className="mt-4 h-10 rounded-[4px] bg-[var(--color-skeleton)]" />
+      <div className="mt-4 h-64 rounded-[4px] bg-[var(--color-skeleton)]" />
+    </section>
+  );
+}
+
 function RunHistoryRouteLoading() {
   return (
     <section
@@ -159,6 +208,19 @@ function RunHistoryRouteLoading() {
     >
       <div className="h-5 w-40 rounded bg-slate-200" />
       <div className="mt-4 h-10 rounded bg-slate-100" />
+      <div className="mt-4 h-64 rounded bg-slate-100" />
+    </section>
+  );
+}
+
+function ExperimentCatalogRouteLoading() {
+  return (
+    <section
+      className="min-h-[30rem] min-w-0 flex-1 animate-pulse rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+      aria-label="Loading experiment catalog"
+    >
+      <div className="h-5 w-48 rounded bg-slate-200" />
+      <div className="mt-4 h-24 rounded bg-slate-100" />
       <div className="mt-4 h-64 rounded bg-slate-100" />
     </section>
   );

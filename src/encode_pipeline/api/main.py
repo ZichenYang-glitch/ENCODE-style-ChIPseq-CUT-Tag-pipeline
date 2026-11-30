@@ -11,6 +11,10 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from encode_pipeline.api.catalog_models import (
+    CatalogErrorResponse,
+    CatalogIssueResponse,
+)
 from encode_pipeline.api.dependencies import AuthApiError
 from encode_pipeline.api.models import (
     ArtifactPublicationDetailResponse,
@@ -22,11 +26,16 @@ from encode_pipeline.api.models import (
     RunArtifactDownloadErrorResponse,
     RunArtifactsResponse,
     RunHistoryResponse,
+    PublishedResultContextErrorResponse,
     RunQcMetricsResponse,
     RunResponse,
     ValidationResponse,
 )
-from encode_pipeline.api.request_limits import AuthoringRequestLimitMiddleware
+from encode_pipeline.api.request_limits import (
+    AgentAuthoringRequestLimitMiddleware,
+    AuthoringRequestLimitMiddleware,
+)
+from encode_pipeline.api.routes.authoring import authoring_error_response
 from encode_pipeline.api.routes import api_v1_router
 from encode_pipeline.persistence import (
     DATABASE_URL_ENV,
@@ -37,10 +46,25 @@ from encode_pipeline.persistence import (
 from encode_pipeline.persistence.authentication import (
     SqlAlchemyAuthenticationRepository,
 )
+from encode_pipeline.persistence.authoring import SqlAlchemyAuthoringRepository
+from encode_pipeline.platform.authoring import AuthoringRejected
+from encode_pipeline.platform.experiment_catalog import (
+    CatalogBlockRequiresCatalogCommand,
+    CatalogError,
+)
 from encode_pipeline.platform.results import Issue
 from encode_pipeline.platform.adapters import MAX_AUTHORING_REQUEST_BYTES
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.services.authentication import BrowserSessionCookiePolicy
+from encode_pipeline.services.authoring import AuthoringService
+from encode_pipeline.api.authoring_models import AuthoringValidationResponse
+from encode_pipeline.services.authoring_owner_client import load_authoring_bridge
+from encode_pipeline.persistence.registered_results import (
+    SqlAlchemyRegisteredResultRepository,
+)
+from encode_pipeline.services.data_registry import DataRegistryService
+from encode_pipeline.services.experiment_catalog import ExperimentCatalogService
+from encode_pipeline.services.registered_results import RegisteredResultService
 from encode_pipeline.services.authentication_service import (
     AccountAdministrationService,
     AuthenticationService,
@@ -97,8 +121,15 @@ def create_app(
     project_root: Path | None = None,
     persistence_opener: Callable[[str | None], RunPersistence] | None = None,
     registry: WorkflowRegistry | None = None,
+    relocation_root: Path | None = None,
 ) -> FastAPI:
     """Return a configured FastAPI app with default platform services."""
+    if relocation_root is not None and (
+        not isinstance(relocation_root, Path)
+        or not relocation_root.is_absolute()
+        or any(part in {"", ".", ".."} for part in relocation_root.parts[1:])
+    ):
+        raise ValueError("relocation_root must be an absolute Path")
     settings_environment = dict(os.environ)
     if database_url is not None:
         settings_environment[DATABASE_URL_ENV] = database_url
@@ -132,6 +163,7 @@ def create_app(
         AuthoringRequestLimitMiddleware,
         max_request_bytes=MAX_AUTHORING_REQUEST_BYTES,
     )
+    app.add_middleware(AgentAuthoringRequestLimitMiddleware)
 
     registry = (
         create_default_workflow_registry(environ=settings_environment)
@@ -148,6 +180,16 @@ def create_app(
     )
     authentication_repository = SqlAlchemyAuthenticationRepository(
         create_session_factory(persistence.engine)
+    )
+    registered_result_service = RegisteredResultService(
+        SqlAlchemyRegisteredResultRepository(
+            create_session_factory(persistence.engine)
+        ),
+        input_registry=persistence.input_registry_repository,
+        reference_profiles=persistence.reference_profile_repository,
+        authentication=authentication_repository,
+        storage_pool_config_path=worker_settings.storage_pool_config,
+        response_root=worker_settings.workspace_root / "registered-result-responses",
     )
     try:
         terminal_notifier = compose_terminal_run_notifier(
@@ -197,6 +239,8 @@ def create_app(
         repository=persistence.repository,
         reference_profile_binding_service=reference_profile_binding_service,
         reference_profile_catalog=reference_profile_service,
+        input_registry=persistence.input_registry_repository,
+        storage_pool_config_path=worker_settings.storage_pool_config,
     )
     validated_run_creation_service = ValidatedRunCreationService(
         run_service=run_service,
@@ -255,6 +299,33 @@ def create_app(
     app.state.recovered_run_ids = tuple(run.run_id for run in recovered_runs)
     app.state.validation_service = validation_service
     app.state.validated_input_service = validated_input_service
+    authoring_repository = SqlAlchemyAuthoringRepository(
+        create_session_factory(persistence.engine)
+    )
+    authoring_bridge = load_authoring_bridge(settings_environment)
+    app.state.authoring_bridge = authoring_bridge
+    app.state.authoring_service = AuthoringService(
+        repository=authoring_repository,
+        registry=registry,
+        data_registry=DataRegistryService(
+            repository=persistence.data_registry_repository
+        ),
+        validated_inputs=validated_input_service,
+        snapshots=persistence.repository,
+        bridge=authoring_bridge,
+        input_registry=persistence.input_registry_repository,
+        storage_pool_config_path=worker_settings.storage_pool_config,
+    )
+    app.state.experiment_catalog_service = ExperimentCatalogService(
+        repository=persistence.catalog_repository
+    )
+
+    def _drop_authoring_natives(digests: tuple[str, ...]) -> None:
+        drop = getattr(app.state.authoring_bridge, "drop_authorizations", None)
+        if drop is not None:
+            drop(digests)
+
+    authentication_repository.add_authoring_revocation_listener(_drop_authoring_natives)
     app.state.reference_profile_service = reference_profile_service
     app.state.reference_profile_binding_service = reference_profile_binding_service
     app.state.reference_profile_resolver = reference_profile_resolver
@@ -265,6 +336,7 @@ def create_app(
     app.state.artifact_download_service = ArtifactDownloadService(
         run_service=run_service,
         workspace_root=worker_settings.workspace_root,
+        relocation_root=relocation_root,
     )
     app.state.build_identity_provider = build_identity_provider
     app.state.run_submission_service = run_submission_service
@@ -274,6 +346,7 @@ def create_app(
     # Stub driver is intentionally not attached in production.
 
     app.state.authentication_repository = authentication_repository
+    app.state.registered_result_service = registered_result_service
     app.state.authentication_service = AuthenticationService(
         repository=authentication_repository
     )
@@ -287,9 +360,63 @@ def create_app(
     app.include_router(api_v1_router, prefix="/api/v1")
     app.add_exception_handler(RequestValidationError, _handle_request_validation_error)
     app.add_exception_handler(AuthApiError, _handle_auth_api_error)
+    app.add_exception_handler(AuthoringRejected, _handle_authoring_rejected)
+    app.add_exception_handler(CatalogError, _handle_catalog_error)
+    app.add_exception_handler(
+        CatalogBlockRequiresCatalogCommand,
+        _handle_catalog_block_command,
+    )
     app.add_exception_handler(Exception, _handle_internal_server_error)
 
     return app
+
+
+def _catalog_error_response(status_code: int, code: str, message: str) -> JSONResponse:
+    body = CatalogErrorResponse(
+        issues=[
+            CatalogIssueResponse(
+                code=code,
+                message=message,
+                severity="error",
+                path=None,
+                source="api",
+                hint=None,
+            )
+        ]
+    )
+    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
+
+
+def _handle_catalog_error(_request: Request, exc: CatalogError) -> JSONResponse:
+    """Return a catalog failure without SQL or raw payloads."""
+    body = CatalogErrorResponse(
+        issues=[
+            CatalogIssueResponse(
+                code=exc.code,
+                message=exc.message,
+                severity="error",
+                path=exc.path,
+                source="api",
+                hint=exc.hint,
+            )
+        ],
+        conflicts=None if not exc.conflicts else list(exc.conflicts),
+    )
+    content = body.model_dump(mode="json")
+    if not exc.conflicts:
+        content.pop("conflicts", None)
+    return JSONResponse(status_code=exc.status_code, content=content)
+
+
+def _handle_catalog_block_command(
+    _request: Request,
+    _exc: CatalogBlockRequiresCatalogCommand,
+) -> JSONResponse:
+    return _catalog_error_response(
+        422,
+        "catalog_block_requires_catalog_command",
+        "Catalog block requires the catalog command.",
+    )
 
 
 async def _handle_auth_api_error(
@@ -330,12 +457,25 @@ def _issue_from_request_validation_error(
     )
 
 
+async def _handle_authoring_rejected(
+    request: Request,
+    exc: AuthoringRejected,
+) -> JSONResponse:
+    """Return the stable authoring envelope without exception text."""
+
+    del request
+    return authoring_error_response(exc)
+
+
 async def _handle_request_validation_error(
     request: Request,
     exc: RequestValidationError,
 ) -> JSONResponse:
     """Return 400 with the PR84 API_REQUEST_INVALID envelope."""
     route = request.scope.get("route")
+    operation_id = getattr(route, "operation_id", None)
+    if isinstance(operation_id, str) and operation_id.startswith("authoring"):
+        return authoring_error_response(AuthoringRejected("INVALID_REQUEST"))
     if getattr(route, "operation_id", None) == "listArtifactPublications":
         issue = ArtifactPublicationIssueResponse(
             code="API_REQUEST_INVALID",
@@ -666,6 +806,32 @@ async def _handle_internal_server_error(
             status_code=500,
             content=body.model_dump(mode="json", exclude_none=True),
         )
+    if getattr(route, "operation_id", None) == "authoringValidateDraft":
+        issue = Issue(
+            code="INTERNAL_SERVER_ERROR",
+            message="An internal server error occurred.",
+            severity="error",
+            path=None,
+            source="runtime",
+            technical_message=None,
+            hint=None,
+            context={},
+        )
+        body = AuthoringValidationResponse(
+            draft_revision=0,
+            ok=False,
+            workflow_id=None,
+            value=None,
+            snapshot=None,
+            issues=[IssueResponse.model_validate(issue.to_dict())],
+        )
+        return JSONResponse(status_code=500, content=body.model_dump(mode="json"))
+    if getattr(route, "operation_id", None) == "readPublishedResultContext":
+        body = PublishedResultContextErrorResponse(
+            code="INTERNAL_SERVER_ERROR",
+            message="Published result context is temporarily unavailable.",
+        )
+        return JSONResponse(status_code=500, content=body.model_dump(mode="json"))
     workflow_id = request.path_params.get("workflow_id")
     issue = Issue(
         code="INTERNAL_SERVER_ERROR",
