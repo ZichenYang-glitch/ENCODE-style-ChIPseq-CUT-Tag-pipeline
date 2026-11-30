@@ -50,7 +50,7 @@ rule fastqc_stage:
         trap 'rm -rf "$TMPD"' EXIT
         mkdir -p "$(dirname {output.html:q})"
         ln -s "$(readlink -f {input.fastq:q})" "$TMPD"/{params.fastq_name:q}
-        fastqc -t {threads} -o "$TMPD" {params.extra} "$TMPD"/{params.fastq_name:q}
+        fastqc -t {threads} --outdir "$TMPD" {params.extra} "$TMPD"/{params.fastq_name:q}
         mv "$TMPD"/{params.stem:q}_fastqc.html {output.html:q}
         mv "$TMPD"/{params.stem:q}_fastqc.zip {output.zip:q}
         """

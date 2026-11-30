@@ -25,9 +25,12 @@ on later runs.
 
 Every `workflow/envs/*.yml` has a matching `workflow/envs/*.lock` file generated
 with [conda-lock](https://github.com/conda/conda-lock) in **explicit** format.
-The YAML files keep semantic version ranges as the intent document; the
-lockfiles capture the exact resolved package URLs so CI and users can reproduce
-the same environment with any conda-compatible installer.
+Snakemake's default `--use-conda` installation solves the rule YAML. An
+explicit install from a `.lock` reproduces the exact package builds in that
+file. The ENCODE FastQC, Trim Galore and core environments all specify
+FastQC 0.13.0 exactly, so both installation paths select the tested release.
+For a FastQC upgrade, update those three environments together and verify that
+MultiQC reads both the raw and trimmed reports.
 
 We evaluated `conda-lock` against `pixi` on the five most constrained
 environments (`chipseq`, `idr`, `macs3`, `deeptools`, `picard`) on `linux-64`.
@@ -54,8 +57,9 @@ conda create -n chipseq --file workflow/envs/chipseq.lock
 2. Regenerate the lockfile:
 
    ```bash
-   conda-lock lock -f workflow/envs/<name>.yml -p linux-64 --kind explicit \
-       --lockfile workflow/envs/<name>.lock
+   name=fastqc
+   conda-lock lock -f "workflow/envs/$name.yml" -p linux-64 --kind explicit \
+       --filename-template "workflow/envs/$name.lock"
    ```
 
 3. Commit both the `.yml` and the `.lock`.
@@ -78,7 +82,7 @@ The CI `lock-check` workflow fails if a YAML is modified without a matching
 | `workflow/envs/multiqc.yml` | MultiQC report aggregation |
 | `workflow/envs/idr.yml` | IDR, isolated because Bioconda IDR currently requires `python <3.10` |
 | `workflow/envs/seacr.yml` | SEACR, isolated because it brings an R runtime |
-| `workflow/envs/python.yml` | Python-only helper rules |
+| `workflow/envs/python.yml` | Python helper rules, including PyYAML for result manifest generation |
 
 All environment files use `conda-forge`, `bioconda`, and `nodefaults`.
 
@@ -166,9 +170,9 @@ python3 -m pytest -m real_execution \
 ```
 
 This tier covers focused samtools contracts plus real preprocessing and signal
-generation on synthetic data. It does not run IDR, SEACR, or MultiQC. The
-`chipseq` environment includes pytest so the lock is a self-contained test
-runner.
+generation on synthetic data. The `chipseq` environment includes pytest and the
+core tools. For the staged FastQC report check, set `MULTIQC` to the executable
+installed from `workflow/envs/multiqc.lock`.
 
 ## CI Behavior
 
