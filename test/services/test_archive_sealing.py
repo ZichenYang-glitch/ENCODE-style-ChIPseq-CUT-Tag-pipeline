@@ -534,6 +534,7 @@ def test_changed_registered_bytes_are_not_published(tmp_path: Path) -> None:
 
     assert captured.value.code == "archive_integrity"
     assert objects.payloads == []
+    assert repository.calls == []
 
 
 @pytest.mark.parametrize(
@@ -574,7 +575,6 @@ def test_registered_seal_requires_current_and_intact_source_record(
     assert captured.value.code == error
     assert record.relative_path not in str(captured.value)
     assert objects.payloads == []
-    assert repository.calls == []
     assert repository.calls == []
 
 
