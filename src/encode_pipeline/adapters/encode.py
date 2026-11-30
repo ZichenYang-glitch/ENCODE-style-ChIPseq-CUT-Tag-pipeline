@@ -8,10 +8,10 @@ import math
 import re
 import tempfile
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -63,6 +63,9 @@ from encode_pipeline.platform.input_bundles import (
 )
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.platform.registry import WorkflowRegistry
+
+if TYPE_CHECKING:
+    from encode_pipeline.platform.input_registry import InputFileRevisionSelection
 
 
 _WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
@@ -272,6 +275,18 @@ def _translate_authoring_config(
     return Result.success(translated)
 
 
+def _input_use_contract_issue() -> Issue:
+    return Issue(
+        code="INPUT_USE_CAPABILITY_UNAVAILABLE",
+        message=(
+            "The exact workflow input use does not support managed revision selection."
+        ),
+        severity="error",
+        path="workflow_samples",
+        source="adapter",
+    )
+
+
 class EncodeStyleWorkflowAdapter:
     """Adapter wrapper for the current ENCODE-style Snakemake workflow."""
 
@@ -324,6 +339,147 @@ class EncodeStyleWorkflowAdapter:
         )
 
         return build_encode_authoring_schema()
+
+    def project_authoring_fields(self, schema_payload: Mapping[str, Any]):
+        """Project the approved ENCODE suggestion fields from this schema."""
+        from encode_pipeline.adapters.encode_authoring_projection import (
+            project_encode_authoring,
+        )
+
+        return project_encode_authoring(self.metadata.workflow_id, schema_payload)
+
+    def supports_workflow_sample_plan(self) -> bool:
+        """ENCODE drafts require an explicit sample plan before validation."""
+
+        return True
+
+    def normalize_workflow_sample_plans(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Apply ENCODE assay, layout, role, and read-pairing rules."""
+
+        from encode_pipeline.adapters.encode_authoring_samples import (
+            normalize_encode_workflow_sample_plans,
+        )
+
+        return normalize_encode_workflow_sample_plans(plans)
+
+    def describe_workflow_sample_inputs(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+        *,
+        sample_names: Mapping[str, str],
+    ) -> tuple[InputFileRevisionSelection, ...]:
+        """Describe managed reads in input-use order. Paths stay on the platform."""
+
+        from encode_pipeline.adapters.encode_authoring_samples import (
+            describe_encode_workflow_sample_inputs,
+        )
+
+        return describe_encode_workflow_sample_inputs(plans, sample_names=sample_names)
+
+    def materialize_workflow_sample_rows(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+        *,
+        sample_names: Mapping[str, str],
+        input_paths: Mapping[str, str],
+    ) -> Result[list[dict[str, str]]]:
+        """Build ENCODE sample rows from platform-resolved names and paths."""
+
+        from encode_pipeline.adapters.encode_authoring_samples import (
+            materialize_encode_sample_rows,
+        )
+
+        return materialize_encode_sample_rows(
+            plans,
+            sample_names=sample_names,
+            read_paths=input_paths,
+        )
+
+    def declare_input_uses(
+        self,
+        inputs: WorkflowInputs,
+        validated: object,
+    ) -> Result[object]:
+        """Declare one managed regular file for each occupied sample read.
+
+        Coordinates are the sample id and read number. The declaration does
+        not copy filesystem paths. Execution handoff stays unqualified.
+        """
+
+        del validated
+        from encode_pipeline.platform.input_registry import (
+            AdapterInputUseContract,
+            InputProvenanceMode,
+            InputUseDeclaration,
+        )
+
+        samples = inputs.samples
+        if not isinstance(samples, list) or not samples:
+            return Result.failure([_input_use_contract_issue()])
+        declarations: list[InputUseDeclaration] = []
+        for row in samples:
+            if not isinstance(row, Mapping):
+                return Result.failure([_input_use_contract_issue()])
+            sample = row.get("sample")
+            if not isinstance(sample, str) or not sample:
+                return Result.failure([_input_use_contract_issue()])
+            for occurrence, column in ((1, "fastq_1"), (2, "fastq_2")):
+                present = row.get(column) or ""
+                if not isinstance(present, str):
+                    return Result.failure([_input_use_contract_issue()])
+                if not present:
+                    continue
+                try:
+                    declarations.append(
+                        InputUseDeclaration(
+                            key=sample,
+                            occurrence=occurrence,
+                            capability_version="encode-sample-read-v1",
+                            closure_contract_version="regular_file_v1",
+                            allowed_provenance_modes=(
+                                InputProvenanceMode.MANAGED_REVISION_V1,
+                                InputProvenanceMode.TRANSITIONAL_UNMANAGED_V1,
+                            ),
+                        )
+                    )
+                except (TypeError, ValueError):
+                    return Result.failure([_input_use_contract_issue()])
+        if not declarations:
+            return Result.failure([_input_use_contract_issue()])
+        try:
+            contract = AdapterInputUseContract(
+                adapter_contract_version="encode-sample-reads-v1",
+                declarations=tuple(declarations),
+                allows_mixed=False,
+            )
+        except (TypeError, ValueError):
+            return Result.failure([_input_use_contract_issue()])
+        return Result.success(contract)
+
+    def locate_managed_input_path(
+        self,
+        inputs: WorkflowInputs,
+        *,
+        key: str,
+        occurrence: int,
+    ) -> str:
+        """Return the inline path this validation will read for one read coordinate."""
+
+        column = {1: "fastq_1", 2: "fastq_2"}.get(occurrence)
+        samples = inputs.samples
+        if column is None or not isinstance(samples, list):
+            raise ValueError("managed read coordinate is invalid")
+        for row in samples:
+            if not isinstance(row, Mapping) or row.get("sample") != key:
+                continue
+            value = row.get(column) or ""
+            if not isinstance(value, str) or not value.startswith("/"):
+                raise ValueError("managed read path is invalid")
+            return value
+        raise ValueError("managed read coordinate is missing")
 
     def import_input_bundle(
         self,
@@ -531,7 +687,11 @@ class EncodeStyleWorkflowAdapter:
         if not isinstance(inputs, WorkflowInputs):
             return _artifact_extraction_failure("ENCODE_ARTIFACT_INPUTS_INVALID")
         try:
-            from encode_pipeline.manifest.make import build_manifest_rows
+            from encode_pipeline.config.errors import ValidationError
+            from encode_pipeline.manifest.make import (
+                build_manifest_rows,
+                resolve_manifest_namespaces,
+            )
 
             workspace_path = Path(workspace).absolute()
             config_value = yaml.safe_load(
@@ -541,20 +701,20 @@ class EncodeStyleWorkflowAdapter:
                 raise ValueError("workspace config is not a mapping")
             manifest_config = deepcopy(config_value)
             raw_outdir = workspace_path / "results"
-            analysis_outdir = (
-                raw_outdir / "analysis_filtered"
-                if config_value.get("blacklist_mode") == "analysis"
-                else raw_outdir
-            )
             manifest_config["outdir"] = str(raw_outdir)
-            manifest_config["analysis_outdir"] = str(analysis_outdir)
+            manifest_config.pop("analysis_outdir", None)
             samples_path = workspace_path / "config" / "samples.tsv"
             manifest_config["samples"] = str(samples_path)
+            _, analysis_outdir, _blacklist_mode = resolve_manifest_namespaces(
+                manifest_config
+            )
+            manifest_config["analysis_outdir"] = str(analysis_outdir)
+            analysis_outdir = Path(analysis_outdir)
             rows, _missing, _not_applicable = build_manifest_rows(
                 manifest_config,
                 samples_path=str(samples_path),
             )
-        except (OSError, ValueError, yaml.YAMLError):
+        except (OSError, ValueError, ValidationError, yaml.YAMLError):
             return _artifact_extraction_failure("ENCODE_ARTIFACT_MANIFEST_FAILED")
 
         candidates: list[ExtractedArtifactCandidate] = []
@@ -1029,8 +1189,10 @@ def _validate_scientific_inputs(
     sanitize_errors: bool,
 ) -> Result[dict[str, Any]]:
     """Run the existing config, sample, and resource validators unchanged."""
+    from encode_pipeline.config.reproducibility import idr_sample_flags_from_validated
     from encode_pipeline.config.validate import (
         ValidationError,
+        validate_bowtie2_insert_bounds,
         validate_config,
         validate_execution_support,
         validate_picard_reference_resources,
@@ -1073,12 +1235,12 @@ def _validate_scientific_inputs(
             sanitize=sanitize_errors,
         )
 
-    flags = _sample_validation_flags(validated_config)
+    flags = idr_sample_flags_from_validated(validated_config)
     try:
         samples = load_and_validate_samples(
             validated_config["samples"],
             use_control=validated_config["use_control"],
-            chipseq_idr_enabled=validated_config.get("chipseq_idr", False),
+            chipseq_idr_enabled=flags["chipseq_narrow"],
             strict_inputs=strict_inputs,
             reproducibility_idr_atac_narrow=flags["atac_narrow"],
             reproducibility_idr_cuttag_narrow=flags["cuttag_narrow"],
@@ -1095,11 +1257,22 @@ def _validate_scientific_inputs(
         )
 
     try:
+        validate_bowtie2_insert_bounds(validated_config, samples)
+    except ValidationError as exc:
+        return _scientific_validation_failure(
+            exc,
+            code="ENCODE_CONFIG_INVALID",
+            source="config",
+            path="config",
+            sanitize=sanitize_errors,
+        )
+
+    try:
         validate_picard_reference_resources(validated_config, samples)
         validate_tss_annotation_resources(validated_config, samples)
-        # Always run shared admission. It is lenient for legacy reference
-        # policy, but its updated-profile external-control prohibition must
-        # apply even to bare-bundle inputs without genome_resources.
+        # reference_mode stays lenient unless the caller or platform asks
+        # for strict admission. External control_bam is rejected on every
+        # run, including a bare bundle without genome_resources.
         validate_reference_control_admission(
             samples,
             validated_config,
@@ -1108,9 +1281,7 @@ def _validate_scientific_inputs(
             error_cls=ValidationError,
         )
     except ValidationError as exc:
-        admission_failure = platform_admission or (
-            validated_config.get("analysis_profile") == "updated"
-        )
+        admission_failure = platform_admission or "control_bam" in str(exc)
         return _scientific_validation_failure(
             exc,
             code="ENCODE_REFERENCE_ADMISSION_INVALID"
@@ -1222,7 +1393,6 @@ def _validate_options(options: dict[str, object]) -> Issue | None:
 
 
 _ARTIFACT_RUNTIME_METADATA_KEYS = (
-    "analysis_profile",
     "blacklist_mode",
     "organelle_mode",
     "duplicate_backend",
@@ -1346,6 +1516,8 @@ def _artifact_mime_type(relative_path: str) -> str:
     lowered = relative_path.lower()
     if lowered.endswith(".tsv"):
         return "text/tab-separated-values"
+    if lowered.endswith(".json"):
+        return "application/json"
     if lowered.endswith(".html"):
         return "text/html"
     if lowered.endswith((".bed", ".bedgraph", ".narrowpeak", ".broadpeak")):
@@ -1379,18 +1551,6 @@ def _qc_summary_failure() -> Result[Any]:
             )
         ]
     )
-
-
-def _sample_validation_flags(validated_config: dict[str, Any]) -> dict[str, bool]:
-    repro = validated_config.get("reproducibility", {})
-    idr = repro.get("idr", {})
-    enabled = repro.get("enabled", False)
-    return {
-        "atac_narrow": bool(enabled and idr.get("atac_narrow", False)),
-        "cuttag_narrow": bool(enabled and idr.get("cuttag_narrow", False)),
-        "chipseq_broad": bool(enabled and idr.get("chipseq_broad_experimental", False)),
-        "cuttag_broad": bool(enabled and idr.get("cuttag_broad_experimental", False)),
-    }
 
 
 def _issue_from_exception(

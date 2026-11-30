@@ -35,39 +35,36 @@
       "type": "string",
       "enum": ["1.0.0", "2.0.0"],
       "default": "1.0.0",
-      "description": "Config compatibility version; omitted legacy YAML resolves to 1.0.0."
-    },
-    "analysis_profile": {
-      "type": "string",
-      "enum": ["legacy", "updated"],
-      "default": "legacy",
-      "description": "Analysis policy bundle; updated must be explicit."
+      "description": "Config compatibility version. Omitted YAML resolves to 1.0.0 and uses the same analysis path. analysis_profile is rejected."
     },
     "blacklist_mode": {
       "type": "string",
       "enum": ["off", "copies", "analysis"],
-      "default": "copies",
-      "description": "off=raw; copies=QC copies; analysis=filtered analysis branch (updated only)."
+      "default": "analysis",
+      "description": "off=raw; copies=QC copies; analysis=filtered analysis branch."
     },
     "organelle_mode": {
       "type": "string",
       "enum": ["auto", "exclude", "report", "keep"],
-      "default": "keep"
+      "default": "auto"
     },
     "duplicate_backend": {
       "type": "string",
-      "enum": ["", "picard", "samtools"],
-      "default": ""
+      "enum": ["picard"],
+      "default": "picard",
+      "description": "Picard MarkDuplicates marks duplicates and writes metrics."
     },
     "duplicate_analysis": {
       "type": "string",
-      "enum": ["exclude", "retain"],
-      "default": "exclude"
+      "enum": ["auto", "exclude", "retain"],
+      "default": "auto",
+      "description": "auto resolves per assay. remove_dup is rejected."
     },
     "control_mode": {
       "type": "string",
-      "enum": ["matched", "pooled", "auto"],
-      "default": "pooled"
+      "enum": ["matched"],
+      "default": "matched",
+      "description": "FASTQ controls use the matched control analysis BAM."
     },
     "reference_mode": {
       "type": "string",
@@ -82,19 +79,13 @@
     "fragment_cpm": {
       "type": "string",
       "enum": ["off", "auto", "on"],
-      "default": "off",
-      "description": "Additive fragment-level CPM track; updated default auto, legacy requires off."
+      "default": "auto",
+      "description": "Additive fragment-level CPM track. auto emits ATAC, MNase, and known histone CUT&Tag tracks."
     },
     "tss_fragment_profile": {
       "type": "boolean",
       "default": false,
       "description": "Opt-in fragment-occupancy TSS profile; requires fragment_cpm != off and a GTF."
-    },
-    "remove_dup": {
-      "type": "string",
-      "enum": ["auto", "yes", "no"],
-      "default": "auto",
-      "description": "Duplicate removal policy."
     },
     "trim": {
       "type": ["boolean", "string"],
@@ -154,13 +145,39 @@
     },
     "tool_parameters": {
       "type": "object",
-      "additionalProperties": true
+      "additionalProperties": true,
+      "properties": {
+        "bowtie2": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["", "very-fast", "fast", "sensitive", "very-sensitive"],
+              "default": ""
+            },
+            "dovetail": { "type": ["boolean", "string"], "default": false },
+            "no_mixed": { "type": ["boolean", "string"], "default": false },
+            "no_discordant": { "type": ["boolean", "string"], "default": false },
+            "max_insert": {
+              "oneOf": [
+                { "type": "string", "const": "auto" },
+                { "type": "integer", "minimum": 1 },
+                { "type": "string", "pattern": "^[1-9][0-9]*$" }
+              ],
+              "default": "auto",
+              "description": "Paired-end maximum fragment length (-X). auto resolves per sample by assay."
+            },
+            "extra_args": { "type": "string", "default": "" }
+          }
+        }
+      }
     },
     "qc": {
       "type": "object",
       "additionalProperties": true,
       "properties": {
-        "blacklist_filter": { "type": ["boolean", "string"], "default": true },
+        "blacklist_filter": { "type": ["boolean", "string"] },
         "frip": { "type": ["boolean", "string"], "default": true },
         "library_complexity": { "type": ["boolean", "string"], "default": true },
         "nrf_pbc": { "type": ["boolean", "string"], "default": true },
@@ -168,6 +185,9 @@
         "summary": { "type": ["boolean", "string"], "default": true },
         "cuttag_fragment_size": { "type": ["boolean", "string"], "default": true },
         "cross_correlation": { "type": ["boolean", "string"], "default": false },
+        "cross_correlation_target_type": {
+          "type": "string", "enum": ["auto", "tf", "histone"], "default": "auto"
+        },
         "preseq_complexity": { "type": ["boolean", "string"], "default": false },
         "picard_metrics": { "type": ["boolean", "string"], "default": false },
         "tss_enrichment": { "type": ["boolean", "string"], "default": false }

@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 HelixWeave is a local, workflow-neutral omics analysis platform. Its bundled
-registry provides an ENCODE-style epigenomics workflow and a Bulk RNA-seq
-adapter pinned to nf-core/rnaseq 3.26.0.
+registry includes ENCODE-style epigenomics, Bulk RNA-seq (nf-core/rnaseq
+3.26.0), and Hi-TrAC preprocessing.
 
 It is built for a workstation or a small trusted team: author inputs from an
 adapter-owned schema, validate them into an immutable snapshot, execute a
@@ -53,15 +53,18 @@ workflow.
 | **Platform** | Author → validate → run → results | Schema-driven config/sample authoring, structured validation, immutable validated snapshots, durable execution, run history, logs, QC, artifacts, and downloads. |
 | **ENCODE adapter** | FASTQ/config → Snakemake → scientific outputs | ChIP-seq, CUT&Tag, ATAC-seq, and MNase-seq policies, environments, DAGs, artifacts, and QC extraction. |
 | **Bulk RNA-seq adapter** | Samples/config → nf-core/rnaseq → scientific outputs | Schema-driven authoring and validation are always available; execution uses the admitted, offline nf-core/rnaseq 3.26.0 runtime and produces indexed artifacts and QC. |
+| **Hi-TrAC adapter** | Paired FASTQ → BEDPE and QC summary | Local execution requires a verified runtime binding and reference profile. See [Hi-TrAC operations](docs/development/hitrac-preprocess-operations.md). |
 
 | Capability | Available now |
 | :--- | :--- |
 | Input authoring | Adapter-owned JSON Schema drives supported config fields, samples, options, and review. Advanced YAML and TSV import remain available. |
+| Peri draft suggestions | A local owner can [enable a bound Peri model](integrations/peri-bound/README.md) for one explicitly authorized integer field, with per-grant request, token and spending limits. |
 | Validation | Server validation returns structured issues and an immutable, expiring validated snapshot for run creation. |
 | Lifecycle | File-backed SQLite persists runs, events, logs, assignments, cancellation intent, and result metadata across API restarts. |
 | Local execution | Redis/RQ hands a durable run identity to an independent worker that executes the adapter-selected Snakemake or Nextflow process. |
 | Run control | Preflight, explicit start, progress, live persisted logs, and acknowledged process-group cancellation. |
 | Evidence | Filterable run history, indexed artifacts, fail-closed downloads, and a QC workbench with source-artifact navigation. |
+| Genome browser | Open **打开本地轨道** from the home page to view an indexed WashU longrange file, bigWig and BED peaks together. Choose human GRCh38/hg38 or mouse GRCm38/mm10 and search by gene name (EGFR or Egfr), or enter coordinates, and overlay tracks from authorized runs in the same assembly. [Viewer guide](docs/development/washu-browser-read-contract.md) |
 | Laboratory access | Administrator-managed member accounts, trusted-LAN sessions, CSRF protection, and per-user terminal notification preferences. |
 | Operations | Reference Profiles, artifact publication, exact-identity run recovery, and offline systemd deployment install/verify/upgrade/rollback. |
 
@@ -191,7 +194,7 @@ source; see [adapter conformance](docs/development/adapter-conformance.md).
 
 | Topic | Maintained reference |
 | :--- | :--- |
-| Platform design and safety | [Architecture overview](docs/architecture/platform-overview.md) |
+| Platform and frontend design | [Architecture overview](docs/architecture/platform-overview.md), [frontend visual direction](docs/development/frontend-visual-direction.md) |
 | Local trial | [Local trial checklist](docs/local-trial-checklist.md) |
 | Local stack operations | [Local runtime](docs/development/local-platform-runtime.md) |
 | Adapter contract | [Adapter conformance](docs/development/adapter-conformance.md) |
@@ -199,6 +202,7 @@ source; see [adapter conformance](docs/development/adapter-conformance.md).
 | Inputs | [Configuration](docs/configuration.md), [sample sheet](docs/sample-sheet.md), [reference resources](docs/reference-resources.md) |
 | Evidence | [Output contract](docs/output-contract.md), [artifact inventory](docs/architecture/artifact-inventory.yaml), [QC interpretation](docs/qc-interpretation.md) |
 | Quality and testing | [Development harness](docs/development/harness.md), [quality baseline](docs/development/coverage-policy.md) |
+| Planning, specs, review, and documentation maintenance | [Development workflow](docs/development/development-workflow.md) |
 | Current direction and limits | [Product roadmap](docs/development/workflow-platform-agent-roadmap.md), [known issues](KNOWN_ISSUES.md) |
 
 ## Development and testing
@@ -220,13 +224,11 @@ measured test and coverage facts have one authoritative home in the
 
 ## Current limits
 
-- Deployment is local or for a small trusted team. Authentication,
-  multi-tenancy, HPC/cloud backends, Kubernetes, object storage, and remote
-  workspace semantics are not implemented.
-- The default registry contains the ENCODE-style epigenomics adapter and the
-  schema-driven Bulk RNA-seq adapter. Bulk RNA-seq authoring and validation are
-  available without local execution assets; create/start remain fail-closed
-  until the pinned runtime is fully admitted.
+- Deployment supports a workstation or one trusted laboratory LAN with shared
+  projects and administrator-managed accounts. Multi-tenant isolation, HPC/cloud
+  backends, Kubernetes, object storage, and remote workspaces are outside this scope.
+- Bulk RNA-seq authoring and validation are available without local execution
+  assets. Creating or starting a run requires the admitted, pinned runtime.
 - The Agent surface is read-only: it cannot submit, start, cancel, modify, or
   delete runs, and its explanations are not provenance.
 - The deterministic platform demo does not replace real scientific validation,

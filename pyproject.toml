@@ -58,6 +58,10 @@ encode-worker = "encode_pipeline.workers.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.cmdclass]
+build_py = "helixweave_frontend_build.build_py"
+bdist_wheel = "helixweave_frontend_build.bdist_wheel"
+
 [tool.setuptools.package-data]
 "encode_pipeline.artifacts" = ["artifact-inventory.yaml"]
 "encode_pipeline.persistence" = [
@@ -72,6 +76,7 @@ where = ["src"]
     "asset-manifest.json",
     "static/*",
     "static/assets/*",
+    "static/third-party-notices/*",
 ]
 
 [tool.pytest.ini_options]
@@ -85,7 +90,7 @@ addopts = [
 ]
 xfail_strict = true
 markers = [
-    "full_main: deterministic but broader contracts run on full-main, dispatch, nightly, and release tiers",
+    "full_main: broader deterministic contracts included in the complete suite",
     "platform_real_execution: requires real Redis/RQ, POSIX process control, or a real Snakemake process",
     "real_execution: requires external scientific workflow or bioinformatics executables",
     "bulk_rnaseq_real_execution: requires the pinned local nf-core/rnaseq runtime, real Redis/RQ, Docker, and controlled tiny data",
@@ -112,6 +117,60 @@ skip_covered = false
 [tool.ruff]
 target-version = "py310"
 line-length = 88
+extend-exclude = [
+    # Explicit frozen Peri A0 Python snapshots. New files are not excluded.
+    "scripts/peri_a0/build.py",
+    "scripts/peri_a0/cases.py",
+    "scripts/peri_a0/configuration.py",
+    "scripts/peri_a0/fixtures.py",
+    "scripts/peri_a0/observation.py",
+    "scripts/peri_a0/os_probe.py",
+    "scripts/peri_a0/protocol.py",
+    "scripts/peri_a0/relay.py",
+    "scripts/peri_a0/run.py",
+    "scripts/peri_a0/sandbox.py",
+    "scripts/peri_a0/stub.py",
+    "scripts/peri_a0/test_contract.py",
+    "scripts/peri_a0_closeout/build.py",
+    "scripts/peri_a0_closeout/build_candidate.py",
+    "scripts/peri_a0_closeout/cases.py",
+    "scripts/peri_a0_closeout/closeout_cases.py",
+    "scripts/peri_a0_closeout/configuration.py",
+    "scripts/peri_a0_closeout/evidence/acp-final/run_scoped.py",
+    "scripts/peri_a0_closeout/evidence/acp-final/verify_patch-before.py",
+    "scripts/peri_a0_closeout/evidence/acp-final/verify_patch-executed.py",
+    "scripts/peri_a0_closeout/fixtures.py",
+    "scripts/peri_a0_closeout/observation.py",
+    "scripts/peri_a0_closeout/os_probe.py",
+    "scripts/peri_a0_closeout/protocol.py",
+    "scripts/peri_a0_closeout/relay.py",
+    "scripts/peri_a0_closeout/resource_guard.py",
+    "scripts/peri_a0_closeout/resource_probe.py",
+    "scripts/peri_a0_closeout/run.py",
+    "scripts/peri_a0_closeout/sandbox.py",
+    "scripts/peri_a0_closeout/stub.py",
+    "scripts/peri_a0_closeout/test_contract.py",
+    "scripts/peri_a0_closeout/test_runtime.py",
+    "scripts/peri_a0_closeout/verify_patch.py",
+    "scripts/peri_a0_revision/build.py",
+    "scripts/peri_a0_revision/build_candidate.py",
+    "scripts/peri_a0_revision/cases.py",
+    "scripts/peri_a0_revision/configuration.py",
+    "scripts/peri_a0_revision/evidence/verify_patch-before-zero-test-fix.py",
+    "scripts/peri_a0_revision/fixtures.py",
+    "scripts/peri_a0_revision/observation.py",
+    "scripts/peri_a0_revision/os_probe.py",
+    "scripts/peri_a0_revision/protocol.py",
+    "scripts/peri_a0_revision/relay.py",
+    "scripts/peri_a0_revision/resource_guard.py",
+    "scripts/peri_a0_revision/resource_probe.py",
+    "scripts/peri_a0_revision/run.py",
+    "scripts/peri_a0_revision/sandbox.py",
+    "scripts/peri_a0_revision/stub.py",
+    "scripts/peri_a0_revision/test_contract.py",
+    "scripts/peri_a0_revision/test_runtime.py",
+    "scripts/peri_a0_revision/verify_patch.py",
+]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

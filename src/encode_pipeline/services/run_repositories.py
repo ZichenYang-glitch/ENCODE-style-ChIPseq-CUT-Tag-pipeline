@@ -40,6 +40,11 @@ from encode_pipeline.platform.input_registry import (
     build_compatibility_input_binding,
 )
 from encode_pipeline.platform.adapters import WorkflowInputs
+from encode_pipeline.platform.authoring import (
+    CONNECTION_NOT_READY,
+    AuthoringRejected,
+    PeriRunAuthorization,
+)
 from encode_pipeline.platform.builds import WorkflowBuildIdentity
 from encode_pipeline.platform.results import Issue
 from encode_pipeline.platform.reference_profiles import ReferenceProfileRevisionBinding
@@ -65,6 +70,12 @@ from encode_pipeline.platform.runs import (
     build_qc_metric_id,
     validate_qc_identifier_token,
     validate_qc_sample_identifier,
+)
+from encode_pipeline.platform.experiment_catalog import (
+    ExperimentRevisionFreezeLookup,
+    ExperimentSnapshotBinding,
+    catalog_not_found,
+    freeze_experiment_snapshot_binding,
 )
 from encode_pipeline.platform.snapshots import (
     ValidatedInputSnapshot,
@@ -181,6 +192,7 @@ class RunRepository(Protocol):
         project_sample_selection: ProjectSampleSelection | None = None,
         input_use_binding_plan: InputUseBindingPlan | None = None,
         reference_binding: ReferenceProfileRevisionBinding | None = None,
+        experiment_revision_id: str | None = None,
     ) -> ValidatedInputSnapshot: ...
 
     def get_validated_input_snapshot(
@@ -203,6 +215,11 @@ class RunRepository(Protocol):
         snapshot_id: str,
     ) -> ReferenceProfileRevisionBinding | None: ...
 
+    def get_validated_experiment_binding(
+        self,
+        snapshot_id: str,
+    ) -> ExperimentSnapshotBinding | None: ...
+
     def consume_validated_input_snapshot(
         self,
         snapshot_id: str,
@@ -214,6 +231,7 @@ class RunRepository(Protocol):
         event: RunEventDraft,
         requested_by_user_id: str | None = None,
         security_audit: SecurityAuditEvent | None = None,
+        peri_authorization: PeriRunAuthorization | None = None,
     ) -> ValidatedSnapshotRunCreation: ...
 
     def get_run(self, run_id: str) -> RunRecord: ...
@@ -263,6 +281,7 @@ class RunRepository(Protocol):
         expected_status: RunStatus,
         event: RunEventDraft,
         security_audit: SecurityAuditEvent | None = None,
+        peri_authorization: PeriRunAuthorization | None = None,
     ) -> RunEvent: ...
 
     def complete_preflight(
@@ -506,6 +525,7 @@ class RunRepository(Protocol):
         reason: str,
         event: RunEventDraft,
         security_audit: SecurityAuditEvent | None = None,
+        peri_authorization: PeriRunAuthorization | None = None,
     ) -> RunExecutionCancellationRequest: ...
 
     def acknowledge_execution_stop(
@@ -562,11 +582,13 @@ class InMemoryRunRepository:
         data_registry_repository: DataRegistryRepository | None = None,
         input_registry_repository: InputRegistryRepository | None = None,
         reference_profile_repository: ReferenceProfileRepository | None = None,
+        experiment_freeze_lookup: ExperimentRevisionFreezeLookup | None = None,
     ) -> None:
         self._lock = RLock()
         self._data_registry_repository = data_registry_repository
         self._input_registry_repository = input_registry_repository
         self._reference_profile_repository = reference_profile_repository
+        self._experiment_freeze_lookup = experiment_freeze_lookup
         self._runs: dict[str, RunRecord] = {}
         self._run_requester_user_ids: dict[str, str | None] = {}
         self._events: dict[str, list[RunEvent]] = {}
@@ -588,9 +610,11 @@ class InMemoryRunRepository:
         self._validated_reference_bindings: dict[
             str, ReferenceProfileRevisionBinding
         ] = {}
+        self._snapshot_experiment_bindings: dict[str, ExperimentSnapshotBinding] = {}
         self._run_data_bindings: dict[str, ProjectSampleBinding] = {}
         self._run_input_use_bindings: dict[str, InputUseBindingEnvelope] = {}
         self._run_reference_bindings: dict[str, ReferenceProfileRevisionBinding] = {}
+        self._run_experiment_bindings: dict[str, ExperimentSnapshotBinding] = {}
 
     def contains_run(self, run_id: str) -> bool:
         with self._lock:
@@ -641,6 +665,7 @@ class InMemoryRunRepository:
         project_sample_selection: ProjectSampleSelection | None = None,
         input_use_binding_plan: InputUseBindingPlan | None = None,
         reference_binding: ReferenceProfileRevisionBinding | None = None,
+        experiment_revision_id: str | None = None,
     ) -> ValidatedInputSnapshot:
         with self._lock:
             validated = _validated_snapshot_copy(snapshot)
@@ -703,6 +728,10 @@ class InMemoryRunRepository:
                             "Reference Profile selection is not eligible"
                         )
 
+            frozen_experiment = self._freeze_experiment_binding(
+                experiment_revision_id,
+                project_sample_selection,
+            )
             binding_context: AbstractContextManager[ProjectSampleBinding]
             if project_sample_selection is None:
                 binding_context = nullcontext(
@@ -735,11 +764,20 @@ class InMemoryRunRepository:
                             stored_binding,
                             input_binding,
                             reference_binding,
+                            frozen_experiment,
                         )
                 else:
-                    assert project_sample_selection is not None
-                    assert self._data_registry_repository is not None
-                    assert self._input_registry_repository is not None
+                    if (
+                        project_sample_selection is None
+                        or self._data_registry_repository is None
+                    ):
+                        raise ProjectSampleSelectionError(
+                            "Project/SampleRevision selection is not eligible"
+                        )
+                    if self._input_registry_repository is None:
+                        raise InputBindingSelectionError(
+                            "input-use revision selection is not eligible"
+                        )
                     tentative_binding = (
                         self._data_registry_repository.resolve_project_sample_selection(
                             project_sample_selection,
@@ -762,6 +800,7 @@ class InMemoryRunRepository:
                                 stored_binding,
                                 input_binding,
                                 reference_binding,
+                                frozen_experiment,
                             )
             except (InputBindingSelectionError, ReferenceBindingSelectionError):
                 raise
@@ -787,12 +826,30 @@ class InMemoryRunRepository:
                 raise
             return _validated_snapshot_copy(validated)
 
+    def _freeze_experiment_binding(
+        self,
+        experiment_revision_id: str | None,
+        project_sample_selection: ProjectSampleSelection | None,
+    ) -> ExperimentSnapshotBinding | None:
+        if experiment_revision_id is None:
+            return None
+        if project_sample_selection is None or self._experiment_freeze_lookup is None:
+            raise catalog_not_found()
+        return freeze_experiment_snapshot_binding(
+            self._experiment_freeze_lookup.experiment_revision_freeze_source(
+                experiment_revision_id
+            ),
+            project_id=project_sample_selection.project_id,
+            sample_revision_ids=project_sample_selection.sample_revision_ids,
+        )
+
     def _store_validated_input_snapshot(
         self,
         snapshot: ValidatedInputSnapshot,
         data_binding: ProjectSampleBinding,
         input_binding: InputUseBindingEnvelope,
         reference_binding: ReferenceProfileRevisionBinding | None,
+        experiment_binding: ExperimentSnapshotBinding | None,
     ) -> None:
         if (
             input_binding.project_id != data_binding.project_id
@@ -809,6 +866,10 @@ class InMemoryRunRepository:
         if reference_binding is not None:
             self._validated_reference_bindings[snapshot.snapshot_id] = (
                 _reference_binding_copy(reference_binding)
+            )
+        if experiment_binding is not None:
+            self._snapshot_experiment_bindings[snapshot.snapshot_id] = (
+                _experiment_binding_copy(experiment_binding)
             )
 
     def get_validated_input_snapshot(
@@ -844,6 +905,112 @@ class InMemoryRunRepository:
             binding = self._validated_reference_bindings.get(snapshot_id)
             return None if binding is None else _reference_binding_copy(binding)
 
+    def get_validated_experiment_binding(
+        self,
+        snapshot_id: str,
+    ) -> ExperimentSnapshotBinding | None:
+        with self._lock:
+            if snapshot_id not in self._validated_input_snapshots:
+                raise KeyError(snapshot_id)
+            binding = self._snapshot_experiment_bindings.get(snapshot_id)
+            return None if binding is None else _experiment_binding_copy(binding)
+
+    def published_experiment_trace_rows(
+        self,
+        *,
+        project_id: str,
+        experiment_revision_id: str,
+        payload_digest: str,
+    ) -> list[dict[str, Any]] | None:
+        with self._lock:
+            matches = (
+                item.experiment_revision_id == experiment_revision_id
+                and item.payload_digest == payload_digest
+                for item in (
+                    *self._snapshot_experiment_bindings.values(),
+                    *self._run_experiment_bindings.values(),
+                )
+            )
+            if not any(matches):
+                return None
+            trusted_runs = {
+                run_id
+                for run_id, item in self._run_experiment_bindings.items()
+                if item.experiment_revision_id == experiment_revision_id
+                and item.payload_digest == payload_digest
+            }
+            rows: list[tuple[datetime, dict[str, Any]]] = []
+            binding_cache: dict[str, ArtifactPublicationRunSampleBinding] = {}
+            for publication in self._artifact_publications.values():
+                if publication.run_id not in trusted_runs:
+                    continue
+                summary = _in_memory_artifact_publication_summary(
+                    publication,
+                    runs=self._runs,
+                    bindings=self._run_data_bindings,
+                    data_registry_repository=self._data_registry_repository,
+                    result_states=self._result_states,
+                    binding_cache=binding_cache,
+                )
+                if summary.project_id != project_id:
+                    continue
+                rows.append(
+                    (
+                        summary.published_at.astimezone(timezone.utc),
+                        _publication_trace_row(summary),
+                    )
+                )
+            rows.sort(
+                key=lambda item: (
+                    item[0],
+                    item[1]["run_id"],
+                    item[1]["artifact_generation"],
+                    item[1]["artifact_id"],
+                ),
+                reverse=True,
+            )
+            return [item[1] for item in rows]
+
+    def publication_experiment_trace(
+        self,
+        *,
+        project_id: str,
+        run_id: str,
+        artifact_id: str,
+        artifact_generation: str,
+    ) -> dict[str, Any] | None:
+        """Return one publication row and the run's copied experiment binding."""
+
+        validate_artifact_generation(artifact_generation)
+        with self._lock:
+            try:
+                publication = self._artifact_publications[
+                    (run_id, artifact_id, artifact_generation)
+                ]
+            except KeyError:
+                return None
+            summary = _in_memory_artifact_publication_summary(
+                publication,
+                runs=self._runs,
+                bindings=self._run_data_bindings,
+                data_registry_repository=self._data_registry_repository,
+                result_states=self._result_states,
+            )
+            if (
+                summary.project_id != project_id
+                or summary.artifact_id != artifact_id
+                or summary.artifact_generation != artifact_generation
+            ):
+                return None
+            binding = self._run_experiment_bindings.get(run_id)
+            return {
+                "result": _publication_trace_row(summary),
+                "experiment_revision_id": (
+                    None if binding is None else binding.experiment_revision_id
+                ),
+                "payload_digest": None if binding is None else binding.payload_digest,
+            }
+
     def consume_validated_input_snapshot(
         self,
         snapshot_id: str,
@@ -855,7 +1022,10 @@ class InMemoryRunRepository:
         event: RunEventDraft,
         requested_by_user_id: str | None = None,
         security_audit: SecurityAuditEvent | None = None,
+        peri_authorization: PeriRunAuthorization | None = None,
     ) -> ValidatedSnapshotRunCreation:
+        if peri_authorization is not None:
+            raise AuthoringRejected(CONNECTION_NOT_READY)
         with self._lock:
             snapshot = _validated_snapshot_copy(
                 self._validated_input_snapshots[snapshot_id]
@@ -872,6 +1042,13 @@ class InMemoryRunRepository:
             if snapshot_reference_binding is not None:
                 snapshot_reference_binding = _reference_binding_copy(
                     snapshot_reference_binding
+                )
+            snapshot_experiment_binding = self._snapshot_experiment_bindings.get(
+                snapshot_id
+            )
+            if snapshot_experiment_binding is not None:
+                snapshot_experiment_binding = _experiment_binding_copy(
+                    snapshot_experiment_binding
                 )
             if snapshot.workflow_id != workflow_id:
                 raise KeyError(snapshot_id)
@@ -905,6 +1082,13 @@ class InMemoryRunRepository:
                         run_reference_binding = _reference_binding_copy(
                             run_reference_binding
                         )
+                    run_experiment_binding = self._run_experiment_bindings.get(
+                        current.run_id
+                    )
+                    if run_experiment_binding is not None:
+                        run_experiment_binding = _experiment_binding_copy(
+                            run_experiment_binding
+                        )
                 except (KeyError, ValueError) as exc:
                     raise ValidatedSnapshotReplayConflictError(
                         "validated snapshot replay binding evidence is invalid"
@@ -913,6 +1097,7 @@ class InMemoryRunRepository:
                     run_binding != snapshot_binding
                     or run_input_binding != snapshot_input_binding
                     or run_reference_binding != snapshot_reference_binding
+                    or run_experiment_binding != snapshot_experiment_binding
                 ):
                     raise ValidatedSnapshotReplayConflictError(
                         "validated snapshot replay binding evidence differs"
@@ -955,6 +1140,10 @@ class InMemoryRunRepository:
             if snapshot_reference_binding is not None:
                 self._run_reference_bindings[record.run_id] = _reference_binding_copy(
                     snapshot_reference_binding
+                )
+            if snapshot_experiment_binding is not None:
+                self._run_experiment_bindings[record.run_id] = _experiment_binding_copy(
+                    snapshot_experiment_binding
                 )
             self._events[record.run_id] = [created_event]
             self._logs[record.run_id] = {}
@@ -1134,7 +1323,10 @@ class InMemoryRunRepository:
         expected_status: RunStatus,
         event: RunEventDraft,
         security_audit: SecurityAuditEvent | None = None,
+        peri_authorization: PeriRunAuthorization | None = None,
     ) -> RunEvent:
+        if peri_authorization is not None:
+            raise AuthoringRejected(CONNECTION_NOT_READY)
         with self._lock:
             current = self._runs[record.run_id]
             if current.status is not expected_status:
@@ -2142,7 +2334,10 @@ class InMemoryRunRepository:
         reason: str,
         event: RunEventDraft,
         security_audit: SecurityAuditEvent | None = None,
+        peri_authorization: PeriRunAuthorization | None = None,
     ) -> RunExecutionCancellationRequest:
+        if peri_authorization is not None:
+            raise AuthoringRejected(CONNECTION_NOT_READY)
         with self._lock:
             current = self._runs[run_id]
             assignment = self._execution_assignments[run_id]
@@ -2822,6 +3017,46 @@ def _artifact_publication_matches(
     )
 
 
+def _trace_stamp(value: datetime) -> str:
+    text_value = value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if text_value.endswith(".000000+00:00"):
+        text_value = text_value.replace(".000000+00:00", "+00:00")
+    return text_value.replace("+00:00", "Z")
+
+
+def _publication_trace_row(summary: ArtifactPublicationSummary) -> dict[str, Any]:
+    """One published trace row. The samples are the run's input scope."""
+
+    binding = summary.run_sample_binding
+    return {
+        "run_id": summary.run_id,
+        "provenance": binding.provenance.value,
+        "publication_evidence": "present",
+        "artifact_association_kind": "run_input_scope",
+        "workflow_id": summary.workflow_id,
+        "artifact_id": summary.artifact_id,
+        "output_type": summary.output_type,
+        "artifact_generation": summary.artifact_generation,
+        "artifact_revision": summary.artifact_revision,
+        "published_at": _trace_stamp(summary.published_at),
+        "current_artifact_generation": summary.current_artifact_generation,
+        "generation_status": summary.generation_status,
+        "run_sample_binding": {
+            "binding_mode": binding.binding_mode.value,
+            "provenance": binding.provenance.value,
+            "associated_run_samples": [
+                {
+                    "sample_id": sample.sample_id,
+                    "sample_revision_id": sample.sample_revision_id,
+                    "revision_number": sample.revision_number,
+                    "ordinal": sample.ordinal,
+                }
+                for sample in binding.associated_run_samples
+            ],
+        },
+    }
+
+
 def canonical_decimal_text(value: Decimal) -> str:
     """Serialize a bounded Decimal without SQLite numeric affinity."""
     if not isinstance(value, Decimal) or not value.is_finite():
@@ -3057,6 +3292,14 @@ def _reference_binding_copy(
 ) -> ReferenceProfileRevisionBinding:
     if not isinstance(binding, ReferenceProfileRevisionBinding):
         raise ValueError("binding must be a ReferenceProfileRevisionBinding")
+    return replace(binding)
+
+
+def _experiment_binding_copy(
+    binding: ExperimentSnapshotBinding,
+) -> ExperimentSnapshotBinding:
+    if not isinstance(binding, ExperimentSnapshotBinding):
+        raise ValueError("binding must be an ExperimentSnapshotBinding")
     return replace(binding)
 
 

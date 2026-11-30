@@ -230,9 +230,16 @@ def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
         if path.startswith("/api/v1/")
     ]
 
-    assert route_handlers
+    # Preview checks the SQLite connection and target. Confirm also writes via
+    # the synchronous run services.
+    peri_run_action_paths = {
+        "/api/v1/agent/authoring-sessions/{sid}/run-actions/preview",
+        "/api/v1/agent/authoring-sessions/{sid}/run-actions/confirm",
+    }
+    assert peri_run_action_paths <= {path for path, _ in route_handlers}
     for path, endpoint in route_handlers:
         if path in {
+            *peri_run_action_paths,
             "/api/v1/workflows",
             "/api/v1/workflows/{workflow_id}",
             "/api/v1/workflows/{workflow_id}/reference-profiles",
@@ -243,6 +250,10 @@ def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
             "/api/v1/runs/{run_id}/cancel",
             "/api/v1/runs/{run_id}/qc-metrics",
             "/api/v1/runs/{run_id}/artifacts/{artifact_id}/download",
+            "/api/v1/runs/{run_id}/browser-session",
+            "/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/derivative",
+            "/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/region-summary/{generation}/{revision}",
+            "/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/bytes/{generation}/{file_token}",
             "/api/v1/artifact-publications",
             "/api/v1/artifact-publications/{run_id}/{artifact_id}",
             "/api/v1/auth/login",
@@ -253,6 +264,21 @@ def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
             "/api/v1/auth/accounts/{user_id}/status",
             "/api/v1/auth/accounts/{user_id}/password",
             "/api/v1/auth/accounts/{user_id}/sessions/revoke",
+            "/api/v1/projects",
+            "/api/v1/projects/{project_id}/samples",
+            "/api/v1/projects/{project_id}/input-revisions",
+            "/api/v1/agent/authoring-sessions",
+            "/api/v1/agent/authoring-sessions/{sid}",
+            "/api/v1/agent/authoring-sessions/{sid}/receipts",
+            "/api/v1/agent/authoring-sessions/{sid}/draft",
+            "/api/v1/agent/authoring-sessions/{sid}/connection",
+            "/api/v1/agent/authoring-sessions/{sid}/turns",
+            "/api/v1/agent/authoring-sessions/{sid}/turns/{turn_id}",
+            "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/adopt",
+            "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/reject",
+            "/api/v1/agent/authoring-sessions/{sid}/validate",
+            # Blocking catalog, run, publication, and QC reads, same as artifact detail.
+            "/api/v1/agent/projects/{project_id}/artifact-publications/{run_id}/{artifact_id}/context",
         }:
             assert not inspect.iscoroutinefunction(endpoint), endpoint
         else:

@@ -17,7 +17,7 @@ from encode_pipeline.platform.adapters import (
 )
 
 
-SCHEMA_VERSION = "2.0.0"
+SCHEMA_VERSION = "3.2.0"
 MAX_CORES = 1024
 _SCHEMA_ID_ROOT = (
     "https://encode-pipeline.org/schemas/encode-style-chipseq-cuttag-atac-mnase"
@@ -92,9 +92,9 @@ def _config_schema() -> dict[str, object]:
     qc_properties = {
         key: _boolean_or_string_schema(default=default)
         for key, default in (
-            # Authoring remains executable legacy until B/C lands. Legacy
-            # qc.blacklist_filter=true keeps the historical copies behavior.
-            ("blacklist_filter", True),
+            # Canonical blacklist filtering defaults to analysis; the legacy
+            # qc.blacklist_filter alias is accepted by the backend but is not
+            # injected by the authoring form.
             ("frip", True),
             ("library_complexity", True),
             ("nrf_pbc", True),
@@ -106,6 +106,12 @@ def _config_schema() -> dict[str, object]:
             ("picard_metrics", False),
             ("tss_enrichment", False),
         )
+    }
+    qc_properties["cross_correlation_target_type"] = {
+        "type": "string",
+        "enum": ["auto", "tf", "histone"],
+        "default": "auto",
+        "description": "Run-wide ChIP target override; non-ChIP remains diagnostic.",
     }
     schema: dict[str, object] = {
         "$schema": JSON_SCHEMA_DIALECT,
@@ -132,44 +138,45 @@ def _config_schema() -> dict[str, object]:
                 "enum": ["1.0.0", "2.0.0"],
                 "default": "1.0.0",
                 "description": (
-                    "Canonical config compatibility version. Omitted legacy "
-                    "YAML configs resolve to 1.0.0."
+                    "Canonical config compatibility version. An omitted "
+                    "version resolves to 1.0.0 and uses the same analysis path."
                 ),
-            },
-            "analysis_profile": {
-                "type": "string",
-                "enum": ["legacy", "updated"],
-                "default": "legacy",
-                "description": "Analysis policy bundle; legacy preserves existing outputs.",
             },
             "blacklist_mode": {
                 "type": "string",
                 "enum": ["off", "copies", "analysis"],
-                "default": "copies",
+                "default": "analysis",
                 "description": (
-                    "off=raw; copies=QC copies; analysis=filtered analysis "
-                    "branch (analysis_profile=updated only)."
+                    "off=raw; copies=QC copies; analysis=filtered analysis branch."
                 ),
             },
             "organelle_mode": {
                 "type": "string",
                 "enum": ["auto", "exclude", "report", "keep"],
-                "default": "keep",
+                "default": "auto",
             },
             "duplicate_backend": {
                 "type": "string",
-                "enum": ["", "picard", "samtools"],
-                "default": "",
+                "enum": ["picard"],
+                "default": "picard",
+                "description": (
+                    "Picard MarkDuplicates is the only duplicate marker. "
+                    "It marks duplicates and writes metrics."
+                ),
             },
             "duplicate_analysis": {
                 "type": "string",
-                "enum": ["exclude", "retain"],
-                "default": "exclude",
+                "enum": ["auto", "exclude", "retain"],
+                "default": "auto",
             },
             "control_mode": {
                 "type": "string",
-                "enum": ["matched", "pooled", "auto"],
-                "default": "pooled",
+                "enum": ["matched"],
+                "default": "matched",
+                "description": (
+                    "FASTQ controls are matched per biological replicate. "
+                    "Experiment-level pooling is a separate output."
+                ),
             },
             "reference_mode": {
                 "type": "string",
@@ -184,10 +191,11 @@ def _config_schema() -> dict[str, object]:
             "fragment_cpm": {
                 "type": "string",
                 "enum": ["off", "auto", "on"],
-                "default": "off",
+                "default": "auto",
                 "description": (
-                    "Additive fragment-level CPM track for updated runs; "
-                    "updated default is auto, legacy requires off."
+                    "Additive fragment-level CPM track. auto emits it for "
+                    "ATAC-seq, MNase-seq, and known histone CUT&Tag. "
+                    "ChIP-seq stays read-level. off disables the extra track."
                 ),
             },
             "tss_fragment_profile": {
@@ -197,11 +205,6 @@ def _config_schema() -> dict[str, object]:
                     "Opt-in fragment-occupancy TSS profile; requires "
                     "fragment_cpm != off and a GTF."
                 ),
-            },
-            "remove_dup": {
-                "type": "string",
-                "enum": ["auto", "yes", "no"],
-                "default": "auto",
             },
             "trim": _boolean_or_string_schema(default=True),
             "extend_reads": {

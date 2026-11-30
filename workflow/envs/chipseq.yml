@@ -9,7 +9,7 @@ dependencies:
   - openjdk >=17,<18
 
   # --- core pipeline tools ---
-  - fastqc >=0.12,<1
+  - fastqc ==0.13.0
   - trim-galore >=0.6,<1
   - cutadapt >=4.0,<5
   - bowtie2 >=2.5,<3

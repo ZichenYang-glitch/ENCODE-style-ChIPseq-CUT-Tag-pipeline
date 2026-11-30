@@ -21,7 +21,51 @@ from encode_pipeline.services.authentication import (
     new_session_record,
     new_session_secrets,
 )
+from encode_pipeline.services.browser_tracks import BrowserTrackService
 from encode_pipeline.services.run_repositories import RunEventDraft
+
+
+async def _application_response(app, request: httpx.Request) -> httpx.Response:
+    """Read the status and body the ASGI app actually produced."""
+
+    body_parts: list[bytes] = []
+    status_code = 500
+    headers: list[tuple[bytes, bytes]] = []
+
+    async def receive() -> dict[str, object]:
+        if receive.sent:
+            return {"type": "http.disconnect"}
+        receive.sent = True
+        return {"type": "http.request", "body": request.content, "more_body": False}
+
+    receive.sent = False
+
+    async def send(message: dict[str, object]) -> None:
+        nonlocal status_code, headers
+        if message["type"] == "http.response.start":
+            status_code = int(message["status"])
+            headers = list(message.get("headers", []))
+        elif message["type"] == "http.response.body":
+            body_parts.append(message.get("body", b""))
+
+    await app(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": request.method,
+            "headers": [(key.lower(), value) for key, value in request.headers.raw],
+            "scheme": request.url.scheme,
+            "path": request.url.path,
+            "raw_path": request.url.raw_path.split(b"?")[0],
+            "query_string": request.url.query,
+            "server": (request.url.host, request.url.port or 80),
+            "client": ("127.0.0.1", 123),
+        },
+        receive,
+        send,
+    )
+    return httpx.Response(status_code, headers=headers, content=b"".join(body_parts))
 
 
 WORKFLOW = "encode-style-chipseq-cuttag-atac-mnase"
@@ -80,8 +124,117 @@ FAULTS = {
         "get_artifact_publication",
     ),
     "listRunQcMetrics": ("run_service", "list_qc_metrics_page"),
+    "getRunBrowserSession": ("browser_track_service", "session"),
+    "prepareRunBrowserTrack": ("browser_track_service", "prepare"),
+    "summarizeRunBrowserTrackRegion": ("browser_track_service", "region_summary"),
+    "readRunBrowserTrackBytes": ("browser_track_service", "open_bytes"),
+    "headRunBrowserTrackBytes": ("browser_track_service", "open_bytes"),
+    "authoringListProjects": ("authoring_service", "list_projects"),
+    "authoringListProjectSamples": ("authoring_service", "list_samples"),
+    "authoringListProjectInputRevisions": (
+        "authoring_service",
+        "list_input_revisions",
+    ),
+    "authoringListSessions": ("authoring_service", "list_sessions"),
+    "authoringCreateSession": ("authoring_service", "create_session"),
+    "authoringGetSession": ("authoring_service", "get_session"),
+    "authoringListReceipts": ("authoring_service", "list_adoption_receipts"),
+    "authoringSaveDraft": ("authoring_service", "save_draft"),
+    "authoringOpenConnection": ("authoring_service", "open_connection"),
+    "authoringCloseConnection": ("authoring_service", "close_connection"),
+    "authoringCreateTurn": ("authoring_service", "start_turn"),
+    "authoringGetTurn": ("authoring_service", "get_turn"),
+    "authoringAdoptProposal": ("authoring_service", "adopt"),
+    "authoringRejectProposal": ("authoring_service", "reject"),
+    "authoringValidateDraft": ("authoring_service", "validate"),
+    "catalogListRegisteredResults": (
+        "registered_result_service",
+        "list_current",
+    ),
+    "catalogListRegisteredResultRevisions": (
+        "registered_result_service",
+        "list_revisions",
+    ),
+    "catalogGetRegisteredResultRevision": (
+        "registered_result_service",
+        "get_revision",
+    ),
+    "catalogDownloadRegisteredResultRevision": (
+        "registered_result_service",
+        "prepare_download",
+    ),
+    "catalogRegisterRegisteredResult": (
+        "registered_result_service",
+        "register",
+    ),
+    "catalogReviseRegisteredResult": (
+        "registered_result_service",
+        "revise",
+    ),
+    "catalogArchiveRegisteredResult": (
+        "registered_result_service",
+        "archive",
+    ),
+    "catalogListExperiments": ("experiment_catalog_service", "list_experiments"),
+    "catalogListSamples": ("experiment_catalog_service", "list_samples"),
+    "catalogListSampleRevisions": (
+        "experiment_catalog_service",
+        "list_sample_revisions",
+    ),
+    "catalogGetSampleRevision": ("experiment_catalog_service", "get_sample_revision"),
+    "catalogListExperimentRevisions": (
+        "experiment_catalog_service",
+        "list_experiment_revisions",
+    ),
+    "catalogGetExperimentRevision": (
+        "experiment_catalog_service",
+        "get_experiment_revision",
+    ),
+    "catalogListTerms": ("experiment_catalog_service", "list_terms"),
+    "catalogGetTerm": ("experiment_catalog_service", "get_term"),
+    "catalogCreateTerm": ("experiment_catalog_service", "create_term"),
+    "catalogReviseTerm": ("experiment_catalog_service", "revise_term"),
+    "catalogArchiveTerm": ("experiment_catalog_service", "archive_term"),
+    "catalogCreateExperiment": ("experiment_catalog_service", "create_experiment"),
+    "catalogReviseExperiment": ("experiment_catalog_service", "revise_experiment"),
+    "catalogArchiveExperiment": ("experiment_catalog_service", "archive_experiment"),
+    "catalogReviseSampleCatalog": (
+        "experiment_catalog_service",
+        "revise_sample_catalog",
+    ),
+    "catalogListSampleRevisionRunResults": (
+        "experiment_catalog_service",
+        "list_sample_run_results",
+    ),
+    "catalogListExperimentRevisionRunResults": (
+        "experiment_catalog_service",
+        "list_experiment_run_results",
+    ),
+    "catalogRegisterProposal": (
+        "experiment_catalog_service",
+        "register_proposal",
+    ),
+    "catalogGetProposal": ("experiment_catalog_service", "get_proposal"),
+    "catalogPreviewProposal": (
+        "experiment_catalog_service",
+        "preview_proposal",
+    ),
+    "catalogAdoptProposal": ("experiment_catalog_service", "adopt_proposal"),
+    "catalogListAdoptionReceipts": (
+        "experiment_catalog_service",
+        "list_adoption_receipts",
+    ),
+    "catalogGetArtifactPublicationExperimentTrace": (
+        "experiment_catalog_service",
+        "get_publication_experiment_trace",
+    ),
+    "readPublishedResultContext": (
+        "artifact_publication_service",
+        "get_artifact_publication",
+    ),
 }
 SPECIAL_MODELS = {
+    "readPublishedResultContext": "PublishedResultContextErrorResponse",
     "createRun": "RunResponse",
     "listRuns": "RunHistoryResponse",
     "listRunArtifacts": "RunArtifactsResponse",
@@ -90,6 +243,12 @@ SPECIAL_MODELS = {
     "listArtifactPublications": "ArtifactPublicationListResponse",
     "getArtifactPublication": "ArtifactPublicationDetailResponse",
     "listRunQcMetrics": "RunQcMetricsResponse",
+    "getRunBrowserSession": "BrowserErrorResponse",
+    "prepareRunBrowserTrack": "BrowserErrorResponse",
+    "summarizeRunBrowserTrackRegion": "BrowserErrorResponse",
+    "readRunBrowserTrackBytes": "BrowserErrorResponse",
+    "headRunBrowserTrackBytes": "BrowserErrorResponse",
+    "authoringValidateDraft": "AuthoringValidationResponse",
 }
 
 
@@ -114,6 +273,12 @@ def error_api(tmp_path):
     )
     admin_tokens = app.state.test_auth_tokens
     member_tokens = (secrets.session_token, secrets.csrf_token)
+    app.state.browser_track_service = BrowserTrackService(
+        run_service=app.state.run_service,
+        download_service=app.state.artifact_download_service,
+        workspace_root=app.state.workspace_root,
+        reference_profile_service=app.state.reference_profile_service,
+    )
     now = datetime.now(timezone.utc)
     record = RunRecord(
         run_id=RUN,
@@ -144,7 +309,24 @@ def error_api(tmp_path):
     async def request(operation):
         method, path, _ = operations[operation]
         path = path.format(
-            workflow_id=WORKFLOW, run_id=RUN, user_id=USER, artifact_id="artifact-test"
+            workflow_id=WORKFLOW,
+            run_id=RUN,
+            user_id=USER,
+            artifact_id="artifact-test",
+            generation=GENERATION,
+            revision=REVISION,
+            file_token=REVISION,
+            project_id="prj_" + "1" * 32,
+            sample_id="smp_" + "1" * 32,
+            sample_revision_id="smpr_" + "1" * 32,
+            experiment_id="exp_" + "1" * 32,
+            experiment_revision_id="expr_" + "1" * 32,
+            term_id="term_" + "1" * 32,
+            sid="aas_" + "ab" * 16,
+            turn_id="atr_" + "cd" * 16,
+            proposal_id="prop_" + "ef" * 16,
+            result_id="rreg_" + "2" * 32,
+            result_revision_id="rrev_" + "3" * 32,
         )
         payloads = {
             "login": {"username": "test-admin", "password": "private-payload-marker"},
@@ -158,27 +340,125 @@ def error_api(tmp_path):
             "validateWorkflow": {"config": {}},
             "chatWithWorkflowAgent": {"message": "private-payload-marker"},
             "createRun": {"snapshot_id": "vsnap_" + "0" * 32},
+            "prepareRunBrowserTrack": {
+                "generation": GENERATION,
+                "revision": REVISION,
+            },
+            "authoringCreateSession": {
+                "project_id": "prj_" + "1" * 32,
+                "workflow_id": WORKFLOW,
+            },
+            "authoringSaveDraft": {"expected_revision": 0, "config": {}},
+            "authoringCreateTurn": {
+                "client_turn_id": "turn-1",
+                "expected_revision": 0,
+                "question": {
+                    "intent": "suggest",
+                    "field_tokens": ["config.threads"],
+                    "preferences": [],
+                },
+            },
+            "authoringAdoptProposal": {
+                "expected_revision": 0,
+                "proposal_digest": "a" * 64,
+            },
+            "authoringRejectProposal": {"proposal_digest": "b" * 64},
+            "authoringValidateDraft": {"expected_revision": 0},
+            "catalogRegisterRegisteredResult": {
+                "stable_key": "contract-result",
+                "display_name": "Contract result",
+                "format": "tsv",
+                "origin": {
+                    "kind": "external",
+                    "source": {"status": "unknown"},
+                },
+                "method": {"status": "unknown"},
+                "reference": {"status": "unknown"},
+                "pool_relative_path": "external/contract.tsv",
+            },
+            "catalogReviseRegisteredResult": {"expected_revision_number": 1},
+            "catalogArchiveRegisteredResult": {"expected_revision_number": 1},
+            "catalogCreateTerm": {"term_type": "tag", "display_name": "tag"},
+            "catalogReviseTerm": {
+                "expected_revision_number": 1,
+                "change_kind": "editorial",
+                "display_name": "tag",
+            },
+            "catalogArchiveTerm": {"expected_revision_number": 1},
+            "catalogCreateExperiment": {
+                "stable_key": "exp",
+                "display_name": "exp",
+                "assay": {},
+                "target": {},
+                "batch": {},
+                "samples": [],
+            },
+            "catalogReviseExperiment": {
+                "expected_revision_number": 1,
+                "display_name": "exp",
+                "assay": {},
+                "target": {},
+                "batch": {},
+                "samples": [],
+            },
+            "catalogArchiveExperiment": {"expected_revision_number": 1},
+            "catalogReviseSampleCatalog": {
+                "expected_revision_number": 1,
+                "catalog": None,
+            },
+            "catalogRegisterProposal": {
+                "source": "offline_suggestion",
+                "items": [{"item_id": "item_1", "target_kind": "experiment"}],
+            },
+            "catalogPreviewProposal": {"selected_item_ids": ["item_1"]},
+            "catalogAdoptProposal": {
+                "preview_digest": "a" * 64,
+                "selected_item_ids": ["item_1"],
+                "expected_revisions": {"exp_" + "1" * 32: 1},
+            },
         }
         params = {}
         if operation in {
             "getRunArtifact",
             "downloadRunArtifact",
             "getArtifactPublication",
+            "catalogGetArtifactPublicationExperimentTrace",
+            "readPublishedResultContext",
         }:
             params["generation"] = GENERATION
         if operation == "downloadRunArtifact":
             params["revision"] = REVISION
+        if operation == "summarizeRunBrowserTrackRegion":
+            params.update(chrom="chr1", start=0, end=1)
         app.state.test_auth_tokens = (
             member_tokens if "terminal_email_preference" in operation else admin_tokens
         )
+        headers = {}
+        if operation.startswith("catalog") and method.lower() == "post":
+            headers["Idempotency-Key"] = "contract-fault"
         async with seeded_auth_async_client(
             app,
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url="http://testserver",
         ) as client:
-            response = await client.request(
-                method, path, json=payloads.get(operation), params=params
-            )
+            if method.lower() == "head":
+                # httpx drops HEAD bodies. Keep the JSON envelope the app emitted.
+                prepared = client.build_request(
+                    method,
+                    path,
+                    json=payloads.get(operation),
+                    params=params,
+                    headers=headers,
+                )
+                response = await _application_response(app, prepared)
+            else:
+                response = await client.request(
+                    method,
+                    path,
+                    json=payloads.get(operation),
+                    params=params,
+                    headers=headers,
+                )
         responses.append(
             {
                 "operation": operation,
@@ -211,21 +491,25 @@ def assert_declared_response(api, operation, response, *, explicit=False):
     assert response.status_code == 500
     body = response.json()
     assert body["ok"] is False
-    assert body["issues"][0]["code"] == (
-        "RUN_REFERENCE_EVIDENCE_INVALID" if explicit else "INTERNAL_SERVER_ERROR"
-    )
     for marker in (*PRIVATE, "private-payload-marker", "Traceback"):
         assert marker not in response.text
-    assert body["issues"][0].get("technical_message") is None
-    # Assert null/omission and exact envelope keys independently of permissive models.
-    if explicit or operation == "createRun":
-        assert set(body) == {"ok", "run", "issues"} and body["run"] is None
-    elif operation not in SPECIAL_MODELS:
-        assert set(body) == {"ok", "workflow_id", "value", "snapshot", "issues"}
-        assert body["value"] is None and body["snapshot"] is None
-        assert body["workflow_id"] == (
-            WORKFLOW if "{workflow_id}" in api.operations[operation][1] else None
+    if operation == "readPublishedResultContext":
+        assert body["code"] == "INTERNAL_SERVER_ERROR"
+        assert set(body) == {"ok", "code", "message"}
+    else:
+        assert body["issues"][0]["code"] == (
+            "RUN_REFERENCE_EVIDENCE_INVALID" if explicit else "INTERNAL_SERVER_ERROR"
         )
+        assert body["issues"][0].get("technical_message") is None
+        # Assert null/omission and exact envelope keys independently of permissive models.
+        if explicit or operation == "createRun":
+            assert set(body) == {"ok", "run", "issues"} and body["run"] is None
+        elif operation not in SPECIAL_MODELS:
+            assert set(body) == {"ok", "workflow_id", "value", "snapshot", "issues"}
+            assert body["value"] is None and body["snapshot"] is None
+            assert body["workflow_id"] == (
+                WORKFLOW if "{workflow_id}" in api.operations[operation][1] else None
+            )
     declared = api.operations[operation][2]["responses"].get("500")
     assert declared is not None, f"{operation}: actual 500 has no declaration"
     schema = declared["content"]["application/json"]["schema"]

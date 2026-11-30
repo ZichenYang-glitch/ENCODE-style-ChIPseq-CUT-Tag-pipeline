@@ -19,6 +19,7 @@ import {
 import { Button } from '../../components/Button';
 import { ApiError } from '../../api/fetcher';
 import { ArtifactInspector } from './ArtifactInspector';
+import { ViewerHost } from './ViewerHost';
 import { ArtifactList } from './ArtifactList';
 import {
   flattenArtifactPages,
@@ -129,6 +130,7 @@ export function ArtifactBrowser({
   const [staleGeneration, setStaleGeneration] = useState<string | null>(null);
   const staleRunId = useRef<string | null>(null);
   const [statusRefreshFailed, setStatusRefreshFailed] = useState(false);
+  const [browserOpen, setBrowserOpen] = useState(false);
   const automaticRefreshGeneration = useRef<string | null>(null);
   const generationIsStale =
     generation !== null &&
@@ -371,7 +373,11 @@ export function ArtifactBrowser({
             {artifacts.length} loaded{outcome.count >= artifacts.length ? ` of ${outcome.count}` : ''}
           </p>
         </div>
+        <Button variant="secondary" onClick={() => setBrowserOpen((open) => !open)}>
+          {browserOpen ? 'Hide genome browser' : 'View tracks in genome browser'}
+        </Button>
       </div>
+      {browserOpen ? <ViewerHost runId={runId} /> : null}
 
       {listQuery.isError && hasCachedArtifacts && (
         <div

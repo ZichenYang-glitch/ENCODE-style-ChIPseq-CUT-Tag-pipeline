@@ -15,6 +15,7 @@ from encode_pipeline.config import errors
 from encode_pipeline.config import genome as genome_validation
 from encode_pipeline.config import mnase as mnase_validation
 from encode_pipeline.config import qc as qc_validation
+from encode_pipeline.config import reference_policy
 from encode_pipeline.config import reproducibility as reproducibility_validation
 from encode_pipeline.config import tools as tools_validation
 from encode_pipeline.config.coercion import coerce_int
@@ -112,175 +113,82 @@ def _validate_config_schema_version(config: dict) -> str:
     )
 
 
-def _validate_analysis_profile(config: dict, version: str) -> str:
-    default = "updated" if version == "2.0.0" else "legacy"
-    raw = config.get("analysis_profile", default)
-    return _choice(
-        raw,
-        name="analysis_profile",
-        allowed=defaults.ANALYSIS_PROFILES,
-    )
+def _reject_removed_config_keys(config: dict) -> None:
+    """Fail closed on selectors that used to choose a second analysis path.
 
-
-def _validate_blacklist_mode(
-    config: dict,
-    qc_raw: dict,
-    profile: str,
-) -> str:
-    """Resolve canonical blacklist_mode and keep qc.blacklist_filter consistent.
-
-    The legacy alias only expresses copies/off. In the analysis branch the
-    canonical key wins over the alias's off value so normalized configs remain
-    revalidatable; an explicit alias=true still conflicts because it requests
-    copies.
+    The keys are not ignored and are not rewritten into the single path.
+    Historical files can still be stored and viewed; they cannot execute.
     """
-    raw_mode = config.get("blacklist_mode")
-    alias_present = isinstance(qc_raw, dict) and "blacklist_filter" in qc_raw
-    alias_value = None
-    if alias_present:
-        alias_value = _strict_bool(
-            qc_raw["blacklist_filter"], name="qc.blacklist_filter"
-        )
-        mapped = "copies" if alias_value else "off"
-    else:
-        mapped = None
-
-    if raw_mode is None:
-        if profile == "legacy":
-            mode = "copies" if mapped is None else mapped
-        else:
-            # Explicit legacy alias true still means copies; absent alias is raw.
-            mode = "off" if mapped is None else mapped
-    else:
-        mode = _choice(
-            raw_mode,
-            name="blacklist_mode",
-            allowed=defaults.BLACKLIST_MODES,
-        )
-        if mapped is not None:
-            if mode == "analysis":
-                if alias_value is True:
-                    raise ValidationError(
-                        "config: blacklist_mode=analysis conflicts with "
-                        "qc.blacklist_filter=true (copies)."
-                    )
-            elif mode != mapped:
-                raise ValidationError(
-                    "config: blacklist_mode conflicts with qc.blacklist_filter. "
-                    "Use one canonical key or make them consistent."
-                )
-
-    if mode == "analysis" and profile != "updated":
+    if "analysis_profile" in config:
         raise ValidationError(
-            "config: blacklist_mode=analysis requires analysis_profile=updated."
+            "config: analysis_profile is not a configuration key. "
+            "This workflow has one analysis path. Remove analysis_profile. "
+            "Set duplicate_analysis to auto, exclude, or retain."
+        )
+    if "remove_dup" in config:
+        raise ValidationError(
+            "config: remove_dup is not a configuration key. "
+            "Set duplicate_analysis to auto, exclude, or retain. "
+            "auto excludes duplicates for ChIP-seq, ATAC-seq, and MNase-seq "
+            "and retains them for CUT&Tag, including broad peaks. "
+            "An explicit exclude or retain applies to the whole run."
         )
 
+
+def resolve_blacklist_mode(config: dict, qc_raw: dict | None = None) -> str:
+    """Compatibility wrapper for the shared pure resolver."""
+    return reference_policy.resolve_blacklist_mode(config, qc_raw)
+
+
+def _validate_blacklist_mode(config: dict, qc_raw: dict) -> str:
+    """Resolve blacklist mode and keep the legacy alias consistent."""
+    mode = resolve_blacklist_mode(config, qc_raw)
     if isinstance(qc_raw, dict):
         qc_raw["blacklist_filter"] = mode == "copies"
     return mode
 
 
-def _validate_duplicate_settings(config: dict, remove_dup: str, profile: str) -> str:
-    """Resolve duplicate_analysis without activating marking behavior in A1."""
-    raw = config.get("duplicate_analysis")
-    explicit = (
-        None
-        if raw is None
-        else _choice(
-            raw,
-            name="duplicate_analysis",
-            allowed=defaults.DUPLICATE_ANALYSIS_MODES,
-        )
+def _validate_duplicate_settings(config: dict) -> str:
+    """Keep auto unresolved so each sample can use its assay default.
+
+    An omitted key is auto. Explicit exclude or retain applies to the whole
+    run. CUT&Tag auto retains duplicates; ChIP-seq, ATAC-seq, and MNase-seq
+    auto excludes them. Peak mode does not change that choice.
+    """
+    return _choice(
+        config.get("duplicate_analysis", "auto"),
+        name="duplicate_analysis",
+        allowed=defaults.DUPLICATE_ANALYSIS_MODES,
     )
-    derived = "exclude" if remove_dup in ("auto", "yes") else "retain"
-
-    if profile == "legacy":
-        if explicit is None:
-            return derived
-        if explicit != derived:
-            raise ValidationError(
-                "config: duplicate_analysis conflicts with legacy remove_dup."
-            )
-        return explicit
-
-    # updated profile
-    if explicit is not None:
-        # Explicit canonical policy wins over remove_dup=auto. Explicit yes/no
-        # must still agree with the legacy alias.
-        if remove_dup == "yes" and explicit != "exclude":
-            raise ValidationError(
-                "config: remove_dup=yes conflicts with duplicate_analysis=retain."
-            )
-        if remove_dup == "no" and explicit != "retain":
-            raise ValidationError(
-                "config: remove_dup=no conflicts with duplicate_analysis=exclude."
-            )
-        return explicit
-    if remove_dup == "no":
-        raise ValidationError(
-            "config: analysis_profile=updated with remove_dup=no requires "
-            "an explicit duplicate_analysis=retain or exclude."
-        )
-    return "exclude"
 
 
-def _validate_advanced_modes(config: dict, profile: str) -> dict:
-    """Parse A2/E1/E2 keys without activating their runtime behavior."""
-    organelle_default = "keep" if profile == "legacy" else "auto"
+def _validate_advanced_modes(config: dict) -> dict:
+    """Normalize the single-path organelle, control, and fragment settings."""
     organelle_mode = _choice(
-        config.get("organelle_mode", organelle_default),
+        config.get("organelle_mode", "auto"),
         name="organelle_mode",
         allowed=defaults.ORGANELLE_MODES,
     )
-    if profile == "legacy" and organelle_mode != "keep":
-        raise ValidationError(
-            "config: analysis_profile=legacy does not support organelle_mode "
-            f"{organelle_mode!r}; use keep."
-        )
 
-    control_default = "pooled" if profile == "legacy" else "matched"
     control_mode = _choice(
-        config.get("control_mode", control_default),
+        config.get("control_mode", "matched"),
         name="control_mode",
         allowed=defaults.CONTROL_MODES,
     )
-    if profile == "legacy" and control_mode != "pooled":
-        raise ValidationError(
-            "config: analysis_profile=legacy does not support control_mode "
-            f"{control_mode!r}; use pooled."
-        )
-
-    backend_default = "" if profile == "legacy" else "picard"
     duplicate_backend = _choice(
-        config.get("duplicate_backend", backend_default),
+        config.get("duplicate_backend", "picard"),
         name="duplicate_backend",
         allowed=defaults.DUPLICATE_BACKENDS,
     )
-    if profile == "legacy" and duplicate_backend != "":
-        raise ValidationError(
-            "config: analysis_profile=legacy preserves the original backend "
-            "dispatch; duplicate_backend must be empty."
-        )
-
-    fragment_default = "off" if profile == "legacy" else "auto"
     fragment_cpm = _choice(
-        config.get("fragment_cpm", fragment_default),
+        config.get("fragment_cpm", "auto"),
         name="fragment_cpm",
         allowed=defaults.FRAGMENT_CPM_MODES,
     )
-    if profile == "legacy" and fragment_cpm != "off":
-        raise ValidationError(
-            "config: analysis_profile=legacy does not support fragment_cpm; use off."
-        )
-
     tss_fragment_profile = _strict_bool(
         config.get("tss_fragment_profile", False),
         name="tss_fragment_profile",
     )
-    if profile == "legacy" and tss_fragment_profile:
-        raise ValidationError(
-            "config: analysis_profile=legacy does not support tss_fragment_profile."
-        )
     if tss_fragment_profile and fragment_cpm == "off":
         raise ValidationError(
             "config: tss_fragment_profile=true requires fragment_cpm != off."
@@ -309,15 +217,16 @@ def validate_execution_support(
     validated_config: dict,
     error_cls=ValidationError,
 ) -> None:
-    """Reject configs whose policies are parsed but not executable yet.
+    """Reject a normalized config that cannot execute on the single path.
 
-    ``validate_config`` is the pure parsing layer. Execution entry points
-    (CLI, adapter validation, workspace planning) call this gate so A1 does
-    not accept updated policies and then silently run legacy behavior.
+    ``validate_config`` is the parsing layer. Execution entry points call
+    this gate so a hand-built config cannot reintroduce a second path.
     """
-    profile = validated_config.get("analysis_profile")
-    if profile not in ("legacy", "updated"):
-        raise error_cls("config: analysis_profile is invalid")
+    if "analysis_profile" in validated_config or "remove_dup" in validated_config:
+        raise error_cls(
+            "config: analysis_profile and remove_dup cannot execute. "
+            "Remove them and set duplicate_analysis to auto, exclude, or retain."
+        )
 
     if validated_config.get("blacklist_mode") not in (
         "off",
@@ -325,37 +234,20 @@ def validate_execution_support(
         "analysis",
     ):
         raise error_cls("config: blacklist_mode is invalid")
-    if validated_config.get("blacklist_mode") == "analysis" and profile != "updated":
-        raise error_cls(
-            "config: blacklist_mode=analysis requires analysis_profile=updated."
-        )
-    if validated_config.get("duplicate_analysis") not in ("exclude", "retain"):
+    if validated_config.get("duplicate_analysis") not in ("auto", "exclude", "retain"):
         raise error_cls("config: duplicate_analysis is invalid")
     if validated_config.get("fragment_cpm") not in ("off", "auto", "on"):
         raise error_cls("config: fragment_cpm is invalid")
-    if validated_config.get("tss_fragment_profile") and profile == "legacy":
-        raise error_cls("config: legacy profile requires tss_fragment_profile=false.")
-
-    if profile == "legacy":
-        if validated_config.get("fragment_cpm") != "off":
-            raise error_cls("config: legacy profile requires fragment_cpm=off.")
-        if validated_config.get("organelle_mode") != "keep":
-            raise error_cls("config: legacy profile requires organelle_mode=keep.")
-        if validated_config.get("duplicate_backend"):
-            raise error_cls(
-                "config: legacy profile preserves the original duplicate dispatch; "
-                "duplicate_backend must be empty."
-            )
-        if validated_config.get("control_mode") != "pooled":
-            raise error_cls("config: legacy profile requires control_mode=pooled.")
-        return
-
-    # updated profile (B2 consumer closure)
     if validated_config.get("duplicate_backend") != "picard":
-        raise error_cls("config: updated profile requires duplicate_backend=picard.")
+        raise error_cls(
+            "config: duplicate_backend must be picard. "
+            "Duplicates are marked with Picard MarkDuplicates."
+        )
     if validated_config.get("control_mode") != "matched":
         raise error_cls(
-            "config: updated profile currently requires control_mode=matched."
+            "config: control_mode must be matched. FASTQ controls are consumed "
+            "from each control sample's analysis BAM. Experiment-level pooling "
+            "is a separate output and is not selected by control_mode."
         )
 
 
@@ -365,6 +257,12 @@ def validate_config(config: dict) -> dict:
     Returns a normalized dict with validated values.
     Raises ValidationError on invalid input.
     """
+    if "scientific_policy_revision" in config:
+        raise ValidationError(
+            "config: scientific_policy_revision is an internal workflow "
+            "identity and cannot be set by user configuration."
+        )
+    _reject_removed_config_keys(config)
     validated: dict = {}
 
     # samples — required, path must exist
@@ -402,22 +300,8 @@ def validate_config(config: dict) -> dict:
     )
     validated["binsize"] = binsize
 
-    # config_schema_version / analysis_profile — A1 compatibility surface
     validated["config_schema_version"] = _validate_config_schema_version(config)
-    validated["analysis_profile"] = _validate_analysis_profile(
-        config, validated["config_schema_version"]
-    )
-
-    # remove_dup — "auto", "yes", or "no"
-    remove_dup = str(config.get("remove_dup", "auto"))
-    if remove_dup not in defaults.REMOVE_DUP_KEYWORDS:
-        raise ValidationError(
-            f"config remove_dup must be auto, yes, or no, got {remove_dup!r}"
-        )
-    validated["remove_dup"] = remove_dup
-    validated["duplicate_analysis"] = _validate_duplicate_settings(
-        config, remove_dup, validated["analysis_profile"]
-    )
+    validated["duplicate_analysis"] = _validate_duplicate_settings(config)
 
     # trim — boolean or string boolean, normalize to string
     trim_raw = config.get("trim", True)
@@ -463,23 +347,19 @@ def validate_config(config: dict) -> dict:
     else:
         raise ValidationError(f"config multiqc must be true or false, got {mqc_raw!r}")
 
-    # genome_resources — optional, validate if present
-    validated["genome_resources"] = _validate_genome_resources(
-        config.get("genome_resources", {})
-    )
-
     # qc — optional QC switches (standard defaults true; heavier modules false)
     qc_raw = config.get("qc", {})
     qc_raw = dict(qc_raw) if isinstance(qc_raw, dict) else qc_raw
-    validated["blacklist_mode"] = _validate_blacklist_mode(
-        config,
-        qc_raw,
-        validated["analysis_profile"],
-    )
+    validated["blacklist_mode"] = _validate_blacklist_mode(config, qc_raw)
     validated["qc"] = _validate_qc_config(qc_raw)
 
-    # A2/E1/E2 keys are normalized in A1 but do not activate behavior.
-    validated.update(_validate_advanced_modes(config, validated["analysis_profile"]))
+    # genome_resources — optional, validate if present
+    validated["genome_resources"] = _validate_genome_resources(
+        config.get("genome_resources", {}),
+        blacklist_mode=validated["blacklist_mode"],
+    )
+
+    validated.update(_validate_advanced_modes(config))
 
     # replicate_analysis — optional replicate-aware outputs, default true
     replicate_analysis_raw = config.get("replicate_analysis", True)
@@ -497,91 +377,11 @@ def validate_config(config: dict) -> dict:
         config.get("tool_parameters", {})
     )
 
-    # chipseq_idr — optional ChIP-seq IDR, default false
-    chipseq_idr_raw = config.get("chipseq_idr", False)
-    if isinstance(chipseq_idr_raw, bool):
-        validated["chipseq_idr"] = chipseq_idr_raw
-    elif str(chipseq_idr_raw).lower() in ("true", "false"):
-        validated["chipseq_idr"] = str(chipseq_idr_raw).lower() == "true"
-    else:
-        raise ValidationError(
-            f"config chipseq_idr must be true or false, got {chipseq_idr_raw!r}"
+    validated.update(
+        reproducibility_validation.validate_idr_config(
+            config, validated["replicate_analysis"], error_cls=ValidationError
         )
-
-    # chipseq_idr requires replicate_analysis
-    if validated["chipseq_idr"] and not validated.get("replicate_analysis", True):
-        raise ValidationError(
-            "config: chipseq_idr=true requires replicate_analysis=true. "
-            "ChIP-seq IDR depends on replicate analysis biorep BAMs and pooled control BAMs."
-        )
-
-    # reproducibility — replicate-validated peak outputs
-    validated["reproducibility"] = _validate_reproducibility(
-        config.get("reproducibility", {}), validated
     )
-
-    # Determine whether ATAC IDR is enabled from validated reproducibility
-    repro = validated["reproducibility"]
-    repro_chipseq_narrow = bool(
-        repro.get("enabled", False)
-        and repro.get("idr", {}).get("chipseq_narrow") is True
-    )
-    if repro_chipseq_narrow:
-        validated["chipseq_idr"] = True
-        if not validated.get("replicate_analysis", True):
-            raise ValidationError(
-                "config: reproducibility.idr.chipseq_narrow=true requires "
-                "replicate_analysis=true."
-            )
-    atac_idr_enabled = repro.get("enabled", False) and repro.get("idr", {}).get(
-        "atac_narrow", False
-    )
-
-    # ATAC IDR requires replicate_analysis (ATAC narrow)
-    if atac_idr_enabled and not validated.get("replicate_analysis", True):
-        raise ValidationError(
-            "config: reproducibility.idr.atac_narrow=true requires replicate_analysis=true."
-        )
-
-    # Stage 64: determine whether CUT&Tag IDR is enabled
-    cuttag_idr_enabled = repro.get("enabled", False) and repro.get("idr", {}).get(
-        "cuttag_narrow", False
-    )
-
-    # CUT&Tag IDR requires replicate_analysis (Stage 64)
-    if cuttag_idr_enabled and not validated.get("replicate_analysis", True):
-        raise ValidationError(
-            "config: reproducibility.idr.cuttag_narrow=true requires replicate_analysis=true."
-        )
-
-    # Stage 65: determine whether broad IDR is enabled
-    broad_chipseq_idr_enabled = repro.get("enabled", False) and repro.get(
-        "idr", {}
-    ).get("chipseq_broad_experimental", False)
-    broad_cuttag_idr_enabled = repro.get("enabled", False) and repro.get("idr", {}).get(
-        "cuttag_broad_experimental", False
-    )
-
-    # Broad IDR requires replicate_analysis (Stage 65)
-    if (broad_chipseq_idr_enabled or broad_cuttag_idr_enabled) and not validated.get(
-        "replicate_analysis", True
-    ):
-        raise ValidationError(
-            "config: reproducibility.idr.chipseq_broad_experimental=true "
-            "or cuttag_broad_experimental=true requires replicate_analysis=true."
-        )
-
-    # idr settings validated when chipseq_idr or any IDR mode is enabled
-    if (
-        validated["chipseq_idr"]
-        or atac_idr_enabled
-        or cuttag_idr_enabled
-        or broad_chipseq_idr_enabled
-        or broad_cuttag_idr_enabled
-    ):
-        validated["idr"] = _validate_idr_settings(config.get("idr", {}))
-    else:
-        validated["idr"] = {"threshold": 0.05, "rank": "p.value", "seed": 42}
 
     # cuttag — optional CUT&Tag-specific config (Stage 7b)
     validated["cuttag"] = _validate_cuttag_config(config.get("cuttag", {}))
@@ -655,7 +455,18 @@ def validate_tss_annotation_resources(validated_config: dict, samples: list[dict
     )
 
 
-def _validate_genome_resources(resources: dict) -> dict:
+def validate_bowtie2_insert_bounds(validated_config: dict, samples: list[dict]):
+    """Validate Bowtie2 -I/--minins against per-sample resolved PE max_insert."""
+    return tools_validation.validate_bowtie2_insert_bounds(
+        validated_config,
+        samples,
+        error_cls=ValidationError,
+    )
+
+
+def _validate_genome_resources(
+    resources: dict, blacklist_mode: str = "analysis"
+) -> dict:
     """Validate genome_resources config block.
 
     Returns the resources dict unchanged if valid.
@@ -664,6 +475,7 @@ def _validate_genome_resources(resources: dict) -> dict:
     return genome_validation.validate_genome_resources(
         resources,
         error_cls=ValidationError,
+        blacklist_mode=blacklist_mode,
     )
 
 

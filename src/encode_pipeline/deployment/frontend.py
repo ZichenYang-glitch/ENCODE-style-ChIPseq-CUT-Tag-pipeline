@@ -36,12 +36,35 @@ _CONTENT_TYPES = {
     ".woff": "font/woff",
     ".woff2": "font/woff2",
 }
+# WashU retries a failed same-origin track read through
+# https://epigenome.wustl.edu/cors/<resource URL>. Workers do that fetch, so
+# the document violation event does not fire. The enforced connect-src blocks
+# the request, and the browser reports the blocked URL only to this origin.
+_CSP_REPORT_PATH = "csp-report"
+_CSP_REPORT_LIMIT = 8192
+_CONNECT_SRC = b"connect-src 'self'; report-uri /csp-report"
 _SECURITY_HEADERS = (
+    (b"content-security-policy", _CONNECT_SRC),
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
     (b"referrer-policy", b"no-referrer"),
     (b"x-content-type-options", b"nosniff"),
     (b"x-frame-options", b"DENY"),
 )
+_VIEWER_DOCUMENT = "viewer.html"
+
+
+def _security_headers(path: str) -> tuple[tuple[bytes, bytes], ...]:
+    """Keep the platform unframed. The viewer document may be framed by this origin."""
+
+    if path != _VIEWER_DOCUMENT:
+        return _SECURITY_HEADERS
+    policy = _CONNECT_SRC + b"; frame-ancestors 'self'"
+    return tuple(
+        (name, policy if name == b"content-security-policy" else value)
+        if name != b"x-frame-options"
+        else (name, b"SAMEORIGIN")
+        for name, value in _SECURITY_HEADERS
+    )
 
 
 class ManifestStaticApplication:
@@ -60,6 +83,9 @@ class ManifestStaticApplication:
         if scope["type"] != "http":
             return
         method = str(scope.get("method", "")).upper()
+        if method == "POST" and _request_asset_path(scope) == _CSP_REPORT_PATH:
+            await self._discard_csp_report(receive, send)
+            return
         if method not in {"GET", "HEAD"}:
             await self._plain(
                 send,
@@ -96,7 +122,7 @@ class ManifestStaticApplication:
                     "headers": (
                         (b"etag", etag),
                         (b"cache-control", _cache_control(requested)),
-                        *_SECURITY_HEADERS,
+                        *_security_headers(requested),
                     ),
                 }
             )
@@ -108,7 +134,7 @@ class ManifestStaticApplication:
             (b"content-length", str(len(content)).encode("ascii")),
             (b"cache-control", _cache_control(requested)),
             (b"etag", etag),
-            *_SECURITY_HEADERS,
+            *_security_headers(requested),
         )
         await send({"type": "http.response.start", "status": 200, "headers": headers})
         await send(
@@ -148,6 +174,32 @@ class ManifestStaticApplication:
             }
         )
 
+    async def _discard_csp_report(self, receive: Receive, send: Send) -> None:
+        """Drop a browser CSP report without echoing or retaining its body."""
+
+        remaining = _CSP_REPORT_LIMIT
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            body = message.get("body", b"")
+            if isinstance(body, (bytes, bytearray)):
+                remaining -= len(body)
+            if remaining < 0 or not message.get("more_body", False):
+                break
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 204,
+                "headers": (
+                    (b"content-length", b"0"),
+                    (b"cache-control", b"no-store"),
+                    *_SECURITY_HEADERS,
+                ),
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
 
 def _header(scope: Scope, name: bytes) -> bytes | None:
     for observed_name, value in scope.get("headers", ()):
@@ -185,10 +237,17 @@ def _spa_navigation(path: str, scope: Scope) -> bool:
     parts = path.split("/")
     if any(_SAFE_ROUTE_SEGMENT.fullmatch(part) is None for part in parts):
         return False
-    if parts == ["workflows"] or parts == ["runs"] or parts == ["artifacts"]:
+    if (
+        parts == ["catalog"]
+        or parts == ["workflows"]
+        or parts == ["runs"]
+        or parts == ["artifacts"]
+    ):
         return True
     if parts[0] == "workflows":
-        return len(parts) == 2 or (len(parts) == 3 and parts[2] == "new-run")
+        return len(parts) == 2 or (
+            len(parts) == 3 and parts[2] in {"new-run", "configuration-drafts"}
+        )
     if parts[0] == "runs":
         return len(parts) == 2
     if parts[0] == "artifacts":
@@ -205,7 +264,7 @@ def _content_type(path: str) -> str:
 def _cache_control(path: str) -> bytes:
     if path.startswith("assets/"):
         return b"public, max-age=31536000, immutable"
-    if path == "index.html":
+    if path in {"index.html", "viewer.html"}:
         return b"no-cache"
     return b"public, max-age=3600"
 
