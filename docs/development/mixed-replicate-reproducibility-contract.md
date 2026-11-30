@@ -64,7 +64,7 @@ flowchart LR
 | **1a. 配置与 IDR 开关归一化** | `src/encode_pipeline/config/defaults.py:80-94`、`src/encode_pipeline/config/reproducibility.py:17-270`、`src/encode_pipeline/config/validator.py:254-385` | `validate_idr_config()` 统一校验 `chipseq_idr` 与 `reproducibility.idr.chipseq_narrow` 别名及全部 5 个 IDR 开关的 `replicate_analysis=true` 前置条件；`reproducibility.enabled: false` 在 `reproducibility.py:139-140` 早退返回 `{"enabled": False}`。混合模式实现提交 `6fd73361`（[#276](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/276)）在早退前先校验 `mixed_replicate_policy`，并仅在 `per_group_fallback` 时写入归一化字典。 |
 | **1b. 样本、重复与对照校验** | `src/encode_pipeline/samples/loader.py:18-127`、`src/encode_pipeline/samples/replicates.py:89-272`、`src/encode_pipeline/samples/admission.py:490-557` | `replicates.py` 校验同组字段一致、`(biological_replicate, technical_replicate)` 唯一、组内对照“全有或全无”及同实验对照归属（注意 `replicates.py:115` 在 `len(rows) < 2` 时跳过组内与跨实验检查，而平台 `reference_mode=strict` 在 `admission.py:318-557` 对单行与多行均校验）；`use_control=true` 时拒绝外部 `control_bam`（`admission.py:490-497`）。 |
 | **1c. 平台适配器与 Authoring** | `src/encode_pipeline/adapters/encode.py:206-236,681-755,1185-1360`、`src/encode_pipeline/adapters/encode_authoring.py:20,228-243` | 共享 `idr_sample_flags_from_validated()`；文件模式透出原始错误，内联模式（`sanitize_errors=True`）脱敏为 `"Sample sheet is invalid."`。在基线 `0cd66375` 上 `encode_authoring.py`（`SCHEMA_VERSION` 见第 20 行）仅暴露 `replicate_analysis` 与 `chipseq_idr`；混合模式实现提交 `6fd73361` 扩展暴露 `reproducibility` 子块并保留历史字符串整数阈值兼容。 |
-| **2. 元数据分组与 DAG 规则** | `workflow/Snakefile:92-153,229-456,505`、`workflow/rules/metadata.smk:83-443`、`workflow/rules/replicates.smk:29-87`、`workflow/rules/targets.smk:870-956`、`workflow/rules/idr.smk`、`workflow/rules/idr_reproducibility.smk`、`workflow/rules/idr_paths.smk:50-155`、`workflow/rules/consensus.smk:25-164,369-635` | `replicates.smk` 先合并技术重复生成 `biorep<N>.final.bam` 与 `biorep<N>.control.final.bam`；`metadata.smk:150` 按 `len(bio_reps) == 2` 构建 IDR 实验组，`CONSENSUS_EXPERIMENTS`（`metadata.smk:403-418`）收录 `>= 2` 重复的 MACS3 组，`SEACR_CONSENSUS_EXPERIMENTS`（`metadata.smk:430-442`）独立收录 PE CUT&Tag `>= 2` 重复组。`targets.smk:925` 已按 `final_exps` 过滤。 |
+| **2. 元数据分组与 DAG 规则** | `workflow/Snakefile:92-153,229-456,505`、`workflow/rules/metadata.smk:83-443`、`workflow/rules/replicates.smk:29-87`、`workflow/rules/targets.smk:870-956`、`workflow/rules/idr.smk`、`workflow/rules/idr_reproducibility.smk`、`workflow/rules/idr_paths.smk:50-155`、`workflow/rules/consensus.smk:25-164,369-635` | `replicates.smk` 先合并技术重复生成 `biorep<N>.final.bam` 与 `biorep<N>.control.final.bam`；`metadata.smk:150-172` 按 `len(bioreps) == 2` 构建 IDR 实验组，`CONSENSUS_EXPERIMENTS`（`metadata.smk:403-418`）收录 `>= 2` 重复的 MACS3 组，`SEACR_CONSENSUS_EXPERIMENTS`（`metadata.smk:430-442`）独立收录 PE CUT&Tag `>= 2` 重复组。`targets.smk:925` 已按 `final_exps` 过滤。 |
 | **3. 清单与产物目录** | `workflow/rules/report.smk:231-248`、`scripts/make_manifest.py`、`src/encode_pipeline/manifest/make.py:1139-1650,1741-1830`、`src/encode_pipeline/artifacts/artifact-inventory.yaml`、`docs/architecture/artifact-inventory.yaml`、`docs/output-contract.md` | `result_manifest.tsv` 固定 10 列（`sample_id, experiment_id, assay, target, genome, output_type, method, path, status, qc_flag`）；`make.py:1759` 复用 `resolve_idr_sample_flags()`，`make.py:1564-1625` 按实验组差集过滤 MACS3 consensus final 并保留 SEACR final。`test/docs/test_output_contract.py` 与 `test/workflow/test_artifact_catalog_compatibility.py` 强制三份契约 1:1 同步。 |
 | **4. 产物提取、QC、WashU 与运行身份** | `src/encode_pipeline/services/artifact_extraction.py`、`src/encode_pipeline/adapters/encode_qc.py:36-41`、`src/encode_pipeline/adapters/browser/catalog.py:26-70,149-161`、`workflow/rules/analysis.smk:42-60`、`src/encode_pipeline/config/scientific_policy.py:25-32` | `extract_artifacts()` 查 `artifact-inventory.yaml` 落库 SQLite；IDR/consensus 汇总不进入 `RunQcMetric` 或 MultiQC；`workflow/Snakefile:505` 解析期执行 `_check_analysis_outdir_identity()` 校验 `.helixweave/analysis_identity.json`（rev 7, schema 3）与 `.helixweave/effective_config.json`，`rule analysis_identity_marker` 把两份载荷作为 `params` 纳入 Snakemake 变更判定。 |
 
@@ -77,7 +77,7 @@ flowchart LR
 | `cuttag` | `narrow` | MACS3 | PE / SE | `reproducibility.idr.cuttag_narrow`；受支持 opt-in | **适用（2 重复→IDR，3 重复→consensus）** | MACS3 内按组互斥：2 重复走 `final/...macs3.narrow.replicate_validated.idr.narrowPeak`，3 重复走 `final/...macs3.narrow.replicate_validated.consensus.narrowPeak`；不影响同组独立 SEACR 最终 BED。 |
 | `chipseq` | `broad` | MACS3 | PE / SE | `reproducibility.idr.chipseq_broad_experimental`；实验性 opt-in | **不纳入首版混合路由（维持严格 `n == 2` 规则）** | 开启实验性宽峰 IDR 时维持严格 2 重复；关闭时走 consensus 并提升 `final/...broadPeak`。 |
 | `cuttag` | `broad` | MACS3 | PE / SE | `reproducibility.idr.cuttag_broad_experimental`；实验性 opt-in | **不纳入首版混合路由（维持严格 `n == 2` 规则）** | 同上；不影响同组独立 SEACR 最终 BED。 |
-| `cuttag` | `narrow` / `broad` | SEACR | 仅 PE | **不支持 IDR** | **独立 caller 分支（consensus-only，必须满足 `min_replicates`）** | `cuttag.seacr.enabled: true` 时始终独立提升 `06_reproducibility/final/<exp>.cuttag.seacr.<mode>.replicate_validated.consensus.bed`，与同组 MACS3 最终峰合法并存。 |
+| `cuttag` | `narrow` / `broad` | SEACR | 仅 PE | **不支持 IDR** | **独立 caller 分支（consensus-only，必须满足 `min_replicates`）** | 启用重复分析、consensus 和 `cuttag.seacr.enabled` 时，合格实验组另行发布 `06_reproducibility/final/<exp>.cuttag.seacr.<mode>.replicate_validated.consensus.bed`。文件名中的 `<mode>` 来自 `cuttag.seacr.mode`（`stringent` 或 `relaxed`）。 |
 | `atac` / `mnase` | `broad` / `nucleosome` | — | — | 不适用（`atac/broad` 样本校验拒绝；`mnase` 无峰调用/IDR/consensus） | 不适用 | — |
 
 重复与对照不变量（已核对源码，混合模式保持不变）：
@@ -109,14 +109,14 @@ reproducibility:
 
 ### 3.2 已定契约条款（逐项规范）
 
-1. **配置前置条件（与样本重复数解耦，先于早退校验）**：
+1. **配置前置条件**：
    - `reproducibility.mixed_replicate_policy` 仅接受 `"strict"`（默认）或 `"per_group_fallback"`；非法值直接拒绝（`rc=1`）。
-   - 显式设为 `per_group_fallback` 时，无论样本表是纯 2 重复还是混合 2/3，配置校验层均在 `reproducibility.enabled: false` 早退之前强制要求：
+   - 禁用 reproducibility 时，验证器先检查策略值，并在早退之前拒绝显式的 `per_group_fallback`。启用混合模式时，有效配置须满足以下条件。
      - `replicate_analysis: true`；
      - `reproducibility.enabled: true`；
      - `reproducibility.consensus.enabled: true`；
      - 至少启用一个受支持的 **MACS3 窄峰 IDR 开关**（`chipseq_idr` / `reproducibility.idr.chipseq_narrow`、`reproducibility.idr.atac_narrow` 或 `reproducibility.idr.cuttag_narrow`）；
-     - `reproducibility.consensus.min_replicates` 为整数 **`2`** 或 **`3`**（不接受 `>= 4` 或 `< 2`）。
+     - `reproducibility.consensus.min_replicates` 归一化后为整数 **`2`** 或 **`3`**（也接受整数字符串，如 `"2"`）。
    - 省略该键或显式设为 `strict` 时，维持既有严格模式行为（包括 `reproducibility.enabled: false` 忽略休眠子键、纯 2 重复 `chipseq_idr: true` 配 `consensus.enabled: false` 返回 `rc=0`）。
 
 2. **实验组资格与按组 MACS3 路由（限定合格 MACS3 窄峰 2 与 3 生物重复）**：
@@ -132,7 +132,7 @@ reproducibility:
 
 3. **独立 SEACR 与必需 consensus 分支的准入校验（已采纳原草案 5B）**：
    - 双端 CUT&Tag 开启 `cuttag.seacr.enabled: true` 时，SEACR 为独立 caller 分支，2 重复组与 3 重复组均独立产出 `06_reproducibility/final/<exp>.cuttag.seacr.<mode>.replicate_validated.consensus.bed`（`cuttag_seacr_consensus_final_peak`），与同组 MACS3 最终峰（IDR 或 consensus）合法并存。
-   - **所有主/必需 consensus 分支必须满足 `n_bioreps >= min_replicates`，否则准入即拒绝（`rc=1`）**：若在 `per_group_fallback` + `min_replicates: 3` 下存在 2 重复 PE CUT&Tag 组且启用了 SEACR（或存在任何未走 IDR 主路径且 `n_bioreps >= 2` 的实验组满足 `n_bioreps < min_replicates`），准入立即拒绝并指出实验组与 caller，严禁静默跳过或降级用户要求的最终峰。
+   - **所有主/必需 consensus 分支必须满足 `n_bioreps >= min_replicates`，否则准入即拒绝（`rc=1`）**：若在 `per_group_fallback` + `min_replicates: 3` 下存在 2 重复 PE CUT&Tag 组且启用了 SEACR（或其他须执行 MACS3 consensus 的二重复组达不到门槛），准入立即拒绝并指出实验组与 caller，严禁静默跳过或降级用户要求的最终峰。
 
 4. **具名目标（Named Target）构图守卫（自 PR `#276` 提交 `79b9f2fe` 引入并保留于 `6fd73361`）**：
    - 混合模式下直接按文件名请求窄峰 IDR 目标（含中间文件，如 `idr_true_replicates`、`idr_self_pseudoreps`、`idr_pooled_pseudoreps` 及对应 ATAC/CUT&Tag 窄峰规则）时，若实验组不符合对应 assay 的 2 重复 IDR 资格（例如对 3 重复组或错配 assay 请求 IDR），在 Snakemake 构图期即失败且零文件写出。
@@ -146,7 +146,7 @@ reproducibility:
 
 ### 3.3 旧 `strict` 身份与 rev-7 零重写兼容契约（已采纳原草案 9A）
 
-项目组**采纳原草案 9A**，保持 `SCIENTIFIC_POLICY_REVISION = 7`（`ANALYSIS_MARKER_SCHEMA_VERSION = 3`），并执行**哈希一致 + 记录零重写双重不变式**（因为 `workflow/rules/analysis.smk:42-60` 把 `params.marker_json` 与 `params.config_json` 纳入 Snakemake 参数比对，仅保持哈希一致而改写 `effective_config.json` 载荷仍会触发 `params changed / update pending`）：
+下表比较样本与其他有效配置相同的运行。项目组采纳原草案 9A，保持 `SCIENTIFIC_POLICY_REVISION = 7`（`ANALYSIS_MARKER_SCHEMA_VERSION = 3`），并执行**哈希一致 + 记录零重写双重不变式**（因为 `workflow/rules/analysis.smk:42-60` 把 `params.marker_json` 与 `params.config_json` 纳入 Snakemake 参数比对，仅保持哈希一致而改写 `effective_config.json` 载荷仍会触发 `params changed / update pending`）：
 
 | 配置写法 | 归一化 `VALIDATED_CONFIG["reproducibility"]` 与 `effective_config.json` 载荷 | 对历史 rev-7 严格目录（如基线 `52973b60`）行为 | 对新建 `per_group_fallback` 目录行为 |
 | --- | --- | --- | --- |
@@ -167,7 +167,7 @@ reproducibility:
 | **混合 2/3（同模式窄峰 MACS3）** | `GRP2`（2 重复）+ `GRP3`（3 重复），同为 `chipseq/narrow`、`atac/narrow` 或 `cuttag/narrow`，开对应窄峰 IDR + consensus（PE CUT&Tag 可选 SEACR） | 四条公开入口均 **`rc=1`**（拒绝 `GRP3`） | - 缺键/`strict`：**`rc=1`**；<br>- `per_group_fallback`（`min_replicates=2`）：**`rc=0`**，`GRP2` 发 IDR 最终峰 + 辅助 MACS3 consensus，`GRP3` 发 3 重复 MACS3 consensus（≥2/3）并提升至 `06_reproducibility/final/`；PE CUT&Tag 开 SEACR 时两组均保留独立 SEACR 最终 BED；<br>- `per_group_fallback`（`min_replicates=3`）：无 SEACR 时 **`rc=0`**（`GRP2` 发 IDR 并跳过辅助 MACS3 consensus，`GRP3` 严格 3/3）；开 SEACR 时 **`rc=1`**（`GRP2` SEACR 不足 3）。 | 10 列 manifest 保持不变；`effective_config.json` 记录 `resolved_reproducibility_by_experiment`；WashU 区分 IDR 与 consensus 分值语义。 |
 | **混合 2/3（跨模式）** | 如 2 重复 `chipseq/narrow` + 3 重复 `chipseq/broad`，开 `chipseq_idr` + consensus | **`rc=0`**（已通过并有回归测试） | 缺键/`strict` 保持 **`rc=0`**（若在 `per_group_fallback` + `min_replicates=3` 下另有非 IDR 的 2 重复 consensus 组则拒绝 `rc=1`） | 100% 向后兼容。 |
 | **实验性宽峰混合 2/3 或 `n == 1` / `n >= 4`** | 2+3 `chipseq/broad` 或 `cuttag/broad`（开对应 `*_broad_experimental`），或合格窄峰组中出现 1 重复 / 4+ 重复 | 四条公开入口均 **`rc=1`** | 缺键/`strict` 与 `per_group_fallback` **均 `rc=1`**（首版混合路由不扩展至实验性宽峰或 ≥4 重复，且拒绝单重复） | 宽峰混合与 ≥4 重复留待独立裁决。 |
-| **混合 2/3 + 对照 / 非法配置** | 合法 FASTQ 匹配对照；反向：部分对照、跨实验对照、外部 `control_bam`、`replicate_analysis: false` + IDR、`atac/broad`、重复 `(bio, tech)` | 非法项均 `rc=1`；合法对照在同模式混合 2/3 开 IDR 时因严格规则 `rc=1` | 合法 FASTQ 对照在 `per_group_fallback` 下 `rc=0`（per-biorep `biorep<N>.control.final.bam`，pooled-pr `pooled.control.final.bam`）；所有非法组合维持 fail-closed `rc=1` | 对照不计入 consensus 重复支持数；保持 FASTQ-only 对照契约。 |
+| **混合 2/3 + 对照 / 非法配置** | 合法 FASTQ 匹配对照；反向：启用 `use_control` 时的部分对照、跨实验对照或外部 `control_bam`、`replicate_analysis: false` + IDR、`atac/broad`、重复 `(bio, tech)` | 非法项均 `rc=1`；合法对照在同模式混合 2/3 开 IDR 时因严格规则 `rc=1` | 合法 FASTQ 对照在 `per_group_fallback` 下 `rc=0`（per-biorep `biorep<N>.control.final.bam`，pooled-pr `<exp>.pooled.control.final.bam`）；所有非法组合维持 fail-closed `rc=1` | 对照不计入 consensus 重复支持数；保持 FASTQ-only 对照契约。 |
 
 ---
 
@@ -241,7 +241,8 @@ python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest -q \
   - DAG、身份与具名目标守卫：`workflow/Snakefile`、`workflow/rules/targets.smk`、`workflow/rules/consensus.smk`、`workflow/rules/idr.smk`、`workflow/rules/idr_reproducibility.smk`、`workflow/schemas/config.schema.yaml`、`workflow/schemas/config.schema.json`；
   - 清单、目录、WashU、Authoring 与用户文档：`src/encode_pipeline/manifest/make.py`、`src/encode_pipeline/artifacts/artifact-inventory.yaml`、`docs/architecture/artifact-inventory.yaml`、`src/encode_pipeline/adapters/browser/catalog.py`、`src/encode_pipeline/adapters/encode_authoring.py`、`docs/reproducibility-policy.md`、`docs/output-contract.md`、`docs/configuration.md`、`docs/development/scientific-workflow-evidence-ledger.md`。
 - **扩展验收覆盖（固定 SHA `6fd7336127b35c78a72b3896a73fb8fd1f0f28de`）**：
-  - [test/workflow/test_mixed_replicate_fixtures.py](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/6fd7336127b35c78a72b3896a73fb8fd1f0f28de/test/workflow/test_mixed_replicate_fixtures.py)：按组发布归属、具名窄峰 IDR 与具名 consensus final 守卫、`min_replicates=3` 下 PE CUT&Tag SEACR 拒绝、同模式续跑与跨 `strict`/`per_group_fallback` 双向身份隔离、纯 3 重复拒绝、拒绝扩展至 `4+` 或实验性宽峰、配置误配拒绝、以及 3 重复窄峰轻量真实 consensus 与同次运行 ChIP-seq IDR（`workflow/envs/idr.lock`）合成执行核对；
+  - [test/workflow/test_mixed_replicate_fixtures.py](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/6fd7336127b35c78a72b3896a73fb8fd1f0f28de/test/workflow/test_mixed_replicate_fixtures.py)：按组发布归属、具名窄峰 IDR 与具名 consensus final 守卫、`min_replicates=3` 下 PE CUT&Tag SEACR 拒绝、同模式续跑与跨 `strict`/`per_group_fallback` 双向身份隔离、纯 3 重复拒绝、拒绝扩展至 `4+` 或实验性宽峰、配置误配拒绝、以及从三份合成窄峰执行 consensus。ChIP 用例在同一次调用中从预置的已过阈值 IDR 峰执行 `chipseq_idr_summary`，逐字节核对两个最终峰文件；
   - [test/manifest/test_mixed_narrow_manifest.py](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/6fd7336127b35c78a72b3896a73fb8fd1f0f28de/test/manifest/test_mixed_narrow_manifest.py) 与 [test/adapters/test_browser_peak_scores.py](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/6fd7336127b35c78a72b3896a73fb8fd1f0f28de/test/adapters/test_browser_peak_scores.py)：严格/缺键字节一致清单、按组按 caller 最终峰清单、WashU IDR/consensus 分值语义区分；
   - `test/config/test_reproducibility.py` 与 `frontend/e2e/input-workbench.spec.ts`：显式 `strict` 历史归一化一致、`per_group_fallback` 早退前校验，以及 Workbench 表单对字符串/整数阈值的浏览器验收。
+- **IDR 可执行程序的独立验证**。#276 在 `e21194fc0cf8f11a3dfcbf826988cd19ff487cce` 的回放使用锁定的 IDR 2.0.4.2，从合成排序峰实际产生 336 个 conservative 峰和 342 个 optimal 峰，同次运行还生成了三重复 consensus。[回放记录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/276)
 - **跨版本历史基线验证**：PR `#273` 与 PR `#276` 均已在独立检出 `52973b6020e1bd6c9b44e08fdf1ae8b526a43666` 生成的冻结 rev-7 目录上实测 `ok / no update` 逐字节无重写复用，并在 PR `#276` 中实测跨 `strict` 与 `per_group_fallback` 双向拒绝复用及篡改 `resolved_reproducibility_by_experiment` 拒绝复用。
