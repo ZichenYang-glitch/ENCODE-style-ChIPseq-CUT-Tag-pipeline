@@ -859,6 +859,86 @@ def test_mixed_pipeline_assigns_each_published_final_to_its_group(
         assert desc.label and desc.detail and desc.score_meaning
 
 
+@pytest.mark.parametrize(
+    ("assay", "other_assay"), [("atac", "cuttag"), ("cuttag", "atac")]
+)
+def test_mixed_named_narrow_idr_targets_require_eligible_experiment(
+    tmp_path, tmp_config, run_snakemake, assay, other_assay
+):
+    _, config_path, _, cfg, _ = _build_fixture_workspace(
+        tmp_path,
+        tmp_config,
+        name=f"named_idr_{assay}",
+        groups=[
+            ("GRP2", assay, "narrow", (1, 2), "PE"),
+            ("GRP3", assay, "narrow", (1, 2, 3), "PE"),
+            ("OTHER2", other_assay, "narrow", (1, 2), "PE"),
+        ],
+        extra_config={
+            "reproducibility": {
+                "enabled": True,
+                "mixed_replicate_policy": "per_group_fallback",
+                "consensus": {"enabled": True, "min_replicates": 2},
+                "idr": {"atac_narrow": True, "cuttag_narrow": True},
+            },
+        },
+    )
+    experiments = Path(cfg["outdir"]) / "experiments"
+
+    def idr_targets(experiment):
+        base = experiments / experiment
+        idr = base / "06_reproducibility/idr"
+        stem = f"{experiment}_{assay}"
+        comparisons = {
+            idr / "true_replicates" / f"{stem}_idr": "idr_true_replicates_narrow",
+            idr
+            / "self_pseudoreplicates"
+            / f"{stem}_biorep1_idr": "idr_self_pseudoreps_narrow",
+            idr
+            / "pooled_pseudoreplicates"
+            / f"{stem}_idr": "idr_pooled_pseudoreps_narrow",
+        }
+        targets = {
+            prefix.with_suffix(suffix): rule
+            for prefix, rule in comparisons.items()
+            for suffix in (".txt", ".thresholded.narrowPeak")
+        }
+        peaks = idr / "idr_peaks"
+        splits = base / "05_pseudorep"
+        targets[peaks / f"{stem}_biorep1_idr.narrowPeak"] = "idr_macs3_biorep_narrow"
+        targets[peaks / f"{stem}_biorep1_pr1_idr.narrowPeak"] = (
+            "idr_macs3_pseudorep_narrow"
+        )
+        targets[splits / f"{stem}_biorep1.pr1.bam.bai"] = "idr_split_pseudoreps_narrow"
+        return targets
+
+    accepted = idr_targets("GRP2")
+    final_name = f"GRP3.{assay}.macs3.narrow.replicate_validated.consensus.narrowPeak"
+    consensus = experiments / "GRP3/06_reproducibility/final" / final_name
+    accepted[consensus] = "consensus_final"
+    result = run_snakemake(
+        config_path, extra_args=["--summary", "--", *map(str, accepted)]
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    scheduled = _parse_summary(result.stdout)
+    for target, rule in accepted.items():
+        assert scheduled[str(target)]["rule"] == rule
+
+    denied = idr_targets("GRP3") | idr_targets("OTHER2")
+    for target, rule in denied.items():
+        # Exercise each producer's own guard without building IDR prerequisites.
+        result = run_snakemake(
+            config_path, extra_args=["--allowed-rules", rule, "--", str(target)]
+        )
+        output = result.stdout + result.stderr
+        experiment = target.relative_to(experiments).parts[0]
+        assert result.returncode != 0, output
+        assert (
+            f"Experiment {experiment!r} is not eligible for {assay} narrow-peak IDR"
+            in output
+        ), output
+
+
 def test_named_consensus_finals_match_default_dag_and_manifest(
     tmp_path, tmp_config, run_snakemake, snakemake_executable, snakefile
 ):

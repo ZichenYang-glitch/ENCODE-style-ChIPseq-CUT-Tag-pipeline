@@ -125,7 +125,9 @@ replicates. Each enabled narrow-peak MACS3 group must have two or three.
 | 3 | A consensus computed from all three per-replicate calls. With the default threshold a retained component has support from at least two distinct biological replicates. | Set `min_replicates: 3` to require support from all three. |
 
 The three-replicate group's final is published under its own
-`06_reproducibility/final/`. Paired-end CUT&Tag with SEACR enabled also
+`06_reproducibility/final/`. Named narrow-peak IDR targets in mixed runs,
+including intermediate files, follow the default workflow's eligibility for
+the experiment and assay. Paired-end CUT&Tag with SEACR enabled also
 publishes its independently requested SEACR consensus BED. A required
 SEACR or other consensus with too few replicates fails sample admission.
 Broad IDR keeps its existing experimental eligibility rules.

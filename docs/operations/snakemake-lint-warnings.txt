@@ -326,7 +326,7 @@ Lints for rule idr_pooled_pseudoreps (line 356, workflow/rules/idr.smk):
       Also see:
       https://snakemake.readthedocs.io/en/stable/snakefiles/rules.html#log-files
 
-Lints for rule idr_self_pseudoreps_narrow (line 277, workflow/rules/idr_reproducibility.smk):
+Lints for rule idr_self_pseudoreps_narrow (line 301, workflow/rules/idr_reproducibility.smk):
     * No log directive defined:
       Without a log directive, all output will be printed to the terminal. In
       distributed environments, this means that errors are harder to discover.
@@ -335,7 +335,7 @@ Lints for rule idr_self_pseudoreps_narrow (line 277, workflow/rules/idr_reproduc
       Also see:
       https://snakemake.readthedocs.io/en/stable/snakefiles/rules.html#log-files
 
-Lints for rule idr_pooled_pseudoreps_narrow (line 348, workflow/rules/idr_reproducibility.smk):
+Lints for rule idr_pooled_pseudoreps_narrow (line 374, workflow/rules/idr_reproducibility.smk):
     * No log directive defined:
       Without a log directive, all output will be printed to the terminal. In
       distributed environments, this means that errors are harder to discover.
@@ -344,7 +344,7 @@ Lints for rule idr_pooled_pseudoreps_narrow (line 348, workflow/rules/idr_reprod
       Also see:
       https://snakemake.readthedocs.io/en/stable/snakefiles/rules.html#log-files
 
-Lints for rule idr_self_pseudoreps_broad (line 754, workflow/rules/idr_reproducibility.smk):
+Lints for rule idr_self_pseudoreps_broad (line 780, workflow/rules/idr_reproducibility.smk):
     * No log directive defined:
       Without a log directive, all output will be printed to the terminal. In
       distributed environments, this means that errors are harder to discover.
@@ -353,7 +353,7 @@ Lints for rule idr_self_pseudoreps_broad (line 754, workflow/rules/idr_reproduci
       Also see:
       https://snakemake.readthedocs.io/en/stable/snakefiles/rules.html#log-files
 
-Lints for rule idr_pooled_pseudoreps_broad (line 825, workflow/rules/idr_reproducibility.smk):
+Lints for rule idr_pooled_pseudoreps_broad (line 851, workflow/rules/idr_reproducibility.smk):
     * No log directive defined:
       Without a log directive, all output will be printed to the terminal. In
       distributed environments, this means that errors are harder to discover.
