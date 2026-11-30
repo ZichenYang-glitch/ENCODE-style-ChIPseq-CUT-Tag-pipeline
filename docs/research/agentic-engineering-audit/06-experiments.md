@@ -1,5 +1,7 @@
 # 06 — Experiments
 
+Part of the [2026-10-29 audit at fa0d840](01-current-state.md). It records that session's evidence and proposals. The [project development workflow](../../development/development-workflow.md) governs current changes.
+
 Environment: cloud VM, repository `main` at `fa0d840`, Python from
 `.local/envs/ci-fast` (Python 3.12.13, Snakemake 8.30.0). Times are wall
 clock around process start and exit on 2026-10-29.

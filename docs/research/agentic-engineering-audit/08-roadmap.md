@@ -1,5 +1,7 @@
 # 08 — Roadmap
 
+Historical proposal from 2026-10-29 at [fa0d840](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/fa0d8401cbc3fecb765fed6d7e01e18bb8fbc96d). For current ownership, review and merge authority, follow the [project development workflow](../../development/development-workflow.md). The [project roadmap](../../development/workflow-platform-agent-roadmap.md) records delivery decisions. The [TDP guide](../../development/tdp.md) covers reusable findings.
+
 **Proposal.** Least machinery that the experiments support. Option B.
 Options A and C are recorded so the choice can be reversed.
 
@@ -60,5 +62,5 @@ Option B costs PR-writing time, on the order of the card template. Option C woul
 - Alembic downgrade or editing a migrated production database.
 - Turning off `test_internal_links.py`, coverage floors, or compare-and-set tests to get a green agent run.
 - Majority vote among models.
-- In-product Agent write tools. The roadmap already lists that as a non-goal.
+- In-product Agent write tools were outside the October roadmap. The later [Peri run-action contract](../../architecture/peri-run-actions.md) defines the authority for specific run actions.
 - A global `~/.agents/AGENTS.md` that contradicts this repo. Repo policy wins, and only if the tool loads it.

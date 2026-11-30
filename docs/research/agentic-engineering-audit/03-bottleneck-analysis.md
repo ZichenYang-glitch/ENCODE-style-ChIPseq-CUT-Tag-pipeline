@@ -1,5 +1,7 @@
 # 03 — Bottleneck analysis
 
+Part of the [2026-10-29 audit at fa0d840](01-current-state.md). It records that session's evidence and proposals. The [project development workflow](../../development/development-workflow.md) governs current changes.
+
 Primary metric: human active attention per accepted, quality-verified change.
 That metric is **unavailable**. The repository and GitHub check rollups do
 not record minutes of human attention, intervention counts, token spend, or

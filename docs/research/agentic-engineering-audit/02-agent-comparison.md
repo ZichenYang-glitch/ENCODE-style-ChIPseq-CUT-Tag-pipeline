@@ -1,5 +1,7 @@
 # 02 — Agent comparison
 
+Part of the [2026-10-29 audit at fa0d840](01-current-state.md). It records that session's evidence and proposals. The [project development workflow](../../development/development-workflow.md) governs current changes.
+
 Claim tags: **observation** (this repo or this cloud session), **verified**
 (official documentation fetched on 2026-10-29), **hypothesis**, **untested**.
 

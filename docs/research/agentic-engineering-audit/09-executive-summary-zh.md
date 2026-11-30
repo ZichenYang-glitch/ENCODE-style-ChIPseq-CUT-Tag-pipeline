@@ -1,12 +1,14 @@
 # 09 — 执行摘要
 
+这是 2026-10-29 在提交 [fa0d840](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/fa0d8401cbc3fecb765fed6d7e01e18bb8fbc96d) 上的研究记录。文中迁移版本、CI、工具能力和建议均以当时为准。现在开工或裁定合入请查[项目开发流程](../../development/development-workflow.md)。当前 Peri 的定向操作权限见[运行操作契约](../../architecture/peri-run-actions.md)。
+
 日期：2026-10-29。基线：`main` `fa0d840`。下列判断对应研究问题 1–14。证据与限制见同目录 01–08。没有人工注意力分钟数、token 费用或合并后回归率的记录；这些指标标为不可用，没有估算值。
 
 1. **结构已经清楚。** `platform`、`services`、`api`、`persistence`、`workers`、`adapters`、`workflow`、`frontend` 的边界写在架构说明里，并且能沿一次 ENCODE run 对上具体函数。SQLite 是生命周期事实，Redis/RQ 只交接 run id。`platform/` 与 `api/` 不导入 adapter。组合根在 `services/defaults.py`，这是有意的。
 
 2. **效率限制不在“写代码慢”。** 近 120 条提交说明里有 37 条 co-author。可见的浪费是：该跑 0.73 秒文档测试时去等 PR shard，以及把 CI 日志在人和代理之间重贴。`main` 定时任务已有失败时，无关文档 PR 也会红，代理容易改错层。
 
-3. **应保留的投资：** `AGENTS.md`、`harness.md` 的风险分层、checkout bootstrap、一工作树一份 `ci-fast`、co-author 约定、只读的产品内 Agent。产品内 Agent 不能拿来调度 Codex 或 Cursor。路线图已把“Agent 写入”列为非目标。
+3. **应保留的投资：** `AGENTS.md`、`harness.md` 的风险分层、checkout bootstrap、一工作树一份 `ci-fast`、co-author 约定、只读的产品内 Agent。产品内 Agent 不能拿来调度 Codex 或 Cursor。当时的路线图把“Agent 写入”列为非目标。其后 Peri 获得的定向创建和取消权限见本页开头的契约。
 
 4. **最能减少人工注意力的改动：** PR 正文使用 05 的任务卡；失败时只贴测试节点和断言；按风险表先跑最小命令。不要先造编排器。
 
@@ -28,6 +30,6 @@
 
 13. **接下来 10–20 个 PR 只记四件事：** 风险级、推送前命令、第一次 CI 结论、修复提交数。不要先定一个虚假的百分比目标。
 
-14. **不要自动化：** Bulk 与科学真实执行的默认触发、为变绿而放宽断言、多模型投票、产品内 Agent 写入、以及在没有跨工具转发数据之前上编排器。
+14. **这次审计提出暂缓的自动化：** Bulk 与科学真实执行的默认触发、为变绿而放宽断言、多模型投票、产品内 Agent 写入、以及在没有跨工具转发数据之前上编排器。
 
 本次没有调用 Codex、Peri、Kimi 做对照实验。能力矩阵里凡是文档写明的标为已核实，凡是本机会话见到的标为观察，其余标为未测试。

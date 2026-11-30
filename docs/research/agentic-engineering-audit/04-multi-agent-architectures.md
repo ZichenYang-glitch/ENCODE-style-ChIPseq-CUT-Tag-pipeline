@@ -1,5 +1,7 @@
 # 04 — Multi-agent architectures
 
+Part of the [2026-10-29 audit at fa0d840](01-current-state.md). It records that session's evidence and proposals. The [project development workflow](../../development/development-workflow.md) governs current changes.
+
 **Proposal** unless marked otherwise. No architecture in this note was executed
 as a live multi-vendor loop.
 

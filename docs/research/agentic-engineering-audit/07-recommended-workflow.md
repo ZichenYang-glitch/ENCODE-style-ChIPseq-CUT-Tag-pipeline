@@ -1,5 +1,7 @@
 # 07 — Recommended workflow
 
+Historical proposal from 2026-10-29 at [fa0d840](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/fa0d8401cbc3fecb765fed6d7e01e18bb8fbc96d). For current ownership, review and merge authority, follow the [project development workflow](../../development/development-workflow.md). The [project roadmap](../../development/workflow-platform-agent-roadmap.md) records delivery decisions. The [TDP guide](../../development/tdp.md) covers reusable findings.
+
 **Proposal.** This is the daily loop that matches the evidence. It is shorter
 than a twelve-step platform.
 

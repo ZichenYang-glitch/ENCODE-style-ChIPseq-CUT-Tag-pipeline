@@ -1,5 +1,7 @@
 # 01 — Current state
 
+This snapshot describes the [audited checkout](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/fa0d8401cbc3fecb765fed6d7e01e18bb8fbc96d). The migration head, Actions observations and product-agent permissions below belong to that checkout. For work today, consult the [development workflow](../../development/development-workflow.md) and the [Peri run-action contract](../../architecture/peri-run-actions.md).
+
 Audit date: 2026-10-29. Base: `main` at `fa0d840` (merge of PR #183).
 Claim tags: **observation**, **hypothesis**, **proposal**, **tested**.
 
@@ -25,11 +27,7 @@ assigns ownership as follows:
 | `workflow/` | Snakemake rules |
 | `frontend/` | Generated-client UX |
 
-SQLite is lifecycle truth. Redis/RQ carries a durable run id. The product
-roadmap in
-[`docs/development/workflow-platform-agent-roadmap.md`](../../development/workflow-platform-agent-roadmap.md)
-states that further in-product Agent write actions, PostgreSQL, Kubernetes,
-and a Bulk redesign are non-goals for the current boundary.
+SQLite is lifecycle truth. Redis/RQ carries a durable run id. The [roadmap at the audited commit](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/fa0d8401cbc3fecb765fed6d7e01e18bb8fbc96d/docs/development/workflow-platform-agent-roadmap.md#explicit-follow-ons-and-non-goals) placed further in-product Agent write actions, PostgreSQL, Kubernetes and a Bulk redesign outside its scope.
 
 **Observation.** One ENCODE run crosses these seams:
 
@@ -42,7 +40,7 @@ and a Bulk redesign are non-goals for the current boundary.
 7. `CommandBuilder.build_command()` stops at `adapter.build_command()`. Snakemake argv is built in `adapters/encode_execution.py`.
 8. After success, `ArtifactExtractionService` and `QcSummaryIndexingService` write `RunArtifactRow` and `RunQcMetricRow`.
 
-Alembic head is `20260827_15` in
+Alembic head at the audited commit was `20260827_15` in
 `src/encode_pipeline/persistence/alembic/versions/20260827_15_terminal_email_notifications.py`.
 
 The frontend must not hand-edit `frontend/src/api/generated/`. Regeneration is
