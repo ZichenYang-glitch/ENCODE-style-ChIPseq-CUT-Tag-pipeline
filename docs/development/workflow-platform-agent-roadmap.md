@@ -15,6 +15,8 @@
 
 **下一阶段设计。** Agent 创建与取消运行见 [#245](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/245)，本地试用到服务器发布的差距见 [#246](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/246)，Peri 首次获准外发见 [#247](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/247)。11_17 的试用单由 IRENE-34 准备，实际样本和同事的试用反馈是另一步。涉及供应商、预算、允许外发的字段和正式部署的选择留给项目负责人。
 
+11 月 19 日列入设计的 Peri 创建和取消现已随 #254 交付。成员在草稿中预览、确认，并以返回的 run ID 读取状态。[Peri 工作台操作与验收](../architecture/peri-run-actions.md)
+
 架构解耦的后续范围见下文「P1b 后续维护」。各里程碑以其主干实现和验收证据分别收口。
 
 ## 快照：2026-11-17T08:13:19Z
@@ -208,6 +210,18 @@ PR 对象仍 open、未标记 merged；这个异常不表示需要再次合并�
   main 上已有包含该 head 的 merge 提交，但查询时 PR 对象仍 open、未标记 merged。
   这不等于 C4、A1 完成，也不等于科学默认已获生物学确认。
   完整范围和不顺带改变的参数见[原决定](workflow-platform-agent-roadmap-history-through-20261112.md#科学分析单路径收口2026-11-12已决定待-cursor-实施)。
+
+### Peri 运行操作（2026-11-30）
+
+**主干已交付。** 成员在配置草稿连接 Peri，预览并确认从当前 snapshot 创建 run，
+或预览并确认取消同工作流的指定 run。工作台用确认返回的 run ID 读状态，停止
+请求以 GET 的终态为准。 [#254](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/254) ·
+[Peri 工作台操作与验收](../architecture/peri-run-actions.md)
+
+**运行页。** Peri 创建后，在运行页触发预检，等到 `planned` 再明确启动。
+通用 Agent 聊天使用只读工具，受管输入执行仍未开放。#254 的验收使用合成
+Peri 和停止回执，具体部署上的原生 Peri 和实际队列停止仍需现场复验。
+[确认、重试和执行边界](../architecture/agent-run-operation-boundaries.md)
 
 ## 已交付与尚未验收
 
