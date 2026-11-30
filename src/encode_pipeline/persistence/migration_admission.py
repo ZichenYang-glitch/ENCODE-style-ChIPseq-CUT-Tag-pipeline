@@ -24,9 +24,9 @@ MIGRATION_EXECUTION_INVENTORY_SCHEME = (
 # This source constant is the trust anchor for the committed inventory bytes.
 # Updating the inventory is a two-file review action: regenerate the JSON, then
 # deliberately synchronize these exact coordinates.
-MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES = 5705
+MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES = 6213
 MIGRATION_EXECUTION_INVENTORY_SHA256 = (
-    "2adc4ce2270111e0a5d4b5b71dd45376f4000cc591aa33f28c90512ead11baf3"
+    "97cb7418879fe376e82609d3a92b9d7045d06dfb9fa875be5a50c17fe8bed56c"
 )
 
 _MAXIMUM_INVENTORY_BYTES = 512 * 1024

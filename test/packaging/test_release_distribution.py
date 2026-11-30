@@ -392,6 +392,14 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         ) in names
         assert (
             "encode_pipeline/persistence/alembic/versions/"
+            "20261125_77_archived_track_versions.py"
+        ) in names
+        assert (
+            "encode_pipeline/persistence/alembic/versions/"
+            "20261125_77b_archive_version_guards.py"
+        ) in names
+        assert (
+            "encode_pipeline/persistence/alembic/versions/"
             "20261126_40_peri_bound_proposal_source.py"
         ) in names
         assert (
@@ -399,7 +407,7 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
                 "/persistence/alembic/versions/" in name and name.endswith(".py")
                 for name in names
             )
-            == 22
+            == 24
         )
         assert not any(name.startswith("test/") for name in names)
 

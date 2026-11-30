@@ -126,6 +126,7 @@ EXPECTED_TABLES = {
     "sample_catalog_values",
     "sample_revision_catalog_trust",
     "sample_revision_heads",
+    "archived_track_versions",
     "registered_results",
     "registered_result_revisions",
     "registered_result_revision_heads",

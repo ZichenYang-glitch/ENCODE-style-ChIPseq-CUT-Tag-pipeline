@@ -1,7 +1,7 @@
 """Allow catalog proposals that were produced by the bound Peri model.
 
 Revision ID: 20261126_40
-Revises: 20261119_39
+Revises: 20261125_77b
 
 Offline registration still cannot submit this source. Only the classification
 suggestion command inserts it.
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 
 revision = "20261126_40"
-down_revision = "20261119_39"
+down_revision = "20261125_77b"
 branch_labels = None
 depends_on = None
 
