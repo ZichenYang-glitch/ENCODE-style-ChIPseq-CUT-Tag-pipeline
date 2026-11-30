@@ -134,9 +134,12 @@ remains owned by Snakemake; see the
 
 ## Read-only Agent boundary
 
-The Agent may interpret structured schemas, issues, run state, logs, artifacts,
-and QC through platform services. It may explain or propose next steps, but it
-must not submit, start, cancel, mutate, or delete runs.
+The generic Agent chat can interpret structured schemas, issues, run state,
+logs, artifacts, and QC through read-only platform services. A signed-in member
+connected to Peri on a configuration draft can preview and confirm creation
+or cancellation through the workbench. Preflight and explicit start use the
+existing run controls. [Run operation boundaries](agent-run-operation-boundaries.md) ·
+[Peri run actions](peri-run-actions.md)
 
 Agent explanations are not provenance. Context construction applies the same
 redaction and path rules as public APIs, and unsupported operations fail closed.
