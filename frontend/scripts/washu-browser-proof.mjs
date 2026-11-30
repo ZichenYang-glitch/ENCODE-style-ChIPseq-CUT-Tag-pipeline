@@ -26,6 +26,7 @@ const apiUrls = [];
 const consoleMessages = [];
 const external = [];
 const cspReports = [];
+let cspProbeUsed = false;
 const enforcedPolicy = "connect-src 'self'; report-uri /csp-report";
 let browser;
 let page;
@@ -36,6 +37,8 @@ let preflightOk = false;
 let readFailed = false;
 let apiPort = 0;
 let webPort = 0;
+let recordingIdleBytes = false;
+const idleByteRequests = [];
 
 function log(line) {
   writeFileSync(logPath, `${line}\n`, { flag: 'a' });
@@ -140,6 +143,27 @@ function trackOf(url) {
   if (url.includes('artifact-peak')) return 'peak';
   if (url.includes('artifact-signal')) return 'signal';
   return 'other';
+}
+
+async function chooseEnabledTracks(scope) {
+  const boxes = scope.locator('input[type="checkbox"]:not([disabled])');
+  await boxes.first().waitFor({ timeout: 20_000 });
+  await boxes.evaluateAll((nodes) => {
+    for (const node of nodes) {
+      if (node instanceof HTMLInputElement && !node.checked) node.click();
+    }
+  });
+  await scope.waitForFunction(() => {
+    const inputs = [...document.querySelectorAll('input[type="checkbox"]:not([disabled])')];
+    return (
+      inputs.length > 0 &&
+      inputs.every((node) => node instanceof HTMLInputElement && node.checked)
+    );
+  });
+}
+
+function byteActivity() {
+  return reads.length > 0 || apiUrls.some((line) => line.includes('/bytes/'));
 }
 
 function inflateBgzf(buffer) {
@@ -291,6 +315,7 @@ async function writeEgress() {
     policy: documentPolicy,
     violations,
     reports,
+    cspProbeUsed,
     externalRequests: [...external],
   };
   writeFileSync(join(work, 'egress.json'), `${JSON.stringify(egress, null, 2)}\n`);
@@ -412,6 +437,7 @@ try {
       cspReports.push(request.postData() ?? '');
     }
     if (url.includes('/api/')) apiUrls.push(`${request.method()} ${request.headers().range ?? '-'} ${url}`);
+    if (recordingIdleBytes && url.includes('/bytes/')) idleByteRequests.push(url);
   });
   page.on('response', (response) => {
     const url = response.url();
@@ -475,6 +501,16 @@ try {
       `viewer document policy ${JSON.stringify(viewerPolicy)} frame ${viewerFrameOptions}`,
     );
   }
+  recordingIdleBytes = true;
+  await viewerFrame
+    .locator('input[type="checkbox"]:not([disabled])')
+    .first()
+    .waitFor({ timeout: 20_000 });
+  if (byteActivity() || idleByteRequests.length !== 0) {
+    throw new Error('track bytes were read before a file was chosen');
+  }
+  await chooseEnabledTracks(viewerFrame);
+  recordingIdleBytes = false;
   const viewer = viewerFrame.getByTestId('washu-genome-viewer');
   await viewer.waitFor({ timeout: 30_000 });
   if (negative) {
@@ -487,7 +523,7 @@ try {
           read.status === 409 &&
           read.body.includes('derivative_changed'),
       );
-      if (alert > 0 && rejected && cspReports.length > 0) break;
+      if (alert > 0 && rejected) break;
       await page.waitForTimeout(200);
     }
   } else {
@@ -584,6 +620,34 @@ try {
       return { width: box.width, height: box.height };
     }),
   );
+  if (negative && cspReports.length === 0) {
+    // A failed track may already be unmounted. Check the production worker's
+    // inherited policy separately using a constant URL with no track identity.
+    const target = 'https://epigenome.wustl.edu/cors/helixweave-csp-probe';
+    let reachedNetwork = false;
+    await context.route(target, async route => {
+      reachedNetwork = true;
+      await route.abort();
+    });
+    const report = page.waitForRequest(req => new URL(req.url()).pathname === '/csp-report',
+      { timeout: 8000 });
+    cspProbeUsed = true;
+    await Promise.all([report, viewerFrame.evaluate(async url => {
+      const source = `fetch(${JSON.stringify(url)}).then(() => postMessage('allowed'), () => postMessage('rejected'))`;
+      const handle = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      const worker = new Worker(handle);
+      try {
+        await new Promise((resolve, reject) => {
+          worker.onmessage = event => event.data === 'rejected' ? resolve() : reject(new Error('CSP probe allowed'));
+          worker.onerror = reject;
+        });
+      } finally {
+        worker.terminate();
+        URL.revokeObjectURL(handle);
+      }
+    }, target)]);
+    if (reachedNetwork) throw new Error('Worker CSP allowed the test request to reach the network');
+  }
   const egress = await writeEgress();
   if (egress.policy !== enforcedPolicy) {
     throw new Error(`production policy was ${JSON.stringify(egress.policy)}`);
@@ -606,7 +670,15 @@ try {
   }
   const evidence = assertProof(viewerText, pageText, geometry, sessionState.hits);
   const embeddedReads = reads.length;
+  idleByteRequests.length = 0;
+  recordingIdleBytes = true;
   await page.goto(`http://127.0.0.1:${apiPort}/viewer.html?run=${runId}`);
+  await page.locator('input[type="checkbox"]:not([disabled])').first().waitFor({ timeout: 20_000 });
+  if (idleByteRequests.length !== 0) {
+    throw new Error('full page read track bytes before a file was chosen');
+  }
+  await chooseEnabledTracks(page);
+  recordingIdleBytes = false;
   const fullViewer = page.getByTestId('washu-genome-viewer');
   await fullViewer.waitFor({ timeout: 30_000 });
   await fullViewer.getByText(/bp in \d+px/).waitFor({ timeout: 25_000 });

@@ -59,6 +59,7 @@ from encode_pipeline.platform.experiment_catalog import (
     TermPin,
     administrator_required,
     bind_catalog_target,
+    matches_committed_catalog_request,
     block_from_projection,
     build_experiment_revision_payload_digest,
     canonical_alias_json,
@@ -67,6 +68,7 @@ from encode_pipeline.platform.experiment_catalog import (
     catalog_experiment_archived,
     catalog_not_found,
     catalog_payload_invalid,
+    publication_experiment_trace,
     catalog_revision_conflict,
     catalog_idempotency_conflict,
     collect_experiment_term_revision_ids,
@@ -987,6 +989,49 @@ class SqlAlchemyExperimentCatalogRepository:
                 "next_cursor": next_cursor,
             }
 
+    def get_publication_experiment_trace(
+        self,
+        *,
+        project_id: str,
+        run_id: str,
+        artifact_id: str,
+        artifact_generation: str,
+    ) -> dict[str, Any]:
+        with self._session_factory() as session:
+            _require_active_project(session, project_id)
+            matches = [
+                row
+                for row in _published_trace_rows(session, project_id, [run_id])
+                if row["artifact_id"] == artifact_id
+                and row["artifact_generation"] == artifact_generation
+            ]
+            if len(matches) != 1:
+                raise catalog_not_found()
+            binding = session.get(RunExperimentBindingRow, run_id)
+            revision = None
+            if binding is not None:
+                revision = session.get(
+                    ExperimentRevisionRow,
+                    binding.experiment_revision_id,
+                )
+            return publication_experiment_trace(
+                project_id=project_id,
+                run_id=run_id,
+                artifact_id=artifact_id,
+                artifact_generation=artifact_generation,
+                result=matches[0],
+                binding_revision_id=(
+                    None if binding is None else binding.experiment_revision_id
+                ),
+                binding_payload_digest=(
+                    None if binding is None else binding.payload_digest
+                ),
+                revision_project_id=(None if revision is None else revision.project_id),
+                revision_payload_digest=(
+                    None if revision is None else revision.payload_digest
+                ),
+            )
+
     def rebuild_sample_projection(self, sample_revision_id: str) -> None:
         with self._session_factory.begin() as session:
             _begin_write(session)
@@ -1056,6 +1101,168 @@ class SqlAlchemyExperimentCatalogRepository:
             publications = _publication_statement(project_id, run_ids)
             return _explain(session, lookup) + "\n" + _explain(session, publications)
 
+    def register_proposal(
+        self,
+        write: CatalogWrite,
+        *,
+        project_id: str,
+        source: str,
+        items: object,
+        rule_version: str | None,
+        vocabulary_version: str | None,
+        projection_version: str | None,
+    ) -> dict[str, Any]:
+        from encode_pipeline.persistence.catalog_proposal_store import (
+            register_proposal,
+        )
+        from encode_pipeline.platform.catalog_proposal_adoption import (
+            stable_proposal_id,
+        )
+
+        proposal_id = stable_proposal_id(
+            write.actor_user_id,
+            write.idempotency_key,
+            project_id,
+        )
+        write = bind_catalog_target(write, proposal_id)
+
+        def apply(session: Session) -> dict[str, Any]:
+            return register_proposal(
+                session,
+                write,
+                project_id=project_id,
+                proposal_id=proposal_id,
+                source=source,
+                items=items,
+                rule_version=rule_version,
+                vocabulary_version=vocabulary_version,
+                projection_version=projection_version,
+            )
+
+        return self._write(write, apply)
+
+    def get_proposal(
+        self,
+        *,
+        proposal_id: str,
+        include_candidates: bool,
+        now: datetime,
+    ) -> dict[str, Any]:
+        from encode_pipeline.persistence.catalog_proposal_store import get_proposal
+
+        with self._session_factory() as session:
+            return get_proposal(
+                session,
+                proposal_id=proposal_id,
+                include_candidates=include_candidates,
+                now=now,
+            )
+
+    def preview_proposal(
+        self,
+        *,
+        actor_user_id: str,
+        proposal_id: str,
+        selected_item_ids: object,
+        now: datetime,
+    ) -> dict[str, Any]:
+        from encode_pipeline.persistence.catalog_proposal_store import (
+            preview_proposal,
+        )
+
+        with self._session_factory() as session:
+            _require_administrator(session, actor_user_id)
+            return preview_proposal(
+                session,
+                proposal_id=proposal_id,
+                selected_item_ids=selected_item_ids,
+                now=now,
+            )
+
+    def adopt_proposal(
+        self,
+        write: CatalogWrite,
+        *,
+        proposal_id: str,
+        selected_item_ids: object,
+        expected_revisions: object,
+        preview_digest: object,
+        experiment_revision_id_factory,
+        sample_revision_id_factory,
+        receipt_id_factory,
+    ) -> dict[str, Any]:
+        from encode_pipeline.persistence.catalog_proposal_store import (
+            AdoptionConflict,
+            adopt_proposal,
+            resolve_adoption_conflict,
+        )
+
+        write = bind_catalog_target(write, proposal_id)
+
+        def apply(session: Session) -> dict[str, Any]:
+            return adopt_proposal(
+                session,
+                write,
+                proposal_id=proposal_id,
+                selected_item_ids=selected_item_ids,
+                expected_revisions=expected_revisions,
+                preview_digest=preview_digest,
+                experiment_revision_id_factory=experiment_revision_id_factory,
+                sample_revision_id_factory=sample_revision_id_factory,
+                receipt_id_factory=receipt_id_factory,
+            )
+
+        try:
+            return self._write(write, apply)
+        except AdoptionConflict:
+            with self._session_factory() as session:
+                return resolve_adoption_conflict(session, write, proposal_id)
+
+    def list_adoption_receipts(
+        self,
+        *,
+        actor_user_id: str,
+        project_id: str,
+        proposal_id: str | None,
+    ) -> dict[str, Any]:
+        from encode_pipeline.persistence.catalog_proposal_store import (
+            list_adoption_receipts,
+        )
+
+        with self._session_factory() as session:
+            _require_administrator(session, actor_user_id)
+            return list_adoption_receipts(
+                session,
+                project_id=project_id,
+                proposal_id=proposal_id,
+            )
+
+    def set_active_curation_versions(
+        self,
+        *,
+        rule_version: str,
+        vocabulary_version: str,
+        projection_version: str,
+    ) -> None:
+        from encode_pipeline.persistence.catalog_proposal_store import (
+            write_active_versions,
+        )
+        from encode_pipeline.platform.catalog_proposal_adoption import (
+            ActiveCurationVersions,
+            _require_version,
+        )
+
+        _require_version(rule_version)
+        _require_version(vocabulary_version)
+        _require_version(projection_version)
+        versions = ActiveCurationVersions(
+            rule_version=rule_version,
+            vocabulary_version=vocabulary_version,
+            projection_version=projection_version,
+        )
+        with self._session_factory.begin() as session:
+            write_active_versions(session, versions)
+
     def _write(self, write: CatalogWrite, apply) -> dict[str, Any]:
         try:
             with self._session_factory.begin() as session:
@@ -1068,10 +1275,11 @@ class SqlAlchemyExperimentCatalogRepository:
                 if not write.target_key:
                     raise ValueError("catalog write target is required")
                 if receipt is not None:
-                    if (
-                        receipt.request_sha256 != write.request_sha256
-                        or receipt.operation != write.operation
-                        or receipt.target_key != write.target_key
+                    if not matches_committed_catalog_request(
+                        write,
+                        operation=receipt.operation,
+                        target_key=receipt.target_key,
+                        request_sha256=receipt.request_sha256,
                     ):
                         raise catalog_idempotency_conflict()
                     return _replay(self, session, receipt)
@@ -2139,6 +2347,22 @@ def _replay(
             session,
             receipt.result_revision_id,
             include_candidates=True,
+        )
+    if operation == "catalogRegisterProposal":
+        from encode_pipeline.persistence.catalog_proposal_store import replay_register
+
+        return replay_register(
+            session,
+            receipt.actor_user_id,
+            receipt.idempotency_key,
+        )
+    if operation == "catalogAdoptProposal":
+        from encode_pipeline.persistence.catalog_proposal_store import replay_adopt
+
+        return replay_adopt(
+            session,
+            receipt.actor_user_id,
+            receipt.idempotency_key,
         )
     raise catalog_idempotency_conflict()
 

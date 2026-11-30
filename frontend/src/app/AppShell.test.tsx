@@ -36,6 +36,7 @@ const routes: RouteObject[] = [
         path: 'artifacts/:runId/:artifactId',
         element: <p>Artifact publication detail</p>,
       },
+      { path: 'catalog', element: <p>Experiment catalog</p> },
       { path: '*', element: <p>Unknown route</p> },
     ],
   },
@@ -93,6 +94,14 @@ describe('AppShell navigation', () => {
     );
 
     expect(router.state.location.pathname).toBe('/workflows');
+  });
+
+  it('opens the standalone document from the home navigation without a run', () => {
+    renderWithRouter(routes, { initialEntries: ['/workflows'] });
+    expect(screen.getByRole('link', { name: '打开本地轨道' })).toHaveAttribute(
+      'href',
+      '/viewer.html',
+    );
   });
 
   it('marks Workflows current on the catalog and exact workflow detail', () => {
@@ -221,6 +230,27 @@ describe('AppShell navigation', () => {
       initialEntries: ['/artifacts/run-a/artifact-a/unknown'],
     });
     expect(screen.getByRole('link', { name: 'Artifacts' })).not.toHaveAttribute(
+      'aria-current',
+    );
+  });
+
+  it('marks Catalog current only on the catalog page', () => {
+    const first = renderWithRouter(routes, {
+      initialEntries: ['/catalog'],
+    });
+    expect(screen.getByRole('link', { name: 'Catalog' })).toHaveAttribute(
+      'href',
+      '/catalog',
+    );
+    expect(screen.getByRole('link', { name: 'Catalog' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByText('Experiment catalog')).toBeInTheDocument();
+    first.unmount();
+
+    renderWithRouter(routes, { initialEntries: ['/artifacts'] });
+    expect(screen.getByRole('link', { name: 'Catalog' })).not.toHaveAttribute(
       'aria-current',
     );
   });

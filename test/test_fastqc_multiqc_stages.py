@@ -5,6 +5,9 @@ import hashlib
 from pathlib import Path
 import subprocess
 
+from packaging.version import Version
+import yaml
+
 from _tool_resolver import resolve_tool
 
 
@@ -87,6 +90,25 @@ def _run_snakemake(workdir, config_path, targets, *, dry_run=False, env=None):
         capture_output=True,
         text=True,
     )
+
+
+def test_fastqc_release_is_pinned_across_encode_environments():
+    env_dir = REPO_ROOT / "workflow/envs"
+    releases = set()
+    for name in ("fastqc", "trim", "chipseq"):
+        dependencies = yaml.safe_load((env_dir / f"{name}.yml").read_text())[
+            "dependencies"
+        ]
+        lock = (env_dir / f"{name}.lock").read_text().splitlines()
+        (release,) = [
+            line.rsplit("/fastqc-", 1)[1].split("-", 1)[0]
+            for line in lock
+            if "/fastqc-" in line
+        ]
+        assert f"fastqc =={release}" in dependencies, name
+        assert Version(release) >= Version("0.13.0")
+        releases.add(release)
+    assert len(releases) == 1, releases
 
 
 def test_se_trim_false_dag_only_requests_raw_r1(tmp_path):

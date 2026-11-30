@@ -230,9 +230,16 @@ def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
         if path.startswith("/api/v1/")
     ]
 
-    assert route_handlers
+    # Preview checks the SQLite connection and target. Confirm also writes via
+    # the synchronous run services.
+    peri_run_action_paths = {
+        "/api/v1/agent/authoring-sessions/{sid}/run-actions/preview",
+        "/api/v1/agent/authoring-sessions/{sid}/run-actions/confirm",
+    }
+    assert peri_run_action_paths <= {path for path, _ in route_handlers}
     for path, endpoint in route_handlers:
         if path in {
+            *peri_run_action_paths,
             "/api/v1/workflows",
             "/api/v1/workflows/{workflow_id}",
             "/api/v1/workflows/{workflow_id}/reference-profiles",
@@ -270,6 +277,8 @@ def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
             "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/adopt",
             "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/reject",
             "/api/v1/agent/authoring-sessions/{sid}/validate",
+            # Blocking catalog, run, publication, and QC reads, same as artifact detail.
+            "/api/v1/agent/projects/{project_id}/artifact-publications/{run_id}/{artifact_id}/context",
         }:
             assert not inspect.iscoroutinefunction(endpoint), endpoint
         else:

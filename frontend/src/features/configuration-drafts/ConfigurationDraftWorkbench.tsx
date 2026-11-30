@@ -11,6 +11,7 @@ import {
 import { ConfigurationDraftList } from './ConfigurationDraftList';
 import { DraftValidationNotice } from './DraftValidationNotice';
 import { ExplanationNotice } from './ExplanationNotice';
+import { PeriRunActions } from './PeriRunActions';
 import { ProposalReview } from './ProposalReview';
 import { StructuredRequestPanel } from './StructuredRequestPanel';
 import { UnsavedEditsDialog } from './UnsavedEditsDialog';
@@ -69,6 +70,7 @@ export interface ConfigurationDraftWorkbenchProps {
   onReject?: () => void;
   onRefreshProposal?: () => void;
   onValidate?: () => void;
+  experimentHandoff?: ReactNode;
   operationPending?: boolean;
   externalPrompt?: boolean;
   onExternalDiscard?: () => void;
@@ -118,6 +120,7 @@ export function ConfigurationDraftWorkbench({
   onReject,
   onRefreshProposal,
   onValidate,
+  experimentHandoff = null,
   operationPending = false,
   externalPrompt = false,
   onExternalDiscard,
@@ -376,6 +379,17 @@ export function ConfigurationDraftWorkbench({
             draftExpired={draftExpired}
             onValidate={onValidate}
           />
+          {experimentHandoff}
+          {apiConnected && selectedSid && (
+            <PeriRunActions
+              key={selectedSid}
+              sid={selectedSid}
+              connected={!draftExpired && connection.state === 'available'}
+              snapshotId={!dirty && !remoteConflict && validation.status === 'snapshot'
+                ? validation.snapshotId ?? null : null}
+              disabled={!writesEnabled || operationPending}
+            />
+          )}
           {adoptedReceipts}
         </div>
       </div>
