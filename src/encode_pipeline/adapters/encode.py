@@ -8,10 +8,10 @@ import math
 import re
 import tempfile
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -63,6 +63,9 @@ from encode_pipeline.platform.input_bundles import (
 )
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.platform.registry import WorkflowRegistry
+
+if TYPE_CHECKING:
+    from encode_pipeline.platform.input_registry import InputFileRevisionSelection
 
 
 _WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
@@ -344,6 +347,56 @@ class EncodeStyleWorkflowAdapter:
         )
 
         return project_encode_authoring(self.metadata.workflow_id, schema_payload)
+
+    def supports_workflow_sample_plan(self) -> bool:
+        """ENCODE drafts require an explicit sample plan before validation."""
+
+        return True
+
+    def normalize_workflow_sample_plans(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Apply ENCODE assay, layout, role, and read-pairing rules."""
+
+        from encode_pipeline.adapters.encode_authoring_samples import (
+            normalize_encode_workflow_sample_plans,
+        )
+
+        return normalize_encode_workflow_sample_plans(plans)
+
+    def describe_workflow_sample_inputs(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+        *,
+        sample_names: Mapping[str, str],
+    ) -> tuple[InputFileRevisionSelection, ...]:
+        """Describe managed reads in input-use order. Paths stay on the platform."""
+
+        from encode_pipeline.adapters.encode_authoring_samples import (
+            describe_encode_workflow_sample_inputs,
+        )
+
+        return describe_encode_workflow_sample_inputs(plans, sample_names=sample_names)
+
+    def materialize_workflow_sample_rows(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+        *,
+        sample_names: Mapping[str, str],
+        input_paths: Mapping[str, str],
+    ) -> Result[list[dict[str, str]]]:
+        """Build ENCODE sample rows from platform-resolved names and paths."""
+
+        from encode_pipeline.adapters.encode_authoring_samples import (
+            materialize_encode_sample_rows,
+        )
+
+        return materialize_encode_sample_rows(
+            plans,
+            sample_names=sample_names,
+            read_paths=input_paths,
+        )
 
     def declare_input_uses(
         self,
@@ -1136,6 +1189,7 @@ def _validate_scientific_inputs(
     sanitize_errors: bool,
 ) -> Result[dict[str, Any]]:
     """Run the existing config, sample, and resource validators unchanged."""
+    from encode_pipeline.config.reproducibility import idr_sample_flags_from_validated
     from encode_pipeline.config.validate import (
         ValidationError,
         validate_bowtie2_insert_bounds,
@@ -1181,12 +1235,12 @@ def _validate_scientific_inputs(
             sanitize=sanitize_errors,
         )
 
-    flags = _sample_validation_flags(validated_config)
+    flags = idr_sample_flags_from_validated(validated_config)
     try:
         samples = load_and_validate_samples(
             validated_config["samples"],
             use_control=validated_config["use_control"],
-            chipseq_idr_enabled=validated_config.get("chipseq_idr", False),
+            chipseq_idr_enabled=flags["chipseq_narrow"],
             strict_inputs=strict_inputs,
             reproducibility_idr_atac_narrow=flags["atac_narrow"],
             reproducibility_idr_cuttag_narrow=flags["cuttag_narrow"],
@@ -1497,18 +1551,6 @@ def _qc_summary_failure() -> Result[Any]:
             )
         ]
     )
-
-
-def _sample_validation_flags(validated_config: dict[str, Any]) -> dict[str, bool]:
-    repro = validated_config.get("reproducibility", {})
-    idr = repro.get("idr", {})
-    enabled = repro.get("enabled", False)
-    return {
-        "atac_narrow": bool(enabled and idr.get("atac_narrow", False)),
-        "cuttag_narrow": bool(enabled and idr.get("cuttag_narrow", False)),
-        "chipseq_broad": bool(enabled and idr.get("chipseq_broad_experimental", False)),
-        "cuttag_broad": bool(enabled and idr.get("cuttag_broad_experimental", False)),
-    }
 
 
 def _issue_from_exception(
