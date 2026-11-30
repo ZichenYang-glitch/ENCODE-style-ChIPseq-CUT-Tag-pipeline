@@ -7,15 +7,17 @@ on ``TOOL_REASON_CODES``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from encode_pipeline.platform.adapters import WorkflowInputs
+from encode_pipeline.platform.input_registry import InputFileRevisionSelection
+from encode_pipeline.platform.results import Result
 from encode_pipeline.platform.snapshots import canonical_workflow_inputs_json
 
 
@@ -70,6 +72,8 @@ WORKFLOW_SAMPLE_PLAN_INVALID = "WORKFLOW_SAMPLE_PLAN_INVALID"
 WORKFLOW_SAMPLE_INPUT_UNAVAILABLE = "WORKFLOW_SAMPLE_INPUT_UNAVAILABLE"
 SCOPE_DENIED = "SCOPE_DENIED"
 CAPABILITY_CHANGED = "CAPABILITY_CHANGED"
+PERI_RUN_CONFIRMATION_INVALID = "PERI_RUN_CONFIRMATION_INVALID"
+PERI_RUN_SNAPSHOT_CHANGED = "PERI_RUN_SNAPSHOT_CHANGED"
 
 TOOL_REASON_CODES = frozenset(
     {SCOPE_DENIED, STALE_DRAFT, CAPABILITY_CHANGED, MODEL_OUTPUT_REJECTED}
@@ -93,6 +97,8 @@ _HTTP_STATUS = {
     ADMISSION_FAILED: 503,
     CAPABILITY_UNAVAILABLE: 503,
     CAPABILITY_CHANGED: 409,
+    PERI_RUN_CONFIRMATION_INVALID: 409,
+    PERI_RUN_SNAPSHOT_CHANGED: 409,
     SCOPE_DENIED: 403,
     AUTHENTICATION_REQUIRED: 401,
     NOT_FOUND: 404,
@@ -140,6 +146,10 @@ _MESSAGES = {
     ),
     SCOPE_DENIED: "The assistant tool is outside the authorized scope.",
     CAPABILITY_CHANGED: "The authoring projection changed.",
+    PERI_RUN_CONFIRMATION_INVALID: "Request a new confirmation for this run action.",
+    PERI_RUN_SNAPSHOT_CHANGED: (
+        "Validate this draft and request confirmation for its current snapshot."
+    ),
 }
 
 
@@ -188,6 +198,21 @@ class AuthoringActor:
 
     user_id: str
     session_digest: str
+
+
+@dataclass(frozen=True)
+class PeriRunAuthorization:
+    """A verified browser confirmation that SQLite must recheck before a write."""
+
+    actor: AuthoringActor
+    sid: str
+    generation: int
+    instance_id: str | None
+    owner_epoch: str | None
+    workflow_id: str
+    action: Literal["create", "cancel"]
+    target_id: str
+    expires_at: int
 
 
 @dataclass(frozen=True)
@@ -319,6 +344,43 @@ class AuthoringFieldProjectingAdapter(Protocol):
         """Project approved fields from the digested schema document."""
 
 
+@runtime_checkable
+class WorkflowSamplePlanAdapter(Protocol):
+    """Optional adapter contract for an explicit workflow sample plan.
+
+    The authoring service keeps sessions, project scope, path resolution,
+    idempotency, the validation cache, and snapshots. The adapter selected
+    by the registry decides whether a plan is required, how to normalize it,
+    which managed revisions it binds, and how resolved paths become rows.
+    """
+
+    def supports_workflow_sample_plan(self) -> bool:
+        """Return whether this workflow requires an explicit sample plan."""
+
+    def normalize_workflow_sample_plans(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Return the canonical plan or raise ValueError for a rejected shape."""
+
+    def describe_workflow_sample_inputs(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+        *,
+        sample_names: Mapping[str, str],
+    ) -> tuple[InputFileRevisionSelection, ...]:
+        """Bind input revisions to the coordinates used by ``declare_input_uses``."""
+
+    def materialize_workflow_sample_rows(
+        self,
+        plans: Sequence[Mapping[str, Any]],
+        *,
+        sample_names: Mapping[str, str],
+        input_paths: Mapping[str, str],
+    ) -> Result[list[dict[str, str]]]:
+        """Build workflow rows from names and paths the platform resolved."""
+
+
 def utc_now(clock: Any | None = None) -> datetime:
     """Return a whole-second UTC timestamp from an injected or system clock."""
 
@@ -390,17 +452,11 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 _SAMPLE_REVISION_ID = re.compile(r"^smpr_[0-9a-f]{32}$")
-_INPUT_FILE_REVISION_ID = re.compile(r"^inpfr_[0-9a-f]{32}$")
-_READ_FIELDS = {"input_file_revision_id", "read"}
 _MAX_WORKFLOW_SAMPLE_KEYS = 32
-_MAX_WORKFLOW_SAMPLE_READS = 8
 
 
 def _normalize_workflow_samples(value: object) -> list[dict[str, Any]]:
-    """Bound a plan and its revision identities.
-
-    Assay, layout, role, and read pairing belong to the workflow adapter.
-    """
+    """Bound JSON plan rows and their sample identities across workflows."""
 
     if value is None:
         return []
@@ -408,7 +464,6 @@ def _normalize_workflow_samples(value: object) -> list[dict[str, Any]]:
         raise ValueError("workflow_samples must be a bounded list")
     normalized: list[dict[str, Any]] = []
     seen_samples: set[str] = set()
-    seen_reads: set[str] = set()
     for item in value:
         if not isinstance(item, Mapping) or len(item) > _MAX_WORKFLOW_SAMPLE_KEYS:
             raise ValueError("workflow sample plan has an unexpected shape")
@@ -420,43 +475,10 @@ def _normalize_workflow_samples(value: object) -> list[dict[str, Any]]:
         ):
             raise ValueError("workflow sample revision is missing or repeated")
         seen_samples.add(sample_revision_id)
-        reads = item.get("reads")
-        if (
-            not isinstance(reads, list)
-            or not reads
-            or len(reads) > _MAX_WORKFLOW_SAMPLE_READS
-        ):
-            raise ValueError("workflow sample reads must be explicit")
-        observed: list[dict[str, Any]] = []
-        numbers: list[int] = []
-        for read in reads:
-            if not isinstance(read, Mapping) or set(read) != _READ_FIELDS:
-                raise ValueError("workflow sample read has an unexpected shape")
-            number = read["read"]
-            revision_id = read["input_file_revision_id"]
-            if (
-                number not in {1, 2}
-                or not isinstance(revision_id, str)
-                or _INPUT_FILE_REVISION_ID.fullmatch(revision_id) is None
-                or revision_id in seen_reads
-                or number in numbers
-            ):
-                raise ValueError("workflow sample read is missing or repeated")
-            seen_reads.add(revision_id)
-            numbers.append(number)
-            observed.append({"input_file_revision_id": revision_id, "read": number})
-        payload = {
-            key: item[key] for key in item if key not in {"reads", "sample_revision_id"}
-        }
         try:
-            encoded = json.loads(canonical_json(payload))
+            normalized.append(json.loads(canonical_json(dict(item))))
         except (TypeError, ValueError):
             raise ValueError("workflow sample plan has an unexpected shape") from None
-        if not isinstance(encoded, dict):
-            raise ValueError("workflow sample plan has an unexpected shape")
-        encoded["reads"] = sorted(observed, key=lambda read: int(read["read"]))
-        encoded["sample_revision_id"] = sample_revision_id
-        normalized.append(encoded)
     return normalized
 
 

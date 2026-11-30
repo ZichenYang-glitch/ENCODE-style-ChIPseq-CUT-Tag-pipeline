@@ -108,6 +108,17 @@ jobs:
           echo "shard ${{ matrix.shard }} owns $(wc -l < shard-files.txt) test files"
           echo "shard ${{ matrix.shard }} owns $(wc -l < shard-files.txt) test files" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Prepare locked readers for the WashU fixture tests
+        shell: micromamba-shell {0}
+        run: |
+          set -euo pipefail
+          if grep -Fxq 'test/browser/test_local_overlay_fixtures.py' shard-files.txt; then
+            fixture_prefix="$RUNNER_TEMP/washu-fixture-tools"
+            micromamba create --yes --prefix "$fixture_prefix" --file workflow/envs/deeptools.lock
+            "$fixture_prefix/bin/python" -I -c "import pysam, pyBigWig"
+            echo "WASHU_FIXTURE_PYTHON=$fixture_prefix/bin/python" >> "$GITHUB_ENV"
+          fi
+
       - name: Run deterministic Python shard
         shell: micromamba-shell {0}
         env:
@@ -774,6 +785,17 @@ jobs:
           cache-environment: true
           cache-environment-key: chipseq-${{ runner.os }}-${{ hashFiles('workflow/envs/chipseq.lock') }}
 
+      - name: Generate a result manifest in its isolated rule environment
+        shell: micromamba-shell {0}
+        run: |
+          manifest_env="$RUNNER_TEMP/manifest-rule-env"
+          manifest="$RUNNER_TEMP/result_manifest.tsv"
+          micromamba create --yes --prefix "$manifest_env" --file workflow/envs/python.lock
+          "$manifest_env/bin/python" -I scripts/make_manifest.py \
+            --config-json '{"samples":"test/profiles/chipseq_se_noctrl/samples.tsv"}' \
+            --output "$manifest"
+          awk -F '\t' '$1 == "T1" && $6 == "final_bam" { found = 1 } END { exit !found }' "$manifest"
+
       - name: Setup scientific conda CLI
         uses: mamba-org/setup-micromamba@v3
         with:
@@ -990,7 +1012,7 @@ jobs:
         env:
           HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
           HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
-          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
           ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
         run: |
@@ -1007,11 +1029,27 @@ jobs:
               exit 1
             }
           done
+          case "$ENCODE_PIPELINE_TEST_REDIS_URL" in
+            *$'\n'*|*$'\r'*)
+              echo "::error::ENCODE_PIPELINE_TEST_REDIS_URL must be a single line"
+              exit 1
+              ;;
+          esac
+          # The environment secret is masked before this step's env header.
+          # Register it again for any later copy, and pass it to the precheck
+          # through a temp file so that step omits the variable from its env.
+          redis_mask=${ENCODE_PIPELINE_TEST_REDIS_URL//%/%25}
+          printf '::add-mask::%s\n' "$redis_mask"
           test -d "$HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT"
           test -f "$HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST"
           test -x /usr/bin/unshare
           test -x "$ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE"
           test -S "$ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET"
+          (
+            umask 077
+            printf '%s' "$ENCODE_PIPELINE_TEST_REDIS_URL" \
+              > "$RUNNER_TEMP/helixweave-gate-redis-url"
+          )
 
       - name: Verify pinned runtime admission without mutation or network
         shell: micromamba-shell {0}
@@ -1026,13 +1064,39 @@ jobs:
           --docker-socket "$ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET"
           --phase verify
 
+      - name: Verify Redis before scientific execution
+        shell: micromamba-shell {0}
+        env:
+          HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION: "1"
+          HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
+          HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
+          ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
+          ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
+        run: |
+          python3 - <<'PY'
+          import sys
+
+          sys.tracebacklimit = 0
+          sys.path.insert(0, "test")
+          try:
+              from bulk_rnaseq_real_execution.support import require_gate_settings
+
+              require_gate_settings()
+          except AssertionError as error:
+              sys.stderr.write(f"{error}\n")
+              raise SystemExit(1) from None
+          except Exception:
+              sys.stderr.write("Redis precheck failed\n")
+              raise SystemExit(1) from None
+          PY
+
       - name: Run rapid, STAR Salmon, and lifecycle acceptance
         shell: micromamba-shell {0}
         env:
           HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION: "1"
           HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
           HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
-          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
           ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
         run: >-
@@ -1097,10 +1161,10 @@ jobs:
           HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION: "1"
           HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT: ${{ vars.HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT }}
           HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST: ${{ vars.HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST }}
-          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_TEST_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE }}
           ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET: ${{ vars.ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET }}
-          ENCODE_PIPELINE_E2E_REDIS_URL: ${{ vars.ENCODE_PIPELINE_TEST_REDIS_URL }}
+          ENCODE_PIPELINE_E2E_REDIS_URL: ${{ secrets.ENCODE_PIPELINE_TEST_REDIS_URL }}
           ENCODE_PIPELINE_JOB_TIMEOUT_SECONDS: "7200"
           ENCODE_PIPELINE_E2E_SCREENSHOT_DIR: ${{ runner.temp }}/helixweave-bulk-rnaseq-real-${{ github.run_id }}/product/evidence/screenshots
           HELIXWEAVE_BULK_RNASEQ_PRODUCT_EVIDENCE_DIR: ${{ runner.temp }}/helixweave-bulk-rnaseq-real-${{ github.run_id }}/product/evidence

@@ -6,3 +6,4 @@ channels:
 dependencies:
   - trim-galore >=0.6,<1
   - cutadapt >=4.0,<5
+  - fastqc ==0.13.0
