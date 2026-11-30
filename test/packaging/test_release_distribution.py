@@ -383,11 +383,19 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             "20261119_18_experiment_snapshot_bindings.py"
         ) in names
         assert (
+            "encode_pipeline/persistence/alembic/versions/"
+            "20261119_32_catalog_proposal_adoption.py"
+        ) in names
+        assert (
+            "encode_pipeline/persistence/alembic/versions/"
+            "20261119_39_registered_results.py"
+        ) in names
+        assert (
             sum(
                 "/persistence/alembic/versions/" in name and name.endswith(".py")
                 for name in names
             )
-            == 19
+            == 21
         )
         assert not any(name.startswith("test/") for name in names)
 
@@ -436,7 +444,16 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
     assert (
         "helixweave-0.4.1/src/encode_pipeline/frontend_assets/asset-manifest.json"
     ) in names
+    assert "helixweave-0.4.1/src/helixweave_frontend_build.py" in names
     assert ("helixweave-0.4.1/scripts/bootstrap_helixweave_operator.py") in names
+    with zipfile.ZipFile(
+        distribution_root / "helixweave-0.4.1-py3-none-any.whl"
+    ) as wheel_archive:
+        wheel_names = wheel_archive.namelist()
+    assert "helixweave_frontend_build.py" not in wheel_names
+    assert not any(
+        name.endswith("/helixweave_frontend_build.py") for name in wheel_names
+    )
     assert not any(name.startswith("helixweave-0.4.1/test/") for name in names)
 
 

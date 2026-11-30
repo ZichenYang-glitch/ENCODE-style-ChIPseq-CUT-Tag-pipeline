@@ -70,6 +70,13 @@ def test_ci_environment_declares_build_runtime_test_and_gate_dependencies():
     assert "packaging <26" in specifications
 
 
+def test_manifest_rule_environment_declares_and_locks_pyyaml():
+    rule_env = REPO_ROOT / "workflow/envs/python.yml"
+    dependencies = yaml.safe_load(rule_env.read_text())["dependencies"]
+    assert "pyyaml" in {_dependency_name(spec) for spec in dependencies}
+    assert re.search(r"/pyyaml-[0-9]", rule_env.with_suffix(".lock").read_text())
+
+
 def test_lint_environment_locks_formatters_without_an_editable_install():
     environment = yaml.safe_load(LINT_ENVIRONMENT_YAML.read_text(encoding="utf-8"))
     specifications = environment["dependencies"]

@@ -38,10 +38,12 @@ from encode_pipeline.platform.experiment_catalog import (
     catalog_cursor_not_found,
     catalog_experiment_archived,
     catalog_idempotency_conflict,
+    matches_committed_catalog_request,
     ExperimentRevisionFreezeSource,
     build_experiment_revision_payload_digest,
     catalog_not_found,
     catalog_payload_invalid,
+    publication_experiment_trace,
     catalog_revision_conflict,
     catalog_term_archived,
     collect_experiment_term_revision_ids,
@@ -114,6 +116,22 @@ class ExperimentCatalogRepository(Protocol):
     def list_sample_run_results(self, **kwargs: Any) -> dict[str, Any]: ...
 
     def list_experiment_run_results(self, **kwargs: Any) -> dict[str, Any]: ...
+
+    def register_proposal(
+        self, write: CatalogWrite, **kwargs: Any
+    ) -> dict[str, Any]: ...
+
+    def get_proposal(self, **kwargs: Any) -> dict[str, Any]: ...
+
+    def preview_proposal(self, **kwargs: Any) -> dict[str, Any]: ...
+
+    def adopt_proposal(self, write: CatalogWrite, **kwargs: Any) -> dict[str, Any]: ...
+
+    def list_adoption_receipts(self, **kwargs: Any) -> dict[str, Any]: ...
+
+    def set_active_curation_versions(self, **kwargs: Any) -> None: ...
+
+    def get_publication_experiment_trace(self, **kwargs: Any) -> dict[str, Any]: ...
 
 
 @dataclass
@@ -218,6 +236,13 @@ class InMemoryExperimentCatalogRepository:
         self._experiment_revisions: dict[str, _ExperimentRevision] = {}
         self._receipts: dict[tuple[str, str], _Receipt] = {}
         self._trace_evidence: ExperimentTraceEvidence | None = None
+        self._proposals: dict[str, dict[str, Any]] = {}
+        self._adoptions: dict[str, dict[str, Any]] = {}
+        from encode_pipeline.platform.catalog_proposal_adoption import (
+            DEFAULT_CURATION_VERSIONS,
+        )
+
+        self._active_versions = DEFAULT_CURATION_VERSIONS
         self._lock = RLock()
 
     def attach_experiment_trace_evidence(
@@ -892,6 +917,57 @@ class InMemoryExperimentCatalogRepository:
             "next_cursor": next_cursor,
         }
 
+    def get_publication_experiment_trace(
+        self,
+        *,
+        project_id: str,
+        run_id: str,
+        artifact_id: str,
+        artifact_generation: str,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._project(project_id)
+            evidence = self._trace_evidence
+            revisions = {
+                revision.experiment_revision_id: (
+                    revision.project_id,
+                    build_experiment_revision_payload_digest(
+                        revision.canonical_payload
+                    ),
+                )
+                for revision in self._experiment_revisions.values()
+            }
+        if evidence is None or not hasattr(evidence, "publication_experiment_trace"):
+            raise catalog_not_found()
+        found = evidence.publication_experiment_trace(
+            project_id=project_id,
+            run_id=run_id,
+            artifact_id=artifact_id,
+            artifact_generation=artifact_generation,
+        )
+        if not isinstance(found, dict) or not isinstance(found.get("result"), dict):
+            raise catalog_not_found()
+        binding_revision_id = found.get("experiment_revision_id")
+        binding_digest = found.get("payload_digest")
+        if binding_revision_id is not None and not isinstance(binding_revision_id, str):
+            raise catalog_not_found()
+        if binding_digest is not None and not isinstance(binding_digest, str):
+            raise catalog_not_found()
+        stored = revisions.get(binding_revision_id) if binding_revision_id else None
+        revision_project_id = None if stored is None else stored[0]
+        revision_digest = None if stored is None else stored[1]
+        return publication_experiment_trace(
+            project_id=project_id,
+            run_id=run_id,
+            artifact_id=artifact_id,
+            artifact_generation=artifact_generation,
+            result=found["result"],
+            binding_revision_id=binding_revision_id,
+            binding_payload_digest=binding_digest,
+            revision_project_id=revision_project_id,
+            revision_payload_digest=revision_digest,
+        )
+
     def experiment_revision_freeze_source(
         self,
         experiment_revision_id: str,
@@ -964,6 +1040,151 @@ class InMemoryExperimentCatalogRepository:
             if revision.canonical_payload != before:
                 raise catalog_payload_invalid()
 
+    def register_proposal(
+        self,
+        write: CatalogWrite,
+        *,
+        project_id: str,
+        source: str,
+        items: object,
+        rule_version: str | None,
+        vocabulary_version: str | None,
+        projection_version: str | None,
+    ) -> dict[str, Any]:
+        from encode_pipeline.platform.catalog_proposal_adoption import (
+            stable_proposal_id,
+        )
+        from encode_pipeline.services.catalog_proposal_memory import (
+            register_proposal,
+        )
+
+        proposal_id = stable_proposal_id(
+            write.actor_user_id,
+            write.idempotency_key,
+            project_id,
+        )
+        write = bind_catalog_target(write, proposal_id)
+        return self._write(
+            write,
+            lambda: register_proposal(
+                self,
+                write,
+                project_id=project_id,
+                proposal_id=proposal_id,
+                source=source,
+                items=items,
+                rule_version=rule_version,
+                vocabulary_version=vocabulary_version,
+                projection_version=projection_version,
+            ),
+        )
+
+    def get_proposal(
+        self,
+        *,
+        proposal_id: str,
+        include_candidates: bool,
+        now: datetime,
+    ) -> dict[str, Any]:
+        from encode_pipeline.services.catalog_proposal_memory import get_proposal
+
+        with self._lock:
+            return get_proposal(
+                self,
+                proposal_id=proposal_id,
+                include_candidates=include_candidates,
+                now=now,
+            )
+
+    def preview_proposal(
+        self,
+        *,
+        actor_user_id: str,
+        proposal_id: str,
+        selected_item_ids: object,
+        now: datetime,
+    ) -> dict[str, Any]:
+        from encode_pipeline.services.catalog_proposal_memory import preview_proposal
+
+        with self._lock:
+            if not self._is_administrator(actor_user_id):
+                raise administrator_required()
+            return preview_proposal(
+                self,
+                proposal_id=proposal_id,
+                selected_item_ids=selected_item_ids,
+                now=now,
+            )
+
+    def adopt_proposal(
+        self,
+        write: CatalogWrite,
+        *,
+        proposal_id: str,
+        selected_item_ids: object,
+        expected_revisions: object,
+        preview_digest: object,
+        experiment_revision_id_factory,
+        sample_revision_id_factory,
+        receipt_id_factory,
+    ) -> dict[str, Any]:
+        from encode_pipeline.services.catalog_proposal_memory import adopt_proposal
+
+        write = bind_catalog_target(write, proposal_id)
+        return self._write(
+            write,
+            lambda: adopt_proposal(
+                self,
+                write,
+                proposal_id=proposal_id,
+                selected_item_ids=selected_item_ids,
+                expected_revisions=expected_revisions,
+                preview_digest=preview_digest,
+                experiment_revision_id_factory=experiment_revision_id_factory,
+                sample_revision_id_factory=sample_revision_id_factory,
+                receipt_id_factory=receipt_id_factory,
+            ),
+        )
+
+    def list_adoption_receipts(
+        self,
+        *,
+        actor_user_id: str,
+        project_id: str,
+        proposal_id: str | None,
+    ) -> dict[str, Any]:
+        from encode_pipeline.services.catalog_proposal_memory import (
+            list_adoption_receipts,
+        )
+
+        with self._lock:
+            if not self._is_administrator(actor_user_id):
+                raise administrator_required()
+            return list_adoption_receipts(
+                self,
+                project_id=project_id,
+                proposal_id=proposal_id,
+            )
+
+    def set_active_curation_versions(
+        self,
+        *,
+        rule_version: str,
+        vocabulary_version: str,
+        projection_version: str,
+    ) -> None:
+        from encode_pipeline.services.catalog_proposal_memory import (
+            set_active_versions,
+        )
+
+        with self._lock:
+            set_active_versions(
+                self,
+                rule_version=rule_version,
+                vocabulary_version=vocabulary_version,
+                projection_version=projection_version,
+            )
+
     def _write(
         self, write: CatalogWrite, apply: Callable[[], dict[str, Any]]
     ) -> dict[str, Any]:
@@ -974,10 +1195,11 @@ class InMemoryExperimentCatalogRepository:
             if not write.target_key:
                 raise ValueError("catalog write target is required")
             if receipt is not None:
-                if (
-                    receipt.request_sha256 != write.request_sha256
-                    or receipt.operation != write.operation
-                    or receipt.target_key != write.target_key
+                if not matches_committed_catalog_request(
+                    write,
+                    operation=receipt.operation,
+                    target_key=receipt.target_key,
+                    request_sha256=receipt.request_sha256,
                 ):
                     raise catalog_idempotency_conflict()
                 return self._replay(receipt)
@@ -1015,6 +1237,16 @@ class InMemoryExperimentCatalogRepository:
                 receipt.result_revision_id,
                 include_candidates=True,
             )
+        if receipt.operation == "catalogRegisterProposal":
+            from encode_pipeline.services.catalog_proposal_memory import (
+                replay_register,
+            )
+
+            return replay_register(self, receipt.target_key)
+        if receipt.operation == "catalogAdoptProposal":
+            from encode_pipeline.services.catalog_proposal_memory import replay_adopt
+
+            return replay_adopt(self, receipt.target_key)
         raise catalog_idempotency_conflict()
 
     def _add_receipt(
