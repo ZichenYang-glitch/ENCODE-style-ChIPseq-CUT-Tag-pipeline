@@ -785,6 +785,17 @@ jobs:
           cache-environment: true
           cache-environment-key: chipseq-${{ runner.os }}-${{ hashFiles('workflow/envs/chipseq.lock') }}
 
+      - name: Generate a result manifest in its isolated rule environment
+        shell: micromamba-shell {0}
+        run: |
+          manifest_env="$RUNNER_TEMP/manifest-rule-env"
+          manifest="$RUNNER_TEMP/result_manifest.tsv"
+          micromamba create --yes --prefix "$manifest_env" --file workflow/envs/python.lock
+          "$manifest_env/bin/python" -I scripts/make_manifest.py \
+            --config-json '{"samples":"test/profiles/chipseq_se_noctrl/samples.tsv"}' \
+            --output "$manifest"
+          awk -F '\t' '$1 == "T1" && $6 == "final_bam" { found = 1 } END { exit !found }' "$manifest"
+
       - name: Setup scientific conda CLI
         uses: mamba-org/setup-micromamba@v3
         with:
