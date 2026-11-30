@@ -25,6 +25,7 @@ const env = Object.fromEntries(
 const exec = promisify(execFile);
 const size = 17_995_618;
 const rangeBudget = 4 * 1024 * 1024;
+const initialWindow = { region: 'chr1:1-10000', chr: 'chr1' };
 const targetWindow = {
   region: 'chr7:55100000-55110000',
   chr: 'chr7',
@@ -46,9 +47,9 @@ async function catalogManifest(server) {
   throw new Error('The packaged archive fixture did not become ready. Check the API and CLI output.');
 }
 
-// Read live drawing props from the pinned WashU GenomeHub. The ruler must
-// agree with the requested viewport and the measured plateau with the planted
-// genomic interval. The caller compares the observed value to its version.
+// Check the ruler and plotted bins in the pinned WashU GenomeHub. The initial
+// window contains positive signal. At the test locus also match both edges of
+// the planted plateau before the caller compares its value to the version.
 function renderedSignal(target) {
   const host = document.querySelector('[data-testid="washu-genome-viewer"]');
   if (!host?.querySelector('canvas')) return null;
@@ -84,6 +85,11 @@ function renderedSignal(target) {
     if (!Array.isArray(data) || !data.length) continue;
     const interval = viewRegion?.getGenomeIntervals?.().find((span) => span.chr === target.chr);
     if (!interval) continue;
+    if (target.left === undefined) {
+      const value = data.find((bin) => Number.isFinite(bin) && bin > 0);
+      if (value !== undefined) signal = { value };
+      continue;
+    }
     const bpPerPixel = (interval.end - interval.start) / data.length;
     const middle = Math.floor(((target.left + target.right) / 2 - interval.start) / bpPerPixel);
     const value = data[middle];
@@ -144,7 +150,7 @@ async function checkTrackFacts(scope, fixture, copy) {
 
 async function readTranscript(requests, contentPath) {
   assert(requests.length > 0, 'WashU made no archive content requests');
-  const reads = await Promise.all(requests.map(async ({ request, phase }) => {
+  const pendingReads = Promise.all(requests.map(async ({ request, phase }) => {
     const { pathname: path, search } = new URL(request.url());
     assert.equal(path + search, contentPath, 'archive read used a different version or member');
     const response = await request.response();
@@ -179,9 +185,20 @@ async function readTranscript(requests, contentPath) {
       bytes,
     };
   }));
-  const bytes = reads.reduce((sum, read) => sum + read.bytes, 0);
-  assert(bytes > 0 && bytes <= rangeBudget, `WashU transferred ${bytes} bytes`);
-  return { reads, bytes };
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('Archive range transcript did not finish within 20s'));
+      }, 20_000);
+    });
+    const reads = await Promise.race([pendingReads, deadline]);
+    const bytes = reads.reduce((sum, read) => sum + read.bytes, 0);
+    assert(bytes > 0 && bytes <= rangeBudget, `WashU transferred ${bytes} bytes`);
+    return { reads, bytes };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function revokeMemberSessions(manifest, userId) {
@@ -353,6 +370,9 @@ async function openVersion(browser, manifest, fixture, out, work, language) {
     await expect(viewer.getByRole('combobox', { name: copy.select })).toHaveValue(language);
     await checkTrackFacts(viewer.getByTestId('archived-track-viewer'), fixture, copy);
     const region = viewer.getByRole('textbox', { name: copy.region });
+    // Changing coordinates remounts GenomeHub. Finish the first window's reads
+    // before that worker is replaced so every request has a response to inspect.
+    await viewer.waitForFunction(renderedSignal, initialWindow, { timeout: 30_000 });
     let geneMatch;
     if (fixture.version_number === 1) {
       await region.fill('EGFR');
