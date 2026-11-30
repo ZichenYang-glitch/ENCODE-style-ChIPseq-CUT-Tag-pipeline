@@ -241,6 +241,47 @@ def _config_schema() -> dict[str, object]:
                 ),
                 default=False,
             ),
+            "reproducibility": {
+                "type": "object",
+                "properties": {
+                    "enabled": _boolean_or_string_schema(default=False),
+                    "mixed_replicate_policy": {
+                        "type": "string",
+                        "enum": ["strict", "per_group_fallback"],
+                        "description": (
+                            "In a fresh run, opt into two-replicate IDR and "
+                            "three-replicate consensus for enabled narrow-peak methods."
+                        ),
+                    },
+                    "consensus": {
+                        "type": "object",
+                        "properties": {
+                            "enabled": _boolean_or_string_schema(default=True),
+                            "min_replicates": {
+                                "oneOf": [
+                                    {"type": "integer", "minimum": 2},
+                                    {
+                                        "type": "string",
+                                        # Historical strict configs use int(text). The
+                                        # mixed policy checks its narrower quorum on validation.
+                                        "pattern": r"^\s*\+?(?:0_?)*(?:[2-9]|[1-9](?:_?[0-9])+)\s*$",
+                                    },
+                                ],
+                            },
+                        },
+                        "additionalProperties": True,
+                    },
+                    "idr": {
+                        "type": "object",
+                        "properties": {
+                            mode: _boolean_or_string_schema(default=False)
+                            for mode in ("atac_narrow", "cuttag_narrow")
+                        },
+                        "additionalProperties": True,
+                    },
+                },
+                "additionalProperties": True,
+            },
             "qc": {
                 "type": "object",
                 "default": {},
