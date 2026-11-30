@@ -108,6 +108,17 @@ jobs:
           echo "shard ${{ matrix.shard }} owns $(wc -l < shard-files.txt) test files"
           echo "shard ${{ matrix.shard }} owns $(wc -l < shard-files.txt) test files" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Prepare locked readers for the WashU fixture tests
+        shell: micromamba-shell {0}
+        run: |
+          set -euo pipefail
+          if grep -Fxq 'test/browser/test_local_overlay_fixtures.py' shard-files.txt; then
+            fixture_prefix="$RUNNER_TEMP/washu-fixture-tools"
+            micromamba create --yes --prefix "$fixture_prefix" --file workflow/envs/deeptools.lock
+            "$fixture_prefix/bin/python" -I -c "import pysam, pyBigWig"
+            echo "WASHU_FIXTURE_PYTHON=$fixture_prefix/bin/python" >> "$GITHUB_ENV"
+          fi
+
       - name: Run deterministic Python shard
         shell: micromamba-shell {0}
         env:
@@ -773,6 +784,17 @@ jobs:
           generate-run-shell: false
           cache-environment: true
           cache-environment-key: chipseq-${{ runner.os }}-${{ hashFiles('workflow/envs/chipseq.lock') }}
+
+      - name: Generate a result manifest in its isolated rule environment
+        shell: micromamba-shell {0}
+        run: |
+          manifest_env="$RUNNER_TEMP/manifest-rule-env"
+          manifest="$RUNNER_TEMP/result_manifest.tsv"
+          micromamba create --yes --prefix "$manifest_env" --file workflow/envs/python.lock
+          "$manifest_env/bin/python" -I scripts/make_manifest.py \
+            --config-json '{"samples":"test/profiles/chipseq_se_noctrl/samples.tsv"}' \
+            --output "$manifest"
+          awk -F '\t' '$1 == "T1" && $6 == "final_bam" { found = 1 } END { exit !found }' "$manifest"
 
       - name: Setup scientific conda CLI
         uses: mamba-org/setup-micromamba@v3
