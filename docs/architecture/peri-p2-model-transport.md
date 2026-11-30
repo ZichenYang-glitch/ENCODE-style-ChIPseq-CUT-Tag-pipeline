@@ -6,6 +6,11 @@
 
 实现在 `src/encode_pipeline/services/peri_runtime/model_transport.py`。资格探针仍是 `stub.py` 里的 `ModelStub`。本契约不改 `services/authoring.py`、公开 API 或目录迁移。
 
+当前配置草稿的 owner 绑定通过 #263 的独立 Peri 模型 worker 启用。下文的
+`vendor_unselected` 是本离线模块的返回值。固定 ACP 兼容回归与 owner 运行入口见
+[Peri 活动模型绑定](peri-active-model-binding.md) ·
+[配置与额度指南](../../integrations/peri-bound/README.md)。
+
 ## 1. 三种角色
 
 | 角色 | 代码 | 现在做什么 |
