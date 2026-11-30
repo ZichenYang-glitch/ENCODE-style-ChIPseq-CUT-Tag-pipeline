@@ -1,27 +1,35 @@
 # Agent 运行操作边界
 
-本文件固定 create、preflight、start 和 cancel 相对现有运行生命周期的边界。它复用
-[平台总览](platform-overview.md) 的只读 Agent 约束、[Peri 契约附录](peri-agent-integration-contracts.md)
-里已经对照过的 HTTP 入口，以及 [目录 / Agent / Viewer 边界](catalog-agent-viewer-boundaries.md)
-对运行操作另立契约的约定。不新增任务 API，不注册写工具，不开放受管输入执行，也不把
-一份设计当成运行已经成功。
+本文记录 create、preflight、start 和 cancel 的确认对象、重试身份和状态读取。
+Peri 工作台的预览与确认已由 #254 合入主干（`d409633b72e5ee0682aab61137be7e17f5c7f234`）。
+具体部署须有可连接的 Peri 会话。 [工作台实施契约](peri-run-actions.md)
 
-对照的是当前服务与路由，不是拟议中的 `submit_confirmed`。附录里“一次批准覆盖
-create、preflight、start”仍是当时未决的建议；这里不采用它。启动必须是人对具体 run
-的另一次确认。
+2026-11-19 的设计将创建、预检和启动分开，使创建重试复用同一 snapshot，
+执行派发仍由成员对具体 run 明确启动，取消也只绑定已确认的 run。附录里“一次批准覆盖
+create、preflight、start”及 `submit_confirmed`、`cancel_confirmed` 是当时的提案。
+[原设计 e4dc005e](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/e4dc005e4bae62e5097f92f400971e54a33eba9b/docs/architecture/agent-run-operation-boundaries.md) ·
+[Peri 契约附录](peri-agent-integration-contracts.md) · [目录 / Agent / Viewer 边界](catalog-agent-viewer-boundaries.md)
 
 ## 实施决定：仅向 Peri 开放创建与取消
 
-首次交付只在 HelixWeave 的 Peri 会话中提供两种业务动作。它们复用下表的运行服务。已有的人用按钮保持原行为；通用只读 Agent 的注册表不新增写能力。后端以已绑定的 Peri 会话和当前成员身份判定调用方，不能依赖模型自报名称。
+成员在配置草稿中连接 Peri 后，从 **Peri run actions** 选择动作，点击
+**Review run action** 检查目标，再点击 **Confirm run creation** 或 **Confirm cancellation**。
+两种动作都由平台按当前成员身份执行，复用下文的运行服务。
 
 | Peri 中的用户意图 | 用户确认的对象 | 应看到的结果 |
 | --- | --- | --- |
-| 从已校验输入创建运行 | 具体 snapshot 和 tags；在平台会话确认后提交 | 返回同一个可打开的 run；同一确认重试不重复创建。创建不启动、不入队，本次不赋予 Peri 触发预检的工具。 |
-| 取消指定运行 | 具体 run；在平台会话确认后提交 | 只取消该 run。对于正在运行的任务，先显示「已请求停止」，再按 GET 的实际终态更新。 |
+| Create a run from validated inputs | 草稿当前校验所得的 snapshot 和成员填写的 tags | 首次返回 201 和 `created` 的 run；同一确认重试返回 200 和原 run。预检、启动和入队均留给运行页。 |
+| Cancel a specific run | 同工作流的具体 run ID | 只取消该 run。运行中返回 202，显示 **Stop requested**，随后按该 run 的 GET 更新状态。 |
 
-确认可放在 Peri 对话界面内，由平台签发并校验，绑定成员、Peri 会话、动作和目标。提问、模型回复以及工具输出本身不是确认。用户换目标时重新确认；会话撤销后拒绝执行。只返回操作所需的业务摘要，不把成员凭据交给模型。
+平台在浏览器内部路由签发确认，绑定登录、作者会话、Peri 连接代数、动作及目标，
+有效期 10 分钟。确认由成员在预览中点击。写入事务复核绑定和时限，创建还复核当前
+snapshot。更换目标、连接重建或确认过期后须重新预览。登录撤销先提交时，旧确认失效。
+运行中取消先持久化停止意图，再向队列请求停止。
 
-用临时数据库和本地合成 Peri 会话验收：创建后没有执行派发；重试返回原 run；取消 A 不改变 B；运行中的 202 不报告为已停止；换目标、撤权或其他 Agent 调用不产生写入。预检及启动仍走现有入口，启动单独确认。本节授权开发这两个工具；不代表主干或已部署实例已启用。
+丢失确认响应时，在确认仍有效的窗口里点击 **Retry confirmation**，保留原目标。
+从 **Open run** 进入运行页。对新建的 `created` 运行点击 **Run preflight**，
+等 GET 读到 `planned` 再单独点击 **Start run**。普通 Agent 聊天沿用只读工具注册表。
+[工作台验收步骤](peri-run-actions.md#验收)
 
 ## 现有入口
 
@@ -56,9 +64,11 @@ Agent 聊天仍走 `POST /workflows/{workflow_id}/agent/chat`。`ReadOnlyToolReg
 | 人的动作 | 确认的对象 | 不包含 |
 | --- | --- | --- |
 | 用当前草稿校验并看到非空 snapshot | 服务器刚保存的那份 snapshot | 不创建 run，更不启动 |
+| Peri 工作台确认创建 | 预览的 snapshot 和 tags | 不触发预检或执行 |
 | Create run from validated inputs | 该 `snapshot_id` 加上缺省空 tags；成功后页面为这条 run 触发一次 preflight | 不启动执行；run 已离开 `created` 时预检得到 409，不另排一次 |
+| Run preflight | 运行页上处于 `created` 的这一条 run | 不启动执行 |
 | Start run | 这一条已经 `planned` 的 `run_id`，以及预检时冻结的构建身份 | 不换 snapshot，不另开一条 run |
-| Cancel run | 路径中的这一条 `run_id` | 不取消同 snapshot 的概念本身，也不把 202 当成已经停止 |
+| 运行页取消或 Peri 工作台确认取消 | 运行页或预览中的这一条 `run_id` | 202 仅表示已请求停止，终态继续读 GET |
 
 过期、构建变化和执行资格只挡住 snapshot 的第一次消费。创建响应丢失时，先用原来的
 `snapshot_id` 和同一组 tags 重放 `createRun`。第一次创建已经落库时，即使 snapshot
@@ -125,8 +135,5 @@ Agent 聊天仍走 `POST /workflows/{workflow_id}/agent/chat`。`ReadOnlyToolReg
 - 尚未消耗的 snapshot 若过期、陈旧、缺失或绑定损坏：首次创建返回 409 或 404，不产生 run。已经消耗的 snapshot 不因过期拒绝同一 tags、同一绑定的重放；重放仍返回原来的 run。
 - `validating` 和 `planned` 不是已启动。取消的 202 不是已取消。
 
-只读的实验反查不在本文件开放执行。成员读一条已有 run 的终态，仍用上面的 GET。
-
-## 本轮不做
-
-不增加 operation 表、写工具、确认协调器、OpenAPI 操作或迁移。不修改预检、启动、取消或受管输入的服务行为。不派发真实或合成科学任务。Peri 的创建与取消按上文实施决定另行开发，沿用既有幂等身份和 GET 终态；不能用一次工具调用走完创建、预检和启动。
+成员从只读的实验反查打开已有 run 时，仍用同一 GET 读取终态。
+[平台总览](platform-overview.md)
