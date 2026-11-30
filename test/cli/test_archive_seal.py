@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -318,18 +319,24 @@ def test_compose_passes_worker_settings_archive_root(
     opened.close()
 
 
-def test_public_cli_reseals_the_registered_revision_by_digest(tmp_path: Path, capsys):
-    """The installed command reads the registered path and sha, not another copy."""
+@pytest.fixture
+def registered_archive(tmp_path: Path, capsys):
 
     from encode_pipeline.persistence.database import (
         create_database_engine,
         create_session_factory,
     )
+    from encode_pipeline.persistence.input_registry import (
+        SqlAlchemyInputRegistryRepository,
+    )
     from encode_pipeline.persistence.migrations import upgrade_database
     from encode_pipeline.persistence.models import (
+        ArchivedTrackVersionRow,
         ExperimentRevisionRow,
         ExperimentRow,
         ProjectRow,
+        ReferenceProfileRevisionRow,
+        ReferenceProfileRow,
         RegisteredResultRevisionHeadRow,
         RegisteredResultRevisionRow,
         RegisteredResultRow,
@@ -345,6 +352,9 @@ def test_public_cli_reseals_the_registered_revision_by_digest(tmp_path: Path, ca
         build_revision_digest,
         parse_metadata,
     )
+    from encode_pipeline.platform.reference_profiles import (
+        REFERENCE_PROFILE_REVISION_IDENTITY_SCHEME,
+    )
     from encode_pipeline.services.private_storage_pools import (
         PRIVATE_STORAGE_POOL_SCHEMA_VERSION,
     )
@@ -358,17 +368,11 @@ def test_public_cli_reseals_the_registered_revision_by_digest(tmp_path: Path, ca
     result = "rreg_" + "1" * 32
     old_revision = "rrev_" + "2" * 32
     new_revision = "rrev_" + "3" * 32
+    reference_profile = "refp_" + "4" * 32
+    reference_revision = "refpr_" + "5" * 32
+    reference_digest = "d" * 64
     pool = "stgp_" + "6" * 32
     now = datetime.now(timezone.utc)
-    payload = parse_metadata(
-        {
-            "display_name": "signal.bw",
-            "format": "bigwig",
-            "origin": {"kind": "external", "source": {"status": "unknown"}},
-            "method": {"status": "unknown"},
-            "reference": {"status": "unknown"},
-        }
-    ).canonical_json()
     experiment_body = interpret_stored_experiment_payload(
         json.dumps(
             {
@@ -416,6 +420,23 @@ def test_public_cli_reseals_the_registered_revision_by_digest(tmp_path: Path, ca
     )
 
     def revision_row(revision_id: str, number: int, relative: str, content: bytes):
+        reference = {"status": "unknown"}
+        if revision_id == old_revision:
+            reference = {
+                "status": "known",
+                "kind": "reference_profile_revision",
+                "reference_profile_revision_id": reference_revision,
+                "public_identity_sha256": reference_digest,
+            }
+        payload = parse_metadata(
+            {
+                "display_name": "signal.bw",
+                "format": "bigwig",
+                "origin": {"kind": "external", "source": {"status": "unknown"}},
+                "method": {"status": "unknown"},
+                "reference": reference,
+            }
+        ).canonical_json()
         return RegisteredResultRevisionRow(
             result_revision_id=revision_id,
             result_id=result,
@@ -502,9 +523,44 @@ def test_public_cli_reseals_the_registered_revision_by_digest(tmp_path: Path, ca
                 revision_number=2,
             )
         )
-    engine.dispose()
 
-    def invoke(revision_id: str, track_type: str = "bigwig") -> tuple[int, str, str]:
+    def add_reference(identity: str = reference_digest) -> None:
+        with sessions.begin() as db:
+            db.add(
+                ReferenceProfileRow(
+                    profile_id=reference_profile, safe_key="genome", created_at=now
+                )
+            )
+            db.flush()
+            db.add(
+                ReferenceProfileRevisionRow(
+                    revision_id=reference_revision,
+                    profile_id=reference_profile,
+                    revision_number=1,
+                    display_name="Genome",
+                    organism="Homo sapiens",
+                    assembly="hg38",
+                    config_key="private-reference-key",
+                    public_identity_scheme=REFERENCE_PROFILE_REVISION_IDENTITY_SCHEME,
+                    public_identity_sha256=identity,
+                    created_at=now,
+                )
+            )
+
+    def published_ids() -> list[str]:
+        from sqlalchemy import select
+
+        with sessions() as db:
+            return list(db.scalars(select(ArchivedTrackVersionRow.archive_version_id)))
+
+    def retire_pool() -> None:
+        SqlAlchemyInputRegistryRepository(sessions).archive_storage_pool(
+            pool, archived_at=now
+        )
+
+    def invoke(
+        revision_id: str, track_type: str = "bigwig", *, assembly: str = "GRCh38"
+    ) -> tuple[int, str, str]:
         code = app.main(
             [
                 "archive",
@@ -529,7 +585,7 @@ def test_public_cli_reseals_the_registered_revision_by_digest(tmp_path: Path, ca
                 "--display-name",
                 "signal.bw",
                 "--assembly",
-                "GRCh38",
+                assembly,
                 "--track-type",
                 track_type,
                 "--result-id",
@@ -541,54 +597,215 @@ def test_public_cli_reseals_the_registered_revision_by_digest(tmp_path: Path, ca
         captured = capsys.readouterr()
         return code, captured.out, captured.err
 
-    code, out, err = invoke(old_revision)
+    try:
+        yield SimpleNamespace(
+            seal=invoke,
+            add_reference=add_reference,
+            published_ids=published_ids,
+            retire_pool=retire_pool,
+            archive=archive,
+            database=database,
+            pool_config=config,
+            pool_root=pool_root,
+            old_revision=old_revision,
+            new_revision=new_revision,
+            old_bytes=old_bytes,
+            reference_revision=reference_revision,
+            reference_digest=reference_digest,
+        )
+    finally:
+        engine.dispose()
+
+
+def test_public_cli_reseals_the_registered_revision_by_digest(registered_archive):
+    """The command reads the registered path and digest."""
+    world = registered_archive
+    world.add_reference()
+
+    code, out, err = world.seal(world.old_revision)
     assert code == 0, err
     first = json.loads(out)
     assert first["assembly"] == "hg38"
-    assert first["source"]["result_revision_id"] == old_revision
+    assert first["source"]["result_revision_id"] == world.old_revision
     assert first["version_number"] == 1
-    assert first["members"]["data"]["sha256"] == hashlib.sha256(old_bytes).hexdigest()
+    assert (
+        first["members"]["data"]["sha256"]
+        == hashlib.sha256(world.old_bytes).hexdigest()
+    )
     assert "v1/signal.bw" not in out
 
-    code, out, err = invoke(old_revision)
+    code, out, err = world.seal(world.old_revision)
     assert code == 0, err
     assert json.loads(out)["archive_version_id"] == first["archive_version_id"]
 
-    code, out, err = invoke(new_revision)
+    code, out, err = world.seal(world.new_revision)
     assert code == 0, err
     second = json.loads(out)
     assert second["archive_version_id"] != first["archive_version_id"]
     assert second["version_number"] == 2
-    assert second["source"]["result_revision_id"] == new_revision
+    assert second["source"]["result_revision_id"] == world.new_revision
 
-    code, _out, err = invoke(old_revision, "bed")
+    code, _out, err = world.seal(world.old_revision, "bed")
     assert code == 1
     assert json.loads(err)["error"]["code"] == "archive_invalid"
 
-    original = pool_root / "v1" / "signal.bw"
+    original = world.pool_root / "v1" / "signal.bw"
+    original.write_bytes(b"truncated")
+    code, out, err = world.seal(world.old_revision)
+    assert code == 1 and out == ""
+    assert json.loads(err)["error"]["code"] == "archive_integrity"
+
     original.write_bytes(b"v1-signal-OTHER")
-    code, _out, err = invoke(old_revision)
+    code, _out, err = world.seal(world.old_revision)
     assert code == 1
     assert json.loads(err)["error"]["code"] == "archive_integrity"
-    original.write_bytes(old_bytes)
-    code, out, err = invoke(old_revision)
+    original.write_bytes(world.old_bytes)
+    code, out, err = world.seal(world.old_revision)
     assert code == 0, err
     assert json.loads(out)["archive_version_id"] == first["archive_version_id"]
 
     original.unlink()
     digest = first["members"]["data"]["sha256"]
-    archived = archive / digest
-    restored = archive / "restored"
+    archived = world.archive / digest
+    restored = world.archive / "restored"
     restored.write_bytes(archived.read_bytes())
     restored.chmod(0o440)
     restored.replace(archived)
-    code, out, err = invoke(old_revision)
+    code, out, err = world.seal(world.old_revision)
     assert code == 0, err
     assert json.loads(out)["archive_version_id"] == first["archive_version_id"]
 
     archived.unlink()
-    code, _out, err = invoke(old_revision)
+    code, _out, err = world.seal(world.old_revision)
     assert code == 1
     assert json.loads(err)["error"]["code"] == "archive_offline"
-    assert (pool_root / "switched" / "signal.bw").read_bytes() == old_bytes
-    original.write_bytes(old_bytes)
+    assert (world.pool_root / "switched" / "signal.bw").read_bytes() == world.old_bytes
+
+
+@pytest.mark.parametrize(
+    ("reference", "assembly", "error"),
+    [
+        pytest.param("missing", "hg38", "archive_integrity", id="missing-revision"),
+        pytest.param("different", "hg38", "archive_integrity", id="mismatched-digest"),
+        pytest.param("matching", "mm10", "archive_invalid", id="wrong-assembly"),
+    ],
+)
+def test_public_cli_seal_requires_the_pinned_reference(
+    registered_archive, reference, assembly, error
+):
+    world = registered_archive
+    if reference == "different":
+        world.add_reference("e" * 64)
+    elif reference == "matching":
+        world.add_reference()
+
+    code, out, err = world.seal(world.old_revision, assembly=assembly)
+
+    assert code == 1 and out == ""
+    assert json.loads(err)["error"]["code"] == error
+    for private in (
+        world.reference_revision,
+        world.reference_digest,
+        "private-reference-key",
+    ):
+        assert private not in err
+    assert world.published_ids() == []
+    assert list(world.archive.iterdir()) == []
+
+    if reference == "missing":
+        world.add_reference()
+        code, out, err = world.seal(world.old_revision)
+        assert code == 0, err
+        receipt = json.loads(out)
+        assert receipt["version_number"] == 1
+        assert world.published_ids() == [receipt["archive_version_id"]]
+
+
+@pytest.mark.parametrize(
+    ("verb", "table"),
+    [
+        pytest.param("SELECT", "FROM registered_result_revisions", id="result-lookup"),
+        pytest.param(
+            "SELECT", "FROM reference_profile_revisions", id="reference-lookup"
+        ),
+        pytest.param("SELECT", "FROM experiment_revisions", id="experiment-lookup"),
+        pytest.param("INSERT", "INTO archived_track_versions", id="publication"),
+    ],
+)
+def test_public_cli_seal_retries_after_database_failure(
+    registered_archive, verb, table
+):
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    world = registered_archive
+    world.add_reference()
+    diagnostic = "private database diagnostic"
+
+    def fail_archive_statement(connection, _cursor, statement, *_args):
+        if (
+            connection.engine.url.database == str(world.database)
+            and statement.startswith(verb)
+            and table in statement
+        ):
+            raise sqlite3.OperationalError(diagnostic)
+
+    event.listen(Engine, "before_cursor_execute", fail_archive_statement)
+    try:
+        code, out, err = world.seal(world.old_revision)
+    finally:
+        event.remove(Engine, "before_cursor_execute", fail_archive_statement)
+
+    assert code == 1 and out == ""
+    assert json.loads(err)["error"]["code"] == "archive_offline"
+    assert diagnostic not in err and str(world.database) not in err
+    assert world.published_ids() == []
+    digest = hashlib.sha256(world.old_bytes).hexdigest()
+    if verb == "INSERT":
+        assert (world.archive / digest).read_bytes() == world.old_bytes
+    else:
+        assert list(world.archive.iterdir()) == []
+
+    code, out, err = world.seal(world.old_revision)
+    assert code == 0, err
+    receipt = json.loads(out)
+    assert receipt["version_number"] == 1
+    assert world.published_ids() == [receipt["archive_version_id"]]
+    assert list(world.archive.iterdir()) == [world.archive / digest]
+
+
+def test_public_cli_seal_retries_after_repairing_the_pool_map(registered_archive):
+    world = registered_archive
+    world.add_reference()
+    original = world.pool_config.read_bytes()
+    config = json.loads(original)
+    config["storage_pool_roots"] = {"unrelated-pool": str(world.pool_root)}
+    world.pool_config.write_text(json.dumps(config), encoding="utf-8")
+
+    code, out, err = world.seal(world.old_revision)
+    assert code == 1 and out == ""
+    assert json.loads(err)["error"]["code"] == "archive_offline"
+    assert str(world.pool_root) not in err
+    assert world.published_ids() == []
+    assert list(world.archive.iterdir()) == []
+
+    world.pool_config.write_bytes(original)
+    code, out, err = world.seal(world.old_revision)
+    assert code == 0, err
+    (version,) = world.published_ids()
+    assert json.loads(out)["archive_version_id"] == version
+
+
+def test_public_cli_seal_refuses_a_retired_source_pool(registered_archive):
+    world = registered_archive
+    world.add_reference()
+    code, out, err = world.seal(world.old_revision)
+    assert code == 0, err
+    first = json.loads(out)["archive_version_id"]
+    world.retire_pool()
+
+    code, out, err = world.seal(world.old_revision)
+    assert code == 1 and out == ""
+    assert json.loads(err)["error"]["code"] == "archive_offline"
+    assert str(world.pool_root) not in err
+    assert world.published_ids() == [first]

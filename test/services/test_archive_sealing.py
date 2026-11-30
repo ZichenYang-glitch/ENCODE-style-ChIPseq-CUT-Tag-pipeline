@@ -15,7 +15,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from encode_pipeline.persistence.models import ExperimentRevisionRow, ProjectRow
+from encode_pipeline.persistence.models import (
+    ExperimentRevisionRow,
+    ProjectRow,
+    ReferenceProfileRevisionRow,
+    RunReferenceBindingRow,
+)
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.platform.experiment_catalog import catalog_not_found
 from encode_pipeline.platform.registered_results import (
@@ -32,6 +37,7 @@ from encode_pipeline.platform.runs import RunArtifactRef, RunStatus
 from encode_pipeline.services.archive_sealing import (
     ArchiveSealError,
     CatalogExperimentGate,
+    ReferenceAssemblyLookup,
 )
 from encode_pipeline.services.archive_sealing import ArchiveSealingService
 from encode_pipeline.services.artifact_downloads import ArtifactDownloadService
@@ -528,6 +534,47 @@ def test_changed_registered_bytes_are_not_published(tmp_path: Path) -> None:
 
     assert captured.value.code == "archive_integrity"
     assert objects.payloads == []
+
+
+@pytest.mark.parametrize(
+    ("stored_fields", "error"),
+    [
+        pytest.param(
+            {"canonical_payload": "{}"}, "archive_integrity", id="invalid-metadata"
+        ),
+        pytest.param(
+            {"revision_digest": "0" * 64}, "archive_integrity", id="changed-digest"
+        ),
+        pytest.param(
+            {"result_archived_at": datetime(2026, 1, 1, tzinfo=timezone.utc)},
+            "archive_version_not_found",
+            id="retired-result",
+        ),
+    ],
+)
+def test_registered_seal_requires_current_and_intact_source_record(
+    tmp_path: Path, stored_fields: dict[str, object], error: str
+) -> None:
+    content = b"registered-track"
+    record = _record(
+        result_id=RESULT,
+        result_revision_id=RESULT_REVISION,
+        relative_path="tracks/signal.bw",
+        content=content,
+        head_result_revision_id=RESULT_REVISION,
+    )
+    service, objects, repository, root = _service(
+        tmp_path, records=(replace(record, **stored_fields),)
+    )
+    _write_pool(root, record.relative_path, content)
+
+    with pytest.raises(ArchiveSealError) as captured:
+        _seal_registered(service)
+
+    assert captured.value.code == error
+    assert record.relative_path not in str(captured.value)
+    assert objects.payloads == []
+    assert repository.calls == []
     assert repository.calls == []
 
 
@@ -868,7 +915,19 @@ def test_run_seal_reads_the_artifact_descriptor_not_a_filename(tmp_path: Path) -
     assert objects.payloads == [content]
 
 
-def test_run_assembly_conflict_does_not_open_the_artifact(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("fault", "error"),
+    [
+        pytest.param("missing", "archive_integrity", id="missing-revision"),
+        pytest.param("identity", "archive_integrity", id="mismatched-digest"),
+        pytest.param("profile", "archive_integrity", id="wrong-profile"),
+        pytest.param("assembly", "archive_invalid", id="wrong-scaffold"),
+        pytest.param("database", "archive_offline", id="unavailable-database"),
+    ],
+)
+def test_run_seal_checks_reference_before_opening_the_artifact(
+    tmp_path: Path, fault: str, error: str
+) -> None:
     downloads, runs, workspace = _runtime(tmp_path)
     content = b"run-signal"
     generation, stored = _publish_run(
@@ -883,25 +942,48 @@ def test_run_assembly_conflict_does_not_open_the_artifact(tmp_path: Path) -> Non
             opened["count"] += 1
             return downloads.prepare(*args, **kwargs)  # type: ignore[arg-type]
 
-    class _Bound:
-        def __init__(self) -> None:
-            self.assembly = "mm10"
+    binding = SimpleNamespace(
+        profile_id="refp_" + "c" * 32,
+        revision_id="refpr_" + "a" * 32,
+        revision_public_identity_sha256="ab" * 32,
+    )
+    profile = SimpleNamespace(
+        profile_id=binding.profile_id,
+        public_identity_sha256=binding.revision_public_identity_sha256,
+        assembly="GRCh38",
+    )
+    profile_key = (ReferenceProfileRevisionRow, binding.revision_id)
+    rows = {(RunReferenceBindingRow, "run-1"): binding, profile_key: profile}
+    database_unavailable = fault == "database"
+    if fault == "missing":
+        del rows[profile_key]
+    elif fault == "identity":
+        rows[profile_key] = SimpleNamespace(
+            **{**vars(profile), "public_identity_sha256": "cd" * 32}
+        )
+    elif fault == "profile":
+        rows[profile_key] = SimpleNamespace(
+            **{**vars(profile), "profile_id": "refp_" + "d" * 32}
+        )
+    elif fault == "assembly":
+        rows[profile_key] = SimpleNamespace(**{**vars(profile), "assembly": "mm10"})
 
-        def run_assembly(self, run_id: str) -> str:
-            assert run_id == "run-1"
-            return self.assembly
+    def sessions():
+        if database_unavailable:
+            raise RuntimeError("private reference DB failure")
+        return _Rows(rows)
 
-    bound = _Bound()
     archive = tmp_path / "archive"
     archive.mkdir()
     objects = _Objects()
+    repository = _Repository()
     service = ArchiveSealingService(
         archive_root=archive,
         objects=objects,
-        repository=_Repository(),
+        repository=repository,
         experiments=_Allow(),
         downloads=_Downloads(),
-        assemblies=bound,
+        assemblies=ReferenceAssemblyLookup(sessions),
     )
     arguments = {
         "project_id": PROJECT,
@@ -918,13 +1000,18 @@ def test_run_assembly_conflict_does_not_open_the_artifact(tmp_path: Path) -> Non
     }
     with pytest.raises(ArchiveSealError) as captured:
         service.seal_run(**arguments)
-    assert captured.value.code == "archive_invalid"
+    assert captured.value.code == error
+    assert "private reference DB failure" not in str(captured.value)
     assert opened["count"] == 0
     assert objects.payloads == []
+    assert repository.calls == []
 
-    bound.assembly = "GRCh38"
+    rows[profile_key] = profile
+    database_unavailable = False
     receipt = service.seal_run(**arguments)
     assert receipt["assembly"] == "hg38"
+    assert receipt["source"]["revision"] == stored["signal"].revision
+    assert receipt["version_number"] == 1
     assert objects.payloads == [content]
     assert opened["count"] == 1
 
