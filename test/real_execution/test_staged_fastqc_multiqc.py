@@ -1,5 +1,6 @@
 """Real FastQC / MultiQC 1.35 contract checks for staged read QC."""
 
+import csv
 import os
 from pathlib import Path
 import subprocess
@@ -165,14 +166,19 @@ def test_staged_fastqc_and_multiqc_135_report_contract(tmp_path):
     data_dir = next(
         path for path in multiqc_dir.iterdir() if path.name.endswith("_data")
     )
-    raw_data = (data_dir / "multiqc_fastqc_fastqc_raw.txt").read_text(encoding="utf-8")
-    trimmed_data = (data_dir / "multiqc_fastqc_fastqc_trimmed.txt").read_text(
-        encoding="utf-8"
-    )
-    for sample in ("sample.one", "sample.two"):
-        for read in ("R1", "R2"):
-            assert f"{sample}.raw.{read}" in raw_data
-            assert f"{sample}.trimmed.{read}" in trimmed_data
+    for stage in ("raw", "trimmed"):
+        with (data_dir / f"multiqc_fastqc_fastqc_{stage}.txt").open(
+            encoding="utf-8"
+        ) as table:
+            counts = {
+                row["Sample"]: float(row["Total Sequences"])
+                for row in csv.DictReader(table, delimiter="\t")
+            }
+        assert counts == {
+            f"{sample}.{stage}.{read}": 20
+            for sample in ("sample.one", "sample.two")
+            for read in ("R1", "R2")
+        }
 
     pre_filter = (
         data_dir / "multiqc_samtools_flagstat_samtools_pre_filter.txt"
