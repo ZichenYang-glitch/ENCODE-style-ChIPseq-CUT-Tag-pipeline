@@ -128,6 +128,33 @@ helixweave \
 Vite proxies `/api` to the configured API port. The launcher sets the narrow
 `VITE_API_PROXY_TARGET` value for that process; it does not enable broad CORS.
 
+### Cursor Cloud and other hosted development checkouts
+
+Use the **One-command HelixWeave stack** steps above in each new checkout. The
+checkout owns its locked Python prefix and frontend install. Check the Node
+version against `.nvmrc` and run the checkout doctor before starting services.
+The doctor reports which tools the host actually supplies, including Redis.
+For a platform-only session, the doctor can report an unconfigured optional
+Bulk runtime while the ordinary platform checks pass.
+
+When the hosted terminal and browser run on different machines, forward the
+frontend port printed by the launcher within your private workspace. Open
+that forwarded URL after the API and worker report readiness. The Vite proxy
+reaches the API inside the workspace.
+
+For a fresh disposable demo that needs a first administrator, use the same
+absolute SQLite URL as the launcher. With the default runtime root, run the
+following in the checkout root and enter the password at the terminal prompt.
+
+```bash
+helixweave admin --database-url "sqlite:///$PWD/.local/platform-demo/platform.db" \
+  account bootstrap --username lab-admin
+```
+
+For an existing database, use the project's documented upgrade procedure for
+its schema before starting a worker against it. A hosted image or a previous
+session can have a different toolchain and runtime root.
+
 ### One-command input-to-results demo
 
 An opt-in deterministic project exercises the complete browser authoring and
