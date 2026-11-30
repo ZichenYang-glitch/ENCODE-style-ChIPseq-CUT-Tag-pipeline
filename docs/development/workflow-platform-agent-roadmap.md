@@ -15,6 +15,8 @@
 
 **下一阶段设计。** Agent 创建与取消运行见 [#245](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/245)，本地试用到服务器发布的差距见 [#246](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/246)，Peri 首次获准外发见 [#247](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/247)。11_17 的试用单由 IRENE-34 准备，实际样本和同事的试用反馈是另一步。涉及供应商、预算、允许外发的字段和正式部署的选择留给项目负责人。
 
+11 月 19 日列入设计的 Peri 创建和取消现已随 #254 交付。成员在草稿中预览、确认，并以返回的 run ID 读取状态。[Peri 工作台操作与验收](../architecture/peri-run-actions.md)
+
 架构解耦的后续范围见下文「P1b 后续维护」。各里程碑以其主干实现和验收证据分别收口。
 
 ## 快照：2026-11-17T08:13:19Z

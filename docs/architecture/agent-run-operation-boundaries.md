@@ -14,12 +14,13 @@ create、preflight、start”及 `submit_confirmed`、`cancel_confirmed` 是当�
 
 成员在配置草稿中连接 Peri 后，从 **Peri run actions** 选择动作，点击
 **Review run action** 检查目标，再点击 **Confirm run creation** 或 **Confirm cancellation**。
-两种动作都由平台按当前成员身份执行，复用下文的运行服务。
+两种动作都由平台按当前成员身份执行。确认成功的响应体只有 `run_id` 和
+`stop_requested`。工作台使用返回的 ID 请求 `GET /api/v1/runs/{run_id}`，显示该 run 的当前状态。
 
 | Peri 中的用户意图 | 用户确认的对象 | 应看到的结果 |
 | --- | --- | --- |
-| Create a run from validated inputs | 草稿当前校验所得的 snapshot 和成员填写的 tags | 首次返回 201 和 `created` 的 run；同一确认重试返回 200 和原 run。预检、启动和入队均留给运行页。 |
-| Cancel a specific run | 同工作流的具体 run ID | 只取消该 run。运行中返回 202，显示 **Stop requested**，随后按该 run 的 GET 更新状态。 |
+| Create a run from validated inputs | 草稿当前校验所得的 snapshot 和成员填写的 tags | 首次创建返回 201，新 run 的初始状态为 `created`。用同一确认重试返回 200 和同一 ID。预检与启动在运行页操作。 |
+| Cancel a specific run | 同工作流的具体 run ID | 停止请求已记录且 run 仍在运行时返回 202 和 `stop_requested: true`。工作台显示 **Stop requested**，并继续读取该 ID，直到 GET 返回终态。 |
 
 平台在浏览器内部路由签发确认，绑定登录、作者会话、Peri 连接代数、动作及目标，
 有效期 10 分钟。确认由成员在预览中点击。写入事务复核绑定和时限，创建还复核当前
@@ -33,7 +34,7 @@ snapshot。更换目标、连接重建或确认过期后须重新预览。登录
 
 ## 现有入口
 
-这些路由都在 `/api/v1` 下，并经过成员会话和 CSRF。create、start、cancel 另外把当前
+这些路由都在 `/api/v1` 下，读写均要求有效成员会话。表中的 POST 还须通过 CSRF 校验。create、start、cancel 另外把当前
 principal 写入运行安全审计。它们不要求管理员，也没有按项目再收一层 ACL。模型文本、
 工具结果和“用户已同意”都不能代替这次会话。
 
@@ -52,7 +53,7 @@ Agent 聊天仍走 `POST /workflows/{workflow_id}/agent/chat`。`ReadOnlyToolReg
 `apply_`、`write_`、`modify_` 开头的工具。`validate_workflow_input` 调用的是
 `ValidationService`，不写 snapshot，也不能拿去创建 run。
 
-工作台现有按钮与上述入口对齐。人点击 “Create run from validated inputs” 时，请求只带
+在输入工作台点击 “Create run from validated inputs” 时，请求只带
 这份 snapshot，tags 用接口缺省的空映射。成功后页面打开该 run，并带上一次 preflight。
 若这条 run 已经离开 `created`，服务器回 409，不会再排一次预检，也不会因此启动。
 “Start run” 和 “Cancel run” 都在该 run 的进度页上。
