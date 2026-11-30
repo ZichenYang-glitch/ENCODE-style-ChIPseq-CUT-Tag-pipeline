@@ -1,18 +1,6 @@
 # HelixWeave Product Roadmap
 
-## 2026-11-30 Peri 运行操作
-
-**主干已交付。** 成员在配置草稿连接 Peri，预览并确认从当前 snapshot 创建 run，
-或预览并确认取消同工作流的指定 run。工作台用确认返回的 run ID 读状态，停止
-请求以 GET 的终态为准。 [#254](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/254) ·
-[Peri 工作台操作与验收](../architecture/peri-run-actions.md)
-
-**运行页。** Peri 创建后，在运行页触发预检，等到 `planned` 再明确启动。
-通用 Agent 聊天使用只读工具，受管输入执行仍未开放。#254 的验收使用合成
-Peri 和停止回执，具体部署上的原生 Peri 和实际队列停止仍需现场复验。
-[确认、重试和执行边界](../architecture/agent-run-operation-boundaries.md)
-
-## 2026-11-19 进度快照
+## 2026-11-19 当前进度
 
 以下按主干 `6e29d2d` 核对。合入状态和部署到具体机器的状态分别记录。
 
@@ -220,6 +208,18 @@ PR 对象仍 open、未标记 merged；这个异常不表示需要再次合并�
   main 上已有包含该 head 的 merge 提交，但查询时 PR 对象仍 open、未标记 merged。
   这不等于 C4、A1 完成，也不等于科学默认已获生物学确认。
   完整范围和不顺带改变的参数见[原决定](workflow-platform-agent-roadmap-history-through-20261112.md#科学分析单路径收口2026-11-12已决定待-cursor-实施)。
+
+### Peri 运行操作（2026-11-30）
+
+**主干已交付。** 成员在配置草稿连接 Peri，预览并确认从当前 snapshot 创建 run，
+或预览并确认取消同工作流的指定 run。工作台用确认返回的 run ID 读状态，停止
+请求以 GET 的终态为准。 [#254](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/254) ·
+[Peri 工作台操作与验收](../architecture/peri-run-actions.md)
+
+**运行页。** Peri 创建后，在运行页触发预检，等到 `planned` 再明确启动。
+通用 Agent 聊天使用只读工具，受管输入执行仍未开放。#254 的验收使用合成
+Peri 和停止回执，具体部署上的原生 Peri 和实际队列停止仍需现场复验。
+[确认、重试和执行边界](../architecture/agent-run-operation-boundaries.md)
 
 ## 已交付与尚未验收
 
