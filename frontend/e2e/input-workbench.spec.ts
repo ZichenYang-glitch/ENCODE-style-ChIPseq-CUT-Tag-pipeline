@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stringify } from 'yaml';
 
 interface RuntimeManifest {
   workflowId: string;
@@ -265,7 +266,8 @@ test('real workbench validates a server snapshot and creates one refresh-safe pl
 
   await page.getByRole('button', { name: 'YAML mode' }).click();
   const yamlEditor = page.getByRole('textbox', { name: 'Advanced config YAML' });
-  await replaceCodeMirror(yamlEditor, JSON.stringify(runtime.resultsConfig));
+  const reproducibility = { enabled: true, consensus: { min_replicates: '2' } };
+  await replaceCodeMirror(yamlEditor, stringify({ ...runtime.resultsConfig, reproducibility }));
   await page.getByRole('tab', { name: 'Samples' }).click();
   await page.getByLabel('Import samples TSV').setInputFiles(runtime.samplesPath);
   await expect(page.getByTestId('sample-desktop-table')).toBeVisible();
@@ -294,6 +296,7 @@ test('real workbench validates a server snapshot and creates one refresh-safe pl
   expect(validatePayload.config).toMatchObject({
     replicate_analysis: { enabled: false },
     chipseq_idr: { enabled: false },
+    reproducibility,
   });
   expect(JSON.stringify(validatePayload.config)).not.toMatch(/stage4b|stage5/);
   expect(validatePayload.reference_profile_revision_id).toBe(grch38RevisionId);

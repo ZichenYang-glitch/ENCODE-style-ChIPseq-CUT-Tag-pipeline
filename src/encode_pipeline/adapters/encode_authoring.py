@@ -257,7 +257,17 @@ def _config_schema() -> dict[str, object]:
                         "type": "object",
                         "properties": {
                             "enabled": _boolean_or_string_schema(default=True),
-                            "min_replicates": {"type": "integer", "minimum": 2},
+                            "min_replicates": {
+                                "oneOf": [
+                                    {"type": "integer", "minimum": 2},
+                                    {
+                                        "type": "string",
+                                        # Historical strict configs use int(text). The
+                                        # mixed policy checks its narrower quorum on validation.
+                                        "pattern": r"^\s*\+?(?:0_?)*(?:[2-9]|[1-9](?:_?[0-9])+)\s*$",
+                                    },
+                                ],
+                            },
                         },
                         "additionalProperties": True,
                     },

@@ -416,6 +416,80 @@ def test_schema_does_not_claim_custom_outdir_is_authorable():
         )
 
 
+@pytest.mark.parametrize(
+    "min_replicates", [2, "2", "02", " 2 ", "+2", 3, "3", "10", "1_0"]
+)
+@pytest.mark.parametrize("policy", [None, "strict"])
+def test_schema_and_adapter_accept_quoted_and_integer_consensus_min_replicates(
+    tmp_path,
+    min_replicates,
+    policy,
+):
+    schema = _adapter().schema()
+    reproducibility = {
+        "enabled": True,
+        "consensus": {"enabled": True, "min_replicates": min_replicates},
+    }
+    if policy is not None:
+        reproducibility["mixed_replicate_policy"] = policy
+    config = {
+        "outdir": "results",
+        "blacklist_mode": "off",
+        "reproducibility": reproducibility,
+    }
+
+    jsonschema.Draft202012Validator(schema.config_schema).validate(config)
+
+    result = _adapter().validate(
+        WorkflowInputs(config=config, samples=[_inline_row(tmp_path)])
+    )
+    assert result.is_success
+    validated_repro = result.value["config"]["reproducibility"]
+    assert validated_repro["consensus"]["min_replicates"] == int(min_replicates)
+    assert "mixed_replicate_policy" not in validated_repro
+
+
+@pytest.mark.parametrize(
+    "min_replicates",
+    [1, "1", "001", "0_1", 0, "0", -2, "-2", 2.5, "2.0", "1__0", "2x", "", True, None],
+)
+def test_schema_rejects_invalid_consensus_min_replicates(min_replicates):
+    schema = _adapter().schema()
+    reproducibility = {
+        "enabled": True,
+        "consensus": {"enabled": True, "min_replicates": min_replicates},
+    }
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(schema.config_schema).validate(
+            {"outdir": "results", "reproducibility": reproducibility}
+        )
+
+
+@pytest.mark.parametrize("min_replicates", [4, "4", "+2"])
+def test_adapter_still_enforces_mixed_quorum_after_structural_validation(
+    tmp_path,
+    min_replicates,
+):
+    schema = _adapter().schema()
+    config = {
+        "outdir": "results",
+        "blacklist_mode": "off",
+        "chipseq_idr": {"enabled": True},
+        "reproducibility": {
+            "enabled": True,
+            "mixed_replicate_policy": "per_group_fallback",
+            "consensus": {"enabled": True, "min_replicates": min_replicates},
+        },
+    }
+    jsonschema.Draft202012Validator(schema.config_schema).validate(config)
+
+    result = _adapter().validate(
+        WorkflowInputs(config=config, samples=[_inline_row(tmp_path)])
+    )
+    assert result.is_failure
+    assert result.errors[0].code == "ENCODE_CONFIG_INVALID"
+
+
 def test_importing_encode_adapter_does_not_import_heavy_workflow_modules():
     code = """
         import sys
