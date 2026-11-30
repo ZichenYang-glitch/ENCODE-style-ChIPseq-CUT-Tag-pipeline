@@ -1,4 +1,4 @@
-"""Loopback-only P2 acceptance through the existing authoring HTTP routes."""
+"""Pinned, loopback-only Peri regression for the compatibility authoring API."""
 
 from __future__ import annotations
 
@@ -332,7 +332,22 @@ def _turn(client, url, turn_id):
         },
     )
     assert response.status_code == 200
+    assert response.json()["client_turn_id"] == turn_id
     return response
+
+
+def _assert_failed_turn(
+    client: ApiTestClient, url: str, turn: dict[str, object], reason: str
+) -> None:
+    assert turn["status"] == "failed"
+    assert turn["failure_reason"] == turn["reason_code"] == reason
+    assert turn["proposal_id"] is None
+    assert turn["proposal"] is None
+    assert turn["adoptable"] is False
+    assert turn["adoption_receipt"] is None
+    readback = client.get(f"{url}/turns/{turn['turn_id']}")
+    assert readback.status_code == 200
+    assert readback.json() == turn
 
 
 def _check_projection(record, receipt):
@@ -381,12 +396,13 @@ def test_native_a_and_b_drive_the_same_authoring_entry(
         turn = _turn(client, url, f"suggest-{endpoint.name}")
         body = turn.json()
         assert body["status"] == "completed"
+        assert body["adoptable"] is True
         [change] = body["proposal"]["changes"]
         assert change["field_token"] == "config.threads"
         assert change["value"] == int(endpoint.value)
         readback = client.get(f"{url}/turns/{body['turn_id']}")
         assert readback.status_code == 200
-        assert readback.json()["proposal"] == body["proposal"]
+        assert readback.json() == body
         surfaces += [turn.content, readback.content]
         assert len(endpoint.stub.requests) == qualification_count + 1
         record = endpoint.stub.requests[-1]
@@ -475,9 +491,8 @@ def test_inflight_reply_cannot_use_the_old_grant(local_peri, gate):
         result = pending.result(timeout=8).json()
         if gate == "revoke":
             assert closing.result(timeout=8).status_code == 200
-    assert result["status"] in {"failed", "interrupted"}
-    assert result["proposal"] is None
-    assert result["adoptable"] is False
+    reason = "CLOSED_BY_OWNER" if gate == "revoke" else "CONNECTION_LOST"
+    _assert_failed_turn(client, url, result, reason)
     assert selection.receipts == []
     assert len(endpoint.stub.requests) == before + 1
     assert client.get(url).json()["draft_revision"] == 0
@@ -488,7 +503,7 @@ def test_inflight_reply_cannot_use_the_old_grant(local_peri, gate):
         _open(client, url)
         before_retry = len(endpoint.stub.requests)
         retried = _turn(client, url, "second-request").json()
-        assert retried["status"] == "failed"
+        _assert_failed_turn(client, url, retried, "CONNECTION_LOST")
         assert selection.session.preflight_failure == "budget_exhausted"
         assert len(endpoint.stub.requests) == before_retry
 
@@ -534,8 +549,7 @@ def test_fields_and_budget_refuse_before_the_business_request(
     before = len(endpoint.stub.requests)
     balance_before = selection.next_grant.remaining
     result = _turn(client, url, "denied").json()
-    assert result["status"] == "failed"
-    assert result["proposal"] is None
+    _assert_failed_turn(client, url, result, "CONNECTION_LOST")
     assert selection.next_grant.remaining is balance_before
     assert len(endpoint.stub.requests) == before
     assert selection.receipts == []
