@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import json
 from pathlib import Path
+import sqlite3
 import sys
 from types import SimpleNamespace
 
@@ -21,6 +24,7 @@ from conftest import (  # noqa: E402
     seed_test_authentication,
 )
 from encode_pipeline.api.main import create_app  # noqa: E402
+from encode_pipeline.cli.app import main as helixweave  # noqa: E402
 from encode_pipeline.persistence.archived_tracks import (  # noqa: E402
     ArchiveRepository,
 )
@@ -1138,6 +1142,254 @@ def test_published_repository_serves_the_sealed_copy(
         untouched = client.get(f"{collection}/{newer}/content")
         assert untouched.status_code == 200
         assert untouched.content == payloads[1]
+
+
+@pytest.mark.parametrize(
+    "failure", [KeyError, RuntimeError], ids=["missing", "unavailable"]
+)
+def test_reader_account_can_be_lost_after_session_resolution(
+    seeded_app, published_archive, monkeypatch, failure
+):
+    collection, versions, payloads = published_archive
+    member, tokens = _member_session(seeded_app)
+    seeded_app.state.test_auth_tokens = tokens
+    detail = f"{collection}/{versions[0].archive_version_id}"
+    content = f"{detail}/content"
+    repository = seeded_app.state.authentication_repository
+    authentication = seeded_app.state.authentication_service
+    lookup = repository.get_account_by_id
+    resolve = authentication.resolve_session
+    diagnostic = "private account lookup diagnostic"
+
+    def resolve_before_failure(token):
+        # Allow the real session lookup to finish before the account becomes
+        # unavailable to the archive's fresh authorization check.
+        with monkeypatch.context() as session_lookup:
+            session_lookup.setattr(repository, "get_account_by_id", lookup)
+            principal = resolve(token)
+        assert principal is not None and principal.user_id == member.user_id
+        return principal
+
+    def account_unavailable(user_id):
+        assert user_id == member.user_id
+        raise failure(diagnostic)
+
+    with ApiTestClient(seeded_app) as client:
+        with monkeypatch.context() as outage:
+            outage.setattr(authentication, "resolve_session", resolve_before_failure)
+            outage.setattr(repository, "get_account_by_id", account_unavailable)
+            for url in (collection, detail, content):
+                denied = client.get(url, headers={"Range": "bytes=0-7"})
+                assert denied.status_code == 401
+                assert denied.json()["issues"][0]["code"] == "AUTHENTICATION_REQUIRED"
+                assert payloads[0][:8] not in denied.content
+                _redacted(denied, diagnostic, member.user_id)
+                _no_store(denied)
+            assert _success_downloads(seeded_app) == ()
+
+        retry = client.get(content, headers={"Range": "bytes=0-7"})
+        assert retry.status_code == 206
+        assert retry.content == payloads[0][:8]
+        (download,) = _success_downloads(seeded_app)
+        assert download.actor_user_id == member.user_id
+
+
+@pytest.mark.parametrize(
+    ("damaged", "error"),
+    [
+        pytest.param(False, "archive_offline", id="missing-copy"),
+        pytest.param(True, "archive_integrity", id="corrupt-copy"),
+    ],
+)
+def test_cli_restore_recovers_the_original_link_after_a_failed_attempt(
+    seeded_app, published_archive, tmp_path, capsys, damaged, error
+):
+    collection, versions, payloads = published_archive
+    original, newer = versions
+    root = tmp_path / "archive"
+    saved = tmp_path / "archive-backup.bw"
+    member = original.members["data"]
+    installed = root / member.sha256
+    installed.rename(saved)
+    if damaged:
+        installed.write_bytes(b"X" * member.size_bytes)
+        installed.chmod(0o440)
+    command = [
+        "archive",
+        "restore",
+        "--database-url",
+        f"sqlite:///{tmp_path / 'platform.db'}",
+        "--archive-root",
+        str(root),
+        "--project-id",
+        original.project_id,
+        "--experiment-id",
+        original.experiment_id,
+        "--archive-version-id",
+        original.archive_version_id,
+    ]
+    url = f"{collection}/{original.archive_version_id}/content"
+    repository = ArchiveRepository(
+        create_session_factory(seeded_app.state.persistence.engine)
+    )
+
+    def current():
+        return repository.get_version(
+            original.project_id, original.experiment_id, original.archive_version_id
+        )
+
+    with ApiTestClient(seeded_app) as client:
+        assert helixweave(command) == 1
+        failed = capsys.readouterr()
+        assert failed.out == ""
+        assert json.loads(failed.err)["error"]["code"] == error
+        assert str(root) not in failed.err
+        assert current().members == original.members
+        unavailable = client.get(url)
+        assert unavailable.status_code == 409
+        assert unavailable.json()["issues"][0]["code"] == error
+        _no_store(unavailable)
+        assert _success_downloads(seeded_app) == ()
+
+        replacement = tmp_path / "restored.bw"
+        replacement.write_bytes(saved.read_bytes())
+        replacement.chmod(0o440)
+        replacement.replace(installed)
+        assert helixweave(command) == 0
+        receipt = json.loads(capsys.readouterr().out)
+        assert receipt["archive_version_id"] == original.archive_version_id
+        assert receipt["version_number"] == original.version_number
+        assert receipt["source"] == original.source
+        assert receipt["members"]["data"]["sha256"] == member.sha256
+        assert current().members != original.members
+        restored = client.get(url, headers={"Range": "bytes=0-7"})
+        assert restored.status_code == 206
+        assert restored.content == payloads[0][:8]
+        current_version = client.get(f"{collection}/{newer.archive_version_id}/content")
+        assert current_version.status_code == 200
+        assert current_version.content == payloads[1]
+
+        assert helixweave(command) == 0
+        assert json.loads(capsys.readouterr().out) == receipt
+
+
+@pytest.mark.parametrize(
+    ("table", "status", "code"),
+    [
+        pytest.param("experiments", 409, "archive_offline", id="catalog-scope"),
+        pytest.param("registered_results", 409, "archive_offline", id="source-scope"),
+        pytest.param(
+            "archived_track_versions", 500, "INTERNAL_SERVER_ERROR", id="archive"
+        ),
+    ],
+)
+def test_archive_reads_recover_when_database_access_returns(
+    seeded_app, published_archive, table, status, code
+):
+    from sqlalchemy import event
+
+    collection, versions, payloads = published_archive
+    detail = f"{collection}/{versions[0].archive_version_id}"
+    content = f"{detail}/content"
+    diagnostic = "private archive query diagnostic"
+    engine = seeded_app.state.persistence.engine
+
+    def deny_select(_connection, _cursor, statement, *_args):
+        if statement.startswith("SELECT") and f"FROM {table} " in f"{statement} ":
+            raise sqlite3.OperationalError(diagnostic)
+
+    with ApiTestClient(seeded_app) as client:
+        event.listen(engine, "before_cursor_execute", deny_select)
+        try:
+            for url in (collection, detail, content):
+                failed = client.get(url)
+                assert failed.status_code == status, failed.text
+                assert failed.json()["issues"][0]["code"] == code
+                _no_store(failed)
+                _redacted(failed, diagnostic, payloads[0][:8].decode())
+            assert _success_downloads(seeded_app) == ()
+        finally:
+            event.remove(engine, "before_cursor_execute", deny_select)
+        assert client.get(collection).status_code == 200
+        assert (
+            client.get(detail).json()["archive_version_id"]
+            == versions[0].archive_version_id
+        )
+        restored = client.get(content)
+        assert restored.status_code == 200
+        assert restored.content == payloads[0]
+        (download,) = _success_downloads(seeded_app)
+        _assert_download_target(
+            download,
+            versions[0].project_id,
+            versions[0].source["result_id"],
+            versions[0].source["result_revision_id"],
+        )
+
+
+@pytest.mark.parametrize(
+    "coordinate",
+    [
+        "project_id",
+        "experiment_id",
+        "archive_version_id",
+        "experiment_revision_id",
+        "track_type",
+        "source",
+    ],
+)
+def test_archive_read_refuses_a_version_with_inconsistent_provenance(
+    seeded_app, published_archive, monkeypatch, coordinate
+):
+    collection, versions, payloads = published_archive
+    original, newer = versions
+    wrong = {
+        "project_id": "prj_" + "9" * 32,
+        "experiment_id": _OTHER_EXPERIMENT,
+        "archive_version_id": newer.archive_version_id,
+        "experiment_revision_id": _OTHER_REVISION,
+        "track_type": "longrange",
+        "source": {"kind": "unknown"},
+    }
+    wrong_version = replace(original, **{coordinate: wrong[coordinate]})
+    if coordinate == "archive_version_id":
+        wrong_version = newer
+    detail = f"{collection}/{original.archive_version_id}"
+
+    def wrong_identity(_repository, project_id, experiment_id, archive_version_id):
+        assert (project_id, experiment_id, archive_version_id) == (
+            original.project_id,
+            original.experiment_id,
+            original.archive_version_id,
+        )
+        return wrong_version
+
+    monkeypatch.setattr(ArchiveRepository, "get_version", wrong_identity)
+    with ApiTestClient(seeded_app) as client:
+        for url in (detail, f"{detail}/content"):
+            denied = client.get(url)
+            assert denied.status_code == 404
+            assert denied.json()["issues"][0]["code"] == "archive_version_not_found"
+            assert all(payload[:8] not in denied.content for payload in payloads)
+            _no_store(denied)
+        assert _success_downloads(seeded_app) == ()
+
+
+def test_archive_read_refuses_a_version_with_missing_sealed_member(
+    seeded_app, published_archive, monkeypatch
+):
+    collection, versions, payloads = published_archive
+    original = versions[0]
+    missing_data = replace(original, members={})
+    monkeypatch.setattr(ArchiveRepository, "get_version", lambda *_: missing_data)
+
+    with ApiTestClient(seeded_app) as client:
+        response = client.get(f"{collection}/{original.archive_version_id}/content")
+        assert response.status_code == 400
+        assert response.json()["issues"][0]["code"] == "archive_invalid"
+        assert payloads[0][:8] not in response.content
+        _no_store(response)
+        assert _success_downloads(seeded_app) == ()
 
 
 def test_unconfigured_volume_preserves_history(
