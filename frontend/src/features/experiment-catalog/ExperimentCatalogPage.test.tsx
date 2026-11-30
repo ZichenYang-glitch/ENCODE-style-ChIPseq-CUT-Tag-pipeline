@@ -298,6 +298,7 @@ describe('Experiment catalog page', () => {
   });
 
   it('sends one authorized target clue for the selected revision and reuses its request key after a lost response', async () => {
+    setUiLanguage('en');
     const user = userEvent.setup();
     vi.mocked(catalogGenerateClassificationSuggestion).mockReset()
       .mockRejectedValueOnce(new Error('lost response'))
