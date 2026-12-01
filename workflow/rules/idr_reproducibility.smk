@@ -48,6 +48,29 @@ def _idr_repro_pseudorep_inputs(wildcards, source_prefix):
 # Narrow mode (ATAC and CUT&Tag)
 # ===========================================================================
 
+# These experiment lists also drive the default IDR targets and final summaries.
+_NARROW_IDR_EXPERIMENTS = {
+    "atac": frozenset(ATAC_IDR_EXPERIMENTS),
+    "cuttag": frozenset(CUTTAG_IDR_EXPERIMENTS),
+}
+
+
+def _narrow_idr_input(get_input):
+    """Check mixed-run eligibility before expanding a rule's inputs."""
+
+    def checked_input(wildcards):
+        experiment, assay = wildcards.experiment, wildcards.assay
+        if MIXED_REPLICATE_ROUTES and experiment not in _NARROW_IDR_EXPERIMENTS[assay]:
+            raise ValueError(
+                f"Experiment {experiment!r} is not eligible for {assay} narrow-peak IDR "
+                "under per_group_fallback. IDR requires the matching enabled narrow-peak "
+                "assay and exactly two treatment biological replicates."
+            )
+        return get_input(wildcards)
+
+    return checked_input
+
+
 # ---------------------------------------------------------------------------
 # 1. Per-biorep IDR-ready MACS3 call
 # ---------------------------------------------------------------------------
@@ -55,7 +78,7 @@ def _idr_repro_pseudorep_inputs(wildcards, source_prefix):
 
 rule idr_macs3_biorep_narrow:
     input:
-        lambda wc: _idr_repro_biorep_inputs(wc),
+        _narrow_idr_input(_idr_repro_biorep_inputs),
     output:
         f"{OUTDIR}/experiments/{{experiment}}/06_reproducibility/idr/"
         f"idr_peaks/{{experiment}}_{{assay}}_biorep{{bio_rep}}_idr.narrowPeak",
@@ -116,7 +139,8 @@ rule idr_macs3_biorep_narrow:
 
 rule idr_true_replicates_narrow:
     input:
-        peaks1=lambda wc: idr_repro_peak_input(wc.experiment, 0, wc.assay, "narrowPeak"),
+        # Both named outputs expand the same inputs, so one check covers the pair.
+        peaks1=_narrow_idr_input(lambda wc: idr_repro_peak_input(wc.experiment, 0, wc.assay, "narrowPeak")),
         peaks2=lambda wc: idr_repro_peak_input(wc.experiment, 1, wc.assay, "narrowPeak"),
     output:
         idr_out=f"{OUTDIR}/experiments/{{experiment}}/06_reproducibility/idr/"
@@ -173,7 +197,7 @@ rule idr_true_replicates_narrow:
 
 rule idr_split_pseudoreps_narrow:
     input:
-        lambda wc: _idr_repro_split_input(wc),
+        _narrow_idr_input(_idr_repro_split_input),
     output:
         pr1=f"{OUTDIR}/experiments/{{experiment}}/05_pseudorep/" f"{{experiment}}_{{assay}}_{{source}}.pr1.bam",
         p1i=f"{OUTDIR}/experiments/{{experiment}}/05_pseudorep/" f"{{experiment}}_{{assay}}_{{source}}.pr1.bam.bai",
@@ -213,7 +237,7 @@ rule idr_split_pseudoreps_narrow:
 
 rule idr_macs3_pseudorep_narrow:
     input:
-        lambda wc: _idr_repro_pseudorep_inputs(wc, source_prefix=f"{wc.assay}_"),
+        _narrow_idr_input(lambda wc: _idr_repro_pseudorep_inputs(wc, source_prefix=f"{wc.assay}_")),
     output:
         f"{OUTDIR}/experiments/{{experiment}}/06_reproducibility/idr/"
         f"idr_peaks/{{experiment}}_{{assay}}_{{source}}_pr{{pr}}_idr.narrowPeak",
@@ -276,10 +300,12 @@ rule idr_macs3_pseudorep_narrow:
 
 rule idr_self_pseudoreps_narrow:
     input:
-        peaks1=lambda wc: (
-            f"{OUTDIR}/experiments/{wc.experiment}/06_reproducibility/idr/"
-            f"idr_peaks/{wc.experiment}_{wc.assay}_"
-            f"biorep{wc.bio_rep}_pr1_idr.narrowPeak"
+        peaks1=_narrow_idr_input(
+            lambda wc: (
+                f"{OUTDIR}/experiments/{wc.experiment}/06_reproducibility/idr/"
+                f"idr_peaks/{wc.experiment}_{wc.assay}_"
+                f"biorep{wc.bio_rep}_pr1_idr.narrowPeak"
+            )
         ),
         peaks2=lambda wc: (
             f"{OUTDIR}/experiments/{wc.experiment}/06_reproducibility/idr/"
@@ -347,7 +373,7 @@ rule idr_self_pseudoreps_narrow:
 
 rule idr_pooled_pseudoreps_narrow:
     input:
-        peaks1=lambda wc: idr_pooled_peak_input(wc.experiment, 1, wc.assay, "narrowPeak"),
+        peaks1=_narrow_idr_input(lambda wc: idr_pooled_peak_input(wc.experiment, 1, wc.assay, "narrowPeak")),
         peaks2=lambda wc: idr_pooled_peak_input(wc.experiment, 2, wc.assay, "narrowPeak"),
     output:
         idr_out=f"{OUTDIR}/experiments/{{experiment}}/06_reproducibility/idr/"

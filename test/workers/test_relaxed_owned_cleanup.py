@@ -72,13 +72,35 @@ def _finish(horse, member=None):
             pass
 
 
+# The parent treats the published name as its readiness signal.
+PUBLISH_MEMBER_PID_AND_WAIT = """
+record = pathlib.Path(sys.argv[1])
+pending = record.with_suffix(".tmp")
+pending.write_text(str(pid))
+pending.replace(record)
+time.sleep(30)
+"""
+
 ZOMBIE_MEMBER_HORSE = (
-    "import os,pathlib,sys,time\n"
-    "pid=os.fork()\n"
-    "if pid==0:\n"
-    "    os._exit(0)\n"
-    "pathlib.Path(sys.argv[1]).write_text(str(pid))\n"
-    "time.sleep(30)\n"
+    """
+import os, pathlib, sys, time
+pid = os.fork()
+if pid == 0:
+    os._exit(0)
+"""
+    + PUBLISH_MEMBER_PID_AND_WAIT
+)
+
+NESTED_MEMBER_HORSE = (
+    """
+import pathlib, subprocess, sys, time
+child = subprocess.Popen(
+    [sys.executable, "-I", "-B", "-c", "import time; time.sleep(30)"],
+    start_new_session=True,
+)
+pid = child.pid
+"""
+    + PUBLISH_MEMBER_PID_AND_WAIT
 )
 
 
@@ -169,16 +191,9 @@ def test_lost_root_stays_fatal_even_while_a_member_exits(tmp_path, monkeypatch):
 def test_changed_member_identity_is_never_retired(tmp_path, monkeypatch):
     """Bounded: an identity that changed underneath us is still fatal."""
     record = tmp_path / "nested-member-pid"
-    horse_source = (
-        "import pathlib,subprocess,sys,time\n"
-        "p=subprocess.Popen("
-        "[sys.executable,'-I','-B','-c','import time;time.sleep(30)'],"
-        "start_new_session=True)\n"
-        f"pathlib.Path({str(record)!r}).write_text(str(p.pid))\n"
-        "time.sleep(30)\n"
-    )
     horse = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-c", horse_source], start_new_session=True
+        [sys.executable, "-I", "-B", "-c", NESTED_MEMBER_HORSE, str(record)],
+        start_new_session=True,
     )
     member = None
     original_read = timeouts._ProcessStat.read
@@ -262,16 +277,9 @@ def test_uncovered_census_reports_foreign_session_child():
 def test_member_registration_precedes_the_group_signal(tmp_path, monkeypatch):
     """Every signalled identity is registered before the group kill."""
     record = tmp_path / "nested-member-pid"
-    horse_source = (
-        "import pathlib,subprocess,sys,time\n"
-        "p=subprocess.Popen("
-        "[sys.executable,'-I','-B','-c','import time;time.sleep(30)'],"
-        "start_new_session=True)\n"
-        f"pathlib.Path({str(record)!r}).write_text(str(p.pid))\n"
-        "time.sleep(30)\n"
-    )
     horse = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-c", horse_source], start_new_session=True
+        [sys.executable, "-I", "-B", "-c", NESTED_MEMBER_HORSE, str(record)],
+        start_new_session=True,
     )
     member = None
     original_descendants = timeouts._linux_descendants
