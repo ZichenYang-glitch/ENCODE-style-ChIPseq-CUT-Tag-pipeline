@@ -24,6 +24,7 @@ import { useAuth } from '../../app/auth';
 import { Button } from '../../components/Button';
 import { UiLanguageSelect, useUiLanguage, type UiLanguage } from '../../lib/uiLanguage';
 import { ArchivedTrackList } from '../experiment-archive/ArchivedTrackList';
+import { PeriTargetPanel } from './PeriTargetPanel';
 import {
   CATALOG_PAGE_SIZE,
   STABLE_KEY,
@@ -531,6 +532,22 @@ export function ExperimentCatalogPage() {
           }
         />
       )}
+
+      {isAdmin && applied && projectId === applied.projectId && head && selected &&
+        selected.experiment_revision_id === head.experiment_revision_id && (
+          <PeriTargetPanel
+            key={head.experiment_revision_id}
+            projectId={applied.projectId}
+            experiment={head}
+            terms={terms}
+            onAdopted={(receipt) => {
+              setNotice(`Peri · ${receipt.receipt_id}`);
+              setPinnedHead(null);
+              setFollowHeadAfter(experimentsUpdatedAt);
+              void refreshCatalog();
+            }}
+          />
+        )}
 
       {selected !== null && head !== null && applied !== null && (
         <ArchivedTrackList
