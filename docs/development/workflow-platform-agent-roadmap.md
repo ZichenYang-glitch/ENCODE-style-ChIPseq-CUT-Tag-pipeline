@@ -28,11 +28,12 @@ M1 在独立集成分支 `refactor/public-core`（基线 `0c4d817b`，不直接�
 - **Peri 与历史迁移链**：Peri / Agent 路由与入口默认通过配置开关隐藏，不动既有 SQLite 历史表与 Alembic 迁移链；MCP 协议与 Agent 写操作留待 M2。
 - **Bulk RNA-seq 内部实现**：不重写 `adapters/bulk_rnaseq/` 约 1.1 万行科学业务，以仓外独立小插件证明 0 Core 改动扩展能力。
 - **公开数据等价验证范围**：M1 聚焦 ChIP-seq（Snakemake）与 Bulk RNA-seq（Nextflow）双引擎原生 CLI 等价验证。
+- **后续演进（M1.5 → M2）**：M1 完成后将按 M1.5（运行时声明式字段/上游 Schema 投影与薄脚手架，先 Bulk 133→16 只读等价再收敛 Hi-TrAC 逃生口）→ M2（真实外部需求驱动的短命无状态跨进程桥）顺序推进（详见 [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md#13-非目标与后续演进m15--m2)）。
 
 ### 核心规范索引
 
-- [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md)（`Draft`）：包结构、3 条导入边界铁律、最小必选接口与能力分组、`entry_points` 准入、四层轻量身份模型与硬验收用例。
-- [M1 公开核心解耦与 v1.0 发布规范](public-release-m1-spec.md)（`Draft`）：薄 CLI、MIT 合规与 Viewer 解耦、Peri 默认开关与 Docker Compose、双路径公开数据等价验证与 `v1.0.0` 导出门禁。
+- [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md)（`Accepted`）：包结构、3 条导入边界铁律、最小必选接口与能力分组、`entry_points` 准入、四层轻量身份模型与硬验收用例。
+- [M1 公开核心解耦与 v1.0 发布规范](public-release-m1-spec.md)（`Accepted`）：薄 CLI、MIT 合规与 Viewer 解耦、Peri 默认开关与 Docker Compose、双路径公开数据等价验证与 `v1.0.0` 导出门禁。
 
 ## 2026-11-25 实验网页取回历史轨道
 

@@ -1,6 +1,6 @@
 # M1 公开核心解耦与 v1.0 发布规范
 
-- **状态**：`Draft`
+- **状态**：`Accepted`
 - **基线提交**：`0c4d817b`（分支 `refactor/public-core`）
 - **关联工单**：IRENE-110 / IRENE-111
 - **关联架构规范**：[Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md)
@@ -157,7 +157,7 @@
 
 ## 6. 交接
 
-- **Stage 0（当前）**：本 Spec 经 `Tibo`（架构边界、回滚与兼容性条款）与 `kk`（极简哈希原则、公开数据等价规则与 SOP/TDP 一致性）复审，维护者确认 `Accepted` 后作为 Stage 1–4 实施与验收唯一基准。
+- **Stage 0（已完成）**：本 Spec 经 `Tibo` 与 `kk` 复审并由维护者确认 `Accepted`，作为 Stage 1–4 实施与验收唯一基准。
 - **Stage 1–4 实施映射**：
   - Stage 1：拆字节自锁、拔 `docs/` 与 `test/profiles/` 活依赖、放宽 `local_platform.py` 版本锁、升级 `Dockerfile.runner` 改读 20 份 Conda 锁与 Bulk 资源限额可配置；
   - Stage 2：SDK 落地与仓外插件端到端实测（见 [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md)）；
