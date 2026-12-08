@@ -1,5 +1,40 @@
 # HelixWeave Product Roadmap
 
+## 2026-12 M1：公共核心解耦、插件化与 v1.0 开源发布
+
+M1 在独立集成分支 `refactor/public-core`（基线 `0c4d817b`，不直接改动 `main`）推进 HelixWeave 的公共核心解耦、外部插件化与纯 MIT 开源发布准备。
+
+### 核心目标
+
+- **保留高壁垒本地可信执行底座**：保持 `vsnap_*` 两阶段校验快照、FD 级 `O_NOFOLLOW` 文件绑定、SQLite CAS 生命周期与单 worker 认领、`PR_SET_CHILD_SUBREAPER` 进程树清理，以及 `QC -> source_artifact_id -> result_generations` 代际溯源契约。
+- **0 Core 改动外部插件化**：内部保留 `src/encode_pipeline/` 既有包路径不动，Stage 2 计划新增顶层稳定公开门面 `helixweave.sdk` 与 `helixweave.testing`；Adapter 仅通过 `helixweave.sdk` 接入，并以 `importlib.metadata.entry_points(group="helixweave.adapters")` + 轻量包名 allowlist 完成发现与准入。
+- **极简哈希与轻量四层身份**：退役跨层源码树 SHA-256 自锁、宿主工具/二进制字节锁、Alembic 迁移字节清单锁与 allowlist wheel 哈希；核心仅保留 `ValidatedInputSnapshot` 规范输入摘要，其余记录版本、Git commit 或容器原生 digest，同时保持旧 SQLite 历史记录只读兼容。
+- **纯 MIT 公开核心与 `v1.0.0` 独立仓库导出**：剥离前端非商用依赖 `wuepgg` 与入库大体积静态产物，移除实验室私有脚本、历史开发日志与专用运维部署包，在独立候选公开仓完成门禁与双路径公开数据等价验证后放行 `v1.0.0`。
+
+### Stage 0–Stage 4 阶段路线
+
+| 阶段 | 核心交付 | 完成判据 |
+| --- | --- | --- |
+| **Stage 0** | 更新 `AGENTS.md`、本 Roadmap、`adapter-conformance.md` 与 `platform-overview.md`，新建两份 M1 核心 Spec（纯文档定契约 PR，base=`refactor/public-core`） | 6 份 Markdown 实证核对源码路径与符号无误，相对链接全部有效，经技术复审与维护者确认 `Accepted` 后放行 Stage 1 |
+| **Stage 1** | 退役源码/迁移/宿主字节自锁；拔除 `services/defaults.py`、`results_visibility_fixture.py` 对 `docs/` 与 `test/profiles/` 的活依赖并放宽 `cli/local_platform.py` 版本硬锁；升级 `containers/Dockerfile.runner` 改读现仓 20 份 Linux Conda `*.lock` 并使 Bulk 资源限额可配置 | 既有确定性单测与旧库升级回归通过；不再触发跨文件源码树/迁移清单/宿主二进制自锁误报 |
+| **Stage 2** | 落地 Stage 2 计划包 `helixweave`、`helixweave.sdk`、`helixweave.testing`、四层轻量身份、`entry_points` + 包名 allowlist、拆解 Core 硬编码（`defaults.py` / `registry.py` / `authoring.py` / `browser/catalog.py`）+ 仓外独立小插件端到端验证 | 在全新隔离 `venv` 安装 Core + 仓外独立插件 wheel：0 Core 改动、0 前端改动，完成真实微缩 FASTQ 校验 → 快照 → 执行 → QC 发布并通过 `AdapterConformanceSuite`；未授权插件/重复 ID/漂移快照均 fail-closed 拒绝 |
+| **Stage 3** | 脚本化薄 CLI（`helixweave validate --workflow ... --json`、`helixweave run --snapshot ... --wait --json`）；前端剥离 `wuepgg@62.0.2`、28 MB 静态产物与硬编码中文，保留中立后端轨道接口并预留 `HELIXWEAVE_VIEWER_URL`；Peri 路由/装配/UI 默认开关隐藏 + `docker-compose.yml` 10 分钟体验包 | 薄 CLI 严格复用快照契约且测试通过；前端构建无非商用依赖、静态大产物已清理、无硬编码中文；Peri 默认关闭且旧 SQLite 库无缝升级；`docker-compose` 在干净环境可执行完整端到端流程 |
+| **Stage 4** | ChIP-seq（`ENCSR000DRZ` + control `ENCSR000DRV`）与 Bulk RNA-seq（`nf-core/rnaseq 3.26.0` `test` + `GSE52778` 子集 `SRR1039508`/`SRR1039509`）双路径原生 CLI 等价对照；导出纯 MIT 公开仓 `helixweave` 并完成 `v1.0.0` 门禁复验 | 双路径对照脚本按预注册容差通过断言（peak Jaccard/overlap、FRiP、mapped reads、逐基因计数、MultiQC）并产出规范化内容摘要；新导出仓库不含 `scripts/peri_a0*`、`docs/development/`、`deployment/` 与 28 MB 静态产物，SBOM 确认零非商用组件，独立重跑 Gate、仓外 CLI 启动与前端资源加载及 10 分钟冷启动基准全部通过 |
+
+### M1 范围边界（Out-of-Scope）
+
+- **队列机制**：保留 Redis + RQ（通过 `docker-compose.yml` 封装），一期不重写本地队列。
+- **基因组浏览器**：先剥离前端内嵌 `wuepgg@62.0.2` 与非商用提示，保留后端 `browser_tracks.py` 与 `browser_derivatives.py` 中立轨道数据服务及前端可选 `HELIXWEAVE_VIEWER_URL` 扩展槽，供实验室独立 sidecar 挂载 WashU。
+- **Peri 与历史迁移链**：Peri / Agent 路由与入口默认通过配置开关隐藏，不动既有 SQLite 历史表与 Alembic 迁移链；MCP 协议与 Agent 写操作留待 M2。
+- **Bulk RNA-seq 内部实现**：不重写 `adapters/bulk_rnaseq/` 约 1.1 万行科学业务，以仓外独立小插件证明 0 Core 改动扩展能力。
+- **公开数据等价验证范围**：M1 聚焦 ChIP-seq（Snakemake）与 Bulk RNA-seq（Nextflow）双引擎原生 CLI 等价验证。
+- **后续演进（M1.5 → M2）**：M1 完成后将按 M1.5（运行时声明式字段/上游 Schema 投影与薄脚手架，先 Bulk 133→16 只读等价再收敛 Hi-TrAC 逃生口）→ M2（真实外部需求驱动的短命无状态跨进程桥）顺序推进（详见 [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md#13-非目标与后续演进m15--m2)）。
+
+### 核心规范索引
+
+- [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md)（`Accepted`）：包结构、3 条导入边界铁律、最小必选接口与能力分组、`entry_points` 准入、四层轻量身份模型与硬验收用例。
+- [M1 公开核心解耦与 v1.0 发布规范](public-release-m1-spec.md)（`Accepted`）：薄 CLI、MIT 合规与 Viewer 解耦、Peri 默认开关与 Docker Compose、双路径公开数据等价验证与 `v1.0.0` 导出门禁。
+
 ## 2026-11-25 实验网页取回历史轨道
 
 首轮试用包含「实验记录 → 结果第一版 → 在 WashU 查看」。用两份同名、同大小且信号不同的轨道验收，第二版存在时须能从网页重开第一版。操作员在终端处理长期盘上的文件。[历史版本设计与验收](experiment-archive-track-history.md)
