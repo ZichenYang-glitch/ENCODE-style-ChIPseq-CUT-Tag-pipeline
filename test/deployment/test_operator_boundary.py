@@ -2428,11 +2428,34 @@ def _worker_start_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize("command", ("api", "worker"))
+@pytest.mark.parametrize("launcher_revision", ("previous", "current"))
 def test_service_argv_is_derived_from_bound_release_launcher(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    launcher_revision: str,
 ) -> None:
     relative = "payload/platform/bin/helixweave-service"
-    content = (TEMPLATES / "helixweave-service").read_bytes()
+    if launcher_revision == "previous":
+        content = subprocess.run(
+            [
+                "git",
+                "show",
+                "89400d6670154446e62f3607f99c38cb0b9fe00f:src/encode_pipeline/deployment/templates/helixweave-service",
+            ],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+        ).stdout
+        expected_sha256 = (
+            "9665d1c245604e90347c42e1216d7f2e223d24008ffbe7473e511af9f24ba904"
+        )
+    else:
+        content = (TEMPLATES / "helixweave-service").read_bytes()
+        expected_sha256 = (
+            "36e37e33665c54a0a8a77f1282924646993f09ccd889fc2e63110c7d7a4c818b"
+        )
+    assert hashlib.sha256(content).hexdigest() == expected_sha256
     manifest, payload = manifest_for("platform", extra_payload={relative: content})
     manifest = type(manifest).create(
         component=manifest.component,
