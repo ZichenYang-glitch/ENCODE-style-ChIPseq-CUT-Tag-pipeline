@@ -6,7 +6,6 @@ from collections.abc import Mapping
 import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Decimal
 import hashlib
 import io
 import json
@@ -93,12 +92,12 @@ _WORKSPACE_DIRECTORIES = (
     "results",
 )
 
-_LOCAL_RESOURCE_LIMIT_AMOUNT = r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?"
+_LOCAL_RESOURCE_LIMIT_AMOUNT = r"[1-9][0-9]*"
 _LOCAL_RESOURCE_LIMIT_MEMORY_PATTERN = re.compile(
-    rf"^(?P<amount>{_LOCAL_RESOURCE_LIMIT_AMOUNT})\.(?:KB|MB|GB|TB)$"
+    rf"^{_LOCAL_RESOURCE_LIMIT_AMOUNT}\.(?:KB|MB|GB|TB)$"
 )
 _LOCAL_RESOURCE_LIMIT_TIME_PATTERN = re.compile(
-    rf"^(?P<amount>{_LOCAL_RESOURCE_LIMIT_AMOUNT})\.(?:ms|s|m|h|d)$"
+    rf"^{_LOCAL_RESOURCE_LIMIT_AMOUNT}\.(?:ms|s|m|h|d)$"
 )
 _SAFE_WORKSPACE = re.compile(r"^/[A-Za-z0-9._/+@%=-]+$")
 _SAFE_PROCESS = re.compile(r"^[A-Z][A-Z0-9_]*(?::[A-Z][A-Z0-9_]*)*$")
@@ -196,7 +195,7 @@ class BulkRnaSeqExecutionBinding:
         ):
             value = getattr(self, name)
             match = pattern.fullmatch(value) if isinstance(value, str) else None
-            if match is None or len(value) > 64 or Decimal(match.group("amount")) <= 0:
+            if match is None or len(value) > 64:
                 raise ValueError(f"{name} is invalid")
         object.__setattr__(
             self,

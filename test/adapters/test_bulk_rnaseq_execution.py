@@ -384,6 +384,8 @@ def test_execution_binding_rejects_missing_implementation_qualification(
             for value in (
                 "",
                 "0.GB",
+                "0.5.GB",
+                "1.5.TB",
                 "-1.GB",
                 "24GB",
                 "24 GB",
@@ -401,6 +403,8 @@ def test_execution_binding_rejects_missing_implementation_qualification(
             for value in (
                 "",
                 "0.h",
+                "0.5.h",
+                "0.0001.ms",
                 "-1.h",
                 "2h",
                 "02:00:00",
@@ -439,10 +443,9 @@ def test_execution_binding_rejects_invalid_local_resource_limits(
         ("local_resource_limit_cpus", 1),
         ("local_resource_limit_cpus", 16),
         ("local_resource_limit_memory", "1.KB"),
-        ("local_resource_limit_memory", "0.5.GB"),
-        ("local_resource_limit_memory", "1.5.TB"),
+        ("local_resource_limit_memory", "512.MB"),
         ("local_resource_limit_time", "500.ms"),
-        ("local_resource_limit_time", "0.5.h"),
+        ("local_resource_limit_time", "30.m"),
         ("local_resource_limit_time", "1.d"),
     ],
 )
