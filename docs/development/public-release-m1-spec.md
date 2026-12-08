@@ -14,7 +14,7 @@
 ### 用户行为
 
 - 命令行用户或外部调度脚本从 `helixweave` 主入口（`src/encode_pipeline/cli/app.py`）执行：
-  - `helixweave validate --workflow <id> ... --json`：校验输入并在标准输出打印结构化 JSON 结果（成功时返回不可变快照 `vsnap_*` ID 与规范化元信息；失败时返回结构化 `Issue` 列表且以非零退出码退出）。
+  - `helixweave validate --workflow <id> ... --json`：校验输入并在标准输出打印结构化 JSON 结果（可执行工作流成功时返回不可变快照 `vsnap_*` ID 与规范化元信息；纯校验型或执行未就绪工作流成功时返回 `ok=true` 与 `snapshot_id=null`；失败时返回结构化 `Issue` 列表且以非零退出码退出）。
   - `helixweave run --snapshot <vsnap_id> --wait --json`：消费已校验快照创建并等待运行结束（`--wait` 期间收到 `SIGINT`/`SIGTERM` 时转发至平台取消流程并等待终止确认后退出），以单行/规范化 JSON 输出最终生命周期状态、产物列表与 QC 摘要指针。
 
 ### 设计与边界
@@ -22,14 +22,14 @@
 - **严格复用快照与幂等消费契约**：
   - `helixweave validate` 复用 `ValidatedInputService`（`src/encode_pipeline/services/validated_inputs.py:159,200`）而非仅调用 `ValidationService`；对不支持执行就绪（`availability.execution != "available"`，L330–341）的工作流保留**纯校验成功但 `snapshot=None`** 的合法分支（返回 `ok=true`、`snapshot_id=null`）。
   - `helixweave run --snapshot <vsnap_id> --wait --json` 严格执行持久生命周期链路：**消费快照建单 → preflight 进入 `PLANNED` → 显式 `start`（`RunSubmissionService` / `POST /api/v1/runs/{run_id}/start`，`api/routes/runs.py:642`）→ 等待终态**，禁止绕过快照直接建单或跳过 `PLANNED` / 显式 `start`。
-  - **幂等重放与断线重试（对齐 `test/api/test_routes_runs.py:357-390`）**：同一 `snapshot_id` 配合相同请求参数（含 `tags`）重试建单时返回原 `run_id`（不误报失败）；若更改 `tags` 重放则 fail-closed 返回 `VALIDATED_SNAPSHOT_REPLAY_CONFLICT`。CLI 在断线重连后使用同一 `--snapshot <id> --wait` 重试须续等同一 `run_id`，保证**最多派发一次（at-most-once dispatch）**。
+  - **幂等重放、过期边界与断线重试（对齐 `services/validated_inputs.py:720`、`persistence/repositories.py:491,543`、`test/api/test_routes_runs.py:357-390`）**：未消费且已过期的快照（`consumed_run_id is None` 且 `now >= expires_at`）被 fail-closed 拒绝；同一已消费 `snapshot_id` 配合相同请求参数（含 `tags`）重试建单时返回原 `run_id`（即使此时已超过原 `expires_at` 到期时间亦返回原 `run_id`，不误报过期或失败）；若更改 `tags` 重放则 fail-closed 返回 `VALIDATED_SNAPSHOT_REPLAY_CONFLICT`。CLI 在断线重连后使用同一 `--snapshot <id> --wait` 重试须续等同一 `run_id`，保证**最多派发一次（at-most-once dispatch）**。
 - **子命令路由**：在 `src/encode_pipeline/cli/app.py`（L13–33）挂载 `validate`（对齐现有平台校验而非仅 ENCODE 专用 `cli/validate.py`）与 `run` 子命令，不破坏既有 `encode-*` 兼容入口与 `local_platform` 行为。
 - **脱敏与退出码**：`--json` 输出严禁泄露宿主机私有路径、环境变量或原始异常堆栈，所有失败模式通过稳定错误码和退出码反映。
 
 ### 验收
 
 - 给定合法输入调用 `helixweave validate --workflow <id> ... --json`：可执行工作流返回 `ok=true` 与 `snapshot_id`（`vsnap_*`）；纯校验型或未配置运行时的工作流返回 `ok=true` 与 `snapshot_id=null`；非法输入返回 `ok=false` 与非零退出码。
-- 使用合法 `snapshot_id` 调用 `helixweave run --snapshot <id> --wait --json` 按“建单 → preflight 到 `PLANNED` → 显式 `start` → 等待”完成执行并返回终态与 `result_generations` / QC 标识；同一 `snapshot_id` + 相同 `tags` 重试（含断线续等）返回同一 `run_id` 且仅派发一次；更改 `tags` 重放触发 `VALIDATED_SNAPSHOT_REPLAY_CONFLICT`；传入不存在或过期快照被 fail-closed 拒绝；在 `--wait` 阶段发送 `SIGTERM` 可触发真实取消并返回已取消终态。
+- 使用合法 `snapshot_id` 调用 `helixweave run --snapshot <id> --wait --json` 按“建单 → preflight 到 `PLANNED` → 显式 `start` → 等待”完成执行并返回终态与 `result_generations` / QC 标识；同一已消费 `snapshot_id` + 相同 `tags` 重试（含断线续等，且即使已过原 `expires_at` 到期时间）返回同一 `run_id` 且仅派发一次；更改 `tags` 重放触发 `VALIDATED_SNAPSHOT_REPLAY_CONFLICT`；传入不存在或未消费且已过期的快照被 fail-closed 拒绝；在 `--wait` 阶段发送 `SIGTERM` 可触发真实取消并返回已取消终态。
 
 ---
 
@@ -59,7 +59,7 @@
 
 - `frontend/package.json` 与 `frontend/package-lock.json` 中不存在 `wuepgg` 及其非商用传递依赖；前端源码扫描无中文硬编码字符；`npm --prefix frontend test -- --run`、`typecheck` 与 `build` 全部通过。
 - `git ls-files src/encode_pipeline/frontend_assets/static` 为空。
-- 未设置 `HELIXWEAVE_VIEWER_URL` 时，后端真实轨道接口 `GET /api/v1/runs/{run_id}/browser-session`（`api/routes/browser_tracks.py:58-79`）、`POST /api/v1/runs/{run_id}/browser-tracks/{artifact_id}/derivative`（L82–114）、`GET /api/v1/runs/{run_id}/browser-tracks/{artifact_id}/region-summary/{generation}/{revision}`（L117–152）以及返回的带代际字节下载 URL（`/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/bytes/{generation}/{revision}`）仍返回工作流中立轨道描述与可下载字节，前端正常渲染轨道目录与下载入口而不报错。
+- 未设置 `HELIXWEAVE_VIEWER_URL` 时，后端真实轨道接口 `GET /api/v1/runs/{run_id}/browser-session`（`api/routes/browser_tracks.py:58-79`）、`POST /api/v1/runs/{run_id}/browser-tracks/{artifact_id}/derivative`（L82–114）、`GET /api/v1/runs/{run_id}/browser-tracks/{artifact_id}/region-summary/{generation}/{revision}`（L117–152）仍返回工作流中立轨道描述；按响应返回的 `content_path` 和可选 `index_path` 访问字节路由 `GET /api/v1/runs/{run_id}/browser-tracks/{artifact_id}/bytes/{generation}/{file_token}`（`api/routes/browser_tracks.py:183,203`，其中数据请求 `{file_token}` 为 `revision`，索引请求为 `revision.tbi`）可正常读取可下载字节，前端正常渲染轨道目录与下载入口而不报错。
 
 ---
 
@@ -74,7 +74,7 @@
 
 - **Peri 默认开关隔离（不动历史迁移链）**：
   - 引入显式特性开关（默认关闭，例如 `HELIXWEAVE_ENABLE_PERI=false` / `HELIXWEAVE_ENABLE_AGENT=false`）控制：
-    1. `src/encode_pipeline/api/routes/__init__.py`（L39、L45）对 `agent_router`（`/workflows/{workflow_id}/agent/chat`）与 `peri_run_actions_router`（前缀 `/agent/authoring-sessions/{sid}/run-actions`，实际两个 `POST` 端点为 `/preview`（`peri_run_actions.py:76`）与 `/confirm`（L97）；注意基线 `L45` 已设 `include_in_schema=False`）的路由挂载，以及 `authoring_router` 中的助理连接与对话入口（`src/encode_pipeline/api/routes/authoring.py:257` `POST /{sid}/connection`、L285 `POST /{sid}/turns`）；
+    1. `src/encode_pipeline/api/routes/__init__.py`（L39、L45）对 `agent_router`（`/workflows/{workflow_id}/agent/chat`）与 `peri_run_actions_router`（前缀 `/agent/authoring-sessions/{sid}/run-actions`，实际两个 `POST` 端点为 `/preview`（`peri_run_actions.py:76`）与 `/confirm`（L97）；注意基线 `L45` 已设 `include_in_schema=False`）的路由挂载，以及 `authoring_router`（前缀 `/agent/authoring-sessions`，`api/routes/authoring.py:57`）中的助理连接与对话入口（`api/routes/authoring.py:257` `POST /agent/authoring-sessions/{sid}/connection`、L285 `POST /agent/authoring-sessions/{sid}/turns`）；
     2. `src/encode_pipeline/api/main.py`（L314、L343）中 `authoring_bridge = load_authoring_bridge(...)`（owner bridge 装配）与 `app.state.agent_service = create_default_agent_service(registry=registry)`；
     3. 前端导航与工作台中的 Agent/Peri 面板入口。
   - **严禁删除或修改已有 Alembic 迁移链与 SQLite 历史表**（`20261110_16_agent_authoring`、`20261126_40_peri_bound_proposal_source` 等保持原样）；MCP 接口与 Agent 写操作留待 M2。
@@ -89,7 +89,7 @@
 ### 验收
 
 - 使用**已认证且有权限的合法主体/会话**分别验证开关开启前后（严禁仅用未定义前缀或 OpenAPI 缺席判断 404）：
-  - 默认开关关闭时：`POST /api/v1/workflows/{id}/agent/chat`、`POST /api/v1/agent/authoring-sessions/{sid}/run-actions/preview`、`POST /api/v1/agent/authoring-sessions/{sid}/run-actions/confirm`、`POST /api/v1/authoring/sessions/{sid}/connection` 与 `POST /api/v1/authoring/sessions/{sid}/turns` 均不可访问（404 / 禁用），且 `app.state.authoring_bridge` 不装配活跃 owner bridge；
+  - 默认开关关闭时：`POST /api/v1/workflows/{id}/agent/chat`、`POST /api/v1/agent/authoring-sessions/{sid}/run-actions/preview`、`POST /api/v1/agent/authoring-sessions/{sid}/run-actions/confirm`、`POST /api/v1/agent/authoring-sessions/{sid}/connection` 与 `POST /api/v1/agent/authoring-sessions/{sid}/turns`（`api/routes/authoring.py:57,257,285`、`test/api/test_authoring_routes.py:250`）均不可访问（404 / 禁用），且 `app.state.authoring_bridge` 不装配活跃 owner bridge；
   - 显式开启开关后，上述授权端点与原有测试全部恢复可用。
 - 将 Core wheel 安装到无 `docs/`、`test/`、`pyproject.toml` 检出目录的仓外干净环境中，从仓外目录启动 `helixweave` CLI 与加载前端资源，registry、validation、workflow build、results visibility demo 与静态资产加载全部正常工作，无 `FileNotFoundError` 或 `ModuleNotFoundError`。
 - 在干净 Linux 环境执行 `docker compose up` 后可执行一次完整示例验证。

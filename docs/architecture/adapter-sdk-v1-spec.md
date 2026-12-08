@@ -88,7 +88,7 @@ src/
 
 | 能力组 | 能力 Token（示例） | 协议成员 | 职责与替代对象 |
 | --- | --- | --- | --- |
-| **执行组（Execution）** | `execution`（细分为 `workspace_plan`、`command` 等） | `availability()`（基线名 `execution_availability`）、`capture_build_identity()`、`plan_workspace(inputs, workspace)`、`build_command(plan, workspace)` | 返回运行就绪度（`available` / `not_configured` / `unavailable`）、第 2/4 层身份、纯数据工作区规划 `WorkspacePlan`、受控命令 `CommandSpec`（含声明允许执行器，替代 `defaults.py:158-166` 硬编码；兼容垫片保留旧名 `execution_availability`） |
+| **执行组（Execution）** | `execution`（细分为 `workspace_plan`、`command` 等） | `availability()`（基线名 `execution_availability`）、`capture_build_identity()`（无输入参数）、`plan_workspace(inputs, workspace)`、`build_command(plan, workspace)` | 返回运行就绪度（`available` / `not_configured` / `unavailable`）、无输入依赖的第 1/2/4 层构建身份、纯数据工作区规划 `WorkspacePlan`、受控命令 `CommandSpec`（含声明允许执行器，替代 `defaults.py:158-166` 硬编码；兼容垫片保留旧名 `execution_availability`） |
 | **结果与轨道组（Results）** | `artifact_extract`、`qc_summary_extract`、`track_describe` | `extract_artifacts(inputs, workspace)`、`extract_qc(inputs, sources)`（基线名 `extract_qc_metrics` + `qc_source_output_types`）、`track_descriptors(artifacts)` | 提取逻辑产物候选与基于受审 `QcSourceDocument` 的 QC 指标（SDK 统一导出 `extract_qc`，兼容期垫片转发旧 `extract_qc_metrics` + `qc_source_output_types`）；`track_descriptors` 返回工作流中立轨道描述（替代 `adapters/browser/catalog.py` 硬编码与 `wash_u_type`） |
 | **参考绑定组（Reference Binding）** | `reference_binding` | `verify_reference_profile_binding(payload)`、`bind_reference_profile(inputs, payload)` | 校验部署私有参考资源并返回无路径泄露的绑定身份与进程内绑定（对齐现行 `ReferenceProfileBindingAdapter`） |
 | **Authoring 投影组（Authoring）** | `input_authoring`、`workflow_sample_plan` | `project_authoring_fields(...)`、`normalize_sample_plans(plans)`（基线名 `normalize_workflow_sample_plans`） | 向 Authoring 会话提供字段投影与样本计划规范化（对齐 `AuthoringFieldProjectingAdapter` / `WorkflowSamplePlanAdapter`；兼容垫片保留旧名 `normalize_workflow_sample_plans`，消除 `services/authoring.py:13` 与 L1546–1567 私有导入） |
@@ -132,15 +132,21 @@ src/
 | --- | --- | --- |
 | **第 1 层 · 契约层（Contract）** | `sdk_api_version`、Adapter authoring/workspace schema 版本、DB 持久化能力标识 | 校验 Core 与插件/数据库能力语义是否兼容，替代 Alembic 迁移脚本字节哈希锁 |
 | **第 2 层 · 流程与插件层（Workflow & Plugin）** | 上游流程 release / Git commit（如 `nf-core/rnaseq 3.26.0` `e7ca4627...`）+ Adapter 分发包名与版本号 | 记录科学与适配逻辑版本归属，**不再计算 `.py` 源码树 SHA-256** |
-| **第 3 层 · 单次运行输入层（Run Inputs）** | 保留 `ValidatedInputSnapshot`（`vsnap_*`，`sha256-framed-workflow-inputs-v1` 规范化输入 JSON 摘要）+ 绑定参考基因组名称/版本（`reference_profile` / `revision_id`） | 保证提交到执行的输入不可篡改；**运行热路径不对大型 FASTQ/BAM 强制全量哈希** |
+| **第 3 层 · 单次运行输入与参考绑定层（Run Inputs & Reference Binding，独立于构建身份绑定）** | 保留 `ValidatedInputSnapshot`（`vsnap_*`，`sha256-framed-workflow-inputs-v1` 规范化输入 JSON 摘要 `payload_digest`——**Core 唯一保留的 SHA-256 摘要**）+ 独立绑定的参考基因组名称/版本（`snapshot_reference_bindings` / `run_reference_bindings` 中的 `profile_id` / `revision_id`） | 保证提交到执行的输入与参考版本不可篡改，同时同一构建下切换不同输入不引起构建身份漂移；**运行热路径不对大型 FASTQ/BAM 强制全量哈希** |
 | **第 4 层 · 运行环境与宿主层（Runtime & Host）** | 引擎版本（Snakemake / Nextflow）、Conda lock 标识或容器原生 image digest + 本地宿主隔离探针 | 每个 Adapter 独立探测自身运行就绪度；**单个 Adapter 的环境缺失或失败绝不污染其他 Adapter 的可用状态** |
 
 ### 5.2 四层身份存储格式、旧字节自锁退役与升级回滚契约
 
-- **四层身份持久化格式与漂移判定**：
-  - 核对基线 `src/encode_pipeline/platform/builds.py`（L42–49）与 `src/encode_pipeline/persistence/models.py`（L1188–1210、L1309–1325）：`WorkflowBuildIdentity` 与 SQLite `validated_input_snapshots`（`build_digest`、`payload_digest`）、`run_workflow_build_identities`（`scheme`、`digest`）均要求非空 64 位小写十六进制 digest。
-  - M1 新增版本化四层身份格式 `scheme = "helixweave-identity-v1"`：四层语义字段（第 1 层 `sdk_api_version` / schema / DB 能力标识；第 2 层上游 release/commit + Adapter 分发包名/版本；第 3 层 `ValidatedInputSnapshot` `payload_digest` + `reference_profile` `revision_id`；第 4 层引擎版本 / Conda lock 标识或容器原生 digest）序列化为确定性规范 JSON 载荷随运行/快照记录持久化，并以该**规范 JSON 元数据本身的 SHA-256**填充既有 64 位 hex `digest` / `build_digest` 列（不计算 `.py` 源码树哈希），同时保持既有列约束与 `WorkflowBuildIdentity` 构造契约完全兼容。
-  - **回读与漂移判定**：回读记录时先按 `scheme` 分派；对 `helixweave-identity-v1`，在 `preflight` / `start` 前逐层比对第 1–4 层身份与当前已加载插件/运行时绑定，任一层不匹配即判身份漂移并 fail-closed 拒绝执行。
+- **构建身份与单次输入/参考绑定的正交持久化格式（严禁新增第二类 Core SHA-256 摘要）**：
+  - 核对基线 `src/encode_pipeline/services/workflow_builds.py:213`、`src/encode_pipeline/platform/builds.py`（L42–49）与 `src/encode_pipeline/persistence/models.py`（L1188–1210、L1309–1325）：基线 `adapter.capture_build_identity()` **不接收任何输入参数**；旧版 `WorkflowBuildIdentity` 与 `validated_input_snapshots.build_digest`、`run_workflow_build_identities.digest` 均强制非空 64 位小写十六进制 digest。
+  - **构建层（第 1、2、4 层）与输入层（第 3 层）严格分离**：
+    - `capture_build_identity()` 仅捕获与单次输入无关的构建身份：**第 1 层 · 契约层**（`sdk_api_version`、adapter authoring/workspace schema 版本、DB 持久化能力标识）、**第 2 层 · 流程与插件层**（上游 release/Git commit、Adapter 分发包名与 `adapter_version`）与**第 4 层 · 运行环境与宿主层**（引擎版本、Conda lock 标识或容器原生 image digest）。同一构建下更换不同输入不得造成构建身份漂移。
+    - **第 3 层 · 单次运行输入与参考版本单独绑定**：规范输入摘要仅保留 `ValidatedInputSnapshot.payload_digest`（`payload_digest_scheme = "sha256-framed-workflow-inputs-v1"`，即 `AGENTS.md` 极简哈希红线允许的**唯一** Core SHA-256 摘要）；参考基因组名称/版本通过 `snapshot_reference_bindings`（`models.py:1810`）与 `run_reference_bindings`（`models.py:1899`）的 `profile_id` / `revision_id` 等既有绑定字段单独持久化并核对，**不混入构建身份**。
+  - **版本化存储与追加迁移（`scheme = "helixweave-identity-v1"`）**：
+    - Stage 2 通过**只追加（append-only）的 Alembic 迁移**，为新快照（`validated_input_snapshots`）与新运行（`run_workflow_build_identities`）增加版本化结构字段（直接保存第 1 层契约字段、第 2 层流程/插件名与版本、第 4 层引擎版本/Conda lock 标识或容器原生 digest），并放宽新 scheme 下 `build_digest` / `digest` 列的非空 64 位 hex 约束（设为可空，且 `WorkflowBuildIdentity` 按 `scheme` 分派校验），**不再对第 1–4 层计算任何新的 SHA-256 摘要**；
+    - 既有旧 scheme（如 `sha256-tree-v1`、`sha256-bulk-rnaseq-runtime-v1`）历史记录的 64 字符十六进制 `digest` / `build_digest` 保持**原值只读回读**，严禁覆写或重算。
+  - **回读与逐字段漂移判定**：
+    - 回读构建身份时先按 `scheme` 分派：旧 scheme 按原值只读回读（不重算已退役源码树哈希）；对 `helixweave-identity-v1`，在消费快照建单（`services/validated_inputs.py:784`）、`preflight` / `start`（`services/run_submission.py:117–195`）及 Worker 认领前（`workers/jobs.py:216–242`），**逐字段核对**持久化的第 1 层（`sdk_api_version`、schema 版本、DB 能力标识）、第 2 层（上游 release/commit、插件分发包名与 `adapter_version`）和第 4 层（引擎版本、Conda lock 标识或容器原生 digest）是否与当前已加载插件及运行时环境一致，同时**单独核对**第 3 层的 `ValidatedInputSnapshot.payload_digest` 与 `snapshot_reference_bindings` / `run_reference_bindings`（`profile_id` / `revision_id`）；任一层或绑定字段不匹配即判漂移并 fail-closed 拒绝执行。
 - **M1 Stage 1–2 退役清单**：
   1. `bulk_rnaseq/execution_identity.py` 的 119 文件 `EXECUTION_IMPLEMENTATION_PATHS` 源码自锁与 `default-execution-qualification-1.1.0.json` 中的源码聚合校验；
   2. `hitrac_preprocess/qualification.py` 的 63 文件 `implementation_identity()` 跨层源码锁，以及仅服务于字节自锁的宿主工具二进制逐字节 SHA-256 锁（含 `runtime-identity-3.26.0.json` 中 `/usr/bin/unshare` 可执行文件哈希与 JDK 457 文件树哈希）；
@@ -158,18 +164,19 @@ src/
 
 ### 6.1 硬验收用例
 
-1. **AC-1 · 仓外独立小插件 0-Core-Change 端到端实测**：
+1. **AC-1 · 仓外独立小插件 0-Core-Change 端到端实测与同构建多输入无漂移**：
    - **前置条件**：在全新隔离 Python `venv` 中安装 HelixWeave Core wheel 与 1 个仓外独立打包的微型插件 wheel（例如仅使用 `helixweave.sdk` 与 `helixweave.testing` 的微缩 FASTQ 质控统计插件）；不修改 Core 任何 Python/TS 文件，不重新构建前端。
-   - **动作**：配置允许该插件包名的轻量 allowlist；运行 `AdapterConformanceSuite`（`verify_adapter_conformance`）；随后通过 CLI/API 提交微缩 FASTQ → 完成 `validate` 生成 `vsnap_*` 快照 → Worker 消费执行 → 提取产物与 QC 指标。
-   - **预期**：`AdapterConformanceSuite` 全项通过；运行成功落库并生成绑定 `source_artifact_id` 与代际状态（`run_result_states`）的 QC 记录，API 与前端页面无需改动即可浏览结果与下载产物。
-2. **AC-2 · 负例 Fail-Closed 门禁**：
-   - **输入与动作**：分别测试（a）已安装但分发包名未列入 allowlist 的插件（包含故意声明与已授权插件相同 `workflow_id` 的恶意/冲突包）；（b）两个已授权插件声明相同 `workflow_id`；（c）声明不兼容 `sdk_api_version` 或在 `describe()`/`schema()` 抛异常的插件；（d）修改输入或四层身份任一层发生漂移后的旧快照尝试执行。
-   - **预期**：(a) 导入前即被阻止：**`EntryPoint.load()` 与插件工厂调用次数必须严格为 `0`**，且返回稳定未授权原因码；(b)(c) 在加载后注册阶段 fail-closed 拒绝并返回稳定原因码，不泄露内部路径或堆栈；(d) 执行前（`preflight`/`start`）拒绝执行并保持状态机不变。
-3. **AC-3 · 旧 SQLite 数据库平滑升级、回读与失败恢复**：
-   - **输入与动作**：使用基线迁移链真实建库至 `20261126_40`（`0c4d817b` 基线 head）并写入历史运行夹具（覆盖 `runs`、`validated_input_snapshots`、`run_workflow_build_identities`、`run_artifacts`、`run_result_states`、`run_result_attempts`、`run_qc_metrics`，同时包含已绑定有效产物与历史未绑定代际产物）；按停写 → 校验备份 → 升级至目标 head 的顺序执行迁移，再分别演练（i）正常启动后逐项回读与下载；（ii）模拟升级/启动前失败并从已验证备份恢复旧版重启。
+   - **动作**：配置允许该插件包名的轻量 allowlist；运行 `AdapterConformanceSuite`（`verify_adapter_conformance`）；随后在同一构建与插件版本下提交**两份不同的合法微缩 FASTQ 输入** → 各自完成 `validate` 生成两份独立 `vsnap_*` 快照 → 各自经 Worker 消费执行 → 提取产物与 QC 指标。
+   - **预期**：`AdapterConformanceSuite` 全项通过；两份不同输入在相同 `helixweave-identity-v1` 构建身份下产生不同 `payload_digest` 但保持同一构建身份（无构建漂移），**各自均可成功执行落库**并生成绑定 `source_artifact_id` 与代际状态（`run_result_states`）的 QC 记录；API 与前端页面无需改动即可浏览结果与下载产物，且不为构建身份额外计算第二类 Core SHA-256 摘要。
+2. **AC-2 · 负例 Fail-Closed 门禁与逐字段漂移拒绝**：
+   - **输入与动作**：分别测试（a）已安装但分发包名未列入 allowlist 的插件（包含故意声明与已授权插件相同 `workflow_id` 的恶意/冲突包）；（b）两个已授权插件声明相同 `workflow_id`；（c）声明不兼容 `sdk_api_version` 或在 `describe()`/`schema()` 抛异常的插件；（d）在生成 `vsnap_*` 快照后，分别模拟：**插件版本（`adapter_version`）或第 1/2/4 层任一字段变化**、**独立绑定的参考版本（`revision_id`）变化**、以及篡改快照规范输入载荷后尝试执行。
+   - **预期**：(a) 导入前即被阻止：**`EntryPoint.load()` 与插件工厂调用次数必须严格为 `0`**，且返回稳定未授权原因码；(b)(c) 在加载后注册阶段 fail-closed 拒绝并返回稳定原因码，不泄露内部路径或堆栈；(d) 插件版本或契约/运行时字段变化后，原快照在消费建单/`preflight`/`start`/Worker 认领前被**逐字段核对识别并 fail-closed 拒绝**，参考版本变化或输入篡改同样拒绝执行并保持状态机不变。
+3. **AC-3 · 旧 SQLite 数据库平滑升级、双 scheme 回读与失败恢复**：
+   - **输入与动作**：使用基线迁移链真实建库至 `20261126_40`（`0c4d817b` 基线 head）并写入历史运行夹具（覆盖 `runs`、`validated_input_snapshots`、`run_workflow_build_identities`、`run_artifacts`、`run_result_states`、`run_result_attempts`、`run_qc_metrics`，包含旧 `scheme` 如 `sha256-tree-v1` 的 64 字符十六进制 `digest`/`build_digest` 以及已绑定有效产物与历史未绑定代际产物）；按停写 → 校验备份 → 通过**追加 Alembic 迁移**升级至包含 `helixweave-identity-v1` 版本化存储的目标 head，再分别演练（i）正常启动后逐项回读历史记录与下载，并新建 `helixweave-identity-v1` 快照/运行验证其结构字段落库与逐字段核对；（ii）模拟升级/启动前失败并从已验证备份恢复旧版重启。
    - **预期**：
      - 升级过程不依赖迁移文件字节清单锁即可完成；
-     - 逐项核对旧 `scheme`/`digest`、`run_artifacts.revision`、`run_qc_metrics.source_artifact_id` 及代际状态一致；已绑定且源文件匹配原修订的产物可正常下载，历史未绑定代际仍 fail-closed 拒绝读取；
+     - 历史旧 `scheme` 记录的 64 字符十六进制 `digest`/`build_digest` **按原值回读**且不重算已退役哈希；新快照与运行以 `helixweave-identity-v1` 版本化存储落库（不计算第二类 Core SHA-256 摘要）并可逐字段核对；
+     - 逐项核对 `run_artifacts.revision`、`run_qc_metrics.source_artifact_id` 及代际状态一致；已绑定且源文件匹配原修订的产物可正常下载，历史未绑定代际仍 fail-closed 拒绝读取；
      - 新 writer 启动前失败可从备份无损恢复并用旧版回读；已声明兼容策略外的不可逆变更在启动写入后不允许无保护回退。
 
 ### 6.2 交接区（Stage 依赖与分工）
@@ -177,5 +184,5 @@ src/
 - **前置阶段（Stage 0）**：本 Spec 经 `Tibo`（架构边界、代码路径真实性与兼容性）与 `kk`（极简哈希原则与 SOP/TDP 一致性）复审，由维护者确认 `Accepted` 后放行后续阶段。
 - **下游阶段衔接**：
   - **Stage 1**：退役 `execution_identity.py`、`qualification.py`、`migration_admission.py` 等字节自锁，拔除 `docs/` 与 `test/profiles/` 活依赖，为 SDK 扫清跨层自锁障碍；
-  - **Stage 2**：由核心实施者落地计划包 `helixweave`、`helixweave.sdk`、`helixweave.testing`、四层身份（`helixweave-identity-v1`）、`entry_points` 导入前包名 allowlist 并拆解 Core 硬编码，随后由仓外小插件端到端实测验证 AC-1/AC-2/AC-3；
+  - **Stage 2**：由核心实施者落地计划包 `helixweave`、`helixweave.sdk`、`helixweave.testing`、四层轻量身份（`helixweave-identity-v1` 版本化存储追加迁移与逐字段核对）、`entry_points` 导入前包名 allowlist 并拆解 Core 硬编码，随后由仓外小插件端到端实测验证 AC-1/AC-2/AC-3；
   - **Stage 3–4**：由 [M1 公开核心解耦与 v1.0 发布规范](../development/public-release-m1-spec.md) 承接薄 CLI、MIT 合规剥离、Docker Compose、双路径公开数据等价验证与 `v1.0.0` 导出放行。

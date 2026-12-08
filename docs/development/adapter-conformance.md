@@ -71,14 +71,6 @@ Artifact and QC platform services still enforce lifecycle state, build
 identity, path containment, regular-file and size rules, candidate types, and
 atomic persistence. Conformance never bypasses those runtime checks.
 
-> **Scope note**: The `encode_pipeline.testing` fixture requirements
-> (`planning_workspace`, `artifact_workspace`), failure-stub rule for undeclared
-> base-protocol capabilities, mandatory `input_authoring` expectation, and full
-> capability-suite checks in the three sections above describe the **pre-SDK
-> baseline (`0c4d817b`)** only. For the **M1 Stage 2** contract (`helixweave.testing`),
-> see `Current deployment limit` below and the
-> [Adapter SDK v1 spec](../architecture/adapter-sdk-v1-spec.md).
-
 ## Bundled workflow support
 
 | Workflow ID | Authoring | Local execution | Engine / upstream |
@@ -96,7 +88,8 @@ server-owned authority, so a UI button is not the security boundary.
 ## Current deployment limit
 
 On the **pre-SDK baseline (`0c4d817b`)**, `encode_pipeline.testing` enforces the
-rules documented above: `AdapterConformanceCase` requires `planning_workspace`
+rules in the three sections above (`Use the suite`, `Capability rules`, and
+`What the suite proves`): `AdapterConformanceCase` requires `planning_workspace`
 and `artifact_workspace`, undeclared base-protocol methods must exist and return
 structured failures, exposed authoring adapters declare `input_authoring`, and the
 suite exercises DAG preview, workspace planning, command construction, artifact
