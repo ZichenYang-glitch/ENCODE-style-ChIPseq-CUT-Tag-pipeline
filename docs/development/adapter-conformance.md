@@ -71,6 +71,14 @@ Artifact and QC platform services still enforce lifecycle state, build
 identity, path containment, regular-file and size rules, candidate types, and
 atomic persistence. Conformance never bypasses those runtime checks.
 
+> **Scope note**: The `encode_pipeline.testing` fixture requirements
+> (`planning_workspace`, `artifact_workspace`), failure-stub rule for undeclared
+> base-protocol capabilities, mandatory `input_authoring` expectation, and full
+> capability-suite checks in the three sections above describe the **pre-SDK
+> baseline (`0c4d817b`)** only. For the **M1 Stage 2** contract (`helixweave.testing`),
+> see `Current deployment limit` below and the
+> [Adapter SDK v1 spec](../architecture/adapter-sdk-v1-spec.md).
+
 ## Bundled workflow support
 
 | Workflow ID | Authoring | Local execution | Engine / upstream |
@@ -87,16 +95,32 @@ server-owned authority, so a UI button is not the security boundary.
 
 ## Current deployment limit
 
-The local `CommandBuilder` and `WorkflowBuildIdentityProvider` remain composed
-for this repository's bundled ENCODE Snakemake source. The tested conformance
-seam does not imply that an arbitrary external package can enter the durable
-worker without a later, explicit source/command composition design.
+On the **pre-SDK baseline (`0c4d817b`)**, `encode_pipeline.testing` enforces the
+rules documented above: `AdapterConformanceCase` requires `planning_workspace`
+and `artifact_workspace`, undeclared base-protocol methods must exist and return
+structured failures, exposed authoring adapters declare `input_authoring`, and the
+suite exercises DAG preview, workspace planning, command construction, artifact
+extraction, and QC extraction. The local `CommandBuilder` and
+`WorkflowBuildIdentityProvider` remain composed for this repository's bundled
+ENCODE Snakemake source, so that baseline conformance seam does not admit an
+arbitrary external package into the durable worker.
 
-Dynamic discovery is now specified on `refactor/public-core` via standard
-`importlib.metadata.entry_points(group="helixweave.adapters")` with a
-lightweight deployment allowlist, SDK version check, and fail-closed
-duplicate/load-failure handling; see the
-[Adapter SDK v1 spec](../architecture/adapter-sdk-v1-spec.md) (which supersedes
-the deferred status in the earlier
-[selection decision](../architecture/bulk-rnaseq-adapter-decision.md)). Do not
-add a custom module scanner.
+Starting in **M1 Stage 2** (via the planned `helixweave.testing` facade),
+[Adapter SDK v1 spec](../architecture/adapter-sdk-v1-spec.md) supersedes those
+baseline conformance requirements:
+
+- Only `describe()`, `schema()`, and `validate()` are mandatory;
+- Capabilities are grouped and dispatched by explicit declaration in
+  `WorkflowCapabilities.supports` — undeclared capabilities (including
+  `workspace_plan`, `command`, `artifact_extract`, `qc_summary_extract`,
+  `dag_preview`, and `input_authoring`) are never invoked and **do not require
+  failure stubs or unused workspace/artifact fixtures**;
+- `AdapterConformanceSuite` checks only the 3 mandatory members plus whichever
+  optional capability groups the adapter explicitly declares;
+- Dynamic discovery uses Python standard
+  `importlib.metadata.entry_points(group="helixweave.adapters")` with a
+  package-name-first deployment allowlist, SDK major-version check, and
+  fail-closed duplicate/load-failure handling (superseding the deferred status
+  in the earlier
+  [selection decision](../architecture/bulk-rnaseq-adapter-decision.md)). Do not
+  add a custom module scanner.

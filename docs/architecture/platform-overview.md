@@ -31,7 +31,7 @@ that scope, not placeholders for an implied hosted service.
 
 Workflow-neutral code owns concepts that must work for every adapter:
 
-- `src/helixweave/sdk/` and `src/helixweave/testing/` (M1 public plugin
+- `helixweave.sdk` and `helixweave.testing` (M1 Stage 2 planned public plugin
   contract and conformance facade; see [Adapter SDK v1 spec](adapter-sdk-v1-spec.md))
   expose the stable contract boundary for external and refactored adapters.
 - `platform/` defines domain contracts such as results, issues, workflows,

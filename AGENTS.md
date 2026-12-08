@@ -8,8 +8,8 @@ ChIP-seq, CUT&Tag, ATAC-seq, and MNase-seq Snakemake workflow). The codebase is
 evolving toward a pure-MIT public core for local trusted execution and
 provenance plus a `helixweave.sdk` plugin ecosystem: during M1, existing
 internal modules under `src/encode_pipeline/` stay in place while new top-level
-public surfaces are added under `src/helixweave/sdk/` and
-`src/helixweave/testing/`.
+public surfaces will be added under `helixweave.sdk` and `helixweave.testing`
+(Stage 2 planned top-level packages).
 
 Keep this file limited to durable defaults. Current priorities and delivery
 sequence belong in `docs/development/workflow-platform-agent-roadmap.md`.
@@ -22,7 +22,7 @@ primary agent owns synthesis, integration, and verification.
 
 ## Architecture Boundaries
 
-- `src/helixweave/sdk/` and `src/helixweave/testing/` (M1 public plugin
+- `helixweave.sdk` and `helixweave.testing` (M1 Stage 2 planned public plugin
   contract and conformance facade) will become the sole public surface for
   external and refactored adapters, while internal implementation modules remain
   under `src/encode_pipeline/` during M1:

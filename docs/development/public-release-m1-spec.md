@@ -19,14 +19,17 @@
 
 ### 设计与边界
 
-- **严格复用快照契约**：`helixweave validate` 复用 `ValidationService` 与 `ValidatedInputSnapshot`（`src/encode_pipeline/platform/snapshots.py`）；`helixweave run` 只接受合法 `snapshot_id`，**禁止绕过校验快照直接提交或跳过 `ValidatedInputSnapshot` 消费语义做“显式裸启动”**。
+- **严格复用快照与幂等消费契约**：
+  - `helixweave validate` 复用 `ValidatedInputService`（`src/encode_pipeline/services/validated_inputs.py:159,200`）而非仅调用 `ValidationService`；对不支持执行就绪（`availability.execution != "available"`，L330–341）的工作流保留**纯校验成功但 `snapshot=None`** 的合法分支（返回 `ok=true`、`snapshot_id=null`）。
+  - `helixweave run --snapshot <vsnap_id> --wait --json` 严格执行持久生命周期链路：**消费快照建单 → preflight 进入 `PLANNED` → 显式 `start`（`RunSubmissionService` / `POST /api/v1/runs/{run_id}/start`，`api/routes/runs.py:642`）→ 等待终态**，禁止绕过快照直接建单或跳过 `PLANNED` / 显式 `start`。
+  - **幂等重放与断线重试（对齐 `test/api/test_routes_runs.py:357-390`）**：同一 `snapshot_id` 配合相同请求参数（含 `tags`）重试建单时返回原 `run_id`（不误报失败）；若更改 `tags` 重放则 fail-closed 返回 `VALIDATED_SNAPSHOT_REPLAY_CONFLICT`。CLI 在断线重连后使用同一 `--snapshot <id> --wait` 重试须续等同一 `run_id`，保证**最多派发一次（at-most-once dispatch）**。
 - **子命令路由**：在 `src/encode_pipeline/cli/app.py`（L13–33）挂载 `validate`（对齐现有平台校验而非仅 ENCODE 专用 `cli/validate.py`）与 `run` 子命令，不破坏既有 `encode-*` 兼容入口与 `local_platform` 行为。
 - **脱敏与退出码**：`--json` 输出严禁泄露宿主机私有路径、环境变量或原始异常堆栈，所有失败模式通过稳定错误码和退出码反映。
 
 ### 验收
 
-- 给定合法输入调用 `helixweave validate --workflow <id> ... --json` 返回 `ok=true` 与 `snapshot_id`（`vsnap_*`）；非法输入返回 `ok=false` 与非零退出码。
-- 使用合法 `snapshot_id` 调用 `helixweave run --snapshot <id> --wait --json` 成功进入并完成执行，返回终态与 `result_generations` / QC 标识；传入不存在或已消费/漂移快照被 fail-closed 拒绝；在 `--wait` 阶段发送 `SIGTERM` 可触发真实取消并返回已取消终态。
+- 给定合法输入调用 `helixweave validate --workflow <id> ... --json`：可执行工作流返回 `ok=true` 与 `snapshot_id`（`vsnap_*`）；纯校验型或未配置运行时的工作流返回 `ok=true` 与 `snapshot_id=null`；非法输入返回 `ok=false` 与非零退出码。
+- 使用合法 `snapshot_id` 调用 `helixweave run --snapshot <id> --wait --json` 按“建单 → preflight 到 `PLANNED` → 显式 `start` → 等待”完成执行并返回终态与 `result_generations` / QC 标识；同一 `snapshot_id` + 相同 `tags` 重试（含断线续等）返回同一 `run_id` 且仅派发一次；更改 `tags` 重放触发 `VALIDATED_SNAPSHOT_REPLAY_CONFLICT`；传入不存在或过期快照被 fail-closed 拒绝；在 `--wait` 阶段发送 `SIGTERM` 可触发真实取消并返回已取消终态。
 
 ---
 
@@ -56,7 +59,7 @@
 
 - `frontend/package.json` 与 `frontend/package-lock.json` 中不存在 `wuepgg` 及其非商用传递依赖；前端源码扫描无中文硬编码字符；`npm --prefix frontend test -- --run`、`typecheck` 与 `build` 全部通过。
 - `git ls-files src/encode_pipeline/frontend_assets/static` 为空。
-- 未设置 `HELIXWEAVE_VIEWER_URL` 时，后端 `/api/v1/runs/{run_id}/browser-tracks` 仍返回中立轨道列表与可下载派生字节，前端正常渲染轨道目录与下载入口而不报错。
+- 未设置 `HELIXWEAVE_VIEWER_URL` 时，后端真实轨道接口 `GET /api/v1/runs/{run_id}/browser-session`（`api/routes/browser_tracks.py:58-79`）、`POST /api/v1/runs/{run_id}/browser-tracks/{artifact_id}/derivative`（L82–114）、`GET /api/v1/runs/{run_id}/browser-tracks/{artifact_id}/region-summary/{generation}/{revision}`（L117–152）以及返回的带代际字节下载 URL（`/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/bytes/{generation}/{revision}`）仍返回工作流中立轨道描述与可下载字节，前端正常渲染轨道目录与下载入口而不报错。
 
 ---
 
@@ -71,13 +74,13 @@
 
 - **Peri 默认开关隔离（不动历史迁移链）**：
   - 引入显式特性开关（默认关闭，例如 `HELIXWEAVE_ENABLE_PERI=false` / `HELIXWEAVE_ENABLE_AGENT=false`）控制：
-    1. `src/encode_pipeline/api/routes/__init__.py`（L39、L45）对 `agent_router`（`/workflows/{workflow_id}/agent/chat`）与 `peri_run_actions_router`（`/agent/authoring-sessions/{sid}/run-actions`）的路由挂载；
-    2. `src/encode_pipeline/api/main.py`（L343）中 `app.state.agent_service = create_default_agent_service(registry=registry)` 及相关 owner 桥接装配；
+    1. `src/encode_pipeline/api/routes/__init__.py`（L39、L45）对 `agent_router`（`/workflows/{workflow_id}/agent/chat`）与 `peri_run_actions_router`（前缀 `/agent/authoring-sessions/{sid}/run-actions`，实际两个 `POST` 端点为 `/preview`（`peri_run_actions.py:76`）与 `/confirm`（L97）；注意基线 `L45` 已设 `include_in_schema=False`）的路由挂载，以及 `authoring_router` 中的助理连接与对话入口（`src/encode_pipeline/api/routes/authoring.py:257` `POST /{sid}/connection`、L285 `POST /{sid}/turns`）；
+    2. `src/encode_pipeline/api/main.py`（L314、L343）中 `authoring_bridge = load_authoring_bridge(...)`（owner bridge 装配）与 `app.state.agent_service = create_default_agent_service(registry=registry)`；
     3. 前端导航与工作台中的 Agent/Peri 面板入口。
   - **严禁删除或修改已有 Alembic 迁移链与 SQLite 历史表**（`20261110_16_agent_authoring`、`20261126_40_peri_bound_proposal_source` 等保持原样）；MCP 接口与 Agent 写操作留待 M2。
 - **包资源自包含与版本锁放宽**：
-  - `src/encode_pipeline/services/defaults.py`（L53–57）移除对 `project_root / "docs" / "architecture" / "artifact-inventory.yaml"` 的运行期优先读取，默认走包内 `encode_pipeline.artifacts` 资源（`src/encode_pipeline/artifacts/catalog.py:12`）。
-  - `src/encode_pipeline/cli/results_visibility_fixture.py`（L103–112、L189–192）解除对 `test/profiles/platform_worker_tiny/` 与 `docs/architecture/artifact-inventory.yaml` 的目录强依赖，改为读取随包分发的内置资源。
+  - `src/encode_pipeline/services/defaults.py`（L53–57）、`src/encode_pipeline/services/workflow_builds.py`（L238）与 `src/encode_pipeline/cli/local_platform.py`（L399）全部移除对 `docs/architecture/artifact-inventory.yaml` 的运行期硬编码路径依赖，统一走包内 `encode_pipeline.artifacts` 资源（`src/encode_pipeline/artifacts/catalog.py:12`）。
+  - `src/encode_pipeline/cli/results_visibility_fixture.py`（L103–118、L189–192）解除对检出树 `pyproject.toml`、`src/`、`test/profiles/platform_worker_tiny/` 与 `docs/architecture/artifact-inventory.yaml` 的目录强依赖，改为使用随包分发的内置资源与配置。
   - `src/encode_pipeline/cli/local_platform.py`（L31–32、L46–50、L298–323）放宽 `LOCKED_PYTHON_VERSION = (3, 12)` 与 `LOCKED_SNAKEMAKE_VERSION = (8, 30, 0)` 精确版本锁为兼容区间检查，并以动态注册表替代固定 `EXPECTED_WORKFLOW_IDS` 顺序断言。
 - **Docker Compose 10 分钟快速体验**：
   - 保留 Redis + RQ 架构，提供仓库根目录 `docker-compose.yml` 与免手动配置的单机初始化流程（自动迁移 SQLite、初始化队列并拉起 API/Worker/Frontend）。
@@ -85,8 +88,10 @@
 
 ### 验收
 
-- 默认配置启动 API 后，`/api/v1/workflows/{id}/agent/chat` 与 `/api/v1/agent/authoring-sessions/{sid}/run-actions` 不可访问（404），OpenAPI 无 Peri 端点；显式开启开关后原有路由与测试恢复工作。
-- 将 Core wheel 安装到无 `docs/` 与 `test/` 目录的干净路径中运行，registry、validation 与 results visibility demo 全部正常工作，无 `FileNotFoundError`。
+- 使用**已认证且有权限的合法主体/会话**分别验证开关开启前后（严禁仅用未定义前缀或 OpenAPI 缺席判断 404）：
+  - 默认开关关闭时：`POST /api/v1/workflows/{id}/agent/chat`、`POST /api/v1/agent/authoring-sessions/{sid}/run-actions/preview`、`POST /api/v1/agent/authoring-sessions/{sid}/run-actions/confirm`、`POST /api/v1/authoring/sessions/{sid}/connection` 与 `POST /api/v1/authoring/sessions/{sid}/turns` 均不可访问（404 / 禁用），且 `app.state.authoring_bridge` 不装配活跃 owner bridge；
+  - 显式开启开关后，上述授权端点与原有测试全部恢复可用。
+- 将 Core wheel 安装到无 `docs/`、`test/`、`pyproject.toml` 检出目录的仓外干净环境中，从仓外目录启动 `helixweave` CLI 与加载前端资源，registry、validation、workflow build、results visibility demo 与静态资产加载全部正常工作，无 `FileNotFoundError` 或 `ModuleNotFoundError`。
 - 在干净 Linux 环境执行 `docker compose up` 后可执行一次完整示例验证。
 
 ---
@@ -97,28 +102,34 @@
 
 - 仓库提供可复现的公开数据等价验证脚本与配置，任何维护者或第三方评估者可在同一宿主环境分别使用 HelixWeave CLI（`validate` + `run --wait`）与上游原生 CLI（`snakemake` / `nextflow run`）运行相同公开样本并自动输出对比报告。
 
-### 设计与边界
+### 设计与边界（执行前预注册契约）
+
+所有输入文件、参考注释、参数、对比指标算法与通过阈值必须在运行前通过版本化 parity manifest 固定，**严禁根据运行结果事后放宽容差**。双路径（HelixWeave CLI 臂 vs. 原生上游 CLI 臂）必须使用**完全一致**的输入 FASTQ、参考基因组/GTF/Blacklist、样本表、科学参数、容器/Conda lock 身份与 CPU/内存资源上限。
 
 1. **ChIP-seq（Snakemake 路径）**：
-   - **公开数据集**：暂定 ENCODE `ENCSR000DRZ`（GM12878 CTCF 双生物学重复）配合对照 `ENCSR000DRV`（含 IDR 流程）。
-   - **对照对象**：HelixWeave CLI 触发封装执行 vs. 原生 `snakemake` 直接执行。
-   - **核对指标**：
-     - Peak 集合 Jaccard 系数与区间 overlap；
-     - FRiP 分子（reads in peaks）与分母（total mapped reads）——**严格保持 `scripts/calc_frip.py`（L24–108）基于 `samtools view -c` 与 `bedtools intersect -u -abam ... | samtools view -c` 的 read-record 口径**，不得私自改为 fragment 口径；
-     - Mapped reads、MultiQC 关键摘要指标以及平台封装引入的额外墙钟/磁盘开销。
+   - **固定数据集与对齐输入**：ENCODE `ENCSR000DRZ`（GM12878 CTCF 双生物学重复）+ 对照 `ENCSR000DRV`（运行前在 parity manifest 中锁定具体 FASTQ accession/校验和、GRCh38 主基因组与 ENCODE blacklist、开启 `replicate_analysis=true`、`chipseq_idr=true` 及 `macs3` 窄峰参数）。
+   - **对照对象**：HelixWeave CLI（`validate` + `run --wait`）vs. 原生 `snakemake` 直接执行相同 `workflow/Snakefile` 与配置。
+   - **比对目标、算法与预注册阈值**：
+     - **比对阶段**：逐样本峰（`macs3_peak`）、pooled 峰与 IDR 终峰（`idr_conservative` / `idr_optimal`）；
+     - **Jaccard 与双向 overlap 算法**：对主染色体规范排序合并重叠区间（`bedtools merge`）后计算 exact-bp **merged-bp Jaccard** 与双向覆盖率 `overlap(A->B)`、`overlap(B->A)`；
+     - **空峰集合处理**：parity manifest 预期非空的样本/阶段若任意一臂峰数为 `0`，直接判定失败（禁止 `0/0` 静默通过；单臂空峰 Jaccard 记为 `0.0` 并失败）；
+     - **硬阈值**：merged-bp Jaccard `>= 0.999` 且双向 bp overlap `>= 0.999`；FRiP 分子（`reads_in_peaks`）与分母（`total_reads`，**严格保持 `scripts/calc_frip.py` L24–108 基于 `samtools view -c` 与 `bedtools intersect -u -abam ... | samtools view -c` 的 read-record 口径**）相对误差 `<= 1e-6`（确定性比对预期为 `0`）；mapped reads 整数差异 `= 0`；MultiQC 核心指标相对误差 `<= 1e-4`。
 2. **Bulk RNA-seq（Nextflow 路径）**：
-   - **公开数据集**：`nf-core/rnaseq 3.26.0` 官方 `test` profile + 公开 `GSE52778` 轻量 2 样本子集。
-   - **资源限额可配置化**：将 `src/encode_pipeline/adapters/bulk_rnaseq/execution.py`（L78–80）当前写死的 `LOCAL_RESOURCE_LIMIT_CPUS = 4`、`LOCAL_RESOURCE_LIMIT_MEMORY = "24.GB"`、`LOCAL_RESOURCE_LIMIT_TIME = "2.h"` 改为可通过部署配置覆写（保持合理默认值），以适配公开样本与验证机硬件。
-   - **对照对象**：HelixWeave CLI vs. 原生 `nextflow run`（同版本 `3.26.0`）。
-   - **核对指标**：逐基因定量计数矩阵（gene-level counts）数值一致性、缺失行集合（missing genes/rows）与 MultiQC 关键指标。
+   - **固定数据集与对齐输入**：（a）`nf-core/rnaseq 3.26.0`（commit `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）官方 `test` profile；（b）公开 `GSE52778` 轻量 2 样本子集 **`SRR1039508` 与 `SRR1039509`**（两臂共用锁定 GRCh38 FASTA/GTF 注释、默认 `star_salmon` 路由参数及完全相同的容器/资源配置）。
+   - **资源限额可配置化**：将 `src/encode_pipeline/adapters/bulk_rnaseq/execution.py`（L78–80）当前写死的 `LOCAL_RESOURCE_LIMIT_CPUS = 4`、`LOCAL_RESOURCE_LIMIT_MEMORY = "24.GB"`、`LOCAL_RESOURCE_LIMIT_TIME = "2.h"` 改为可通过部署配置覆写（保持合理默认值），并要求两臂在同次对照中采用完全一致的 CPU/内存/时限配置。
+   - **比对目标、矩阵匹配与预注册阈值**：
+     - **目标矩阵与匹配规则**：比对默认 STAR+Salmon 产出的基因级定量矩阵（如 `salmon.merged.gene_counts.tsv`），按完整 `gene_id`（保留原始 ID/版本号并按字典序排序）与样本列（`SRR1039508`、`SRR1039509` 等）严格对齐；
+     - **缺失行与异常值规则**：两臂基因集合对称差必须为 `0`（零缺失行、零多出样本列），任何 `NaN`/`Inf` 直接判定失败；
+     - **硬阈值**：逐基因定量计数相对误差 `<= 1e-4`（接近零的低计数浮点值允许绝对误差 `<= 1e-2`；整数计数矩阵差异 `= 0`）；MultiQC 核心指标（比对率、重复率、链特异性比例）相对误差 `<= 1e-4`。
    - **硬性禁令**：**禁止用 `rapid_quant` 模式验收外推默认 STAR+Salmon 路径**；默认 STAR+Salmon 路径与可选轻量定量路径必须独立跑通并各自报告证据。
 3. **跨机器等价摘要口径**：
    - 核对 `src/encode_pipeline/platform/result_generations.py`（L21、L64–84、L99–120）：当前系统仅对 `<= 16 MiB` 的有界 QC 源文本使用 `bounded-content-sha256-v1`，而大型产物路径可能使用基于底层文件描述符元数据的 `build_artifact_path_identity`（`descriptor-relative-path-sha256-v1`）。
-   - 因此，**跨机器等价验证禁止直接比对 `result_generations` 的 `artifact_revision` 字符串**，必须由等价对比脚本对科学输出文件额外计算规范化内容摘要（去除时间戳、运行路径等非确定性头注释后计算 SHA-256 或数值容差比对）。
+   - 因此，**跨机器等价验证禁止直接比对 `result_generations` 的 `artifact_revision` 字符串**，必须由等价对比脚本对科学输出文件额外计算规范化内容摘要（去除时间戳、运行路径等非确定性头注释后计算 SHA-256 或按上述预注册数值容差比对）。
 
 ### 验收
 
-- 两条路径均产出机器可读 JSON/Markdown 等价对照报告，记录上游参数、软件版本、核心科学指标差异、规范化内容摘要以及平台封装运行开销；所有对比数值与允许容差显式落盘，无跳过或外推断言。
+- 两条路径均产出机器可读 JSON/Markdown 等价对照报告，显式记录两臂参数、软件/容器版本、规范化内容摘要、所有科学指标实测值与预注册阈值、以及平台封装运行开销；
+- **失败退出契约**：任意一臂运行失败、预期产物缺失、空峰异常、基因行集合不匹配或任意指标超出预注册阈值时，等价对比脚本必须**断言失败并以非零退出码退出**（不得仅输出报告却返回退出码 `0`）。
 
 ---
 
@@ -132,14 +143,14 @@
 | --- | --- | --- |
 | `scripts/peri_a0*` | `scripts/peri_a0`、`peri_a0_closeout`、`peri_a0_reproduce`、`peri_a0_revision` | 实验室内部 Peri A0 演练与固化脚本 |
 | `docs/development/` | 历史交付日志、bug log 与内部规划文档 | 仓库历史过程记录（公开仓仅保留精简开发文档与架构指南） |
-| `src/encode_pipeline/deployment/` 与 `test/deployment/` | 约 5.9 万行代码与 systemd/sudoers 模板 | 实验室特定 Linux 宿主机运维部署系统 |
+| `src/encode_pipeline/deployment/` 与 `test/deployment/` | 约 5.9 万行代码与 systemd/sudoers 模板（注：需先解除 `src/encode_pipeline/cli/app.py:10` 与 `src/encode_pipeline/frontend_assets/manifest.py:17-22` 对 `encode_pipeline.deployment` 的直接导入） | 实验室特定 Linux 宿主机运维部署系统 |
 | `src/encode_pipeline/frontend_assets/static/` | 约 28 MB 预编译前端静态产物（含 `wuepgg`） | 含非商用组件且不应将大体积构建产物提交入源码仓 |
 
 ### `v1.0.0` 放行硬门禁（全部满足方可打 tag 发布）
 
 1. **许可证与 SBOM 零污染**：生成前后端完整 SBOM 与 `THIRD_PARTY_NOTICES`，自动化扫描确认零 GPL/非商用（如 `wuepgg`）或未知许可证依赖进入公开源码、Python wheel 与容器镜像。
-2. **候选 SHA 独立重跑 Gate**：在导出后新公开仓 `helixweave` 的候选发布提交 SHA 上**独立重跑全部单元测试、契约测试与集成门禁**（严禁移记原仓库 `main` 或 `refactor/public-core` 早期 SHA 的测试结果）。
-3. **兼容与插件实测**：在新仓候选提交上复验（a）旧 SQLite 数据库升级与历史回读；（b）仓外独立插件 0-Core-Change 端到端及 `AdapterConformanceSuite`；（c）双路径公开数据原生 CLI 等价对照。
+2. **候选 SHA 独立重跑 Gate**：在导出后新公开仓 `helixweave`（已裁剪 `deployment/`）的候选发布提交 SHA 上**独立重跑全部单元测试、契约测试与集成门禁**（严禁移记原仓库 `main` 或 `refactor/public-core` 早期 SHA 的测试结果）。
+3. **裁剪后仓外启动、兼容与插件实测**：在新仓候选提交构建并安装 wheel 到**仓外隔离环境**，复验（a）在无源码检出树与无 `deployment/` 包条件下成功启动 `helixweave` CLI 并通过 `frontend_assets` 正常加载前端静态资源；（b）旧 SQLite 数据库升级、历史回读与失败恢复；（c）仓外独立插件 0-Core-Change 端到端及 `AdapterConformanceSuite`；（d）双路径公开数据原生 CLI 等价对照（断言全部通过）。
 4. **干净 Linux 环境 10 分钟复现基准**：在一台无预置缓存的干净 Linux 主机执行官方快速启动指南并计时，**分别记录“冷下载拉取镜像/依赖耗时”与“环境就绪后启动运行耗时”**，确认就绪后交互与验证闭环符合 10 分钟体验目标。
 
 ---
