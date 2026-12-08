@@ -262,6 +262,7 @@ def test_local_resource_limits_default_and_compose_explicit_overrides(
                 "",
                 "0.GB",
                 "0.0.GB",
+                "8388608.TB",
                 "-1.GB",
                 "24GB",
                 "24 GB",
@@ -278,6 +279,7 @@ def test_local_resource_limits_default_and_compose_explicit_overrides(
             for value in (
                 "",
                 "0.h",
+                "9223372036854775808.ms",
                 "-1.h",
                 "2h",
                 "02:00:00",

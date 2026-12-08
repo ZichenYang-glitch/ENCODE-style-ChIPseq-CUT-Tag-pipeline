@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -18,6 +19,7 @@ USAGE_DOCUMENT = PROJECT_ROOT / "docs" / "container-usage.md"
 SMOKE_SCRIPT = PROJECT_ROOT / "scripts" / "smoke_container_runner.sh"
 ENVIRONMENT_ROOT = PROJECT_ROOT / "workflow" / "envs"
 CONDA_GUARD = PROJECT_ROOT / "containers" / "conda-locked"
+SNAKEMAKE_GUARD = PROJECT_ROOT / "containers" / "snakemake-locked"
 RUNNER_PATH = "/opt/conda/envs/chipseq-runner/bin"
 IMAGE_SUFFIXES = (
     ".sif",
@@ -97,7 +99,7 @@ def test_workflow_environments_have_linux_explicit_locks() -> None:
         )
 
 
-def test_rule_environments_use_native_linux_pin_files() -> None:
+def test_rule_environments_keep_source_tree_pin_free() -> None:
     environment_names = {
         match.group(1)
         for rule_path in (PROJECT_ROOT / "workflow" / "rules").glob("*.smk")
@@ -108,12 +110,9 @@ def test_rule_environments_use_native_linux_pin_files() -> None:
     }
 
     assert len(environment_names) == 15
+    assert not list(ENVIRONMENT_ROOT.glob("*.linux-64.pin.txt"))
     for name in environment_names:
-        lock_path = ENVIRONMENT_ROOT / f"{name}.lock"
-        pin_path = ENVIRONMENT_ROOT / f"{name}.linux-64.pin.txt"
-        assert pin_path.is_symlink()
-        assert os.readlink(pin_path) == f"{name}.lock"
-        assert pin_path.read_bytes() == lock_path.read_bytes()
+        assert (ENVIRONMENT_ROOT / f"{name}.lock").is_file()
 
 
 def test_runner_blocks_yaml_conda_fallback() -> None:
@@ -177,14 +176,26 @@ fi
         encoding="utf-8",
     )
     fake_conda.chmod(0o755)
-    snakefile = tmp_path / "Snakefile"
-    snakefile.write_text(
+    source_workflow = tmp_path / "source-workflow"
+    shutil.copytree(PROJECT_ROOT / "workflow", source_workflow)
+    snakefile = source_workflow / "Snakefile"
+    snakefile.write_text('include: "rules/probe.smk"\n', encoding="utf-8")
+    probe_rule = source_workflow / "rules" / "probe.smk"
+    probe_rule.write_text(
         "rule probe:\n"
         f'    output: "{tmp_path}/probe.txt"\n'
-        f'    conda: "{ENVIRONMENT_ROOT / "python.yml"}"\n'
+        '    conda: "../envs/python.yml"\n'
         '    shell: "touch {output}"\n',
         encoding="utf-8",
     )
+    real_snakemake = tmp_path / "real-snakemake"
+    real_snakemake.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        f'exec "{sys.executable}" -m snakemake "$@"\n',
+        encoding="utf-8",
+    )
+    real_snakemake.chmod(0o755)
     cache = tmp_path / "empty-cache"
     cache.mkdir()
     environment = os.environ.copy()
@@ -192,17 +203,20 @@ fi
         {
             "PATH": f"{bin_path}{os.pathsep}{environment['PATH']}",
             "HELIXWEAVE_CONDA_EXECUTABLE": str(fake_conda),
+            "HELIXWEAVE_WORKFLOW_SOURCE": str(source_workflow),
+            "HELIXWEAVE_SNAKEMAKE_EXECUTABLE": str(real_snakemake),
             "FAKE_CONDA_LOG": str(command_log),
             "FAKE_CONDA_CREATE_STATUS": str(create_status),
         }
     )
     result = subprocess.run(
         [
-            sys.executable,
-            "-m",
-            "snakemake",
+            "bash",
+            SNAKEMAKE_GUARD,
             "-s",
             str(snakefile),
+            "--workflow-profile",
+            "none",
             "--directory",
             str(tmp_path),
             "--cores",
@@ -211,6 +225,7 @@ fi
             "--conda-prefix",
             str(cache),
             "--conda-create-envs-only",
+            str(tmp_path / "probe.txt"),
         ],
         cwd=tmp_path,
         env=environment,
@@ -218,13 +233,16 @@ fi
         capture_output=True,
         text=True,
     )
-    return result, command_log, cache
+    return result, command_log, cache, source_workflow
 
 
 def test_snakemake_empty_cache_installs_from_explicit_lock(tmp_path: Path) -> None:
-    result, command_log, cache = _run_empty_cache_probe(tmp_path, create_status=0)
+    result, command_log, cache, source_workflow = _run_empty_cache_probe(
+        tmp_path, create_status=0
+    )
 
     assert result.returncode == 0, result.stdout + result.stderr
+    assert not list(source_workflow.glob("envs/*.linux-64.pin.txt"))
     commands = command_log.read_text(encoding="utf-8").splitlines()
     assert any(
         command.startswith("create ") and ".pin.txt" in command for command in commands
@@ -239,9 +257,12 @@ def test_snakemake_empty_cache_installs_from_explicit_lock(tmp_path: Path) -> No
 def test_snakemake_empty_cache_rejects_failed_lock_without_yaml_fallback(
     tmp_path: Path,
 ) -> None:
-    result, command_log, cache = _run_empty_cache_probe(tmp_path, create_status=42)
+    result, command_log, cache, source_workflow = _run_empty_cache_probe(
+        tmp_path, create_status=42
+    )
 
     assert result.returncode != 0
+    assert not list(source_workflow.glob("envs/*.linux-64.pin.txt"))
     assert "an explicit lock is required" in result.stdout + result.stderr
     commands = command_log.read_text(encoding="utf-8").splitlines()
     assert any(
@@ -256,8 +277,13 @@ def test_runner_entrypoints_preserve_the_workspace_contract() -> None:
     apptainer = _read(APPTAINER_DEFINITION)
 
     assert "WORKDIR /workspace" in dockerfile
-    assert 'ENTRYPOINT ["snakemake"]' in dockerfile
+    assert 'ENTRYPOINT ["snakemake-locked"]' in dockerfile
+    assert (
+        "COPY containers/snakemake-locked "
+        "/opt/conda/envs/chipseq-runner/bin/snakemake-locked" in dockerfile
+    )
     assert 'exec snakemake "$@"' in apptainer
+    subprocess.run(["bash", "-n", SNAKEMAKE_GUARD], check=True)
 
 
 def test_container_usage_documents_mount_and_cache_requirements() -> None:

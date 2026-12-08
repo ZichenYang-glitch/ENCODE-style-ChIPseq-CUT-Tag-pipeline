@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SOURCE="${HELIXWEAVE_WORKFLOW_SOURCE:-/workspace/workflow}"
+REAL_SNAKEMAKE="${HELIXWEAVE_SNAKEMAKE_EXECUTABLE:-/opt/conda/envs/chipseq-runner/bin/snakemake}"
+SHADOW="$(mktemp -d /tmp/helixweave-workflow.XXXXXX)"
+cp -a "$SOURCE" "$SHADOW/workflow"
+if [[ -d "$SOURCE/../profiles" ]]; then
+    cp -a "$SOURCE/../profiles" "$SHADOW/profiles"
+fi
+
+for lock in "$SHADOW/workflow/envs/"*.lock; do
+    name="${lock##*/}"
+    name="${name%.lock}"
+    cp "$lock" "$SHADOW/workflow/envs/$name.linux-64.pin.txt"
+done
+
+arguments=("$@")
+for index in "${!arguments[@]}"; do
+    case "${arguments[$index]}" in
+        workflow/Snakefile|/workspace/workflow/Snakefile|"$SOURCE/Snakefile")
+            arguments[$index]="$SHADOW/workflow/Snakefile"
+            ;;
+    esac
+done
+
+exec "$REAL_SNAKEMAKE" "${arguments[@]}"
