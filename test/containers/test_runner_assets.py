@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import os
 from pathlib import Path
 import re
@@ -134,12 +135,7 @@ def test_runner_blocks_yaml_conda_fallback() -> None:
     assert "an explicit lock is required" in result.stderr
 
 
-def _run_empty_cache_probe(tmp_path: Path, create_status: int):
-    bin_path = tmp_path / "bin"
-    bin_path.mkdir()
-    guard_path = bin_path / "conda"
-    guard_path.write_bytes(CONDA_GUARD.read_bytes())
-    guard_path.chmod(0o755)
+def _write_fake_conda(tmp_path: Path):
     command_log = tmp_path / "conda-commands.log"
     fake_conda = tmp_path / "fake-conda"
     fake_conda.write_text(
@@ -176,6 +172,37 @@ fi
         encoding="utf-8",
     )
     fake_conda.chmod(0o755)
+    return fake_conda, command_log
+
+
+def _write_real_snakemake(tmp_path: Path):
+    real_snakemake = tmp_path / "real-snakemake"
+    site_packages = (
+        Path(sys.executable).parent.parent / "lib" / "python3.12" / "site-packages"
+    )
+    real_snakemake.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        f'exec "{sys.executable}" -I -S -c \'import runpy, sys; '
+        f'sys.path.insert(0, "{site_packages}"); '
+        'runpy.run_module("snakemake", run_name="__main__")\' "$@"\n',
+        encoding="utf-8",
+    )
+    real_snakemake.chmod(0o755)
+    return real_snakemake
+
+
+def _install_conda_guard(tmp_path: Path) -> None:
+    bin_path = tmp_path / "bin"
+    bin_path.mkdir()
+    guard_path = bin_path / "conda"
+    guard_path.write_bytes(CONDA_GUARD.read_bytes())
+    guard_path.chmod(0o755)
+
+
+def _run_empty_cache_probe(tmp_path: Path, create_status: int):
+    _install_conda_guard(tmp_path)
+    fake_conda, command_log = _write_fake_conda(tmp_path)
     source_workflow = tmp_path / "source-workflow"
     shutil.copytree(PROJECT_ROOT / "workflow", source_workflow)
     snakefile = source_workflow / "Snakefile"
@@ -188,20 +215,13 @@ fi
         '    shell: "touch {output}"\n',
         encoding="utf-8",
     )
-    real_snakemake = tmp_path / "real-snakemake"
-    real_snakemake.write_text(
-        "#!/usr/bin/env bash\n"
-        "set -euo pipefail\n"
-        f'exec "{sys.executable}" -m snakemake "$@"\n',
-        encoding="utf-8",
-    )
-    real_snakemake.chmod(0o755)
+    real_snakemake = _write_real_snakemake(tmp_path)
     cache = tmp_path / "empty-cache"
     cache.mkdir()
     environment = os.environ.copy()
     environment.update(
         {
-            "PATH": f"{bin_path}{os.pathsep}{environment['PATH']}",
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{environment['PATH']}",
             "HELIXWEAVE_CONDA_EXECUTABLE": str(fake_conda),
             "HELIXWEAVE_WORKFLOW_SOURCE": str(source_workflow),
             "HELIXWEAVE_SNAKEMAKE_EXECUTABLE": str(real_snakemake),
@@ -270,6 +290,86 @@ def test_snakemake_empty_cache_rejects_failed_lock_without_yaml_fallback(
     )
     assert not any(command.startswith("env create ") for command in commands)
     assert not list(cache.glob("*.env_setup_done"))
+
+
+def test_entrypoint_version_does_not_require_mounted_workflow(tmp_path: Path) -> None:
+    real_snakemake = _write_real_snakemake(tmp_path)
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "HELIXWEAVE_WORKFLOW_SOURCE": str(tmp_path / "missing/workflow"),
+            "HELIXWEAVE_SNAKEMAKE_EXECUTABLE": str(real_snakemake),
+        }
+    )
+
+    result = subprocess.run(
+        ["bash", SNAKEMAKE_GUARD, "--version"],
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "8.30.0" in result.stdout
+
+
+def test_entrypoint_real_workflow_dry_run_uses_complete_shadow(tmp_path: Path) -> None:
+    _install_conda_guard(tmp_path)
+    fake_conda, _command_log = _write_fake_conda(tmp_path)
+    real_snakemake = _write_real_snakemake(tmp_path)
+    profile = PROJECT_ROOT / "test" / "profiles" / "chipseq_pe_noctrl"
+    smoke = tmp_path / "smoke"
+    smoke.mkdir()
+    shutil.copy(profile / "config.yaml", smoke / "config.yaml")
+    shutil.copy(profile / "samples.tsv", smoke / "samples.tsv")
+    with (smoke / "samples.tsv").open(newline="", encoding="utf-8") as handle:
+        rows = csv.reader(handle, delimiter="\t")
+        next(rows)
+        for row in rows:
+            for value in row[1:3]:
+                if value:
+                    fastq = smoke / value
+                    fastq.parent.mkdir(parents=True, exist_ok=True)
+                    fastq.touch()
+    cache = tmp_path / "empty-cache"
+    cache.mkdir()
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{environment['PATH']}",
+            "HELIXWEAVE_CONDA_EXECUTABLE": str(fake_conda),
+            "HELIXWEAVE_WORKFLOW_SOURCE": str(PROJECT_ROOT / "workflow"),
+            "HELIXWEAVE_SNAKEMAKE_EXECUTABLE": str(real_snakemake),
+            "FAKE_CONDA_LOG": str(tmp_path / "conda-commands.log"),
+            "FAKE_CONDA_CREATE_STATUS": "0",
+        }
+    )
+
+    result = subprocess.run(
+        [
+            "bash",
+            SNAKEMAKE_GUARD,
+            "--directory",
+            str(smoke),
+            "--configfile",
+            str(smoke / "config.yaml"),
+            "--cores",
+            "1",
+            "--use-conda",
+            "--conda-prefix",
+            str(cache),
+            "-n",
+        ],
+        cwd=smoke,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not list(ENVIRONMENT_ROOT.glob("*.linux-64.pin.txt"))
 
 
 def test_runner_entrypoints_preserve_the_workspace_contract() -> None:

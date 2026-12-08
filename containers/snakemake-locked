@@ -3,11 +3,22 @@ set -euo pipefail
 
 SOURCE="${HELIXWEAVE_WORKFLOW_SOURCE:-/workspace/workflow}"
 REAL_SNAKEMAKE="${HELIXWEAVE_SNAKEMAKE_EXECUTABLE:-/opt/conda/envs/chipseq-runner/bin/snakemake}"
+
+for argument in "$@"; do
+    case "$argument" in
+        --version|--help|-h)
+            exec "$REAL_SNAKEMAKE" "$@"
+            ;;
+    esac
+done
+
 SHADOW="$(mktemp -d /tmp/helixweave-workflow.XXXXXX)"
 cp -a "$SOURCE" "$SHADOW/workflow"
-if [[ -d "$SOURCE/../profiles" ]]; then
-    cp -a "$SOURCE/../profiles" "$SHADOW/profiles"
-fi
+for name in profiles scripts src pyproject.toml config; do
+    if [[ -e "$SOURCE/../$name" ]]; then
+        cp -a "$SOURCE/../$name" "$SHADOW/$name"
+    fi
+done
 
 for lock in "$SHADOW/workflow/envs/"*.lock; do
     name="${lock##*/}"
@@ -16,12 +27,20 @@ for lock in "$SHADOW/workflow/envs/"*.lock; do
 done
 
 arguments=("$@")
+has_snakefile=false
 for index in "${!arguments[@]}"; do
     case "${arguments[$index]}" in
+        -s|--snakefile|-s=*|--snakefile=*)
+            has_snakefile=true
+            ;;
         workflow/Snakefile|/workspace/workflow/Snakefile|"$SOURCE/Snakefile")
             arguments[$index]="$SHADOW/workflow/Snakefile"
+            has_snakefile=true
             ;;
     esac
 done
+if [[ "$has_snakefile" == false ]]; then
+    arguments=(-s "$SHADOW/workflow/Snakefile" "${arguments[@]}")
+fi
 
 exec "$REAL_SNAKEMAKE" "${arguments[@]}"
