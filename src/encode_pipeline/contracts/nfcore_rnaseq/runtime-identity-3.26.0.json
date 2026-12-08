@@ -20,9 +20,6 @@
     "tool": "util-linux unshare",
     "version": "2.39.3",
     "default_absolute_path": "/usr/bin/unshare",
-    "size_bytes": 43624,
-    "sha256": "a23c8863860669003dc4660039fe642f5795c8c2195898ebc5d01afa1ac3d11c",
-    "version_output_sha256": "85b9aead4ac4d08a7d4023aaa2700ca2a14400c4490f12150c8b55d1adf854fc",
     "required_args": [
       "--user",
       "--map-current-user",
@@ -67,12 +64,7 @@
     "archive_size_bytes": 208603382,
     "archive_sha256": "8bb627728d147e7507b2e38a5ef872549e895da50c2685d435c0d4c15ba95eb4",
     "default_tree_relative_path": "jdk/amazon-corretto-21.0.7.6.1-linux-x64",
-    "tree_file_count": 457,
-    "tree_size_bytes": 362486940,
-    "tree_sha256": "a910f21c80d8d1fcc24ded6a5759b9f5ddd9c64643f0d683df3ef243a35a8ae8",
     "java_relative_path": "bin/java",
-    "java_size_bytes": 12944,
-    "java_sha256": "d4c2eea1b5fd0e16bcdf080dc2d162dcd58f3d1d87faa17fc66e0fc473272b9c",
     "java_version_output_sha256": "2744133c4f331372bf4228910c95cc5bf1f07be87d1b1f752478846cca1b540d"
   },
   "plugins": [

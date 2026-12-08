@@ -32,7 +32,6 @@ recursive-include workflow/envs *.lock *.yml
 recursive-include workflow/lib *.py
 recursive-include workflow/rules *.smk
 recursive-include workflow/schemas *.json *.yaml
-include src/encode_pipeline/persistence/migration-execution-inventory-1.0.0.json
 global-exclude __pycache__ *.py[cod]
 include scripts/make_cross_correlation_tagalign.py
 include scripts/cross_correlation_spp_window.py

@@ -585,7 +585,9 @@ def test_h5_real_platform_chain(stack, h5_coordinates, capture_smtp, tmp_path):
         output = workspace / "hitrac-attempt/output"
         expected = expected_rows(h5_coordinates["design"])
         complete = json.loads((workspace / "hitrac-attempt/complete.json").read_text())
-        observations["complete_identity_sha256"] = complete["identity"]["sha256"]
+        observations["complete_adapter_version"] = complete["identity"][
+            "adapter_version"
+        ]
         tokens = {}
         for token, sample in complete["results"]["samples"].items():
             assert sample["all"] == 8 and sample["noBg"] == 5

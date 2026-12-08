@@ -125,14 +125,6 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: .coverage.shard-${{ matrix.shard }}
         run: |
-          coverage_migration_root="$RUNNER_TEMP/helixweave-coverage-migrations-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-shard-${{ matrix.shard }}"
-          test ! -e "$coverage_migration_root"
-          mkdir -m 700 -- "$coverage_migration_root"
-          cleanup_coverage_migration_root() {
-            rm -rf -- "$coverage_migration_root"
-          }
-          trap cleanup_coverage_migration_root EXIT
-          export HELIXWEAVE_COVERAGE_MIGRATION_ROOT="$coverage_migration_root"
           mapfile -t shard_files < shard-files.txt
           python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest \
             "${shard_files[@]}" -ra \
@@ -143,13 +135,9 @@ jobs:
             --cov=scripts \
             --cov=workflow/lib \
             --cov=containers \
-            --cov="$coverage_migration_root" \
             --cov-config=pyproject.toml --cov-context=test \
             --cov-fail-under=0 \
             --cov-report=
-          test -z "$(find "$coverage_migration_root" -mindepth 1 -print -quit)"
-          rmdir -- "$coverage_migration_root"
-          trap - EXIT
 
       - name: Require passing, zero-skip shard outcomes
         if: always()

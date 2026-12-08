@@ -48,8 +48,8 @@ RUNTIME_EXPECTED = {
         "1774c6dfbdefbb8d03ca99a76ad88e893a07bc913d2534855911353d210fa636",
     ),
     "runtime-identity-3.26.0.json": (
-        6_083,
-        "4c2f9c99bfe07141db39c0974d652bf006a5d596351e11caacf426da62699f9e",
+        5613,
+        "62cf06b9612239cd799bb458135194206b3a76ca0209fb9dd6ad56e35ac3bcee",
     ),
     "results-contract-3.26.0.json": (
         26_889,
@@ -101,10 +101,10 @@ def test_wheel_ships_exact_pinned_nfcore_contracts(tmp_path: Path) -> None:
             assert len(content) == size
             assert hashlib.sha256(content).hexdigest() == digest
         provenance = json.loads(archive.read(f"{RESOURCE_ROOT}/provenance.json"))
-        execution_manifest_content = archive.read(
+        assert (
             f"{RESOURCE_ROOT}/execution-implementation-manifest-1.0.0.json"
+            not in archive.namelist()
         )
-        execution_manifest = json.loads(execution_manifest_content)
         source_owned_contracts = {
             filename: archive.read(f"{RESOURCE_ROOT}/{filename}")
             for filename in SOURCE_OWNED_EXECUTION_CONTRACTS
@@ -135,9 +135,6 @@ def test_wheel_ships_exact_pinned_nfcore_contracts(tmp_path: Path) -> None:
     assert {entry["sha256"] for entry in provenance["files"]} == {
         digest for _, digest in UPSTREAM_EXPECTED.values()
     }
-    assert execution_manifest["schema_version"] == "1.0.0"
-    assert execution_manifest["file_count"] == len(execution_manifest["files"])
-    assert execution_manifest["files"]
     assert persistence_contract["schema_version"] == "1.4.0"
     assert persistence_contract["contract_version"] == "1.4.0"
     assert (
@@ -160,24 +157,7 @@ def test_wheel_ships_exact_pinned_nfcore_contracts(tmp_path: Path) -> None:
             f"sha256={encoded_digest}",
             str(len(content)),
         )
-    manifest_files = {item["path"]: item for item in execution_manifest["files"]}
-    persistence_path = (
-        "src/encode_pipeline/contracts/nfcore_rnaseq/"
-        "execution-persistence-contract-1.4.0.json"
-    )
-    assert (
-        manifest_files[persistence_path]["sha256"]
-        == hashlib.sha256(
-            source_owned_contracts["execution-persistence-contract-1.4.0.json"]
-        ).hexdigest()
-    )
     implementation = qualification["execution_implementation"]
-    assert (
-        implementation["manifest_sha256"]
-        == hashlib.sha256(execution_manifest_content).hexdigest()
-    )
-    assert implementation["aggregate_sha256"] == execution_manifest["aggregate_sha256"]
-    assert implementation["file_count"] == execution_manifest["file_count"]
     assert (
         implementation["persistence_contract"]["version"]
         == (persistence_contract["contract_version"])

@@ -938,19 +938,13 @@ def _runtime_evidence(assets: VerifiedRuntimeAssets) -> tuple[str, str, int]:
             "source_tree_sha256": assets.source_tree_sha256,
             "nextflow_sha256": assets.nextflow_sha256,
             "jdk_archive_sha256": assets.jdk_archive_sha256,
-            "jdk_tree_sha256": assets.jdk_tree_sha256,
-            "java_executable_sha256": assets.java_executable_sha256,
+            "jdk_version": assets.jdk_version,
             "plugin_archive_sha256": assets.plugin_archive_sha256,
             "plugin_tree_sha256": assets.plugin_tree_sha256,
             "container_inventory_sha256": assets.container_inventory_sha256,
             "container_lock_sha256": assets.container_lock_sha256,
             "container_process_audit_sha256": (assets.container_process_audit_sha256),
-            "network_isolation_executable_sha256": (
-                assets.network_isolation_executable_sha256
-            ),
-            "network_isolation_version_output_sha256": (
-                assets.network_isolation_version_output_sha256
-            ),
+            "network_isolation_version": assets.network_isolation_version,
             "image_set_identity": image_set_identity,
         },
         scheme=_RUNTIME_IDENTITY_SCHEME,

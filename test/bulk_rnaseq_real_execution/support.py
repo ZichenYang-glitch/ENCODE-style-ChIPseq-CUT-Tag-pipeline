@@ -239,8 +239,8 @@ class AcceptanceEvidenceValues:
     ribo_database_closure_sha256: str
     workspace_identity_sha256: str
     workspace_contract_sha256: str
-    execution_implementation_manifest_sha256: str
-    execution_implementation_aggregate_sha256: str
+    persistence_contract_version: str
+    persistence_contract_sha256: str
     container_process_audit_sha256: str
     run_id: str
     job_id: str
@@ -277,13 +277,19 @@ class AcceptanceEvidenceValues:
             "ribo_database_closure_sha256",
             "workspace_identity_sha256",
             "workspace_contract_sha256",
-            "execution_implementation_manifest_sha256",
-            "execution_implementation_aggregate_sha256",
+            "persistence_contract_sha256",
             "container_process_audit_sha256",
             "artifact_manifest_digest",
             "qc_manifest_digest",
         ):
             _require_digest(getattr(self, name), name)
+        if (
+            re.fullmatch(
+                r"[1-9][0-9]*\.[0-9]+\.[0-9]+", self.persistence_contract_version
+            )
+            is None
+        ):
+            raise ValueError("invalid persistence contract version")
         if _GIT_COMMIT_ID.fullmatch(self.tested_head) is None:
             raise ValueError("tested_head must be a Git commit identity")
         for name in ("validated_snapshot_id", "run_id", "job_id"):
@@ -1033,13 +1039,10 @@ def collect_success_evidence(
             execution_identity,
             "workspace_contract_sha256",
         ),
-        execution_implementation_manifest_sha256=_identity_digest(
+        persistence_contract_version=execution_identity["persistence_contract_version"],
+        persistence_contract_sha256=_identity_digest(
             execution_identity,
-            "execution_implementation_manifest_sha256",
-        ),
-        execution_implementation_aggregate_sha256=_identity_digest(
-            execution_identity,
-            "execution_implementation_aggregate_sha256",
+            "persistence_contract_sha256",
         ),
         container_process_audit_sha256=_identity_digest(
             execution_identity,
@@ -2213,8 +2216,8 @@ def _verified_workspace_identity(
         "adapter_version",
         "execution_mode",
         "workflow_build_sha256",
-        "execution_implementation_manifest_sha256",
-        "execution_implementation_aggregate_sha256",
+        "persistence_contract_version",
+        "persistence_contract_sha256",
         "input_closure_sha256",
         "ribo_database_closure_sha256",
         "sortmerna_index_build_strategy",
@@ -2233,8 +2236,8 @@ def _verified_workspace_identity(
         "ribo_database_closure_sha256",
         "sortmerna_index_build_strategy",
         "cache_identity_sha256",
-        "execution_implementation_manifest_sha256",
-        "execution_implementation_aggregate_sha256",
+        "persistence_contract_version",
+        "persistence_contract_sha256",
         "container_process_audit_sha256",
         "workspace_identity_sha256",
         "workspace_contract_sha256",
@@ -2250,8 +2253,7 @@ def _verified_workspace_identity(
     cache_digest = _identity_digest(cache_identity, "identity_sha256")
     digest_fields = (
         "workflow_build_sha256",
-        "execution_implementation_manifest_sha256",
-        "execution_implementation_aggregate_sha256",
+        "persistence_contract_sha256",
         "input_closure_sha256",
         "normalized_inputs_sha256",
     )
@@ -2264,7 +2266,12 @@ def _verified_workspace_identity(
         except ValueError:
             raise AssertionError("workspace cache identity is invalid") from None
     if (
-        cache_identity.get("schema_version") != WORKSPACE_SCHEMA_VERSION
+        re.fullmatch(
+            r"[1-9][0-9]*\.[0-9]+\.[0-9]+",
+            str(cache_identity.get("persistence_contract_version")),
+        )
+        is None
+        or cache_identity.get("schema_version") != WORKSPACE_SCHEMA_VERSION
         or not isinstance(cache_identity.get("adapter_version"), str)
         or not cache_identity["adapter_version"]
         or not isinstance(cache_identity.get("execution_mode"), str)
@@ -2286,8 +2293,7 @@ def _verified_workspace_identity(
         "build_identity_sha256",
         "input_identity_sha256",
         "cache_identity_sha256",
-        "execution_implementation_manifest_sha256",
-        "execution_implementation_aggregate_sha256",
+        "persistence_contract_sha256",
         "container_process_audit_sha256",
         "workspace_contract_sha256",
     ):
@@ -2306,10 +2312,10 @@ def _verified_workspace_identity(
         or execution_identity.get("sortmerna_index_build_strategy")
         != cache_identity.get("sortmerna_index_build_strategy")
         or execution_identity.get("cache_identity_sha256") != cache_digest
-        or execution_identity.get("execution_implementation_manifest_sha256")
-        != cache_identity.get("execution_implementation_manifest_sha256")
-        or execution_identity.get("execution_implementation_aggregate_sha256")
-        != cache_identity.get("execution_implementation_aggregate_sha256")
+        or execution_identity.get("persistence_contract_version")
+        != cache_identity.get("persistence_contract_version")
+        or execution_identity.get("persistence_contract_sha256")
+        != cache_identity.get("persistence_contract_sha256")
         or execution_identity.get("resume_enabled") is not False
         or workspace_identity != expected_workspace_identity
     ):

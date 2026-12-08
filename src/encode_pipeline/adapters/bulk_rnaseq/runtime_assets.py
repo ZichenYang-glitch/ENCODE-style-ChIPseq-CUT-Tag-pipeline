@@ -19,6 +19,7 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import selectors
 import stat
 import subprocess
@@ -44,7 +45,7 @@ SOURCE_FILE_COUNT = 829
 
 RUNTIME_IDENTITY_FILE = "runtime-identity-3.26.0.json"
 RUNTIME_IDENTITY_SHA256 = (
-    "4c2f9c99bfe07141db39c0974d652bf006a5d596351e11caacf426da62699f9e"
+    "62cf06b9612239cd799bb458135194206b3a76ca0209fb9dd6ad56e35ac3bcee"
 )
 CONTAINER_LOCK_SCHEMA_FILE = "container-availability-lock-1.0.0.schema.json"
 CONTAINER_LOCK_SCHEMA_SHA256 = (
@@ -86,23 +87,11 @@ JDK_VERSION = "21.0.7.6.1"
 JDK_RUNTIME_VERSION = "21.0.7+6-LTS"
 JDK_ARCHITECTURE = "x64"
 JDK_ARCHIVE_SHA256 = "8bb627728d147e7507b2e38a5ef872549e895da50c2685d435c0d4c15ba95eb4"
-JDK_TREE_SHA256 = "a910f21c80d8d1fcc24ded6a5759b9f5ddd9c64643f0d683df3ef243a35a8ae8"
-JDK_TREE_FILE_COUNT = 457
-JAVA_EXECUTABLE_SHA256 = (
-    "d4c2eea1b5fd0e16bcdf080dc2d162dcd58f3d1d87faa17fc66e0fc473272b9c"
-)
 JAVA_VERSION_OUTPUT_SHA256 = (
     "2744133c4f331372bf4228910c95cc5bf1f07be87d1b1f752478846cca1b540d"
 )
 NETWORK_ISOLATION_TOOL = "util-linux unshare"
 NETWORK_ISOLATION_VERSION = "2.39.3"
-NETWORK_ISOLATION_EXECUTABLE_SHA256 = (
-    "a23c8863860669003dc4660039fe642f5795c8c2195898ebc5d01afa1ac3d11c"
-)
-NETWORK_ISOLATION_VERSION_OUTPUT_SHA256 = (
-    "85b9aead4ac4d08a7d4023aaa2700ca2a14400c4490f12150c8b55d1adf854fc"
-)
-NETWORK_ISOLATION_EXECUTABLE_SIZE_BYTES = 43_624
 NETWORK_ISOLATION_REQUIRED_ARGS = (
     "--user",
     "--map-current-user",
@@ -123,8 +112,6 @@ _CONTRACT_PACKAGE = "encode_pipeline.contracts.nfcore_rnaseq"
 _MAX_CONTRACT_BYTES = 2 * 1024 * 1024
 _MAX_SOURCE_FILE_BYTES = 128 * 1024 * 1024
 _MAX_JDK_ARCHIVE_BYTES = 256 * 1024 * 1024
-_MAX_JDK_FILE_BYTES = 256 * 1024 * 1024
-_MAX_JDK_TREE_BYTES = 512 * 1024 * 1024
 _MAX_CONTAINER_LOCK_BYTES = 2 * 1024 * 1024
 _MAX_CONTAINER_ARCHIVE_BYTES = 100 * 1024 * 1024 * 1024
 _MAX_DISTRIBUTION_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -266,18 +253,14 @@ class VerifiedRuntimeAssets:
     runtime_identity_sha256: str
     nextflow_sha256: str
     jdk_archive_sha256: str
-    jdk_tree_sha256: str
-    java_executable_sha256: str
     plugin_archive_sha256: str
     plugin_tree_sha256: str
     container_inventory_sha256: str
     container_lock_sha256: str
+    jdk_version: str = JDK_VERSION
+    network_isolation_version: str = NETWORK_ISOLATION_VERSION
     container_process_audit_sha256: str = CONTAINER_PROCESS_AUDIT_SHA256
     network_isolation_executable: Path = Path("/usr/bin/unshare")
-    network_isolation_executable_sha256: str = NETWORK_ISOLATION_EXECUTABLE_SHA256
-    network_isolation_version_output_sha256: str = (
-        NETWORK_ISOLATION_VERSION_OUTPUT_SHA256
-    )
 
 
 @dataclass(frozen=True)
@@ -443,10 +426,8 @@ def verify_runtime_asset_closure(
 ) -> Result[VerifiedRuntimeAssets]:
     """Verify the complete immutable closure without contacting Docker.
 
-    This is the deployment-admission seam.  It validates every source,
-    executable, archive, expanded tree, lock and host network-isolation byte,
-    but deliberately performs neither Docker inspection nor the execution
-    canary.
+    This is the deployment-admission seam.  It verifies upstream assets and container locks and checks local
+    launcher metadata. Version and namespace probes run during live admission.
     """
     if _contract is None:
         try:
@@ -517,7 +498,6 @@ def _verify_runtime_asset_closure(
 
     issues: list[Issue] = []
     source_tree_sha256: str | None = None
-    jdk_tree_sha256: str | None = None
     plugin_tree_sha256: str | None = None
     container_lock_sha256: str | None = None
     containers: tuple[VerifiedContainerAsset, ...] = ()
@@ -538,7 +518,7 @@ def _verify_runtime_asset_closure(
             issues.append(_issue(fault.component, fault.reason))
 
         try:
-            jdk_tree_sha256 = _verify_jdk(root_fd, binding, identity)
+            _verify_jdk(root_fd, binding, identity)
         except _AssetFault as fault:
             issues.append(_issue(fault.component, fault.reason))
 
@@ -567,19 +547,13 @@ def _verify_runtime_asset_closure(
         return Result.failure(issues)
     if (
         source_tree_sha256 is None
-        or jdk_tree_sha256 is None
         or plugin_tree_sha256 is None
         or container_lock_sha256 is None
     ):
         return Result.failure((_issue("contract", "invalid"),))
-    network_isolation_executable_sha256 = NETWORK_ISOLATION_EXECUTABLE_SHA256
-    network_isolation_version_output_sha256 = NETWORK_ISOLATION_VERSION_OUTPUT_SHA256
     if include_network_isolation:
         try:
-            (
-                network_isolation_executable_sha256,
-                network_isolation_version_output_sha256,
-            ) = _verify_network_isolation_bytes(binding, identity)
+            _verify_network_isolation_file(binding)
         except _AssetFault as fault:
             return Result.failure((_issue(fault.component, fault.reason),))
     verified = VerifiedRuntimeAssets(
@@ -599,8 +573,6 @@ def _verify_runtime_asset_closure(
         runtime_identity_sha256=RUNTIME_IDENTITY_SHA256,
         nextflow_sha256=identity["nextflow"]["sha256"],
         jdk_archive_sha256=identity["jdk"]["archive_sha256"],
-        jdk_tree_sha256=jdk_tree_sha256,
-        java_executable_sha256=identity["jdk"]["java_sha256"],
         plugin_archive_sha256=identity["plugins"][0]["archive_sha256"],
         plugin_tree_sha256=plugin_tree_sha256,
         container_inventory_sha256=_canonical_sha256(
@@ -610,10 +582,6 @@ def _verify_runtime_asset_closure(
         container_lock_sha256=container_lock_sha256,
         container_process_audit_sha256=CONTAINER_PROCESS_AUDIT_SHA256,
         network_isolation_executable=binding.network_isolation_executable,
-        network_isolation_executable_sha256=(network_isolation_executable_sha256),
-        network_isolation_version_output_sha256=(
-            network_isolation_version_output_sha256
-        ),
     )
     return Result.success(verified)
 
@@ -654,16 +622,9 @@ def verify_runtime_assets(
     verified = result.value
     if _contract is None:
         try:
-            network_identity = _verify_network_isolation_asset(
-                binding, contract.identity
-            )
+            _verify_network_isolation_asset(binding, contract.identity)
         except _AssetFault as fault:
             return Result.failure((_issue(fault.component, fault.reason),))
-        if network_identity != (
-            verified.network_isolation_executable_sha256,
-            verified.network_isolation_version_output_sha256,
-        ):
-            return Result.failure((_issue("network_isolation", "race"),))
     try:
         _verify_docker_availability(
             binding,
@@ -719,16 +680,9 @@ def verify_runtime_asset_canary(
     verified = result.value
     if _contract is None:
         try:
-            network_identity = _verify_network_isolation_asset(
-                binding, contract.identity
-            )
+            _verify_network_isolation_asset(binding, contract.identity)
         except _AssetFault as fault:
             return Result.failure((_issue(fault.component, fault.reason),))
-        if network_identity != (
-            verified.network_isolation_executable_sha256,
-            verified.network_isolation_version_output_sha256,
-        ):
-            return Result.failure((_issue("network_isolation", "race"),))
     try:
         if _runtime_probe is not None:
             _runtime_probe(binding, contract.identity, verified.containers)
@@ -841,11 +795,6 @@ def _validate_embedded_contracts(
         or host_network_isolation.get("tool") != NETWORK_ISOLATION_TOOL
         or host_network_isolation.get("version") != NETWORK_ISOLATION_VERSION
         or host_network_isolation.get("default_absolute_path") != "/usr/bin/unshare"
-        or host_network_isolation.get("size_bytes")
-        != NETWORK_ISOLATION_EXECUTABLE_SIZE_BYTES
-        or host_network_isolation.get("sha256") != NETWORK_ISOLATION_EXECUTABLE_SHA256
-        or host_network_isolation.get("version_output_sha256")
-        != NETWORK_ISOLATION_VERSION_OUTPUT_SHA256
         or tuple(host_network_isolation.get("required_args", ()))
         != NETWORK_ISOLATION_REQUIRED_ARGS
     ):
@@ -870,9 +819,6 @@ def _validate_embedded_contracts(
         or jdk.get("operating_system") != "linux"
         or jdk.get("architecture") != JDK_ARCHITECTURE
         or jdk.get("archive_sha256") != JDK_ARCHIVE_SHA256
-        or jdk.get("tree_sha256") != JDK_TREE_SHA256
-        or jdk.get("tree_file_count") != JDK_TREE_FILE_COUNT
-        or jdk.get("java_sha256") != JAVA_EXECUTABLE_SHA256
         or jdk.get("java_version_output_sha256") != JAVA_VERSION_OUTPUT_SHA256
         or jdk.get("java_relative_path") != "bin/java"
         or jdk.get("license") != "GPL-2.0-only WITH Classpath-exception-2.0"
@@ -1242,29 +1188,10 @@ def _verify_jdk(
     root_fd: int,
     binding: RuntimeAssetBinding,
     identity: Mapping[str, Any],
-) -> str:
-    jdk = identity.get("jdk")
-    if not isinstance(jdk, Mapping):
-        raise _AssetFault("jdk", "contract")
+) -> None:
+    jdk = identity["jdk"]
     archive_size = jdk.get("archive_size_bytes")
-    tree_file_count = jdk.get("tree_file_count")
-    tree_size = jdk.get("tree_size_bytes")
-    if (
-        isinstance(archive_size, bool)
-        or not isinstance(archive_size, int)
-        or archive_size <= 0
-        or archive_size > _MAX_JDK_ARCHIVE_BYTES
-        or not _valid_sha256(jdk.get("archive_sha256"))
-        or isinstance(tree_file_count, bool)
-        or not isinstance(tree_file_count, int)
-        or tree_file_count <= 0
-        or tree_file_count > 1_024
-        or isinstance(tree_size, bool)
-        or not isinstance(tree_size, int)
-        or tree_size <= 0
-        or tree_size > _MAX_JDK_TREE_BYTES
-        or not _valid_sha256(jdk.get("tree_sha256"))
-    ):
+    if type(archive_size) is not int or not 0 < archive_size <= _MAX_JDK_ARCHIVE_BYTES:
         raise _AssetFault("jdk", "contract")
     _verify_file_at(
         root_fd,
@@ -1275,39 +1202,26 @@ def _verify_jdk(
     )
     tree_fd = _open_directory_at(root_fd, binding.jdk_tree, "jdk")
     try:
-        verified = _verify_observed_tree(
-            tree_fd,
-            component="jdk",
-            maximum_files=tree_file_count,
-            maximum_file_bytes=_MAX_JDK_FILE_BYTES,
-            maximum_total_bytes=_MAX_JDK_TREE_BYTES,
-        )
+        _verify_jdk_tree(tree_fd)
+        parent_fd, name = _open_parent(tree_fd, "bin/java", "jdk")
+        try:
+            fd, info = _open_regular_entry(parent_fd, name, "jdk")
+            try:
+                _require_trusted_mode(info, "jdk")
+                if not info.st_mode & 0o111:
+                    raise _AssetFault("jdk", "mode")
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent_fd)
+        for key in ("license_file", "assembly_exception_file"):
+            name = jdk[key]
+            _validate_relative_path(name)
+            content = _read_file_at(tree_fd, name, None, "jdk", _MAX_CONTRACT_BYTES)
+            if hashlib.sha256(content).hexdigest() != jdk[key + "_sha256"]:
+                raise _AssetFault("jdk", "identity")
     finally:
         os.close(tree_fd)
-    if (
-        len(verified) != tree_file_count
-        or sum(int(item["size_bytes"]) for item in verified) != tree_size
-    ):
-        raise _AssetFault("jdk", "file_set")
-    digest = _canonical_sha256(verified)
-    if digest != jdk.get("tree_sha256"):
-        raise _AssetFault("jdk", "identity")
-    by_path = {str(item["path"]): item for item in verified}
-    java = by_path.get(jdk.get("java_relative_path"))
-    license_file = by_path.get(jdk.get("license_file"))
-    assembly_exception = by_path.get(jdk.get("assembly_exception_file"))
-    if (
-        not isinstance(java, Mapping)
-        or java.get("size_bytes") != jdk.get("java_size_bytes")
-        or java.get("sha256") != jdk.get("java_sha256")
-        or java.get("executable") is not True
-        or not isinstance(license_file, Mapping)
-        or license_file.get("sha256") != jdk.get("license_file_sha256")
-        or not isinstance(assembly_exception, Mapping)
-        or assembly_exception.get("sha256") != jdk.get("assembly_exception_file_sha256")
-    ):
-        raise _AssetFault("jdk", "identity")
-    return digest
 
 
 def _verify_plugin(
@@ -1923,44 +1837,23 @@ def _hash_open_descriptor(
     return digest.hexdigest()
 
 
-def _verify_network_isolation_bytes(
-    binding: RuntimeAssetBinding,
-    identity: Mapping[str, Any],
-) -> tuple[str, str]:
-    """Verify only fixed host launcher metadata and bytes."""
-
-    expected = identity.get("host_network_isolation")
-    if not isinstance(expected, Mapping):
-        raise _AssetFault("network_isolation", "contract")
+def _verify_network_isolation_file(binding: RuntimeAssetBinding) -> tuple[int, ...]:
+    """Bind an executable regular file and reject unsafe ownership or modes."""
     path = binding.network_isolation_executable
     try:
         before = os.lstat(path)
     except OSError as exc:
         raise _AssetFault("network_isolation", "unavailable") from exc
-    expected_size = expected.get("size_bytes")
-    expected_sha256 = expected.get("sha256")
-    expected_version_sha256 = expected.get("version_output_sha256")
-    if (
-        isinstance(expected_size, bool)
-        or not isinstance(expected_size, int)
-        or expected_size <= 0
-        or expected_size > _MAX_HOST_EXECUTABLE_BYTES
-        or not _valid_sha256(expected_sha256)
-        or not _valid_sha256(expected_version_sha256)
-    ):
-        raise _AssetFault("network_isolation", "contract")
     if (
         not stat.S_ISREG(before.st_mode)
         or before.st_nlink != 1
-        or before.st_size != expected_size
+        or not 0 < before.st_size <= _MAX_HOST_EXECUTABLE_BYTES
         or before.st_mode & 0o111 == 0
         or before.st_mode & 0o022 != 0
         or before.st_uid not in {0, os.geteuid()}
     ):
         raise _AssetFault("network_isolation", "file_type")
-    flags = os.O_RDONLY | os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         descriptor = os.open(path, flags)
     except OSError as exc:
@@ -1969,38 +1862,37 @@ def _verify_network_isolation_bytes(
         opened = os.fstat(descriptor)
         if _metadata_identity(opened) != _metadata_identity(before):
             raise _AssetFault("network_isolation", "race")
-        executable_sha256 = _hash_open_descriptor(
-            descriptor,
-            maximum_bytes=_MAX_HOST_EXECUTABLE_BYTES,
-            component="network_isolation",
-        )
-        after = os.fstat(descriptor)
-        if _metadata_identity(after) != _metadata_identity(opened):
-            raise _AssetFault("network_isolation", "race")
+        return _metadata_identity(opened)
     finally:
         os.close(descriptor)
-    if executable_sha256 != expected_sha256:
-        raise _AssetFault("network_isolation", "identity")
-    return executable_sha256, expected_version_sha256
 
 
 def _verify_network_isolation_asset(
-    binding: RuntimeAssetBinding,
-    identity: Mapping[str, Any],
-) -> tuple[str, str]:
-    """Verify fixed host launcher bytes and its exact version output."""
-
-    executable_sha256, expected_version_sha256 = _verify_network_isolation_bytes(
-        binding, identity
-    )
+    binding: RuntimeAssetBinding, identity: Mapping[str, Any]
+) -> None:
+    """Verify util-linux version and observe a separate Linux network namespace."""
+    before = _verify_network_isolation_file(binding)
     path = binding.network_isolation_executable
+
+    # Only the system administrator may replace a launcher used for isolation.
+    # Check the path from its root before executing anything at that path.
     try:
-        before = os.lstat(path)
+        for parent in reversed(path.parents):
+            info = parent.lstat()
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != 0
+                or info.st_mode & 0o022
+            ):
+                raise _AssetFault("network_isolation", "file_type")
+        if path.lstat().st_uid != 0:
+            raise _AssetFault("network_isolation", "file_type")
     except OSError as exc:
         raise _AssetFault("network_isolation", "unavailable") from exc
-    try:
+
+    def probe(argv: tuple[str, ...]) -> bytes:
         completed = subprocess.run(
-            (str(path), "--version"),
+            argv,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -2009,21 +1901,27 @@ def _verify_network_isolation_asset(
             shell=False,
             env={"HOME": "/", "LANG": "C", "LC_ALL": "C"},
         )
+        if completed.returncode or len(completed.stdout) > _MAX_RUNTIME_CANARY_BYTES:
+            raise _AssetFault("network_isolation", "unavailable")
+        return completed.stdout.strip()
+
+    try:
+        version = identity["host_network_isolation"]["version"]
+        if (
+            probe((str(path), "--version"))
+            != f"unshare from util-linux {version}".encode()
+        ):
+            raise _AssetFault("network_isolation", "version")
+        host = os.readlink("/proc/self/ns/net").encode()
+        child = probe(
+            _network_isolated_argv(binding, ("/usr/bin/readlink", "/proc/self/ns/net"))
+        )
+        if re.fullmatch(rb"net:\[[0-9]+\]", child) is None or child == host:
+            raise _AssetFault("network_isolation", "unavailable")
+        if _metadata_identity(os.lstat(path)) != before:
+            raise _AssetFault("network_isolation", "race")
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise _AssetFault("network_isolation", "unavailable") from exc
-    if (
-        completed.returncode != 0
-        or len(completed.stdout) > _MAX_RUNTIME_CANARY_BYTES
-        or hashlib.sha256(completed.stdout).hexdigest() != expected_version_sha256
-    ):
-        raise _AssetFault("network_isolation", "version")
-    try:
-        final = os.lstat(path)
-    except OSError as exc:
-        raise _AssetFault("network_isolation", "race") from exc
-    if _metadata_identity(final) != _metadata_identity(before):
-        raise _AssetFault("network_isolation", "race")
-    return executable_sha256, expected_version_sha256
 
 
 def _network_isolated_argv(
@@ -2586,67 +2484,47 @@ def _verify_exact_tree(
     return sorted(verified, key=lambda entry: str(entry["path"]))
 
 
-def _verify_observed_tree(
-    tree_fd: int,
-    *,
-    component: str,
-    maximum_files: int,
-    maximum_file_bytes: int,
-    maximum_total_bytes: int,
-) -> list[dict[str, object]]:
-    """Hash one bounded closed tree whose canonical digest is the contract."""
+def _require_trusted_mode(
+    info: os.stat_result, component: str, *, allow_sticky_parent: bool = False
+) -> None:
+    # A sticky ancestor such as /tmp protects a trusted owner's child entry.
+    if info.st_uid not in (0, os.geteuid()) or (
+        info.st_mode & 0o022
+        and not (allow_sticky_parent and info.st_mode & stat.S_ISVTX)
+    ):
+        raise _AssetFault(component, "mode")
 
-    verified: list[dict[str, object]] = []
-    total_bytes = 0
 
-    def walk(directory_fd: int, prefix: str) -> None:
-        nonlocal total_bytes
-        try:
-            names = sorted(os.listdir(directory_fd))
-        except OSError as exc:
-            raise _AssetFault(component, "unreadable") from exc
-        if not names:
-            raise _AssetFault(component, "file_set")
-        for name in names:
-            relative = f"{prefix}/{name}" if prefix else name
-            try:
-                info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-            except OSError as exc:
-                raise _AssetFault(component, "race") from exc
+def _verify_jdk_tree(tree_fd: int) -> None:
+    """Check all directories and loadable files before launching the JDK."""
+    entries = 0
+    total = 0
+
+    def walk(fd: int) -> None:
+        nonlocal entries, total
+        for name in os.listdir(fd):
+            entries += 1
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if entries > 2048:
+                raise _AssetFault("jdk", "bounds")
             if stat.S_ISDIR(info.st_mode):
-                child_fd = _open_single_directory(directory_fd, name, component)
+                child = _open_single_directory(fd, name, "jdk")
                 try:
-                    walk(child_fd, relative)
+                    walk(child)
                 finally:
-                    os.close(child_fd)
-                continue
-            if not stat.S_ISREG(info.st_mode):
-                raise _AssetFault(component, "file_type")
-            if (
-                len(verified) >= maximum_files
-                or info.st_size < 0
-                or info.st_size > maximum_file_bytes
-                or total_bytes + info.st_size > maximum_total_bytes
-            ):
-                raise _AssetFault(component, "bounds")
-            digest, final_info = _hash_regular_entry(
-                directory_fd,
-                name,
-                component,
-                max_bytes=max(maximum_file_bytes, 1),
-            )
-            total_bytes += final_info.st_size
-            verified.append(
-                {
-                    "path": relative,
-                    "size_bytes": final_info.st_size,
-                    "sha256": digest,
-                    "executable": bool(final_info.st_mode & 0o111),
-                }
-            )
+                    os.close(child)
+            elif stat.S_ISREG(info.st_mode):
+                _require_trusted_mode(info, "jdk")
+                total += info.st_size
+                if total > 512 * 1024 * 1024:
+                    raise _AssetFault("jdk", "bounds")
+            else:
+                raise _AssetFault("jdk", "file_type")
 
-    walk(tree_fd, "")
-    return sorted(verified, key=lambda entry: str(entry["path"]))
+    try:
+        walk(tree_fd)
+    except (OSError, RecursionError) as exc:
+        raise _AssetFault("jdk", "unreadable") from exc
 
 
 def _verify_file_at(
@@ -2751,9 +2629,13 @@ def _open_root(root: Path) -> int:
         raise _AssetFault("root", "unreadable") from exc
     try:
         for component in root.parts[1:]:
+            _require_trusted_mode(
+                os.fstat(descriptor), "root", allow_sticky_parent=True
+            )
             child = _open_single_directory(descriptor, component, "root")
             os.close(descriptor)
             descriptor = child
+        _require_trusted_mode(os.fstat(descriptor), "root")
         return descriptor
     except Exception:
         os.close(descriptor)
@@ -2781,6 +2663,8 @@ def _open_single_directory(parent_fd: int, name: str, component: str) -> int:
         info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
             raise _AssetFault(component, "file_type")
+        if component == "jdk":
+            _require_trusted_mode(info, component)
         descriptor = os.open(name, flags, dir_fd=parent_fd)
         opened = os.fstat(descriptor)
     except _AssetFault:

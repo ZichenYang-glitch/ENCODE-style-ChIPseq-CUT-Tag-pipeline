@@ -12,12 +12,6 @@ import venv
 
 import pytest
 
-from encode_pipeline.persistence.migration_admission import (
-    MIGRATION_EXECUTION_INVENTORY_FILE,
-    build_migration_execution_inventory,
-    canonical_migration_execution_inventory_bytes,
-)
-
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 CHECKOUT_BOOTSTRAP = REPOSITORY_ROOT / "scripts/checkout_bootstrap.py"
@@ -46,10 +40,10 @@ def downgrade() -> None:
 """
 
 
-def _tampered_source_tree(
+def _candidate_source_tree(
     tmp_path: Path,
     *,
-    synchronize_inventory: bool,
+    disconnected: bool,
 ) -> Path:
     source = tmp_path / "source"
     source.mkdir()
@@ -67,15 +61,12 @@ def _tampered_source_tree(
     )
     persistence_root = source / "src/encode_pipeline/persistence"
     child = persistence_root / "alembic/versions/20990101_99_review_catalog.py"
-    child.write_text(UNRELATED_CHILD, encoding="utf-8")
-    if synchronize_inventory:
-        document = build_migration_execution_inventory(persistence_root)
-        (persistence_root / MIGRATION_EXECUTION_INVENTORY_FILE).write_bytes(
-            canonical_migration_execution_inventory_bytes(document)
-        )
-        # Deliberately do not synchronize the reviewed size/SHA constants in
-        # migration_admission.py. The resulting distribution RECORD is internally
-        # valid, but runtime admission must still reject it.
+    child.write_text(
+        UNRELATED_CHILD.replace("20261126_40", "missing-parent")
+        if disconnected
+        else UNRELATED_CHILD,
+        encoding="utf-8",
+    )
     return source
 
 
@@ -83,11 +74,11 @@ def _build_artifact(
     tmp_path: Path,
     *,
     artifact_kind: str,
-    synchronize_inventory: bool,
+    disconnected: bool,
 ) -> Path:
-    source = _tampered_source_tree(
+    source = _candidate_source_tree(
         tmp_path,
-        synchronize_inventory=synchronize_inventory,
+        disconnected=disconnected,
     )
     destination = tmp_path / "dist"
     destination.mkdir()
@@ -215,22 +206,22 @@ def _install_artifact(
 
 @pytest.mark.parametrize("artifact_kind", ("wheel", "sdist"))
 @pytest.mark.parametrize(
-    ("synchronize_inventory", "expected_reason"),
+    ("disconnected", "expected_reason"),
     (
-        (False, "MIGRATION_REVISION_UNKNOWN"),
-        (True, "MIGRATION_EXECUTION_INVENTORY_INVALID"),
+        (False, None),
+        (True, "MIGRATION_REVISION_GRAPH_INVALID"),
     ),
 )
-def test_self_consistent_record_cannot_admit_migration_tamper(
+def test_installed_distribution_validates_candidate_revision_graph(
     tmp_path: Path,
     artifact_kind: str,
-    synchronize_inventory: bool,
-    expected_reason: str,
+    disconnected: bool,
+    expected_reason: str | None,
 ) -> None:
     artifact = _build_artifact(
         tmp_path,
         artifact_kind=artifact_kind,
-        synchronize_inventory=synchronize_inventory,
+        disconnected=disconnected,
     )
     python, site_packages = _install_artifact(tmp_path, artifact)
     environment = {
@@ -302,6 +293,9 @@ else:
     assert provenance.stdout == ""
     assert provenance.stderr == ""
     assert admitted.returncode == 0, admitted.stderr
+    if expected_reason is None:
+        assert json.loads(admitted.stdout) == {"status": "accepted"}
+        return
     assert json.loads(admitted.stdout) == {
         "status": "rejected",
         "reason_code": expected_reason,

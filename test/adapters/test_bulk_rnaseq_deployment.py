@@ -285,7 +285,12 @@ def test_stale_source_candidate_checks_keys_without_reading_private_values(
 ):
     implementation = verify_execution_implementation()
     assert implementation.is_success
-    stale = replace(implementation.value, aggregate_sha256="0" * 64)
+    stale = replace(
+        implementation.value,
+        persistence_contract=replace(
+            implementation.value.persistence_contract, contract_version="9.9.9"
+        ),
+    )
     monkeypatch.setattr(
         "encode_pipeline.adapters.bulk_rnaseq.deployment."
         "verify_execution_implementation",

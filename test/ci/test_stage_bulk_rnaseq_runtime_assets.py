@@ -200,15 +200,6 @@ def staging_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "ASSEMBLY_EXCEPTION": (b"exception\n", 0o644),
         "bin/java": (b"#!/bin/sh\necho java >&2\n", 0o755),
     }
-    jdk_entries = [
-        {
-            "path": path,
-            "size_bytes": len(content),
-            "sha256": _sha256(content),
-            "executable": bool(mode & 0o111),
-        }
-        for path, (content, mode) in sorted(jdk_files.items())
-    ]
     jdk_archive = _tar_bytes(
         {f"corretto/{path}": value for path, value in jdk_files.items()},
         compressed=True,
@@ -363,12 +354,7 @@ def staging_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "archive_size_bytes": len(jdk_archive),
             "archive_sha256": _sha256(jdk_archive),
             "default_tree_relative_path": "jdk/corretto",
-            "tree_file_count": len(jdk_entries),
-            "tree_size_bytes": sum(item["size_bytes"] for item in jdk_entries),
-            "tree_sha256": _tree_digest(jdk_entries),
             "java_relative_path": "bin/java",
-            "java_size_bytes": len(jdk_files["bin/java"][0]),
-            "java_sha256": _sha256(jdk_files["bin/java"][0]),
             "license_file": "LICENSE",
             "license_file_sha256": _sha256(jdk_files["LICENSE"][0]),
             "assembly_exception_file": "ASSEMBLY_EXCEPTION",

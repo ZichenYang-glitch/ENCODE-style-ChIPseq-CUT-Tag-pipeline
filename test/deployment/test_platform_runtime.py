@@ -1235,7 +1235,7 @@ def test_verified_migration_inventory_binds_sorted_known_ancestors() -> None:
     inventory = verify_migration_execution_inventory()
     identity, target, known = runtime_module._migration_inventory_evidence(inventory)
 
-    assert identity == f"sha256-{inventory.contract_sha256}"
+    assert identity == f"sha256-{hashlib.sha256(inventory.graph_bytes()).hexdigest()}"
     assert target == inventory.heads
     assert known == tuple(sorted(known))
     assert set(known) == {revision.revision for revision in inventory.revisions} - set(

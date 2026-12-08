@@ -5928,10 +5928,11 @@ def test_online_observation_uses_only_active_admitted_inventory(
 ) -> None:
     layout = DeploymentLayout.isolated(tmp_path / "host")
     uid, gid = os.getuid(), os.getgid()
-    inventory = (
-        ROOT
-        / "src/encode_pipeline/persistence/migration-execution-inventory-1.0.0.json"
-    ).read_bytes()
+    from encode_pipeline.persistence.migration_admission import (
+        verify_migration_execution_inventory,
+    )
+
+    inventory = verify_migration_execution_inventory().graph_bytes()
     target = tuple(json.loads(inventory)["heads"])
     original, payload = manifest_for("platform")
     binding = next(
