@@ -23,9 +23,6 @@ import time
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, build_opener
 
-from packaging.specifiers import SpecifierSet
-from packaging.version import InvalidVersion, Version
-
 from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
 
 REPOSITORY_ROOT = SOURCE_CHECKOUT_ROOT or Path.cwd()
@@ -289,6 +286,15 @@ def _automatic_redis_start_target(redis_url: str) -> tuple[str, int] | None:
 
 
 def _compatible_version(name: str, reported: str, requirement: str) -> str:
+    try:
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import InvalidVersion, Version
+    except ImportError:
+        raise RuntimeError(
+            "Python package packaging is unavailable. "
+            "Install HelixWeave with its dependencies."
+        ) from None
+
     try:
         version = Version(reported)
     except InvalidVersion:
