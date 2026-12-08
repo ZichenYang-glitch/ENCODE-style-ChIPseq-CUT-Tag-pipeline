@@ -42,13 +42,19 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 OWNERSHIP_SENTINEL = ".encode-platform-playwright-owned"
 
 
-def test_environment_doctor_accepts_the_locked_project_toolchain(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("python", "snakemake"),
+    [("3.10.0", "8.0.0"), ("3.11.9", "8.29.0"), ("3.12.13", "8.30.0")],
+)
+def test_environment_doctor_accepts_compatible_toolchains(
+    tmp_path, monkeypatch, python, snakemake
+):
     frontend_root = tmp_path / "frontend"
     (frontend_root / "node_modules" / ".bin").mkdir(parents=True)
     (frontend_root / "node_modules" / ".bin" / "vite").touch()
     (frontend_root / "node_modules" / ".bin" / "playwright").touch()
     (frontend_root / "package-lock.json").touch()
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: python)
     monkeypatch.setattr(
         local_platform,
         "_import_runtime_dependency",
@@ -60,7 +66,7 @@ def test_environment_doctor_accepts_the_locked_project_toolchain(tmp_path, monke
         lambda executable: f"/tools/{executable}",
     )
     versions = {
-        "snakemake": "8.30.0\n",
+        "snakemake": snakemake + "\n",
         "redis-server": "Redis server v=7.4.7 sha=00000000 malloc=libc bits=64\n",
         "node": "v22.18.0\n",
         "npm": "10.9.3\n",
@@ -82,9 +88,9 @@ def test_environment_doctor_accepts_the_locked_project_toolchain(tmp_path, monke
     checks = run_environment_doctor(frontend_root)
 
     assert checks == (
-        EnvironmentCheck("Python", "3.12.13"),
+        EnvironmentCheck("Python", python),
         EnvironmentCheck("Python packages", "available"),
-        EnvironmentCheck("Snakemake", "8.30.0"),
+        EnvironmentCheck("Snakemake", snakemake),
         EnvironmentCheck("Redis server", "7.4.7"),
         EnvironmentCheck("Node.js", "22.18.0"),
         EnvironmentCheck("npm", "10.9.3"),
@@ -102,7 +108,7 @@ def test_environment_doctor_does_not_require_playwright(tmp_path, monkeypatch) -
     (frontend_root / "node_modules" / ".bin").mkdir(parents=True)
     (frontend_root / "node_modules" / ".bin" / "vite").touch()
     (frontend_root / "package-lock.json").touch()
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: "3.12.13")
     monkeypatch.setattr(
         local_platform,
         "_import_runtime_dependency",
@@ -171,6 +177,40 @@ def test_workflow_doctor_reports_all_bundled_workflows_without_optional_runtime(
 def test_workflow_doctor_fails_closed_for_incomplete_trial_tree(tmp_path) -> None:
     with pytest.raises(RuntimeError, match="product information is unavailable"):
         run_workflow_doctor(tmp_path, environ={})
+
+
+def test_doctor_reports_reordered_registry_without_optional_bulk(monkeypatch, capsys):
+    from encode_pipeline.platform.registry import WorkflowRegistry
+    from encode_pipeline.services.defaults import create_default_workflow_registry
+    from encode_pipeline.services.workflow_info import WorkflowInfoService
+
+    bundled = create_default_workflow_registry(environ={})
+    encode = bundled.get("encode-style-chipseq-cuttag-atac-mnase")
+    hitrac = bundled.get("hitrac-preprocess")
+    reordered = WorkflowRegistry((hitrac, encode), legacy_execution_fallbacks=(encode,))
+    monkeypatch.setattr(
+        "encode_pipeline.services.defaults.create_default_workflow_registry",
+        lambda **_kwargs: reordered,
+    )
+    assert [c.workflow_id for c in run_workflow_doctor()] == [
+        hitrac.metadata.workflow_id,
+        encode.metadata.workflow_id,
+    ]
+    list_descriptors = WorkflowInfoService.list_descriptors
+    monkeypatch.setattr(
+        WorkflowInfoService,
+        "list_descriptors",
+        lambda service: list_descriptors(service)[::-1],
+    )
+    monkeypatch.setattr(
+        local_platform, "run_environment_doctor", lambda *args, **kwargs: ()
+    )
+    assert local_platform.main(["--doctor"]) == 0
+    output = capsys.readouterr().out
+    assert (
+        hitrac.metadata.workflow_id in output and encode.metadata.workflow_id in output
+    )
+    assert "bulk-rnaseq" not in output
 
 
 def test_workflow_doctor_redacts_partial_bulk_runtime_configuration() -> None:
@@ -291,7 +331,7 @@ def test_environment_doctor_accepts_a_versioned_reachable_redis_when_binary_is_a
     (frontend_root / "node_modules" / ".bin" / "vite").touch()
     (frontend_root / "node_modules" / ".bin" / "playwright").touch()
     (frontend_root / "package-lock.json").touch()
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: "3.12.13")
     monkeypatch.setattr(
         local_platform,
         "_import_runtime_dependency",
@@ -339,7 +379,7 @@ def test_environment_doctor_external_redis_failure_does_not_expose_connection(
     (frontend_root / "node_modules" / ".bin" / "vite").touch()
     (frontend_root / "node_modules" / ".bin" / "playwright").touch()
     (frontend_root / "package-lock.json").touch()
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: "3.12.13")
     monkeypatch.setattr(
         local_platform,
         "_import_runtime_dependency",
@@ -392,7 +432,7 @@ def test_environment_doctor_prefers_the_configured_reachable_redis(
     (frontend_root / "node_modules" / ".bin" / "vite").touch()
     (frontend_root / "node_modules" / ".bin" / "playwright").touch()
     (frontend_root / "package-lock.json").touch()
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: "3.12.13")
     monkeypatch.setattr(
         local_platform,
         "_import_runtime_dependency",
@@ -436,7 +476,7 @@ def test_environment_doctor_rejects_unreachable_custom_redis_even_with_binary(
     (frontend_root / "node_modules" / ".bin").mkdir(parents=True)
     (frontend_root / "node_modules" / ".bin" / "vite").touch()
     (frontend_root / "package-lock.json").touch()
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: "3.12.13")
     monkeypatch.setattr(
         local_platform, "_import_runtime_dependency", lambda _module: None
     )
@@ -485,7 +525,7 @@ def test_environment_doctor_does_not_replace_an_old_reachable_redis_with_binary(
     (frontend_root / "node_modules" / ".bin").mkdir(parents=True)
     (frontend_root / "node_modules" / ".bin" / "vite").touch()
     (frontend_root / "package-lock.json").touch()
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: "3.12.13")
     monkeypatch.setattr(
         local_platform, "_import_runtime_dependency", lambda _module: None
     )
@@ -567,8 +607,13 @@ def test_reachable_redis_version_rejects_malformed_info_and_closes_connection(
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"python": (3, 11, 9)}, "Python 3.12"),
-        ({"snakemake": "8.29.0\n"}, "Snakemake 8.30.0"),
+        ({"python": "3.9.19"}, "Python >=3.10,<3.13"),
+        ({"python": "3.13.0"}, "Python >=3.10,<3.13"),
+        ({"python": "3.10.0rc1"}, "Python >=3.10,<3.13"),
+        ({"snakemake": "7.32.4\n"}, "Snakemake >=8.0,<9"),
+        ({"snakemake": "9.0.0\n"}, "Snakemake >=8.0,<9"),
+        ({"snakemake": "8.1.0rc1\n"}, "Snakemake >=8.0,<9"),
+        ({"snakemake": "unrecognized 8.30.0 text"}, "Snakemake >=8.0,<9"),
         (
             {
                 "redis-server": (
@@ -589,9 +634,9 @@ def test_environment_doctor_rejects_incompatible_tools(
     (frontend_root / "node_modules" / ".bin" / "playwright").touch()
     (frontend_root / "package-lock.json").touch()
     monkeypatch.setattr(
-        local_platform.sys,
-        "version_info",
-        overrides.get("python", (3, 12, 13)),
+        local_platform.platform,
+        "python_version",
+        lambda: overrides.get("python", "3.12.13"),
     )
     monkeypatch.setattr(
         local_platform,
@@ -633,7 +678,7 @@ def test_environment_doctor_reports_missing_packages_without_exception_details(
 ):
     frontend_root = tmp_path / "frontend"
     private_detail = "private-package-location"
-    monkeypatch.setattr(local_platform.sys, "version_info", (3, 12, 13))
+    monkeypatch.setattr(local_platform.platform, "python_version", lambda: "3.12.13")
 
     def missing_dependency(module):
         raise ModuleNotFoundError(private_detail)
@@ -783,15 +828,14 @@ def test_supervisor_exposes_frontend_only_after_api_and_worker_are_ready(
         lambda name, _argv, *, cwd: order.append(name),
     )
     monkeypatch.setattr(
-        supervisor,
-        "_wait_backend_ready",
-        lambda: order.append("backend-ready"),
-        raising=False,
+        local_platform,
+        "_wait_until",
+        lambda _probe, _timeout, description, _health: order.append(description),
     )
 
     supervisor._start_services()
 
-    assert order == ["api", "worker", "backend-ready", "frontend"]
+    assert order == ["api", "FastAPI", "worker", "RQ worker", "frontend"]
 
 
 def test_supervisor_starts_only_the_bounded_configured_local_redis(
@@ -1235,7 +1279,8 @@ def test_supervisor_readiness_checks_api_worker_then_frontend(tmp_path, monkeypa
 
     monkeypatch.setattr(local_platform, "_wait_until", wait_until)
 
-    supervisor._wait_backend_ready()
+    monkeypatch.setattr(supervisor, "_start", lambda *_args, **_kwargs: None)
+    supervisor._start_services()
     supervisor._wait_ready()
 
     assert descriptions == ["FastAPI", "RQ worker", "frontend"]

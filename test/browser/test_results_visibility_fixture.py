@@ -26,7 +26,9 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 def test_fixture_contains_deterministic_project_and_four_inputs(tmp_path):
     project_root = tmp_path / "runtime" / "results-visibility-project"
 
-    inputs = prepare_results_visibility_fixture(project_root)
+    inputs = prepare_results_visibility_fixture(
+        project_root, repository_root=tmp_path / "absent-checkout"
+    )
 
     configs = (
         inputs.results_config,
@@ -55,22 +57,24 @@ def test_fixture_contains_deterministic_project_and_four_inputs(tmp_path):
     required = (
         "pyproject.toml",
         "src/encode_pipeline/__init__.py",
-        "docs/architecture/artifact-inventory.yaml",
+        "src/encode_pipeline/artifacts/artifact-inventory.yaml",
         "profiles/default/config.yaml",
         "workflow/Snakefile",
         "scripts/results_visibility_task.py",
-        "scripts/source_provenance.py",
         "samples.tsv",
     )
     assert all((project_root / relative).is_file() for relative in required)
+    assert not (project_root / "docs").exists()
     assert (project_root / FIXTURE_SENTINEL_NAME).read_text(encoding="utf-8") == (
         FIXTURE_SENTINEL_CONTENT
     )
-    identity = WorkflowBuildIdentityProvider(
+    provider = WorkflowBuildIdentityProvider(
         create_default_workflow_registry(),
         project_root=project_root.resolve(),
-    ).capture("encode-style-chipseq-cuttag-atac-mnase")
+    )
+    identity = provider.capture("encode-style-chipseq-cuttag-atac-mnase")
     assert identity.is_success
+    assert "scripts/results_visibility_task.py" in dict(provider.source_manifest())
 
     reader = csv.DictReader(
         io.StringIO(inputs.expected_qc_summary, newline=""),

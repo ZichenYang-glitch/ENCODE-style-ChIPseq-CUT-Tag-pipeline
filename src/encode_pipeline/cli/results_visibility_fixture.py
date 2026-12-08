@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import copy
-import csv
 from dataclasses import dataclass
+from importlib.resources import files
 from pathlib import Path
 import shutil
 
 import yaml
 
+from encode_pipeline import __version__
 from encode_pipeline.adapters.encode_qc import _QC_HEADER
+from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_SENTINEL_NAME = ".encode-results-visibility-fixture"
 FIXTURE_SENTINEL_CONTENT = "encode-results-visibility-fixture-v1\n"
 
@@ -33,11 +35,10 @@ class ResultsVisibilityInputs:
 def prepare_results_visibility_fixture(
     project_root: Path,
     *,
-    repository_root: Path = REPOSITORY_ROOT,
+    repository_root: Path | None = SOURCE_CHECKOUT_ROOT,
 ) -> ResultsVisibilityInputs:
     """Replace one sentinel-owned controlled project and return its inputs."""
-    source_root = repository_root.expanduser().resolve()
-    destination = _validate_destination(project_root, source_root)
+    destination = _validate_destination(project_root, repository_root)
     sentinel = destination / FIXTURE_SENTINEL_NAME
     if destination.exists():
         if (
@@ -51,11 +52,22 @@ def prepare_results_visibility_fixture(
     destination.mkdir(parents=True)
     sentinel.write_text(FIXTURE_SENTINEL_CONTENT, encoding="utf-8")
     try:
-        _copy_project_contract(source_root, destination)
+        profile = files("encode_pipeline.cli").joinpath(
+            "profiles", "results_visibility"
+        )
+        raw_config = yaml.safe_load(
+            profile.joinpath("config.yaml").read_text(encoding="utf-8")
+        )
+        if not isinstance(raw_config, dict):
+            raise ValueError("results visibility config must be a mapping")
+        _copy_project_contract(destination)
         expected_qc_summary = _build_qc_summary()
         _write_controlled_workflow(destination, expected_qc_summary)
-        samples_path = (destination / "samples.tsv").resolve(strict=True)
-        configs = tuple(_build_config(source_root, threads) for threads in (1, 2, 3, 4))
+        samples_path = destination / "samples.tsv"
+        samples_path.write_bytes(profile.joinpath("samples.tsv").read_bytes())
+        configs = tuple(
+            dict(copy.deepcopy(raw_config), threads=n) for n in (1, 2, 3, 4)
+        )
     except BaseException:
         shutil.rmtree(destination)
         raise
@@ -70,7 +82,7 @@ def prepare_results_visibility_fixture(
     )
 
 
-def _validate_destination(project_root: Path, repository_root: Path) -> Path:
+def _validate_destination(project_root: Path, repository_root: Path | None) -> Path:
     if not isinstance(project_root, Path):
         raise ValueError("fixture project root must be a Path")
     candidate = project_root.expanduser()
@@ -79,10 +91,18 @@ def _validate_destination(project_root: Path, repository_root: Path) -> Path:
     _reject_existing_symlink_components(candidate)
     destination = candidate.resolve(strict=False)
     home = Path.home().resolve()
-    dangerous = {Path("/"), Path("/tmp"), home, repository_root}
-    if destination in dangerous or destination.parent in dangerous:
+    dangerous = {Path("/"), Path("/tmp"), home}
+    if repository_root is not None:
+        repository_root = repository_root.expanduser().resolve()
+        dangerous.add(repository_root)
+    if (
+        destination in dangerous
+        or destination.parent in dangerous
+        or destination.is_relative_to(PACKAGE_ROOT.parent)
+        or PACKAGE_ROOT.is_relative_to(destination)
+    ):
         raise ValueError("fixture project root must be a dedicated child directory")
-    if destination == repository_root or repository_root in destination.parents:
+    if repository_root is not None and repository_root in destination.parents:
         allowed_parent = repository_root / ".local"
         if allowed_parent not in destination.parents:
             raise ValueError(
@@ -99,63 +119,24 @@ def _reject_existing_symlink_components(path: Path) -> None:
         current = current.parent
 
 
-def _copy_project_contract(source_root: Path, destination: Path) -> None:
-    profile_root = source_root / "test" / "profiles" / "platform_worker_tiny"
-    required_files = (
-        source_root / "pyproject.toml",
-        source_root / "docs" / "architecture" / "artifact-inventory.yaml",
-        profile_root / "config.yaml",
-        profile_root / "samples.tsv",
+def _copy_project_contract(destination: Path) -> None:
+    # The supervisor imports the API and worker from the generated project's
+    # src directory so both processes bind this fixture's workflow.
+    (destination / "pyproject.toml").write_text(
+        f'[project]\nname = "helixweave"\nversion = "{__version__}"\n',
+        encoding="utf-8",
     )
-    if not (source_root / "src" / "encode_pipeline").is_dir() or any(
-        not path.is_file() or path.is_symlink() for path in required_files
-    ):
-        raise ValueError("repository does not contain the controlled fixture inputs")
-
-    shutil.copy2(source_root / "pyproject.toml", destination / "pyproject.toml")
     shutil.copytree(
-        source_root / "src" / "encode_pipeline",
+        PACKAGE_ROOT,
         destination / "src" / "encode_pipeline",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
-    inventory_target = destination / "docs" / "architecture"
-    inventory_target.mkdir(parents=True)
-    shutil.copy2(required_files[1], inventory_target / "artifact-inventory.yaml")
     profile_target = destination / "profiles" / "default"
     profile_target.mkdir(parents=True)
     profile_target.joinpath("config.yaml").write_text(
         "printshellcmds: true\ncores: 2\n",
         encoding="utf-8",
     )
-    _write_results_sample_sheet(required_files[3], destination / "samples.tsv")
-
-
-def _write_results_sample_sheet(source: Path, destination: Path) -> None:
-    with source.open(encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle, delimiter="\t")
-        rows = list(reader)
-        fieldnames = tuple(reader.fieldnames or ())
-    if len(rows) != 1 or not fieldnames or rows[0].get("sample") != "C1":
-        raise ValueError("platform worker tiny sample sheet is invalid")
-    row = dict(rows[0])
-    row.update(
-        {
-            "target": "CTCF",
-            "experiment": "platform-results",
-            "condition": "treatment",
-            "role": "treatment",
-            "control_sample": "",
-            "control_bam": "",
-        }
-    )
-    with destination.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=fieldnames,
-            delimiter="\t",
-            lineterminator="\n",
-        )
-        writer.writeheader()
-        writer.writerow(row)
 
 
 def _build_qc_summary() -> str:
@@ -182,31 +163,6 @@ def _build_qc_summary() -> str:
     )
 
 
-def _build_config(
-    repository_root: Path,
-    threads: int,
-) -> dict[str, object]:
-    profile_path = (
-        repository_root / "test" / "profiles" / "platform_worker_tiny" / "config.yaml"
-    )
-    raw = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError("platform worker tiny config must be a mapping")
-    config = copy.deepcopy(raw)
-    config.pop("samples", None)
-    replicate_enabled = config.pop("replicate_analysis", True)
-    chipseq_idr_enabled = config.pop("chipseq_idr", False)
-    if not isinstance(replicate_enabled, bool) or not isinstance(
-        chipseq_idr_enabled, bool
-    ):
-        raise ValueError("platform worker tiny switches must be booleans")
-    config["replicate_analysis"] = {"enabled": replicate_enabled}
-    config["chipseq_idr"] = {"enabled": chipseq_idr_enabled}
-    config["outdir"] = "results"
-    config["threads"] = threads
-    return config
-
-
 def _write_controlled_workflow(
     project_root: Path,
     expected_qc_summary: str,
@@ -215,15 +171,11 @@ def _write_controlled_workflow(
     scripts_root = project_root / "scripts"
     workflow_root.mkdir()
     scripts_root.mkdir()
-    shutil.copy2(
-        REPOSITORY_ROOT / "scripts" / "source_provenance.py",
-        scripts_root / "source_provenance.py",
-    )
     (workflow_root / "Snakefile").write_text(
         """
 from pathlib import Path
 
-HELPER = Path(workflow.basedir).parent / "scripts" / "results_visibility_task.py"
+HELPER = Path(workflow.basedir).parent / "scripts/results_visibility_task.py"
 MODE_BY_THREADS = {1: "results", 2: "cancel", 3: "empty", 4: "malformed"}
 MODE = MODE_BY_THREADS.get(int(config.get("threads", 1)))
 if MODE is None:

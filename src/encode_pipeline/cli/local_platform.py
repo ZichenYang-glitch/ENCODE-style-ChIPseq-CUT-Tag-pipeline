@@ -12,6 +12,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import platform
 import re
 import signal
 import shutil
@@ -22,14 +23,20 @@ import time
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, build_opener
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+from packaging.specifiers import SpecifierSet
+from packaging.version import InvalidVersion, Version
+
+from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
+
+REPOSITORY_ROOT = SOURCE_CHECKOUT_ROOT or Path.cwd()
 DEFAULT_RUNTIME_ROOT = REPOSITORY_ROOT / ".local" / "platform-demo"
 RESULTS_VISIBILITY_RUNTIME_ROOT = REPOSITORY_ROOT / ".local" / "results-visibility-demo"
 RESULTS_VISIBILITY_WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
 DEFAULT_QUEUE_NAME = "encode-pipeline-demo"
 RESULTS_VISIBILITY_QUEUE_NAME = "encode-pipeline-results-demo"
-LOCKED_PYTHON_VERSION = (3, 12)
-LOCKED_SNAKEMAKE_VERSION = (8, 30, 0)
+# Keep in step with workflow/envs/{runner,ci-fast}.yml.
+SUPPORTED_PYTHON = ">=3.10,<3.13"
+SUPPORTED_SNAKEMAKE = ">=8.0,<9"
 MINIMUM_REDIS_MAJOR = 7
 MINIMUM_NODE_MAJOR = 22
 RUNTIME_IMPORTS = (
@@ -39,14 +46,6 @@ RUNTIME_IMPORTS = (
     "redis",
     "rq",
     "uvicorn",
-)
-# Ordered identity of the bundled registry (see services/defaults.py). The
-# doctor fails closed on any change in membership or order, so this must track
-# the registered adapters exactly.
-EXPECTED_WORKFLOW_IDS = (
-    "encode-style-chipseq-cuttag-atac-mnase",
-    "bulk-rnaseq",
-    "hitrac-preprocess",
 )
 
 
@@ -289,18 +288,27 @@ def _automatic_redis_start_target(redis_url: str) -> tuple[str, int] | None:
     return parsed.hostname, port
 
 
+def _compatible_version(name: str, reported: str, requirement: str) -> str:
+    try:
+        version = Version(reported)
+    except InvalidVersion:
+        raise RuntimeError(
+            f"{name} {requirement} is required (unrecognized version)"
+        ) from None
+    if not SpecifierSet(requirement).contains(version, prereleases=False):
+        raise RuntimeError(f"{name} {requirement} is required (found {version})")
+    return str(version)
+
+
 def run_environment_doctor(
     frontend_root: Path,
     *,
     redis_url: str = "redis://127.0.0.1:6379/0",
 ) -> tuple[EnvironmentCheck, ...]:
-    """Verify the locked local stack before any port, directory, or process mutation."""
-    python_version = tuple(sys.version_info[:3])
-    if python_version[:2] != LOCKED_PYTHON_VERSION:
-        raise RuntimeError(
-            "Python 3.12 is required; create .local/envs/ci-fast from "
-            "workflow/envs/ci-fast.lock"
-        )
+    """Verify the local toolchain before any port, directory, or process mutation."""
+    python_version = _compatible_version(
+        "Python", platform.python_version(), SUPPORTED_PYTHON
+    )
 
     for module in RUNTIME_IMPORTS:
         try:
@@ -312,15 +320,9 @@ def run_environment_doctor(
             ) from None
 
     snakemake_output = _read_tool_version("snakemake", ("--version",))
-    snakemake_version = _parse_version(
-        snakemake_output,
-        r"\b(\d+)\.(\d+)\.(\d+)\b",
-        requirement="Snakemake 8.30.0 is required",
+    snakemake_version = _compatible_version(
+        "Snakemake", snakemake_output.strip(), SUPPORTED_SNAKEMAKE
     )
-    if snakemake_version != LOCKED_SNAKEMAKE_VERSION:
-        raise RuntimeError(
-            "Snakemake 8.30.0 is required; recreate the locked ci-fast environment"
-        )
 
     try:
         redis_version = _read_reachable_redis_version(redis_url)
@@ -371,11 +373,9 @@ def run_environment_doctor(
         )
 
     return (
-        EnvironmentCheck("Python", ".".join(str(part) for part in python_version)),
+        EnvironmentCheck("Python", python_version),
         EnvironmentCheck("Python packages", "available"),
-        EnvironmentCheck(
-            "Snakemake", ".".join(str(part) for part in snakemake_version)
-        ),
+        EnvironmentCheck("Snakemake", snakemake_version),
         EnvironmentCheck("Redis server", ".".join(str(part) for part in redis_version)),
         EnvironmentCheck("Node.js", ".".join(str(part) for part in node_version)),
         EnvironmentCheck("npm", ".".join(str(part) for part in npm_version)),
@@ -384,45 +384,44 @@ def run_environment_doctor(
 
 
 def run_workflow_doctor(
-    project_root: Path,
+    project_root: Path | None = None,
     *,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[WorkflowCheck, ...]:
-    """Return path-free product availability for the exact bundled registry."""
+    """Report registered workflows, checking the entrypoint of an explicit project."""
     from encode_pipeline.services.defaults import create_default_workflow_registry
     from encode_pipeline.services.workflow_info import WorkflowInfoService
 
-    normalized_root = project_root.expanduser().resolve()
-    required_product_paths = (
-        normalized_root / "src" / "encode_pipeline",
-        normalized_root / "workflow" / "Snakefile",
-        normalized_root / "docs" / "architecture" / "artifact-inventory.yaml",
-    )
-    if not all(path.exists() for path in required_product_paths):
-        raise RuntimeError("workflow product information is unavailable")
     try:
+        if (
+            project_root is not None
+            and not (project_root.expanduser() / "workflow" / "Snakefile").is_file()
+        ):
+            raise ValueError("workflow entrypoint missing")
         registry = create_default_workflow_registry(
-            project_root=normalized_root,
+            project_root=project_root,
             environ=os.environ if environ is None else environ,
         )
+        registered = {metadata.workflow_id for metadata in registry.list_metadata()}
         descriptors = WorkflowInfoService(registry).list_descriptors()
+        if (
+            not registered
+            or len(descriptors) != len(registered)
+            or {item.metadata.workflow_id for item in descriptors} != registered
+        ):
+            raise ValueError("incomplete workflow descriptors")
+        return tuple(
+            WorkflowCheck(
+                workflow_id=descriptor.metadata.workflow_id,
+                name=descriptor.metadata.name,
+                authoring=descriptor.availability.authoring,
+                execution=descriptor.availability.execution,
+                reason_code=descriptor.availability.reason_code,
+            )
+            for descriptor in descriptors
+        )
     except Exception:
         raise RuntimeError("workflow product information is unavailable") from None
-    if (
-        tuple(descriptor.metadata.workflow_id for descriptor in descriptors)
-        != EXPECTED_WORKFLOW_IDS
-    ):
-        raise RuntimeError("workflow product information is unavailable")
-    return tuple(
-        WorkflowCheck(
-            workflow_id=descriptor.metadata.workflow_id,
-            name=descriptor.metadata.name,
-            authoring=descriptor.availability.authoring,
-            execution=descriptor.availability.execution,
-            reason_code=descriptor.availability.reason_code,
-        )
-        for descriptor in descriptors
-    )
 
 
 def run_recovery_doctor(
@@ -625,7 +624,7 @@ def _run_json_doctor(args: argparse.Namespace) -> int:
         )
     try:
         workflow_checks = run_workflow_doctor(
-            (args.project_root or REPOSITORY_ROOT),
+            args.project_root or SOURCE_CHECKOUT_ROOT,
             environ=os.environ,
         )
     except Exception:
@@ -896,12 +895,28 @@ class PlatformSupervisor:
             ],
             cwd=self.config.project_root,
         )
+        # The API prepares a fresh database. The worker only opens an existing
+        # current schema, so it must wait for the public session route.
+        _wait_until(
+            lambda: _http_ready(
+                f"http://{self.config.api_host}:{self.config.api_port}"
+                "/api/v1/auth/session"
+            ),
+            self.config.readiness_timeout,
+            "FastAPI",
+            self._assert_processes_alive,
+        )
         self._start(
             "worker",
             [sys.executable, "-m", "encode_pipeline.workers.cli"],
             cwd=self.config.project_root,
         )
-        self._wait_backend_ready()
+        _wait_until(
+            self._worker_ready,
+            self.config.readiness_timeout,
+            "RQ worker",
+            self._assert_processes_alive,
+        )
         self._start(
             "frontend",
             [
@@ -938,25 +953,6 @@ class PlatformSupervisor:
         (self.config.runtime_root / "service-pids.json").write_text(
             json.dumps({item.name: item.process.pid for item in self.processes}),
             encoding="utf-8",
-        )
-
-    def _wait_backend_ready(self) -> None:
-        # The session-state route is public by contract; workflow routes now
-        # require an authenticated member and cannot prove liveness.
-        _wait_until(
-            lambda: _http_ready(
-                f"http://{self.config.api_host}:{self.config.api_port}"
-                "/api/v1/auth/session"
-            ),
-            self.config.readiness_timeout,
-            "FastAPI",
-            self._assert_processes_alive,
-        )
-        _wait_until(
-            self._worker_ready,
-            self.config.readiness_timeout,
-            "RQ worker",
-            self._assert_processes_alive,
         )
 
     def _wait_ready(self) -> None:
@@ -1162,7 +1158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             redis_url=args.redis_url,
         )
         workflow_checks = run_workflow_doctor(
-            (args.project_root or REPOSITORY_ROOT),
+            args.project_root or SOURCE_CHECKOUT_ROOT,
             environ=os.environ,
         )
     except RuntimeError as error:
@@ -1178,10 +1174,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{check.workflow_id}: authoring={check.authoring} "
                 f"execution={check.execution} reason={check.reason_code}"
             )
-        bulk_check = next(
-            check for check in workflow_checks if check.workflow_id == "bulk-rnaseq"
-        )
-        if bulk_check.execution != "available":
+        if any(
+            check.workflow_id == "bulk-rnaseq" and check.execution != "available"
+            for check in workflow_checks
+        ):
             print(
                 "Bulk RNA-seq execution is optional; authoring and validation "
                 "remain available."

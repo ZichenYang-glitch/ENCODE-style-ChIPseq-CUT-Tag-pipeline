@@ -106,7 +106,6 @@ def _adapter_identity(**overrides) -> WorkflowBuildIdentity:
 def _project(root: Path, *, marker: str = "same") -> Path:
     files = {
         "pyproject.toml": f"[project]\nname = {marker!r}\n",
-        "docs/architecture/artifact-inventory.yaml": "artifacts: []\n",
         "src/encode_pipeline/__init__.py": f'__version__ = "0.0.0"\n# {marker}\n',
         "src/encode_pipeline/qc/__init__.py": f"# {marker}\n",
         "src/encode_pipeline/qc/contract.py": f"CONTRACT = {marker!r}\n",
@@ -291,7 +290,13 @@ def test_build_identity_sanitizes_adapter_exception(tmp_path):
     assert secret not in str(result.issues[0].to_dict())
 
 
-def test_encode_runtime_build_digest_matches_release_golden(tmp_path):
+def test_encode_runtime_build_digest_matches_release_golden(tmp_path, monkeypatch):
+    # Use the original golden's inventory bytes at the new resource location.
+    inventory = tmp_path / "artifact-inventory.yaml"
+    inventory.write_bytes(b"artifacts: []\n")
+    monkeypatch.setattr(
+        "encode_pipeline.services.workflow_builds.catalog_resource", lambda: inventory
+    )
     result = _capture(_project(tmp_path / "project"))
 
     assert result.is_success
@@ -375,10 +380,17 @@ def test_build_digest_changes_when_controlled_source_changes(tmp_path):
     assert not before.value.matches(after.value)
 
 
-def test_build_digest_changes_when_artifact_inventory_changes(tmp_path):
+def test_build_digest_changes_when_packaged_artifact_inventory_changes(
+    tmp_path, monkeypatch
+):
     root = _project(tmp_path / "project")
+    inventory = tmp_path / "artifact-inventory.yaml"
+    inventory.write_bytes(b"artifacts: []\n")
+    monkeypatch.setattr(
+        "encode_pipeline.services.workflow_builds.catalog_resource", lambda: inventory
+    )
     before = _capture(root)
-    (root / "docs/architecture/artifact-inventory.yaml").write_text(
+    inventory.write_text(
         "artifacts:\n- id: changed\n",
         encoding="utf-8",
     )
@@ -489,6 +501,15 @@ def test_build_capture_rejects_missing_referenced_runtime_script(tmp_path):
 
     assert result.is_failure
     assert result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+
+
+def test_build_capture_requires_checkout_loader_named_by_legacy_snakefile(tmp_path):
+    root = _project(tmp_path / "project")
+    (root / "workflow/Snakefile").write_text(
+        'loader = Path(workflow.basedir).parent / "scripts" / "source_provenance.py"\n'
+    )
+    (root / "scripts/source_provenance.py").unlink()
+    assert _capture(root).issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
 
 
 def test_build_capture_rejects_nested_runtime_script_reference(tmp_path):

@@ -80,7 +80,10 @@ from encode_pipeline.persistence.migration_admission import (
     verify_migration_execution_inventory,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
+from encode_pipeline.services.workflow_builds import (
+    ENCODE_INVENTORY_MANIFEST_PATH,
+    WorkflowBuildIdentityProvider,
+)
 
 
 PLATFORM_DISTRIBUTION_CONTRACT = "helixweave.platform.distribution"
@@ -684,11 +687,7 @@ class ProductionNativeContractResolver:
         )
         index = parse_encode_runtime_index(index_content)
         project_root = root.joinpath(*PurePosixPath(ENCODE_RUNTIME_ROOT_PATH).parts)
-        adapter = EncodeStyleWorkflowAdapter(
-            catalog_path=str(
-                project_root / "docs" / "architecture" / "artifact-inventory.yaml"
-            )
-        )
+        adapter = EncodeStyleWorkflowAdapter()
         registry = WorkflowRegistry(
             adapters=(adapter,),
             legacy_execution_fallbacks=(adapter,),
@@ -710,6 +709,16 @@ class ProductionNativeContractResolver:
         ):
             raise _NativeContractFault
         source = dict(source_manifest)
+        if (
+            _indexed_bytes(
+                root,
+                manifest,
+                f"{ENCODE_RUNTIME_ROOT_PATH}/{ENCODE_INVENTORY_MANIFEST_PATH}",
+                maximum_bytes=_MAX_CONTRACT_BYTES,
+            )
+            != source[ENCODE_INVENTORY_MANIFEST_PATH]
+        ):
+            raise _NativeContractFault
         environments = encode_environment_paths(source_manifest)
         if (
             tuple(item["environment_path"] for item in index.environments)

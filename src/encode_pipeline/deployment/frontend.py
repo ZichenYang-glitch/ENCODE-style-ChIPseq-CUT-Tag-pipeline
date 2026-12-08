@@ -366,7 +366,6 @@ def _encode_runtime_root(explicit: Path | None) -> Path:
             (root / "workflow" / "Snakefile", False),
             (root / "profiles" / "default", True),
             (root / "scripts", True),
-            (root / "docs" / "architecture" / "artifact-inventory.yaml", False),
         )
         if any(
             path.is_symlink() or not (path.is_dir() if directory else path.is_file())

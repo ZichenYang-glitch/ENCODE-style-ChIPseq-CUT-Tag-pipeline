@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from hashlib import sha256
+import os
 from pathlib import Path
 import re
 
+from encode_pipeline.artifacts.catalog import catalog_resource
 from encode_pipeline.platform.adapters import (
     WorkflowAdapter,
     WorkflowBuildIdentityProvidingAdapter,
@@ -18,6 +20,8 @@ from encode_pipeline.platform.results import Issue, Result
 
 BUILD_IDENTITY_SCHEME = "sha256-tree-v1"
 ENCODE_LOGICAL_ENTRYPOINT = "workflow/Snakefile"
+# Archive/digest coordinate retained for existing sha256-tree-v1 identities.
+ENCODE_INVENTORY_MANIFEST_PATH = "docs/architecture/artifact-inventory.yaml"
 _CACHE_DIRECTORY_NAMES = frozenset({"__pycache__", ".mypy_cache", ".pytest_cache"})
 _SCRIPT_REFERENCE = re.compile(rb"(?<![0-9A-Za-z_.-])scripts/([^\x00\s'\"`\\|;&()<>]+)")
 _SCRIPT_NAME = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_.-]{0,254}$")
@@ -39,7 +43,6 @@ _RUNTIME_SHARED_SOURCE_TREES = ("src/encode_pipeline/qc",)
 # and service modules stay out of this closure.
 _RUNTIME_STARTUP_FILES = (
     "pyproject.toml",
-    "scripts/source_provenance.py",
     "src/encode_pipeline/errors.py",
 )
 _RUNTIME_STARTUP_TREES = (
@@ -232,18 +235,14 @@ class WorkflowBuildIdentityProvider:
         if not root.is_dir() or root.is_symlink():
             raise ValueError("project root is unavailable")
 
-        entries: dict[str, bytes] = {}
-        self._add_required_file(
-            entries,
-            root / "docs" / "architecture" / "artifact-inventory.yaml",
-        )
+        entries = {ENCODE_INVENTORY_MANIFEST_PATH: catalog_resource().read_bytes()}
         self._add_tree(entries, root / "workflow", suffixes=None)
         self._add_tree(
             entries,
             root / "profiles" / "default",
             suffixes=None,
         )
-        for script_name in self._referenced_runtime_scripts(entries):
+        for script_name in self._runtime_scripts(entries):
             self._add_required_file(entries, root / "scripts" / script_name)
         self._add_shared_runtime_package(entries)
         self._add_startup_closure(entries)
@@ -282,16 +281,21 @@ class WorkflowBuildIdentityProvider:
                     entries, root.joinpath(*logical_path.split("/"))
                 )
 
-    @staticmethod
-    def _referenced_runtime_scripts(entries: dict[str, bytes]) -> tuple[str, ...]:
-        """Return the exact top-level scripts named by workflow/profile bytes."""
+    def _runtime_scripts(self, entries: dict[str, bytes]) -> tuple[str, ...]:
+        """Include referenced scripts and the checkout loader in legacy bundles."""
         names: set[str] = set()
+        loader = "source_provenance.py"
+        if os.path.lexists(self._project_root / "scripts" / loader):
+            names.add(loader)
         for logical_path, content in entries.items():
             if not (
                 logical_path.startswith("workflow/")
                 or logical_path.startswith("profiles/default/")
             ):
                 continue
+            # Released Snakefiles assemble the loader path from separate components.
+            if loader.encode("ascii") in content:
+                names.add(loader)
             for match in _SCRIPT_REFERENCE.finditer(content):
                 try:
                     name = match.group(1).decode("ascii")
