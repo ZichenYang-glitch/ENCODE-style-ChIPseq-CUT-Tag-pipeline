@@ -12,7 +12,10 @@ for argument in "$@"; do
     esac
 done
 
-SHADOW="$(mktemp -d /tmp/helixweave-workflow.XXXXXX)"
+SOURCE_ID="$(printf '%s' "$SOURCE" | sha256sum | cut -c1-16)"
+SHADOW="/tmp/helixweave-workflow-$SOURCE_ID"
+rm -rf "$SHADOW"
+mkdir -p "$SHADOW"
 cp -a "$SOURCE" "$SHADOW/workflow"
 for name in profiles scripts src pyproject.toml config; do
     if [[ -e "$SOURCE/../$name" ]]; then
@@ -30,10 +33,18 @@ arguments=("$@")
 has_snakefile=false
 for index in "${!arguments[@]}"; do
     case "${arguments[$index]}" in
-        -s|--snakefile|-s=*|--snakefile=*)
+        -s|--snakefile)
             has_snakefile=true
             ;;
-        workflow/Snakefile|/workspace/workflow/Snakefile|"$SOURCE/Snakefile")
+        -s=workflow/Snakefile|-s=./workflow/Snakefile|-s=/workspace/workflow/Snakefile|-s="$SOURCE/Snakefile")
+            arguments[$index]="-s=$SHADOW/workflow/Snakefile"
+            has_snakefile=true
+            ;;
+        --snakefile=workflow/Snakefile|--snakefile=./workflow/Snakefile|--snakefile=/workspace/workflow/Snakefile|--snakefile="$SOURCE/Snakefile")
+            arguments[$index]="--snakefile=$SHADOW/workflow/Snakefile"
+            has_snakefile=true
+            ;;
+        workflow/Snakefile|./workflow/Snakefile|/workspace/workflow/Snakefile|"$SOURCE/Snakefile")
             arguments[$index]="$SHADOW/workflow/Snakefile"
             has_snakefile=true
             ;;

@@ -166,9 +166,11 @@ if [[ "${1:-}" == "create" ]]; then
         fi
         shift
     done
-    mkdir -p "$prefix"
+    mkdir -p "$prefix/bin"
+    touch "$prefix/bin/activate"
+    ln -sf "__PYTHON__" "$prefix/bin/python"
 fi
-""",
+""".replace("__PYTHON__", sys.executable),
         encoding="utf-8",
     )
     fake_conda.chmod(0o755)
@@ -194,30 +196,65 @@ def _write_real_snakemake(tmp_path: Path):
 
 def _install_conda_guard(tmp_path: Path) -> None:
     bin_path = tmp_path / "bin"
-    bin_path.mkdir()
+    bin_path.mkdir(parents=True, exist_ok=True)
     guard_path = bin_path / "conda"
     guard_path.write_bytes(CONDA_GUARD.read_bytes())
     guard_path.chmod(0o755)
 
 
-def _run_empty_cache_probe(tmp_path: Path, create_status: int):
+def _run_empty_cache_probe(
+    tmp_path: Path,
+    create_status: int,
+    *,
+    snakefile_mode: str = "absolute",
+    create_envs_only: bool = True,
+    scripted: bool = False,
+):
     _install_conda_guard(tmp_path)
     fake_conda, command_log = _write_fake_conda(tmp_path)
-    source_workflow = tmp_path / "source-workflow"
-    shutil.copytree(PROJECT_ROOT / "workflow", source_workflow)
-    snakefile = source_workflow / "Snakefile"
-    snakefile.write_text('include: "rules/probe.smk"\n', encoding="utf-8")
-    probe_rule = source_workflow / "rules" / "probe.smk"
-    probe_rule.write_text(
-        "rule probe:\n"
-        f'    output: "{tmp_path}/probe.txt"\n'
-        '    conda: "../envs/python.yml"\n'
-        '    shell: "touch {output}"\n',
-        encoding="utf-8",
+    source_workflow = tmp_path / (
+        "workflow" if snakefile_mode == "relative" else "source-workflow"
     )
+    source_initialized = source_workflow.exists()
+    if not source_initialized:
+        shutil.copytree(PROJECT_ROOT / "workflow", source_workflow)
+    snakefile = source_workflow / "Snakefile"
+    if not source_initialized:
+        snakefile.write_text('include: "rules/probe.smk"\n', encoding="utf-8")
+    probe_rule = source_workflow / "rules" / "probe.smk"
+    action = (
+        '    script: "../../scripts/probe.py"\n'
+        if scripted
+        else '    shell: "touch {output}"\n'
+    )
+    if not source_initialized:
+        probe_rule.write_text(
+            "rule probe:\n"
+            f'    output: "{tmp_path}/probe.txt"\n'
+            '    conda: "../envs/python.yml"\n'
+            f"{action}",
+            encoding="utf-8",
+        )
+    if scripted:
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        probe_script = scripts / "probe.py"
+        if not probe_script.exists():
+            probe_script.write_text(
+                "from pathlib import Path\nPath(snakemake.output[0]).touch()\n",
+                encoding="utf-8",
+            )
     real_snakemake = _write_real_snakemake(tmp_path)
     cache = tmp_path / "empty-cache"
-    cache.mkdir()
+    cache.mkdir(exist_ok=True)
+    if snakefile_mode == "inline":
+        snakefile_arguments = [f"--snakefile={snakefile}"]
+    elif snakefile_mode == "relative":
+        snakefile_arguments = ["-s", "./workflow/Snakefile"]
+    elif snakefile_mode == "absolute":
+        snakefile_arguments = ["-s", str(snakefile)]
+    else:
+        raise ValueError("unknown Snakefile probe mode")
     environment = os.environ.copy()
     environment.update(
         {
@@ -229,24 +266,25 @@ def _run_empty_cache_probe(tmp_path: Path, create_status: int):
             "FAKE_CONDA_CREATE_STATUS": str(create_status),
         }
     )
+    command = [
+        "bash",
+        SNAKEMAKE_GUARD,
+        *snakefile_arguments,
+        "--workflow-profile",
+        "none",
+        "--directory",
+        str(tmp_path),
+        "--cores",
+        "1",
+        "--use-conda",
+        "--conda-prefix",
+        str(cache),
+    ]
+    if create_envs_only:
+        command.append("--conda-create-envs-only")
+    command.append(str(tmp_path / "probe.txt"))
     result = subprocess.run(
-        [
-            "bash",
-            SNAKEMAKE_GUARD,
-            "-s",
-            str(snakefile),
-            "--workflow-profile",
-            "none",
-            "--directory",
-            str(tmp_path),
-            "--cores",
-            "1",
-            "--use-conda",
-            "--conda-prefix",
-            str(cache),
-            "--conda-create-envs-only",
-            str(tmp_path / "probe.txt"),
-        ],
+        command,
         cwd=tmp_path,
         env=environment,
         check=False,
@@ -290,6 +328,47 @@ def test_snakemake_empty_cache_rejects_failed_lock_without_yaml_fallback(
     )
     assert not any(command.startswith("env create ") for command in commands)
     assert not list(cache.glob("*.env_setup_done"))
+
+
+def test_snakefile_option_forms_install_from_explicit_lock(tmp_path: Path) -> None:
+    for mode in ("inline", "relative"):
+        result, _command_log, cache, _source_workflow = _run_empty_cache_probe(
+            tmp_path / mode,
+            create_status=0,
+            snakefile_mode=mode,
+        )
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        pin_files = list(cache.glob("*.pin.txt"))
+        assert len(pin_files) == 1
+        assert (
+            pin_files[0].read_bytes() == (ENVIRONMENT_ROOT / "python.lock").read_bytes()
+        )
+
+
+def test_entrypoint_rerun_skips_completed_rule_with_stable_script_path(
+    tmp_path: Path,
+) -> None:
+    first, _log, _cache, _workflow = _run_empty_cache_probe(
+        tmp_path,
+        create_status=0,
+        create_envs_only=False,
+        scripted=True,
+    )
+    assert first.returncode == 0, first.stdout + first.stderr
+    output = tmp_path / "probe.txt"
+    first_mtime = output.stat().st_mtime_ns
+
+    second, _log, _cache, _workflow = _run_empty_cache_probe(
+        tmp_path,
+        create_status=0,
+        create_envs_only=False,
+        scripted=True,
+    )
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "Nothing to be done" in second.stdout + second.stderr
+    assert output.stat().st_mtime_ns == first_mtime
 
 
 def test_entrypoint_version_does_not_require_mounted_workflow(tmp_path: Path) -> None:

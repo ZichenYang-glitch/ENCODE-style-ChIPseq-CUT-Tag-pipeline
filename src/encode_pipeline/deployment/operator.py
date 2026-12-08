@@ -193,10 +193,10 @@ _READINESS_UNITS = (
 _DOCKER_ROOTLESS_SCRIPT_SHA256 = (
     "904c9b9e35f6927c0a5e65afb4d35b6bc9eb1278c878044501281fc728c9be46"
 )
-# This reader supports the existing, unchanged candidate launcher, including
-# journal-bound older releases. Never infer executable/argv from a live process.
+# This reader supports only the reviewed candidate launcher digest, including
+# journal-bound releases. Never infer executable/argv from a live process.
 _WORKER_LAUNCHER_SHA256 = (
-    "9665d1c245604e90347c42e1216d7f2e223d24008ffbe7473e511af9f24ba904"
+    "36e37e33665c54a0a8a77f1282924646993f09ccd889fc2e63110c7d7a4c818b"
 )
 _BULK_RUNTIME_SYSTEMD_TIMEOUT_SECONDS = 14_700.0
 _MAX_COMMAND_OUTPUT = 64 * 1024
