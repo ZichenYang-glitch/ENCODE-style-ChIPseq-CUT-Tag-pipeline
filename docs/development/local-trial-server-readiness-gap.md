@@ -44,9 +44,9 @@ wheel 或 sdist，也没有安装。v0.4.0 候选记录里的日期前校验和�
 那份记录不能代替已发布资产。
 
 v0.4.1 发布说明写明该补丁不改变数据库 schema。v0.4.1 提交是当前基线的祖先。
-基线仍把 `encode_pipeline.__version__` 和 API 版本写成 `0.4.1`，但迁移清单
-`src/encode_pipeline/persistence/migration-execution-inventory-1.0.0.json`
-的 `heads` 已是 `20261119_18`。文件内的 `inventory_sha256` 字段是
+基线仍把 `encode_pipeline.__version__` 和 API 版本写成 `0.4.1`。当时的
+[迁移清单](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/852202096db519a5e6ffdb39418fdb14e371887e/src/encode_pipeline/persistence/migration-execution-inventory-1.0.0.json)
+记录的 `heads` 已是 `20261119_18`。该清单在 M1-S1A 退役。文件内的 `inventory_sha256` 字段是
 `c7de12f1710199bac0c76ca82ec7b0fc2b61da16f304818006f4d9bed503a790`。
 在基线 `852202096db519a5e6ffdb39418fdb14e371887e` 上对这个文件运行
 `sha256sum` 得到
