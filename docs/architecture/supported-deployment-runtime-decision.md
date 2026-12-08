@@ -226,6 +226,12 @@ the active platform does not admit is rejected. Previous content, runtime
 closures, evidence, and backups are retained until an explicit future
 retention action; this milestone provides no automatic pruning.
 
+When upgrading a deployment with the Bulk RNA-seq 3.26.0 contract from
+baseline `0c4d817b`, upgrade the Platform component first. The M1 Platform
+admits that contract and the M1 contract for the same release. Upgrade
+the Bulk component after the Platform switch. Both combinations run the
+runtime version, network isolation and local image checks.
+
 Platform upgrade and rollback retain a running dedicated Redis process. Before
 transferring its saved deployment binding, the operator verifies the complete
 saved process/socket identity and requires both candidates' indexed Redis

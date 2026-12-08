@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+import inspect
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -44,7 +46,7 @@ def upgrade_database(database_url: str, revision: str = "head") -> None:
         )
         scripts = _validated_script_directory(config, inventory)
         _ensure_database_parent(database_url)
-        _run_validated_upgrade(config, scripts, revision)
+        _run_validated_migrations(config, scripts, revision, scripts._upgrade_revs)
 
 
 def downgrade_database(database_url: str, revision: str) -> None:
@@ -56,7 +58,7 @@ def downgrade_database(database_url: str, revision: str) -> None:
         )
         scripts = _validated_script_directory(config, inventory)
         _ensure_database_parent(database_url)
-        _run_validated_downgrade(config, scripts, revision)
+        _run_validated_migrations(config, scripts, revision, scripts._downgrade_revs)
 
 
 def _validated_script_directory(
@@ -83,6 +85,15 @@ def _validated_script_directory(
             def _load_revisions(self):
                 for item in inventory.revisions:
                     module = load(item.source)
+                    for entry in (module.upgrade, module.downgrade):
+                        if (
+                            not callable(entry)
+                            or inspect.iscoroutinefunction(entry)
+                            or inspect.isasyncgenfunction(entry)
+                            or inspect.isgeneratorfunction(entry)
+                        ):
+                            raise ValueError("invalid revision entry point")
+                        inspect.signature(entry).bind()
                     yield Script(module, module.revision, module.__file__)
 
             def run_env(self):
@@ -126,36 +137,46 @@ def _validated_script_directory(
         raise MigrationAdmissionError("MIGRATION_REVISION_GRAPH_INVALID") from None
 
 
-def _run_validated_upgrade(config: Any, scripts: Any, revision: str) -> None:
-    """Run an upgrade without constructing a second ScriptDirectory."""
+def _run_validated_migrations(
+    config: Any, scripts: Any, revision: str, plan: Callable[..., Any]
+) -> None:
+    """Require the online environment to finish Alembic's requested steps."""
     from alembic.runtime.environment import EnvironmentContext
+    from alembic.runtime.migration import MigrationContext
+    from sqlalchemy.engine import make_url
 
-    def upgrade_revisions(current_revision: str, _context: Any) -> Any:
-        return scripts._upgrade_revs(revision, current_revision)
+    url = make_url(config.get_main_option("sqlalchemy.url"))
+    engine = None
+    applied_heads = None
+
+    def run_steps(current_heads: tuple[str, ...], context: Any) -> Iterator[Any]:
+        nonlocal applied_heads, engine
+        if context.as_sql or context.connection.engine.url != url:
+            raise MigrationAdmissionError("MIGRATION_EXECUTION_INCOMPLETE")
+        yield from plan(revision, current_heads)
+        # Alembic resumes this iterator after applying and recording each step.
+        applied_heads = set(context.get_current_heads())
+        engine = context.connection.engine
 
     with EnvironmentContext(
         config,
         scripts,
-        fn=upgrade_revisions,
+        fn=run_steps,
         destination_rev=revision,
     ):
         scripts.run_env()
 
-
-def _run_validated_downgrade(config: Any, scripts: Any, revision: str) -> None:
-    """Run a downgrade without constructing a second ScriptDirectory."""
-    from alembic.runtime.environment import EnvironmentContext
-
-    def downgrade_revisions(current_revision: str, _context: Any) -> Any:
-        return scripts._downgrade_revs(revision, current_revision)
-
-    with EnvironmentContext(
-        config,
-        scripts,
-        fn=downgrade_revisions,
-        destination_rev=revision,
+    if engine is None or applied_heads is None:
+        raise MigrationAdmissionError("MIGRATION_EXECUTION_INCOMPLETE")
+    if engine.dialect.name == "sqlite" and (
+        url.database in (None, "", ":memory:", "file::memory:")
+        or url.query.get("mode") == "memory"
     ):
-        scripts.run_env()
+        return
+    with engine.connect() as connection:
+        committed_heads = MigrationContext.configure(connection).get_current_heads()
+        if set(committed_heads) != applied_heads:
+            raise MigrationAdmissionError("MIGRATION_EXECUTION_INCOMPLETE")
 
 
 def _runtime_revision_tuple(value: object) -> tuple[str, ...]:

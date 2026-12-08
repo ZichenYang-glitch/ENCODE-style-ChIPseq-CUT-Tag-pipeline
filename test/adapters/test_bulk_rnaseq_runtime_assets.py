@@ -952,6 +952,57 @@ def test_rebuilt_java_and_extra_jdk_file_pass_static_admission(tmp_path):
     ).is_success
 
 
+@pytest.mark.parametrize(
+    "location",
+    ["library", "library_directory", "tree", "parent", "runtime_root", "ancestor"],
+)
+def test_writable_jdk_load_path_stops_before_runtime_probes(tmp_path, location):
+    fixture = _tiny_assets(tmp_path)
+    lib = fixture.jdk_tree / "lib"
+    lib.mkdir()
+    library = lib / "libjava.so"
+    library.write_bytes(b"fixture")
+    path = {
+        "library": library,
+        "library_directory": lib,
+        "tree": fixture.jdk_tree,
+        "parent": fixture.jdk_tree.parent,
+        "runtime_root": fixture.binding.root,
+        "ancestor": tmp_path,
+    }[location]
+    path.chmod(0o666 if location == "library" else 0o775)
+
+    def unexpected(*args):
+        pytest.fail("runtime probe ran before the JDK was admitted")
+
+    result = verify_runtime_assets(
+        fixture.binding,
+        _contract=fixture.contract,
+        _docker_probe=unexpected,
+        _runtime_probe=unexpected,
+    )
+    assert result.is_failure
+    assert result.issues[0].code == "BULK_RNASEQ_RUNTIME_ASSET_MODE"
+
+
+def test_foreign_owned_jdk_library_is_rejected(tmp_path, monkeypatch):
+    fixture = _tiny_assets(tmp_path)
+    target = fixture.jdk_tree / "libjava.so"
+    target.write_bytes(b"fixture")
+    original_stat = os.stat
+
+    def observe(path, *args, **kwargs):
+        info = original_stat(path, *args, **kwargs)
+        if path == target.name and "dir_fd" in kwargs:
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=os.geteuid() + 1)
+        return info
+
+    monkeypatch.setattr(runtime_assets_module.os, "stat", observe)
+    result = verify_runtime_asset_closure(fixture.binding, _contract=fixture.contract)
+    assert result.is_failure
+    assert result.issues[0].code == "BULK_RNASEQ_RUNTIME_ASSET_MODE"
+
+
 def test_runtime_version_probe_is_mandatory_when_composed(tmp_path: Path) -> None:
     fixture = _tiny_assets(tmp_path)
     calls = 0
@@ -983,6 +1034,7 @@ def test_runtime_canary_uses_exact_jdk_and_hard_config_with_poison_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fixture = _tiny_assets(tmp_path)
+    (fixture.jdk_tree / "release-notes").write_text("same version, repackaged")
     verified = verify_runtime_assets(
         fixture.binding,
         _contract=fixture.contract,

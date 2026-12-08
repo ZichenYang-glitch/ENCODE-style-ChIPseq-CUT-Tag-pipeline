@@ -970,6 +970,58 @@ def test_appended_revision_executes_without_a_byte_inventory(
     assert table_count == 1
 
 
+@pytest.mark.parametrize(
+    "operation, target",
+    [
+        (migration_runner.upgrade_database, "head"),
+        (migration_runner.downgrade_database, "base"),
+    ],
+)
+def test_environment_must_run_the_requested_migrations(
+    tmp_path, monkeypatch, operation, target
+):
+    root = _copy_persistence(tmp_path / "package")
+    (root / "alembic/env.py").write_text('"""Migration environment."""\n')
+    monkeypatch.setattr(
+        migration_runner,
+        "admitted_migration_script_location",
+        lambda: admitted_migration_script_location(persistence_root=root),
+    )
+    db = tmp_path / "data.sqlite"
+    with pytest.raises(MigrationAdmissionError) as raised:
+        operation(f"sqlite:///{db}", target)
+    assert raised.value.reason_code == "MIGRATION_EXECUTION_INCOMPLETE"
+    assert not db.exists()
+
+
+def test_environment_must_commit_applied_revision(tmp_path, monkeypatch):
+    root = _copy_persistence(tmp_path / "package")
+    db = tmp_path / "data.sqlite"
+    url = f"sqlite:///{db}"
+    upgrade_database(url, "20260711_01")
+    (root / "alembic/env.py").write_text(
+        "from alembic import context\n"
+        "from sqlalchemy import create_engine\n"
+        "with create_engine(context.config.get_main_option('sqlalchemy.url')).connect() as connection:\n"
+        "    with connection.begin() as transaction:\n"
+        "        context.configure(connection=connection)\n"
+        "        context.run_migrations()\n"
+        "        transaction.rollback()\n"
+    )
+    monkeypatch.setattr(
+        migration_runner,
+        "admitted_migration_script_location",
+        lambda: admitted_migration_script_location(persistence_root=root),
+    )
+    with pytest.raises(MigrationAdmissionError) as raised:
+        migration_runner.upgrade_database(url, "20260711_02")
+    assert raised.value.reason_code == "MIGRATION_EXECUTION_INCOMPLETE"
+    with sqlite3.connect(db) as connection:
+        assert connection.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchall() == [("20260711_01",)]
+
+
 def test_percent_in_snapshot_parent_is_a_legal_private_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -992,8 +1044,19 @@ def test_percent_in_snapshot_parent_is_a_legal_private_path(
     (
         b"\nif True:\n    down_revision = None\n",
         b"\nraise RuntimeError('private runtime import detail')\n",
+        b"\ndel upgrade\n",
+        b"\ndowngrade = None\n",
+        b"\ndef upgrade(required_argument): pass\n",
+        b"\nasync def upgrade(): pass\n",
     ),
-    ids=("metadata-rewrite", "import-failure"),
+    ids=(
+        "metadata-rewrite",
+        "import-failure",
+        "missing-upgrade",
+        "invalid-downgrade",
+        "required-argument",
+        "async-entry",
+    ),
 )
 def test_runtime_revision_failure_is_rejected_before_database_path_mutation(
     tmp_path: Path,

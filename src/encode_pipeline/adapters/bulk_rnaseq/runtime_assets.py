@@ -1202,12 +1202,13 @@ def _verify_jdk(
     )
     tree_fd = _open_directory_at(root_fd, binding.jdk_tree, "jdk")
     try:
-        _check_jdk_tree_types(tree_fd)
+        _verify_jdk_tree(tree_fd)
         parent_fd, name = _open_parent(tree_fd, "bin/java", "jdk")
         try:
             fd, info = _open_regular_entry(parent_fd, name, "jdk")
             try:
-                if not info.st_mode & 0o111 or info.st_mode & 0o022:
+                _require_trusted_mode(info, "jdk")
+                if not info.st_mode & 0o111:
                     raise _AssetFault("jdk", "mode")
             finally:
                 os.close(fd)
@@ -2483,8 +2484,19 @@ def _verify_exact_tree(
     return sorted(verified, key=lambda entry: str(entry["path"]))
 
 
-def _check_jdk_tree_types(tree_fd: int) -> None:
-    """Reject special files and links before any JDK code can be loaded."""
+def _require_trusted_mode(
+    info: os.stat_result, component: str, *, allow_sticky_parent: bool = False
+) -> None:
+    # A sticky ancestor such as /tmp protects a trusted owner's child entry.
+    if info.st_uid not in (0, os.geteuid()) or (
+        info.st_mode & 0o022
+        and not (allow_sticky_parent and info.st_mode & stat.S_ISVTX)
+    ):
+        raise _AssetFault(component, "mode")
+
+
+def _verify_jdk_tree(tree_fd: int) -> None:
+    """Check all directories and loadable files before launching the JDK."""
     entries = 0
     total = 0
 
@@ -2502,6 +2514,7 @@ def _check_jdk_tree_types(tree_fd: int) -> None:
                 finally:
                     os.close(child)
             elif stat.S_ISREG(info.st_mode):
+                _require_trusted_mode(info, "jdk")
                 total += info.st_size
                 if total > 512 * 1024 * 1024:
                     raise _AssetFault("jdk", "bounds")
@@ -2616,9 +2629,13 @@ def _open_root(root: Path) -> int:
         raise _AssetFault("root", "unreadable") from exc
     try:
         for component in root.parts[1:]:
+            _require_trusted_mode(
+                os.fstat(descriptor), "root", allow_sticky_parent=True
+            )
             child = _open_single_directory(descriptor, component, "root")
             os.close(descriptor)
             descriptor = child
+        _require_trusted_mode(os.fstat(descriptor), "root")
         return descriptor
     except Exception:
         os.close(descriptor)
@@ -2646,6 +2663,8 @@ def _open_single_directory(parent_fd: int, name: str, component: str) -> int:
         info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
             raise _AssetFault(component, "file_type")
+        if component == "jdk":
+            _require_trusted_mode(info, component)
         descriptor = os.open(name, flags, dir_fd=parent_fd)
         opened = os.fstat(descriptor)
     except _AssetFault:

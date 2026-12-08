@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from copy import deepcopy
 import csv
+from dataclasses import replace
 from hashlib import sha256
 from importlib import resources
 import io
@@ -16,11 +17,20 @@ import zipfile
 import pytest
 
 import encode_pipeline.deployment.native_contracts as native_module
+from encode_pipeline.adapters.bulk_rnaseq import runtime_assets
 from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import (
     RUNTIME_IDENTITY_FILE,
     RUNTIME_IDENTITY_SHA256,
     VerifiedRuntimeAssets,
 )
+from encode_pipeline.deployment.admission import compatible_resolved_facts
+from encode_pipeline.deployment.bulk_runtime_materializer import (
+    BulkDockerBoundary,
+    IMAGE_EXACT_READY,
+    IMAGE_INVALID,
+    verify_materialized_bulk_runtime,
+)
+from encode_pipeline.deployment.bundle import BundleStore
 from encode_pipeline.deployment.canonical import (
     canonical_identity,
     canonical_json_bytes,
@@ -343,14 +353,23 @@ def test_bulk_native_admission_defaults_to_the_static_runtime_closure() -> None:
     assert resolver._bulk_runtime_verifier is verify_runtime_asset_closure
 
 
-def test_bulk_native_resolver_admits_only_the_committed_runtime_identity(
+_PRE_M1_CONTRACT = (
+    Path(__file__).resolve().parents[1] / "fixtures/bulk-runtime-3.26.0-pre-m1.json"
+)
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["current", "pre-m1"])
+def test_bulk_native_resolver_admits_only_compatible_runtime_identities(
     tmp_path: Path,
+    legacy: bool,
 ) -> None:
     content = (
         resources.files("encode_pipeline.contracts.nfcore_rnaseq")
         .joinpath(RUNTIME_IDENTITY_FILE)
         .read_bytes()
     )
+    if legacy:
+        content = _PRE_M1_CONTRACT.read_bytes()
     root = tmp_path / "bulk-release"
     manifest = _bulk_manifest(root, content)
     runtime_root = root.joinpath(*Path(native_module.BULK_RUNTIME_ROOT_PATH).parts)
@@ -375,6 +394,89 @@ def test_bulk_native_resolver_admits_only_the_committed_runtime_identity(
         resolver.resolve(tampered_root.resolve(), tampered)
     assert caught.value.issue.code == "DEPLOYMENT_CONTRACT_ADMISSION_FAILED"
     assert len(observed_bindings) == 1
+
+
+@pytest.mark.parametrize("failure", [None, "network_isolation", "containers", "jdk"])
+def test_pre_m1_runtime_uses_current_live_admission(tmp_path, monkeypatch, failure):
+    layout = DeploymentLayout.isolated(tmp_path / "host")
+    staged = tmp_path / "staged"
+    manifest = _bulk_manifest(staged, _PRE_M1_CONTRACT.read_bytes())
+    release = layout.component_store(BULK_RNASEQ_RUNTIME) / manifest.identity
+    release.parent.mkdir(parents=True)
+    staged.rename(release)
+    root = release / native_module.BULK_RUNTIME_ROOT_PATH
+    digest = "1" * 64
+    image = runtime_assets.VerifiedContainerAsset(
+        process="test",
+        image="test-image",
+        oci_digest=f"sha256:{digest}",
+        local_asset=root / "image.tar",
+        local_sha256=digest,
+        size_bytes=1,
+        distribution_manifest=root / "image.json",
+        distribution_manifest_sha256=digest,
+        config_digest=f"sha256:{digest}",
+        runtime_image=f"sha256:{digest}",
+        rootfs_diff_ids=(f"sha256:{digest}",),
+    )
+    assets = replace(_verified_bulk_assets(root), containers=(image,))
+    checked = []
+
+    def record(component):
+        def check(*args, **kwargs):
+            checked.append(component)
+            if component == failure:
+                raise runtime_assets._AssetFault(component, "unavailable")
+
+        return check
+
+    def closure(binding, *args, **kwargs):
+        assert binding.root == root
+        return Result.success(assets)
+
+    def observe_image(binding, runtime_image, diff_ids):
+        assert (binding.root, runtime_image, diff_ids) == (
+            root,
+            image.runtime_image,
+            image.rootfs_diff_ids,
+        )
+        checked.append("containers")
+        return IMAGE_INVALID if failure == "containers" else IMAGE_EXACT_READY
+
+    monkeypatch.setattr(
+        BundleStore, "verify_installed", lambda *args, **kwargs: manifest
+    )
+    monkeypatch.setattr(runtime_assets, "_verify_runtime_asset_closure", closure)
+    monkeypatch.setattr(
+        runtime_assets, "_verify_network_isolation_asset", record("network_isolation")
+    )
+    monkeypatch.setattr(runtime_assets, "_verify_runtime_canary", record("jdk"))
+    boundary = BulkDockerBoundary(f"sha256-{digest}", f"sha256-{digest}", 1, 1)
+
+    def verify():
+        return verify_materialized_bulk_runtime(
+            layout,
+            manifest.identity,
+            expected_daemon_uid=1,
+            expected_daemon_gid=1,
+            expected_client_identity=boundary.client_identity,
+            expected_endpoint_identity=boundary.endpoint_identity,
+            _boundary_observer=lambda *_: boundary,
+            _image_state_probe=observe_image,
+        )
+
+    if failure:
+        with pytest.raises(DeploymentError) as caught:
+            verify()
+        assert caught.value.issue.code == (
+            "BULK_RUNTIME_IMAGE_STATE_INVALID"
+            if failure == "containers"
+            else "BULK_RUNTIME_CANARY_INVALID"
+        )
+        assert checked[-1] == failure
+    else:
+        assert verify().image_count == 1
+        assert checked == ["network_isolation", "jdk", "containers"]
 
 
 def test_platform_native_resolver_composes_verified_candidate_facts(
@@ -402,7 +504,7 @@ def test_platform_native_resolver_composes_verified_candidate_facts(
         frontend_identity=f"sha256-{'b' * 64}",
         migration=SimpleNamespace(heads=("head",), graph_bytes=lambda: b"graph"),
         reference_identity=f"sha256-{'c' * 64}",
-        bulk_runtime_identity=f"sha256-{'d' * 64}",
+        bulk_runtime_identity=f"sha256-{RUNTIME_IDENTITY_SHA256}",
     )
     locked = SimpleNamespace(
         identity=identity,
@@ -412,6 +514,20 @@ def test_platform_native_resolver_composes_verified_candidate_facts(
         identity=identity, lock_identity=identity, files=(object(),)
     )
     requested: list[tuple[str, str]] = []
+    resolver = ProductionNativeContractResolver(
+        bulk_runtime_verifier=lambda binding: Result.success(
+            _verified_bulk_assets(binding.root)
+        )
+    )
+    current = resources.files("encode_pipeline.contracts.nfcore_rnaseq").joinpath(
+        RUNTIME_IDENTITY_FILE
+    )
+    bulk_releases = []
+    for document in (_PRE_M1_CONTRACT, current):
+        root = tmp_path / document.name
+        bulk_releases.append(
+            resolver.resolve(root, _bulk_manifest(root, document.read_bytes()))
+        )
 
     def contract_bytes(_root, _manifest, contract, path, *, maximum_bytes):
         assert maximum_bytes > 0
@@ -439,18 +555,23 @@ def test_platform_native_resolver_composes_verified_candidate_facts(
         native_module, "_verify_platform_runtime_records", lambda *_: None
     )
     manifest = SimpleNamespace(component=PLATFORM, identity=identity, files=())
-    resolver = ProductionNativeContractResolver()
-
     resolved = resolver.resolve(tmp_path.resolve(), manifest)
 
     assert resolved.component == PLATFORM
     assert resolved.version == "2.0.0"
     assert resolved.database_heads == ("head",)
     assert resolved.requirements[0].accepted_identities == (
+        f"sha256-{sha256(_PRE_M1_CONTRACT.read_bytes()).hexdigest()}",
         facts.bulk_runtime_identity,
     )
     assert len(requested) == 6
 
+    for bulk in bulk_releases:
+        assert compatible_resolved_facts((resolved, bulk))
+
+    facts.bulk_runtime_identity = f"sha256-{'d' * 64}"
+    future = resolver.resolve(tmp_path.resolve(), manifest)
+    assert future.requirements[0].accepted_identities == (facts.bulk_runtime_identity,)
     locked.wheels = ()
     with pytest.raises(DeploymentError) as caught:
         resolver.resolve(tmp_path.resolve(), manifest)

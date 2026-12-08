@@ -88,6 +88,15 @@ PLATFORM_REFERENCES_CONTRACT = "helixweave.platform.reference-compatibility"
 ENCODE_RUNTIME_CONTRACT = "helixweave.runtime.encode"
 BULK_RUNTIME_CONTRACT = "helixweave.runtime.bulk-rnaseq"
 
+# The M1 transition changed only the retired host/JDK byte pins. A new
+# platform can keep the installed Bulk bundle active while upgrading itself.
+_PRE_M1_BULK_CONTRACT = (
+    "sha256-4c2f9c99bfe07141db39c0974d652bf006a5d596351e11caacf426da62699f9e"
+)
+_M1_BULK_CONTRACT = (
+    "sha256-62cf06b9612239cd799bb458135194206b3a76ca0209fb9dd6ad56e35ac3bcee"
+)
+
 PLATFORM_METADATA_PATH = "payload/contracts/platform/distribution.METADATA"
 PLATFORM_WHEEL_PATH = "payload/contracts/platform/helixweave.whl"
 PLATFORM_FRONTEND_PATH = "payload/contracts/platform/frontend-asset-manifest.json"
@@ -488,6 +497,12 @@ class VerifiedPlatformWheel:
 BulkRuntimeVerifier = Callable[[RuntimeAssetBinding], object]
 
 
+def _compatible_bulk_contracts(required: str) -> tuple[str, ...]:
+    if required == _M1_BULK_CONTRACT:
+        return (_PRE_M1_BULK_CONTRACT, _M1_BULK_CONTRACT)
+    return (required,)
+
+
 class ProductionNativeContractResolver:
     """Resolve the finite component set from candidate-owned native bytes."""
 
@@ -649,7 +664,7 @@ class ProductionNativeContractResolver:
             requirements=(
                 ContractRequirement(
                     BULK_RUNTIME_CONTRACT,
-                    (facts.bulk_runtime_identity,),
+                    _compatible_bulk_contracts(facts.bulk_runtime_identity),
                 ),
             ),
             database_heads=facts.migration.heads,
@@ -778,7 +793,10 @@ class ProductionNativeContractResolver:
             BULK_RUNTIME_IDENTITY_PATH,
             maximum_bytes=_MAX_CONTRACT_BYTES,
         )
-        if hashlib.sha256(runtime_identity).hexdigest() != RUNTIME_IDENTITY_SHA256:
+        provided = _raw_identity(runtime_identity)
+        if provided not in _compatible_bulk_contracts(
+            f"sha256-{RUNTIME_IDENTITY_SHA256}"
+        ):
             raise _NativeContractFault
         document = _strict_json(runtime_identity)
         source = document.get("source") if isinstance(document, dict) else None
@@ -809,11 +827,7 @@ class ProductionNativeContractResolver:
             component=BULK_RNASEQ_RUNTIME,
             deployment_identity=manifest.identity,
             version=version,
-            contracts=(
-                ContractIdentity(
-                    BULK_RUNTIME_CONTRACT, _raw_identity(runtime_identity)
-                ),
-            ),
+            contracts=(ContractIdentity(BULK_RUNTIME_CONTRACT, provided),),
         )
 
 
