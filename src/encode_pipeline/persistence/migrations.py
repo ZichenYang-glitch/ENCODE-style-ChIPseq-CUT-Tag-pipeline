@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from encode_pipeline.persistence.migration_admission import (
     MigrationAdmissionError,
     VerifiedMigrationExecutionInventory,
+    VerifiedMigrationSource,
     admitted_migration_script_location,
 )
 
@@ -63,9 +65,30 @@ def _validated_script_directory(
 ) -> Any:
     """Return the exact Alembic graph validated before database path effects."""
     try:
-        from alembic.script import ScriptDirectory
+        from alembic.script import Script, ScriptDirectory
 
-        scripts = ScriptDirectory.from_config(config)
+        directory = Path(config.get_main_option("script_location"))
+
+        def load(source: VerifiedMigrationSource) -> ModuleType:
+            path = directory.parent / source.path
+            module = ModuleType(path.stem)
+            module.__file__ = str(path)
+            exec(
+                compile(source.content, str(path), "exec", dont_inherit=True),
+                module.__dict__,
+            )
+            return module
+
+        class CapturedScriptDirectory(ScriptDirectory):
+            def _load_revisions(self):
+                for item in inventory.revisions:
+                    module = load(item.source)
+                    yield Script(module, module.revision, module.__file__)
+
+            def run_env(self):
+                load(inventory.environment)
+
+        scripts = CapturedScriptDirectory(directory)
         observed_heads = tuple(sorted(scripts.get_heads()))
         observed_bases = tuple(sorted(scripts.get_bases()))
         observed_revisions: dict[

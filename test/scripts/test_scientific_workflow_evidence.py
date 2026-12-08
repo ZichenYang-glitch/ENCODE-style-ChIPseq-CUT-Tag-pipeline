@@ -31,11 +31,11 @@ def test_repository_ledger_passes():
     assert checker.main() == 0
 
 
-def test_missing_current_manifest_citation_fails():
+def test_missing_current_record_citation_fails():
     ledger = LEDGER.read_text(encoding="utf-8")
-    broken = ledger.replace("current-manifest-file: ", "dropped-manifest-file: ", 1)
+    broken = ledger.replace("current-record-sha256: ", "dropped-manifest-file: ", 1)
     failures, _summary = checker.evaluate(checker.ROOT, broken)
-    assert "ledger is missing current-manifest-file" in failures
+    assert "ledger is missing current-record-sha256" in failures
     assert checker.main(broken) == 1
 
 

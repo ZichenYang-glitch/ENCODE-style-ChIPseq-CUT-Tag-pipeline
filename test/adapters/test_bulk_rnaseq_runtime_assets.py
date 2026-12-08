@@ -33,21 +33,15 @@ from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import (
     CONTAINER_PROCESS_UNIVERSE_COUNT,
     CONTAINER_RESERVED_DEFAULT_DENY_LABEL,
     DOCKER_REQUIRED_RUN_OPTIONS,
-    JAVA_EXECUTABLE_SHA256,
     JDK_ARCHITECTURE,
     JDK_ARCHIVE_SHA256,
     JDK_RUNTIME_VERSION,
-    JDK_TREE_FILE_COUNT,
-    JDK_TREE_SHA256,
     JDK_VENDOR,
     JDK_VERSION,
     NEXTFLOW_OFFLINE_ENV,
-    NETWORK_ISOLATION_EXECUTABLE_SHA256,
-    NETWORK_ISOLATION_EXECUTABLE_SIZE_BYTES,
     NETWORK_ISOLATION_REQUIRED_ARGS,
     NETWORK_ISOLATION_TOOL,
     NETWORK_ISOLATION_VERSION,
-    NETWORK_ISOLATION_VERSION_OUTPUT_SHA256,
     NFCORE_RNASEQ_COMMIT,
     NF_SCHEMA_ARCHIVE_SHA256,
     NF_SCHEMA_VERSION,
@@ -351,16 +345,6 @@ def _tiny_assets(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
         path.chmod(0o755 if relative == "bin/java" else 0o644)
-    jdk_entries = [
-        {
-            "path": relative,
-            "size_bytes": len(content),
-            "sha256": _sha256(content),
-            "executable": relative == "bin/java",
-        }
-        for relative, content in sorted(jdk_files.items())
-    ]
-
     plugin_file = b"synthetic plugin bytecode"
     archive_buffer = io.BytesIO()
     with zipfile.ZipFile(archive_buffer, "w") as package:
@@ -470,12 +454,7 @@ def _tiny_assets(
         "jdk": {
             "archive_size_bytes": len(jdk_archive_content),
             "archive_sha256": _sha256(jdk_archive_content),
-            "tree_file_count": len(jdk_entries),
-            "tree_size_bytes": sum(len(content) for content in jdk_files.values()),
-            "tree_sha256": _canonical_sha256(jdk_entries),
             "java_relative_path": "bin/java",
-            "java_size_bytes": len(jdk_files["bin/java"]),
-            "java_sha256": _sha256(jdk_files["bin/java"]),
             "license_file": "LICENSE",
             "license_file_sha256": _sha256(jdk_files["LICENSE"]),
             "assembly_exception_file": "ASSEMBLY_EXCEPTION",
@@ -594,11 +573,7 @@ def test_committed_runtime_contracts_are_immutable_and_offline() -> None:
     assert jdk["archive_url"].startswith(
         "https://github.com/corretto/corretto-21/releases/download/21.0.7.6.1/"
     )
-    assert jdk["tree_file_count"] == JDK_TREE_FILE_COUNT == 457
-    assert jdk["tree_size_bytes"] == 362_486_940
-    assert jdk["tree_sha256"] == JDK_TREE_SHA256
-    assert jdk["java_size_bytes"] == 12_944
-    assert jdk["java_sha256"] == JAVA_EXECUTABLE_SHA256
+    assert {"tree_file_count", "tree_sha256", "java_sha256"}.isdisjoint(jdk)
     assert jdk["license"] == "GPL-2.0-only WITH Classpath-exception-2.0"
     assert jdk["license_url"].endswith("/blob/21.0.7.6.1/LICENSE")
     plugin = contract.identity["plugins"][0]
@@ -701,20 +676,10 @@ def test_committed_runtime_contracts_are_immutable_and_offline() -> None:
         "tool": NETWORK_ISOLATION_TOOL,
         "version": NETWORK_ISOLATION_VERSION,
         "default_absolute_path": "/usr/bin/unshare",
-        "size_bytes": NETWORK_ISOLATION_EXECUTABLE_SIZE_BYTES,
-        "sha256": NETWORK_ISOLATION_EXECUTABLE_SHA256,
-        "version_output_sha256": NETWORK_ISOLATION_VERSION_OUTPUT_SHA256,
         "required_args": list(NETWORK_ISOLATION_REQUIRED_ARGS),
     }
     assert NETWORK_ISOLATION_TOOL == "util-linux unshare"
     assert NETWORK_ISOLATION_VERSION == "2.39.3"
-    assert NETWORK_ISOLATION_EXECUTABLE_SIZE_BYTES == 43_624
-    assert NETWORK_ISOLATION_EXECUTABLE_SHA256 == (
-        "a23c8863860669003dc4660039fe642f5795c8c2195898ebc5d01afa1ac3d11c"
-    )
-    assert NETWORK_ISOLATION_VERSION_OUTPUT_SHA256 == (
-        "85b9aead4ac4d08a7d4023aaa2700ca2a14400c4490f12150c8b55d1adf854fc"
-    )
     assert NETWORK_ISOLATION_REQUIRED_ARGS == (
         "--user",
         "--map-current-user",
@@ -729,9 +694,6 @@ def test_committed_runtime_contracts_are_immutable_and_offline() -> None:
         ("tool", "host unshare"),
         ("version", "2.40.0"),
         ("default_absolute_path", "/usr/local/bin/unshare"),
-        ("size_bytes", 43_625),
-        ("sha256", "0" * 64),
-        ("version_output_sha256", "0" * 64),
         ("required_args", ["--net", "--"]),
     ],
 )
@@ -760,7 +722,6 @@ def test_committed_contract_records_real_scale_admission_cost() -> None:
     plugin_files = contract.identity["plugins"][0]["tree_file_count"]
 
     assert SOURCE_FILE_COUNT == 829
-    assert JDK_TREE_FILE_COUNT == 457
     assert plugin_files == 106
     assert len(unique_images) == 34
     # One heavyweight admission performs these top-level content passes:
@@ -770,13 +731,13 @@ def test_committed_contract_records_real_scale_admission_cost() -> None:
         SOURCE_FILE_COUNT
         + 1
         + 1
-        + JDK_TREE_FILE_COUNT
         + 2
+        + 2  # JDK license files
         + plugin_files
         + 1
         + len(unique_images) * 3
     )
-    assert maximum_top_level_content_passes == 1_499
+    assert maximum_top_level_content_passes == 1_044
     assert 4 * len(unique_images) == 136  # old preflight archive hash passes
     assert 3 * len(unique_images) == 102  # old worker archive hash passes
 
@@ -801,7 +762,6 @@ def test_embedded_contract_rejects_tampered_default_config_container_alias() -> 
         ("vendor", "host-openjdk"),
         ("version", "21.0.8"),
         ("architecture", "aarch64"),
-        ("java_sha256", "0" * 64),
         ("java_version_output_sha256", "0" * 64),
     ],
 )
@@ -917,7 +877,9 @@ def test_production_shape_static_closure_executes_no_subprocess(
 
     assert result.is_success
     assert result.value is not None
-    assert result.value.network_isolation_executable_sha256 == _sha256(content)
+    assert result.value.network_isolation_version == NETWORK_ISOLATION_VERSION
+    executable.write_bytes(b"rebuilt util-linux launcher")
+    assert verify_runtime_asset_closure(binding).is_success
 
 
 def test_runtime_canary_seam_never_contacts_docker(
@@ -949,7 +911,7 @@ def test_runtime_canary_seam_never_contacts_docker(
 
 @pytest.mark.parametrize(
     "mutation",
-    ["missing", "archive", "extra", "symlink", "fifo", "java_mode"],
+    ["missing", "archive", "symlink", "linked_library", "fifo", "java_mode"],
 )
 def test_jdk_archive_tree_and_java_identity_fail_closed(
     tmp_path: Path,
@@ -960,8 +922,8 @@ def test_jdk_archive_tree_and_java_identity_fail_closed(
         fixture.jdk_archive.unlink()
     elif mutation == "archive":
         fixture.jdk_archive.write_bytes(b"replaced archive")
-    elif mutation == "extra":
-        fixture.jdk_tree.joinpath("unexpected").write_bytes(b"extra")
+    elif mutation == "linked_library":
+        (fixture.jdk_tree / "lib").symlink_to(tmp_path, target_is_directory=True)
     elif mutation == "symlink":
         fixture.java_executable.unlink()
         fixture.java_executable.symlink_to("/bin/false")
@@ -979,6 +941,15 @@ def test_jdk_archive_tree_and_java_identity_fail_closed(
 
     assert result.is_failure
     assert any(issue.context == {"component": "jdk"} for issue in result.issues)
+
+
+def test_rebuilt_java_and_extra_jdk_file_pass_static_admission(tmp_path):
+    fixture = _tiny_assets(tmp_path)
+    fixture.java_executable.write_bytes(b"rebuilt Java launcher")
+    (fixture.jdk_tree / "release-notes").write_text("packaging change")
+    assert verify_runtime_asset_closure(
+        fixture.binding, _contract=fixture.contract
+    ).is_success
 
 
 def test_runtime_version_probe_is_mandatory_when_composed(tmp_path: Path) -> None:
@@ -1120,7 +1091,7 @@ def test_runtime_canary_uses_exact_jdk_and_hard_config_with_poison_sources(
     assert config_call["shell"] is False
 
 
-def test_network_isolation_asset_verifies_exact_binary_and_version(
+def test_network_isolation_requires_trusted_launcher_version_and_separate_namespace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1134,34 +1105,43 @@ def test_network_isolation_asset_verifies_exact_binary_and_version(
         root=(tmp_path / "runtime").resolve(),
         network_isolation_executable=executable.resolve(),
     )
+    with pytest.raises(runtime_assets_module._AssetFault, match="file_type"):
+        runtime_assets_module._verify_network_isolation_asset(binding, {})
+    # Exercise the version and namespace probes using the system-owned launcher.
+    binding = replace(binding, network_isolation_executable=Path("/usr/bin/unshare"))
+    executable = binding.network_isolation_executable
     identity = {
         "host_network_isolation": {
-            "size_bytes": len(content),
-            "sha256": _sha256(content),
-            "version_output_sha256": _sha256(version_output),
+            "version": "synthetic",
         }
     }
+    namespace = b"net:[1]"
     calls: list[tuple[tuple[str, ...], dict[str, object]]] = []
 
     def run(argv, **kwargs):
         calls.append((tuple(argv), kwargs))
-        return SimpleNamespace(returncode=0, stdout=version_output)
+        output = version_output if argv[-1] == "--version" else namespace
+        return SimpleNamespace(returncode=0, stdout=output)
 
     monkeypatch.setattr(runtime_assets_module.subprocess, "run", run)
 
-    result = runtime_assets_module._verify_network_isolation_asset(binding, identity)
+    runtime_assets_module._verify_network_isolation_asset(binding, identity)
 
-    assert result == (_sha256(content), _sha256(version_output))
+    assert calls[1][0] == (
+        str(executable),
+        *NETWORK_ISOLATION_REQUIRED_ARGS,
+        "/usr/bin/readlink",
+        "/proc/self/ns/net",
+    )
     assert calls[0][0] == (str(executable), "--version")
     assert calls[0][1]["shell"] is False
     assert calls[0][1]["env"] == {"HOME": "/", "LANG": "C", "LC_ALL": "C"}
 
-    executable.write_bytes(b"S" + content[1:])
-    with pytest.raises(runtime_assets_module._AssetFault) as byte_drift:
+    namespace = os.readlink("/proc/self/ns/net").encode()
+    with pytest.raises(runtime_assets_module._AssetFault) as unchanged_namespace:
         runtime_assets_module._verify_network_isolation_asset(binding, identity)
-    assert byte_drift.value.reason == "identity"
+    assert unchanged_namespace.value.reason == "unavailable"
 
-    executable.write_bytes(content)
     monkeypatch.setattr(
         runtime_assets_module.subprocess,
         "run",
@@ -1196,7 +1176,7 @@ def test_network_isolation_asset_rejects_unsafe_file_metadata(
     elif mutation == "hardlink":
         os.link(executable, executable.with_name("second-link"))
     elif mutation == "size":
-        executable.write_bytes(content + b"!")
+        executable.write_bytes(b"")
     elif mutation == "non_executable":
         executable.chmod(0o644)
     elif mutation == "writable":
@@ -1225,16 +1205,8 @@ def test_network_isolation_asset_rejects_unsafe_file_metadata(
         root=(tmp_path / "runtime").resolve(),
         network_isolation_executable=executable.absolute(),
     )
-    identity = {
-        "host_network_isolation": {
-            "size_bytes": len(content),
-            "sha256": _sha256(content),
-            "version_output_sha256": "f" * 64,
-        }
-    }
-
     with pytest.raises(runtime_assets_module._AssetFault) as raised:
-        runtime_assets_module._verify_network_isolation_bytes(binding, identity)
+        runtime_assets_module._verify_network_isolation_file(binding)
 
     assert raised.value.component == "network_isolation"
     assert raised.value.reason == "file_type"

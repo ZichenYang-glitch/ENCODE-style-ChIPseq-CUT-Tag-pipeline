@@ -245,9 +245,6 @@ def bulk_rnaseq_qualifications():
 
     return {
         "implementation_qualification": ExecutionImplementationQualification(
-            manifest_sha256="1" * 64,
-            aggregate_sha256="2" * 64,
-            file_count=1,
             persistence_contract_version="1.0.0",
             persistence_contract_sha256="3" * 64,
         ),

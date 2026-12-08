@@ -14,9 +14,6 @@ from typing import Any
 
 from encode_pipeline.adapters.bulk_rnaseq.authoring import SCHEMA_VERSION
 from encode_pipeline.adapters.bulk_rnaseq.execution_identity import (
-    EXECUTION_IMPLEMENTATION_MANIFEST_FILE,
-    EXECUTION_IMPLEMENTATION_SCHEMA_VERSION,
-    EXECUTION_IMPLEMENTATION_SCHEME,
     EXECUTION_PERSISTENCE_CONTRACT_PATH,
     ExecutionImplementationQualification,
     VerifiedExecutionImplementation,
@@ -59,20 +56,15 @@ from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import (
     CONTAINER_PROCESS_UNIVERSE_COUNT,
     CONTAINER_RESERVED_DEFAULT_DENY_LABEL,
     DOCKER_REQUIRED_RUN_OPTIONS,
-    JAVA_EXECUTABLE_SHA256,
     JAVA_VERSION_OUTPUT_SHA256,
     JDK_ARCHITECTURE,
     JDK_ARCHIVE_SHA256,
     JDK_RUNTIME_VERSION,
-    JDK_TREE_FILE_COUNT,
-    JDK_TREE_SHA256,
     JDK_VENDOR,
     JDK_VERSION,
-    NETWORK_ISOLATION_EXECUTABLE_SHA256,
     NETWORK_ISOLATION_REQUIRED_ARGS,
     NETWORK_ISOLATION_TOOL,
     NETWORK_ISOLATION_VERSION,
-    NETWORK_ISOLATION_VERSION_OUTPUT_SHA256,
     NEXTFLOW_SHA256,
     NEXTFLOW_VERSION,
     NF_SCHEMA_ARCHIVE_SHA256,
@@ -275,12 +267,6 @@ def _qualification_payload(
             ),
         },
         "execution_implementation": {
-            "manifest_file": EXECUTION_IMPLEMENTATION_MANIFEST_FILE,
-            "schema_version": EXECUTION_IMPLEMENTATION_SCHEMA_VERSION,
-            "scheme": EXECUTION_IMPLEMENTATION_SCHEME,
-            "manifest_sha256": implementation.manifest_sha256,
-            "aggregate_sha256": implementation.aggregate_sha256,
-            "file_count": len(implementation.files),
             "persistence_contract": {
                 "path": EXECUTION_PERSISTENCE_CONTRACT_PATH,
                 "id": contract.contract_id,
@@ -323,9 +309,6 @@ def _qualification_payload(
                 "runtime_version": JDK_RUNTIME_VERSION,
                 "architecture": JDK_ARCHITECTURE,
                 "archive_sha256": JDK_ARCHIVE_SHA256,
-                "tree_sha256": JDK_TREE_SHA256,
-                "tree_file_count": JDK_TREE_FILE_COUNT,
-                "java_sha256": JAVA_EXECUTABLE_SHA256,
                 "java_version_output_sha256": JAVA_VERSION_OUTPUT_SHA256,
             },
             "plugin": {
@@ -362,8 +345,6 @@ def _qualification_payload(
             "network_isolation": {
                 "tool": NETWORK_ISOLATION_TOOL,
                 "version": NETWORK_ISOLATION_VERSION,
-                "executable_sha256": NETWORK_ISOLATION_EXECUTABLE_SHA256,
-                "version_output_sha256": NETWORK_ISOLATION_VERSION_OUTPUT_SHA256,
                 "required_args": list(NETWORK_ISOLATION_REQUIRED_ARGS),
             },
         },

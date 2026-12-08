@@ -388,7 +388,7 @@ def test_real_results_snapshot_bundle_http_download(
                 "cookie_name": app.state.auth_cookie_policy.session_cookie.name,
                 "session_token": app.state.test_auth_tokens[0],
                 "artifact_sha256": observed["artifact_sha256"],
-                "implementation_sha256": complete["identity"]["sha256"],
+                "adapter_version": complete["identity"]["adapter_version"],
             },
             indent=2,
         )

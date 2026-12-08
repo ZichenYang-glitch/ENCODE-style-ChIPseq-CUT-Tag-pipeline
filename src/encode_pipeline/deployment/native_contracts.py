@@ -30,7 +30,6 @@ import zipfile
 
 from encode_pipeline.adapters import EncodeStyleWorkflowAdapter
 from encode_pipeline.adapters.bulk_rnaseq.execution_identity import (
-    EXECUTION_IMPLEMENTATION_MANIFEST_FILE,
     verify_execution_implementation,
 )
 from encode_pipeline.adapters.bulk_rnaseq.qualification import (
@@ -73,10 +72,7 @@ from encode_pipeline.deployment.platform_runtime import (
 )
 from encode_pipeline.frontend_assets import parse_manifest_bytes
 from encode_pipeline.persistence.migration_admission import (
-    MIGRATION_EXECUTION_INVENTORY_FILE,
-    MigrationInventoryTrustAnchor,
     VerifiedMigrationExecutionInventory,
-    migration_inventory_trust_anchor_from_source,
     verify_migration_execution_inventory,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
@@ -95,9 +91,7 @@ BULK_RUNTIME_CONTRACT = "helixweave.runtime.bulk-rnaseq"
 PLATFORM_METADATA_PATH = "payload/contracts/platform/distribution.METADATA"
 PLATFORM_WHEEL_PATH = "payload/contracts/platform/helixweave.whl"
 PLATFORM_FRONTEND_PATH = "payload/contracts/platform/frontend-asset-manifest.json"
-PLATFORM_MIGRATIONS_PATH = (
-    "payload/contracts/platform/migration-execution-inventory-1.0.0.json"
-)
+PLATFORM_MIGRATIONS_PATH = "payload/contracts/platform/migration-revision-graph-v1.json"
 PLATFORM_ENCODE_REFERENCES_PATH = "payload/contracts/platform/encode_references.py"
 PLATFORM_BULK_REFERENCES_PATH = "payload/contracts/platform/bulk_reference_profiles.py"
 ENCODE_RUNTIME_ROOT_PATH = "payload/contracts/encode-runtime"
@@ -110,20 +104,11 @@ BULK_RUNTIME_ROOT_PATH = "payload/runtime"
 BULK_RUNTIME_IDENTITY_PATH = f"payload/contracts/bulk-rnaseq/{RUNTIME_IDENTITY_FILE}"
 
 PLATFORM_WHEEL_MEMBER_FRONTEND = "encode_pipeline/frontend_assets/asset-manifest.json"
-PLATFORM_WHEEL_MEMBER_MIGRATIONS = (
-    f"encode_pipeline/persistence/{MIGRATION_EXECUTION_INVENTORY_FILE}"
-)
-PLATFORM_WHEEL_MEMBER_MIGRATION_ADMISSION = (
-    "encode_pipeline/persistence/migration_admission.py"
-)
 PLATFORM_WHEEL_MEMBER_ENCODE_REFERENCES = (
     "encode_pipeline/adapters/encode_references.py"
 )
 PLATFORM_WHEEL_MEMBER_BULK_REFERENCES = (
     "encode_pipeline/adapters/bulk_rnaseq/reference_profiles.py"
-)
-PLATFORM_WHEEL_MEMBER_IMPLEMENTATION = (
-    f"encode_pipeline/contracts/nfcore_rnaseq/{EXECUTION_IMPLEMENTATION_MANIFEST_FILE}"
 )
 PLATFORM_WHEEL_MEMBER_QUALIFICATION = (
     f"encode_pipeline/contracts/nfcore_rnaseq/{DEFAULT_EXECUTION_QUALIFICATION_FILE}"
@@ -852,7 +837,7 @@ class InventoryDatabaseSchemaObserver:
         inventory = verify_migration_execution_inventory()
         heads, database_identity = _observe_live_database(self._layout.database)
         return DatabaseSchemaObservation.create(
-            provider_identity=f"sha256-{inventory.contract_sha256}",
+            provider_identity=_raw_identity(inventory.graph_bytes()),
             state_identity=state.identity,
             database_identity=database_identity,
             heads=heads,
@@ -885,19 +870,6 @@ def verify_platform_wheel(wheel: bytes) -> VerifiedPlatformWheel:
             PLATFORM_WHEEL_MEMBER_FRONTEND,
             _MAX_CONTRACT_BYTES,
         )
-        migrations = _zip_bytes(
-            archive,
-            PLATFORM_WHEEL_MEMBER_MIGRATIONS,
-            _MAX_CONTRACT_BYTES,
-        )
-        migration_admission = _zip_bytes(
-            archive,
-            PLATFORM_WHEEL_MEMBER_MIGRATION_ADMISSION,
-            _MAX_CONTRACT_BYTES,
-        )
-        migration_trust_anchor = migration_inventory_trust_anchor_from_source(
-            migration_admission
-        )
         encode_references = _zip_bytes(
             archive,
             PLATFORM_WHEEL_MEMBER_ENCODE_REFERENCES,
@@ -908,11 +880,6 @@ def verify_platform_wheel(wheel: bytes) -> VerifiedPlatformWheel:
             PLATFORM_WHEEL_MEMBER_BULK_REFERENCES,
             _MAX_CONTRACT_BYTES,
         )
-        implementation_manifest = _zip_bytes(
-            archive,
-            PLATFORM_WHEEL_MEMBER_IMPLEMENTATION,
-            _MAX_CONTRACT_BYTES,
-        )
         qualification_content = _zip_bytes(
             archive,
             PLATFORM_WHEEL_MEMBER_QUALIFICATION,
@@ -920,7 +887,6 @@ def verify_platform_wheel(wheel: bytes) -> VerifiedPlatformWheel:
         )
         package_root = zipfile.Path(archive, at="encode_pipeline/")
         implementation = verify_execution_implementation(
-            manifest_bytes=implementation_manifest,
             package_root=package_root,
         )
         if implementation.is_failure:
@@ -945,11 +911,8 @@ def verify_platform_wheel(wheel: bytes) -> VerifiedPlatformWheel:
             or re.fullmatch(r"[0-9a-f]{64}", runtime_sha256) is None
         ):
             raise _NativeContractFault
-        migration = _verify_wheel_migrations(
-            archive,
-            migrations,
-            trust_anchor=migration_trust_anchor,
-        )
+        migration = _verify_wheel_migrations(archive)
+        migrations = migration.graph_bytes()
     frontend_manifest = parse_manifest_bytes(frontend)
     reference_identity = _reference_compatibility_identity(
         encode_references,
@@ -971,9 +934,6 @@ def verify_platform_wheel(wheel: bytes) -> VerifiedPlatformWheel:
 
 def _verify_wheel_migrations(
     archive: zipfile.ZipFile,
-    inventory: bytes,
-    *,
-    trust_anchor: MigrationInventoryTrustAnchor,
 ) -> VerifiedMigrationExecutionInventory:
     prefix = "encode_pipeline/persistence/"
     with tempfile.TemporaryDirectory(prefix="helixweave-wheel-migrations-") as value:
@@ -982,9 +942,7 @@ def _verify_wheel_migrations(
             if member.is_dir() or not member.filename.startswith(prefix):
                 continue
             relative = member.filename.removeprefix(prefix)
-            if relative == MIGRATION_EXECUTION_INVENTORY_FILE or relative.startswith(
-                "alembic/"
-            ):
+            if relative.startswith("alembic/") and relative.endswith(".py"):
                 target = root.joinpath(*PurePosixPath(relative).parts)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(
@@ -997,8 +955,6 @@ def _verify_wheel_migrations(
                 )
         return verify_migration_execution_inventory(
             persistence_root=root,
-            inventory_bytes=inventory,
-            trust_anchor=trust_anchor,
         )
 
 

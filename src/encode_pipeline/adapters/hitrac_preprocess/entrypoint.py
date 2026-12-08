@@ -87,7 +87,7 @@ def main():
             timeout=runtime.timeout,
             cancelled=cancelled.is_set,
             expected_input_identity=expected,
-            expected_implementation_sha256=request["identity"]["implementation"],
+            expected_implementation_version=request["identity"]["implementation"],
         )
     except (OSError, ValueError, TypeError, KeyError):
         pass

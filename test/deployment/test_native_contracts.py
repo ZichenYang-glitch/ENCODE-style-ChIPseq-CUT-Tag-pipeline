@@ -47,9 +47,6 @@ from encode_pipeline.deployment.native_contracts import (
 )
 from encode_pipeline.persistence.migration_admission import (
     MigrationAdmissionError,
-    MigrationInventoryTrustAnchor,
-    build_migration_execution_inventory,
-    canonical_migration_execution_inventory_bytes,
     verify_migration_execution_inventory,
 )
 from encode_pipeline.platform.results import Result
@@ -144,8 +141,6 @@ def _verified_bulk_assets(root: Path) -> VerifiedRuntimeAssets:
         runtime_identity_sha256=RUNTIME_IDENTITY_SHA256,
         nextflow_sha256="2" * 64,
         jdk_archive_sha256="3" * 64,
-        jdk_tree_sha256="4" * 64,
-        java_executable_sha256="5" * 64,
         plugin_archive_sha256="6" * 64,
         plugin_tree_sha256="7" * 64,
         container_inventory_sha256="8" * 64,
@@ -405,7 +400,7 @@ def test_platform_native_resolver_composes_verified_candidate_facts(
         encode_reference_source=payload[native_module.PLATFORM_ENCODE_REFERENCES_PATH],
         bulk_reference_source=payload[native_module.PLATFORM_BULK_REFERENCES_PATH],
         frontend_identity=f"sha256-{'b' * 64}",
-        migration=SimpleNamespace(heads=("head",)),
+        migration=SimpleNamespace(heads=("head",), graph_bytes=lambda: b"graph"),
         reference_identity=f"sha256-{'c' * 64}",
         bulk_runtime_identity=f"sha256-{'d' * 64}",
     )
@@ -500,7 +495,10 @@ def test_database_observer_uses_the_verified_native_migration_inventory(
 
     observation = InventoryDatabaseSchemaObserver(layout).observe(state)
 
-    assert observation.provider_identity == f"sha256-{inventory.contract_sha256}"
+    assert (
+        observation.provider_identity
+        == f"sha256-{sha256(inventory.graph_bytes()).hexdigest()}"
+    )
     assert observation.state_identity == state.identity
     assert observation.heads == inventory.heads
     assert observation.database_identity.startswith("sha256-")
@@ -529,15 +527,12 @@ def _platform_wheel_members() -> dict[str, bytes]:
             b"Name: helixweave\nVersion: 2.0.0\n\n"
         ),
         native_module.PLATFORM_WHEEL_MEMBER_FRONTEND: b"frontend\n",
-        native_module.PLATFORM_WHEEL_MEMBER_MIGRATIONS: b'{"migrations":true}\n',
-        native_module.PLATFORM_WHEEL_MEMBER_MIGRATION_ADMISSION: b"anchor source\n",
         native_module.PLATFORM_WHEEL_MEMBER_ENCODE_REFERENCES: (
             b'ENCODE_REFERENCE_BINDING_CONTRACT = "1.0.0"\n'
         ),
         native_module.PLATFORM_WHEEL_MEMBER_BULK_REFERENCES: (
             b'BULK_RNASEQ_REFERENCE_BINDING_CONTRACT = "1.0.0"\n'
         ),
-        native_module.PLATFORM_WHEEL_MEMBER_IMPLEMENTATION: b"{}\n",
         native_module.PLATFORM_WHEEL_MEMBER_QUALIFICATION: (
             b'{"runtime":{"identity_sha256":"' + b"a" * 64 + b'"}}\n'
         ),
@@ -672,16 +667,12 @@ def test_platform_wheel_rejects_semantically_invalid_native_contracts(
             b'ENCODE_REFERENCE_BINDING_CONTRACT = str("1.0.0")\n'
         )
 
-    anchor = MigrationInventoryTrustAnchor(123, "b" * 64)
-    monkeypatch.setattr(
-        native_module,
-        "migration_inventory_trust_anchor_from_source",
-        lambda _content: anchor,
-    )
     monkeypatch.setattr(
         native_module,
         "_verify_wheel_migrations",
-        lambda *_args, **_kwargs: SimpleNamespace(heads=("head",)),
+        lambda *_args, **_kwargs: SimpleNamespace(
+            heads=("head",), graph_bytes=lambda: b"graph"
+        ),
     )
     monkeypatch.setattr(
         native_module,
@@ -706,53 +697,10 @@ def test_platform_wheel_rejects_semantically_invalid_native_contracts(
         native_module.verify_platform_wheel(_wheel_bytes(members))
 
 
-def test_platform_wheel_uses_its_record_owned_migration_trust_anchor(
-    monkeypatch,
-) -> None:
-    admission = b"candidate migration admission source\n"
-    inventory = b'{"candidate":"migration inventory"}\n'
-    members = {
-        "helixweave-2.0.0.dist-info/METADATA": (
-            b"Name: helixweave\nVersion: 2.0.0\n\n"
-        ),
-        native_module.PLATFORM_WHEEL_MEMBER_FRONTEND: b"frontend\n",
-        native_module.PLATFORM_WHEEL_MEMBER_MIGRATIONS: inventory,
-        native_module.PLATFORM_WHEEL_MEMBER_MIGRATION_ADMISSION: admission,
-        native_module.PLATFORM_WHEEL_MEMBER_ENCODE_REFERENCES: (
-            b'ENCODE_REFERENCE_BINDING_CONTRACT = "1.0.0"\n'
-        ),
-        native_module.PLATFORM_WHEEL_MEMBER_BULK_REFERENCES: (
-            b'BULK_RNASEQ_REFERENCE_BINDING_CONTRACT = "1.0.0"\n'
-        ),
-        native_module.PLATFORM_WHEEL_MEMBER_IMPLEMENTATION: b"{}\n",
-        native_module.PLATFORM_WHEEL_MEMBER_QUALIFICATION: (
-            b'{"runtime":{"identity_sha256":"' + b"a" * 64 + b'"}}\n'
-        ),
-    }
-    anchor = MigrationInventoryTrustAnchor(123, "b" * 64)
-    captured: dict[str, object] = {}
-
-    def parse_anchor(content: bytes) -> MigrationInventoryTrustAnchor:
-        captured["admission"] = content
-        return anchor
-
-    def verify_migrations(
-        archive: zipfile.ZipFile,
-        content: bytes,
-        *,
-        trust_anchor: MigrationInventoryTrustAnchor,
-    ) -> object:
-        assert archive.getinfo(native_module.PLATFORM_WHEEL_MEMBER_MIGRATIONS)
-        captured["inventory"] = content
-        captured["anchor"] = trust_anchor
-        return SimpleNamespace(heads=("candidate-head",))
-
-    monkeypatch.setattr(
-        native_module,
-        "migration_inventory_trust_anchor_from_source",
-        parse_anchor,
+def test_platform_wheel_derives_graph_from_record_owned_scripts(monkeypatch, tmp_path):
+    members = _platform_wheel_members() | _persistence_wheel_members(
+        _copy_persistence_tree(tmp_path)
     )
-    monkeypatch.setattr(native_module, "_verify_wheel_migrations", verify_migrations)
     monkeypatch.setattr(
         native_module,
         "verify_execution_implementation",
@@ -771,12 +719,8 @@ def test_platform_wheel_uses_its_record_owned_migration_trust_anchor(
 
     verified = native_module.verify_platform_wheel(_wheel_bytes(members))
 
-    assert verified.migration.heads == ("candidate-head",)
-    assert captured == {
-        "admission": admission,
-        "inventory": inventory,
-        "anchor": anchor,
-    }
+    assert verified.migration.heads == ("20261126_40",)
+    assert verified.migration_inventory == verified.migration.graph_bytes()
 
 
 def _wheel_bytes(members: dict[str, bytes]) -> bytes:
@@ -815,27 +759,12 @@ def _persistence_wheel_members(persistence_root: Path) -> dict[str, bytes]:
     return members
 
 
-def _wheel_migration_anchor(
-    persistence_root: Path,
-) -> tuple[bytes, MigrationInventoryTrustAnchor]:
-    inventory = canonical_migration_execution_inventory_bytes(
-        build_migration_execution_inventory(persistence_root)
-    )
-    return inventory, MigrationInventoryTrustAnchor(
-        len(inventory),
-        sha256(inventory).hexdigest(),
-    )
-
-
 def test_verify_wheel_migrations_extracts_and_verifies_wheel_members(
     tmp_path,
 ) -> None:
     persistence_root = _copy_persistence_tree(tmp_path)
-    inventory, anchor = _wheel_migration_anchor(persistence_root)
     expected = verify_migration_execution_inventory(
         persistence_root=persistence_root,
-        inventory_bytes=inventory,
-        trust_anchor=anchor,
     )
     members = _persistence_wheel_members(persistence_root)
     members["encode_pipeline/platform/runs.py"] = b"# not a persistence member\n"
@@ -844,28 +773,20 @@ def test_verify_wheel_migrations_extracts_and_verifies_wheel_members(
     with zipfile.ZipFile(io.BytesIO(wheel), mode="r") as archive:
         verified = native_module._verify_wheel_migrations(
             archive,
-            inventory,
-            trust_anchor=anchor,
         )
 
     assert verified.heads == expected.heads
     assert verified.bases == expected.bases
-    assert verified.environment.sha256 == expected.environment.sha256
-    assert sorted(revision.source.sha256 for revision in verified.revisions) == sorted(
-        revision.source.sha256 for revision in expected.revisions
-    )
+    assert verified == expected
 
 
 def test_verify_wheel_migrations_rejects_a_wheel_missing_a_revision_member(
     tmp_path,
 ) -> None:
     persistence_root = _copy_persistence_tree(tmp_path)
-    inventory, anchor = _wheel_migration_anchor(persistence_root)
     members = _persistence_wheel_members(persistence_root)
     dropped = next(
-        name
-        for name in members
-        if name.startswith("encode_pipeline/persistence/alembic/versions/")
+        name for name in members if name.endswith("_run_execution_assignments.py")
     )
     del members[dropped]
 
@@ -874,7 +795,5 @@ def test_verify_wheel_migrations_rejects_a_wheel_missing_a_revision_member(
         with pytest.raises(MigrationAdmissionError) as caught:
             native_module._verify_wheel_migrations(
                 archive,
-                inventory,
-                trust_anchor=anchor,
             )
-    assert caught.value.reason_code == "MIGRATION_REVISION_MISSING"
+    assert caught.value.reason_code == "MIGRATION_REVISION_GRAPH_INVALID"
