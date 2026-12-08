@@ -67,7 +67,7 @@ class RuntimeAdmission:
     binding_sha256: str
     python: Path
     python_sha256: str
-    implementation_sha256: str
+    implementation_version: str
     timeout: float = 300
 
     def verify(self):
@@ -79,7 +79,7 @@ class RuntimeAdmission:
             or self.python != Path(sys.executable).absolute()
         ):
             raise AdmissionError("interpreter_drift")
-        if source_identity()["sha256"] != self.implementation_sha256:
+        if source_identity()["adapter_version"] != self.implementation_version:
             raise AdmissionError("implementation_drift")
         return runtime
 
@@ -106,7 +106,7 @@ def admit_runtime(binding: Path, expected_sha256: str, *, timeout=300):
         expected_sha256,
         python,
         sha256_file(python),
-        source_identity()["sha256"],
+        source_identity()["adapter_version"],
         timeout,
     )
 
@@ -160,7 +160,7 @@ class ExecutionBinding:
         runtime, reference, inputs, samples = self.verify()
         return {
             "scheme": "sha256-hitrac-execution-binding-v1",
-            "implementation": self.runtime.implementation_sha256,
+            "implementation": self.runtime.implementation_version,
             "python": self.runtime.python_sha256,
             "runtime": runtime.binding_sha256,
             "runtime_lock": runtime.lock_sha256,

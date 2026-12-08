@@ -172,7 +172,7 @@ def _verified_outputs(binding, inputs, workspace):
         == {
             "status": "complete",
             "reason_code": None,
-            "qualification_sha256": identity["sha256"],
+            "adapter_version": identity["adapter_version"],
             "samples": list(samples),
         }
     )
@@ -195,7 +195,7 @@ def _verified_outputs(binding, inputs, workspace):
     expected_calls = {
         "attempt": str(attempt),
         "cwd": str(attempt),
-        "identity": identity["sha256"],
+        "identity": identity["adapter_version"],
         "receipts": str(private / "calls"),
         "plan": plan_calls(output, staged_reference, list(samples), threads, mapq),
         "tools": {

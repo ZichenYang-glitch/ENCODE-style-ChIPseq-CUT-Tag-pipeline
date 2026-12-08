@@ -333,8 +333,10 @@ def plan_bulk_rnaseq_workspace(
             verified_inputs.sortmerna_index_build_strategy
         ),
         "cache_identity_sha256": cache_identity["identity_sha256"],
-        "execution_implementation_manifest_sha256": (implementation.manifest_sha256),
-        "execution_implementation_aggregate_sha256": (implementation.aggregate_sha256),
+        "persistence_contract_version": (
+            implementation.persistence_contract.contract_version
+        ),
+        "persistence_contract_sha256": (implementation.persistence_contract.sha256),
         "container_process_audit_sha256": (
             assets_result.value.container_process_audit_sha256
         ),
@@ -417,10 +419,10 @@ def build_bulk_rnaseq_command(
         or identity.get("adapter_version") != adapter_version
         or identity.get("execution_mode") != mode_identity
         or identity.get("build_identity_sha256") != expected_build
-        or identity.get("execution_implementation_manifest_sha256")
-        != implementation.manifest_sha256
-        or identity.get("execution_implementation_aggregate_sha256")
-        != implementation.aggregate_sha256
+        or identity.get("persistence_contract_version")
+        != implementation.persistence_contract.contract_version
+        or identity.get("persistence_contract_sha256")
+        != implementation.persistence_contract.sha256
         or identity.get("container_process_audit_sha256")
         != assets.container_process_audit_sha256
         or identity.get("workspace_identity_sha256")
@@ -969,8 +971,10 @@ def _cache_identity_document(
         "adapter_version": adapter_version,
         "execution_mode": execution_mode,
         "workflow_build_sha256": workflow_build_sha256,
-        "execution_implementation_manifest_sha256": (implementation.manifest_sha256),
-        "execution_implementation_aggregate_sha256": (implementation.aggregate_sha256),
+        "persistence_contract_version": (
+            implementation.persistence_contract.contract_version
+        ),
+        "persistence_contract_sha256": (implementation.persistence_contract.sha256),
         "input_closure_sha256": inputs.identity_sha256,
         "ribo_database_closure_sha256": (
             inputs.ribo_database.identity_sha256
@@ -1016,10 +1020,10 @@ def _runtime_build_digest(
         adapter_variant.encode(),
         b"execution-mode",
         mode_identity.encode(),
-        b"execution-implementation-manifest",
-        bytes.fromhex(implementation.manifest_sha256),
-        b"execution-implementation-aggregate",
-        bytes.fromhex(implementation.aggregate_sha256),
+        b"persistence-contract-version",
+        implementation.persistence_contract.contract_version.encode(),
+        b"persistence-contract",
+        bytes.fromhex(implementation.persistence_contract.sha256),
         b"sortmerna-no-prebuilt-index-strategy",
         SORTMERNA_NO_PREBUILT_INDEX_STRATEGY.encode(),
         b"transcriptome-binding",
@@ -1033,10 +1037,8 @@ def _runtime_build_digest(
         NEXTFLOW_VERSION,
         assets.nextflow_sha256,
         assets.jdk_archive_sha256,
-        assets.jdk_tree_sha256,
-        assets.java_executable_sha256,
-        assets.network_isolation_executable_sha256,
-        assets.network_isolation_version_output_sha256,
+        assets.jdk_version,
+        assets.network_isolation_version,
         *NETWORK_ISOLATION_REQUIRED_ARGS,
         NF_SCHEMA_VERSION,
         assets.plugin_archive_sha256,
@@ -1118,8 +1120,8 @@ def _cache_identity_is_valid(
         "adapter_version",
         "execution_mode",
         "workflow_build_sha256",
-        "execution_implementation_manifest_sha256",
-        "execution_implementation_aggregate_sha256",
+        "persistence_contract_version",
+        "persistence_contract_sha256",
         "input_closure_sha256",
         "ribo_database_closure_sha256",
         "sortmerna_index_build_strategy",
@@ -1138,10 +1140,10 @@ def _cache_identity_is_valid(
         and value.get("adapter_version") == adapter_version
         and value.get("execution_mode") == expected_execution_mode
         and value.get("workflow_build_sha256") == expected_build
-        and value.get("execution_implementation_manifest_sha256")
-        == implementation.manifest_sha256
-        and value.get("execution_implementation_aggregate_sha256")
-        == implementation.aggregate_sha256
+        and value.get("persistence_contract_version")
+        == implementation.persistence_contract.contract_version
+        and value.get("persistence_contract_sha256")
+        == implementation.persistence_contract.sha256
         and isinstance(value.get("input_closure_sha256"), str)
         and re.fullmatch(r"[0-9a-f]{64}", value["input_closure_sha256"]) is not None
         and isinstance(value.get("normalized_inputs_sha256"), str)
@@ -1171,8 +1173,8 @@ def _execution_identity_shape_is_valid(value: Mapping[str, Any]) -> bool:
         "ribo_database_closure_sha256",
         "sortmerna_index_build_strategy",
         "cache_identity_sha256",
-        "execution_implementation_manifest_sha256",
-        "execution_implementation_aggregate_sha256",
+        "persistence_contract_version",
+        "persistence_contract_sha256",
         "container_process_audit_sha256",
         "workspace_identity_sha256",
         "workspace_contract_sha256",
@@ -1184,8 +1186,7 @@ def _execution_identity_shape_is_valid(value: Mapping[str, Any]) -> bool:
         "build_identity_sha256",
         "input_identity_sha256",
         "cache_identity_sha256",
-        "execution_implementation_manifest_sha256",
-        "execution_implementation_aggregate_sha256",
+        "persistence_contract_sha256",
         "container_process_audit_sha256",
         "workspace_identity_sha256",
         "workspace_contract_sha256",

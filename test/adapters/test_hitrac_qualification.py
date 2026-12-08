@@ -159,7 +159,7 @@ def _completed_science_stubs(tmp_path, monkeypatch):
     monkeypatch.setattr(entry, "load_reference_binding", lambda *_: reference)
     monkeypatch.setattr(entry, "prepare_inputs", lambda *_: prepared)
     monkeypatch.setattr(
-        entry, "implementation_identity", lambda: {"sha256": "a" * 64, "files": {}}
+        entry, "implementation_identity", lambda: {"adapter_version": "0.4.1"}
     )
     monkeypatch.setattr(entry, "verify_calls", lambda _: [])
     monkeypatch.setattr(entry, "verify_pairs", lambda *_: None)

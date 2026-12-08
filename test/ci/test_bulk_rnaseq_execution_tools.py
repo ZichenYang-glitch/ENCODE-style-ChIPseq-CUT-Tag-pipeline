@@ -275,15 +275,10 @@ def test_execution_manifest_generator_writes_exact_canonical_bytes(
     monkeypatch,
     capsys,
 ):
-    destination = (
-        tmp_path
-        / "src/encode_pipeline/contracts/nfcore_rnaseq"
-        / "execution-manifest.json"
+    qualification_destination = (
+        tmp_path / "src/encode_pipeline/contracts/nfcore_rnaseq/qualification.json"
     )
-    destination.parent.mkdir(parents=True)
-    qualification_destination = destination.with_name("qualification.json")
-    manifest = {"file_count": 2, "aggregate_sha256": "c" * 64}
-    content = b'{"aggregate_sha256":"value","file_count":2}\n'
+    qualification_destination.parent.mkdir(parents=True)
     implementation = SimpleNamespace(
         persistence_contract=SimpleNamespace(
             contract_version="1.1.0",
@@ -295,17 +290,11 @@ def test_execution_manifest_generator_writes_exact_canonical_bytes(
         b'{"record_sha256":"' + b"e" * 64 + b'","schema_version":"1.1.0"}\n'
     )
 
-    def verify_generated(*, manifest_bytes, package_root):
-        assert manifest_bytes == content
+    def verify_generated(*, package_root):
         assert package_root == tmp_path / "src/encode_pipeline"
         return Result.success(implementation)
 
     monkeypatch.setattr(manifest_generator, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(
-        manifest_generator,
-        "EXECUTION_IMPLEMENTATION_MANIFEST_FILE",
-        destination.name,
-    )
     monkeypatch.setattr(
         manifest_generator,
         "DEFAULT_EXECUTION_QUALIFICATION_FILE",
@@ -315,16 +304,6 @@ def test_execution_manifest_generator_writes_exact_canonical_bytes(
         manifest_generator,
         "_refresh_persistence_projection",
         lambda: "f" * 64,
-    )
-    monkeypatch.setattr(
-        manifest_generator,
-        "build_execution_implementation_manifest",
-        lambda project_root: manifest if project_root == tmp_path else None,
-    )
-    monkeypatch.setattr(
-        manifest_generator,
-        "canonical_execution_manifest_bytes",
-        lambda value: content if value is manifest else b"",
     )
     monkeypatch.setattr(
         manifest_generator,
@@ -343,18 +322,13 @@ def test_execution_manifest_generator_writes_exact_canonical_bytes(
     )
 
     assert manifest_generator.main() == 0
-    first_manifest = destination.read_bytes()
     first_qualification = qualification_destination.read_bytes()
     assert manifest_generator.main() == 0
 
-    assert first_manifest == content == destination.read_bytes()
     assert first_qualification == qualification_content
     assert qualification_destination.read_bytes() == first_qualification
     output = capsys.readouterr().out.splitlines()
     expected_output = [
-        "files=2",
-        f"aggregate_sha256={'c' * 64}",
-        f"manifest_sha256={hashlib.sha256(content).hexdigest()}",
         "persistence_contract_version=1.1.0",
         f"persistence_contract_sha256={'d' * 64}",
         f"schema_projection_sha256={'f' * 64}",

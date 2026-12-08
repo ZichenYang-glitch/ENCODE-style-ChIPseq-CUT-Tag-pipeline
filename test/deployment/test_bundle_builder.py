@@ -151,8 +151,6 @@ def _bulk_inputs(tmp_path: Path) -> tuple[Path, VerifiedRuntimeAssets]:
         runtime_identity_sha256=RUNTIME_IDENTITY_SHA256,
         nextflow_sha256="2" * 64,
         jdk_archive_sha256="3" * 64,
-        jdk_tree_sha256="4" * 64,
-        java_executable_sha256="5" * 64,
         plugin_archive_sha256="6" * 64,
         plugin_tree_sha256="7" * 64,
         container_inventory_sha256="8" * 64,

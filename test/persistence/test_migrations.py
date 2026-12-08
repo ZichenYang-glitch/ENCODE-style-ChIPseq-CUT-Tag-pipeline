@@ -5,16 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
-import os
-from pathlib import Path
-import stat
-import tempfile
 
 import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
-from encode_pipeline.persistence import migration_admission
 from encode_pipeline.persistence import (
     SqlAlchemyRunRepository,
     create_database_engine,
@@ -133,59 +128,6 @@ EXPECTED_TABLES = {
     "registered_result_parents",
     "registered_result_write_receipts",
 }
-
-
-class _CoverageMigrationTemporaryFiles:
-    def __init__(self, root: Path) -> None:
-        self._root = root
-
-    def TemporaryDirectory(  # noqa: N802 - mirrors the standard-library API
-        self,
-        *,
-        prefix: str,
-        ignore_cleanup_errors: bool,
-    ) -> tempfile.TemporaryDirectory[str]:
-        if prefix != "helixweave-migration-snapshot-":
-            raise AssertionError("unexpected migration snapshot prefix")
-        return tempfile.TemporaryDirectory(
-            prefix=prefix,
-            ignore_cleanup_errors=ignore_cleanup_errors,
-            dir=self._root,
-        )
-
-
-@pytest.fixture(autouse=True)
-def _route_admitted_migrations_to_controlled_coverage_root(monkeypatch):
-    configured_root = os.environ.get("HELIXWEAVE_COVERAGE_MIGRATION_ROOT")
-    if configured_root is None:
-        yield
-        return
-
-    root = Path(configured_root)
-    try:
-        resolved_root = root.resolve(strict=True)
-        root_mode = stat.S_IMODE(resolved_root.stat().st_mode)
-        existing_entries = tuple(resolved_root.iterdir())
-    except (OSError, RuntimeError):
-        pytest.fail("migration coverage root must be an existing private directory")
-    if (
-        not root.is_absolute()
-        or root != resolved_root
-        or root.is_symlink()
-        or not resolved_root.is_dir()
-        or root_mode != 0o700
-        or not root.name.startswith("helixweave-coverage-migrations-")
-        or existing_entries
-    ):
-        pytest.fail("migration coverage root must be an empty private directory")
-
-    monkeypatch.setattr(
-        migration_admission,
-        "tempfile",
-        _CoverageMigrationTemporaryFiles(resolved_root),
-    )
-    yield
-    assert tuple(resolved_root.iterdir()) == ()
 
 
 def test_initial_migration_creates_versioned_run_schema(tmp_path):
@@ -2221,8 +2163,10 @@ def test_result_generation_migration_keeps_legacy_results_explicitly_unbound(
     upgraded.dispose()
 
 
+@pytest.mark.parametrize("scheme", ("sha256-tree-v1", "sha256-bulk-rnaseq-runtime-v1"))
 def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
     tmp_path,
+    scheme,
 ) -> None:
     """The released v0.3.0 schema-08 fixture upgrades with its record intact."""
     database_url = f"sqlite:///{tmp_path / 'v030-upgrade.db'}"
@@ -2327,7 +2271,7 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
                     run_id, workflow_id, adapter_version, scheme,
                     logical_entrypoint, digest, captured_at
                 ) VALUES (
-                    :run_id, :workflow_id, '0.3.0', 'sha256-tree-v1',
+                    :run_id, :workflow_id, '0.3.0', :scheme,
                     'main.nf', :digest, :now
                 )
                 """
@@ -2336,6 +2280,7 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
                 "run_id": run_id,
                 "workflow_id": workflow_id,
                 "digest": build_digest,
+                "scheme": scheme,
                 "now": now,
             },
         )
@@ -2354,7 +2299,7 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
                     'https://json-schema.org/draft/2020-12/schema',
                     :payload, 'sha256-framed-workflow-inputs-v1', :payload_digest,
                     'adapter_validation_succeeded', :issues, :now, :expires,
-                    '0.3.0', 'sha256-tree-v1', 'main.nf', :build_digest, :now,
+                    '0.3.0', :scheme, 'main.nf', :build_digest, :now,
                     :run_id, :now
                 )
                 """
@@ -2365,6 +2310,7 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
                 "payload": payload,
                 "payload_digest": payload_digest,
                 "build_digest": build_digest,
+                "scheme": scheme,
                 "issues": "[]",
                 "now": now,
                 "expires": "2026-07-18 12:00:00",
@@ -2509,7 +2455,7 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
         assert dict(build_identity) == {
             "workflow_id": workflow_id,
             "adapter_version": "0.3.0",
-            "scheme": "sha256-tree-v1",
+            "scheme": scheme,
             "logical_entrypoint": "main.nf",
             "digest": build_digest,
         }
@@ -2542,7 +2488,7 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
         assert snapshot["validation_outcome"] == "adapter_validation_succeeded"
         assert json.loads(snapshot["validation_issue_codes"]) == []
         assert snapshot["build_adapter_version"] == "0.3.0"
-        assert snapshot["build_scheme"] == "sha256-tree-v1"
+        assert snapshot["build_scheme"] == scheme
         assert snapshot["build_logical_entrypoint"] == "main.nf"
         assert snapshot["build_digest"] == build_digest
         assert snapshot["consumed_run_id"] == run_id
@@ -2610,6 +2556,10 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
         }
 
     repository = SqlAlchemyRunRepository(create_session_factory(upgraded))
+    stored = repository.get_workflow_build_identity(run_id)
+    assert (stored.scheme, stored.digest) == (scheme, build_digest)
+    stored_snapshot = repository.get_validated_input_snapshot(snapshot_id)
+    assert stored_snapshot.workflow_build_identity == stored
     with pytest.raises(ValueError, match="generation is unbound"):
         repository.list_artifacts(run_id)
     with pytest.raises(ValueError, match="generation is unbound"):

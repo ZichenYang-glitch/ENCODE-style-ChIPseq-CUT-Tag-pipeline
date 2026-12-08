@@ -181,8 +181,6 @@ def composed_runtime(tmp_path: Path, monkeypatch):
         runtime_identity_sha256="8" * 64,
         nextflow_sha256="9" * 64,
         jdk_archive_sha256="c" * 64,
-        jdk_tree_sha256="d" * 64,
-        java_executable_sha256="e" * 64,
         plugin_archive_sha256="a" * 64,
         plugin_tree_sha256="6" * 64,
         container_inventory_sha256="b" * 64,
@@ -1382,12 +1380,12 @@ def test_command_owns_nextflow_paths_profile_reports_and_no_pull(
     assert cache_identity["workflow_build_sha256"] == captured.value.digest
     assert execution_identity["adapter_version"] == captured.value.adapter_version
     assert (
-        cache_identity["execution_implementation_manifest_sha256"]
-        == execution_identity["execution_implementation_manifest_sha256"]
+        cache_identity["persistence_contract_version"]
+        == execution_identity["persistence_contract_version"]
     )
     assert (
-        cache_identity["execution_implementation_aggregate_sha256"]
-        == execution_identity["execution_implementation_aggregate_sha256"]
+        cache_identity["persistence_contract_sha256"]
+        == execution_identity["persistence_contract_sha256"]
     )
     workspace_identity = execution_identity["workspace_identity_sha256"]
     assert len(workspace_identity) == 64
@@ -1683,7 +1681,7 @@ def test_jdk_identity_changes_build_and_cache_identity(
     changed = VerifiedRuntimeAssets(
         **{
             **verified.__dict__,
-            "jdk_tree_sha256": "0" * 64,
+            "jdk_version": "21.0.8",
         }
     )
     monkeypatch.setattr(
@@ -1714,7 +1712,7 @@ def test_network_isolation_identity_changes_build_and_cache_identity(
     changed = VerifiedRuntimeAssets(
         **{
             **verified.__dict__,
-            "network_isolation_executable_sha256": "0" * 64,
+            "network_isolation_version": "2.40",
         }
     )
     monkeypatch.setattr(
