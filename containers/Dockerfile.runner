@@ -5,6 +5,9 @@ COPY workflow/envs/runner.lock /opt/pipeline/workflow/envs/runner.lock
 RUN conda create -n chipseq-runner --file /opt/pipeline/workflow/envs/runner.lock -y && \
     conda clean -afy
 
+COPY containers/conda-locked /opt/conda/envs/chipseq-runner/bin/conda
+RUN chmod 0555 /opt/conda/envs/chipseq-runner/bin/conda
+
 ENV PATH=/opt/conda/envs/chipseq-runner/bin:$PATH
 
 WORKDIR /workspace

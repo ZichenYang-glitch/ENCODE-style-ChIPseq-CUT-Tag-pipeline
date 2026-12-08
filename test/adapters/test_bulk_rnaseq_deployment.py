@@ -241,7 +241,20 @@ def test_local_resource_limits_default_and_compose_explicit_overrides(
     [
         *[
             (LOCAL_RESOURCE_LIMIT_CPUS_ENV, value)
-            for value in ("", " ", "0", "-1", "+4", "4.0", "1e3", "٤", True, 4)
+            for value in (
+                "",
+                " ",
+                "0",
+                "-1",
+                "+4",
+                "4.0",
+                "1e3",
+                "2147483648",
+                "4294967297",
+                "٤",
+                True,
+                4,
+            )
         ],
         *[
             (LOCAL_RESOURCE_LIMIT_MEMORY_ENV, value)

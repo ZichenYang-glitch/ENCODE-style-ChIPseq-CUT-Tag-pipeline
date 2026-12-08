@@ -377,7 +377,16 @@ def test_execution_binding_rejects_missing_implementation_qualification(
     [
         *[
             ("local_resource_limit_cpus", value)
-            for value in (0, -1, 1.5, "4", True, None)
+            for value in (
+                0,
+                -1,
+                1.5,
+                "4",
+                True,
+                None,
+                2_147_483_648,
+                4_294_967_297,
+            )
         ],
         *[
             ("local_resource_limit_memory", value)
@@ -442,6 +451,7 @@ def test_execution_binding_rejects_invalid_local_resource_limits(
     [
         ("local_resource_limit_cpus", 1),
         ("local_resource_limit_cpus", 16),
+        ("local_resource_limit_cpus", 2_147_483_647),
         ("local_resource_limit_memory", "1.KB"),
         ("local_resource_limit_memory", "512.MB"),
         ("local_resource_limit_time", "500.ms"),
@@ -1396,6 +1406,10 @@ def test_platform_config_renders_default_and_explicit_local_resource_limits(
     time: str,
 ) -> None:
     root = tmp_path / "runtime"
+    runtime_asset_hashes = {
+        "jdk_tree_sha256": "d" * 64,
+        "java_executable_sha256": "e" * 64,
+    }
     assets = VerifiedRuntimeAssets(
         root=root,
         source_tree=root / "source/rnaseq",
@@ -1413,12 +1427,15 @@ def test_platform_config_renders_default_and_explicit_local_resource_limits(
         runtime_identity_sha256="8" * 64,
         nextflow_sha256="9" * 64,
         jdk_archive_sha256="c" * 64,
-        jdk_tree_sha256="d" * 64,
-        java_executable_sha256="e" * 64,
         plugin_archive_sha256="a" * 64,
         plugin_tree_sha256="6" * 64,
         container_inventory_sha256="b" * 64,
         container_lock_sha256="7" * 64,
+        **{
+            name: value
+            for name, value in runtime_asset_hashes.items()
+            if name in VerifiedRuntimeAssets.__dataclass_fields__
+        },
     )
     binding = BulkRnaSeqExecutionBinding(
         assets=RuntimeAssetBinding(root=root),

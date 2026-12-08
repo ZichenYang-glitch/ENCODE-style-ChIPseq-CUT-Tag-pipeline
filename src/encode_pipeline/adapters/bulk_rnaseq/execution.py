@@ -186,9 +186,11 @@ class BulkRnaSeqExecutionBinding:
         if (
             isinstance(self.local_resource_limit_cpus, bool)
             or not isinstance(self.local_resource_limit_cpus, int)
-            or self.local_resource_limit_cpus <= 0
+            or not 1 <= self.local_resource_limit_cpus <= 0x7FFF_FFFF
         ):
-            raise ValueError("local_resource_limit_cpus must be a positive integer")
+            raise ValueError(
+                "local_resource_limit_cpus must be a positive signed 32-bit integer"
+            )
         for name, pattern in (
             ("local_resource_limit_memory", _LOCAL_RESOURCE_LIMIT_MEMORY_PATTERN),
             ("local_resource_limit_time", _LOCAL_RESOURCE_LIMIT_TIME_PATTERN),
