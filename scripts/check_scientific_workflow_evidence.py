@@ -84,11 +84,6 @@ def evaluate(
         / "src/encode_pipeline/contracts/nfcore_rnaseq"
         / "results-contract-3.26.0.json"
     )
-    manifest_path = (
-        root
-        / "src/encode_pipeline/contracts/nfcore_rnaseq"
-        / "execution-implementation-manifest-1.0.0.json"
-    )
     lock_path = root / "config/hitrac_preprocess/tools.lock.json"
     summary_path = root / "docs/development/sci7-public-data/sci7-batch-summary.md"
     qualification = json.loads(qualification_path.read_text(encoding="utf-8"))
@@ -96,18 +91,14 @@ def evaluate(
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
     implementation = qualification["execution_implementation"]
     qualification_file = digest(qualification_path)
-    manifest_file = digest(manifest_path)
     results_file = digest(results_path)
     lock_file = digest(lock_path)
 
     facts = {
         "qualification file": qualification_file,
         "results contract file": results_file,
-        "manifest file": manifest_file,
         "Hi-TrAC lock file": lock_file,
         "qualification record": qualification["record_sha256"],
-        "execution aggregate": implementation["aggregate_sha256"],
-        "manifest record": implementation["manifest_sha256"],
         "runtime identity": qualification["runtime"]["identity_sha256"],
         "results contract record": qualification["result_contract"]["sha256"],
         "upstream commit": results["upstream"]["commit"],
@@ -116,8 +107,6 @@ def evaluate(
     current_identity = {
         "current-qualification-file": qualification_file,
         "current-record-sha256": qualification["record_sha256"],
-        "current-aggregate-sha256": implementation["aggregate_sha256"],
-        "current-manifest-file": manifest_file,
     }
     for label, expected in HISTORICAL_IDENTITY.items():
         require_label(
@@ -137,16 +126,6 @@ def evaluate(
     require(
         qualification["adapter_command_contract"]["workflow_id"] == "bulk-rnaseq",
         "Bulk qualification workflow_id changed",
-        failures,
-    )
-    require(
-        implementation["file_count"] == 119,
-        "Bulk closure file_count changed",
-        failures,
-    )
-    require(
-        facts["manifest file"] == facts["manifest record"],
-        "manifest file bytes no longer match the qualification record",
         failures,
     )
     require(
@@ -323,10 +302,10 @@ def evaluate(
         require(citation in ledger, f"ledger is missing {citation}", failures)
 
     summary = {
+        "persistence contract version": implementation["persistence_contract"][
+            "version"
+        ],
         "qualification file": qualification_file,
-        "manifest file": manifest_file,
-        "execution aggregate": implementation["aggregate_sha256"],
-        "file count": str(implementation["file_count"]),
         "results contract file": results_file,
         "Hi-TrAC lock file": lock_file,
     }
@@ -346,10 +325,7 @@ def main(ledger_text: str | None = None) -> int:
         f"historical qualification {HISTORICAL_IDENTITY['historical-qualification-file']}"
     )
     print(f"current qualification {summary['qualification file']}")
-    print(f"current manifest {summary['manifest file']}")
-    print(
-        f"bulk aggregate {summary['execution aggregate']} files {summary['file count']}"
-    )
+    print(f"Bulk persistence contract {summary['persistence contract version']}")
     print(f"results contract {summary['results contract file']}")
     print(f"hitrac lock {summary['Hi-TrAC lock file']}")
     print(

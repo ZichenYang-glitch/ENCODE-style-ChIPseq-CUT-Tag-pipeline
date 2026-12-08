@@ -329,6 +329,15 @@ def test_private_plan_uses_actual_platform_consumers_and_keeps_attempt_new(bound
     assert {path: _digest(path) for path in before} == before
 
 
+def test_implementation_identity_is_available_without_the_checkout(
+    tmp_path, monkeypatch
+):
+    from encode_pipeline import __version__
+
+    monkeypatch.setattr(qualification, "__file__", str(tmp_path / "qualification.py"))
+    assert qualification.implementation_identity() == {"adapter_version": __version__}
+
+
 @pytest.mark.parametrize(
     "kind", ["input", "reference", "runtime", "implementation", "interpreter"]
 )
@@ -352,7 +361,7 @@ def test_live_identity_drift_invalidates_frozen_binding_and_plan(
         monkeypatch.setattr(
             execution,
             "source_identity",
-            lambda: {**original_source(), "sha256": "0" * 64},
+            lambda: {**original_source(), "adapter_version": "0.0.0"},
         )
     else:
         runtime = replace(case["runtime"], python_sha256="0" * 64)
@@ -563,7 +572,7 @@ def test_staging_binding_mismatch_refuses_science_before_first_tool(
         "reference_binding_sha256": case["payload"]["sha256"],
         "samples": json.loads(case["bound"]._binding.samples_json),
     }
-    expected_implementation = qualification.implementation_identity()["sha256"]
+    expected_implementation = qualification.implementation_identity()["adapter_version"]
     if kind == "inputs":
         expected["samples"]["s000001"]["sha256"]["r1"] = "0" * 64
     else:
@@ -579,7 +588,7 @@ def test_staging_binding_mismatch_refuses_science_before_first_tool(
         ],
         attempt=attempt,
         expected_input_identity=expected,
-        expected_implementation_sha256=expected_implementation,
+        expected_implementation_version=expected_implementation,
     )
     assert result == {"status": "rejected", "reason_code": reason}
     assert (attempt / "input/s000001_R1.fastq.gz").is_file()

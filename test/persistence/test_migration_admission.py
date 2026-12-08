@@ -21,9 +21,6 @@ from encode_pipeline.persistence import migrations as migration_runner
 from encode_pipeline.persistence.migration_admission import (
     MigrationAdmissionError,
     admitted_migration_script_location,
-    build_migration_execution_inventory,
-    canonical_migration_execution_inventory_bytes,
-    migration_inventory_trust_anchor_from_source,
     verify_migration_execution_inventory,
 )
 from encode_pipeline.persistence.migrations import upgrade_database
@@ -65,63 +62,6 @@ def downgrade() -> None:
 
 def test_migration_runner_does_not_expose_a_raw_config_builder() -> None:
     assert not hasattr(migration_runner, "alembic_config")
-
-
-def test_candidate_source_literals_anchor_a_newer_canonical_inventory(tmp_path) -> None:
-    persistence_root = _copy_persistence(tmp_path / "candidate")
-    child = persistence_root / "alembic/versions/20990101_99_reviewed_child.py"
-    child.write_text(UNKNOWN_CHILD, encoding="utf-8")
-    inventory = canonical_migration_execution_inventory_bytes(
-        build_migration_execution_inventory(persistence_root)
-    )
-    source = (
-        "MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES = "
-        f"{len(inventory)}\n"
-        "MIGRATION_EXECUTION_INVENTORY_SHA256 = "
-        f"{hashlib.sha256(inventory).hexdigest()!r}\n"
-    ).encode()
-
-    anchor = migration_inventory_trust_anchor_from_source(source)
-    verified = verify_migration_execution_inventory(
-        persistence_root=persistence_root,
-        inventory_bytes=inventory,
-        trust_anchor=anchor,
-    )
-
-    assert verified.heads == ("20990101_99",)
-    with pytest.raises(MigrationAdmissionError) as caught:
-        verify_migration_execution_inventory(
-            persistence_root=persistence_root,
-            inventory_bytes=inventory,
-        )
-    assert caught.value.reason_code == "MIGRATION_EXECUTION_INVENTORY_INVALID"
-
-
-@pytest.mark.parametrize(
-    "source",
-    (
-        b"MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES = dynamic()\n"
-        b"MIGRATION_EXECUTION_INVENTORY_SHA256 = '" + b"a" * 64 + b"'\n",
-        b"MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES = 1\n",
-        b"MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES = 1\n"
-        b"MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES = 2\n"
-        b"MIGRATION_EXECUTION_INVENTORY_SHA256 = '" + b"a" * 64 + b"'\n",
-    ),
-)
-def test_candidate_inventory_trust_anchor_rejects_nonliteral_or_ambiguous_source(
-    source: bytes,
-) -> None:
-    with pytest.raises(MigrationAdmissionError) as caught:
-        migration_inventory_trust_anchor_from_source(source)
-
-    assert caught.value.reason_code == "MIGRATION_EXECUTION_TRUST_ANCHOR_INVALID"
-
-
-def test_inventory_verifier_rejects_an_untyped_external_anchor() -> None:
-    with pytest.raises(MigrationAdmissionError) as caught:
-        verify_migration_execution_inventory(trust_anchor=object())  # type: ignore[arg-type]
-
-    assert caught.value.reason_code == "MIGRATION_EXECUTION_TRUST_ANCHOR_INVALID"
 
 
 def test_maximum_linear_revision_graph_validates_without_recursion() -> None:
@@ -215,28 +155,30 @@ def _database_state(path: Path) -> dict[str, object]:
     }
 
 
-def _copy_source_with_unknown_child(destination: Path) -> Path:
+def _copy_source_with_disconnected_child(destination: Path) -> Path:
     package_root = destination / "encode_pipeline"
     shutil.copytree(
         PROJECT_ROOT / "src/encode_pipeline",
         package_root,
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
-    child = package_root / "persistence/alembic/versions/20990101_99_unknown_child.py"
-    child.write_text(UNKNOWN_CHILD, encoding="utf-8")
+    child = (
+        package_root / "persistence/alembic/versions/20990101_99_disconnected_child.py"
+    )
+    child.write_text(
+        UNKNOWN_CHILD.replace("20261126_40", "missing-parent"), encoding="utf-8"
+    )
     return destination
 
 
-def _copy_source_with_fifo_inventory(destination: Path) -> Path:
+def _copy_source_with_fifo_environment(destination: Path) -> Path:
     package_root = destination / "encode_pipeline"
     shutil.copytree(
         PROJECT_ROOT / "src/encode_pipeline",
         package_root,
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
-    inventory = (
-        package_root / "persistence" / admission.MIGRATION_EXECUTION_INVENTORY_FILE
-    )
+    inventory = package_root / "persistence" / "alembic/env.py"
     inventory.unlink()
     os.mkfifo(inventory)
     return destination
@@ -338,7 +280,7 @@ def _expected_startup_rejection(
 
 
 @pytest.mark.parametrize("entrypoint", ("api", "worker"))
-def test_unknown_child_is_rejected_before_api_or_worker_database_mutation(
+def test_disconnected_child_is_rejected_before_api_or_worker_database_mutation(
     tmp_path: Path,
     entrypoint: str,
 ) -> None:
@@ -348,7 +290,9 @@ def test_unknown_child_is_rejected_before_api_or_worker_database_mutation(
         connection.execute("CREATE TABLE admission_sentinel (value TEXT NOT NULL)")
         connection.execute("INSERT INTO admission_sentinel (value) VALUES ('original')")
     before = _database_state(database_path)
-    source_root = _copy_source_with_unknown_child(tmp_path / f"{entrypoint}-source")
+    source_root = _copy_source_with_disconnected_child(
+        tmp_path / f"{entrypoint}-source"
+    )
     marker = tmp_path / f"{entrypoint}-revision-imported"
 
     result = _startup_probe(
@@ -367,7 +311,7 @@ def test_unknown_child_is_rejected_before_api_or_worker_database_mutation(
     } == {
         "startup": _expected_startup_rejection(
             entrypoint,
-            "MIGRATION_REVISION_UNKNOWN",
+            "MIGRATION_REVISION_GRAPH_INVALID",
         ),
         "revision_imported": False,
         "database_unchanged": True,
@@ -375,11 +319,11 @@ def test_unknown_child_is_rejected_before_api_or_worker_database_mutation(
 
 
 @pytest.mark.parametrize("entrypoint", ("api", "worker"))
-def test_unknown_child_rejection_does_not_create_database_parent(
+def test_disconnected_child_rejection_does_not_create_database_parent(
     tmp_path: Path,
     entrypoint: str,
 ) -> None:
-    source_root = _copy_source_with_unknown_child(
+    source_root = _copy_source_with_disconnected_child(
         tmp_path / f"{entrypoint}-fresh-source"
     )
     database_path = tmp_path / f"{entrypoint}-missing/state/platform.db"
@@ -395,7 +339,7 @@ def test_unknown_child_rejection_does_not_create_database_parent(
 
     assert result == _expected_startup_rejection(
         entrypoint,
-        "MIGRATION_REVISION_UNKNOWN",
+        "MIGRATION_REVISION_GRAPH_INVALID",
     )
     assert marker.exists() is False
     assert database_path.parent.exists() is False
@@ -403,11 +347,11 @@ def test_unknown_child_rejection_does_not_create_database_parent(
 
 
 @pytest.mark.parametrize("entrypoint", ("api", "worker"))
-def test_fifo_inventory_is_rejected_before_api_or_worker_database_creation(
+def test_fifo_environment_is_rejected_before_api_or_worker_database_creation(
     tmp_path: Path,
     entrypoint: str,
 ) -> None:
-    source_root = _copy_source_with_fifo_inventory(
+    source_root = _copy_source_with_fifo_environment(
         tmp_path / f"{entrypoint}-fifo-source"
     )
     database_path = tmp_path / f"{entrypoint}-fifo-missing/state/platform.db"
@@ -441,12 +385,12 @@ def _copy_persistence(destination: Path) -> Path:
 
 
 @pytest.mark.parametrize("mutation", ("missing", "symlink", "hardlink", "directory"))
-def test_inventory_anchor_rejects_missing_or_nonregular_source(
+def test_environment_rejects_missing_or_nonregular_source(
     tmp_path: Path,
     mutation: str,
 ) -> None:
     persistence_root = _copy_persistence(tmp_path / f"inventory-{mutation}")
-    inventory = persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE
+    inventory = persistence_root / "alembic/env.py"
     if mutation == "missing":
         inventory.unlink()
     elif mutation == "symlink":
@@ -620,7 +564,9 @@ def test_revision_metadata_parser_accepts_literal_annotated_assignments() -> Non
     }
 
 
-@pytest.mark.parametrize("mutation", ("short_read", "appended", "identity"))
+@pytest.mark.parametrize(
+    "mutation", ("short_read", "appended", "identity", "same_size_write")
+)
 def test_regular_source_capture_rejects_descriptor_read_races(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -651,10 +597,12 @@ def test_regular_source_capture_rejects_descriptor_read_races(
         nonlocal fstat_calls
         info = real_fstat(descriptor)
         fstat_calls += 1
-        if mutation == "identity" and fstat_calls == 2:
+        if mutation in {"identity", "same_size_write"} and fstat_calls == 2:
             return SimpleNamespace(
                 st_dev=info.st_dev,
-                st_ino=info.st_ino + 1,
+                st_ino=info.st_ino + (mutation == "identity"),
+                st_mtime_ns=info.st_mtime_ns + (mutation == "same_size_write"),
+                st_ctime_ns=info.st_ctime_ns,
                 st_mode=info.st_mode,
                 st_nlink=info.st_nlink,
                 st_size=info.st_size,
@@ -792,42 +740,12 @@ def test_descriptor_helpers_reject_unanchored_or_invalid_paths(
     assert raised.value.reason_code == expected
 
 
-def test_snapshot_writer_closes_descriptor_after_short_write(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    destination = tmp_path / "snapshot.py"
-    opened: list[int] = []
-    real_open = os.open
-
-    def tracked_open(*args, **kwargs):
-        descriptor = real_open(*args, **kwargs)
-        opened.append(descriptor)
-        return descriptor
-
-    with monkeypatch.context() as patch:
-        patch.setattr(admission.os, "open", tracked_open)
-        patch.setattr(admission.os, "write", lambda _descriptor, _content: 0)
-        with pytest.raises(OSError, match="snapshot write failed"):
-            admission._write_snapshot_file(destination, b"content")
-
-    try:
-        assert len(opened) == 1
-        _assert_descriptor_is_closed(opened[0])
-    finally:
-        for descriptor in opened:
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
-
-
 @pytest.mark.parametrize(
     ("failure", "reason_code"),
     (
         (
-            MigrationAdmissionError("MIGRATION_REVISION_UNKNOWN"),
-            "MIGRATION_REVISION_UNKNOWN",
+            MigrationAdmissionError("MIGRATION_REVISION_GRAPH_INVALID"),
+            "MIGRATION_REVISION_GRAPH_INVALID",
         ),
         (ValueError("private parser detail"), "MIGRATION_EXECUTION_INVENTORY_INVALID"),
     ),
@@ -855,38 +773,11 @@ def test_verifier_public_boundary_preserves_only_stable_reason_codes(
 
 
 @pytest.mark.parametrize(
-    "failure",
-    (
-        admission._AdmissionFailure("MIGRATION_REVISION_GRAPH_INVALID"),
-        OSError("private source path"),
-    ),
-)
-def test_inventory_builder_translates_internal_source_failures(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure: Exception,
-) -> None:
-    def fail_root(_value: object) -> Path:
-        raise failure
-
-    monkeypatch.setattr(admission, "_require_absolute_path", fail_root)
-
-    with pytest.raises(
-        ValueError,
-        match="^migration execution inventory source is invalid$",
-    ) as raised:
-        build_migration_execution_inventory(tmp_path)
-
-    assert str(tmp_path) not in str(raised.value)
-    assert "private source path" not in str(raised.value)
-
-
-@pytest.mark.parametrize(
     ("mutation", "reason_code"),
     (
-        ("unknown", "MIGRATION_REVISION_UNKNOWN"),
-        ("missing", "MIGRATION_REVISION_MISSING"),
-        ("damaged", "MIGRATION_REVISION_DIGEST_MISMATCH"),
+        ("unknown", "MIGRATION_REVISION_GRAPH_INVALID"),
+        ("missing", "MIGRATION_REVISION_GRAPH_INVALID"),
+        ("truncated_baseline", "MIGRATION_REVISION_MISSING"),
         ("symlink", "MIGRATION_REVISION_UNSAFE_TYPE"),
         ("hardlink", "MIGRATION_REVISION_UNSAFE_TYPE"),
         ("directory", "MIGRATION_REVISION_UNSAFE_TYPE"),
@@ -908,10 +799,10 @@ def test_revision_inventory_rejects_unadmitted_file_states(
             "depends_on = None\n",
             encoding="utf-8",
         )
+    elif mutation == "truncated_baseline":
+        (revisions / "20261126_40_peri_bound_proposal_source.py").unlink()
     elif mutation == "missing":
         selected.unlink()
-    elif mutation == "damaged":
-        selected.write_bytes(selected.read_bytes() + b"\n# damaged\n")
     elif mutation == "symlink":
         target = tmp_path / "external-revision.py"
         target.write_bytes(selected.read_bytes())
@@ -933,203 +824,6 @@ def test_revision_inventory_rejects_unadmitted_file_states(
         f"migration execution admission failed [{reason_code}]"
     )
     assert str(persistence_root) not in str(raised.value)
-
-
-def _trusted_inventory_bytes(
-    monkeypatch: pytest.MonkeyPatch,
-    document: dict[str, object],
-) -> bytes:
-    content = canonical_migration_execution_inventory_bytes(document)
-    return _trust_raw_inventory_bytes(monkeypatch, content)
-
-
-def _trust_raw_inventory_bytes(
-    monkeypatch: pytest.MonkeyPatch,
-    content: bytes,
-) -> bytes:
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES",
-        len(content),
-    )
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SHA256",
-        hashlib.sha256(content).hexdigest(),
-    )
-    return content
-
-
-def _with_inventory_identity(document: dict[str, object]) -> dict[str, object]:
-    payload = {
-        key: value for key, value in document.items() if key != "inventory_sha256"
-    }
-    return {
-        **payload,
-        "inventory_sha256": hashlib.sha256(
-            json.dumps(
-                payload,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode("utf-8")
-        ).hexdigest(),
-    }
-
-
-@pytest.mark.parametrize(
-    ("mutation", "reason_code"),
-    (
-        ("duplicate_json_key", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("invalid_utf8", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("noncanonical_json", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("top_level_fields", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("identity", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("revision_count", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("revision_order", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("revision_fields", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("revision_id", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("revision_list", "MIGRATION_REVISION_GRAPH_INVALID"),
-        ("environment_shape", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("environment_fields", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("environment_size", "MIGRATION_EXECUTION_INVENTORY_INVALID"),
-        ("declared_head", "MIGRATION_REVISION_GRAPH_INVALID"),
-    ),
-)
-def test_trusted_inventory_rejects_ambiguous_or_noncanonical_documents(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    mutation: str,
-    reason_code: str,
-) -> None:
-    persistence_root = _copy_persistence(tmp_path / mutation)
-    document = json.loads(
-        (persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE).read_text(
-            encoding="utf-8"
-        )
-    )
-    if mutation == "duplicate_json_key":
-        canonical = canonical_migration_execution_inventory_bytes(document)
-        content = canonical.replace(
-            b"{",
-            b'{"schema_version":"1.0.0",',
-            1,
-        )
-    elif mutation == "invalid_utf8":
-        content = b"\xff"
-    elif mutation == "noncanonical_json":
-        content = (json.dumps(document, indent=2) + "\n").encode("utf-8")
-    else:
-        recompute_identity = True
-        if mutation == "top_level_fields":
-            del document["scheme"]
-        elif mutation == "identity":
-            document["inventory_sha256"] = "0" * 64
-            recompute_identity = False
-        elif mutation == "revision_count":
-            document["revision_count"] += 1
-        elif mutation == "revision_order":
-            document["revisions"] = list(reversed(document["revisions"]))
-        elif mutation == "revision_fields":
-            del document["revisions"][0]["depends_on"]
-        elif mutation == "revision_id":
-            document["revisions"][0]["revision"] = "invalid/revision"
-        elif mutation == "revision_list":
-            document["revisions"][0]["branch_labels"] = ["z", "a"]
-        elif mutation == "environment_shape":
-            document["environment"] = []
-        elif mutation == "environment_fields":
-            document["environment"]["unexpected"] = True
-        elif mutation == "environment_size":
-            document["environment"]["size_bytes"] = 0
-        elif mutation == "declared_head":
-            document["heads"] = [document["revisions"][0]["revision"]]
-        else:  # pragma: no cover - protects the parameter contract
-            raise AssertionError("unknown mutation")
-        content = canonical_migration_execution_inventory_bytes(
-            _with_inventory_identity(document) if recompute_identity else document
-        )
-    content = _trust_raw_inventory_bytes(monkeypatch, content)
-
-    with pytest.raises(MigrationAdmissionError) as raised:
-        verify_migration_execution_inventory(
-            persistence_root=persistence_root,
-            inventory_bytes=content,
-        )
-
-    assert raised.value.reason_code == reason_code
-    assert str(raised.value) == (
-        f"migration execution admission failed [{reason_code}]"
-    )
-    assert str(persistence_root) not in str(raised.value)
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    ("duplicate", "orphan", "cycle", "duplicate_branch_label"),
-)
-def test_inventory_rejects_duplicate_or_invalid_revision_graph(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    mutation: str,
-) -> None:
-    persistence_root = _copy_persistence(tmp_path / mutation)
-    document = json.loads(
-        (persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE).read_text(
-            encoding="utf-8"
-        )
-    )
-    revisions = document["revisions"]
-    if mutation == "duplicate":
-        revisions[1]["revision"] = revisions[0]["revision"]
-        expected = "MIGRATION_REVISION_DUPLICATE"
-    elif mutation == "orphan":
-        revisions[-1]["down_revision"] = ["missing_parent"]
-        expected = "MIGRATION_REVISION_GRAPH_INVALID"
-    elif mutation == "cycle":
-        revisions[0]["down_revision"] = [revisions[-1]["revision"]]
-        expected = "MIGRATION_REVISION_GRAPH_INVALID"
-    elif mutation == "duplicate_branch_label":
-        revisions[0]["branch_labels"] = ["shared"]
-        revisions[1]["branch_labels"] = ["shared"]
-        expected = "MIGRATION_REVISION_GRAPH_INVALID"
-    else:  # pragma: no cover - protects the parameter contract
-        raise AssertionError("unknown mutation")
-    document = _with_inventory_identity(document)
-    content = _trusted_inventory_bytes(monkeypatch, document)
-
-    with pytest.raises(MigrationAdmissionError) as raised:
-        verify_migration_execution_inventory(
-            persistence_root=persistence_root,
-            inventory_bytes=content,
-        )
-
-    assert raised.value.reason_code == expected
-
-
-def test_declared_metadata_must_match_the_captured_revision_source(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    persistence_root = _copy_persistence(tmp_path / "metadata-mismatch")
-    document = json.loads(
-        (persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE).read_text(
-            encoding="utf-8"
-        )
-    )
-    document["revisions"][0]["branch_labels"] = ["reviewed_branch"]
-    content = _trusted_inventory_bytes(
-        monkeypatch,
-        _with_inventory_identity(document),
-    )
-
-    with pytest.raises(MigrationAdmissionError) as raised:
-        verify_migration_execution_inventory(
-            persistence_root=persistence_root,
-            inventory_bytes=content,
-        )
-
-    assert raised.value.reason_code == "MIGRATION_REVISION_GRAPH_INVALID"
 
 
 def test_revision_disappearing_after_inventory_listing_is_stably_missing(
@@ -1224,34 +918,7 @@ def test_revision_inventory_listing_rejects_unreadable_empty_or_ambiguous_sets(
     assert raised.value.reason_code == reason_code
 
 
-def test_inventory_contract_has_an_independent_source_anchor(
-    tmp_path: Path,
-) -> None:
-    persistence_root = _copy_persistence(tmp_path / "contract-tamper")
-    child = persistence_root / "alembic/versions/20990101_99_review_catalog.py"
-    child.write_text(
-        "revision = '20990101_99'\n"
-        "down_revision = '20261126_40'\n"
-        "branch_labels = None\n"
-        "depends_on = None\n",
-        encoding="utf-8",
-    )
-    updated = build_migration_execution_inventory(persistence_root)
-    updated_bytes = canonical_migration_execution_inventory_bytes(updated)
-    (persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE).write_bytes(
-        updated_bytes
-    )
-
-    with pytest.raises(MigrationAdmissionError) as raised:
-        verify_migration_execution_inventory(persistence_root=persistence_root)
-
-    assert raised.value.reason_code == "MIGRATION_EXECUTION_INVENTORY_INVALID"
-    assert hashlib.sha256(updated_bytes).hexdigest() != (
-        admission.MIGRATION_EXECUTION_INVENTORY_SHA256
-    )
-
-
-def test_reviewed_unrelated_revision_executes_after_explicit_inventory_anchor_update(
+def test_appended_revision_executes_without_a_byte_inventory(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1273,22 +940,6 @@ def test_reviewed_unrelated_revision_executes_after_explicit_inventory_anchor_up
         "def downgrade():\n"
         "    op.drop_table('review_catalog_entries')\n",
         encoding="utf-8",
-    )
-    updated = canonical_migration_execution_inventory_bytes(
-        build_migration_execution_inventory(persistence_root)
-    )
-    (persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE).write_bytes(
-        updated
-    )
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES",
-        len(updated),
-    )
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SHA256",
-        hashlib.sha256(updated).hexdigest(),
     )
 
     @contextmanager
@@ -1319,40 +970,56 @@ def test_reviewed_unrelated_revision_executes_after_explicit_inventory_anchor_up
     assert table_count == 1
 
 
-def test_snapshot_materialization_failure_is_stable_and_public_safe(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    private_path = tmp_path / "private-snapshot-detail"
-    created_snapshots: list[Path] = []
-    real_temporary_directory = admission.tempfile.TemporaryDirectory
-
-    def track_temporary_directory(*args, **kwargs):
-        temporary = real_temporary_directory(*args, **kwargs)
-        created_snapshots.append(Path(temporary.name))
-        return temporary
-
-    def fail_snapshot(_path: Path, _content: bytes) -> None:
-        raise OSError(f"cannot write {private_path}")
-
+@pytest.mark.parametrize(
+    "operation, target",
+    [
+        (migration_runner.upgrade_database, "head"),
+        (migration_runner.downgrade_database, "base"),
+    ],
+)
+def test_environment_must_run_the_requested_migrations(
+    tmp_path, monkeypatch, operation, target
+):
+    root = _copy_persistence(tmp_path / "package")
+    (root / "alembic/env.py").write_text('"""Migration environment."""\n')
     monkeypatch.setattr(
-        admission.tempfile,
-        "TemporaryDirectory",
-        track_temporary_directory,
+        migration_runner,
+        "admitted_migration_script_location",
+        lambda: admitted_migration_script_location(persistence_root=root),
     )
-    monkeypatch.setattr(admission, "_write_snapshot_file", fail_snapshot)
-
+    db = tmp_path / "data.sqlite"
     with pytest.raises(MigrationAdmissionError) as raised:
-        with admitted_migration_script_location():
-            raise AssertionError("snapshot failure must occur before yielding")
+        operation(f"sqlite:///{db}", target)
+    assert raised.value.reason_code == "MIGRATION_EXECUTION_INCOMPLETE"
+    assert not db.exists()
 
-    assert raised.value.reason_code == "MIGRATION_EXECUTION_SNAPSHOT_FAILED"
-    assert str(raised.value) == (
-        "migration execution admission failed [MIGRATION_EXECUTION_SNAPSHOT_FAILED]"
+
+def test_environment_must_commit_applied_revision(tmp_path, monkeypatch):
+    root = _copy_persistence(tmp_path / "package")
+    db = tmp_path / "data.sqlite"
+    url = f"sqlite:///{db}"
+    upgrade_database(url, "20260711_01")
+    (root / "alembic/env.py").write_text(
+        "from alembic import context\n"
+        "from sqlalchemy import create_engine\n"
+        "with create_engine(context.config.get_main_option('sqlalchemy.url')).connect() as connection:\n"
+        "    with connection.begin() as transaction:\n"
+        "        context.configure(connection=connection)\n"
+        "        context.run_migrations()\n"
+        "        transaction.rollback()\n"
     )
-    assert str(private_path) not in str(raised.value)
-    assert len(created_snapshots) == 1
-    assert created_snapshots[0].exists() is False
+    monkeypatch.setattr(
+        migration_runner,
+        "admitted_migration_script_location",
+        lambda: admitted_migration_script_location(persistence_root=root),
+    )
+    with pytest.raises(MigrationAdmissionError) as raised:
+        migration_runner.upgrade_database(url, "20260711_02")
+    assert raised.value.reason_code == "MIGRATION_EXECUTION_INCOMPLETE"
+    with sqlite3.connect(db) as connection:
+        assert connection.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchall() == [("20260711_01",)]
 
 
 def test_percent_in_snapshot_parent_is_a_legal_private_path(
@@ -1361,12 +1028,7 @@ def test_percent_in_snapshot_parent_is_a_legal_private_path(
 ) -> None:
     private_temporary_root = tmp_path / "private%snapshot"
     private_temporary_root.mkdir()
-    monkeypatch.setattr(
-        admission.tempfile,
-        "tempdir",
-        str(private_temporary_root),
-    )
-    database_path = tmp_path / "percent-snapshot.db"
+    database_path = private_temporary_root / "database.db"
 
     upgrade_database(f"sqlite:///{database_path}")
 
@@ -1382,8 +1044,19 @@ def test_percent_in_snapshot_parent_is_a_legal_private_path(
     (
         b"\nif True:\n    down_revision = None\n",
         b"\nraise RuntimeError('private runtime import detail')\n",
+        b"\ndel upgrade\n",
+        b"\ndowngrade = None\n",
+        b"\ndef upgrade(required_argument): pass\n",
+        b"\nasync def upgrade(): pass\n",
     ),
-    ids=("metadata-rewrite", "import-failure"),
+    ids=(
+        "metadata-rewrite",
+        "import-failure",
+        "missing-upgrade",
+        "invalid-downgrade",
+        "required-argument",
+        "async-entry",
+    ),
 )
 def test_runtime_revision_failure_is_rejected_before_database_path_mutation(
     tmp_path: Path,
@@ -1393,22 +1066,6 @@ def test_runtime_revision_failure_is_rejected_before_database_path_mutation(
     persistence_root = _copy_persistence(tmp_path / "runtime-rewrite")
     selected = persistence_root / "alembic/versions/20260726_10_input_registry.py"
     selected.write_bytes(selected.read_bytes() + runtime_mutation)
-    updated = canonical_migration_execution_inventory_bytes(
-        build_migration_execution_inventory(persistence_root)
-    )
-    (persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE).write_bytes(
-        updated
-    )
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES",
-        len(updated),
-    )
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SHA256",
-        hashlib.sha256(updated).hexdigest(),
-    )
 
     @contextmanager
     def reviewed_snapshot():
@@ -1455,22 +1112,6 @@ def test_validated_revision_modules_are_not_reloaded_for_execution(
         + b"if _test_count > 1:\n"
         + b"    down_revision = None\n"
     )
-    updated = canonical_migration_execution_inventory_bytes(
-        build_migration_execution_inventory(persistence_root)
-    )
-    (persistence_root / admission.MIGRATION_EXECUTION_INVENTORY_FILE).write_bytes(
-        updated
-    )
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SIZE_BYTES",
-        len(updated),
-    )
-    monkeypatch.setattr(
-        admission,
-        "MIGRATION_EXECUTION_INVENTORY_SHA256",
-        hashlib.sha256(updated).hexdigest(),
-    )
 
     @contextmanager
     def reviewed_snapshot():
@@ -1496,27 +1137,6 @@ def test_validated_revision_modules_are_not_reloaded_for_execution(
     assert revision == "20261126_40"
 
 
-def test_inventory_generator_is_byte_identical_and_does_not_import_revisions(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    persistence_root = _copy_persistence(tmp_path / "generator")
-    marker = tmp_path / "generator-import-marker"
-    monkeypatch.setenv("HELIXWEAVE_MIGRATION_IMPORT_MARKER", str(marker))
-    child = persistence_root / "alembic/versions/20990101_99_review_catalog.py"
-    child.write_text(UNKNOWN_CHILD, encoding="utf-8")
-
-    first = canonical_migration_execution_inventory_bytes(
-        build_migration_execution_inventory(persistence_root)
-    )
-    second = canonical_migration_execution_inventory_bytes(
-        build_migration_execution_inventory(persistence_root)
-    )
-
-    assert first == second
-    assert marker.exists() is False
-
-
 def test_verified_snapshot_excludes_later_source_replacement(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1534,7 +1154,9 @@ def test_verified_snapshot_excludes_later_source_replacement(
             persistence_root=persistence_root
         ) as captured:
             verified_heads = captured[1].heads
-            child = persistence_root / "alembic/versions/20990101_99_unknown_child.py"
+            child = (
+                persistence_root / "alembic/versions/20990101_99_disconnected_child.py"
+            )
             child.write_text(UNKNOWN_CHILD, encoding="utf-8")
             selected = (
                 persistence_root

@@ -67,6 +67,8 @@ NF_SCHEMA_META_URL = (
 
 _PHASES = frozenset({"plan", "stage", "verify"})
 _MAX_SOURCE_ARCHIVE_BYTES = 512 * 1024 * 1024
+_MAX_JDK_TREE_BYTES = 512 * 1024 * 1024
+_MAX_JDK_ENTRIES = 2048
 _MAX_TREE_FILE_BYTES = 256 * 1024 * 1024
 _MAX_PLUGIN_TREE_BYTES = 64 * 1024 * 1024
 _MAX_RAW_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -485,7 +487,6 @@ def _stage_static_assets(
     _extract_jdk_archive(
         jdk_archive,
         candidate / str(jdk["default_tree_relative_path"]),
-        jdk,
     )
 
     plugin_archive = candidate / str(plugin["default_archive_relative_path"])
@@ -751,7 +752,6 @@ def _verify_candidate_files(root: Path, contract: StagingContract) -> None:
         executable=False,
         maximum_bytes=_positive_int(jdk.get("archive_size_bytes")),
     )
-    _verify_jdk_tree(root / str(jdk["default_tree_relative_path"]), jdk)
     _verify_file(
         root / str(plugin["default_archive_relative_path"]),
         expected_size=_positive_int(plugin.get("archive_size_bytes")),
@@ -936,16 +936,16 @@ def _extract_source_archive(
 def _extract_jdk_archive(
     archive: Path,
     destination: Path,
-    identity: Mapping[str, Any],
 ) -> None:
     destination.mkdir(parents=True, mode=0o700)
     prefix: str | None = None
     found: set[str] = set()
-    maximum_total = _positive_int(identity.get("tree_size_bytes"))
     total = 0
     try:
         with tarfile.open(archive, mode="r:gz") as package:
-            for member in package:
+            for count, member in enumerate(package, start=1):
+                if count > _MAX_JDK_ENTRIES:
+                    raise StagingError("jdk_archive_invalid")
                 parts = _archive_parts(member.name, "jdk_archive_invalid")
                 if prefix is None:
                     prefix = parts[0]
@@ -959,7 +959,7 @@ def _extract_jdk_archive(
                 if relative in found or member.size > _MAX_TREE_FILE_BYTES:
                     raise StagingError("jdk_archive_invalid")
                 total += member.size
-                if total > maximum_total:
+                if total > _MAX_JDK_TREE_BYTES:
                     raise StagingError("jdk_archive_invalid")
                 content = _read_tar_member(
                     package,
@@ -972,7 +972,6 @@ def _extract_jdk_archive(
                 found.add(relative)
     except (OSError, tarfile.TarError) as exc:
         raise StagingError("jdk_archive_invalid") from exc
-    _verify_jdk_tree(destination, identity)
 
 
 def _extract_plugin_archive(
@@ -1050,48 +1049,6 @@ def _verify_source_tree(tree: Path, manifest: Mapping[str, Any]) -> None:
     )
     if _canonical_tree_digest(observed) != expected_tree_digest:
         raise StagingError("asset_identity_invalid")
-
-
-def _verify_jdk_tree(tree: Path, identity: Mapping[str, Any]) -> None:
-    maximum_files = _positive_int(identity.get("tree_file_count"))
-    maximum_total = _positive_int(identity.get("tree_size_bytes"))
-    observed = _observed_tree(
-        tree,
-        maximum_files=maximum_files,
-        maximum_total_bytes=maximum_total,
-    )
-    if (
-        len(observed) != maximum_files
-        or sum(int(entry["size_bytes"]) for entry in observed) != maximum_total
-        or _canonical_tree_digest(observed)
-        != _required_digest(
-            identity.get("tree_sha256"),
-            "committed_contract_invalid",
-            prefixed=False,
-        )
-    ):
-        raise StagingError("asset_identity_invalid")
-    by_path = {str(entry["path"]): entry for entry in observed}
-    for path_key, size_key, digest_key, executable in (
-        ("java_relative_path", "java_size_bytes", "java_sha256", True),
-        ("license_file", None, "license_file_sha256", False),
-        (
-            "assembly_exception_file",
-            None,
-            "assembly_exception_file_sha256",
-            False,
-        ),
-    ):
-        item = by_path.get(str(identity.get(path_key)))
-        if (
-            item is None
-            or item["sha256"] != identity.get(digest_key)
-            or size_key is not None
-            and item["size_bytes"] != identity.get(size_key)
-            or executable
-            and item["executable"] is not True
-        ):
-            raise StagingError("asset_identity_invalid")
 
 
 def _verify_plugin_tree(

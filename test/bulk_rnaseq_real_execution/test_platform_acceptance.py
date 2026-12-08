@@ -71,11 +71,11 @@ def test_controlled_tiny_star_salmon_sortmerna_platform_acceptance(
     assert first_values.ribo_database_closure_sha256 == (
         second_values.ribo_database_closure_sha256
     )
-    assert first_values.execution_implementation_manifest_sha256 == (
-        second_values.execution_implementation_manifest_sha256
+    assert first_values.persistence_contract_version == (
+        second_values.persistence_contract_version
     )
-    assert first_values.execution_implementation_aggregate_sha256 == (
-        second_values.execution_implementation_aggregate_sha256
+    assert first_values.persistence_contract_sha256 == (
+        second_values.persistence_contract_sha256
     )
     assert first_values.container_process_audit_sha256 == (
         second_values.container_process_audit_sha256

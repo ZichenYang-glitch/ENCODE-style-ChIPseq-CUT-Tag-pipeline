@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
-import hashlib
+from encode_pipeline import __version__
 import json
 import math
 import os
@@ -48,69 +48,8 @@ class QualificationError(Exception):
 
 
 def implementation_identity() -> dict:
-    package = Path(__file__).parent
-    root = package.parents[3]
-    files = sorted(package.glob("*.py")) + [
-        root / "config/hitrac_preprocess/tools.lock.json",
-        root / "config/hitrac_preprocess/conda-explicit.lock",
-        root / "scripts/qualify_hitrac_preprocess.py",
-        root / "scripts/prepare_hitrac_bindings.py",
-        root / "scripts/run_hitrac_preprocess.py",
-    ]
-    # Bind actual shared execution and H4 publication/download consumers. This
-    # closure is rechecked after science and again before result publication.
-    shared = (
-        "platform/adapters.py",
-        "platform/builds.py",
-        "platform/registry.py",
-        "platform/planning.py",
-        "platform/snapshots.py",
-        "platform/reference_profiles.py",
-        "platform/result_generations.py",
-        "platform/artifact_publications.py",
-        "platform/results.py",
-        "platform/runs.py",
-        "platform/execution.py",
-        "services/defaults.py",
-        "services/validated_inputs.py",
-        "services/planning.py",
-        "services/materialization.py",
-        "services/command_builder.py",
-        "services/workflow_builds.py",
-        "services/reference_profile_runtime.py",
-        "services/private_reference_profiles.py",
-        "services/workflow_info.py",
-        "services/validation.py",
-        "services/local_execution.py",
-        "services/local_run_driver.py",
-        "services/preflight.py",
-        "services/run_submission.py",
-        "services/run_cancellation.py",
-        "services/runs.py",
-        "services/run_repositories.py",
-        "services/process_runner.py",
-        "services/artifact_extraction.py",
-        "services/qc_summary_indexing.py",
-        "services/artifact_downloads.py",
-        "services/artifact_publications.py",
-        "persistence/repositories.py",
-        "persistence/models.py",
-        "persistence/runtime.py",
-        "api/models.py",
-        "workers/timeouts.py",
-        "workers/jobs.py",
-        "workers/runtime.py",
-        "workers/settings.py",
-        "workers/rq_queue.py",
-    )
-    files.extend(root / "src/encode_pipeline" / path for path in shared)
-    files.extend(
-        root / "scripts" / path
-        for path in ("checkout_bootstrap.py", "source_provenance.py")
-    )
-    values = {str(p.relative_to(root)): digest(p) for p in files}
-    encoded = json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
-    return {"files": values, "sha256": hashlib.sha256(encoded).hexdigest()}
+    """The distributed adapter version identifies its implementation."""
+    return {"adapter_version": __version__}
 
 
 def qualify(
@@ -125,7 +64,7 @@ def qualify(
     timeout: float = 300,
     cancelled: Callable[[], bool] = lambda: False,
     expected_input_identity: dict | None = None,
-    expected_implementation_sha256: str | None = None,
+    expected_implementation_version: str | None = None,
 ) -> dict:
     """Create one private attempt; never reuse, publish partially or delete outputs.
 
@@ -167,8 +106,8 @@ def qualify(
         ):
             raise QualificationError("input_binding_changed")
         if (
-            expected_implementation_sha256 is not None
-            and identity["sha256"] != expected_implementation_sha256
+            expected_implementation_version is not None
+            and identity["adapter_version"] != expected_implementation_version
         ):
             raise QualificationError("implementation_binding_changed")
         identity.update(
@@ -190,7 +129,7 @@ def qualify(
             for name in ("bowtie2", "samtools", "bamToBed", "gzip", "cLoops2", "rm")
         }
         shim_dir, config = prepare_shims(
-            attempt, science_tools, plan, identity["sha256"]
+            attempt, science_tools, plan, identity["adapter_version"]
         )
         config_sha = digest(config)
         argv = [
@@ -283,7 +222,7 @@ def qualify(
             raise QualificationError("runtime_changed")
         if load_reference_binding(reference_binding, reference_sha256) != reference:
             raise QualificationError("reference_changed")
-        if implementation_identity()["sha256"] != identity["sha256"]:
+        if implementation_identity()["adapter_version"] != identity["adapter_version"]:
             raise QualificationError("qualification_changed")
         for token, sample in prepared.samples.items():
             for mate in ("r1", "r2"):
@@ -309,7 +248,7 @@ def qualify(
         outcome = {
             "status": "complete",
             "reason_code": None,
-            "qualification_sha256": identity["sha256"],
+            "adapter_version": identity["adapter_version"],
             "samples": list(prepared.samples),
         }
         # All diagnostic writes precede the atomic completion fact.

@@ -1263,8 +1263,6 @@ def _migration_inventory_evidence(
     if (
         not isinstance(inventory, VerifiedMigrationExecutionInventory)
         or len(inventory.heads) != 1
-        or not isinstance(inventory.contract_sha256, str)
-        or _SHA256.fullmatch(inventory.contract_sha256) is None
     ):
         raise ValueError
     target = inventory.heads[0]
@@ -1285,7 +1283,7 @@ def _migration_inventory_evidence(
     if ancestors | {target} != set(revisions):
         raise ValueError
     return (
-        f"sha256-{inventory.contract_sha256}",
+        f"sha256-{hashlib.sha256(inventory.graph_bytes()).hexdigest()}",
         (target,),
         tuple(sorted(ancestors)),
     )
