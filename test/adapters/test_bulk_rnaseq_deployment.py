@@ -13,6 +13,9 @@ from encode_pipeline.adapters.bulk_rnaseq import BulkRnaSeqResultsWorkflowAdapte
 from encode_pipeline.adapters.bulk_rnaseq.deployment import (
     CONTAINER_GID_ENV,
     CONTAINER_UID_ENV,
+    LOCAL_RESOURCE_LIMIT_CPUS_ENV,
+    LOCAL_RESOURCE_LIMIT_MEMORY_ENV,
+    LOCAL_RESOURCE_LIMIT_TIME_ENV,
     MANAGED_DOCKER_EXECUTABLE_ENV,
     MANAGED_DOCKER_SOCKET_ENV,
     RUNTIME_ROOT_ENV,
@@ -188,6 +191,106 @@ def test_malformed_container_identity_fails_closed_without_exposing_value(
     }
     assert local_execution_configuration(adapter) is None
     assert "/private/identity" not in repr(adapter)
+
+
+@pytest.mark.parametrize(
+    ("coordinate", "value"),
+    [
+        (LOCAL_RESOURCE_LIMIT_CPUS_ENV, "8"),
+        (LOCAL_RESOURCE_LIMIT_MEMORY_ENV, "32.GB"),
+        (LOCAL_RESOURCE_LIMIT_TIME_ENV, "4.h"),
+    ],
+)
+def test_local_resource_limit_alone_is_partial_execution_configuration(
+    coordinate, value
+):
+    adapter = load_default_bulk_rnaseq_adapter({coordinate: value})
+
+    assert adapter.execution_availability().execution == "unavailable"
+    assert local_execution_configuration(adapter) is None
+
+
+def test_local_resource_limits_default_and_compose_explicit_overrides(
+    tmp_path, monkeypatch, bulk_rnaseq_qualifications
+):
+    _admit_source_qualification(monkeypatch, bulk_rnaseq_qualifications)
+    environment = _runtime_environment(tmp_path)
+
+    default_adapter = load_default_bulk_rnaseq_adapter(environment)
+    environment.update(
+        {
+            LOCAL_RESOURCE_LIMIT_CPUS_ENV: "8",
+            LOCAL_RESOURCE_LIMIT_MEMORY_ENV: "32.GB",
+            LOCAL_RESOURCE_LIMIT_TIME_ENV: "4.h",
+        }
+    )
+    custom_adapter = load_default_bulk_rnaseq_adapter(environment)
+
+    assert isinstance(default_adapter, BulkRnaSeqResultsWorkflowAdapter)
+    assert default_adapter.execution_binding.local_resource_limit_cpus == 4
+    assert default_adapter.execution_binding.local_resource_limit_memory == "24.GB"
+    assert default_adapter.execution_binding.local_resource_limit_time == "2.h"
+    assert isinstance(custom_adapter, BulkRnaSeqResultsWorkflowAdapter)
+    assert custom_adapter.execution_binding.local_resource_limit_cpus == 8
+    assert custom_adapter.execution_binding.local_resource_limit_memory == "32.GB"
+    assert custom_adapter.execution_binding.local_resource_limit_time == "4.h"
+
+
+@pytest.mark.parametrize(
+    ("coordinate", "value"),
+    [
+        *[
+            (LOCAL_RESOURCE_LIMIT_CPUS_ENV, value)
+            for value in ("", " ", "0", "-1", "+4", "4.0", "1e3", "٤", True, 4)
+        ],
+        *[
+            (LOCAL_RESOURCE_LIMIT_MEMORY_ENV, value)
+            for value in (
+                "",
+                "0.GB",
+                "0.0.GB",
+                "-1.GB",
+                "24GB",
+                "24 GB",
+                "24.gb",
+                "1e3.GB",
+                "24.GB'",
+                "24.GB\nprocess { cpus = 999 }",
+                24,
+                None,
+            )
+        ],
+        *[
+            (LOCAL_RESOURCE_LIMIT_TIME_ENV, value)
+            for value in (
+                "",
+                "0.h",
+                "-1.h",
+                "2h",
+                "02:00:00",
+                "1e2.h",
+                "2.H",
+                "2.h'",
+                "2.h; process { cpus = 999 }",
+                2,
+                None,
+            )
+        ],
+    ],
+)
+def test_malformed_local_resource_limits_fail_closed_without_exposing_value(
+    tmp_path, monkeypatch, bulk_rnaseq_qualifications, coordinate, value
+):
+    _admit_source_qualification(monkeypatch, bulk_rnaseq_qualifications)
+    environment = _runtime_environment(tmp_path)
+    environment[coordinate] = value
+
+    adapter = load_default_bulk_rnaseq_adapter(environment)
+
+    assert not isinstance(adapter, BulkRnaSeqResultsWorkflowAdapter)
+    assert adapter.execution_availability().execution == "unavailable"
+    assert local_execution_configuration(adapter) is None
+    assert "999" not in repr(adapter)
 
 
 @pytest.mark.parametrize(

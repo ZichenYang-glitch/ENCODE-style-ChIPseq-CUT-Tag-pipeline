@@ -373,6 +373,97 @@ def test_execution_binding_rejects_missing_implementation_qualification(
 
 
 @pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        *[
+            ("local_resource_limit_cpus", value)
+            for value in (0, -1, 1.5, "4", True, None)
+        ],
+        *[
+            ("local_resource_limit_memory", value)
+            for value in (
+                "",
+                "0.GB",
+                "-1.GB",
+                "24GB",
+                "24 GB",
+                "24.gb",
+                "1e3.GB",
+                "24.GB'",
+                "24.GB\r\nprocess { cpus = 999 }",
+                "9" * 65 + ".GB",
+                24,
+                None,
+            )
+        ],
+        *[
+            ("local_resource_limit_time", value)
+            for value in (
+                "",
+                "0.h",
+                "-1.h",
+                "2h",
+                "02:00:00",
+                "1e2.h",
+                "2.H",
+                "2.h'",
+                "2.h${System.exit(0)}",
+                2,
+                None,
+            )
+        ],
+    ],
+)
+def test_execution_binding_rejects_invalid_local_resource_limits(
+    tmp_path: Path,
+    bulk_rnaseq_qualifications,
+    field_name: str,
+    value: object,
+) -> None:
+    binding = BulkRnaSeqExecutionBinding(
+        assets=RuntimeAssetBinding(root=(tmp_path / "runtime").resolve()),
+        transcriptome=_transcriptome_binding(tmp_path),
+        **bulk_rnaseq_qualifications,
+    )
+    assert binding.local_resource_limit_cpus == 4
+    assert binding.local_resource_limit_memory == "24.GB"
+    assert binding.local_resource_limit_time == "2.h"
+
+    with pytest.raises(ValueError, match=field_name):
+        replace(binding, **{field_name: value})
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("local_resource_limit_cpus", 1),
+        ("local_resource_limit_cpus", 16),
+        ("local_resource_limit_memory", "1.KB"),
+        ("local_resource_limit_memory", "0.5.GB"),
+        ("local_resource_limit_memory", "1.5.TB"),
+        ("local_resource_limit_time", "500.ms"),
+        ("local_resource_limit_time", "0.5.h"),
+        ("local_resource_limit_time", "1.d"),
+    ],
+)
+def test_execution_binding_accepts_positive_single_unit_resource_limits(
+    tmp_path: Path,
+    bulk_rnaseq_qualifications,
+    field_name: str,
+    value: object,
+) -> None:
+    binding = BulkRnaSeqExecutionBinding(
+        assets=RuntimeAssetBinding(root=(tmp_path / "runtime").resolve()),
+        transcriptome=_transcriptome_binding(tmp_path),
+        **bulk_rnaseq_qualifications,
+    )
+
+    customized = replace(binding, **{field_name: value})
+
+    assert getattr(customized, field_name) == value
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("reference_id", "bad reference"),
@@ -1288,6 +1379,68 @@ def test_command_owns_nextflow_paths_profile_reports_and_no_pull(
     workspace_identity = execution_identity["workspace_identity_sha256"]
     assert len(workspace_identity) == 64
     assert f"--label=org.helixweave.workspace-scope={workspace_identity}" in config
+
+
+@pytest.mark.parametrize(
+    ("cpus", "memory", "time"),
+    [(4, "24.GB", "2.h"), (8, "32.GB", "4.h")],
+)
+def test_platform_config_renders_default_and_explicit_local_resource_limits(
+    tmp_path: Path,
+    bulk_rnaseq_qualifications,
+    cpus: int,
+    memory: str,
+    time: str,
+) -> None:
+    root = tmp_path / "runtime"
+    assets = VerifiedRuntimeAssets(
+        root=root,
+        source_tree=root / "source/rnaseq",
+        nextflow_executable=root / "nextflow/nextflow-25.04.3-dist",
+        jdk_archive=root / "jdk/corretto.tar.gz",
+        jdk_tree=root / "jdk/corretto",
+        java_executable=root / "jdk/corretto/bin/java",
+        plugin_root=root / "plugins",
+        plugin_archive=root / "plugins/nf-schema-2.5.1.zip",
+        plugin_meta=root / "plugins/nf-schema-2.5.1-meta.json",
+        plugin_tree=root / "plugins/nf-schema-2.5.1",
+        container_lock=root / "containers/availability-lock.json",
+        containers=(),
+        source_tree_sha256="5" * 64,
+        runtime_identity_sha256="8" * 64,
+        nextflow_sha256="9" * 64,
+        jdk_archive_sha256="c" * 64,
+        jdk_tree_sha256="d" * 64,
+        java_executable_sha256="e" * 64,
+        plugin_archive_sha256="a" * 64,
+        plugin_tree_sha256="6" * 64,
+        container_inventory_sha256="b" * 64,
+        container_lock_sha256="7" * 64,
+    )
+    binding = BulkRnaSeqExecutionBinding(
+        assets=RuntimeAssetBinding(root=root),
+        transcriptome=_transcriptome_binding(tmp_path),
+        local_resource_limit_cpus=cpus,
+        local_resource_limit_memory=memory,
+        local_resource_limit_time=time,
+        **bulk_rnaseq_qualifications,
+    )
+
+    config = execution_module._platform_config_bytes(
+        assets,
+        workspace=(tmp_path / "workspace").resolve(),
+        binding=binding,
+        workspace_identity="a" * 64,
+        build_sortmerna_index=False,
+    ).decode()
+
+    assert (
+        "    resourceLimits = [\n"
+        f"        cpus: {cpus},\n"
+        f"        memory: '{memory}',\n"
+        f"        time: '{time}'\n"
+        "    ]"
+    ) in config
 
 
 def test_command_environment_overrides_host_jvm_and_conda_poison(

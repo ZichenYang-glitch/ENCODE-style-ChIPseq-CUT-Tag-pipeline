@@ -33,6 +33,9 @@ COMMON_SERVICE_ENVIRONMENT = {
     "HELIXWEAVE_ACTIVE_PLATFORM_IDENTITY",
     "HELIXWEAVE_ACTIVE_API_CONTRACT_SHA256",
     "HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT",
+    "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_CPUS",
+    "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_MEMORY",
+    "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_TIME",
     "ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE",
     "ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET",
 }
@@ -114,12 +117,14 @@ def _environment(command):
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONNOUSERSITE": "1",
     }
-    allowed = COMMON_SERVICE_ENVIRONMENT | (
-        API_SERVICE_ENVIRONMENT if command == "api" else set()
-    ) | (
-        TERMINAL_EMAIL_SERVICE_ENVIRONMENT
-        if command in {"api", "worker"}
-        else set()
+    allowed = (
+        COMMON_SERVICE_ENVIRONMENT
+        | (API_SERVICE_ENVIRONMENT if command == "api" else set())
+        | (
+            TERMINAL_EMAIL_SERVICE_ENVIRONMENT
+            if command in {"api", "worker"}
+            else set()
+        )
     )
     for key in allowed:
         value = os.environ.get(key)
