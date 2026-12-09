@@ -35,6 +35,9 @@ MANAGED_DOCKER_EXECUTABLE_ENV = "ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE"
 MANAGED_DOCKER_SOCKET_ENV = "ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET"
 CONTAINER_UID_ENV = "ENCODE_PIPELINE_BULK_CONTAINER_UID"
 CONTAINER_GID_ENV = "ENCODE_PIPELINE_BULK_CONTAINER_GID"
+LOCAL_RESOURCE_LIMIT_CPUS_ENV = "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_CPUS"
+LOCAL_RESOURCE_LIMIT_MEMORY_ENV = "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_MEMORY"
+LOCAL_RESOURCE_LIMIT_TIME_ENV = "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_TIME"
 TRANSCRIPTOME_BINDING_SCHEMA_VERSION = "1.0.0"
 
 _REQUIRED_COORDINATE_NAMES = (
@@ -47,6 +50,9 @@ _COORDINATE_NAMES = (
     TRANSCRIPTOME_BINDING_MANIFEST_ENV,
     CONTAINER_UID_ENV,
     CONTAINER_GID_ENV,
+    LOCAL_RESOURCE_LIMIT_CPUS_ENV,
+    LOCAL_RESOURCE_LIMIT_MEMORY_ENV,
+    LOCAL_RESOURCE_LIMIT_TIME_ENV,
 )
 _TRANSCRIPTOME_FIELDS = {
     "schema_version",
@@ -106,6 +112,17 @@ def load_default_bulk_rnaseq_adapter(
         ):
             if coordinate in configured_keys:
                 container_identity[field_name] = _container_identity(source[coordinate])
+        resource_limits = {}
+        if LOCAL_RESOURCE_LIMIT_CPUS_ENV in configured_keys:
+            resource_limits["local_resource_limit_cpus"] = _positive_integer(
+                source[LOCAL_RESOURCE_LIMIT_CPUS_ENV]
+            )
+        for field_name, coordinate in (
+            ("local_resource_limit_memory", LOCAL_RESOURCE_LIMIT_MEMORY_ENV),
+            ("local_resource_limit_time", LOCAL_RESOURCE_LIMIT_TIME_ENV),
+        ):
+            if coordinate in configured_keys:
+                resource_limits[field_name] = source[coordinate]
         transcriptome = None
         if TRANSCRIPTOME_BINDING_MANIFEST_ENV in configured_keys:
             manifest_path = _canonical_absolute_path(
@@ -121,6 +138,7 @@ def load_default_bulk_rnaseq_adapter(
             implementation_qualification=qualification.value.implementation,
             transcriptome=transcriptome,
             **container_identity,
+            **resource_limits,
         )
         adapter = BulkRnaSeqResultsWorkflowAdapter(execution=binding)
     except Exception:
@@ -163,6 +181,15 @@ def _container_identity(value: object) -> int:
     if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
         raise ValueError("container identity must be a non-negative integer")
     return int(value)
+
+
+def _positive_integer(value: object) -> int:
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+        raise ValueError("resource limit must be a positive integer")
+    parsed = int(value)
+    if parsed <= 0:
+        raise ValueError("resource limit must be a positive integer")
+    return parsed
 
 
 def _canonical_absolute_path(value: object) -> Path:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 from pathlib import Path
 
@@ -111,6 +112,14 @@ def test_bulk_binding_injects_reference_and_preserves_adapter_subclass(
     bulk_rnaseq_qualifications,
 ):
     adapter = _adapter(tmp_path, bulk_rnaseq_qualifications)
+    adapter = BulkRnaSeqResultsWorkflowAdapter(
+        execution=replace(
+            adapter.execution_binding,
+            local_resource_limit_cpus=8,
+            local_resource_limit_memory="32.GB",
+            local_resource_limit_time="4.h",
+        )
+    )
     payload = _payload(tmp_path)
 
     assert isinstance(adapter, ReferenceProfileBindingAdapter)
@@ -131,6 +140,9 @@ def test_bulk_binding_injects_reference_and_preserves_adapter_subclass(
         bound.value.adapter.execution_binding.implementation_qualification
         == adapter.execution_binding.implementation_qualification
     )
+    assert bound.value.adapter.execution_binding.local_resource_limit_cpus == 8
+    assert bound.value.adapter.execution_binding.local_resource_limit_memory == "32.GB"
+    assert bound.value.adapter.execution_binding.local_resource_limit_time == "4.h"
     assert bound.value.adapter.validate(bound.value.inputs).is_success
 
 

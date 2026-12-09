@@ -92,6 +92,27 @@ _WORKSPACE_DIRECTORIES = (
     "results",
 )
 
+_LOCAL_RESOURCE_LIMIT_AMOUNT = r"[1-9][0-9]*"
+_LOCAL_RESOURCE_LIMIT_MEMORY_PATTERN = re.compile(
+    rf"^(?P<amount>{_LOCAL_RESOURCE_LIMIT_AMOUNT})\.(?P<unit>KB|MB|GB|TB)$"
+)
+_LOCAL_RESOURCE_LIMIT_TIME_PATTERN = re.compile(
+    rf"^(?P<amount>{_LOCAL_RESOURCE_LIMIT_AMOUNT})\.(?P<unit>ms|s|m|h|d)$"
+)
+_LOCAL_RESOURCE_LIMIT_MEMORY_FACTORS = {
+    "KB": 1024,
+    "MB": 1024**2,
+    "GB": 1024**3,
+    "TB": 1024**4,
+}
+_LOCAL_RESOURCE_LIMIT_TIME_FACTORS = {
+    "ms": 1,
+    "s": 1000,
+    "m": 60_000,
+    "h": 3_600_000,
+    "d": 86_400_000,
+}
+_NEXTFLOW_MAX_LONG = 0x7FFF_FFFF_FFFF_FFFF
 _SAFE_WORKSPACE = re.compile(r"^/[A-Za-z0-9._/+@%=-]+$")
 _SAFE_PROCESS = re.compile(r"^[A-Z][A-Z0-9_]*(?::[A-Z][A-Z0-9_]*)*$")
 _SAFE_AUDITED_SELECTOR = re.compile(r"^\.\*[A-Z][A-Z0-9_]*$")
@@ -142,6 +163,9 @@ class BulkRnaSeqExecutionBinding:
     container_gid: int = field(default_factory=os.getgid)
     resume_enabled: bool = False
     resource_policy: ResourceClosurePolicy = DEFAULT_RESOURCE_CLOSURE_POLICY
+    local_resource_limit_cpus: int = LOCAL_RESOURCE_LIMIT_CPUS
+    local_resource_limit_memory: str = LOCAL_RESOURCE_LIMIT_MEMORY
+    local_resource_limit_time: str = LOCAL_RESOURCE_LIMIT_TIME
     runtime_admission: RuntimeAssetAdmission = field(
         init=False,
         repr=False,
@@ -173,6 +197,34 @@ class BulkRnaSeqExecutionBinding:
             )
         if not isinstance(self.resource_policy, ResourceClosurePolicy):
             raise ValueError("resource_policy must be a ResourceClosurePolicy")
+        if (
+            isinstance(self.local_resource_limit_cpus, bool)
+            or not isinstance(self.local_resource_limit_cpus, int)
+            or not 1 <= self.local_resource_limit_cpus <= 0x7FFF_FFFF
+        ):
+            raise ValueError(
+                "local_resource_limit_cpus must be a positive signed 32-bit integer"
+            )
+        for name, pattern, factors in (
+            (
+                "local_resource_limit_memory",
+                _LOCAL_RESOURCE_LIMIT_MEMORY_PATTERN,
+                _LOCAL_RESOURCE_LIMIT_MEMORY_FACTORS,
+            ),
+            (
+                "local_resource_limit_time",
+                _LOCAL_RESOURCE_LIMIT_TIME_PATTERN,
+                _LOCAL_RESOURCE_LIMIT_TIME_FACTORS,
+            ),
+        ):
+            value = getattr(self, name)
+            match = pattern.fullmatch(value) if isinstance(value, str) else None
+            if match is None or len(value) > 64:
+                raise ValueError(f"{name} is invalid")
+            amount = int(match.group("amount"))
+            factor = factors[match.group("unit")]
+            if amount > _NEXTFLOW_MAX_LONG // factor:
+                raise ValueError(f"{name} exceeds the Nextflow signed 64-bit range")
         object.__setattr__(
             self,
             "runtime_admission",
@@ -875,9 +927,9 @@ def _platform_config_bytes(
         "process.stageInMode = 'copy'",
         "process {",
         "    resourceLimits = [",
-        f"        cpus: {LOCAL_RESOURCE_LIMIT_CPUS},",
-        f"        memory: '{LOCAL_RESOURCE_LIMIT_MEMORY}',",
-        f"        time: '{LOCAL_RESOURCE_LIMIT_TIME}'",
+        f"        cpus: {binding.local_resource_limit_cpus},",
+        f"        memory: {_groovy_string(binding.local_resource_limit_memory)},",
+        f"        time: {_groovy_string(binding.local_resource_limit_time)}",
         "    ]",
         (f"    withLabel: '!{CONTAINER_RESERVED_DEFAULT_DENY_LABEL}' {{"),
         f"        container = '{_UNAVAILABLE_CONTAINER_IMAGE}'",

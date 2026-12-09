@@ -1764,6 +1764,25 @@ def test_candidate_launcher_only_forwards_api_secrets() -> None:
     assert '"PYTHONDONTWRITEBYTECODE": "1"' in content
 
 
+def test_candidate_launcher_forwards_bulk_local_resource_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    template = Path(runtime_module.__file__).parent / "templates" / "helixweave-service"
+    namespace = runpy.run_path(str(template), run_name="helixweave_service_test")
+    values = {
+        "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_CPUS": "8",
+        "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_MEMORY": "32.GB",
+        "HELIXWEAVE_BULK_RNASEQ_LOCAL_RESOURCE_LIMIT_TIME": "4.h",
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+    environment = namespace["_environment"]("worker")
+
+    for name, value in values.items():
+        assert environment[name] == value
+
+
 def test_candidate_action_emits_the_single_canonical_receipt(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${1:-}" == "env" && "${2:-}" == "create" ]]; then
+    echo "Refusing YAML-based Conda deployment; an explicit lock is required." >&2
+    exit 64
+fi
+
+exec "${HELIXWEAVE_CONDA_EXECUTABLE:-/opt/conda/bin/conda}" "$@"

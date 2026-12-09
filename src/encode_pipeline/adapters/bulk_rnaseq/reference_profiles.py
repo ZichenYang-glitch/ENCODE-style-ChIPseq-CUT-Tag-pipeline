@@ -132,6 +132,9 @@ def resolve_bulk_rnaseq_reference_profile(
             container_gid=execution.container_gid,
             resume_enabled=execution.resume_enabled,
             resource_policy=execution.resource_policy,
+            local_resource_limit_cpus=execution.local_resource_limit_cpus,
+            local_resource_limit_memory=execution.local_resource_limit_memory,
+            local_resource_limit_time=execution.local_resource_limit_time,
         )
         return Result.success((resolved_inputs, run_execution, verified.identity))
     except (OSError, TypeError, ValueError, UnicodeError, _BindingInvalid):
