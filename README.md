@@ -74,9 +74,10 @@ remain workflow-neutral; onboarding any additional workflow still requires an
 explicit adapter and deployment integration.
 
 Set `HELIXWEAVE_VIEWER_URL` on the API process to enable **Open in external viewer**.
-Use a public HTTP(S) launch URL, optionally with a path prefix. Credentials, query
-strings and fragments disable the link. On click, the sidecar receives public IDs in
-the fragment (`#run=…` or `#project=…&experiment=…&archive=…`). It manages its own
+Use a public HTTP(S) URL on a separate hostname, optionally with a path prefix.
+HelixWeave cookies are host-wide, so a viewer on the same hostname (including a
+different port) gets no link. Credentials, query strings and fragments also disable
+the link. On click, the sidecar receives public IDs in the fragment (`#run=…` or `#project=…&experiment=…&archive=…`). It manages its own
 authentication. The UI never passes track URLs, session tokens or filesystem paths.
 
 A clean Python checkout builds a Core-only wheel. To include the UI, run

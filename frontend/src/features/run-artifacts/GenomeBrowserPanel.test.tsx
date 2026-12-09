@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import GenomeBrowserPanel from './GenomeBrowserPanel';
@@ -36,14 +36,15 @@ function openPanel(viewerUrl: string | null, generationInPage = generation) {
     });
   });
   vi.stubGlobal('fetch', requests);
-  render(<QueryClientProvider client={new QueryClient()}><GenomeBrowserPanel runId="run-1" expectedGeneration={generationInPage} /></QueryClientProvider>);
-  return requests;
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><GenomeBrowserPanel runId="run-1" expectedGeneration={generationInPage} /></QueryClientProvider>);
+  return { requests, client };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it('prepares the selected revision and offers only its same-origin data and index', async () => {
-  const requests = openPanel(null);
+  const { requests } = openPanel(null);
   const prepare = await screen.findByRole('button', { name: 'Prepare track' });
   expect(screen.getByText('Preparation: reference mismatch')).toBeVisible();
   expect(screen.getByText(/Matrix · Unavailable/)).toBeVisible();
@@ -55,21 +56,24 @@ it('prepares the selected revision and offers only its same-origin data and inde
   expect(requests.mock.calls.every(([url]) => String(url).startsWith('/api/v1/'))).toBe(true);
 });
 
-it.each(['javascript:void(0)', '//viewer.example', 'https://u:p@viewer.example', 'https://viewer.example/?token=x'])(
+it.each([
+  'javascript:void(0)', '//viewer.example', 'https://u:p@viewer.example', 'https://viewer.example/?token=x',
+  location.origin + '/viewer', `http://${location.hostname}:8200/view`, `https://${location.hostname}./view`,
+])(
   'hides an invalid external URL (%s)', async url => {
-    openPanel(url);
-    await screen.findByRole('button', { name: 'Prepare track' });
+    const { client } = openPanel(url);
+    await waitFor(() => expect(client.getQueryState(['viewer-config'])?.status).toBe('success'));
     expect(screen.queryByRole('link')).toBeNull();
   },
 );
 
 it('puts only the run identifier in a fragment and never contacts the sidecar on render', async () => {
-  const fetch = openPanel('https://viewer.example/lab/');
+  const { requests } = openPanel('https://viewer.example/lab/');
   const link = await screen.findByRole('link', { name: 'Open in external viewer' });
   expect(link).toHaveAttribute('href', 'https://viewer.example/lab/#run=run-1');
   expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
-  expect(fetch.mock.calls.every(([url]) => String(url).startsWith('/api/'))).toBe(true);
+  expect(requests.mock.calls.every(([url]) => String(url).startsWith('/api/'))).toBe(true);
 });
 
 it('withholds actions when the displayed result generation has changed', async () => {

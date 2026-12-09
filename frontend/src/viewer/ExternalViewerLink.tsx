@@ -8,12 +8,15 @@ type ViewerScope = { run: string } | { project: string; experiment: string; arch
 
 function viewerHref(configured: string | null | undefined, scope: ViewerScope): string | null {
   if (!configured || !/^https?:\/\/[^/\s\\?#@]+(?:\/[^\s\\?#]*)?$/i.test(configured)) return null;
-  if ('run' in scope ? !RUN_ID.test(scope.run) : !(
-    PROJECT_ID.test(scope.project) && EXPERIMENT_ID.test(scope.experiment) && ARCHIVE_VERSION_ID.test(scope.archive)
-  )) return null;
+  const validScope = 'run' in scope
+    ? RUN_ID.test(scope.run)
+    : PROJECT_ID.test(scope.project) && EXPERIMENT_ID.test(scope.experiment) && ARCHIVE_VERSION_ID.test(scope.archive);
+  if (!validScope) return null;
 
   try {
     const url = new URL(configured);
+    // Authentication cookies are host-wide, including across ports.
+    if (url.hostname.replace(/\.$/, '') === window.location.hostname.replace(/\.$/, '')) return null;
     // Only public identifiers enter the fragment. The first HTTP request carries no track context.
     url.hash = new URLSearchParams(scope).toString();
     return url.href;

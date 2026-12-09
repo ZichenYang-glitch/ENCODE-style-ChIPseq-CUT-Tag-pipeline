@@ -19,6 +19,8 @@ for (const key of Object.keys(process.env)) {
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !/^(ENCODE_PIPELINE_|HELIXWEAVE_)/.test(key)),
 );
+const testViewer = process.argv.includes('--external-viewer') ? 'https://viewer.example.test/launch' : null;
+if (testViewer) env.HELIXWEAVE_VIEWER_URL = testViewer;
 const exec = promisify(execFile);
 const size = 17_995_618;
 const loginPath = '/api/v1/auth/login';
@@ -60,10 +62,20 @@ async function openVersion(browser, manifest, fixture, work) {
   const page = await context.newPage();
   const external = [];
   const errors = [];
+  const launches = [];
   page.on('pageerror', error => errors.push(error.message));
-  await context.route('**/*', route => {
-    if (new URL(route.request().url()).origin === manifest.api_base) return route.continue();
-    external.push(route.request().url());
+  await context.route('**/*', async route => {
+    const request = route.request();
+    if (new URL(request.url()).origin === manifest.api_base) return route.continue();
+    if (testViewer && request.url() === testViewer && request.isNavigationRequest()) {
+      launches.push({
+        url: request.url(),
+        hasCookie: (await request.headerValue('cookie')) !== null,
+        hasReferrer: (await request.headerValue('referer')) !== null,
+      });
+      return route.fulfill({ contentType: 'text/html', body: '<link rel="icon" href="data:,"><title>Viewer fixture</title>' });
+    }
+    external.push(request.url());
     return route.abort();
   });
   try {
@@ -103,7 +115,24 @@ async function openVersion(browser, manifest, fixture, work) {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     assert.equal(bytes.length, fixture.size_bytes);
     assert.equal(sha256, fixture.content_sha256);
-    await expect(page.getByRole('link', { name: 'Open in external viewer' })).toHaveCount(0);
+    const viewerLink = page.getByRole('link', { name: 'Open in external viewer' });
+    assert.deepEqual(launches, []);
+    if (testViewer) {
+      const fragment = new URLSearchParams({
+        project: fixture.project_id, experiment: fixture.experiment_id, archive: fixture.archive_version_id,
+      });
+      const href = `${testViewer}#${fragment}`;
+      await expect(viewerLink).toHaveAttribute('href', href);
+      const opening = page.waitForEvent('popup');
+      await viewerLink.click();
+      const popup = await opening;
+      await expect(popup).toHaveURL(href);
+      assert.equal(await popup.evaluate(() => window.opener === null), true);
+      assert.deepEqual(launches, [{ url: testViewer, hasCookie: false, hasReferrer: false }]);
+      await popup.close();
+    } else {
+      await expect(viewerLink).toHaveCount(0);
+    }
     if (fixture.version_number === 1) {
       const archive = join(work, 'archive');
       const offline = join(work, 'offline-archive');
@@ -122,7 +151,14 @@ async function openVersion(browser, manifest, fixture, work) {
     }
     assert.deepEqual(external, []);
     assert.deepEqual(errors, []);
-    return { version: fixture.version_number, sha256, bytes: bytes.length, probe_bytes: probeBytes, external_requests: external.length };
+    return {
+      version: fixture.version_number,
+      sha256,
+      bytes: bytes.length,
+      probe_bytes: probeBytes,
+      external_requests: external.length + launches.length,
+      viewer_requests: launches,
+    };
   } finally {
     await context.close();
   }
