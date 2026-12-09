@@ -725,6 +725,7 @@ def test_structured_identity_drift_at_admission_boundaries(
         plugin_name="reference-plugin",
         upstream_release="1",
         engine_version="1",
+        conda_lock_id="reference-lock-v1",
     )
     monkeypatch.setattr(
         harness.builds, "capture_resolved_executable", lambda _: Result.success(build)

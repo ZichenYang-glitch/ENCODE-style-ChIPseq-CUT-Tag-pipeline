@@ -33,6 +33,7 @@ from encode_pipeline.adapters.bulk_rnaseq.qualification import (
 )
 from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import (
     RuntimeAssetAdmission,
+    VerifiedContainerAsset,
     VerifiedRuntimeAssets,
 )
 from encode_pipeline.persistence.runtime import open_run_persistence
@@ -90,7 +91,7 @@ from encode_pipeline.workers.settings import (
 from encode_pipeline.workers.timeouts import WorkerHardTimeout
 from encode_pipeline.workers.terminal_notifications import WorkerTerminalRunNotifier
 
-from .conftest import create_planned_run, worker_settings
+from .conftest import create_planned_run, runner_wrapper_bin, worker_settings
 
 
 ARTIFACT_GENERATION = f"artifactgen-{'a' * 64}"
@@ -173,7 +174,21 @@ def _verified_bulk_runtime_assets(root: Path) -> VerifiedRuntimeAssets:
         plugin_meta=root / "plugins/nf-schema-2.5.1-meta.json",
         plugin_tree=root / "plugins/nf-schema-2.5.1",
         container_lock=root / "containers/availability-lock.json",
-        containers=(),
+        containers=(
+            VerifiedContainerAsset(
+                process="STAR_ALIGN",
+                image="registry.example/star@sha256:" + "3" * 64,
+                oci_digest="sha256:" + "3" * 64,
+                local_asset=root / "containers/star.tar",
+                local_sha256="4" * 64,
+                size_bytes=1,
+                distribution_manifest=root / "containers/star.manifest.json",
+                distribution_manifest_sha256="3" * 64,
+                config_digest="sha256:" + "5" * 64,
+                runtime_image="sha256:" + "5" * 64,
+                rootfs_diff_ids=("sha256:" + "6" * 64,),
+            ),
+        ),
         source_tree_sha256="1" * 64,
         runtime_identity_sha256="2" * 64,
         nextflow_sha256="3" * 64,
@@ -266,8 +281,9 @@ def _configure_worker_environment(
         REFERENCE_PROFILE_CONFIG_ENV,
         str(configured.reference_profile_config),
     )
-    executable_dir = configured.workspace_root.parent / "test-bin"
-    executable_dir.mkdir(parents=True, exist_ok=True)
+    executable_dir = runner_wrapper_bin(
+        configured.workspace_root.parent / "test-runner"
+    )
     qc_commands = ""
     if write_qc_summary:
         from encode_pipeline.adapters.encode_qc import _QC_HEADER
@@ -1483,7 +1499,7 @@ def test_rq_worker_persists_nonzero_failure_when_notification_hits_deadline(
         "encode_pipeline.workers.runtime.compose_terminal_run_notifier",
         lambda **_kwargs: DeadlineNotifier(),
     )
-    snakemake = configured.workspace_root.parent / "test-bin" / "snakemake"
+    snakemake = configured.workspace_root.parent / "test-runner/bin/snakemake"
     snakemake.write_text(
         "#!/bin/sh\nprintf 'before failure\\n'\nprintf 'safe error\\n' >&2\nexit 9\n",
         encoding="utf-8",

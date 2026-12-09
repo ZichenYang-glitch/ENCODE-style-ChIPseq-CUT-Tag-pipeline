@@ -41,9 +41,17 @@ def create_default_workflow_registry(
     environ: Mapping[str, str] | None = None,
 ) -> WorkflowRegistry:
     """Return bundled adapters using package data, also for explicit project roots."""
-    from encode_pipeline.platform.discovery import discover_registry
+    from encode_pipeline.platform.discovery import (
+        bundled_worker_policy,
+        discover_registry,
+    )
 
-    return discover_registry(environ=environ)
+    registry = discover_registry(environ=environ)
+    if project_root is not None:
+        bundled_worker_policy().configure_command_builder(
+            registry, project_root=project_root
+        )
+    return registry
 
 
 def create_default_validation_service(
@@ -126,7 +134,7 @@ def create_default_workflow_build_identity_provider(
     from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 
     if registry is None:
-        registry = create_default_workflow_registry()
+        registry = create_default_workflow_registry(project_root=project_root)
     return WorkflowBuildIdentityProvider(registry, project_root=project_root)
 
 

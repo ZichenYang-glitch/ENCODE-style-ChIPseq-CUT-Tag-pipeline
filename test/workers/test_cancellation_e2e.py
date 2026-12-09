@@ -43,6 +43,7 @@ from .conftest import (
     cleanup_reference_profile_fixture,
     reference_neutral_worker_inputs,
     register_enabled_reference_profile,
+    runner_wrapper_bin,
     worker_settings,
     write_reference_neutral_samples,
 )
@@ -131,8 +132,7 @@ def test_real_worker_cancels_long_snakemake_process_group_truthfully(
     _create_controlled_project(project_root)
     marker_root = tmp_path / "process-markers"
     marker_root.mkdir()
-    wrapper_dir = tmp_path / "test-bin"
-    wrapper_dir.mkdir()
+    wrapper_dir = runner_wrapper_bin(tmp_path / "test-runner")
     _create_snakemake_wrapper(
         wrapper_dir / "snakemake",
         real_snakemake=real_snakemake,

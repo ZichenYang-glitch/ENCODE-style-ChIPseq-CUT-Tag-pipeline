@@ -71,6 +71,7 @@ build_py = "helixweave_frontend_build.build_py"
 bdist_wheel = "helixweave_frontend_build.bdist_wheel"
 
 [tool.setuptools.package-data]
+"encode_pipeline.adapters" = ["encode_locks/*.lock"]
 "encode_pipeline.artifacts" = ["artifact-inventory.yaml"]
 "encode_pipeline.cli" = ["profiles/results_visibility/*.yaml", "profiles/results_visibility/*.tsv"]
 "encode_pipeline.persistence" = [

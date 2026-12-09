@@ -55,6 +55,11 @@ def test_workflow_build_identity_rejects_invalid_fields(field_name, value):
     ],
 )
 def test_structured_and_historical_identity_encodings_are_disjoint(changes):
+    with pytest.raises(ValueError):
+        _structured_identity(**changes)
+
+
+def _structured_identity(**changes):
     fields = dict(
         scheme="helixweave-identity-v1",
         digest=None,
@@ -65,6 +70,26 @@ def test_structured_and_historical_identity_encodings_are_disjoint(changes):
         plugin_name="example",
         upstream_release="1",
         engine_version="2",
+        conda_lock_id="runner-v1",
     )
-    with pytest.raises(ValueError):
-        _identity(**(fields | changes))
+    return _identity(**(fields | changes))
+
+
+@pytest.mark.parametrize("images", [None, (), []])
+def test_execution_identity_requires_an_environment_coordinate(images):
+    with pytest.raises(ValueError, match="Conda lock or container image digest"):
+        _structured_identity(conda_lock_id=None, container_images=images)
+
+
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        {"conda_lock_id": "runner-v1"},
+        {"container_digest": "sha256:" + "ab" * 32},
+        {"container_images": ["process=sha256:" + "cd" * 32]},
+    ],
+)
+def test_execution_identity_accepts_each_environment_coordinate(coordinates):
+    identity = _structured_identity(**({"conda_lock_id": None} | coordinates))
+    ((field, value),) = coordinates.items()
+    assert identity.structured_fields()[field] == (tuple(value) if isinstance(value, list) else value)

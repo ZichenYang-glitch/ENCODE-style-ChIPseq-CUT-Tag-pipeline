@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import math
 import re
 import tempfile
@@ -12,13 +11,21 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import datetime, timezone
-from importlib.metadata import version as distribution_version
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import yaml
 
-from helixweave.sdk import TrackArtifact, TrackDescriptor
+from helixweave.sdk import (
+    MANAGED_INPUT_BINDING_CAPABILITY,
+    SDK_API_VERSION,
+    AdapterInputUseContract,
+    InputFileRevisionSelection,
+    InputProvenanceMode,
+    InputUseDeclaration,
+    TrackArtifact,
+    TrackDescriptor,
+)
 from encode_pipeline.adapters.encode_tracks import describe as describe_track
 from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline import __version__
@@ -29,6 +36,7 @@ from encode_pipeline.adapters.encode_execution import (
     build_encode_command,
     execution_config_bytes,
 )
+from encode_pipeline.adapters.encode_identity import selected_build_coordinates
 from encode_pipeline.artifacts import (
     Artifact,
     artifacts_by_manifest_output_type,
@@ -70,10 +78,6 @@ from encode_pipeline.platform.input_bundles import (
 )
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.platform.registry import WorkflowRegistry
-
-if TYPE_CHECKING:
-    from encode_pipeline.platform.input_registry import InputFileRevisionSelection
-
 
 _WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
 _INPUT_BUNDLE_WORKFLOW_NAME = "encode-epigenomics"
@@ -301,6 +305,7 @@ class EncodeStyleWorkflowAdapter:
         workflow_id=_WORKFLOW_ID,
         name="ENCODE-style ChIP-seq/CUT&Tag/ATAC/MNase",
         version=__version__ or "0.0.0",
+        sdk_api_version=SDK_API_VERSION,
         description=(
             "Adapter wrapper for the current ENCODE-style ChIP-seq, "
             "CUT&Tag, ATAC-seq, and MNase-seq workflow."
@@ -316,6 +321,7 @@ class EncodeStyleWorkflowAdapter:
             INPUT_AUTHORING_CAPABILITY,
             "reference_binding",
             "workflow_sample_plan",
+            MANAGED_INPUT_BINDING_CAPABILITY,
             INPUT_BUNDLE_IMPORT_CAPABILITY,
             ARTIFACT_EXTRACT_CAPABILITY,
             QC_SUMMARY_EXTRACT_CAPABILITY,
@@ -352,35 +358,11 @@ class EncodeStyleWorkflowAdapter:
             raise ValueError("artifact catalog contains duplicate ids")
 
     def execution_availability(self) -> WorkflowAvailability:
-        if self._engine_version() is None:
+        if selected_build_coordinates(self._execution_binding) is None:
             return WorkflowAvailability(
                 execution="unavailable", reason_code="WORKFLOW_EXECUTION_UNAVAILABLE"
             )
         return WorkflowAvailability()
-
-    def _engine_version(self) -> str | None:
-        executable = self._execution_binding.snakemake_executable
-        try:
-            if executable is None:
-                engine_version = distribution_version("snakemake")
-            else:
-                # The managed runtime has its own Python and Conda package records.
-                records = tuple(
-                    (executable.parent.parent / "conda-meta").glob(
-                        "snakemake-minimal-*.json"
-                    )
-                )
-                if len(records) != 1:
-                    raise ValueError("ambiguous runner metadata")
-                record = json.loads(records[0].read_bytes())
-                if record["name"] != "snakemake-minimal":
-                    raise ValueError("unexpected runner package")
-                engine_version = record["version"]
-                if not isinstance(engine_version, str) or not engine_version.strip():
-                    raise ValueError("missing runner version")
-        except (OSError, ValueError, KeyError, TypeError, ImportError):
-            return None
-        return engine_version
 
     def capture_build_identity(self) -> Result[WorkflowBuildIdentity]:
         from encode_pipeline.adapters.encode_authoring import SCHEMA_VERSION
@@ -388,13 +370,13 @@ class EncodeStyleWorkflowAdapter:
             EXECUTION_CONFIG_SCHEMA_VERSION,
         )
 
-        engine_version = self._engine_version()
-        if engine_version is None:
+        coordinates = selected_build_coordinates(self._execution_binding)
+        if coordinates is None:
             return Result.failure(
                 [
                     Issue(
                         code="ENCODE_RUNTIME_UNAVAILABLE",
-                        message="Snakemake version could not be verified.",
+                        message="The selected workflow and runner could not be verified.",
                         source="adapter",
                         path="runtime",
                     )
@@ -412,9 +394,10 @@ class EncodeStyleWorkflowAdapter:
                 workspace_schema_version=EXECUTION_CONFIG_SCHEMA_VERSION,
                 persistence_capability="sqlite.validated-snapshot-atomic-consume/v1",
                 plugin_name="helixweave",
-                upstream_release=self.metadata.version,
-                engine_version=engine_version,
-                conda_lock_id=f"helixweave/{self.metadata.version}/runner.lock",
+                upstream_release=coordinates.upstream_release,
+                upstream_commit=coordinates.upstream_commit,
+                engine_version=coordinates.engine_version,
+                conda_lock_id=coordinates.conda_lock_id,
                 captured_at=datetime.now(timezone.utc),
             )
         )
@@ -489,7 +472,7 @@ class EncodeStyleWorkflowAdapter:
         self,
         inputs: WorkflowInputs,
         validated: object,
-    ) -> Result[object]:
+    ) -> Result[AdapterInputUseContract]:
         """Declare one managed regular file for each occupied sample read.
 
         Coordinates are the sample id and read number. The declaration does
@@ -497,12 +480,6 @@ class EncodeStyleWorkflowAdapter:
         """
 
         del validated
-        from encode_pipeline.platform.input_registry import (
-            AdapterInputUseContract,
-            InputProvenanceMode,
-            InputUseDeclaration,
-        )
-
         samples = inputs.samples
         if not isinstance(samples, list) or not samples:
             return Result.failure([_input_use_contract_issue()])

@@ -83,13 +83,19 @@ class WorkflowBuildIdentity:
                     continue
                 if name == "container_images":
                     if not isinstance(value, (list, tuple)) or not all(
-                        isinstance(item, str) and item for item in value
+                        isinstance(item, str) and item.strip() for item in value
                     ):
                         raise ValueError("invalid container image coordinates")
                     object.__setattr__(self, name, tuple(value))
                     continue
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError(f"{name} must be a non-empty string")
+            if not (
+                self.conda_lock_id or self.container_digest or self.container_images
+            ):
+                raise ValueError(
+                    "structured identities require a Conda lock or container image digest"
+                )
         elif any(getattr(self, name) is not None for name in STRUCTURED_FIELDS):
             raise ValueError("legacy identities cannot contain structured fields")
         elif (
