@@ -80,13 +80,22 @@ async function openVersion(browser, manifest, fixture, work) {
     await form.getByRole('button', { name: 'Find experiments' }).click();
     await page.getByRole('list', { name: 'Experiments' }).getByRole('button', { name: manifest.current_name }).click();
     const row = page.getByTestId('archived-track-version').and(page.locator(`[data-archive-version-id="${fixture.archive_version_id}"]`));
+    const path = `/api/v1/catalog/projects/${fixture.project_id}/experiments/${fixture.experiment_id}/archived-tracks/${fixture.archive_version_id}/content`;
+    const firstByte = page.waitForResponse(response => new URL(response.url()).pathname === path);
     await row.getByRole('link', { name: `View version ${fixture.version_number} · signal.bw` }).click();
     const details = page.getByTestId('archived-track-viewer');
     await expect(details).toHaveAttribute('data-archive-version-id', fixture.archive_version_id);
     await expect(details.getByTestId('archived-track-source')).toContainText(fixture.source.result_revision_id);
     const link = details.getByRole('link', { name: 'Download data' });
-    const path = `/api/v1/catalog/projects/${fixture.project_id}/experiments/${fixture.experiment_id}/archived-tracks/${fixture.archive_version_id}/content`;
     await expect(link).toHaveAttribute('href', manifest.api_base + path);
+    const probe = await firstByte;
+    assert.equal(probe.status(), 206);
+    assert.equal(probe.headers()['content-range'], `bytes 0-0/${fixture.size_bytes}`);
+    assert.equal(probe.request().headers().range, 'bytes=0-0');
+    assert.equal(probe.headers()['content-length'], '1');
+    await probe.finished();
+    const probeBytes = (await probe.request().sizes()).responseBodySize;
+    assert.equal(probeBytes, 1);
     const downloading = page.waitForEvent('download');
     await link.click();
     const file = await downloading;
@@ -113,7 +122,7 @@ async function openVersion(browser, manifest, fixture, work) {
     }
     assert.deepEqual(external, []);
     assert.deepEqual(errors, []);
-    return { version: fixture.version_number, sha256, bytes: bytes.length, external_requests: external.length };
+    return { version: fixture.version_number, sha256, bytes: bytes.length, probe_bytes: probeBytes, external_requests: external.length };
   } finally {
     await context.close();
   }

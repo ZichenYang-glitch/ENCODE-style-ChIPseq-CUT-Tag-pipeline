@@ -16,7 +16,6 @@ function openArchive({ version = 1, status = 200, indexed = false, viewer = null
     if (url === '/api/v1/viewer-config') return Response.json({ viewer_url: viewer });
     if (url === path.slice(0, -'/content'.length)) return Response.json(track);
     if ((url === path || url === path + '.tbi') && options?.method === 'GET') {
-      expect(new Headers(options.headers).get('Range')).toBe('bytes=0-0');
       return status === 200 ? new Response('x', { status: 206 }) : new Response(null, { status });
     }
     throw new Error('Unexpected URL: ' + url);
@@ -35,6 +34,12 @@ it('keeps the exact sealed version and checks the data and index before offering
   expect(screen.getByText('Preparation: ready (sealed)')).toBeVisible();
   expect(await screen.findByRole('link', { name: 'Open in external viewer' })).toHaveAttribute('href',
     `http://viewer.example/track#project=${PROJECT_ID}&experiment=${EXPERIMENT_ID}&archive=${ARCHIVE_V1}`);
+  for (const member of [path, path + '.tbi']) {
+    expect(fetch).toHaveBeenCalledWith(member, expect.objectContaining({
+      method: 'GET', mode: 'same-origin', redirect: 'error',
+      headers: expect.objectContaining({ Range: 'bytes=0-0' }),
+    }));
+  }
   expect(fetch.mock.calls.every(([url]) => url.startsWith('/api/'))).toBe(true);
 });
 
