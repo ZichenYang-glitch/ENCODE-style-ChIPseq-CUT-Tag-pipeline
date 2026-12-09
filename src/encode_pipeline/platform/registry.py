@@ -1,38 +1,170 @@
-"""Workflow-platform adapter registry primitives."""
+"""Workflow-platform adapter registration and capability admission."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
+from dataclasses import replace
 from types import MappingProxyType
+import re
 
 from encode_pipeline.platform.adapters import (
-    ARTIFACT_EXTRACT_CAPABILITY,
-    COMMAND_CAPABILITY,
-    EXECUTION_CAPABILITY_NAMES,
-    INPUT_BUNDLE_IMPORT_CAPABILITY,
-    QC_SUMMARY_EXTRACT_CAPABILITY,
-    InputBundleImportingAdapter,
-    QcSummaryExtractingAdapter,
+    AdapterDescriptor,
+    WorkflowDescriptor,
     WorkflowAdapter,
-    WorkflowAvailabilityProvidingAdapter,
-    WorkflowBuildIdentityProvidingAdapter,
     WorkflowCapabilities,
     WorkflowMetadata,
-    WORKSPACE_PLAN_CAPABILITY,
 )
 
-ENCODE_WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
-_ENCODE_EXECUTION_CAPABILITIES = frozenset(
-    {
-        "validation",
-        "workspace_plan",
-        "command",
-        "input_authoring",
-        "input_bundle_import",
-        "artifact_extract",
-        "qc_summary_extract",
-    }
-)
+
+from encode_pipeline.platform.results import Issue, Result
+
+
+# Names on the left are used by the M1 services. New plugins may implement
+# the public spelling on the right. Only declared operations are bound.
+_CAPABILITY_METHODS = {
+    "workspace_plan": {"plan_workspace": ("plan_workspace",)},
+    "command": {"build_command": ("build_command",)},
+    "dag_preview": {"preview_dag": ("preview_dag",)},
+    "artifact_extract": {"extract_artifacts": ("extract_artifacts",)},
+    "qc_summary_extract": {
+        "extract_qc_metrics": ("extract_qc", "extract_qc_metrics"),
+        "qc_source_output_types": ("qc_source_output_types",),
+    },
+    "input_bundle_import": {"import_input_bundle": ("import_input_bundle",)},
+    "reference_binding": {
+        "verify_reference_profile_binding": ("verify_reference_profile_binding",),
+        "bind_reference_profile": ("bind_reference_profile",),
+    },
+    "input_authoring": {"project_authoring_fields": ("project_authoring_fields",)},
+    "workflow_sample_plan": {
+        "normalize_workflow_sample_plans": (
+            "normalize_sample_plans",
+            "normalize_workflow_sample_plans",
+        ),
+        "describe_workflow_sample_inputs": ("describe_workflow_sample_inputs",),
+        "materialize_workflow_sample_rows": ("materialize_workflow_sample_rows",),
+    },
+    "track_describe": {"track_descriptors": ("track_descriptors",)},
+}
+_EXECUTION_METHODS = {
+    "execution_availability": ("availability", "execution_availability"),
+    "capture_build_identity": ("capture_build_identity",),
+}
+
+
+def _require_method(plugin, names, capability):
+    for name in names:
+        method = getattr(plugin, name, None)
+        if callable(method):
+            return method
+    raise ValueError(f"{capability} requires {names[0]}")
+
+
+_RESULT_METHODS = {
+    "validate",
+    "plan_workspace",
+    "build_command",
+    "preview_dag",
+    "extract_artifacts",
+    "extract_qc_metrics",
+    "verify_reference_profile_binding",
+    "bind_reference_profile",
+    "materialize_workflow_sample_rows",
+    "import_input_bundle",
+    "capture_build_identity",
+}
+
+
+def _sdk_method(plugin, name, aliases, capability):
+    method = _require_method(plugin, aliases, capability)
+    if name not in _RESULT_METHODS:
+        return method
+
+    def invoke(*args, **kwargs):
+        # SDK diagnostics cross the public API. Only standardized coordinates
+        # survive the boundary; arbitrary exception text can contain local data.
+        try:
+            result = method(*args, **kwargs)
+            if isinstance(result, Result) and all(
+                re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", issue.code)
+                for issue in result.issues
+            ):
+                issues = tuple(
+                    Issue(
+                        issue.code,
+                        "Workflow adapter reported an issue.",
+                        severity=issue.severity,
+                        source="adapter",
+                    )
+                    for issue in result.issues
+                )
+                return Result(result.value, issues)
+        except Exception:
+            pass
+        return Result.failure(
+            [
+                Issue(
+                    "ADAPTER_OPERATION_FAILED",
+                    "Workflow adapter operation failed.",
+                    source="adapter",
+                )
+            ]
+        )
+
+    return invoke
+
+
+class _RegisteredPlugin:
+    """Expose admitted plugin operations in the internal adapter vocabulary."""
+
+    def __init__(self, plugin, descriptor):
+        if isinstance(descriptor, AdapterDescriptor):
+            self.metadata = replace(
+                descriptor.metadata,
+                sdk_api_version=descriptor.sdk_api_version,
+                capabilities=descriptor.capabilities,
+            )
+        elif isinstance(descriptor, WorkflowDescriptor):
+            self.metadata = descriptor.metadata
+        elif isinstance(descriptor, WorkflowMetadata):
+            self.metadata = descriptor
+        else:
+            raise ValueError("describe() must return an SDK descriptor")
+        # Validation is mandatory in SDK v1. Expand the execution group into
+        # the two operations exposed by the existing service contract.
+        supports = descriptor.capabilities.supports
+        operations = ("workspace_plan", "command") if "execution" in supports else ()
+        self.capabilities = WorkflowCapabilities(
+            supports=tuple(dict.fromkeys((*supports, "validation", *operations)))
+        )
+        self.schema = _require_method(plugin, ("schema",), "adapter")
+        self.validate = _sdk_method(plugin, "validate", ("validate",), "adapter")
+        for capability in self.capabilities.supports:
+            for internal_name, aliases in _CAPABILITY_METHODS.get(
+                capability, {}
+            ).items():
+                setattr(
+                    self,
+                    internal_name,
+                    _sdk_method(plugin, internal_name, aliases, capability),
+                )
+        if "workflow_sample_plan" in self.capabilities.supports:
+            self.supports_workflow_sample_plan = getattr(
+                plugin, "supports_workflow_sample_plan", lambda: True
+            )
+        if declares_workflow_execution(self):
+            for name, aliases in _EXECUTION_METHODS.items():
+                setattr(self, name, _sdk_method(plugin, name, aliases, "execution"))
+
+
+def normalize_adapter(candidate):
+    """Bind one SDK declaration or validate an existing internal adapter."""
+    describe = getattr(candidate, "describe", None)
+    adapter = (
+        _RegisteredPlugin(candidate, describe()) if callable(describe) else candidate
+    )
+    _validate_contract(adapter)
+    return adapter
 
 
 class WorkflowRegistry:
@@ -40,116 +172,45 @@ class WorkflowRegistry:
 
     __slots__ = (
         "__adapters_by_workflow_id",
-        "__legacy_execution_fallbacks",
         "__metadata",
+        "__trusted_command_adapters",
     )
 
     def __init__(
         self,
         adapters: Iterable[WorkflowAdapter] = (),
         *,
-        legacy_execution_fallbacks: Iterable[WorkflowAdapter] = (),
+        trusted_command_adapters: Iterable[WorkflowAdapter] = (),
     ) -> None:
-        adapter_sequence = tuple(adapters)
-        fallback_sequence = tuple(legacy_execution_fallbacks)
-        if len({id(adapter) for adapter in fallback_sequence}) != len(
-            fallback_sequence
-        ):
-            raise ValueError(
-                "WorkflowRegistry legacy execution fallbacks must be unique"
-            )
+        admitted = {}
+        for candidate in adapters:
+            adapter = normalize_adapter(candidate)
+            key = adapter.metadata.workflow_id
+            if key in admitted:
+                raise ValueError(f"Duplicate workflow_id: {key}")
+            admitted[key] = adapter
+        trusted = tuple(trusted_command_adapters)
         if any(
-            not any(fallback is adapter for adapter in adapter_sequence)
-            for fallback in fallback_sequence
+            not any(item is adapter for adapter in admitted.values())
+            for item in trusted
         ):
-            raise ValueError(
-                "WorkflowRegistry legacy execution fallbacks must be registered "
-                "adapter instances"
-            )
-        adapters_by_workflow_id: dict[str, WorkflowAdapter] = {}
-        metadata: list[WorkflowMetadata] = []
-
-        for adapter in adapter_sequence:
-            if not isinstance(adapter, WorkflowAdapter):
-                capabilities = getattr(adapter, "capabilities", None)
-                if (
-                    isinstance(capabilities, WorkflowCapabilities)
-                    and ARTIFACT_EXTRACT_CAPABILITY in capabilities.supports
-                    and not callable(getattr(adapter, "extract_artifacts", None))
-                ):
-                    raise ValueError(
-                        "WorkflowRegistry artifact_extract capability requires "
-                        "an extractor"
-                    )
-                raise ValueError(
-                    "WorkflowRegistry adapters must satisfy WorkflowAdapter"
-                )
-            if not isinstance(adapter.metadata, WorkflowMetadata):
-                raise ValueError(
-                    "WorkflowRegistry adapter metadata must be WorkflowMetadata"
-                )
-            if not isinstance(adapter.capabilities, WorkflowCapabilities):
-                raise ValueError(
-                    "WorkflowRegistry adapter capabilities must be WorkflowCapabilities"
-                )
-            declares_qc = QC_SUMMARY_EXTRACT_CAPABILITY in adapter.capabilities.supports
-            implements_qc = isinstance(adapter, QcSummaryExtractingAdapter)
-            if declares_qc != implements_qc:
-                raise ValueError(
-                    "WorkflowRegistry qc_summary_extract capability and "
-                    "protocol must agree"
-                )
-            declares_bundle_import = (
-                INPUT_BUNDLE_IMPORT_CAPABILITY in adapter.capabilities.supports
-            )
-            implements_bundle_import = isinstance(adapter, InputBundleImportingAdapter)
-            if declares_bundle_import != implements_bundle_import:
-                raise ValueError(
-                    "WorkflowRegistry input_bundle_import capability and "
-                    "protocol must agree"
-                )
-            _validate_execution_declaration(
-                adapter,
-                uses_encode_execution_fallback=any(
-                    adapter is fallback for fallback in fallback_sequence
-                ),
-            )
-
-            workflow_id = adapter.metadata.workflow_id
-            if workflow_id in adapters_by_workflow_id:
-                raise ValueError(f"Duplicate workflow_id: {workflow_id}")
-
-            adapters_by_workflow_id[workflow_id] = adapter
-            metadata.append(adapter.metadata)
-
-        self.__adapters_by_workflow_id: Mapping[str, WorkflowAdapter] = (
-            MappingProxyType(adapters_by_workflow_id)
-        )
-        self.__legacy_execution_fallbacks = fallback_sequence
-        self.__metadata = tuple(metadata)
+            raise ValueError("command authority requires registered adapter instances")
+        self.__adapters_by_workflow_id = MappingProxyType(admitted)
+        self.__trusted_command_adapters = trusted
+        self.__metadata = tuple(adapter.metadata for adapter in admitted.values())
 
     def get(self, workflow_id: str) -> WorkflowAdapter:
-        """Return the adapter for a workflow ID."""
-        normalized = _normalize_workflow_id(workflow_id)
-        try:
-            return self.__adapters_by_workflow_id[normalized]
-        except KeyError as exc:
-            raise KeyError(normalized) from exc
+        return self.__adapters_by_workflow_id[_normalize_workflow_id(workflow_id)]
 
     def has(self, workflow_id: str) -> bool:
-        """Return whether a workflow ID is registered."""
-        normalized = _normalize_workflow_id(workflow_id)
-        return normalized in self.__adapters_by_workflow_id
+        return _normalize_workflow_id(workflow_id) in self.__adapters_by_workflow_id
 
     def list_metadata(self) -> tuple[WorkflowMetadata, ...]:
-        """Return registered workflow metadata in registration order."""
         return self.__metadata
 
-    def uses_encode_execution_fallback(self, adapter: WorkflowAdapter) -> bool:
-        """Return whether composition trusted this exact legacy ENCODE instance."""
-        return any(
-            adapter is fallback for fallback in self.__legacy_execution_fallbacks
-        ) and _matches_encode_execution_fallback(adapter)
+    def trusts_command_adapter(self, adapter: WorkflowAdapter) -> bool:
+        """Check the exact instance granted deployment-owned command authority."""
+        return any(adapter is trusted for trusted in self.__trusted_command_adapters)
 
 
 def _normalize_workflow_id(workflow_id: str) -> str:
@@ -162,50 +223,41 @@ def _normalize_workflow_id(workflow_id: str) -> str:
 
 
 def declares_workflow_execution(adapter: WorkflowAdapter) -> bool:
-    """Return whether an adapter declares any execution-owned capability."""
-    return bool(EXECUTION_CAPABILITY_NAMES.intersection(adapter.capabilities.supports))
+    return not {"execution", "command", "workspace_plan"}.isdisjoint(
+        adapter.capabilities.supports
+    )
 
 
-def _matches_encode_execution_fallback(adapter: WorkflowAdapter) -> bool:
-    """Return whether an explicitly trusted adapter has legacy ENCODE identity."""
-    try:
-        return (
-            adapter.metadata.workflow_id == ENCODE_WORKFLOW_ID
-            and adapter.metadata.engines == ("snakemake",)
-            and frozenset(adapter.capabilities.supports)
-            == _ENCODE_EXECUTION_CAPABILITIES
-            and not isinstance(adapter, WorkflowBuildIdentityProvidingAdapter)
-            and not isinstance(adapter, WorkflowAvailabilityProvidingAdapter)
-        )
-    except Exception:
-        return False
-
-
-def _validate_execution_declaration(
-    adapter: WorkflowAdapter,
-    *,
-    uses_encode_execution_fallback: bool,
-) -> None:
-    supports = frozenset(adapter.capabilities.supports)
-    if ARTIFACT_EXTRACT_CAPABILITY in supports and not callable(
-        getattr(adapter, "extract_artifacts", None)
-    ):
+def _validate_contract(adapter):
+    if not isinstance(getattr(adapter, "metadata", None), WorkflowMetadata):
+        raise ValueError("WorkflowRegistry adapters require WorkflowMetadata")
+    if not isinstance(getattr(adapter, "capabilities", None), WorkflowCapabilities):
         raise ValueError(
-            "WorkflowRegistry artifact_extract capability requires an extractor"
+            "WorkflowRegistry adapter capabilities must be WorkflowCapabilities"
         )
+    for name in ("schema", "validate"):
+        _require_method(adapter, (name,), "WorkflowAdapter")
+    supports = adapter.capabilities.supports
+    for capability, methods in _CAPABILITY_METHODS.items():
+        if capability not in supports:
+            continue
+        # Legacy input_authoring may expose just the workbench JSON schema.
+        if capability == "input_authoring":
+            continue
+        for name in methods:
+            if not callable(getattr(adapter, name, None)):
+                raise ValueError(f"{capability} requires {name} extractor or provider")
+    for capability in ("qc_summary_extract", "input_bundle_import"):
+        if capability not in supports and all(
+            callable(getattr(adapter, name, None))
+            for name in _CAPABILITY_METHODS[capability]
+        ):
+            raise ValueError(f"{capability} capability and protocol must agree")
     if not declares_workflow_execution(adapter):
         return
-    if uses_encode_execution_fallback and _matches_encode_execution_fallback(adapter):
-        return
-    declares_workspace = WORKSPACE_PLAN_CAPABILITY in supports
-    declares_command = COMMAND_CAPABILITY in supports
-    if not declares_workspace or not declares_command:
-        raise ValueError(
-            "WorkflowRegistry execution requires both workspace_plan and command"
-        )
-    if not isinstance(adapter, WorkflowAvailabilityProvidingAdapter):
-        raise ValueError("WorkflowRegistry execution requires an availability provider")
-    if not isinstance(adapter, WorkflowBuildIdentityProvidingAdapter):
-        raise ValueError(
-            "WorkflowRegistry execution requires an adapter build identity provider"
-        )
+    if not {"workspace_plan", "command"}.issubset(supports):
+        raise ValueError("execution requires both workspace_plan and command")
+    if not callable(getattr(adapter, "execution_availability", None)):
+        raise ValueError("execution requires an availability provider")
+    if not callable(getattr(adapter, "capture_build_identity", None)):
+        raise ValueError("execution requires a build identity provider")

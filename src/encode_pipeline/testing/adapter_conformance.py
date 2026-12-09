@@ -5,13 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Callable, NoReturn, TypeVar, cast
+from typing import TYPE_CHECKING, Callable, NoReturn, TypeVar, cast
 
 from encode_pipeline.platform.adapters import (
     ARTIFACT_EXTRACT_CAPABILITY,
     COMMAND_CAPABILITY,
     DAG_PREVIEW_CAPABILITY,
-    INPUT_AUTHORING_CAPABILITY,
     QC_SUMMARY_EXTRACT_CAPABILITY,
     VALIDATION_CAPABILITY,
     WORKSPACE_PLAN_CAPABILITY,
@@ -29,17 +28,11 @@ from encode_pipeline.platform.adapters import (
     WorkspacePlan,
 )
 from encode_pipeline.platform.builds import WorkflowBuildIdentity
-from encode_pipeline.platform.registry import (
-    WorkflowRegistry,
-    declares_workflow_execution,
-)
 from encode_pipeline.platform.results import Result
-from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
-from encode_pipeline.services.workflow_info import (
-    effective_workflow_capabilities,
-    resolve_workflow_availability,
-)
 
+
+if TYPE_CHECKING:
+    from encode_pipeline.platform.registry import WorkflowRegistry
 
 _T = TypeVar("_T")
 
@@ -79,6 +72,8 @@ class AdapterConformanceCase:
 
 def verify_adapter_conformance(case: AdapterConformanceCase) -> None:
     """Raise a bounded error when one adapter violates the current contract."""
+    from encode_pipeline.platform.registry import WorkflowRegistry
+
     if not isinstance(case, AdapterConformanceCase):
         _fail("case", "must use AdapterConformanceCase")
     adapter = case.adapter
@@ -108,7 +103,7 @@ def verify_adapter_conformance(case: AdapterConformanceCase) -> None:
         "adapter.registry",
         lambda: WorkflowRegistry(
             (adapter,),
-            legacy_execution_fallbacks=(
+            trusted_command_adapters=(
                 (adapter,) if case.legacy_execution_fallback else ()
             ),
         ),
@@ -159,12 +154,6 @@ def verify_adapter_conformance(case: AdapterConformanceCase) -> None:
     if first_serialized != second_serialized:
         _fail("adapter.schema", "must be stable across calls")
     _verify_json_schema(first_document)
-    if INPUT_AUTHORING_CAPABILITY not in supports:
-        _fail(
-            "capability.input_authoring",
-            "must be declared for the renderable schema contract",
-        )
-
     _verify_validation(adapter, supports, case)
     workspace_plan = _verify_workspace(adapter, supports, case)
     _verify_dag(adapter, supports, case.valid_inputs)
@@ -183,6 +172,8 @@ def verify_registry_conformance(
     cases: tuple[AdapterConformanceCase, ...],
 ) -> None:
     """Verify exact registered adapter instances in registration order."""
+    from encode_pipeline.platform.registry import WorkflowRegistry
+
     if not isinstance(registry, WorkflowRegistry):
         _fail("registry", "must use WorkflowRegistry")
     if not isinstance(cases, tuple) or not all(
@@ -211,6 +202,13 @@ def _verify_execution_admission(
     capabilities: WorkflowCapabilities,
     registry: WorkflowRegistry,
 ) -> None:
+    from encode_pipeline.platform.registry import declares_workflow_execution
+    from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
+    from encode_pipeline.services.workflow_info import (
+        effective_workflow_capabilities,
+        resolve_workflow_availability,
+    )
+
     availability = _invoke(
         "adapter.availability",
         lambda: resolve_workflow_availability(adapter, registry=registry),
@@ -296,7 +294,8 @@ def _verify_workspace(
     supports: tuple[str, ...],
     case: AdapterConformanceCase,
 ) -> WorkspacePlan:
-    supported = WORKSPACE_PLAN_CAPABILITY in supports
+    if WORKSPACE_PLAN_CAPABILITY not in supports:
+        return WorkspacePlan()
     if _invoke(
         "capability.workspace_plan.fixture",
         lambda: case.planning_workspace.exists(),
@@ -314,9 +313,6 @@ def _verify_workspace(
         lambda: case.planning_workspace.exists(),
     ):
         _fail("capability.workspace_plan", "must not materialize the workspace")
-    if not supported:
-        _require_failure(result, "capability.workspace_plan")
-        return WorkspacePlan()
     _require_success(result, "capability.workspace_plan")
     value = _result_value(result, "capability.workspace_plan")
     if not isinstance(value, WorkspacePlan):
@@ -329,11 +325,9 @@ def _verify_dag(
     supports: tuple[str, ...],
     inputs: WorkflowInputs,
 ) -> None:
-    supported = DAG_PREVIEW_CAPABILITY in supports
-    result = _result("capability.dag_preview", lambda: adapter.preview_dag(inputs))
-    if not supported:
-        _require_failure(result, "capability.dag_preview")
+    if DAG_PREVIEW_CAPABILITY not in supports:
         return
+    result = _result("capability.dag_preview", lambda: adapter.preview_dag(inputs))
     _require_success(result, "capability.dag_preview")
     if not isinstance(
         _result_value(result, "capability.dag_preview"),
@@ -348,14 +342,12 @@ def _verify_command(
     plan: WorkspacePlan,
     workspace: Path,
 ) -> None:
-    supported = COMMAND_CAPABILITY in supports
+    if COMMAND_CAPABILITY not in supports:
+        return
     result = _result(
         "capability.command",
         lambda: adapter.build_command(plan, workspace),
     )
-    if not supported:
-        _require_failure(result, "capability.command")
-        return
     _require_success(result, "capability.command")
     if not isinstance(_result_value(result, "capability.command"), CommandSpec):
         _fail("capability.command", "must return CommandSpec")
@@ -366,7 +358,8 @@ def _verify_artifacts(
     supports: tuple[str, ...],
     case: AdapterConformanceCase,
 ) -> None:
-    supported = ARTIFACT_EXTRACT_CAPABILITY in supports
+    if ARTIFACT_EXTRACT_CAPABILITY not in supports:
+        return
     result = _result(
         "capability.artifact_extract",
         lambda: adapter.extract_artifacts(
@@ -374,9 +367,6 @@ def _verify_artifacts(
             case.artifact_workspace,
         ),
     )
-    if not supported:
-        _require_failure(result, "capability.artifact_extract")
-        return
     _require_success(result, "capability.artifact_extract")
     value = _result_value(result, "capability.artifact_extract")
     candidates_valid = _invoke(
@@ -400,18 +390,17 @@ def _verify_qc(
     supports: tuple[str, ...],
     case: AdapterConformanceCase,
 ) -> None:
-    supported = QC_SUMMARY_EXTRACT_CAPABILITY in supports
+    if QC_SUMMARY_EXTRACT_CAPABILITY not in supports:
+        return
     implements = _invoke(
         "capability.qc_summary_extract",
         lambda: isinstance(adapter, QcSummaryExtractingAdapter),
     )
-    if supported != implements:
+    if not implements:
         _fail(
             "capability.qc_summary_extract",
             "declaration and optional protocol must agree",
         )
-    if not supported:
-        return
     qc_adapter = cast(QcSummaryExtractingAdapter, adapter)
     source_types = _invoke(
         "capability.qc_summary_extract.source_types",

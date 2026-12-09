@@ -13,6 +13,7 @@ import re
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from encode_pipeline.platform.results import Result
+from helixweave import sdk_api_version as SDK_API_VERSION
 
 if TYPE_CHECKING:
     from encode_pipeline.platform.input_bundles import (
@@ -55,6 +56,10 @@ _EXECUTION_AVAILABILITY_REASON_CODES = {
     "unavailable": "WORKFLOW_EXECUTION_UNAVAILABLE",
 }
 
+TRACK_DESCRIBE_CAPABILITY = "track_describe"
+REFERENCE_BINDING_CAPABILITY = "reference_binding"
+WORKFLOW_SAMPLE_PLAN_CAPABILITY = "workflow_sample_plan"
+EXECUTION_CAPABILITY = "execution"
 VALIDATION_CAPABILITY = "validation"
 DAG_PREVIEW_CAPABILITY = "dag_preview"
 WORKSPACE_PLAN_CAPABILITY = "workspace_plan"
@@ -65,6 +70,10 @@ ARTIFACT_EXTRACT_CAPABILITY = "artifact_extract"
 QC_SUMMARY_EXTRACT_CAPABILITY = "qc_summary_extract"
 WORKFLOW_CAPABILITY_NAMES = frozenset(
     {
+        TRACK_DESCRIBE_CAPABILITY,
+        REFERENCE_BINDING_CAPABILITY,
+        WORKFLOW_SAMPLE_PLAN_CAPABILITY,
+        EXECUTION_CAPABILITY,
         VALIDATION_CAPABILITY,
         DAG_PREVIEW_CAPABILITY,
         WORKSPACE_PLAN_CAPABILITY,
@@ -77,6 +86,7 @@ WORKFLOW_CAPABILITY_NAMES = frozenset(
 )
 EXECUTION_CAPABILITY_NAMES = frozenset(
     {
+        EXECUTION_CAPABILITY,
         WORKSPACE_PLAN_CAPABILITY,
         COMMAND_CAPABILITY,
         ARTIFACT_EXTRACT_CAPABILITY,
@@ -215,6 +225,10 @@ class WorkflowMetadata:
     description: str | None = None
     engines: tuple[str, ...] = ("snakemake",)
     tags: tuple[str, ...] = ()
+    sdk_api_version: str = SDK_API_VERSION
+    capabilities: WorkflowCapabilities = field(
+        default_factory=lambda: WorkflowCapabilities((VALIDATION_CAPABILITY,))
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -277,6 +291,28 @@ class WorkflowCapabilities:
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready representation."""
         return {"supports": list(self.supports)}
+
+
+@dataclass(frozen=True)
+class AdapterDescriptor:
+    """Versioned declaration returned by an independently packaged adapter."""
+
+    metadata: WorkflowMetadata
+    capabilities: WorkflowCapabilities
+    sdk_api_version: str = SDK_API_VERSION
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.metadata, WorkflowMetadata):
+            raise ValueError("Adapter descriptor requires WorkflowMetadata")
+        if not isinstance(self.capabilities, WorkflowCapabilities):
+            raise ValueError("Adapter descriptor requires WorkflowCapabilities")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "metadata": self.metadata.to_dict(),
+            "capabilities": self.capabilities.to_dict(),
+            "sdk_api_version": self.sdk_api_version,
+        }
 
 
 @dataclass(frozen=True)
@@ -798,30 +834,6 @@ class WorkflowAdapter(Protocol):
     def validate(self, inputs: WorkflowInputs) -> Result[object]:
         """Validate submitted inputs and return adapter-owned validated data."""
 
-    def preview_dag(self, inputs: WorkflowInputs) -> Result[DagPreview]:
-        """Return a workflow-neutral DAG preview."""
-
-    def plan_workspace(
-        self,
-        inputs: WorkflowInputs,
-        workspace: str | Path,
-    ) -> Result[WorkspacePlan]:
-        """Plan workspace directories and files without writing them."""
-
-    def build_command(
-        self,
-        plan: WorkspacePlan,
-        workspace: str | Path,
-    ) -> Result[CommandSpec]:
-        """Build a command for an absolute workspace without executing it."""
-
-    def extract_artifacts(
-        self,
-        inputs: WorkflowInputs,
-        workspace: str | Path,
-    ) -> Result[tuple[ExtractedArtifactCandidate, ...]]:
-        """Return logical artifact candidates without persistence identities."""
-
 
 @runtime_checkable
 class ReferenceProfileBindingAdapter(Protocol):
@@ -839,6 +851,17 @@ class ReferenceProfileBindingAdapter(Protocol):
         payload: Mapping[str, object],
     ) -> "Result[BoundWorkflowReference]":
         """Resolve private reference inputs into a process-local adapter binding."""
+
+
+def supports_capability(adapter: object, name: str) -> bool:
+    capabilities = getattr(adapter, "capabilities", None)
+    return (
+        isinstance(capabilities, WorkflowCapabilities) and name in capabilities.supports
+    )
+
+
+def declares_reference_binding(adapter: object) -> bool:
+    return supports_capability(adapter, REFERENCE_BINDING_CAPABILITY)
 
 
 @runtime_checkable
