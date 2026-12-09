@@ -28,7 +28,7 @@ _GENERATION_A = {
     "assets/shared.js": b"console.log('shared')\n",
 }
 _GENERATION_B = {
-    "index.html": b"<html>B</html>\n",
+    "index.html": b'<script type="module" src="/assets/chunk-B.js"></script>\n',
     "assets/chunk-B.js": b"console.log('B')\n",
     "assets/shared.js": b"console.log('shared')\n",
 }
@@ -44,7 +44,9 @@ def _checkout(tmp_path: Path) -> Path:
     shutil.copytree(
         REPOSITORY_ROOT / "src",
         checkout / "src",
-        ignore=shutil.ignore_patterns("*.egg-info", "__pycache__", "*.pyc"),
+        ignore=shutil.ignore_patterns(
+            "*.egg-info", "__pycache__", "*.pyc", "static", "asset-manifest.json"
+        ),
     )
     return checkout
 
@@ -156,6 +158,71 @@ print(json.dumps({
     receipt = json.loads(completed.stdout)
     assert isinstance(receipt, dict)
     return receipt
+
+
+def _write_dist(checkout: Path) -> Path:
+    frontend = checkout / "frontend"
+    dist = frontend / "dist"
+    for name, content in _GENERATION_B.items():
+        path = dist / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    (frontend / "package.json").write_bytes(_PACKAGE_JSON)
+    (frontend / "package-lock.json").write_bytes(_LOCK)
+    (frontend / "openapi.json").write_bytes(_OPENAPI)
+    (checkout / "scripts").mkdir()
+    shutil.copy2(
+        REPOSITORY_ROOT / "scripts/package_frontend_assets.py", checkout / "scripts"
+    )
+    return dist
+
+
+def test_core_only_wheel_and_wheel_from_dist(tmp_path: Path) -> None:
+    checkout = _checkout(tmp_path)
+    core = _build_wheel(checkout, tmp_path / "core")
+    assert _static_members(core) == {}
+    with zipfile.ZipFile(core) as archive:
+        assert f"{_PACKAGE_ROOT}/asset-manifest.json" not in archive.namelist()
+
+    _write_dist(checkout)
+    wheel = _build_wheel(checkout, tmp_path / "with-ui")
+    assert _static_members(wheel) == _GENERATION_B
+    assert _load_packaged(tmp_path, wheel)["files"] == sorted(_GENERATION_B)
+    assert not (checkout / "src" / _PACKAGE_ROOT / "static").exists()
+
+
+@pytest.mark.parametrize("build", ["package", "wheel"])
+def test_missing_entry_script_rejects_release_build(tmp_path: Path, build: str) -> None:
+    checkout = _checkout(tmp_path)
+    dist = _write_dist(checkout)
+    (dist / "assets/chunk-B.js").unlink()
+    output = tmp_path / "out"
+    command = (
+        ["scripts/package_frontend_assets.py", "--output-root", str(output)]
+        if build == "package"
+        else [
+            "-m",
+            "pip",
+            "wheel",
+            "--no-index",
+            "--no-deps",
+            "--no-build-isolation",
+            "--wheel-dir",
+            str(output),
+            ".",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, *command],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert "FRONTEND_ASSET_PACKAGE_INVALID" in result.stderr
+    assert not (output / "asset-manifest.json").exists()
+    assert not list(output.glob("*.whl"))
 
 
 def test_repeated_wheel_build_replaces_previous_frontend_chunks(

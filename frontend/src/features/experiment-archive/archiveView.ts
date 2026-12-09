@@ -1,18 +1,13 @@
 import type { HTMLAttributes } from 'react';
-import type { UiLanguage } from '../../lib/uiLanguage';
 import { archiveText } from './archiveText';
-import type { WashuTrackConfig } from 'wuepgg';
 import { ApiError } from '../../api/fetcher';
 import { ARCHIVE_VERSION_ID, EXPERIMENT_ID, PROJECT_ID } from '../../api/archiveScope';
 import type { ArchivedTrack } from '../../api/archivedTracks';
 import { getCatalogReadArchivedTrackContentUrl, getCatalogReadArchivedTrackIndexUrl } from '../../api/generated/catalog/catalog';
-import { viewerScaffold } from '../run-artifacts/browserWindow';
-
-const REGION = /^[A-Za-z0-9_.:-]{1,128}:[0-9]{1,10}-[0-9]{1,10}$/;
 
 export const ARCHIVE_PAGE_LIMIT = 50;
 
-export const ARCHIVE_ERROR_CODES = [
+const ARCHIVE_ERROR_CODES = [
   'archive_version_not_found',
   'archive_version_conflict',
   'archive_offline',
@@ -20,8 +15,6 @@ export const ARCHIVE_ERROR_CODES = [
   'archive_invalid',
   'archive_unauthorized',
 ] as const;
-
-export type ArchiveErrorCode = (typeof ARCHIVE_ERROR_CODES)[number];
 
 export type ArchiveViewerRequest =
   | { kind: 'absent' }
@@ -33,22 +26,21 @@ export type ArchiveViewerRequest =
       archiveVersionId: string;
     };
 
-export function archiveErrorCopy(code: string | null | undefined, language: UiLanguage = 'en') {
+export function archiveErrorCopy(code: string | null | undefined) {
   const known = ARCHIVE_ERROR_CODES.find((item) => item === code) ?? 'archive_invalid';
-  const copy = archiveText[language];
-  return { code: known, message: [copy.errors[known], copy.noFallback].join(language === 'en' ? ' ' : '') };
+  return { code: known, message: `${archiveText.errors[known]} ${archiveText.noFallback}` };
 }
 
-export function archiveErrorFromUnknown(error: unknown, language: UiLanguage) {
-  if (error instanceof ApiError) return archiveHttpError(error.status, error.code, language);
-  return archiveErrorCopy('archive_invalid', language);
+export function archiveErrorFromUnknown(error: unknown) {
+  if (error instanceof ApiError) return archiveHttpError(error.status, error.code);
+  return archiveErrorCopy('archive_invalid');
 }
 
-export function archiveHttpError(status: number, code: string | null, language: UiLanguage = 'en') {
-  if (status === 401 || status === 403) return archiveErrorCopy('archive_unauthorized', language);
-  if (status === 404) return archiveErrorCopy(code ?? 'archive_version_not_found', language);
-  if (status === 409) return archiveErrorCopy(code ?? 'archive_version_conflict', language);
-  return archiveErrorCopy(code, language);
+function archiveHttpError(status: number, code: string | null) {
+  if (status === 401 || status === 403) return archiveErrorCopy('archive_unauthorized');
+  if (status === 404) return archiveErrorCopy(code ?? 'archive_version_not_found');
+  if (status === 409) return archiveErrorCopy(code ?? 'archive_version_conflict');
+  return archiveErrorCopy(code);
 }
 
 export function archiveViewerRequest(search: string): ArchiveViewerRequest {
@@ -80,21 +72,8 @@ export function archivedViewerHref(
   return `/viewer.html?${params.toString()}`;
 }
 
-export function archivedTrackOpenName(
-  track: Pick<ArchivedTrack, 'display_name' | 'version_number'>,
-  language: UiLanguage,
-): string {
-  return language === 'en'
-    ? `Open version ${track.version_number} in WashU · ${track.display_name}`
-    : `在 WashU 查看 ${track.display_name} 第 ${track.version_number} 版`;
-}
-
-export function archivedVersionText(versionNumber: number, language: UiLanguage): string {
-  return language === 'en' ? `Version ${versionNumber}` : `第 ${versionNumber} 版`;
-}
-
-export function archivedSourceText(track: ArchivedTrack, language: UiLanguage): string {
-  const labels = archiveText[language];
+export function archivedSourceText(track: ArchivedTrack): string {
+  const labels = archiveText;
   if (track.source.kind === 'run') {
     const base = `${labels.run} ${track.source.run_id} · ${labels.artifact} ${track.source.artifact_id} · ${labels.generation} ${track.source.generation} · ${labels.revision} ${track.source.revision}`;
     if (
@@ -123,29 +102,6 @@ export function archivedContentPath(track: ArchivedTrack): string {
 export function archivedIndexPath(track: ArchivedTrack): string | null {
   if (!track.has_index) return null;
   return getCatalogReadArchivedTrackIndexUrl(track.project_id, track.experiment_id, track.archive_version_id);
-}
-
-export function archivedHubTracks(track: ArchivedTrack, contentUrl: string, textFile?: File | null): WashuTrackConfig[] {
-  const data: WashuTrackConfig = {
-    type: track.track_type,
-    name: `${track.display_name} · v${track.version_number}`,
-    url: contentUrl,
-    waitToUpdate: true,
-  };
-  if (textFile) Object.assign(data, { fileObj: textFile, url: '', isText: true, textConfig: {} });
-  if (track.track_type === 'longrange') data.options = { clampHeight: true };
-  return [
-    { type: 'ruler', name: 'Ruler', waitToUpdate: true },
-    data,
-  ];
-}
-
-export function archivedTrackScaffold(track: ArchivedTrack): string | null {
-  return viewerScaffold(track.assembly);
-}
-
-export function isDrawableRegion(region: string): boolean {
-  return REGION.test(region);
 }
 
 export function archivedTrackDataProps(track: ArchivedTrack): HTMLAttributes<HTMLElement> {

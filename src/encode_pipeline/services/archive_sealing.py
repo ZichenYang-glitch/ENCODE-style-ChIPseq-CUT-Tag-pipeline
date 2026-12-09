@@ -20,7 +20,6 @@ from types import SimpleNamespace
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.services.track_descriptions import (
     describe_browser_artifact,
-    viewer_type,
 )
 from encode_pipeline.services.browser_scaffolds import viewer_scaffold
 from encode_pipeline.persistence.models import (
@@ -340,7 +339,7 @@ class CatalogExperimentGate:
             output_type=output,
             name="",
         )
-        return viewer_type(description) if description else _source_format(output)
+        return description.format if description else _source_format(output)
 
     def _require_row(
         self,
@@ -1375,7 +1374,7 @@ def _labels(
     if canonical is None:
         raise ArchiveSealError(
             "archive_invalid",
-            "The assembly is not a supported WashU scaffold.",
+            "The assembly is not a supported archive scaffold.",
         )
     if track_type not in _TRACK_TYPES:
         raise ArchiveSealError("archive_invalid", "The seal request is not valid.")

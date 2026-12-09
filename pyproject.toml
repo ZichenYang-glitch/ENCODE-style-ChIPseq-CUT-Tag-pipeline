@@ -65,6 +65,7 @@ encode-worker = "encode_pipeline.workers.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+exclude = ["encode_pipeline.frontend_assets.static*"]
 
 [tool.setuptools.cmdclass]
 build_py = "helixweave_frontend_build.build_py"
@@ -81,12 +82,6 @@ bdist_wheel = "helixweave_frontend_build.bdist_wheel"
 "encode_pipeline.contracts.nfcore_rnaseq" = ["*.json", "*.txt"]
 "encode_pipeline.contracts.deployment" = ["*.json"]
 "encode_pipeline.deployment.templates" = ["*"]
-"encode_pipeline.frontend_assets" = [
-    "asset-manifest.json",
-    "static/*",
-    "static/assets/*",
-    "static/third-party-notices/*",
-]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

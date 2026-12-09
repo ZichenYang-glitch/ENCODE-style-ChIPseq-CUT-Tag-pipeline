@@ -128,7 +128,9 @@ function renderProductPath() {
 }
 
 async function authorValidInputs(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('tab', { name: 'Samples' }));
+  // The first route visit loads the lazy input workbench.
+  const samples = await screen.findByRole('tab', { name: 'Samples' }, { timeout: 5_000 });
+  await user.click(samples);
   const contents =
     'sample\tfastq_1\tlayout\nS1\t/data/S1.fastq.gz\tSE\n';
   const file = new File([contents], 'samples.tsv', {

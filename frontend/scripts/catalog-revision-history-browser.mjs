@@ -118,7 +118,7 @@ function revisionSelect(page) {
 async function revisionNumbers(select) {
   const labels = await select.locator('option').allTextContents();
   return labels.map((label) => {
-    const match = label.match(/(?:当前|旧版)\s+(\d+)/);
+    const match = label.match(/(?:Current revision|Earlier revision)\s+(\d+)/);
     if (!match) throw new Error(`unparsed revision option: ${label}`);
     return Number(match[1]);
   });
@@ -181,9 +181,9 @@ try {
   await openHistory(page, manifest);
   const detail = page.getByRole('region', { name: 'Experiment revision' });
   await detail.getByRole('heading', { name: 'History 24', exact: true }).waitFor();
-  await detail.locator('p', { hasText: '当前 24' }).waitFor();
+  await detail.locator('p', { hasText: 'Current revision 24' }).waitFor();
   await revisionSelect(page)
-    .locator('option', { hasText: /^旧版 1:/ })
+    .locator('option', { hasText: /^Earlier revision 1:/ })
     .waitFor({ state: 'attached' });
   const firstPage = await revisionNumbers(revisionSelect(page));
   const firstExpected = [...Array(20).keys()].map((index) => index + 1).concat(24);
@@ -193,7 +193,7 @@ try {
   await page.getByRole('button', { name: 'Next revision page' }).click();
   await page.getByText('Revision page 2').waitFor();
   await revisionSelect(page)
-    .locator('option', { hasText: /^旧版 21:/ })
+    .locator('option', { hasText: /^Earlier revision 21:/ })
     .waitFor({ state: 'attached' });
   const secondPage = await revisionNumbers(revisionSelect(page));
   if (!sameNumbers(secondPage, [21, 22, 23, 24])) {
@@ -207,13 +207,13 @@ try {
   await page.getByText('Revision page 1').waitFor();
   await revisionSelect(page).selectOption(manifest.older_revision_id);
   await detail.getByRole('heading', { name: 'History 1', exact: true }).waitFor();
-  await detail.locator('p', { hasText: '旧版 1' }).waitFor();
+  await detail.locator('p', { hasText: 'Earlier revision 1' }).waitFor();
   report.member_opened_cross_page_revision = true;
 
   await signOut(page, manifest.member_username);
   await signIn(page, manifest.admin_username, manifest.admin_password);
   await openHistory(page, manifest);
-  await detail.locator('p', { hasText: '当前 24' }).waitFor();
+  await detail.locator('p', { hasText: 'Current revision 24' }).waitFor();
   const revise = page.getByRole('form', { name: 'Revise experiment classification' });
   const displayName = revise.getByLabel('Display name');
   if ((await displayName.inputValue()) !== 'History 24') {
@@ -236,7 +236,7 @@ try {
     );
   }
   await page.getByText('Revised classification to History 25.').waitFor();
-  await detail.locator('p', { hasText: '当前 25' }).waitFor();
+  await detail.locator('p', { hasText: 'Current revision 25' }).waitFor();
   report.admin_created_revision_25 = true;
 
   const cookies = await page.context().cookies();
@@ -287,9 +287,9 @@ try {
       `expected catalog_revision_conflict, got ${losingResponse.status()} ${JSON.stringify(losingPayload)}`,
     );
   }
-  await page.getByRole('alert').filter({ hasText: '冲突。这次提交没有写入。' }).waitFor();
+  await page.getByRole('alert').filter({ hasText: 'Revision conflict. Your changes were not saved.' }).waitFor();
   await detail.getByRole('heading', { name: 'History 26', exact: true }).waitFor();
-  await detail.locator('p', { hasText: '当前 26' }).waitFor();
+  await detail.locator('p', { hasText: 'Current revision 26' }).waitFor();
   if ((await page.getByText('Revised classification to History loser.').count()) !== 0) {
     throw new Error('losing revision was presented as saved');
   }

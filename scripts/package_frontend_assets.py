@@ -21,8 +21,7 @@ sys.path.insert(0, str(SOURCE_ROOT))
 from encode_pipeline.deployment.errors import DeploymentError  # noqa: E402
 from encode_pipeline.frontend_assets import (  # noqa: E402
     build_frontend_assets,
-    parse_manifest_bytes,
-    verify_asset_directory,
+    load_frontend_asset_directory,
 )
 
 
@@ -140,18 +139,16 @@ def package_frontend_assets(
     previous_static = temporary_root / "previous-static"
     target_static = output_root / "static"
     manifest_path = output_root / "asset-manifest.json"
-    temporary_manifest = output_root / f".asset-manifest.{os.getpid()}.tmp"
+    temporary_manifest = temporary_root / "asset-manifest.json"
     installed_new_static = False
     moved_previous_static = False
     try:
         _write_payload(staged_static, dict(verified.content))
         manifest_bytes = verified.manifest.to_bytes()
-        parsed = parse_manifest_bytes(manifest_bytes)
-        verify_asset_directory(parsed, staged_static)
-
         with temporary_manifest.open("xb") as handle:
             handle.write(manifest_bytes)
         temporary_manifest.chmod(0o644)
+        load_frontend_asset_directory(temporary_root)
 
         if os.path.lexists(target_static):
             os.replace(target_static, previous_static)
@@ -178,7 +175,7 @@ def package_frontend_assets(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Package a completed HelixWeave frontend build.",
+        description="Stage frontend/dist and its verified manifest for a HelixWeave release.",
     )
     parser.add_argument("--dist-root", type=Path, default=DEFAULT_DIST_ROOT)
     parser.add_argument("--package-json", type=Path, default=DEFAULT_PACKAGE_JSON)

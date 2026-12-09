@@ -52,7 +52,9 @@ def _copy_release_source(build_root: Path) -> None:
     shutil.copytree(
         REPO_ROOT / "src",
         build_root / "src",
-        ignore=shutil.ignore_patterns("*.egg-info", "__pycache__", "*.pyc"),
+        ignore=shutil.ignore_patterns(
+            "*.egg-info", "__pycache__", "*.pyc", "static", "asset-manifest.json"
+        ),
     )
 
 
@@ -479,7 +481,7 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
     ) in names
     assert (
         "helixweave-0.4.1/src/encode_pipeline/frontend_assets/asset-manifest.json"
-    ) in names
+    ) not in names
     assert "helixweave-0.4.1/src/helixweave_frontend_build.py" in names
     assert ("helixweave-0.4.1/scripts/bootstrap_helixweave_operator.py") in names
     with zipfile.ZipFile(

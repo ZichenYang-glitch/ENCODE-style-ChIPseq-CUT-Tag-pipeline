@@ -69,7 +69,7 @@ describe('archived track client', () => {
   });
 
   it('keeps valid experiment labels and track keys in the researcher’s language', () => {
-    const original = sealedTrack(1, { display_name: '信号'.repeat(110), track_key: '实验信号一' });
+    const original = sealedTrack(1, { display_name: 'Δβ'.repeat(110), track_key: 'Sinal-β' });
     expect(parseArchivedTrack(wire(original), { projectId: PROJECT_ID, experimentId: EXPERIMENT_ID }))
       .toMatchObject({ display_name: original.display_name, track_key: original.track_key });
   });

@@ -1,11 +1,9 @@
-"""Navigation scaffolds built into WashU, separate from reference identity."""
+"""Canonical assembly aliases for track navigation and existing archives."""
 
 from __future__ import annotations
 
 
-# Chromosome lists compiled into wuepgg 62.0.2. An assembly label selects one
-# of those lists for navigation only. It does not prove the run's reference
-# files are the same build WashU published.
+# These navigation labels are independent of the run's bound reference identity.
 _SCAFFOLDS = {
     "hg19": "hg19",
     "grch37": "hg19",
@@ -20,7 +18,7 @@ _SCAFFOLDS = {
 
 
 def viewer_scaffold(assembly_label: str | None) -> str | None:
-    """Return a built-in WashU genome name for navigation, when one exists."""
+    """Return the canonical assembly alias for navigation, when one exists."""
 
     if not isinstance(assembly_label, str):
         return None

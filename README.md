@@ -64,14 +64,31 @@ workflow.
 | Local execution | Redis/RQ hands a durable run identity to an independent worker that executes the adapter-selected Snakemake or Nextflow process. |
 | Run control | Preflight, explicit start, progress, live persisted logs, and acknowledged process-group cancellation. |
 | Evidence | Filterable run history, indexed artifacts, fail-closed downloads, and a QC workbench with source-artifact navigation. |
-| Genome browser | Open **打开本地轨道** from the home page to view an indexed WashU longrange file, bigWig and BED peaks together. Choose human GRCh38/hg38 or mouse GRCm38/mm10 and search by gene name (EGFR or Egfr), or enter coordinates, and overlay tracks from authorized runs in the same assembly. [Viewer guide](docs/development/washu-browser-read-contract.md) |
-| Historical tracks | In **Catalog**, select a project and experiment, find the sealed result version and choose **在 WashU 查看**. Each link opens the data and any index pinned to that version. [Historical track access](docs/development/experiment-archive-track-history.md) |
+| Genome tracks | In a run’s indexed artifacts, select **View tracks** to inspect track metadata, prepare a derivative, or download its data and index. |
+| Historical tracks | In **Catalog**, select a project and experiment, choose **View version** on a sealed result. Download links use the data and index pinned to that version. [Historical track access](docs/development/experiment-archive-track-history.md) |
 | Laboratory access | Administrator-managed member accounts, trusted-LAN sessions, CSRF protection, and per-user terminal notification preferences. |
 | Operations | Reference Profiles, artifact publication, exact-identity run recovery, and offline systemd deployment install/verify/upgrade/rollback. |
 
 The default registry contains all bundled workflows. The platform contracts
 remain workflow-neutral; onboarding any additional workflow still requires an
 explicit adapter and deployment integration.
+
+In a run's track catalog, `track_type` identifies the source format. When a download
+is ready, `content_format` identifies the records served at `content_path`.
+For BEDPE paired-end tags, preparation produces BGZF-compressed `longrange` records
+and a separate tabix index.
+
+Set `HELIXWEAVE_VIEWER_URL` on the API process to enable **Open in external viewer**.
+Use a public HTTP(S) URL on a separate hostname, optionally with a path prefix.
+HelixWeave cookies are host-wide, so a viewer on the same hostname (including a
+different port) gets no link. Credentials, query strings and fragments also disable
+the link. On click, the sidecar receives public IDs in the fragment (`#run=…` or `#project=…&experiment=…&archive=…`). It manages its own
+authentication. The UI never passes track URLs, session tokens or filesystem paths.
+
+A clean Python checkout builds a Core-only wheel. To include the UI, run
+`npm --prefix frontend ci` and `npm --prefix frontend run build` before
+`python -m pip wheel --no-deps .`. To also ship a prepared source distribution,
+run `python scripts/package_frontend_assets.py` before `python -m build`.
 
 ## Local trial
 
@@ -82,8 +99,8 @@ ports, storage, process ownership, and cleanup behavior live in the
 [local runtime guide](docs/development/local-platform-runtime.md).
 
 The verified wheel exposes `helixweave --help` and the equivalent
-`python -m encode_pipeline --help`. It includes the canonical precompiled
-frontend and deployment operator resources. The sdist includes the exact
+`python -m encode_pipeline --help`. It includes deployment operator resources and, for a UI release, the
+verified frontend assets. The sdist includes the exact
 release-owned ENCODE workflow/profile/script source closure used by the
 offline bundle producer. Scientific environments, reference data, indexes,
 Nextflow/JDK, and OCI images remain explicit operator inputs; neither artifact

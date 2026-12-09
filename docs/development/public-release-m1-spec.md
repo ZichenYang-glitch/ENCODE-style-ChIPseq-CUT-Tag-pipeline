@@ -43,11 +43,11 @@
 ### 设计与边界
 
 - **前端非商用依赖与大产物清理**：
-  - 从 `frontend/package.json`（L40）移除 `"wuepgg": "62.0.2"`，并清理前端源码及测试中的 `wuepgg` 导入与声明（涉及 `frontend/src/viewer/ViewerPage.tsx`、`frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx`、`frontend/src/features/run-artifacts/wuepgg.d.ts`、`frontend/src/features/experiment-archive/ArchivedTrackViewer.tsx`、`frontend/src/features/experiment-archive/archiveView.ts`、`frontend/src/viewer/local/contract.ts` 等）。
+  - 从 `frontend/package.json`（L40）移除 `"wuepgg": "62.0.2"`，并清理前端源码及测试中的 `wuepgg` 导入与声明（涉及 `frontend/src/viewer/ViewerPage.tsx`、`frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx`、[`frontend/src/features/run-artifacts/wuepgg.d.ts`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/0c4d817b6aa59e9054da3600c8a8d2ccee900548/frontend/src/features/run-artifacts/wuepgg.d.ts)、`frontend/src/features/experiment-archive/ArchivedTrackViewer.tsx`、`frontend/src/features/experiment-archive/archiveView.ts`、[`frontend/src/viewer/local/contract.ts`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/0c4d817b6aa59e9054da3600c8a8d2ccee900548/frontend/src/viewer/local/contract.ts) 等）。
   - 移除 `frontend/src/viewer/ViewerPage.tsx`（L122–126）中的 `"WashU Epigenome Browser is included for non-commercial use."` 提示与 `/third-party-notices/wuepgg-62.0.2-LICENSE.html` 链接。
-  - 从 Git 历史工作树及构建清单移除 `src/encode_pipeline/frontend_assets/static/`（当前约 `28M`，含 `14 MB` `viewer-*.js` 与 `wuepgg-62.0.2-LICENSE.html`）以及无用的重型前端基因索引拷贝（如与 Viewer 强绑定的 `mm10-gene-index.json` / `hg38-gene-index.json`），修改 `pyproject.toml`（L61–80）使静态资产不再作为巨型预编译产物直接入库。
+  - 从 Git 历史工作树及构建清单移除 [`src/encode_pipeline/frontend_assets/static/`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/0c4d817b6aa59e9054da3600c8a8d2ccee900548/src/encode_pipeline/frontend_assets/static)（当前约 `28M`，含 `14 MB` `viewer-*.js` 与 `wuepgg-62.0.2-LICENSE.html`）以及无用的重型前端基因索引拷贝（如与 Viewer 强绑定的 `mm10-gene-index.json` / `hg38-gene-index.json`），修改 `pyproject.toml`（L61–80）使静态资产不再作为巨型预编译产物直接入库。
 - **清理硬编码中文**：
-  - 清理 `frontend/src/app/AppShell.tsx:134`（`打开本地轨道`）、`frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx:792,896`（`当前声明`、`叠加已授权运行`）及 `frontend/src/viewer/local/LocalTrackPicker.tsx:206` 中的中文硬编码文案，统一为英文产品文案。
+  - 清理 `frontend/src/app/AppShell.tsx:134`（`打开本地轨道`）、`frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx:792,896`（`当前声明`、`叠加已授权运行`）及 [`frontend/src/viewer/local/LocalTrackPicker.tsx:206`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/0c4d817b6aa59e9054da3600c8a8d2ccee900548/frontend/src/viewer/local/LocalTrackPicker.tsx#L206) 中的中文硬编码文案，统一为英文产品文案。
 - **保留后端中立轨道服务与命名去耦合**：
   - 保留 `src/encode_pipeline/api/routes/browser_tracks.py`、`src/encode_pipeline/services/browser_tracks.py` 与 `src/encode_pipeline/services/browser_derivatives.py` 提供的 tabix/bigWig 轨道数据与衍生服务。
   - 移除 `wash_u_type` 命名耦合（现存于 [基线轨道目录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/0c4d817b6aa59e9054da3600c8a8d2ccee900548/src/encode_pipeline/adapters/browser/catalog.py#L66)、`src/encode_pipeline/api/browser_models.py:69`、`src/encode_pipeline/services/browser_tracks.py:473,537`、`src/encode_pipeline/services/archive_sealing.py:329`），重构为由 SDK `track_descriptors` 能力驱动的工作流中立轨道描述模型（如 `track_type` / `format`）。
@@ -144,7 +144,7 @@
 | `scripts/peri_a0*` | `scripts/peri_a0`、`peri_a0_closeout`、`peri_a0_reproduce`、`peri_a0_revision` | 实验室内部 Peri A0 演练与固化脚本 |
 | `docs/development/` | 历史交付日志、bug log 与内部规划文档 | 仓库历史过程记录（公开仓仅保留精简开发文档与架构指南） |
 | `src/encode_pipeline/deployment/` 与 `test/deployment/` | 约 5.9 万行代码与 systemd/sudoers 模板（注：需先解除 `src/encode_pipeline/cli/app.py:10` 与 `src/encode_pipeline/frontend_assets/manifest.py:17-22` 对 `encode_pipeline.deployment` 的直接导入） | 实验室特定 Linux 宿主机运维部署系统 |
-| `src/encode_pipeline/frontend_assets/static/` | 约 28 MB 预编译前端静态产物（含 `wuepgg`） | 含非商用组件且不应将大体积构建产物提交入源码仓 |
+| [`src/encode_pipeline/frontend_assets/static/`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/0c4d817b6aa59e9054da3600c8a8d2ccee900548/src/encode_pipeline/frontend_assets/static) | 约 28 MB 预编译前端静态产物（含 `wuepgg`） | 含非商用组件且不应将大体积构建产物提交入源码仓 |
 
 ### `v1.0.0` 放行硬门禁（全部满足方可打 tag 发布）
 

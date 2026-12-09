@@ -1,4 +1,4 @@
-"""Build traceable WashU display files without replacing source artifacts."""
+"""Build traceable indexed display files without replacing source artifacts."""
 
 from __future__ import annotations
 
@@ -50,6 +50,15 @@ class DisplayDerivative:
     provenance: dict[str, object]
 
 
+def derivative_content_format(kind: object) -> str | None:
+    """Record format emitted by the converter for a stored derivative kind."""
+    if kind in ("pet_records", "paired_intervals"):
+        return "longrange"
+    if kind in ("peak_intervals", "annotation"):
+        return "bed"
+    return None
+
+
 def build_display_derivative(
     *,
     kind: str,
@@ -65,7 +74,8 @@ def build_display_derivative(
     active = limits or DerivativeLimits()
     if len(source) > active.source_bytes:
         raise DisplayDerivativeError("source_too_large")
-    if kind in {"pet_records", "paired_intervals"}:
+    content_format = derivative_content_format(kind)
+    if content_format == "longrange":
         rows, pair_count = _pet_rows(source, active)
         score_meaning = "display_flag"
         detail = (
@@ -73,7 +83,7 @@ def build_display_derivative(
             "scores are the flag 1 and must not be added. MAPQ and any "
             "source score column were not copied."
         )
-    elif kind in {"peak_intervals", "annotation"}:
+    elif content_format == "bed":
         rows = _interval_rows(
             source, copy_score=kind == "peak_intervals", limits=active
         )

@@ -20,7 +20,7 @@ if str(_API_TESTS) not in sys.path:
     sys.path.insert(0, str(_API_TESTS))
 
 from api_test_client import ApiTestClient  # noqa: E402
-from washu_overlay_server import assembly_plan, build_app  # noqa: E402
+from track_session_fixture import assembly_plan, build_app  # noqa: E402
 
 
 def test_hg38_plan_keeps_the_mm10_foreign_run() -> None:
@@ -205,8 +205,8 @@ def test_mouse_runs_share_mm10_and_the_local_peak_declares_it(
         assert track["preparation"] == "ready"
 
     replaced = client.post(
-        "/__washu_overlay__/invalidate",
-        headers={"x-washu-overlay-token": manifest["token"]},
+        "/__track_fixture__/invalidate",
+        headers={"x-track-fixture-token": manifest["token"]},
         json={"run_id": manifest["second_run_id"]},
     )
     assert replaced.status_code == 200, replaced.text

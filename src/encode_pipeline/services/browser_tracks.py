@@ -1,4 +1,4 @@
-"""Run-scoped WashU track catalog, derivatives, and range reads."""
+"""Run-scoped track catalog, derivatives, and range reads."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from helixweave.sdk import TrackArtifact, TrackDescriptor
 from encode_pipeline.services.track_descriptions import (
     describe_browser_artifact,
     describe_tracks,
-    viewer_type,
 )
 from encode_pipeline.services.browser_scaffolds import viewer_scaffold
 from encode_pipeline.platform.result_generations import (
@@ -30,6 +29,7 @@ from encode_pipeline.services.browser_derivatives import (
     MAX_SOURCE_BYTES,
     DisplayDerivativeError,
     build_display_derivative,
+    derivative_content_format,
 )
 from encode_pipeline.services.browser_store import (
     BrowserStoreError,
@@ -497,13 +497,14 @@ class BrowserTrackService:
                 "revision": artifact.revision,
                 "role": description.role,
                 "kind": description.kind,
-                "wash_u_type": viewer_type(description),
+                "track_type": description.format,
                 "label": description.label,
                 "detail": description.detail,
                 "score_meaning": description.score_meaning,
                 "source_form": description.source_form,
                 "preparation": "reference_mismatch",
                 "content_path": None,
+                "content_format": None,
                 "index_path": None,
                 "provenance": None,
             }
@@ -553,7 +554,12 @@ class BrowserTrackService:
             f"/bytes/{generation}/{artifact.revision}"
         )
         indexed = description.source_form == "display_derivative"
-        ready = description.source_form == "original" or provenance is not None
+        content_format = None
+        if not indexed:
+            content_format = description.format
+        elif provenance is not None:
+            content_format = derivative_content_format(provenance.get("kind"))
+        ready = content_format is not None
         return {
             "artifact_id": artifact.artifact_id,
             "name": artifact.name,
@@ -561,17 +567,16 @@ class BrowserTrackService:
             "revision": artifact.revision,
             "role": description.role,
             "kind": description.kind,
-            "wash_u_type": viewer_type(description),
+            "track_type": description.format,
             "label": f"{description.label}: {artifact.name}",
             "detail": description.detail,
             "score_meaning": description.score_meaning,
             "source_form": description.source_form,
             "preparation": "ready" if ready else "needed",
             "content_path": content if ready else None,
-            "index_path": content + ".tbi"
-            if indexed and provenance is not None
-            else None,
-            "provenance": provenance,
+            "content_format": content_format,
+            "index_path": content + ".tbi" if indexed and ready else None,
+            "provenance": provenance if ready else None,
         }
 
     def _reference(self, run_id: str, workflow_id: str) -> dict[str, object]:

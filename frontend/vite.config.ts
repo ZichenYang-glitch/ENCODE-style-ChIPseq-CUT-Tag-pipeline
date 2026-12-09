@@ -12,7 +12,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html'),
-        viewer: path.resolve(__dirname, 'viewer.html'),
+        // Preserve version-pinned links to the standalone track details page.
+        tracks: path.resolve(__dirname, 'viewer.html'),
       },
     },
   },

@@ -24,7 +24,6 @@ import type {
   CatalogTermSummaryResponse,
 } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
-import { setUiLanguage } from '../../lib/uiLanguage';
 import { ExperimentCatalogPage } from './ExperimentCatalogPage';
 
 vi.mock('../../api/generated/catalog/catalog', () => ({
@@ -283,7 +282,6 @@ async function search(user: ReturnType<typeof userEvent.setup>) {
 
 describe('Experiment catalog page', () => {
   beforeEach(() => {
-    setUiLanguage('zh-CN');
     vi.mocked(fetchSessionState).mockResolvedValue({
       ok: true,
       setup_required: false,
@@ -298,7 +296,6 @@ describe('Experiment catalog page', () => {
   });
 
   it('sends one authorized target clue for the selected revision and reuses its request key after a lost response', async () => {
-    setUiLanguage('en');
     const user = userEvent.setup();
     vi.mocked(catalogGenerateClassificationSuggestion).mockReset()
       .mockRejectedValueOnce(new Error('lost response'))
@@ -351,26 +348,26 @@ describe('Experiment catalog page', () => {
     ).toBeInTheDocument();
     const trace = screen.getByRole('region', { name: 'Experiment trace' });
     expect(
-      await within(trace).findByRole('heading', { name: '未绑定' }),
+      await within(trace).findByRole('heading', { name: 'Unbound' }),
     ).toBeInTheDocument();
     expect(trace).toHaveTextContent('experiment_snapshot_binding_absent');
-    expect(trace).toHaveTextContent('也不把运行样本写成文件贡献者');
+    expect(trace).toHaveTextContent('no artifacts or file-level sample attributions');
 
     const scope = screen.getByRole('region', { name: 'Run input scope' });
-    expect(scope).toHaveTextContent('运行输入范围');
-    expect(scope).toHaveTextContent('不是文件贡献者');
+    expect(scope).toHaveTextContent('Run input scope');
+    expect(scope).toHaveTextContent('File-level contributions are not recorded here');
     expect(scope).toHaveTextContent('run_input_scope');
-    expect(scope).toHaveTextContent(`运行样本 ${SAMPLE_ID}`);
-    expect(within(scope).queryByRole('heading', { name: '文件贡献者' })).not.toBeInTheDocument();
+    expect(scope).toHaveTextContent(`Run sample ${SAMPLE_ID}`);
+    expect(within(scope).queryByRole('heading', { name: 'File contributors' })).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText('Revision'), REV_1);
     expect(
       await screen.findByRole('heading', { name: 'Treg CUT&Tag v1' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Experiment revision' })).toHaveTextContent(
-      '旧版 1',
+      'Earlier revision 1',
     );
-    expect(await screen.findByRole('region', { name: '已封存轨道' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Archived tracks' })).toBeInTheDocument();
     expect(catalogListArchivedTracks).toHaveBeenCalledWith(
       PROJECT_ID,
       EXPERIMENT_ID,
@@ -392,31 +389,24 @@ describe('Experiment catalog page', () => {
     );
   });
 
-  it('switches system copy to English and keeps researcher names', async () => {
+  it('uses English for system copy and preserves researcher names', async () => {
     const user = userEvent.setup();
     renderWithRouter(routes, { initialEntries: ['/catalog'] });
 
-    const heading = await screen.findByRole('heading', { name: 'Experiment catalog' });
-    const header = heading.closest('header');
-    if (header === null) throw new Error('catalog title is missing');
+    await screen.findByRole('heading', { name: 'Experiment catalog' });
     await search(user);
     await user.click(await screen.findByRole('button', { name: /Treg CUT&Tag v2/ }));
     const trace = screen.getByRole('region', { name: 'Experiment trace' });
-    expect(await within(trace).findByRole('heading', { name: '未绑定' })).toBeInTheDocument();
-
-    await user.selectOptions(within(header).getByLabelText('语言'), 'en');
 
     expect(await within(trace).findByRole('heading', { name: 'Unbound' })).toBeInTheDocument();
     expect(trace).toHaveTextContent('experiment_snapshot_binding_absent');
     expect(trace).toHaveTextContent('no artifacts or file-level sample attributions');
-    expect(trace).not.toHaveTextContent('未绑定');
     expect(screen.getByRole('heading', { name: 'Treg CUT&Tag v2' })).toBeInTheDocument();
 
     const result = screen.getByRole('button', { name: /Treg CUT&Tag v2/ });
     expect(result).toHaveTextContent('CUT&Tag');
     expect(result).toHaveTextContent('regulatory T cell');
     expect(result).toHaveTextContent('Revision 2');
-    expect(result).not.toHaveTextContent('修订');
 
     const detail = screen.getByRole('region', { name: 'Experiment revision' });
     expect(detail).toHaveTextContent('Current revision 2');
@@ -424,8 +414,6 @@ describe('Experiment catalog page', () => {
     expect(detail).toHaveTextContent('Unknown');
     expect(detail).toHaveTextContent('treatment');
     expect(detail).toHaveTextContent(SAMPLE_ID);
-    expect(detail).not.toHaveTextContent('当前');
-    expect(detail).not.toHaveTextContent('未知');
 
     const scope = screen.getByRole('region', { name: 'Run input scope' });
     expect(within(scope).getByRole('heading', { name: 'Run input scope' })).toBeInTheDocument();
@@ -435,19 +423,15 @@ describe('Experiment catalog page', () => {
     expect(scope).toHaveTextContent('run_input_scope');
     expect(scope).toHaveTextContent('peaks');
     expect(scope).toHaveTextContent(`Run sample ${SAMPLE_ID} revision 2`);
-    expect(scope).not.toHaveTextContent('运行输入范围');
-    expect(scope).not.toHaveTextContent('运行样本');
-    expect(within(scope).queryByRole('heading', { name: '文件贡献者' })).not.toBeInTheDocument();
+    expect(within(scope).queryByRole('heading', { name: 'File contributors' })).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText('Revision'), REV_1);
     expect(await screen.findByRole('heading', { name: 'Treg CUT&Tag v1' })).toBeInTheDocument();
     expect(detail).toHaveTextContent('Earlier revision 1');
     expect(detail).toHaveTextContent('Treg CUT&Tag v1');
-    expect(within(header).getByLabelText('Language')).toHaveValue('en');
   });
 
   it('reports a revision conflict in English without renaming the saved experiment', async () => {
-    setUiLanguage('en');
     const winner = experiment({
       experimentId: EXPERIMENT_ID,
       revisionId: `expr_${'f'.repeat(32)}`,
@@ -497,8 +481,6 @@ describe('Experiment catalog page', () => {
     expect(screen.getByRole('region', { name: 'Experiment revision' })).toHaveTextContent(
       'Current revision 3',
     );
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'zh-CN');
-    expect(screen.getByRole('alert')).toHaveTextContent('冲突。这次提交没有写入。');
     expect(catalogReviseExperiment).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Revised classification to Losing name.')).not.toBeInTheDocument();
   });
@@ -627,14 +609,14 @@ describe('Experiment catalog page', () => {
 
     expect(await screen.findByRole('heading', { name: 'History 24' })).toBeInTheDocument();
     const detail = screen.getByRole('region', { name: 'Experiment revision' });
-    expect(detail).toHaveTextContent('当前 24');
+    expect(detail).toHaveTextContent('Current revision 24');
     expect(screen.getByText('Revision page 1')).toBeInTheDocument();
-    expect(detail).toHaveTextContent('旧版 1: History 1');
+    expect(detail).toHaveTextContent('Earlier revision 1: History 1');
     expect(detail.querySelectorAll('option')).toHaveLength(21);
 
     await user.click(screen.getByRole('button', { name: 'Next revision page' }));
     expect(await screen.findByText('Revision page 2')).toBeInTheDocument();
-    expect(detail).toHaveTextContent('旧版 21: History 21');
+    expect(detail).toHaveTextContent('Earlier revision 21: History 21');
     expect(catalogListExperimentRevisions).toHaveBeenCalledWith(EXPERIMENT_ID, {
       limit: 20,
       cursor: 'revcur_page2',
@@ -703,10 +685,10 @@ describe('Experiment catalog page', () => {
     await user.type(within(revise).getByLabelText('Display name'), 'Losing name');
     await user.click(within(revise).getByRole('button', { name: 'Revise classification' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('冲突。这次提交没有写入。');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Revision conflict. Your changes were not saved.');
     expect(await screen.findByRole('heading', { name: 'Winner' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Experiment revision' })).toHaveTextContent(
-      '当前 3',
+      'Current revision 3',
     );
     expect(screen.queryByText('Revised classification to Losing name.')).not.toBeInTheDocument();
     expect(catalogReviseExperiment).toHaveBeenCalledWith(
@@ -748,7 +730,7 @@ describe('Experiment catalog page', () => {
 
     expect(await screen.findByRole('heading', { name: 'History 401' })).toBeInTheDocument();
     const detail = screen.getByRole('region', { name: 'Experiment revision' });
-    expect(detail).toHaveTextContent('当前 401');
+    expect(detail).toHaveTextContent('Current revision 401');
     expect(screen.getByRole('button', { name: 'Next revision page' })).toBeEnabled();
     expect(
       within(screen.getByRole('form', { name: 'Revise experiment classification' })).getByRole(

@@ -36,10 +36,7 @@ _CONTENT_TYPES = {
     ".woff": "font/woff",
     ".woff2": "font/woff2",
 }
-# WashU retries a failed same-origin track read through
-# https://epigenome.wustl.edu/cors/<resource URL>. Workers do that fetch, so
-# the document violation event does not fire. The enforced connect-src blocks
-# the request, and the browser reports the blocked URL only to this origin.
+# Track reads and policy violation reports stay on the platform origin.
 _CSP_REPORT_PATH = "csp-report"
 _CSP_REPORT_LIMIT = 8192
 _CONNECT_SRC = b"connect-src 'self'; report-uri /csp-report"

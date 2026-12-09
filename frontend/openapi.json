@@ -3008,6 +3008,38 @@
         }
       }
     },
+    "/api/v1/viewer-config": {
+      "get": {
+        "tags": [
+          "artifacts",
+          "browser"
+        ],
+        "summary": "Get Viewer Config",
+        "operationId": "getViewerConfig",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerConfigResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{run_id}/browser-session": {
       "get": {
         "tags": [
@@ -12663,9 +12695,10 @@
             "type": "string",
             "title": "Kind"
           },
-          "wash_u_type": {
+          "track_type": {
             "type": "string",
-            "title": "Wash U Type"
+            "title": "Track Type",
+            "description": "Source format declared by the workflow track descriptor."
           },
           "label": {
             "type": "string",
@@ -12698,6 +12731,18 @@
             ],
             "title": "Content Path"
           },
+          "content_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Format",
+            "description": "Record format of the data at content_path, after decompression if applicable."
+          },
           "index_path": {
             "anyOf": [
               {
@@ -12729,7 +12774,7 @@
           "revision",
           "role",
           "kind",
-          "wash_u_type",
+          "track_type",
           "label",
           "detail",
           "score_meaning",
@@ -19176,6 +19221,27 @@
         ],
         "title": "ValidationResponse",
         "description": "Envelope for POST /api/v1/workflows/{workflow_id}/validate."
+      },
+      "ViewerConfigResponse": {
+        "properties": {
+          "viewer_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "viewer_url"
+        ],
+        "title": "ViewerConfigResponse",
+        "description": "Public launch URL for an independently deployed track viewer."
       },
       "WorkflowAvailabilityResponse": {
         "properties": {

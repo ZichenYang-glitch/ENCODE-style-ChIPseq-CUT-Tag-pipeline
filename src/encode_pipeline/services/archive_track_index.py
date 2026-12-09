@@ -1,4 +1,4 @@
-"""Check that a sealed tabix index locates records in the selected WashU track."""
+"""Check that a sealed tabix index locates records in the selected track."""
 
 from __future__ import annotations
 

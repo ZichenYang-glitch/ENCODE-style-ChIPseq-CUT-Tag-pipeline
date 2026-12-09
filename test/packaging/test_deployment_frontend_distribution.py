@@ -16,14 +16,16 @@ import zipfile
 
 import pytest
 
-from encode_pipeline.frontend_assets import load_packaged_frontend_assets
+from encode_pipeline.frontend_assets import load_frontend_asset_directory
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_PREFIX = "encode_pipeline/frontend_assets"
 
 
-def _build_distributions(tmp_path: Path) -> tuple[Path, Path]:
+def _build_distributions(
+    tmp_path: Path, frontend_release_dir: Path
+) -> tuple[Path, Path]:
     source = tmp_path / "source"
     source.mkdir()
     for filename in ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
@@ -39,7 +41,12 @@ def _build_distributions(tmp_path: Path) -> tuple[Path, Path]:
     shutil.copytree(
         REPOSITORY_ROOT / "src",
         source / "src",
-        ignore=shutil.ignore_patterns("*.egg-info", "__pycache__", "*.pyc"),
+        ignore=shutil.ignore_patterns(
+            "*.egg-info", "__pycache__", "*.pyc", "static", "asset-manifest.json"
+        ),
+    )
+    shutil.copytree(
+        frontend_release_dir, source / "src" / PACKAGE_PREFIX, dirs_exist_ok=True
     )
     destination = tmp_path / "dist"
     completed = subprocess.run(
@@ -85,14 +92,18 @@ def _record_digest(content: bytes) -> str:
 @pytest.fixture(scope="module")
 def frontend_distributions(
     tmp_path_factory: pytest.TempPathFactory,
+    frontend_release_dir: Path,
 ) -> tuple[Path, Path]:
-    return _build_distributions(tmp_path_factory.mktemp("frontend-distributions"))
+    return _build_distributions(
+        tmp_path_factory.mktemp("frontend-distributions"), frontend_release_dir
+    )
 
 
 def test_wheel_and_sdist_ship_the_exact_precompiled_frontend_closure(
+    frontend_release_dir: Path,
     frontend_distributions: tuple[Path, Path],
 ) -> None:
-    packaged = load_packaged_frontend_assets()
+    packaged = load_frontend_asset_directory(frontend_release_dir)
     wheel, sdist = frontend_distributions
     expected = {
         f"{PACKAGE_PREFIX}/asset-manifest.json": packaged.manifest.to_bytes(),
@@ -176,6 +187,7 @@ print(json.dumps({
 
 
 def test_extracted_wheel_serves_frontend_and_api_without_node_or_checkout(
+    frontend_release_dir: Path,
     tmp_path: Path,
     frontend_distributions: tuple[Path, Path],
 ) -> None:
@@ -308,7 +320,9 @@ print(json.dumps({{
         "ENCODE_PIPELINE_REDIS_URL": "redis://127.0.0.1:1/15",
         "ENCODE_PIPELINE_WORKSPACE_ROOT": str(state_root / "workspaces"),
         "HELIXWEAVE_ACTIVE_API_CONTRACT_SHA256": (
-            load_packaged_frontend_assets().manifest.api_contract_sha256
+            load_frontend_asset_directory(
+                frontend_release_dir
+            ).manifest.api_contract_sha256
         ),
         "HELIXWEAVE_ENCODE_RUNTIME_ROOT": str(runtime),
         "PATH": "/node-and-npm-are-intentionally-unavailable",
@@ -329,5 +343,7 @@ print(json.dumps({{
     receipt = json.loads(completed.stdout)
     assert receipt == {
         "api_status": 200,
-        "frontend_identity": load_packaged_frontend_assets().manifest.identity,
+        "frontend_identity": load_frontend_asset_directory(
+            frontend_release_dir
+        ).manifest.identity,
     }

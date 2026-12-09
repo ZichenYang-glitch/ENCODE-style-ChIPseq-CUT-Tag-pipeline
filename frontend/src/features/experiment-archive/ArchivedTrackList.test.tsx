@@ -1,8 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { setUiLanguage } from '../../lib/uiLanguage';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogGetArchivedTrack, catalogListArchivedTracks } from '../../api/archivedTracks';
 import { ArchivedTrackList } from './ArchivedTrackList';
 import {
@@ -32,10 +31,8 @@ function renderList() {
 }
 
 describe('ArchivedTrackList', () => {
-  afterEach(() => localStorage.removeItem('helixweave.ui-language'));
 
   beforeEach(() => {
-    setUiLanguage('zh-CN');
     listMock.mockReset();
     getMock.mockReset();
   });
@@ -46,11 +43,11 @@ describe('ArchivedTrackList', () => {
       next_offset: null,
     });
     renderList();
-    const list = await screen.findByRole('region', { name: '已封存轨道' });
-    const older = await within(list).findByRole('link', { name: '在 WashU 查看 signal.bw 第 1 版' });
-    const newer = within(list).getByRole('link', { name: '在 WashU 查看 signal.bw 第 2 版' });
-    expect(older).toHaveTextContent('在 WashU 查看第 1 版');
-    expect(newer).toHaveTextContent('在 WashU 查看第 2 版');
+    const list = await screen.findByRole('region', { name: 'Archived tracks' });
+    const older = await within(list).findByRole('link', { name: 'View version 1 · signal.bw' });
+    const newer = within(list).getByRole('link', { name: 'View version 2 · signal.bw' });
+    expect(older).toHaveTextContent('View version 1');
+    expect(newer).toHaveTextContent('View version 2');
     expect(older).toHaveAttribute('href', archivedViewerHref(sealedTrack(1)));
     expect(newer).toHaveAttribute('href', archivedViewerHref(sealedTrack(2)));
     expect(older.getAttribute('href')).not.toContain(ARCHIVE_V2);
@@ -61,10 +58,10 @@ describe('ArchivedTrackList', () => {
     expect(rows[1]).toHaveAttribute('data-archive-version-id', ARCHIVE_V1);
     expect(rows[1]).toHaveAttribute('data-version-number', '1');
     expect(within(rows[1] as HTMLElement).getByTestId('archived-track-version-label')).toHaveTextContent(
-      '第 1 版',
+      'Version 1',
     );
     expect(within(rows[1] as HTMLElement).getByTestId('archived-track-source')).toHaveTextContent(
-      '运行 run-v1',
+      'Run run-v1',
     );
     expect(list.querySelector('input[type="file"]')).toBeNull();
     expect(within(list).queryByRole('radio')).not.toBeInTheDocument();
@@ -81,11 +78,11 @@ describe('ArchivedTrackList', () => {
   it('requests the next offset from the response instead of a newer version', async () => {
     listMock.mockResolvedValueOnce({ items: [sealedTrack(2)], next_offset: 50 });
     renderList();
-    expect(await screen.findByRole('link', { name: '在 WashU 查看 signal.bw 第 2 版' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'View version 2 · signal.bw' })).toBeInTheDocument();
     listMock.mockResolvedValueOnce({ items: [sealedTrack(1)], next_offset: null });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '下一页' }));
-    expect(await screen.findByRole('link', { name: '在 WashU 查看 signal.bw 第 1 版' })).toHaveAttribute(
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByRole('link', { name: 'View version 1 · signal.bw' })).toHaveAttribute(
       'href',
       archivedViewerHref(sealedTrack(1)),
     );
@@ -101,9 +98,9 @@ describe('ArchivedTrackList', () => {
     listMock.mockResolvedValueOnce({ items: [], next_offset: 50 })
       .mockResolvedValueOnce({ items: [sealedTrack(1)], next_offset: null });
     renderList();
-    expect(await screen.findByText('这一页没有可读取的封存版本。')).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: '下一页' }));
-    expect(await screen.findByRole('link', { name: '在 WashU 查看 signal.bw 第 1 版' }))
+    expect(await screen.findByText('No archived versions are available on this page.')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByRole('link', { name: 'View version 1 · signal.bw' }))
       .toHaveAttribute('href', archivedViewerHref(sealedTrack(1)));
   });
 });

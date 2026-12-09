@@ -100,6 +100,7 @@ EXPECTED_OPERATIONS = {
         "POST",
         "/api/v1/auth/accounts/{user_id}/sessions/revoke",
     ): "revoke_account_sessions",
+    ("GET", "/api/v1/viewer-config"): "getViewerConfig",
     ("GET", "/api/v1/runs/{run_id}/browser-session"): "getRunBrowserSession",
     (
         "POST",

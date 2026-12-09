@@ -35,9 +35,3 @@ def describe_tracks(
         }
     except PluginOperationError:
         return {}
-
-
-def viewer_type(track: TrackDescriptor) -> str:
-    return {"bedpe": "longrange", "cool": "hic", "mcool": "hic"}.get(
-        track.format, track.format
-    )
