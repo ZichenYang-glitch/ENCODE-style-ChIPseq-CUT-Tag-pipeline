@@ -52,7 +52,7 @@ from encode_pipeline.platform.authoring import (
     AuthoringRejected,
     projection_identity_digest,
 )
-from encode_pipeline.platform.registry import ENCODE_WORKFLOW_ID
+from encode_pipeline.adapters.encode import _WORKFLOW_ID as ENCODE_WORKFLOW_ID
 from encode_pipeline.services.authentication import (
     Argon2idParameters,
     PasswordManager,

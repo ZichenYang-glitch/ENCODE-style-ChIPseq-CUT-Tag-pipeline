@@ -259,7 +259,9 @@ def test_start_rejects_changed_build_before_reserving_or_enqueueing(monkeypatch)
     monkeypatch.setattr(
         provider,
         "capture_resolved_executable",
-        lambda _adapter: Result.success(replace(persisted, digest="f" * 64)),
+        lambda _adapter: Result.success(
+            replace(persisted, upstream_release="changed-release")
+        ),
     )
     submission = RunSubmissionService(
         run_service,
@@ -571,7 +573,9 @@ def test_queued_retry_rechecks_build_identity_before_enqueue(monkeypatch) -> Non
     monkeypatch.setattr(
         provider,
         "capture_resolved_executable",
-        lambda _adapter: Result.success(replace(persisted, digest="f" * 64)),
+        lambda _adapter: Result.success(
+            replace(persisted, upstream_release="changed-release")
+        ),
     )
 
     with pytest.raises(RunWorkflowBuildChangedError):

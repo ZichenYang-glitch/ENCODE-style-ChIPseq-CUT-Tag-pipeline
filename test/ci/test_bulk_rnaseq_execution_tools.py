@@ -336,3 +336,22 @@ def test_execution_manifest_generator_writes_exact_canonical_bytes(
         f"qualification_record_sha256={'e' * 64}",
     ]
     assert output == [*expected_output, *expected_output]
+
+
+def test_generator_reproduces_committed_bulk_qualification(tmp_path, monkeypatch):
+    relative = Path(manifest_generator.EXECUTION_PERSISTENCE_CONTRACT_PATH)
+    source = manifest_generator.PROJECT_ROOT / relative
+    destination = tmp_path / relative
+    destination.parent.mkdir(parents=True)
+    document = json.loads(source.read_bytes())
+    document["schema_projection"]["sha256"] = "0" * 64
+    destination.write_text(json.dumps(document), encoding="utf-8")
+    qualification = manifest_generator.DEFAULT_EXECUTION_QUALIFICATION_FILE
+    monkeypatch.setattr(manifest_generator, "PROJECT_ROOT", tmp_path)
+
+    for _ in range(2):
+        assert manifest_generator.main() == 0
+        assert destination.read_bytes() == source.read_bytes()
+        assert destination.with_name(qualification).read_bytes() == (
+            source.with_name(qualification).read_bytes()
+        )

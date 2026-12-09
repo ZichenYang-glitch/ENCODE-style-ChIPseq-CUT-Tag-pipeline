@@ -94,7 +94,7 @@ def _service() -> InputBundleImportService:
     return InputBundleImportService(
         WorkflowRegistry(
             (adapter,),
-            legacy_execution_fallbacks=(adapter,),
+            trusted_command_adapters=(adapter,),
         )
     )
 
@@ -335,7 +335,7 @@ def test_validation_window_same_content_replacement_fails_closed(
     service = InputBundleImportService(
         WorkflowRegistry(
             (adapter,),
-            legacy_execution_fallbacks=(adapter,),
+            trusted_command_adapters=(adapter,),
         )
     )
 
@@ -366,7 +366,7 @@ def test_validation_window_candidate_selection_change_fails_closed(
     service = InputBundleImportService(
         WorkflowRegistry(
             (adapter,),
-            legacy_execution_fallbacks=(adapter,),
+            trusted_command_adapters=(adapter,),
         )
     )
 

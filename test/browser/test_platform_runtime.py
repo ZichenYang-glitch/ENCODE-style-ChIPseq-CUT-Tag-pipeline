@@ -187,7 +187,7 @@ def test_doctor_reports_reordered_registry_without_optional_bulk(monkeypatch, ca
     bundled = create_default_workflow_registry(environ={})
     encode = bundled.get("encode-style-chipseq-cuttag-atac-mnase")
     hitrac = bundled.get("hitrac-preprocess")
-    reordered = WorkflowRegistry((hitrac, encode), legacy_execution_fallbacks=(encode,))
+    reordered = WorkflowRegistry((hitrac, encode), trusted_command_adapters=(encode,))
     monkeypatch.setattr(
         "encode_pipeline.services.defaults.create_default_workflow_registry",
         lambda **_kwargs: reordered,
@@ -758,7 +758,7 @@ def test_doctor_mode_has_no_port_runtime_or_process_side_effects(
     assert "HelixWeave environment check" in output
     assert "Python: 3.12.13" in output
     assert "bulk-rnaseq: authoring=available execution=not_configured" in output
-    assert "Bulk RNA-seq execution is optional" in output
+    assert "For execution provisioning" in output
     assert "private" not in output.lower()
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from dataclasses import replace
 import csv
 import gzip
 import hashlib
@@ -390,13 +391,12 @@ def _strip_encode_reference_fields(
         result.pop("genome_resources", None)
         return result
 
-    return ResultsVisibilityInputs(
-        samples_path=inputs.samples_path,
+    return replace(
+        inputs,
         results_config=public_config(inputs.results_config),
         cancel_config=public_config(inputs.cancel_config),
         empty_config=public_config(inputs.empty_config),
         malformed_config=public_config(inputs.malformed_config),
-        expected_qc_summary=inputs.expected_qc_summary,
     )
 
 

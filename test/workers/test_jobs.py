@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import shlex
 import traceback
 from types import SimpleNamespace
@@ -406,24 +405,6 @@ def _complete_workflow_successfully(execution_service, run_id, _claim):
         context={"reason_code": "LOCAL_EXECUTION_SUCCEEDED"},
     )
     return Result.success(completed)
-
-
-def _copy_controlled_project(destination: Path) -> None:
-    source = Path(__file__).resolve().parents[2]
-    destination.mkdir()
-    shutil.copy2(source / "pyproject.toml", destination / "pyproject.toml")
-    for relative in (
-        Path("docs/architecture/artifact-inventory.yaml"),
-        Path("src/encode_pipeline"),
-        Path("workflow"),
-        Path("profiles/default"),
-        Path("scripts"),
-    ):
-        if (source / relative).is_dir():
-            shutil.copytree(source / relative, destination / relative)
-        else:
-            (destination / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source / relative, destination / relative)
 
 
 def _fail_if_process_starts(*_args, **_kwargs):
@@ -1073,24 +1054,16 @@ def test_rq_worker_rejects_project_a_build_on_project_b_before_process(
     monkeypatch,
 ):
     configured = worker_settings(tmp_path)
-    project_a = tmp_path / "project-a"
-    _copy_controlled_project(project_a)
-    snakefile_a = project_a / "workflow" / "Snakefile"
-    snakefile_a.write_text(
-        snakefile_a.read_text(encoding="utf-8") + "\n# project A drift\n",
-        encoding="utf-8",
-    )
     registry = create_default_workflow_registry()
-    identity_result = WorkflowBuildIdentityProvider(
-        registry,
-        project_root=project_a,
-    ).capture("encode-style-chipseq-cuttag-atac-mnase")
+    identity_result = WorkflowBuildIdentityProvider(registry).capture(
+        "encode-style-chipseq-cuttag-atac-mnase"
+    )
     assert identity_result.is_success
     assignment = create_planned_run(
         configured,
         "mismatched-build-run",
         assign_queue=configured.queue_name,
-        build_identity=identity_result.value,
+        build_identity=replace(identity_result.value, upstream_commit="other-commit"),
     )
     assert assignment is not None
     _configure_worker_environment(monkeypatch, configured)

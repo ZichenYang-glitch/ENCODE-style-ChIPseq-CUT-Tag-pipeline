@@ -100,9 +100,12 @@ def test_metadata_and_capabilities_match_minimal_contract():
         "workspace_plan",
         "command",
         "input_authoring",
+        "reference_binding",
+        "workflow_sample_plan",
         "input_bundle_import",
         "artifact_extract",
         "qc_summary_extract",
+        "track_describe",
     )
 
 
@@ -1610,3 +1613,26 @@ def test_cross_correlation_artifact_uses_canonical_type_and_resolved_namespace(
         assert details[0].metadata["analysis_branch"] == (
             "analysis_filtered" if mode == "analysis" else "raw"
         )
+
+
+def test_build_identity_reads_the_selected_runner_version(tmp_path):
+    from encode_pipeline.adapters.encode_execution import EncodeExecutionBinding
+
+    prefix = tmp_path / "runner"
+    records = prefix / "conda-meta"
+    records.mkdir(parents=True)
+    binding = EncodeExecutionBinding(
+        snakemake_executable=prefix / "bin" / "snakemake",
+        conda_prefix=tmp_path / "conda",
+    )
+    adapter = EncodeStyleWorkflowAdapter(execution=binding)
+    assert adapter.capture_build_identity().is_failure
+    assert adapter.execution_availability().execution == "unavailable"
+    record = records / "snakemake-minimal-fixture.json"
+    record.write_text('{"name":"snakemake-minimal","version":"8.30.0"}')
+    assert adapter.execution_availability().execution == "available"
+    first = adapter.capture_build_identity().value
+    record.write_text('{"name":"snakemake-minimal","version":"8.31.0"}')
+    second = adapter.capture_build_identity().value
+    assert first.engine_version == "8.30.0" and second.engine_version == "8.31.0"
+    assert first.digest is None and not first.matches(second)

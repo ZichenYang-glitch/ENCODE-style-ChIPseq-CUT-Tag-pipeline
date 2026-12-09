@@ -5,7 +5,7 @@ from encode_pipeline.adapters.encode_authoring_projection import project_encode_
 from encode_pipeline.adapters.hitrac_preprocess.authoring import (
     build_hitrac_authoring_schema,
 )
-from encode_pipeline.platform.registry import ENCODE_WORKFLOW_ID
+from encode_pipeline.adapters.encode import _WORKFLOW_ID as ENCODE_WORKFLOW_ID
 
 
 def test_encode_projection_keeps_resource_constraints_and_omits_schema_defaults():

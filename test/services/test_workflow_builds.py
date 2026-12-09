@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 
+from encode_pipeline.deployment.encode_release_archive import EncodeReleaseArchive
 from encode_pipeline.platform.adapters import (
     CommandSpec,
     WorkflowAvailability,
@@ -29,7 +30,9 @@ class _IdentityAdapter:
         version="2.0.0",
         engines=("opaque-engine",),
     )
-    capabilities = WorkflowCapabilities(supports=("validation",))
+    capabilities = WorkflowCapabilities(
+        supports=("validation", "workspace_plan", "command")
+    )
 
     def __init__(self, callback):
         self._callback = callback
@@ -43,6 +46,9 @@ class _IdentityAdapter:
         return Result.success(CommandSpec(argv=("unused",)))
 
     def extract_artifacts(self, inputs, workspace): ...
+
+    def execution_availability(self):
+        return WorkflowAvailability()
 
     def capture_build_identity(self):
         return self._callback()
@@ -138,10 +144,10 @@ def _project(root: Path, *, marker: str = "same") -> Path:
 
 
 def _capture(root: Path):
-    return WorkflowBuildIdentityProvider(
+    return EncodeReleaseArchive(
         create_default_workflow_registry(),
         project_root=root,
-    ).capture(WORKFLOW_ID)
+    ).capture_release_bundle(WORKFLOW_ID)
 
 
 def test_build_identity_delegates_to_adapter_without_reading_project_root(tmp_path):
@@ -295,7 +301,8 @@ def test_encode_runtime_build_digest_matches_release_golden(tmp_path, monkeypatc
     inventory = tmp_path / "artifact-inventory.yaml"
     inventory.write_bytes(b"artifacts: []\n")
     monkeypatch.setattr(
-        "encode_pipeline.services.workflow_builds.catalog_resource", lambda: inventory
+        "encode_pipeline.deployment.encode_release_archive.catalog_resource",
+        lambda: inventory,
     )
     result = _capture(_project(tmp_path / "project"))
 
@@ -309,7 +316,7 @@ def test_encode_runtime_build_digest_matches_release_golden(tmp_path, monkeypatc
 def test_source_manifest_includes_the_shared_qc_runtime_closure(tmp_path):
     root = _project(tmp_path / "project")
     manifest = dict(
-        WorkflowBuildIdentityProvider(
+        EncodeReleaseArchive(
             create_default_workflow_registry(),
             project_root=root,
         ).source_manifest()
@@ -387,7 +394,8 @@ def test_build_digest_changes_when_packaged_artifact_inventory_changes(
     inventory = tmp_path / "artifact-inventory.yaml"
     inventory.write_bytes(b"artifacts: []\n")
     monkeypatch.setattr(
-        "encode_pipeline.services.workflow_builds.catalog_resource", lambda: inventory
+        "encode_pipeline.deployment.encode_release_archive.catalog_resource",
+        lambda: inventory,
     )
     before = _capture(root)
     inventory.write_text(

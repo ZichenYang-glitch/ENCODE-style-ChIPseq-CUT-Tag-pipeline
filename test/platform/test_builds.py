@@ -43,3 +43,28 @@ def test_workflow_build_identity_matches_without_timestamp_identity():
 def test_workflow_build_identity_rejects_invalid_fields(field_name, value):
     with pytest.raises(ValueError):
         _identity(**{field_name: value})
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"digest": "a" * 64},
+        {"sdk_api_version": None},
+        {"engine_version": ""},
+        {"scheme": "sha256-tree-v1", "digest": "a" * 64},
+    ],
+)
+def test_structured_and_historical_identity_encodings_are_disjoint(changes):
+    fields = dict(
+        scheme="helixweave-identity-v1",
+        digest=None,
+        sdk_api_version="1.0.0",
+        authoring_schema_version="1",
+        workspace_schema_version="1",
+        persistence_capability="sqlite/v1",
+        plugin_name="example",
+        upstream_release="1",
+        engine_version="2",
+    )
+    with pytest.raises(ValueError):
+        _identity(**(fields | changes))

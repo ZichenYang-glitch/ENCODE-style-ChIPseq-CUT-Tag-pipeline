@@ -99,7 +99,7 @@ def test_adapter_and_service_match_pre_migration_commands_byte_for_byte(tmp_path
     assert command.to_dict() == expected
     assert command.cwd is None
     assert not workspace.exists()
-    registry = WorkflowRegistry([adapter], legacy_execution_fallbacks=(adapter,))
+    registry = WorkflowRegistry([adapter], trusted_command_adapters=(adapter,))
     delegated = CommandBuilder(registry).build_command(
         ExecutionPlan(
             plan_id="p",

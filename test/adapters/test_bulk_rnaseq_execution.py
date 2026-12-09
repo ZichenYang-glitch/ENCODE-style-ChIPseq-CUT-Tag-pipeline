@@ -247,10 +247,14 @@ def test_runtime_capabilities_are_truthful_and_default_remains_contract_only(
     assert BulkRnaSeqWorkflowAdapter().capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
     )
     assert BulkRnaSeqWorkflowAdapter(execution=binding).capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
         "workspace_plan",
         "command",
     )
@@ -280,29 +284,14 @@ def test_execution_binding_owns_one_process_local_runtime_admission(
 
 def test_reference_unbound_execution_fails_closed_until_run_scoped_binding(
     tmp_path: Path,
-    bulk_rnaseq_qualifications,
-    monkeypatch,
+    composed_runtime,
+    admitted_execution_implementation,
 ) -> None:
-    execution = BulkRnaSeqExecutionBinding(
-        assets=RuntimeAssetBinding(root=(tmp_path / "runtime").resolve()),
-        transcriptome=None,
-        **bulk_rnaseq_qualifications,
-    )
-    adapter = BulkRnaSeqWorkflowAdapter(execution=execution)
-
+    binding, _ = composed_runtime
+    adapter = BulkRnaSeqWorkflowAdapter(execution=replace(binding, transcriptome=None))
     workspace = adapter.plan_workspace(
         _inputs(tmp_path / "unbound"),
         (tmp_path / "workspace-unbound").resolve(),
-    )
-    monkeypatch.setattr(
-        execution_module,
-        "_verify_bound_implementation",
-        lambda _binding: Result.success(object()),
-    )
-    monkeypatch.setattr(
-        execution_module,
-        "_acquire_runtime_assets",
-        lambda _binding: Result.success(object()),
     )
     command = adapter.build_command(
         WorkspacePlan(
@@ -329,8 +318,8 @@ def test_reference_unbound_execution_fails_closed_until_run_scoped_binding(
     assert workspace.errors[0].code == "BULK_RNASEQ_TRANSCRIPTOME_INVALID"
     assert command.is_failure
     assert command.errors[0].code == "BULK_RNASEQ_RUNTIME_UNAVAILABLE"
-    assert build.is_failure
-    assert build.errors[0].code == "BULK_RNASEQ_RUNTIME_UNAVAILABLE"
+    assert build.is_success
+    assert build.value.digest is None
 
 
 def test_runtime_doctor_does_not_require_a_global_reference_binding(
@@ -558,8 +547,8 @@ def test_workspace_rejects_transcriptome_content_drift(
 
     assert result.is_failure
     assert result.errors[0].code == "BULK_RNASEQ_TRANSCRIPTOME_INVALID"
-    assert build_identity.is_failure
-    assert build_identity.errors[0].code == "BULK_RNASEQ_RUNTIME_UNAVAILABLE"
+    assert build_identity.is_success
+    assert build_identity.value.digest is None
 
 
 @pytest.mark.parametrize("path_kind", ["missing", "symlink"])
@@ -656,9 +645,8 @@ def test_transcriptome_change_updates_input_and_cache_identity(
         .is_success
     )
     assert changed_adapter.build_command(second.value, workspace).is_success
-    assert first_capture.value.digest != second_capture.value.digest
-    assert first_execution["build_identity_sha256"] == first_capture.value.digest
-    assert second_execution["build_identity_sha256"] == second_capture.value.digest
+    assert first_capture.value.matches(second_capture.value)
+    assert first_capture.value.digest is None
     assert (
         first_execution["build_identity_sha256"]
         != second_execution["build_identity_sha256"]
@@ -875,7 +863,7 @@ def test_results_composition_is_bound_into_build_and_workspace_identity(
 
     assert runtime_build.is_success
     assert results_build.is_success
-    assert runtime_build.value.digest != results_build.value.digest
+    assert not runtime_build.value.matches(results_build.value)
 
     workspace = (tmp_path / "workspace").resolve()
     results_plan = results_adapter.plan_workspace(_inputs(tmp_path), workspace)
@@ -904,6 +892,8 @@ def test_rapid_quant_qualification_requires_server_runtime_and_stays_runtime_onl
     assert adapter.capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
         "workspace_plan",
         "command",
     )
@@ -1380,8 +1370,11 @@ def test_command_owns_nextflow_paths_profile_reports_and_no_pull(
     cache_identity = json.loads(_file_bytes(plan, "engine/cache-identity.json"))
     captured = adapter.capture_build_identity()
     assert captured.is_success
-    assert execution_identity["build_identity_sha256"] == captured.value.digest
-    assert cache_identity["workflow_build_sha256"] == captured.value.digest
+    assert captured.value.digest is None
+    assert (
+        execution_identity["build_identity_sha256"]
+        == cache_identity["workflow_build_sha256"]
+    )
     assert execution_identity["adapter_version"] == captured.value.adapter_version
     assert (
         cache_identity["persistence_contract_version"]
@@ -1630,7 +1623,7 @@ def test_command_rejects_tampered_workspace_contract_bytes(
     assert result.errors[0].code == "BULK_RNASEQ_COMMAND_IDENTITY_MISMATCH"
 
 
-def test_build_identity_changes_with_container_lock_or_process_audit(
+def test_build_identity_tracks_native_images_and_jdk_version(
     composed_runtime, monkeypatch
 ):
     binding, verified = composed_runtime
@@ -1639,7 +1632,10 @@ def test_build_identity_changes_with_container_lock_or_process_audit(
     changed = VerifiedRuntimeAssets(
         **{
             **verified.__dict__,
-            "container_lock_sha256": "8" * 64,
+            "containers": tuple(
+                replace(image, oci_digest="sha256:" + "8" * 64)
+                for image in verified.containers
+            ),
         }
     )
     monkeypatch.setattr(
@@ -1651,14 +1647,14 @@ def test_build_identity_changes_with_container_lock_or_process_audit(
     second = adapter.capture_build_identity()
 
     assert first.is_success and second.is_success
-    assert first.value.scheme == "sha256-bulk-rnaseq-runtime-v1"
+    assert first.value.scheme == "helixweave-identity-v1"
     assert first.value.logical_entrypoint == "main.nf"
-    assert first.value.digest != second.value.digest
+    assert not first.value.matches(second.value)
 
     changed_audit = VerifiedRuntimeAssets(
         **{
             **verified.__dict__,
-            "container_process_audit_sha256": "e" * 64,
+            "jdk_version": "changed-version",
         }
     )
     monkeypatch.setattr(
@@ -1669,7 +1665,9 @@ def test_build_identity_changes_with_container_lock_or_process_audit(
     third = adapter.capture_build_identity()
 
     assert third.is_success
-    assert len({first.value.digest, second.value.digest, third.value.digest}) == 3
+    assert not third.value.matches(first.value) and not third.value.matches(
+        second.value
+    )
 
 
 def test_jdk_identity_changes_build_and_cache_identity(

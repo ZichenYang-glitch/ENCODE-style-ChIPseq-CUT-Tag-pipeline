@@ -952,7 +952,12 @@ def test_results_registry_is_explicit_and_default_remains_authoring_only_without
 
     default_bulk = create_default_workflow_registry(environ={}).get("bulk-rnaseq")
     assert not isinstance(default_bulk, BulkRnaSeqResultsWorkflowAdapter)
-    assert default_bulk.capabilities.supports == ("validation", "input_authoring")
+    assert default_bulk.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
     adapter = composition.registry.get("bulk-rnaseq")
     assert isinstance(adapter, BulkRnaSeqResultsWorkflowAdapter)
     assert composition.build_identity_provider.registry is composition.registry
@@ -1175,8 +1180,12 @@ def _workspace_identity_documents(
     return cache, execution
 
 
+@pytest.mark.parametrize(
+    "execution_field", ["workspace_identity_sha256", "build_identity_sha256"]
+)
 def test_workspace_evidence_recomputes_cache_and_managed_scope(
     tmp_path: Path,
+    execution_field: str,
 ) -> None:
     workspace = (tmp_path / "workspace").resolve()
     cache, execution = _workspace_identity_documents(workspace)
@@ -1185,7 +1194,6 @@ def test_workspace_evidence_recomputes_cache_and_managed_scope(
         cache_identity=cache,
         execution_identity=execution,
         workspace=workspace,
-        workflow_build_digest=_HEX_B,
     ) == support_module.managed_container_scope(workspace)
 
     changed_cache = dict(cache)
@@ -1195,15 +1203,13 @@ def test_workspace_evidence_recomputes_cache_and_managed_scope(
             cache_identity=changed_cache,
             execution_identity=execution,
             workspace=workspace,
-            workflow_build_digest=_HEX_B,
         )
 
     changed_execution = dict(execution)
-    changed_execution["workspace_identity_sha256"] = "5" * 64
+    changed_execution[execution_field] = "5" * 64
     with pytest.raises(AssertionError, match="execution identity closure"):
         support_module._verified_workspace_identity(
             cache_identity=cache,
             execution_identity=changed_execution,
             workspace=workspace,
-            workflow_build_digest=_HEX_B,
         )

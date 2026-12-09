@@ -98,7 +98,7 @@ def _make_registry():
     adapter = EncodeStyleWorkflowAdapter()
     return WorkflowRegistry(
         adapters=[adapter],
-        legacy_execution_fallbacks=(adapter,),
+        trusted_command_adapters=(adapter,),
     )
 
 

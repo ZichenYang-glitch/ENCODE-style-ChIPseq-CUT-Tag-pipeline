@@ -47,7 +47,7 @@ def _make_registry():
     adapter = EncodeStyleWorkflowAdapter()
     return WorkflowRegistry(
         adapters=[adapter],
-        legacy_execution_fallbacks=(adapter,),
+        trusted_command_adapters=(adapter,),
     )
 
 
@@ -148,6 +148,10 @@ class _ConfigurationPreflightAdapter:
 
 
 class _ReferencePreflightAdapter(_ConfigurationPreflightAdapter):
+    capabilities = WorkflowCapabilities(
+        (*_ConfigurationPreflightAdapter.capabilities.supports, "reference_binding")
+    )
+
     def verify_reference_profile_binding(self, _payload):
         return Result.success(
             AdapterReferenceBindingIdentity(
@@ -305,8 +309,8 @@ def test_preflight_transitions_run_to_planned(tmp_path):
     assert len(completed) == 1
     assert completed[0].status is RunStatus.PLANNED
     assert completed[0].context["new_status"] == RunStatus.PLANNED.value
-    assert completed[0].context["workflow_build_scheme"] == "sha256-tree-v1"
-    assert len(completed[0].context["workflow_build_digest"]) == 64
+    assert completed[0].context["workflow_build_scheme"] == "helixweave-identity-v1"
+    assert completed[0].context["workflow_build_digest"] is None
     assert completed[0].message == "Local preflight completed; dry-run succeeded."
     assert completed[0].context["reason_code"] == "PREFLIGHT_COMPLETED"
     assert "preflight_kind" not in completed[0].context

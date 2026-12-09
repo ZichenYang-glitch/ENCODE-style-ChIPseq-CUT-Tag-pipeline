@@ -48,7 +48,9 @@ class _Adapter:
             name="Test workflow",
             version="test-adapter-v1",
         )
-        self.capabilities = WorkflowCapabilities(supports=(VALIDATION_CAPABILITY,))
+        self.capabilities = WorkflowCapabilities(
+            supports=(VALIDATION_CAPABILITY, "reference_binding")
+        )
 
     def schema(self):
         return object()

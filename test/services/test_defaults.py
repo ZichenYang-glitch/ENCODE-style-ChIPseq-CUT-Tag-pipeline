@@ -75,6 +75,8 @@ def test_default_registry_resolves_encode_adapter():
     adapter = registry.get(WORKFLOW_ID)
 
     assert isinstance(adapter, EncodeStyleWorkflowAdapter)
+    assert registry.trusts_command_adapter(adapter)
+    assert adapter.execution_availability().execution == "available"
 
 
 def test_default_registry_resolves_authoring_only_bulk_adapter_without_runtime():
@@ -83,7 +85,12 @@ def test_default_registry_resolves_authoring_only_bulk_adapter_without_runtime()
     adapter = registry.get(BULK_WORKFLOW_ID)
 
     assert isinstance(adapter, BulkRnaSeqWorkflowAdapter)
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
     availability = adapter.execution_availability()
     assert availability.execution == "not_configured"
     assert availability.reason_code == "WORKFLOW_EXECUTION_NOT_CONFIGURED"
@@ -352,7 +359,7 @@ def test_default_process_runner_uses_exact_admitted_bulk_server_coordinates(
             encode_adapter,
             BulkRnaSeqResultsWorkflowAdapter(execution=binding),
         ],
-        legacy_execution_fallbacks=(encode_adapter,),
+        trusted_command_adapters=(encode_adapter,),
     )
     settings = WorkerSettings(
         database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
@@ -407,7 +414,7 @@ def test_default_process_runner_disables_bulk_when_cleaner_cannot_bind(
     encode_adapter = EncodeStyleWorkflowAdapter()
     registry = WorkflowRegistry(
         [encode_adapter, adapter],
-        legacy_execution_fallbacks=(encode_adapter,),
+        trusted_command_adapters=(encode_adapter,),
     )
     settings = WorkerSettings(
         database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
@@ -470,3 +477,16 @@ def _run_python(code: str) -> subprocess.CompletedProcess[str]:
         text=True,
         env=env,
     )
+
+
+def test_external_only_runner_uses_only_deployment_executables(tmp_path):
+    from encode_pipeline.workers.settings import load_worker_settings
+
+    executable = str(tmp_path / "tool")
+    settings = load_worker_settings({"HELIXWEAVE_ALLOWED_EXECUTABLES": executable})
+    runner = create_default_process_runner(
+        registry=WorkflowRegistry(), settings=settings
+    )
+    assert runner._allowed_executables == (executable,)
+    with pytest.raises(ValueError, match="absolute paths"):
+        load_worker_settings({"HELIXWEAVE_ALLOWED_EXECUTABLES": "plugin-tool"})

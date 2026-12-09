@@ -366,7 +366,7 @@ def test_workspace_planner_semantic_config_has_only_completion_issue(tmp_path):
 
     registry = WorkflowRegistry(
         [adapter],
-        legacy_execution_fallbacks=(adapter,),
+        trusted_command_adapters=(adapter,),
     )
     result = WorkspacePlanner(registry).plan_workspace(
         plan,

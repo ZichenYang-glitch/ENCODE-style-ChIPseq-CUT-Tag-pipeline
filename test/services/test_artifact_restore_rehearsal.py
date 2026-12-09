@@ -25,6 +25,7 @@ from encode_pipeline.platform.adapters import (
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.runs import RunStatus
 from encode_pipeline.services.artifact_extraction import ArtifactExtractionService
+from helixweave.sdk import TrackDescriptor, WorkflowCapabilities
 from test_artifact_extraction import ArtifactAdapter, _project
 
 _API_DIR = Path(__file__).resolve().parents[1] / "api"
@@ -35,6 +36,29 @@ ApiTestClient = importlib.import_module("api_test_client").ApiTestClient
 
 RELATIVE_PATH = "results/browser/sample_peaks.narrowPeak"
 SOURCE_CONTENT = b"chr1\t100\t200\tpeak-a\t50\t+\nchr1\t300\t450\tpeak-b\t80\t+\n"
+
+
+class PeakAdapter(ArtifactAdapter):
+    capabilities = WorkflowCapabilities(
+        (*ArtifactAdapter.capabilities.supports, "track_describe")
+    )
+
+    def track_descriptors(self, artifacts):
+        return tuple(
+            TrackDescriptor(
+                artifact_id=item.artifact_id,
+                format="bed",
+                role="interval",
+                kind="peak_intervals",
+                source_form="display_derivative",
+                label="Peaks",
+                detail="Sample peak intervals.",
+                score_meaning="source_interval_score",
+                available=True,
+            )
+            for item in artifacts
+            if item.output_type == "macs3_peak"
+        )
 
 
 def _close(app) -> None:
@@ -147,7 +171,7 @@ def test_single_artifact_restore_requires_original_layout_and_reindexing(
         mime_type="text/tab-separated-values",
         metadata={"catalog_id": "macs3_peak", "scope": "project"},
     )
-    adapter = ArtifactAdapter((candidate,))
+    adapter = PeakAdapter((candidate,))
     registry = WorkflowRegistry([adapter])
     live = tmp_path / "live"
     backup = tmp_path / "backup"

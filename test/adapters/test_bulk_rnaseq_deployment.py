@@ -91,7 +91,12 @@ def _admit_source_qualification(monkeypatch, bulk_rnaseq_qualifications):
 def test_absent_coordinates_keep_authoring_available_and_execution_not_configured():
     adapter = load_default_bulk_rnaseq_adapter({})
 
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
     assert adapter.execution_availability().to_dict() == {
         "authoring": "available",
         "execution": "not_configured",
@@ -183,7 +188,12 @@ def test_malformed_container_identity_fails_closed_without_exposing_value(
     adapter = load_default_bulk_rnaseq_adapter(environment)
 
     assert not isinstance(adapter, BulkRnaSeqResultsWorkflowAdapter)
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
     assert adapter.execution_availability().to_dict() == {
         "authoring": "available",
         "execution": "unavailable",
@@ -388,7 +398,12 @@ def test_missing_source_candidate_cannot_be_overridden_by_environment(
 
     assert manifest_reads == 0
     assert not isinstance(adapter, BulkRnaSeqResultsWorkflowAdapter)
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
     assert adapter.execution_availability().to_dict() == {
         "authoring": "available",
         "execution": "unavailable",
@@ -482,7 +497,12 @@ def test_malformed_binding_manifest_fails_closed(
     adapter = load_default_bulk_rnaseq_adapter(environment)
 
     assert adapter.execution_availability().execution == "unavailable"
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
 
 
 def test_exact_source_candidate_composes_adapter_that_can_report_ready(
@@ -507,6 +527,8 @@ def test_exact_source_candidate_composes_adapter_that_can_report_ready(
     assert adapter.capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
         "workspace_plan",
         "command",
         "artifact_extract",
@@ -552,6 +574,8 @@ def test_failed_admission_is_rechecked_without_declaring_public_execution_capabi
     assert descriptor.value.capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
     )
 
     ready = True

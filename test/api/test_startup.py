@@ -211,6 +211,8 @@ def test_create_app_keeps_bulk_authoring_when_configured_docker_is_unavailable(
     assert descriptor.value.capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
     )
     assert app.state.local_run_driver._process_runner._allowed_executables == (
         "snakemake",

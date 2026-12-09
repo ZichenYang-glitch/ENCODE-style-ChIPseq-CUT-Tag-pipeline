@@ -174,7 +174,12 @@ def test_adapter_identity_and_capabilities_are_truthful():
     assert adapter.metadata.workflow_id == "bulk-rnaseq"
     assert adapter.metadata.engines == ("nextflow",)
     assert adapter.metadata.version == __version__
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
 
 
 def test_results_capabilities_require_explicit_runtime_composition(
@@ -199,6 +204,8 @@ def test_results_capabilities_require_explicit_runtime_composition(
     assert adapter.capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
         "workspace_plan",
         "command",
         "artifact_extract",
@@ -207,13 +214,20 @@ def test_results_capabilities_require_explicit_runtime_composition(
     assert BulkRnaSeqWorkflowAdapter(execution=binding).capabilities.supports == (
         "validation",
         "input_authoring",
+        "reference_binding",
+        "track_describe",
         "workspace_plan",
         "command",
     )
     default_bulk = create_default_workflow_registry(environ={}).get("bulk-rnaseq")
     assert isinstance(default_bulk, BulkRnaSeqWorkflowAdapter)
     assert not isinstance(default_bulk, BulkRnaSeqResultsWorkflowAdapter)
-    assert default_bulk.capabilities.supports == ("validation", "input_authoring")
+    assert default_bulk.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
 
 
 def test_runtime_availability_redacts_unexpected_doctor_error(
@@ -1583,7 +1597,7 @@ def test_bulk_and_encode_adapters_coexist_in_explicit_test_registry():
     encode_adapter = EncodeStyleWorkflowAdapter()
     registry = WorkflowRegistry(
         (encode_adapter, BulkRnaSeqWorkflowAdapter()),
-        legacy_execution_fallbacks=(encode_adapter,),
+        trusted_command_adapters=(encode_adapter,),
     )
 
     assert [item.workflow_id for item in registry.list_metadata()] == [

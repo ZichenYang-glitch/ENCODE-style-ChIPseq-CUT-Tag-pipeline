@@ -868,7 +868,7 @@ def collect_success_evidence(
     if (
         snapshot.consumed_run_id != run_id
         or snapshot.consumed_at is None
-        or snapshot.workflow_build_identity.digest != build_identity.digest
+        or not snapshot.workflow_build_identity.matches(build_identity)
         or snapshot.to_workflow_inputs().to_dict() != record.inputs
     ):
         raise AssertionError("accepted run does not match its consumed snapshot")
@@ -959,11 +959,18 @@ def collect_success_evidence(
     execution_identity = _read_identity_document(
         workspace / "config" / "execution-identity.json"
     )
+    # The v1.1 gate evidence records the adapter's private workspace build digest.
+    workspace_build_digest = _identity_digest(cache_identity, "workflow_build_sha256")
+    if (
+        cache_identity.get("adapter_version") != build_identity.adapter_version
+        or cache_identity.get("persistence_contract_version")
+        != build_identity.persistence_capability
+    ):
+        raise AssertionError("workspace build coordinates differ from the accepted run")
     workspace_identity = _verified_workspace_identity(
         cache_identity=cache_identity,
         execution_identity=execution_identity,
         workspace=workspace,
-        workflow_build_digest=build_identity.digest,
     )
     assert_no_managed_containers(cleaner, workspace_identity)
     content_hashes = _hash_indexed_artifacts(
@@ -1013,7 +1020,7 @@ def collect_success_evidence(
 
     values = AcceptanceEvidenceValues(
         tested_head=read_tested_head(repository_root),
-        workflow_build_digest=build_identity.digest,
+        workflow_build_digest=workspace_build_digest,
         fixture_acceptance_manifest_sha256=fixture.acceptance_manifest_sha256,
         fixture_source_manifest_sha256=fixture.source_manifest_sha256,
         fixture_source_identity_sha256=fixture.source_identity_sha256,
@@ -2209,7 +2216,6 @@ def _verified_workspace_identity(
     cache_identity: Mapping[str, object],
     execution_identity: Mapping[str, object],
     workspace: Path,
-    workflow_build_digest: str,
 ) -> str:
     cache_keys = {
         "schema_version",
@@ -2276,7 +2282,6 @@ def _verified_workspace_identity(
         or not cache_identity["adapter_version"]
         or not isinstance(cache_identity.get("execution_mode"), str)
         or not cache_identity["execution_mode"]
-        or cache_identity.get("workflow_build_sha256") != workflow_build_digest
         or cache_identity.get("nextflow_version") != NEXTFLOW_VERSION
         or cache_identity.get("resume_scope") != "single-run-workspace"
         or cache_identity.get("sortmerna_index_build_strategy") not in {None}
@@ -2305,7 +2310,8 @@ def _verified_workspace_identity(
         != cache_identity.get("adapter_version")
         or execution_identity.get("execution_mode")
         != cache_identity.get("execution_mode")
-        or execution_identity.get("build_identity_sha256") != workflow_build_digest
+        or execution_identity.get("build_identity_sha256")
+        != cache_identity.get("workflow_build_sha256")
         or execution_identity.get("input_identity_sha256")
         != cache_identity.get("input_closure_sha256")
         or execution_identity.get("ribo_database_closure_sha256") != ribo_identity

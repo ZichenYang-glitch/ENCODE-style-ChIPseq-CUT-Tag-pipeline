@@ -91,9 +91,9 @@ def test_process_runner_default_construction():
     assert runner._passthrough_exceptions == ()
 
 
-def test_process_runner_rejects_empty_allowed_executables():
-    with pytest.raises(ValueError, match="non-empty"):
-        ProcessRunner(allowed_executables=())
+def test_empty_allowlist_denies_execution():
+    result = ProcessRunner(allowed_executables=()).run(CommandSpec(argv=("snakemake",)))
+    assert result.errors[0].code == "PROCESS_RUNNER_EXECUTABLE_NOT_ALLOWED"
 
 
 def test_process_runner_rejects_empty_string_in_allowed_executables():

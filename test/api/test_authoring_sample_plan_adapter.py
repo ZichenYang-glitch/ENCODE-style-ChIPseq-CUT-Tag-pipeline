@@ -286,6 +286,12 @@ def test_public_draft_keeps_encode_plan_errors_off_other_workflows(
 
 def test_registered_adapter_can_materialize_other_input_columns(tmp_path, monkeypatch):
     class FilePlanAdapter(HiTracPreprocessAdapter):
+        def __init__(self):
+            super().__init__()
+            self.capabilities = type(self.capabilities)(
+                (*self.capabilities.supports, "workflow_sample_plan")
+            )
+
         def supports_workflow_sample_plan(self):
             return True
 

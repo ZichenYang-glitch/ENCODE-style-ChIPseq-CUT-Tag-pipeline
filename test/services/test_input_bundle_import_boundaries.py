@@ -220,7 +220,7 @@ def test_full_bundle_inspection_does_not_load_producer_or_execution_stacks() -> 
             result = InputBundleImportService(
                 WorkflowRegistry(
                     (adapter,),
-                    legacy_execution_fallbacks=(adapter,),
+                    trusted_command_adapters=(adapter,),
                 )
             ).inspect(bundle_path, adapter.metadata.workflow_id)
             if result.is_failure:

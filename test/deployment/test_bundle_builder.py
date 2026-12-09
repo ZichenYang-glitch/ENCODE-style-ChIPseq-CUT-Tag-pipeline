@@ -54,7 +54,9 @@ from encode_pipeline.deployment.platform_runtime import (
     PlatformWheelLock,
 )
 from encode_pipeline.platform.results import Issue, Result
-from encode_pipeline.services.workflow_builds import ENCODE_INVENTORY_MANIFEST_PATH
+from encode_pipeline.deployment.encode_release_archive import (
+    ENCODE_INVENTORY_MANIFEST_PATH,
+)
 
 
 def _platform_inputs(
@@ -234,14 +236,14 @@ def _encode_inputs(
         def source_manifest(self):
             return source_manifest
 
-        def capture(self, _workflow_id):
+        def capture_release_bundle(self, _workflow_id):
             return SimpleNamespace(
                 is_failure=False,
                 value=SimpleNamespace(digest="d" * 64, adapter_version="1.0.0"),
             )
 
-    monkeypatch.setattr(builder_module, "WorkflowBuildIdentityProvider", Provider)
-    monkeypatch.setattr(native_module, "WorkflowBuildIdentityProvider", Provider)
+    monkeypatch.setattr(builder_module, "EncodeReleaseArchive", Provider)
+    monkeypatch.setattr(native_module, "EncodeReleaseArchive", Provider)
     return project, micromamba, cache, source_manifest
 
 

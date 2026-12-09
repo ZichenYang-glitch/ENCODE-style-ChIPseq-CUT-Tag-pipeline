@@ -75,7 +75,7 @@ class _ReferenceCapableAdapter:
         version="1.0.0",
     )
     capabilities = WorkflowCapabilities(
-        supports=("validation", "workspace_plan", "command")
+        supports=("validation", "workspace_plan", "command", "reference_binding")
     )
 
     def __init__(
@@ -671,3 +671,153 @@ def test_run_creation_rechecks_complete_reference_snapshot_evidence(
         assert harness.runs.list_runs() == ()
     finally:
         harness.close()
+
+
+@pytest.mark.parametrize(
+    "stage", ["consume", "replay", "preflight", "start", "worker", "cancelled"]
+)
+@pytest.mark.parametrize(
+    "coordinate",
+    [
+        "sdk_api_version",
+        "authoring_schema_version",
+        "workspace_schema_version",
+        "persistence_capability",
+        "adapter_version",
+        "plugin_name",
+        "upstream_release",
+        "upstream_commit",
+        "engine_version",
+        "conda_lock_id",
+        "container_digest",
+        "container_images",
+        "runtime_variant",
+        "engine_runtime",
+        "revision_id",
+        "canonical_payload",
+    ],
+)
+def test_structured_identity_drift_at_admission_boundaries(
+    tmp_path, monkeypatch, stage, coordinate
+):
+    from encode_pipeline.services.preflight import LocalPreflightService
+    from encode_pipeline.services.run_submission import RunWorkflowBuildChangedError
+    from encode_pipeline.services.validated_inputs import (
+        ValidatedSnapshotDataInvalidError,
+    )
+    from encode_pipeline.workers.jobs import (
+        _initialize_execution_with_runtime,
+        WorkerExecutionError,
+    )
+
+    harness = _LifecycleHarness(tmp_path, "memory")
+    build = WorkflowBuildIdentity(
+        workflow_id=WORKFLOW_ID,
+        adapter_version="1.0.0",
+        scheme="helixweave-identity-v1",
+        digest=None,
+        captured_at=NOW,
+        logical_entrypoint="workflow",
+        sdk_api_version="1.0.0",
+        authoring_schema_version="1.0.0",
+        workspace_schema_version="1",
+        persistence_capability="sqlite/v1",
+        plugin_name="reference-plugin",
+        upstream_release="1",
+        engine_version="1",
+    )
+    monkeypatch.setattr(
+        harness.builds, "capture_resolved_executable", lambda _: Result.success(build)
+    )
+    revision = harness.register("revision-one", "first")
+    harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
+    snapshot = harness.validation.validate(
+        WORKFLOW_ID,
+        WorkflowInputs(config={}),
+        reference_profile_revision_id=revision.revision_id,
+    ).value
+    assert snapshot is not None
+    tags = {"label": "same"}
+    queue_calls = []
+
+    def enqueue(assignment):
+        queue_calls.append(assignment)
+        return assignment.job_id
+
+    queue = SimpleNamespace(backend="rq", queue_name="test", enqueue_execution=enqueue)
+    submission = RunSubmissionService(
+        harness.runs,
+        queue,
+        build_identity_provider=harness.builds,
+        reference_profile_resolver=harness.resolver,
+    )
+    if stage != "consume":
+        run_id = harness.creation.create_run(
+            WORKFLOW_ID, snapshot.snapshot_id, tags=tags
+        ).record.run_id
+    if stage in {"start", "worker", "cancelled"}:
+        harness.runs.transition_run(run_id, RunStatus.VALIDATING)
+        harness.runs.complete_preflight(run_id, build)
+    if stage in {"worker", "cancelled"}:
+        submission.start_run(run_id)
+    if stage == "cancelled":
+        harness.runs.cancel_run(run_id)
+    if coordinate == "revision_id":
+        changed = harness.register("revision-two", "second")
+        harness.profiles.enable(PROFILE_ID, revision_id=changed.revision_id)
+    elif coordinate == "canonical_payload":
+        stored = harness.run_repository._validated_input_snapshots[snapshot.snapshot_id]
+        object.__setattr__(
+            stored,
+            "canonical_payload",
+            stored.canonical_payload.replace('"config":{}', '"config":{"changed":1}'),
+        )
+    else:
+        value = ("changed-image",) if coordinate == "container_images" else "changed"
+        build = replace(build, **{coordinate: value})
+
+    if stage == "consume":
+        with pytest.raises(
+            (ValidatedSnapshotStaleError, ValidatedSnapshotDataInvalidError)
+        ):
+            harness.creation.create_run(WORKFLOW_ID, snapshot.snapshot_id, tags=tags)
+        assert harness.runs.list_runs() == ()
+    elif stage == "replay":
+        result = harness.creation.create_run(
+            WORKFLOW_ID, snapshot.snapshot_id, tags=tags
+        )
+        assert not result.created and result.record.run_id == run_id
+    elif stage == "preflight":
+        preflight = LocalPreflightService(
+            harness.runs, None, None, None, harness.builds, harness.resolver
+        )
+        result = preflight.preflight(run_id)
+        assert (
+            result.is_failure and result.issues[0].code != "PREFLIGHT_UNEXPECTED_ERROR"
+        )
+        assert harness.runs.get_run(run_id).status is RunStatus.FAILED
+    elif stage == "start":
+        with pytest.raises(
+            (RunWorkflowBuildChangedError, RunExecutionUnavailableError)
+        ):
+            submission.start_run(run_id)
+        assert (
+            queue_calls == [] and harness.runs.get_execution_assignment(run_id) is None
+        )
+    else:
+        runtime = SimpleNamespace(
+            run_service=harness.runs,
+            registry=harness.registry,
+            reference_profile_resolver=harness.resolver,
+            build_identity_provider=harness.builds,
+            settings=SimpleNamespace(queue_name="test"),
+        )
+        job = SimpleNamespace(id=queue_calls[0].job_id, origin="test")
+        if stage == "cancelled":
+            assert _initialize_execution_with_runtime(runtime, job, run_id) is None
+            assert harness.runs.get_run(run_id).status is RunStatus.CANCELLED
+        else:
+            with pytest.raises(WorkerExecutionError):
+                _initialize_execution_with_runtime(runtime, job, run_id)
+            assert harness.runs.get_run(run_id).status is RunStatus.FAILED
+        assert harness.runs.get_execution_assignment(run_id).claimed_at is None

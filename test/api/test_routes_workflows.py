@@ -144,7 +144,12 @@ def test_list_workflows_returns_encode_and_authoring_only_bulk(
         "version": "3.26.0",
         "revision": "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4",
     }
-    assert bulk["capabilities"]["supports"] == ["validation", "input_authoring"]
+    assert bulk["capabilities"]["supports"] == [
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    ]
     assert bulk["availability"] == {
         "authoring": "available",
         "execution": "not_configured",
@@ -159,7 +164,12 @@ def test_list_workflows_returns_encode_and_authoring_only_bulk(
         "version": "git-v0.0.5",
         "revision": "de6cc732fa00b408551b9f4272933640c08447f1",
     }
-    assert hitrac["capabilities"]["supports"] == ["validation", "input_authoring"]
+    assert hitrac["capabilities"]["supports"] == [
+        "reference_binding",
+        "validation",
+        "input_authoring",
+        "track_describe",
+    ]
     assert hitrac["availability"] == {
         "authoring": "available",
         "execution": "not_configured",

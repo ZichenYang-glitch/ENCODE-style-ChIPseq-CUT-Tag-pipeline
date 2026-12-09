@@ -83,10 +83,16 @@ def test_committed_source_qualification_is_canonical_path_free_and_exact():
         result.value.implementation.persistence_contract_sha256
         == implementation.value.persistence_contract.sha256
     )
+    command = document["adapter_command_contract"]
+    assert command["build_identity_scheme"] == "helixweave-identity-v1"
+    assert (
+        command["workspace_build_digest_scheme"]
+        == execution_module.BUILD_IDENTITY_SCHEME
+    )
     serialized = json.dumps(document)
     persistence = document["execution_implementation"]["persistence_contract"]
     assert persistence["path"] == EXECUTION_PERSISTENCE_CONTRACT_PATH
-    assert persistence["version"] == "1.4.0"
+    assert persistence["version"] == "1.5.0"
     assert set(persistence["schema_projection"]) == {"scheme", "sha256", "tables"}
     assert "required_schema" not in persistence
     assert str(PROJECT_ROOT) not in serialized

@@ -27,7 +27,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = (
     PROJECT_ROOT
     / "src/encode_pipeline/contracts/nfcore_rnaseq"
-    / "execution-persistence-contract-1.4.0.json"
+    / "execution-persistence-contract-1.5.0.json"
 )
 EXPECTED_TOP_LEVEL_KEYS = {
     "schema_version",
@@ -48,6 +48,7 @@ EXPECTED_CAPABILITIES = [
     "sqlite.reference-profile-revision-binding/v1",
     "sqlite.artifact-publication/v1",
     "sqlite.run-recovery-administration/v1",
+    "sqlite.structured-build-identity/v1",
 ]
 EXPECTED_REQUIRED_REVISIONS = [
     "20260711_01",
@@ -62,6 +63,7 @@ EXPECTED_REQUIRED_REVISIONS = [
     "20260803_11",
     "20260807_12",
     "20260809_13",
+    "20261209_41",
 ]
 EXPECTED_REQUIRED_SCHEMA = {
     "artifact_publications": [
@@ -226,6 +228,7 @@ EXPECTED_REQUIRED_SCHEMA = {
         "adapter_version",
         "captured_at",
         "digest",
+        "identity_fields",
         "logical_entrypoint",
         "run_id",
         "scheme",
@@ -306,6 +309,7 @@ EXPECTED_REQUIRED_SCHEMA = {
         "consumed_at",
         "consumed_run_id",
         "expires_at",
+        "identity_fields",
         "payload_digest",
         "payload_digest_scheme",
         "schema_dialect",
@@ -440,14 +444,14 @@ def test_bulk_rnaseq_persistence_contract_is_exact_canonical_and_path_free():
     spec = _projection_spec(contract)
 
     assert set(contract) == EXPECTED_TOP_LEVEL_KEYS
-    assert CONTRACT_PATH.name == "execution-persistence-contract-1.4.0.json"
+    assert CONTRACT_PATH.name == "execution-persistence-contract-1.5.0.json"
     assert not CONTRACT_PATH.with_name(
-        "execution-persistence-contract-1.3.0.json"
+        "execution-persistence-contract-1.4.0.json"
     ).exists()
-    assert contract["schema_version"] == "1.4.0"
+    assert contract["schema_version"] == "1.5.0"
     assert contract["contract_id"] == "bulk-rnaseq-execution-persistence"
-    assert contract["contract_version"] == "1.4.0"
-    assert contract["minimum_supported_revision"] == "20260714_07"
+    assert contract["contract_version"] == "1.5.0"
+    assert contract["minimum_supported_revision"] == "20261209_41"
     assert contract["capabilities"] == EXPECTED_CAPABILITIES
     assert contract["required_revisions"] == EXPECTED_REQUIRED_REVISIONS
     assert spec.scheme == SCHEMA_PROJECTION_SCHEME
@@ -646,6 +650,17 @@ def test_schema_capability_projection_binds_bulk_semantics_not_unrelated_tables(
                     modeled_columns[column_name]["type"]
                 )
         projection = schema_capability_projection(migrated_engine, spec)
+        for table, digest_column in (
+            ("validated_input_snapshots", "build_digest"),
+            ("run_workflow_build_identities", "digest"),
+        ):
+            projected = projection["tables"][table]
+            columns = {column["name"]: column for column in projected["columns"]}
+            assert columns[digest_column]["nullable"]
+            assert columns["identity_fields"]["nullable"]
+            assert f"ck_{table}_identity_scheme" in {
+                check["name"] for check in projected["check_constraints"]
+            }
         serialized_projection = json.dumps(projection, sort_keys=True)
         expected_digest = spec.sha256
         assert schema_projection_sha256(migrated_engine, spec) == expected_digest

@@ -674,7 +674,11 @@ def test_catalog_gate_uses_the_named_revision_and_publication() -> None:
                 }
             return {
                 "trace_status": "experiment_snapshot",
-                "result": {"artifact_revision": "artifactrev-" + "a" * 64},
+                "result": {
+                    "artifact_revision": "artifactrev-" + "a" * 64,
+                    "workflow_id": "encode-style-chipseq-cuttag-atac-mnase",
+                    "output_type": "cpm_bigwig",
+                },
                 "project_id": kwargs["project_id"],
                 "experiment_revision_id": REVISION,
                 "run_id": kwargs["run_id"],
@@ -682,10 +686,13 @@ def test_catalog_gate_uses_the_named_revision_and_publication() -> None:
                 "artifact_generation": kwargs["artifact_generation"],
             }
 
+    from encode_pipeline.services.defaults import create_default_workflow_registry
+
+    registry = create_default_workflow_registry()
     catalog = _Catalog()
-    gate = CatalogExperimentGate(catalog, lambda: _Rows(rows))
+    gate = CatalogExperimentGate(catalog, lambda: _Rows(rows), registry)
     generation = "artifactgen-" + "a" * 64
-    gate.require_run_publication(
+    published_format = gate.require_run_publication(
         project_id=PROJECT,
         experiment_id=EXPERIMENT,
         experiment_revision_id=REVISION,
@@ -694,6 +701,7 @@ def test_catalog_gate_uses_the_named_revision_and_publication() -> None:
         generation=generation,
         revision="artifactrev-" + "a" * 64,
     )
+    assert published_format == "bigwig"
     assert catalog.traces[0]["artifact_generation"] == generation
 
     with pytest.raises(ArchiveSealError) as missing:
@@ -730,7 +738,9 @@ def test_catalog_gate_uses_the_named_revision_and_publication() -> None:
                 "experiment_revision_id": experiment_revision_id,
             }
 
-    missing_gate = CatalogExperimentGate(_MissingCatalog(), lambda: _Rows(rows))
+    missing_gate = CatalogExperimentGate(
+        _MissingCatalog(), lambda: _Rows(rows), registry
+    )
     with pytest.raises(ArchiveSealError) as not_found:
         missing_gate.require_run_publication(
             project_id=PROJECT,
