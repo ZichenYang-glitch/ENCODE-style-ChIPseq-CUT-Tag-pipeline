@@ -13,7 +13,7 @@ import stat
 from typing import Any, Iterator
 
 
-_M1_BASELINE_REVISION = "20261126_40"
+_M1_BASELINE_REVISION = "20261209_41"
 _MAXIMUM_MIGRATION_BYTES = 2 * 1024 * 1024
 _MAXIMUM_REVISIONS = 1024
 _REVISION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")

@@ -56,6 +56,7 @@ from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import (
 )
 from encode_pipeline.adapters.bulk_rnaseq.upstream import (
     NFCORE_RNASEQ_COMMIT,
+    NFCORE_RNASEQ_RELEASE,
     UPSTREAM_PARAMETER_SCHEMA_SHA256,
     UPSTREAM_SAMPLESHEET_SCHEMA_SHA256,
 )
@@ -63,7 +64,9 @@ from encode_pipeline.adapters.bulk_rnaseq.validation import (
     validate_bulk_rnaseq_inputs,
 )
 from encode_pipeline.platform.adapters import CommandSpec, WorkflowInputs, WorkspacePlan
-from encode_pipeline.platform.builds import WorkflowBuildIdentity
+from helixweave import sdk_api_version
+from encode_pipeline.adapters.bulk_rnaseq.authoring import SCHEMA_VERSION
+from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.managed_containers import (
     MANAGED_CONTAINER_SCOPE_LABEL,
     managed_container_endpoint_identity,
@@ -600,28 +603,28 @@ def capture_bulk_rnaseq_build_identity(
     assets_result = _acquire_runtime_assets(binding)
     if assets_result.is_failure:
         return _failure("BULK_RNASEQ_RUNTIME_UNAVAILABLE", "runtime")
-    transcript_result = _verify_bound_transcriptome(binding)
-    if transcript_result.is_failure:
-        return _failure("BULK_RNASEQ_RUNTIME_UNAVAILABLE", "runtime")
-    transcriptome = binding.transcriptome
-    if transcriptome is None:
-        return _failure("BULK_RNASEQ_RUNTIME_UNAVAILABLE", "runtime")
     try:
         identity = WorkflowBuildIdentity(
             workflow_id="bulk-rnaseq",
             adapter_version=adapter_version,
-            scheme=BUILD_IDENTITY_SCHEME,
+            scheme=IDENTITY_SCHEME,
             logical_entrypoint=LOGICAL_ENTRYPOINT,
-            digest=_runtime_build_digest(
-                assets_result.value,
-                adapter_version=adapter_version,
-                adapter_variant=adapter_variant,
-                execution_mode=execution_mode,
-                implementation=implementation_result.value,
-                transcriptome_identity_sha256=_transcriptome_build_identity(
-                    transcriptome,
-                    transcript_result.value,
-                ),
+            digest=None,
+            sdk_api_version=sdk_api_version,
+            authoring_schema_version=SCHEMA_VERSION,
+            workspace_schema_version=WORKSPACE_SCHEMA_VERSION,
+            persistence_capability=implementation_result.value.persistence_contract.contract_version,
+            plugin_name="helixweave",
+            upstream_release=NFCORE_RNASEQ_RELEASE,
+            upstream_commit=NFCORE_RNASEQ_COMMIT,
+            engine_version=NEXTFLOW_VERSION,
+            runtime_variant=f"{adapter_variant}/{execution_mode.value}",
+            engine_runtime=assets_result.value.jdk_version,
+            container_images=tuple(
+                sorted(
+                    f"{container.process}={container.oci_digest}"
+                    for container in assets_result.value.containers
+                )
             ),
             captured_at=datetime.now(timezone.utc),
         )

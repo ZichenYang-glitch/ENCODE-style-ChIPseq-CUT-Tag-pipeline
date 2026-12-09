@@ -1204,7 +1204,16 @@ class ValidatedInputSnapshotRow(Base):
     build_adapter_version: Mapped[str] = mapped_column(String(128), nullable=False)
     build_scheme: Mapped[str] = mapped_column(String(64), nullable=False)
     build_logical_entrypoint: Mapped[str] = mapped_column(String(512), nullable=False)
-    build_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    build_digest: Mapped[str | None] = mapped_column(String(64))
+    identity_fields: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True),
+        CheckConstraint(
+            "(build_scheme = 'helixweave-identity-v1' AND build_digest IS NULL AND identity_fields IS NOT NULL) "
+            "OR (build_scheme <> 'helixweave-identity-v1' AND identity_fields IS NULL AND build_digest IS NOT NULL "
+            "AND length(build_digest) = 64 AND build_digest NOT GLOB '*[^0-9a-f]*')",
+            name="ck_validated_input_snapshots_identity_scheme",
+        ),
+    )
     build_captured_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -1318,7 +1327,16 @@ class RunWorkflowBuildIdentityRow(Base):
     adapter_version: Mapped[str] = mapped_column(String(255), nullable=False)
     scheme: Mapped[str] = mapped_column(String(64), nullable=False)
     logical_entrypoint: Mapped[str] = mapped_column(String(512), nullable=False)
-    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    digest: Mapped[str | None] = mapped_column(String(64))
+    identity_fields: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True),
+        CheckConstraint(
+            "(scheme = 'helixweave-identity-v1' AND digest IS NULL AND identity_fields IS NOT NULL) "
+            "OR (scheme <> 'helixweave-identity-v1' AND identity_fields IS NULL AND digest IS NOT NULL "
+            "AND length(digest) = 64 AND digest NOT GLOB '*[^0-9a-f]*')",
+            name="ck_run_workflow_build_identities_identity_scheme",
+        ),
+    )
     captured_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )

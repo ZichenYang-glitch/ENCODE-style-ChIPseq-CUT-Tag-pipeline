@@ -80,6 +80,7 @@ from encode_pipeline.adapters.bulk_rnaseq.upstream import (
     UPSTREAM_PARAMETER_SCHEMA_SHA256,
     UPSTREAM_SAMPLESHEET_SCHEMA_SHA256,
 )
+from encode_pipeline.platform.builds import IDENTITY_SCHEME
 from encode_pipeline.platform.results import Issue, Result
 
 
@@ -92,7 +93,7 @@ DEFAULT_EXECUTION_QUALIFICATION_POLICY_SCHEMA_VERSION = "1.0.0"
 PROTECTED_GATE_EVIDENCE_SCHEMA_VERSION = "1.1.0"
 PROTECTED_GATE_FIXTURE_SCHEMA_VERSION = "1.1.0"
 TRANSCRIPTOME_BINDING_SCHEMA_VERSION = "1.0.0"
-BUILD_IDENTITY_SCHEME = "sha256-bulk-rnaseq-runtime-v1"
+WORKSPACE_BUILD_DIGEST_SCHEME = "sha256-bulk-rnaseq-runtime-v1"
 WORKSPACE_SCHEMA_VERSION = "1.1.0"
 
 _CONTRACT_PACKAGE = "encode_pipeline.contracts.nfcore_rnaseq"
@@ -283,7 +284,8 @@ def _qualification_payload(
         "adapter_command_contract": {
             "workflow_id": "bulk-rnaseq",
             "authoring_schema_version": SCHEMA_VERSION,
-            "build_identity_scheme": BUILD_IDENTITY_SCHEME,
+            "build_identity_scheme": IDENTITY_SCHEME,
+            "workspace_build_digest_scheme": WORKSPACE_BUILD_DIGEST_SCHEME,
             "workspace_schema_version": WORKSPACE_SCHEMA_VERSION,
             "logical_entrypoint": "main.nf",
             "offline_required": True,

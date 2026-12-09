@@ -8,11 +8,15 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import platform
 import sys
 
 from encode_pipeline.platform.adapters import CommandSpec, WorkflowInputs, WorkspacePlan
-from encode_pipeline.platform.builds import WorkflowBuildIdentity
+from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.results import Issue, Result
+
+from .authoring import SCHEMA_VERSION
+from helixweave import sdk_api_version
 
 from .admission import (
     AdmissionError,
@@ -66,22 +70,25 @@ class RuntimeAdmission:
     binding: Path
     binding_sha256: str
     python: Path
-    python_sha256: str
+    python_version: str
+    conda_lock_id: str
     implementation_version: str
     timeout: float = 300
 
-    def verify(self):
+    def verify_coordinates(self):
         if sha256_file(_regular(self.binding)) != self.binding_sha256:
             raise AdmissionError("runtime_drift")
-        runtime = load_runtime_binding(self.binding)
         if (
-            sha256_file(self.python) != self.python_sha256
+            platform.python_version() != self.python_version
             or self.python != Path(sys.executable).absolute()
         ):
             raise AdmissionError("interpreter_drift")
         if source_identity()["adapter_version"] != self.implementation_version:
             raise AdmissionError("implementation_drift")
-        return runtime
+
+    def verify(self):
+        self.verify_coordinates()
+        return load_runtime_binding(self.binding)
 
 
 def admit_runtime(binding: Path, expected_sha256: str, *, timeout=300):
@@ -99,13 +106,14 @@ def admit_runtime(binding: Path, expected_sha256: str, *, timeout=300):
         raise AdmissionError("timeout_invalid")
     if sha256_file(_regular(binding)) != expected_sha256:
         raise AdmissionError("runtime_drift")
-    load_runtime_binding(binding)
+    runtime = load_runtime_binding(binding)
     python = Path(sys.executable).absolute()
     return RuntimeAdmission(
         binding,
         expected_sha256,
         python,
-        sha256_file(python),
+        platform.python_version(),
+        runtime.lock_sha256,
         source_identity()["adapter_version"],
         timeout,
     )
@@ -161,7 +169,7 @@ class ExecutionBinding:
         return {
             "scheme": "sha256-hitrac-execution-binding-v1",
             "implementation": self.runtime.implementation_version,
-            "python": self.runtime.python_sha256,
+            "python_version": self.runtime.python_version,
             "runtime": runtime.binding_sha256,
             "runtime_lock": runtime.lock_sha256,
             "reference": reference.binding_sha256,
@@ -190,13 +198,23 @@ def bind_inputs(runtime, inputs, payload):
     )
 
 
-def capture_identity(binding: ExecutionBinding, version):
+def capture_identity(admission: RuntimeAdmission, version, upstream):
+    admission.verify_coordinates()
     return WorkflowBuildIdentity(
         workflow_id=WORKFLOW_ID,
         adapter_version=version,
-        scheme="sha256-hitrac-execution-binding-v1",
+        scheme=IDENTITY_SCHEME,
+        digest=None,
         logical_entrypoint="scripts/run_hitrac_preprocess.py",
-        digest=sha(binding.identity()),
+        sdk_api_version=sdk_api_version,
+        authoring_schema_version=SCHEMA_VERSION,
+        workspace_schema_version="hitrac-private-plan-v1",
+        plugin_name="helixweave",
+        persistence_capability="sqlite.reference-profile-revision-binding/v1",
+        upstream_release=upstream.version,
+        upstream_commit=upstream.revision,
+        engine_version=platform.python_version(),
+        conda_lock_id=admission.conda_lock_id,
         captured_at=datetime.now(timezone.utc),
     )
 

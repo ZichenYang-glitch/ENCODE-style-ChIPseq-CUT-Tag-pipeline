@@ -13,7 +13,7 @@ from pathlib import Path
 from encode_pipeline.platform.adapters import (
     VALIDATION_CAPABILITY,
     InputUseDeclaringAdapter,
-    ReferenceProfileBindingAdapter,
+    declares_reference_binding,
     WorkflowAdapter,
     WorkflowInputs,
 )
@@ -95,7 +95,7 @@ class ValidatedSnapshotDataInvalidError(RuntimeError):
 
 
 class ValidatedSnapshotBuildUnavailableError(RuntimeError):
-    """Current workflow source could not be fingerprinted safely."""
+    """The current workflow build identity could not be verified."""
 
 
 class ValidatedSnapshotExecutionUnavailableError(RuntimeError):
@@ -227,7 +227,7 @@ class ValidatedInputService:
         reference_evidence = None
         validation_adapter = adapter
         validation_inputs = inputs
-        if isinstance(adapter, ReferenceProfileBindingAdapter):
+        if declares_reference_binding(adapter):
             if reference_profile_revision_id is None:
                 return Result.failure(
                     [
@@ -709,7 +709,7 @@ class ValidatedRunCreationService:
     ) -> ValidatedSnapshotRunCreation:
         """Consume a snapshot once; identical retries return its canonical run."""
         try:
-            snapshot = self._run_service.get_validated_input_snapshot(snapshot_id)
+            snapshot = self._run_service.snapshot_for_consumption(snapshot_id)
         except KeyError:
             raise ValidatedSnapshotNotFoundError from None
         except (TypeError, ValueError):
@@ -739,7 +739,7 @@ class ValidatedRunCreationService:
                 snapshot_id
             )
             resolved_build_adapter = adapter
-            if isinstance(adapter, ReferenceProfileBindingAdapter):
+            if declares_reference_binding(adapter):
                 if (
                     reference_binding is None
                     or self._reference_profile_binding_service is None

@@ -76,9 +76,9 @@ from encode_pipeline.persistence.migration_admission import (
     verify_migration_execution_inventory,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.services.workflow_builds import (
+from encode_pipeline.deployment.encode_release_archive import (
     ENCODE_INVENTORY_MANIFEST_PATH,
-    WorkflowBuildIdentityProvider,
+    EncodeReleaseArchive,
 )
 
 
@@ -690,10 +690,10 @@ class ProductionNativeContractResolver:
         adapter = EncodeStyleWorkflowAdapter()
         registry = WorkflowRegistry(
             adapters=(adapter,),
-            legacy_execution_fallbacks=(adapter,),
+            trusted_command_adapters=(adapter,),
         )
-        provider = WorkflowBuildIdentityProvider(registry, project_root=project_root)
-        captured = provider.capture(adapter.metadata.workflow_id)
+        provider = EncodeReleaseArchive(registry, project_root=project_root)
+        captured = provider.capture_release_bundle(adapter.metadata.workflow_id)
         if captured.is_failure:
             raise _NativeContractFault
         identity = captured.value

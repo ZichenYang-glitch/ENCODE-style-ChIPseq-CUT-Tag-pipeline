@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from encode_pipeline.platform.adapters import (
-    ReferenceProfileBindingAdapter,
+    declares_reference_binding,
     WorkflowAdapter,
     WorkflowInputs,
 )
@@ -165,6 +165,19 @@ class LocalPreflightService:
             if build_before.is_failure:
                 return self._fail(run_id, build_before.issues)
 
+            if not self._run_service.snapshot_matches_run(current, build_before.value):
+                return self._fail(
+                    run_id,
+                    [
+                        Issue(
+                            code="PREFLIGHT_WORKFLOW_BUILD_CHANGED",
+                            message="Validated workflow identity changed.",
+                            source="preflight_service",
+                            path="workflow",
+                        )
+                    ],
+                )
+
             plan_result = self._execution_planner.plan_run(run_id)
             if plan_result.is_failure:
                 return self._fail(run_id, plan_result.issues)
@@ -185,10 +198,13 @@ class LocalPreflightService:
                 return self._fail(run_id, run_result.issues)
 
             final_plan = run_result.value
-            build_after = self._capture_current_build(self._run_service.get_run(run_id))
+            current = self._run_service.get_run(run_id)
+            build_after = self._capture_current_build(current)
             if build_after.is_failure:
                 return self._fail(run_id, build_after.issues)
-            if not build_before.value.matches(build_after.value):
+            if not build_before.value.matches(
+                build_after.value
+            ) or not self._run_service.snapshot_matches_run(current, build_after.value):
                 return self._fail(
                     run_id,
                     [
@@ -250,7 +266,7 @@ class LocalPreflightService:
             adapter = self._run_service.registry.get(record.workflow_id)
         except (KeyError, ValueError):
             return self._reference_build_failure()
-        if not isinstance(adapter, ReferenceProfileBindingAdapter):
+        if not declares_reference_binding(adapter):
             return self._build_identity_provider.capture_executable(record.workflow_id)
         resolver = self._reference_profile_resolver
         if resolver is None:

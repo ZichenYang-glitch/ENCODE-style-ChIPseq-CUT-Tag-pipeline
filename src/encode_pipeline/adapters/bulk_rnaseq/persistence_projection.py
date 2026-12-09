@@ -989,6 +989,28 @@ def _constraint_clauses(
         clause = _classify_constraint_clause(clause_tokens)
         if clause is not None:
             clauses.append(clause)
+            continue
+        # SQLite ADD COLUMN stores named checks inside the column declaration.
+        index = 1
+        while index < len(clause_tokens):
+            if clause_tokens[index] == _SqlToken("symbol", "("):
+                index = _matching_parenthesis(clause_tokens, index) + 1
+            elif (
+                _is_keyword(clause_tokens[index], "CONSTRAINT")
+                and index + 3 < len(clause_tokens)
+                and _is_keyword(clause_tokens[index + 2], "CHECK")
+            ):
+                end = _matching_parenthesis(clause_tokens, index + 3) + 1
+                clauses.append(
+                    _ConstraintClause(
+                        kind="check",
+                        name=_sql_identifier(clause_tokens[index + 1]),
+                        tokens=clause_tokens[index:end],
+                    )
+                )
+                index = end
+            else:
+                index += 1
     return tuple(clauses)
 
 
