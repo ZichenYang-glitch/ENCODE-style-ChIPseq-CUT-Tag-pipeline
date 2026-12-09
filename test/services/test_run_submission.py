@@ -192,6 +192,26 @@ def test_start_rejects_legacy_planned_run_without_build_identity():
     assert queue.assignments == []
 
 
+@pytest.mark.parametrize("error", [ValueError, TypeError])
+def test_unreadable_stored_identity_prevents_dispatch(monkeypatch, error):
+    run_service = _service()
+    _legacy_planned_run(run_service)
+    planned = run_service.get_run("run-1")
+    queue = RecordingRunQueue()
+
+    def unreadable(run_id):
+        assert run_id == planned.run_id
+        raise error("private stored build data")
+
+    monkeypatch.setattr(run_service, "get_workflow_build_identity", unreadable)
+    with pytest.raises(RunWorkflowBuildChangedError) as rejected:
+        _submission(run_service, queue).start_run(planned.run_id)
+    assert "private stored build data" not in str(rejected.value)
+    assert rejected.value.record == run_service.get_run(planned.run_id) == planned
+    assert run_service.get_execution_assignment(planned.run_id) is None
+    assert queue.assignments == []
+
+
 def test_start_rejects_reference_capable_planned_run_without_resolver():
     run_service = _service()
     _planned_run(run_service)

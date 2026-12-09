@@ -27,7 +27,11 @@ from encode_pipeline.services.validation import ValidationService
 
 from encode_pipeline.services.defaults import (
     create_default_agent_service,
+    create_default_artifact_extraction_service,
+    create_default_managed_container_cleaner,
+    create_default_qc_summary_indexing_service,
     create_default_validation_service,
+    create_default_workflow_build_identity_provider,
     create_default_workflow_registry,
     create_default_process_runner,
 )
@@ -289,6 +293,59 @@ def test_create_default_local_run_driver_returns_instance():
     driver = create_default_local_run_driver(run_service=run_service)
 
     assert driver.__class__.__name__ == "LocalRunDriver"
+
+
+def test_container_cleaner_requires_worker_settings():
+    with pytest.raises(ValueError, match="settings must be WorkerSettings"):
+        create_default_managed_container_cleaner(None)
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("settings", "settings must be WorkerSettings"),
+        ("registry", "registry must be WorkflowRegistry"),
+        ("managed_container_cleaner", "managed_container_cleaner is invalid"),
+    ],
+)
+def test_process_runner_rejects_invalid_dependencies(tmp_path, field, message):
+    dependencies = dict(
+        registry=WorkflowRegistry(),
+        settings=WorkerSettings(
+            database_url=f"sqlite:///{tmp_path / 'worker.db'}",
+            redis_url="redis://localhost:6379/0",
+            queue_name="tests",
+            workspace_root=tmp_path,
+        ),
+    )
+    dependencies[field] = object()
+    with pytest.raises(ValueError, match=message):
+        create_default_process_runner(**dependencies)
+
+
+def test_default_indexers_consult_the_supplied_run_service(tmp_path):
+    registry = create_default_workflow_registry(environ={})
+    runs = RunService(registry=registry)
+    record = runs.create_run(WORKFLOW_ID, WorkflowInputs(config={}))
+    dependencies = dict(
+        run_service=runs,
+        registry=registry,
+        workspace_root=tmp_path,
+        build_identity_provider=create_default_workflow_build_identity_provider(
+            registry
+        ),
+    )
+    extraction = create_default_artifact_extraction_service(**dependencies)
+    indexing = create_default_qc_summary_indexing_service(**dependencies)
+
+    assert (
+        extraction.extract(record.run_id).issues[0].context["reason_code"]
+        == "ARTIFACT_EXTRACTION_RUN_NOT_SUCCEEDED"
+    )
+    assert (
+        indexing.index(record.run_id, ()).issues[0].context["reason_code"]
+        == "QC_INDEXING_RUN_NOT_SUCCEEDED"
+    )
 
 
 def test_default_process_runner_allows_only_bundled_engine_without_bulk_runtime(

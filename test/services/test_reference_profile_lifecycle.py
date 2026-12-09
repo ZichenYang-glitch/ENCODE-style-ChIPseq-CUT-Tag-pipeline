@@ -11,6 +11,7 @@ import pytest
 
 from encode_pipeline.persistence import open_run_persistence
 from encode_pipeline.platform.adapters import (
+    AdapterDescriptor,
     CommandSpec,
     DagPreview,
     WorkflowAvailability,
@@ -21,6 +22,7 @@ from encode_pipeline.platform.adapters import (
     WorkspacePlan,
 )
 from encode_pipeline.platform.builds import WorkflowBuildIdentity
+from encode_pipeline.platform.data_registry import ProjectSampleSelection
 from encode_pipeline.platform.execution import RunExecutionAssignment
 from encode_pipeline.platform.reference_profiles import (
     AdapterReferenceBindingIdentity,
@@ -277,6 +279,72 @@ class _LifecycleHarness:
             assembly="GRCh38",
             config_key=config_key,
         )
+
+
+@pytest.mark.parametrize("valid_descriptor", [True, False], ids=["valid", "malformed"])
+def test_selection_normalizes_sdk_adapter_returned_by_reference_binding(
+    tmp_path, valid_descriptor
+):
+    class SdkReferenceAdapter(_ReferenceCapableAdapter):
+        def describe(self):
+            if valid_descriptor:
+                return AdapterDescriptor(
+                    self.metadata, self.capabilities, sdk_api_version="1.0.0"
+                )
+            return {"private_path": PRIVATE_REFERENCE_PATH}
+
+    harness = _LifecycleHarness(tmp_path, "memory")
+    harness.adapter = SdkReferenceAdapter()
+    revision = harness.register("revision-one", "first")
+    harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
+    inputs = WorkflowInputs(config={})
+    result = harness.bindings.resolve_selection(
+        WORKFLOW_ID, revision.revision_id, inputs
+    )
+
+    if not valid_descriptor:
+        assert (
+            result.is_failure
+            and result.issues[0].code == "REFERENCE_PROFILE_BINDING_INVALID"
+        )
+        assert PRIVATE_REFERENCE_PATH not in str(result.issues)
+        return
+    assert result.is_success
+    bound = result.value.bound_reference
+    assert bound.adapter.metadata.sdk_api_version == "1.0.0"
+    assert bound.adapter.validate(bound.inputs).is_success
+    assert harness.adapter.validated_inputs == [bound.inputs]
+    assert bound.inputs.config["resolved_reference_path"] == PRIVATE_REFERENCE_PATH
+
+
+def test_bound_validator_missing_input_use_declaration_refuses_snapshot(
+    tmp_path, monkeypatch
+):
+    harness = _LifecycleHarness(tmp_path, "memory")
+    # Only the registered instance declares input uses. The run-scoped adapter
+    # returned by bind_reference_profile must independently provide the operation.
+    monkeypatch.setattr(
+        harness.adapter, "declare_input_uses", pytest.fail, raising=False
+    )
+    revision = harness.register("revision-one", "first")
+    harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
+
+    result = harness.validation.validate(
+        WORKFLOW_ID,
+        WorkflowInputs(config={}),
+        reference_profile_revision_id=revision.revision_id,
+        project_sample_selection=ProjectSampleSelection(
+            project_id="prj_" + "1" * 32, sample_revision_ids=("smpr_" + "2" * 32,)
+        ),
+    )
+
+    assert (
+        result.is_failure
+        and result.issues[0].code == "INPUT_USE_CAPABILITY_UNAVAILABLE"
+    )
+    assert result.issues[0].path == "input_selections"
+    assert len(harness.adapter.validated_inputs) == 1
+    assert harness.run_repository._validated_input_snapshots == {}
 
 
 @pytest.mark.parametrize("backend", ("memory", "sqlite"))

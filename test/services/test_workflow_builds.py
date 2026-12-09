@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+
+import pytest
 
 from encode_pipeline.deployment.encode_release_archive import EncodeReleaseArchive
 from encode_pipeline.platform.adapters import (
@@ -162,6 +165,84 @@ def test_build_identity_delegates_to_adapter_without_reading_project_root(tmp_pa
 
     assert result.is_success
     assert result.value is identity
+
+
+def test_build_provider_requires_registry_and_absolute_root():
+    with pytest.raises(ValueError, match="registry must be a WorkflowRegistry"):
+        WorkflowBuildIdentityProvider(None)
+    with pytest.raises(ValueError, match="project_root must be an absolute"):
+        WorkflowBuildIdentityProvider(WorkflowRegistry(), project_root=Path("relative"))
+
+
+def test_missing_workflow_identity_has_operation_specific_errors():
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry())
+    lookup = provider.capture("missing")
+    admission = provider.capture_executable("missing")
+    assert (
+        lookup.is_failure
+        and lookup.issues[0].code == "WORKFLOW_BUILD_WORKFLOW_NOT_FOUND"
+    )
+    assert (
+        admission.is_failure
+        and admission.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"workflow_id": "missing"},
+        {"version": "2.1.0"},
+        {"engines": ("different",)},
+    ],
+)
+def test_resolved_build_requires_matching_registration(change):
+    registered = _IdentityAdapter(pytest.fail)
+    bound = _IdentityAdapter(pytest.fail)
+    bound.metadata = replace(registered.metadata, **change)
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([registered]))
+
+    result = provider.capture_resolved_executable(bound)
+    assert (
+        result.is_failure
+        and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
+
+
+def test_resolved_build_rechecks_execution_availability():
+    registered = _AvailabilityIdentityAdapter(pytest.fail, execution="available")
+    bound = _AvailabilityIdentityAdapter(pytest.fail, execution="unavailable")
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([registered]))
+    result = provider.capture_resolved_executable(bound)
+    assert (
+        result.is_failure
+        and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
+
+
+def test_resolved_build_requires_adapter_and_identity_protocols():
+    registered = _IdentityAdapter(pytest.fail)
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([registered]))
+    bound = _SnakemakeAdapterWithoutIdentity()
+    bound.metadata = registered.metadata
+    bound.capabilities = registered.capabilities
+    bound.execution_availability = registered.execution_availability
+    for candidate in (object(), bound):
+        result = provider.capture_resolved_executable(candidate)
+        assert (
+            result.is_failure
+            and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+        )
+
+
+def test_successful_capture_with_malformed_identity_is_refused():
+    adapter = _IdentityAdapter(lambda: Result.success({"digest": "invalid"}))
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([adapter]))
+    result = provider.capture_executable(adapter.metadata.workflow_id)
+    assert (
+        result.is_failure
+        and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
 
 
 def test_executable_adapter_identity_requires_current_execution_availability(
