@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -36,7 +37,7 @@ def test_peri_run_actions_from_wheel_in_chromium(peri_case, repo_root, tmp_path)
     run_a, assignment = seed_run(client, running=True)
     run_b, _ = seed_run(client)
     frontend = Path(repo_root) / "frontend"
-    assets = _build_wheel_assets(repo_root, tmp_path)
+    assets = _build_wheel_assets(repo_root, tmp_path, enable_peri=True)
 
     @app.post("/fixture/acknowledge-stop", include_in_schema=False)
     def acknowledge():
@@ -94,25 +95,54 @@ def test_peri_run_actions_from_wheel_in_chromium(peri_case, repo_root, tmp_path)
             assert not thread.is_alive(), "Acceptance HTTP server did not stop"
 
 
-def _build_wheel_assets(repo_root, tmp_path) -> VerifiedFrontendAssets:
+def _build_wheel_assets(
+    repo_root, tmp_path, *, enable_peri: bool
+) -> VerifiedFrontendAssets:
     output = tmp_path / "wheel"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "build",
-            "--wheel",
-            "--no-isolation",
-            "--outdir",
-            str(output),
-        ],
-        cwd=repo_root,
-        text=True,
-        capture_output=True,
-        timeout=60,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    contract = Path(repo_root) / "frontend" / "openapi.json"
+    original_contract = contract.read_bytes()
+    environment = dict(os.environ)
+    environment["HELIXWEAVE_ENABLE_PERI"] = "true" if enable_peri else "false"
+    try:
+        exported = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "scripts/checkout_bootstrap.py",
+                "--repository-root",
+                ".",
+                "openapi",
+                "--output",
+                str(contract),
+            ],
+            cwd=repo_root,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        assert exported.returncode == 0, exported.stdout + exported.stderr
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "build",
+                "--wheel",
+                "--no-isolation",
+                "--outdir",
+                str(output),
+            ],
+            cwd=repo_root,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        contract.write_bytes(original_contract)
     (wheel,) = output.glob("*.whl")
     prefix = "encode_pipeline/frontend_assets/"
     with ZipFile(wheel) as package:
