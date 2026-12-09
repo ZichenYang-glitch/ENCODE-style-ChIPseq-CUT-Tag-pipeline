@@ -21,6 +21,7 @@ from encode_pipeline.api.browser_models import (
     ViewerConfigResponse,
     browser_error,
 )
+from encode_pipeline.api.models import ValidationResponse
 from encode_pipeline.services.browser_tracks import (
     BrowserByteBody,
     BrowserTrackError,
@@ -31,8 +32,12 @@ from encode_pipeline.services.browser_tracks import (
 router = APIRouter(tags=["browser"])
 
 
-@router.get("/viewer-config", operation_id="getViewerConfig")
-def get_viewer_config() -> ViewerConfigResponse:
+@router.get(
+    "/viewer-config",
+    operation_id="getViewerConfig",
+    responses={500: {"model": ValidationResponse}},
+)
+async def get_viewer_config() -> ViewerConfigResponse:
     raw = os.environ.get("HELIXWEAVE_VIEWER_URL", "")
     # The URL is public. Never publish credentials, query strings or fragments.
     if re.fullmatch(r"https?://[^/\s\\?#@]+(?:/[^\s\\?#]*)?", raw, re.I) and all(

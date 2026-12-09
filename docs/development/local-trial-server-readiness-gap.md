@@ -160,7 +160,7 @@ registry integrity，并比较过上游 `LICENSE.txt`。许可排除商业使用
 构成华盛顿大学的授权。
 
 当前基线的打包前端清单
-`src/encode_pipeline/frontend_assets/asset-manifest.json` 含
+[`src/encode_pipeline/frontend_assets/asset-manifest.json`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/852202096db519a5e6ffdb39418fdb14e371887e/src/encode_pipeline/frontend_assets/asset-manifest.json) 含
 `third-party-notices/wuepgg-62.0.2-LICENSE.html`，文件 SHA-256
 `ba86b108e86063a3307752c5f6bfd4ae3fdfba59b69cff91b0870da8f7ec1dd2`。清单
 身份是 `sha256-b3b911aeda4746c0a81a8c8e1606dc14404c34ff5a153cd88c80f35179d45197`，

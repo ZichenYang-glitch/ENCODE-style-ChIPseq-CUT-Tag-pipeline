@@ -1,6 +1,6 @@
 # WashU 轨道浏览
 
-本说明记录内嵌查看器的公开读取契约。运行产物的下载、科学执行和参考注册分别沿用各自的入口。
+本说明记录 `d5179d69` 的内嵌查看器，文中操作和验收脚本对应这一历史版本。M1 公开核心的制备、下载和外部查看器入口见[当前使用说明](../../README.md)。运行产物的下载、科学执行和参考注册分别沿用各自的入口。
 
 ## 从本机开始或叠加已有结果
 
@@ -23,9 +23,9 @@
 
 GRCh38 注释来源是 GENCODE 人类第 49 版的 primary assembly GTF。上游压缩文件的 SHA-256 为 `5cabe88e93064851dc6cb826efe0e8b7babf7985e73df280cfb05910d05cd023`。逐一比较 chr1–22、X、Y 和 M 上的 78,691 条 gene 记录，本地参考与上游的染色体、起止、链、gene ID、名称、HGNC ID 一致。[GENCODE 发布记录](https://www.gencodegenes.org/human/release_49.html)
 
-基因别名取自 HGNC 2025-10-07 快照，通过 Ensembl gene ID 对到基因位置。索引包含 57,711 条别名到位置的映射。来源、输入 SHA-256、参考组装及坐标约定随 `frontend/src/viewer/search/hg38-gene-index.provenance.json` 发布。搜索首次需要时从 HelixWeave 同源静态资源加载索引，后续查词在内存中进行。[HGNC 历史快照](https://storage.googleapis.com/public-download-files/hgnc/archive/archive/quarterly/tsv/hgnc_complete_set_2025-10-07.tsv)
+基因别名取自 HGNC 2025-10-07 快照，通过 Ensembl gene ID 对到基因位置。索引包含 57,711 条别名到位置的映射。来源、输入 SHA-256、参考组装及坐标约定随 [`frontend/src/viewer/search/hg38-gene-index.provenance.json`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/d5179d69a80e46268d44ec25fbc4c3d28b9a5ef3/frontend/src/viewer/search/hg38-gene-index.provenance.json) 发布。搜索首次需要时从 HelixWeave 同源静态资源加载索引，后续查词在内存中进行。[HGNC 历史快照](https://storage.googleapis.com/public-download-files/hgnc/archive/archive/quarterly/tsv/hgnc_complete_set_2025-10-07.tsv)
 
-小鼠索引取自 GENCODE M25 的 GRCm38.p6 primary assembly GTF，包含 55,487 个基因位置，别名来自 Ensembl 100 的小鼠 MGI 记录。内嵌 mm10 能显示其中位于 chr1–19、X、Y、M 的 55,401 个位置。其余 86 个位于附加序列，搜索结果会标出限制并保留当前窗口。组装选择决定加载哪个同源索引，基因名和坐标均在浏览器内解析。小鼠索引的来源和校验值在 `frontend/src/viewer/search/mm10-gene-index.provenance.json`。小鼠 GRCm39/mm39 可按坐标浏览。[GENCODE 小鼠 M25 发布记录](https://www.gencodegenes.org/mouse/release_M25.html)
+小鼠索引取自 GENCODE M25 的 GRCm38.p6 primary assembly GTF，包含 55,487 个基因位置，别名来自 Ensembl 100 的小鼠 MGI 记录。内嵌 mm10 能显示其中位于 chr1–19、X、Y、M 的 55,401 个位置。其余 86 个位于附加序列，搜索结果会标出限制并保留当前窗口。组装选择决定加载哪个同源索引，基因名和坐标均在浏览器内解析。小鼠索引的来源和校验值在 [`frontend/src/viewer/search/mm10-gene-index.provenance.json`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/d5179d69a80e46268d44ec25fbc4c3d28b9a5ef3/frontend/src/viewer/search/mm10-gene-index.provenance.json)。小鼠 GRCm39/mm39 可按坐标浏览。[GENCODE 小鼠 M25 发布记录](https://www.gencodegenes.org/mouse/release_M25.html)
 
 ### 从打包页面复验
 
@@ -50,7 +50,7 @@ HELIXWEAVE_PYTHON=/path/to/checkout-ci-fast/bin/python \
   `formatDataByType`，不能完成绘制。`wuepgg3-track@9.0.3` 随依赖安装
 - 同伴依赖：React 18 或 19。本仓库前端是 React 18.3.1
 - 许可证：华盛顿大学非商业许可，全文在
-  `frontend/src/features/run-artifacts/wuepgg-LICENSE.txt`
+  [`frontend/src/features/run-artifacts/wuepgg-LICENSE.txt`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/d5179d69a80e46268d44ec25fbc4c3d28b9a5ef3/frontend/src/features/run-artifacts/wuepgg-LICENSE.txt)
 - 已核对的 62.0.2 包行为，而不是文档站示例：
   - `GenomeViewer` 只接收 `genomeName`、`tracks`、`viewRegion`、`windowWidth`
   - 文档中的 `customGenome` 和 `indexUrl` 没有接到这个组件
@@ -139,7 +139,7 @@ export PLAYWRIGHT_BROWSERS_PATH="/home/yangzichen/workflow/ENCODE-style-ChIPseq-
 node frontend/scripts/washu-browser-accept.mjs
 ```
 
-该入口只调用 `frontend/scripts/washu-browser-proof.mjs`：正例要求预检与后续数据和索引读取分开、已知窗口 `chr1:500-2700`、PET/峰/bigWig 的已知字节，以及标尺上的 1000 与 2000，并以 0 退出且打印 `WASHU_PROOF ok`。负例在一字节预检成功后追加索引字节，真实路由返回 `derivative_changed`。预期拒绝以 0 退出，打印 `WASHU_PROOF rejected`，并且不打印 `WASHU_PROOF ok`。若失效轨道已及时卸载，证明脚本会在同一页面的 worker 单独检查 connect-src 的强制阻止，并在 egress.json 中标记 cspProbeUsed。其它证明错误以非零退出。汇总只在正例满足上述成功输出、负例满足预期拒绝时通过；负例非零、缺少拒绝文本，或负例结果里出现 `WASHU_PROOF ok`，都会让汇总失败。
+该入口只调用 [`frontend/scripts/washu-browser-proof.mjs`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/d5179d69a80e46268d44ec25fbc4c3d28b9a5ef3/frontend/scripts/washu-browser-proof.mjs)：正例要求预检与后续数据和索引读取分开、已知窗口 `chr1:500-2700`、PET/峰/bigWig 的已知字节，以及标尺上的 1000 与 2000，并以 0 退出且打印 `WASHU_PROOF ok`。负例在一字节预检成功后追加索引字节，真实路由返回 `derivative_changed`。预期拒绝以 0 退出，打印 `WASHU_PROOF rejected`，并且不打印 `WASHU_PROOF ok`。若失效轨道已及时卸载，证明脚本会在同一页面的 worker 单独检查 connect-src 的强制阻止，并在 egress.json 中标记 cspProbeUsed。其它证明错误以非零退出。汇总只在正例满足上述成功输出、负例满足预期拒绝时通过；负例非零、缺少拒绝文本，或负例结果里出现 `WASHU_PROOF ok`，都会让汇总失败。
 
 没有绑定参考修订时，不猜测 hg38/mm10。有绑定时，页面展示 profile、
 revision、identity SHA-256 和 binding digest。WashU 染色体表只在程序集
@@ -172,4 +172,4 @@ revision、identity SHA-256 和 binding digest。WashU 染色体表只在程序�
 | 在临时 SQLite 中登记 500 份普通报告，再登记一份互作轨道，经过真实 HTTP 接口打开 WashU | 能找到并选中第 501 个产物，选中后可以读取该轨道 |
 | 在读取两页候选之间切换代次 | 会话接口返回 409。界面给出刷新入口，用户主动重选前不会读取新版轨道 |
 
-打包后的页面由 `frontend/scripts/washu-selection-proof.mjs` 记录前两行和最后一行的浏览器网络请求。第 501 个产物和会话 409 的 HTTP 形状由 `test/api/test_routes_browser_tracks.py` 覆盖。显式预选由查看器组件测试注入，当前宿主打开时不带预选。
+打包后的页面由 [`frontend/scripts/washu-selection-proof.mjs`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/d5179d69a80e46268d44ec25fbc4c3d28b9a5ef3/frontend/scripts/washu-selection-proof.mjs) 记录前两行和最后一行的浏览器网络请求。第 501 个产物和会话 409 的 HTTP 形状由 `test/api/test_routes_browser_tracks.py` 覆盖。显式预选由查看器组件测试注入，当前宿主打开时不带预选。

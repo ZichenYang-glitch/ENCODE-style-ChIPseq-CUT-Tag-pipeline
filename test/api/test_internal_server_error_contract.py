@@ -138,6 +138,7 @@ FAULTS = {
         "get_artifact_publication",
     ),
     "listRunQcMetrics": ("run_service", "list_qc_metrics_page"),
+    "getViewerConfig": ("authentication_service", "setup_complete"),
     "getRunBrowserSession": ("browser_track_service", "session"),
     "prepareRunBrowserTrack": ("browser_track_service", "prepare"),
     "summarizeRunBrowserTrackRegion": ("browser_track_service", "region_summary"),
@@ -616,6 +617,7 @@ def test_explicit_reference_failure_matches_operation_schema(
 def test_normal_reads_keep_success_envelopes(error_api):
     for operation in (
         "session_state",
+        "getViewerConfig",
         "list_accounts",
         "get_terminal_email_preference",
         "listWorkflows",
