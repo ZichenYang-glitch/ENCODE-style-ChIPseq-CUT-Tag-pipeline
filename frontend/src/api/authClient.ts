@@ -10,6 +10,7 @@ export interface SessionState {
   ok: boolean;
   setup_required: boolean;
   authenticated: boolean;
+  peri_enabled?: boolean;
   principal: AuthPrincipal | null;
 }
 

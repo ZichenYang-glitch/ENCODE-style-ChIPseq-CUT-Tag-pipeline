@@ -13,7 +13,7 @@ import {
 } from './generated/workflows/workflows';
 import { getRun, startRun } from './generated/runs/runs';
 import { triggerPreflight } from './generated/preflight/preflight';
-import { chatWithWorkflowAgent } from './generated/agent/agent';
+import { chatWithWorkflowAgent } from './agentClient';
 
 vi.mock('./generated/workflows/workflows', () => ({
   getWorkflow: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock('./generated/runs/runs', () => ({
 vi.mock('./generated/preflight/preflight', () => ({
   triggerPreflight: vi.fn(),
 }));
-vi.mock('./generated/agent/agent', () => ({
+vi.mock('./agentClient', () => ({
   chatWithWorkflowAgent: vi.fn(),
 }));
 
@@ -389,7 +389,7 @@ describe('generated client adapters', () => {
     vi.mocked(chatWithWorkflowAgent).mockResolvedValue({
       ok: true,
       message: 'Ready.',
-    });
+    } as Awaited<ReturnType<typeof chatWithWorkflowAgent>>);
 
     const response = await createGeneratedAgentClient().chat('encode', {
       session_id: null,

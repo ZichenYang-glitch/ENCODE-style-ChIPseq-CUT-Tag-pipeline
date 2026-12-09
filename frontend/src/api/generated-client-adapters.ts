@@ -13,11 +13,8 @@ import {
   startRun,
 } from './generated/runs/runs';
 import { triggerPreflight } from './generated/preflight/preflight';
-import { chatWithWorkflowAgent } from './generated/agent/agent';
+import { chatWithWorkflowAgent } from './agentClient';
 import type {
-  AgentResponse as GeneratedAgentResponse,
-  AgentSuggestion as GeneratedAgentSuggestion,
-  AgentToolCall as GeneratedAgentToolCall,
   IssueResponse as GeneratedIssue,
   RunEventResponse as GeneratedRunEvent,
   RunLogChunkResponse as GeneratedRunLogChunk,
@@ -283,7 +280,7 @@ function toRunResponse(
   };
 }
 
-function toAgentToolCall(toolCall: GeneratedAgentToolCall): AgentToolCall {
+function toAgentToolCall(toolCall: AgentToolCall): AgentToolCall {
   return {
     tool_name: toolCall.tool_name,
     input_summary: asRecord(toolCall.input_summary),
@@ -293,7 +290,7 @@ function toAgentToolCall(toolCall: GeneratedAgentToolCall): AgentToolCall {
 }
 
 function toAgentSuggestion(
-  suggestion: GeneratedAgentSuggestion,
+  suggestion: AgentSuggestion,
 ): AgentSuggestion {
   return {
     type: suggestion.type ?? 'general',
@@ -306,7 +303,7 @@ function toAgentSuggestion(
   };
 }
 
-function toAgentResponse(response: GeneratedAgentResponse): AgentResponse {
+function toAgentResponse(response: AgentResponse): AgentResponse {
   return {
     ok: response.ok,
     session_id: response.session_id ?? null,

@@ -12,6 +12,7 @@ export interface SessionStateResponse {
   ok: boolean;
   setup_required: boolean;
   authenticated: boolean;
+  peri_enabled: boolean;
   principal: SessionStateResponsePrincipal;
   issues: IssueResponse[];
 }

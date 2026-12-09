@@ -94,14 +94,17 @@ vi.mock('../../api/generated/authoring/authoring', () => ({
   authoringCreateSession: generatedMocks.createSession,
   authoringGetSession: generatedMocks.getSession,
   authoringSaveDraft: generatedMocks.saveDraft,
-  authoringOpenConnection: generatedMocks.openConnection,
-  authoringCloseConnection: vi.fn(),
-  authoringCreateTurn: vi.fn(),
-  authoringGetTurn: vi.fn(),
   authoringListReceipts: generatedMocks.listReceipts,
   authoringAdoptProposal: vi.fn(),
   authoringRejectProposal: vi.fn(),
   authoringValidateDraft: generatedMocks.validateDraft,
+}));
+
+vi.mock('../../api/periClient', () => ({
+  authoringOpenConnection: generatedMocks.openConnection,
+  authoringCloseConnection: vi.fn(),
+  authoringCreateTurn: vi.fn(),
+  authoringGetTurn: vi.fn(),
 }));
 
 vi.mock('../../api/authClient', async () => {

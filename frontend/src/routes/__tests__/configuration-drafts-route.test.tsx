@@ -49,10 +49,6 @@ vi.mock('../../api/generated/authoring/authoring', () => ({
   authoringCreateSession: generatedMocks.createSession,
   authoringGetSession: vi.fn(),
   authoringSaveDraft: generatedMocks.saveDraft,
-  authoringOpenConnection: generatedMocks.openConnection,
-  authoringCloseConnection: vi.fn(),
-  authoringCreateTurn: vi.fn(),
-  authoringGetTurn: vi.fn(),
   authoringListReceipts: vi.fn(async (sid: string) => ({
     ok: true as const,
     sid,
@@ -65,6 +61,13 @@ vi.mock('../../api/generated/authoring/authoring', () => ({
   authoringValidateDraft: generatedMocks.validateDraft,
 }));
 
+vi.mock('../../api/periClient', () => ({
+  authoringOpenConnection: generatedMocks.openConnection,
+  authoringCloseConnection: vi.fn(),
+  authoringCreateTurn: vi.fn(),
+  authoringGetTurn: vi.fn(),
+}));
+
 vi.mock('../../api/authClient', async () => {
   const actual = await vi.importActual<typeof import('../../api/authClient')>(
     '../../api/authClient',
@@ -75,6 +78,7 @@ vi.mock('../../api/authClient', async () => {
       ok: true,
       setup_required: false,
       authenticated: true,
+      peri_enabled: true,
       principal: { user_id: 'user-1', username: 'ada', role: 'admin' },
     })),
   };

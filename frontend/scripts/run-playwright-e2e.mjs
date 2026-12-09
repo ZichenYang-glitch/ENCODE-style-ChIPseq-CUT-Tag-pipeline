@@ -22,6 +22,7 @@ const child = spawn(process.execPath, [cliPath, 'test', ...process.argv.slice(2)
     ...process.env,
     ENCODE_PIPELINE_E2E_ROOT: runtimeRoot,
     ENCODE_PIPELINE_E2E_OWNER: runtimeOwner,
+    HELIXWEAVE_ENABLE_PERI: process.env.HELIXWEAVE_ENABLE_PERI ?? 'true',
   },
   stdio: 'inherit',
 });

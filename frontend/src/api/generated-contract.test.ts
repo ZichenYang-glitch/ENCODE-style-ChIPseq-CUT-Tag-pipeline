@@ -89,7 +89,9 @@ describe('generated OpenAPI client coverage', () => {
     expect(paths).toContain('/api/v1/workflows/');
     expect(paths).toContain('/api/v1/workflows/{workflow_id}/schema');
     expect(paths).toContain('/api/v1/workflows/{workflow_id}/validate');
-    expect(paths).toContain('/api/v1/workflows/{workflow_id}/agent/chat');
+    expect(paths).not.toContain('/api/v1/workflows/{workflow_id}/agent/chat');
+    expect(paths).not.toContain('/api/v1/agent/authoring-sessions/{sid}/connection');
+    expect(paths).not.toContain('/api/v1/agent/authoring-sessions/{sid}/turns');
     expect(paths).toContain('/api/v1/workflows/{workflow_id}/runs');
     expect(paths).toContain('/api/v1/runs/{run_id}');
     expect(paths).toContain('/api/v1/runs/{run_id}/start');
