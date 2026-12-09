@@ -80,7 +80,10 @@ from encode_pipeline.deployment.platform_runtime import (
     collect_platform_runtime_closure,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
+from encode_pipeline.services.workflow_builds import (
+    ENCODE_INVENTORY_MANIFEST_PATH,
+    WorkflowBuildIdentityProvider,
+)
 
 
 _MAX_PLATFORM_WHEEL_BYTES = 2 * 1024**3
@@ -236,9 +239,7 @@ def build_encode_runtime_bundle(
     root = _source_directory(project_root)
     cache = _source_directory(archive_cache)
     try:
-        adapter = EncodeStyleWorkflowAdapter(
-            catalog_path=str(root / "docs" / "architecture" / "artifact-inventory.yaml")
-        )
+        adapter = EncodeStyleWorkflowAdapter()
         registry = WorkflowRegistry(
             adapters=(adapter,),
             legacy_execution_fallbacks=(adapter,),
@@ -261,6 +262,11 @@ def build_encode_runtime_bundle(
     workflow_identity = f"sha256-{captured.value.digest}"
     payload: list[Payload] = []
     for logical_path, content in source_manifest:
+        archive_path = f"{ENCODE_RUNTIME_ROOT_PATH}/{logical_path}"
+        if logical_path == ENCODE_INVENTORY_MANIFEST_PATH:
+            # The manifest already holds the package resource at its v1 coordinate.
+            payload.append(_BytesPayload(archive_path, content, 0o444))
+            continue
         source = root.joinpath(*Path(logical_path).parts)
         try:
             observed = source.lstat()
@@ -290,7 +296,7 @@ def build_encode_runtime_bundle(
             )
         payload.append(
             _BytesPayload(
-                f"{ENCODE_RUNTIME_ROOT_PATH}/{logical_path}",
+                archive_path,
                 content,
                 0o555 if stat.S_IMODE(observed.st_mode) & 0o111 else 0o444,
             )

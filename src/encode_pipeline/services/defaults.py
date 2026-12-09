@@ -40,7 +40,7 @@ def create_default_workflow_registry(
     project_root: Path | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> WorkflowRegistry:
-    """Return fresh bundled ENCODE and fail-closed bulk RNA-seq adapters."""
+    """Return bundled adapters using package data, also for explicit project roots."""
     from encode_pipeline.adapters import EncodeStyleWorkflowAdapter
     from encode_pipeline.adapters.bulk_rnaseq.deployment import (
         load_default_bulk_rnaseq_adapter,
@@ -50,12 +50,7 @@ def create_default_workflow_registry(
         load_default_hitrac_adapter,
     )
 
-    catalog_path = (
-        None
-        if project_root is None
-        else str(project_root / "docs" / "architecture" / "artifact-inventory.yaml")
-    )
-    encode_adapter = EncodeStyleWorkflowAdapter(catalog_path=catalog_path)
+    encode_adapter = EncodeStyleWorkflowAdapter()
     return WorkflowRegistry(
         adapters=[
             encode_adapter,

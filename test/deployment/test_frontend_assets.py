@@ -114,10 +114,6 @@ def _runtime_root(root: Path) -> Path:
     (runtime / "workflow" / "Snakefile").write_text("# fixed workflow\n")
     (runtime / "profiles" / "default").mkdir(parents=True)
     (runtime / "scripts").mkdir()
-    (runtime / "docs" / "architecture").mkdir(parents=True)
-    (runtime / "docs" / "architecture" / "artifact-inventory.yaml").write_text(
-        "artifacts: []\n"
-    )
     return runtime
 
 

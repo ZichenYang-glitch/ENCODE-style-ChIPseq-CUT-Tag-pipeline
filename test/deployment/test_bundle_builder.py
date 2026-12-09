@@ -17,6 +17,7 @@ from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import (
     RUNTIME_IDENTITY_SHA256,
     VerifiedRuntimeAssets,
 )
+from encode_pipeline.artifacts.catalog import catalog_resource
 from encode_pipeline.deployment.bundle import BundleStore
 from encode_pipeline.deployment.bundle_builder import (
     build_bulk_rnaseq_runtime_bundle,
@@ -53,6 +54,7 @@ from encode_pipeline.deployment.platform_runtime import (
     PlatformWheelLock,
 )
 from encode_pipeline.platform.results import Issue, Result
+from encode_pipeline.services.workflow_builds import ENCODE_INVENTORY_MANIFEST_PATH
 
 
 def _platform_inputs(
@@ -184,21 +186,11 @@ def _encode_inputs(
     runner_filename: str = "runner-1.conda",
 ) -> tuple[Path, Path, Path, tuple[tuple[str, bytes], ...]]:
     project = tmp_path / "project"
-    inventory = (
-        Path(__file__).resolve().parents[2]
-        / "docs/architecture/artifact-inventory.yaml"
-    )
-    catalog = project / "docs/architecture/artifact-inventory.yaml"
-    catalog.parent.mkdir(parents=True)
-    catalog.write_bytes(inventory.read_bytes())
     runner_archive = b"runner archive"
     tool_archive = runner_archive if basename_collision else b"tool archive"
     tool_filename = "runner-1.conda" if basename_collision else "tool-1.conda"
     source_manifest = (
-        (
-            "docs/architecture/artifact-inventory.yaml",
-            inventory.read_bytes(),
-        ),
+        (ENCODE_INVENTORY_MANIFEST_PATH, catalog_resource().read_bytes()),
         ("workflow/Snakefile", b'include: "rules/test.smk"\n'),
         (
             "workflow/rules/test.smk",
@@ -221,6 +213,8 @@ def _encode_inputs(
         ),
     )
     for logical_path, content in source_manifest:
+        if logical_path == ENCODE_INVENTORY_MANIFEST_PATH:
+            continue
         path = project.joinpath(*Path(logical_path).parts)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
@@ -511,15 +505,27 @@ def test_encode_builder_is_canonical_and_reuses_native_build_identity(
         installed_owner_uid=os.getuid(),
         installed_owner_gid=os.getgid(),
     )
-    facts = ProductionNativeContractResolver().resolve(
-        layout.component_store(ENCODE_RUNTIME) / staged.identity,
-        staged,
-    )
+    staged_root = layout.component_store(ENCODE_RUNTIME) / staged.identity
+    facts = ProductionNativeContractResolver().resolve(staged_root, staged)
 
     assert facts.component == ENCODE_RUNTIME
     assert facts.deployment_identity == manifest_a.identity
     assert facts.contracts == manifest_a.provides
     assert facts.database_heads == ()
+
+    # Admission still verifies the catalog delivered in a v1 bundle even
+    # though runtime adapters now read the installed package's inventory.
+    archived = (
+        staged_root
+        / native_module.ENCODE_RUNTIME_ROOT_PATH
+        / ENCODE_INVENTORY_MANIFEST_PATH
+    )
+    archived.chmod(0o644)
+    archived.write_bytes(b"artifacts: []\n")
+    archived.chmod(0o444)
+    with pytest.raises(DeploymentError) as caught:
+        ProductionNativeContractResolver().resolve(staged_root, staged)
+    assert caught.value.issue.code == "DEPLOYMENT_CONTRACT_ADMISSION_FAILED"
 
 
 @pytest.mark.parametrize("fault", ("missing", "extra", "symlink"))

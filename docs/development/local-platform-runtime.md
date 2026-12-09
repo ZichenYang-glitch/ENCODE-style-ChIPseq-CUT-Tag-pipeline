@@ -69,10 +69,10 @@ so provenance is proven before the product import. A deployed wheel serves its
 packaged frontend without Node; scientific execution still requires a
 separately admitted ENCODE or Bulk runtime bundle.
 
-The doctor checks Python 3.12, runtime and API imports, Snakemake 8.30.0, Redis
-server 7 or newer, the Node.js version pinned in `.nvmrc` (22.x), npm, the
-locked frontend install, and the default registry shape. It reports safe
-availability reason codes for both registered workflows. A missing optional Bulk RNA-seq binding is reported as
+The doctor checks Python `>=3.10,<3.13`, runtime and API imports, Snakemake
+`>=8.0,<9`, Redis server 7 or newer, Node.js 22 or newer, npm, and the
+frontend install. It reports availability and reason codes for each workflow
+in the current registry. A missing optional Bulk RNA-seq binding is reported as
 `not_configured` or `unavailable` but does not make the core platform doctor
 fail: Bulk RNA-seq authoring and validation remain available while execution
 stays fail-closed. A missing required platform dependency, malformed registry,
@@ -103,7 +103,7 @@ running Redis at `redis://127.0.0.1:6379/0` is reused and is not stopped or
 flushed. The default queue is `encode-pipeline-demo`; Redis remains scheduling
 metadata only, while the SQLite file remains canonical.
 
-The launcher deliberately requires the same locked toolchain as the doctor.
+The launcher runs the same toolchain checks as the doctor.
 It normally verifies the local `redis-server` binary before startup. When that
 binary is absent, an explicitly configured, already-running Redis is accepted
 only after a bounded server-version check confirms Redis 7 or newer; otherwise

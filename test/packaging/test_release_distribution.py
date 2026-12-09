@@ -324,6 +324,8 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         assert "encode_pipeline/cli/admin.py" in names
         assert "encode_pipeline/cli/local_platform.py" in names
         assert "encode_pipeline/cli/results_visibility_fixture.py" in names
+        assert "encode_pipeline/cli/profiles/results_visibility/config.yaml" in names
+        assert "encode_pipeline/cli/profiles/results_visibility/samples.tsv" in names
         assert "encode_pipeline/deployment/cli.py" in names
         assert "encode_pipeline/deployment/bundle_cli.py" in names
         assert "encode_pipeline/deployment/frontend.py" in names
@@ -642,16 +644,25 @@ def test_extracted_wheel_supports_registry_and_openapi_outside_source_tree(
 import json
 from pathlib import Path
 from encode_pipeline.api.main import create_app
+from encode_pipeline.cli.local_platform import build_parser, prepare_runtime, run_workflow_doctor
 from encode_pipeline.services.defaults import create_default_workflow_registry
+from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 
-registry = create_default_workflow_registry(environ={})
+runtime = Path(__import__("os").environ["RELEASE_RUNTIME_ROOT"])
+args = build_parser().parse_args(["--results-visibility-demo", "--runtime-root", str(runtime)])
+demo, inputs_path = prepare_runtime(args)
+assert not (demo.project_root / "docs").exists()
+registry = create_default_workflow_registry(project_root=demo.project_root, environ={})
+checks = run_workflow_doctor(demo.project_root, environ={})
+workflow_id = json.loads(inputs_path.read_text())["workflowId"]
+assert workflow_id in {check.workflow_id for check in checks}
+assert WorkflowBuildIdentityProvider(registry, project_root=demo.project_root).capture(workflow_id).is_success
 metadata = registry.list_metadata()
 assert [item.workflow_id for item in metadata] == [
     "encode-style-chipseq-cuttag-atac-mnase",
     "bulk-rnaseq",
     "hitrac-preprocess",
 ]
-runtime = Path(__import__("os").environ["RELEASE_RUNTIME_ROOT"])
 app = create_app(
     database_url=f"sqlite:///{runtime / 'platform.db'}",
     workspace_root=runtime / "workspaces",

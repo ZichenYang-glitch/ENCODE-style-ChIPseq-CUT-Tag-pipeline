@@ -234,3 +234,8 @@ print(json.dumps(metadata.packages_distributions()["encode_pipeline"]))
     assert module_help.returncode == 0, module_help.stderr
     assert console_help.returncode == 0, console_help.stderr
     assert module_help.stdout == console_help.stdout
+
+    doctor = _run(str(scripts / "helixweave"), "--doctor", cwd=tmp_path)
+    assert doctor.returncode == 1
+    assert "Python package packaging is unavailable" in doctor.stderr
+    assert "Traceback" not in doctor.stderr

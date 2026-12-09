@@ -1,31 +1,34 @@
 """Artifact catalog query interface."""
 
-from pathlib import Path
-from typing import Optional
+from __future__ import annotations
+
+from importlib.resources import as_file, files
+from typing import TYPE_CHECKING, Optional
 
 from encode_pipeline.artifacts.models import (
     Artifact,
     load_artifacts,
 )
 
+if TYPE_CHECKING:
+    from importlib.abc import Traversable
 
-_CATALOG_PATH = Path(__file__).with_name("artifact-inventory.yaml")
 
-
-def _default_catalog_path() -> str:
-    return str(_CATALOG_PATH)
+def catalog_resource() -> Traversable:
+    """Return the inventory shipped with the running package."""
+    return files("encode_pipeline.artifacts").joinpath("artifact-inventory.yaml")
 
 
 def load_catalog(path: Optional[str] = None) -> list[Artifact]:
     """Load the artifact inventory as a list of validated ``Artifact`` objects.
 
-    If ``path`` is not provided, uses the packaged copy of the maintained
-    artifact inventory. Source-tree composition passes the documentation copy
-    explicitly; a packaging contract requires both copies to remain byte-identical.
+    An explicit path selects a caller-supplied inventory. The default is the
+    packaged resource in both checkouts and installed distributions.
     """
-    if path is None:
-        path = _default_catalog_path()
-    return load_artifacts(path)
+    if path is not None:
+        return load_artifacts(path)
+    with as_file(catalog_resource()) as packaged:
+        return load_artifacts(str(packaged))
 
 
 def describe(
