@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
+from html.parser import HTMLParser
 from importlib import resources
 import json
 import os
@@ -13,6 +14,7 @@ import re
 import stat
 from types import MappingProxyType
 from typing import Any
+from urllib.parse import unquote, urljoin, urlsplit
 
 from encode_pipeline.deployment.canonical import (
     canonical_identity,
@@ -52,10 +54,12 @@ def _invalid_manifest(
     )
 
 
-def _invalid_package() -> DeploymentError:
+def _invalid_package(
+    message: str = "Packaged frontend assets are invalid.",
+) -> DeploymentError:
     return fail(
         "FRONTEND_ASSET_PACKAGE_INVALID",
-        "Packaged frontend assets are invalid.",
+        message,
         component="frontend",
     )
 
@@ -291,6 +295,57 @@ class FrontendAssetManifest:
         return canonical_json_bytes(self.to_dict())
 
 
+class _EntryResources(HTMLParser):
+    """Collect resources loaded by an HTML entry, including Vite's preload links."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.base_href: str | None = None
+        self.urls: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        fields = dict(attrs)
+        if tag == "base" and self.base_href is None:
+            self.base_href = fields.get("href")
+        if tag == "link":
+            relations = (fields.get("rel") or "").lower().split()
+            if {
+                "icon",
+                "manifest",
+                "modulepreload",
+                "preload",
+                "stylesheet",
+            }.isdisjoint(relations):
+                return
+            url = fields.get("href")
+        else:
+            url = fields.get("src")
+        if url:
+            self.urls.append(url)
+
+
+def _verify_entry_resources(
+    path: str, html: bytes, content: Mapping[str, bytes]
+) -> None:
+    parser = _EntryResources()
+    try:
+        parser.feed(html.decode("utf-8"))
+        parser.close()
+        base = urljoin("/" + path, parser.base_href or "")
+        for reference in parser.urls:
+            url = urlsplit(urljoin(base, reference))
+            if (
+                not url.scheme
+                and not url.netloc
+                and unquote(url.path).lstrip("/") not in content
+            ):
+                raise _invalid_package(
+                    "A local resource referenced by a frontend entry page is missing."
+                )
+    except ValueError:
+        raise _invalid_package() from None
+
+
 @dataclass(frozen=True)
 class VerifiedFrontendAssets:
     """Manifest-bound in-memory bytes safe to serve without later path access."""
@@ -324,6 +379,8 @@ class VerifiedFrontendAssets:
                 or hashlib.sha256(value).hexdigest() != record.sha256
             ):
                 raise _integrity_failed()
+            if path.endswith(".html"):
+                _verify_entry_resources(path, value, copied)
         return cls(manifest=manifest, content=MappingProxyType(copied))
 
 

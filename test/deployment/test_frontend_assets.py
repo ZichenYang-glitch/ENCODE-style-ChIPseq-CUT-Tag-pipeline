@@ -176,6 +176,42 @@ def test_openapi_identity_is_semantic_and_exact_compatibility_is_fail_closed(
 
 
 @pytest.mark.parametrize(
+    "member", ["assets/viewer-a1.js", "assets/app-a1.css", "favicon.svg"]
+)
+def test_installed_assets_require_local_html_resources_even_with_matching_hashes(
+    tmp_path: Path,
+    member: str,
+) -> None:
+    static = _write_build(tmp_path / "static")
+    (static / "viewer.html").write_text(
+        '<base href="./assets/">'
+        '<link rel="modulepreload" href="viewer-a1.js?version=1">'
+        '<link rel="stylesheet" href="app-a1.css">'
+        '<link rel="icon" href="/favicon.svg#icon">'
+        '<link rel="canonical" href="/catalog">'
+        '<a href="/runs">Runs</a>',
+        encoding="utf-8",
+    )
+    complete = build_frontend_assets(
+        static,
+        frontend_version="0.4.1",
+        package_lock_bytes=b"lock",
+        openapi_bytes=b"{}",
+    ).manifest
+    (static / member).unlink()
+    incomplete = FrontendAssetManifest.create(
+        frontend_version=complete.frontend_version,
+        package_lock_sha256=complete.package_lock_sha256,
+        api_contract_sha256=complete.api_contract_sha256,
+        entrypoint=complete.entrypoint,
+        files=[record for record in complete.files if record.path != member],
+    )
+    (tmp_path / "asset-manifest.json").write_bytes(incomplete.to_bytes())
+    with pytest.raises(DeploymentError, match="FRONTEND_ASSET_INTEGRITY_FAILED"):
+        load_frontend_asset_directory(tmp_path)
+
+
+@pytest.mark.parametrize(
     "mutation",
     ("same-length", "missing", "extra"),
 )
