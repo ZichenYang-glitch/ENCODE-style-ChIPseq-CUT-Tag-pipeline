@@ -9,6 +9,8 @@ import re
 
 from encode_pipeline.platform.adapters import (
     AdapterDescriptor,
+    MANAGED_INPUT_BINDING_CAPABILITY,
+    MANAGED_INPUT_VALIDATION_CAPABILITY,
     WorkflowDescriptor,
     WorkflowAdapter,
     WorkflowCapabilities,
@@ -31,6 +33,13 @@ _CAPABILITY_METHODS = {
         "qc_source_output_types": ("qc_source_output_types",),
     },
     "input_bundle_import": {"import_input_bundle": ("import_input_bundle",)},
+    MANAGED_INPUT_BINDING_CAPABILITY: {
+        "declare_input_uses": ("declare_input_uses",),
+        "locate_managed_input_path": ("locate_managed_input_path",),
+    },
+    MANAGED_INPUT_VALIDATION_CAPABILITY: {
+        "validate_managed_input_uses": ("validate_managed_input_uses",),
+    },
     "reference_binding": {
         "verify_reference_profile_binding": ("verify_reference_profile_binding",),
         "bind_reference_profile": ("bind_reference_profile",),
@@ -70,6 +79,8 @@ _RESULT_METHODS = {
     "verify_reference_profile_binding",
     "bind_reference_profile",
     "materialize_workflow_sample_rows",
+    "declare_input_uses",
+    "validate_managed_input_uses",
     "import_input_bundle",
     "capture_build_identity",
 }

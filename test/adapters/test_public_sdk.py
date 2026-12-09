@@ -21,7 +21,7 @@ from helixweave.testing import (
 
 class Minimal:
     def describe(self):
-        return WorkflowMetadata("example", "Example", "1")
+        return WorkflowMetadata("example", "Example", "1", sdk_api_version="1.0.0")
 
     def schema(self):
         return WorkflowSchema()
@@ -40,6 +40,27 @@ def test_minimal_plugin():
             Minimal(), WorkflowInputs({"value": 1}), WorkflowInputs({})
         )
     )
+
+
+@pytest.mark.parametrize("form", ["metadata", "adapter_descriptor"])
+def test_conformance_requires_a_declared_sdk_version(form):
+    from helixweave.sdk import AdapterDescriptor
+
+    class Undeclared(Minimal):
+        def describe(self):
+            if form == "adapter_descriptor":
+                metadata = super().describe()
+                return AdapterDescriptor(metadata, metadata.capabilities)
+            return WorkflowMetadata("example", "Example", "1")
+
+    with pytest.raises(
+        AdapterConformanceError, match=r"^adapter\.describe\.sdk_api_version:"
+    ):
+        verify_adapter_conformance(
+            AdapterConformanceCase(
+                Undeclared(), WorkflowInputs({"value": 1}), WorkflowInputs({})
+            )
+        )
 
 
 def test_missing_declared_method():

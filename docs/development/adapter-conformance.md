@@ -2,8 +2,10 @@
 
 External adapters import their contract types from `helixweave.sdk`. A
 validation-only adapter implements `describe()`, `schema()`, and
-`validate(inputs)`. Its release test can exercise the public contract with two
-input fixtures.
+`validate(inputs)`. Set `sdk_api_version` in the descriptor returned by
+`describe()` to the version the plugin implements (for example, `"1.0.0"`).
+The registry calls `schema()` during admission. A release test can exercise
+the public contract with two input fixtures.
 
 ```python
 from helixweave.testing import AdapterConformanceCase, verify_adapter_conformance
@@ -42,7 +44,9 @@ and a compatible SDK major version.
 For external execution, configure `HELIXWEAVE_ALLOWED_EXECUTABLES` on the
 worker with absolute executable paths separated by the OS path separator.
 Execution requires a current build identity matching the admitted distribution
-name and version. The API and worker must admit the same plugin.
+name and version. Include the selected Conda lock identifier or native
+container image digest in that identity. Set the matching plugin policies in
+both managed service environments.
 
 The complete public contract is in the [Adapter SDK v1 specification](../architecture/adapter-sdk-v1-spec.md).
 

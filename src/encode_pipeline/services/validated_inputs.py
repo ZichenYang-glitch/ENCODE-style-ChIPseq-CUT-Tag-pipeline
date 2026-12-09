@@ -280,10 +280,8 @@ class ValidatedInputService:
                     )
                 ]
             )
-        if input_file_revision_selections and not isinstance(
-            adapter,
-            InputUseDeclaringAdapter,
-        ):
+        declares_input_uses = isinstance(adapter, InputUseDeclaringAdapter)
+        if input_file_revision_selections and not declares_input_uses:
             return Result.failure(
                 [
                     Issue(
@@ -385,10 +383,9 @@ class ValidatedInputService:
                 return Result.failure(validation_result.issues)
 
             input_use_binding_plan: InputUseBindingPlan | None = None
-            if project_sample_selection is not None and isinstance(
-                validation_adapter,
-                InputUseDeclaringAdapter,
-            ):
+            if project_sample_selection is not None and declares_input_uses:
+                if not isinstance(validation_adapter, InputUseDeclaringAdapter):
+                    return Result.failure([_input_use_contract_unavailable_issue()])
                 try:
                     declaration_result = validation_adapter.declare_input_uses(
                         validation_inputs,
@@ -426,6 +423,11 @@ class ValidatedInputService:
                             )
                         ]
                     )
+
+            # A legacy declaration can describe transitional uses without a
+            # locator. Each selected revision, however, needs its verified FD.
+            if len(held_leaves) != len(input_file_revision_selections):
+                return _input_binding_refusal()
 
             if reference_evidence is None:
                 after_result = self._build_identity_provider.capture_executable(
@@ -588,22 +590,24 @@ class ValidatedInputService:
                 revision = registry.get_input_file_revision(revision_ids[0])
                 input_file = registry.get_input_file(revision.input_file_id)
                 pool = registry.get_storage_pool(revision.storage_pool_id)
-                candidate = locator(
-                    inputs,
-                    key=selection.input_use_key,
-                    occurrence=selection.occurrence,
-                )
-            except (AttributeError, KeyError, LookupError, TypeError, ValueError):
+            except (AttributeError, LookupError, TypeError, ValueError):
                 return _input_binding_refusal()
             if (
                 not isinstance(revision, InputFileRevision)
                 or not isinstance(input_file, InputFile)
-                or not isinstance(candidate, str)
                 or revision.project_id != project_id
                 or input_file.project_id != project_id
                 or input_file.archived_at is not None
                 or getattr(pool, "archived_at", None) is not None
             ):
+                return _input_binding_refusal()
+            try:
+                candidate = locator(
+                    inputs,
+                    key=selection.input_use_key,
+                    occurrence=selection.occurrence,
+                )
+            except Exception:
                 return _input_binding_refusal()
             try:
                 access = InputFileAccess.from_config(config, pool.config_key)

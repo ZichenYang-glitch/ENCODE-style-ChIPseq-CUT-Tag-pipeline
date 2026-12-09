@@ -12,8 +12,12 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from encode_pipeline.platform.input_registry import (
+    AdapterInputUseContract,
+    InputUseBindingEnvelope,
+)
 from encode_pipeline.platform.results import Result
-from helixweave import sdk_api_version as SDK_API_VERSION
+from helixweave import SDK_API_VERSION as SDK_API_VERSION
 
 if TYPE_CHECKING:
     from encode_pipeline.platform.input_bundles import (
@@ -23,10 +27,6 @@ if TYPE_CHECKING:
     from encode_pipeline.platform.builds import WorkflowBuildIdentity
     from encode_pipeline.platform.planning import ExecutionPlan
     from encode_pipeline.platform.runs import RunRecord
-    from encode_pipeline.platform.input_registry import (
-        AdapterInputUseContract,
-        InputUseBindingEnvelope,
-    )
     from encode_pipeline.platform.reference_profiles import (
         AdapterReferenceBindingIdentity,
         BoundWorkflowReference,
@@ -66,6 +66,8 @@ WORKSPACE_PLAN_CAPABILITY = "workspace_plan"
 COMMAND_CAPABILITY = "command"
 INPUT_AUTHORING_CAPABILITY = "input_authoring"
 INPUT_BUNDLE_IMPORT_CAPABILITY = "input_bundle_import"
+MANAGED_INPUT_BINDING_CAPABILITY = "managed_input_binding"
+MANAGED_INPUT_VALIDATION_CAPABILITY = "managed_input_validation"
 ARTIFACT_EXTRACT_CAPABILITY = "artifact_extract"
 QC_SUMMARY_EXTRACT_CAPABILITY = "qc_summary_extract"
 WORKFLOW_CAPABILITY_NAMES = frozenset(
@@ -80,6 +82,8 @@ WORKFLOW_CAPABILITY_NAMES = frozenset(
         COMMAND_CAPABILITY,
         INPUT_AUTHORING_CAPABILITY,
         INPUT_BUNDLE_IMPORT_CAPABILITY,
+        MANAGED_INPUT_BINDING_CAPABILITY,
+        MANAGED_INPUT_VALIDATION_CAPABILITY,
         ARTIFACT_EXTRACT_CAPABILITY,
         QC_SUMMARY_EXTRACT_CAPABILITY,
     }
@@ -225,7 +229,7 @@ class WorkflowMetadata:
     description: str | None = None
     engines: tuple[str, ...] = ("snakemake",)
     tags: tuple[str, ...] = ()
-    sdk_api_version: str = SDK_API_VERSION
+    sdk_api_version: str | None = None
     capabilities: WorkflowCapabilities = field(
         default_factory=lambda: WorkflowCapabilities((VALIDATION_CAPABILITY,))
     )
@@ -299,7 +303,7 @@ class AdapterDescriptor:
 
     metadata: WorkflowMetadata
     capabilities: WorkflowCapabilities
-    sdk_api_version: str = SDK_API_VERSION
+    sdk_api_version: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.metadata, WorkflowMetadata):
@@ -929,8 +933,18 @@ class InputUseDeclaringAdapter(Protocol):
         self,
         inputs: WorkflowInputs,
         validated: object,
-    ) -> "Result[AdapterInputUseContract]":
+    ) -> Result[AdapterInputUseContract]:
         """Declare ordered uses without exposing or interpreting physical paths."""
+
+
+@runtime_checkable
+class ManagedInputBindingAdapter(InputUseDeclaringAdapter, Protocol):
+    """Declare input uses and identify the regular file validated for each selection."""
+
+    def locate_managed_input_path(
+        self, inputs: WorkflowInputs, *, key: str, occurrence: int
+    ) -> str:
+        """Return the candidate path for the host to bind to the selected revision."""
 
 
 @runtime_checkable
@@ -940,7 +954,7 @@ class ManagedInputUseValidatingAdapter(Protocol):
     def validate_managed_input_uses(
         self,
         inputs: WorkflowInputs,
-        binding: "InputUseBindingEnvelope",
+        binding: InputUseBindingEnvelope,
     ) -> Result[object]:
         """Validate adapter-owned closure semantics after platform verification."""
 

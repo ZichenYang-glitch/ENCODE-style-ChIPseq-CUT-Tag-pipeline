@@ -98,6 +98,8 @@ src/
 | **结果与轨道组（Results）** | `artifact_extract`、`qc_summary_extract`、`track_describe` | `extract_artifacts(inputs, workspace)`、`extract_qc(inputs, sources)`（基线名 `extract_qc_metrics` + `qc_source_output_types`）、`track_descriptors(artifacts)` | 提取逻辑产物候选与基于受审 `QcSourceDocument` 的 QC 指标（SDK 统一导出 `extract_qc`，兼容期垫片转发旧 `extract_qc_metrics` + `qc_source_output_types`）；`track_descriptors` 返回工作流中立轨道描述（替代 `adapters/browser/catalog.py` 硬编码与 `wash_u_type`） |
 | **参考绑定组（Reference Binding）** | `reference_binding` | `verify_reference_profile_binding(payload)`、`bind_reference_profile(inputs, payload)` | 校验部署私有参考资源并返回无路径泄露的绑定身份与进程内绑定（对齐现行 `ReferenceProfileBindingAdapter`） |
 | **Authoring 投影组（Authoring）** | `input_authoring`、`workflow_sample_plan` | `project_authoring_fields(...)`、`normalize_sample_plans(plans)`（基线名 `normalize_workflow_sample_plans`） | 向 Authoring 会话提供字段投影与样本计划规范化（对齐 `AuthoringFieldProjectingAdapter` / `WorkflowSamplePlanAdapter`；兼容垫片保留旧名 `normalize_workflow_sample_plans`，消除 `services/authoring.py:13` 与 L1546–1567 私有导入） |
+| **托管输入绑定** | `managed_input_binding` | `ManagedInputBindingAdapter.declare_input_uses(inputs, validated)`、`locate_managed_input_path(inputs, *, key, occurrence)` | 前者返回 `Result[AdapterInputUseContract]`，按顺序声明 `InputUseDeclaration`。后者给出该坐标在校验中使用的文件路径。宿主将所选文件修订与该路径绑定，持有并复核 FD 后签发快照。 |
+| **托管输入校验** | `managed_input_validation` | `ManagedInputUseValidatingAdapter.validate_managed_input_uses(inputs, binding)` | 插件可独立声明此能力，在宿主复核目录记录和文件内容后校验 `InputUseBindingEnvelope` 中各用途及其成员的科学语义。 |
 | **DAG 预览组（DAG Preview）** | `dag_preview` | `preview_dag(inputs)` | 返回工作流中立 `DagPreview`；仅当显式声明时调用 |
 
 ### 3.3 上游 Schema 安全投影与危险参数封锁模式

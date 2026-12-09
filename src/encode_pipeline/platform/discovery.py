@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import metadata
 import logging
 import os
@@ -42,17 +42,29 @@ def _names(value):
 def _load(entry, dist, values):
     try:
         target = entry.load()
-        if dist == "helixweave" and isinstance(target, BundledFactory):
-            return target.build(values), target.trusted_commands
-        if isinstance(target, type) or not callable(getattr(target, "describe", None)):
+        bundled = dist == "helixweave" and isinstance(target, BundledFactory)
+        if bundled:
+            plugin = target.build(values)
+        elif isinstance(target, type) or not callable(
+            getattr(target, "describe", None)
+        ):
             plugin = target()
         else:
             plugin = target
-        if callable(getattr(plugin, "describe", None)):
-            adapter = normalize_adapter(plugin)
+
+        has_descriptor = callable(getattr(plugin, "describe", None))
+        if not bundled and not has_descriptor:
+            raise ValueError("External adapters must implement describe()")
+        adapter = normalize_adapter(plugin)
+        if not bundled:
             adapter.admitted_distribution = (dist, entry.dist.version)
-            if isinstance(adapter.schema(), WorkflowSchema):
-                return adapter, False
+        elif not has_descriptor and adapter.metadata.sdk_api_version is None:
+            # Only legacy adapters supplied by the core factory inherit its SDK version.
+            adapter.metadata = replace(
+                adapter.metadata, sdk_api_version=SDK_API_VERSION
+            )
+        if isinstance(adapter.schema(), WorkflowSchema):
+            return adapter, bundled and target.trusted_commands
     except Exception:
         pass
     raise DiscoveryError("ADAPTER_LOAD_FAILED")
