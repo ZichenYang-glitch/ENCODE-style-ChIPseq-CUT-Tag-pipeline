@@ -559,27 +559,48 @@ PLANNED --start--> QUEUED --worker claim--> RUNNING --> SUCCEEDED | FAILED
 
 ### Durable workflow build identity
 
-A run planned by the current preflight path has both a successful dry-run and a
-one-to-one workflow build identity in SQLite. The identity records the workflow
-ID and adapter version, the logical `workflow/Snakefile` entrypoint, a versioned
-hashing scheme, a SHA-256 digest, and its capture time. The digest is computed
-from logical relative paths and file contents, never absolute paths,
-modification times, or workspace state. Its controlled manifest covers the
-Python adapter/platform package, workflow source and lock/config files, the
-default Snakemake profile, top-level execution scripts, and `pyproject.toml`.
-Missing files, non-regular files, and symlinks fail closed.
+SQLite records the adapter's structured build identity on validated snapshots
+and successful preflights. It includes the plugin and workflow versions,
+contract versions, engine version, and a Conda lock or native container image
+coordinate. Historical digest-based run and snapshot records retain their
+original scheme and digest.
+
+ENCODE reads the version from the scientific source package under the selected
+workflow root. A Git checkout also records its HEAD commit. An installed
+runtime records its published workflow archive revision with the version in
+`upstream_release`. Its deployment package index supplies the runner's
+`lock_sha256`. For a checkout, the adapter uses the Snakemake executable on
+`PATH` or the explicitly bound executable. It compares the selected prefix's
+Conda archive filenames and recorded MD5s with the explicit locks. Conda's
+recorded install command can identify the selected filename when several
+locks resolve to the same packages. A missing or ambiguous match makes ENCODE
+unavailable. This check reads package-manager provenance. File contents inside
+an installed Conda package and uncommitted checkout edits are outside its scope.
+
+To reproduce snapshot drift with two existing Conda prefixes, set the paths
+below to environments created from this checkout's `runner.lock` and
+`ci-fast.lock`. The regression reads both prefixes, validates ENCODE against
+the first, attempts consumption against the second, then consumes the original
+snapshot after restoring the first runner.
+
+```bash
+export TEST_ENCODE_RUNNER_PREFIX=/path/to/runner-prefix
+export TEST_ENCODE_CI_FAST_PREFIX=/path/to/ci-fast-prefix
+export PATH="$TEST_ENCODE_CI_FAST_PREFIX/bin:$PATH"
+../.venv/bin/python -I -S scripts/checkout_bootstrap.py --repository-root . pytest \
+  test/api/test_encode_build_identity.py -q
+```
 
 Preflight captures the identity before planning and again after the Snakemake
 dry-run. Source drift between those captures fails the run with
 `PREFLIGHT_WORKFLOW_BUILD_CHANGED`. On success, the `validating -> planned`
 transition, identity row, and final preflight event are committed in one SQLite
-transaction. Existing databases are deliberately not backfilled: a legacy
-`planned` run without an identity is rejected by the start endpoint with
+transaction. A legacy `planned` run without an identity is rejected by the start endpoint with
 `409 RUN_WORKFLOW_BUILD_IDENTITY_MISSING`.
 
 After a worker has validated the durable run/job assignment and converged the
 run to `queued`, but before it claims the assignment, enters `running`, or
-starts a process, it fingerprints its reconstructed local source tree. A
+starts a process, it captures the reconstructed adapter's build coordinates. A
 missing identity, unreadable local source, or mismatch becomes a durable
 `failed` run with `RUN_WORKFLOW_BUILD_IDENTITY_MISSING`,
 `RUN_WORKFLOW_BUILD_IDENTITY_UNAVAILABLE`, or

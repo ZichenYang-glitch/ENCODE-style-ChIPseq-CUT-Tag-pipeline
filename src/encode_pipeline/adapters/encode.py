@@ -10,11 +10,24 @@ import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import yaml
 
+from helixweave.sdk import (
+    MANAGED_INPUT_BINDING_CAPABILITY,
+    SDK_API_VERSION,
+    AdapterInputUseContract,
+    InputFileRevisionSelection,
+    InputProvenanceMode,
+    InputUseDeclaration,
+    TrackArtifact,
+    TrackDescriptor,
+)
+from encode_pipeline.adapters.encode_tracks import describe as describe_track
+from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline import __version__
 from encode_pipeline.adapters.encode_authoring import MAX_CORES
 from encode_pipeline.adapters.encode_execution import (
@@ -23,6 +36,7 @@ from encode_pipeline.adapters.encode_execution import (
     build_encode_command,
     execution_config_bytes,
 )
+from encode_pipeline.adapters.encode_identity import selected_build_coordinates
 from encode_pipeline.artifacts import (
     Artifact,
     artifacts_by_manifest_output_type,
@@ -45,6 +59,7 @@ from encode_pipeline.platform.adapters import (
     ExtractedArtifactCandidate,
     ExtractedQcMetricCandidate,
     QcSourceDocument,
+    WorkflowAvailability,
     WorkflowCapabilities,
     WorkflowInputs,
     WorkflowMetadata,
@@ -63,10 +78,6 @@ from encode_pipeline.platform.input_bundles import (
 )
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.platform.registry import WorkflowRegistry
-
-if TYPE_CHECKING:
-    from encode_pipeline.platform.input_registry import InputFileRevisionSelection
-
 
 _WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
 _INPUT_BUNDLE_WORKFLOW_NAME = "encode-epigenomics"
@@ -294,6 +305,7 @@ class EncodeStyleWorkflowAdapter:
         workflow_id=_WORKFLOW_ID,
         name="ENCODE-style ChIP-seq/CUT&Tag/ATAC/MNase",
         version=__version__ or "0.0.0",
+        sdk_api_version=SDK_API_VERSION,
         description=(
             "Adapter wrapper for the current ENCODE-style ChIP-seq, "
             "CUT&Tag, ATAC-seq, and MNase-seq workflow."
@@ -307,11 +319,24 @@ class EncodeStyleWorkflowAdapter:
             WORKSPACE_PLAN_CAPABILITY,
             COMMAND_CAPABILITY,
             INPUT_AUTHORING_CAPABILITY,
+            "reference_binding",
+            "workflow_sample_plan",
+            MANAGED_INPUT_BINDING_CAPABILITY,
             INPUT_BUNDLE_IMPORT_CAPABILITY,
             ARTIFACT_EXTRACT_CAPABILITY,
             QC_SUMMARY_EXTRACT_CAPABILITY,
+            "track_describe",
         )
     )
+
+    def track_descriptors(
+        self, artifacts: tuple[TrackArtifact, ...]
+    ) -> tuple[TrackDescriptor, ...]:
+        return tuple(
+            track
+            for artifact in artifacts
+            if (track := describe_track(artifact)) is not None
+        )
 
     def __init__(
         self,
@@ -331,6 +356,51 @@ class EncodeStyleWorkflowAdapter:
         self._artifacts_by_id = {artifact.id: artifact for artifact in loaded}
         if len(self._artifacts_by_id) != len(loaded):
             raise ValueError("artifact catalog contains duplicate ids")
+
+    def execution_availability(self) -> WorkflowAvailability:
+        if selected_build_coordinates(self._execution_binding) is None:
+            return WorkflowAvailability(
+                execution="unavailable", reason_code="WORKFLOW_EXECUTION_UNAVAILABLE"
+            )
+        return WorkflowAvailability()
+
+    def capture_build_identity(self) -> Result[WorkflowBuildIdentity]:
+        from encode_pipeline.adapters.encode_authoring import SCHEMA_VERSION
+        from encode_pipeline.adapters.encode_execution import (
+            EXECUTION_CONFIG_SCHEMA_VERSION,
+        )
+
+        coordinates = selected_build_coordinates(self._execution_binding)
+        if coordinates is None:
+            return Result.failure(
+                [
+                    Issue(
+                        code="ENCODE_RUNTIME_UNAVAILABLE",
+                        message="The selected workflow and runner could not be verified.",
+                        source="adapter",
+                        path="runtime",
+                    )
+                ]
+            )
+        return Result.success(
+            WorkflowBuildIdentity(
+                workflow_id=self.metadata.workflow_id,
+                adapter_version=self.metadata.version,
+                scheme=IDENTITY_SCHEME,
+                digest=None,
+                logical_entrypoint="workflow/Snakefile",
+                sdk_api_version=self.metadata.sdk_api_version,
+                authoring_schema_version=SCHEMA_VERSION,
+                workspace_schema_version=EXECUTION_CONFIG_SCHEMA_VERSION,
+                persistence_capability="sqlite.validated-snapshot-atomic-consume/v1",
+                plugin_name="helixweave",
+                upstream_release=coordinates.upstream_release,
+                upstream_commit=coordinates.upstream_commit,
+                engine_version=coordinates.engine_version,
+                conda_lock_id=coordinates.conda_lock_id,
+                captured_at=datetime.now(timezone.utc),
+            )
+        )
 
     def schema(self) -> WorkflowSchema:
         """Return the versioned renderable authoring contract."""
@@ -402,7 +472,7 @@ class EncodeStyleWorkflowAdapter:
         self,
         inputs: WorkflowInputs,
         validated: object,
-    ) -> Result[object]:
+    ) -> Result[AdapterInputUseContract]:
         """Declare one managed regular file for each occupied sample read.
 
         Coordinates are the sample id and read number. The declaration does
@@ -410,12 +480,6 @@ class EncodeStyleWorkflowAdapter:
         """
 
         del validated
-        from encode_pipeline.platform.input_registry import (
-            AdapterInputUseContract,
-            InputProvenanceMode,
-            InputUseDeclaration,
-        )
-
         samples = inputs.samples
         if not isinstance(samples, list) or not samples:
             return Result.failure([_input_use_contract_issue()])
@@ -1620,7 +1684,7 @@ def configure_encode_execution(
     )
     for metadata in registry.list_metadata():
         adapter = registry.get(metadata.workflow_id)
-        if registry.uses_encode_execution_fallback(adapter) and isinstance(
+        if registry.trusts_command_adapter(adapter) and isinstance(
             adapter, EncodeStyleWorkflowAdapter
         ):
             adapter._execution_binding = binding

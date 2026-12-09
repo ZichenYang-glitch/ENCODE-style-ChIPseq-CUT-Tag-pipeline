@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Protocol, cast
 from uuid import uuid4
 
-from encode_pipeline.platform.adapters import WorkflowAdapter
+from encode_pipeline.platform.adapters import declares_reference_binding
 from encode_pipeline.platform.reference_profiles import (
     AdapterReferenceBindingIdentity,
     ReferenceProfile,
@@ -389,7 +389,7 @@ class ReferenceProfileService:
 
     def _adapter_for(self, workflow_id: str) -> _ReferenceBindingAdapter:
         adapter = self._adapter_provider(workflow_id)
-        if not isinstance(adapter, WorkflowAdapter) or not callable(
+        if not declares_reference_binding(adapter) or not callable(
             getattr(adapter, "verify_reference_profile_binding", None)
         ):
             raise LookupError("adapter is not reference-capable")

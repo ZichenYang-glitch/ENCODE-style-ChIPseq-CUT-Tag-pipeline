@@ -192,7 +192,7 @@ def test_command_builder_preserves_registered_encode_fallback_authority(tmp_path
     bound = EncodeStyleWorkflowAdapter()
     registry = WorkflowRegistry(
         [registered],
-        legacy_execution_fallbacks=(registered,),
+        trusted_command_adapters=(registered,),
     )
 
     class _Resolver:
@@ -1095,7 +1095,7 @@ def _make_registry():
     adapter = EncodeStyleWorkflowAdapter()
     return WorkflowRegistry(
         adapters=[adapter],
-        legacy_execution_fallbacks=(adapter,),
+        trusted_command_adapters=(adapter,),
     )
 
 
@@ -1116,9 +1116,9 @@ def test_trusted_cwd_exception_does_not_extend_to_other_bound_adapter_type(tmp_p
     )
     bound.metadata = registered.metadata
     bound.capabilities = registered.capabilities
-    registry = WorkflowRegistry([registered], legacy_execution_fallbacks=(registered,))
-    assert registry.uses_encode_execution_fallback(registered)
-    assert not registry.uses_encode_execution_fallback(bound)
+    registry = WorkflowRegistry([registered], trusted_command_adapters=(registered,))
+    assert registry.trusts_command_adapter(registered)
+    assert not registry.trusts_command_adapter(bound)
 
     class Resolver:
         def resolve_run(self, *_args, **_kwargs):

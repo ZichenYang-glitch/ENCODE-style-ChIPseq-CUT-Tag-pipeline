@@ -21,7 +21,7 @@ from encode_pipeline.platform.authoring import (
     WORKFLOW_SAMPLE_PLAN_REQUIRED,
     intersect_integer_constraint,
 )
-from encode_pipeline.platform.registry import ENCODE_WORKFLOW_ID
+from encode_pipeline.adapters.encode import _WORKFLOW_ID as ENCODE_WORKFLOW_ID
 
 
 _FIELDS = (

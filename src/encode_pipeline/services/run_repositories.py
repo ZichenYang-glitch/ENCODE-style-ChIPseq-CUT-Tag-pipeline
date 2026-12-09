@@ -45,7 +45,7 @@ from encode_pipeline.platform.authoring import (
     AuthoringRejected,
     PeriRunAuthorization,
 )
-from encode_pipeline.platform.builds import WorkflowBuildIdentity
+from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.results import Issue
 from encode_pipeline.platform.reference_profiles import ReferenceProfileRevisionBinding
 from encode_pipeline.platform.result_generations import (
@@ -194,6 +194,10 @@ class RunRepository(Protocol):
         reference_binding: ReferenceProfileRevisionBinding | None = None,
         experiment_revision_id: str | None = None,
     ) -> ValidatedInputSnapshot: ...
+
+    def snapshot_for_consumption(self, snapshot_id: str) -> ValidatedInputSnapshot: ...
+
+    def snapshot_for_run(self, run_id: str) -> ValidatedInputSnapshot | None: ...
 
     def get_validated_input_snapshot(
         self,
@@ -872,6 +876,24 @@ class InMemoryRunRepository:
                 _experiment_binding_copy(experiment_binding)
             )
 
+    def snapshot_for_consumption(self, snapshot_id: str) -> ValidatedInputSnapshot:
+        with self._lock:
+            snapshot = self._validated_input_snapshots[snapshot_id]
+            if (
+                snapshot.workflow_build_identity.scheme == IDENTITY_SCHEME
+                and snapshot.consumed_run_id is not None
+            ):
+                run = self.get_run(snapshot.consumed_run_id)
+                return replace(snapshot, canonical_payload=_committed_run_payload(run))
+            return _validated_snapshot_copy(snapshot)
+
+    def snapshot_for_run(self, run_id: str) -> ValidatedInputSnapshot | None:
+        with self._lock:
+            for snapshot in self._validated_input_snapshots.values():
+                if snapshot.consumed_run_id == run_id:
+                    return _validated_snapshot_copy(snapshot)
+            return None
+
     def get_validated_input_snapshot(
         self,
         snapshot_id: str,
@@ -1027,9 +1049,7 @@ class InMemoryRunRepository:
         if peri_authorization is not None:
             raise AuthoringRejected(CONNECTION_NOT_READY)
         with self._lock:
-            snapshot = _validated_snapshot_copy(
-                self._validated_input_snapshots[snapshot_id]
-            )
+            snapshot = self.snapshot_for_consumption(snapshot_id)
             snapshot_binding = _data_binding_copy(
                 self._validated_input_bindings[snapshot_id]
             )
@@ -3369,6 +3389,13 @@ def _validate_snapshot_consumption_candidate(
         candidate_payload != snapshot.canonical_payload
     ):
         raise ValueError("run inputs do not match validated snapshot")
+
+
+def _committed_run_payload(record: RunRecord) -> str:
+    """Use the committed copy on replay; the snapshot constructor verifies its digest."""
+    if set(record.inputs) != {"config", "samples", "options"}:
+        raise ValueError("validated snapshot linked run inputs are invalid")
+    return canonical_workflow_inputs_json(WorkflowInputs(**record.inputs))
 
 
 def _validate_snapshot_linked_run(

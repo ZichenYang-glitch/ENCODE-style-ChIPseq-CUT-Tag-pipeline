@@ -49,6 +49,18 @@ PROFILE_ROOT = Path(__file__).resolve().parents[1] / "profiles" / "platform_work
 REFERENCE_CONFIG_KEY = "worker-test-reference"
 
 
+def runner_wrapper_bin(prefix: Path) -> Path:
+    """Give a worker CLI shim the Conda coordinates used by its API fixture."""
+    selected = shutil.which("snakemake")
+    assert selected is not None
+    metadata = Path(selected).resolve().parents[1] / "conda-meta"
+    assert metadata.is_dir()
+    bin_dir = prefix / "bin"
+    bin_dir.mkdir(parents=True)
+    (prefix / "conda-meta").symlink_to(metadata, target_is_directory=True)
+    return bin_dir
+
+
 def write_reference_profile_config(tmp_path: Path) -> Path:
     """Write one task-owned private profile config with strict permissions."""
     operator_root = Path(

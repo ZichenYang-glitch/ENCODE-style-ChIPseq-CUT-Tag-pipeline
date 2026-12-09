@@ -57,7 +57,7 @@ class _ApiReferenceAdapter:
         version="1.0.0",
     )
     capabilities = WorkflowCapabilities(
-        supports=("validation", "workspace_plan", "command")
+        supports=("validation", "workspace_plan", "command", "reference_binding")
     )
 
     def schema(self) -> WorkflowSchema:

@@ -17,9 +17,10 @@ from encode_pipeline.persistence.runtime import (
     DatabaseSchemaNotReadyError,
     open_existing_run_persistence,
 )
+from encode_pipeline.platform.builds import IDENTITY_SCHEME
 from encode_pipeline.platform.adapters import (
     AtomicResultPublishingAdapter,
-    ReferenceProfileBindingAdapter,
+    declares_reference_binding,
     WorkflowAdapter,
     WorkflowInputs,
 )
@@ -215,7 +216,10 @@ def _require_durable_assignment_identity(runtime, current_job, run_id: str) -> N
 
 def _require_matching_workflow_build(runtime, record) -> bool:
     """Fail closed before claim when durable and local workflow builds differ."""
-    persisted = runtime.run_service.get_workflow_build_identity(record.run_id)
+    try:
+        persisted = runtime.run_service.get_workflow_build_identity(record.run_id)
+    except (TypeError, ValueError):
+        persisted = None
     if persisted is None:
         return _fail_workflow_build_identity(
             runtime.run_service,
@@ -224,7 +228,9 @@ def _require_matching_workflow_build(runtime, record) -> bool:
             message="Run has no durable workflow build identity.",
         )
 
-    current_result = _capture_current_workflow_build(runtime, record)
+    current_result = _capture_current_workflow_build(
+        runtime, record, require_enabled=persisted.scheme == IDENTITY_SCHEME
+    )
     if current_result.is_failure:
         return _fail_workflow_build_identity(
             runtime.run_service,
@@ -232,7 +238,9 @@ def _require_matching_workflow_build(runtime, record) -> bool:
             code="RUN_WORKFLOW_BUILD_IDENTITY_UNAVAILABLE",
             message="Workflow build identity could not be verified.",
         )
-    if not persisted.matches(current_result.value):
+    if not persisted.matches(
+        current_result.value
+    ) or not runtime.run_service.snapshot_matches_run(record, persisted):
         return _fail_workflow_build_identity(
             runtime.run_service,
             record.run_id,
@@ -242,12 +250,12 @@ def _require_matching_workflow_build(runtime, record) -> bool:
     return True
 
 
-def _capture_current_workflow_build(runtime, record):
+def _capture_current_workflow_build(runtime, record, *, require_enabled=False):
     try:
         adapter = runtime.registry.get(record.workflow_id)
     except (KeyError, ValueError):
         return _workflow_build_unavailable()
-    if not isinstance(adapter, ReferenceProfileBindingAdapter):
+    if not declares_reference_binding(adapter):
         return runtime.build_identity_provider.capture_executable(record.workflow_id)
     config = record.inputs.get("config", {})
     options = record.inputs.get("options", {})
@@ -262,7 +270,7 @@ def _capture_current_workflow_build(runtime, record):
                 samples=record.inputs.get("samples"),
                 options=options,
             ),
-            require_enabled=False,
+            require_enabled=require_enabled,
         )
     except Exception:
         return _workflow_build_unavailable()

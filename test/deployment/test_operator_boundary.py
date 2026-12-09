@@ -2428,34 +2428,52 @@ def _worker_start_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize("command", ("api", "worker"))
-@pytest.mark.parametrize("launcher_revision", ("previous", "current"))
+@pytest.mark.parametrize(
+    ("launcher_revision", "expected_sha256"),
+    [
+        pytest.param(
+            "89400d6670154446e62f3607f99c38cb0b9fe00f",
+            "9665d1c245604e90347c42e1216d7f2e223d24008ffbe7473e511af9f24ba904",
+            id="previous",
+        ),
+        pytest.param(
+            "8460744a2674892358c0ed119c261361cfda79b4",
+            "36e37e33665c54a0a8a77f1282924646993f09ccd889fc2e63110c7d7a4c818b",
+            id="locked-runner",
+        ),
+        pytest.param(
+            "current",
+            "9fd3e6f9acdfa8204ae2592dfd7ffc9dbc7dd9e768600c727867214f6b4de91f",
+            id="current",
+        ),
+        pytest.param("unknown", None, id="unknown"),
+    ],
+)
 def test_service_argv_is_derived_from_bound_release_launcher(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     command: str,
     launcher_revision: str,
+    expected_sha256: str | None,
 ) -> None:
     relative = "payload/platform/bin/helixweave-service"
-    if launcher_revision == "previous":
+    if launcher_revision in {"current", "unknown"}:
+        content = (TEMPLATES / "helixweave-service").read_bytes()
+        if launcher_revision == "unknown":
+            content += b"\n# unreviewed release template\n"
+    else:
         content = subprocess.run(
             [
                 "git",
                 "show",
-                "89400d6670154446e62f3607f99c38cb0b9fe00f:src/encode_pipeline/deployment/templates/helixweave-service",
+                f"{launcher_revision}:src/encode_pipeline/deployment/templates/helixweave-service",
             ],
             cwd=ROOT,
             check=True,
             capture_output=True,
         ).stdout
-        expected_sha256 = (
-            "9665d1c245604e90347c42e1216d7f2e223d24008ffbe7473e511af9f24ba904"
-        )
-    else:
-        content = (TEMPLATES / "helixweave-service").read_bytes()
-        expected_sha256 = (
-            "36e37e33665c54a0a8a77f1282924646993f09ccd889fc2e63110c7d7a4c818b"
-        )
-    assert hashlib.sha256(content).hexdigest() == expected_sha256
+    if expected_sha256 is not None:
+        assert hashlib.sha256(content).hexdigest() == expected_sha256
     manifest, payload = manifest_for("platform", extra_payload={relative: content})
     manifest = type(manifest).create(
         component=manifest.component,
@@ -2474,11 +2492,15 @@ def test_service_argv_is_derived_from_bound_release_launcher(
     monkeypatch.setattr(
         operator_module, "verify_stable_operator_boundary", lambda: IDENTITY
     )
+    if launcher_revision == "unknown":
+        with pytest.raises(OSError):
+            probe._candidate_launch_forms(manifest.identity, command)
+        return
     forms = probe._candidate_launch_forms(manifest.identity, command)
     if command == "worker":
         assert forms == probe._worker_launch_forms(manifest.identity)
     release = layout.platform_releases / manifest.identity
-    main = runpy.run_path(str(TEMPLATES / "helixweave-service"))["main"]
+    main = runpy.run_path(str(release / relative))["main"]
     calls = []
     monkeypatch.setitem(
         main.__globals__,

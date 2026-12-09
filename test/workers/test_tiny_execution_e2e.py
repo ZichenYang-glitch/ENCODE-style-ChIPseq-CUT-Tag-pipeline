@@ -32,6 +32,7 @@ from encode_pipeline.workers.settings import (
 )
 
 from .conftest import (
+    runner_wrapper_bin,
     cleanup_reference_profile_fixture,
     reference_neutral_worker_inputs,
     register_enabled_reference_profile,
@@ -133,8 +134,7 @@ def test_api_to_worker_executes_tiny_snakemake_and_persists_lifecycle(
     # This fixture executes only identity/all, with no scientific tool jobs.
     # Isolate profiles at the real CLI boundary in the independent worker;
     # parent-only monkeypatches cannot change its command builder.
-    executable_dir = tmp_path / "execution-bin"
-    executable_dir.mkdir()
+    executable_dir = runner_wrapper_bin(tmp_path / "execution-runner")
     isolated_snakemake = executable_dir / "snakemake"
     isolated_snakemake.write_text(
         "#!/bin/sh\nexec "

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
+import platform
 from pathlib import Path
 import sys
 
@@ -38,7 +38,8 @@ def test_runtime_lock_drift_cannot_change_shared_runner_admission(
         binding=tmp_path / "unused-binding.json",
         binding_sha256="a" * 64,
         python=Path(sys.executable).absolute(),
-        python_sha256=hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+        python_version=platform.python_version(),
+        conda_lock_id="fixture-lock",
         implementation_version="b" * 64,
     )
     adapter = HiTracPreprocessAdapter(runtime=runtime)
@@ -48,10 +49,7 @@ def test_runtime_lock_drift_cannot_change_shared_runner_admission(
     lock.parent.mkdir(parents=True)
     lock.write_bytes((ROOT / "config/hitrac_preprocess/tools.lock.json").read_bytes())
     monkeypatch.setattr(deployment, "__file__", str(copied / DEPLOYMENT))
-    assert _runner(registry, tmp_path)._allowed_executables == (
-        "snakemake",
-        str(runtime.python),
-    )
+    assert _runner(registry, tmp_path)._allowed_executables == (str(runtime.python),)
     lock.write_bytes(lock.read_bytes() + b"\n")
-    assert _runner(registry, tmp_path)._allowed_executables == ("snakemake",)
+    assert _runner(registry, tmp_path)._allowed_executables == ()
     assert adapter.execution_availability().execution == "not_configured"

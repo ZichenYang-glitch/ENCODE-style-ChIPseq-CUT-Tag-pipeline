@@ -125,6 +125,10 @@ class QcAdapter:
 
 
 class ReferenceQcAdapter(QcAdapter):
+    capabilities = WorkflowCapabilities(
+        (*QcAdapter.capabilities.supports, "reference_binding")
+    )
+
     def verify_reference_profile_binding(self, _payload):
         return Result.failure(())
 

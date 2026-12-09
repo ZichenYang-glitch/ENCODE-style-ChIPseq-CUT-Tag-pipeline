@@ -50,7 +50,7 @@
   - 清理 `frontend/src/app/AppShell.tsx:134`（`打开本地轨道`）、`frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx:792,896`（`当前声明`、`叠加已授权运行`）及 `frontend/src/viewer/local/LocalTrackPicker.tsx:206` 中的中文硬编码文案，统一为英文产品文案。
 - **保留后端中立轨道服务与命名去耦合**：
   - 保留 `src/encode_pipeline/api/routes/browser_tracks.py`、`src/encode_pipeline/services/browser_tracks.py` 与 `src/encode_pipeline/services/browser_derivatives.py` 提供的 tabix/bigWig 轨道数据与衍生服务。
-  - 移除 `wash_u_type` 命名耦合（现存于 `src/encode_pipeline/adapters/browser/catalog.py:66`、`src/encode_pipeline/api/browser_models.py:69`、`src/encode_pipeline/services/browser_tracks.py:473,537`、`src/encode_pipeline/services/archive_sealing.py:329`），重构为由 SDK `track_descriptors` 能力驱动的工作流中立轨道描述模型（如 `track_type` / `format`）。
+  - 移除 `wash_u_type` 命名耦合（现存于 [基线轨道目录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/0c4d817b6aa59e9054da3600c8a8d2ccee900548/src/encode_pipeline/adapters/browser/catalog.py#L66)、`src/encode_pipeline/api/browser_models.py:69`、`src/encode_pipeline/services/browser_tracks.py:473,537`、`src/encode_pipeline/services/archive_sealing.py:329`），重构为由 SDK `track_descriptors` 能力驱动的工作流中立轨道描述模型（如 `track_type` / `format`）。
   - 变更 API schema 后按 `AGENTS.md` 执行 `npm --prefix frontend run openapi:regenerate` 保持零漂移。
 - **可选扩展槽 `HELIXWEAVE_VIEWER_URL`**：
   - 前端与配置层预留可选 `HELIXWEAVE_VIEWER_URL` 环境变量/运行时配置槽位；未配置时零外部请求、不渲染 WashU 组件；配置有效 URL 时允许实验室挂载独立非商用 WashU sidecar（具体 sidecar 镜像与部署不随公开仓分发）。

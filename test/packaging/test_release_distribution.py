@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from configparser import ConfigParser
 from datetime import date
 from email.parser import Parser
 import json
@@ -22,7 +23,7 @@ from packaging.requirements import Requirement
 from encode_pipeline import __version__
 from encode_pipeline.api.main import create_app
 from encode_pipeline.services.defaults import create_default_workflow_registry
-from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
+from encode_pipeline.deployment.encode_release_archive import EncodeReleaseArchive
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -295,7 +296,9 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         )
         metadata_text = archive.read(metadata_name).decode("utf-8")
         metadata = Parser().parsestr(metadata_text)
-        entry_points = archive.read(entry_points_name).decode("utf-8")
+        entry_points = ConfigParser(interpolation=None)
+        entry_points.optionxform = str
+        entry_points.read_string(archive.read(entry_points_name).decode("utf-8"))
 
         assert metadata["Name"] == "helixweave"
         assert metadata["Version"] == RELEASE_VERSION
@@ -318,7 +321,22 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         assert openai_requirement.marker.evaluate({"extra": "llm-openai"})
         assert not openai_requirement.marker.evaluate({"extra": "api"})
         for name, target in EXPECTED_CONSOLE_SCRIPTS.items():
-            assert f"{name} = {target}" in entry_points
+            assert entry_points["console_scripts"][name] == target
+        assert dict(entry_points["helixweave.adapters"]) == {
+            "01-encode": "encode_pipeline.adapters.composition:encode_factory",
+            "02-bulk-rnaseq": "encode_pipeline.adapters.composition:bulk_factory",
+            "03-hitrac": "encode_pipeline.adapters.composition:hitrac_factory",
+        }
+        assert entry_points["helixweave.worker_policy"]["bundled"] == (
+            "encode_pipeline.adapters.composition:BundledWorkerPolicy"
+        )
+        assert {
+            "helixweave/__init__.py",
+            "helixweave/sdk/__init__.py",
+            "helixweave/testing/__init__.py",
+            "encode_pipeline/__init__.py",
+            "encode_pipeline/adapters/composition.py",
+        }.issubset(names)
         assert "encode_pipeline/__main__.py" in names
         assert "encode_pipeline/cli/app.py" in names
         assert "encode_pipeline/cli/admin.py" in names
@@ -405,11 +423,15 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             "20261126_40_peri_bound_proposal_source.py"
         ) in names
         assert (
+            "encode_pipeline/persistence/alembic/versions/"
+            "20261209_41_structured_identity.py"
+        ) in names
+        assert (
             sum(
                 "/persistence/alembic/versions/" in name and name.endswith(".py")
                 for name in names
             )
-            == 24
+            == 25
         )
         assert not any(name.startswith("test/") for name in names)
 
@@ -477,7 +499,7 @@ def test_sdist_contains_the_exact_encode_runtime_source_manifest(
 ) -> None:
     sdist = _snapshot_artifact(release_sdist, tmp_path / "artifact")
     expected = dict(
-        WorkflowBuildIdentityProvider(
+        EncodeReleaseArchive(
             create_default_workflow_registry(environ={}),
             project_root=REPO_ROOT,
         ).source_manifest()

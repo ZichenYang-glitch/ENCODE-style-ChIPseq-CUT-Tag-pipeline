@@ -840,7 +840,7 @@ def test_platform_wheel_derives_graph_from_record_owned_scripts(monkeypatch, tmp
 
     verified = native_module.verify_platform_wheel(_wheel_bytes(members))
 
-    assert verified.migration.heads == ("20261126_40",)
+    assert verified.migration.heads == ("20261209_41",)
     assert verified.migration_inventory == verified.migration.graph_bytes()
 
 

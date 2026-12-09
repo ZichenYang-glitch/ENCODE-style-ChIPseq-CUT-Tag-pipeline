@@ -42,7 +42,7 @@ Path(os.environ["HELIXWEAVE_MIGRATION_IMPORT_MARKER"]).write_text(
 )
 
 revision = "20990101_99"
-down_revision = "20261126_40"
+down_revision = "20261209_41"
 branch_labels = None
 depends_on = None
 
@@ -166,7 +166,7 @@ def _copy_source_with_disconnected_child(destination: Path) -> Path:
         package_root / "persistence/alembic/versions/20990101_99_disconnected_child.py"
     )
     child.write_text(
-        UNKNOWN_CHILD.replace("20261126_40", "missing-parent"), encoding="utf-8"
+        UNKNOWN_CHILD.replace("20261209_41", "missing-parent"), encoding="utf-8"
     )
     return destination
 
@@ -800,7 +800,7 @@ def test_revision_inventory_rejects_unadmitted_file_states(
             encoding="utf-8",
         )
     elif mutation == "truncated_baseline":
-        (revisions / "20261126_40_peri_bound_proposal_source.py").unlink()
+        (revisions / "20261209_41_structured_identity.py").unlink()
     elif mutation == "missing":
         selected.unlink()
     elif mutation == "symlink":
@@ -928,7 +928,7 @@ def test_appended_revision_executes_without_a_byte_inventory(
         "from alembic import op\n"
         "import sqlalchemy as sa\n"
         "revision = '20990101_99'\n"
-        "down_revision = '20261126_40'\n"
+        "down_revision = '20261209_41'\n"
         "branch_labels = None\n"
         "depends_on = None\n"
         "def upgrade():\n"
@@ -1036,7 +1036,7 @@ def test_percent_in_snapshot_parent_is_a_legal_private_path(
         [revision] = connection.execute(
             "SELECT version_num FROM alembic_version"
         ).fetchone()
-    assert revision == "20261126_40"
+    assert revision == "20261209_41"
 
 
 @pytest.mark.parametrize(
@@ -1134,7 +1134,7 @@ def test_validated_revision_modules_are_not_reloaded_for_execution(
         [revision] = connection.execute(
             "SELECT version_num FROM alembic_version"
         ).fetchone()
-    assert revision == "20261126_40"
+    assert revision == "20261209_41"
 
 
 def test_verified_snapshot_excludes_later_source_replacement(
@@ -1183,6 +1183,6 @@ def test_verified_snapshot_excludes_later_source_replacement(
             "SELECT count(*) FROM sqlite_master "
             "WHERE type='table' AND name='unknown_revision_mutation'"
         ).fetchone()[0]
-    assert revision == verified_heads[0] == "20261126_40"
+    assert revision == verified_heads[0] == "20261209_41"
     assert unknown_table == 0
     assert marker.exists() is False

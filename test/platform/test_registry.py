@@ -223,7 +223,7 @@ def test_legacy_fallback_must_be_the_exact_registered_instance():
     with pytest.raises(ValueError, match="registered adapter instances"):
         WorkflowRegistry(
             (registered,),
-            legacy_execution_fallbacks=(FakeAdapter("authoring-only"),),
+            trusted_command_adapters=(FakeAdapter("authoring-only"),),
         )
 
 

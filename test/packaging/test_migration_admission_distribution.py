@@ -22,7 +22,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "20990101_99"
-down_revision = "20261126_40"
+down_revision = "20261209_41"
 branch_labels = None
 depends_on = None
 
@@ -62,7 +62,7 @@ def _candidate_source_tree(
     persistence_root = source / "src/encode_pipeline/persistence"
     child = persistence_root / "alembic/versions/20990101_99_review_catalog.py"
     child.write_text(
-        UNRELATED_CHILD.replace("20261126_40", "missing-parent")
+        UNRELATED_CHILD.replace("20261209_41", "missing-parent")
         if disconnected
         else UNRELATED_CHILD,
         encoding="utf-8",

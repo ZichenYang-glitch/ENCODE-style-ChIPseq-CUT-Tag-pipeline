@@ -140,7 +140,7 @@ def test_initial_migration_creates_versioned_run_schema(tmp_path):
     assert set(inspector.get_table_names()) == EXPECTED_TABLES
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
         assert connection.scalar(text("PRAGMA foreign_keys")) == 1
         assert connection.scalar(text("PRAGMA journal_mode")) == "wal"
@@ -190,6 +190,7 @@ def test_initial_migration_creates_versioned_run_schema(tmp_path):
         "ck_validated_input_snapshots_digest_length",
         "ck_validated_input_snapshots_expiry",
         "ck_validated_input_snapshots_success",
+        "ck_validated_input_snapshots_identity_scheme",
     }
     assert inspector.get_foreign_keys("run_events")[0]["options"] == {
         "ondelete": "CASCADE"
@@ -391,7 +392,7 @@ def test_project_sample_registry_upgrades_rev08_with_conservative_legacy_binding
     upgraded = create_database_engine(database_url)
     with upgraded.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
         legacy = (
             connection.execute(
@@ -486,14 +487,11 @@ def test_project_sample_registry_upgrades_rev08_with_conservative_legacy_binding
             {key: value for key, value in row.items() if key != "requested_by_user_id"}
             for row in runs_after
         ] == runs_before
-        assert (
-            connection.execute(
-                text("SELECT * FROM validated_input_snapshots ORDER BY snapshot_id")
-            )
-            .mappings()
-            .all()
-            == snapshots_before
-        )
+        assert connection.execute(
+            text("SELECT * FROM validated_input_snapshots ORDER BY snapshot_id")
+        ).mappings().all() == [
+            dict(row, identity_fields=None) for row in snapshots_before
+        ]
     repository = SqlAlchemyRunRepository(create_session_factory(upgraded))
     assert repository.get_validated_input_binding(snapshot_id) == expected_binding
     assert repository.get_run_data_binding("consumed-run") == expected_binding
@@ -980,7 +978,7 @@ def test_project_sample_registry_upgrade_preflights_before_ddl_and_can_retry(
     retried = create_database_engine(database_url)
     with retried.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
         assert (
             connection.scalar(
@@ -1034,7 +1032,7 @@ def test_input_registry_upgrade_backfills_only_unresolved_compatibility_envelope
     upgraded = create_database_engine(database_url)
     with upgraded.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
         snapshot_binding = (
             connection.execute(
@@ -1219,7 +1217,7 @@ def test_input_registry_upgrade_preflights_stage2_evidence_before_ddl_and_can_re
     assert INPUT_REGISTRY_TABLES <= set(inspect(retried).get_table_names())
     with retried.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
     retried.dispose()
 
@@ -1933,7 +1931,7 @@ def test_qc_metric_migration_upgrades_current_main_without_changing_existing_row
             == 0
         )
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
     upgraded.dispose()
 
@@ -1987,7 +1985,7 @@ def test_validated_snapshot_migration_upgrades_current_main_without_changing_run
             == 0
         )
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
     upgraded.dispose()
 
@@ -2032,7 +2030,7 @@ def test_run_history_index_migration_preserves_rows_and_supports_all_query_shape
     with upgraded.connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM runs")) == 1
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
         plans = {
             "ix_runs_created_run_id": (
@@ -2364,7 +2362,7 @@ def test_v030_supported_prior_schema_upgrade_preserves_complete_product_record(
     upgraded = create_database_engine(database_url)
     with upgraded.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
         run = (
             connection.execute(
@@ -2881,7 +2879,7 @@ def test_registered_result_migration_preserves_m1_bindings_and_audit(tmp_path):
     upgraded = create_database_engine(database_url)
     with upgraded.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "20261126_40"
+            "20261209_41"
         )
         assert connection.scalar(text("SELECT count(*) FROM registered_results")) == 0
         assert (

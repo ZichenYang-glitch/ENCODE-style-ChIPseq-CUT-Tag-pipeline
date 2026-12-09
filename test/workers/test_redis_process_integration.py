@@ -32,6 +32,7 @@ from encode_pipeline.workers.settings import (
 from .conftest import (
     cleanup_reference_profile_fixture,
     create_planned_run,
+    runner_wrapper_bin,
     worker_settings,
 )
 from .process_helpers import run_burst_worker, terminate_rq_worker
@@ -52,8 +53,7 @@ TEST_REDIS_URL_ENV = "ENCODE_PIPELINE_TEST_REDIS_URL"
 
 def _create_fake_snakemake(tmp_path: Path) -> Path:
     """Return a deterministic executable for the worker-boundary test."""
-    executable_dir = tmp_path / "test-bin"
-    executable_dir.mkdir()
+    executable_dir = runner_wrapper_bin(tmp_path / "test-runner")
     snakemake = executable_dir / "snakemake"
     snakemake.write_text(
         "#!/bin/sh\n"
@@ -73,8 +73,7 @@ def _create_fake_snakemake(tmp_path: Path) -> Path:
 
 def _create_timeout_snakemake(tmp_path: Path) -> Path:
     """Return an executable that can only finish through ProcessRunner timeout."""
-    executable_dir = tmp_path / "timeout-test-bin"
-    executable_dir.mkdir()
+    executable_dir = runner_wrapper_bin(tmp_path / "timeout-test-runner")
     snakemake = executable_dir / "snakemake"
     snakemake.write_text("#!/bin/sh\nsleep 60\n", encoding="utf-8")
     snakemake.chmod(0o755)

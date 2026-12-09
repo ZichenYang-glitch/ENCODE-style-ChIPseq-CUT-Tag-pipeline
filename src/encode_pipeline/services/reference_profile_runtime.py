@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Protocol, cast
 
 from encode_pipeline.platform.adapters import (
-    ReferenceProfileBindingAdapter,
+    declares_reference_binding,
     WorkflowAdapter,
     WorkflowCapabilities,
     WorkflowInputs,
@@ -20,6 +21,7 @@ from encode_pipeline.platform.reference_profiles import (
     ResolvedReferenceProfile,
     build_reference_profile_revision_binding,
 )
+from encode_pipeline.platform.registry import normalize_adapter
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.services.private_reference_profiles import (
     PrivateReferenceProfileConfig,
@@ -200,7 +202,7 @@ class ReferenceProfileBindingService:
     def _adapter_for(self, workflow_id: str) -> _ReferenceBindingAdapter:
         adapter = self._adapter_provider(workflow_id)
         if (
-            adapter is None
+            not declares_reference_binding(adapter)
             or not callable(getattr(adapter, "verify_reference_profile_binding", None))
             or not callable(getattr(adapter, "bind_reference_profile", None))
         ):
@@ -237,7 +239,7 @@ class ReferenceProfileRuntimeResolver:
             adapter = self._registry.get(workflow_id)
         except (KeyError, ValueError):
             return _failure("REFERENCE_PROFILE_UNAVAILABLE")
-        reference_capable = isinstance(adapter, ReferenceProfileBindingAdapter)
+        reference_capable = declares_reference_binding(adapter)
         if evidence is None:
             if reference_capable:
                 return _failure("REFERENCE_PROFILE_REQUIRED")
@@ -285,6 +287,12 @@ def _call_bind(
         return _failure("REFERENCE_PROFILE_BINDING_INVALID")
     if result.is_success and not isinstance(result.value, BoundWorkflowReference):
         return _failure("REFERENCE_PROFILE_BINDING_INVALID")
+    if result.is_success and callable(getattr(result.value.adapter, "describe", None)):
+        try:
+            bound = normalize_adapter(result.value.adapter)
+            return Result.success(replace(result.value, adapter=bound), result.issues)
+        except Exception:
+            return _failure("REFERENCE_PROFILE_BINDING_INVALID")
     return result
 
 

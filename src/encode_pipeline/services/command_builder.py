@@ -140,7 +140,7 @@ class CommandBuilder:
         assert resolved_adapter.value is not None
         adapter = resolved_adapter.value
 
-        trusted = self._registry.uses_encode_execution_fallback(registered_adapter)
+        trusted = self._registry.trusts_command_adapter(registered_adapter)
         same_contract = (
             type(adapter) is type(registered_adapter)
             and adapter.metadata == registered_adapter.metadata

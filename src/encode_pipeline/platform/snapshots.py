@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 from encode_pipeline.platform.adapters import WorkflowInputs
-from encode_pipeline.platform.builds import WorkflowBuildIdentity
+from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.runs import RunRecord
 
 
@@ -155,6 +155,14 @@ class ValidatedInputSnapshot:
             raise ValueError("workflow build identity does not match workflow_id")
         if identity.adapter_version != self.adapter_version:
             raise ValueError("workflow build identity does not match adapter_version")
+
+        if (
+            identity.scheme == IDENTITY_SCHEME
+            and identity.authoring_schema_version != self.schema_version
+        ):
+            raise ValueError(
+                "workflow build identity does not match validated authoring schema"
+            )
 
         if self.payload_digest_scheme != PAYLOAD_DIGEST_SCHEME:
             raise ValueError("payload digest scheme is unsupported")

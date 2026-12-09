@@ -122,6 +122,10 @@ class QcArtifactAdapter(ArtifactAdapter):
 
 
 class ReferenceArtifactAdapter(ArtifactAdapter):
+    capabilities = WorkflowCapabilities(
+        (*ArtifactAdapter.capabilities.supports, "reference_binding")
+    )
+
     def verify_reference_profile_binding(self, _payload):
         return Result.failure(())
 
@@ -507,7 +511,9 @@ def test_adapter_failure_is_sanitized_and_keeps_succeeded(tmp_path):
 
 def test_unsupported_capability_fails_without_adapter_call(tmp_path):
     adapter = ArtifactAdapter()
-    adapter.capabilities = WorkflowCapabilities(supports=())
+    adapter.capabilities = WorkflowCapabilities(
+        supports=("validation", "workspace_plan", "command")
+    )
     service, run_service, _workspace, _provider = _service(tmp_path, adapter)
 
     result = service.extract("run-1")

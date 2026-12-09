@@ -248,7 +248,7 @@ def test_upgrade_preserves_both_historical_manifests(archive_case, early_layout)
     upgrade_database(url)
     with sessions() as db:
         assert (
-            db.scalar(text("SELECT version_num FROM alembic_version")) == "20261126_40"
+            db.scalar(text("SELECT version_num FROM alembic_version")) == "20261209_41"
         )
         assert (
             set(

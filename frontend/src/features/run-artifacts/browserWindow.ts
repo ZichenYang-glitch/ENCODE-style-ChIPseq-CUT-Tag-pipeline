@@ -3,7 +3,7 @@
  * name or WashU scaffold is only a navigation list. It does not prove the
  * reference files are the same build.
  *
- * Scaffold names mirror encode_pipeline.adapters.browser.scaffolds.
+ * Scaffold names mirror encode_pipeline.services.browser_scaffolds.
  */
 
 const SCAFFOLDS: Record<string, string> = {

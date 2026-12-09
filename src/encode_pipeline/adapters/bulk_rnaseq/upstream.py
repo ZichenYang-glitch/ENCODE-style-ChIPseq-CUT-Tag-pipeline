@@ -8,6 +8,11 @@ from importlib import resources
 import json
 from typing import Any
 
+from helixweave.sdk.upstream import (
+    DANGEROUS_RUNTIME_PARAMETERS as DANGEROUS_RUNTIME_PARAMETERS,
+    project_advanced_properties,
+)
+
 
 NFCORE_RNASEQ_RELEASE = "3.26.0"
 NFCORE_RNASEQ_COMMIT = "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4"
@@ -182,42 +187,6 @@ RAW_ARGUMENT_NATIVE_PARAMETERS = frozenset(
     }
 )
 
-# Nextflow controls are not nf-core params, so the upstream schema cannot name
-# them. Keeping an explicit deny set gives callers a stable failure class.
-DANGEROUS_RUNTIME_PARAMETERS = frozenset(
-    {
-        "-c",
-        "-resume",
-        "cache",
-        "cli_args",
-        "command",
-        "config",
-        "config_file",
-        "dag",
-        "executor",
-        "groovy_config",
-        "launchDir",
-        "launch_dir",
-        "nextflow_args",
-        "params_file",
-        "plugin",
-        "plugins",
-        "profile",
-        "raw_config",
-        "report",
-        "resume",
-        "shell",
-        "timeline",
-        "tower",
-        "trace",
-        "wave",
-        "with_tower",
-        "workDir",
-        "work_dir",
-        "workdir",
-    }
-)
-
 # These native values are emitted by normalization but cannot be authored on
 # either user surface. They fix the Standard product route for later runtime
 # and artifact contracts.
@@ -351,11 +320,9 @@ def upstream_parameter_properties() -> dict[str, dict[str, Any]]:
 
 def projected_advanced_properties() -> dict[str, dict[str, Any]]:
     """Return UI-safe projections of the exact allowlisted property schemas."""
-    upstream = upstream_parameter_properties()
-    return {
-        name: _strip_upstream_annotations(upstream[name])
-        for name in sorted(ADVANCED_NATIVE_PARAMETERS)
-    }
+    return project_advanced_properties(
+        upstream_parameter_properties(), ADVANCED_NATIVE_PARAMETERS
+    )
 
 
 def _load_json_contract(
@@ -374,28 +341,6 @@ def _load_json_contract(
     if not isinstance(value, dict):
         raise RuntimeError("Pinned nf-core/rnaseq contract is not an object.")
     return value
-
-
-def _strip_upstream_annotations(value: Any) -> Any:
-    if isinstance(value, dict):
-        omitted = {
-            "default",
-            "errorMessage",
-            "exists",
-            "fa_icon",
-            "help_text",
-            "hidden",
-            "mimetype",
-            "schema",
-        }
-        return {
-            key: _strip_upstream_annotations(item)
-            for key, item in value.items()
-            if key not in omitted
-        }
-    if isinstance(value, list):
-        return [_strip_upstream_annotations(item) for item in value]
-    return deepcopy(value)
 
 
 KNOWN_UPSTREAM_PARAMETERS = frozenset(upstream_parameter_properties())

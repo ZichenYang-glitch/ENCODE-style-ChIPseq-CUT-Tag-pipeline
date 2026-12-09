@@ -62,7 +62,7 @@ from encode_pipeline.services.run_submission import (
 from encode_pipeline.services.validated_inputs import (
     ValidatedInputService,
     ValidatedRunCreationService,
-    ValidatedSnapshotStaleError,
+    ValidatedSnapshotDataInvalidError,
 )
 from encode_pipeline.services.validation import ValidationService
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
@@ -191,11 +191,21 @@ def test_default_registry_results_stay_unconfigured_without_runtime():
     # Authoring-only composition: execution-owned capabilities, and the optional
     # QC protocol they gate, arrive only with an admitted runtime.
     assert not isinstance(adapter, QcSummaryExtractingAdapter)
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "reference_binding",
+        "validation",
+        "input_authoring",
+        "track_describe",
+    )
     descriptor = WorkflowInfoService(registry).get_descriptor(WORKFLOW).value
     assert descriptor.availability.execution == "not_configured"
     assert descriptor.availability.reason_code == "WORKFLOW_EXECUTION_NOT_CONFIGURED"
-    assert descriptor.capabilities.supports == ("validation", "input_authoring")
+    assert descriptor.capabilities.supports == (
+        "reference_binding",
+        "validation",
+        "input_authoring",
+        "track_describe",
+    )
     assert (
         descriptor.upstream_identity.revision
         == "de6cc732fa00b408551b9f4272933640c08447f1"
@@ -224,13 +234,18 @@ def test_results_runtime_can_open_while_h3_base_and_invalid_runtime_stay_closed(
         ready.capabilities.supports
     )
     # Runtime admission cannot manufacture a per-run reference/input binding.
-    assert loaded.capture_build_identity().is_failure
+    assert loaded.capture_build_identity().is_success
     for adapter in (case["adapter"], case["bound"]):
         descriptor = (
             WorkflowInfoService(_registry(adapter)).get_descriptor(WORKFLOW).value
         )
         assert descriptor.availability.execution == "not_configured"
-        assert descriptor.capabilities.supports == ("validation", "input_authoring")
+        assert descriptor.capabilities.supports == (
+            "reference_binding",
+            "validation",
+            "input_authoring",
+            "track_describe",
+        )
         assert (
             WorkflowBuildIdentityProvider(_registry(adapter))
             .capture_executable(WORKFLOW)
@@ -364,11 +379,14 @@ def test_live_identity_drift_invalidates_frozen_binding_and_plan(
             lambda: {**original_source(), "adapter_version": "0.0.0"},
         )
     else:
-        runtime = replace(case["runtime"], python_sha256="0" * 64)
+        runtime = replace(case["runtime"], python_version="changed-version")
         adapter = HiTracPreprocessAdapter(
             runtime=runtime, binding=replace(adapter._binding, runtime=runtime)
         )
-    assert adapter.capture_build_identity().is_failure
+    if kind in {"input", "reference"}:
+        assert original.value.matches(adapter.capture_build_identity().value)
+    else:
+        assert adapter.capture_build_identity().is_failure
     assert adapter.plan_workspace(case["inputs"], workspace).is_failure
     assert adapter.build_command(plan.value, workspace).is_failure
 
@@ -504,9 +522,7 @@ def test_private_snapshot_preserves_original_payload_and_exact_reference_on_repl
 ):
     case, snapshot, repository, binder, creation = qualification_snapshot
     assert snapshot.to_workflow_inputs().to_dict() == case["inputs"].to_dict()
-    assert (
-        snapshot.workflow_build_identity.scheme == "sha256-hitrac-execution-binding-v1"
-    )
+    assert snapshot.workflow_build_identity.scheme == "helixweave-identity-v1"
     evidence = repository.get_validated_reference_binding(snapshot.snapshot_id)
     first_bound = binder.resolve_evidence(
         evidence, snapshot.to_workflow_inputs(), require_enabled=True
@@ -534,18 +550,34 @@ def test_private_snapshot_preserves_original_payload_and_exact_reference_on_repl
     assert case["adapter"].execution_availability().execution == "not_configured"
 
 
-def test_private_snapshot_refuses_new_valid_input_bytes_after_validation(
-    qualification_snapshot,
-):
-    case, snapshot, repository, _, creation = qualification_snapshot
-    _write_fastq(Path(case["inputs"].samples[0]["fastq_1"]), 1, sequence="TGCA")
-    with pytest.raises(ValidatedSnapshotStaleError):
+def test_two_hitrac_samples_share_the_admitted_build(bound_case):
+    case = bound_case
+    identities = []
+    for row in case["inputs"].samples:
+        bound = case["adapter"].bind_reference_profile(
+            WorkflowInputs(config={}, samples=[row]), case["payload"]
+        )
+        assert bound.is_success
+        captured = bound.value.adapter.capture_build_identity()
+        assert captured.is_success
+        identities.append(captured.value)
+    assert identities[0].matches(identities[1])
+    assert identities[0].digest is None
+
+
+def test_private_snapshot_rejects_canonical_sample_tampering(qualification_snapshot):
+    _, snapshot, repository, _, creation = qualification_snapshot
+    stored = repository._validated_input_snapshots[snapshot.snapshot_id]
+    payload = json.loads(stored.canonical_payload)
+    payload["samples"][0]["fastq_1"] += ".changed"
+    object.__setattr__(
+        stored,
+        "canonical_payload",
+        json.dumps(payload, sort_keys=True, separators=(",", ":")),
+    )
+    with pytest.raises(ValidatedSnapshotDataInvalidError):
         creation.create_run(WORKFLOW, snapshot.snapshot_id)
     assert repository.list_runs() == ()
-    assert (
-        repository.get_validated_input_snapshot(snapshot.snapshot_id).consumed_run_id
-        is None
-    )
 
 
 @pytest.mark.parametrize(

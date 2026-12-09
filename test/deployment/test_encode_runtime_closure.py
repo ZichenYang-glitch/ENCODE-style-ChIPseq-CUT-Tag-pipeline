@@ -1,6 +1,6 @@
 """Executable contracts for the exported ENCODE scientific runtime bundle.
 
-The real ``WorkflowBuildIdentityProvider.source_manifest()`` is the only input
+The real ``EncodeReleaseArchive.source_manifest()`` is the only input
 to the exported tree.  Scripts and the Snakefile dry-run use a process whose
 ``sys.path`` does not include the host checkout, so an editable HelixWeave
 install cannot mask a missing runtime module.
@@ -27,7 +27,7 @@ from encode_pipeline.qc.contract import (
 )
 from encode_pipeline.qc.policy import parse_analysis_policy_bytes
 from encode_pipeline.services.defaults import create_default_workflow_registry
-from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
+from encode_pipeline.deployment.encode_release_archive import EncodeReleaseArchive
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -79,7 +79,7 @@ NRF_HEADER = (
 
 
 def _source_manifest() -> tuple[tuple[str, bytes], ...]:
-    return WorkflowBuildIdentityProvider(
+    return EncodeReleaseArchive(
         create_default_workflow_registry(environ={}),
         project_root=REPO_ROOT,
     ).source_manifest()

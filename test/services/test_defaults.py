@@ -27,7 +27,11 @@ from encode_pipeline.services.validation import ValidationService
 
 from encode_pipeline.services.defaults import (
     create_default_agent_service,
+    create_default_artifact_extraction_service,
+    create_default_managed_container_cleaner,
+    create_default_qc_summary_indexing_service,
     create_default_validation_service,
+    create_default_workflow_build_identity_provider,
     create_default_workflow_registry,
     create_default_process_runner,
 )
@@ -75,6 +79,8 @@ def test_default_registry_resolves_encode_adapter():
     adapter = registry.get(WORKFLOW_ID)
 
     assert isinstance(adapter, EncodeStyleWorkflowAdapter)
+    assert registry.trusts_command_adapter(adapter)
+    assert adapter.execution_availability().execution == "available"
 
 
 def test_default_registry_resolves_authoring_only_bulk_adapter_without_runtime():
@@ -83,7 +89,12 @@ def test_default_registry_resolves_authoring_only_bulk_adapter_without_runtime()
     adapter = registry.get(BULK_WORKFLOW_ID)
 
     assert isinstance(adapter, BulkRnaSeqWorkflowAdapter)
-    assert adapter.capabilities.supports == ("validation", "input_authoring")
+    assert adapter.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+        "track_describe",
+    )
     availability = adapter.execution_availability()
     assert availability.execution == "not_configured"
     assert availability.reason_code == "WORKFLOW_EXECUTION_NOT_CONFIGURED"
@@ -284,6 +295,59 @@ def test_create_default_local_run_driver_returns_instance():
     assert driver.__class__.__name__ == "LocalRunDriver"
 
 
+def test_container_cleaner_requires_worker_settings():
+    with pytest.raises(ValueError, match="settings must be WorkerSettings"):
+        create_default_managed_container_cleaner(None)
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ("settings", "settings must be WorkerSettings"),
+        ("registry", "registry must be WorkflowRegistry"),
+        ("managed_container_cleaner", "managed_container_cleaner is invalid"),
+    ],
+)
+def test_process_runner_rejects_invalid_dependencies(tmp_path, field, message):
+    dependencies = dict(
+        registry=WorkflowRegistry(),
+        settings=WorkerSettings(
+            database_url=f"sqlite:///{tmp_path / 'worker.db'}",
+            redis_url="redis://localhost:6379/0",
+            queue_name="tests",
+            workspace_root=tmp_path,
+        ),
+    )
+    dependencies[field] = object()
+    with pytest.raises(ValueError, match=message):
+        create_default_process_runner(**dependencies)
+
+
+def test_default_indexers_consult_the_supplied_run_service(tmp_path):
+    registry = create_default_workflow_registry(environ={})
+    runs = RunService(registry=registry)
+    record = runs.create_run(WORKFLOW_ID, WorkflowInputs(config={}))
+    dependencies = dict(
+        run_service=runs,
+        registry=registry,
+        workspace_root=tmp_path,
+        build_identity_provider=create_default_workflow_build_identity_provider(
+            registry
+        ),
+    )
+    extraction = create_default_artifact_extraction_service(**dependencies)
+    indexing = create_default_qc_summary_indexing_service(**dependencies)
+
+    assert (
+        extraction.extract(record.run_id).issues[0].context["reason_code"]
+        == "ARTIFACT_EXTRACTION_RUN_NOT_SUCCEEDED"
+    )
+    assert (
+        indexing.index(record.run_id, ()).issues[0].context["reason_code"]
+        == "QC_INDEXING_RUN_NOT_SUCCEEDED"
+    )
+
+
 def test_default_process_runner_allows_only_bundled_engine_without_bulk_runtime(
     tmp_path,
 ):
@@ -352,7 +416,7 @@ def test_default_process_runner_uses_exact_admitted_bulk_server_coordinates(
             encode_adapter,
             BulkRnaSeqResultsWorkflowAdapter(execution=binding),
         ],
-        legacy_execution_fallbacks=(encode_adapter,),
+        trusted_command_adapters=(encode_adapter,),
     )
     settings = WorkerSettings(
         database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
@@ -407,7 +471,7 @@ def test_default_process_runner_disables_bulk_when_cleaner_cannot_bind(
     encode_adapter = EncodeStyleWorkflowAdapter()
     registry = WorkflowRegistry(
         [encode_adapter, adapter],
-        legacy_execution_fallbacks=(encode_adapter,),
+        trusted_command_adapters=(encode_adapter,),
     )
     settings = WorkerSettings(
         database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
@@ -470,3 +534,16 @@ def _run_python(code: str) -> subprocess.CompletedProcess[str]:
         text=True,
         env=env,
     )
+
+
+def test_external_only_runner_uses_only_deployment_executables(tmp_path):
+    from encode_pipeline.workers.settings import load_worker_settings
+
+    executable = str(tmp_path / "tool")
+    settings = load_worker_settings({"HELIXWEAVE_ALLOWED_EXECUTABLES": executable})
+    runner = create_default_process_runner(
+        registry=WorkflowRegistry(), settings=settings
+    )
+    assert runner._allowed_executables == (executable,)
+    with pytest.raises(ValueError, match="absolute paths"):
+        load_worker_settings({"HELIXWEAVE_ALLOWED_EXECUTABLES": "plugin-tool"})

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from encode_pipeline.platform.adapters import (
-    ReferenceProfileBindingAdapter,
+    declares_reference_binding,
     WorkflowAdapter,
     WorkflowInputs,
 )
@@ -114,7 +114,15 @@ class RunSubmissionService:
                 record=current,
             )
         if current.status in {RunStatus.PLANNED, RunStatus.QUEUED}:
-            persisted_identity = self._run_service.get_workflow_build_identity(run_id)
+            try:
+                persisted_identity = self._run_service.get_workflow_build_identity(
+                    run_id
+                )
+            except (ValueError, TypeError):
+                raise RunWorkflowBuildChangedError(
+                    "Stored workflow identity is invalid.",
+                    record=current,
+                ) from None
             if persisted_identity is None:
                 raise RunBuildIdentityMissingError(
                     "Run must be preflighted with a durable workflow build identity.",
@@ -139,7 +147,7 @@ class RunSubmissionService:
                     record=current,
                 )
             resolved_adapter: WorkflowAdapter = adapter
-            reference_capable = isinstance(adapter, ReferenceProfileBindingAdapter)
+            reference_capable = declares_reference_binding(adapter)
             if reference_capable and self._reference_profile_resolver is None:
                 raise RunExecutionUnavailableError(
                     "Workflow reference execution is unavailable.",
@@ -188,7 +196,11 @@ class RunSubmissionService:
                     "Workflow execution is unavailable.",
                     record=current,
                 )
-            if not persisted_identity.matches(current_identity.value):
+            if not persisted_identity.matches(
+                current_identity.value
+            ) or not self._run_service.snapshot_matches_run(
+                current, persisted_identity
+            ):
                 raise RunWorkflowBuildChangedError(
                     "Workflow build changed after preflight.",
                     record=current,

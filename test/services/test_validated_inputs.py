@@ -705,7 +705,7 @@ def test_encode_validation_requires_exact_reference_before_snapshot(
     adapter = EncodeStyleWorkflowAdapter()
     registry = WorkflowRegistry(
         [adapter],
-        legacy_execution_fallbacks=(adapter,),
+        trusted_command_adapters=(adapter,),
     )
     repository = InMemoryRunRepository()
     identity = WorkflowBuildIdentity(

@@ -1,16 +1,16 @@
 """WashU descriptions distinguish scaled IDR score from consensus support."""
 
-from encode_pipeline.adapters.browser.catalog import describe_browser_artifact
-
-
-WORKFLOW = "encode-style-chipseq-cuttag-atac-mnase"
+from encode_pipeline.adapters.encode_tracks import describe
+from helixweave.sdk.tracks import TrackArtifact
 
 
 def _describe(output_type, name):
-    return describe_browser_artifact(
-        workflow_id=WORKFLOW,
-        output_type=output_type,
-        name=name,
+    return describe(
+        TrackArtifact(
+            artifact_id="test",
+            output_type=output_type,
+            name=name,
+        )
     )
 
 
@@ -29,7 +29,7 @@ def test_idr_peaks_expose_rank_including_chipseq_finals():
     ):
         described = _describe(output_type, name)
         assert described is not None
-        assert described.wash_u_type == "bed"
+        assert described.format == "bed"
         assert described.role == "interval"
         assert described.score_meaning == "idr_scaled_score"
         assert "scaled IDR score" in described.detail
@@ -57,7 +57,7 @@ def test_consensus_peaks_expose_biorep_support_including_new_finals():
     ):
         described = _describe(output_type, name)
         assert described is not None
-        assert described.wash_u_type == "bed"
+        assert described.format == "bed"
         assert described.score_meaning == "consensus_biorep_support"
         assert "biological-replicate support" in described.detail
         assert described.label == "Consensus peaks"

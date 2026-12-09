@@ -97,8 +97,8 @@ historical-manifest-file: b3862eeec44cedc890ae11e61297e99452f494a095c1bbc656dd9c
 
 当前分支的资格文件及其记录摘要如下。
 
-current-qualification-file: 629f6e27583d7f3f3f581e1331108df652274703627bdf0b8d1e87d6f7f26dc5
-current-record-sha256: 84ed6bd36eda1df527d3d41cfa8c5ef990d72dc859e1f553952c9e69e850398c
+current-qualification-file: 930b53191edc56e96b7bcf3ef1f103f41ab04c0359ba2102cb1b63daa9c157c4
+current-record-sha256: 243872c7d5162712a9d3cfc719612aac877f45df844d3e083701ed1cb3676d52
 
 历史科学证据没有在当前软件身份上重跑。
 

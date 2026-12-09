@@ -1764,6 +1764,42 @@ def test_candidate_launcher_only_forwards_api_secrets() -> None:
     assert '"PYTHONDONTWRITEBYTECODE": "1"' in content
 
 
+@pytest.mark.parametrize("command", ["api", "worker"])
+def test_managed_service_applies_plugin_environment(command, monkeypatch):
+    from encode_pipeline.services.defaults import create_default_workflow_registry
+    from encode_pipeline.workers.settings import load_worker_settings
+
+    template = Path(runtime_module.__file__).parent / "templates" / "helixweave-service"
+    environment = runpy.run_path(str(template))["_environment"]
+    policy = {
+        "HELIXWEAVE_ALLOWED_ADAPTERS": "helixweave",
+        "HELIXWEAVE_ALLOWED_ENTRY_POINTS": "03-hitrac",
+        "HELIXWEAVE_ALLOWED_WORKFLOWS": "hitrac-preprocess",
+        "HELIXWEAVE_ALLOWED_EXECUTABLES": "/opt/example/bin/tool",
+    }
+    for key, value in policy.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("HELIXWEAVE_ALLOWED_UNKNOWN", "unrelated")
+    selected = environment(command)
+    assert all(selected[key] == value for key, value in policy.items())
+    assert "HELIXWEAVE_ALLOWED_UNKNOWN" not in selected
+    assert policy.keys().isdisjoint(environment("operator-action"))
+
+    registry = create_default_workflow_registry(environ=selected)
+    assert [item.workflow_id for item in registry.list_metadata()] == [
+        "hitrac-preprocess"
+    ]
+    assert load_worker_settings(selected).allowed_executables == (
+        Path(policy["HELIXWEAVE_ALLOWED_EXECUTABLES"]),
+    )
+
+    monkeypatch.setenv("HELIXWEAVE_ALLOWED_ADAPTERS", "")
+    assert (
+        create_default_workflow_registry(environ=environment(command)).list_metadata()
+        == ()
+    )
+
+
 def test_candidate_launcher_forwards_bulk_local_resource_limits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -20,7 +20,7 @@
    - 硬编码 `RESULTS_VISIBILITY_WORKFLOW_ID`（L28）和 `EXPECTED_WORKFLOW_IDS = ("encode-style-chipseq-cuttag-atac-mnase", "bulk-rnaseq", "hitrac-preprocess")`（L46–50），以及 `LOCKED_PYTHON_VERSION = (3, 12)` 与 `LOCKED_SNAKEMAKE_VERSION = (8, 30, 0)`（L31–32、L298–323）。
 4. **Authoring 服务导入适配器私有模块（`src/encode_pipeline/services/authoring.py`）**：
    - 模块顶层直接导入 `encode_pipeline.adapters.authoring_read_plan.normalize_read_plan`（L13），且 `_projection_callable`（L1546–1567）在适配器未实现 `AuthoringFieldProjectingAdapter`（L1555）时回退动态导入 `<adapter_package>.authoring.project_authoring_fields`（L1558–1567）。
-5. **Browser 轨道目录硬编码工作流与前端类型（`src/encode_pipeline/adapters/browser/catalog.py`）**：
+5. **Browser 轨道目录硬编码工作流与前端类型（[基线轨道目录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/0c4d817b6aa59e9054da3600c8a8d2ccee900548/src/encode_pipeline/adapters/browser/catalog.py)）**：
    - 硬编码 `_HITRAC_WORKFLOW = "hitrac-preprocess"`、`_ENCODE_WORKFLOW = "encode-style-chipseq-cuttag-atac-mnase"`（L8–9）及多组工作流专属 `output_type` 集合（L10–59）；`BrowserArtifactDescription`（L63–74）携带前端专用字段 `wash_u_type`（并向 `src/encode_pipeline/api/browser_models.py:69`、`src/encode_pipeline/services/browser_tracks.py:473,537`、`src/encode_pipeline/services/archive_sealing.py:329` 透传）。
 6. **跨层源码树 SHA-256 自锁（`src/encode_pipeline/adapters/bulk_rnaseq/execution_identity.py` 与 `src/encode_pipeline/adapters/hitrac_preprocess/qualification.py`）**：
    - `execution_identity.py` 的 `EXECUTION_IMPLEMENTATION_PATHS`（L79–194）与 `verify_execution_implementation`（L313–367）跨 `adapters/bulk_rnaseq/`、`adapters/hitrac_preprocess/`、`platform/`、`persistence/`（含 12 份 Alembic 迁移）、`services/`、`api/`、`workers/` 对 119 个文件实施字节级 SHA-256 锁（对应 `src/encode_pipeline/contracts/nfcore_rnaseq/default-execution-qualification-1.1.0.json`）。
@@ -98,6 +98,8 @@ src/
 | **结果与轨道组（Results）** | `artifact_extract`、`qc_summary_extract`、`track_describe` | `extract_artifacts(inputs, workspace)`、`extract_qc(inputs, sources)`（基线名 `extract_qc_metrics` + `qc_source_output_types`）、`track_descriptors(artifacts)` | 提取逻辑产物候选与基于受审 `QcSourceDocument` 的 QC 指标（SDK 统一导出 `extract_qc`，兼容期垫片转发旧 `extract_qc_metrics` + `qc_source_output_types`）；`track_descriptors` 返回工作流中立轨道描述（替代 `adapters/browser/catalog.py` 硬编码与 `wash_u_type`） |
 | **参考绑定组（Reference Binding）** | `reference_binding` | `verify_reference_profile_binding(payload)`、`bind_reference_profile(inputs, payload)` | 校验部署私有参考资源并返回无路径泄露的绑定身份与进程内绑定（对齐现行 `ReferenceProfileBindingAdapter`） |
 | **Authoring 投影组（Authoring）** | `input_authoring`、`workflow_sample_plan` | `project_authoring_fields(...)`、`normalize_sample_plans(plans)`（基线名 `normalize_workflow_sample_plans`） | 向 Authoring 会话提供字段投影与样本计划规范化（对齐 `AuthoringFieldProjectingAdapter` / `WorkflowSamplePlanAdapter`；兼容垫片保留旧名 `normalize_workflow_sample_plans`，消除 `services/authoring.py:13` 与 L1546–1567 私有导入） |
+| **托管输入绑定** | `managed_input_binding` | `ManagedInputBindingAdapter.declare_input_uses(inputs, validated)`、`locate_managed_input_path(inputs, *, key, occurrence)` | 前者返回 `Result[AdapterInputUseContract]`，按顺序声明 `InputUseDeclaration`。后者给出该坐标在校验中使用的文件路径。宿主将所选文件修订与该路径绑定，持有并复核 FD 后签发快照。 |
+| **托管输入校验** | `managed_input_validation` | `ManagedInputUseValidatingAdapter.validate_managed_input_uses(inputs, binding)` | 插件可独立声明此能力，在宿主复核目录记录和文件内容后校验 `InputUseBindingEnvelope` 中各用途及其成员的科学语义。 |
 | **DAG 预览组（DAG Preview）** | `dag_preview` | `preview_dag(inputs)` | 返回工作流中立 `DagPreview`；仅当显式声明时调用 |
 
 ### 3.3 上游 Schema 安全投影与危险参数封锁模式

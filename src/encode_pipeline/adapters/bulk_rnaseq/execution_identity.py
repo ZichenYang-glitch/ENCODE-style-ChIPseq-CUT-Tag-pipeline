@@ -24,11 +24,11 @@ from encode_pipeline.adapters.bulk_rnaseq.resource_closure import (
 from encode_pipeline.platform.results import Issue, Result
 
 
-EXECUTION_PERSISTENCE_CONTRACT_FILE = "execution-persistence-contract-1.4.0.json"
+EXECUTION_PERSISTENCE_CONTRACT_FILE = "execution-persistence-contract-1.5.0.json"
 EXECUTION_PERSISTENCE_CONTRACT_PATH = (
     f"src/encode_pipeline/contracts/nfcore_rnaseq/{EXECUTION_PERSISTENCE_CONTRACT_FILE}"
 )
-EXECUTION_PERSISTENCE_CONTRACT_SCHEMA_VERSION = "1.4.0"
+EXECUTION_PERSISTENCE_CONTRACT_SCHEMA_VERSION = "1.5.0"
 EXECUTION_PERSISTENCE_CONTRACT_ID = "bulk-rnaseq-execution-persistence"
 
 EXECUTION_PERSISTENCE_REQUIRED_REVISIONS = (
@@ -44,6 +44,7 @@ EXECUTION_PERSISTENCE_REQUIRED_REVISIONS = (
     "20260803_11",
     "20260807_12",
     "20260809_13",
+    "20261209_41",
 )
 EXECUTION_PERSISTENCE_CAPABILITIES = (
     "sqlite.run-aggregate/v1",
@@ -55,6 +56,7 @@ EXECUTION_PERSISTENCE_CAPABILITIES = (
     "sqlite.reference-profile-revision-binding/v1",
     "sqlite.artifact-publication/v1",
     "sqlite.run-recovery-administration/v1",
+    "sqlite.structured-build-identity/v1",
 )
 
 _MAXIMUM_CONTRACT_BYTES = 8 * 1024 * 1024

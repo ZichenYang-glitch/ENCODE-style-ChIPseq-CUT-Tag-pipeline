@@ -115,14 +115,14 @@ def _prepared_runtime(tmp_path: Path, monkeypatch) -> _PreparedRuntime:
         def source_manifest(self):
             return source_manifest
 
-        def capture(self, _workflow_id):
+        def capture_release_bundle(self, _workflow_id):
             return SimpleNamespace(
                 is_failure=False,
                 value=SimpleNamespace(digest="e" * 64, adapter_version="1.0.0"),
             )
 
-    monkeypatch.setattr(builder_module, "WorkflowBuildIdentityProvider", Provider)
-    monkeypatch.setattr(native_module, "WorkflowBuildIdentityProvider", Provider)
+    monkeypatch.setattr(builder_module, "EncodeReleaseArchive", Provider)
+    monkeypatch.setattr(native_module, "EncodeReleaseArchive", Provider)
     bundle = tmp_path / "encode-runtime.tar"
     manifest = build_encode_runtime_bundle(project, micromamba, cache, bundle)
     layout = DeploymentLayout.isolated(tmp_path / "host")

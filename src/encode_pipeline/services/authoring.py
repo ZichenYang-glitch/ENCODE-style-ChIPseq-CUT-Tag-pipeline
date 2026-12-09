@@ -5,12 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-import importlib
 from pathlib import Path
 import re
 from typing import Any
 
-from encode_pipeline.adapters.authoring_read_plan import normalize_read_plan
+from encode_pipeline.platform.authoring_read_plan import normalize_read_plan
 from encode_pipeline.persistence.authoring import (
     AuthoringSessionRecord,
     AuthoringTurnRecord,
@@ -19,7 +18,7 @@ from encode_pipeline.persistence.authoring import (
     decode_authoring_cursor,
     decode_receipt_cursor,
 )
-from encode_pipeline.platform.adapters import WorkflowInputs
+from encode_pipeline.platform.adapters import WorkflowInputs, supports_capability
 from encode_pipeline.platform.authoring import (
     ADMISSION_FAILED,
     AUTH_SESSION_ENDED,
@@ -1544,27 +1543,12 @@ class AuthoringService:
 
 
 def _projection_callable(adapter: object) -> Callable[..., Any] | None:
-    """Resolve a suggestion projector without editing a sealed adapter file.
-
-    A method on the adapter wins. Otherwise the adapter package may export
-    ``project_authoring_fields`` from its ``authoring`` module. A subclass
-    defined in another module of that package, including the Hi-TrAC results
-    adapter, uses the same export.
-    """
-
+    """Return the projection supplied by an authoring-capable workflow."""
+    if not supports_capability(adapter, "input_authoring"):
+        return None
     if isinstance(adapter, AuthoringFieldProjectingAdapter):
-        method = getattr(adapter, "project_authoring_fields", None)
-        return method if callable(method) else None
-    module_name = type(adapter).__module__
-    package_name, separator, _leaf = module_name.rpartition(".")
-    if separator == "" or package_name == "":
-        return None
-    try:
-        module = importlib.import_module(package_name + ".authoring")
-    except Exception:
-        return None
-    function = getattr(module, "project_authoring_fields", None)
-    return function if callable(function) else None
+        return adapter.project_authoring_fields
+    return None
 
 
 def _capability(
@@ -1601,6 +1585,8 @@ class _PlanRejected(Exception):
 def _sample_plan_adapter(adapter: object) -> WorkflowSamplePlanAdapter | None:
     """Return the registry adapter when it opts in to explicit sample plans."""
 
+    if not supports_capability(adapter, "workflow_sample_plan"):
+        return None
     if not isinstance(adapter, WorkflowSamplePlanAdapter):
         return None
     if adapter.supports_workflow_sample_plan() is not True:

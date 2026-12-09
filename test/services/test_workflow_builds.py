@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 
+import pytest
+
+from encode_pipeline.deployment.encode_release_archive import EncodeReleaseArchive
 from encode_pipeline.platform.adapters import (
     CommandSpec,
     WorkflowAvailability,
@@ -29,7 +33,9 @@ class _IdentityAdapter:
         version="2.0.0",
         engines=("opaque-engine",),
     )
-    capabilities = WorkflowCapabilities(supports=("validation",))
+    capabilities = WorkflowCapabilities(
+        supports=("validation", "workspace_plan", "command")
+    )
 
     def __init__(self, callback):
         self._callback = callback
@@ -43,6 +49,9 @@ class _IdentityAdapter:
         return Result.success(CommandSpec(argv=("unused",)))
 
     def extract_artifacts(self, inputs, workspace): ...
+
+    def execution_availability(self):
+        return WorkflowAvailability()
 
     def capture_build_identity(self):
         return self._callback()
@@ -138,10 +147,10 @@ def _project(root: Path, *, marker: str = "same") -> Path:
 
 
 def _capture(root: Path):
-    return WorkflowBuildIdentityProvider(
+    return EncodeReleaseArchive(
         create_default_workflow_registry(),
         project_root=root,
-    ).capture(WORKFLOW_ID)
+    ).capture_release_bundle(WORKFLOW_ID)
 
 
 def test_build_identity_delegates_to_adapter_without_reading_project_root(tmp_path):
@@ -156,6 +165,84 @@ def test_build_identity_delegates_to_adapter_without_reading_project_root(tmp_pa
 
     assert result.is_success
     assert result.value is identity
+
+
+def test_build_provider_requires_registry_and_absolute_root():
+    with pytest.raises(ValueError, match="registry must be a WorkflowRegistry"):
+        WorkflowBuildIdentityProvider(None)
+    with pytest.raises(ValueError, match="project_root must be an absolute"):
+        WorkflowBuildIdentityProvider(WorkflowRegistry(), project_root=Path("relative"))
+
+
+def test_missing_workflow_identity_has_operation_specific_errors():
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry())
+    lookup = provider.capture("missing")
+    admission = provider.capture_executable("missing")
+    assert (
+        lookup.is_failure
+        and lookup.issues[0].code == "WORKFLOW_BUILD_WORKFLOW_NOT_FOUND"
+    )
+    assert (
+        admission.is_failure
+        and admission.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"workflow_id": "missing"},
+        {"version": "2.1.0"},
+        {"engines": ("different",)},
+    ],
+)
+def test_resolved_build_requires_matching_registration(change):
+    registered = _IdentityAdapter(pytest.fail)
+    bound = _IdentityAdapter(pytest.fail)
+    bound.metadata = replace(registered.metadata, **change)
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([registered]))
+
+    result = provider.capture_resolved_executable(bound)
+    assert (
+        result.is_failure
+        and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
+
+
+def test_resolved_build_rechecks_execution_availability():
+    registered = _AvailabilityIdentityAdapter(pytest.fail, execution="available")
+    bound = _AvailabilityIdentityAdapter(pytest.fail, execution="unavailable")
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([registered]))
+    result = provider.capture_resolved_executable(bound)
+    assert (
+        result.is_failure
+        and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
+
+
+def test_resolved_build_requires_adapter_and_identity_protocols():
+    registered = _IdentityAdapter(pytest.fail)
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([registered]))
+    bound = _SnakemakeAdapterWithoutIdentity()
+    bound.metadata = registered.metadata
+    bound.capabilities = registered.capabilities
+    bound.execution_availability = registered.execution_availability
+    for candidate in (object(), bound):
+        result = provider.capture_resolved_executable(candidate)
+        assert (
+            result.is_failure
+            and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+        )
+
+
+def test_successful_capture_with_malformed_identity_is_refused():
+    adapter = _IdentityAdapter(lambda: Result.success({"digest": "invalid"}))
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry([adapter]))
+    result = provider.capture_executable(adapter.metadata.workflow_id)
+    assert (
+        result.is_failure
+        and result.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
+    )
 
 
 def test_executable_adapter_identity_requires_current_execution_availability(
@@ -295,7 +382,8 @@ def test_encode_runtime_build_digest_matches_release_golden(tmp_path, monkeypatc
     inventory = tmp_path / "artifact-inventory.yaml"
     inventory.write_bytes(b"artifacts: []\n")
     monkeypatch.setattr(
-        "encode_pipeline.services.workflow_builds.catalog_resource", lambda: inventory
+        "encode_pipeline.deployment.encode_release_archive.catalog_resource",
+        lambda: inventory,
     )
     result = _capture(_project(tmp_path / "project"))
 
@@ -309,7 +397,7 @@ def test_encode_runtime_build_digest_matches_release_golden(tmp_path, monkeypatc
 def test_source_manifest_includes_the_shared_qc_runtime_closure(tmp_path):
     root = _project(tmp_path / "project")
     manifest = dict(
-        WorkflowBuildIdentityProvider(
+        EncodeReleaseArchive(
             create_default_workflow_registry(),
             project_root=root,
         ).source_manifest()
@@ -387,7 +475,8 @@ def test_build_digest_changes_when_packaged_artifact_inventory_changes(
     inventory = tmp_path / "artifact-inventory.yaml"
     inventory.write_bytes(b"artifacts: []\n")
     monkeypatch.setattr(
-        "encode_pipeline.services.workflow_builds.catalog_resource", lambda: inventory
+        "encode_pipeline.deployment.encode_release_archive.catalog_resource",
+        lambda: inventory,
     )
     before = _capture(root)
     inventory.write_text(

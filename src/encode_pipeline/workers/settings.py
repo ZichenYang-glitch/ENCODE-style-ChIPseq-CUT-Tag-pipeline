@@ -32,6 +32,8 @@ ENCODE_RUNTIME_ROOT_ENV = "HELIXWEAVE_ENCODE_RUNTIME_ROOT"
 ENCODE_RUNNER_ROOT_ENV = "HELIXWEAVE_ENCODE_RUNNER_ROOT"
 ENCODE_CONDA_PREFIX_ENV = "HELIXWEAVE_ENCODE_CONDA_PREFIX"
 
+ALLOWED_EXECUTABLES_ENV = "HELIXWEAVE_ALLOWED_EXECUTABLES"
+
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
 DEFAULT_REDIS_CONNECT_TIMEOUT_SECONDS = 2.0
 DEFAULT_REDIS_API_READ_TIMEOUT_SECONDS = 5.0
@@ -64,7 +66,21 @@ class WorkerSettings:
     )
     archive_root: Path | None = field(default=None, repr=False)
 
+    allowed_executables: tuple[Path, ...] = field(default=(), repr=False)
+
     def __post_init__(self) -> None:
+        if not isinstance(self.allowed_executables, tuple):
+            raise ValueError("allowed_executables must be a tuple")
+        for path in self.allowed_executables:
+            if (
+                not isinstance(path, Path)
+                or not path.is_absolute()
+                or ".." in path.parts
+            ):
+                raise ValueError(
+                    "allowed_executables requires canonical absolute paths"
+                )
+            _absolute_path(path, "allowed_executables")
         database_url = resolve_database_url(self.database_url)
         redis_url = _non_empty(self.redis_url, "redis_url")
         try:
@@ -221,6 +237,11 @@ def load_worker_settings(
         redis_url=source.get(REDIS_URL_ENV, DEFAULT_REDIS_URL),
         queue_name=source.get(QUEUE_NAME_ENV, DEFAULT_QUEUE_NAME),
         workspace_root=workspace_root,
+        allowed_executables=tuple(
+            Path(value)
+            for value in source.get(ALLOWED_EXECUTABLES_ENV, "").split(os.pathsep)
+            if value
+        ),
         storage_pool_config=(
             None
             if source.get(STORAGE_POOL_CONFIG_ENV) is None

@@ -80,9 +80,9 @@ from encode_pipeline.deployment.platform_runtime import (
     collect_platform_runtime_closure,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.services.workflow_builds import (
+from encode_pipeline.deployment.encode_release_archive import (
     ENCODE_INVENTORY_MANIFEST_PATH,
-    WorkflowBuildIdentityProvider,
+    EncodeReleaseArchive,
 )
 
 
@@ -242,10 +242,10 @@ def build_encode_runtime_bundle(
         adapter = EncodeStyleWorkflowAdapter()
         registry = WorkflowRegistry(
             adapters=(adapter,),
-            legacy_execution_fallbacks=(adapter,),
+            trusted_command_adapters=(adapter,),
         )
-        provider = WorkflowBuildIdentityProvider(registry, project_root=root)
-        captured = provider.capture(adapter.metadata.workflow_id)
+        provider = EncodeReleaseArchive(registry, project_root=root)
+        captured = provider.capture_release_bundle(adapter.metadata.workflow_id)
         source_manifest = provider.source_manifest()
     except Exception:
         raise fail(

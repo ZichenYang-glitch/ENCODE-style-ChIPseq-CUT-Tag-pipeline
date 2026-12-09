@@ -100,9 +100,13 @@ def test_metadata_and_capabilities_match_minimal_contract():
         "workspace_plan",
         "command",
         "input_authoring",
+        "reference_binding",
+        "workflow_sample_plan",
+        "managed_input_binding",
         "input_bundle_import",
         "artifact_extract",
         "qc_summary_extract",
+        "track_describe",
     )
 
 
@@ -1610,3 +1614,69 @@ def test_cross_correlation_artifact_uses_canonical_type_and_resolved_namespace(
         assert details[0].metadata["analysis_branch"] == (
             "analysis_filtered" if mode == "analysis" else "raw"
         )
+
+
+def test_build_identity_reads_the_selected_runner_version(tmp_path, monkeypatch):
+    from encode_pipeline.adapters.encode_execution import EncodeExecutionBinding
+    from encode_runner_fixture import write_runner_prefix
+
+    source = tmp_path / "source"
+    initializer = source / "src/encode_pipeline/__init__.py"
+    initializer.parent.mkdir(parents=True)
+    initializer.write_text('__version__ = "2.7.1"\n')
+    locks = source / "workflow/envs"
+    locks.mkdir(parents=True)
+    (source / "workflow/Snakefile").touch()
+    if (SRC_ROOT.parent / ".git").exists():
+        # The temporary source uses the real checkout's read-only Git metadata.
+        git_dir = subprocess.check_output(
+            ["git", "rev-parse", "--absolute-git-dir"], cwd=SRC_ROOT, text=True
+        ).strip()
+        (source / ".git").write_text(f"gitdir: {git_dir}\n")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "unrelated"))
+    executable = tmp_path / "runner/bin/snakemake"
+    binding = EncodeExecutionBinding(
+        project_root=source,
+        snakemake_executable=executable,
+        conda_prefix=tmp_path / "conda",
+    )
+    adapter = EncodeStyleWorkflowAdapter(execution=binding)
+    assert adapter.capture_build_identity().is_failure
+    assert adapter.execution_availability().execution == "unavailable"
+    captured = []
+    for version in ("8.30.0", "8.31.0"):
+        lock = (
+            "# platform: linux-64\n@EXPLICIT\n"
+            f"https://conda.anaconda.org/bioconda/noarch/snakemake-minimal-{version}-0.conda#{'a' * 32}\n"
+        ).encode()
+        (locks / "runner.lock").write_bytes(lock)
+        prefix = tmp_path / version
+        write_runner_prefix(prefix, lock)
+        runner = executable.parents[1]
+        runner.unlink(missing_ok=True)
+        runner.symlink_to(prefix, target_is_directory=True)
+        assert adapter.execution_availability().execution == "available"
+        identity = adapter.capture_build_identity().value
+        assert identity.upstream_release == "2.7.1"
+        assert identity.engine_version == version
+        assert identity.digest is None
+        captured.append(identity)
+    assert not captured[0].matches(captured[1])
+    if (source / ".git").exists():
+        assert (
+            captured[0].upstream_commit
+            == subprocess.check_output(
+                ["git", "--git-dir", git_dir, "rev-parse", "HEAD"], text=True
+            ).strip()
+        )
+    # Two published lock files can describe the same set of package archives.
+    (locks / "other.lock").write_bytes(b"# separately published\n" + lock)
+    assert adapter.capture_build_identity().is_failure
+    history = prefix / "conda-meta/history"
+    history.write_text("# cmd: conda create --file workflow/envs/runner.lock\n")
+    assert captured[-1].matches(adapter.capture_build_identity().value)
+    history.write_text("# cmd: conda create --file workflow/envs/other.lock\n")
+    assert not captured[-1].matches(adapter.capture_build_identity().value)
+    # An engine record on its own cannot admit a prefix which differs from its lock.
+    (prefix / "conda-meta/snakemake-minimal-8.31.0-0.json").write_text("{}")
+    assert adapter.capture_build_identity().is_failure

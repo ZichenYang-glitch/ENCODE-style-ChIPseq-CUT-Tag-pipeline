@@ -1,75 +1,59 @@
-# Workflow Adapter Conformance
+# Workflow adapter conformance
 
-The adapter conformance suite is the release-time contract gate for workflow
-adapters. It complements runtime platform validation; it does not make adapter
-filesystem output trusted.
-
-## Use the suite
-
-Install the project development dependencies so JSON Schema 2020-12 validation
-is available, then create one adapter-owned test fixture:
+External adapters import their contract types from `helixweave.sdk`. A
+validation-only adapter implements `describe()`, `schema()`, and
+`validate(inputs)`. Set `sdk_api_version` in the descriptor returned by
+`describe()` to the version the plugin implements (for example, `"1.0.0"`).
+The registry calls `schema()` during admission. A release test can exercise
+the public contract with two input fixtures.
 
 ```python
-from encode_pipeline.testing import (
-    AdapterConformanceCase,
-    verify_adapter_conformance,
-)
+from helixweave.testing import AdapterConformanceCase, verify_adapter_conformance
 
 
-def test_adapter_conformance(adapter_case: AdapterConformanceCase) -> None:
-    verify_adapter_conformance(adapter_case)
+def test_adapter_contract(adapter, valid_inputs, invalid_inputs):
+    verify_adapter_conformance(
+        AdapterConformanceCase(adapter, valid_inputs, invalid_inputs)
+    )
 ```
 
-`AdapterConformanceCase` requires:
+Declare optional operations in `WorkflowCapabilities.supports`. Supply an
+absent absolute `planning_workspace` for execution planning, an adapter-prepared
+`artifact_workspace` for artifact extraction, and vetted `qc_sources` for QC
+extraction. The plugin owns scientific interpretation. The platform checks
+workspace containment, binds files, and persists accepted results.
 
-- the adapter instance;
-- valid and invalid `WorkflowInputs`;
-- a fresh absolute path for pure workspace planning;
-- an adapter-prepared absolute artifact workspace;
-- any platform-vetted `QcSourceDocument` fixtures.
+## Install and admit a plugin
 
-The fixture owns scientific input and output meaning. The shared runner owns
-only workflow-neutral contract checks.
+Register a zero-argument factory or an adapter instance in the plugin's
+distribution metadata.
 
-Adapter-controlled descriptors, methods, and schema serialization are invoked
-through a bounded diagnostic boundary. Failures expose only the contract
-coordinate and do not chain the adapter's original exception into a traceback.
+```toml
+[project.entry-points."helixweave.adapters"]
+example = "example_adapter:make_adapter"
+```
 
-## Capability rules
+Set `HELIXWEAVE_ALLOWED_ADAPTERS` to a comma-separated list of installed
+distribution names. Include `helixweave` to enable the bundled workflows.
+The default list contains only `helixweave`. Names use PEP 503 normalization.
+Deployments can also restrict entry point names before import with
+`HELIXWEAVE_ALLOWED_ENTRY_POINTS` and declared workflow IDs after import with
+`HELIXWEAVE_ALLOWED_WORKFLOWS`. Each registry requires unique workflow IDs
+and a compatible SDK major version.
 
-The current platform vocabulary is:
+For external execution, configure `HELIXWEAVE_ALLOWED_EXECUTABLES` on the
+worker with absolute executable paths separated by the OS path separator.
+Execution requires a current build identity matching the admitted distribution
+name and version. Include the selected Conda lock identifier or native
+container image digest in that identity. For a single image, set
+`container_digest` to `sha256:` followed by 64 lowercase hex digits, optionally
+prefixed by the image name and `@`. For multiple images, each entry in
+`container_images` takes the same form and may start with `process=` to identify
+its consumer. All supplied image coordinates must be digest-pinned, including
+when the identity also records a Conda lock. Set the matching plugin policies
+in both managed service environments.
 
-- `validation`
-- `dag_preview`
-- `workspace_plan`
-- `command`
-- `input_authoring`
-- `artifact_extract`
-- `qc_summary_extract`
-
-Names are exact, unique lowercase tokens. Unknown names fail adapter
-construction rather than appearing as inert API promises.
-
-For a declared callable capability, the adapter must return a successful
-`Result` containing the corresponding platform value type. For an undeclared
-base-protocol capability, the method must return a structured failure. The QC
-capability is optional at the protocol level, so its declaration and
-`QcSummaryExtractingAdapter` implementation must agree.
-
-All adapters exposed through the current authoring platform declare
-`input_authoring` and return a fresh, stable, valid JSON Schema 2020-12 contract.
-
-## What the suite proves
-
-The suite checks metadata, schema, validation, DAG preview, workspace planning,
-command construction, artifact candidates, QC candidates, and capability
-truthfulness. A test-only minimal adapter proves that the registry,
-workflow-info, validation, workspace-planning, artifact-indexing, and
-QC-indexing services do not require an ENCODE workflow-ID branch.
-
-Artifact and QC platform services still enforce lifecycle state, build
-identity, path containment, regular-file and size rules, candidate types, and
-atomic persistence. Conformance never bypasses those runtime checks.
+The complete public contract is in the [Adapter SDK v1 specification](../architecture/adapter-sdk-v1-spec.md).
 
 ## Bundled workflow support
 
@@ -84,36 +68,3 @@ upstream identity, authoring capabilities, and a path-free execution state.
 An absent or rejected bulk runtime is `not_configured` or `unavailable`; it is
 never reported as runnable. API create/start and the worker recheck the same
 server-owned authority, so a UI button is not the security boundary.
-
-## Current deployment limit
-
-On the **pre-SDK baseline (`0c4d817b`)**, `encode_pipeline.testing` enforces the
-rules in the three sections above (`Use the suite`, `Capability rules`, and
-`What the suite proves`): `AdapterConformanceCase` requires `planning_workspace`
-and `artifact_workspace`, undeclared base-protocol methods must exist and return
-structured failures, exposed authoring adapters declare `input_authoring`, and the
-suite exercises DAG preview, workspace planning, command construction, artifact
-extraction, and QC extraction. The local `CommandBuilder` and
-`WorkflowBuildIdentityProvider` remain composed for this repository's bundled
-ENCODE Snakemake source, so that baseline conformance seam does not admit an
-arbitrary external package into the durable worker.
-
-Starting in **M1 Stage 2** (via the planned `helixweave.testing` facade),
-[Adapter SDK v1 spec](../architecture/adapter-sdk-v1-spec.md) supersedes those
-baseline conformance requirements:
-
-- Only `describe()`, `schema()`, and `validate()` are mandatory;
-- Capabilities are grouped and dispatched by explicit declaration in
-  `WorkflowCapabilities.supports` — undeclared capabilities (including
-  `workspace_plan`, `command`, `artifact_extract`, `qc_summary_extract`,
-  `dag_preview`, and `input_authoring`) are never invoked and **do not require
-  failure stubs or unused workspace/artifact fixtures**;
-- `AdapterConformanceSuite` checks only the 3 mandatory members plus whichever
-  optional capability groups the adapter explicitly declares;
-- Dynamic discovery uses Python standard
-  `importlib.metadata.entry_points(group="helixweave.adapters")` with a
-  package-name-first deployment allowlist, SDK major-version check, and
-  fail-closed duplicate/load-failure handling (superseding the deferred status
-  in the earlier
-  [selection decision](../architecture/bulk-rnaseq-adapter-decision.md)). Do not
-  add a custom module scanner.

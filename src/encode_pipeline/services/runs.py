@@ -61,6 +61,7 @@ from encode_pipeline.services.run_security_audit import (
     build_run_action_event,
 )
 from encode_pipeline.platform.snapshots import (
+    canonical_workflow_inputs_json,
     ValidatedInputSnapshot,
     ValidatedSnapshotRunCreation,
 )
@@ -188,6 +189,10 @@ class RunService:
             )
             return record
 
+    def snapshot_for_consumption(self, snapshot_id: str) -> ValidatedInputSnapshot:
+        with self._lock:
+            return self._repository.snapshot_for_consumption(snapshot_id)
+
     def get_validated_input_snapshot(
         self,
         snapshot_id: str,
@@ -221,7 +226,7 @@ class RunService:
             if requested_by_user_id is not None:
                 requested_by_user_id = validate_user_id(requested_by_user_id)
             adapter = self._registry.get(workflow_id)
-            snapshot = self._repository.get_validated_input_snapshot(snapshot_id)
+            snapshot = self._repository.snapshot_for_consumption(snapshot_id)
             inputs = snapshot.to_workflow_inputs()
             run_id = self._id_factory()
             record = RunRecord(
@@ -823,6 +828,27 @@ class RunService:
                 issue=issue,
             ),
         )
+
+    def snapshot_matches_run(
+        self, record: RunRecord, identity: WorkflowBuildIdentity
+    ) -> bool:
+        """Verify validated build, canonical payload and independent reference evidence."""
+        with self._lock:
+            try:
+                snapshot = self._repository.snapshot_for_run(record.run_id)
+                if snapshot is None:
+                    return True  # Runs created directly have no validated snapshot.
+                return (
+                    snapshot.workflow_build_identity.matches(identity)
+                    and snapshot.canonical_payload
+                    == canonical_workflow_inputs_json(WorkflowInputs(**record.inputs))
+                    and self._repository.get_validated_reference_binding(
+                        snapshot.snapshot_id
+                    )
+                    == self._repository.get_run_reference_binding(record.run_id)
+                )
+            except (KeyError, TypeError, ValueError):
+                return False
 
     def get_workflow_build_identity(
         self,

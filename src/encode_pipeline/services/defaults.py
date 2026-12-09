@@ -41,24 +41,17 @@ def create_default_workflow_registry(
     environ: Mapping[str, str] | None = None,
 ) -> WorkflowRegistry:
     """Return bundled adapters using package data, also for explicit project roots."""
-    from encode_pipeline.adapters import EncodeStyleWorkflowAdapter
-    from encode_pipeline.adapters.bulk_rnaseq.deployment import (
-        load_default_bulk_rnaseq_adapter,
+    from encode_pipeline.platform.discovery import (
+        bundled_worker_policy,
+        discover_registry,
     )
 
-    from encode_pipeline.adapters.hitrac_preprocess.deployment import (
-        load_default_hitrac_adapter,
-    )
-
-    encode_adapter = EncodeStyleWorkflowAdapter()
-    return WorkflowRegistry(
-        adapters=[
-            encode_adapter,
-            load_default_bulk_rnaseq_adapter(environ),
-            load_default_hitrac_adapter(environ),
-        ],
-        legacy_execution_fallbacks=(encode_adapter,),
-    )
+    registry = discover_registry(environ=environ)
+    if project_root is not None:
+        bundled_worker_policy().configure_command_builder(
+            registry, project_root=project_root
+        )
+    return registry
 
 
 def create_default_validation_service(
@@ -101,10 +94,7 @@ def create_default_process_runner(
     passthrough_exceptions: tuple[type[BaseException], ...] = (),
 ) -> ProcessRunner:
     """Build one local runner from admitted server-owned adapter bindings."""
-    from encode_pipeline.adapters.bulk_rnaseq.deployment import (
-        disable_local_execution,
-        local_execution_configuration,
-    )
+    from encode_pipeline.platform.discovery import bundled_worker_policy
     from encode_pipeline.services.managed_containers import ManagedContainerCleaner
     from encode_pipeline.services.process_runner import ProcessRunner
     from encode_pipeline.workers.settings import WorkerSettings
@@ -118,47 +108,15 @@ def create_default_process_runner(
     ):
         raise ValueError("managed_container_cleaner is invalid")
 
-    configurations = []
-    for metadata in registry.list_metadata():
-        adapter = registry.get(metadata.workflow_id)
-        configuration = local_execution_configuration(adapter)
-        if configuration is None:
-            continue
-        if (
-            settings.managed_docker_executable != configuration.docker_executable
-            or settings.managed_docker_socket != configuration.docker_socket
-        ):
-            raise ValueError("managed Docker settings do not match adapter binding")
-        configurations.append((adapter, configuration))
-
     cleaner = managed_container_cleaner
     if cleaner is None:
         try:
             cleaner = create_default_managed_container_cleaner(settings)
         except (OSError, ValueError):
             cleaner = None
-    if configurations and cleaner is None:
-        for adapter, _configuration in configurations:
-            disable_local_execution(adapter)
-        configurations = []
-    from encode_pipeline.adapters.hitrac_preprocess.deployment import (
-        local_execution_executable as hitrac_executable,
+    allowed_executables = bundled_worker_policy().allowed_executables(
+        registry, settings, cleaner
     )
-
-    hitrac_executables = []
-    for metadata in registry.list_metadata():
-        executable = hitrac_executable(registry.get(metadata.workflow_id))
-        if executable is not None:
-            hitrac_executables.append(executable)
-    allowed_executables = [
-        (
-            str(settings.encode_runner_root / "bin" / "snakemake")
-            if settings.encode_runner_root is not None
-            else "snakemake"
-        ),
-        *(str(configuration.executable) for _, configuration in configurations),
-        *hitrac_executables,
-    ]
     return ProcessRunner(
         allowed_executables=tuple(dict.fromkeys(allowed_executables)),
         timeout_seconds=settings.job_timeout_seconds,
@@ -176,7 +134,7 @@ def create_default_workflow_build_identity_provider(
     from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 
     if registry is None:
-        registry = create_default_workflow_registry()
+        registry = create_default_workflow_registry(project_root=project_root)
     return WorkflowBuildIdentityProvider(registry, project_root=project_root)
 
 
@@ -414,11 +372,11 @@ def create_default_command_builder(
             Omitted callers use the bundled project root.
     """
     from encode_pipeline.services.command_builder import CommandBuilder
-    from encode_pipeline.adapters.encode import configure_encode_execution
+    from encode_pipeline.platform.discovery import bundled_worker_policy
 
     if registry is None:
         registry = create_default_workflow_registry()
-    configure_encode_execution(
+    bundled_worker_policy().configure_command_builder(
         registry,
         project_root=project_root,
         snakemake_executable=snakemake_executable,

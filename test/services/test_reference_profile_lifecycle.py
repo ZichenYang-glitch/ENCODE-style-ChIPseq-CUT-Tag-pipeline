@@ -11,6 +11,7 @@ import pytest
 
 from encode_pipeline.persistence import open_run_persistence
 from encode_pipeline.platform.adapters import (
+    AdapterDescriptor,
     CommandSpec,
     DagPreview,
     WorkflowAvailability,
@@ -21,6 +22,7 @@ from encode_pipeline.platform.adapters import (
     WorkspacePlan,
 )
 from encode_pipeline.platform.builds import WorkflowBuildIdentity
+from encode_pipeline.platform.data_registry import ProjectSampleSelection
 from encode_pipeline.platform.execution import RunExecutionAssignment
 from encode_pipeline.platform.reference_profiles import (
     AdapterReferenceBindingIdentity,
@@ -75,7 +77,7 @@ class _ReferenceCapableAdapter:
         version="1.0.0",
     )
     capabilities = WorkflowCapabilities(
-        supports=("validation", "workspace_plan", "command")
+        supports=("validation", "workspace_plan", "command", "reference_binding")
     )
 
     def __init__(
@@ -277,6 +279,72 @@ class _LifecycleHarness:
             assembly="GRCh38",
             config_key=config_key,
         )
+
+
+@pytest.mark.parametrize("valid_descriptor", [True, False], ids=["valid", "malformed"])
+def test_selection_normalizes_sdk_adapter_returned_by_reference_binding(
+    tmp_path, valid_descriptor
+):
+    class SdkReferenceAdapter(_ReferenceCapableAdapter):
+        def describe(self):
+            if valid_descriptor:
+                return AdapterDescriptor(
+                    self.metadata, self.capabilities, sdk_api_version="1.0.0"
+                )
+            return {"private_path": PRIVATE_REFERENCE_PATH}
+
+    harness = _LifecycleHarness(tmp_path, "memory")
+    harness.adapter = SdkReferenceAdapter()
+    revision = harness.register("revision-one", "first")
+    harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
+    inputs = WorkflowInputs(config={})
+    result = harness.bindings.resolve_selection(
+        WORKFLOW_ID, revision.revision_id, inputs
+    )
+
+    if not valid_descriptor:
+        assert (
+            result.is_failure
+            and result.issues[0].code == "REFERENCE_PROFILE_BINDING_INVALID"
+        )
+        assert PRIVATE_REFERENCE_PATH not in str(result.issues)
+        return
+    assert result.is_success
+    bound = result.value.bound_reference
+    assert bound.adapter.metadata.sdk_api_version == "1.0.0"
+    assert bound.adapter.validate(bound.inputs).is_success
+    assert harness.adapter.validated_inputs == [bound.inputs]
+    assert bound.inputs.config["resolved_reference_path"] == PRIVATE_REFERENCE_PATH
+
+
+def test_bound_validator_missing_input_use_declaration_refuses_snapshot(
+    tmp_path, monkeypatch
+):
+    harness = _LifecycleHarness(tmp_path, "memory")
+    # Only the registered instance declares input uses. The run-scoped adapter
+    # returned by bind_reference_profile must independently provide the operation.
+    monkeypatch.setattr(
+        harness.adapter, "declare_input_uses", pytest.fail, raising=False
+    )
+    revision = harness.register("revision-one", "first")
+    harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
+
+    result = harness.validation.validate(
+        WORKFLOW_ID,
+        WorkflowInputs(config={}),
+        reference_profile_revision_id=revision.revision_id,
+        project_sample_selection=ProjectSampleSelection(
+            project_id="prj_" + "1" * 32, sample_revision_ids=("smpr_" + "2" * 32,)
+        ),
+    )
+
+    assert (
+        result.is_failure
+        and result.issues[0].code == "INPUT_USE_CAPABILITY_UNAVAILABLE"
+    )
+    assert result.issues[0].path == "input_selections"
+    assert len(harness.adapter.validated_inputs) == 1
+    assert harness.run_repository._validated_input_snapshots == {}
 
 
 @pytest.mark.parametrize("backend", ("memory", "sqlite"))
@@ -671,3 +739,159 @@ def test_run_creation_rechecks_complete_reference_snapshot_evidence(
         assert harness.runs.list_runs() == ()
     finally:
         harness.close()
+
+
+@pytest.mark.parametrize(
+    "stage", ["consume", "replay", "preflight", "start", "worker", "cancelled"]
+)
+@pytest.mark.parametrize(
+    "coordinate",
+    [
+        "sdk_api_version",
+        "authoring_schema_version",
+        "workspace_schema_version",
+        "persistence_capability",
+        "adapter_version",
+        "plugin_name",
+        "upstream_release",
+        "upstream_commit",
+        "engine_version",
+        "conda_lock_id",
+        "container_digest",
+        "container_images",
+        "runtime_variant",
+        "engine_runtime",
+        "revision_id",
+        "canonical_payload",
+    ],
+)
+def test_structured_identity_drift_at_admission_boundaries(
+    tmp_path, monkeypatch, stage, coordinate
+):
+    from encode_pipeline.services.preflight import LocalPreflightService
+    from encode_pipeline.services.run_submission import RunWorkflowBuildChangedError
+    from encode_pipeline.services.validated_inputs import (
+        ValidatedSnapshotDataInvalidError,
+    )
+    from encode_pipeline.workers.jobs import (
+        _initialize_execution_with_runtime,
+        WorkerExecutionError,
+    )
+
+    harness = _LifecycleHarness(tmp_path, "memory")
+    build = WorkflowBuildIdentity(
+        workflow_id=WORKFLOW_ID,
+        adapter_version="1.0.0",
+        scheme="helixweave-identity-v1",
+        digest=None,
+        captured_at=NOW,
+        logical_entrypoint="workflow",
+        sdk_api_version="1.0.0",
+        authoring_schema_version="1.0.0",
+        workspace_schema_version="1",
+        persistence_capability="sqlite/v1",
+        plugin_name="reference-plugin",
+        upstream_release="1",
+        engine_version="1",
+        conda_lock_id="reference-lock-v1",
+        container_digest="sha256:" + "aa" * 32,
+        container_images=("step=sha256:" + "bb" * 32,),
+    )
+    monkeypatch.setattr(
+        harness.builds, "capture_resolved_executable", lambda _: Result.success(build)
+    )
+    revision = harness.register("revision-one", "first")
+    harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
+    snapshot = harness.validation.validate(
+        WORKFLOW_ID,
+        WorkflowInputs(config={}),
+        reference_profile_revision_id=revision.revision_id,
+    ).value
+    assert snapshot is not None
+    tags = {"label": "same"}
+    queue_calls = []
+
+    def enqueue(assignment):
+        queue_calls.append(assignment)
+        return assignment.job_id
+
+    queue = SimpleNamespace(backend="rq", queue_name="test", enqueue_execution=enqueue)
+    submission = RunSubmissionService(
+        harness.runs,
+        queue,
+        build_identity_provider=harness.builds,
+        reference_profile_resolver=harness.resolver,
+    )
+    if stage != "consume":
+        run_id = harness.creation.create_run(
+            WORKFLOW_ID, snapshot.snapshot_id, tags=tags
+        ).record.run_id
+    if stage in {"start", "worker", "cancelled"}:
+        harness.runs.transition_run(run_id, RunStatus.VALIDATING)
+        harness.runs.complete_preflight(run_id, build)
+    if stage in {"worker", "cancelled"}:
+        submission.start_run(run_id)
+    if stage == "cancelled":
+        harness.runs.cancel_run(run_id)
+    if coordinate == "revision_id":
+        changed = harness.register("revision-two", "second")
+        harness.profiles.enable(PROFILE_ID, revision_id=changed.revision_id)
+    elif coordinate == "canonical_payload":
+        stored = harness.run_repository._validated_input_snapshots[snapshot.snapshot_id]
+        object.__setattr__(
+            stored,
+            "canonical_payload",
+            stored.canonical_payload.replace('"config":{}', '"config":{"changed":1}'),
+        )
+    else:
+        value = {
+            "container_digest": "sha256:" + "cc" * 32,
+            "container_images": ("step=sha256:" + "dd" * 32,),
+        }.get(coordinate, "changed")
+        build = replace(build, **{coordinate: value})
+
+    if stage == "consume":
+        with pytest.raises(
+            (ValidatedSnapshotStaleError, ValidatedSnapshotDataInvalidError)
+        ):
+            harness.creation.create_run(WORKFLOW_ID, snapshot.snapshot_id, tags=tags)
+        assert harness.runs.list_runs() == ()
+    elif stage == "replay":
+        result = harness.creation.create_run(
+            WORKFLOW_ID, snapshot.snapshot_id, tags=tags
+        )
+        assert not result.created and result.record.run_id == run_id
+    elif stage == "preflight":
+        preflight = LocalPreflightService(
+            harness.runs, None, None, None, harness.builds, harness.resolver
+        )
+        result = preflight.preflight(run_id)
+        assert (
+            result.is_failure and result.issues[0].code != "PREFLIGHT_UNEXPECTED_ERROR"
+        )
+        assert harness.runs.get_run(run_id).status is RunStatus.FAILED
+    elif stage == "start":
+        with pytest.raises(
+            (RunWorkflowBuildChangedError, RunExecutionUnavailableError)
+        ):
+            submission.start_run(run_id)
+        assert (
+            queue_calls == [] and harness.runs.get_execution_assignment(run_id) is None
+        )
+    else:
+        runtime = SimpleNamespace(
+            run_service=harness.runs,
+            registry=harness.registry,
+            reference_profile_resolver=harness.resolver,
+            build_identity_provider=harness.builds,
+            settings=SimpleNamespace(queue_name="test"),
+        )
+        job = SimpleNamespace(id=queue_calls[0].job_id, origin="test")
+        if stage == "cancelled":
+            assert _initialize_execution_with_runtime(runtime, job, run_id) is None
+            assert harness.runs.get_run(run_id).status is RunStatus.CANCELLED
+        else:
+            with pytest.raises(WorkerExecutionError):
+                _initialize_execution_with_runtime(runtime, job, run_id)
+            assert harness.runs.get_run(run_id).status is RunStatus.FAILED
+        assert harness.runs.get_execution_assignment(run_id).claimed_at is None

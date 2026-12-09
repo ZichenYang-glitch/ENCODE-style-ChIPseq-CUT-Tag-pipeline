@@ -64,7 +64,7 @@ from encode_pipeline.platform.artifact_publications import (
     ArtifactPublicationSummary,
     AssociatedRunSample,
 )
-from encode_pipeline.platform.builds import WorkflowBuildIdentity
+from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.data_registry import (
     LEGACY_PROJECT_ID,
     BindingMode,
@@ -153,6 +153,7 @@ from encode_pipeline.services.run_repositories import (
     _validated_qc_replacement,
     _validate_snapshot_consumption_candidate,
     _validate_snapshot_linked_run,
+    _committed_run_payload,
     canonical_decimal_text,
     decimal_from_canonical_text,
 )
@@ -362,6 +363,22 @@ class SqlAlchemyRunRepository:
             ) from exc
         return validated
 
+    def snapshot_for_consumption(self, snapshot_id: str) -> ValidatedInputSnapshot:
+        with self._session_factory() as session:
+            row = session.get(ValidatedInputSnapshotRow, snapshot_id)
+            if row is None:
+                raise KeyError(snapshot_id)
+            return _snapshot_for_consumption(session, row)
+
+    def snapshot_for_run(self, run_id: str) -> ValidatedInputSnapshot | None:
+        with self._session_factory() as session:
+            row = session.scalar(
+                select(ValidatedInputSnapshotRow).where(
+                    ValidatedInputSnapshotRow.consumed_run_id == run_id
+                )
+            )
+            return None if row is None else _validated_input_snapshot_from_row(row)
+
     def get_validated_input_snapshot(
         self,
         snapshot_id: str,
@@ -454,7 +471,7 @@ class SqlAlchemyRunRepository:
                 row = session.get(ValidatedInputSnapshotRow, snapshot_id)
                 if row is None:
                     raise KeyError(snapshot_id)
-                snapshot = _validated_input_snapshot_from_row(row)
+                snapshot = _snapshot_for_consumption(session, row)
                 snapshot_binding = _snapshot_data_binding_from_rows(
                     session,
                     snapshot_id,
@@ -2430,6 +2447,7 @@ def _workflow_build_identity_row(
         scheme=identity.scheme,
         logical_entrypoint=identity.logical_entrypoint,
         digest=identity.digest,
+        identity_fields=identity.structured_fields(),
         captured_at=identity.captured_at,
     )
 
@@ -2457,6 +2475,7 @@ def _validated_input_snapshot_row(
         build_scheme=identity.scheme,
         build_logical_entrypoint=identity.logical_entrypoint,
         build_digest=identity.digest,
+        identity_fields=identity.structured_fields(),
         build_captured_at=identity.captured_at,
         consumed_run_id=snapshot.consumed_run_id,
         consumed_at=snapshot.consumed_at,
@@ -3375,8 +3394,23 @@ def _summary_matches(
     )
 
 
+def _snapshot_for_consumption(
+    session: Session, row: ValidatedInputSnapshotRow
+) -> ValidatedInputSnapshot:
+    if row.build_scheme != IDENTITY_SCHEME or row.consumed_run_id is None:
+        return _validated_input_snapshot_from_row(row)
+    run = session.scalar(select(RunRow).where(RunRow.run_id == row.consumed_run_id))
+    if run is None:
+        raise ValueError("validated snapshot references a missing run")
+    return _validated_input_snapshot_from_row(
+        row, replay_payload=_committed_run_payload(_record_from_row(run))
+    )
+
+
 def _validated_input_snapshot_from_row(
     row: ValidatedInputSnapshotRow,
+    *,
+    replay_payload: str | None = None,
 ) -> ValidatedInputSnapshot:
     issue_codes = row.validation_issue_codes
     if not isinstance(issue_codes, list):
@@ -3387,6 +3421,7 @@ def _validated_input_snapshot_from_row(
         scheme=row.build_scheme,
         logical_entrypoint=row.build_logical_entrypoint,
         digest=row.build_digest,
+        **(row.identity_fields or {}),
         captured_at=_as_utc(row.build_captured_at),
     )
     return ValidatedInputSnapshot(
@@ -3396,7 +3431,9 @@ def _validated_input_snapshot_from_row(
         schema_version=row.schema_version,
         schema_dialect=row.schema_dialect,
         workflow_build_identity=identity,
-        canonical_payload=row.canonical_payload,
+        canonical_payload=row.canonical_payload
+        if replay_payload is None
+        else replay_payload,
         payload_digest_scheme=row.payload_digest_scheme,
         payload_digest=row.payload_digest,
         validation_outcome=row.validation_outcome,
@@ -3615,6 +3652,7 @@ def _workflow_build_identity_from_row(
         scheme=row.scheme,
         logical_entrypoint=row.logical_entrypoint,
         digest=row.digest,
+        **(row.identity_fields or {}),
         captured_at=_as_utc(row.captured_at),
     )
 

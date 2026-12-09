@@ -127,16 +127,19 @@ def resolve_workflow_availability(
 ) -> WorkflowAvailability:
     """Return current safe availability, failing closed for provider faults."""
     declares_execution = declares_workflow_execution(adapter)
-    if not isinstance(adapter, WorkflowAvailabilityProvidingAdapter):
-        if registry is not None and registry.uses_encode_execution_fallback(adapter):
-            return WorkflowAvailability()
+    if not declares_execution:
+        configured = getattr(adapter, "configured_availability", None)
+        if (
+            isinstance(configured, WorkflowAvailability)
+            and configured.execution == "unavailable"
+        ):
+            return configured
         return WorkflowAvailability(
-            execution=("unavailable" if declares_execution else "not_configured"),
-            reason_code=(
-                "WORKFLOW_EXECUTION_UNAVAILABLE"
-                if declares_execution
-                else "WORKFLOW_EXECUTION_NOT_CONFIGURED"
-            ),
+            execution="not_configured", reason_code="WORKFLOW_EXECUTION_NOT_CONFIGURED"
+        )
+    if not isinstance(adapter, WorkflowAvailabilityProvidingAdapter):
+        return WorkflowAvailability(
+            execution="unavailable", reason_code="WORKFLOW_EXECUTION_UNAVAILABLE"
         )
     try:
         availability = adapter.execution_availability()
@@ -146,11 +149,6 @@ def resolve_workflow_availability(
         return WorkflowAvailability(
             execution="unavailable",
             reason_code="WORKFLOW_EXECUTION_UNAVAILABLE",
-        )
-    if not declares_execution and availability.execution == "available":
-        return WorkflowAvailability(
-            execution="not_configured",
-            reason_code="WORKFLOW_EXECUTION_NOT_CONFIGURED",
         )
     return availability
 

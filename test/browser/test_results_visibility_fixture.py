@@ -16,6 +16,7 @@ from encode_pipeline.cli.results_visibility_fixture import (
     FIXTURE_SENTINEL_NAME,
     prepare_results_visibility_fixture,
 )
+from encode_pipeline.platform.builds import IDENTITY_SCHEME
 from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 
@@ -69,12 +70,18 @@ def test_fixture_contains_deterministic_project_and_four_inputs(tmp_path):
         FIXTURE_SENTINEL_CONTENT
     )
     provider = WorkflowBuildIdentityProvider(
-        create_default_workflow_registry(),
+        create_default_workflow_registry(project_root=project_root, environ={}),
         project_root=project_root.resolve(),
     )
-    identity = provider.capture("encode-style-chipseq-cuttag-atac-mnase")
+    identity = provider.capture(inputs.workflow_id)
     assert identity.is_success
-    assert "scripts/results_visibility_task.py" in dict(provider.source_manifest())
+    assert identity.value.scheme == IDENTITY_SCHEME
+    assert identity.value.digest is None
+    with (project_root / "scripts/results_visibility_task.py").open("ab") as helper:
+        helper.write(b"\n# local edit\n")
+    recaptured = provider.capture(inputs.workflow_id)
+    assert recaptured.is_success
+    assert identity.value.matches(recaptured.value)
 
     reader = csv.DictReader(
         io.StringIO(inputs.expected_qc_summary, newline=""),

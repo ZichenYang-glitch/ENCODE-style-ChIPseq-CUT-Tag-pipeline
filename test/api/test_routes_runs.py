@@ -432,7 +432,7 @@ def test_create_run_stale_build_identity_fails_without_run(
         lambda _adapter: Result.success(
             replace(
                 current,
-                digest="b" * 64,
+                upstream_release="changed-release",
                 captured_at=current.captured_at + timedelta(seconds=1),
             )
         ),
@@ -463,6 +463,7 @@ def test_create_run_bulk_runtime_unavailable_fails_closed_without_run(
         source.workflow_build_identity,
         workflow_id="bulk-rnaseq",
         adapter_version=bulk_adapter.metadata.version,
+        authoring_schema_version=bulk_adapter.schema().schema_version,
     )
     bulk_snapshot = replace(
         source,

@@ -260,6 +260,9 @@ def test_mapq_projection_tightens_to_the_live_schema_and_withholds_a_broken_fiel
     assert project_hitrac_authoring_fields(payload) is None
 
 
-def test_mapq_projection_stays_on_the_authoring_module():
+def test_adapter_exposes_the_mapq_authoring_projection():
     assert project_authoring_fields is project_hitrac_authoring_fields
-    assert "project_authoring_fields" not in HiTracPreprocessAdapter.__dict__
+    assert (
+        HiTracPreprocessAdapter().project_authoring_fields
+        is project_hitrac_authoring_fields
+    )

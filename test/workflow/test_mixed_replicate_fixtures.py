@@ -20,7 +20,8 @@ import pytest
 import yaml
 
 from conftest import seed_run_identity
-from encode_pipeline.adapters.browser.catalog import describe_browser_artifact
+from encode_pipeline.adapters.encode_tracks import describe
+from helixweave.sdk.tracks import TrackArtifact
 from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
 from encode_pipeline.config.scientific_policy import SCIENTIFIC_POLICY_REVISION
 from encode_pipeline.errors import ValidationError
@@ -44,8 +45,6 @@ SAMPLE_COLUMNS = (
     "biological_replicate",
     "technical_replicate",
 )
-
-WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
 
 
 def _write_synthetic_inputs(root: Path) -> dict[str, Path]:
@@ -668,13 +667,15 @@ def test_cuttag_independent_seacr_coexists_with_macs3_idr_d00_m00(
         "cuttag_seacr_consensus_final_peak",
     } <= extracted_types
     for item in extracted.value:
-        desc = describe_browser_artifact(
-            workflow_id=WORKFLOW_ID,
-            output_type=item.output_type,
-            name=Path(item.relative_path).name,
+        desc = describe(
+            TrackArtifact(
+                artifact_id="test",
+                output_type=item.output_type,
+                name=Path(item.relative_path).name,
+            )
         )
         assert desc is not None
-        assert desc.wash_u_type == "bed"
+        assert desc.format == "bed"
         assert desc.role == "interval"
 
 
@@ -849,13 +850,15 @@ def test_mixed_pipeline_assigns_each_published_final_to_its_group(
         (item.metadata["experiment_id"], item.output_type) for item in final_artifacts
     } == expected
     for item in final_artifacts:
-        desc = describe_browser_artifact(
-            workflow_id=WORKFLOW_ID,
-            output_type=item.output_type,
-            name=Path(item.relative_path).name,
+        desc = describe(
+            TrackArtifact(
+                artifact_id="test",
+                output_type=item.output_type,
+                name=Path(item.relative_path).name,
+            )
         )
         assert desc is not None and desc.available
-        assert (desc.wash_u_type, desc.role) == ("bed", "interval")
+        assert (desc.format, desc.role) == ("bed", "interval")
         assert desc.label and desc.detail and desc.score_meaning
 
 
@@ -1532,12 +1535,14 @@ def test_per_group_fallback_lightweight_real_consensus_execution(
         and item.output_type == expected_final_type
     ]
     assert len(extracted_final) == 1
-    desc = describe_browser_artifact(
-        workflow_id=WORKFLOW_ID,
-        output_type=extracted_final[0].output_type,
-        name=Path(extracted_final[0].relative_path).name,
+    desc = describe(
+        TrackArtifact(
+            artifact_id="test",
+            output_type=extracted_final[0].output_type,
+            name=Path(extracted_final[0].relative_path).name,
+        )
     )
     assert desc is not None
     assert desc.available is True
-    assert desc.wash_u_type == "bed"
+    assert desc.format == "bed"
     assert desc.role == "interval"
