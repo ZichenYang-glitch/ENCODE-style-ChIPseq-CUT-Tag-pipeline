@@ -184,7 +184,15 @@ def test_only_core_distribution_may_supply_worker_policy(monkeypatch):
         discovery.bundled_worker_policy()
 
 
-def test_external_adapter_issues_are_path_free(monkeypatch):
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/private/key", None),
+        ("config.threads", "config.threads"),
+        ("samples[3].sample_id", "samples[3].sample_id"),
+    ],
+)
+def test_external_adapter_issues_are_path_free(monkeypatch, path, expected):
     from helixweave.sdk import Issue, Result, WorkflowInputs
 
     class DiagnosticPlugin(Plugin):
@@ -196,7 +204,7 @@ def test_external_adapter_issues_are_path_free(monkeypatch):
                         "/private/source",
                         hint="/private/hint",
                         technical_message="/private/exception",
-                        path="/private/key",
+                        path=path,
                         context={"local": "/private/context"},
                     )
                 ]
@@ -206,3 +214,4 @@ def test_external_adapter_issues_are_path_free(monkeypatch):
     result = plugin.validate(WorkflowInputs({}))
     assert result.is_failure and result.issues[0].code == "INVALID_INPUT"
     assert "/private" not in str(result.issues[0].to_dict())
+    assert result.issues[0].path == expected

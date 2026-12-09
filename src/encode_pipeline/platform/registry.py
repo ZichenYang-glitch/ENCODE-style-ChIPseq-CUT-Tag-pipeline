@@ -75,6 +75,17 @@ _RESULT_METHODS = {
 }
 
 
+_INPUT_COORDINATE = re.compile(
+    r"(?:config|samples|options)(?:\.[A-Za-z_][A-Za-z0-9_-]*|\[[0-9]+\])*"
+)
+
+
+def _public_input_coordinate(path):
+    if isinstance(path, str) and len(path) <= 512 and _INPUT_COORDINATE.fullmatch(path):
+        return path
+    return None
+
+
 def _sdk_method(plugin, name, aliases, capability):
     method = _require_method(plugin, aliases, capability)
     if name not in _RESULT_METHODS:
@@ -94,6 +105,7 @@ def _sdk_method(plugin, name, aliases, capability):
                         issue.code,
                         "Workflow adapter reported an issue.",
                         severity=issue.severity,
+                        path=_public_input_coordinate(issue.path),
                         source="adapter",
                     )
                     for issue in result.issues
