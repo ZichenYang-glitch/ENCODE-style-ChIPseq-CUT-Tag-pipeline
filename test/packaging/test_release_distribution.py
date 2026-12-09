@@ -681,6 +681,9 @@ checks = run_workflow_doctor(demo.project_root, environ={})
 workflow_id = json.loads(inputs_path.read_text())["workflowId"]
 assert workflow_id in {check.workflow_id for check in checks}
 assert WorkflowBuildIdentityProvider(registry, project_root=demo.project_root).capture(workflow_id).is_success
+import os
+os.chdir(demo.project_root)
+assert WorkflowBuildIdentityProvider(registry).capture_executable(workflow_id).is_success
 metadata = registry.list_metadata()
 assert [item.workflow_id for item in metadata] == [
     "encode-style-chipseq-cuttag-atac-mnase",

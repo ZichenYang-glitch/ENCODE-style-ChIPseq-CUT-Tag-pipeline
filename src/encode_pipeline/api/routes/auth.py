@@ -171,6 +171,7 @@ def logout(
         ok=True,
         setup_required=not authentication.setup_complete(),
         authenticated=False,
+        peri_enabled=request.app.state.peri_enabled,
         principal=None,
         issues=[],
     )
@@ -197,6 +198,7 @@ def session_state(
         ok=True,
         setup_required=not setup_complete,
         authenticated=principal is not None,
+        peri_enabled=request.app.state.peri_enabled,
         principal=None if principal is None else _principal_response(principal),
         issues=[],
     )

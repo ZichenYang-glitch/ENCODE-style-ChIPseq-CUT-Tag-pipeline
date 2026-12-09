@@ -69,7 +69,7 @@ def _collect_route_endpoints(routes, prefix: str = "") -> list[tuple[str, object
 
 
 def test_expected_routes_are_registered() -> None:
-    app = create_app()
+    app = create_app(enable_peri=True)
     seed_test_authentication(app)
     paths = {path.rstrip("/") for path in _collect_route_paths(app.routes)}
     assert "/api/v1/workflows" in paths
@@ -224,7 +224,7 @@ def test_create_app_keeps_bulk_authoring_when_configured_docker_is_unavailable(
 
 
 def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
-    app = create_app()
+    app = create_app(enable_peri=True)
     seed_test_authentication(app)
     route_handlers = [
         (path.rstrip("/"), endpoint)

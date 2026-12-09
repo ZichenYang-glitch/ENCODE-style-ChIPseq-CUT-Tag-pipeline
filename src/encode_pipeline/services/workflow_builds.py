@@ -11,6 +11,7 @@ from encode_pipeline.platform.adapters import (
     WorkflowBuildIdentityProvidingAdapter,
 )
 
+from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
 from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.registry import (
     WorkflowRegistry,
@@ -31,9 +32,7 @@ class WorkflowBuildIdentityProvider:
         if not isinstance(registry, WorkflowRegistry):
             raise ValueError("registry must be a WorkflowRegistry")
         root = (
-            Path(__file__).resolve().parents[3]
-            if project_root is None
-            else project_root
+            SOURCE_CHECKOUT_ROOT or Path.cwd() if project_root is None else project_root
         )
         if not isinstance(root, Path) or not root.is_absolute():
             raise ValueError("project_root must be an absolute pathlib.Path")

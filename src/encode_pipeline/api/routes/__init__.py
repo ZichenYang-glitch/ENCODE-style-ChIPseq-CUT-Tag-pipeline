@@ -7,6 +7,9 @@ from fastapi import APIRouter, Depends
 from encode_pipeline.api.dependencies import enforce_csrf, require_principal
 from encode_pipeline.api.routes.agent import router as agent_router
 from encode_pipeline.api.routes.authoring import (
+    peri_router as authoring_peri_router,
+)
+from encode_pipeline.api.routes.authoring import (
     projects_router as authoring_projects_router,
 )
 from encode_pipeline.api.routes.authoring import router as authoring_router
@@ -32,35 +35,45 @@ from encode_pipeline.api.routes.runs import router as runs_router
 from encode_pipeline.api.routes.workflows import router as workflows_router
 
 
-api_v1_router = APIRouter()
-api_v1_router.include_router(auth_router)
-_member_dependencies = [Depends(require_principal), Depends(enforce_csrf)]
-api_v1_router.include_router(workflows_router, dependencies=_member_dependencies)
-api_v1_router.include_router(agent_router, dependencies=_member_dependencies)
-api_v1_router.include_router(
-    authoring_projects_router,
-    dependencies=_member_dependencies,
-)
-api_v1_router.include_router(authoring_router, dependencies=_member_dependencies)
-api_v1_router.include_router(peri_run_actions_router, dependencies=_member_dependencies)
-api_v1_router.include_router(runs_router, dependencies=_member_dependencies)
-api_v1_router.include_router(preflight_router, dependencies=_member_dependencies)
-api_v1_router.include_router(artifacts_router, dependencies=_member_dependencies)
-api_v1_router.include_router(
-    artifact_publications_router,
-    dependencies=_member_dependencies,
-)
-api_v1_router.include_router(qc_metrics_router, dependencies=_member_dependencies)
-api_v1_router.include_router(catalog_router, dependencies=_member_dependencies)
-api_v1_router.include_router(
-    archived_tracks_router,
-    dependencies=_member_dependencies,
-)
-api_v1_router.include_router(
-    registered_results_router,
-    dependencies=_member_dependencies,
-)
-api_v1_router.include_router(
-    result_context_router,
-    dependencies=_member_dependencies,
-)
+def build_api_v1_router(*, enable_peri: bool = False) -> APIRouter:
+    router = APIRouter()
+    router.include_router(auth_router)
+    member_dependencies = [Depends(require_principal), Depends(enforce_csrf)]
+    router.include_router(workflows_router, dependencies=member_dependencies)
+    router.include_router(
+        authoring_projects_router,
+        dependencies=member_dependencies,
+    )
+    router.include_router(authoring_router, dependencies=member_dependencies)
+    if enable_peri:
+        router.include_router(agent_router, dependencies=member_dependencies)
+        router.include_router(authoring_peri_router, dependencies=member_dependencies)
+        router.include_router(
+            peri_run_actions_router,
+            dependencies=member_dependencies,
+        )
+    router.include_router(runs_router, dependencies=member_dependencies)
+    router.include_router(preflight_router, dependencies=member_dependencies)
+    router.include_router(artifacts_router, dependencies=member_dependencies)
+    router.include_router(
+        artifact_publications_router,
+        dependencies=member_dependencies,
+    )
+    router.include_router(qc_metrics_router, dependencies=member_dependencies)
+    router.include_router(catalog_router, dependencies=member_dependencies)
+    router.include_router(
+        archived_tracks_router,
+        dependencies=member_dependencies,
+    )
+    router.include_router(
+        registered_results_router,
+        dependencies=member_dependencies,
+    )
+    router.include_router(
+        result_context_router,
+        dependencies=member_dependencies,
+    )
+    return router
+
+
+api_v1_router = build_api_v1_router()

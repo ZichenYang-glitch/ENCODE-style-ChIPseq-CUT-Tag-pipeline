@@ -55,6 +55,7 @@ _INTERNAL_ERROR = {500: {"model": ValidationResponse}}
 
 projects_router = APIRouter(prefix="/projects", tags=["authoring"])
 router = APIRouter(prefix="/agent/authoring-sessions", tags=["authoring"])
+peri_router = APIRouter(prefix="/agent/authoring-sessions", tags=["authoring"])
 
 
 def get_authoring_service(request: Request) -> AuthoringService:
@@ -254,7 +255,7 @@ def save_draft(
     )
 
 
-@router.post(
+@peri_router.post(
     "/{sid}/connection",
     response_model=AuthoringSessionResponse,
     operation_id="authoringOpenConnection",
@@ -268,7 +269,7 @@ def open_connection(
     return _session(service.open_connection(actor, sid))
 
 
-@router.delete(
+@peri_router.delete(
     "/{sid}/connection",
     response_model=AuthoringSessionResponse,
     operation_id="authoringCloseConnection",
@@ -282,7 +283,7 @@ def close_connection(
     return _session(service.close_connection(actor, sid))
 
 
-@router.post(
+@peri_router.post(
     "/{sid}/turns",
     response_model=AuthoringTurnResponse,
     operation_id="authoringCreateTurn",
@@ -305,7 +306,7 @@ def create_turn(
     )
 
 
-@router.get(
+@peri_router.get(
     "/{sid}/turns/{turn_id}",
     response_model=AuthoringTurnResponse,
     operation_id="authoringGetTurn",

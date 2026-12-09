@@ -1329,6 +1329,7 @@ class SessionStateResponse(BaseModel):
     ok: bool
     setup_required: bool
     authenticated: bool
+    peri_enabled: bool
     principal: PrincipalResponse | None
     issues: list[IssueResponse]
 
