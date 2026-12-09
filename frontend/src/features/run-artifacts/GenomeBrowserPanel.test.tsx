@@ -6,7 +6,7 @@ import GenomeBrowserPanel from './GenomeBrowserPanel';
 
 const generation = 'artifactgen-' + 'a'.repeat(64);
 const revision = 'artifactrev-' + 'b'.repeat(64);
-const root = '/api/v1/runs/run-1/browser-tracks/peaks';
+const root = '/api/v1/runs/run-1/browser-tracks/pets';
 const bytes = root + '/bytes/' + generation + '/' + revision;
 
 function openPanel(viewerUrl: string | null, generationInPage = generation) {
@@ -20,17 +20,18 @@ function openPanel(viewerUrl: string | null, generationInPage = generation) {
       return Response.json({ ok: true });
     }
     if (path !== '/api/v1/runs/run-1/browser-session') throw new Error('Unexpected request');
-    const peak = {
-      artifact_id: 'peaks', label: 'Peaks', name: 'peaks.bed', track_type: 'bed', role: 'interval',
-      source_form: 'display_derivative', revision, detail: 'Sample intervals',
+    const pet = {
+      artifact_id: 'pets', label: 'PET records', name: 'pairs.bedpe', track_type: 'bedpe', role: 'interaction',
+      source_form: 'display_derivative', revision, detail: 'Paired-end tags',
+      content_format: prepared ? 'longrange' : null,
       preparation: prepared ? 'ready' : 'needed', content_path: prepared ? bytes : null,
       index_path: prepared ? bytes + '.tbi' : null,
     };
     return Response.json({
       ok: true, run_id: 'run-1', reference: { status: 'bound', assembly_label: 'hg38' },
-      tracks: [peak,
-        { ...peak, artifact_id: 'other', label: 'Different assembly', preparation: 'reference_mismatch', content_path: bytes },
-        { ...peak, artifact_id: 'foreign', label: 'Foreign path', preparation: 'ready', content_path: 'https://elsewhere.invalid/data' },
+      tracks: [pet,
+        { ...pet, artifact_id: 'other', label: 'Different assembly', preparation: 'reference_mismatch', content_path: bytes },
+        { ...pet, artifact_id: 'foreign', label: 'Foreign path', preparation: 'ready', content_path: 'https://elsewhere.invalid/data' },
       ],
       artifact_generation: generation, unavailable: [{ artifact_id: 'matrix', name: 'Matrix', detail: 'Unsupported format' }],
     });
@@ -46,11 +47,15 @@ afterEach(() => { vi.unstubAllGlobals(); });
 it('prepares the selected revision and offers only its same-origin data and index', async () => {
   const { requests } = openPanel(null);
   const prepare = await screen.findByRole('button', { name: 'Prepare track' });
+  const row = within(prepare.closest('li')!);
+  expect(row.getByText('Source format: bedpe')).toBeVisible();
+  expect(row.queryByText(/Download format:/)).toBeNull();
   expect(screen.getByText('Preparation: reference mismatch')).toBeVisible();
   expect(screen.getByText(/Matrix · Unavailable/)).toBeVisible();
   expect(screen.queryByRole('link')).toBeNull();
   await userEvent.setup().click(prepare);
   expect(await screen.findByRole('link', { name: 'Download data' })).toHaveAttribute('href', location.origin + bytes);
+  expect(row.getByText('Download format: longrange')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Download index' })).toHaveAttribute('href', location.origin + bytes + '.tbi');
   expect(screen.getAllByRole('link')).toHaveLength(2);
   expect(requests.mock.calls.every(([url]) => String(url).startsWith('/api/v1/'))).toBe(true);

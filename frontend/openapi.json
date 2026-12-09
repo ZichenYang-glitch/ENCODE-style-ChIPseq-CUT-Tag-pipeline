@@ -12697,7 +12697,8 @@
           },
           "track_type": {
             "type": "string",
-            "title": "Track Type"
+            "title": "Track Type",
+            "description": "Source format declared by the workflow track descriptor."
           },
           "label": {
             "type": "string",
@@ -12729,6 +12730,18 @@
               }
             ],
             "title": "Content Path"
+          },
+          "content_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Format",
+            "description": "Record format of the data at content_path, after decompression if applicable."
           },
           "index_path": {
             "anyOf": [

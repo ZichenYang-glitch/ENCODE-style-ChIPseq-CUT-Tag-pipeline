@@ -445,6 +445,12 @@ def test_pet_derivative_and_signal_share_a_reference_window(
     assert len(body["reference"]["identity_sha256"]) == 64
     assert body["interaction_status"] == "available"
     assert body["unavailable"][0]["reason"] == "unsupported_contact_matrix"
+    by_id = {item["artifact_id"]: item for item in body["tracks"]}
+    assert by_id[pet.artifact_id]["track_type"] == "bedpe"
+    assert by_id[pet.artifact_id].get("content_format") is None
+    original = by_id[signal.artifact_id]
+    assert original["track_type"] == original["content_format"] == "bigwig"
+    assert client.get(original["content_path"]).content == FIXTURE.read_bytes()
     prepared = client.post(
         f"/api/v1/runs/{run_id}/browser-tracks/artifact-pet/derivative",
         json={"generation": generation, "revision": pet.revision},
@@ -453,6 +459,19 @@ def test_pet_derivative_and_signal_share_a_reference_window(
     track = prepared.json()["track"]
     assert track["kind"] == "pet_records"
     assert track["track_type"] == "bedpe"
+    assert track["content_format"] == "longrange"
+    download = client.get(track["content_path"])
+    assert download.status_code == 200
+    assert gzip.decompress(download.content).splitlines() == [
+        b"chr1\t1200\t1400\tchr1:1600-1800,1",
+        b"chr1\t1600\t1800\tchr1:1200-1400,1",
+    ]
+    catalog = client.get(f"/api/v1/runs/{run_id}/browser-session").json()
+    saved = next(
+        item for item in catalog["tracks"] if item["artifact_id"] == pet.artifact_id
+    )
+    assert saved["track_type"] == "bedpe"
+    assert saved["content_format"] == track["content_format"]
     assert track["provenance"]["pair_count"] == 1
     assert track["provenance"]["anchor_row_count"] == 2
     assert track["preparation"] == "ready"
@@ -535,6 +554,7 @@ def test_derivative_exposes_the_score_from_each_final_peak_file(
             },
         )
         assert prepared.status_code == 200, prepared.text
+        assert prepared.json()["track"]["content_format"] == "bed"
         display = client.get(prepared.json()["track"]["content_path"])
         assert display.status_code == 200
         assert gzip.decompress(display.content).split(b"\t")[4] == score.encode()

@@ -204,6 +204,7 @@ export * from './browserRegionSummaryResponseRecords';
 export * from './browserSessionResponse';
 export * from './browserSessionResponseArtifactGeneration';
 export * from './browserTrackResponse';
+export * from './browserTrackResponseContentFormat';
 export * from './browserTrackResponseContentPath';
 export * from './browserTrackResponseIndexPath';
 export * from './browserTrackResponseProvenance';

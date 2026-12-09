@@ -27,7 +27,8 @@ function TrackRow({ track, runId, generation }: {
   return (
     <li className="space-y-1 border-t border-[var(--color-border)] py-2">
       <h4 className="font-medium">{track.label}</h4>
-      <p>{track.name} · {track.track_type} · {track.role} · {track.source_form}</p>
+      <p>{track.name} · {track.role} · {track.source_form}</p>
+      <p>Source format: {track.track_type}</p>
       <p>{track.detail}</p>
       <p>Preparation: {track.preparation.replace(/_/g, ' ')}</p>
       {track.preparation === 'needed' && identityValid && (
@@ -36,6 +37,7 @@ function TrackRow({ track, runId, generation }: {
         </Button>
       )}
       {prepare.isError && <p role="alert">Track preparation failed. Refresh the track list and try again.</p>}
+      {dataUrl && track.content_format && <p>Download format: {track.content_format}</p>}
       <div className="flex gap-3 text-[var(--color-link)] underline">
         {dataUrl && <a href={dataUrl} download>Download data</a>}
         {indexUrl && <a href={indexUrl} download>Download index</a>}

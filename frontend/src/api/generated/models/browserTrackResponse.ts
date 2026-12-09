@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.4.1
  */
 import type { BrowserTrackResponseContentPath } from './browserTrackResponseContentPath';
+import type { BrowserTrackResponseContentFormat } from './browserTrackResponseContentFormat';
 import type { BrowserTrackResponseIndexPath } from './browserTrackResponseIndexPath';
 import type { BrowserTrackResponseProvenance } from './browserTrackResponseProvenance';
 
@@ -16,6 +17,7 @@ export interface BrowserTrackResponse {
   revision: string;
   role: string;
   kind: string;
+  /** Source format declared by the workflow track descriptor. */
   track_type: string;
   label: string;
   detail: string;
@@ -23,6 +25,8 @@ export interface BrowserTrackResponse {
   source_form: string;
   preparation: string;
   content_path?: BrowserTrackResponseContentPath;
+  /** Record format of the data at content_path, after decompression if applicable. */
+  content_format?: BrowserTrackResponseContentFormat;
   index_path?: BrowserTrackResponseIndexPath;
   provenance?: BrowserTrackResponseProvenance;
 }

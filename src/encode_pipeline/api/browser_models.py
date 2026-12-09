@@ -72,13 +72,19 @@ class BrowserTrackResponse(BaseModel):
     revision: str
     role: str
     kind: str
-    track_type: str
+    track_type: str = Field(
+        description="Source format declared by the workflow track descriptor."
+    )
     label: str
     detail: str
     score_meaning: str
     source_form: str
     preparation: str
     content_path: str | None = None
+    content_format: str | None = Field(
+        default=None,
+        description="Record format of the data at content_path, after decompression if applicable.",
+    )
     index_path: str | None = None
     provenance: BrowserProvenanceResponse | None = None
 

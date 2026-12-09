@@ -73,6 +73,11 @@ The default registry contains all bundled workflows. The platform contracts
 remain workflow-neutral; onboarding any additional workflow still requires an
 explicit adapter and deployment integration.
 
+In a run's track catalog, `track_type` identifies the source format. When a download
+is ready, `content_format` identifies the records served at `content_path`.
+For BEDPE paired-end tags, preparation produces BGZF-compressed `longrange` records
+and a separate tabix index.
+
 Set `HELIXWEAVE_VIEWER_URL` on the API process to enable **Open in external viewer**.
 Use a public HTTP(S) URL on a separate hostname, optionally with a path prefix.
 HelixWeave cookies are host-wide, so a viewer on the same hostname (including a
