@@ -620,6 +620,8 @@ export * from './validationRequestSamplesAnyOfItem';
 export * from './validationResponse';
 export * from './validationResponseSnapshot';
 export * from './validationResponseWorkflowId';
+export * from './viewerConfigResponse';
+export * from './viewerConfigResponseViewerUrl';
 export * from './workflowAvailabilityResponse';
 export * from './workflowAvailabilityResponseExecution';
 export * from './workflowAvailabilityResponseReasonCode';

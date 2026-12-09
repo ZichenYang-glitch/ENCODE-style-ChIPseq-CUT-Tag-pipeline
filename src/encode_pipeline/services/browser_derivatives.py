@@ -1,4 +1,4 @@
-"""Build traceable WashU display files without replacing source artifacts."""
+"""Build traceable indexed display files without replacing source artifacts."""
 
 from __future__ import annotations
 

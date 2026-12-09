@@ -16,7 +16,7 @@ export interface BrowserTrackResponse {
   revision: string;
   role: string;
   kind: string;
-  wash_u_type: string;
+  track_type: string;
   label: string;
   detail: string;
   score_meaning: string;

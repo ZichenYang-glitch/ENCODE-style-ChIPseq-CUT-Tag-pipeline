@@ -1,4 +1,4 @@
-"""HTTP contracts for WashU track identity, ranges, and display files."""
+"""HTTP contracts for track identity, ranges, and display files."""
 
 from __future__ import annotations
 
@@ -48,6 +48,30 @@ def client(tmp_path: Path):
     seed_test_authentication(app)
     with ApiTestClient(app) as test_client:
         yield test_client
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        (None, None),
+        ("https://viewer.example/lab/", "https://viewer.example/lab/"),
+        ("http://[::1]:8200", "http://[::1]:8200/"),
+        ("javascript:void(0)", None),
+        ("file:///private/run", None),
+        ("//viewer.example", None),
+        ("https://user:password@viewer.example", None),
+        ("https://viewer.example?token=private", None),
+        ("https://viewer.example/#private", None),
+        ("https://viewer.example:99999", None),
+    ],
+)
+def test_public_viewer_configuration(client, monkeypatch, configured, expected):
+    monkeypatch.delenv("HELIXWEAVE_VIEWER_URL", raising=False)
+    if configured is not None:
+        monkeypatch.setenv("HELIXWEAVE_VIEWER_URL", configured)
+    response = client.get("/api/v1/viewer-config")
+    assert response.status_code == 200
+    assert response.json() == {"viewer_url": expected}
 
 
 def _create_run(client: ApiTestClient) -> str:
@@ -428,6 +452,7 @@ def test_pet_derivative_and_signal_share_a_reference_window(
     assert prepared.status_code == 200, prepared.text
     track = prepared.json()["track"]
     assert track["kind"] == "pet_records"
+    assert track["track_type"] == "bedpe"
     assert track["provenance"]["pair_count"] == 1
     assert track["provenance"]["anchor_row_count"] == 2
     assert track["preparation"] == "ready"
@@ -460,7 +485,7 @@ def test_pet_derivative_and_signal_share_a_reference_window(
     assert index.content == b"\x1f\x8b\x08\x04"
 
 
-def test_washu_exposes_the_score_from_each_final_peak_file(
+def test_derivative_exposes_the_score_from_each_final_peak_file(
     client: ApiTestClient,
 ) -> None:
     run_id = _create_run(client)

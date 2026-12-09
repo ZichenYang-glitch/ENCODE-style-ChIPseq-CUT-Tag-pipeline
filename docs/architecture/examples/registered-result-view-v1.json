@@ -15,7 +15,7 @@
         "name": "washu-hic-track",
         "catalog": "src/encode_pipeline/adapters/browser/formats.py",
         "panel": "frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx",
-        "wash_u_type": "hic",
+        "track_type": "hic",
         "session_scope": "run_artifact",
         "passes_resolution": false,
         "passes_normalization": false,

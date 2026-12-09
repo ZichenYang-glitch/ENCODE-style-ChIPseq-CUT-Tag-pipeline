@@ -1,10 +1,16 @@
-"""Public response models for the WashU browser read API."""
+"""Public response models for track metadata, preparation and range reads."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class ViewerConfigResponse(BaseModel):
+    """Public launch URL for an independently deployed track viewer."""
+
+    viewer_url: str | None
 
 
 class BrowserIssueContextResponse(BaseModel):
@@ -66,7 +72,7 @@ class BrowserTrackResponse(BaseModel):
     revision: str
     role: str
     kind: str
-    wash_u_type: str
+    track_type: str
     label: str
     detail: str
     score_meaning: str

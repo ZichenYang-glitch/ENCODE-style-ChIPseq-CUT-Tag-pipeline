@@ -3008,6 +3008,28 @@
         }
       }
     },
+    "/api/v1/viewer-config": {
+      "get": {
+        "tags": [
+          "artifacts",
+          "browser"
+        ],
+        "summary": "Get Viewer Config",
+        "operationId": "getViewerConfig",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerConfigResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{run_id}/browser-session": {
       "get": {
         "tags": [
@@ -12663,9 +12685,9 @@
             "type": "string",
             "title": "Kind"
           },
-          "wash_u_type": {
+          "track_type": {
             "type": "string",
-            "title": "Wash U Type"
+            "title": "Track Type"
           },
           "label": {
             "type": "string",
@@ -12729,7 +12751,7 @@
           "revision",
           "role",
           "kind",
-          "wash_u_type",
+          "track_type",
           "label",
           "detail",
           "score_meaning",
@@ -19176,6 +19198,27 @@
         ],
         "title": "ValidationResponse",
         "description": "Envelope for POST /api/v1/workflows/{workflow_id}/validate."
+      },
+      "ViewerConfigResponse": {
+        "properties": {
+          "viewer_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "viewer_url"
+        ],
+        "title": "ViewerConfigResponse",
+        "description": "Public launch URL for an independently deployed track viewer."
       },
       "WorkflowAvailabilityResponse": {
         "properties": {

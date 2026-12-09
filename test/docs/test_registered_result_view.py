@@ -73,7 +73,7 @@ def test_hic_candidate_reuses_the_run_track_without_claiming_a_matrix() -> None:
     reader = hic["reusable_reader"]
 
     assert hic["required_format"] == "hic"
-    assert reader["wash_u_type"] == "hic"
+    assert reader["track_type"] == "hic"
     assert reader["session_scope"] == "run_artifact"
     assert reader["passes_resolution"] is False
     assert reader["passes_normalization"] is False

@@ -1,4 +1,4 @@
-"""Run-scoped WashU track catalog, derivatives, and range reads."""
+"""Run-scoped track catalog, derivatives, and range reads."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from helixweave.sdk import TrackArtifact, TrackDescriptor
 from encode_pipeline.services.track_descriptions import (
     describe_browser_artifact,
     describe_tracks,
-    viewer_type,
 )
 from encode_pipeline.services.browser_scaffolds import viewer_scaffold
 from encode_pipeline.platform.result_generations import (
@@ -497,7 +496,7 @@ class BrowserTrackService:
                 "revision": artifact.revision,
                 "role": description.role,
                 "kind": description.kind,
-                "wash_u_type": viewer_type(description),
+                "track_type": description.format,
                 "label": description.label,
                 "detail": description.detail,
                 "score_meaning": description.score_meaning,
@@ -561,7 +560,7 @@ class BrowserTrackService:
             "revision": artifact.revision,
             "role": description.role,
             "kind": description.kind,
-            "wash_u_type": viewer_type(description),
+            "track_type": description.format,
             "label": f"{description.label}: {artifact.name}",
             "detail": description.detail,
             "score_meaning": description.score_meaning,

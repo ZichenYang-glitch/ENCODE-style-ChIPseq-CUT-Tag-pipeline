@@ -15,7 +15,8 @@ import type {
   ListRunArtifactsParams,
   RunArtifactDetailResponse,
   RunArtifactsResponse,
-  SummarizeRunBrowserTrackRegionParams
+  SummarizeRunBrowserTrackRegionParams,
+  ViewerConfigResponse
 } from '.././models';
 
 import { fetcher } from '../../fetcher';
@@ -115,6 +116,29 @@ export const downloadRunArtifact = async (runId: string,
     params: DownloadRunArtifactParams, options?: RequestInit): Promise<Blob> => {
 
   return blobFetcher<Blob>(getDownloadRunArtifactUrl(runId,artifactId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+/**
+ * @summary Get Viewer Config
+ */
+export const getGetViewerConfigUrl = () => {
+
+
+
+
+  return `/api/v1/viewer-config`
+}
+
+export const getViewerConfig = async ( options?: RequestInit): Promise<ViewerConfigResponse> => {
+
+  return fetcher<ViewerConfigResponse>(getGetViewerConfigUrl(),
   {
     ...options,
     method: 'GET'
