@@ -16,6 +16,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import stat
+import subprocess
+import sys
 import tempfile
 
 from setuptools.command.bdist_wheel import bdist_wheel as _BdistWheel
@@ -40,10 +42,41 @@ class build_py(_BuildPy):
         packages = set(self.packages or ())
         if editable or not self.build_lib or _PACKAGE not in packages:
             return
-        stage_frontend_assets(
-            source_package=Path(self.get_package_dir(_PACKAGE)),
-            build_lib=Path(self.build_lib),
-        )
+        source = Path(self.get_package_dir(_PACKAGE))
+        build = Path(self.build_lib)
+        root = Path(__file__).resolve().parents[1]
+        if os.path.lexists(root / "frontend" / "dist"):
+            # Stage the current Vite build directly into this wheel's private tree.
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-B",
+                    str(root / "scripts/package_frontend_assets.py"),
+                    "--output-root",
+                    str(_trusted_package_directory(build)),
+                ],
+                check=True,
+            )
+        elif os.path.lexists(source / _STATIC) or os.path.lexists(source / _MANIFEST):
+            # A release sdist can already contain the prepared asset closure.
+            stage_frontend_assets(source_package=source, build_lib=build)
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-B",
+                    "-c",
+                    "import sys; sys.path.insert(0, sys.argv[1]); "
+                    "from encode_pipeline.frontend_assets import load_packaged_frontend_assets; "
+                    "load_packaged_frontend_assets()",
+                    str(build.resolve()),
+                ],
+                check=True,
+            )
+        # With neither input, this is a Core-only wheel.
 
 
 class bdist_wheel(_BdistWheel):

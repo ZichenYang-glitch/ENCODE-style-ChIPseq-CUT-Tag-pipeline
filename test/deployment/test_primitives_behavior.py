@@ -30,7 +30,7 @@ from encode_pipeline.deployment.models import (
     DeploymentState,
     FileRecord,
 )
-from encode_pipeline.frontend_assets import load_packaged_frontend_assets
+from encode_pipeline.frontend_assets import load_frontend_asset_directory
 from .support import manager_for, manifest_for, write_bundle
 
 
@@ -629,11 +629,18 @@ def test_database_probe_detects_schema_head_mismatch(
     assert result == ProbeResult(FAIL, "DATABASE_SCHEMA_INCOMPATIBLE", IDENTITY_B)
 
 
-def test_frontend_probe_reports_packaged_assets_ready() -> None:
+def test_frontend_probe_reports_packaged_assets_ready(
+    frontend_release_dir, monkeypatch
+) -> None:
+    assets = load_frontend_asset_directory(frontend_release_dir)
+    monkeypatch.setattr(
+        "encode_pipeline.deployment.doctor.load_packaged_frontend_assets",
+        lambda: assets,
+    )
     result = frontend_probe()
 
     assert result == ProbeResult(
         PASS,
         "FRONTEND_READY",
-        load_packaged_frontend_assets().manifest.identity,
+        assets.manifest.identity,
     )

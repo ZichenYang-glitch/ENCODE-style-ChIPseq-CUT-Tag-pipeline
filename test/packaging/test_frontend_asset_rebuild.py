@@ -44,7 +44,9 @@ def _checkout(tmp_path: Path) -> Path:
     shutil.copytree(
         REPOSITORY_ROOT / "src",
         checkout / "src",
-        ignore=shutil.ignore_patterns("*.egg-info", "__pycache__", "*.pyc"),
+        ignore=shutil.ignore_patterns(
+            "*.egg-info", "__pycache__", "*.pyc", "static", "asset-manifest.json"
+        ),
     )
     return checkout
 
@@ -156,6 +158,32 @@ print(json.dumps({
     receipt = json.loads(completed.stdout)
     assert isinstance(receipt, dict)
     return receipt
+
+
+def test_core_only_wheel_and_wheel_from_dist(tmp_path: Path) -> None:
+    checkout = _checkout(tmp_path)
+    core = _build_wheel(checkout, tmp_path / "core")
+    assert _static_members(core) == {}
+    with zipfile.ZipFile(core) as archive:
+        assert f"{_PACKAGE_ROOT}/asset-manifest.json" not in archive.namelist()
+
+    frontend = checkout / "frontend"
+    dist = frontend / "dist"
+    for name, content in _GENERATION_B.items():
+        path = dist / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    (frontend / "package.json").write_bytes(_PACKAGE_JSON)
+    (frontend / "package-lock.json").write_bytes(_LOCK)
+    (frontend / "openapi.json").write_bytes(_OPENAPI)
+    (checkout / "scripts").mkdir()
+    shutil.copy2(
+        REPOSITORY_ROOT / "scripts/package_frontend_assets.py", checkout / "scripts"
+    )
+    wheel = _build_wheel(checkout, tmp_path / "with-ui")
+    assert _static_members(wheel) == _GENERATION_B
+    assert _load_packaged(tmp_path, wheel)["files"] == sorted(_GENERATION_B)
+    assert not (checkout / "src" / _PACKAGE_ROOT / "static").exists()
 
 
 def test_repeated_wheel_build_replaces_previous_frontend_chunks(

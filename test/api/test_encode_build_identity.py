@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from encode_pipeline.deployment.frontend import create_app as create_deployed_app
-from encode_pipeline.frontend_assets import load_packaged_frontend_assets
+from encode_pipeline.frontend_assets import load_frontend_asset_directory
 from encode_pipeline.persistence import open_run_persistence
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.services.defaults import create_default_command_builder
@@ -102,7 +102,7 @@ def test_same_engine_lock_switch_rejects_unconsumed_encode_snapshot(
 
 
 def test_deployed_api_and_reopened_worker_capture_the_admitted_runtime(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, frontend_release_dir
 ):
     deployment = "sha256-" + "c" * 64
     root = (
@@ -144,7 +144,7 @@ def test_deployed_api_and_reopened_worker_capture_the_admitted_runtime(
     monkeypatch.setenv("PATH", str(tmp_path / "no-path-runner"))
     database = f"sqlite:///{tmp_path / 'platform.db'}"
     open_run_persistence(database).close()
-    assets = load_packaged_frontend_assets()
+    assets = load_frontend_asset_directory(frontend_release_dir)
     app = create_deployed_app(
         database_url=database,
         verified_assets=assets,

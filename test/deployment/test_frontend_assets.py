@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import runpy
 
 import httpx
@@ -26,7 +25,7 @@ from encode_pipeline.frontend_assets import (
     VerifiedFrontendAssets,
     build_frontend_assets,
     canonical_json_sha256,
-    load_packaged_frontend_assets,
+    load_frontend_asset_directory,
     parse_manifest_bytes,
     verify_asset_directory,
     verify_frontend_api_contract,
@@ -652,8 +651,10 @@ def test_deployed_factory_rejects_untrusted_runtime_root_before_api_side_effects
     assert invoked is False
 
 
-def test_repository_package_assets_are_verified() -> None:
-    assets = load_packaged_frontend_assets()
+def test_prepared_release_is_bound_to_the_frontend_build_inputs(
+    frontend_release_dir,
+) -> None:
+    assets = load_frontend_asset_directory(frontend_release_dir)
 
     assert assets.manifest.frontend_version == "0.4.1"
     assert assets.content["index.html"].startswith(b"<!doctype html>")
@@ -669,44 +670,29 @@ def test_repository_package_assets_are_verified() -> None:
     )
 
 
-def test_packaged_viewer_stays_out_of_platform_pages() -> None:
-    assets = load_packaged_frontend_assets()
-    platform: set[str] = set()
-    pending = ["index.html"]
-    references = re.compile(rb"assets/[A-Za-z0-9._~+-]+\.(?:js|css)")
-    while pending:
-        path = pending.pop()
-        if path in platform or path not in assets.content:
-            continue
-        platform.add(path)
-        body = assets.content[path]
-        assert b"wuepgg" not in body
-        assert b"epigenome.wustl.edu" not in body
-        pending.extend(match.decode("ascii") for match in references.findall(body))
-
-    assert "viewer.html" in assets.content
-    assert b"/assets/viewer-" not in assets.content["index.html"]
-    assert any(
-        b"epigenome.wustl.edu" in body
-        for path, body in assets.content.items()
-        if path.startswith("assets/viewer-")
-    )
-    app = ManifestStaticApplication(assets)
-    viewer = _request(app, "GET", "/viewer.html?run=run-1")
-    assert viewer.status_code == 200
-    assert viewer.content == assets.content["viewer.html"]
-    assert viewer.headers["cache-control"] == "no-cache"
-    assert viewer.headers["x-frame-options"] == "SAMEORIGIN"
-    assert (
-        viewer.headers["content-security-policy"]
-        == "connect-src 'self'; report-uri /csp-report; frame-ancestors 'self'"
-    )
-    index = _request(app, "GET", "/")
-    assert index.headers["x-frame-options"] == "DENY"
-    assert index.content == assets.content["index.html"]
+@pytest.mark.parametrize(
+    "path, content",
+    [
+        ("assets/unused.js", b"wuepgg"),
+        ("worker.js", b"wuepgg3-track"),
+        ("nested/notes.txt", b"https://epigenome.wustl.edu"),
+        ("WUEPGG.txt", b"license"),
+    ],
+)
+def test_packaging_rejects_excluded_viewer_anywhere_in_dist(tmp_path, path, content):
+    dist = _write_build(tmp_path / "dist")
+    member = dist / path
+    member.parent.mkdir(exist_ok=True, parents=True)
+    member.write_bytes(content)
+    with pytest.raises(DeploymentError) as rejected:
+        build_frontend_assets(
+            dist, frontend_version="1", package_lock_bytes=b"{}", openapi_bytes=b"{}"
+        )
+    assert rejected.value.issue.code == "FRONTEND_ASSET_PACKAGE_INVALID"
 
 
 def test_deployed_factory_rejects_old_schema_without_running_migrations(
+    frontend_release_dir,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -730,7 +716,7 @@ def test_deployed_factory_rejects_old_schema_without_running_migrations(
             AssertionError("supported service must not run Alembic")
         ),
     )
-    assets = load_packaged_frontend_assets()
+    assets = load_frontend_asset_directory(frontend_release_dir)
 
     with pytest.raises(DatabaseSchemaNotReadyError) as raised:
         create_deployed_app(

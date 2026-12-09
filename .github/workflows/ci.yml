@@ -482,9 +482,8 @@ jobs:
 
       - name: Verify packaged frontend asset closure
         run: |
-          python3 scripts/package_frontend_assets.py
-          git diff --exit-code -- src/encode_pipeline/frontend_assets/
-          test -z "$(git ls-files --others --exclude-standard -- src/encode_pipeline/frontend_assets/)"
+          python3 scripts/package_frontend_assets.py --output-root "$RUNNER_TEMP/frontend-assets"
+          test -z "$(git ls-files -- src/encode_pipeline/frontend_assets/static)"
 
       - name: Report frontend wall time
         if: always()

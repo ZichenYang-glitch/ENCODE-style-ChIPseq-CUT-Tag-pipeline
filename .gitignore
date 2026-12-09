@@ -52,6 +52,8 @@ deep-research-report.md
 # --- Frontend build artifacts ---
 frontend/node_modules/
 frontend/dist/
+src/encode_pipeline/frontend_assets/static/
+src/encode_pipeline/frontend_assets/asset-manifest.json
 frontend/.vite/
 frontend/playwright-report/
 frontend/test-results/

@@ -35,6 +35,7 @@ _ASSET_SET_MAX_BYTES = 64 * 1024 * 1024
 _ASSET_SET_MAX_FILES = 10_000
 _READ_CHUNK_BYTES = 1024 * 1024
 
+_EXCLUDED_VIEWER = re.compile(rb"wuepgg|epigenome\.wustl\.edu", re.IGNORECASE)
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _IDENTITY = re.compile(r"^sha256-[0-9a-f]{64}$")
 _VERSION = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,127}$")
@@ -313,6 +314,10 @@ class VerifiedFrontendAssets:
         if set(copied) != set(records):
             raise _integrity_failed()
         for path, value in copied.items():
+            if _EXCLUDED_VIEWER.search(path.encode("ascii")) or _EXCLUDED_VIEWER.search(
+                value
+            ):
+                raise _invalid_package()
             record = records[path]
             if (
                 len(value) != record.size_bytes
@@ -489,6 +494,11 @@ def load_packaged_frontend_assets(
         package_root = Path(os.fspath(resources.files(package)))
     except (ModuleNotFoundError, TypeError, ValueError):
         raise _invalid_package() from None
+    return load_frontend_asset_directory(package_root)
+
+
+def load_frontend_asset_directory(package_root: Path) -> VerifiedFrontendAssets:
+    """Verify a prepared release directory using the same checks as an installed wheel."""
     manifest_raw = _read_regular_file(
         package_root / MANIFEST_FILENAME,
         maximum_bytes=_MANIFEST_MAX_BYTES,
@@ -529,6 +539,7 @@ __all__ = [
     "VerifiedFrontendAssets",
     "build_frontend_assets",
     "canonical_json_sha256",
+    "load_frontend_asset_directory",
     "load_packaged_frontend_assets",
     "parse_manifest_bytes",
     "verify_asset_directory",
