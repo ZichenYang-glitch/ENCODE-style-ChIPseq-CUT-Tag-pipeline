@@ -1,0 +1,101 @@
+x-quickstart-environment: &quickstart-environment
+  ENCODE_PIPELINE_DATABASE_URL: sqlite:////data/platform.db
+  ENCODE_PIPELINE_WORKSPACE_ROOT: /data/workspaces
+  ENCODE_PIPELINE_REDIS_URL: redis://redis:6379/0
+  ENCODE_PIPELINE_QUEUE_NAME: helixweave-quickstart
+  ENCODE_PIPELINE_JOB_TIMEOUT_SECONDS: "600"
+  ENCODE_PIPELINE_REFERENCE_PROFILE_CONFIG: /data/reference-profiles.json
+  ENCODE_PIPELINE_AUTH_SECURE_COOKIES: "0"
+  HELIXWEAVE_ENABLE_PERI: "${HELIXWEAVE_ENABLE_PERI:-false}"
+  HELIXWEAVE_QUICKSTART_ROOT: /data
+  TMPDIR: /data/tmp
+
+services:
+  redis:
+    image: redis:7.4.9-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+
+  init:
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.quickstart
+    environment: *quickstart-environment
+    working_dir: /data
+    command: ["python", "/usr/local/bin/helixweave-quickstart-init"]
+    volumes:
+      - helixweave-data:/data
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.quickstart
+    environment:
+      <<: *quickstart-environment
+      PYTHONPATH: /data/demo-project/src
+    working_dir: /data
+    command: ["sh", "-c", "cd /data/demo-project && exec python -m uvicorn encode_pipeline.api.main:create_app --factory --host 0.0.0.0 --port 8000"]
+    volumes:
+      - helixweave-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/auth/session', timeout=2).read()"
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.quickstart
+    environment:
+      <<: *quickstart-environment
+      PYTHONPATH: /data/demo-project/src
+    working_dir: /data
+    command: ["sh", "-c", "cd /data/demo-project && exec encode-worker"]
+    volumes:
+      - helixweave-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${HELIXWEAVE_FRONTEND_PORT:-5173}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  helixweave-data:
+  redis-data:

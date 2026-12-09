@@ -1,0 +1,22 @@
+FROM condaforge/miniforge3:24.11.3-0
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /opt/helixweave
+COPY workflow/envs/ci-fast.lock /opt/helixweave/ci-fast.lock
+RUN conda create --prefix /opt/helixweave-env --file /opt/helixweave/ci-fast.lock -y && \
+    conda clean -afy
+ENV PATH=/opt/helixweave-env/bin:$PATH
+
+COPY pyproject.toml README.md LICENSE MANIFEST.in ./
+COPY workflow/envs ./workflow/envs
+COPY src ./src
+RUN python -m pip install --no-cache-dir --no-deps .
+
+COPY containers/quickstart/init.py /usr/local/bin/helixweave-quickstart-init
+COPY containers/quickstart/demo.py /usr/local/bin/helixweave-quickstart-demo
+RUN mkdir -p /data/tmp
+WORKDIR /data
+CMD ["sh", "-c", "cd /data/demo-project && exec python -m uvicorn encode_pipeline.api.main:create_app --factory --host 0.0.0.0 --port 8000"]
