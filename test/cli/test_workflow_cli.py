@@ -99,8 +99,7 @@ def queue(monkeypatch):
     # process-local SDK fixture remain deterministic. Installed CLI tests also
     # exercise the detached helper and its inherited descriptor.
     def spawn(settings, run_id, fd):
-        with open_worker_runtime(settings) as worker:
-            runtime.preflight._execute(worker, run_id, fd)
+        runtime.preflight._run_helper(run_id, fd, settings)
         return SimpleNamespace(poll=lambda: 0, wait=lambda: 0, returncode=0)
 
     monkeypatch.setattr(runtime.preflight, "_spawn", spawn)

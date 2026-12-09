@@ -140,6 +140,7 @@ def _run(runtime, args, tags, stack):
                 helper = preflight.launch(runtime, run_id, path)
             time.sleep(0.25)
         elif record.status is RunStatus.PLANNED:
+            preflight.finish(path)
             submission.RunSubmissionService(
                 run_service=runtime.run_service,
                 run_queue=queue,

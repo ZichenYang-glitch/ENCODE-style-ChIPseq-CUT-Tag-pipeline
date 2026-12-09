@@ -12,6 +12,7 @@ from contextlib import (
     redirect_stdout,
 )
 import csv
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -143,6 +144,12 @@ def _quiet_runtime():
     # children instead inherit descriptors 1 and 2.
     with ExitStack() as stack:
         sink = stack.enter_context(open(os.devnull, "w"))
+        # libc FILE buffers are independent of Python streams. Flush once for
+        # the caller and once while both plugin descriptors still point at sink.
+        flush_native = ctypes.CDLL(None).fflush
+        flush_native.argtypes = [ctypes.c_void_p]
+        flush_native.restype = ctypes.c_int
+        flush_native(None)
         for stream, fd in ((sys.stdout, 1), (sys.stderr, 2)):
             stream.flush()
             saved = os.dup(fd)
@@ -150,6 +157,7 @@ def _quiet_runtime():
             stack.callback(os.dup2, saved, fd, inheritable=os.get_inheritable(fd))
             stack.callback(stream.flush)
             os.dup2(sink.fileno(), fd)
+        stack.callback(flush_native, None)
         stack.enter_context(redirect_stdout(sink))
         stack.enter_context(redirect_stderr(sink))
         yield

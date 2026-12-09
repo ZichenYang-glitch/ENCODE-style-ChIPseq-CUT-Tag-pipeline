@@ -5,7 +5,7 @@ SQLite still arbitrates the transition against API clients. A second CLI can
 follow progress and request cancellation using just the database and snapshot.
 """
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -20,7 +20,10 @@ from sqlalchemy.exc import OperationalError
 from encode_pipeline.cli.workflow import InputError
 from encode_pipeline.persistence.runtime import DATABASE_URL_ENV
 from encode_pipeline.platform.runs import RunStatus
-from encode_pipeline.services.process_runner import ProcessRunnerCleanupError
+from encode_pipeline.services.process_runner import (
+    ProcessRunnerCleanupError,
+    _LinuxSubreaper,
+)
 from encode_pipeline.services.run_repositories import ConcurrentRunUpdateError
 from encode_pipeline.workers.runtime import open_worker_runtime
 from encode_pipeline.workers.settings import WORKSPACE_ROOT_ENV
@@ -100,14 +103,14 @@ def finish(path):
         fcntl.flock(fd, fcntl.LOCK_SH)
         if os.read(fd, 1):
             raise InputError("PREFLIGHT_CLEANUP_UNCONFIRMED")
-        # Terminal/queued states cannot start another preflight.
+        # Called after the run has left preflight.
         path.unlink(missing_ok=True)
     finally:
         os.close(fd)
 
 
 @contextmanager
-def _interrupt_on_cancel(service, run_id):
+def _interrupt_on_cancel(service, run_id, terminating):
     stopped = threading.Event()
 
     def interrupt(signum, frame):
@@ -116,10 +119,13 @@ def _interrupt_on_cancel(service, run_id):
     def monitor():
         while not stopped.wait(0.25):
             try:
-                status = service.get_run(run_id).status
+                cancelled = (
+                    terminating()
+                    or service.get_run(run_id).status is RunStatus.CANCELLED
+                )
             except OperationalError:
                 continue  # Retry a transient SQLite read while the owner is live.
-            if status is RunStatus.CANCELLED:
+            if cancelled:
                 signal.pthread_kill(main_thread, signal.SIGUSR1)
                 return
 
@@ -137,7 +143,7 @@ def _interrupt_on_cancel(service, run_id):
         signal.signal(signal.SIGUSR1, previous)
 
 
-def _execute(runtime, run_id, fd):
+def _execute(runtime, run_id, terminating):
     service = runtime.run_service
     record = service.get_run(run_id)
     if record.status is RunStatus.CREATED:
@@ -153,18 +159,46 @@ def _execute(runtime, run_id, fd):
     elif not needs_preflight(record):
         return
 
-    try:
-        with _interrupt_on_cancel(service, run_id):
-            runtime.preflight_service.run_preflight(run_id)
-    except _PreflightCancelled:
-        pass  # ProcessRunner has terminated and reaped its owned descendants.
-    except ProcessRunnerCleanupError:
+    with _interrupt_on_cancel(service, run_id, terminating):
+        runtime.preflight_service.run_preflight(run_id)
+
+
+def _run_helper(run_id, fd, settings=None):
+    terminating = False
+
+    def request_stop(signum, frame):
+        nonlocal terminating
+        terminating = True
+
+    with ExitStack() as stack:
+        previous = signal.signal(signal.SIGTERM, request_stop)
+        stack.callback(signal.signal, signal.SIGTERM, previous)
+        tree = stack.enter_context(_LinuxSubreaper(strict=True))
+        # A released flock only proves its owner exited. Arm the marker before
+        # loading plugins and clear it only after the cleanup scope closes.
         os.pwrite(fd, b"!", 0)
-        raise
+        interrupted = False
+        try:
+            runtime = stack.enter_context(open_worker_runtime(settings))
+            _execute(runtime, run_id, lambda: terminating)
+        except _PreflightCancelled:
+            interrupted = True
+        finally:
+            # Adapter hooks can spawn children outside the ProcessRunner scope.
+            if not tree.terminate_adopted():
+                raise ProcessRunnerCleanupError("Preflight descendants did not stop.")
+        if (
+            interrupted
+            and terminating
+            and runtime.run_service.get_run(run_id).status is RunStatus.VALIDATING
+        ):
+            runtime.run_service.cancel_run(
+                run_id, reason="Local preflight helper stopped."
+            )
+    os.ftruncate(fd, 0)
 
 
 if __name__ == "__main__":
     lock_fd = int(sys.argv[2])
     os.set_inheritable(lock_fd, False)
-    with open_worker_runtime() as worker:
-        _execute(worker, sys.argv[1], lock_fd)
+    _run_helper(sys.argv[1], lock_fd)

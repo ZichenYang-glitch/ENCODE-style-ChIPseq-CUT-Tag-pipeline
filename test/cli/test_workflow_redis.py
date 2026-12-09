@@ -50,13 +50,21 @@ def scripts(tmp_path_factory):
         runner.read_text().replace(
             "    if not args.check:",
             """
-    import os, time
+    import os, subprocess, sys, time
     sample = Path("input.fastq").read_bytes().splitlines()[0]
     if args.check and sample == b"@preflight":
         with Path("check.pids").open("a") as stream:
             print(os.getpid(), file=stream)
         while not Path("release").exists():
             time.sleep(0.05)
+    if args.check and sample == b"@tree":
+        descendant = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True)
+        Path("tree.pids").write_text(f"{os.getppid()} {os.getpid()} {descendant.pid}")
+        Path("tree.started").touch()
+        while not Path("release").exists():
+            time.sleep(0.05)
+        descendant.terminate()
+        descendant.wait()
     if not args.check and sample == b"@hold":
         Path("executor.pid").write_text(str(os.getpid()))
         time.sleep(60)
@@ -68,7 +76,8 @@ def scripts(tmp_path_factory):
         adapter.read_text().replace(
             "        issues = []",
             """
-        import subprocess, sys
+        import ctypes, subprocess, sys
+        ctypes.CDLL(None).puts(b"QC library ready")
         subprocess.run([sys.executable, "-c", "import sys; print('probe banner'); print('probe path', file=sys.stderr)"], check=True)
         issues = []""",
             1,
@@ -181,6 +190,12 @@ def result(child, expected):
     return payload
 
 
+def assert_cli_error(child, code):
+    stdout, stderr = child.communicate(timeout=10)
+    assert child.returncode == 1 and not stderr
+    assert json.loads(stdout) == {"ok": False, "issues": [{"code": code}]}
+
+
 def wait_for_handlers(child):
     # Poll the installed --wait handler before signalling a newly exec'd CLI.
     def waiting():
@@ -196,7 +211,6 @@ def test_signal_cleans_open_preflight_and_json_streams(
     deployment, tmp_path, scripts, sig
 ):
     sql = deployment
-    assert validate(tmp_path, scripts, "invalid", valid=False) is None
     snapshot = validate(tmp_path, scripts, "preflight")
     with ExitStack() as live:
         original = client(live, tmp_path, scripts, snapshot)
@@ -205,8 +219,8 @@ def test_signal_cleans_open_preflight_and_json_streams(
         until(pids.is_file, original)
         waiter = original
         if sig == signal.SIGINT:
-            original.send_signal(signal.SIGHUP)
-            assert original.wait(timeout=5) == -signal.SIGHUP
+            original.kill()
+            assert original.wait(timeout=5) == -signal.SIGKILL
             waiter = client(live, tmp_path, scripts, snapshot)
             wait_for_handlers(waiter)
         waiter.send_signal(sig)
@@ -214,6 +228,69 @@ def test_signal_cleans_open_preflight_and_json_streams(
         with pytest.raises(ProcessLookupError):
             os.kill(int(pids.read_text()), 0)
         assert current(sql, snapshot, "cancelled") == run_id
+        assert sql.execute(
+            "SELECT count(*) FROM run_execution_assignments"
+        ).fetchone() == (0,)
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_validate_json_with_buffered_native_stdio(deployment, tmp_path, scripts, valid):
+    assert bool(validate(tmp_path, scripts, "banner", valid=valid)) is valid
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGKILL])
+def test_preflight_helper_loss_with_live_descendants(
+    deployment, tmp_path, scripts, sig
+):
+    from encode_pipeline.services.process_runner import _LinuxSubreaper
+
+    sql = deployment
+    snapshot = validate(tmp_path, scripts, "tree")
+    # In the SIGKILL case the test owns cleanup of the orphaned fixture.
+    with _LinuxSubreaper(strict=True) as adopter, ExitStack() as live:
+        live.callback(adopter.terminate_adopted)
+        cli = client(live, tmp_path, scripts, snapshot)
+        run_id = until(lambda: current(sql, snapshot, "validating"), cli)
+        workspace = tmp_path / "workspaces" / run_id
+        live.callback((workspace / "release").touch)
+        until((workspace / "tree.started").is_file, cli)
+        helper, check, descendant = map(
+            int, (workspace / "tree.pids").read_text().split()
+        )
+        assert (
+            str(helper)
+            in Path(f"/proc/{cli.pid}/task/{cli.pid}/children").read_text().split()
+        )
+        os.kill(helper, sig)
+
+        if sig == signal.SIGTERM:
+            assert result(cli, "cancelled")["run_id"] == run_id
+            for pid in (check, descendant):
+                with pytest.raises(ProcessLookupError):
+                    os.kill(pid, 0)
+            assert (
+                result(client(live, tmp_path, scripts, snapshot), "cancelled")["run_id"]
+                == run_id
+            )
+            assert current(sql, snapshot, "cancelled") == run_id
+        else:
+            assert_cli_error(cli, "CLI_PREFLIGHT_UNAVAILABLE")
+            assert_cli_error(
+                client(live, tmp_path, scripts, snapshot),
+                "PREFLIGHT_CLEANUP_UNCONFIRMED",
+            )
+            assert current(sql, snapshot, "validating") == run_id
+            for pid in (check, descendant):
+                os.kill(pid, 0)
+            # Even an external SQLite cancellation cannot attest to tree exit.
+            from encode_pipeline.workers.runtime import open_worker_runtime
+
+            with open_worker_runtime() as worker:
+                worker.run_service.cancel_run(run_id)
+            assert_cli_error(
+                client(live, tmp_path, scripts, snapshot),
+                "PREFLIGHT_CLEANUP_UNCONFIRMED",
+            )
         assert sql.execute(
             "SELECT count(*) FROM run_execution_assignments"
         ).fetchone() == (0,)
