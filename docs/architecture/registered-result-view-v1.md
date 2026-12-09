@@ -18,7 +18,7 @@
 合成例子见 [registered-result-view-v1.json](examples/registered-result-view-v1.json)。
 
 在 `29d508647c18df94016f94d7da437e794b846f9e` 与本查看器基线之间，
-`src/encode_pipeline/adapters/browser/catalog.py`、
+[基线轨道目录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/f52a2c20adae6c6e61375b34e47211c84aa035f7/src/encode_pipeline/adapters/browser/catalog.py)、
 `frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx`
 和 WashU 只读契约的文件内容相同。下面的读取器描述对这两个提交都成立。
 
@@ -45,7 +45,7 @@ IRENE-39 的临时库没有把当时的 `rrev_` 写进仓库。该验收提交�
 
 请求带上项目、精确 `rrev_`、区域 `chrom:start-end`、分辨率（bp）和归一化名称。合成请求沿用 `external_v1` 的修订身份，区域 `chr1:0-2000000`，分辨率 `1000000`，归一化 `NONE`。这是设计请求。该修订没有观察到的矩阵，所以本轮不给出接触值。
 
-`src/encode_pipeline/adapters/browser/catalog.py:86` 把文件名以 `.hic` 结尾、或 `output_type` 为 `hic` / `contact_matrix_hic` 的运行产物标成 WashU 类型 `hic`、原始接触矩阵，并标为可显示。`frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx:519` 交给 `GenomeHub` 的轨道只有 `type`、`name` 和 `url`；`viewRegion` 是区域字符串。分辨率和归一化没有入口。同文件把 `kind` 为 `contact_matrix` 的轨道排除在区域记录摘要之外，因此区域摘要也不是接触值。浏览器会话的轨道来自某次 run 的 artifact，坐标里没有 `rrev_`。
+[基线轨道目录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/f52a2c20adae6c6e61375b34e47211c84aa035f7/src/encode_pipeline/adapters/browser/catalog.py#L86) 把文件名以 `.hic` 结尾、或 `output_type` 为 `hic` / `contact_matrix_hic` 的运行产物标成 WashU 类型 `hic`、原始接触矩阵，并标为可显示。`frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx:519` 交给 `GenomeHub` 的轨道只有 `type`、`name` 和 `url`；`viewRegion` 是区域字符串。分辨率和归一化没有入口。同文件把 `kind` 为 `contact_matrix` 的轨道排除在区域记录摘要之外，因此区域摘要也不是接触值。浏览器会话的轨道来自某次 run 的 artifact，坐标里没有 `rrev_`。
 
 预检请求 `Range: bytes=0-0`，并把 HTTP 200 与 206 都当作第一字节可读。这个状态只说明第一字节的 HTTP 结果，不证明矩阵、分辨率或归一化已被读取。登记修订的内容路由是整文件，响应头为 `Accept-Ranges: none`。现有 WashU hic 轨道因此不能对一份登记修订完成这个动作。当前结果是 `unsupported`，原因 `registered_revision_has_no_matrix_reader`。
 
