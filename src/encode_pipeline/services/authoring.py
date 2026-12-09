@@ -1589,7 +1589,11 @@ def _sample_plan_adapter(adapter: object) -> WorkflowSamplePlanAdapter | None:
         return None
     if not isinstance(adapter, WorkflowSamplePlanAdapter):
         return None
-    if adapter.supports_workflow_sample_plan() is not True:
+    try:
+        supported = adapter.supports_workflow_sample_plan()
+    except ValueError:
+        raise AuthoringRejected(CAPABILITY_UNAVAILABLE) from None
+    if supported is not True:
         return None
     return adapter
 

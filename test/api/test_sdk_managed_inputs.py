@@ -311,3 +311,36 @@ def test_plugin_exception_is_a_controlled_validation_failure(
     with _project(tmp_path) as (app, root, project, sample, revision):
         response = _validate_plan(app, project, sample, revision)
         _assert_refused(app, response, root, code)
+
+
+@pytest.mark.parametrize(
+    "failure", [_plugin_error, lambda *a, **kw: {"error": "/private/plugin"}]
+)
+def test_malformed_sample_selections_refuse_validation(tmp_path, monkeypatch, failure):
+    plugin = import_module("sdk_sample_plan_plugin").SamplePlanPlugin
+    monkeypatch.setattr(plugin, "describe_workflow_sample_inputs", failure)
+    with _project(tmp_path) as (app, root, project, sample, revision):
+        response = _validate_plan(app, project, sample, revision)
+        _assert_refused(app, response, root, "WORKFLOW_SAMPLE_PLAN_INVALID", status=200)
+
+
+def test_schema_fault_after_admission_uses_public_error_response(tmp_path, monkeypatch):
+    plugin = import_module("sdk_sample_plan_plugin").SamplePlanPlugin
+    original = plugin.schema
+    broken = False
+
+    def schema(self):
+        if broken:
+            raise RuntimeError("/private/plugin TOKEN=private")
+        return original(self)
+
+    monkeypatch.setattr(plugin, "schema", schema)
+    with _project(tmp_path) as (app, root, *_):
+        broken = True
+        response = ApiTestClient(app).get("/api/v1/workflows/sample-plan/schema")
+        assert response.status_code == 500
+        assert response.json()["issues"][0]["code"] == "INTERNAL_SERVER_ERROR"
+        assert all(
+            marker not in response.text
+            for marker in (str(root), "/private/plugin", "TOKEN=", "Traceback")
+        )

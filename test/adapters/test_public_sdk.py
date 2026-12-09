@@ -192,3 +192,42 @@ def test_allowed_plugin_imports(tmp_path):
     check_plugin_imports(tmp_path)
     source.write_text("from helixweave.testing import verify_adapter_conformance")
     check_plugin_imports(tmp_path, testing=True)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "import_module(name='helixweave.private')",
+        "__import__(name='encode_pipeline')",
+        "from importlib.util import spec_from_file_location as spec\nspec('demo', filename)",
+        "importlib.util.spec_from_file_location(name='demo', location=filename)",
+        "import_module(prefix + suffix)",
+        "import_module(name=module)",
+        "import_module('.child', package='demo')",
+        "__import__('child', level=1)",
+        "__import__('child', {}, {}, (), depth)",
+        "__import__('helixweave', fromlist=['sdk', 'testing'])",
+        "__import__('helixweave', {}, {}, ['private'])",
+        "__import__('helixweave.sdk', fromlist=fields)",
+        "__import__('helixweave', fromlist=[field])",
+        "import_module(**arguments)",
+        "__import__('json', *arguments)",
+    ],
+)
+def test_reject_unverifiable_or_private_import(tmp_path, expression):
+    source = tmp_path / "example.py"
+    source.write_text(expression)
+    with pytest.raises(AssertionError, match=r"example\.py:\d+: .*plugin import"):
+        check_plugin_imports(source)
+
+
+def test_public_literal_dynamic_imports(tmp_path):
+    source = tmp_path / "example.py"
+    source.write_text(
+        "from importlib import import_module as load\n"
+        "load(name='helixweave.sdk')\n"
+        "__import__(name='helixweave', fromlist=('sdk',), level=0)\n"
+        "__import__('json', {}, {}, [])\n"
+        "from . import sibling\n"
+    )
+    check_plugin_imports(source)

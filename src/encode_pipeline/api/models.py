@@ -60,6 +60,11 @@ from encode_pipeline.platform.snapshots import (
     ValidatedInputSnapshot,
     canonical_workflow_inputs_json,
 )
+from encode_pipeline.platform.public_text import (
+    WINDOWS_ABSOLUTE_PATTERN,
+    has_control_character,
+    is_unsafe_public_text,
+)
 from encode_pipeline.platform.adapters import WorkflowInputs
 
 
@@ -69,9 +74,6 @@ _MIME_TYPE_PATTERN = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/"
     r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$"
 )
-_WINDOWS_ABSOLUTE_PATTERN = re.compile(r"^[A-Za-z]:[\\/]")
-_ENVIRONMENT_ASSIGNMENT_PATTERN = re.compile(r"(?:^|\s)[A-Za-z_][A-Za-z0-9_]*=")
-_EMBEDDED_POSIX_PATH_PATTERN = re.compile(r"(?<![A-Za-z0-9._-])/[^/\s]")
 _ARTIFACT_DOWNLOAD_REASON_CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 
 JsonValue = TypeAliasType(
@@ -960,7 +962,7 @@ class ArtifactMetadataResponse(BaseModel):
     )
     @classmethod
     def validate_public_metadata_text(cls, value: str | None) -> str | None:
-        if value is not None and _is_unsafe_public_text(value):
+        if value is not None and is_unsafe_public_text(value):
             raise ValueError("artifact metadata value is not public-safe")
         return value
 
@@ -980,7 +982,7 @@ class _PersistedArtifactMetadata(ArtifactMetadataResponse):
             "\x00" in value
             or "\\" in value
             or value.startswith(("/", "~"))
-            or _WINDOWS_ABSOLUTE_PATTERN.match(value) is not None
+            or WINDOWS_ABSOLUTE_PATTERN.match(value) is not None
             or path.as_posix() != value
             or len(path.parts) < 2
             or path.parts[0] != "results"
@@ -1036,7 +1038,7 @@ class ArtifactReferenceResponse(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
-        if "/" in value or "\\" in value or _has_control_character(value):
+        if "/" in value or "\\" in value or has_control_character(value):
             raise ValueError("artifact name is not public-safe")
         return value
 
@@ -1192,7 +1194,7 @@ class QcMetricResponse(BaseModel):
     @field_validator("display_name")
     @classmethod
     def validate_display_name(cls, value: str) -> str:
-        if _is_unsafe_public_text(value):
+        if is_unsafe_public_text(value):
             raise ValueError("QC metric display name is not public-safe")
         return value
 
@@ -1244,24 +1246,6 @@ class RunQcMetricsResponse(BaseModel):
     qc_metrics: list[QcMetricResponse] = Field(default_factory=list)
     next_cursor: str | None = Field(default=None, max_length=1024)
     issues: list[IssueResponse] = Field(default_factory=list)
-
-
-def _has_control_character(value: str) -> bool:
-    return any(ord(character) < 32 or ord(character) == 127 for character in value)
-
-
-def _is_unsafe_public_text(value: str) -> bool:
-    lowered = value.lower()
-    return (
-        _has_control_character(value)
-        or value.startswith(("/", "~", "\\"))
-        or "\\" in value
-        or _WINDOWS_ABSOLUTE_PATTERN.match(value) is not None
-        or lowered.startswith("file:")
-        or "://" in lowered
-        or _ENVIRONMENT_ASSIGNMENT_PATTERN.search(value) is not None
-        or _EMBEDDED_POSIX_PATH_PATTERN.search(value) is not None
-    )
 
 
 class RunCreateRequest(BaseModel):

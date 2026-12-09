@@ -59,6 +59,7 @@ from encode_pipeline.platform.experiment_catalog import (
 from encode_pipeline.platform.results import Issue
 from encode_pipeline.platform.adapters import MAX_AUTHORING_REQUEST_BYTES
 from encode_pipeline.platform.registry import WorkflowRegistry
+from encode_pipeline.platform.plugin_values import PluginOperationError
 from encode_pipeline.services.authentication import BrowserSessionCookiePolicy
 from encode_pipeline.services.authoring import AuthoringService
 from encode_pipeline.api.authoring_models import AuthoringValidationResponse
@@ -382,6 +383,7 @@ def create_app(
         CatalogBlockRequiresCatalogCommand,
         _handle_catalog_block_command,
     )
+    app.add_exception_handler(PluginOperationError, _handle_internal_server_error)
     app.add_exception_handler(Exception, _handle_internal_server_error)
 
     return app

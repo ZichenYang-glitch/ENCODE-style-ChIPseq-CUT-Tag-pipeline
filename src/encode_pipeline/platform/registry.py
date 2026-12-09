@@ -18,6 +18,7 @@ from encode_pipeline.platform.adapters import (
 )
 
 
+from encode_pipeline.platform.plugin_values import guarded_value_method
 from encode_pipeline.platform.results import Issue, Result
 
 
@@ -100,7 +101,7 @@ def _public_input_coordinate(path):
 def _sdk_method(plugin, name, aliases, capability):
     method = _require_method(plugin, aliases, capability)
     if name not in _RESULT_METHODS:
-        return method
+        return guarded_value_method(name, method)
 
     def invoke(*args, **kwargs):
         # SDK diagnostics cross the public API. Only standardized coordinates
@@ -160,7 +161,7 @@ class _RegisteredPlugin:
         self.capabilities = WorkflowCapabilities(
             supports=tuple(dict.fromkeys((*supports, "validation", *operations)))
         )
-        self.schema = _require_method(plugin, ("schema",), "adapter")
+        self.schema = _sdk_method(plugin, "schema", ("schema",), "adapter")
         self.validate = _sdk_method(plugin, "validate", ("validate",), "adapter")
         for capability in self.capabilities.supports:
             for internal_name, aliases in _CAPABILITY_METHODS.get(
@@ -172,8 +173,9 @@ class _RegisteredPlugin:
                     _sdk_method(plugin, internal_name, aliases, capability),
                 )
         if "workflow_sample_plan" in self.capabilities.supports:
-            self.supports_workflow_sample_plan = getattr(
-                plugin, "supports_workflow_sample_plan", lambda: True
+            self.supports_workflow_sample_plan = guarded_value_method(
+                "supports_workflow_sample_plan",
+                getattr(plugin, "supports_workflow_sample_plan", lambda: True),
             )
         if declares_workflow_execution(self):
             for name, aliases in _EXECUTION_METHODS.items():
@@ -184,7 +186,9 @@ def normalize_adapter(candidate):
     """Bind one SDK declaration or validate an existing internal adapter."""
     describe = getattr(candidate, "describe", None)
     adapter = (
-        _RegisteredPlugin(candidate, describe()) if callable(describe) else candidate
+        _RegisteredPlugin(candidate, guarded_value_method("describe", describe)())
+        if callable(describe)
+        else candidate
     )
     _validate_contract(adapter)
     return adapter
