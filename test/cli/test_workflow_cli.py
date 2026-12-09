@@ -94,6 +94,16 @@ class RecordingQueue:
 def queue(monkeypatch):
     queue = RecordingQueue()
     monkeypatch.setattr(runtime, "RqRunQueue", lambda _: queue)
+
+    # Run the same preflight service inline so the synthetic worker clock and
+    # process-local SDK fixture remain deterministic. Installed CLI tests also
+    # exercise the detached helper and its inherited descriptor.
+    def spawn(settings, run_id, fd):
+        with open_worker_runtime(settings) as worker:
+            runtime.preflight._execute(worker, run_id, fd)
+        return SimpleNamespace(poll=lambda: 0, wait=lambda: 0, returncode=0)
+
+    monkeypatch.setattr(runtime.preflight, "_spawn", spawn)
     return queue
 
 
@@ -251,6 +261,8 @@ def test_wait_for_cancellation_acknowledgement(
         service = worker.run_service
 
         def tick(_):
+            if not queue.jobs:
+                return  # The client polls once after starting local preflight.
             (assignment,) = queue.jobs
             if not queue.stops:
                 claim(service, assignment)
@@ -321,3 +333,37 @@ def test_local_settings_and_safe_runtime_errors(cli, tmp_path, deployment, monke
     monkeypatch.setattr(runtime, "open_worker_runtime", broken)
     result = cli("validate", *deployment, ok=False)
     assert result["issues"][0]["code"] == "CLI_RUNTIME_UNAVAILABLE"
+
+
+def test_resume_abandoned_cli_claim_before_materialization(cli, deployment, queue):
+    snapshot = cli("validate", *deployment)
+    with open_worker_runtime() as worker:
+        record = (
+            validated_inputs.ValidatedRunCreationService(
+                run_service=worker.run_service,
+                build_identity_provider=worker.build_identity_provider,
+            )
+            .create_run("fastq-qc", snapshot["snapshot_id"])
+            .record
+        )
+        worker.run_service.transition_run(
+            record.run_id, RunStatus.VALIDATING, stage="cli_preflight"
+        )
+    resumed = cli("run", "--snapshot", snapshot["snapshot_id"])
+    assert (resumed["run_id"], resumed["status"]) == (record.run_id, "queued")
+    assert len(queue.jobs) == 1
+
+
+def test_lock_excludes_second_launcher_and_retains_cleanup_failure(tmp_path):
+    import fcntl
+    from encode_pipeline.cli.workflow import InputError
+    from encode_pipeline.cli import workflow_preflight as preflight
+
+    path = tmp_path / "lock"
+    with path.open("wb") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX)
+        assert preflight.launch(None, "test-run", path) is None
+        owner.write(b"!")
+    with pytest.raises(InputError, match="PREFLIGHT_CLEANUP_UNCONFIRMED"):
+        preflight.finish(path)
+    assert path.read_bytes() == b"!"

@@ -8,6 +8,7 @@ import re
 import signal
 import time
 
+from encode_pipeline.cli import workflow_preflight as preflight
 from encode_pipeline.cli.workflow import InputError
 from encode_pipeline.persistence.runtime import (
     DATABASE_URL_ENV,
@@ -117,8 +118,14 @@ def _run(runtime, args, tags, stack):
     queue = stack.enter_context(closing(RqRunQueue(runtime.settings)))
     record = _consume(runtime, args.snapshot, tags)
     run_id = record.run_id
+    path = preflight.lock_path(runtime, args.snapshot)
+    helper = None
     cancellation_sent = False
     while not record.status.is_terminal:
+        if helper is not None and helper.poll() is not None:
+            if helper.returncode:
+                raise InputError("CLI_PREFLIGHT_UNAVAILABLE")
+            helper = None
         if interrupted and not cancellation_sent:
             try:
                 RunCancellationService(runtime.run_service, queue).cancel_run(
@@ -128,17 +135,10 @@ def _run(runtime, args, tags, stack):
             except RunCancellationUnavailableError:
                 # Intent is durable. Retry an unconfirmed stop while still running.
                 time.sleep(1)
-        elif record.status is RunStatus.CREATED:
-            result = runtime.preflight_service.preflight(run_id)
-            if (
-                result.is_failure
-                and runtime.run_service.get_run(run_id).status is RunStatus.CREATED
-            ):
-                return {
-                    "ok": False,
-                    "run_id": run_id,
-                    "issues": [_issue(issue) for issue in result.issues],
-                }
+        elif preflight.needs_preflight(record):
+            if helper is None:
+                helper = preflight.launch(runtime, run_id, path)
+            time.sleep(0.25)
         elif record.status is RunStatus.PLANNED:
             submission.RunSubmissionService(
                 run_service=runtime.run_service,
@@ -152,6 +152,9 @@ def _run(runtime, args, tags, stack):
             time.sleep(0.25)
         record = runtime.run_service.get_run(run_id)
 
+    preflight.finish(path)
+    if helper is not None:
+        helper.wait()
     return _run_output(record, runtime.run_service.get_result_state(run_id))
 
 

@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import (
+    ExitStack,
+    contextmanager,
+    nullcontext,
+    redirect_stderr,
+    redirect_stdout,
+)
 import csv
 import json
 import os
 from pathlib import Path
+import sys
 
 import yaml
 
@@ -130,23 +137,33 @@ def _tags(raw):
         raise InputError("CLI_TAGS_INVALID") from None
 
 
+@contextmanager
+def _quiet_runtime():
+    # Python streams can be replaced by a caller. Native probes and their
+    # children instead inherit descriptors 1 and 2.
+    with ExitStack() as stack:
+        sink = stack.enter_context(open(os.devnull, "w"))
+        for stream, fd in ((sys.stdout, 1), (sys.stderr, 2)):
+            stream.flush()
+            saved = os.dup(fd)
+            stack.callback(os.close, saved)
+            stack.callback(os.dup2, saved, fd, inheritable=os.get_inheritable(fd))
+            stack.callback(stream.flush)
+            os.dup2(sink.fileno(), fd)
+        stack.enter_context(redirect_stdout(sink))
+        stack.enter_context(redirect_stderr(sink))
+        yield
+
+
 def main(command: str, argv: Sequence[str]) -> int:
     args = None
     try:
         args = _parser(command).parse_args(argv)
-        # Keep help and the compatibility entry points usable without the API extra.
-        from encode_pipeline.cli import workflow_runtime
+        with _quiet_runtime() if args.json else nullcontext():
+            # Help and compatibility commands can run without the API extra.
+            from encode_pipeline.cli import workflow_runtime
 
-        inputs = _inputs(args) if command == "validate" else _tags(args.tags)
-        if args.json:
-            # Local adapters can write diagnostics while loading or validating.
-            with (
-                open(os.devnull, "w") as sink,
-                redirect_stdout(sink),
-                redirect_stderr(sink),
-            ):
-                payload = workflow_runtime.execute(args, inputs)
-        else:
+            inputs = _inputs(args) if command == "validate" else _tags(args.tags)
             payload = workflow_runtime.execute(args, inputs)
     except InputError as exc:
         payload = {"ok": False, "issues": [{"code": exc.args[0]}]}

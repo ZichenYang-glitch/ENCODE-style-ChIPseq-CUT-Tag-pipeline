@@ -1,6 +1,6 @@
-"""Installed CLI and RQ worker rehearsal using a private Redis Unix socket."""
+"""Black-box CLI checks with independent processes, SQLite and a private RQ worker."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
@@ -31,21 +31,15 @@ def until(probe, process):
     pytest.fail("Timed out waiting for the CLI or worker")
 
 
-@pytest.mark.platform_real_execution
-def test_installed_workflow_cli_with_redis(tmp_path, monkeypatch):
-    redis_server = os.environ.get("QC_TEST_REDIS_SERVER") or shutil.which(
-        "redis-server"
-    )
-    assert redis_server, "Set QC_TEST_REDIS_SERVER to the redis-server executable"
-    monkeypatch.setenv("QC_TEST_REDIS_SERVER", redis_server)
-    prefix = tmp_path / "venv"
+@pytest.fixture(scope="module")
+def scripts(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("cli-install")
+    prefix = tmp / "venv"
     venv.EnvBuilder(with_pip=True, system_site_packages=True, symlinks=True).create(
         prefix
     )
     scripts = prefix / "bin"
-    # A private copy of the SDK example holds one execution open so we can
-    # signal a live worker-owned command after the preflight has succeeded.
-    plugin = tmp_path / "plugin"
+    plugin = tmp / "plugin"
     shutil.copytree(
         ROOT / "examples/plugins/fastq_qc_plugin",
         plugin,
@@ -56,11 +50,28 @@ def test_installed_workflow_cli_with_redis(tmp_path, monkeypatch):
         runner.read_text().replace(
             "    if not args.check:",
             """
-    if not args.check and Path("input.fastq").read_bytes().startswith(b"@hold"):
-        import os, time
+    import os, time
+    sample = Path("input.fastq").read_bytes().splitlines()[0]
+    if args.check and sample == b"@preflight":
+        with Path("check.pids").open("a") as stream:
+            print(os.getpid(), file=stream)
+        while not Path("release").exists():
+            time.sleep(0.05)
+    if not args.check and sample == b"@hold":
         Path("executor.pid").write_text(str(os.getpid()))
         time.sleep(60)
     if not args.check:""",
+        )
+    )
+    adapter = plugin / "src/fastq_qc_example/adapter.py"
+    adapter.write_text(
+        adapter.read_text().replace(
+            "        issues = []",
+            """
+        import subprocess, sys
+        subprocess.run([sys.executable, "-c", "import sys; print('probe banner'); print('probe path', file=sys.stderr)"], check=True)
+        issues = []""",
+            1,
         )
     )
     subprocess.run(
@@ -78,99 +89,207 @@ def test_installed_workflow_cli_with_redis(tmp_path, monkeypatch):
             plugin,
         ],
         check=True,
-        cwd=tmp_path,
+        cwd=tmp,
         stdout=subprocess.DEVNULL,
     )
+    return scripts
+
+
+@pytest.fixture
+def deployment(tmp_path, scripts, monkeypatch):
     db = tmp_path / "runs.db"
-    workspaces = tmp_path / "workspaces"
-    for name, value in {
-        "ENCODE_PIPELINE_DATABASE_URL": f"sqlite:///{db}",
-        "ENCODE_PIPELINE_WORKSPACE_ROOT": str(workspaces),
-        "HELIXWEAVE_ALLOWED_ADAPTERS": "helixweave-fastq-qc-example",
-        "HELIXWEAVE_ALLOWED_EXECUTABLES": str(scripts / "fastq-qc-example"),
-    }.items():
-        monkeypatch.setenv(name, value)
-    open_run_persistence().close()
+    monkeypatch.setenv("ENCODE_PIPELINE_DATABASE_URL", f"sqlite:///{db}")
+    monkeypatch.setenv("ENCODE_PIPELINE_WORKSPACE_ROOT", str(tmp_path / "workspaces"))
+    monkeypatch.setenv("HELIXWEAVE_ALLOWED_ADAPTERS", "helixweave-fastq-qc-example")
+    monkeypatch.setenv(
+        "HELIXWEAVE_ALLOWED_EXECUTABLES", str(scripts / "fastq-qc-example")
+    )
     monkeypatch.delenv("PYTHONPATH", raising=False)
-    samples = tmp_path / "samples.tsv"
+    open_run_persistence().close()
+    with closing(sqlite3.connect(db)) as sql:
+        yield sql
+
+
+def validate(tmp, scripts, sample, *, valid=True):
+    samples = tmp / "samples.tsv"
     samples.write_text("sample_id\nlibrary\n")
-    config = tmp_path / "config.json"
-    queue_runtime = runpy.run_path(str(ROOT / "test/sdk_wheels/runtime.py"))[
-        "queue_runtime"
-    ]
-    with queue_runtime(), sqlite3.connect(db) as sql:
-        for sample, expected in [("tiny", "succeeded"), ("hold", "cancelled")]:
-            config.write_text(json.dumps({"fastq": f"@{sample}\nACGT\n+\nIIII\n"}))
-            validation = subprocess.check_output(
-                [
-                    scripts / "helixweave",
-                    "validate",
-                    "--workflow",
-                    "fastq-qc",
-                    "--config",
-                    config,
-                    "--samples",
-                    samples,
-                    "--json",
-                ],
-                cwd=tmp_path,
-                text=True,
-            )
-            print(validation.strip())
-            snapshot_id = json.loads(validation)["snapshot_id"]
-            command = [
+    config = tmp / "config.json"
+    config.write_text(
+        json.dumps({"fastq": f"@{sample}\nACGT\n+\nIIII\n" if valid else ""})
+    )
+    result = subprocess.run(
+        [
+            scripts / "helixweave",
+            "validate",
+            "--workflow",
+            "fastq-qc",
+            "--config",
+            config,
+            "--samples",
+            samples,
+            "--json",
+        ],
+        cwd=tmp,
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is valid
+    assert result.stderr == "" and len(result.stdout.splitlines()) == 1
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is valid
+    return payload["snapshot_id"]
+
+
+def client(stack, tmp, scripts, snapshot):
+    child = stack.enter_context(
+        subprocess.Popen(
+            [
                 scripts / "helixweave",
                 "run",
                 "--snapshot",
-                snapshot_id,
+                snapshot,
+                "--tags",
+                '{"batch":"test"}',
                 "--wait",
                 "--json",
-            ]
+            ],
+            cwd=tmp,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    )
+    stack.callback(child.terminate)
+    return child
 
-            def queued():
-                return sql.execute(
-                    "SELECT run_id FROM runs JOIN validated_input_snapshots ON run_id=consumed_run_id WHERE snapshot_id=? AND status='queued'",
-                    (snapshot_id,),
-                ).fetchone()
 
-            with ExitStack() as processes:
-                cli = processes.enter_context(
-                    subprocess.Popen(
-                        command, cwd=tmp_path, stdout=subprocess.PIPE, text=True
-                    )
-                )
-                processes.callback(cli.terminate)
-                (run_id,) = until(queued, cli)
-                worker = processes.enter_context(
+def current(sql, snapshot, status):
+    row = sql.execute(
+        "SELECT run_id FROM runs JOIN validated_input_snapshots ON run_id=consumed_run_id WHERE snapshot_id=? AND status=?",
+        (snapshot, status),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def result(child, expected):
+    stdout, stderr = child.communicate(timeout=45)
+    assert len(stdout.splitlines()) == 1 and not stderr
+    payload = json.loads(stdout)
+    assert payload["status"] == expected and (child.returncode == 0) == (
+        expected == "succeeded"
+    )
+    return payload
+
+
+def wait_for_handlers(child):
+    # Poll the installed --wait handler before signalling a newly exec'd CLI.
+    def waiting():
+        for line in Path(f"/proc/{child.pid}/status").read_text().splitlines():
+            if line.startswith("SigCgt:"):
+                return int(line.split()[1], 16) & (1 << (signal.SIGTERM - 1))
+
+    until(waiting, child)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_signal_cleans_open_preflight_and_json_streams(
+    deployment, tmp_path, scripts, sig
+):
+    sql = deployment
+    assert validate(tmp_path, scripts, "invalid", valid=False) is None
+    snapshot = validate(tmp_path, scripts, "preflight")
+    with ExitStack() as live:
+        original = client(live, tmp_path, scripts, snapshot)
+        run_id = until(lambda: current(sql, snapshot, "validating"), original)
+        pids = tmp_path / "workspaces" / run_id / "check.pids"
+        until(pids.is_file, original)
+        waiter = original
+        if sig == signal.SIGINT:
+            original.send_signal(signal.SIGHUP)
+            assert original.wait(timeout=5) == -signal.SIGHUP
+            waiter = client(live, tmp_path, scripts, snapshot)
+            wait_for_handlers(waiter)
+        waiter.send_signal(sig)
+        assert result(waiter, "cancelled")["run_id"] == run_id
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pids.read_text()), 0)
+        assert current(sql, snapshot, "cancelled") == run_id
+        assert sql.execute(
+            "SELECT count(*) FROM run_execution_assignments"
+        ).fetchone() == (0,)
+
+
+@pytest.mark.platform_real_execution
+def test_installed_workflow_cli_with_redis(deployment, tmp_path, scripts, monkeypatch):
+    from redis import Redis
+    from rq import Queue
+
+    sql = deployment
+    redis_server = os.environ.get("QC_TEST_REDIS_SERVER") or shutil.which(
+        "redis-server"
+    )
+    assert redis_server, "Set QC_TEST_REDIS_SERVER to the redis-server executable"
+    monkeypatch.setenv("QC_TEST_REDIS_SERVER", redis_server)
+    queue_runtime = runpy.run_path(str(ROOT / "test/sdk_wheels/runtime.py"))[
+        "queue_runtime"
+    ]
+    with (
+        queue_runtime(),
+        Redis.from_url(os.environ["ENCODE_PIPELINE_REDIS_URL"]) as redis,
+    ):
+        for sample, expected in [("preflight", "succeeded"), ("hold", "cancelled")]:
+            snapshot = validate(tmp_path, scripts, sample)
+            with ExitStack() as live:
+                cli = client(live, tmp_path, scripts, snapshot)
+                clients = [cli]
+                if sample == "preflight":
+                    run_id = until(lambda: current(sql, snapshot, "validating"), cli)
+                    workspace = tmp_path / "workspaces" / run_id
+                    pids = workspace / "check.pids"
+                    until(pids.is_file, cli)
+                    cli.kill()
+                    assert cli.wait(timeout=5) == -signal.SIGKILL
+                    clients = [
+                        client(live, tmp_path, scripts, snapshot) for _ in range(2)
+                    ]
+                    for child in clients:
+                        wait_for_handlers(child)
+                    assert current(sql, snapshot, "validating") == run_id
+                    (workspace / "release").touch()
+                run_id = until(lambda: current(sql, snapshot, "queued"), clients[0])
+                jobs = Queue("encode-pipeline", connection=redis).job_ids
+                assignments = sql.execute(
+                    "SELECT job_id FROM run_execution_assignments WHERE run_id=?",
+                    (run_id,),
+                ).fetchall()
+                assert len(jobs) == 1 and assignments == [(jobs[0],)]
+                worker = live.enter_context(
                     subprocess.Popen(
                         [scripts / "encode-worker", "--burst"],
                         cwd=tmp_path,
                         stdout=subprocess.DEVNULL,
                     )
                 )
-                processes.callback(worker.terminate)
+                live.callback(worker.terminate)
                 if expected == "cancelled":
-                    pid_file = workspaces / run_id / "executor.pid"
+                    pid_file = tmp_path / "workspaces" / run_id / "executor.pid"
                     until(pid_file.is_file, worker)
-                    cli.send_signal(signal.SIGTERM)
-                output, _ = cli.communicate(timeout=45)
-                print(output.strip())
-                result = json.loads(output)
-                assert result["run_id"] == run_id and result["status"] == expected
-                assert (cli.returncode == 0) == (expected == "succeeded")
+                    cli.terminate()
+                for child in clients:
+                    payload = result(child, expected)
+                    print(json.dumps(payload))
+                    assert payload["run_id"] == run_id
                 assert worker.wait(timeout=45) == 0
-            if expected == "cancelled":
-                with pytest.raises(ProcessLookupError):
-                    os.kill(int(pid_file.read_text()), 0)
-            else:
-                replay = json.loads(
-                    subprocess.check_output(command, cwd=tmp_path, text=True)
-                )
-                assert replay["run_id"] == run_id
-                generations = replay["result_generations"]
-                assert (
-                    generations["artifact_generation"]
-                    == generations["qc_artifact_generation"]
-                )
-                assert generations["artifact_generation"].startswith("artifactgen-")
-                assert generations["qc_generation"].startswith("qcgen-")
+                if expected == "succeeded":
+                    assert len(pids.read_text().splitlines()) == 1
+                    replay = result(client(live, tmp_path, scripts, snapshot), expected)
+                    generations = replay["result_generations"]
+                    assert (
+                        generations["artifact_generation"]
+                        == generations["qc_artifact_generation"]
+                    )
+                    assert generations["artifact_generation"].startswith("artifactgen-")
+                    assert generations["qc_generation"].startswith("qcgen-")
+                else:
+                    with pytest.raises(ProcessLookupError):
+                        os.kill(int(pid_file.read_text()), 0)
