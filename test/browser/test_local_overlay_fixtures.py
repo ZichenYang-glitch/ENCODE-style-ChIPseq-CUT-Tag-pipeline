@@ -298,11 +298,3 @@ def test_pinned_mouse_genes_match_released_gencode_m25_records() -> None:
         assert attrs["mgi_id"] == gene["mgi_id"]
         assert attrs["gene_type"] == "protein_coding"
     assert seen == set(spec["genes"])
-
-    provenance = (
-        Path(__file__).resolve().parents[2]
-        / "frontend/src/viewer/search/mm10-gene-index.provenance.json"
-    )
-    scaffold = json.loads(provenance.read_text(encoding="utf-8"))["viewer_scaffold"]
-    lengths = dict(zip(scaffold["sequences"], scaffold["lengths"], strict=True))
-    assert lengths["chr11"] == spec["chrom_sizes"]["chr11"]

@@ -22,15 +22,12 @@ import type {
 import { ApiError } from '../../api/fetcher';
 import { useAuth } from '../../app/auth';
 import { Button } from '../../components/Button';
-import { UiLanguageSelect, useUiLanguage, type UiLanguage } from '../../lib/uiLanguage';
 import { ArchivedTrackList } from '../experiment-archive/ArchivedTrackList';
 import { PeriTargetPanel } from './PeriTargetPanel';
 import {
   CATALOG_PAGE_SIZE,
   STABLE_KEY,
-  catalogConflictText,
   collectPages,
-  emptySampleRunsText,
   experimentCellTypeLabel,
   editingHead,
   experimentListParams,
@@ -39,8 +36,7 @@ import {
   revisionChoices,
   revisionMarkLabel,
   revisionNumberLabel,
-  runInputScopeHeading,
-  runInputScopeText,
+  RUN_INPUT_SCOPE_TEXT,
   runSampleLine,
   newIdempotencyHeaders,
   samplesForWrite,
@@ -73,15 +69,15 @@ interface AppliedSearch {
 
 type FormError = Error | string | null;
 
-function errorMessage(caught: unknown, lang: UiLanguage): string {
+function errorMessage(caught: unknown): string {
   if (typeof caught === 'string') return caught;
   if (caught instanceof ApiError) {
     if (caught.code === 'catalog_revision_conflict') {
-      return catalogConflictText(lang);
+      return 'Revision conflict. Your changes were not saved.';
     }
     return caught.message;
   }
-  return lang === 'en' ? 'The catalog request failed.' : '实验目录请求失败。';
+  return 'The catalog request failed.';
 }
 
 function termsOf(
@@ -104,7 +100,6 @@ function isPublishedRun(
 
 export function ExperimentCatalogPage() {
   const { loading, principal } = useAuth();
-  const language = useUiLanguage();
   const queryClient = useQueryClient();
   const [projectId, setProjectId] = useState('');
   const [assayTermIds, setAssayTermIds] = useState<string[]>([]);
@@ -355,7 +350,6 @@ export function ExperimentCatalogPage() {
               : 'You can search, page through experiments, and open older revisions. Recording and revising classification is limited to administrators.'}
           </p>
         </div>
-        <UiLanguageSelect />
       </header>
 
       <form
@@ -424,7 +418,7 @@ export function ExperimentCatalogPage() {
         </p>
         {projectsQuery.isError && (
           <p role="alert" className="text-sm text-[var(--color-error)]">
-            {errorMessage(projectsQuery.error, language)}
+            {errorMessage(projectsQuery.error)}
           </p>
         )}
         {projectsQuery.data?.truncated && (
@@ -468,7 +462,7 @@ export function ExperimentCatalogPage() {
           </div>
           {experimentsQuery.isError && (
             <p role="alert" className="text-sm text-[var(--color-error)]">
-              {errorMessage(experimentsQuery.error, language)}
+              {errorMessage(experimentsQuery.error)}
             </p>
           )}
           {experimentsQuery.isSuccess && experiments.length === 0 && (
@@ -490,10 +484,10 @@ export function ExperimentCatalogPage() {
                   onClick={() => openExperiment(experiment.experiment_id)}
                 >
                   <span className="font-medium">{experiment.display_name}</span>
-                  <span className="text-xs text-[var(--color-text-muted)]" lang={language}>
-                    {singleSlotLabel(experiment.assay, language)} ·{' '}
-                    {experimentCellTypeLabel(experiment.samples, language)} ·{' '}
-                    {revisionNumberLabel(experiment.revision_number, language)}
+                  <span className="text-xs text-[var(--color-text-muted)]">
+                    {singleSlotLabel(experiment.assay)} ·{' '}
+                    {experimentCellTypeLabel(experiment.samples)} ·{' '}
+                    {revisionNumberLabel(experiment.revision_number)}
                   </span>
                 </button>
               </li>
@@ -504,7 +498,6 @@ export function ExperimentCatalogPage() {
 
       {selected !== null && head !== null && (
         <RevisionDetail
-          language={language}
           head={head}
           selected={selected}
           revisions={revisions}
@@ -524,11 +517,11 @@ export function ExperimentCatalogPage() {
             if (revision !== undefined) setViewedRevision(revision);
           }}
           trace={traceQuery.data ?? null}
-          traceError={traceQuery.isError ? errorMessage(traceQuery.error, language) : null}
+          traceError={traceQuery.isError ? errorMessage(traceQuery.error) : null}
           sampleRuns={sampleRunsQuery.data?.results ?? null}
           sampleRunsTruncated={sampleRunsQuery.data?.truncated ?? false}
           sampleRunsError={
-            sampleRunsQuery.isError ? errorMessage(sampleRunsQuery.error, language) : null
+            sampleRunsQuery.isError ? errorMessage(sampleRunsQuery.error) : null
           }
         />
       )}
@@ -563,13 +556,12 @@ export function ExperimentCatalogPage() {
       )}
       {formError !== null && (
         <p role="alert" className="text-sm text-[var(--color-error)]">
-          {errorMessage(formError, language)}
+          {errorMessage(formError)}
         </p>
       )}
 
       {isAdmin && (
         <AdminMaintenance
-          language={language}
           projectId={projectId}
           terms={terms}
           head={head}
@@ -602,7 +594,6 @@ export function ExperimentCatalogPage() {
 }
 
 function RevisionDetail({
-  language,
   head,
   selected,
   revisions,
@@ -618,7 +609,6 @@ function RevisionDetail({
   sampleRunsTruncated,
   sampleRunsError,
 }: {
-  language: UiLanguage;
   head: CatalogExperimentResponse | null;
   selected: CatalogExperimentResponse;
   revisions: CatalogExperimentResponse[];
@@ -642,7 +632,6 @@ function RevisionDetail({
             trace_status: trace.trace_status,
             reason: trace.reason,
           },
-          language,
         );
 
   return (
@@ -651,13 +640,13 @@ function RevisionDetail({
         <div>
           <h3 className="text-lg font-semibold">{selected.display_name}</h3>
           <p className="text-xs text-[var(--color-text-muted)]">
-            <span lang={language}>{revisionMark(selected, head, language)}</span>
+            <span>{revisionMark(selected, head)}</span>
             {' · '}
-            {singleSlotLabel(selected.assay, language)}
+            {singleSlotLabel(selected.assay)}
             {' · '}
-            {singleSlotLabel(selected.target, language)}
+            {singleSlotLabel(selected.target)}
             {' · '}
-            {singleSlotLabel(selected.batch, language)}
+            {singleSlotLabel(selected.batch)}
           </p>
         </div>
         <div className="block min-w-64 text-sm font-medium">
@@ -673,7 +662,7 @@ function RevisionDetail({
                 key={revision.experiment_revision_id}
                 value={revision.experiment_revision_id}
               >
-                {revisionMark(revision, head, language)}: {revision.display_name}
+                {revisionMark(revision, head)}: {revision.display_name}
               </option>
             ))}
           </select>
@@ -701,8 +690,8 @@ function RevisionDetail({
       <ul aria-label="Pinned samples" className="space-y-1 text-sm">
         {selected.samples.map((sample) => (
           <li key={sample.sample_revision_id}>
-            {sample.sample_id} · {experimentCellTypeLabel([sample], language)} ·{' '}
-            {singleSlotLabel(sample.replicate_role, language)}
+            {sample.sample_id} · {experimentCellTypeLabel([sample])} ·{' '}
+            {singleSlotLabel(sample.replicate_role)}
           </li>
         ))}
       </ul>
@@ -717,10 +706,10 @@ function RevisionDetail({
         )}
         {traceText !== null && (
           <>
-            <h3 className="text-base font-semibold" lang={language}>
+            <h3 className="text-base font-semibold">
               {traceText.title}
             </h3>
-            <p className="mt-1 text-sm" lang={language}>
+            <p className="mt-1 text-sm">
               {traceText.detail}
             </p>
           </>
@@ -730,11 +719,11 @@ function RevisionDetail({
         aria-label="Run input scope"
         className="rounded-[4px] border border-[var(--color-border)] p-3"
       >
-        <h3 className="text-base font-semibold" lang={language}>
-          {runInputScopeHeading(language)}
+        <h3 className="text-base font-semibold">
+          Run input scope
         </h3>
-        <p className="mt-1 text-sm" lang={language}>
-          {runInputScopeText(language)}
+        <p className="mt-1 text-sm">
+          {RUN_INPUT_SCOPE_TEXT}
         </p>
         {sampleRunsError !== null && (
           <p role="alert" className="mt-2 text-sm text-[var(--color-error)]">
@@ -742,8 +731,8 @@ function RevisionDetail({
           </p>
         )}
         {sampleRuns !== null && sampleRuns.length === 0 && (
-          <p className="mt-2 text-sm text-[var(--color-text-muted)]" lang={language}>
-            {emptySampleRunsText(language)}
+          <p className="mt-2 text-sm text-[var(--color-text-muted)]">
+            This sample revision has no run results.
           </p>
         )}
         {sampleRunsTruncated && (
@@ -762,8 +751,8 @@ function RevisionDetail({
                     <span>{row.artifact_id}</span>
                     <ul className="mt-1 text-xs text-[var(--color-text-muted)]">
                       {row.run_sample_binding.associated_run_samples.map((sample) => (
-                        <li key={sample.sample_revision_id} lang={language}>
-                          {runSampleLine(sample.sample_id, sample.revision_number, language)}
+                        <li key={sample.sample_revision_id}>
+                          {runSampleLine(sample.sample_id, sample.revision_number)}
                         </li>
                       ))}
                     </ul>
@@ -813,17 +802,14 @@ function isCurrentRevision(
 function revisionMark(
   revision: { experiment_revision_id: string; revision_number: number },
   head: CatalogExperimentResponse | null,
-  lang: UiLanguage,
 ): string {
   return revisionMarkLabel(
     isCurrentRevision(revision, head),
     revision.revision_number,
-    lang,
   );
 }
 
 function AdminMaintenance({
-  language,
   projectId,
   terms,
   head,
@@ -834,7 +820,6 @@ function AdminMaintenance({
   onCreated,
   refresh,
 }: {
-  language: UiLanguage;
   projectId: string;
   terms: readonly CatalogTermSummaryResponse[];
   head: CatalogExperimentResponse | null;
@@ -878,12 +863,11 @@ function AdminMaintenance({
         }}
       />
       <ExperimentForm
-        language={language}
         projectId={projectId}
         samples={samples}
         samplesStatus={samplesStatus}
         sampleError={
-          samplesQuery.isError ? errorMessage(samplesQuery.error, language) : null
+          samplesQuery.isError ? errorMessage(samplesQuery.error) : null
         }
         assayTerms={assayTerms}
         targetTerms={targetTerms}
@@ -980,7 +964,6 @@ function TermForm({
 }
 
 function ExperimentForm({
-  language,
   projectId,
   samples,
   samplesStatus,
@@ -992,7 +975,6 @@ function ExperimentForm({
   onCreated,
   onError,
 }: {
-  language: UiLanguage;
   projectId: string;
   samples: readonly CatalogSampleListResponseSamplesItem[];
   samplesStatus: 'loading' | 'ready' | 'error';
@@ -1114,7 +1096,7 @@ function ExperimentForm({
           <option value="">Select a sample revision</option>
           {samples.map((sample) => (
             <option key={sample.sample_revision_id} value={sample.sample_revision_id}>
-              {sample.display_name} · {revisionNumberLabel(sample.revision_number, language)}
+              {sample.display_name} · {revisionNumberLabel(sample.revision_number)}
             </option>
           ))}
         </select>

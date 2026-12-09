@@ -158,12 +158,6 @@ async function main() {
   page.on('pageerror', (error) => {
     console.error(`PAGE ${error.message}`);
   });
-  const responses = [];
-  page.on('response', (response) => {
-    const url = response.url();
-    if (!url.includes('/api/')) return;
-    responses.push(`${response.status()} ${url}`);
-  });
   try {
     step('login');
     await page.goto('/');
@@ -185,7 +179,7 @@ async function main() {
     const scope = page.getByRole('region', { name: 'Run input scope' });
     await scope.getByText(manifest.artifact_id).waitFor();
     const scopeText = await scope.innerText();
-    if (scopeText.includes('这条样本修订没有运行结果')) {
+    if (scopeText.includes('This sample revision has no run results')) {
       throw new Error(scopeText);
     }
 
@@ -243,51 +237,13 @@ async function main() {
         `track was already converted before it was chosen ${JSON.stringify(track)}`,
       );
     }
-    step('checkbox');
-    const clicked = await Promise.race([
-      page.evaluate(async (name) => {
-        const label = [...document.querySelectorAll('label')].find((item) =>
-          item.textContent.includes(name),
-        );
-        const input = label?.querySelector('input[type="checkbox"]');
-        if (!input) return 'checkbox missing';
-        input.click();
-        const deadline = Date.now() + 5_000;
-        let button = null;
-        while (Date.now() < deadline) {
-          button = [...document.querySelectorAll('button')].find((item) =>
-            item.textContent.includes(name),
-          );
-          if (button) break;
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
-        if (!button) return 'prepare button missing';
-        button.click();
-        return 'clicked';
-      }, manifest.peak_name),
-      new Promise((resolve) => setTimeout(() => resolve('evaluate timed out'), 15_000)),
-    ]);
-    step(clicked);
-    if (clicked !== 'clicked') {
-      throw new Error(clicked);
-    }
-    const trackDeadline = Date.now() + 20_000;
-    let trackRead = null;
-    while (Date.now() < trackDeadline) {
-      trackRead = responses.find(
-        (line) =>
-          line.includes(
-            `/browser-tracks/${manifest.artifact_id}/bytes/${manifest.generation}/${manifest.revision}`,
-          ) && !line.includes('.tbi'),
-      );
-      if (trackRead) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    if (!trackRead) {
-      throw new Error(`track bytes were not read ${JSON.stringify(responses)}`);
-    }
-    step(trackRead);
-    const trackUrl = trackRead.slice(trackRead.indexOf('http'));
+    const row = page.getByRole('listitem').filter({ hasText: manifest.peak_name });
+    await row.getByRole('button', { name: 'Prepare track' }).click();
+    const download = row.getByRole('link', { name: 'Download data' });
+    await download.waitFor();
+    const trackUrl = await download.getAttribute('href');
+    const expected = `/api/v1/runs/${manifest.run_id}/browser-tracks/${manifest.artifact_id}/bytes/${manifest.generation}/${manifest.revision}`;
+    if (trackUrl !== new URL(expected, manifest.api_base).href) throw new Error('Wrong prepared track URL');
     const trackResponse = await page.request.get(trackUrl);
     if (trackResponse.status() !== 200 && trackResponse.status() !== 206) {
       throw new Error(`track read returned ${trackResponse.status()}`);
@@ -370,7 +326,7 @@ async function main() {
       download_sha256_before: beforeSha,
       download_sha256_after: afterSha,
       relocation_sha256: relocated.content_sha256,
-      track_read: trackRead,
+      track_read: trackUrl,
       track_sha256: sha256(trackBody),
       track_bytes_match_download: sha256(trackBody) === beforeSha,
       track_source_form: track.source_form,

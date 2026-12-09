@@ -1,25 +1,13 @@
-"""Serve three synthetic runs and the packaged page on one origin.
-
-By default the opened run and a second run are both hg38, with different
-reference profile identities, and a third run is mm10. ``--assembly mm10``
-or ``GRCm38`` makes those two runs the mouse target instead. The local peak
-then declares mm10, and the third run is a different assembly (hg38 by
-default, or mm39). Track bytes stay on the existing session and artifact
-routes. POST /__washu_overlay__/invalidate replaces the second run's peak
-so its previous generation and revision no longer read.
-"""
+"""API fixtures for cross-run track identity, assembly aliases and stale revisions."""
 
 from __future__ import annotations
 
-import argparse
 from datetime import datetime, timezone
 from dataclasses import dataclass
-import json
 from pathlib import Path
 import secrets
 import sys
 
-import uvicorn
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -29,8 +17,6 @@ sys.path.insert(0, str(ROOT / "test"))
 sys.path.insert(0, str(ROOT / "test" / "api"))
 
 from encode_pipeline.api.main import create_app  # noqa: E402
-from encode_pipeline.deployment.frontend import ManifestStaticApplication  # noqa: E402
-from encode_pipeline.frontend_assets import load_packaged_frontend_assets  # noqa: E402
 from encode_pipeline.persistence.models import RunReferenceBindingRow  # noqa: E402
 from encode_pipeline.platform.reference_profiles import (  # noqa: E402
     AdapterReferenceBindingIdentity,
@@ -252,7 +238,7 @@ def _install_invalidate(
     bumps = {"count": 0}
 
     async def invalidate(request: Request):
-        supplied = request.headers.get("x-washu-overlay-token")
+        supplied = request.headers.get("x-track-fixture-token")
         if supplied != token:
             return JSONResponse({"ok": False}, status_code=404)
         try:
@@ -284,7 +270,7 @@ def _install_invalidate(
         }
 
     app.add_api_route(
-        "/__washu_overlay__/invalidate",
+        "/__track_fixture__/invalidate",
         invalidate,
         methods=["POST"],
     )
@@ -366,11 +352,6 @@ def build_app(
         local_bed = _write_declared_bed(workspace, plan.local_declaration)
     token = secrets.token_hex(24)
     _install_invalidate(app, client, second_run_id, token, plan.label)
-    app.mount(
-        "/",
-        ManifestStaticApplication(load_packaged_frontend_assets()),
-        name="frontend",
-    )
     manifest = {
         "primary_run_id": primary_run_id,
         "second_run_id": second_run_id,
@@ -393,31 +374,3 @@ def build_app(
         "token": token,
     }
     return app, manifest
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--database", type=Path, required=True)
-    parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--assembly", default="hg38")
-    parser.add_argument("--foreign", default=None)
-    args = parser.parse_args()
-    try:
-        _app, manifest = build_app(
-            args.database,
-            args.workspace,
-            assembly=args.assembly,
-            foreign=args.foreign,
-        )
-    except ValueError as exc:
-        parser.error(str(exc))
-    print(
-        "WASHU_OVERLAY " + json.dumps(manifest, separators=(",", ":")),
-        flush=True,
-    )
-    uvicorn.run(_app, host="127.0.0.1", port=args.port, log_level="warning")
-
-
-if __name__ == "__main__":
-    main()

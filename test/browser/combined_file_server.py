@@ -1,7 +1,7 @@
-"""One temporary SQLite for catalog selection, WashU, and the saved download.
+"""One temporary SQLite for catalog selection, track preparation, and the saved download.
 
 The selected experiment, the checked track, and the relocated download are the
-same run, artifact, generation, and revision. WashU may transform track bytes.
+same run, artifact, generation, and revision. Display derivatives may transform track bytes.
 The relocation digest is compared with the original download body.
 """
 

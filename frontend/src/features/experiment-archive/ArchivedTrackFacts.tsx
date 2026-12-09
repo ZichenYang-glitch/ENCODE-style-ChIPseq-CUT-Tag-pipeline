@@ -1,10 +1,9 @@
-import type { UiLanguage } from '../../lib/uiLanguage';
 import { archiveText } from './archiveText';
 import type { ArchivedTrack } from '../../api/archivedTracks';
-import { archivedSourceText, archivedVersionText } from './archiveView';
+import { archivedSourceText } from './archiveView';
 
-export function ArchivedTrackFacts({ track, language }: { track: ArchivedTrack; language: UiLanguage }) {
-  const text = archiveText[language];
+export function ArchivedTrackFacts({ track }: { track: ArchivedTrack }) {
+  const text = archiveText;
   return (
     <dl className="grid gap-1 text-sm">
       <div>
@@ -13,11 +12,15 @@ export function ArchivedTrackFacts({ track, language }: { track: ArchivedTrack; 
       </div>
       <div>
         <dt className="text-[var(--color-text-muted)]">{text.version}</dt>
-        <dd data-testid="archived-track-version-label">{archivedVersionText(track.version_number, language)}</dd>
+        <dd data-testid="archived-track-version-label">Version {track.version_number}</dd>
+      </div>
+      <div>
+        <dt className="text-[var(--color-text-muted)]">Track type</dt>
+        <dd>{track.track_type}</dd>
       </div>
       <div>
         <dt className="text-[var(--color-text-muted)]">{text.source}</dt>
-        <dd data-testid="archived-track-source">{archivedSourceText(track, language)}</dd>
+        <dd data-testid="archived-track-source">{archivedSourceText(track)}</dd>
       </div>
       <div>
         <dt className="text-[var(--color-text-muted)]">{text.assembly}</dt>

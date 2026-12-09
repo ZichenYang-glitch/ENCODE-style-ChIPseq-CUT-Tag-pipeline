@@ -2,14 +2,11 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { catalogListArchivedTracks } from '../../api/archivedTracks';
 import { Button } from '../../components/Button';
-import { useUiLanguage } from '../../lib/uiLanguage';
 import { archiveText } from './archiveText';
 import { ArchivedTrackFacts } from './ArchivedTrackFacts';
 import {
   ARCHIVE_PAGE_LIMIT,
   archivedTrackDataProps,
-  archivedTrackOpenName,
-  archivedVersionText,
   archivedViewerHref,
   archiveErrorFromUnknown,
 } from './archiveView';
@@ -21,8 +18,7 @@ export function ArchivedTrackList({
   projectId: string;
   experimentId: string;
 }) {
-  const language = useUiLanguage();
-  const text = archiveText[language];
+  const text = archiveText;
   const scope = `${projectId}:${experimentId}`;
   const [scopeKey, setScopeKey] = useState(scope);
   const [offset, setOffset] = useState(0);
@@ -45,14 +41,13 @@ export function ArchivedTrackList({
       ),
   });
 
-  const error = query.isError ? archiveErrorFromUnknown(query.error, language) : null;
+  const error = query.isError ? archiveErrorFromUnknown(query.error) : null;
   const page = query.isSuccess ? query.data : null;
   const nextOffset = page?.next_offset ?? null;
 
   return (
     <section
       aria-label={text.list}
-      lang={language}
       className="space-y-3 rounded-[6px] border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
       data-testid="archived-track-list"
       data-project-id={projectId}
@@ -60,9 +55,6 @@ export function ArchivedTrackList({
     >
       <div>
         <h3 className="text-lg font-semibold">{text.list}</h3>
-        <p className="text-sm text-[var(--color-text-muted)]">
-          {text.choose}
-        </p>
       </div>
       {query.isPending ? <p role="status">{text.loadingList}</p> : null}
       {error !== null ? (
@@ -84,16 +76,14 @@ export function ArchivedTrackList({
               data-testid="archived-track-version"
               {...archivedTrackDataProps(track)}
             >
-              <ArchivedTrackFacts track={track} language={language} />
+              <ArchivedTrackFacts track={track} />
               <a
                 className="inline-block text-sm text-[var(--color-link)] underline"
                 data-testid="archived-track-open"
                 href={archivedViewerHref(track)}
-                aria-label={archivedTrackOpenName(track, language)}
+                aria-label={`View version ${track.version_number} · ${track.display_name}`}
               >
-                {language === 'en'
-                  ? `Open version ${track.version_number} in WashU`
-                  : `在 WashU 查看${archivedVersionText(track.version_number, language)}`}
+                View version {track.version_number}
               </a>
             </li>
           ))}

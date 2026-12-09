@@ -100,11 +100,9 @@ test('global navigation exposes authoring before developer schemas on desktop @d
     'Runs',
     'Artifacts',
     'Catalog',
-    '打开本地轨道',
     'New analysis',
     'Configuration drafts',
   ]);
-  await expect(primaryNavigation.getByRole('link', { name: '打开本地轨道' })).toHaveAttribute('href', '/viewer.html');
   await expect(workflowsLink).toHaveText('Workflows');
   await expect(runsLink).toHaveText('Runs');
   await expect(artifactsLink).toHaveText('Artifacts');
@@ -241,7 +239,6 @@ test('navigation and workflow authoring remain operable without mobile overflow 
     'Runs',
     'Artifacts',
     'Catalog',
-    '打开本地轨道',
     'New analysis',
     'Configuration drafts',
   ]);

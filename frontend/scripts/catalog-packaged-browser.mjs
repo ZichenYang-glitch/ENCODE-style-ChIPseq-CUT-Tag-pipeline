@@ -101,10 +101,10 @@ try {
     .click();
   const detail = page.getByRole('region', { name: 'Experiment revision' });
   await detail.getByRole('heading', { name: 'History 24', exact: true }).waitFor();
-  await detail.locator('p', { hasText: '当前 24' }).waitFor();
+  await detail.locator('p', { hasText: 'Current revision 24' }).waitFor();
   await page.getByRole('button', { name: 'Next revision page' }).click();
   await page.getByText('Revision page 2').waitFor();
-  await detail.locator('option', { hasText: /^旧版 21:/ }).waitFor({ state: 'attached' });
+  await detail.locator('option', { hasText: /^Earlier revision 21:/ }).waitFor({ state: 'attached' });
 
   await browser.close();
   console.log(

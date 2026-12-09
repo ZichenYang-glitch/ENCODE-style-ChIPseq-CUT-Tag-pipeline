@@ -19,7 +19,7 @@ import {
 import { Button } from '../../components/Button';
 import { ApiError } from '../../api/fetcher';
 import { ArtifactInspector } from './ArtifactInspector';
-import { ViewerHost } from './ViewerHost';
+import GenomeBrowserPanel from './GenomeBrowserPanel';
 import { ArtifactList } from './ArtifactList';
 import {
   flattenArtifactPages,
@@ -374,10 +374,10 @@ export function ArtifactBrowser({
           </p>
         </div>
         <Button variant="secondary" onClick={() => setBrowserOpen((open) => !open)}>
-          {browserOpen ? 'Hide genome browser' : 'View tracks in genome browser'}
+          {browserOpen ? 'Hide tracks' : 'View tracks'}
         </Button>
       </div>
-      {browserOpen ? <ViewerHost runId={runId} /> : null}
+      {browserOpen ? <GenomeBrowserPanel runId={runId} expectedGeneration={generation} /> : null}
 
       {listQuery.isError && hasCachedArtifacts && (
         <div

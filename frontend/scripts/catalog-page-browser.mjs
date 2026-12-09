@@ -194,21 +194,21 @@ try {
     .getByRole('button', { name: manifest.current_name })
     .click();
   const trace = page.getByRole('region', { name: 'Experiment trace' });
-  await trace.getByRole('heading', { name: '未绑定' }).waitFor();
+  await trace.getByRole('heading', { name: 'Unbound' }).waitFor();
   const traceText = await trace.innerText();
   if (!traceText.includes('experiment_snapshot_binding_absent')) {
     throw new Error(traceText);
   }
-  if (!traceText.includes('也不把运行样本写成文件贡献者')) {
+  if (!traceText.includes('no artifacts or file-level sample attributions')) {
     throw new Error(traceText);
   }
   report.member_unbound = true;
   const scope = page.getByRole('region', { name: 'Run input scope' });
   const scopeText = await scope.innerText();
-  if (!scopeText.includes('运行输入范围') || !scopeText.includes('不是文件贡献者')) {
+  if (!scopeText.includes('Run input scope') || !scopeText.includes('File-level contributions are not recorded here')) {
     throw new Error(scopeText);
   }
-  if (!scopeText.includes('这条样本修订没有运行结果')) {
+  if (!scopeText.includes('This sample revision has no run results')) {
     throw new Error(scopeText);
   }
 

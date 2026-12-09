@@ -14,16 +14,16 @@ async function exercise({ origin, locale, admin, project, selected, other, targe
     page.setDefaultTimeout(12_000);
     const english = locale === 'en-US';
     const panel = page.getByRole('region', {
-      name: english ? 'Peri target suggestions' : 'Peri 靶标建议',
+      name: 'Peri target suggestions',
     });
     const ask = panel.getByRole('button', {
-      name: english ? 'Ask Peri' : '询问 Peri', exact: true,
+      name: 'Ask Peri', exact: true,
     });
     const previewButton = panel.getByRole('button', {
-      name: english ? 'Preview selected' : '预览所选建议',
+      name: 'Preview selected',
     });
     const adoptButton = panel.getByRole('button', {
-      name: english ? 'Adopt previewed changes' : '采用预览中的变更',
+      name: 'Adopt previewed changes',
     });
     const writes = [];
     page.on('request', (req) => {
@@ -63,26 +63,26 @@ async function exercise({ origin, locale, admin, project, selected, other, targe
       catalog + '/projects/' + project + '/experiments/' + row.experiment_id + '/classification-suggestions';
 
     async function prepare(row) {
-      const experiments = page.getByRole('list', { name: /^(Experiments|实验)$/ });
+      const experiments = page.getByRole('list', { name: /^Experiments$/ });
       await experiments.getByRole('button', { name: new RegExp(row.display_name) }).click();
-      const detail = page.getByRole('region', { name: /^(Experiment revision|实验修订)$/ });
+      const detail = page.getByRole('region', { name: /^Experiment revision$/ });
       await expect(detail.getByRole('heading', { name: row.display_name })).toBeVisible();
       await expect(ask).toBeDisabled();
-      await panel.getByLabel(english ? 'Target clue' : '靶标线索').fill(label);
-      await panel.getByLabel(english ? 'Candidate target' : '候选靶标').selectOption(target.term_revision_id);
+      await panel.getByLabel('Target clue').fill(label);
+      await panel.getByLabel('Candidate target').selectOption(target.term_revision_id);
     }
 
     await page.goto('/');
     await page.locator('#login-username').fill(admin.username);
     await page.locator('#login-password').fill(admin.password);
-    await page.getByRole('button', { name: /^(Sign in|登录)$/ }).click();
+    await page.getByRole('button', { name: /^Sign in$/ }).click();
     await page.waitForURL(/\/workflows$/);
     const document = await page.goto('/catalog');
     assert.equal(document.status(), 200);
     assert.match(document.headers()['content-type'], /text\/html/);
-    const search = page.getByRole('form', { name: /^(Find experiments|查找实验)$/ });
-    await search.getByLabel(/^(Project|课题|项目)/).selectOption(project);
-    await search.getByRole('button', { name: /^(Find experiments|查找实验)$/ }).click();
+    const search = page.getByRole('form', { name: /^Find experiments$/ });
+    await search.getByLabel(/^Project/).selectOption(project);
+    await search.getByRole('button', { name: /^Find experiments$/ }).click();
 
     const before = await heads();
     for (const row of [selected, other]) {
@@ -192,7 +192,7 @@ async function exercise({ origin, locale, admin, project, selected, other, targe
     assert.ok(deniedKey && deniedKey !== generateKey);
     assert.equal(denied.request.postDataJSON().experiment_revision_id, other.experiment_revision_id);
     assert.equal(denied.body.issues[0].code, 'catalog_model_quota_exhausted');
-    await expect(panel.getByRole('alert')).toContainText(english ? /remaining calls|quota/i : /额度/);
+    await expect(panel.getByRole('alert')).toContainText(/remaining calls|quota/i);
     assert.equal(await providerCount(), 1);
     assert.deepEqual(await heads(), after);
     assert.deepEqual(writes, [

@@ -154,7 +154,7 @@ try {
 
   const detail = page.getByRole('region', { name: 'Experiment revision' });
   await detail.getByRole('heading', { name: 'History 401', exact: true }).waitFor();
-  await detail.locator('p', { hasText: '当前 401' }).waitFor();
+  await detail.locator('p', { hasText: 'Current revision 401' }).waitFor();
   const revise = page.getByRole('form', { name: 'Revise experiment classification' });
   if ((await revise.getByLabel('Display name').inputValue()) !== 'History 401') {
     throw new Error(`form opened at ${await revise.getByLabel('Display name').inputValue()}`);
@@ -180,7 +180,7 @@ try {
   await revision401Page;
   await page.getByText('Revision page 21').waitFor();
   const revisionLabels = await detail.getByLabel('Revision').locator('option').allTextContents();
-  if (!revisionLabels.some((label) => label.includes('当前 401'))) {
+  if (!revisionLabels.some((label) => label.includes('Current revision 401'))) {
     throw new Error(`revision 401 was not selectable: ${revisionLabels.join(' | ')}`);
   }
   const pages = await Promise.all(historyPages);
@@ -210,7 +210,7 @@ try {
     );
   }
   await page.getByText('Revised classification to History 402.').waitFor();
-  await detail.locator('p', { hasText: '当前 402' }).waitFor();
+  await detail.locator('p', { hasText: 'Current revision 402' }).waitFor();
   await browser.close();
   console.log(
     JSON.stringify(
