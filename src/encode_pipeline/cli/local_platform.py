@@ -145,7 +145,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Deployment commands: install, status, doctor, verify, upgrade, "
             "rollback, and bundle. Run `helixweave bundle --help` to build "
             "offline deployment transports. Run `helixweave catalog --help` "
-            "to preview catalog classification changes."
+            "to preview catalog classification changes. Use `helixweave validate "
+            "--help` and `helixweave run --help` for snapshot-based execution."
         ),
     )
     parser.add_argument("--project-root", type=Path)

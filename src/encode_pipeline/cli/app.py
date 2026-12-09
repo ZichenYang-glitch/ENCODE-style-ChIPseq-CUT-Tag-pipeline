@@ -13,6 +13,10 @@ from encode_pipeline.deployment import cli as deployment_cli
 def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch supported commands without changing compatibility arguments."""
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] in {"validate", "run"}:
+        from encode_pipeline.cli import workflow
+
+        return workflow.main(arguments[0], arguments[1:])
     if arguments[:1] == ["admin"]:
         return admin.main(arguments[1:])
     if arguments[:1] == ["archive"]:
