@@ -726,6 +726,8 @@ def test_structured_identity_drift_at_admission_boundaries(
         upstream_release="1",
         engine_version="1",
         conda_lock_id="reference-lock-v1",
+        container_digest="sha256:" + "aa" * 32,
+        container_images=("step=sha256:" + "bb" * 32,),
     )
     monkeypatch.setattr(
         harness.builds, "capture_resolved_executable", lambda _: Result.success(build)
@@ -774,7 +776,10 @@ def test_structured_identity_drift_at_admission_boundaries(
             stored.canonical_payload.replace('"config":{}', '"config":{"changed":1}'),
         )
     else:
-        value = ("changed-image",) if coordinate == "container_images" else "changed"
+        value = {
+            "container_digest": "sha256:" + "cc" * 32,
+            "container_images": ("step=sha256:" + "dd" * 32,),
+        }.get(coordinate, "changed")
         build = replace(build, **{coordinate: value})
 
     if stage == "consume":

@@ -45,8 +45,13 @@ For external execution, configure `HELIXWEAVE_ALLOWED_EXECUTABLES` on the
 worker with absolute executable paths separated by the OS path separator.
 Execution requires a current build identity matching the admitted distribution
 name and version. Include the selected Conda lock identifier or native
-container image digest in that identity. Set the matching plugin policies in
-both managed service environments.
+container image digest in that identity. For a single image, set
+`container_digest` to `sha256:` followed by 64 lowercase hex digits, optionally
+prefixed by the image name and `@`. For multiple images, each entry in
+`container_images` takes the same form and may start with `process=` to identify
+its consumer. All supplied image coordinates must be digest-pinned, including
+when the identity also records a Conda lock. Set the matching plugin policies
+in both managed service environments.
 
 The complete public contract is in the [Adapter SDK v1 specification](../architecture/adapter-sdk-v1-spec.md).
 

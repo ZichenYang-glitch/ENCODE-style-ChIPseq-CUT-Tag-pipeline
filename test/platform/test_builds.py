@@ -95,3 +95,20 @@ def test_execution_identity_accepts_each_environment_coordinate(coordinates):
     assert identity.structured_fields()[field] == (
         tuple(value) if isinstance(value, list) else value
     )
+
+
+@pytest.mark.parametrize("lock", [None, "runner-v1"])
+@pytest.mark.parametrize(
+    "coordinate",
+    [
+        {"container_digest": "registry.example/image:latest"},
+        {"container_digest": "sha256:" + "a" * 63},
+        {"container_digest": "sha256:" + "z" * 64},
+        {"container_images": ["step=sha256:" + "a" * 64, "other=image:latest"]},
+        {"container_images": ["image@sha256:" + "a" * 65]},
+        {"container_images": ["step=image@sha256:" + "A" * 64]},
+    ],
+)
+def test_each_supplied_image_requires_a_complete_digest(lock, coordinate):
+    with pytest.raises(ValueError, match="SHA-256 digest"):
+        _structured_identity(conda_lock_id=lock, **coordinate)

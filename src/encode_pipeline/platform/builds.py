@@ -5,9 +5,13 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import PurePosixPath
+import re
 
 
 IDENTITY_SCHEME = "helixweave-identity-v1"
+# A bare digest or digest-qualified image, optionally bound to a process in a manifest.
+_PINNED_IMAGE = r"(?:[^@=\s]+@)?sha256:[0-9a-f]{64}"
+_MANIFEST_IMAGE = re.compile(r"(?:[^@=\s]+=)?" + _PINNED_IMAGE)
 REQUIRED_FIELDS = (
     "sdk_api_version",
     "authoring_schema_version",
@@ -83,13 +87,20 @@ class WorkflowBuildIdentity:
                     continue
                 if name == "container_images":
                     if not isinstance(value, (list, tuple)) or not all(
-                        isinstance(item, str) and item.strip() for item in value
+                        isinstance(item, str) and _MANIFEST_IMAGE.fullmatch(item)
+                        for item in value
                     ):
-                        raise ValueError("invalid container image coordinates")
+                        raise ValueError(
+                            "each container image must include a SHA-256 digest"
+                        )
                     object.__setattr__(self, name, tuple(value))
                     continue
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError(f"{name} must be a non-empty string")
+                if name == "container_digest" and not re.fullmatch(
+                    _PINNED_IMAGE, value
+                ):
+                    raise ValueError("container_digest must include a SHA-256 digest")
             if not (
                 self.conda_lock_id or self.container_digest or self.container_images
             ):

@@ -195,10 +195,11 @@ _DOCKER_ROOTLESS_SCRIPT_SHA256 = (
 )
 # This reader supports only reviewed candidate launcher digests, including
 # journal-bound releases. Never infer executable/argv from a live process.
-_WORKER_LAUNCHER_SHA256_VALUES = frozenset(
+_SERVICE_LAUNCHER_SHA256_VALUES = frozenset(
     {
         "9665d1c245604e90347c42e1216d7f2e223d24008ffbe7473e511af9f24ba904",
         "36e37e33665c54a0a8a77f1282924646993f09ccd889fc2e63110c7d7a4c818b",
+        "9fd3e6f9acdfa8204ae2592dfd7ffc9dbc7dd9e768600c727867214f6b4de91f",
     }
 )
 _BULK_RUNTIME_SYSTEMD_TIMEOUT_SECONDS = 14_700.0
@@ -1485,7 +1486,7 @@ class LinuxServiceProbe:
             or record.mode != 0o555
             or record.size_bytes != len(content)
             or record.sha256 != hashlib.sha256(content).hexdigest()
-            or record.sha256 not in _WORKER_LAUNCHER_SHA256_VALUES
+            or record.sha256 not in _SERVICE_LAUNCHER_SHA256_VALUES
             or (observed.st_uid, observed.st_gid, stat.S_IMODE(observed.st_mode))
             != (self.owner_uid, self.owner_gid, 0o555)
         ):

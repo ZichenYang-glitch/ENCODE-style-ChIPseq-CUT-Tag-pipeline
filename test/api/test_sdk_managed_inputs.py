@@ -1,6 +1,7 @@
 """Discovered SDK sample plans bind real catalog revisions at validation."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 from importlib import import_module
 import os
 from pathlib import Path
@@ -82,6 +83,49 @@ def _omit_capability(monkeypatch, name):
 
 def _plugin_error(*args, **kwargs):
     raise RuntimeError("/private/plugin")
+
+
+@pytest.mark.parametrize("field", ["container_digest", "container_images"])
+@pytest.mark.parametrize(
+    ("suffix", "admitted"),
+    [
+        pytest.param("@sha256:" + "ab" * 32, True, id="pinned"),
+        pytest.param(":latest", False, id="tag"),
+        pytest.param("@sha256:ab", False, id="truncated"),
+    ],
+)
+def test_snapshot_requires_digest_pinned_plugin_images(
+    tmp_path, monkeypatch, field, suffix, admitted
+):
+    image = "registry.example/tool" + suffix
+    coordinate = (
+        ("prepare=sha256:" + "cd" * 32, "analyse=" + image)
+        if field == "container_images"
+        else image
+    )
+    plugin = import_module("sdk_sample_plan_plugin").SamplePlanPlugin
+    capture = plugin.capture_build_identity
+
+    def capture_images(self):
+        identity = replace(
+            capture(self).value, conda_lock_id=None, **{field: coordinate}
+        )
+        return sdk.Result.success(identity)
+
+    monkeypatch.setattr(plugin, "capture_build_identity", capture_images)
+    with _project(tmp_path) as (app, root, project, sample, revision):
+        response = _validate_plan(app, project, sample, revision)
+        if not admitted:
+            _assert_refused(
+                app, response, root, "VALIDATION_WORKFLOW_BUILD_UNAVAILABLE", status=503
+            )
+        else:
+            assert response.status_code == 200, response.text
+            snapshot_id = response.json()["snapshot"]["snapshot_id"]
+            stored = app.state.persistence.repository.get_validated_input_snapshot(
+                snapshot_id
+            )
+            assert getattr(stored.workflow_build_identity, field) == coordinate
 
 
 @pytest.mark.parametrize("validator", ["declared", "undeclared", "raises"])
@@ -168,8 +212,8 @@ def test_missing_declared_operation_refuses_discovery(monkeypatch, method):
         discover_registry()
 
 
-def _assert_refused(app, response, root, code):
-    assert response.status_code == 409, response.text
+def _assert_refused(app, response, root, code, *, status=409):
+    assert response.status_code == status, response.text
     body = response.json()
     assert body["ok"] is False
     assert body["snapshot"] is None
