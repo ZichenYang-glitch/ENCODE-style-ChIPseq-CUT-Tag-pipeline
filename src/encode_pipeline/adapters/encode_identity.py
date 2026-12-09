@@ -127,7 +127,10 @@ def _checkout_lock(root: Path, meta: Path, installed: set[str]) -> str:
     for path in paths:
         content = path.read_bytes()
         lines = content.decode("utf-8").splitlines()
-        if lines.count("@EXPLICIT") == 1 and _archives(lines[lines.index("@EXPLICIT") + 1:]) == installed:
+        if (
+            lines.count("@EXPLICIT") == 1
+            and _archives(lines[lines.index("@EXPLICIT") + 1 :]) == installed
+        ):
             # The deployment package index calls this per-file coordinate lock_sha256.
             matches.add(f"sha256:{hashlib.sha256(content).hexdigest()}")
     (lock_id,) = matches
@@ -177,7 +180,10 @@ def selected_build_coordinates(
                 f"{release}@{revision}", None, engine, f"sha256:{lock}"
             )
         return EncodeBuildCoordinates(
-            release, _checkout_commit(root), engine, _checkout_lock(root, meta, installed)
+            release,
+            _checkout_commit(root),
+            engine,
+            _checkout_lock(root, meta, installed),
         )
     except (
         OSError,

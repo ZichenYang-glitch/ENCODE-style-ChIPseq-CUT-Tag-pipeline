@@ -92,4 +92,6 @@ def test_execution_identity_requires_an_environment_coordinate(images):
 def test_execution_identity_accepts_each_environment_coordinate(coordinates):
     identity = _structured_identity(**({"conda_lock_id": None} | coordinates))
     ((field, value),) = coordinates.items()
-    assert identity.structured_fields()[field] == (tuple(value) if isinstance(value, list) else value)
+    assert identity.structured_fields()[field] == (
+        tuple(value) if isinstance(value, list) else value
+    )
