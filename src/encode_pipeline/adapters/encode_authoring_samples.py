@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 import re
 from typing import Any
 
-from encode_pipeline.adapters.authoring_read_plan import normalize_read_plan
+from encode_pipeline.platform.authoring_read_plan import normalize_read_plan
 from encode_pipeline.config.defaults import SAMPLE_ID_RE
 from encode_pipeline.platform.authoring import WORKFLOW_SAMPLE_PLAN_INVALID
 from encode_pipeline.platform.input_registry import InputFileRevisionSelection

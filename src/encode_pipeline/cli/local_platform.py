@@ -28,7 +28,6 @@ from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
 REPOSITORY_ROOT = SOURCE_CHECKOUT_ROOT or Path.cwd()
 DEFAULT_RUNTIME_ROOT = REPOSITORY_ROOT / ".local" / "platform-demo"
 RESULTS_VISIBILITY_RUNTIME_ROOT = REPOSITORY_ROOT / ".local" / "results-visibility-demo"
-RESULTS_VISIBILITY_WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
 DEFAULT_QUEUE_NAME = "encode-pipeline-demo"
 RESULTS_VISIBILITY_QUEUE_NAME = "encode-pipeline-results-demo"
 # Keep in step with workflow/envs/{runner,ci-fast}.yml.
@@ -737,7 +736,7 @@ def prepare_runtime(
     _write_results_visibility_inputs(
         inputs_path,
         {
-            "workflowId": RESULTS_VISIBILITY_WORKFLOW_ID,
+            "workflowId": inputs.workflow_id,
             "samplesPath": str(inputs.samples_path),
             "resultsConfig": inputs.results_config,
         },
@@ -1180,20 +1179,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{check.workflow_id}: authoring={check.authoring} "
                 f"execution={check.execution} reason={check.reason_code}"
             )
-        if any(
-            check.workflow_id == "bulk-rnaseq" and check.execution != "available"
-            for check in workflow_checks
-        ):
+        if any(check.execution != "available" for check in workflow_checks):
             print(
-                "Bulk RNA-seq execution is optional; authoring and validation "
-                "remain available."
-            )
-            print(
-                "Provisioning: docs/development/local-platform-runtime.md "
-                "(HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT, "
-                "ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE, "
-                "ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET; Reference Profiles use "
-                "ENCODE_PIPELINE_REFERENCE_PROFILE_CONFIG)."
+                "For execution provisioning see docs/development/local-platform-runtime.md."
             )
         return 0
     try:

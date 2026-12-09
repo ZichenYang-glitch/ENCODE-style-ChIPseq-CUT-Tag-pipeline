@@ -4,17 +4,23 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import math
 import re
 import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from datetime import datetime, timezone
+from importlib.metadata import version as distribution_version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from helixweave.sdk import TrackArtifact, TrackDescriptor
+from encode_pipeline.adapters.encode_tracks import describe as describe_track
+from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline import __version__
 from encode_pipeline.adapters.encode_authoring import MAX_CORES
 from encode_pipeline.adapters.encode_execution import (
@@ -45,6 +51,7 @@ from encode_pipeline.platform.adapters import (
     ExtractedArtifactCandidate,
     ExtractedQcMetricCandidate,
     QcSourceDocument,
+    WorkflowAvailability,
     WorkflowCapabilities,
     WorkflowInputs,
     WorkflowMetadata,
@@ -307,11 +314,23 @@ class EncodeStyleWorkflowAdapter:
             WORKSPACE_PLAN_CAPABILITY,
             COMMAND_CAPABILITY,
             INPUT_AUTHORING_CAPABILITY,
+            "reference_binding",
+            "workflow_sample_plan",
             INPUT_BUNDLE_IMPORT_CAPABILITY,
             ARTIFACT_EXTRACT_CAPABILITY,
             QC_SUMMARY_EXTRACT_CAPABILITY,
+            "track_describe",
         )
     )
+
+    def track_descriptors(
+        self, artifacts: tuple[TrackArtifact, ...]
+    ) -> tuple[TrackDescriptor, ...]:
+        return tuple(
+            track
+            for artifact in artifacts
+            if (track := describe_track(artifact)) is not None
+        )
 
     def __init__(
         self,
@@ -331,6 +350,74 @@ class EncodeStyleWorkflowAdapter:
         self._artifacts_by_id = {artifact.id: artifact for artifact in loaded}
         if len(self._artifacts_by_id) != len(loaded):
             raise ValueError("artifact catalog contains duplicate ids")
+
+    def execution_availability(self) -> WorkflowAvailability:
+        if self._engine_version() is None:
+            return WorkflowAvailability(
+                execution="unavailable", reason_code="WORKFLOW_EXECUTION_UNAVAILABLE"
+            )
+        return WorkflowAvailability()
+
+    def _engine_version(self) -> str | None:
+        executable = self._execution_binding.snakemake_executable
+        try:
+            if executable is None:
+                engine_version = distribution_version("snakemake")
+            else:
+                # The managed runtime has its own Python and Conda package records.
+                records = tuple(
+                    (executable.parent.parent / "conda-meta").glob(
+                        "snakemake-minimal-*.json"
+                    )
+                )
+                if len(records) != 1:
+                    raise ValueError("ambiguous runner metadata")
+                record = json.loads(records[0].read_bytes())
+                if record["name"] != "snakemake-minimal":
+                    raise ValueError("unexpected runner package")
+                engine_version = record["version"]
+                if not isinstance(engine_version, str) or not engine_version.strip():
+                    raise ValueError("missing runner version")
+        except (OSError, ValueError, KeyError, TypeError, ImportError):
+            return None
+        return engine_version
+
+    def capture_build_identity(self) -> Result[WorkflowBuildIdentity]:
+        from encode_pipeline.adapters.encode_authoring import SCHEMA_VERSION
+        from encode_pipeline.adapters.encode_execution import (
+            EXECUTION_CONFIG_SCHEMA_VERSION,
+        )
+
+        engine_version = self._engine_version()
+        if engine_version is None:
+            return Result.failure(
+                [
+                    Issue(
+                        code="ENCODE_RUNTIME_UNAVAILABLE",
+                        message="Snakemake version could not be verified.",
+                        source="adapter",
+                        path="runtime",
+                    )
+                ]
+            )
+        return Result.success(
+            WorkflowBuildIdentity(
+                workflow_id=self.metadata.workflow_id,
+                adapter_version=self.metadata.version,
+                scheme=IDENTITY_SCHEME,
+                digest=None,
+                logical_entrypoint="workflow/Snakefile",
+                sdk_api_version=self.metadata.sdk_api_version,
+                authoring_schema_version=SCHEMA_VERSION,
+                workspace_schema_version=EXECUTION_CONFIG_SCHEMA_VERSION,
+                persistence_capability="sqlite.validated-snapshot-atomic-consume/v1",
+                plugin_name="helixweave",
+                upstream_release=self.metadata.version,
+                engine_version=engine_version,
+                conda_lock_id=f"helixweave/{self.metadata.version}/runner.lock",
+                captured_at=datetime.now(timezone.utc),
+            )
+        )
 
     def schema(self) -> WorkflowSchema:
         """Return the versioned renderable authoring contract."""
@@ -1620,7 +1707,7 @@ def configure_encode_execution(
     )
     for metadata in registry.list_metadata():
         adapter = registry.get(metadata.workflow_id)
-        if registry.uses_encode_execution_fallback(adapter) and isinstance(
+        if registry.trusts_command_adapter(adapter) and isinstance(
             adapter, EncodeStyleWorkflowAdapter
         ):
             adapter._execution_binding = binding

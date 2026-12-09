@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from helixweave.sdk import TrackArtifact, TrackDescriptor
+from encode_pipeline.adapters.hitrac_preprocess.tracks import describe as describe_track
 from encode_pipeline import __version__
 from encode_pipeline.platform.adapters import (
     WorkflowAvailability,
@@ -18,7 +20,7 @@ from encode_pipeline.platform.reference_profiles import (
 from encode_pipeline.platform.results import Result
 
 from .admission import load_reference_binding
-from .authoring import build_hitrac_authoring_schema
+from .authoring import build_hitrac_authoring_schema, project_hitrac_authoring_fields
 from .execution import (
     WORKFLOW_ID,
     ExecutionBinding,
@@ -32,7 +34,12 @@ from .execution import (
 from .validation import validate_hitrac_inputs
 
 
-AUTHORING_CAPABILITIES = ("validation", "input_authoring")
+AUTHORING_CAPABILITIES = (
+    "reference_binding",
+    "validation",
+    "input_authoring",
+    "track_describe",
+)
 EXECUTION_CAPABILITIES = ("workspace_plan", "command")
 
 
@@ -67,6 +74,15 @@ class HiTracPreprocessAdapter:
     )
     capabilities = WorkflowCapabilities(supports=AUTHORING_CAPABILITIES)
 
+    def track_descriptors(
+        self, artifacts: tuple[TrackArtifact, ...]
+    ) -> tuple[TrackDescriptor, ...]:
+        return tuple(
+            track
+            for artifact in artifacts
+            if (track := describe_track(artifact)) is not None
+        )
+
     def __init__(
         self,
         *,
@@ -85,6 +101,8 @@ class HiTracPreprocessAdapter:
 
     def schema(self):
         return build_hitrac_authoring_schema()
+
+    project_authoring_fields = staticmethod(project_hitrac_authoring_fields)
 
     def validate(self, inputs):
         return validate_hitrac_inputs(inputs)
@@ -148,11 +166,13 @@ class HiTracPreprocessAdapter:
             return failure("HITRAC_INPUT_BINDING_INVALID", "samples")
 
     def capture_build_identity(self):
-        if self._binding is None:
+        if self._runtime is None:
             return failure("HITRAC_EXECUTION_BINDING_REQUIRED")
         try:
             return Result.success(
-                capture_identity(self._binding, self.metadata.version)
+                capture_identity(
+                    self._runtime, self.metadata.version, self.upstream_identity
+                )
             )
         except (OSError, ValueError, TypeError, KeyError):
             return failure("HITRAC_EXECUTION_IDENTITY_CHANGED")

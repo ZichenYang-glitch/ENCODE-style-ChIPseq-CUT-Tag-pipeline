@@ -830,8 +830,6 @@ class ProcessRunner:
     ) -> None:
         if not isinstance(allowed_executables, tuple):
             raise ValueError("allowed_executables must be a tuple")
-        if len(allowed_executables) == 0:
-            raise ValueError("allowed_executables must be non-empty")
         for entry in allowed_executables:
             if not isinstance(entry, str) or not entry.strip():
                 raise ValueError(

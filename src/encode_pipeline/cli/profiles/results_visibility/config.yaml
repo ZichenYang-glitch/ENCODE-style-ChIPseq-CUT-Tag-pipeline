@@ -1,3 +1,4 @@
+workflow_id: encode-style-chipseq-cuttag-atac-mnase
 outdir: results
 mapq: 30
 binsize: 10

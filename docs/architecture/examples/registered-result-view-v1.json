@@ -13,7 +13,7 @@
       "required_format": "hic",
       "reusable_reader": {
         "name": "washu-hic-track",
-        "catalog": "src/encode_pipeline/adapters/browser/catalog.py",
+        "catalog": "src/encode_pipeline/adapters/browser/formats.py",
         "panel": "frontend/src/features/run-artifacts/GenomeBrowserPanel.tsx",
         "wash_u_type": "hic",
         "session_scope": "run_artifact",

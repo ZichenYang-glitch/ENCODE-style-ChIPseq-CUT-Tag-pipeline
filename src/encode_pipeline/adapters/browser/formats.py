@@ -1,13 +1,8 @@
-"""Map public artifact identity to one WashU track description."""
+"""Track classification for published genomic artifacts."""
 
-from __future__ import annotations
-
-from dataclasses import dataclass
+from helixweave.sdk import TrackArtifact, TrackDescriptor
 
 
-_HITRAC_WORKFLOW = "hitrac-preprocess"
-_ENCODE_WORKFLOW = "encode-style-chipseq-cuttag-atac-mnase"
-_PET_OUTPUTS = frozenset({"hitrac_bedpe_all", "hitrac_bedpe_no_bg"})
 _SIGNAL_OUTPUTS = frozenset(
     {
         "cpm_bigwig",
@@ -23,73 +18,22 @@ _SIGNAL_OUTPUTS = frozenset(
         "pooled_ppois_bw",
     }
 )
-_IDR_PEAK_OUTPUTS = frozenset(
-    {
-        "idr_conservative",
-        "idr_optimal",
-        "cuttag_macs3_narrow_idr_final_peak",
-        "atac_macs3_narrow_idr_final_peak",
-        "chipseq_macs3_broad_idr_final_peak",
-        "cuttag_macs3_broad_idr_final_peak",
-    }
-)
-_CONSENSUS_PEAK_OUTPUTS = frozenset(
-    {
-        "chipseq_macs3_narrow_consensus_peak",
-        "chipseq_macs3_broad_consensus_peak",
-        "cuttag_macs3_narrow_consensus_peak",
-        "cuttag_macs3_broad_consensus_peak",
-        "atac_macs3_narrow_consensus_peak",
-        "cuttag_seacr_consensus_peak",
-        "chipseq_macs3_narrow_consensus_final_peak",
-        "atac_macs3_narrow_consensus_final_peak",
-        "chipseq_macs3_broad_consensus_final_peak",
-        "cuttag_macs3_narrow_consensus_final_peak",
-        "cuttag_macs3_broad_consensus_final_peak",
-        "cuttag_seacr_consensus_final_peak",
-    }
-)
-_INTERVAL_OUTPUTS = frozenset(
-    {
-        "macs3_peak",
-        "pooled_macs3_peak",
-        "pooled_filtered_peak",
-    }
-)
+_PET_OUTPUTS = frozenset({"hitrac_bedpe_all", "hitrac_bedpe_no_bg"})
 _ANNOTATION_OUTPUTS = frozenset({"gene_annotation_bed", "refbed"})
 
 
-@dataclass(frozen=True)
-class BrowserArtifactDescription:
-    """Scientific reading of one artifact for the WashU view."""
-
-    wash_u_type: str
-    role: str
-    kind: str
-    source_form: str
-    label: str
-    detail: str
-    score_meaning: str
-    available: bool
-    unavailable_reason: str | None = None
-
-
-def describe_browser_artifact(
-    *,
-    workflow_id: str,
-    output_type: str,
-    name: str,
-) -> BrowserArtifactDescription | None:
-    """Return a track description, or None when the artifact is not a track."""
-
+def describe(artifact: TrackArtifact) -> TrackDescriptor | None:
+    output_type = artifact.output_type
+    name = artifact.name
     if not isinstance(output_type, str) or not isinstance(name, str):
         return None
     lowered = name.lower()
-    if output_type.endswith("_summary") or output_type == "hitrac_summary":
+    if output_type.endswith("_summary"):
         return None
     if lowered.endswith((".cool", ".mcool")) or output_type in {"cool", "mcool"}:
         return _unavailable(
-            "hic",
+            artifact.artifact_id,
+            "mcool" if lowered.endswith(".mcool") or output_type == "mcool" else "cool",
             "interaction",
             "contact_matrix",
             "Cooler matrices are not loaded. This view does not run HiGlass.",
@@ -97,6 +41,7 @@ def describe_browser_artifact(
         )
     if lowered.endswith(".hic") or output_type in {"hic", "contact_matrix_hic"}:
         return _original(
+            artifact.artifact_id,
             "hic",
             "interaction",
             "contact_matrix",
@@ -104,22 +49,12 @@ def describe_browser_artifact(
             "Values are matrix contacts from the .hic file.",
             "matrix_contact",
         )
-    if output_type in _PET_OUTPUTS or (
-        workflow_id == _HITRAC_WORKFLOW and lowered.endswith(".bedpe.gz")
-    ):
-        return _derivative(
-            "longrange",
-            "interaction",
-            "pet_records",
-            "PET records",
-            "Each source row is one paired-end tag, not a significant loop "
-            "and not a contact count. The display score is a flag on each "
-            "anchor and must not be added.",
-            "display_flag",
-        )
+    if output_type in _PET_OUTPUTS:
+        return pet_records(artifact.artifact_id)
     if lowered.endswith((".bedpe", ".bedpe.gz")):
         return _derivative(
-            "longrange",
+            artifact.artifact_id,
+            "bedpe",
             "interaction",
             "paired_intervals",
             "Paired intervals",
@@ -132,6 +67,7 @@ def describe_browser_artifact(
     ):
         if lowered.endswith(".bigbed"):
             return _original(
+                artifact.artifact_id,
                 "bigbed",
                 "interval",
                 "interval",
@@ -140,6 +76,7 @@ def describe_browser_artifact(
                 "source_interval",
             )
         return _original(
+            artifact.artifact_id,
             "bigwig",
             "signal",
             "signal",
@@ -151,6 +88,7 @@ def describe_browser_artifact(
         (".refbed.gz", ".genes.bed.gz")
     ):
         return _derivative(
+            artifact.artifact_id,
             "bed",
             "annotation",
             "annotation",
@@ -158,30 +96,9 @@ def describe_browser_artifact(
             "Intervals from an annotation artifact for this run.",
             "annotation_label",
         )
-    if workflow_id == _ENCODE_WORKFLOW and output_type in _IDR_PEAK_OUTPUTS:
+    if _is_interval_name(lowered):
         return _derivative(
-            "bed",
-            "interval",
-            "peak_intervals",
-            "IDR peaks",
-            "Column 5 contains the scaled IDR score from the peak file. A higher "
-            "score indicates a lower estimated irreproducible discovery rate.",
-            "idr_scaled_score",
-        )
-    if workflow_id == _ENCODE_WORKFLOW and output_type in _CONSENSUS_PEAK_OUTPUTS:
-        return _derivative(
-            "bed",
-            "interval",
-            "peak_intervals",
-            "Consensus peaks",
-            "Column 5 gives biological-replicate support as a fraction of the "
-            "group's replicates, multiplied by 1000 and rounded.",
-            "consensus_biorep_support",
-        )
-    if (
-        workflow_id == _ENCODE_WORKFLOW and output_type in _INTERVAL_OUTPUTS
-    ) or _is_interval_name(lowered):
-        return _derivative(
+            artifact.artifact_id,
             "bed",
             "interval",
             "peak_intervals",
@@ -191,6 +108,20 @@ def describe_browser_artifact(
             "source_interval_score",
         )
     return None
+
+
+def pet_records(artifact_id: str) -> TrackDescriptor:
+    return _derivative(
+        artifact_id,
+        "bedpe",
+        "interaction",
+        "pet_records",
+        "PET records",
+        "Each source row is one paired-end tag, not a significant loop "
+        "and not a contact count. The display score is a flag on each "
+        "anchor and must not be added.",
+        "display_flag",
+    )
 
 
 def _is_interval_name(name: str) -> bool:
@@ -209,15 +140,17 @@ def _is_interval_name(name: str) -> bool:
 
 
 def _original(
-    wash_u_type: str,
+    artifact_id: str,
+    format: str,
     role: str,
     kind: str,
     label: str,
     detail: str,
     score_meaning: str,
-) -> BrowserArtifactDescription:
-    return BrowserArtifactDescription(
-        wash_u_type=wash_u_type,
+) -> TrackDescriptor:
+    return TrackDescriptor(
+        artifact_id=artifact_id,
+        format=format,
         role=role,
         kind=kind,
         source_form="original",
@@ -229,15 +162,17 @@ def _original(
 
 
 def _derivative(
-    wash_u_type: str,
+    artifact_id: str,
+    format: str,
     role: str,
     kind: str,
     label: str,
     detail: str,
     score_meaning: str,
-) -> BrowserArtifactDescription:
-    return BrowserArtifactDescription(
-        wash_u_type=wash_u_type,
+) -> TrackDescriptor:
+    return TrackDescriptor(
+        artifact_id=artifact_id,
+        format=format,
         role=role,
         kind=kind,
         source_form="display_derivative",
@@ -249,14 +184,16 @@ def _derivative(
 
 
 def _unavailable(
-    wash_u_type: str,
+    artifact_id: str,
+    format: str,
     role: str,
     kind: str,
     detail: str,
     reason: str,
-) -> BrowserArtifactDescription:
-    return BrowserArtifactDescription(
-        wash_u_type=wash_u_type,
+) -> TrackDescriptor:
+    return TrackDescriptor(
+        artifact_id=artifact_id,
+        format=format,
         role=role,
         kind=kind,
         source_form="original",

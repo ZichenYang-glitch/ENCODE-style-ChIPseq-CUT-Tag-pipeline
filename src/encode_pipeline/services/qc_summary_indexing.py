@@ -19,7 +19,7 @@ from encode_pipeline.platform.adapters import (
     QcSourceArtifact,
     QcSourceDocument,
     QcSummaryExtractingAdapter,
-    ReferenceProfileBindingAdapter,
+    declares_reference_binding,
     SamplePayload,
     WorkflowAdapter,
     WorkflowInputs,
@@ -420,7 +420,7 @@ class QcSummaryIndexingService:
     ) -> Result[tuple[WorkflowAdapter, WorkflowInputs]]:
         resolver = self._reference_profile_resolver
         if resolver is None:
-            if isinstance(adapter, ReferenceProfileBindingAdapter):
+            if declares_reference_binding(adapter):
                 if self._run_service.get_run_reference_binding(run_id) is not None:
                     return _reference_unavailable()
                 if not self._adapter_accepts_legacy_inputs(adapter, inputs):

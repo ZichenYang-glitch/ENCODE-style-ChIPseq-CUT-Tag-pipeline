@@ -48,6 +48,14 @@ dev = [
     "snakefmt",
 ]
 
+[project.entry-points."helixweave.adapters"]
+"01-encode" = "encode_pipeline.adapters.composition:encode_factory"
+"02-bulk-rnaseq" = "encode_pipeline.adapters.composition:bulk_factory"
+"03-hitrac" = "encode_pipeline.adapters.composition:hitrac_factory"
+
+[project.entry-points."helixweave.worker_policy"]
+bundled = "encode_pipeline.adapters.composition:BundledWorkerPolicy"
+
 [project.scripts]
 helixweave = "encode_pipeline.cli.app:main"
 encode-validate = "encode_pipeline.cli.validate:main"

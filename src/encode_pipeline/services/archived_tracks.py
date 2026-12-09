@@ -15,7 +15,7 @@ import re
 from tempfile import SpooledTemporaryFile
 from typing import Any, BinaryIO
 
-from encode_pipeline.adapters.browser.scaffolds import viewer_scaffold
+from encode_pipeline.services.browser_scaffolds import viewer_scaffold
 from encode_pipeline.persistence.archived_tracks import ArchiveRepository
 from encode_pipeline.persistence.models import (
     ExperimentRevisionRow,

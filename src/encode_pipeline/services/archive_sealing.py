@@ -17,8 +17,12 @@ import stat
 import tempfile
 from types import SimpleNamespace
 
-from encode_pipeline.adapters.browser.catalog import describe_browser_artifact
-from encode_pipeline.adapters.browser.scaffolds import viewer_scaffold
+from encode_pipeline.platform.registry import WorkflowRegistry
+from encode_pipeline.services.track_descriptions import (
+    describe_browser_artifact,
+    viewer_type,
+)
+from encode_pipeline.services.browser_scaffolds import viewer_scaffold
 from encode_pipeline.persistence.models import (
     ExperimentRevisionRow,
     ProjectRow,
@@ -242,7 +246,13 @@ class ReferenceAssemblyLookup:
 class CatalogExperimentGate:
     """Confirm the named experiment revision, not the current head."""
 
-    def __init__(self, catalog: object, session_factory: object) -> None:
+    def __init__(
+        self,
+        catalog: object,
+        session_factory: object,
+        registry: WorkflowRegistry,
+    ) -> None:
+        self._registry = registry
         self._catalog = catalog
         self._session_factory = session_factory
 
@@ -324,9 +334,13 @@ class CatalogExperimentGate:
             )
         output = publication.get("output_type", "")
         description = describe_browser_artifact(
-            workflow_id=publication.get("workflow_id", ""), output_type=output, name=""
+            self._registry,
+            artifact_id=artifact_id,
+            workflow_id=publication.get("workflow_id", ""),
+            output_type=output,
+            name="",
         )
-        return description.wash_u_type if description else _source_format(output)
+        return viewer_type(description) if description else _source_format(output)
 
     def _require_row(
         self,

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import sys
 
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.persistence.runtime import DATABASE_URL_ENV
 from encode_pipeline.services.archive_sealing import (
     ArchiveSealError,
@@ -256,15 +257,17 @@ def compose_sealer(
         ) from None
     try:
         session_factory = create_session_factory(persistence.engine)
+        registry = create_default_workflow_registry()
         sealer = _service(
             settings,
+            registry=registry,
             objects=ArchiveObjects(settings.archive_root),
             repository=ArchiveRepository(session_factory),
             session_factory=session_factory,
             persistence=persistence,
             downloads=ArtifactDownloadService(
                 run_service=RunService(
-                    create_default_workflow_registry(),
+                    registry,
                     repository=persistence.repository,
                 ),
                 workspace_root=settings.workspace_root,
@@ -287,6 +290,7 @@ def compose_sealer(
 def _service(
     settings: WorkerSettings,
     *,
+    registry: WorkflowRegistry,
     objects: object,
     repository: object,
     session_factory: object,
@@ -310,6 +314,7 @@ def _service(
         experiments=CatalogExperimentGate(
             persistence.catalog_repository,  # type: ignore[attr-defined]
             session_factory,
+            registry,
         ),
         downloads=downloads,
         switched_copies=(

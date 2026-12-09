@@ -6,11 +6,13 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from encode_pipeline.adapters.browser.catalog import (
-    BrowserArtifactDescription,
+from helixweave.sdk import TrackArtifact, TrackDescriptor
+from encode_pipeline.services.track_descriptions import (
     describe_browser_artifact,
+    describe_tracks,
+    viewer_type,
 )
-from encode_pipeline.adapters.browser.scaffolds import viewer_scaffold
+from encode_pipeline.services.browser_scaffolds import viewer_scaffold
 from encode_pipeline.platform.result_generations import (
     validate_artifact_generation,
     validate_artifact_revision,
@@ -92,6 +94,7 @@ class BrowserTrackService:
         self._downloads = download_service
         self._root = workspace_root
         self._references = reference_profile_service
+        self._registry = run_service.registry
 
     def session(self, run_id: str) -> dict[str, object]:
         run = self._run(run_id)
@@ -100,19 +103,37 @@ class BrowserTrackService:
         tracks: list[dict[str, object]] = []
         unavailable: list[dict[str, object]] = []
         if generation is not None:
+            descriptions = describe_tracks(
+                self._registry,
+                run.workflow_id,
+                tuple(
+                    TrackArtifact(
+                        a.artifact_id, _text(a.metadata, "output_type"), a.name
+                    )
+                    for a in artifacts
+                ),
+            )
             for artifact in artifacts:
-                described = self._describe(run.workflow_id, artifact, reference)
-                if described is None:
+                description = descriptions.get(artifact.artifact_id)
+                if description is None:
                     continue
-                if described["available"] is not True:
-                    unavailable.append(described["unavailable"])
+                if not description.available:
+                    unavailable.append(
+                        {
+                            "artifact_id": artifact.artifact_id,
+                            "name": artifact.name,
+                            "output_type": _text(artifact.metadata, "output_type"),
+                            "reason": description.unavailable_reason,
+                            "detail": description.detail,
+                        }
+                    )
                     continue
                 tracks.append(
                     self._track_payload(
                         run_id,
                         artifact,
                         generation,
-                        described["description"],
+                        description,
                         reference,
                     )
                 )
@@ -149,6 +170,8 @@ class BrowserTrackService:
         run = self._run(run_id)
         artifact = self._artifact(run_id, artifact_id, generation, revision)
         description = describe_browser_artifact(
+            self._registry,
+            artifact_id=artifact.artifact_id,
             workflow_id=run.workflow_id,
             output_type=_text(artifact.metadata, "output_type"),
             name=artifact.name,
@@ -238,6 +261,8 @@ class BrowserTrackService:
         run = self._run(run_id)
         artifact = self._artifact(run_id, artifact_id, generation, revision)
         description = describe_browser_artifact(
+            self._registry,
+            artifact_id=artifact.artifact_id,
             workflow_id=run.workflow_id,
             output_type=_text(artifact.metadata, "output_type"),
             name=artifact.name,
@@ -310,6 +335,8 @@ class BrowserTrackService:
         run = self._run(run_id)
         artifact = self._artifact(run_id, artifact_id, generation, revision)
         description = describe_browser_artifact(
+            self._registry,
+            artifact_id=artifact.artifact_id,
             workflow_id=run.workflow_id,
             output_type=_text(artifact.metadata, "output_type"),
             name=artifact.name,
@@ -458,7 +485,7 @@ class BrowserTrackService:
         run_id: str,
         artifact: RunArtifactRef,
         generation: str,
-        description: BrowserArtifactDescription,
+        description: TrackDescriptor,
         reference: dict[str, object],
     ) -> dict[str, object]:
         mismatch = _reference_mismatch(artifact, reference)
@@ -470,7 +497,7 @@ class BrowserTrackService:
                 "revision": artifact.revision,
                 "role": description.role,
                 "kind": description.kind,
-                "wash_u_type": description.wash_u_type,
+                "wash_u_type": viewer_type(description),
                 "label": description.label,
                 "detail": description.detail,
                 "score_meaning": description.score_meaning,
@@ -518,7 +545,7 @@ class BrowserTrackService:
         run_id: str,
         artifact: RunArtifactRef,
         generation: str,
-        description: BrowserArtifactDescription,
+        description: TrackDescriptor,
         provenance: dict[str, object] | None,
     ) -> dict[str, object]:
         content = (
@@ -534,7 +561,7 @@ class BrowserTrackService:
             "revision": artifact.revision,
             "role": description.role,
             "kind": description.kind,
-            "wash_u_type": description.wash_u_type,
+            "wash_u_type": viewer_type(description),
             "label": f"{description.label}: {artifact.name}",
             "detail": description.detail,
             "score_meaning": description.score_meaning,
@@ -545,33 +572,6 @@ class BrowserTrackService:
             if indexed and provenance is not None
             else None,
             "provenance": provenance,
-        }
-
-    def _describe(
-        self,
-        workflow_id: str,
-        artifact: RunArtifactRef,
-        reference: dict[str, object],
-    ) -> dict[str, object] | None:
-        del reference
-        description = describe_browser_artifact(
-            workflow_id=workflow_id,
-            output_type=_text(artifact.metadata, "output_type"),
-            name=artifact.name,
-        )
-        if description is None:
-            return None
-        if description.available:
-            return {"available": True, "description": description}
-        return {
-            "available": False,
-            "unavailable": {
-                "artifact_id": artifact.artifact_id,
-                "name": artifact.name,
-                "output_type": _text(artifact.metadata, "output_type"),
-                "reason": description.unavailable_reason,
-                "detail": description.detail,
-            },
         }
 
     def _reference(self, run_id: str, workflow_id: str) -> dict[str, object]:

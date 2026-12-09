@@ -11,7 +11,7 @@ import shutil
 import yaml
 
 from encode_pipeline import __version__
-from encode_pipeline.adapters.encode_qc import _QC_HEADER
+from encode_pipeline.qc.contract import SAMPLE_QC_V1_COLUMNS
 from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
 
 
@@ -24,6 +24,7 @@ FIXTURE_SENTINEL_CONTENT = "encode-results-visibility-fixture-v1\n"
 class ResultsVisibilityInputs:
     """Input documents and expected output shared by demo and browser gates."""
 
+    workflow_id: str
     samples_path: Path
     results_config: dict[str, object]
     cancel_config: dict[str, object]
@@ -65,6 +66,7 @@ def prepare_results_visibility_fixture(
         _write_controlled_workflow(destination, expected_qc_summary)
         samples_path = destination / "samples.tsv"
         samples_path.write_bytes(profile.joinpath("samples.tsv").read_bytes())
+        workflow_id = raw_config.pop("workflow_id")
         configs = tuple(
             dict(copy.deepcopy(raw_config), threads=n) for n in (1, 2, 3, 4)
         )
@@ -73,6 +75,7 @@ def prepare_results_visibility_fixture(
         raise
 
     return ResultsVisibilityInputs(
+        workflow_id=workflow_id,
         samples_path=samples_path,
         results_config=configs[0],
         cancel_config=configs[1],
@@ -140,7 +143,7 @@ def _copy_project_contract(destination: Path) -> None:
 
 
 def _build_qc_summary() -> str:
-    row = {column: "NA" for column in _QC_HEADER}
+    row = {column: "NA" for column in SAMPLE_QC_V1_COLUMNS}
     row.update(
         {
             "sample": "C1",
@@ -156,9 +159,9 @@ def _build_qc_summary() -> str:
         }
     )
     return (
-        "\t".join(_QC_HEADER)
+        "\t".join(SAMPLE_QC_V1_COLUMNS)
         + "\n"
-        + "\t".join(row[column] for column in _QC_HEADER)
+        + "\t".join(row[column] for column in SAMPLE_QC_V1_COLUMNS)
         + "\n"
     )
 
