@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "helixweave-fastq-qc-example"
+version = "1.0.0"
+description = "A small SDK v1 adapter for Phred+33 FASTQ statistics"
+requires-python = ">=3.10"
+dependencies = ["helixweave>=0.4.1,<1"]
+
+[project.entry-points."helixweave.adapters"]
+fastq-qc = "fastq_qc_example.adapter:FastqQcAdapter"
+
+[project.scripts]
+fastq-qc-example = "fastq_qc_example.runner:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+fastq_qc_example = ["python-linux-64.lock"]

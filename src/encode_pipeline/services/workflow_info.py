@@ -18,6 +18,7 @@ from encode_pipeline.platform.registry import (
     declares_workflow_execution,
 )
 from encode_pipeline.platform.results import Issue, Result
+from encode_pipeline.platform.plugin_values import PluginOperationError
 
 
 class WorkflowInfoService:
@@ -90,7 +91,18 @@ class WorkflowInfoService:
         result = self._resolve_adapter(workflow_id)
         if result.is_failure:
             return result
-        return Result.success(result.value.schema())
+        try:
+            return Result.success(result.value.schema())
+        except PluginOperationError:
+            return Result.failure(
+                [
+                    Issue(
+                        "WORKFLOW_SCHEMA_UNAVAILABLE",
+                        "Workflow schema is unavailable.",
+                        source="workflow_info",
+                    )
+                ]
+            )
 
     def get_capabilities(self, workflow_id: str) -> Result[WorkflowCapabilities]:
         """Return the capabilities for a registered workflow."""

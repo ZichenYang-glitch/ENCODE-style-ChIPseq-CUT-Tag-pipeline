@@ -455,7 +455,7 @@ _SAMPLE_REVISION_ID = re.compile(r"^smpr_[0-9a-f]{32}$")
 _MAX_WORKFLOW_SAMPLE_KEYS = 32
 
 
-def _normalize_workflow_samples(value: object) -> list[dict[str, Any]]:
+def normalize_workflow_samples(value: object) -> list[dict[str, Any]]:
     """Bound JSON plan rows and their sample identities across workflows."""
 
     if value is None:
@@ -501,7 +501,7 @@ def normalize_draft_content(content: Mapping[str, Any]) -> dict[str, Any]:
             }
         )
     reference = content["reference_profile_revision_id"]
-    workflow_samples = _normalize_workflow_samples(content.get("workflow_samples", []))
+    workflow_samples = normalize_workflow_samples(content.get("workflow_samples", []))
     sample_revision_ids = list(content["sample_revision_ids"])
     if workflow_samples and sample_revision_ids != [
         item["sample_revision_id"] for item in workflow_samples

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "helixweave-conflicting-example"
+version = "1.0.0"
+
+[project.entry-points."helixweave.adapters"]
+zz-conflict = "conflicting_example:factory"
+
+[tool.setuptools]
+py-modules = ["conflicting_example"]

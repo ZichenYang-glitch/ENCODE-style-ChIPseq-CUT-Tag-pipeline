@@ -2,6 +2,7 @@
 
 from helixweave.sdk import TrackArtifact, TrackDescriptor
 from encode_pipeline.platform.registry import WorkflowRegistry
+from encode_pipeline.platform.plugin_values import PluginOperationError
 
 
 def describe_browser_artifact(
@@ -28,7 +29,12 @@ def describe_tracks(
     adapter = registry.get(workflow_id)
     if "track_describe" not in adapter.capabilities.supports:
         return {}
-    return {track.artifact_id: track for track in adapter.track_descriptors(artifacts)}
+    try:
+        return {
+            track.artifact_id: track for track in adapter.track_descriptors(artifacts)
+        }
+    except PluginOperationError:
+        return {}
 
 
 def viewer_type(track: TrackDescriptor) -> str:
