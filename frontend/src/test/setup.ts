@@ -56,6 +56,7 @@ vi.mock('../api/authClient', async (importOriginal) => {
       ok: true,
       setup_required: false,
       authenticated: true,
+      peri_enabled: true,
       principal: {
         user_id: 'usr_00000000000000000000000000000000',
         username: 'test-admin',

@@ -117,11 +117,18 @@ def package_frontend_assets(
     package_json_bytes = _read_input(package_json)
     package_lock_bytes = _read_input(package_lock)
     openapi_bytes = _read_input(openapi)
+    peri_digest_path = openapi.with_suffix(".peri.sha256")
+    peri_digest = (
+        _read_input(peri_digest_path).decode("ascii").strip()
+        if os.path.lexists(peri_digest_path)
+        else None
+    )
     verified = build_frontend_assets(
         dist_root,
         frontend_version=_frontend_version(package_json_bytes),
         package_lock_bytes=package_lock_bytes,
         openapi_bytes=openapi_bytes,
+        peri_api_contract_sha256=peri_digest,
     )
 
     output_root.parent.mkdir(parents=True, exist_ok=True)

@@ -10,6 +10,13 @@ function getBaseUrl(): string {
   return typeof envBase === 'string' ? envBase : '';
 }
 
+export async function chatWithWorkflowAgent(
+  workflowId: string,
+  request: AgentRequest,
+): Promise<AgentResponse> {
+  return createAgentApiClient().chat(workflowId, request);
+}
+
 export function createAgentApiClient(baseUrl?: string): AgentApiClient {
   const root = baseUrl ?? getBaseUrl();
 

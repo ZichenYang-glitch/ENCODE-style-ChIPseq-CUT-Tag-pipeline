@@ -17,6 +17,7 @@ export interface AuthContextValue {
   loading: boolean;
   setupRequired: boolean;
   principal: AuthPrincipal | null;
+  periEnabled: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading: session.isPending,
       setupRequired: session.data?.setup_required ?? false,
       principal: session.data?.authenticated ? session.data.principal : null,
+      periEnabled: session.data?.peri_enabled ?? false,
       login,
       logout,
       refresh,

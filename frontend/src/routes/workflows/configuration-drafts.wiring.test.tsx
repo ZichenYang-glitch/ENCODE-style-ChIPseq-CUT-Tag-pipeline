@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { useParams } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
+import { fetchSessionState } from '../../api/authClient';
+import type { AuthoringTurnCreateRequest } from '../../api/periClient';
 import type {
   AuthoringDraftDocument,
   AuthoringSessionResponse,
-  AuthoringTurnCreateRequest,
   AuthoringTurnResponse,
   AuthoringValidationResponse,
   ProjectInputRevisionListResponse,
@@ -51,14 +52,17 @@ vi.mock('../../api/generated/authoring/authoring', () => ({
   authoringCreateSession: authoring.createSession,
   authoringGetSession: authoring.getSession,
   authoringSaveDraft: authoring.saveDraft,
-  authoringOpenConnection: authoring.openConnection,
-  authoringCloseConnection: authoring.closeConnection,
-  authoringCreateTurn: authoring.createTurn,
-  authoringGetTurn: authoring.getTurn,
   authoringListReceipts: authoring.listReceipts,
   authoringAdoptProposal: authoring.adopt,
   authoringRejectProposal: authoring.reject,
   authoringValidateDraft: authoring.validate,
+}));
+
+vi.mock('../../api/periClient', () => ({
+  authoringOpenConnection: authoring.openConnection,
+  authoringCloseConnection: authoring.closeConnection,
+  authoringCreateTurn: authoring.createTurn,
+  authoringGetTurn: authoring.getTurn,
 }));
 
 vi.mock('../../api/generated/workflows/workflows', () => ({
@@ -86,6 +90,7 @@ vi.mock('../../api/authClient', async () => {
       ok: true,
       setup_required: false,
       authenticated: true,
+      peri_enabled: true,
       principal: { user_id: 'user-1', username: 'ada', role: 'admin' },
     })),
   };
@@ -136,6 +141,33 @@ describe('configuration draft API wiring', () => {
       receipts: [],
       next_cursor: null,
     }));
+  });
+
+  it('keeps manual drafts available without calling disabled Peri routes', async () => {
+    vi.mocked(fetchSessionState).mockResolvedValueOnce({
+      ok: true,
+      setup_required: false,
+      authenticated: true,
+      peri_enabled: false,
+      principal: { user_id: 'user-1', username: 'ada', role: 'admin' },
+    });
+    authoring.listReceipts.mockResolvedValue({
+      ok: true,
+      sid: SID,
+      draft_state: 'active',
+      receipts: [receiptEntry(TURN)],
+      next_cursor: null,
+    });
+    renderPage();
+    await openDraft(SID);
+    expect(await screen.findByLabelText('Local limit')).toHaveValue(4);
+    expect(screen.queryByRole('button', { name: 'Connect assistant' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Request suggestion' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Peri run actions' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Validate draft' })).toBeEnabled();
+    expect(authoring.openConnection).not.toHaveBeenCalled();
+    expect(authoring.createTurn).not.toHaveBeenCalled();
+    expect(authoring.getTurn).not.toHaveBeenCalled();
   });
 
   it('restores a draft after sign-in without opening the assistant', async () => {

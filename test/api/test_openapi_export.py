@@ -301,11 +301,17 @@ INPUT_LIMIT_FIELDS = (
 )
 
 
-def _isolated_app_schema(tmp_path: Path, name: str) -> dict:
+def _isolated_app_schema(
+    tmp_path: Path,
+    name: str,
+    *,
+    enable_peri: bool = False,
+) -> dict:
     runtime_root = tmp_path / name
     app = create_app(
         database_url=f"sqlite:///{runtime_root / 'platform.db'}",
         workspace_root=runtime_root / "workspaces",
+        enable_peri=enable_peri,
     )
     seed_test_authentication(app)
     try:
@@ -371,17 +377,37 @@ def test_exported_openapi_matches_app_openapi(tmp_path):
     assert "/api/v1/workflows/{workflow_id}/runs" in exported["paths"]
     assert "/api/v1/runs/{run_id}" in exported["paths"]
     assert "/api/v1/runs/{run_id}/preflight" in exported["paths"]
-    assert "/api/v1/workflows/{workflow_id}/agent/chat" in exported["paths"]
+    assert "/api/v1/workflows/{workflow_id}/agent/chat" not in exported["paths"]
+    assert "/api/v1/agent/authoring-sessions/{sid}/connection" not in exported["paths"]
 
 
 def test_openapi_operations_match_expected_contract(tmp_path):
     schema = _isolated_app_schema(tmp_path, "operations")
     operations = _collect_operations(schema)
 
-    assert len(operations) == len(EXPECTED_OPERATIONS)
-
     operation_ids = list(operations.values())
     assert len(operation_ids) == len(set(operation_ids)), "duplicate operation_id found"
+
+    peri_paths = {
+        "/api/v1/catalog/projects/{project_id}/experiments/{experiment_id}/classification-suggestions",
+        "/api/v1/workflows/{workflow_id}/agent/chat",
+        "/api/v1/agent/authoring-sessions/{sid}/connection",
+        "/api/v1/agent/authoring-sessions/{sid}/turns",
+        "/api/v1/agent/authoring-sessions/{sid}/turns/{turn_id}",
+    }
+    expected = {
+        key: value
+        for key, value in EXPECTED_OPERATIONS.items()
+        if key[1] not in peri_paths
+    }
+    assert len(operations) == len(expected)
+    assert operations == expected
+
+
+def test_peri_operations_return_only_when_explicitly_enabled(tmp_path):
+    operations = _collect_operations(
+        _isolated_app_schema(tmp_path, "peri-operations", enable_peri=True)
+    )
 
     assert operations == EXPECTED_OPERATIONS
 

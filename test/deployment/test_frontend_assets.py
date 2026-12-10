@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import runpy
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -556,6 +558,8 @@ def test_deployed_factory_preserves_api_routes_and_serves_frontend_same_origin(
         async def ping() -> dict[str, bool]:
             return {"ok": True}
 
+        if "validate_openapi" in kwargs:
+            kwargs["validate_openapi"](api.openapi())
         api.state.run_queue = Closeable()
         api.state.persistence = Closeable()
         return api
@@ -611,7 +615,7 @@ def test_deployed_factory_uses_the_fixed_environment_runtime_root(
     import encode_pipeline.services.defaults as service_defaults
 
     runtime_root = _runtime_root(tmp_path)
-    assets = _verified(tmp_path / "dist")
+    assets = _verified(tmp_path / "dist", schema=FastAPI().openapi())
     registry = object()
     captured: dict[str, object] = {}
 
@@ -622,7 +626,9 @@ def test_deployed_factory_uses_the_fixed_environment_runtime_root(
 
     def create_test_api(**kwargs) -> FastAPI:
         captured.update(kwargs)
-        return FastAPI()
+        app = FastAPI()
+        kwargs["validate_openapi"](app.openapi())
+        return app
 
     monkeypatch.setenv(ENCODE_RUNTIME_ROOT_ENVIRONMENT, str(runtime_root))
     monkeypatch.setattr(
@@ -797,3 +803,89 @@ def test_deployed_factory_rejects_api_contract_before_api_factory_side_effects(
 
     assert caught.value.issue.code == "FRONTEND_API_INCOMPATIBLE"
     assert invoked is False
+
+
+@pytest.mark.parametrize(
+    "peri_digest", [None, "0" * 64], ids=["legacy-manifest", "stale-peri-digest"]
+)
+def test_deployed_factory_rejects_incompatible_peri_before_opening_database(
+    tmp_path, monkeypatch, peri_digest
+):
+    import encode_pipeline.persistence as persistence
+    from encode_pipeline.platform.adapters import WorkflowInputs
+    from encode_pipeline.platform.runs import RunStatus
+    from encode_pipeline.services.defaults import create_default_run_service
+
+    monkeypatch.setenv("HELIXWEAVE_ENABLE_PERI", "true")
+    assets = build_frontend_assets(
+        _write_build(tmp_path / "dist"),
+        frontend_version="0.4.1",
+        package_lock_bytes=b"{}",
+        openapi_bytes=(REPOSITORY_ROOT / "frontend" / "openapi.json").read_bytes(),
+        peri_api_contract_sha256=peri_digest,
+    )
+    database_url = f"sqlite:///{tmp_path / 'platform.db'}"
+    with closing(persistence.open_run_persistence(database_url)) as prepared:
+        service = create_default_run_service(repository=prepared.repository)
+        run = service.create_run(
+            "encode-style-chipseq-cuttag-atac-mnase", WorkflowInputs(config={})
+        )
+        service.transition_run(run.run_id, RunStatus.VALIDATING)
+        status = prepared.repository.get_run(run.run_id).status
+        events = prepared.repository.list_events(run.run_id)
+        assert status is RunStatus.VALIDATING
+        assert len(events) == 2
+
+    open_existing = persistence.open_existing_run_persistence
+    opener = Mock(wraps=open_existing)
+    monkeypatch.setattr(persistence, "open_existing_run_persistence", opener)
+    with pytest.raises(DeploymentError) as rejected:
+        create_deployed_app(
+            database_url=database_url,
+            workspace_root=tmp_path / "workspaces",
+            project_root=REPOSITORY_ROOT,
+            verified_assets=assets,
+            api_contract_sha256=assets.manifest.api_contract_sha256,
+        )
+
+    assert rejected.value.issue.code == "FRONTEND_API_INCOMPATIBLE"
+    with closing(open_existing(database_url)) as reopened:
+        assert reopened.repository.get_run(run.run_id).status is status
+        assert reopened.repository.list_events(run.run_id) == events
+    opener.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_deployed_wheel_supports_both_feature_states(
+    tmp_path, frontend_release_dir, monkeypatch, enabled
+):
+    from encode_pipeline.persistence import open_run_persistence
+
+    monkeypatch.setenv("HELIXWEAVE_ENABLE_PERI", str(enabled))
+    database_url = f"sqlite:///{tmp_path / 'deployed.db'}"
+    open_run_persistence(database_url).close()
+    assets = load_frontend_asset_directory(frontend_release_dir)
+    app = create_deployed_app(
+        database_url=database_url,
+        workspace_root=tmp_path / "ws",
+        project_root=REPOSITORY_ROOT,
+        verified_assets=assets,
+        api_contract_sha256=assets.manifest.api_contract_sha256,
+    )
+    try:
+        assert app.state.peri_enabled is enabled
+        assert app.state.frontend_api_contract_sha256 == (
+            assets.manifest.peri_api_contract_sha256
+            if enabled
+            else assets.manifest.api_contract_sha256
+        )
+        verify_frontend_api_contract(assets.manifest, app.openapi())
+        if not enabled:
+            for method, path in (
+                ("POST", "/api/v1/workflows/test/agent/chat"),
+                ("DELETE", "/api/v1/agent/authoring-sessions/test/connection"),
+            ):
+                assert _request(app, method, path).status_code == 404
+    finally:
+        app.state.run_queue.close()
+        app.state.persistence.close()

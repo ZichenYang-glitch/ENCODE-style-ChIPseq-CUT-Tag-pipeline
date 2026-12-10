@@ -9,10 +9,13 @@ import re
 from fastapi import FastAPI
 from starlette.types import Receive, Scope, Send
 
+from encode_pipeline.api.feature_flags import peri_enabled
+from encode_pipeline.deployment.errors import fail
 from encode_pipeline.frontend_assets import (
     AssetRecord,
     VerifiedFrontendAssets,
     load_packaged_frontend_assets,
+    verify_frontend_api_contract,
 )
 from encode_pipeline.workers.settings import ENCODE_RUNTIME_ROOT_ENV
 
@@ -78,6 +81,11 @@ class ManifestStaticApplication:
             await send({"type": "websocket.close", "code": 1008})
             return
         if scope["type"] != "http":
+            return
+        if str(scope.get("path", "")).startswith("/api/"):
+            await self._plain(
+                send, 404, b"Not found.\n", head=scope.get("method") == "HEAD"
+            )
             return
         method = str(scope.get("method", "")).upper()
         if method == "POST" and _request_asset_path(scope) == _CSP_REPORT_PATH:
@@ -287,13 +295,17 @@ def create_app(
         if api_contract_sha256 is None
         else api_contract_sha256
     )
+    enabled = peri_enabled()
+    # The operator may pin the public release digest across runtime flag changes.
+    active_contract = (
+        assets.manifest.peri_api_contract_sha256 if enabled else None
+    ) or assets.manifest.api_contract_sha256
     if (
         not isinstance(observed_contract, str)
         or _SHA256.fullmatch(observed_contract) is None
-        or observed_contract != assets.manifest.api_contract_sha256
+        or observed_contract
+        not in (assets.manifest.api_contract_sha256, active_contract)
     ):
-        from encode_pipeline.deployment.errors import fail
-
         raise fail(
             "FRONTEND_API_INCOMPATIBLE",
             "Frontend and API contracts are not compatible.",
@@ -309,15 +321,24 @@ def create_app(
         environ=os.environ,
     )
 
+    def validate_openapi(schema: dict[str, object]) -> None:
+        if verify_frontend_api_contract(assets.manifest, schema) != active_contract:
+            raise fail(
+                "FRONTEND_API_INCOMPATIBLE",
+                "Active API feature state differs from the release contract.",
+            )
+
     app = create_api_app(
         database_url=database_url,
         workspace_root=workspace_root,
         project_root=runtime_root,
         persistence_opener=open_existing_run_persistence,
         registry=registry,
+        enable_peri=enabled,
+        validate_openapi=validate_openapi,
     )
     app.state.frontend_asset_identity = assets.manifest.identity
-    app.state.frontend_api_contract_sha256 = observed_contract
+    app.state.frontend_api_contract_sha256 = active_contract
     app.mount("/", ManifestStaticApplication(assets), name="frontend")
     return app
 
@@ -370,8 +391,6 @@ def _encode_runtime_root(explicit: Path | None) -> Path:
         ):
             raise ValueError
     except (OSError, TypeError, ValueError):
-        from encode_pipeline.deployment.errors import fail
-
         raise fail(
             "ENCODE_RUNTIME_UNAVAILABLE",
             "The active ENCODE runtime is unavailable.",

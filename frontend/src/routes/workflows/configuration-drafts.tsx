@@ -2,21 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   authoringAdoptProposal,
-  authoringCloseConnection,
   authoringCreateSession,
-  authoringCreateTurn,
   authoringGetSession,
-  authoringGetTurn,
   authoringListProjectInputRevisions,
   authoringListProjectSamples,
   authoringListProjects,
   authoringListReceipts,
   authoringListSessions,
-  authoringOpenConnection,
   authoringRejectProposal,
   authoringSaveDraft,
   authoringValidateDraft,
 } from '../../api/generated/authoring/authoring';
+import {
+  authoringCloseConnection,
+  authoringCreateTurn,
+  authoringGetTurn,
+  authoringOpenConnection,
+  type AuthoringTurnCreateRequest,
+} from '../../api/periClient';
 import { ApiError } from '../../api/fetcher';
 import type {
   AuthoringAdoptRequest,
@@ -24,7 +27,6 @@ import type {
   AuthoringReceiptListResponse,
   AuthoringRejectRequest,
   AuthoringSessionResponse,
-  AuthoringTurnCreateRequest,
   AuthoringTurnResponse,
   ProjectInputRevisionResponse,
   ProjectSampleSummaryResponse,
@@ -107,7 +109,7 @@ interface PreservedDraft {
 }
 
 export function ConfigurationDraftsPage({ workflowId }: ConfigurationDraftsPageProps) {
-  const { loading: authLoading, principal } = useAuth();
+  const { loading: authLoading, principal, periEnabled } = useAuth();
   const userId = principal?.user_id ?? null;
   const queryClient = useQueryClient();
   const { workflowClient } = useClients();
@@ -229,7 +231,7 @@ export function ConfigurationDraftsPage({ workflowId }: ConfigurationDraftsPageP
         setReceiptPage(page);
         setReceiptStatus('ready');
         const loaded = await Promise.all(
-          page.receipts.map(async (entry) => {
+          (periEnabled ? page.receipts : []).map(async (entry) => {
             try {
               return [entry.turn_id, await authoringGetTurn(sid, entry.turn_id)] as const;
             } catch {
@@ -248,7 +250,7 @@ export function ConfigurationDraftsPage({ workflowId }: ConfigurationDraftsPageP
         setReceiptNotice(failure.message);
       }
     })();
-  }, [receiptCursor, receiptRetry, selectedSid, userId]);
+  }, [periEnabled, receiptCursor, receiptRetry, selectedSid, userId]);
 
   const detailQuery = useQuery({
     queryKey: ['workflow', workflowId],
@@ -1194,6 +1196,7 @@ export function ConfigurationDraftsPage({ workflowId }: ConfigurationDraftsPageP
         requestStatus={requestStatus}
         writesEnabled={writesEnabled}
         apiConnected
+        periEnabled={periEnabled}
         saveUnavailableReason={
           session && expired
             ? 'This draft has expired, so it cannot be saved.'

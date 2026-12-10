@@ -11,6 +11,7 @@ import type {
 } from '../../api/types';
 import { Panel } from '../../components/Panel';
 import { Button } from '../../components/Button';
+import { useAuth } from '../../app/auth';
 import { AgentSidebar } from '../../features/agent-sidebar/AgentSidebar';
 import { IssuePanel } from '../../features/issues-panel/IssuePanel';
 import { RunProgressPanel } from '../../features/run-progress/RunProgressPanel';
@@ -51,6 +52,7 @@ function createNotFoundIssue(workflowId: string): Issue {
 }
 
 export function WorkflowDetailPage({ workflowId }: WorkflowDetailPageProps) {
+  const { periEnabled } = useAuth();
   const navigate = useNavigate();
   const { workflowClient, agentClient, runClient } = useClients();
 
@@ -265,7 +267,7 @@ export function WorkflowDetailPage({ workflowId }: WorkflowDetailPageProps) {
           </p>
         </Panel>
         <Panel title="Validation results">
-          <IssuePanel issues={displayedIssues} onAskAgent={handleAskAgent} />
+          <IssuePanel issues={displayedIssues} onAskAgent={periEnabled ? handleAskAgent : undefined} />
         </Panel>
       </section>
     );
@@ -370,24 +372,26 @@ export function WorkflowDetailPage({ workflowId }: WorkflowDetailPageProps) {
                 <h3 id="legacy-results-heading" className="mb-3 text-base font-semibold leading-6">
                   Validation results
                 </h3>
-                <IssuePanel issues={displayedIssues} onAskAgent={handleAskAgent} />
+                <IssuePanel issues={displayedIssues} onAskAgent={periEnabled ? handleAskAgent : undefined} />
               </section>
-              <details className="rounded-[4px] border border-[var(--color-border)] bg-[var(--color-surface-subtle)]">
-                <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium">
-                  Assistant tools (read only)
-                </summary>
-                <div className="border-t border-[var(--color-border)] bg-[var(--color-surface)] p-3">
-                  <AgentSidebar
-                    workflowId={workflowId}
-                    issues={displayedIssues}
-                    agentClient={agentClient}
-                    draftMessage={agentDraftMessage || undefined}
-                    onDraftConsumed={handleAgentDraftConsumed}
-                    focusedIssue={agentFocusedIssue}
-                    onFocusedIssueConsumed={handleAgentFocusedIssueConsumed}
-                  />
-                </div>
-              </details>
+              {periEnabled && (
+                <details className="rounded-[4px] border border-[var(--color-border)] bg-[var(--color-surface-subtle)]">
+                  <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium">
+                    Assistant tools (read only)
+                  </summary>
+                  <div className="border-t border-[var(--color-border)] bg-[var(--color-surface)] p-3">
+                    <AgentSidebar
+                      workflowId={workflowId}
+                      issues={displayedIssues}
+                      agentClient={agentClient}
+                      draftMessage={agentDraftMessage || undefined}
+                      onDraftConsumed={handleAgentDraftConsumed}
+                      focusedIssue={agentFocusedIssue}
+                      onFocusedIssueConsumed={handleAgentFocusedIssueConsumed}
+                    />
+                  </div>
+                </details>
+              )}
             </div>
           </details>
         )}

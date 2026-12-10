@@ -200,8 +200,9 @@ returns real 404 responses for missing assets, and uses `index.html` only for
 safe SPA navigation. Hashed assets may be immutable-cached; `index.html` is
 not cached. The verified platform release supplies the expected public API
 contract digest, and the wrapper rejects a missing or mismatched digest before
-calling the API factory, so compatibility failure cannot trigger migration or
-recovery writes.
+calling the API factory. The factory then validates the OpenAPI schema of its
+mounted routes against the manifest for the active Peri setting before opening
+the platform database or recovering runs.
 
 A restrictive production Content Security Policy is deferred until the current
 AJV runtime schema compilation is replaced or precompiled and covered by a real

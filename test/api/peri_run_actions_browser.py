@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 import socket
 import subprocess
@@ -96,7 +97,29 @@ def test_peri_run_actions_from_wheel_in_chromium(peri_case, repo_root, tmp_path)
 
 def _build_wheel_assets(repo_root, tmp_path) -> VerifiedFrontendAssets:
     output = tmp_path / "wheel"
-    result = subprocess.run(
+    source = tmp_path / "source"
+    source.mkdir()
+    root = Path(repo_root)
+    for name in ("pyproject.toml", "MANIFEST.in", "README.md", "LICENSE"):
+        shutil.copy2(root / name, source / name)
+    for name in ("src", "workflow/envs"):
+        shutil.copytree(
+            root / name,
+            source / name,
+            ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
+        )
+    (source / "scripts").mkdir()
+    shutil.copy2(root / "scripts/package_frontend_assets.py", source / "scripts")
+    frontend = source / "frontend"
+    shutil.copytree(root / "frontend/dist", frontend / "dist")
+    for name in (
+        "package.json",
+        "package-lock.json",
+        "openapi.json",
+        "openapi.peri.sha256",
+    ):
+        shutil.copy2(root / "frontend" / name, frontend / name)
+    subprocess.run(
         [
             sys.executable,
             "-m",
@@ -106,13 +129,10 @@ def _build_wheel_assets(repo_root, tmp_path) -> VerifiedFrontendAssets:
             "--outdir",
             str(output),
         ],
-        cwd=repo_root,
-        text=True,
-        capture_output=True,
+        cwd=source,
+        check=True,
         timeout=60,
-        check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
     (wheel,) = output.glob("*.whl")
     prefix = "encode_pipeline/frontend_assets/"
     with ZipFile(wheel) as package:

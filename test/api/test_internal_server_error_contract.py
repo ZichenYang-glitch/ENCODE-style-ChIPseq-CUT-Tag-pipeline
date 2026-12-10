@@ -272,12 +272,23 @@ SPECIAL_MODELS = {
 }
 
 
+PERI_OPERATIONS = {
+    "catalogGenerateClassificationSuggestion",
+    "chatWithWorkflowAgent",
+    "authoringOpenConnection",
+    "authoringCloseConnection",
+    "authoringCreateTurn",
+    "authoringGetTurn",
+}
+
+
 @pytest.fixture
-def error_api(tmp_path):
+def error_api(tmp_path, request):
     app = create_app(
         database_url=f"sqlite:///{tmp_path / 'errors.db'}",
         workspace_root=tmp_path / "workspaces",
         project_root=tmp_path,
+        enable_peri=getattr(request, "param", False),
     )
     admin = seed_test_authentication(app)
     member = replace(admin, user_id=USER, username="error-member", role=UserRole.MEMBER)
@@ -326,7 +337,7 @@ def error_api(tmp_path):
     }
     responses = []
 
-    async def request(operation):
+    async def request_operation(operation):
         method, path, _ = operations[operation]
         path = path.format(
             workflow_id=WORKFLOW,
@@ -501,7 +512,7 @@ def error_api(tmp_path):
             spec=spec,
             operations=operations,
             record=record,
-            request=lambda op: asyncio.run(request(op)),
+            request=lambda op: asyncio.run(request_operation(op)),
         )
     finally:
         (tmp_path / "http-evidence.json").write_text(
@@ -560,7 +571,11 @@ def assert_declared_response(api, operation, response, *, explicit=False):
     )
 
 
-@pytest.mark.parametrize("operation", FAULTS)
+@pytest.mark.parametrize(
+    ("operation", "error_api"),
+    [(op, op in PERI_OPERATIONS) for op in FAULTS],
+    indirect=["error_api"],
+)
 def test_actual_internal_error_matches_operation_schema(
     error_api, monkeypatch, operation
 ):
@@ -644,5 +659,9 @@ def test_normal_reads_keep_success_envelopes(error_api):
         ).validate(body)
 
 
+@pytest.mark.parametrize("error_api", [False, True], indirect=True)
 def test_every_exported_operation_has_an_exercised_internal_error(error_api):
-    assert set(error_api.operations) == set(FAULTS)
+    expected = set(FAULTS)
+    if not error_api.app.state.peri_enabled:
+        expected -= PERI_OPERATIONS
+    assert set(error_api.operations) == expected

@@ -21,6 +21,21 @@ M1 在独立集成分支 `refactor/public-core`（基线 `0c4d817b`，不直接�
 | **Stage 3** | 脚本化薄 CLI（`helixweave validate --workflow ... --json`、`helixweave run --snapshot ... --wait --json`）；前端剥离 `wuepgg@62.0.2`、28 MB 静态产物与硬编码中文，保留中立后端轨道接口并预留 `HELIXWEAVE_VIEWER_URL`；Peri 路由/装配/UI 默认开关隐藏 + `docker-compose.yml` 10 分钟体验包 | 薄 CLI 严格复用快照契约且测试通过；前端构建无非商用依赖、静态大产物已清理、无硬编码中文；Peri 默认关闭且旧 SQLite 库无缝升级；`docker-compose` 在干净环境可执行完整端到端流程 |
 | **Stage 4** | ChIP-seq（`ENCSR000DRZ` + control `ENCSR000DRV`）与 Bulk RNA-seq（`nf-core/rnaseq 3.26.0` `test` + `GSE52778` 子集 `SRR1039508`/`SRR1039509`）双路径原生 CLI 等价对照；导出纯 MIT 公开仓 `helixweave` 并完成 `v1.0.0` 门禁复验 | 双路径对照脚本按预注册容差通过断言（peak Jaccard/overlap、FRiP、mapped reads、逐基因计数、MultiQC）并产出规范化内容摘要；新导出仓库不含 `scripts/peri_a0*`、`docs/development/`、`deployment/` 与 28 MB 静态产物，SBOM 确认零非商用组件，独立重跑 Gate、仓外 CLI 启动与前端资源加载及 10 分钟冷启动基准全部通过 |
 
+### M1 Stage 0–3 合入台账（2026-12-09）
+
+以下均为 `refactor/public-core` 的历史合入记录；`main` 保持基线 `0c4d817b6aa59e9054da3600c8a8d2ccee900548` 未动。M1-S3C 为当前切片，只有在实际合入后才补写其 merge SHA。
+
+| 切片 | PR | Reviewed head | 准确 merge SHA |
+| --- | --- | --- | --- |
+| M1-S0 | [#278](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/278) | `cfb5d0b6e1f2fe0b756458fe6a483f0e6820f25e` | `224e463a29fc3a16494d0870887fffc228f94e93` |
+| M1-S1A | [#279](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/279) | `b8daa89f` | `89400d6670154446e62f3607f99c38cb0b9fe00f` |
+| M1-S1B | [#280](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/280) | `26ca2ed2` | `a7b680ece8ba6d54fe669fa44b2d55135b8371be` |
+| M1-S1C | [#281](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/281) | `9abe2b51` | `25b051e85769ceeaf5e9da9464e22a1a9dd6a63a` |
+| M1-S2A | [#282](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/282) | `e82f2fba` | `f2812f7909bbef5c3812cf5315fa9efa8cbe97b8` |
+| M1-S2B | [#283](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/283) | `e4af16979c8704675aeead7c1eb41e72cf6d320b` | `c0d2b3a26848871c53396dd36fa4ba1e9ee5ad0e` |
+| M1-S3A | [#284](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/284) | `7a546a969ac18a42f06215d45768899ebb2dfb27` | `2668c1691bedfdba5ca80e5a59ba29c5b42aa8cd` |
+| M1-S3B | [#285](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/285) | `7f63e7647efed4d3cebb369286c6c276c8fa4325` | `28a73fe6c9f6d916c5c827988834737dab5142f4` |
+
 ### M1 范围边界（Out-of-Scope）
 
 - **队列机制**：保留 Redis + RQ（通过 `docker-compose.yml` 封装），一期不重写本地队列。

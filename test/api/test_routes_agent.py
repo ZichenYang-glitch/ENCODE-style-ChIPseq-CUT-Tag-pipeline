@@ -30,7 +30,7 @@ DEFAULT_MOCK_RESPONSE = (
 @pytest.fixture
 def client() -> Iterator[ApiTestClient]:
     """Default app wired to the bundled ENCODE-style adapter and mock LLM."""
-    app = create_app()
+    app = create_app(enable_peri=True)
     seed_test_authentication(app)
     with ApiTestClient(app) as tc:
         yield tc
@@ -39,7 +39,7 @@ def client() -> Iterator[ApiTestClient]:
 @pytest.fixture
 def deterministic_client() -> Iterator[ApiTestClient]:
     """App with a deterministic mock LLM client for reproducibility checks."""
-    app = create_app()
+    app = create_app(enable_peri=True)
     seed_test_authentication(app)
     registry = app.state.registry
     workflow_info = WorkflowInfoService(registry=registry)

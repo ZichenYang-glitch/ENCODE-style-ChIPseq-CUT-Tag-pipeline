@@ -99,7 +99,7 @@ function isPublishedRun(
 }
 
 export function ExperimentCatalogPage() {
-  const { loading, principal } = useAuth();
+  const { loading, principal, periEnabled } = useAuth();
   const queryClient = useQueryClient();
   const [projectId, setProjectId] = useState('');
   const [assayTermIds, setAssayTermIds] = useState<string[]>([]);
@@ -526,7 +526,7 @@ export function ExperimentCatalogPage() {
         />
       )}
 
-      {isAdmin && applied && projectId === applied.projectId && head && selected &&
+      {periEnabled && isAdmin && applied && projectId === applied.projectId && head && selected &&
         selected.experiment_revision_id === head.experiment_revision_id && (
           <PeriTargetPanel
             key={head.experiment_revision_id}

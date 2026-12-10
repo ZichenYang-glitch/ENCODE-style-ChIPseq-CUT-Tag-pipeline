@@ -20,7 +20,10 @@ if (
 
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: ['**/*c4-native*'],
+  testIgnore: [
+    '**/*c4-native*',
+    ...(process.env.HELIXWEAVE_ENABLE_PERI === 'false' ? [] : ['**/public-workflow.spec.ts']),
+  ],
   globalTeardown: './e2e/global-teardown.ts',
   fullyParallel: false,
   workers: 1,

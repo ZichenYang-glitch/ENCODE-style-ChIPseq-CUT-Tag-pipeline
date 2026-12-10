@@ -53,6 +53,7 @@ class Worker:
 @pytest.fixture
 def seeded_app(tmp_path):
     application = create_app(
+        enable_peri=True,
         database_url=f"sqlite:///{tmp_path / 'platform.db'}",
         workspace_root=tmp_path / "workspaces",
     )

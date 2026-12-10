@@ -20,6 +20,7 @@ from encode_pipeline.platform.builds import WorkflowBuildIdentity
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.services.defaults import create_default_workflow_registry
+from encode_pipeline.services import workflow_builds as build_module
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 
 
@@ -165,6 +166,18 @@ def test_build_identity_delegates_to_adapter_without_reading_project_root(tmp_pa
 
     assert result.is_success
     assert result.value is identity
+
+
+def test_default_project_root_uses_cwd_outside_a_source_checkout(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(build_module, "SOURCE_CHECKOUT_ROOT", None)
+    monkeypatch.chdir(tmp_path)
+
+    provider = WorkflowBuildIdentityProvider(WorkflowRegistry())
+
+    assert provider.project_root == tmp_path
 
 
 def test_build_provider_requires_registry_and_absolute_root():

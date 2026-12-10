@@ -68,6 +68,7 @@ const child = spawn(
       ENCODE_PIPELINE_E2E_ROOT: runtimeRoot,
       ENCODE_PIPELINE_E2E_OWNER: runtimeOwner,
       HELIXWEAVE_C4_NATIVE: '1',
+      HELIXWEAVE_ENABLE_PERI: 'true',
       HELIXWEAVE_C4_JUNIT: junitPath,
       HELIXWEAVE_C4_EVIDENCE: evidenceRoot,
     },

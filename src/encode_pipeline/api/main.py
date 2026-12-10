@@ -39,8 +39,9 @@ from encode_pipeline.api.request_limits import (
     AgentAuthoringRequestLimitMiddleware,
     AuthoringRequestLimitMiddleware,
 )
+from encode_pipeline.api.feature_flags import peri_enabled
 from encode_pipeline.api.routes.authoring import authoring_error_response
-from encode_pipeline.api.routes import api_v1_router
+from encode_pipeline.api.routes import build_api_v1_router
 from encode_pipeline.persistence import (
     DATABASE_URL_ENV,
     RunPersistence,
@@ -132,8 +133,10 @@ def create_app(
     persistence_opener: Callable[[str | None], RunPersistence] | None = None,
     registry: WorkflowRegistry | None = None,
     relocation_root: Path | None = None,
+    enable_peri: bool | None = None,
+    validate_openapi: Callable[[dict[str, object]], None] | None = None,
 ) -> FastAPI:
-    """Return a configured FastAPI app with default platform services."""
+    """Compose the API, applying any release contract check before opening storage."""
     if relocation_root is not None and (
         not isinstance(relocation_root, Path)
         or not relocation_root.is_absolute()
@@ -141,6 +144,11 @@ def create_app(
     ):
         raise ValueError("relocation_root must be an absolute Path")
     settings_environment = dict(os.environ)
+    if enable_peri is not None and not isinstance(enable_peri, bool):
+        raise ValueError("enable_peri must be a bool or None")
+    resolved_enable_peri = (
+        peri_enabled(settings_environment) if enable_peri is None else enable_peri
+    )
     if database_url is not None:
         settings_environment[DATABASE_URL_ENV] = database_url
     if workspace_root is not None:
@@ -149,8 +157,6 @@ def create_app(
     opener = open_run_persistence if persistence_opener is None else persistence_opener
     if not callable(opener):
         raise ValueError("persistence_opener must be callable")
-    persistence = opener(worker_settings.database_url)
-    run_queue = RqRunQueue(worker_settings)
     resolved_project_root = (
         worker_settings.encode_runtime_root if project_root is None else project_root
     )
@@ -173,8 +179,18 @@ def create_app(
         AuthoringRequestLimitMiddleware,
         max_request_bytes=MAX_AUTHORING_REQUEST_BYTES,
     )
-    app.add_middleware(AgentAuthoringRequestLimitMiddleware)
+    app.add_middleware(
+        AgentAuthoringRequestLimitMiddleware, enable_peri=resolved_enable_peri
+    )
+    app.include_router(
+        build_api_v1_router(enable_peri=resolved_enable_peri),
+        prefix="/api/v1",
+    )
+    if validate_openapi is not None:
+        validate_openapi(app.openapi())
 
+    persistence = opener(worker_settings.database_url)
+    run_queue = RqRunQueue(worker_settings)
     registry = (
         create_default_workflow_registry(environ=settings_environment)
         if registry is None
@@ -312,7 +328,10 @@ def create_app(
     authoring_repository = SqlAlchemyAuthoringRepository(
         create_session_factory(persistence.engine)
     )
-    authoring_bridge = load_authoring_bridge(settings_environment)
+    authoring_bridge = (
+        load_authoring_bridge(settings_environment) if resolved_enable_peri else None
+    )
+    app.state.peri_enabled = resolved_enable_peri
     app.state.authoring_bridge = authoring_bridge
     app.state.authoring_service = AuthoringService(
         repository=authoring_repository,
@@ -328,7 +347,9 @@ def create_app(
     )
     app.state.experiment_catalog_service = ExperimentCatalogService(
         repository=persistence.catalog_repository,
-        catalog_model=load_catalog_model(settings_environment),
+        catalog_model=load_catalog_model(settings_environment)
+        if resolved_enable_peri
+        else None,
     )
 
     def _drop_authoring_natives(digests: tuple[str, ...]) -> None:
@@ -341,7 +362,11 @@ def create_app(
     app.state.reference_profile_binding_service = reference_profile_binding_service
     app.state.reference_profile_resolver = reference_profile_resolver
     app.state.validated_run_creation_service = validated_run_creation_service
-    app.state.agent_service = create_default_agent_service(registry=registry)
+    app.state.agent_service = (
+        create_default_agent_service(registry=registry)
+        if resolved_enable_peri
+        else None
+    )
     app.state.run_service = run_service
     app.state.artifact_publication_service = artifact_publication_service
     app.state.artifact_download_service = ArtifactDownloadService(
@@ -373,7 +398,6 @@ def create_app(
         secure=settings_environment.get(AUTH_SECURE_COOKIES_ENV) == "1"
     )
 
-    app.include_router(api_v1_router, prefix="/api/v1")
     app.add_exception_handler(RequestValidationError, _handle_request_validation_error)
     app.add_exception_handler(AuthApiError, _handle_auth_api_error)
     app.add_exception_handler(AuthoringRejected, _handle_authoring_rejected)

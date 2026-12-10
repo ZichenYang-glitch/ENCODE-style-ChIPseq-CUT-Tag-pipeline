@@ -6,13 +6,15 @@ import type {
   AuthoringDraftWriteRequest,
   AuthoringListReceiptsParams,
   AuthoringProposalResponse,
-  AuthoringQuestionRequest,
   AuthoringSessionResponse,
   AuthoringSessionSummary,
-  AuthoringTurnCreateRequest,
   AuthoringTurnResponse,
   AuthoringValidationResponse,
 } from '../../api/generated/models';
+import type {
+  AuthoringQuestionRequest,
+  AuthoringTurnCreateRequest,
+} from '../../api/periClient';
 import { compareJsonKeys, isJsonObject, isPlainObject } from '../input-workbench/jsonSafety';
 import type {
   AssistantConnectionView,

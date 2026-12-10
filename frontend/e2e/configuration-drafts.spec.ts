@@ -46,6 +46,30 @@ test('an account without a project cannot create a draft @desktop', async ({ pag
   await expect(page.getByText('Assistant available')).toHaveCount(0);
 });
 
+test('a disabled capability hides assistant actions without disabled requests @desktop', async ({
+  page,
+}) => {
+  const disabledRequests: string[] = [];
+  await page.route('**/api/v1/auth/session', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({ response, json: { ...body, peri_enabled: false } });
+  });
+  page.on('request', (request) => {
+    if (/\/(connection|turns|run-actions)(\/|$)/.test(request.url())) {
+      disabledRequests.push(request.url());
+    }
+  });
+  seedProject();
+  await openDrafts(page);
+  await page.getByRole('button', { name: 'New draft' }).click();
+  await expect(page.getByRole('button', { name: 'Validate draft' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Connect assistant' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Request suggestion' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Peri run actions' })).toHaveCount(0);
+  expect(disabledRequests).toEqual([]);
+});
+
 test('a controlled draft can be saved, reread, and validated on desktop @desktop', async ({
   page,
 }) => {

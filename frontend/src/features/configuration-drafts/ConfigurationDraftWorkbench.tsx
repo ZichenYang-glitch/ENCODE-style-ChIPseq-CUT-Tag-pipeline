@@ -44,6 +44,7 @@ export interface ConfigurationDraftWorkbenchProps {
   requestStatus: SuggestionRequestStatus;
   writesEnabled: boolean;
   apiConnected?: boolean;
+  periEnabled?: boolean;
   saveUnavailableReason?: string;
   documentSeed?: InputDraftSeed | null;
   externalDirty?: boolean;
@@ -94,6 +95,7 @@ export function ConfigurationDraftWorkbench({
   requestStatus,
   writesEnabled,
   apiConnected = false,
+  periEnabled = false,
   saveUnavailableReason,
   documentSeed = null,
   externalDirty = false,
@@ -249,8 +251,10 @@ export function ConfigurationDraftWorkbench({
           Configuration drafts
         </h1>
         <p className="text-sm text-[var(--color-text-muted)]">
-          Review your drafts, request a restricted suggestion, and validate by
-          hand. This page does not start a run.
+          {periEnabled
+            ? 'Review your drafts, request a restricted suggestion, and validate by hand.'
+            : 'Review, edit, and validate your drafts by hand.'}{' '}
+          This page does not start a run.
         </p>
         <p className="text-sm">
           <span className="text-[var(--color-text-muted)]">Workflow: </span>
@@ -285,13 +289,15 @@ export function ConfigurationDraftWorkbench({
             onNext={onListNext}
             onRetry={onRetryList}
           />
-          <AssistantConnectionPanel
-            connection={connection}
-            writesEnabled={writesEnabled}
-            unavailableMessage={saveUnavailableReason}
-            onConnect={onConnect}
-            onClose={onClose}
-          />
+          {periEnabled && (
+            <AssistantConnectionPanel
+              connection={connection}
+              writesEnabled={writesEnabled}
+              unavailableMessage={saveUnavailableReason}
+              onConnect={onConnect}
+              onClose={onClose}
+            />
+          )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           {draftExpired ? (
@@ -348,29 +354,33 @@ export function ConfigurationDraftWorkbench({
               {schemaMessage ?? 'The workflow editor is unavailable.'}
             </p>
           )}
-          <StructuredRequestPanel
-            capability={capability}
-            connectionAvailable={connection.state === 'available'}
-            draftExpired={draftExpired}
-            writesEnabled={writesEnabled}
-            unavailableMessage={saveUnavailableReason}
-            dirty={dirty}
-            requestStatus={requestStatus}
-            operationPending={operationPending}
-            onRequest={onRequest}
-            onCheckRequest={onCheckRequest}
-          />
-          <ProposalReview
-            proposal={proposal}
-            writesEnabled={writesEnabled}
-            unavailableMessage={saveUnavailableReason}
-            dirty={dirty}
-            onAdopt={onAdopt}
-            onReject={onReject}
-            onRefresh={onRefreshProposal}
-            operationPending={operationPending}
-          />
-          <ExplanationNotice explanation={explanation} />
+          {periEnabled && (
+            <>
+              <StructuredRequestPanel
+                capability={capability}
+                connectionAvailable={connection.state === 'available'}
+                draftExpired={draftExpired}
+                writesEnabled={writesEnabled}
+                unavailableMessage={saveUnavailableReason}
+                dirty={dirty}
+                requestStatus={requestStatus}
+                operationPending={operationPending}
+                onRequest={onRequest}
+                onCheckRequest={onCheckRequest}
+              />
+              <ProposalReview
+                proposal={proposal}
+                writesEnabled={writesEnabled}
+                unavailableMessage={saveUnavailableReason}
+                dirty={dirty}
+                onAdopt={onAdopt}
+                onReject={onReject}
+                onRefresh={onRefreshProposal}
+                operationPending={operationPending}
+              />
+              <ExplanationNotice explanation={explanation} />
+            </>
+          )}
           <DraftValidationNotice
             validation={validation}
             writesEnabled={writesEnabled}
@@ -380,7 +390,7 @@ export function ConfigurationDraftWorkbench({
             onValidate={onValidate}
           />
           {experimentHandoff}
-          {apiConnected && selectedSid && (
+          {periEnabled && apiConnected && selectedSid && (
             <PeriRunActions
               key={selectedSid}
               sid={selectedSid}

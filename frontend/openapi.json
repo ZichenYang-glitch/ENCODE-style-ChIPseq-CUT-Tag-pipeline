@@ -849,69 +849,6 @@
         }
       }
     },
-    "/api/v1/workflows/{workflow_id}/agent/chat": {
-      "post": {
-        "tags": [
-          "agent"
-        ],
-        "summary": "Chat With Workflow Agent",
-        "description": "Chat with the workflow-scoped agent for a registered workflow.\n\nThe endpoint is read-only and backed by a deterministic mock LLM client.\nIt returns a structured envelope; an unknown workflow yields ``ok=false``\nwith a ``WORKFLOW_NOT_FOUND`` issue rather than an HTTP 404.",
-        "operationId": "chatWithWorkflowAgent",
-        "parameters": [
-          {
-            "name": "workflow_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Workflow Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationResponse"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects": {
       "get": {
         "tags": [
@@ -1288,6 +1225,16 @@
             },
             "description": "Internal Server Error"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1483,230 +1430,15 @@
             },
             "description": "Internal Server Error"
           },
-          "422": {
-            "description": "Validation Error",
+          "413": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/agent/authoring-sessions/{sid}/connection": {
-      "post": {
-        "tags": [
-          "authoring"
-        ],
-        "summary": "Open Connection",
-        "operationId": "authoringOpenConnection",
-        "parameters": [
-          {
-            "name": "sid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Sid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringSessionResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationResponse"
+                  "$ref": "#/components/schemas/AuthoringErrorResponse"
                 }
               }
             },
-            "description": "Internal Server Error"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "authoring"
-        ],
-        "summary": "Close Connection",
-        "operationId": "authoringCloseConnection",
-        "parameters": [
-          {
-            "name": "sid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Sid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringSessionResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationResponse"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/agent/authoring-sessions/{sid}/turns": {
-      "post": {
-        "tags": [
-          "authoring"
-        ],
-        "summary": "Create Turn",
-        "operationId": "authoringCreateTurn",
-        "parameters": [
-          {
-            "name": "sid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Sid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AuthoringTurnCreateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringTurnResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationResponse"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/agent/authoring-sessions/{sid}/turns/{turn_id}": {
-      "get": {
-        "tags": [
-          "authoring"
-        ],
-        "summary": "Get Turn",
-        "operationId": "authoringGetTurn",
-        "parameters": [
-          {
-            "name": "sid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Sid"
-            }
-          },
-          {
-            "name": "turn_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Turn Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthoringTurnResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationResponse"
-                }
-              }
-            },
-            "description": "Internal Server Error"
+            "description": "Request Entity Too Large"
           },
           "422": {
             "description": "Validation Error",
@@ -6596,152 +6328,6 @@
         }
       }
     },
-    "/api/v1/catalog/projects/{project_id}/experiments/{experiment_id}/classification-suggestions": {
-      "post": {
-        "tags": [
-          "catalog"
-        ],
-        "summary": "Generate Classification Suggestion",
-        "description": "Create a pending target proposal from the bound model, or decline.\n\nThe catalog revision is not appended here. Preview and adoption stay on\ntheir existing routes.",
-        "operationId": "catalogGenerateClassificationSuggestion",
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Project Id"
-            }
-          },
-          {
-            "name": "experiment_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Experiment Id"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128,
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "Required key for one catalog write.",
-              "title": "Idempotency-Key"
-            },
-            "description": "Required key for one catalog write."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CatalogGenerateClassificationSuggestionRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogClassificationSuggestionResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogErrorResponse"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogErrorResponse"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogErrorResponse"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationResponse"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "410": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogErrorResponse"
-                }
-              }
-            },
-            "description": "Gone"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CatalogErrorResponse"
-                }
-              }
-            },
-            "description": "Request Entity Too Large"
-          }
-        }
-      }
-    },
     "/api/v1/catalog/projects/{project_id}/proposals": {
       "post": {
         "tags": [
@@ -9644,219 +9230,6 @@
         "title": "AccountSummaryResponse",
         "description": "Safe public projection of one local account."
       },
-      "AgentContext": {
-        "properties": {
-          "current_issues": {
-            "items": {
-              "$ref": "#/components/schemas/IssueResponse"
-            },
-            "type": "array",
-            "title": "Current Issues"
-          },
-          "current_config": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Current Config"
-          },
-          "current_schema": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Current Schema"
-          }
-        },
-        "type": "object",
-        "title": "AgentContext",
-        "description": "Snapshot of platform state sent to the agent with a user message."
-      },
-      "AgentRequest": {
-        "properties": {
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
-          },
-          "message": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Message"
-          },
-          "context": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentContext"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "message"
-        ],
-        "title": "AgentRequest",
-        "description": "Request body for POST /api/v1/workflows/{workflow_id}/agent/chat."
-      },
-      "AgentResponse": {
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "title": "Ok"
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
-          },
-          "suggestions": {
-            "items": {
-              "$ref": "#/components/schemas/AgentSuggestion"
-            },
-            "type": "array",
-            "title": "Suggestions"
-          },
-          "tool_calls": {
-            "items": {
-              "$ref": "#/components/schemas/AgentToolCall"
-            },
-            "type": "array",
-            "title": "Tool Calls"
-          },
-          "issues": {
-            "items": {
-              "$ref": "#/components/schemas/IssueResponse"
-            },
-            "type": "array",
-            "title": "Issues"
-          }
-        },
-        "type": "object",
-        "required": [
-          "ok",
-          "message"
-        ],
-        "title": "AgentResponse",
-        "description": "Envelope for POST /api/v1/workflows/{workflow_id}/agent/chat."
-      },
-      "AgentSuggestion": {
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "config_edit",
-              "schema_hint",
-              "assay_selection",
-              "general"
-            ],
-            "title": "Type",
-            "default": "general"
-          },
-          "description": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Description"
-          },
-          "target_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Path"
-          },
-          "current_value": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Value"
-          },
-          "proposed_value": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Proposed Value"
-          },
-          "rationale": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rationale"
-          },
-          "disclaimer": {
-            "type": "string",
-            "minLength": 1,
-            "title": "Disclaimer",
-            "default": "This is a model-generated suggestion. Please verify against your experimental design and ENCODE guidelines."
-          }
-        },
-        "type": "object",
-        "required": [
-          "description"
-        ],
-        "title": "AgentSuggestion",
-        "description": "A model-generated suggestion returned by the agent."
-      },
-      "AgentToolCall": {
-        "properties": {
-          "tool_name": {
-            "type": "string",
-            "title": "Tool Name"
-          },
-          "input_summary": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Input Summary"
-          },
-          "output_summary": {
-            "type": "string",
-            "title": "Output Summary",
-            "default": ""
-          },
-          "read_only": {
-            "type": "boolean",
-            "const": true,
-            "title": "Read Only",
-            "default": true
-          }
-        },
-        "type": "object",
-        "required": [
-          "tool_name"
-        ],
-        "title": "AgentToolCall",
-        "description": "Transparent record of a read-only tool invocation by the agent."
-      },
       "ArchiveRegisteredResultRequest": {
         "properties": {
           "expected_revision_number": {
@@ -11395,27 +10768,6 @@
         ],
         "title": "AuthoringIssueLabelResponse"
       },
-      "AuthoringPreferenceRequest": {
-        "properties": {
-          "field_token": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Field Token"
-          },
-          "value": {
-            "type": "integer",
-            "title": "Value"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "field_token",
-          "value"
-        ],
-        "title": "AuthoringPreferenceRequest"
-      },
       "AuthoringProposalChangeResponse": {
         "properties": {
           "field_token": {
@@ -11471,41 +10823,6 @@
           "reason_codes"
         ],
         "title": "AuthoringProposalResponse"
-      },
-      "AuthoringQuestionRequest": {
-        "properties": {
-          "intent": {
-            "type": "string",
-            "enum": [
-              "suggest",
-              "explain_issues"
-            ],
-            "title": "Intent"
-          },
-          "field_tokens": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "maxItems": 16,
-            "title": "Field Tokens"
-          },
-          "preferences": {
-            "items": {
-              "$ref": "#/components/schemas/AuthoringPreferenceRequest"
-            },
-            "type": "array",
-            "maxItems": 16,
-            "title": "Preferences"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "intent",
-          "field_tokens"
-        ],
-        "title": "AuthoringQuestionRequest"
       },
       "AuthoringReceiptEntryResponse": {
         "properties": {
@@ -11866,33 +11183,6 @@
           "requires_new_connection"
         ],
         "title": "AuthoringSessionSummary"
-      },
-      "AuthoringTurnCreateRequest": {
-        "properties": {
-          "client_turn_id": {
-            "type": "string",
-            "maxLength": 64,
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "title": "Client Turn Id"
-          },
-          "expected_revision": {
-            "type": "integer",
-            "maximum": 1000000.0,
-            "minimum": 0.0,
-            "title": "Expected Revision"
-          },
-          "question": {
-            "$ref": "#/components/schemas/AuthoringQuestionRequest"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "client_turn_id",
-          "expected_revision",
-          "question"
-        ],
-        "title": "AuthoringTurnCreateRequest"
       },
       "AuthoringTurnResponse": {
         "properties": {
@@ -13157,136 +12447,6 @@
         ],
         "title": "CatalogAssociatedRunSampleResponse"
       },
-      "CatalogClassificationCandidateResponse": {
-        "properties": {
-          "token": {
-            "type": "string",
-            "title": "Token"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "token",
-          "label"
-        ],
-        "title": "CatalogClassificationCandidateResponse"
-      },
-      "CatalogClassificationProjectionResponse": {
-        "properties": {
-          "field": {
-            "type": "string",
-            "const": "experiment.target",
-            "title": "Field"
-          },
-          "reason_code": {
-            "type": "string",
-            "const": "TARGET_TERM_MATCH",
-            "title": "Reason Code"
-          },
-          "clue": {
-            "type": "string",
-            "title": "Clue"
-          },
-          "candidates": {
-            "items": {
-              "$ref": "#/components/schemas/CatalogClassificationCandidateResponse"
-            },
-            "type": "array",
-            "title": "Candidates"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "field",
-          "reason_code",
-          "clue",
-          "candidates"
-        ],
-        "title": "CatalogClassificationProjectionResponse",
-        "description": "Fields actually handed to the model. Term revision ids stay on the server."
-      },
-      "CatalogClassificationSuggestionResponse": {
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "const": true,
-            "title": "Ok"
-          },
-          "outcome": {
-            "type": "string",
-            "enum": [
-              "proposal",
-              "insufficient_evidence"
-            ],
-            "title": "Outcome"
-          },
-          "field": {
-            "type": "string",
-            "const": "target",
-            "title": "Field"
-          },
-          "reason_code": {
-            "type": "string",
-            "const": "TARGET_TERM_MATCH",
-            "title": "Reason Code"
-          },
-          "experiment_id": {
-            "type": "string",
-            "title": "Experiment Id"
-          },
-          "experiment_revision_id": {
-            "type": "string",
-            "title": "Experiment Revision Id"
-          },
-          "experiment_revision_number": {
-            "type": "integer",
-            "title": "Experiment Revision Number"
-          },
-          "catalog_revision_changed": {
-            "type": "boolean",
-            "const": false,
-            "title": "Catalog Revision Changed"
-          },
-          "projection": {
-            "$ref": "#/components/schemas/CatalogClassificationProjectionResponse"
-          },
-          "decision": {
-            "type": "string",
-            "title": "Decision"
-          },
-          "proposal": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CatalogProposalResponse"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "ok",
-          "outcome",
-          "field",
-          "reason_code",
-          "experiment_id",
-          "experiment_revision_id",
-          "experiment_revision_number",
-          "catalog_revision_changed",
-          "projection",
-          "decision"
-        ],
-        "title": "CatalogClassificationSuggestionResponse"
-      },
       "CatalogClassifiedExperimentSampleResponse": {
         "properties": {
           "sample_id": {
@@ -14225,53 +13385,6 @@
           "next_cursor"
         ],
         "title": "CatalogExperimentRunListResponse"
-      },
-      "CatalogGenerateClassificationSuggestionRequest": {
-        "properties": {
-          "experiment_revision_id": {
-            "type": "string",
-            "pattern": "^expr_[0-9a-f]{32}$",
-            "title": "Experiment Revision Id"
-          },
-          "field": {
-            "type": "string",
-            "const": "target",
-            "title": "Field"
-          },
-          "reason_code": {
-            "type": "string",
-            "const": "TARGET_TERM_MATCH",
-            "title": "Reason Code"
-          },
-          "clue": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 2,
-            "title": "Clue"
-          },
-          "vocabulary_term_revision_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^trmv_[0-9a-f]{32}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vocabulary Term Revision Id"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "experiment_revision_id",
-          "field",
-          "reason_code",
-          "clue"
-        ],
-        "title": "CatalogGenerateClassificationSuggestionRequest",
-        "description": "One current experiment revision and one auditable target clue.\n\nThe first slice supports only ``target`` / ``TARGET_TERM_MATCH``.\n``vocabulary_term_revision_id`` limits the model to that current target\nterm. A numeric or index-shaped clue is rejected."
       },
       "CatalogIssueResponse": {
         "properties": {
@@ -18818,6 +17931,10 @@
             "type": "boolean",
             "title": "Authenticated"
           },
+          "peri_enabled": {
+            "type": "boolean",
+            "title": "Peri Enabled"
+          },
           "principal": {
             "anyOf": [
               {
@@ -18841,6 +17958,7 @@
           "ok",
           "setup_required",
           "authenticated",
+          "peri_enabled",
           "principal",
           "issues"
         ],

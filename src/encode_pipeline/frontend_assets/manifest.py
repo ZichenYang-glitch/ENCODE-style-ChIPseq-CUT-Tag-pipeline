@@ -202,6 +202,7 @@ class FrontendAssetManifest:
     api_contract_sha256: str
     entrypoint: str
     files: tuple[AssetRecord, ...]
+    peri_api_contract_sha256: str | None = None
 
     @classmethod
     def create(
@@ -212,6 +213,7 @@ class FrontendAssetManifest:
         api_contract_sha256: str,
         entrypoint: str,
         files: Sequence[AssetRecord],
+        peri_api_contract_sha256: str | None = None,
     ) -> "FrontendAssetManifest":
         value: dict[str, object] = {
             "schema_version": FRONTEND_ASSET_MANIFEST_SCHEMA,
@@ -221,6 +223,8 @@ class FrontendAssetManifest:
             "entrypoint": entrypoint,
             "files": [item.to_dict() for item in sorted(files)],
         }
+        if peri_api_contract_sha256 is not None:
+            value["peri_api_contract_sha256"] = peri_api_contract_sha256
         value["identity"] = canonical_identity(
             value,
             scheme=FRONTEND_ASSET_IDENTITY_SCHEME,
@@ -230,9 +234,15 @@ class FrontendAssetManifest:
     @classmethod
     def from_dict(cls, raw: object) -> "FrontendAssetManifest":
         value = _object(raw)
+        optional = (
+            {"peri_api_contract_sha256"}
+            if "peri_api_contract_sha256" in value
+            else set()
+        )
         _exact_keys(
             value,
-            {
+            optional
+            | {
                 "schema_version",
                 "identity",
                 "frontend_version",
@@ -278,6 +288,9 @@ class FrontendAssetManifest:
             api_contract_sha256=_sha256(value["api_contract_sha256"]),
             entrypoint=entrypoint,
             files=files,
+            peri_api_contract_sha256=_sha256(value["peri_api_contract_sha256"])
+            if optional
+            else None,
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -287,6 +300,11 @@ class FrontendAssetManifest:
             "frontend_version": self.frontend_version,
             "package_lock_sha256": self.package_lock_sha256,
             "api_contract_sha256": self.api_contract_sha256,
+            **(
+                {"peri_api_contract_sha256": self.peri_api_contract_sha256}
+                if self.peri_api_contract_sha256 is not None
+                else {}
+            ),
             "entrypoint": self.entrypoint,
             "files": [item.to_dict() for item in self.files],
         }
@@ -508,6 +526,7 @@ def build_frontend_assets(
     frontend_version: str,
     package_lock_bytes: bytes,
     openapi_bytes: bytes,
+    peri_api_contract_sha256: str | None = None,
 ) -> VerifiedFrontendAssets:
     """Create canonical manifest-bound bytes from one completed Vite build."""
     content = _load_directory_content(asset_root)
@@ -523,6 +542,7 @@ def build_frontend_assets(
         frontend_version=_version(frontend_version),
         package_lock_sha256=_metadata_sha256(package_lock_bytes),
         api_contract_sha256=canonical_json_sha256(openapi_bytes),
+        peri_api_contract_sha256=peri_api_contract_sha256,
         entrypoint=ENTRYPOINT,
         files=files,
     )
@@ -567,8 +587,8 @@ def load_frontend_asset_directory(package_root: Path) -> VerifiedFrontendAssets:
 def verify_frontend_api_contract(
     manifest: FrontendAssetManifest,
     schema: object,
-) -> None:
-    """Fail closed unless the active API exactly matches the built client contract."""
+) -> str:
+    """Return the active digest only if it matches a manifest-bound API contract."""
     try:
         digest = hashlib.sha256(canonical_json_bytes(schema)).hexdigest()
     except (TypeError, ValueError):
@@ -577,12 +597,13 @@ def verify_frontend_api_contract(
             "Active API compatibility could not be verified.",
             component="frontend",
         ) from None
-    if digest != manifest.api_contract_sha256:
+    if digest not in (manifest.api_contract_sha256, manifest.peri_api_contract_sha256):
         raise fail(
             "FRONTEND_API_INCOMPATIBLE",
             "The packaged frontend is incompatible with the active API.",
             component="frontend",
         )
+    return digest
 
 
 __all__ = [

@@ -19,7 +19,6 @@ import type {
   AuthoringSessionCreateRequest,
   AuthoringSessionListResponse,
   AuthoringSessionResponse,
-  AuthoringTurnCreateRequest,
   AuthoringTurnResponse,
   AuthoringValidateRequest,
   AuthoringValidationResponse,
@@ -254,102 +253,6 @@ export const authoringSaveDraft = async (sid: string,
     headers: { 'Content-Type': 'application/json', ...options?.headers },
     body: JSON.stringify(
       authoringDraftWriteRequest,)
-  }
-);}
-
-
-/**
- * @summary Open Connection
- */
-export const getAuthoringOpenConnectionUrl = (sid: string,) => {
-
-
-
-
-  return `/api/v1/agent/authoring-sessions/${sid}/connection`
-}
-
-export const authoringOpenConnection = async (sid: string, options?: RequestInit): Promise<AuthoringSessionResponse> => {
-
-  return fetcher<AuthoringSessionResponse>(getAuthoringOpenConnectionUrl(sid),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-/**
- * @summary Close Connection
- */
-export const getAuthoringCloseConnectionUrl = (sid: string,) => {
-
-
-
-
-  return `/api/v1/agent/authoring-sessions/${sid}/connection`
-}
-
-export const authoringCloseConnection = async (sid: string, options?: RequestInit): Promise<AuthoringSessionResponse> => {
-
-  return fetcher<AuthoringSessionResponse>(getAuthoringCloseConnectionUrl(sid),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-/**
- * @summary Create Turn
- */
-export const getAuthoringCreateTurnUrl = (sid: string,) => {
-
-
-
-
-  return `/api/v1/agent/authoring-sessions/${sid}/turns`
-}
-
-export const authoringCreateTurn = async (sid: string,
-    authoringTurnCreateRequest: AuthoringTurnCreateRequest, options?: RequestInit): Promise<AuthoringTurnResponse> => {
-
-  return fetcher<AuthoringTurnResponse>(getAuthoringCreateTurnUrl(sid),
-  {
-    ...options,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    body: JSON.stringify(
-      authoringTurnCreateRequest,)
-  }
-);}
-
-
-/**
- * @summary Get Turn
- */
-export const getAuthoringGetTurnUrl = (sid: string,
-    turnId: string,) => {
-
-
-
-
-  return `/api/v1/agent/authoring-sessions/${sid}/turns/${turnId}`
-}
-
-export const authoringGetTurn = async (sid: string,
-    turnId: string, options?: RequestInit): Promise<AuthoringTurnResponse> => {
-
-  return fetcher<AuthoringTurnResponse>(getAuthoringGetTurnUrl(sid,turnId),
-  {
-    ...options,
-    method: 'GET'
-
-
   }
 );}
 

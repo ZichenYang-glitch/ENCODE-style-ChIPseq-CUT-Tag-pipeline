@@ -599,6 +599,14 @@ jobs:
           ENCODE_PIPELINE_E2E_REDIS_URL: redis://127.0.0.1:6379/14
         run: npm run test:e2e
 
+      - name: Public workflow with Peri disabled
+        timeout-minutes: 3
+        shell: micromamba-shell {0}
+        working-directory: frontend
+        env:
+          ENCODE_PIPELINE_E2E_REDIS_URL: redis://127.0.0.1:6379/14
+        run: npm run test:e2e:public
+
       - name: Upload Playwright failure artifacts
         if: failure()
         uses: actions/upload-artifact@v4

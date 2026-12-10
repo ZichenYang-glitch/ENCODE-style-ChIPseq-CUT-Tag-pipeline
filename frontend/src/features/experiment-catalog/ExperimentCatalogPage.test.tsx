@@ -8,7 +8,6 @@ import { authoringListProjects } from '../../api/generated/authoring/authoring';
 import { catalogListArchivedTracks } from '../../api/archivedTracks';
 import {
   catalogCreateExperiment,
-  catalogGenerateClassificationSuggestion,
   catalogCreateTerm,
   catalogListExperimentRevisionRunResults,
   catalogListExperimentRevisions,
@@ -24,6 +23,7 @@ import type {
   CatalogTermSummaryResponse,
 } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
+import { catalogGenerateClassificationSuggestion } from '../../api/periClient';
 import { ExperimentCatalogPage } from './ExperimentCatalogPage';
 
 vi.mock('../../api/generated/catalog/catalog', () => ({
@@ -34,7 +34,6 @@ vi.mock('../../api/generated/catalog/catalog', () => ({
   catalogListTerms: vi.fn(),
   catalogListSamples: vi.fn(),
   catalogCreateTerm: vi.fn(),
-  catalogGenerateClassificationSuggestion: vi.fn(),
   catalogPreviewProposal: vi.fn(),
   catalogAdoptProposal: vi.fn(),
   catalogCreateExperiment: vi.fn(),
@@ -44,6 +43,8 @@ vi.mock('../../api/generated/catalog/catalog', () => ({
 vi.mock('../../api/generated/authoring/authoring', () => ({
   authoringListProjects: vi.fn(),
 }));
+
+vi.mock('../../api/periClient', () => ({ catalogGenerateClassificationSuggestion: vi.fn() }));
 
 vi.mock('../../api/archivedTracks', () => ({
   catalogListArchivedTracks: vi.fn(async () => ({ items: [], next_offset: null })),
@@ -286,6 +287,7 @@ describe('Experiment catalog page', () => {
       ok: true,
       setup_required: false,
       authenticated: true,
+      peri_enabled: true,
       principal: {
         user_id: `usr_${'0'.repeat(32)}`,
         username: 'test-admin',
@@ -295,16 +297,33 @@ describe('Experiment catalog page', () => {
     installCatalogReads();
   });
 
+  it('hides the Peri target workflow when the deployment disables it', async () => {
+    vi.mocked(fetchSessionState).mockResolvedValueOnce({
+      ok: true,
+      setup_required: false,
+      authenticated: true,
+      peri_enabled: false,
+      principal: {
+        user_id: 'usr_00000000000000000000000000000000',
+        username: 'test-admin',
+        role: 'administrator',
+      },
+    });
+    const user = userEvent.setup();
+    renderWithRouter(routes, { initialEntries: ['/catalog'] });
+    await search(user);
+    await user.click(await screen.findByRole('button', { name: /Treg CUT&Tag v2/ }));
+    expect(screen.queryByRole('button', { name: 'Ask Peri' })).toBeNull();
+    expect(catalogGenerateClassificationSuggestion).not.toHaveBeenCalled();
+  });
+
   it('sends one authorized target clue for the selected revision and reuses its request key after a lost response', async () => {
     const user = userEvent.setup();
     vi.mocked(catalogGenerateClassificationSuggestion).mockReset()
       .mockRejectedValueOnce(new Error('lost response'))
       .mockResolvedValueOnce({
-        ok: true, outcome: 'insufficient_evidence', field: 'target', reason_code: 'TARGET_TERM_MATCH',
-        experiment_id: EXPERIMENT_ID, experiment_revision_id: REV_2, experiment_revision_number: 2,
-        catalog_revision_changed: false, decision: 'insufficient_evidence', proposal: null,
-        projection: { field: 'experiment.target', reason_code: 'TARGET_TERM_MATCH', clue: 'CTCF',
-          candidates: [{ token: 'ctcf', label: 'CTCF' }] },
+        outcome: 'insufficient_evidence', experiment_id: EXPERIMENT_ID,
+        experiment_revision_id: REV_2, proposal: null,
       });
     renderWithRouter(routes, { initialEntries: ['/catalog'] });
     await search(user);

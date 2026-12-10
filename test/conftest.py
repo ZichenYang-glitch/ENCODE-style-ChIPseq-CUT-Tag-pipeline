@@ -196,7 +196,7 @@ def reference_ready_app(tmp_path, monkeypatch):
         "ENCODE_PIPELINE_REFERENCE_PROFILE_CONFIG",
         str(private_config),
     )
-    app = create_app()
+    app = create_app(enable_peri=True)
     summary = app.state.reference_profile_service.register(
         safe_key="grch38-test",
         display_name="GRCh38 tiny",

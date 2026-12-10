@@ -92,6 +92,38 @@ run `python scripts/package_frontend_assets.py` before `python -m build`.
 
 ## Local trial
 
+### Docker Compose quickstart
+
+With Docker and Docker Compose installed, start the complete local stack from the
+repository root:
+
+```bash
+docker compose up
+```
+
+The first run builds the API/worker and frontend images, migrates the persistent
+SQLite database, starts Redis and one RQ worker, and prepares a deterministic
+synthetic demo. Open <http://127.0.0.1:5173>. Only that frontend port is
+published, and it is bound to loopback. The initial administrator password is
+randomly generated once; retrieve it with `docker compose logs init` and sign in
+as `admin`. Existing deployments do not print or replace the password.
+
+The prepared demo also supports a scriptable validate → snapshot → durable run
+loop in one command:
+
+```bash
+docker compose exec api python /usr/local/bin/helixweave-quickstart-demo
+```
+
+The demo proves the platform path, not scientific correctness. Peri/Agent
+routes and UI actions are hidden by default. Lab operators can explicitly mount
+those routes with `HELIXWEAVE_ENABLE_PERI=true docker compose up`; the separate
+owner/model configuration described in the [Peri integration guide](integrations/peri-bound/README.md)
+is still required to make an assistant available. Stop the stack with `Ctrl-C`
+or `docker compose down`; named volumes retain the database and workspaces.
+
+### Source-checkout trial
+
 Use the [local trial checklist](docs/local-trial-checklist.md) for the supported
 fresh-install path, database upgrade check, runtime doctor, both workflow
 availability states, deterministic ENCODE demo, and browser evidence. Detailed

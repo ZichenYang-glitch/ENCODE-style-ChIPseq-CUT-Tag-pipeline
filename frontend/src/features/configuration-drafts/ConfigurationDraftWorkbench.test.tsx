@@ -62,6 +62,7 @@ function props(
     validation: { status: 'unavailable' },
     requestStatus: 'idle',
     writesEnabled: true,
+    periEnabled: true,
     ...overrides,
   };
 }
@@ -187,6 +188,16 @@ describe('configuration draft workbench', () => {
       expect(router.state.location.pathname).toBe('/elsewhere');
     });
     expect(screen.getByText('Elsewhere')).toBeInTheDocument();
+  });
+
+  it('hides all assistant and Peri actions when the capability is disabled', () => {
+    renderWorkbench({ periEnabled: false });
+    expect(screen.queryByText('Assistant not connected')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect assistant' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Request suggestion' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Adopt suggestion' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Peri run actions' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Validate draft' })).toBeInTheDocument();
   });
 
   it('shows a restored draft without restoring the assistant', () => {
