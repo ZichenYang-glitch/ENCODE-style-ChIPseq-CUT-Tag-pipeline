@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from encode_pipeline.deployment.native_contracts import parse_encode_explicit_lock
+from urllib.parse import urlsplit
 
 
 def write_runner_prefix(prefix: Path, lock: bytes) -> Path:
@@ -13,8 +13,12 @@ def write_runner_prefix(prefix: Path, lock: bytes) -> Path:
     executable.chmod(0o755)
     records = prefix / "conda-meta"
     records.mkdir()
-    for package in parse_encode_explicit_lock(lock):
-        stem = package.filename.removesuffix(".conda").removesuffix(".tar.bz2")
+    for line in lock.decode("ascii").splitlines():
+        if not line.startswith("https://"):
+            continue
+        coordinate = urlsplit(line)
+        filename = Path(coordinate.path).name
+        stem = filename.removesuffix(".conda").removesuffix(".tar.bz2")
         name, version, build = stem.rsplit("-", 2)
         (records / f"{stem}.json").write_text(
             json.dumps(
@@ -22,8 +26,8 @@ def write_runner_prefix(prefix: Path, lock: bytes) -> Path:
                     name=name,
                     version=version,
                     build=build,
-                    fn=package.filename,
-                    md5=package.md5,
+                    fn=filename,
+                    md5=coordinate.fragment,
                 )
             )
         )

@@ -15,7 +15,7 @@ import time
 
 import uvicorn
 
-from encode_pipeline.deployment.frontend import ManifestStaticApplication
+from encode_pipeline.frontend_assets.asgi import ManifestStaticApplication
 from encode_pipeline.services.authoring_owner_client import load_authoring_bridge
 from encode_pipeline.services.peri_runtime.bound_model import (
     BoundModel,

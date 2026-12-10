@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 import uvicorn
 
-from encode_pipeline.deployment.frontend import ManifestStaticApplication
+from encode_pipeline.frontend_assets.asgi import ManifestStaticApplication
 from encode_pipeline.frontend_assets import (
     VerifiedFrontendAssets,
     parse_manifest_bytes,

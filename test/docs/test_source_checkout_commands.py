@@ -14,8 +14,9 @@ CANONICAL_BOOTSTRAP = "python3 -I -S scripts/checkout_bootstrap.py --repository-
 SOURCE_CHECKOUT_DOCS = {
     "AGENTS.md": ("pytest", "validate"),
     "README.md": ("pytest", "validate"),
-    "docs/development/harness.md": ("pytest",),
 }
+if (REPOSITORY_ROOT / "docs/development").is_dir():
+    SOURCE_CHECKOUT_DOCS["docs/development/harness.md"] = ("pytest",)
 UNPROTECTED_COMMANDS = (
     re.compile(r"(?m)^\s*python3?\s+-m\s+pytest\b"),
     re.compile(r"(?m)^\s*python3?\s+scripts/validate_samples\.py\b"),

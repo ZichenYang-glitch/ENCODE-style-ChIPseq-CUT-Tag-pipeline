@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -135,6 +136,13 @@ class ManagedProcess:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    deployment_help = (
+        "Deployment commands: install, status, doctor, verify, upgrade, "
+        "rollback, and bundle. Run `helixweave bundle --help` to build "
+        "offline deployment transports. "
+        if importlib.util.find_spec("encode_pipeline.deployment")
+        else ""
+    )
     parser = argparse.ArgumentParser(
         prog="helixweave",
         description=(
@@ -142,9 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
             "and the React frontend."
         ),
         epilog=(
-            "Deployment commands: install, status, doctor, verify, upgrade, "
-            "rollback, and bundle. Run `helixweave bundle --help` to build "
-            "offline deployment transports. Run `helixweave catalog --help` "
+            deployment_help + "Run `helixweave catalog --help` "
             "to preview catalog classification changes. Use `helixweave validate "
             "--help` and `helixweave run --help` for snapshot-based execution."
         ),

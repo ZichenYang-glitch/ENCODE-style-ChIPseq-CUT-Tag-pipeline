@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from importlib import import_module
+from importlib.util import find_spec
 import sys
 
 from encode_pipeline.cli import admin
 from encode_pipeline.cli import local_platform
-from encode_pipeline.deployment import cli as deployment_cli
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -27,12 +28,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         from encode_pipeline.cli import catalog
 
         return catalog.main(arguments[1:])
-    if arguments[:1] == ["bundle"]:
-        from encode_pipeline.deployment import bundle_cli
-
-        return bundle_cli.main(arguments[1:])
-    if arguments[:1] and arguments[0] in deployment_cli.COMMANDS:
-        return deployment_cli.main(arguments)
+    if arguments[:1] == ["local_platform"]:
+        return local_platform.main(arguments[1:])
+    if (
+        arguments
+        and not arguments[0].startswith("-")
+        and find_spec("encode_pipeline.deployment")
+    ):
+        if arguments[0] == "bundle":
+            return import_module("encode_pipeline.deployment.bundle_cli").main(
+                arguments[1:]
+            )
+        deployment_cli = import_module("encode_pipeline.deployment.cli")
+        if arguments[0] in deployment_cli.COMMANDS:
+            return deployment_cli.main(arguments)
     return local_platform.main(arguments)
 
 

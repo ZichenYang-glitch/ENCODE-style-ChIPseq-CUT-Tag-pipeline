@@ -18,7 +18,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPOSITORY_ROOT / "src"
 sys.path.insert(0, str(SOURCE_ROOT))
 
-from encode_pipeline.deployment.errors import DeploymentError  # noqa: E402
+from encode_pipeline.release_errors import DeploymentError  # noqa: E402
 from encode_pipeline.frontend_assets import (  # noqa: E402
     build_frontend_assets,
     load_frontend_asset_directory,

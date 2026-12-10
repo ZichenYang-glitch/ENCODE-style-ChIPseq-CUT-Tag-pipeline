@@ -11,7 +11,6 @@ import pytest
 
 from encode_pipeline.cli import app
 from encode_pipeline.cli import local_platform
-from encode_pipeline.deployment import bundle_cli
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,67 +42,6 @@ def test_primary_cli_dispatches_the_admin_namespace(monkeypatch) -> None:
     assert observed == [["--database-url", "sqlite:////tmp/platform.db"]]
 
 
-def test_primary_cli_dispatches_the_bundle_namespace(monkeypatch) -> None:
-    observed: list[list[str]] = []
-    monkeypatch.setattr(
-        bundle_cli,
-        "main",
-        lambda arguments: observed.append(list(arguments)) or 21,
-    )
-
-    assert app.main(["bundle", "--help"]) == 21
-    assert observed == [["--help"]]
-
-
-@pytest.mark.parametrize(
-    "arguments",
-    [
-        [
-            "install",
-            "--component",
-            "platform",
-            "--bundle",
-            "/srv/helixweave/platform.tar",
-        ],
-        ["status"],
-        ["doctor"],
-        ["verify"],
-        [
-            "upgrade",
-            "--component",
-            "encode-runtime",
-            "--bundle",
-            "/srv/helixweave/encode-runtime.tar",
-        ],
-        [
-            "rollback",
-            "--component",
-            "bulk-rnaseq-runtime",
-            "--identity",
-            f"sha256-{'a' * 64}",
-        ],
-    ],
-)
-def test_primary_cli_dispatches_supported_deployment_commands(
-    monkeypatch,
-    arguments: list[str],
-) -> None:
-    observed: list[list[str]] = []
-    monkeypatch.setattr(
-        app.deployment_cli,
-        "main",
-        lambda values: observed.append(list(values)) or 23,
-    )
-    monkeypatch.setattr(
-        local_platform,
-        "main",
-        lambda _values: pytest.fail("deployment command reached compatibility CLI"),
-    )
-
-    assert app.main(arguments) == 23
-    assert observed == [arguments]
-
-
 def test_primary_cli_rejects_unknown_commands(capsys) -> None:
     with pytest.raises(SystemExit, match="2"):
         app.main(["unknown"])
@@ -119,7 +57,9 @@ def test_primary_cli_help_covers_doctor_and_demo(capsys) -> None:
     assert "HelixWeave" in output
     assert "--doctor" in output
     assert "--input-authoring-demo" in output
-    assert "helixweave bundle --help" in output
+    assert ("helixweave bundle --help" in output) == (
+        REPO_ROOT / "src/encode_pipeline/deployment"
+    ).is_dir()
 
 
 def test_primary_cli_exposes_the_admin_run_recovery_commands(capsys) -> None:
