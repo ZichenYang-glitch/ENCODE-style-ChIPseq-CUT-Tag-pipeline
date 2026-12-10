@@ -24,14 +24,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Lint Go-era workflows
+      - name: Lint all workflows
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSLO --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz' | sha256sum -c -
           tar xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
           cd "$GITHUB_WORKSPACE"
-          "$RUNNER_TEMP/actionlint" .github/workflows/go-*.yml
+          "$RUNNER_TEMP/actionlint"
       - name: Check active Markdown links
         run: |
           python3 -m venv "$RUNNER_TEMP/docs-env"

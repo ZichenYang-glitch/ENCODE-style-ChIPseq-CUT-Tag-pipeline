@@ -2,8 +2,7 @@
 
 **Local omics analysis, from reviewed inputs to durable evidence.**
 
-[![CI](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/actions/workflows/ci.yml)
-[![Lint](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/actions/workflows/lint.yml/badge.svg?branch=main)](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/actions/workflows/lint.yml)
+[![Go CI](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/actions/workflows/go-ci.yml/badge.svg?branch=refactor%2Fgo-core)](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/actions/workflows/go-ci.yml?query=branch%3Arefactor%2Fgo-core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 HelixWeave is a local, workflow-neutral omics analysis platform. Its bundled
@@ -262,8 +261,9 @@ python3 -I -S scripts/checkout_bootstrap.py --repository-root . \
 npm --prefix frontend test -- --run
 ```
 
-The [CI workflow](.github/workflows/ci.yml) defines the Python shards,
-coverage thresholds, frontend, browser and real-execution checks. Follow the
+The [Go CI workflow](.github/workflows/go-ci.yml) runs on pull requests into
+and pushes to `refactor/go-core`. The `go-core-gate` check aggregates the
+documentation, contract, frontend and Go checks for that revision. Follow the
 [public export guide](docs/release-checks/public-export.md) to build and audit
 a candidate from a specific commit.
 
