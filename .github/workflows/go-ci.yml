@@ -1,0 +1,280 @@
+name: Go CI
+
+on:
+  pull_request:
+    branches: [refactor/go-core]
+  push:
+    branches: [refactor/go-core]
+
+permissions:
+  contents: read
+concurrency:
+  group: go-core-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Lint Go-era workflows
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz' | sha256sum -c -
+          tar xzf actionlint_1.7.12_linux_amd64.tar.gz actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint" .github/workflows/go-*.yml
+      - name: Check active Markdown links
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docs-env"
+          "$RUNNER_TEMP/docs-env/bin/python" -m pip --disable-pip-version-check install markdown-it-py==4.0.0 mdurl==0.1.2
+          "$RUNNER_TEMP/docs-env/bin/python" scripts/ci/check_docs.py
+      - name: Check the proposed diff and Go LOC against the base tree
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base="$BASE_SHA"
+          if [[ "$base" =~ ^0+$ ]]; then base=$(git hash-object -t tree /dev/null); fi
+          git diff --check "$base" HEAD
+          python3 scripts/ci/check_go_loc.py --base "$base"
+      - name: Check public source inventory during the Python transition
+        if: hashFiles('scripts/audit_public_release_sbom.py') != ''
+        run: python3 scripts/audit_public_release_sbom.py --source-only
+      - name: Exercise CI policies against isolated repositories
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: hashFiles('go.mod') != ''
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: sqlc-dev/setup-sqlc@c0209b9199cd1cce6a14fc27cabcec491b651761 # v4
+        if: hashFiles('**/sqlc.yaml', '**/sqlc.yml') != ''
+        with:
+          sqlc-version: '1.31.1'
+      - run: npm ci --ignore-scripts
+        working-directory: frontend
+      - run: python3 scripts/ci/contracts.py
+
+  frontend:
+    name: go-frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: frontend
+      - run: python3 scripts/ci/check_licenses.py
+      - name: Typecheck and run Vitest
+        working-directory: frontend
+        run: |
+          npm run typecheck
+          npm test -- --run --maxWorkers=4 --minWorkers=1
+      - name: Build with third-party notices and verify viewer isolation
+        working-directory: frontend
+        run: |
+          npm exec --offline -- vite build --manifest
+          cmp dist/THIRD_PARTY_NOTICES.txt notices/THIRD_PARTY_NOTICES.txt
+          node scripts/check-viewer-isolation.mjs
+      - run: python3 scripts/ci/check_size.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: hashFiles('go.mod') != ''
+        with:
+          name: workbench-dist
+          path: frontend/dist/
+          if-no-files-found: error
+
+  go-static:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: hashFiles('go.mod') != ''
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: hashFiles('go.mod') != ''
+        with:
+          name: workbench-dist
+          path: cmd/helixweave/dist
+      - name: Verify pure-Go ELF, module integrity and reproducible CycloneDX inventory
+        if: hashFiles('go.mod') != ''
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 https://github.com/CycloneDX/cyclonedx-gomod/releases/download/v1.12.0/cyclonedx-gomod_1.12.0_linux_amd64.tar.gz
+          echo '004b9f5cc595b797fb5423e2ae4c97bcf0f18c712ed2faee1640b09e5efd6d15  cyclonedx-gomod_1.12.0_linux_amd64.tar.gz' | sha256sum -c -
+          tar xzf cyclonedx-gomod_1.12.0_linux_amd64.tar.gz cyclonedx-gomod
+          cd "$GITHUB_WORKSPACE"
+          PATH="$RUNNER_TEMP:$PATH" bash scripts/ci/go_static.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: hashFiles('go.mod') != ''
+        with:
+          name: go-delivery-evidence
+          path: |
+            ${{ runner.temp }}/sbom-1.cdx.json
+            ${{ runner.temp }}/buildinfo.txt
+          if-no-files-found: error
+      - if: hashFiles('go.mod') == ''
+        run: echo 'Pre-G1 — no root Go module or delivery binary'
+
+  go-quality:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: hashFiles('go.mod') != ''
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: hashFiles('go.mod') != ''
+        with:
+          name: workbench-dist
+          path: cmd/helixweave/dist
+      - name: Run normal tests and validate direct imports
+        if: hashFiles('go.mod') != ''
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test ./...
+          python3 scripts/ci/check_package_dag.py --depguard "$RUNNER_TEMP/depguard.json"
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        if: hashFiles('go.mod') != ''
+        with:
+          version: v2.16.0
+          args: --config=${{ runner.temp }}/depguard.json
+      - if: hashFiles('go.mod') == ''
+        run: echo 'Pre-G1 — no root Go module to test or lint'
+
+  go-race:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: hashFiles('go.mod') != ''
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: hashFiles('go.mod') != ''
+        with:
+          name: workbench-dist
+          path: cmd/helixweave/dist
+      - if: hashFiles('go.mod') != ''
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race ./...
+      - if: hashFiles('go.mod') == ''
+        run: echo 'Pre-G1 — no root Go module to race-test'
+
+  pack-and-fault-pr:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: hashFiles('go.mod') != ''
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: hashFiles('go.mod') != ''
+        with:
+          name: workbench-dist
+          path: cmd/helixweave/dist
+      - run: python3 scripts/ci/check_slices.py pack-and-fault
+
+  browser:
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: slice
+        run: python3 scripts/ci/check_slices.py browser-ready
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: hashFiles('go.mod') != ''
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: hashFiles('go.mod') != ''
+        with:
+          name: workbench-dist
+          path: cmd/helixweave/dist
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.slice.outputs.ready == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Run all five workbench surfaces against the Go binary
+        if: steps.slice.outputs.ready == 'true'
+        working-directory: frontend
+        env:
+          HELIXWEAVE_BINARY: ${{ runner.temp }}/helixweave
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/browser.json
+        run: |
+          (cd .. && CGO_ENABLED=0 go build -trimpath -o "$HELIXWEAVE_BINARY" ./cmd/helixweave)
+          npm ci --ignore-scripts
+          npm exec --offline -- playwright install --with-deps chromium
+          npm exec --offline -- playwright test -c playwright.go.config.ts --project chromium --reporter=json
+          python3 ../scripts/ci/check_slices.py browser-results "$PLAYWRIGHT_JSON_OUTPUT_NAME"
+
+  go-core-gate:
+    if: always()
+    needs: [docs, contracts, frontend, go-static, go-quality, go-race, pack-and-fault-pr, browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require success from every prerequisite
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -er 'to_entries[] | "\(.key) \(.value.result)"' <<< "$JOB_RESULTS"
+          jq -e 'length == 8 and all(.[]; .result == "success")' <<< "$JOB_RESULTS"
