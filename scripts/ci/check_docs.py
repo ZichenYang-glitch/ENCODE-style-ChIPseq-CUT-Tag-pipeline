@@ -15,6 +15,13 @@ ACTIVE = {
     "docs/development/mixed-replicate-reproducibility-contract.md",
     "docs/development/hitrac-preprocess-contract.md",
     "docs/architecture/platform-overview.md",
+    "docs/architecture/bulk-rnaseq-adapter-decision.md",
+    "docs/architecture/omics-intake-bundle-consumption.md",
+    "docs/development/real-execution-harness.md",
+    "docs/development/upstream-coupling-ledger.md",
+    "docs/development/public-release-m1-spec.md",
+    "docs/developer/no-hardcoding.md",
+    "docs/developer/add-output-or-assay-checklist.md",
 }
 
 
@@ -27,13 +34,20 @@ def check():
     for doc in tracked("*.md"):
         if not (
             doc.parent in (Path("."), Path("docs"))
+            or doc.parts[0] == "containers"
             or str(doc) in ACTIVE
             or doc.name.endswith("-v1-spec.md")
             or str(doc) in changed
         ):
             continue
         for block in parser.parse(doc.read_text()):
-            for token in block.children or ():
+            if not block.children:
+                continue
+            line = block.map[0] + 1
+            for token in block.children:
+                if token.type in {"softbreak", "hardbreak"}:
+                    line += 1
+                    continue
                 dest = token.attrGet("href") or token.attrGet("src")
                 if not dest:
                     continue
@@ -42,7 +56,7 @@ def check():
                     continue
                 target = (doc.parent / unquote(url.path)).resolve()
                 if not target.is_relative_to(Path.cwd()) or not target.exists():
-                    errors.append(f"{doc}:{block.map[0] + 1}: {dest}")
+                    errors.append(f"{doc}:{line}: {dest}")
     if errors:
         raise SystemExit("\n".join(errors))
 

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import type { OutputBundle } from 'rollup';
 import type { Plugin, ResolvedConfig } from 'vite';
 
@@ -70,8 +71,13 @@ function renderNotices(root: string, bundle: OutputBundle): string {
       locations.add(location);
     }
   }
+  const policy = parse(readFileSync(join(root, '..', 'ci', 'license-policy.yaml'), 'utf8'));
+  const allowed = new Set<string>(policy.allowed);
   const groups = new Map<string, Set<string>>();
   for (const location of [...locations].sort()) {
+    if (!allowed.has(packages[location].license)) {
+      throw new Error(`Unapproved delivered license for ${location}: ${packages[location].license}`);
+    }
     const [label, text] = packageNotice(root, location, packages[location]);
     const labels = groups.get(text) ?? new Set<string>();
     labels.add(label);

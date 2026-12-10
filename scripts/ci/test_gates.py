@@ -2,18 +2,22 @@
 
 from contextlib import chdir
 import json
+import os
 import re
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from check_go_loc import check as loc
 from check_licenses import check_npm, check_sbom
 from check_package_dag import check as dag
-from check_slices import fault_results
-from gate import generated, policy
+from check_slices import fault_results, pack_and_fault
+import check_docs
+from contracts import generate_sqlc, sqlc_configs
+from gate import clean_generation, generated, policy
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +29,7 @@ class GateTests(unittest.TestCase):
         self.enterContext(chdir(temp.name))
         shutil.copytree(ROOT / "ci", "ci")
         subprocess.run(["git", "init", "-q"], check=True)
+        subprocess.run(["git", "add", "ci"], check=True)
         self.put("go.mod", "module example.org/app\n\ngo 1.22\n")
 
     def put(self, name, text):
@@ -34,12 +39,7 @@ class GateTests(unittest.TestCase):
         subprocess.run(["git", "add", "--", name], check=True)
         return path
 
-    def test_valid_packages_and_base_delta(self):
-        self.put("internal/pack/pack.go", "package pack\n")
-        self.put(
-            "cmd/helixweave/main.go",
-            'package main\n\nimport _ "example.org/app/internal/pack"\n\nfunc main() {}\n',
-        )
+    def commit_base(self):
         subprocess.run(
             [
                 "git",
@@ -53,6 +53,14 @@ class GateTests(unittest.TestCase):
             ],
             check=True,
         )
+
+    def test_valid_packages_and_base_delta(self):
+        self.put("internal/pack/pack.go", "package pack\n")
+        self.put(
+            "cmd/helixweave/main.go",
+            'package main\n\nimport _ "example.org/app/internal/pack"\n\nfunc main() {}\n',
+        )
+        self.commit_base()
         loc("HEAD")
         dag(Path("depguard.json"))
         self.assertIn("internal/pack", Path("depguard.json").read_text())
@@ -219,10 +227,85 @@ class GateTests(unittest.TestCase):
             )
             for i in range(1, 7)
         ]
-        fault_results(events)
+        fault_results(events + [json.dumps({"Action": "skip", "Test": "TestG3Site"})])
+        with self.assertRaisesRegex(SystemExit, "fail"):
+            fault_results(
+                events + [json.dumps({"Action": "fail", "Test": "TestC6/sub"})]
+            )
         with self.assertRaisesRegex(SystemExit, "C6"):
             fault_results(events[:-1])
         with self.assertRaisesRegex(SystemExit, "skip"):
             fault_results(
                 events + [json.dumps({"Action": "skip", "Test": "TestC6/sub"})]
             )
+
+    def test_fault_scope_and_deleted_suite(self):
+        cases = "\n".join(f"func TestC{i}(t *testing.T) {{}}" for i in range(1, 4))
+        cases += "\nfunc TestFaultMatrix(t *testing.T) {\n"
+        cases += "\n".join(
+            f't.Run("C{i}", func(t *testing.T) {{}})' for i in range(4, 7)
+        )
+        cases += '\nt.Run("G3Site", func(t *testing.T) { t.Fatal("nightly only") })\n}'
+        suite = self.put(
+            "internal/run/fault_test.go",
+            '//go:build faultinject\n\npackage run\nimport "testing"\n' + cases,
+        )
+        self.put(
+            "internal/run/site_test.go",
+            'package run\nimport "testing"\nfunc TestG3Site(t *testing.T) { t.Fatal("site test must only run at its site") }',
+        )
+        self.commit_base()
+        pack_and_fault("HEAD")
+        subprocess.run(["git", "rm", "-q", suite], check=True)
+        with self.assertRaisesRegex(SystemExit, "Previously active"):
+            pack_and_fault("HEAD")
+
+    def test_sqlc_configs_and_binding_drift(self):
+        configs = [
+            self.put(directory + name, "{}")
+            for directory in ("", "internal/sqlite/")
+            for name in ("sqlc.yml", "sqlc.yaml", "sqlc.json")
+        ]
+        self.assertEqual(set(sqlc_configs()), set(configs))
+        # Stand in for the pinned executable, recording the working directory and input
+        # of every dispatch. Regenerating a stale tracked binding must dirty the tree.
+        for config in configs:
+            self.put(str(config) + ".binding", "current\n")
+        self.commit_base()
+        with TemporaryDirectory() as tools:
+            executable = Path(tools, "sqlc")
+            executable.write_text(
+                '#!/bin/sh\nset -eu\ntest "$1 $2" = "generate -f"\n'
+                'test -f "$3"\necho current > "$3.binding"\n'
+            )
+            executable.chmod(0o755)
+            with patch.dict(os.environ, PATH=tools + os.pathsep + os.environ["PATH"]):
+                for config in configs:
+                    Path(str(config) + ".binding").unlink()
+                generate_sqlc()
+                clean_generation()
+                self.put("internal/sqlite/sqlc.json.binding", "stale\n")
+                generate_sqlc()
+                with self.assertRaises(subprocess.CalledProcessError):
+                    clean_generation()
+
+    def test_retained_doc_links_after_target_only_deletion(self):
+        sources = [
+            "containers/README.md",
+            "docs/architecture/bulk-rnaseq-adapter-decision.md",
+            "docs/architecture/omics-intake-bundle-consumption.md",
+            "docs/development/upstream-coupling-ledger.md",
+            "docs/developer/no-hardcoding.md",
+        ]
+        target = self.put("docs/release-checks/report.md", "Historical results")
+        for source in sources:
+            relative = os.path.relpath(target, Path(source).parent)
+            self.put(source, f"Prior run\n[report]({relative})\n")
+        self.commit_base()
+        with patch.object(check_docs, "FROZEN", "HEAD"):
+            check_docs.check()
+            subprocess.run(["git", "rm", "-q", target], check=True)
+            with self.assertRaises(SystemExit) as errors:
+                check_docs.check()
+            for source in sources:
+                self.assertIn(source + ":2:", str(errors.exception))

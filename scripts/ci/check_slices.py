@@ -15,23 +15,57 @@ def has_directive(pattern, paths):
     return any(re.search(pattern, p.read_bytes(), re.MULTILINE) for p in paths)
 
 
+# Fault cases may be top-level TestC1…TestC6 or subtests of TestFaultMatrix.
+# Keep the PR selector positive so a site-only top-level test never starts.
+CASE_NAME = r"C[1-6]($|_|[A-Z])"
+PR_TESTS = (rf"^Test{CASE_NAME}", rf"^TestFaultMatrix$/^{CASE_NAME}")
+
+
+def fault_suite_present(ref=None):
+    if ref and set(ref) == {"0"}:  # Initial push has no previous tree.
+        return False
+    if ref:
+        files = subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", ref, "--", "test/fault"]
+        )
+    else:
+        files = tracked("test/fault/**")
+    if files:
+        return True
+    result = subprocess.run(
+        [
+            "git",
+            "grep",
+            "-qE",
+            r"^//(go:build|[[:space:]]*\+build).*\bfaultinject\b",
+            *([ref] if ref else []),
+            "--",
+            "*.go",
+        ]
+    )
+    if result.returncode == 1:
+        return False
+    result.check_returncode()
+    return True
+
+
 def fault_results(lines):
     passed = set()
     for line in lines:
         event = json.loads(line)
         name = event.get("Test", "")
-        if event["Action"] == "fail" or (name and event["Action"] == "skip"):
-            raise SystemExit(
-                f"Fault suite {event['Action']}: {name or event['Package']}"
-            )
-        if event["Action"] == "pass":
-            passed.update(re.findall(r"(?:^Test|/)(C[1-6])(?:$|[/_]|(?=[A-Z]))", name))
+        case = re.match(r"^(?:Test|TestFaultMatrix/)(C[1-6])(?:$|[/_]|(?=[A-Z]))", name)
+        if case:
+            if event["Action"] in {"skip", "fail"}:
+                raise SystemExit(f"Fault suite {event['Action']}: {name}")
+            if event["Action"] == "pass":
+                passed.add(case[1])
     missing = {f"C{i}" for i in range(1, 7)} - passed
     if missing:
         raise SystemExit(f"Missing passing fault cases: {sorted(missing)}")
 
 
-def pack_and_fault():
+def pack_and_fault(base=None):
     packs = tracked("packs/**/workflow.yaml")
     pack_files = tracked("packs/**")
     for p in pack_files:
@@ -59,15 +93,29 @@ def pack_and_fault():
             clean_generation()
         else:
             print("Unverified: no Go Pack declarations in this revision")
-        if tracked("test/fault/**") or has_directive(
-            rb"^//(?:go:build|\s*\+build).*\bfaultinject\b", tracked("*.go")
-        ):
+        active = fault_suite_present()
+        if not active and base and fault_suite_present(base):
+            raise SystemExit("Previously active faultinject suite is missing")
+        if active:
             with Path(temp, "fault.jsonl").open("w+") as stream:
-                subprocess.run(
-                    ["go", "test", "-count=1", "-tags=faultinject", "-json", "./..."],
-                    stdout=stream,
-                    check=True,
-                )
+                for selector in PR_TESTS:
+                    result = subprocess.run(
+                        [
+                            "go",
+                            "test",
+                            "-count=1",
+                            "-tags=faultinject",
+                            "-run",
+                            selector,
+                            "-json",
+                            "./...",
+                        ],
+                        stdout=stream,
+                    )
+                    if result.returncode:
+                        stream.seek(0)
+                        print(stream.read())
+                        result.check_returncode()
                 stream.seek(0)
                 fault_results(stream)
         else:
@@ -116,10 +164,13 @@ if __name__ == "__main__":
         "suite", choices=["pack-and-fault", "browser-ready", "browser-results"]
     )
     parser.add_argument("report", nargs="?", type=Path)
+    parser.add_argument(
+        "--base", help="Previous tree used to retain an activated fault gate"
+    )
     args = parser.parse_args()
     if args.suite == "browser-ready":
         browser_ready()
     elif args.suite == "browser-results":
         browser_results(json.loads(args.report.read_text()))
     else:
-        pack_and_fault()
+        pack_and_fault(args.base)

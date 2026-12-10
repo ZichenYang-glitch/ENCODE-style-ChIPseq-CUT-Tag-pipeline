@@ -1,5 +1,6 @@
 """Regenerate from clean inputs and include new and deleted files in drift checks."""
 
+import argparse
 from pathlib import Path
 import subprocess
 
@@ -7,13 +8,21 @@ from check_openapi import check as check_openapi
 from gate import clean_generation, generated, tracked
 
 
-def run():
-    for path in generated():
-        path.unlink()
-    for config in tracked("sqlc.yaml", "sqlc.yml", "**/sqlc.yaml", "**/sqlc.yml"):
+def sqlc_configs():
+    return tracked(*(f":(glob)**/sqlc.{ext}" for ext in ("yaml", "yml", "json")))
+
+
+def generate_sqlc():
+    for config in sqlc_configs():
         subprocess.run(
             ["sqlc", "generate", "-f", config.name], cwd=config.parent, check=True
         )
+
+
+def run():
+    for path in generated():
+        path.unlink()
+    generate_sqlc()
     if Path("go.mod").exists():
         subprocess.run(["go", "generate", "./..."], check=True)
     check_openapi()
@@ -22,4 +31,9 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--detect-sqlc", action="store_true")
+    if parser.parse_args().detect_sqlc:
+        print("present=" + str(bool(sqlc_configs())).lower())
+    else:
+        run()
