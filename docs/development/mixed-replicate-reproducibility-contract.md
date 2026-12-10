@@ -184,6 +184,6 @@ reproducibility:
    - 不内置 DiffBind / DESeq2 组间差异峰规则或跨组峰合并；
    - 不做 SQLite schema 迁移、不改动 OpenAPI 破坏性契约、不改 `result_manifest.tsv` 10 列格式；
    - 不改变既有科学默认值（`use_control=false`、`duplicate_analysis=auto`、`tool_parameters.bowtie2.max_insert=auto`、`blacklist_mode=analysis`、`idr.threshold=0.05`、`idr.rank=p.value`、`reproducibility.consensus.min_replicates=2`、`reproducibility.consensus.reciprocal_overlap=0.5`，以及混合模式实现提交 `6fd73361` 中的默认 `reproducibility.mixed_replicate_policy=strict`）；
-   - 按 `docs/development/scientific-workflow-evidence-ledger.md` 的三条口径，PR `#273` 与 PR `#276` 中的合成输入验证证明的是**软件契约行为**，不构成真实实验室样本的灵敏度/假阳性率或生物学结论。
+   - 按 [冻结版科学工作流证据台账](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/scientific-workflow-evidence-ledger.md) 的三条口径，PR `#273` 与 PR `#276` 中的合成输入验证证明的是**软件契约行为**，不构成真实实验室样本的灵敏度/假阳性率或生物学结论。
 
 ---

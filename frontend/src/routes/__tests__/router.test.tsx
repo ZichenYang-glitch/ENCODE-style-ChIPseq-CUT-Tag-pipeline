@@ -73,6 +73,22 @@ describe('Router', () => {
     expect(screen.getByText('Bulk RNA-seq')).toBeVisible();
   });
 
+  it('handles a retired Catalog bookmark without requesting the retired service', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    try {
+      renderWithRouter(appRoutes, { initialEntries: ['/catalog'] });
+      expect(await screen.findByRole('heading', { name: '404' })).toBeVisible();
+      expect(screen.queryByRole('link', { name: 'Catalog' })).toBeNull();
+      expect(screen.getByRole('link', { name: 'Back to workflows' })).toHaveAttribute('href', '/workflows');
+      const requestedUrls = fetch.mock.calls.map(([input]) =>
+        input instanceof Request ? input.url : String(input),
+      );
+      expect(requestedUrls.join('\n')).not.toContain('/api/v1/catalog/');
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it('renders workflow detail when navigating to /workflows/:workflowId', async () => {
     renderWithRouter(appRoutes, {
       initialEntries: ['/workflows/encode-style-chipseq-cuttag-atac-mnase'],

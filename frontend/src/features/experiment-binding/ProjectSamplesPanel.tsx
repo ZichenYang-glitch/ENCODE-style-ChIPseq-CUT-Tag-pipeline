@@ -4,11 +4,7 @@ import {
   authoringListProjectSamples,
   authoringListProjects,
 } from '../../api/generated/authoring/authoring';
-import { loadSelectableExperiments } from './experimentCatalog';
-import {
-  sampleRevisionSetsEqual,
-  type ExperimentValidationHandoff,
-} from './handoff';
+import type { ExperimentValidationHandoff } from './handoff';
 
 const SAMPLE_REVISION_ID = /^smpr_[0-9a-f]{32}$/;
 const PROJECT_ID = /^prj_[0-9a-f]{32}$/;
@@ -23,71 +19,41 @@ interface EntrySample {
   displayName: string;
 }
 
-interface ExperimentRevisionPanelProps {
+interface ProjectSamplesPanelProps {
   handoff: ExperimentValidationHandoff | null;
   projectId: string | null;
   sampleRevisionIds: readonly string[];
-  experimentRevisionId: string | null;
   onDirectProjectChange?: (projectId: string) => void;
   onSampleRevisionIdsChange: (ids: string[]) => void;
-  onExperimentRevisionIdChange: (id: string | null) => void;
 }
 
-export function ExperimentRevisionPanel({
+export function ProjectSamplesPanel({
   handoff,
   projectId,
   sampleRevisionIds,
-  experimentRevisionId,
   onDirectProjectChange,
   onSampleRevisionIdsChange,
-  onExperimentRevisionIdChange,
-}: ExperimentRevisionPanelProps) {
+}: ProjectSamplesPanelProps) {
   const directEntry = handoff === null;
   const projects = useQuery({
-    queryKey: ['experiment-entry-projects'],
+    queryKey: ['workbench-projects'],
     queryFn: loadEntryProjects,
     enabled: directEntry,
     retry: false,
   });
   const samples = useQuery({
-    queryKey: ['experiment-entry-samples', projectId],
+    queryKey: ['workbench-project-samples', projectId],
     queryFn: () => loadEntrySamples(projectId ?? ''),
     enabled: directEntry && projectId !== null,
     retry: false,
   });
-  const experiments = useQuery({
-    queryKey: ['catalog-experiments', projectId],
-    queryFn: () => loadSelectableExperiments(projectId ?? ''),
-    enabled: projectId !== null,
-    retry: false,
-  });
   const projectChoices = projects.data ?? [];
   const sampleChoices = samples.data ?? [];
-  const choices = experiments.data ?? [];
-  const selected =
-    choices.find((item) => item.experimentRevisionId === experimentRevisionId) ??
-    null;
 
   useEffect(() => {
     if (!directEntry || projectId !== null || projectChoices.length === 0) return;
     onDirectProjectChange?.(projectChoices[0].projectId);
   }, [directEntry, onDirectProjectChange, projectChoices, projectId]);
-
-  useEffect(() => {
-    if (experimentRevisionId === null || !experiments.isSuccess) return;
-    if (
-      !experiments.data.some(
-        (item) => item.experimentRevisionId === experimentRevisionId,
-      )
-    ) {
-      onExperimentRevisionIdChange(null);
-    }
-  }, [
-    experimentRevisionId,
-    experiments.data,
-    experiments.isSuccess,
-    onExperimentRevisionIdChange,
-  ]);
 
   function toggleSample(sampleRevisionId: string, checked: boolean) {
     if (checked) {
@@ -103,17 +69,16 @@ export function ExperimentRevisionPanel({
   return (
     <section
       className="mt-4 space-y-3 border-t border-[var(--color-border)] pt-4"
-      aria-labelledby="experiment-revision-title"
-      data-testid="experiment-revision-panel"
+      aria-labelledby="project-samples-title"
     >
       <div>
-        <h3 id="experiment-revision-title" className="text-sm font-semibold">
-          Experiment selection
+        <h3 id="project-samples-title" className="text-sm font-semibold">
+          Project and samples
         </h3>
         <p className="mt-1 text-xs text-[var(--color-text-muted)]">
           {directEntry
-            ? 'Choose a project and sample revisions, then select or omit an experiment. Choosing a revision does not bind it.'
-            : "Carried from the saved draft. Choosing a revision does not bind it. A binding appears only after this page's validation returns one."}
+            ? 'Choose the project and sample revisions to use for validation.'
+            : 'Project and sample revisions from the saved draft.'}
         </p>
       </div>
       {handoff !== null && (
@@ -141,10 +106,10 @@ export function ExperimentRevisionPanel({
       )}
       {directEntry && (
         <>
-          <label className="block text-sm font-medium" htmlFor="experiment-project-choice">
+          <label className="block text-sm font-medium" htmlFor="workbench-project-choice">
             Project
             <select
-              id="experiment-project-choice"
+              id="workbench-project-choice"
               className="mt-1 block h-11 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-sm sm:h-9"
               value={projectId ?? ''}
               disabled={projects.isLoading}
@@ -227,51 +192,8 @@ export function ExperimentRevisionPanel({
           </ol>
         </div>
       )}
-      <label className="block text-sm font-medium" htmlFor="experiment-revision-choice">
-        Experiment revision
-        <select
-          id="experiment-revision-choice"
-          className="mt-1 block h-11 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 text-sm sm:h-9"
-          value={experimentRevisionId ?? ''}
-          disabled={experiments.isLoading}
-          onChange={(event) =>
-            onExperimentRevisionIdChange(event.target.value || null)
-          }
-        >
-          <option value="">Omit experiment</option>
-          {choices.map((item) => (
-            <option key={item.experimentRevisionId} value={item.experimentRevisionId}>
-              {item.displayName}
-            </option>
-          ))}
-        </select>
-      </label>
-      {experiments.isLoading && <p role="status">Loading experiment revisions.</p>}
-      {experiments.isError && (
-        <p role="alert">Experiment revisions could not be loaded. None is selected.</p>
-      )}
-      {experiments.isSuccess && choices.length === 0 && (
-        <p role="status">This project has no selectable experiment revisions.</p>
-      )}
-      <p role="status" data-testid="experiment-selection-preview">
-        {selectionPreview(selected, sampleRevisionIds, experimentRevisionId)}
-      </p>
     </section>
   );
-}
-
-function selectionPreview(
-  selected: { displayName: string; sampleRevisionIds: string[] } | null,
-  submitted: readonly string[],
-  experimentRevisionId: string | null,
-): string {
-  if (experimentRevisionId === null || selected === null) {
-    return 'No experiment revision is selected. Validation will leave the snapshot unbound.';
-  }
-  if (sampleRevisionSetsEqual(selected.sampleRevisionIds, submitted)) {
-    return `${selected.displayName} pins the same sample revisions. Order does not matter. Validation can freeze this revision.`;
-  }
-  return `${selected.displayName} does not pin this sample revision set. Validation will not freeze a binding.`;
 }
 
 function readEntryProject(project: {

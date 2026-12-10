@@ -5,7 +5,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Panel } from '../../components/Panel';
 import type { WorkflowAvailability } from '../../api/types';
 import type { ReferenceProfileSummary } from '../../api/runTypes';
-import { ExperimentRevisionPanel } from '../experiment-binding/ExperimentRevisionPanel';
+import { ProjectSamplesPanel } from '../experiment-binding/ProjectSamplesPanel';
 import type { ExperimentValidationHandoff } from '../experiment-binding/handoff';
 import { ConfigEditor, type ConfigMode } from './ConfigEditor';
 import { DraftReview } from './DraftReview';
@@ -77,16 +77,11 @@ export function InputWorkbench({
   const [sampleRevisionIds, setSampleRevisionIds] = useState<string[]>(
     () => (handoff === null ? [] : [...handoff.sampleRevisionIds]),
   );
-  const [experimentRevisionId, setExperimentRevisionId] = useState<string | null>(null);
-  const clearExperimentRevision = useCallback((revisionId: string | null) => {
-    setExperimentRevisionId(revisionId);
-  }, []);
   const changeDirectProject = useCallback((nextProjectId: string) => {
     if (directProjectIdRef.current === nextProjectId) return;
     directProjectIdRef.current = nextProjectId;
     setDirectProjectId(nextProjectId);
     setSampleRevisionIds([]);
-    setExperimentRevisionId(null);
   }, []);
   const [validationFeedback, setValidationFeedback] = useState<ValidationFeedback | null>(null);
   const [configFocus, setConfigFocus] = useState<ConfigFocusRequest | null>(null);
@@ -193,18 +188,13 @@ export function InputWorkbench({
   }
 
   const selectedProjectId = handoff?.projectId ?? directProjectId;
-  // An explicit experiment stays on the request even when no catalog sample
-  // revision is checked. Only an active omit with an empty sample list keeps
-  // the legacy validation that leaves project and experiment off the body.
-  const experimentRequest =
-    selectedProjectId === null ||
-    (sampleRevisionIds.length === 0 && experimentRevisionId === null)
+  const projectInputs =
+    selectedProjectId === null || sampleRevisionIds.length === 0
       ? null
       : {
           projectId: selectedProjectId,
           sampleRevisionIds,
           inputSelections: handoff?.inputSelections ?? [],
-          experimentRevisionId,
         };
 
   const stepReady: Record<WorkbenchStep, boolean> = {
@@ -265,14 +255,12 @@ export function InputWorkbench({
           onRefresh={onRefreshReferenceProfiles}
         />
 
-        <ExperimentRevisionPanel
+        <ProjectSamplesPanel
           handoff={handoff}
           projectId={selectedProjectId}
           sampleRevisionIds={sampleRevisionIds}
-          experimentRevisionId={experimentRevisionId}
           onDirectProjectChange={handoff === null ? changeDirectProject : undefined}
           onSampleRevisionIdsChange={setSampleRevisionIds}
-          onExperimentRevisionIdChange={clearExperimentRevision}
         />
         <ValidationFeedbackPanel
           feedback={validationFeedback}
@@ -345,7 +333,7 @@ export function InputWorkbench({
               referenceSelectionAvailable={
                 selectedReference !== null && referenceProfilesError === null
               }
-              experimentRequest={experimentRequest}
+              projectInputs={projectInputs}
               onValidationFeedback={setValidationFeedback}
             />
           </Tabs.Content>

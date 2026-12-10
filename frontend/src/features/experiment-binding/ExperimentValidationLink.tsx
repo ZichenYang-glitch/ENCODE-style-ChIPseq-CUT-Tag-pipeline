@@ -22,12 +22,10 @@ export function ExperimentValidationLink({
   const handoff = result.handoff;
   const blocked = disabled || handoff === null;
   return (
-    <Panel title="Experiment validation">
+    <Panel title="Validate saved inputs">
       <div className="space-y-3">
         <p>
-          This opens the ordinary validation page with the saved draft&apos;s
-          configuration, project, and sample revisions. It does not validate
-          the draft, does not create a run, and does not bind an experiment.
+          Review the saved configuration, project, and sample revisions before validating.
         </p>
         <ul className="list-disc space-y-1 pl-5 text-sm">
           {result.notes.map((note) => (
@@ -37,7 +35,7 @@ export function ExperimentValidationLink({
         {blocked ? (
           <p className="text-sm text-[var(--color-text-muted)]">
             {disabledReason ??
-              'This saved draft cannot open experiment validation yet.'}
+              'This saved draft cannot open validation yet.'}
           </p>
         ) : (
           <Button asChild variant="secondary">
@@ -45,7 +43,7 @@ export function ExperimentValidationLink({
               to={`/workflows/${encodeURIComponent(workflowId)}/new-run?step=review`}
               state={{ [EXPERIMENT_VALIDATION_HANDOFF_KEY]: handoff }}
             >
-              Open experiment validation
+              Open validation
             </Link>
           </Button>
         )}

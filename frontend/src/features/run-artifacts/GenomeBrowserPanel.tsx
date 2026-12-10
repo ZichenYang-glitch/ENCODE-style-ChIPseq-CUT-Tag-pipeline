@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getReadRunBrowserTrackBytesUrl, getRunBrowserSession, prepareRunBrowserTrack } from '../../api/generated/artifacts/artifacts';
 import type { BrowserTrackResponse } from '../../api/generated/models';
-import { sameOriginApiUrl } from '../../api/archiveScope';
+import { sameOriginApiUrl } from '../../api/sameOriginApiUrl';
 import { Button } from '../../components/Button';
 import { ExternalViewerLink, RUN_ID } from '../../viewer/ExternalViewerLink';
 import { isValidArtifactGeneration, isValidArtifactId } from './artifactState';
@@ -68,7 +68,7 @@ export default function GenomeBrowserPanel({ runId, expectedGeneration }: {
     <section aria-label="Run tracks" className="space-y-2 text-sm">
       <h3 className="text-base font-semibold">Run tracks</h3>
       <p>Reference: {data.reference.assembly_label ?? data.reference.status}</p>
-      <ExternalViewerLink scope={{ run: runId }} />
+      <ExternalViewerLink runId={runId} />
       <button type="button" className="block underline" onClick={() => void session.refetch()}>Refresh tracks</button>
       {!data.tracks.length && !data.unavailable.length && <p>This run has no tracks.</p>}
       <ul>{data.tracks.map(track => (

@@ -1,7 +1,6 @@
 import { fetcher } from './fetcher';
 import type {
   AuthoringSessionResponse,
-  CatalogProposalResponse,
   AuthoringTurnResponse,
 } from './generated/models';
 
@@ -51,34 +50,4 @@ export async function authoringGetTurn(
   return fetcher(
     `${sessionRoot(sid)}/turns/${encodeURIComponent(turnId)}`,
   );
-}
-
-interface ClassificationSuggestionRequest {
-  experiment_revision_id: string;
-  field: 'target';
-  reason_code: 'TARGET_TERM_MATCH';
-  clue: string;
-  vocabulary_term_revision_id?: string;
-}
-
-interface ClassificationSuggestion {
-  outcome: 'proposal' | 'insufficient_evidence';
-  experiment_id: string;
-  experiment_revision_id: string;
-  proposal?: CatalogProposalResponse | null;
-}
-
-export function catalogGenerateClassificationSuggestion(
-  projectId: string,
-  experimentId: string,
-  body: ClassificationSuggestionRequest,
-  headers: { 'Idempotency-Key': string },
-): Promise<ClassificationSuggestion> {
-  const project = encodeURIComponent(projectId);
-  const experiment = encodeURIComponent(experimentId);
-  return fetcher(`/api/v1/catalog/projects/${project}/experiments/${experiment}/classification-suggestions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-  });
 }

@@ -12,7 +12,6 @@ const workflowNavigation = [
   'Workflows',
   'Runs',
   'Artifacts',
-  'Catalog',
   'New analysis',
   'Configuration drafts',
 ];
