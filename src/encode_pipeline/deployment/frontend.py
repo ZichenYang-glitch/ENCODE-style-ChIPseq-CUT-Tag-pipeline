@@ -321,6 +321,13 @@ def create_app(
         environ=os.environ,
     )
 
+    def validate_openapi(schema: dict[str, object]) -> None:
+        if verify_frontend_api_contract(assets.manifest, schema) != active_contract:
+            raise fail(
+                "FRONTEND_API_INCOMPATIBLE",
+                "Active API feature state differs from the release contract.",
+            )
+
     app = create_api_app(
         database_url=database_url,
         workspace_root=workspace_root,
@@ -328,20 +335,10 @@ def create_app(
         persistence_opener=open_existing_run_persistence,
         registry=registry,
         enable_peri=enabled,
+        validate_openapi=validate_openapi,
     )
-    try:
-        live_digest = verify_frontend_api_contract(assets.manifest, app.openapi())
-        if live_digest != active_contract:
-            raise fail(
-                "FRONTEND_API_INCOMPATIBLE",
-                "Active API feature state differs from the release contract.",
-            )
-    except Exception:
-        app.state.run_queue.close()
-        app.state.persistence.close()
-        raise
     app.state.frontend_asset_identity = assets.manifest.identity
-    app.state.frontend_api_contract_sha256 = live_digest
+    app.state.frontend_api_contract_sha256 = active_contract
     app.mount("/", ManifestStaticApplication(assets), name="frontend")
     return app
 

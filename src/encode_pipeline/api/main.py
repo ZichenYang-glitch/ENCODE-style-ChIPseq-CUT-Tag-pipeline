@@ -134,8 +134,9 @@ def create_app(
     registry: WorkflowRegistry | None = None,
     relocation_root: Path | None = None,
     enable_peri: bool | None = None,
+    validate_openapi: Callable[[dict[str, object]], None] | None = None,
 ) -> FastAPI:
-    """Return a configured FastAPI app with default platform services."""
+    """Compose the API, applying any release contract check before opening storage."""
     if relocation_root is not None and (
         not isinstance(relocation_root, Path)
         or not relocation_root.is_absolute()
@@ -156,8 +157,6 @@ def create_app(
     opener = open_run_persistence if persistence_opener is None else persistence_opener
     if not callable(opener):
         raise ValueError("persistence_opener must be callable")
-    persistence = opener(worker_settings.database_url)
-    run_queue = RqRunQueue(worker_settings)
     resolved_project_root = (
         worker_settings.encode_runtime_root if project_root is None else project_root
     )
@@ -183,7 +182,15 @@ def create_app(
     app.add_middleware(
         AgentAuthoringRequestLimitMiddleware, enable_peri=resolved_enable_peri
     )
+    app.include_router(
+        build_api_v1_router(enable_peri=resolved_enable_peri),
+        prefix="/api/v1",
+    )
+    if validate_openapi is not None:
+        validate_openapi(app.openapi())
 
+    persistence = opener(worker_settings.database_url)
+    run_queue = RqRunQueue(worker_settings)
     registry = (
         create_default_workflow_registry(environ=settings_environment)
         if registry is None
@@ -391,10 +398,6 @@ def create_app(
         secure=settings_environment.get(AUTH_SECURE_COOKIES_ENV) == "1"
     )
 
-    app.include_router(
-        build_api_v1_router(enable_peri=resolved_enable_peri),
-        prefix="/api/v1",
-    )
     app.add_exception_handler(RequestValidationError, _handle_request_validation_error)
     app.add_exception_handler(AuthApiError, _handle_auth_api_error)
     app.add_exception_handler(AuthoringRejected, _handle_authoring_rejected)
