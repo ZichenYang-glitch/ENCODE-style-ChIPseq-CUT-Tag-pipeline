@@ -2,9 +2,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
+import { frontendNotices } from './scripts/frontend-notices';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), frontendNotices()],
   build: {
     // Auto-detecting conditional requires races with module loading (notably Ajv).
     // Preserve CommonJS initialization semantics independently of load order.

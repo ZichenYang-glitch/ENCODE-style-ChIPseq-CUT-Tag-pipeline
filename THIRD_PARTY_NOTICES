@@ -2,6 +2,7 @@ HelixWeave third-party notices
 
 Qualified Linux x86-64 Python 3.12 resolution and frontend lock, including build tools.
 External Conda environments and base images are reported separately in the CycloneDX SBOM.
+Frontend copyright and permission notices ship in THIRD_PARTY_NOTICES.txt (SHA-256 d968be7e0b9ce1ab040fd8a6fd987c6bea7d5539651bd149a45ad992eceac80b).
 
 Scope | Package | Version | License
 npm/build | @adobe/css-tools | 4.5.0 | MIT

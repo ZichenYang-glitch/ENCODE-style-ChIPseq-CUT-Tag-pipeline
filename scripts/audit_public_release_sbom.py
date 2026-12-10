@@ -7,6 +7,7 @@ import argparse
 import base64
 from collections import defaultdict
 from email.parser import BytesParser
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,8 @@ from package_frontend_assets import build_frontend_assets
 DATA = Path("scripts/public_release_data")
 STATIC = "encode_pipeline/frontend_assets/static/"
 MANIFEST = "encode_pipeline/frontend_assets/asset-manifest.json"
+UI_NOTICES = "THIRD_PARTY_NOTICES.txt"
+APPTAINER_RUNNER = "containers/Apptainer.runner.def"
 PERMITTED = set(
     "0BSD Apache-2.0 BlueOak-1.0.0 BSD-2-Clause BSD-3-Clause CC-BY-4.0 "
     "ISC MIT MIT-0 MPL-2.0 PSF-2.0 Python-2.0 Unlicense Zlib".split()
@@ -195,7 +198,25 @@ def npm_components(root):
     return items, edges
 
 
-def container_components(root, policy):
+def apptainer_runner_inputs(root, policy):
+    lines = [
+        line.strip()
+        for line in (root / APPTAINER_RUNNER).read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if lines != policy["apptainer_runner"]:
+        raise ValueError(f"container dependency definition changed: {APPTAINER_RUNNER}")
+    (image,) = (
+        line.removeprefix("From: ") for line in lines if line.startswith("From: ")
+    )
+    source, destination = lines[lines.index("%files") + 1].split()
+    install = lines[lines.index("%post") + 1].split()
+    if install[install.index("--file") + 1] != destination:
+        raise ValueError("Apptainer runner must install its copied explicit lock")
+    return image, Path(source)
+
+
+def container_components(root, policy, release_version):
     # Review the artifact coordinates and the dependency-bearing Docker instructions.
     # A new downloader, unreviewed COPY, stage, or base must acquire an inventory.
     images = set()
@@ -220,6 +241,8 @@ def container_components(root, policy):
         if observed != approved:
             raise ValueError(f"container dependency definition changed: {filename}")
         images.update(line.split()[1] for line in observed if line.startswith("FROM "))
+    apptainer_image, apptainer_lock = apptainer_runner_inputs(root, policy)
+    images.add(apptainer_image)
     services = yaml.safe_load((root / "docker-compose.yml").read_bytes())["services"]
     for service in services.values():
         if "image" in service:
@@ -246,15 +269,22 @@ def container_components(root, policy):
         items.append(item)
     records = read_json(root / DATA / "conda-licenses.json")
     used = defaultdict(set)
-    for name in ("runner", "ci-fast"):
-        lock = (root / f"workflow/envs/{name}.lock").read_text().splitlines()
+    apptainer_dependencies = {"image:" + apptainer_image}
+    for path in sorted(
+        {
+            Path("workflow/envs/runner.lock"),
+            Path("workflow/envs/ci-fast.lock"),
+            apptainer_lock,
+        }
+    ):
+        lock = (root / path).read_text().splitlines()
         coordinates = [s for s in lock if s and not s.startswith("#")]
         if coordinates[:1] != ["@EXPLICIT"] or len(coordinates) < 2:
-            raise ValueError(f"invalid {name} lock")
+            raise ValueError(f"invalid explicit lock: {path}")
         for url in coordinates[1:]:
             if url not in records or urlsplit(url).hostname != "conda.anaconda.org":
-                raise ValueError(f"unreviewed {name} Conda artifact: {url}")
-            used[url].add(name)
+                raise ValueError(f"unreviewed Conda artifact in {path}: {url}")
+            used[url].add(path)
     if used.keys() != records.keys():
         raise ValueError("stale Conda license records")
     for url, roles in used.items():
@@ -270,17 +300,30 @@ def container_components(root, policy):
         if license_id not in policy["conda_licenses"]:
             raise ValueError(f"unreviewed Conda license: {license_id}")
         ref = f"pkg:conda/{name}@{version}?build={build}&subdir={path.split('/')[-2]}"
+        if apptainer_lock in roles:
+            apptainer_dependencies.add(ref)
         items.append(
             component(
                 name,
                 version,
                 ref,
                 license_id,
-                "external Conda/" + ",".join(sorted(roles)),
+                "external Conda/" + ",".join(sorted(lock.stem for lock in roles)),
                 url=url,
             )
         )
-    return items
+    runner = component(
+        "HelixWeave Apptainer runner",
+        release_version,
+        APPTAINER_RUNNER,
+        None,
+        "first-party container definition",
+        kind="container",
+    )
+    runner["properties"].append(
+        {"name": "helixweave:explicit-lock", "value": apptainer_lock.as_posix()}
+    )
+    return [*items, runner], {APPTAINER_RUNNER: apptainer_dependencies}
 
 
 def inventory(root, policy):
@@ -298,7 +341,9 @@ def inventory(root, policy):
         "first party",
         kind="application",
     )
-    boundary = container_components(root, policy)
+    boundary, container_edges = container_components(
+        root, policy, project["project"]["version"]
+    )
     vendored = component(
         "nf-core/rnaseq contracts",
         "3.26.0",
@@ -307,7 +352,7 @@ def inventory(root, policy):
         "vendored contract",
         url="https://github.com/nf-core/rnaseq/tree/3.26.0",
     )
-    python_edges["helixweave"].update(["npm:", vendored["bom-ref"]])
+    python_edges["helixweave"].update(["npm:", vendored["bom-ref"], APPTAINER_RUNNER])
     items = sorted(
         [*py, *npm, *boundary, frontend, vendored], key=lambda v: v["bom-ref"]
     )
@@ -328,20 +373,24 @@ def inventory(root, policy):
         "components": items,
         "dependencies": [
             {"ref": key, "dependsOn": sorted(value)}
-            for key, value in sorted((python_edges | npm_edges).items())
+            for key, value in sorted(
+                (python_edges | npm_edges | container_edges).items()
+            )
         ],
     }
 
 
-def notices(bom):
-    rows = [
+def notices(bom, ui_notices):
+    header = [
         "HelixWeave third-party notices",
         "",
         "Qualified Linux x86-64 Python 3.12 resolution and frontend lock, including build tools.",
         "External Conda environments and base images are reported separately in the CycloneDX SBOM.",
+        f"Frontend copyright and permission notices ship in {UI_NOTICES} (SHA-256 {sha256(ui_notices).hexdigest()}).",
         "",
         "Scope | Package | Version | License",
     ]
+    rows = []
     for item in bom["components"]:
         layer = item["properties"][0]["value"]
         if layer.startswith(("python/", "npm/", "vendored")):
@@ -355,7 +404,7 @@ def notices(bom):
                     ]
                 )
             )
-    return "\n".join(rows[:6] + sorted(set(rows[6:]))) + "\n"
+    return "\n".join(header + sorted(set(rows))) + "\n"
 
 
 class ContentAudit:
@@ -478,6 +527,10 @@ def audit_wheel(root, wheel, audit, assets):
                 ):
                     raise ValueError(f"unreviewed wheel member: {name}")
             audit.check("src/" + name, content)
+        if assets and static.get(UI_NOTICES) != assets.content[UI_NOTICES]:
+            raise ValueError(
+                "UI wheel third-party notices differ from the verified build"
+            )
         if (MANIFEST in names) != (assets is not None) or static != (
             assets.content if assets else {}
         ):
@@ -521,24 +574,34 @@ def main(argv=None):
     audit = ContentAudit(policy)
     bom = inventory(root, policy)
     audit_source(root, audit, candidate=not args.source_only)
-    expected = notices(bom)
+    frontend = root / "frontend"
+    ui_notices = (frontend / "notices" / UI_NOTICES).read_bytes()
+    package_lock = (frontend / "package-lock.json").read_bytes()
+    if ui_notices.splitlines()[1:2] != [
+        f"npm package-lock.json SHA-256 {sha256(package_lock).hexdigest()}".encode()
+    ]:
+        raise ValueError("frontend third-party notices do not match the npm lock")
+    expected = notices(bom, ui_notices)
     target = root / "THIRD_PARTY_NOTICES"
     if args.write_notices:
         target.write_text(expected, encoding="utf-8")
     elif target.read_bytes() != expected.encode():
         raise ValueError("stale THIRD_PARTY_NOTICES")
     if not args.source_only:
-        frontend = root / "frontend"
         peri = frontend / "openapi.peri.sha256"
         assets = build_frontend_assets(
             args.dist,
             frontend_version=read_json(frontend / "package.json")["version"],
-            package_lock_bytes=(frontend / "package-lock.json").read_bytes(),
+            package_lock_bytes=package_lock,
             openapi_bytes=(frontend / "openapi.json").read_bytes(),
             peri_api_contract_sha256=peri.read_text().strip()
             if peri.is_file()
             else None,
         )
+        if assets.content.get(UI_NOTICES) != ui_notices:
+            raise ValueError(
+                "frontend dist third-party notices differ from reviewed license texts"
+            )
         for name, content in assets.content.items():
             audit.check(name, content)
         audit_wheel(root, args.core_wheel, audit, None)

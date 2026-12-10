@@ -145,6 +145,21 @@ def test_audit_built_candidate_and_reject_changed_inputs(
     assert inventory["bomFormat"] == "CycloneDX"
     records = inventory["components"]
     assert len({r["bom-ref"] for r in records}) == len(records)
+    edges = {item["ref"]: set(item["dependsOn"]) for item in inventory["dependencies"]}
+    runner_urls = {
+        line
+        for line in (candidate / "workflow/envs/runner.lock").read_text().splitlines()
+        if line.startswith("https://")
+    }
+    expected_runner = {
+        item["bom-ref"]
+        for item in records
+        if any(ref["url"] in runner_urls for ref in item.get("externalReferences", []))
+    }
+    assert len(expected_runner) == len(runner_urls)
+    assert edges[audit.APPTAINER_RUNNER] == expected_runner | {
+        "image:condaforge/miniforge3:24.11.3-0"
+    }
     npm_lock = json.loads((candidate / "frontend/package-lock.json").read_bytes())
     assert {
         r["bom-ref"][4:] for r in records if r["bom-ref"].startswith("npm:")
@@ -167,6 +182,10 @@ def test_audit_built_candidate_and_reject_changed_inputs(
     for variant in ("core", "ui"):
         if variant == "ui":
             shutil.copytree(frontend_release_dir / "static", dist)
+            shutil.copyfile(
+                candidate / "frontend/notices" / audit.UI_NOTICES,
+                dist / audit.UI_NOTICES,
+            )
         out = tmp_path / variant
         subprocess.run(
             [
@@ -197,6 +216,42 @@ def test_audit_built_candidate_and_reject_changed_inputs(
         str(dist),
     ]
     audit.main(args)
+    document = dist / audit.UI_NOTICES
+    full_text = document.read_bytes()
+    assert b"@codemirror/view@6.38.6" in full_text
+    assert b"Marijn Haverbeke" in full_text
+    document.write_bytes(full_text.replace(b"Marijn Haverbeke", b"anonymous"))
+    with pytest.raises(ValueError, match="dist third-party notices"):
+        audit.main(args)
+    document.unlink()
+    with pytest.raises(ValueError, match="dist third-party notices"):
+        audit.main(args)
+    document.write_bytes(full_text)
+    altered_ui = tmp_path / "altered-ui.whl"
+    with ZipFile(wheels[1]) as source, ZipFile(altered_ui, "w") as altered:
+        for member in source.infolist():
+            content = source.read(member)
+            if member.filename == audit.STATIC + audit.UI_NOTICES:
+                assert content == full_text
+                content = b"MIT"
+            altered.writestr(member, content)
+    with pytest.raises(ValueError, match="UI wheel third-party notices"):
+        audit.main([str(altered_ui) if arg == wheels[1] else arg for arg in args])
+    definition = candidate / audit.APPTAINER_RUNNER
+    approved = definition.read_text()
+    for before, after in (
+        (
+            "From: condaforge/miniforge3:24.11.3-0",
+            "From: condaforge/miniforge3:unreviewed",
+        ),
+        ("    workflow/envs/runner.lock ", "    workflow/envs/ci-fast.lock "),
+        ("--file /opt/pipeline/workflow/envs/runner.lock", "--file /opt/other.lock"),
+    ):
+        assert approved.count(before) == 1
+        definition.write_text(approved.replace(before, after))
+        with pytest.raises(ValueError, match="Apptainer.runner.def"):
+            audit.main(args)
+    definition.write_text(approved)
     with ZipFile(wheels[0], "a") as archive:
         archive.writestr("unreviewed/vendored.py", "print(42)")
     with pytest.raises(ValueError, match="unreviewed wheel member"):
@@ -244,5 +299,5 @@ def test_incomplete_release_gate_and_unknown_container_install_fail(tmp_path):
     runner.write_text(runner.read_text() + "\nRUN pip install unreviewed\n")
     with pytest.raises(ValueError, match="container dependency definition changed"):
         audit.container_components(
-            tmp_path, audit.read_json(ROOT / audit.DATA / "policy.json")
+            tmp_path, audit.read_json(ROOT / audit.DATA / "policy.json"), "test"
         )
