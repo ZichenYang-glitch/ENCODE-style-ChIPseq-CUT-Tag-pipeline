@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   readCarriedHandoff,
   readDraftCarry,
-  readExperimentBinding,
-  sampleRevisionSetsEqual,
 } from './handoff';
 
 const PROJECT = `prj_${'1'.repeat(32)}`;
@@ -39,18 +37,13 @@ describe('draft carry', () => {
     });
     expect(result.handoff).not.toHaveProperty('experimentRevisionId');
     expect(JSON.stringify(result.handoff)).not.toContain('workflow_samples');
-    expect(result.notes.join(' ')).toMatch(/does not bind an experiment/);
-    expect(result.notes.join(' ')).toMatch(/not an experiment binding/);
     expect(result.notes.join(' ')).toMatch(/workflow sample plan stays on the saved draft/);
     expect(result.notes.join(' ')).toMatch(/sample sheet was copied/);
   });
 
-  it('keeps sample revision order and treats a reversed set as equal', () => {
+  it('keeps the saved sample revision order', () => {
     const result = readDraftCarry(saved);
     expect(result.handoff?.sampleRevisionIds).toEqual([REV_A, REV_B]);
-    expect(
-      sampleRevisionSetsEqual(result.handoff?.sampleRevisionIds ?? [], [REV_B, REV_A]),
-    ).toBe(true);
   });
 
   it('refuses an empty, duplicate, or legacy project selection', () => {
@@ -75,21 +68,5 @@ describe('draft carry', () => {
     expect(readCarriedHandoff({
       experimentValidationHandoff: result.handoff,
     }, WORKFLOW)?.config).toEqual({ threads: 4, outdir: 'results' });
-  });
-
-  it('reads only an unresolved or frozen experiment binding', () => {
-    expect(readExperimentBinding({ status: 'unresolved' })).toEqual({
-      status: 'unresolved',
-    });
-    const revision = `expr_${'e'.repeat(32)}`;
-    expect(readExperimentBinding({
-      status: 'experiment_snapshot',
-      experiment_revision_id: revision,
-    })).toEqual({
-      status: 'experiment_snapshot',
-      experimentRevisionId: revision,
-    });
-    expect(readExperimentBinding({ status: 'experiment_snapshot' })).toBeNull();
-    expect(sampleRevisionSetsEqual([REV_A, REV_B], [REV_A, `smpr_${'c'.repeat(32)}`])).toBe(false);
   });
 });

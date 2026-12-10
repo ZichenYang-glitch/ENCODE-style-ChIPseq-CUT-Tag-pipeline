@@ -77,7 +77,7 @@ def harness(tmp_path, capture_smtp):
         repository = SqlAlchemyRunRepository(create_session_factory(engine))
         runs = RunService(registry, id_factory=lambda: "run-1", repository=repository)
         project = tmp_path / "project"
-        inventory = project / "docs/architecture/artifact-inventory.yaml"
+        inventory = project / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
         inventory.parent.mkdir(parents=True)
         inventory.write_bytes(b"artifacts: []\n")
         adapter.identity_root = project

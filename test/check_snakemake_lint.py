@@ -2,7 +2,7 @@
 """Compare current `snakemake --lint` output to a known-good baseline.
 
 Run with --update-baseline to regenerate
-`docs/operations/snakemake-lint-warnings.txt` after deliberate changes.
+`test/fixtures/snakemake-lint-warnings.txt` after deliberate changes.
 """
 
 import argparse
@@ -14,7 +14,7 @@ from pathlib import Path
 
 # Allow importing sibling test helpers.
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BASELINE = REPO_ROOT / "docs" / "operations" / "snakemake-lint-warnings.txt"
+BASELINE = REPO_ROOT / "test" / "fixtures" / "snakemake-lint-warnings.txt"
 
 
 def _snakemake_command():

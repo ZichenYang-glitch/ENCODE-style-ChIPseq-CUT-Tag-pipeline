@@ -618,7 +618,7 @@ def test_minimal_adapter_uses_existing_platform_services_without_id_branches(tmp
 def _minimal_project(root: Path) -> Path:
     files = {
         "pyproject.toml": "[project]\nname='minimal'\n",
-        "docs/architecture/artifact-inventory.yaml": "artifacts: []\n",
+        "src/encode_pipeline/artifacts/artifact-inventory.yaml": "artifacts: []\n",
         "src/encode_pipeline/minimal.py": "VERSION = 1\n",
         "workflow/Snakefile": "rule all:\n    input: []\n",
         "profiles/default/config.yaml": "cores: 1\n",

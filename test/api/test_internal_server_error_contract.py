@@ -86,16 +86,7 @@ PRIVATE = (
 
 # Service calls are interrupted before writes, queue, preflight or agent execution.
 # The real router, authentication, error handlers and SQLite stay in place.
-ARCHIVED_TRACK_FAULTS = {
-    "catalogListArchivedTracks": ("archived_track_service", "list_versions"),
-    "catalogGetArchivedTrack": ("archived_track_service", "get_version"),
-    "catalogReadArchivedTrackContent": ("archived_track_service", "open_bytes"),
-    "catalogHeadArchivedTrackContent": ("archived_track_service", "open_bytes"),
-    "catalogReadArchivedTrackIndex": ("archived_track_service", "open_bytes"),
-    "catalogHeadArchivedTrackIndex": ("archived_track_service", "open_bytes"),
-}
 FAULTS = {
-    **ARCHIVED_TRACK_FAULTS,
     "login": ("authentication_service", "login"),
     "logout": ("authentication_service", "logout"),
     "session_state": ("authentication_service", "setup_complete"),
@@ -117,7 +108,6 @@ FAULTS = {
     "listCompatibleReferenceProfiles": ("reference_profile_service", "list_enabled"),
     "getWorkflowSchema": ("registry", "get"),
     "validateWorkflow": ("validated_input_service", "validate"),
-    "chatWithWorkflowAgent": ("agent_service", "chat"),
     "createRun": ("validated_run_creation_service", "create_run"),
     "listRuns": ("run_service", "list_run_history"),
     "getRun": ("run_service", "get_run"),
@@ -155,106 +145,11 @@ FAULTS = {
     "authoringGetSession": ("authoring_service", "get_session"),
     "authoringListReceipts": ("authoring_service", "list_adoption_receipts"),
     "authoringSaveDraft": ("authoring_service", "save_draft"),
-    "authoringOpenConnection": ("authoring_service", "open_connection"),
-    "authoringCloseConnection": ("authoring_service", "close_connection"),
-    "authoringCreateTurn": ("authoring_service", "start_turn"),
-    "authoringGetTurn": ("authoring_service", "get_turn"),
     "authoringAdoptProposal": ("authoring_service", "adopt"),
     "authoringRejectProposal": ("authoring_service", "reject"),
     "authoringValidateDraft": ("authoring_service", "validate"),
-    "catalogListRegisteredResults": (
-        "registered_result_service",
-        "list_current",
-    ),
-    "catalogListRegisteredResultRevisions": (
-        "registered_result_service",
-        "list_revisions",
-    ),
-    "catalogGetRegisteredResultRevision": (
-        "registered_result_service",
-        "get_revision",
-    ),
-    "catalogDownloadRegisteredResultRevision": (
-        "registered_result_service",
-        "prepare_download",
-    ),
-    "catalogRegisterRegisteredResult": (
-        "registered_result_service",
-        "register",
-    ),
-    "catalogReviseRegisteredResult": (
-        "registered_result_service",
-        "revise",
-    ),
-    "catalogArchiveRegisteredResult": (
-        "registered_result_service",
-        "archive",
-    ),
-    "catalogListExperiments": ("experiment_catalog_service", "list_experiments"),
-    "catalogListSamples": ("experiment_catalog_service", "list_samples"),
-    "catalogListSampleRevisions": (
-        "experiment_catalog_service",
-        "list_sample_revisions",
-    ),
-    "catalogGetSampleRevision": ("experiment_catalog_service", "get_sample_revision"),
-    "catalogListExperimentRevisions": (
-        "experiment_catalog_service",
-        "list_experiment_revisions",
-    ),
-    "catalogGetExperimentRevision": (
-        "experiment_catalog_service",
-        "get_experiment_revision",
-    ),
-    "catalogListTerms": ("experiment_catalog_service", "list_terms"),
-    "catalogGetTerm": ("experiment_catalog_service", "get_term"),
-    "catalogCreateTerm": ("experiment_catalog_service", "create_term"),
-    "catalogReviseTerm": ("experiment_catalog_service", "revise_term"),
-    "catalogArchiveTerm": ("experiment_catalog_service", "archive_term"),
-    "catalogCreateExperiment": ("experiment_catalog_service", "create_experiment"),
-    "catalogReviseExperiment": ("experiment_catalog_service", "revise_experiment"),
-    "catalogArchiveExperiment": ("experiment_catalog_service", "archive_experiment"),
-    "catalogReviseSampleCatalog": (
-        "experiment_catalog_service",
-        "revise_sample_catalog",
-    ),
-    "catalogListSampleRevisionRunResults": (
-        "experiment_catalog_service",
-        "list_sample_run_results",
-    ),
-    "catalogListExperimentRevisionRunResults": (
-        "experiment_catalog_service",
-        "list_experiment_run_results",
-    ),
-    "catalogGenerateClassificationSuggestion": (
-        "experiment_catalog_service",
-        "generate_classification_suggestion",
-    ),
-    "catalogRegisterProposal": (
-        "experiment_catalog_service",
-        "register_proposal",
-    ),
-    "catalogGetProposal": ("experiment_catalog_service", "get_proposal"),
-    "catalogPreviewProposal": (
-        "experiment_catalog_service",
-        "preview_proposal",
-    ),
-    "catalogAdoptProposal": ("experiment_catalog_service", "adopt_proposal"),
-    "catalogListAdoptionReceipts": (
-        "experiment_catalog_service",
-        "list_adoption_receipts",
-    ),
-    "catalogGetArtifactPublicationExperimentTrace": (
-        "experiment_catalog_service",
-        "get_publication_experiment_trace",
-    ),
-    "readPublishedResultContext": (
-        "artifact_publication_service",
-        "get_artifact_publication",
-    ),
 }
 SPECIAL_MODELS = {
-    **dict.fromkeys(ARCHIVED_TRACK_FAULTS, "CatalogErrorResponse"),
-    "readPublishedResultContext": "PublishedResultContextErrorResponse",
     "createRun": "RunResponse",
     "listRuns": "RunHistoryResponse",
     "listRunArtifacts": "RunArtifactsResponse",
@@ -272,23 +167,12 @@ SPECIAL_MODELS = {
 }
 
 
-PERI_OPERATIONS = {
-    "catalogGenerateClassificationSuggestion",
-    "chatWithWorkflowAgent",
-    "authoringOpenConnection",
-    "authoringCloseConnection",
-    "authoringCreateTurn",
-    "authoringGetTurn",
-}
-
-
 @pytest.fixture
-def error_api(tmp_path, request):
+def error_api(tmp_path):
     app = create_app(
         database_url=f"sqlite:///{tmp_path / 'errors.db'}",
         workspace_root=tmp_path / "workspaces",
         project_root=tmp_path,
-        enable_peri=getattr(request, "param", False),
     )
     admin = seed_test_authentication(app)
     member = replace(admin, user_id=USER, username="error-member", role=UserRole.MEMBER)
@@ -370,7 +254,6 @@ def error_api(tmp_path, request):
             "set_account_status": {"enabled": False},
             "set_terminal_email_preference": {"terminal_email_enabled": False},
             "validateWorkflow": {"config": {}},
-            "chatWithWorkflowAgent": {"message": "private-payload-marker"},
             "createRun": {"snapshot_id": "vsnap_" + "0" * 32},
             "prepareRunBrowserTrack": {
                 "generation": GENERATION,
@@ -381,87 +264,18 @@ def error_api(tmp_path, request):
                 "workflow_id": WORKFLOW,
             },
             "authoringSaveDraft": {"expected_revision": 0, "config": {}},
-            "authoringCreateTurn": {
-                "client_turn_id": "turn-1",
-                "expected_revision": 0,
-                "question": {
-                    "intent": "suggest",
-                    "field_tokens": ["config.threads"],
-                    "preferences": [],
-                },
-            },
             "authoringAdoptProposal": {
                 "expected_revision": 0,
                 "proposal_digest": "a" * 64,
             },
             "authoringRejectProposal": {"proposal_digest": "b" * 64},
             "authoringValidateDraft": {"expected_revision": 0},
-            "catalogRegisterRegisteredResult": {
-                "stable_key": "contract-result",
-                "display_name": "Contract result",
-                "format": "tsv",
-                "origin": {
-                    "kind": "external",
-                    "source": {"status": "unknown"},
-                },
-                "method": {"status": "unknown"},
-                "reference": {"status": "unknown"},
-                "pool_relative_path": "external/contract.tsv",
-            },
-            "catalogReviseRegisteredResult": {"expected_revision_number": 1},
-            "catalogArchiveRegisteredResult": {"expected_revision_number": 1},
-            "catalogCreateTerm": {"term_type": "tag", "display_name": "tag"},
-            "catalogReviseTerm": {
-                "expected_revision_number": 1,
-                "change_kind": "editorial",
-                "display_name": "tag",
-            },
-            "catalogArchiveTerm": {"expected_revision_number": 1},
-            "catalogCreateExperiment": {
-                "stable_key": "exp",
-                "display_name": "exp",
-                "assay": {},
-                "target": {},
-                "batch": {},
-                "samples": [],
-            },
-            "catalogReviseExperiment": {
-                "expected_revision_number": 1,
-                "display_name": "exp",
-                "assay": {},
-                "target": {},
-                "batch": {},
-                "samples": [],
-            },
-            "catalogArchiveExperiment": {"expected_revision_number": 1},
-            "catalogReviseSampleCatalog": {
-                "expected_revision_number": 1,
-                "catalog": None,
-            },
-            "catalogGenerateClassificationSuggestion": {
-                "experiment_revision_id": "expr_" + "1" * 32,
-                "field": "target",
-                "reason_code": "TARGET_TERM_MATCH",
-                "clue": "H3K4me3",
-            },
-            "catalogRegisterProposal": {
-                "source": "offline_suggestion",
-                "items": [{"item_id": "item_1", "target_kind": "experiment"}],
-            },
-            "catalogPreviewProposal": {"selected_item_ids": ["item_1"]},
-            "catalogAdoptProposal": {
-                "preview_digest": "a" * 64,
-                "selected_item_ids": ["item_1"],
-                "expected_revisions": {"exp_" + "1" * 32: 1},
-            },
         }
         params = {}
         if operation in {
             "getRunArtifact",
             "downloadRunArtifact",
             "getArtifactPublication",
-            "catalogGetArtifactPublicationExperimentTrace",
-            "readPublishedResultContext",
         }:
             params["generation"] = GENERATION
         if operation == "downloadRunArtifact":
@@ -472,8 +286,6 @@ def error_api(tmp_path, request):
             member_tokens if "terminal_email_preference" in operation else admin_tokens
         )
         headers = {}
-        if operation.startswith("catalog") and method.lower() == "post":
-            headers["Idempotency-Key"] = "contract-fault"
         async with seeded_auth_async_client(
             app,
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
@@ -528,31 +340,22 @@ def error_api(tmp_path, request):
 def assert_declared_response(api, operation, response, *, explicit=False):
     assert response.status_code == 500
     body = response.json()
-    if operation in ARCHIVED_TRACK_FAULTS:
-        assert set(body) == {"issues", "conflicts"}
-        assert body["conflicts"] is None
-        assert response.headers["cache-control"] == "private, no-store"
-    else:
-        assert body["ok"] is False
+    assert body["ok"] is False
     for marker in (*PRIVATE, "private-payload-marker", "Traceback"):
         assert marker not in response.text
-    if operation == "readPublishedResultContext":
-        assert body["code"] == "INTERNAL_SERVER_ERROR"
-        assert set(body) == {"ok", "code", "message"}
-    else:
-        assert body["issues"][0]["code"] == (
-            "RUN_REFERENCE_EVIDENCE_INVALID" if explicit else "INTERNAL_SERVER_ERROR"
+    assert body["issues"][0]["code"] == (
+        "RUN_REFERENCE_EVIDENCE_INVALID" if explicit else "INTERNAL_SERVER_ERROR"
+    )
+    assert body["issues"][0].get("technical_message") is None
+    # Assert null/omission and exact envelope keys independently of permissive models.
+    if explicit or operation == "createRun":
+        assert set(body) == {"ok", "run", "issues"} and body["run"] is None
+    elif operation not in SPECIAL_MODELS:
+        assert set(body) == {"ok", "workflow_id", "value", "snapshot", "issues"}
+        assert body["value"] is None and body["snapshot"] is None
+        assert body["workflow_id"] == (
+            WORKFLOW if "{workflow_id}" in api.operations[operation][1] else None
         )
-        assert body["issues"][0].get("technical_message") is None
-        # Assert null/omission and exact envelope keys independently of permissive models.
-        if explicit or operation == "createRun":
-            assert set(body) == {"ok", "run", "issues"} and body["run"] is None
-        elif operation not in SPECIAL_MODELS:
-            assert set(body) == {"ok", "workflow_id", "value", "snapshot", "issues"}
-            assert body["value"] is None and body["snapshot"] is None
-            assert body["workflow_id"] == (
-                WORKFLOW if "{workflow_id}" in api.operations[operation][1] else None
-            )
     declared = api.operations[operation][2]["responses"].get("500")
     assert declared is not None, f"{operation}: actual 500 has no declaration"
     schema = declared["content"]["application/json"]["schema"]
@@ -571,11 +374,7 @@ def assert_declared_response(api, operation, response, *, explicit=False):
     )
 
 
-@pytest.mark.parametrize(
-    ("operation", "error_api"),
-    [(op, op in PERI_OPERATIONS) for op in FAULTS],
-    indirect=["error_api"],
-)
+@pytest.mark.parametrize("operation", FAULTS)
 def test_actual_internal_error_matches_operation_schema(
     error_api, monkeypatch, operation
 ):
@@ -593,13 +392,10 @@ def test_actual_internal_error_matches_operation_schema(
         )
         raise error(" | ".join(PRIVATE))
 
-    async def fail_async(*args, **kwargs):
-        fail(*args, **kwargs)
-
     # Registry is immutable/slotted; patch only the invoked method on its class.
     owner = type(target) if state_name == "registry" else target
     monkeypatch.setattr(
-        owner, method, fail_async if operation == "chatWithWorkflowAgent" else fail
+        owner, method, fail
     )
     response = error_api.request(operation)
     assert calls == [True], response.text
@@ -659,9 +455,5 @@ def test_normal_reads_keep_success_envelopes(error_api):
         ).validate(body)
 
 
-@pytest.mark.parametrize("error_api", [False, True], indirect=True)
 def test_every_exported_operation_has_an_exercised_internal_error(error_api):
-    expected = set(FAULTS)
-    if not error_api.app.state.peri_enabled:
-        expected -= PERI_OPERATIONS
-    assert set(error_api.operations) == expected
+    assert set(error_api.operations) == set(FAULTS)

@@ -3,7 +3,6 @@ import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
 import { appRoutes } from '../../app/router';
-import { sampleRevisionSetsEqual } from '../../features/experiment-binding/handoff';
 import { WORKFLOW_ID, createAuthoringSchemaFixture } from '../../features/input-workbench/test-fixtures';
 import { renderWithRouter } from '../../test/test-utils';
 
@@ -11,8 +10,6 @@ const PROJECT = `prj_${'1'.repeat(32)}`;
 const SID = `aas_${'1'.repeat(32)}`;
 const REV_A = `smpr_${'a'.repeat(32)}`;
 const REV_B = `smpr_${'b'.repeat(32)}`;
-const REV_OTHER = `smpr_${'c'.repeat(32)}`;
-const EXPR = `expr_${'e'.repeat(32)}`;
 const REFERENCE = `refpr_${'1'.repeat(32)}`;
 const SNAPSHOT_ID = 'vsnap_0123456789abcdef0123456789abcdef';
 const SAVED_SAMPLE_IDS = [REV_A, REV_B];
@@ -138,13 +135,7 @@ vi.mock('@uiw/react-codemirror', () => ({
   ),
 }));
 
-let frozenBindings = 0;
-
-function snapshot(binding: { status: 'unresolved' } | {
-  status: 'experiment_snapshot';
-  experiment_revision_id: string;
-  payload_digest: string;
-}) {
+function snapshot() {
   return {
     ok: true,
     workflow_id: WORKFLOW_ID,
@@ -170,7 +161,6 @@ function snapshot(binding: { status: 'unresolved' } | {
         input_uses: [],
       },
       reference_profile: PROFILE,
-      experiment_binding: binding,
     },
     issues: [],
   };
@@ -220,9 +210,8 @@ beforeAll(async () => {
   await import('../workflows/new-run');
 });
 
-describe('experiment binding entry', () => {
+describe('project sample validation', () => {
   beforeEach(() => {
-    frozenBindings = 0;
     generatedMocks.getWorkflowSchema.mockResolvedValue({
       ok: true,
       workflow_id: WORKFLOW_ID,
@@ -261,50 +250,7 @@ describe('experiment binding entry', () => {
       next_cursor: null,
     });
     generatedMocks.getSession.mockResolvedValue(savedSession());
-    generatedMocks.catalogListExperiments.mockResolvedValue({
-      ok: true,
-      project_id: PROJECT,
-      revision_view: 'current',
-      experiments: [{
-        experiment_id: `exp_${'1'.repeat(32)}`,
-        experiment_revision_id: EXPR,
-        revision_number: 1,
-        display_name: 'Synthetic experiment',
-        samples: [
-          { sample_revision_id: REV_A },
-          { sample_revision_id: REV_B },
-        ],
-      }],
-      next_cursor: null,
-    });
-    generatedMocks.validateWorkflow.mockClear();
-    generatedMocks.validateWorkflow.mockImplementation(async (_workflowId: string, body: ValidateBody) => {
-      if (body.experiment_revision_id) {
-        const ids = body.sample_revision_ids ?? [];
-        if (
-          body.experiment_revision_id !== EXPR ||
-          !sampleRevisionSetsEqual(ids, SAVED_SAMPLE_IDS)
-        ) {
-          throw new ApiError(
-            409,
-            'catalog_sample_set_mismatch',
-            'The sample revisions do not match the experiment.',
-            [{
-              code: 'catalog_sample_set_mismatch',
-              message: 'The sample revisions do not match the experiment.',
-              severity: 'error',
-            }],
-          );
-        }
-        frozenBindings += 1;
-        return snapshot({
-          status: 'experiment_snapshot',
-          experiment_revision_id: body.experiment_revision_id,
-          payload_digest: 'd'.repeat(64),
-        });
-      }
-      return snapshot({ status: 'unresolved' });
-    });
+    generatedMocks.validateWorkflow.mockReset().mockResolvedValue(snapshot());
     generatedMocks.createRun.mockResolvedValue({
       ok: false,
       workflow_id: WORKFLOW_ID,
@@ -324,7 +270,7 @@ describe('experiment binding entry', () => {
     expect(generatedMocks.validateDraft).not.toHaveBeenCalled();
     expect(generatedMocks.saveDraft).not.toHaveBeenCalled();
     expect(generatedMocks.validateWorkflow).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('link', { name: 'Open experiment validation' }));
+    await user.click(await screen.findByRole('link', { name: 'Open validation' }));
     expect(await screen.findByTestId('carried-project-id')).toHaveTextContent(PROJECT);
     expect(screen.getByTestId('carried-reference-profile')).toHaveTextContent(REFERENCE);
     await waitFor(() => {
@@ -333,15 +279,12 @@ describe('experiment binding entry', () => {
     });
     expect(screen.getByLabelText('Submitted sample revision 1')).toHaveValue(REV_A);
     expect(screen.getByLabelText('Submitted sample revision 2')).toHaveValue(REV_B);
-    expect(screen.getByTestId('experiment-binding-status')).toHaveTextContent(
-      'No experiment binding. Choosing a revision or opening this page does not create one.',
-    );
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Validate current inputs' })).toBeEnabled();
     });
   }
 
-  it('carries the saved draft, freezes a reversed set, and refuses a different revision', async () => {
+  it('validates saved project inputs and invalidates the snapshot when the samples change', async () => {
     const user = userEvent.setup();
     await openCarriedValidation(user);
 
@@ -349,69 +292,31 @@ describe('experiment binding entry', () => {
     expect(screen.getByLabelText('Submitted sample revision 1')).toHaveValue(REV_B);
     expect(screen.getByLabelText('Submitted sample revision 2')).toHaveValue(REV_A);
 
-    const choice = screen.getByRole('combobox', { name: 'Experiment revision' });
-    await waitFor(() => expect(choice).toBeEnabled());
-    await user.selectOptions(choice, 'Synthetic experiment');
-    expect(screen.getByTestId('experiment-selection-preview')).toHaveTextContent(
-      'Synthetic experiment pins the same sample revisions. Order does not matter. Validation can freeze this revision.',
-    );
     await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
-    expect(await screen.findByText(`Bound to experiment revision ${EXPR} for this validation snapshot.`)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('create-validated-run-button')).toBeEnabled());
     const boundBody = generatedMocks.validateWorkflow.mock.calls.at(-1)?.[1] as ValidateBody;
     expect(boundBody.project_id).toBe(PROJECT);
     expect(boundBody.sample_revision_ids).toEqual([REV_B, REV_A]);
-    expect(boundBody.experiment_revision_id).toBe(EXPR);
+    expect(boundBody.experiment_revision_id).toBeUndefined();
     expect(boundBody.config?.threads).toBe(4);
     expect(boundBody.reference_profile_revision_id).toBe(REFERENCE);
     expect(boundBody.samples?.[0]?.sample).toBe('S1');
-    expect(frozenBindings).toBe(1);
 
-    await user.selectOptions(choice, '');
-    expect(screen.getByTestId('experiment-binding-status')).toHaveTextContent(
-      'No experiment binding. Choosing a revision or opening this page does not create one.',
-    );
+    await user.click(screen.getByRole('button', { name: 'Reverse sample revision order' }));
     await waitFor(() => {
       expect(screen.getByTestId('create-validated-run-button')).toBeDisabled();
       expect(screen.getByTestId('validation-feedback')).not.toHaveTextContent(
         'This exact draft can create one run.',
       );
     });
-    await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
-    expect(await screen.findByText('Not bound. This validation did not select an experiment revision.')).toBeInTheDocument();
-    const unboundBody = generatedMocks.validateWorkflow.mock.calls.at(-1)?.[1] as ValidateBody;
-    expect(unboundBody.experiment_revision_id).toBeUndefined();
-    expect(unboundBody.sample_revision_ids).toEqual([REV_B, REV_A]);
-    expect(frozenBindings).toBe(1);
-
-    const first = screen.getByLabelText('Submitted sample revision 1');
-    await user.clear(first);
-    await user.type(first, REV_OTHER);
-    await user.selectOptions(choice, 'Synthetic experiment');
-    expect(screen.getByTestId('experiment-selection-preview')).toHaveTextContent(
-      'Synthetic experiment does not pin this sample revision set. Validation will not freeze a binding.',
-    );
-    await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
-    expect(await screen.findByText('No experiment binding was saved.')).toBeInTheDocument();
-    expect(await screen.findByText('catalog_sample_set_mismatch')).toBeInTheDocument();
-    const rejectedBody = generatedMocks.validateWorkflow.mock.calls.at(-1)?.[1] as ValidateBody;
-    expect(rejectedBody.sample_revision_ids).toEqual([REV_OTHER, REV_A]);
-    expect(rejectedBody.experiment_revision_id).toBe(EXPR);
-    expect(frozenBindings).toBe(1);
-    expect(generatedMocks.createRun).not.toHaveBeenCalled();
-    expect(generatedMocks.validateDraft).not.toHaveBeenCalled();
-    expect(generatedMocks.saveDraft).not.toHaveBeenCalled();
-    expect(SAVED_SAMPLE_IDS).toEqual([REV_A, REV_B]);
   }, 30_000);
 
   it('creates a run from the frozen snapshot id only', async () => {
     const user = userEvent.setup();
     await openCarriedValidation(user);
     await user.click(screen.getByRole('button', { name: 'Reverse sample revision order' }));
-    const choice = screen.getByRole('combobox', { name: 'Experiment revision' });
-    await waitFor(() => expect(choice).toBeEnabled());
-    await user.selectOptions(choice, 'Synthetic experiment');
     await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
-    await screen.findByText(`Bound to experiment revision ${EXPR} for this validation snapshot.`);
+    await waitFor(() => expect(screen.getByTestId('create-validated-run-button')).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Create run from validated inputs' }));
     await waitFor(() => expect(generatedMocks.createRun).toHaveBeenCalledTimes(1));
     expect(generatedMocks.createRun).toHaveBeenCalledWith(WORKFLOW_ID, {
@@ -421,7 +326,7 @@ describe('experiment binding entry', () => {
     expect(generatedMocks.validateDraft).not.toHaveBeenCalled();
   }, 30_000);
 
-  it('keeps the carried sample sheet and experiment selector across tabs', async () => {
+  it('keeps the carried sample sheet across tabs', async () => {
     const user = userEvent.setup();
     await openCarriedValidation(user);
     await user.click(screen.getByRole('button', { name: 'Reverse sample revision order' }));
@@ -430,7 +335,7 @@ describe('experiment binding entry', () => {
     expect(screen.getByTestId('carried-project-id')).toHaveTextContent(PROJECT);
     expect(screen.getByLabelText('Submitted sample revision 1')).toHaveValue(REV_B);
     expect(screen.getByLabelText('Submitted sample revision 2')).toHaveValue(REV_A);
-    expect(document.getElementById('experiment-revision-choice')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Experiment revision' })).toBeNull();
     expect(screen.getByTestId('draft-review-json')).toHaveTextContent('S1');
   });
 
@@ -440,15 +345,10 @@ describe('experiment binding entry', () => {
     await openCarriedValidation(user);
     await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
     expect(await screen.findByText('VALIDATION_UNAVAILABLE')).toBeInTheDocument();
-    expect(screen.getByTestId('experiment-binding-status')).toHaveTextContent(
-      'The validation result is unconfirmed.',
-    );
-    expect(screen.getByTestId('experiment-binding-status')).not.toHaveTextContent(
-      'No experiment binding was saved.',
-    );
+    expect(screen.getByTestId('create-validated-run-button')).toBeDisabled();
   });
 
-  it('lets the ordinary entry choose a project, samples, and an experiment', async () => {
+  it('lets the ordinary entry choose project samples without querying Catalog', async () => {
     generatedMocks.listSamples.mockResolvedValue({
       ok: true,
       project_id: PROJECT,
@@ -471,22 +371,14 @@ describe('experiment binding entry', () => {
       initialEntries: [`/workflows/${WORKFLOW_ID}/new-run`],
     });
     expect(await screen.findByRole('heading', { name: 'Input workbench' })).toBeInTheDocument();
-    expect(document.getElementById('experiment-revision-choice')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Experiment revision' })).toBeNull();
     const project = await screen.findByRole('combobox', { name: 'Project' });
     await waitFor(() => expect(project).toHaveValue(PROJECT));
     await user.click(await screen.findByRole('checkbox', { name: 'Sample A' }));
     await user.click(await screen.findByRole('checkbox', { name: 'Sample B' }));
     expect(screen.getByLabelText('Submitted sample revision 1')).toHaveValue(REV_A);
     expect(screen.getByLabelText('Submitted sample revision 2')).toHaveValue(REV_B);
-    const choice = screen.getByRole('combobox', { name: 'Experiment revision' });
-    await waitFor(() => expect(choice).toBeEnabled());
-    await user.selectOptions(choice, 'Synthetic experiment');
-    expect(screen.getByTestId('experiment-selection-preview')).toHaveTextContent(
-      'Order does not matter',
-    );
-    expect(screen.getByTestId('experiment-binding-status')).toHaveTextContent(
-      'No experiment binding. Choosing a revision or opening this page does not create one.',
-    );
+    expect(generatedMocks.catalogListExperiments).not.toHaveBeenCalled();
   });
 
   async function importOrdinarySheet(user: UserEvent) {
@@ -503,7 +395,7 @@ describe('experiment binding entry', () => {
     await user.click(screen.getByRole('tab', { name: 'Review' }));
   }
 
-  it('keeps a selected experiment on the request when no sample revision is checked', async () => {
+  it('validates an ordinary sample sheet without project sample revisions', async () => {
     const user = userEvent.setup();
     renderWithRouter(appRoutes, {
       initialEntries: [`/workflows/${WORKFLOW_ID}/new-run`],
@@ -511,31 +403,9 @@ describe('experiment binding entry', () => {
     expect(await screen.findByRole('heading', { name: 'Input workbench' })).toBeInTheDocument();
     const project = await screen.findByRole('combobox', { name: 'Project' });
     await waitFor(() => expect(project).toHaveValue(PROJECT));
-    const choice = screen.getByRole('combobox', { name: 'Experiment revision' });
-    await waitFor(() => expect(choice).toBeEnabled());
-    await user.selectOptions(choice, 'Synthetic experiment');
     await importOrdinarySheet(user);
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Validate current inputs' })).toBeEnabled();
-    });
-    await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
-    expect(await screen.findByText('No experiment binding was saved.')).toBeInTheDocument();
-    const body = generatedMocks.validateWorkflow.mock.calls.at(-1)?.[1] as ValidateBody;
-    expect(body.project_id).toBe(PROJECT);
-    expect(body.experiment_revision_id).toBe(EXPR);
-    expect(body.sample_revision_ids).toEqual([]);
-    expect(screen.getByTestId('create-validated-run-button')).toBeDisabled();
-    expect(screen.getByTestId('experiment-binding-status')).not.toHaveTextContent(
-      'Not bound. This validation did not select an experiment revision.',
-    );
-
-    await user.selectOptions(choice, '');
-    await waitFor(() => {
-      expect(screen.queryByTestId('experiment-binding-status')).not.toBeInTheDocument();
-    });
     await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
     await waitFor(() => {
-      expect(generatedMocks.validateWorkflow).toHaveBeenCalledTimes(2);
       expect(screen.getByTestId('validation-feedback')).toHaveTextContent(
         'This exact draft can create one run.',
       );
@@ -547,7 +417,7 @@ describe('experiment binding entry', () => {
     expect(screen.getByTestId('create-validated-run-button')).toBeEnabled();
   }, 30_000);
 
-  it('treats a gateway timeout as an unconfirmed binding result', async () => {
+  it('treats a gateway timeout as a validation failure', async () => {
     generatedMocks.validateWorkflow.mockRejectedValue(
       new ApiError(504, 'API_ERROR', 'Request failed with status 504'),
     );
@@ -555,12 +425,6 @@ describe('experiment binding entry', () => {
     await openCarriedValidation(user);
     await user.click(screen.getByRole('button', { name: 'Validate current inputs' }));
     expect(await screen.findByText('VALIDATION_UNAVAILABLE')).toBeInTheDocument();
-    expect(screen.getByTestId('experiment-binding-status')).toHaveTextContent(
-      'The validation result is unconfirmed.',
-    );
-    expect(screen.getByTestId('experiment-binding-status')).not.toHaveTextContent(
-      'No experiment binding was saved.',
-    );
     expect(screen.getByTestId('create-validated-run-button')).toBeDisabled();
   });
 

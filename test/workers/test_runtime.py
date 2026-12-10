@@ -119,11 +119,11 @@ def test_open_worker_runtime_aligns_command_and_identity_project_roots(tmp_path)
     configured = worker_settings(tmp_path)
     _prepare_database(configured)
     project_root = (tmp_path / "source").resolve()
-    inventory = project_root / "docs/architecture/artifact-inventory.yaml"
+    inventory = project_root / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
     inventory.parent.mkdir(parents=True)
     shutil.copy2(
         Path(__file__).resolve().parents[2]
-        / "docs/architecture/artifact-inventory.yaml",
+        / "src/encode_pipeline/artifacts/artifact-inventory.yaml",
         inventory,
     )
     provider = create_default_workflow_build_identity_provider(
@@ -156,11 +156,11 @@ def test_open_worker_runtime_uses_settings_admitted_encode_runtime_root(tmp_path
         / "contracts"
         / "encode-runtime"
     ).resolve()
-    inventory = runtime_root / "docs" / "architecture" / "artifact-inventory.yaml"
+    inventory = runtime_root / "src" / "encode_pipeline" / "artifacts" / "artifact-inventory.yaml"
     inventory.parent.mkdir(parents=True)
     shutil.copy2(
         Path(__file__).resolve().parents[2]
-        / "docs/architecture/artifact-inventory.yaml",
+        / "src/encode_pipeline/artifacts/artifact-inventory.yaml",
         inventory,
     )
     (runtime_root / "workflow").mkdir()

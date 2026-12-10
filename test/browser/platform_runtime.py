@@ -17,7 +17,6 @@ from pathlib import Path
 import shutil
 import signal
 import stat
-import subprocess
 import sys
 import time
 from uuid import uuid4
@@ -547,110 +546,6 @@ def _make_owned_directories_removable(path: Path, expected_device: int) -> None:
 
 
 PERI_BINARY_ENV = "HELIXWEAVE_PERI_BINARY"
-PERI_SOCKET_ENV = "HELIXWEAVE_PERI_OWNER_SOCKET"
-PERI_OWNER_PID_NAME = "peri-owner.pid"
-_UNIX_SOCKET_PATH_LIMIT = 100
-
-
-def peri_owner_command() -> list[str]:
-    """The API process never spawns Peri. This is the separate owner."""
-
-    return [
-        sys.executable,
-        "-m",
-        "encode_pipeline.services.peri_runtime.socket_server",
-    ]
-
-
-def stop_peri_owner(runtime_root: Path) -> None:
-    """Stop only the owner pid recorded for this runtime, if it is still that process."""
-
-    pid_path = runtime_root / PERI_OWNER_PID_NAME
-    if not pid_path.is_file():
-        return
-    try:
-        pid = int(pid_path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return
-    if pid <= 0 or not _pid_is_peri_owner(pid):
-        return
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        return
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        if not _pid_is_peri_owner(pid):
-            return
-        time.sleep(0.05)
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        return
-
-
-def start_admitted_peri_owner(runtime_root: Path, environment: dict[str, str]) -> None:
-    """Start the fixed owner when the operator supplied a binary.
-
-    A missing variable leaves the assistant unavailable. A supplied binary that
-    the owner rejects stops this runtime instead of selecting another binary.
-    """
-
-    binary = environment.get(PERI_BINARY_ENV, "")
-    if not binary:
-        environment.pop(PERI_SOCKET_ENV, None)
-        return
-    socket_path = runtime_root / "peri-owner.sock"
-    if len(os.fsencode(socket_path)) > _UNIX_SOCKET_PATH_LIMIT:
-        raise RuntimeError("Peri owner socket path exceeds the local Unix socket limit")
-    logs = runtime_root / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    owner_env = dict(environment)
-    owner_env[PERI_SOCKET_ENV] = str(socket_path)
-    owner_env["ENCODE_PIPELINE_DATABASE_URL"] = (
-        f"sqlite:///{runtime_root / 'platform.db'}"
-    )
-    owner_env["PYTHONDONTWRITEBYTECODE"] = "1"
-    log_handle = (logs / "peri-owner.log").open("ab")
-    try:
-        process = subprocess.Popen(
-            peri_owner_command(),
-            cwd=REPOSITORY_ROOT,
-            env=owner_env,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-        )
-    except Exception:
-        log_handle.close()
-        raise
-    log_handle.close()
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        if socket_path.exists() and process.poll() is None:
-            (runtime_root / PERI_OWNER_PID_NAME).write_text(
-                str(process.pid), encoding="utf-8"
-            )
-            environment[PERI_SOCKET_ENV] = str(socket_path)
-            environment["ENCODE_PIPELINE_DATABASE_URL"] = owner_env[
-                "ENCODE_PIPELINE_DATABASE_URL"
-            ]
-            return
-        if process.poll() is not None:
-            raise RuntimeError("fixed Peri runtime is not admitted")
-        time.sleep(0.05)
-    if process.poll() is None:
-        process.terminate()
-    raise RuntimeError("Peri owner socket did not become ready")
-
-
-def _pid_is_peri_owner(pid: int) -> bool:
-    try:
-        command = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ")
-    except OSError:
-        return False
-    return b"encode_pipeline.services.peri_runtime.socket_server" in command
-
-
 def stop_runtime_processes(runtime_root: Path) -> None:
     """Stop processes this runtime launched after the supervisor has already exited."""
 
@@ -711,7 +606,6 @@ def cleanup_owned_runtime_root(runtime_value: str, runtime_owner: str) -> None:
     runtime_root, expected_device = _validated_owned_runtime_root(
         runtime_value, runtime_owner
     )
-    stop_peri_owner(runtime_root)
     stop_runtime_processes(runtime_root)
     _make_owned_directories_removable(runtime_root, expected_device)
     shutil.rmtree(runtime_root)
@@ -795,7 +689,8 @@ def main() -> None:
     )
     argv = [
         sys.executable,
-        str(REPOSITORY_ROOT / "scripts" / "run_local_platform.py"),
+        "-m",
+        "encode_pipeline.cli.local_platform",
         "--project-root",
         str(project_root),
         "--frontend-root",
@@ -816,8 +711,6 @@ def main() -> None:
     child_environment = os.environ.copy()
     child_environment.update(deployment_environment)
     child_environment["ENCODE_PIPELINE_STORAGE_POOL_CONFIG"] = str(storage_pool_config)
-    if child_environment.get("HELIXWEAVE_C4_NATIVE") == "1":
-        start_admitted_peri_owner(runtime_root, child_environment)
     os.execvpe(sys.executable, argv, child_environment)
 
 

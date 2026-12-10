@@ -1187,7 +1187,7 @@ export function ConfigurationDraftsPage({ workflowId }: ConfigurationDraftsPageP
               disabled={carryBlocked}
               disabledReason={
                 carryBlocked
-                  ? 'Save the draft before opening experiment validation. Unsaved edits stay on this page and are not a binding.'
+                  ? 'Save the draft before opening validation.'
                   : null
               }
             />

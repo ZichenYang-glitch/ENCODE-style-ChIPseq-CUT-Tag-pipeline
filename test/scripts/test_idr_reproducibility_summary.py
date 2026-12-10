@@ -303,7 +303,7 @@ def _run_summary_cli(tmp_path, script, counts, *, assay="atac", peak_mode="narro
             ]
         )
         # Exercise wrapper defaults, not explicit flags that bypass them.
-        if script in ("idr_reproducibility_summary.py", "broad_idr_summary.py"):
+        if script == "idr_reproducibility_summary.py":
             args.extend(["--assay", assay])
         if script == "idr_reproducibility_summary.py":
             args.extend(["--peak-mode", peak_mode])
@@ -396,18 +396,14 @@ def test_summary_cli_grades_raw_counts_and_preserves_contract(
 
 
 @pytest.mark.parametrize(
-    ("script", "assay", "peak_mode"),
-    [
-        ("atac_idr_summary.py", "atac", "narrow"),
-        ("cuttag_idr_summary.py", "cuttag", "narrow"),
-        ("broad_idr_summary.py", "chipseq", "broad"),
-    ],
+    ("assay", "peak_mode"),
+    [("atac", "narrow"), ("cuttag", "narrow"), ("chipseq", "broad")],
 )
-def test_summary_wrapper_cli_delegates_grading_and_preserves_peaks(
-    tmp_path, script, assay, peak_mode
+def test_summary_cli_grades_each_assay_and_preserves_peaks(
+    tmp_path, assay, peak_mode
 ):
     row = _run_summary_cli(
-        tmp_path, script, (9998, 5000, 5, 5), assay=assay, peak_mode=peak_mode
+        tmp_path, "idr_reproducibility_summary.py", (9998, 5000, 5, 5), assay=assay, peak_mode=peak_mode
     )
     assert row == {
         "rescue_ratio": "2.000",

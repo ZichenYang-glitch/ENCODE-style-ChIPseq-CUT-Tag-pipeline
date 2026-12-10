@@ -121,16 +121,16 @@ M1 在独立集成分支 `refactor/public-core`（基线 `0c4d817b`，不直接�
 - **Peri 与历史迁移链**：Peri / Agent 路由与入口默认通过配置开关隐藏，不动既有 SQLite 历史表与 Alembic 迁移链；MCP 协议与 Agent 写操作留待 M2。
 - **Bulk RNA-seq 内部实现**：不重写 `adapters/bulk_rnaseq/` 约 1.1 万行科学业务，以仓外独立小插件证明 0 Core 改动扩展能力。
 - **公开数据等价验证范围**：M1 聚焦 ChIP-seq（Snakemake）与 Bulk RNA-seq（Nextflow）双引擎原生 CLI 等价验证。
-- **后续演进（M1.5 → M2）**：M1 完成后将按 M1.5（运行时声明式字段/上游 Schema 投影与薄脚手架，先 Bulk 133→16 只读等价再收敛 Hi-TrAC 逃生口）→ M2（真实外部需求驱动的短命无状态跨进程桥）顺序推进（详见 [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md#13-非目标与后续演进m15--m2)）。
+- **后续演进（M1.5 → M2）**：M1 完成后将按 M1.5（运行时声明式字段/上游 Schema 投影与薄脚手架，先 Bulk 133→16 只读等价再收敛 Hi-TrAC 逃生口）→ M2（真实外部需求驱动的短命无状态跨进程桥）顺序推进（详见 [Adapter SDK v1 规范](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/adapter-sdk-v1-spec.md#13-非目标与后续演进m15--m2)）。
 
 ### 核心规范索引
 
-- [Adapter SDK v1 规范](../architecture/adapter-sdk-v1-spec.md)（`Accepted`）：包结构、3 条导入边界铁律、最小必选接口与能力分组、`entry_points` 准入、四层轻量身份模型与硬验收用例。
-- [M1 公开核心解耦与 v1.0 发布规范](public-release-m1-spec.md)（`Accepted`）：薄 CLI、MIT 合规与 Viewer 解耦、Peri 默认开关与 Docker Compose、双路径公开数据等价验证与 `v1.0.0` 导出门禁。
+- [Adapter SDK v1 规范](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/adapter-sdk-v1-spec.md)（`Accepted`）：包结构、3 条导入边界铁律、最小必选接口与能力分组、`entry_points` 准入、四层轻量身份模型与硬验收用例。
+- [M1 公开核心解耦与 v1.0 发布规范](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/public-release-m1-spec.md)（`Accepted`）：薄 CLI、MIT 合规与 Viewer 解耦、Peri 默认开关与 Docker Compose、双路径公开数据等价验证与 `v1.0.0` 导出门禁。
 
 ## 2026-11-25 实验网页取回历史轨道
 
-首轮试用包含「实验记录 → 结果第一版 → 在 WashU 查看」。用两份同名、同大小且信号不同的轨道验收，第二版存在时须能从网页重开第一版。操作员在终端处理长期盘上的文件。[历史版本设计与验收](experiment-archive-track-history.md)
+首轮试用包含「实验记录 → 结果第一版 → 在 WashU 查看」。用两份同名、同大小且信号不同的轨道验收，第二版存在时须能从网页重开第一版。操作员在终端处理长期盘上的文件。[历史版本设计与验收](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/experiment-archive-track-history.md)
 
 ## 2026-11-19 当前进度
 
@@ -147,7 +147,7 @@ M1 在独立集成分支 `refactor/public-core`（基线 `0c4d817b`，不直接�
 
 **下一阶段设计。** Agent 创建与取消运行见 [#245](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/245)，本地试用到服务器发布的差距见 [#246](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/246)，Peri 首次获准外发见 [#247](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/247)。11_17 的试用单由 IRENE-34 准备，实际样本和同事的试用反馈是另一步。涉及供应商、预算、允许外发的字段和正式部署的选择留给项目负责人。
 
-11 月 19 日列入设计的 Peri 创建和取消现已随 #254 交付。成员在草稿中预览、确认，并以返回的 run ID 读取状态。[Peri 工作台操作与验收](../architecture/peri-run-actions.md)
+11 月 19 日列入设计的 Peri 创建和取消现已随 #254 交付。成员在草稿中预览、确认，并以返回的 run ID 读取状态。[Peri 工作台操作与验收](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/peri-run-actions.md)
 
 架构解耦的后续范围见下文「P1b 后续维护」。各里程碑以其主干实现和验收证据分别收口。
 
@@ -307,9 +307,9 @@ C4、整个 A1、最终组合 Gate、真实 provider 和 Agent 运行操作仍�
 ## 快照：2026-11-14T19:18:06Z
 
 本文件记录当前产品边界、优先级和交付顺序。准确 PR/SHA/CI 快照见
-[集成清单](current-delivery-integration.md)，实施分工见
-[session 计划](next-delivery-session-plan.md)，新设计见
-[数据目录、Agent 与 Viewer 边界](../architecture/catalog-agent-viewer-boundaries.md)。
+[集成清单](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/current-delivery-integration.md)，实施分工见
+[session 计划](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/next-delivery-session-plan.md)，新设计见
+[数据目录、Agent 与 Viewer 边界](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/catalog-agent-viewer-boundaries.md)。
 本次只更新当前状态，没有修改产品、运行迁移、新的科学数据批次、Gate 或发布。
 
 2026-11-14T17:40:08Z 的入口保留为集成清单中的同名快照，不在这里改写。
@@ -341,19 +341,19 @@ PR 对象仍 open、未标记 merged；这个异常不表示需要再次合并�
   #216 `85ac7a2…` 已通过整体独立审阅，可作为 A1 的已审阅科学 schema 目标。
   main 上已有包含该 head 的 merge 提交，但查询时 PR 对象仍 open、未标记 merged。
   这不等于 C4、A1 完成，也不等于科学默认已获生物学确认。
-  完整范围和不顺带改变的参数见[原决定](workflow-platform-agent-roadmap-history-through-20261112.md#科学分析单路径收口2026-11-12已决定待-cursor-实施)。
+  完整范围和不顺带改变的参数见[原决定](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/workflow-platform-agent-roadmap-history-through-20261112.md#科学分析单路径收口2026-11-12已决定待-cursor-实施)。
 
 ### Peri 运行操作（2026-11-30）
 
 **主干已交付。** 成员在配置草稿连接 Peri，预览并确认从当前 snapshot 创建 run，
 或预览并确认取消同工作流的指定 run。工作台用确认返回的 run ID 读状态，停止
 请求以 GET 的终态为准。 [#254](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/254) ·
-[Peri 工作台操作与验收](../architecture/peri-run-actions.md)
+[Peri 工作台操作与验收](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/peri-run-actions.md)
 
 **运行页。** Peri 创建后，在运行页触发预检，等到 `planned` 再明确启动。
 通用 Agent 聊天使用只读工具，受管输入执行仍未开放。#254 的验收使用合成
 Peri 和停止回执，具体部署上的原生 Peri 和实际队列停止仍需现场复验。
-[确认、重试和执行边界](../architecture/agent-run-operation-boundaries.md)
+[确认、重试和执行边界](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/agent-run-operation-boundaries.md)
 
 ## 已交付与尚未验收
 
@@ -428,16 +428,16 @@ Gate 写成新 SHA 的执行。禁止降门槛、加 skip 或无依据反复重�
 
 ## 历史入口
 
-[整理前的完整 roadmap](workflow-platform-agent-roadmap-history-through-20261112.md)
-与[旧集成记录](current-delivery-integration-history-through-20261112.md)保留原字节。
+[整理前的完整 roadmap](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/workflow-platform-agent-roadmap-history-through-20261112.md)
+与[旧集成记录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/current-delivery-integration-history-through-20261112.md)保留原字节。
 其中“当前”“未开始”“待授权”只描述原记录时点。本轮未重写 A0、科学或 Gate 证据。
 
 以下锚点保留给已有文档链接；它们是历史入口，不是当前排期。
 
 <a id="已确认的维护顺序与审核边界2026-09-22"></a>
 
-- [2026-09-22 维护顺序原记录](workflow-platform-agent-roadmap-history-through-20261112.md#已确认的维护顺序与审核边界2026-09-22)
+- [2026-09-22 维护顺序原记录](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/workflow-platform-agent-roadmap-history-through-20261112.md#已确认的维护顺序与审核边界2026-09-22)
 
 <a id="后续-hi-trac-预处理-adapter五个-pr"></a>
 
-- [Hi-TrAC 五阶段原计划](workflow-platform-agent-roadmap-history-through-20261112.md#后续-hi-trac-预处理-adapter五个-pr)
+- [Hi-TrAC 五阶段原计划](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/development/workflow-platform-agent-roadmap-history-through-20261112.md#后续-hi-trac-预处理-adapter五个-pr)

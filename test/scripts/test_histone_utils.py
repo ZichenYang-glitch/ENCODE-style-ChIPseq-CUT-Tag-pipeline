@@ -2,7 +2,7 @@
 
 import pytest
 
-from scripts.histone_utils import classify_histone_target
+from encode_pipeline.qc.histone import classify_histone_target
 
 
 @pytest.mark.parametrize(

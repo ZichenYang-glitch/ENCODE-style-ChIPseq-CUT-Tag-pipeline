@@ -131,11 +131,15 @@ _METADATA_CHECK_FIELDS = [
 def _print_report_stubs(datasets):
     """Print queue name, accession, and expected report stub path."""
     print("=== Public Data Execution Report Stubs ===\n")
+    archive = (
+        "https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/"
+        "blob/560565346103b3e5702e54c7b612080955e08a85/docs/release-checks"
+    )
     for ds in datasets:
-        stub_path = f"docs/release-checks/public-data-runs/{ds['queue']}.md"
+        stub_path = f"{archive}/public-data-runs/{ds['queue']}.md"
         print(f"{ds['queue']:30s} {ds['accession']:15s}  {stub_path}")
     print()
-    print("Template: docs/release-checks/public-data-execution-report-template.md")
+    print(f"Template: {archive}/public-data-execution-report-template.md")
     print("No downloads performed.")
 
 

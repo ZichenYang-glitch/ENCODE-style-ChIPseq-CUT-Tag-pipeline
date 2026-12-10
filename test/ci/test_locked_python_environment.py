@@ -85,9 +85,6 @@ def test_lint_environment_locks_formatters_without_an_editable_install():
     assert REQUIRED_LINT_DEPENDENCIES <= names
     assert "ruff ==0.15.21" in specifications
     assert "snakefmt ==2.0.3" in specifications
-    lint_workflow = (WORKFLOW_DIR / "lint.yml").read_text(encoding="utf-8")
-    assert "workflow/envs/ci-lint.lock" in lint_workflow
-    assert "pip install" not in lint_workflow
 
 
 def test_explicit_lock_contains_every_declared_gate_and_runtime_package():
@@ -103,28 +100,6 @@ def test_explicit_lock_contains_every_declared_gate_and_runtime_package():
     assert "\n@EXPLICIT\n" in lint_lock
     for package in REQUIRED_LINT_DEPENDENCIES:
         assert re.search(rf"/{re.escape(package)}-[0-9]", lint_lock), package
-
-
-def test_editable_ci_installs_are_offline_and_do_not_resolve_dependencies():
-    workflows = {
-        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
-        for path in WORKFLOW_DIR.glob("*.yml")
-    }
-    install_steps = []
-    for workflow in workflows.values():
-        for job in workflow["jobs"].values():
-            for step in job["steps"]:
-                command = str(step.get("run", ""))
-                if "pip install" in command:
-                    install_steps.append(command)
-
-    assert install_steps
-    for command in install_steps:
-        assert "python3 -m pip install" in command
-        assert "--no-index" in command
-        assert "--no-deps" in command
-        assert "--no-build-isolation" in command
-        assert "python3 -m pip check" in command
 
 
 def test_coverage_source_includes_all_authored_production_python_roots():

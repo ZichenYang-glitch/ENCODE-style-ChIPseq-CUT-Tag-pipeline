@@ -23,11 +23,6 @@ CLI_MODULES = [
     "encode_pipeline.cli.app",
     "encode_pipeline.cli.admin",
     "encode_pipeline.cli.local_platform",
-    *(
-        ["encode_pipeline.deployment.cli"]
-        if (REPO_ROOT / "src/encode_pipeline/deployment").is_dir()
-        else []
-    ),
     "encode_pipeline.cli.results_visibility_fixture",
     "encode_pipeline.cli.validate",
     "encode_pipeline.cli.manifest",
@@ -60,9 +55,9 @@ def test_cli_module_does_not_import_scripts(module_name):
 def test_public_command_help_with_only_core_dependencies(tmp_path):
     probe = """
 import sys
-sys.modules.update(dict.fromkeys(('sqlalchemy', 'redis', 'encode_pipeline.deployment')))
+sys.modules.update(dict.fromkeys(('sqlalchemy', 'redis')))
 from encode_pipeline.cli.app import main
-for command in ([], ['validate'], ['run'], ['admin'], ['archive'], ['catalog'], ['local_platform']):
+for command in ([], ['validate'], ['run'], ['admin'], ['local_platform']):
     try:
         status = main([*command, '--help'])
     except SystemExit as exc:

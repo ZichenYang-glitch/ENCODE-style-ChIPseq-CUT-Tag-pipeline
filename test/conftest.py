@@ -32,35 +32,6 @@ import pytest  # noqa: E402
 _TEST_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-@pytest.fixture(scope="session")
-def frontend_release_dir(tmp_path_factory):
-    """Prepare a small release closure without requiring Node in Python-only jobs."""
-    from package_frontend_assets import (
-        DEFAULT_OPENAPI,
-        DEFAULT_PACKAGE_JSON,
-        DEFAULT_PACKAGE_LOCK,
-        package_frontend_assets,
-    )
-
-    root = tmp_path_factory.mktemp("frontend-release")
-    dist = root / "dist"
-    (dist / "assets").mkdir(parents=True)
-    (dist / "index.html").write_bytes(
-        b'<!doctype html><script src="/assets/app.js"></script>'
-    )
-    (dist / "viewer.html").write_bytes(b"<!doctype html><title>Track details</title>")
-    (dist / "assets/app.js").write_bytes(b"console.log('release fixture');")
-    package = root / "package"
-    package_frontend_assets(
-        dist_root=dist,
-        package_json=DEFAULT_PACKAGE_JSON,
-        package_lock=DEFAULT_PACKAGE_LOCK,
-        openapi=DEFAULT_OPENAPI,
-        output_root=package,
-    )
-    return package
-
-
 @pytest.fixture(scope="session", autouse=True)
 def _checkout_src_on_subprocess_pythonpath():
     """Put this checkout's src first for tools spawned by tests.
@@ -196,7 +167,7 @@ def reference_ready_app(tmp_path, monkeypatch):
         "ENCODE_PIPELINE_REFERENCE_PROFILE_CONFIG",
         str(private_config),
     )
-    app = create_app(enable_peri=True)
+    app = create_app()
     summary = app.state.reference_profile_service.register(
         safe_key="grch38-test",
         display_name="GRCh38 tiny",

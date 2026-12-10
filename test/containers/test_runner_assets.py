@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import sys
 
@@ -17,7 +16,6 @@ DOCKERFILE = PROJECT_ROOT / "containers" / "Dockerfile.runner"
 APPTAINER_DEFINITION = PROJECT_ROOT / "containers" / "Apptainer.runner.def"
 CONTAINER_README = PROJECT_ROOT / "containers" / "README.md"
 USAGE_DOCUMENT = PROJECT_ROOT / "docs" / "container-usage.md"
-SMOKE_SCRIPT = PROJECT_ROOT / "scripts" / "smoke_container_runner.sh"
 ENVIRONMENT_ROOT = PROJECT_ROOT / "workflow" / "envs"
 CONDA_GUARD = PROJECT_ROOT / "containers" / "conda-locked"
 SNAKEMAKE_GUARD = PROJECT_ROOT / "containers" / "snakemake-locked"
@@ -485,26 +483,6 @@ def test_container_usage_documents_mount_and_cache_requirements() -> None:
         assert required in documentation
 
 
-def test_smoke_script_is_fail_closed_and_uses_an_ephemeral_workspace() -> None:
-    script = _read(SMOKE_SCRIPT)
-
-    assert SMOKE_SCRIPT.stat().st_mode & stat.S_IXUSR
-    subprocess.run(["bash", "-n", SMOKE_SCRIPT], check=True)
-    assert "set -euo pipefail" in script
-    assert 'MODE="${1:-}"' in script
-    assert 'MODE" != "docker"' in script
-    assert 'MODE" != "singularity"' in script
-    assert "mktemp -d /tmp/" in script
-    assert "trap 'rm -rf \"$SMOKE_DIR\"' EXIT" in script
-    assert "samples.tsv" in script
-    assert "awk" in script
-    assert not re.search(
-        r"\b(?:curl|wget|prefetch|fastq-dump|docker build|singularity build)\b",
-        script,
-        re.IGNORECASE,
-    )
-
-
 def test_container_artifacts_stay_out_of_git_and_build_context() -> None:
     tracked = subprocess.run(
         ["git", "ls-files", "-z"],
@@ -516,7 +494,6 @@ def test_container_artifacts_stay_out_of_git_and_build_context() -> None:
     dockerignore = _read(PROJECT_ROOT / ".dockerignore").splitlines()
     gitignore = _read(PROJECT_ROOT / ".gitignore").splitlines()
 
-    assert "scripts/smoke_container_runner.sh" in tracked
     assert not [path for path in tracked if path.endswith(IMAGE_SUFFIXES)]
     for pattern in (
         ".git/",
@@ -532,5 +509,5 @@ def test_container_artifacts_stay_out_of_git_and_build_context() -> None:
         "*.tar",
     ):
         assert pattern in dockerignore
-    for pattern in ("*.sif", "*.tar", "!scripts/smoke_container_runner.sh"):
+    for pattern in ("*.sif", "*.tar"):
         assert pattern in gitignore

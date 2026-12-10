@@ -54,8 +54,8 @@ singularity build helixweave-encode-runner-0.3.0-local.sif \
 ```
 
 Historical local build verification is retained in the
-[Docker smoke report](release-checks/stage35-docker-runner-smoke.md) and
-[SingularityCE smoke report](release-checks/stage36-singularity-runner-smoke.md).
+[Docker smoke report](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/release-checks/stage35-docker-runner-smoke.md) and
+[SingularityCE smoke report](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/release-checks/stage36-singularity-runner-smoke.md).
 
 ## Docker Usage
 
@@ -190,33 +190,3 @@ The container's working directory is `/workspace`. Ensure:
 The `--conda-prefix` directory must be writable by the container user.
 If using Docker with `-u`, ensure the bind-mounted cache directory is
 writable by your host UID: `chmod 755 /path/to/conda_cache`.
-
-## Smoke Testing
-
-A smoke test script is available at [`scripts/smoke_container_runner.sh`](../scripts/smoke_container_runner.sh).
-It creates a temporary workspace under `/tmp`, copies a test profile,
-creates placeholder FASTQs, and runs a bind-mounted dry-run. Usage:
-
-```bash
-# Docker
-bash scripts/smoke_container_runner.sh \
-  docker helixweave-encode-runner:0.3.0-local
-
-# SingularityCE
-bash scripts/smoke_container_runner.sh \
-  singularity helixweave-encode-runner-0.3.0-local.sif
-```
-
-The script does NOT download public data and does NOT write outputs into
-the repository.
-
-## v0.3.0 release boundary
-
-No Docker, GHCR, Apptainer, Singularity, or other container artifact is part of
-the HelixWeave v0.3.0 release contract. Do not interpret the local
-`0.3.0-local` examples as published tags.
-
-Build the optional ENCODE runner locally from `Dockerfile.runner` or
-`Apptainer.runner.def`. Publishing an application image, this runner image, or
-any Bulk RNA-seq runtime image requires a separate versioning, provenance,
-security, and release decision.

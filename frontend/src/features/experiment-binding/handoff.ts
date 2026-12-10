@@ -14,7 +14,6 @@ const SAMPLE_REVISION_ID = /^smpr_[0-9a-f]{32}$/;
 const REFERENCE_PROFILE_REVISION_ID = /^refpr_[0-9a-f]{32}$/;
 const INPUT_FILE_REVISION_ID = /^inpfr_[0-9a-f]{32}$/;
 const INPUT_USE_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/;
-const EXPERIMENT_REVISION_ID = /^expr_[0-9a-f]{32}$/;
 const MAX_SAMPLE_REVISIONS = 1000;
 const MAX_INPUT_SELECTIONS = 256;
 
@@ -47,25 +46,8 @@ export interface DraftCarryResult {
   notes: readonly string[];
 }
 
-export function sampleRevisionSetsEqual(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
-  if (left.length === 0 || right.length === 0 || left.length !== right.length) {
-    return false;
-  }
-  if (new Set(left).size !== left.length || new Set(right).size !== right.length) {
-    return false;
-  }
-  const rightIds = new Set(right);
-  return left.every((id) => rightIds.has(id));
-}
-
 export function readDraftCarry(source: DraftCarrySource): DraftCarryResult {
-  const notes = [
-    'Opening the validation page does not bind an experiment.',
-    'A previous draft validation result is not an experiment binding.',
-  ];
+  const notes: string[] = [];
   if (source.workflowSamplesPresent) {
     notes.push(
       'The workflow sample plan stays on the saved draft. This page submits the sample revision ids.',
@@ -144,25 +126,6 @@ export function readCarriedHandoff(
       ? candidate.notes.filter((note): note is string => typeof note === 'string')
       : checked.handoff.notes,
   };
-}
-
-export function readExperimentBinding(value: unknown):
-  | { status: 'unresolved' }
-  | { status: 'experiment_snapshot'; experimentRevisionId: string }
-  | null {
-  if (!isPlainObject(value)) return null;
-  if (value.status === 'unresolved') return { status: 'unresolved' };
-  if (
-    value.status === 'experiment_snapshot' &&
-    typeof value.experiment_revision_id === 'string' &&
-    EXPERIMENT_REVISION_ID.test(value.experiment_revision_id)
-  ) {
-    return {
-      status: 'experiment_snapshot',
-      experimentRevisionId: value.experiment_revision_id,
-    };
-  }
-  return null;
 }
 
 function readObject(value: unknown): ValidationRequestConfig | null {

@@ -21,7 +21,6 @@ if TYPE_CHECKING:
         AccountAdministrationService,
         AuthenticationService,
     )
-    from encode_pipeline.services.agent import AgentService
     from encode_pipeline.services.artifact_downloads import ArtifactDownloadService
     from encode_pipeline.services.artifact_publications import (
         ArtifactPublicationQueryService,
@@ -64,11 +63,6 @@ async def get_validated_run_creation_service(
 ) -> "ValidatedRunCreationService":
     """Return snapshot-only run creation orchestration."""
     return request.app.state.validated_run_creation_service
-
-
-async def get_agent_service(request: Request) -> "AgentService":
-    """Return the app agent service."""
-    return request.app.state.agent_service
 
 
 async def get_run_service(request: Request) -> "RunService":

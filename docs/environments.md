@@ -64,14 +64,14 @@ conda create -n chipseq --file workflow/envs/chipseq.lock
 
 3. Commit both the `.yml` and the `.lock`.
 
-The CI `lock-check` workflow fails if a YAML is modified without a matching
-`.lock` file.
+Review the YAML and lockfile diffs together and install the regenerated lock
+in a fresh environment to verify the selected builds locally.
 
 | File | Used for |
 |------|----------|
 | `workflow/envs/runner.yml` | First install and local workflow entry point; lockfile is `runner.lock` |
-| `workflow/envs/ci-fast.yml` | GitHub Actions Python tests, coverage, API runtime, and browser backend; lockfile is `ci-fast.lock` |
-| `workflow/envs/ci-lint.yml` | GitHub Actions Ruff, snakefmt, and Snakemake lint tools; lockfile is `ci-lint.lock` |
+| `workflow/envs/ci-fast.yml` | Checkout-specific Python test environment; lockfile is `ci-fast.lock` |
+| `workflow/envs/ci-lint.yml` | Local Ruff, snakefmt, and Snakemake lint tools; lockfile is `ci-lint.lock` |
 | `workflow/envs/chipseq.yml` | Core runtime for tiny real-execution harness; lockfile is `chipseq.lock` |
 | `workflow/envs/fastqc.yml` | FastQC with pinned OpenJDK 17 |
 | `workflow/envs/trim.yml` | Trim Galore and cutadapt |
@@ -157,46 +157,48 @@ Remove project-local Snakemake rule environments:
 rm -rf .snakemake/conda
 ```
 
-## Tiny Real Execution
+## Local scientific verification
 
-The tiny scientific real-execution harness intentionally uses the core
-`chipseq` runtime instead of creating all rule-specific environments:
+From the repository root, create a Python environment for this checkout and
+install the source tree into it. This command exercises the ENCODE DAG and
+selected Hi-TrAC and Bulk RNA-seq contracts.
 
 ```bash
-micromamba create -n chipseq --file workflow/envs/chipseq.lock
-micromamba activate chipseq
-python3 -m pytest -m real_execution \
-  test/real_execution -v
+micromamba create -n helixweave-checkout --file workflow/envs/ci-fast.lock
+micromamba activate helixweave-checkout
+python -m pip install --no-deps --no-build-isolation -e .
+python -I -S scripts/checkout_bootstrap.py --repository-root . pytest \
+  test/test_dag_snapshots.py test/adapters/test_hitrac_pairs.py \
+  test/adapters/test_bulk_rnaseq_results_contract.py
 ```
 
-This tier covers focused samtools contracts plus real preprocessing and signal
-generation on synthetic data. The `chipseq` environment includes pytest and the
-core tools. For the staged FastQC report check, set `MULTIQC` to the executable
-installed from `workflow/envs/multiqc.lock`.
+Use the same checkout launcher for real-tool tests once the runtime for the
+selected workflow is ready.
 
-## CI Behavior
+| Workflow | Local prerequisites | Arguments after `--repository-root . pytest` |
+| --- | --- | --- |
+| ENCODE | Put the tools from `chipseq.lock` and the rule-specific environments on the tool search path. Set `MULTIQC` to the executable from `multiqc.lock` for the staged FastQC check. | `-m real_execution test/real_execution` |
+| Hi-TrAC | Supply `HELIXWEAVE_HITRAC_RUNTIME_BINDING`, `HELIXWEAVE_HITRAC_REFERENCE_BINDING`, `HELIXWEAVE_HITRAC_REFERENCE_SHA256`, and `HELIXWEAVE_HITRAC_TINY_INPUTS`. See the [Hi-TrAC contract](development/hitrac-preprocess-contract.md). | `-m real_execution test/hitrac_qualification` |
+| Bulk RNA-seq | Prepare the pinned offline nf-core/rnaseq 3.26.0 runtime and tiny fixture manifest. Set `HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION=1` and the runtime, fixture, Redis and managed Docker settings required by the [real-execution harness](../test/bulk_rnaseq_real_execution/support.py). | `-m bulk_rnaseq_real_execution test/bulk_rnaseq_real_execution` |
 
-GitHub Actions keeps deterministic and real execution separate:
+For G2 data sets, native comparisons and acceptance thresholds, see the
+[scientific qualification guide](development/real-execution-harness.md).
 
-- `fast-checks` uses `workflow/envs/ci-fast.lock`. Pull requests run one fast
-  unit/contract/validator/DAG-smoke pytest selection as two deterministic
-  path-hash shards combined into one coverage artifact. Pushes to `main`,
-  manual dispatches, nightly schedules, and releases run one complete
-  deterministic selection in the same sharded form and environment.
-- `platform-real-execution` uses `workflow/envs/ci-fast.lock` plus a real Redis
-  service for Redis/RQ, SIGALRM, cancellation, and tiny Snakemake contracts.
-- `real-execution` uses `workflow/envs/chipseq.lock` for the complete
-  `test/real_execution` scientific tier.
-- `container-smoke` builds the runner image and exercises `profiles/default`.
-- `lint` uses `workflow/envs/ci-lint.lock` without installing the project or
-  resolving tools from a live package index.
+## Pull request checks on `refactor/go-core`
 
-The three real jobs run only on manual dispatch, nightly schedule, or published
-release, and are not recommended required PR checks. Their pytest entry points
-are fail-closed and require zero skips and zero xfails in CI.
+The [Go CI workflow](../.github/workflows/go-ci.yml) runs for pull requests
+targeting this branch and for pushes to it. Its `go-core-gate` requires all
+eight prerequisite jobs to succeed.
 
-Full rule-specific environments are primarily for real user runs with
-`--use-conda`.
+- `docs` checks workflow syntax, Markdown links, the proposed Git diff, Go
+  line-count policy, and the CI policy tests.
+- `contracts` verifies the tracked API contract and generated code.
+- `go-frontend` installs the npm lockfile, typechecks, runs Vitest, and checks
+  the build, licenses, notices, viewer isolation, and bundle size.
+- `go-static`, `go-quality`, and `go-race` run their Go build and test steps
+  once the root Go module exists.
+- `pack-and-fault-pr` and `browser` check which implementation is present and
+  exercise the corresponding Pack, fault, and browser scenarios as they land.
 
 ## Troubleshooting
 

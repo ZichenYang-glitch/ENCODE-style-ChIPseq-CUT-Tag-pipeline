@@ -87,7 +87,7 @@ class ArtifactAdapter:
             self.identity_digest
             or sha256(
                 (
-                    self.identity_root / "docs/architecture/artifact-inventory.yaml"
+                    self.identity_root / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
                 ).read_bytes()
             ).hexdigest()
         )
@@ -142,7 +142,7 @@ def _assert_failure_context(event, reason_code: str) -> None:
 def _project(root: Path) -> Path:
     files = {
         "pyproject.toml": "[project]\nname='fake'\n",
-        "docs/architecture/artifact-inventory.yaml": "artifacts: []\n",
+        "src/encode_pipeline/artifacts/artifact-inventory.yaml": "artifacts: []\n",
         "src/encode_pipeline/runtime.py": "VALUE = 1\n",
         "workflow/Snakefile": "rule all:\n    input: []\n",
         "profiles/default/config.yaml": "cores: 1\n",
@@ -529,7 +529,7 @@ def test_unsupported_capability_fails_without_adapter_call(tmp_path):
 def test_build_identity_drift_fails_before_adapter_call(tmp_path):
     adapter = ArtifactAdapter()
     service, run_service, _workspace, provider = _service(tmp_path, adapter)
-    (provider.project_root / "docs/architecture/artifact-inventory.yaml").write_text(
+    (provider.project_root / "src/encode_pipeline/artifacts/artifact-inventory.yaml").write_text(
         "artifacts:\n- changed\n",
         encoding="utf-8",
     )

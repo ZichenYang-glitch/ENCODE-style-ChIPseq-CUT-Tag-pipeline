@@ -32,31 +32,6 @@
 - PR-5 不改行为、测试、依赖或身份，不重建 manifest/qualification，不运行 Bulk Gate。
   PR-3、PR-4 和 G0 的 Gate 欠验分别保留；本台账不能补足任何一项欠验。
 
-## 本地接线与命令约定
-
-基类 [adapter.py:70](../../src/encode_pipeline/adapters/bulk_rnaseq/adapter.py#L70) 的 `BulkRnaSeqWorkflowAdapter`
-承担校验、规划及命令相关委托；其 [extract_artifacts:254](../../src/encode_pipeline/adapters/bulk_rnaseq/adapter.py#L254)
-返回 unsupported，不提供这里描述的结果提取能力。
-结果子类 [adapter.py:275](../../src/encode_pipeline/adapters/bulk_rnaseq/adapter.py#L275) 的 `BulkRnaSeqResultsWorkflowAdapter`
-提供产物发现及 QC 提取：[extract_artifacts:293](../../src/encode_pipeline/adapters/bulk_rnaseq/adapter.py#L293)
-委托 [artifacts.py:269](../../src/encode_pipeline/adapters/bulk_rnaseq/artifacts.py#L269) 的 `discover_bulk_rnaseq_artifacts`，
-[extract_qc_metrics:305](../../src/encode_pipeline/adapters/bulk_rnaseq/adapter.py#L305)
-委托 [qc.py:163](../../src/encode_pipeline/adapters/bulk_rnaseq/qc.py#L163) 的 `extract_bulk_rnaseq_qc_metrics`。
-后者按封闭的 `BULK_RNASEQ_QC_SOURCE_TYPES` 分派，而不是任意解析报告目录。
-机器表的公开下载审计与数字 QC 提取是两个消费者；表被允许发布，不代表每个字段都成为平台 QC 指标。
-
-下列升级命令中的“目标”接在这一公共前缀后执行；每次使用新临时目录：
-
-```bash
-CHECK_DIR=$(mktemp -d /tmp/helix-upstream-check.XXXXXX)
-TMPDIR="$CHECK_DIR" XDG_CACHE_HOME="$CHECK_DIR/cache" PYTHONDONTWRITEBYTECODE=1 \
-  ./.local/envs/ci-fast/bin/python -I -S scripts/checkout_bootstrap.py \
-  --repository-root . pytest <目标及可选 -k 表达式> -q --basetemp "$CHECK_DIR/pytest"
-```
-
-这是升级时的核对说明，不授权安装工具或运行真实工作流；真实工具测试另需按
-[real-execution harness](real-execution-harness.md) 准备锁定工具，并重新检查 fixture、配置加载和写入位置。
-
 ## UC-01 — bulk MultiQC 样本清洗、替换与 mate 所有权
 
 **上游**：NF + MultiQC 1.33。[NF replacement/grouping 接线][NF-multiqc]、
@@ -430,64 +405,3 @@ General Stats 列名也分阶段。这里的消费者是报告生成，不是 bu
 | STAR_ALIGN | `community.wave.seqera.io/library/htslib_samtools_star_gawk:ae438e9a604351a4` |
 | SUBREAD_FEATURECOUNTS | `quay.io/biocontainers/subread:2.0.6--he4a0461_2` |
 | TRIMGALORE | `community.wave.seqera.io/library/trim-galore:2.1.0--27e6376b8f6c1872` |
-
-## 交付与返修证据、剩余边界
-
-初次交付证据根目录：`/tmp/helix-pr5-ledger-si4g0_12/`，保留原样。
-`logs/upstream-fetch*.json` 保存 URL、HTTP 结果、大小和 SHA-256；上游文件只保存于该目录。
-官方链接核对不等于工具执行；初始受限网络失败和 Subread 404 也留有记录。
-`logs/source-identity-check.json` 记录 NF 下载件与 source manifest、vendored schema、
-MultiQC 1.33 三份清洗/分组源码、RSeQC 源码发行包及 13 个容器坐标的核对结果。
-`selected-tests.json` / `logs/targeted-contracts-command.json` 精确记录初次交付实际选择的 23 个测试函数，
-展开 **51 passed / 0 failed / 0 skipped**。根 fixture 与所选 helper 已检查；访问审计没有保护文件、数据库或网络访问。
-所选测试只消费合成数据或固定契约资源，没有调用 runtime fixture、真实工作流或邮件。
-
-独立审核证据：`/tmp/helix-pr5-review-6b0n09oq/`；文档返修证据：
-`/tmp/helix-pr5-doc-revision-3e8r8g68/`。返修纠正结果子类归属，并记录 UC-06 的当前 fastp 兼容差异；
-撤回原交付报告中“没有确认需要新增修复条目的生产问题”的笼统结论。
-是否及如何纳入既定修复单元待用户裁决，不据此新增 PR 或插队。本次返修仅文档检查，未运行行为测试。
-
-尚未核实：部署 OCI digest、实际 worker/本机工具版本；Subread 2.0.6 底层实现；NF CSI utility 本轮未重核；
-真实 MultiQC 多 library/完整 HTML 和新版本兼容性。没有因这些边界擅自新增修复项；科学政策与 PR 队列不变。
-本轮只核对上述实际消费者，不承诺覆盖所有上游工具，也不把测试存在写成对全部假设的证明。
-
-[NF-schema]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/nextflow_schema.json
-[NF-samples]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/assets/schema_input.json
-[NF-config]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/nextflow.config
-[NF-main]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/workflows/rnaseq/main.nf
-[NF-multiqc]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/subworkflows/local/multiqc_rnaseq/main.nf
-[NF-multiqc-config]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/workflows/rnaseq/assets/multiqc/multiqc_config.yml
-[NF-fastqc]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/fastqc/main.nf
-[NF-fastp]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/fastp/main.nf
-[NF-trimgalore]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/trimgalore/main.nf
-[NF-trim-config]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/modules/trimgalore.config
-[NF-preprocess]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/subworkflows/nf-core/fastq_qc_trim_filter_setstrandedness/main.nf
-[NF-fastp-workflow]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/subworkflows/nf-core/fastq_fastqc_umitools_fastp/main.nf
-[NF-trimgalore-workflow]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/subworkflows/nf-core/fastq_fastqc_umitools_trimgalore/main.nf
-[NF-star-workflow]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/subworkflows/local/align_star/main.nf
-[NF-star]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/star/align/main.nf
-[NF-salmon]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/salmon/quant/main.nf
-[NF-featurecounts]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/subread/featurecounts/main.nf
-[NF-featurecounts-config]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/modules/featurecounts.config
-[NF-picard]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/picard/markduplicates/main.nf
-[NF-bamstat]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/bamstat/main.nf
-[NF-infer]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/inferexperiment/main.nf
-[NF-distribution]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/readdistribution/main.nf
-[NF-tin]: https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf
-[MQ-base]: https://github.com/MultiQC/MultiQC/blob/5953b5417ccb70bf4a2309562d43015fced8b585/multiqc/base_module.py
-[MQ-defaults]: https://github.com/MultiQC/MultiQC/blob/5953b5417ccb70bf4a2309562d43015fced8b585/multiqc/config_defaults.yaml
-[MQ-table]: https://github.com/MultiQC/MultiQC/blob/5953b5417ccb70bf4a2309562d43015fced8b585/multiqc/plots/table_object.py
-[MQ-cutadapt]: https://github.com/MultiQC/MultiQC/blob/5953b5417ccb70bf4a2309562d43015fced8b585/multiqc/modules/cutadapt/cutadapt.py
-[MQ-picard]: https://github.com/MultiQC/MultiQC/blob/5953b5417ccb70bf4a2309562d43015fced8b585/multiqc/modules/picard/MarkDuplicates.py
-[MQ135-base]: https://github.com/MultiQC/MultiQC/blob/87e504bb77e3d94687dd980638724b7ef8e1e92f/multiqc/base_module.py
-[MQ135-defaults]: https://github.com/MultiQC/MultiQC/blob/87e504bb77e3d94687dd980638724b7ef8e1e92f/multiqc/config_defaults.yaml
-[MQ135-fastqc]: https://github.com/MultiQC/MultiQC/blob/87e504bb77e3d94687dd980638724b7ef8e1e92f/multiqc/modules/fastqc/fastqc.py
-[FQC-basic]: https://github.com/s-andrews/FastQC/blob/v0.12.1/uk/ac/babraham/FastQC/Modules/BasicStats.java
-[TG-report]: https://github.com/FelixKrueger/TrimGalore/blob/3f6be57a7da52b0b91a2641c6121bff6e34eb6a4/src/report.rs
-[TG-main]: https://github.com/FelixKrueger/TrimGalore/blob/3f6be57a7da52b0b91a2641c6121bff6e34eb6a4/src/main.rs
-[FASTP-json]: https://github.com/OpenGene/fastp/blob/v1.0.1/src/jsonreporter.cpp
-[STAR-stats]: https://github.com/alexdobin/STAR/blob/2.7.11b/source/Stats.cpp
-[STAR-read]: https://github.com/alexdobin/STAR/blob/2.7.11b/source/ReadAlign_oneRead.cpp
-[SALMON-writer]: https://github.com/COMBINE-lab/salmon/blob/v1.10.3/src/GZipWriter.cpp
-[PICARD-metrics]: https://github.com/broadinstitute/picard/blob/3.4.0/src/main/java/picard/sam/DuplicationMetrics.java
-[RSEQC-source]: https://files.pythonhosted.org/packages/f8/04/f32be86c3e14fa77b0dae3a9cdea9e5795642960ade79e3d463664101a4d/rseqc-5.0.4.tar.gz

@@ -155,9 +155,7 @@ def _write_checkout(repository: Path, product_marker: Path) -> None:
     )
     scripts = repository / "scripts"
     for name in (
-        "export_openapi.py",
         "validate_samples.py",
-        "run_local_platform.py",
     ):
         (scripts / name).write_text(target_body, encoding="utf-8")
 
@@ -298,9 +296,9 @@ def _write_executable_pth_attack(case: _CheckoutCase, stale: Path) -> Path:
 @pytest.mark.parametrize(
     ("subcommand", "arguments", "attack_kind"),
     (
-        ("openapi", ("--output", "openapi.json"), "sitecustomize"),
+        ("validate", ("--config", "config.yaml"), "sitecustomize"),
         ("validate", ("--config", "config/config.yaml"), "executable-pth"),
-        ("local-platform", ("doctor",), "executable-pth"),
+        ("validate", ("--help",), "executable-pth"),
     ),
 )
 def test_product_commands_reject_startup_hooks_before_any_import_or_effect(
@@ -481,7 +479,7 @@ def test_startup_failure_does_not_disclose_private_paths(
     )
     attack = _write_executable_pth_attack(case, stale)
 
-    result = _run_bootstrap(case, "openapi", "--output", "openapi.json")
+    result = _run_bootstrap(case, "validate", "--config", "openapi.json")
 
     _assert_safe_failure(result, case, stale, attack)
 
@@ -522,9 +520,7 @@ def test_verify_checkout_is_read_only_and_repeatable(tmp_path: Path) -> None:
         ("verify-checkout", 0),
         ("installed-artifact", 0),
         ("pytest", 31),
-        ("openapi", 37),
         ("validate", 37),
-        ("local-platform", 37),
     ),
 )
 def test_bootstrap_main_dispatches_only_fixed_audited_commands(
@@ -588,7 +584,7 @@ def test_bootstrap_main_dispatches_only_fixed_audited_commands(
     if command == "pytest":
         assert ("plugins", ("payload",)) in calls
         assert ("pytest", (REPOSITORY_ROOT, "payload")) in calls
-    elif command in {"openapi", "validate", "local-platform"}:
+    elif command in {"validate"}:
         assert any(call[0].endswith(".py") for call in calls)
 
 
@@ -715,8 +711,8 @@ def test_bootstrap_parser_preserves_payload_arguments(
             str(BOOTSTRAP_SCRIPT),
             "--repository-root",
             str(REPOSITORY_ROOT),
-            "openapi",
-            "--output",
+            "validate",
+            "--config",
             "schema.json",
         ],
     )
@@ -724,8 +720,8 @@ def test_bootstrap_parser_preserves_payload_arguments(
     arguments, payload = BOOTSTRAP._parse_arguments()
 
     assert arguments.repository_root == REPOSITORY_ROOT
-    assert arguments.command == "openapi"
-    assert payload == ["--output", "schema.json"]
+    assert arguments.command == "validate"
+    assert payload == ["--config", "schema.json"]
 
 
 def test_bootstrap_rejects_an_unloadable_guard(

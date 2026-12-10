@@ -26,7 +26,7 @@ from encode_pipeline.artifacts import (
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INVENTORY_PATH = REPO_ROOT / "docs" / "architecture" / "artifact-inventory.yaml"
+INVENTORY_PATH = REPO_ROOT / "src" / "encode_pipeline" / "artifacts" / "artifact-inventory.yaml"
 MANIFEST_SCRIPT = REPO_ROOT / "scripts" / "make_manifest.py"
 
 

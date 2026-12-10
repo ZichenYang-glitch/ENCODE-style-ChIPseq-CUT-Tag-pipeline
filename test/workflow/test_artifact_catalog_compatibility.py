@@ -8,7 +8,7 @@ from workflow.lib import artifact as workflow_artifacts
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INVENTORY = REPO_ROOT / "docs" / "architecture" / "artifact-inventory.yaml"
+INVENTORY = REPO_ROOT / "src" / "encode_pipeline" / "artifacts" / "artifact-inventory.yaml"
 WORKFLOW_EXPORTS = {
     "Artifact",
     "VALID_ASSAY_GATES",

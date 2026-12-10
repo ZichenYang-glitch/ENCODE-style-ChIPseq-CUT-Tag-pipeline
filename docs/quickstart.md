@@ -4,17 +4,12 @@ This guide covers only the bundled ENCODE-style ChIP-seq, CUT&Tag, ATAC-seq,
 and MNase-seq Snakemake workflow. It walks through configuring scientific
 inputs and running that workflow directly.
 
-For the HelixWeave product stack, both workflow cards, runtime doctor, browser
-authoring, durable lifecycle, artifacts, and QC, use the
-[local trial checklist](local-trial-checklist.md). Bulk RNA-seq has a separate,
-optional nf-core/rnaseq 3.26.0 runtime binding described in the
-[local runtime guide](development/local-platform-runtime.md); this ENCODE
-scientific quick start does not provision or execute it.
+The [Pack specification](architecture/workflow-pack-and-hook-v1-spec.md) describes the Go integration. The [Bulk RNA-seq contract](architecture/bulk-rnaseq-adapter-decision.md) describes the pinned Nextflow runtime.
 
 ## 1. Install
 
 ```bash
-git clone https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline.git
+git clone --branch refactor/go-core https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline.git
 cd ENCODE-style-ChIPseq-CUT-Tag-pipeline
 micromamba create -n chipseq-runner --file workflow/envs/runner.lock
 micromamba activate chipseq-runner
@@ -63,10 +58,10 @@ Bowtie2 indexes, FASTA `.fai`/`.dict`, chrom sizes, blacklists, and annotations.
 
 ## 4. Validate
 
-Always validate your config and sample sheet before running:
+Loading the Snakefile validates your config and sample sheet before listing the available rules.
 
 ```bash
-python3 scripts/validate_samples.py --config config/config.yaml
+snakemake -s workflow/Snakefile --configfile config/config.yaml --list-rules
 ```
 
 A non-zero exit code means something is wrong — fix the reported issues
@@ -105,7 +100,7 @@ The repository ships with contract and synthetic-data test selections that do
 not need real FASTQs. Pytest selections require a development test environment
 rather than the minimal `chipseq-runner`, and the real tiers add the
 prerequisites shown below. See the
-[development harness](development/harness.md) before running them.
+[scientific qualification guide](development/real-execution-harness.md) before running them.
 
 ```bash
 # Config and sample validation contracts
@@ -116,11 +111,6 @@ python3 -m pytest test/config/test_validation.py \
 # Requires snakemake on PATH.
 python3 -m pytest test/workflow/test_smoke_profiles.py -v
 
-# Real platform execution — Redis/RQ, cancellation, and tiny Snakemake
-# Requires Redis plus the locked ci-fast environment.
-ENCODE_PIPELINE_TEST_REDIS_URL=redis://127.0.0.1:6379/15 \
-  python3 -m pytest -m platform_real_execution test/workers -ra -v
-
 # Real execution — focused tool contracts plus a synthetic end-to-end run
 # Requires the core chipseq Conda environment.
 python3 -m pytest -m real_execution \
@@ -129,7 +119,7 @@ python3 -m pytest -m real_execution \
 
 All temporary output lands under pytest-managed temporary directories. Missing
 external services or tools can be explicit skips during opt-in local
-development and are failures in the corresponding fail-closed CI real tier.
+development and must be recorded as unverified in qualification reports.
 
 The validation contracts and smoke profiles are fast and check config parsing
 and DAG connectivity. The tiny execution test runs real tools (Bowtie2, samtools,

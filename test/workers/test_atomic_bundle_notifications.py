@@ -74,7 +74,7 @@ def harness(tmp_path, repository):
         registry = WorkflowRegistry([adapter])
         runs = RunService(registry, id_factory=lambda: "run-1", repository=repository)
         project = tmp_path / "project"
-        inventory = project / "docs/architecture/artifact-inventory.yaml"
+        inventory = project / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
         inventory.parent.mkdir(parents=True)
         inventory.write_bytes(b"artifacts: []\n")
         adapter.identity_root = project

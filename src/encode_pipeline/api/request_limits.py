@@ -134,7 +134,6 @@ class AuthoringRequestLimitMiddleware:
         await response(scope, receive, send)
 
 
-_AGENT_AUTHORING_PATH = re.compile(r"^/api/v1/agent/authoring-sessions(?:/.*)?$")
 _PUBLIC_DRAFT_PATH = re.compile(
     r"^/api/v1/agent/authoring-sessions(?:/[^/]+/(?:draft|validate|proposals/[^/]+/(?:adopt|reject)))?/?$"
 )
@@ -149,7 +148,6 @@ class AgentAuthoringRequestLimitMiddleware:
         self,
         app: ASGIApp,
         *,
-        enable_peri: bool,
         max_request_bytes: int = MAX_AGENT_AUTHORING_REQUEST_BYTES,
     ) -> None:
         if (
@@ -160,7 +158,6 @@ class AgentAuthoringRequestLimitMiddleware:
             raise ValueError("max_request_bytes must be a positive integer")
         self._app = app
         self._max_request_bytes = max_request_bytes
-        self._path = _AGENT_AUTHORING_PATH if enable_peri else _PUBLIC_DRAFT_PATH
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if not self._matches(scope):
@@ -203,7 +200,7 @@ class AgentAuthoringRequestLimitMiddleware:
         return (
             scope.get("type") == "http"
             and scope.get("method") in _AGENT_AUTHORING_METHODS
-            and self._path.fullmatch(str(scope.get("path", ""))) is not None
+            and _PUBLIC_DRAFT_PATH.fullmatch(str(scope.get("path", ""))) is not None
         )
 
     async def _reject(self, scope: Scope, receive: Receive, send: Send) -> None:

@@ -69,13 +69,13 @@ def _collect_route_endpoints(routes, prefix: str = "") -> list[tuple[str, object
 
 
 def test_expected_routes_are_registered() -> None:
-    app = create_app(enable_peri=True)
+    app = create_app()
     seed_test_authentication(app)
     paths = {path.rstrip("/") for path in _collect_route_paths(app.routes)}
     assert "/api/v1/workflows" in paths
     assert "/api/v1/workflows/{workflow_id}/schema" in paths
     assert "/api/v1/workflows/{workflow_id}/validate" in paths
-    assert "/api/v1/workflows/{workflow_id}/agent/chat" in paths
+    assert "/api/v1/workflows/{workflow_id}/agent/chat" not in paths
     assert "/api/v1/workflows/{workflow_id}/runs" in paths
     assert "/api/v1/runs/{run_id}" in paths
     assert "/api/v1/runs/{run_id}/events" in paths
@@ -99,7 +99,6 @@ def test_api_dependencies_are_async_to_avoid_testclient_threadpool_hang() -> Non
     dependency_names = [
         "get_registry",
         "get_validation_service",
-        "get_agent_service",
         "get_run_service",
         "get_artifact_download_service",
         "get_artifact_publication_service",
@@ -224,7 +223,7 @@ def test_create_app_keeps_bulk_authoring_when_configured_docker_is_unavailable(
 
 
 def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
-    app = create_app(enable_peri=True)
+    app = create_app()
     seed_test_authentication(app)
     route_handlers = [
         (path.rstrip("/"), endpoint)
@@ -232,31 +231,8 @@ def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
         if path.startswith("/api/v1/")
     ]
 
-    # Preview checks the SQLite connection and target. Confirm also writes via
-    # the synchronous run services.
-    peri_run_action_paths = {
-        "/api/v1/agent/authoring-sessions/{sid}/run-actions/preview",
-        "/api/v1/agent/authoring-sessions/{sid}/run-actions/confirm",
-    }
-    # Archive metadata reads SQLite. The data and index handlers also verify
-    # files on disk for both GET and HEAD.
-    archive_list = (
-        "/api/v1/catalog/projects/{project_id}/experiments/{experiment_id}"
-        "/archived-tracks"
-    )
-    archive_version = archive_list + "/{archive_version_id}"
-    archive_paths = {
-        archive_list,
-        archive_version,
-        f"{archive_version}/content",
-        f"{archive_version}/content.tbi",
-    }
-    registered_paths = {path for path, _ in route_handlers}
-    assert (peri_run_action_paths | archive_paths) <= registered_paths
     for path, endpoint in route_handlers:
         if path in {
-            *peri_run_action_paths,
-            *archive_paths,
             "/api/v1/workflows",
             "/api/v1/workflows/{workflow_id}",
             "/api/v1/workflows/{workflow_id}/reference-profiles",
@@ -288,14 +264,9 @@ def test_only_explicit_blocking_routes_use_fastapi_threadpool() -> None:
             "/api/v1/agent/authoring-sessions/{sid}",
             "/api/v1/agent/authoring-sessions/{sid}/receipts",
             "/api/v1/agent/authoring-sessions/{sid}/draft",
-            "/api/v1/agent/authoring-sessions/{sid}/connection",
-            "/api/v1/agent/authoring-sessions/{sid}/turns",
-            "/api/v1/agent/authoring-sessions/{sid}/turns/{turn_id}",
             "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/adopt",
             "/api/v1/agent/authoring-sessions/{sid}/proposals/{proposal_id}/reject",
             "/api/v1/agent/authoring-sessions/{sid}/validate",
-            # Blocking catalog, run, publication, and QC reads, same as artifact detail.
-            "/api/v1/agent/projects/{project_id}/artifact-publications/{run_id}/{artifact_id}/context",
         }:
             assert not inspect.iscoroutinefunction(endpoint), endpoint
         else:
