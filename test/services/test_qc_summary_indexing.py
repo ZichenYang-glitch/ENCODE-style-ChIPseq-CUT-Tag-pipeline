@@ -165,7 +165,7 @@ class NoQcAdapter:
 def _project(root: Path) -> Path:
     files = {
         "pyproject.toml": "[project]\nname='fake'\n",
-        "docs/architecture/artifact-inventory.yaml": "artifacts: []\n",
+        "src/encode_pipeline/artifacts/artifact-inventory.yaml": "artifacts: []\n",
         "src/encode_pipeline/adapters/encode_qc.py": "CATALOG = 1\n",
         "workflow/Snakefile": "rule all:\n    input: []\n",
         "profiles/default/config.yaml": "cores: 1\n",

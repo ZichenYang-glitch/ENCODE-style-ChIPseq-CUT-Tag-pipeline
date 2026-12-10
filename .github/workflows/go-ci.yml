@@ -45,9 +45,6 @@ jobs:
           if [[ "$base" =~ ^0+$ ]]; then base=$(git hash-object -t tree /dev/null); fi
           git diff --check "$base" HEAD
           python3 scripts/ci/check_go_loc.py --base "$base"
-      - name: Check public source inventory during the Python transition
-        if: hashFiles('scripts/audit_public_release_sbom.py') != ''
-        run: '"$RUNNER_TEMP/docs-env/bin/python" scripts/audit_public_release_sbom.py --source-only'
       - name: Exercise CI policies against isolated repositories
         run: '"$RUNNER_TEMP/docs-env/bin/python" -m unittest discover -s scripts/ci -p "test_*.py" -v'
 

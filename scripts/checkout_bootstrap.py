@@ -16,9 +16,7 @@ _COMMANDS = (
     "verify-checkout",
     "installed-artifact",
     "pytest",
-    "openapi",
     "validate",
-    "local-platform",
 )
 
 
@@ -171,12 +169,7 @@ def main() -> int:
     if args.command == "pytest":
         return _run_pytest(repository_root, payload_arguments)
 
-    targets = {
-        "openapi": bootstrap_root / "scripts" / "export_openapi.py",
-        "validate": bootstrap_root / "scripts" / "validate_samples.py",
-        "local-platform": bootstrap_root / "scripts" / "run_local_platform.py",
-    }
-    return _run_script(targets[args.command], payload_arguments)
+    return _run_script(bootstrap_root / "scripts" / "validate_samples.py", payload_arguments)
 
 
 if __name__ == "__main__":

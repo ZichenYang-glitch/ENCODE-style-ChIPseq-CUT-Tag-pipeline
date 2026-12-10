@@ -116,7 +116,7 @@ def test_report_stub_listing_preserves_the_public_cli_contract(tmp_path):
         assert accession in output
         assert f"docs/release-checks/public-data-runs/{queue}.md" in output
     assert (
-        "Template: docs/release-checks/public-data-execution-report-template.md"
+        "Template: https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/release-checks/public-data-execution-report-template.md"
         in output
     )
     assert output.rstrip().endswith("No downloads performed.")

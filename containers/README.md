@@ -99,11 +99,11 @@ mounts, troubleshooting, and the non-publishing boundary.
 ## Build Instructions
 
 Historical Docker build and smoke evidence is retained in
-[`docs/release-checks/stage35-docker-runner-smoke.md`](../docs/release-checks/stage35-docker-runner-smoke.md)
+[`docs/release-checks/stage35-docker-runner-smoke.md`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/release-checks/stage35-docker-runner-smoke.md)
 for review.
 
 Historical SingularityCE build and smoke evidence is retained in
-[`docs/release-checks/stage36-singularity-runner-smoke.md`](../docs/release-checks/stage36-singularity-runner-smoke.md)
+[`docs/release-checks/stage36-singularity-runner-smoke.md`](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/release-checks/stage36-singularity-runner-smoke.md)
 for review.
 
 Build commands (for reference):

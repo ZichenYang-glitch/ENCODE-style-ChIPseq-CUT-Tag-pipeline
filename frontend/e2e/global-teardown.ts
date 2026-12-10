@@ -46,7 +46,7 @@ export default async function globalTeardown() {
   }
   const cleanup = spawnSync(
     'python3',
-    ['../scripts/run_local_platform.py', '--cleanup-service-pids', servicesPath],
+    ['-m', 'encode_pipeline.cli.local_platform', '--cleanup-service-pids', servicesPath],
     { cwd: process.cwd(), encoding: 'utf8', timeout: 15_000 },
   );
   if (cleanup.status !== 0) {

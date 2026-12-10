@@ -8,7 +8,7 @@ from encode_pipeline.artifacts import artifacts_by_id, load_catalog
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INVENTORY_PATH = REPO_ROOT / "docs" / "architecture" / "artifact-inventory.yaml"
+INVENTORY_PATH = REPO_ROOT / "src" / "encode_pipeline" / "artifacts" / "artifact-inventory.yaml"
 PATH_HELPERS = REPO_ROOT / "workflow" / "rules" / "paths.smk"
 
 

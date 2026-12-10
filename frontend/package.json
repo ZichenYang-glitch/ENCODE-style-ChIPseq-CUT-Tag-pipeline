@@ -15,9 +15,8 @@
     "test": "vitest",
     "test:e2e:public": "HELIXWEAVE_ENABLE_PERI=false node scripts/run-playwright-e2e.mjs public-workflow.spec.ts --project=desktop-success",
     "test:e2e": "node scripts/run-playwright-e2e.mjs",
-    "openapi:export": "python3 -I -S ../scripts/checkout_bootstrap.py --repository-root .. openapi --output openapi.json --peri-digest-output openapi.peri.sha256",
     "openapi:generate": "orval && node scripts/clean-generated.js",
-    "openapi:regenerate": "npm run openapi:export && npm run openapi:generate"
+    "openapi:regenerate": "npm run openapi:generate"
   },
   "dependencies": {
     "@codemirror/lang-yaml": "^6.1.3",

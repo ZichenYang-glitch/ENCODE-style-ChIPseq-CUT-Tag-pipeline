@@ -516,4 +516,4 @@ G1 在最小纵向切片取得实测证据，G2 从正式二进制、浏览器�
 
 复制/下载 canonical bundle 的 SHA-256 等于响应摘要；历史代错配和 410 不跳新代；QC 四区与真实表头一致，Ready/Deferred/Unindexable 不错标。Playwright 覆盖 96 样本、410 墓碑、双主题键盘/读屏与状态非颜色单编码，实际测量 WCAG AA 对比度。
 
-生产构建记录每 chunk gzip、dist 总字节和最终 Go 二进制增量：首屏 ≤650 KB、全量 <1.5 MB、CI 硬门禁 3 MB；许可扫描仅允许 MIT/Apache-2.0/ISC/BSD-3-Clause，非商用组件、SSPL 及其他强传染 copyleft 依赖、Windmill 源码/包和在线运行时资产均为零。每次文档或依赖变更还必须运行 `python3 scripts/audit_public_release_sbom.py --source-only`，公开导出审计通过才算门禁闭合。
+生产构建记录每 chunk gzip、dist 总字节和最终 Go 二进制增量：首屏 ≤650 KB、全量 <1.5 MB、CI 硬门禁 3 MB；许可扫描仅允许 MIT/Apache-2.0/ISC/BSD-3-Clause，非商用组件、SSPL 及其他强传染 copyleft 依赖、Windmill 源码/包和在线运行时资产均为零。依赖变更由 Go CI 的许可检查、构建产物 SBOM 与第三方声明门禁核验。

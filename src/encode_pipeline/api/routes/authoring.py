@@ -22,7 +22,6 @@ from encode_pipeline.api.authoring_models import (
     AuthoringSessionListResponse,
     AuthoringSessionResponse,
     AuthoringSessionSummary,
-    AuthoringTurnCreateRequest,
     AuthoringTurnResponse,
     AuthoringValidateRequest,
     AuthoringValidationResponse,
@@ -55,7 +54,6 @@ _INTERNAL_ERROR = {500: {"model": ValidationResponse}}
 
 projects_router = APIRouter(prefix="/projects", tags=["authoring"])
 router = APIRouter(prefix="/agent/authoring-sessions", tags=["authoring"])
-peri_router = APIRouter(prefix="/agent/authoring-sessions", tags=["authoring"])
 
 
 def get_authoring_service(request: Request) -> AuthoringService:
@@ -253,72 +251,6 @@ def save_draft(
             content=body.model_dump(),
         )
     )
-
-
-@peri_router.post(
-    "/{sid}/connection",
-    response_model=AuthoringSessionResponse,
-    operation_id="authoringOpenConnection",
-    responses=_INTERNAL_ERROR,
-)
-def open_connection(
-    sid: str,
-    actor: AuthoringActor = Depends(require_authoring_actor),
-    service: AuthoringService = Depends(get_authoring_service),
-) -> AuthoringSessionResponse:
-    return _session(service.open_connection(actor, sid))
-
-
-@peri_router.delete(
-    "/{sid}/connection",
-    response_model=AuthoringSessionResponse,
-    operation_id="authoringCloseConnection",
-    responses=_INTERNAL_ERROR,
-)
-def close_connection(
-    sid: str,
-    actor: AuthoringActor = Depends(require_authoring_actor),
-    service: AuthoringService = Depends(get_authoring_service),
-) -> AuthoringSessionResponse:
-    return _session(service.close_connection(actor, sid))
-
-
-@peri_router.post(
-    "/{sid}/turns",
-    response_model=AuthoringTurnResponse,
-    operation_id="authoringCreateTurn",
-    responses=_INTERNAL_ERROR,
-)
-def create_turn(
-    sid: str,
-    body: AuthoringTurnCreateRequest,
-    actor: AuthoringActor = Depends(require_authoring_actor),
-    service: AuthoringService = Depends(get_authoring_service),
-) -> AuthoringTurnResponse:
-    return _turn(
-        service.start_turn(
-            actor,
-            sid,
-            client_turn_id=body.client_turn_id,
-            expected_revision=body.expected_revision,
-            question=body.question.model_dump(),
-        )
-    )
-
-
-@peri_router.get(
-    "/{sid}/turns/{turn_id}",
-    response_model=AuthoringTurnResponse,
-    operation_id="authoringGetTurn",
-    responses=_INTERNAL_ERROR,
-)
-def get_turn(
-    sid: str,
-    turn_id: str,
-    actor: AuthoringActor = Depends(require_authoring_actor),
-    service: AuthoringService = Depends(get_authoring_service),
-) -> AuthoringTurnResponse:
-    return _turn(service.get_turn(actor, sid, turn_id))
 
 
 @router.post(

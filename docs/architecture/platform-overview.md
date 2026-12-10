@@ -4,7 +4,7 @@
 
 ## 定位与系统边界
 
-核对冻结 Python 基线中的样本身份、数据来源和历史迁移时，参见当期的[数据基础架构决策](data-foundation-decision.md)。
+核对冻结 Python 基线中的样本身份、数据来源和历史迁移时，参见当期的[数据基础架构决策](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/data-foundation-decision.md)。
 
 HelixWeave 是 **Local-First、Air-Gap-Ready 的上游可信生信批处理控制台**。它把经人工确认的样本和参数变成可追溯的科学 Generation，并通过开放文件与协议连接工作流、录入工具、Agent、查看器、归档和下游生态；它不是下游统计分析套件、跨课题 LIMS 或模型供应商控制台。
 

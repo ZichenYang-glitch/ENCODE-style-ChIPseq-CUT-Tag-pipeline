@@ -168,22 +168,11 @@ go list -deps -json ./...
 golangci-lint run
 ```
 
-For documentation-only changes, run the internal-link/backtick-path checks,
-`python3 scripts/audit_public_release_sbom.py --source-only`, and
-`git diff --check`. Historical Python scientific checks remain valid for the
-frozen pipelines, but passing them is not evidence of Go scientific equivalence.
-Record unexecuted site, cluster, operating-system, or scientific scenarios as
-`unverified`; never convert a skipped check into a pass.
-
-Until the Pre-G1 transition retires the Python CI jobs, use the locked
-checkout environment for the documentation suite and sample validation.
-The last command regenerates the current Python API client when its contract changes.
-
-```bash
-python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest test/docs
-python3 -I -S scripts/checkout_bootstrap.py --repository-root . validate --config config/config.yaml
-npm --prefix frontend run openapi:regenerate
-```
+Run `python3 scripts/ci/check_docs.py` with markdown-it-py installed and
+`git diff --check` for documentation changes. The Go CI workflow also runs
+actionlint and the CI policy tests. For changes to the native comparison
+pipelines, use the [scientific qualification guide](docs/development/real-execution-harness.md)
+and record the executed inputs, modes and outcomes.
 
 ## Team Responsibilities
 

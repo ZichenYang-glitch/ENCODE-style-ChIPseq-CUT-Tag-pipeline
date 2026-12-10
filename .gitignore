@@ -65,9 +65,6 @@ frontend/test-results/
 *.gz
 
 # Shell entry points shipped in a freshly initialized public candidate.
-!docs/archive/scripts/chipseq-legacy.sh
 !integrations/peri-bound/build.sh
-!scripts/chipseq.sh
-!scripts/smoke_container_runner.sh
 deep-research.md
 docs/architecture/implementation-plan.md

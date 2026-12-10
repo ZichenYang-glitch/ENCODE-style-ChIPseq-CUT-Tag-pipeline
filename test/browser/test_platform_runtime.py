@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import runpy
 import signal
 import subprocess
 import sys
@@ -921,103 +920,6 @@ def test_supervisor_refuses_to_start_redis_for_an_unsafe_coordinate(
         supervisor._ensure_redis()
 
     assert not config.runtime_root.exists()
-
-
-def test_compatibility_wrappers_export_the_package_owned_implementations():
-    launcher = runpy.run_path(str(REPOSITORY_ROOT / "scripts/run_local_platform.py"))
-    fixture = runpy.run_path(
-        str(REPOSITORY_ROOT / "scripts/results_visibility_fixture.py")
-    )
-
-    assert launcher["main"] is local_platform.main
-    assert (
-        fixture["prepare_results_visibility_fixture"]
-        is prepare_results_visibility_fixture
-    )
-
-
-def test_compatibility_wrappers_prefer_their_checkout_over_a_stale_package(
-    tmp_path,
-):
-    stale_root = tmp_path / "stale"
-    (stale_root / "encode_pipeline" / "cli").mkdir(parents=True)
-    (stale_root / "encode_pipeline" / "__init__.py").write_text("", encoding="utf-8")
-    (stale_root / "encode_pipeline" / "cli" / "__init__.py").write_text(
-        "",
-        encoding="utf-8",
-    )
-    (stale_root / "encode_pipeline" / "cli" / "local_platform.py").write_text(
-        "def main():\n    return 99\n",
-        encoding="utf-8",
-    )
-    (
-        stale_root / "encode_pipeline" / "cli" / "results_visibility_fixture.py"
-    ).write_text(
-        "prepare_results_visibility_fixture = object()\n",
-        encoding="utf-8",
-    )
-    environment = dict(os.environ)
-    environment["PYTHONPATH"] = str(stale_root)
-
-    launcher = subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            str(REPOSITORY_ROOT / "scripts/run_local_platform.py"),
-            "--help",
-        ],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    fixture = subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            "-c",
-            (
-                "import runpy; "
-                f"ns = runpy.run_path({str(REPOSITORY_ROOT / 'scripts/results_visibility_fixture.py')!r}); "
-                "print(ns['prepare_results_visibility_fixture'].__module__)"
-            ),
-        ],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-
-    assert launcher.returncode == 0, launcher.stderr
-    assert "HelixWeave local stack" in launcher.stdout
-    assert fixture.returncode == 0, fixture.stderr
-    assert fixture.stdout.strip() == ("encode_pipeline.cli.results_visibility_fixture")
-
-    cached_stale = subprocess.run(
-        [
-            sys.executable,
-            "-B",
-            "-c",
-            (
-                "import encode_pipeline.cli.local_platform, runpy; "
-                f"runpy.run_path({str(REPOSITORY_ROOT / 'scripts/run_local_platform.py')!r})"
-            ),
-        ],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-
-    assert cached_stale.returncode != 0
-    assert "[module_search_location_mismatch]" in cached_stale.stderr
-    assert str(stale_root) not in cached_stale.stderr
 
 
 def test_supervisor_run_restores_handlers_and_stops_after_a_clean_signal(

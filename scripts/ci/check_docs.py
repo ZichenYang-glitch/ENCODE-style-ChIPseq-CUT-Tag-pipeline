@@ -19,7 +19,6 @@ ACTIVE = {
     "docs/architecture/omics-intake-bundle-consumption.md",
     "docs/development/real-execution-harness.md",
     "docs/development/upstream-coupling-ledger.md",
-    "docs/development/public-release-m1-spec.md",
     "docs/developer/no-hardcoding.md",
     "docs/developer/add-output-or-assay-checklist.md",
 }

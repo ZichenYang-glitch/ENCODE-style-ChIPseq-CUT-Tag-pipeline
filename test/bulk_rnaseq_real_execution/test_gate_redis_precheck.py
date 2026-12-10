@@ -17,7 +17,6 @@ import tempfile
 import threading
 
 import pytest
-import yaml
 
 from encode_pipeline.workers.rq_queue import create_api_redis_connection
 from encode_pipeline.workers.settings import (
@@ -380,19 +379,6 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _precheck_run() -> str:
-    workflow = yaml.safe_load(
-        (_repo_root() / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    )
-    steps = workflow["jobs"]["bulk-rnaseq-real-execution"]["steps"]
-    step = next(
-        item
-        for item in steps
-        if item.get("name") == "Verify Redis before scientific execution"
-    )
-    return str(step["run"])
-
-
 @contextmanager
 def _gate_process_fixture(redis_url: str | None):
     directory = Path(tempfile.mkdtemp(prefix="hwg", dir="/tmp"))
@@ -428,38 +414,6 @@ def _gate_process_fixture(redis_url: str | None):
 def _hidden(text: str, secret: str) -> bool:
     __tracebackhide__ = True
     return secret not in text
-
-
-def test_precheck_script_hides_coordinate_and_checkout() -> None:
-    checkout = str(_repo_root())
-    cases = (
-        ("unix:", "redis_url must be a valid Redis URL", True),
-        ("unix://", "Redis is unreachable", False),
-    )
-    for prefix, reason, use_environment in cases:
-        with _gate_process_fixture(None) as (root, environment):
-            uri = prefix + str(root / "helixweave-private-redis-marker.sock")
-            if use_environment:
-                environment["ENCODE_PIPELINE_TEST_REDIS_URL"] = uri
-            else:
-                (root / "helixweave-gate-redis-url").write_text(uri, encoding="utf-8")
-                os.chmod(root / "helixweave-gate-redis-url", 0o600)
-            result = subprocess.run(
-                ["/bin/bash", "-e", "-c", _precheck_run()],
-                cwd=checkout,
-                env=environment,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            output = result.stdout + result.stderr
-            assert result.returncode == 1
-            assert reason in output
-            assert _hidden(output, uri)
-            assert _hidden(output, "helixweave-private-redis-marker")
-            assert _hidden(result.stderr, checkout)
-            if not use_environment:
-                assert not (root / "helixweave-gate-redis-url").exists()
 
 
 def test_pytest_and_junit_hide_gate_coordinate() -> None:

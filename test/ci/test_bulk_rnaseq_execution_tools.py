@@ -5,16 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 import scripts.audit_bulk_rnaseq_container_processes as container_audit
-import scripts.generate_bulk_rnaseq_execution_manifest as manifest_generator
 from encode_pipeline.adapters.bulk_rnaseq.upstream import (
     PLATFORM_OWNED_NATIVE_PARAMETERS,
 )
-from encode_pipeline.platform.results import Result
 
 
 def _sha256(content: bytes) -> str:
@@ -268,90 +265,3 @@ def test_container_audit_check_accepts_exact_bytes_and_rejects_drift(
     rejected = capsys.readouterr()
     assert rejected.out == ""
     assert rejected.err == "committed container process audit differs\n"
-
-
-def test_execution_manifest_generator_writes_exact_canonical_bytes(
-    tmp_path,
-    monkeypatch,
-    capsys,
-):
-    qualification_destination = (
-        tmp_path / "src/encode_pipeline/contracts/nfcore_rnaseq/qualification.json"
-    )
-    qualification_destination.parent.mkdir(parents=True)
-    implementation = SimpleNamespace(
-        persistence_contract=SimpleNamespace(
-            contract_version="1.1.0",
-            sha256="d" * 64,
-        )
-    )
-    qualification = {"record_sha256": "e" * 64}
-    qualification_content = (
-        b'{"record_sha256":"' + b"e" * 64 + b'","schema_version":"1.1.0"}\n'
-    )
-
-    def verify_generated(*, package_root):
-        assert package_root == tmp_path / "src/encode_pipeline"
-        return Result.success(implementation)
-
-    monkeypatch.setattr(manifest_generator, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(
-        manifest_generator,
-        "DEFAULT_EXECUTION_QUALIFICATION_FILE",
-        qualification_destination.name,
-    )
-    monkeypatch.setattr(
-        manifest_generator,
-        "_refresh_persistence_projection",
-        lambda: "f" * 64,
-    )
-    monkeypatch.setattr(
-        manifest_generator,
-        "verify_execution_implementation",
-        verify_generated,
-    )
-    monkeypatch.setattr(
-        manifest_generator,
-        "qualification_document",
-        lambda value: qualification if value is implementation else {},
-    )
-    monkeypatch.setattr(
-        manifest_generator,
-        "canonical_qualification_bytes",
-        lambda value: qualification_content if value is qualification else b"",
-    )
-
-    assert manifest_generator.main() == 0
-    first_qualification = qualification_destination.read_bytes()
-    assert manifest_generator.main() == 0
-
-    assert first_qualification == qualification_content
-    assert qualification_destination.read_bytes() == first_qualification
-    output = capsys.readouterr().out.splitlines()
-    expected_output = [
-        "persistence_contract_version=1.1.0",
-        f"persistence_contract_sha256={'d' * 64}",
-        f"schema_projection_sha256={'f' * 64}",
-        f"qualification_sha256={hashlib.sha256(qualification_content).hexdigest()}",
-        f"qualification_record_sha256={'e' * 64}",
-    ]
-    assert output == [*expected_output, *expected_output]
-
-
-def test_generator_reproduces_committed_bulk_qualification(tmp_path, monkeypatch):
-    relative = Path(manifest_generator.EXECUTION_PERSISTENCE_CONTRACT_PATH)
-    source = manifest_generator.PROJECT_ROOT / relative
-    destination = tmp_path / relative
-    destination.parent.mkdir(parents=True)
-    document = json.loads(source.read_bytes())
-    document["schema_projection"]["sha256"] = "0" * 64
-    destination.write_text(json.dumps(document), encoding="utf-8")
-    qualification = manifest_generator.DEFAULT_EXECUTION_QUALIFICATION_FILE
-    monkeypatch.setattr(manifest_generator, "PROJECT_ROOT", tmp_path)
-
-    for _ in range(2):
-        assert manifest_generator.main() == 0
-        assert destination.read_bytes() == source.read_bytes()
-        assert destination.with_name(qualification).read_bytes() == (
-            source.with_name(qualification).read_bytes()
-        )

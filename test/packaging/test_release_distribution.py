@@ -48,11 +48,6 @@ def _copy_release_source(build_root: Path) -> None:
     shutil.copytree(REPO_ROOT / "scripts", build_root / "scripts")
     shutil.copytree(REPO_ROOT / "workflow", build_root / "workflow")
     shutil.copytree(REPO_ROOT / "profiles", build_root / "profiles")
-    (build_root / "docs" / "architecture").mkdir(parents=True)
-    shutil.copy2(
-        REPO_ROOT / "docs" / "architecture" / "artifact-inventory.yaml",
-        build_root / "docs" / "architecture" / "artifact-inventory.yaml",
-    )
     shutil.copytree(
         REPO_ROOT / "src",
         build_root / "src",
@@ -249,7 +244,6 @@ def test_release_identity_is_consistent_across_public_metadata(
     frontend_lock = json.loads(
         (REPO_ROOT / "frontend/package-lock.json").read_text(encoding="utf-8")
     )
-    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     citation = yaml.safe_load((REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8"))
     app = create_app(
         database_url=f"sqlite:///{tmp_path / 'release-identity.db'}",
@@ -271,19 +265,9 @@ def test_release_identity_is_consistent_across_public_metadata(
         assert citation["title"] == "HelixWeave"
         assert citation["version"] == RELEASE_VERSION
         assert citation["date-released"] == date(2026, 9, 9)
-        assert "## [Unreleased]\n" in changelog
-        assert f"## [{RELEASE_VERSION}] - 2026-09-09\n" in changelog
-        assert "## [0.4.0] - 2026-09-09\n" in changelog
     finally:
         app.state.run_queue.close()
         app.state.persistence.close()
-
-
-def test_packaged_artifact_inventory_matches_documented_contract() -> None:
-    documented = REPO_ROOT / "docs/architecture/artifact-inventory.yaml"
-    packaged = REPO_ROOT / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
-
-    assert packaged.read_bytes() == documented.read_bytes()
 
 
 def test_wheel_metadata_entrypoints_and_runtime_resources(
@@ -350,34 +334,7 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         assert "encode_pipeline/cli/results_visibility_fixture.py" in names
         assert "encode_pipeline/cli/profiles/results_visibility/config.yaml" in names
         assert "encode_pipeline/cli/profiles/results_visibility/samples.tsv" in names
-        if (REPO_ROOT / "src/encode_pipeline/deployment").is_dir():
-            assert "encode_pipeline/deployment/cli.py" in names
-            assert "encode_pipeline/deployment/bundle_cli.py" in names
-            assert "encode_pipeline/deployment/frontend.py" in names
-            expected_deployment_resources = {
-                "encode_pipeline/contracts/deployment/deployment-bundle-v1.schema.json",
-                "encode_pipeline/contracts/deployment/deployment-state-v1.schema.json",
-                *{
-                    f"encode_pipeline/deployment/templates/{path.name}"
-                    for path in (
-                        REPO_ROOT / "src/encode_pipeline/deployment/templates"
-                    ).iterdir()
-                    if path.is_file() and path.name != "__init__.py"
-                },
-            }
-            assert expected_deployment_resources.issubset(names)
-        else:
-            assert not any(
-                name.startswith(
-                    (
-                        "encode_pipeline/deployment/",
-                        "encode_pipeline/contracts/deployment/",
-                    )
-                )
-                for name in names
-            )
-        assert "encode_pipeline/platform/run_recovery.py" in names
-        assert "encode_pipeline/services/run_recovery.py" in names
+        assert not any(name.startswith("encode_pipeline/deployment/") for name in names)
         assert "encode_pipeline/artifacts/artifact-inventory.yaml" in names
         assert "encode_pipeline/persistence/alembic/script.py.mako" in names
         assert (
@@ -486,36 +443,10 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
     assert (
         "helixweave-0.4.1/src/encode_pipeline/artifacts/artifact-inventory.yaml"
     ) in names
-    with_deployment = (REPO_ROOT / "src/encode_pipeline/deployment").is_dir()
-    assert (
-        (
-            "helixweave-0.4.1/src/encode_pipeline/contracts/deployment/"
-            "deployment-bundle-v1.schema.json"
-        )
-        in names
-    ) == with_deployment
-    assert (
-        (
-            "helixweave-0.4.1/src/encode_pipeline/deployment/templates/"
-            "helixweave-api.service.in"
-        )
-        in names
-    ) == with_deployment
+    assert not any("/encode_pipeline/deployment/" in name for name in names)
     assert (
         "helixweave-0.4.1/src/encode_pipeline/frontend_assets/asset-manifest.json"
     ) not in names
-    assert "helixweave-0.4.1/src/helixweave_frontend_build.py" in names
-    assert (
-        "helixweave-0.4.1/scripts/bootstrap_helixweave_operator.py" in names
-    ) == with_deployment
-    with zipfile.ZipFile(
-        distribution_root / "helixweave-0.4.1-py3-none-any.whl"
-    ) as wheel_archive:
-        wheel_names = wheel_archive.namelist()
-    assert "helixweave_frontend_build.py" not in wheel_names
-    assert not any(
-        name.endswith("/helixweave_frontend_build.py") for name in wheel_names
-    )
     assert not any(name.startswith("helixweave-0.4.1/test/") for name in names)
 
 
