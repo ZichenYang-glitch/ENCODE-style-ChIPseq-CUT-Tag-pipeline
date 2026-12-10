@@ -121,9 +121,12 @@ def test_audit_built_candidate_and_reject_changed_inputs(
     tmp_path, frontend_release_dir
 ):
     candidate = tmp_path / "candidate"
-    exporter.export(ROOT, "HEAD", candidate)
+    receipt = exporter.export(ROOT, "HEAD", candidate)
     git(candidate, "init", "-q")
     git(candidate, "add", ".")
+    assert (
+        len(git(candidate, "ls-files", "-z").split("\0")) - 1 == receipt["file_count"]
+    )
     sbom = tmp_path / "bom.json"
     notices = candidate / "THIRD_PARTY_NOTICES"
     expected = notices.read_bytes()
