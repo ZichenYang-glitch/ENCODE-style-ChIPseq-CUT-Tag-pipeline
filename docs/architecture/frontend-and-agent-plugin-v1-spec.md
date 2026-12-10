@@ -24,7 +24,7 @@ v1.0 交付五个核心界面、36 paths / 41 operations 的同源 SPA，以及 
 | 基因组可视化 | v1.0 Track Inventory + Range + `ExternalViewerLink`；v1.1 可选纯 MIT 离线 igv.js | igv.js 只进隔离 `viewer.html`，用同源 `fastaURL/indexURL`；严禁 `genome:"hg38"` 等外网托管 ID。 |
 | 现有辅助库 | CodeMirror YAML、PapaParse、Lucide、clsx、tailwind-merge、class-variance-authority | 仅保留实际使用项；YAML/JSON 编辑器按路由懒加载。 |
 
-`@rjsf/shadcn` 若与 React 18 peer dependency 或 Tailwind v4 实测不兼容，回退方案是将其 MIT 模板按需内联到 `src/components/rjsf/`（约 400 LOC），保留相同 RJSF v6 接口和 NOTICE；不得退回默认 Draft 7、fork RJSF 核心或引入第二套 Schema 描述语言。此时移除 `styles/index.css` 中指向 node_modules 的 `@source`，改用 `@source "../components/rjsf";`。
+`@rjsf/shadcn` 若与 React 18 peer dependency 或 Tailwind v4 实测不兼容，回退方案是将其 MIT 模板按需内联到 `frontend/src/` 下的 `components/rjsf/` 目录（约 400 LOC），保留相同 RJSF v6 接口和 NOTICE；不得退回默认 Draft 7、fork RJSF 核心或引入第二套 Schema 描述语言。此时移除 `styles/index.css` 中指向 node_modules 的 `@source`，改用 `@source "../components/rjsf";`。
 
 **否决记录。** AG Grid Community 约 300 KB gzip 且高级电子表格能力存在 Enterprise 分界；Glide Data Grid 的 Canvas 对 96–2,000 行属于过度采购，并增加受控下拉、ARIA、焦点和 E2E 成本。JSON Forms 需要并行维护 UI Schema；AutoForm 的代码优先校验不适合服务端下发 Schema。Windmill 只可借鉴 Form/YAML 分屏概念，禁止复制其实现。若未来真实规模证明 DOM 虚拟化不足，须另做独立选型评审，不在 v1.0 预购。
 
@@ -39,7 +39,7 @@ v1.0 交付五个核心界面、36 paths / 41 operations 的同源 SPA，以及 
 
 ### 2.1 25,607 行退役账本
 
-基线 `frontend/src/` 有 818 个 TS/TSX 文件、51,183 行，另有 `styles/index.css` 259 行；`api/generated/` 为 623 文件、11,949 行。基线不存在 `frontend/src/shared/`，实际共享层是 `app/`、`api/`、`components/`、`lib/`、`test/`。
+基线 `frontend/src/` 有 818 个 TS/TSX 文件、51,183 行，另有 `styles/index.css` 259 行；`api/generated/` 为 623 文件、11,949 行。基线 `frontend/src/` 下不存在 `shared/` 目录，实际共享层是 `app/`、`api/`、`components/`、`lib/`、`test/`。
 
 先断边、跑表征测试，再由精简 OpenAPI 重新生成和删除目录；以下计数是迁移预算，不是手删 generated 的许可。
 
@@ -106,7 +106,7 @@ frontend/src/
   viewer/                  # 独立 viewer.html；v1.1 才接离线 igv.js
 ```
 
-L1 保留并最小升级现有 `schemaContract.ts`、`sampleTsv.ts`、`sampleValidation.ts`、`draft.ts`、`validationFeedback.ts`、`jsonSafety.ts`、`sectionSwitches.ts`、Orval fetch mutator 和 Run/blob 逻辑。L2/L3 彻底重写；不是给旧 `InputWorkbench` 换 CSS。保留 `scripts/frontend-notices.ts` 与 `scripts/check-viewer-isolation.mjs` 的许可/查看器隔离门禁。
+L1 保留并最小升级现有 `schemaContract.ts`、`sampleTsv.ts`、`sampleValidation.ts`、`draft.ts`、`validationFeedback.ts`、`jsonSafety.ts`、`sectionSwitches.ts`、Orval fetch mutator 和 Run/blob 逻辑。L2/L3 彻底重写；不是给旧 `InputWorkbench` 换 CSS。保留 `frontend/scripts/frontend-notices.ts` 与 `frontend/scripts/check-viewer-isolation.mjs` 的许可/查看器隔离门禁。
 
 ## 3. 前端领域状态与科学不变量
 
