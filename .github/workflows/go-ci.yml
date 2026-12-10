@@ -35,7 +35,7 @@ jobs:
       - name: Check active Markdown links
         run: |
           python3 -m venv "$RUNNER_TEMP/docs-env"
-          "$RUNNER_TEMP/docs-env/bin/python" -m pip --disable-pip-version-check install markdown-it-py==4.0.0 mdurl==0.1.2
+          "$RUNNER_TEMP/docs-env/bin/python" -m pip --disable-pip-version-check install markdown-it-py==4.0.0 mdurl==0.1.2 packaging==25.0 PyYAML==6.0.3
           "$RUNNER_TEMP/docs-env/bin/python" scripts/ci/check_docs.py
       - name: Check the proposed diff and Go LOC against the base tree
         env:
@@ -47,7 +47,7 @@ jobs:
           python3 scripts/ci/check_go_loc.py --base "$base"
       - name: Check public source inventory during the Python transition
         if: hashFiles('scripts/audit_public_release_sbom.py') != ''
-        run: python3 scripts/audit_public_release_sbom.py --source-only
+        run: '"$RUNNER_TEMP/docs-env/bin/python" scripts/audit_public_release_sbom.py --source-only'
       - name: Exercise CI policies against isolated repositories
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
 

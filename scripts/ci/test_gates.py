@@ -2,6 +2,7 @@
 
 from contextlib import chdir
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -57,6 +58,35 @@ class GateTests(unittest.TestCase):
         self.assertIn("internal/pack", Path("depguard.json").read_text())
         self.assertEqual(sum(policy("go-loc-budget")["packages"].values()), 14425)
         self.assertEqual(sum(map(len, policy("package-dag").values())), 35)
+
+    def test_policy_matches_accepted_package_tables(self):
+        matrix = policy("package-dag")
+        pkg = r"`((?:internal|cmd)/[a-z]+)`"
+        documents = ROOT / "docs/architecture"
+        for doc in (
+            ROOT / "AGENTS.md",
+            documents / "go-core-storage-lifecycle-v1-spec.md",
+        ):
+            expected = {}
+            for name, imports in re.findall(
+                r"^\| " + pkg + r" \| ([^|]+) \|", doc.read_text(), re.M
+            ):
+                if name == "cmd/helixweave":
+                    self.assertIn("11", imports.replace("eleven", "11"))
+                    expected[name] = sorted(
+                        p for p in matrix if p.startswith("internal/")
+                    )
+                else:
+                    expected[name] = sorted(re.findall(pkg, imports))
+            self.assertEqual(expected, {k: sorted(v) for k, v in matrix.items()})
+        spec = (documents / "frontend-and-agent-plugin-v1-spec.md").read_text()
+        rows = re.findall(
+            r"^\| " + pkg + r" \| [^|]+ \| [^|]+ \| ([0-9,]+) \|", spec, re.M
+        )
+        self.assertEqual(
+            policy("go-loc-budget")["packages"],
+            {name: int(size.replace(",", "")) for name, size in rows},
+        )
 
     def test_budget_boundary(self):
         name = "internal/pack/pack.go"
