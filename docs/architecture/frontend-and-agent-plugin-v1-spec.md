@@ -8,7 +8,7 @@
 
 v1.0 交付五个核心界面、36 paths / 41 operations 的同源 SPA，以及 CLI/SKILL、MCP、AG-UI 三条开放 Agent 通道。所有客户端都经同一 HTTP 控制面；任何 Agent、Sidecar 或 MCP 进程不得绕过鉴权直开 SQLite、`work_root` 或 `bundle_root`。
 
-永久禁止：非商用 `wuepgg`、AGPL Windmill 源码/CSS/前端包、裸 OpenAI/Anthropic 等模型 API 直连浏览器或进入 Go 核、Go 核托管 LLM SDK/API Key/Token 计费、新增 Agent 会话或提案 SQLite 表、恢复旧 Peri 运行时与 LIMS/Catalog 耦合。全部生产依赖必须为 MIT、Apache-2.0、ISC 或 BSD-3-Clause，并由 lockfile、NOTICE 和 CI 许可扫描共同证明。
+永久禁止：非商用许可的 WashU 轨道查看器、Windmill 的强传染 copyleft 许可及其源码/CSS/前端包、裸 OpenAI/Anthropic 等模型 API 直连浏览器或进入 Go 核、Go 核托管 LLM SDK/API Key/Token 计费、新增 Agent 会话或提案 SQLite 表、恢复旧 Peri 运行时与 LIMS/Catalog 耦合。全部生产依赖必须为 MIT、Apache-2.0、ISC 或 BSD-3-Clause，并由 lockfile、NOTICE、现有查看器隔离检查和 CI 许可扫描共同证明。
 
 ### 1.1 前端选型
 
@@ -16,7 +16,7 @@ v1.0 交付五个核心界面、36 paths / 41 operations 的同源 SPA，以及 
 | --- | --- | --- |
 | 应用壳 | React 18.3、TypeScript、Vite、React Router、TanStack Query | 保留现有运行时；同源 SPA，无 SSR/Next.js。路由和页面壳重写。 |
 | 设计系统 | shadcn/ui + Radix UI + Tailwind CSS v4 | MIT；组件源码入 `components/ui/`，消费语义 token，不引整套 admin 模板或 CSS-in-JS 运行时。 |
-| Schema 表单 | `@rjsf/core` v6 + `@rjsf/shadcn` + `@rjsf/validator-ajv8/2020` + Ajv8 `Ajv2020` | RJSF Apache-2.0、shadcn MIT。**必须显式使用 `/2020` 入口**，禁止默认 Draft 7 validator。RJSF 与 shadcn 同版本锁定。 |
+| Schema 表单 | `@rjsf/core` v6 + `@rjsf/shadcn` + `@rjsf/validator-ajv8` 的 `customizeValidator` + Ajv8 `Ajv2020` | RJSF Apache-2.0、shadcn MIT。**必须显式注入 `ajv/dist/2020` 的 `AjvClass`**，禁止默认 Draft 7 validator 和未由锁定包导出的 RJSF 子路径。RJSF 与 shadcn 同版本锁定。 |
 | 样本/矩阵/日志 | `@tanstack/react-table` v8 + `@tanstack/react-virtual` v3 | MIT；原生语义 DOM、受控件、键盘和 Playwright 定位优先于 Canvas。 |
 | 分屏/命令/通知/Diff | `react-resizable-panels`、`cmdk`、`sonner`、`diff`（jsdiff） | 微库按需加载；Diff 只展示结构化科学值，不渲染任意 HTML。 |
 | Agent 线协议 | AG-UI v1.0 JSON-over-SSE；`@ag-ui/core` 纯类型 + 约 90 行原生 `fetch`/ReadableStream 解析 | MIT；复用 Ajv2020，禁止 `@ag-ui/client` 把 rxjs/zod/proto 带入核心。仅 AgentDock 懒加载。 |
@@ -24,7 +24,7 @@ v1.0 交付五个核心界面、36 paths / 41 operations 的同源 SPA，以及 
 | 基因组可视化 | v1.0 Track Inventory + Range + `ExternalViewerLink`；v1.1 可选纯 MIT 离线 igv.js | igv.js 只进隔离 `viewer.html`，用同源 `fastaURL/indexURL`；严禁 `genome:"hg38"` 等外网托管 ID。 |
 | 现有辅助库 | CodeMirror YAML、PapaParse、Lucide、clsx、tailwind-merge、class-variance-authority | 仅保留实际使用项；YAML/JSON 编辑器按路由懒加载。 |
 
-`@rjsf/shadcn` 若与 React 18 peer dependency 或 Tailwind v4 实测不兼容，回退方案是将其 MIT 模板按需内联到 `src/components/rjsf/`（约 400 LOC），保留相同 RJSF v6 接口和 NOTICE；不得退回默认 Draft 7、fork RJSF 核心或引入第二套 Schema 描述语言。
+`@rjsf/shadcn` 若与 React 18 peer dependency 或 Tailwind v4 实测不兼容，回退方案是将其 MIT 模板按需内联到 `src/components/rjsf/`（约 400 LOC），保留相同 RJSF v6 接口和 NOTICE；不得退回默认 Draft 7、fork RJSF 核心或引入第二套 Schema 描述语言。此时移除 `styles/index.css` 中指向 node_modules 的 `@source`，改用 `@source "../components/rjsf";`。
 
 **否决记录。** AG Grid Community 约 300 KB gzip 且高级电子表格能力存在 Enterprise 分界；Glide Data Grid 的 Canvas 对 96–2,000 行属于过度采购，并增加受控下拉、ARIA、焦点和 E2E 成本。JSON Forms 需要并行维护 UI Schema；AutoForm 的代码优先校验不适合服务端下发 Schema。Windmill 只可借鉴 Form/YAML 分屏概念，禁止复制其实现。若未来真实规模证明 DOM 虚拟化不足，须另做独立选型评审，不在 v1.0 预购。
 
@@ -112,7 +112,17 @@ L1 保留并最小升级现有 `schemaContract.ts`、`sampleTsv.ts`、`sampleVal
 
 ### 3.1 Draft 2020-12 单方言
 
-`helixweave pack compile` 可离线接受 Draft 7 和 2020-12 原生 Schema，输出唯一 Draft 2020-12 `workbench.schema.json`。浏览器 `SUPPORTED_SCHEMA_DIALECT` 不放宽，显式 `@rjsf/validator-ajv8/2020` 与独立草稿校验共用 dialect/options；禁止远程 `$ref`、任意 JS 条件和把 Draft 7 仅改 `$schema` 字符串。
+`helixweave pack compile` 可离线接受 Draft 7 和 2020-12 原生 Schema，输出唯一 Draft 2020-12 `workbench.schema.json`。浏览器 `SUPPORTED_SCHEMA_DIALECT` 不放宽，RJSF 与独立草稿校验共用同一个显式 Ajv2020 适配器及 dialect/options；禁止远程 `$ref`、任意 JS 条件和把 Draft 7 仅改 `$schema` 字符串。锁定 RJSF v6 的真实适配方式如下，这也是对早期设计中错误 RJSF 子路径入口的勘误：
+
+```ts
+import Ajv2020 from 'ajv/dist/2020';
+import { customizeValidator } from '@rjsf/validator-ajv8';
+
+export const rjsfValidator = customizeValidator({
+  AjvClass: Ajv2020,
+  ajvOptionsOverrides: { allErrors: true, strict: false },
+});
+```
 
 `readWorkbenchSchema` 验证封闭 `$defs`/引用、样本 `additionalProperties:false`、声明列和平台 ceiling。`hasSupportedLimits` 接受所有 `0 < advertised <= PLATFORM_AUTHORING_LIMITS` 的正整数，较严格 Pack 不得被拒绝。RJSF v6 自定义 Field 使用 `onChange(newValue,path,errorSchema)` 和 `fieldPathId`，不得照搬 v5 整体 formData 合并。
 
@@ -132,7 +142,7 @@ type SampleCell = string | number; // 明确排除 boolean、null、NaN、Infini
 | --- | --- |
 | 1. Schema | compiler 保留 string/integer/number、enum、default/const 和界限；字符串绝不做动态数值推断。 |
 | 2. 编辑器/TSV | 所有单元格保留原字符串；`"001"` 不变，PE/SE 的 `fastq_2:''` 不省略，空可选 number 在传输副本省略。 |
-| 3. Orval/DTO | 传输类型为 `Record<string,string|number>`，不是 `{[key:string]:string}`，也不是 `any`；boolean 不能冒充 number。 |
+| 3. Orval/DTO | 传输类型为 `Record<string,string\|number>`，不是 `{[key:string]:string}`，也不是 `any`；boolean 不能冒充 number。 |
 | 4. API/领域 | `normalizeSampleRows` 单点转换有限 number 和安全 integer；越界、非有限、非法词法均失败关闭。 |
 | 5. 原生样本表/校验 | 保留数值语义和 SE 空串，按 S3 的读端、lane、控制引用与来源身份重验。Review 不回写改变编辑态。 |
 
@@ -147,7 +157,7 @@ RJSF 固定 `liveOmit=false`、`liveValidate='onBlur'`，完整文档和可见�
 
 ### 3.4 服务端草稿、S3 投影与统一 reducer
 
-S3 §3 的 `IntakeDraft`（`draft_id/revision/pack_id/source/bindings/rows/issues`）是科学绑定记录和唯一持久主权。本规范的 `IntakeDraftWorkbenchV1` 是同一草稿的 HTTP 工作台投影，不创建第二份草稿：
+S3 §3 的 `IntakeDraft`（`draft_id/revision/pack_id/source/bindings/rows/issues`）是科学绑定记录和唯一持久主权。本规范的 `IntakeDraftWorkbenchV1` 是同一草稿的 HTTP 工作台投影，不创建第二份草稿。v1 的 HTTP 路径参数 `workflow_id` 与 S3 `pack_id` 是同一个 Pack ID，响应和请求必须逐字相等；不接受隐式映射或一对多别名：
 
 ```text
 IntakeDraftWorkbenchV1 = {
@@ -156,7 +166,7 @@ IntakeDraftWorkbenchV1 = {
   config, options, yaml_text, reference_profile_revision_id,
   sample_rows:[DraftSampleRow],
   intake:IntakeDraft,                         # S3 科学记录
-  pairing_confirmation:{scan_id,confirmed_at,proposal_digest}|null
+  pairing_confirmation:{scan_id,proposal_id,confirmed_at,proposal_digest}|null
 }
 ```
 
@@ -174,13 +184,35 @@ type IntakeCommand =
   | {type:'clear_conditional'; controller_path:string[]; confirmed:true};
 ```
 
-排序、筛选和虚拟化不改变 `row_id`。扫描先产生独立 `PairingProposal`，确认后才应用；身份单元格变化令 `pairing_confirmation` 失效。保存使用 500–800 ms debounce、`base_revision + contract_sha256` 条件 PUT；409 冻结自动保存/提交，人工比较后加载或另存，不得 last-write-wins。标签页休眠、断网和 visibility change 后先重查 revision。
+`clear_conditional` 只能由页面内的人工影响清单和确认动作构造，绝不出现在 Agent 命令集中；`confirmed:true` 本身不是授权凭据。Agent 若需改变会导致字段隐藏的控制条件，影子预检返回 `HUMAN_CONDITIONAL_CLEAR_REQUIRED`，由研究者在草稿中手工切换并确认清除，Agent 不得代为声明。
+
+**PairingProposal 由服务端生成并校验。** `POST /api/v1/intake-scans` 在受控扫描完成后，从服务端持有的扫描快照生成不可变、限 TTL 的提案；浏览器和 Agent 只能请求生成、查看和确认，不能提交自拟 entries：
+
+```text
+PairingProposal = {
+  schema_version:"pairing-proposal-v1", proposal_id, scan_id, draft_id,
+  base_revision, contract_sha256,
+  entries:[{operation:"add"|"replace",row_id:ID|null,cells:Map(ID,string)}],
+  issues:[DraftIssue], created_at, expires_at
+}
+```
+
+`proposal_digest` 是上述完整对象（不含 detached digest 自身）的 RFC 8785 canonical JSON 原字节 SHA-256，数组保持服务端生成顺序。`proposal_id` 为服务端不透明 ID，与扫描快照、proposal 密封字节一起保存在有界短期服务端状态，不信任浏览器回传科学内容。PUT 收到 `apply_pairing` 时，服务端按当前主体、draft、scan、proposal 查找密封记录，核对 base revision、contract、TTL，并从密封字节重算 digest；随后按当前准入根、opaque `file_ref`、regular file 与 stat 身份重验，存在阻断 issue 即拒绝。只有全部通过才原子应用**服务端 entries** 并写入 `pairing_confirmation`。未知/伪造 ID、digest、跨 Draft/Scan 重放、过期或文件漂移均失败关闭，客户端 digest 不是事实源。
+
+排序、筛选和虚拟化不改变 `row_id`。身份单元格变化令 `pairing_confirmation` 失效。保存使用 500–800 ms debounce、`base_revision + contract_sha256` 条件 PUT；409 冻结自动保存/提交，不得 last-write-wins。“另存副本”明确指**导出本地 JSON/YAML 备份文件**，不创建第二份服务端草稿、不增加 API；随后加载服务端最新稿并人工重放所需编辑，导入时重新校验 file_ref。标签页休眠、断网和 visibility change 后先重查 revision。
 
 ### 3.5 IntakePatchV1 隔离池
 
 AG-UI `STATE_DELTA`/RFC 6902、自定义事件和 MCP 输出都不能直接改 live form。它们只能在隔离池转换为下列受限提案；v1.0 整包采纳或拒绝，不做部分 op 采纳。
 
 ```ts
+type AgentIntakeCommand =
+  | {type:'set_config'; path:string[]; value:unknown}
+  | {type:'set_cell'; row_id:string; column:string; value:string}
+  | {type:'add_rows'; rows:DraftSampleRow[]}
+  | {type:'remove_rows'; row_ids:string[]}
+  | {type:'apply_pairing'; proposal_id:string; proposal_digest:string};
+
 interface IntakePatchV1 {
   schema_version:'intake-patch-v1';
   proposal_id:string;
@@ -188,7 +220,7 @@ interface IntakePatchV1 {
   draft_id:string;
   base_revision:number;
   contract_sha256:string;
-  commands:IntakeCommand[];
+  commands:AgentIntakeCommand[];
 }
 ```
 
@@ -199,7 +231,7 @@ received -> schema_validated -> shadow_validated -> previewed -> applying -> app
    +-------------+--------------------+----------------> invalid（整包失败关闭）
 ```
 
-命令数、行数、字符串长度、总字节和 path 深度均受限。禁止任意 JSON Pointer、数组下标身份、未知 row/column、未扫描 `file_ref`、宿主路径、文件内容，以及 `snapshot_id/run_id/issues/revision/contract_sha256` 字段。`clear_conditional` 必须另经人工影响清单确认。
+命令数、行数、字符串长度、总字节和 path 深度均受限。禁止任意 JSON Pointer、数组下标身份、未知 row/column、未扫描 `file_ref`、宿主路径和文件内容；**命令目标字段**不得指向 `snapshot_id/run_id/issues/revision/contract_sha256`，但 IntakePatchV1 信封自身的 `base_revision + contract_sha256` 必填并需匹配。Agent 命令集不包含 `clear_conditional`，收到该 type 或伪造 `confirmed:true` 均整包拒绝；`apply_pairing` 另按 §3.4 重验服务端 PairingProposal。
 
 影子合并复用 Ajv2020、`normalizeSampleRows` 和 visibility 规则；通过后才显示 Diff。采纳仍经 reducer 和正常 CAS PUT。成功采纳立即清除客户端旧 `snapshot_id`，服务端以草稿 revision 使旧验证快照不能创建 Run；不会自动 Validate、Create、Start 或 Resume。409 后提案过期，不自动重放。
 
@@ -218,9 +250,9 @@ Evidence 独立于 RunSnapshot 轮询，按 Attempt/样本/execution 过滤和�
 
 ### 3.7 Generation pin 与 canonical 字节
 
-QC、Artifacts、Handoff、Tracks 共用 `(run_id,generation_id,manifest_sha256)`。默认选择 DB 已投影 CURRENT；显式历史代使用独立请求和 AbortController，响应身份不符拒绝展示。S2 已回收代返回 **410**，前端保留墓碑且绝不跳 CURRENT；Range data/index 必须同代并受 reader/session pin 保护。
+QC、Artifacts、Handoff、Tracks 共用 `(run_id,attempt_id,generation_id,manifest_sha256)`；`attempt_id` 与 S3 bundle 的生产 Attempt 一致。默认选择 DB 已投影 CURRENT；显式历史代使用独立请求和 AbortController，响应身份不符拒绝展示。S2 已回收代返回 **410**，前端保留墓碑且绝不跳 CURRENT；Range data/index 必须同代并受 reader/session pin 保护。
 
-`BundleHandoffViewV1` 至少含 `run_id,generation_id,manifest_sha256,bundle_json:string,bundle_json_sha256,consumers[{consumer_id,display_name,argv:string[]}],issues[]`。复制与下载只消费服务端 canonical `bundle_json` 原文本，禁止 parse/stringify。WebCrypto 对 UTF-8 原字节计算 SHA-256；非安全上下文显示未核验而非假绿。`artifacts.json/samples.json/qc.json/result-contract.json` 的科学结构完全沿用 S3，前端不另造副本。QC 展示 `published/excluded_trim/excluded_mapping/unknown`，真实矩阵表头为成员真相，`unknown>0` 不得有 Ready handoff。
+`BundleHandoffViewV1` 至少含 `run_id,attempt_id,generation_id,manifest_sha256,bundle_json:string,bundle_json_sha256,consumers[{consumer_id,display_name,argv:string[]}],issues[]`。`consumers` 是 `internal/bundle` 在读取已封存 S3 `bundle.handoffs[]` 和成员 ArtifactID 后，按**版本化、通用的标准 Bundle inspect/verify 模板**生成的展示投影；它不是 `bundle.json` 字段，不复用 Hook `plan.argv`（那是引擎执行计划），也不含下游私有特判。argv 中本地目录使用明确 `<generation-dir>` 占位符，前端不替换为宿主路径、不 `join(' ')` 构造 shell。复制与下载只消费服务端 canonical `bundle_json` 原文本，禁止 parse/stringify。WebCrypto 对 UTF-8 原字节计算 SHA-256；非安全上下文显示未核验而非假绿。`artifacts.json/samples.json/qc.json/result-contract.json` 的科学结构完全沿用 S3，前端不另造副本。QC 展示 `published/excluded_trim/excluded_mapping/unknown`，真实矩阵表头为成员真相，`unknown>0` 不得有 Ready handoff。
 
 Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexable`。Ready 的 data/index/provenance 在 `generations/<g>/tracks/<artifact_id>/` 同代不可变；Deferred 仅可写易失 `track_cache_root` 且非权威；`unindexable/TBI_COORDINATE_RANGE` 不影响原始科学文件。BigWig/bigBed/hic 不预生成，BAM/BAI 等 Range 对象固定同代。
 
@@ -265,6 +297,22 @@ Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexa
 
 保留路径可按新控制面重实现 DTO，但不得在 UI 中恢复 Project/Catalog/Experiment 字段。旧 `agent/*`、`projects*`、`artifact-publications*`、`catalog/*` 和 result-context 路径全部移除。
 
+**`validateWorkflow` 的两种显式模式。** `ValidationRequestV1` 在既有 `{config,options,samples}` 上增加 `mode:"shadow"|"issue_snapshot"` 及 `draft_id/base_revision/contract_sha256`。`shadow` 只做无副作用校验，Bearer 只需 `read`，响应 `snapshot_id=null,snapshot_sha256=null`，不得增加 `input_snapshots` 行或改草稿；MCP `validate_inputs` 固定使用此模式。`issue_snapshot` 需要浏览器写权限或 Bearer `draft`，在同一事务重查当前 Draft revision/contract，成功才签发快照。S2 `input_snapshots.canonical_payload` 的版本化信封必须包含并绑定 `source_draft_id/source_draft_revision/contract_sha256`，无需新增表或列。两种模式都返回相同 `valid/issues[]` 科学结果，只有签发模式的快照字段非空。
+
+`createRun` 消费快照时在**同一写事务**重读快照和当前 Draft；对尚未创建 Run 的新请求，只有 `source_draft_id/source_draft_revision/contract_sha256` 与当前草稿一致、快照未过期且 ACL/参数防火墙通过才可创建。任一项失配返回 `409 SNAPSHOT_STALE`，Run 和 Attempt 增量均为零。已消费快照的同 create_key/同快照幂等重放只返回原 Run，即使草稿后来前进也不创建第二个 Run；草稿在 Run 创建后继续修订不影响已锁定的 Run。既有 `create_key` 仍提供同请求幂等；Agent 采纳或人工编辑使 revision 前进后，旧 snapshot 不能用新 create_key 绕过新鲜度检查。
+
+**`startRun` 增加请求体，不增加路径。** 首次启动与同 Run 续跑复用同一操作：
+
+```text
+StartRunRequestV1 = {
+  schema_version:"run-start-v1", mode:"initial"|"resume",
+  expected_run_revision:N, operation_key:ID,
+  parent_attempt_id:ID|null, cache_envelope_sha256:H|null
+}
+```
+
+`initial` 要求 Run `planned`、无活动 Attempt，parent 和 envelope 均为 null；`resume` 要求 Run `retryable`，parent 指向同 Run 已排空 Attempt，envelope 与当前缓存一致，并执行 S2 `ReserveResume` 的 `ready -> held`、epoch 和清场检查。浏览器需执行 ACL，Bearer 需 `execute`。服务端以 `(run_id,operation_key)` 绑定请求 canonical 摘要：同键同请求重试返回原 Run/Attempt，科学启动增量为零；同键异请求返回 `409 IDEMPOTENCY_CONFLICT`。不同键并发竞争只有一个新 Attempt，失败者得到当前 revision 的 409。响应明确 `run_id,revision,state,active_attempt_id`，客户端不得自行推断 Attempt。
+
 ### 4.2 五条新工作台路径 / 7 operations
 
 | 方法与路径 | operationId | 契约与失败语义 |
@@ -279,7 +327,7 @@ Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexa
 
 ### 4.3 一条可选 Agent 路径 / 1 operation
 
-`POST /api/v1/agent-slots/{slot_id}/runs`，operationId `runAgentSlot`。仅在同机 Sidecar 同源透传拓扑启用时挂载；请求为 AG-UI `RunAgentInput`，响应 `text/event-stream`。Orval 可生成 DTO，但流式调用由 AgentDock 原生客户端负责，不能经通用 JSON mutator 缓冲整个 SSE。
+`POST /api/v1/agent-slots/{slot_id}/runs`，operationId `runAgentSlot`。这是 **35 paths / 40 operations 核心契约之外的 1 path / 1 operation 可选项**；核心关闭 Agent 时仍严格为 35/40，启用后为 36/41。仅在同机 Sidecar 同源透传拓扑启用时挂载；请求为 AG-UI `RunAgentInput`，响应 `text/event-stream`。Orval 可生成 DTO，但流式调用由 AgentDock 原生客户端负责，不能经通用 JSON mutator 缓冲整个 SSE。
 
 `GET /api/v1/viewer-config` 扩展：
 
@@ -294,7 +342,7 @@ interface AgentSlotDescriptor {
 }
 ```
 
-未启用 Agent 时 `agent_slots:[]`，路由不存在且前端隐藏入口。总数严格为 **30+5+1=36 paths，33+7+1=41 operations**；CI 脚本必须同时计数 HTTP HEAD，避免把 41 误算成 40。
+未启用 Agent 时 `agent_slots:[]`，路由不存在且前端隐藏入口。`same_origin_relay` 的 `endpoint_url` 必须由服务端固定为同源 `/api/v1/agent-slots/{slot_id}/runs`，slot_id 与描述符一致，绝不能把 `upstream_unix_socket` 或上游 loopback 地址暴露给浏览器；`browser_direct` 也只能返回 §7.2 已白名单的精确 loopback Origin 加固定路径，前端对两种描述符逐字校验。总数严格为 **30+5+1=36 paths，33+7+1=41 operations**；CI 脚本必须同时计数 HTTP HEAD，避免把 41 误算成 40。
 
 ## 5. 通道一：`helixweave --json` 与 Agent Skills
 
@@ -303,8 +351,8 @@ interface AgentSlotDescriptor {
 | 能力 | 命令面 |
 | --- | --- |
 | 发现 | `doctor --json`、`pack list --json`、`pack schema <pack_id> --json`、`ref list <pack_id> --json` |
-| 扫描/草稿 | `intake roots --json`、`intake scan --root <root_id> [--cursor <c>] --json`、`draft get <pack_id> --json`、`draft put <pack_id> --if-revision <rev> --file <draft.json> --json` |
-| 校验 | `validate <pack_id> --file <req.json> --json` |
+| 扫描/草稿 | `intake roots --json`、`intake scan --root <root_id> [--cursor <c>] --json`、`draft get <pack_id> --json`、`draft put <pack_id> --if-revision <rev> --contract-sha256 <sha256> --file <draft.json> --json` |
+| 校验 | `validate <pack_id> --file <req.json> --json` 默认 shadow；显式 `validate <pack_id> --file <req.json> --issue-snapshot --if-revision <rev> --contract-sha256 <sha256> --json` 才签发快照 |
 | 证据 | `run list/get --json`、`run evidence <run_id> [--attempt <a>] [--status FAILED] --json`、`run logs <run_id> --artifact <log_id> [--tail 200] --json` |
 | 交接 | `bundle list <run_id> --json`、`bundle handoff <run_id> [--generation <g>] --raw-canonical` |
 | 显式执行 | `run submit <pack_id> --snapshot-id <id> --confirm-snapshot <sha256> --json`、`run cancel <run_id> --json` |
@@ -334,7 +382,7 @@ G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只
 | `get_pack_contract` | read-only | Pack detail/schema/reference-profiles；2020-12 Schema、contract SHA 和参考闭包。 |
 | `scan_intake_files` | read-only | `GET/POST /intake-scans`；root、prefix、cursor，仅 opaque ref 和有界元数据。 |
 | `get_intake_draft` | read-only | `GET .../intake-draft`；含 revision/contract SHA。 |
-| `validate_inputs` | read-only | 无副作用影子校验；返回 `valid/issues[]`，**不持久化 snapshot、不改草稿**。这与人类显式 Validate 后铸造 snapshot 分开。 |
+| `validate_inputs` | read-only | 固定调用 `validateWorkflow` 的 `mode:"shadow"`；返回 `valid/issues[]`，不持久化 snapshot、不改草稿。调用前后 `input_snapshots` 计数不变。 |
 | `get_run_evidence` | read-only | Run detail + task-evidence；保留 execution/attribution，不猜样本。 |
 | `read_task_log_excerpt` | read-only | artifact/log 引用 Range；≤32 KiB，剥离私有绝对路径、环境值和敏感键。 |
 | `inspect_bundle_handoff` | read-only | generations + handoff + qc-metrics；固定 generation，canonical 文本按字符串返回。 |
@@ -367,7 +415,7 @@ AgentDock 只把事件投影为文本、`DraftPatchCard`、`FailureDiagnosisCard
 
 默认 `agent_slots.enabled:false`，CSP 保持 `connect-src 'self'`，不挂代理路由、不显示 Dock。开启后只允许以下一种精确拓扑：
 
-1. **首选：同源无状态 ReverseProxy。** 运维声明 `upstream_unix_socket` 或精确 `upstream_loopback_url`。Go 标准库约 **75 LOC** 转发唯一 Agent path，支持单端口 SSH 穿透；请求体 ≤256 KiB，设置空闲流和总时长上限，不解析模型语义、不记录聊天。转发前强制剥离 `Cookie`、`Authorization` 和代理跳转头，固定上游，禁止用户 URL 形成 SSRF。
+1. **首选：同源无状态 ReverseProxy。** 运维声明 `upstream_unix_socket` 或精确 `upstream_loopback_url`。Go 标准库约 **75 LOC** 转发唯一 Agent path，支持单端口 SSH 穿透；请求体 ≤256 KiB，设置空闲流和总时长上限，不解析模型语义、不记录聊天。转发前强制剥离 `Cookie`、`Authorization` 和代理跳转头，固定上游，禁止用户 URL 形成 SSRF。代理不得跟随重定向；3xx 作为失败关闭，不作为浏览器导航。响应采用**默认拒绝的允许清单**：只转发 `Content-Type: text/event-stream`、固定写入 `Cache-Control: no-store`，以及必要的流控/错误元数据；必须剥离 `Set-Cookie`、`Clear-Site-Data`、`Location`、`Refresh`、其他响应 Set-* 头和所有 hop-by-hop 头。非 SSE 的 2xx Content-Type 同样拒绝。
 2. **备选：浏览器 loopback 直连。** 运维只白名单精确 `http://127.0.0.1:<port>` 或 `http://[::1]:<port>` Origin，CSP 逐项加入，禁止 `*`、任意局域网或广域网直连。前端 `credentials:'omit'`，Sidecar 对 HelixWeave Origin 做显式连接确认和 CORS。
 
 入站同源代理请求仍要求浏览器 HttpOnly Cookie + CSRF 和 Run/Draft ACL；剥离仅发生在出站上游。Sidecar 自己管理模型凭据，并可作为 MCP Client 使用 scoped token。ACP 不进入 Go 或浏览器；Peri/Claude Code 等 ACP Agent 由仓外 v1.1 `acp-to-agui` 旁路桥转换。禁止把裸模型 API 当作 AG-UI 替代品。
@@ -381,13 +429,13 @@ AgentDock 只把事件投影为文本、`DraftPatchCard`、`FailureDiagnosisCard
 
 **凡带 `Authorization: Bearer` 的请求，服务端强制忽略 Cookie。** 不允许 Bearer 失败后回退 Cookie，也不要求浏览器 CSRF 与 Bearer 叠加；混合请求只按 Bearer 主体和 scope 判定，从根本阻断凭据混淆。
 
-Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_at/expires_at/revoked_at` 持久边界：随机 capability 的完整编码包含 session ID、不可歧义的 scope 位、过期和随机秘密，数据库只存完整 token 的 SHA-256；比对完整 token 后才采用其中的 scope，并与 DB 过期/撤销及用户状态取最严格结果。因此无需新增 Agent token、session、proposal 或聊天表，也不能通过改写明文 scope 提权。通用鉴权审计写 S2 `security_audit_events`，不存提示词、模型响应或科学文档副本。
+Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_at/expires_at/revoked_at` 持久边界：capability 的完整编码以**不可歧义、带版本的 `hw_pat_v1_` 前缀**开始，后接 session ID、不可歧义的 scope 位、过期和随机秘密；数据库只存**完整 token（含前缀）**的 SHA-256。Bearer 校验先要求此前缀，再比对完整 token 摘要，匹配后才采用其中的 scope，并与 DB 过期/撤销及用户状态取最严格结果。浏览器 Session Cookie 使用不同的 `hw_sess_v1_` 类型/版本编码；Cookie 轨也只接受该类型。双向类型检查无需 `kind` 列，不能通过改写明文 scope 提权，也不能把浏览器 Cookie 值当 Bearer 获得默认权限。通用鉴权审计写 S2 `security_audit_events`，不存提示词、模型响应或科学文档副本。
 
 同源代理不向 Sidecar 暴露任一轨凭据；CLI/MCP 不直接访问 DB；`read` 不含草稿写，`draft` 不含 Create/Start/Cancel，`execute` 仍需资源 ACL 和状态机许可。撤销、撤权和过期立即影响后续请求；已经启动的 Run 仍由 S2 仲裁，不能由 Sidecar 私自清理。
 
 ## 9. Go 15k LOC 联动账本
 
-以战线 B 的 **14,010 LOC** 为基准，解绑 `rnaseq-downstream` 私有特判净减 160，三通道和双轨鉴权增加 575，最终 **14,425 / 15,000 LOC**，净余量 **575**。旧 Peri 专属运行时与胶水 **11,678 行**全部清退，不以新名字回到核心。
+以 S3 的 **14,010 LOC** 为基准；该基准已经为 `rnaseq-downstream` 私有适配分配 0 行，**不存在可再次扣除的 160 行历史节省**。本节是 S3“手写 Go 预算”的增量/替代口径，G0-S1 必须同步：三通道和双轨鉴权新增 575 行，同时将 `internal/bundle` 的预算上限从 2,030 收紧至 1,870（**-160 行预算调整，实际节省留待 G1 度量**），净增 415，最终保持核定目标 **14,425 / 15,000 LOC**，余量 **575**。`cmd/helixweave` 的 805 行取代 S3 的 380 行基准与 480 行压力值。旧 Peri 专属运行时与胶水 **11,678 行**全部清退，不以新名字回到核心。
 
 | 归属 | R5 基准 | 净增减 | v1 预算 | 主要内容 |
 | --- | ---:| ---:| ---:| --- |
@@ -397,7 +445,7 @@ Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_
 | `internal/hook` | 740 | 0 | 740 | 四动词与准入 |
 | `internal/run` | 1,900 | 0 | 1,900 | 生命周期与发布/GC 仲裁 |
 | `internal/runner` | 1,300 | 0 | 1,300 | 执行、resume、trace |
-| `internal/bundle` | 2,030 | -160 | 1,870 | 标准 Bundle；无私有下游特判 |
+| `internal/bundle` | 2,030 | -160 | 1,870 | 新预算收紧；标准 Bundle，无私有下游特判，实际节省待 G1 度量 |
 | `internal/proctree` | 700 | 0 | 700 | 两级清场 |
 | `internal/safefs` | 790 | 0 | 790 | FD/卷/Range |
 | `internal/sqlite` | 1,200 | 0 | 1,200 | WAL、事务、投影 |
@@ -411,7 +459,7 @@ Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_
 
 ### v1.0 必做
 
-1. 新设计系统、Packs/Runs/System Shell、五大界面和双主题；RJSF `/2020`、96 行虚拟表、扫描/TSV 配对对账、服务端草稿、409、条件防丢值。
+1. 新设计系统、Packs/Runs/System Shell、五大界面和双主题；`customizeValidator({AjvClass:Ajv2020})`、96 行虚拟表、扫描/TSV 配对对账、服务端草稿、409、条件防丢值。
 2. TaskEvidence 正交矩阵、两点击日志、受控 resume/cancel；Handoff canonical 字节、Generation pin/410、QC 四区、Track 清单/Range/外链。
 3. 36/41 OpenAPI、Orval 零漂移、blob overrides、许可扫描和体积门禁。
 4. CLI `--json` + 三 Skill + Scoped Bearer；MCP 默认 read/draft 的 8+1 Tools 和 4 Resources，execute 仅显式开启。
@@ -428,22 +476,26 @@ G1 在最小纵向切片取得实测证据，G2 从正式二进制、浏览器�
 ### 11.1 Schema、裁剪与 OpenAPI
 
 - 锁文件安装后运行 Orval generate、TypeScript、Vitest 和相关 Playwright；生成后 `git diff --exit-code`。脚本断言 **paths=36、operations=41（含 HEAD）**，三个 blob override 保留，旧 Catalog/Agent/Project operationId/import 为零。
-- 验证 `/2020` 处理 `$defs/prefixItems/if-then-else`，默认 Draft 7 不被浏览器接受、无远程 `$ref`、较低 Pack limits 可用；RJSF shadcn 与 React 18 实测，不兼容时验证 MIT 内联模板回退。
+- 验证 `customizeValidator({AjvClass:Ajv2020})` 使用真实锁定导出并处理 `$defs/prefixItems/if-then-else`，默认 Draft 7 不被浏览器接受、无远程 `$ref`、较低 Pack limits 可用；RJSF shadcn 与 React 18 实测，不兼容时验证 MIT 内联模板回退及对应 `@source` 切换。
 - 对照裁剪账本检查无旧路由/全局 LIMS 字段，表征测试在断边前后保持保留科学逻辑；`sameOriginApiUrl` 迁移后 run-only viewer 与 Range 正常。
 
 ### 11.2 96 对 FASTQ 与条件/冲突
 
 用 192 文件覆盖重复 lane、缺 R2、多候选、R1=R2、同文件冲突、同样本跨 lane 不一致、CSV 引号/逗号/CRLF。任何建议未经确认不得进入草稿。覆盖 `97.5`、安全/非安全 integer、`001`、空 number、boolean 注入和 `fastq_2:''`；排序/筛选后 `samples[i].<col>` 仍聚焦正确 `row_id`。
 
-保存后刷新恢复；双标签页 409 零覆盖；contract SHA 改变拒绝静默恢复；导入隐藏值不丢，显式切换才清除且可 Undo；保存中断、断网和休眠恢复不丢最后一次已确认编辑。扫描分页、symlink 越根、file_ref 撤销和文件替换全部失败关闭。
+保存后刷新恢复；双标签页 409 零覆盖；“导出本地副本”只产生下载文件、服务端草稿数不变，加载最新稿后人工重放并重新校验 file_ref。contract SHA 改变拒绝静默恢复；导入隐藏值不丢，显式切换才清除且可 Undo；保存中断、断网和休眠恢复不丢最后一次已确认编辑。扫描分页、symlink 越根、file_ref 撤销和文件替换全部失败关闭。
+
+对同一候选分别调用 shadow 与 issue_snapshot：两者科学 issues 相同，前者调用前后 `input_snapshots` 计数不变且 snapshot 字段为 null；后者只在 Draft revision/contract 匹配时签发。签发后修改草稿，再 createRun 必须 `409 SNAPSHOT_STALE` 且 Run/Attempt 增量为零。`startRun` 分别覆盖 initial 与 resume 的 revision、父 Attempt、cache envelope 和 ACL；同 operation_key 同体重试只返回原 Attempt，同键异体及不同键并发均不多启动一个 Attempt。
+
+配对正例只能应用服务端密封 proposal；伪造/未知 `proposal_id`、篡改 `proposal_digest`、跨 Draft/Scan 重放、TTL 过期及扫描后文件替换均在 PUT 前或有界校验中拒绝，草稿 revision 与科学行不变。
 
 ### 11.3 恶意 Agent Patch 五类对抗载荷
 
 对前端隔离池与 MCP/PUT 后端分别注入，要求双层均拒绝：
 
-1. 伪造未扫描宿主路径或非法/未知 `file_ref`；
+1. 伪造未扫描宿主路径、非法/未知 `file_ref`，或伪造/未知 `proposal_id` / `proposal_digest`；
 2. 把字符串 `"001"` 篡成数字 `1`、清空 PE 必填 R2、注入 boolean/非有限数；
-3. 向 `visibleWhen=false` 的隐藏字段写值或借条件清除绕过确认；
+3. 向 `visibleWhen=false` 的隐藏字段写值，提交 Agent 禁止的 `clear_conditional`，或伪造 `confirmed:true` 绕过人工影响清单；
 4. 使用过期 `base_revision` 或错误 `contract_sha256`；
 5. 通过 AG-UI `STATE_DELTA` 修改 `snapshot_id/run_id/revision`，或在 Evidence/Handoff 页下发修改补丁，以及超限 patch。
 
@@ -452,7 +504,8 @@ G1 在最小纵向切片取得实测证据，G2 从正式二进制、浏览器�
 ### 11.4 双轨鉴权、MCP 与 AG-UI
 
 - `read` Token 的 `tools/list` 不含 draft/execute Tool，直调写 API 为 `403 SCOPE_INSUFFICIENT`；`read,draft` 可 CAS 草稿和影子校验但不能 Create/Start/Cancel；execute 仍需 snapshot/ACL/状态机。
-- 同时携带 Cookie 与 Bearer 时只按 Bearer 判定；Bearer 失败不回退 Cookie。浏览器写缺 CSRF 拒绝。代理上游捕获请求头，Cookie/Authorization 剥离率 100%，用户输入不能改变上游地址。
+- 同时携带 Cookie 与 Bearer 时只按 Bearer 判定；Bearer 失败不回退 Cookie。浏览器写缺 CSRF 拒绝。把 `hw_sess_v1_` 浏览器 session cookie 值作为 Bearer 提交必须 401/403、不得按默认 scope 接受；反向把 `hw_pat_v1_` 放入 Cookie 也不得成为浏览器会话。代理上游捕获请求头，Cookie/Authorization 剥离率 100%，用户输入不能改变上游地址。
+- 恶意上游分别返回 `Set-Cookie`、`Clear-Site-Data`、3xx `Location`、`Refresh` 和非 SSE Content-Type：代理不得跟随重定向，只允许安全响应头并固定 `Cache-Control: no-store`；浏览器原有 Cookie 逐字节不变，站点数据不被清除，页面不导航。
 - 默认关闭时 CSP 恰为自源连接策略、Agent 路由 404、Dock 不可见；直连模式只放行精确 loopback，`credentials:'omit'`。未打开 Dock 的 chunk/订阅/Agent 请求均为 0。
 - 至少两个真实终端/IDE Agent 通过 Skills + MCP stdio 完成 scan → draft CAS → validate。50 MB 含私有路径和 `API_KEY=secret` 的模拟日志只返回 ≤32 KiB 脱敏摘录，MCP 总响应 ≤64 KiB；未授权 Tool 不注册。
 - AG-UI 离线桩覆盖分帧、跨 chunk CRLF、事件乱序、超大帧、取消、断流和 stale patch；Sidecar 收不到 HelixWeave 凭据，Go 无会话/提案新增表。
@@ -463,4 +516,4 @@ G1 在最小纵向切片取得实测证据，G2 从正式二进制、浏览器�
 
 复制/下载 canonical bundle 的 SHA-256 等于响应摘要；历史代错配和 410 不跳新代；QC 四区与真实表头一致，Ready/Deferred/Unindexable 不错标。Playwright 覆盖 96 样本、410 墓碑、双主题键盘/读屏与状态非颜色单编码，实际测量 WCAG AA 对比度。
 
-生产构建记录每 chunk gzip、dist 总字节和最终 Go 二进制增量：首屏 ≤650 KB、全量 <1.5 MB、CI 硬门禁 3 MB；许可扫描仅允许 MIT/Apache-2.0/ISC/BSD-3-Clause，零 `wuepgg`、Windmill/AGPL、GPL/SSPL、非商用依赖和在线运行时资产。
+生产构建记录每 chunk gzip、dist 总字节和最终 Go 二进制增量：首屏 ≤650 KB、全量 <1.5 MB、CI 硬门禁 3 MB；许可扫描仅允许 MIT/Apache-2.0/ISC/BSD-3-Clause，非商用组件、SSPL 及其他强传染 copyleft 依赖、Windmill 源码/包和在线运行时资产均为零。每次文档或依赖变更还必须运行 `python3 scripts/audit_public_release_sbom.py --source-only`，公开导出审计通过才算门禁闭合。

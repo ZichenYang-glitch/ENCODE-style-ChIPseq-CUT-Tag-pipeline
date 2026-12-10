@@ -37,11 +37,11 @@
 
 ## 3. 设计 Token 与字体纪律
 
-Tailwind CSS v4 使用 CSS-first token。组件只消费语义变量，不在业务 TSX 中硬编码状态色。以下值是实现基线；G1 必须对实际前景/背景组合做自动对比度检查，而不是仅凭色板宣称合规。
+Tailwind CSS v4 使用 CSS-first token。组件只消费语义变量，不在业务 TSX 中硬编码状态色。以下片段固定位于 `frontend/src/styles/index.css`；这些值是实现基线，G1 必须对实际前景/背景组合做自动对比度检查，而不是仅凭色板宣称合规。
 
 ```css
 @import "tailwindcss";
-@source "../node_modules/@rjsf/shadcn";
+@source "../../node_modules/@rjsf/shadcn";
 
 @theme inline {
   --font-sans: var(--hw-font-sans);
@@ -55,6 +55,7 @@ Tailwind CSS v4 使用 CSS-first token。组件只消费语义变量，不在业
   --color-ink: var(--hw-ink);
   --color-ink-muted: var(--hw-muted);
   --color-accent: var(--hw-accent);
+  --color-accent-ink: var(--hw-accent-ink);
   --color-focus-ring: var(--hw-focus);
   --color-status-published: var(--hw-published);
   --color-status-cached: var(--hw-cached);
@@ -71,6 +72,7 @@ Tailwind CSS v4 使用 CSS-first token。组件只消费语义变量，不在业
   --hw-canvas: #f8fafc; --hw-surface: #ffffff; --hw-inset: #f1f5f9;
   --hw-selected: #f0fdfa; --hw-border: #cbd5e1; --hw-border-strong: #64748b;
   --hw-ink: #0f172a; --hw-muted: #475569; --hw-accent: #0f766e; --hw-focus: #0369a1;
+  --hw-accent-ink: #ffffff;
   --hw-published: #047857; --hw-cached: #0f766e; --hw-running: #1d4ed8;
   --hw-failed: #b91c1c; --hw-filtered: #92400e; --hw-reconciling: #6d28d9;
   --hw-unassigned: #475569;
@@ -80,6 +82,7 @@ Tailwind CSS v4 使用 CSS-first token。组件只消费语义变量，不在业
   --hw-canvas: #0b0f14; --hw-surface: #111821; --hw-inset: #1a2330;
   --hw-selected: #0f2928; --hw-border: #475569; --hw-border-strong: #94a3b8;
   --hw-ink: #f1f5f9; --hw-muted: #cbd5e1; --hw-accent: #2dd4bf; --hw-focus: #7dd3fc;
+  --hw-accent-ink: #0b0f14;
   --hw-published: #34d399; --hw-cached: #2dd4bf; --hw-running: #60a5fa;
   --hw-failed: #f87171; --hw-filtered: #fbbf24; --hw-reconciling: #a78bfa;
   --hw-unassigned: #cbd5e1;
@@ -88,10 +91,12 @@ Tailwind CSS v4 使用 CSS-first token。组件只消费语义变量，不在业
 @utility tnum { font-variant-numeric: tabular-nums; }
 ```
 
+若采用内联 MIT RJSF 模板回退，删除上述 node_modules `@source`，改为 `@source "../components/rjsf";`，不得保留指向不存在包的扫描路径。
+
 - **零 Webfont 体积税。** 不下载、不打包 Inter、JetBrains Mono 或其他在线字体；使用本机系统字体。图标使用按需引入的 Lucide 与文本几何符号，不用图标字体。
 - **数值纪律。** SHA-256、task hash、文件字节数、QC 数值、退出码、行列号、基因组坐标、时间和 duration 必须同时应用等宽字体或 `tnum`；样本表数值右对齐，ID 左对齐。
 - **密度。** 样本表默认行高 32 px，普通列表 36 px；面板间距 8/12/16 px，页面留白优先给证据区。输入控件视觉紧凑，但键盘焦点和指针命中区不得小于 24×24 CSS px。
-- **焦点。** 所有交互元素具有不被 `outline: none` 移除的 2 px focus ring；焦点颜色与相邻背景至少 3:1，正文和状态文字至少 4.5:1。
+- **焦点与控件边界。** 所有交互元素具有不被 `outline: none` 移除的 2 px focus ring；焦点颜色与相邻背景至少 3:1，正文和状态文字至少 4.5:1。`border-hairline` 仅用于结构分割线和网格线；输入框、下拉、复选框及表格焦点边界必须使用对比度 ≥3:1 的 `border-strong`。实心 accent 主按钮固定使用 `accent-ink` 前景（Lab Day 白字、Dark Room 深字），禁止 Dark Room 继续使用白字。
 
 ## 4. 状态双编码与基础组件
 
@@ -106,6 +111,8 @@ Tailwind CSS v4 使用 CSS-first token。组件只消费语义变量，不在业
 | Filtered Upstream / Warn | `◆` | 有显式证据的上游过滤，或非阻断告警；两者文字必须区分 |
 | Reconciling / Cancelled | `■` | 对账排空中或已确认取消；不能把“已发停止信号”画成已取消 |
 | Unassigned / Neutral | `□` | 无样本归属、排队或中性信息；不能覆盖其正交执行状态 |
+
+TaskEvidence 的 execution 映射固定为：`PENDING → □ Pending`、`RUNNING → ◔ Running`、`SUCCEEDED → ● Succeeded`、`CACHED → ◎ Cached`、`FAILED → ✕ Failed`、`ABORTED → ✕ Aborted`、`INTERRUPTED → ■ Interrupted`、`UNKNOWN → □ Unknown`；Run 的 Reconciling/Cancelled 同样使用 `■`，但必须显示各自完整文字。G1 用等尺寸内联 SVG 几何图元实现这些符号，`aria-hidden="true"` 配显式读屏状态文字，避免紧凑格中的系统字体缺字或跨平台形状漂移。
 
 核心科学组件保持薄且可复用：`StatusPill`、`IssueLink`、`DigestCopy`、`GenerationPinBanner`、`EmptyStringBadge`、`CanonicalCodeBox`、`CodeCommandCard`。shadcn/Radix 原语负责焦点、dialog、sheet、tabs、tooltip 等通用行为；科学组件不得另造一套状态事实。
 
@@ -144,7 +151,7 @@ Pack 卡片显示名称、上游及锁定版本、引擎、Tier 1 Standard / Tie
 
 ### 保存、冲突与 Issue 双向定位
 
-自动保存使用 500–800 ms 防抖和 revision CAS。刷新、休眠恢复和断网重连先比较服务端 revision；409 出现常驻冲突条，展示本地/服务端差异，提供“加载服务端稿”和“另存副本”，禁止 last-write-wins 或自动覆盖回写。`contract_sha256` 变化时拒绝静默恢复，只允许只读导出备份。
+自动保存使用 500–800 ms 防抖和 revision CAS。刷新、休眠恢复和断网重连先比较服务端 revision；409 出现常驻冲突条，展示本地/服务端差异，提供“加载服务端稿”和“导出本地 JSON/YAML 副本”，禁止 last-write-wins 或自动覆盖回写。导出只保存备份文件，不创建第二份服务端草稿；加载最新稿后由研究者人工重放所需编辑并重新校验 file_ref。`contract_sha256` 变化时拒绝静默恢复，只允许只读导出备份。
 
 `Issue.path` 如 `samples[40].fastq_2` 可聚焦目标单元格，目标格也能反向定位对应 issue；`config.salmon_index` 跳回相应分组。定位按稳定 `row_id` 映射，不能把当前排序下标当持久身份。Review 只发送归一化副本，不回写改变用户看到的字符串。
 
@@ -173,7 +180,7 @@ Filters [✕ Failed] [◔ Running] [◎ Cached] [◆ Filtered] [□ Unassigned] 
 
 ## 8. 界面四：BundleHandoff 与基因组轨道
 
-QC、Bundle Handoff、Genome Tracks 共享顶部 **GenerationPinBanner**，固定 `(run_id,generation_id,manifest_sha256)`。切换代会取消旧请求并重新核验每个响应身份；任何错代响应拒绝展示。已回收代显示 **410 GONE — Generation Reclaimed** 墓碑，保留原代标识和返回入口，绝不自动跳 `CURRENT`。
+QC、Bundle Handoff、Genome Tracks 共享顶部 **GenerationPinBanner**，固定 `(run_id,attempt_id,generation_id,manifest_sha256)`。切换代会取消旧请求并重新核验每个响应身份；任何错代响应拒绝展示。已回收代显示 **410 GONE — Generation Reclaimed** 墓碑，保留原代标识和返回入口，绝不自动跳 `CURRENT`。
 
 Canonical Vault 把 `bundle_json` 视为只读字符串：复制直接写原字符串，下载直接构造 Blob，禁止 `JSON.parse -> stringify`。HTTPS 或 localhost 下用 WebCrypto 对原字节计算 SHA-256，与 `bundle_json_sha256` 相符后才显示 Verified；不可用时明确标为“未在浏览器核验”，不伪报成功。
 
