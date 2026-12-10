@@ -1,0 +1,30 @@
+name: Go nightly
+# Scheduled workflows run from the default branch. Until go-core is promoted,
+# this is the schedule definition for that promotion and the manual runbook.
+on:
+  schedule:
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: go-core-nightly
+  cancel-in-progress: false
+
+jobs:
+  site-validation:
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/refactor/go-core'
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        scenario: [enospc, power-loss-recovery, e1-cluster, e2-large-dataset, g3-legacy-host]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: refactor/go-core
+      - name: Record outstanding site evidence
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: echo "$SCENARIO — unverified until its qualified site and harness are available" >> "$GITHUB_STEP_SUMMARY"

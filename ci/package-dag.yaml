@@ -1,0 +1,14 @@
+{
+  "internal/safefs": [],
+  "internal/proctree": [],
+  "internal/pack": ["internal/safefs"],
+  "internal/bundle": ["internal/safefs"],
+  "internal/auth": ["internal/safefs"],
+  "internal/hook": ["internal/proctree", "internal/safefs", "internal/pack"],
+  "internal/track": ["internal/bundle", "internal/safefs"],
+  "internal/runner": ["internal/proctree", "internal/safefs", "internal/pack", "internal/hook"],
+  "internal/run": ["internal/runner", "internal/bundle", "internal/pack", "internal/hook"],
+  "internal/sqlite": ["internal/run", "internal/auth"],
+  "internal/httpapi": ["internal/auth", "internal/run", "internal/bundle", "internal/pack", "internal/hook", "internal/track"],
+  "cmd/helixweave": ["internal/safefs", "internal/proctree", "internal/pack", "internal/bundle", "internal/auth", "internal/hook", "internal/track", "internal/runner", "internal/run", "internal/sqlite", "internal/httpapi"]
+}

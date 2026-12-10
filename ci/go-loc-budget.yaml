@@ -1,0 +1,17 @@
+{
+  "limit": 15000,
+  "packages": {
+    "cmd/helixweave": 805,
+    "internal/auth": 595,
+    "internal/bundle": 1870,
+    "internal/hook": 740,
+    "internal/httpapi": 1555,
+    "internal/pack": 2250,
+    "internal/proctree": 700,
+    "internal/run": 1900,
+    "internal/runner": 1300,
+    "internal/safefs": 790,
+    "internal/sqlite": 1200,
+    "internal/track": 720
+  }
+}
