@@ -2,7 +2,7 @@
 
 **Draft -> 待复核** · G0-S3 / IRENE-132 · 目标分支 `refactor/go-core`。维护者在合入并批准后标记 `Accepted`。本文规定 G1/G2 的目标行为和验收输入。基线为 `560565346103b3e5702e54c7b612080955e08a85`，决策记录为 IRENE-128 的 R5 台账（评论 `01a2603d-53af-7351-8f6c-b0abb18b0c88`）及战线 B、D 取证。独立主审 Peri，生信与 HPC 复核 kk。[开发 SOP](../development/development-workflow.md)
 
-研究者从受控草稿提交一次 Run。runner 执行锁定的工作流，发布者把本次 Attempt 可追溯的产物封成一个 Generation。下游只需固定这一代，就能逐列确认样本、计量单位、缺测原因和来源。G0-S2 定义 Run/Attempt/Generation 身份、卷根、租约、发布锁、恢复与 GC。本文定义 Pack 读取什么、Hook 可以返回什么，以及发布锁前必须成立的科学断言。[G0-S2 对照版本](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/e469ea312ff2caddb09c4215499ba2d15ddc1118/docs/architecture/go-core-storage-lifecycle-v1-spec.md)
+研究者从受控草稿提交一次 Run。runner 执行锁定的工作流，发布者把本次 Attempt 可追溯的产物封成一个 Generation。下游只需固定这一代，就能逐列确认样本、计量单位、缺测原因和来源。G0-S2 定义 Run/Attempt/Generation 身份、卷根、租约、发布锁、恢复与 GC。本文定义 Pack 读取什么、Hook 可以返回什么，以及发布锁前必须成立的科学断言。[G0-S2 存储与生命周期规范](go-core-storage-lifecycle-v1-spec.md)
 
 v1 的接口都以本地、禁网、已准入的资源为前提。
 
