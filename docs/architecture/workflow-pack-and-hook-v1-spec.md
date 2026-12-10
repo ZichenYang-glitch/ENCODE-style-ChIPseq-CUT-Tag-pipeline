@@ -93,7 +93,7 @@ hooks: {}
 3. **MultiQC 身份与缺测。** 锁定 MultiQC 1.33、nf-core 配置和 159 个 literal 的顺序，依次运行 nf-core extra_fn_clean_exts（相应截断/移除动作）、默认 fn_clean_exts、fn_clean_trim、全局精确名替换。对 canonical、PE 的 `_1/_2`、UMI 后读端、FASTQ simpleName 建全 Run 的 (sample_id,mate) owner 表；规范名被改写、替换失效或撞 owner 均拒绝。分组表 `S Read 1/2` 单独按读端核验。只读有界、已登记列的 TSV/MultiQC 表，缺键/缺工具为 missing 或 not_applicable，实测 0 才写零。原始 MultiQC HTML、JSON、日志及来源路径默认私有；公共交接只含经白名单投影、可复核的证据。Tier 1 放弃 FastQC ZIP/STAR 日志的二次重算；无法得到同定义过滤证据时保留未知并按第 2 项阻断。[身份顺序与基线](bulk-rnaseq-adapter-decision.md) · [结果词典](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)
 4. **参考注册表。** 操作者在只读 reference_root 登记 `name,version,assembly,contract,closure_sha256` 和有序成员 `{slot,relative_path,size_bytes,sha256}`。closure 为该成员清单 canonical JSON 的 SHA-256。绑定只能选择登记版本；核按卷根打开并核同文件身份、成员值、索引家族与所选路线。FASTA 内容摘要、索引闭包和 assembly 各有其含义。替换同名同长度成员、混用版本、缺少消费者实际打开的 sidecar 均拒绝。重试绑定同一参考闭包。
 5. **产物与度量。** 每个 role 的词典锁定 scope、entity_level、unit、scaling、基数与源格式，按真实文件核类型、列、数值域及来源链。Salmon NumReads 是估计 counts（PE 按 fragments），gene TPM、scaledTPM/lengthScaledTPM、raw counts、长度表各有独立语义；featureCounts 的 biotype QC 不能充当 gene integer count 矩阵。STAR 百分数须核分母，转换为 Decimal fraction；有符号 RSC 和 ratio 保留各自值域。协议未知时保留 null，禁止从 SE/PE 推出 full_length 或 three_prime。
-6. **外部 Intake 插件契约（非 Go 核心通用不变量）。** `omics-intake` 的历史 0.2/0.3 格式、摘要和字段分派全部由仓外修订后的 Intake 插件识别并转换为标准 `IntakeDraftV1`；Go 核只验证统一草稿的封闭结构、opaque `file_ref`、样本身份和人工确认 revision，不内置历史版本哈希或条件分支。插件对未知输入版本 fail-closed，保留 `role: null` 证据缺口，禁止默补 treatment；需要角色的路线由用户补证后再确认。外部路径须在插件输出前重绑为受控引用。导出 ready、严格校验 runnable、本地文件准入仍是三项独立事实。这与 `rnaseq-downstream` 在仓外反向适配标准 Bundle 的解绑方式一致。[现有导入契约](omics-intake-bundle-consumption.md)
+6. **外部 Intake 插件契约（非 Go 核心通用不变量）。** `omics-intake` 的历史 0.2/0.3 格式、摘要和字段分派全部由仓外修订后的 Intake 插件识别并转换为标准 `IntakeDraftV1`；Go 核只验证统一草稿的封闭结构、opaque `file_ref`、样本身份和人工确认 revision，不内置历史版本哈希或条件分支。插件对未知输入版本 fail-closed，保留 `role: null` 证据缺口，禁止默补 treatment；需要角色的路线由用户补证后再确认。插件可交付只含来源 ID 的未绑定草稿。已选择的本地文件必须通过本站签发的 opaque `file_ref` 对账，必需读端完成受控绑定后方可确认。导出 ready、严格校验 runnable、本地文件准入仍是三项独立事实。这与 `rnaseq-downstream` 在仓外反向适配标准 Bundle 的解绑方式一致。[现有导入契约](omics-intake-bundle-consumption.md)
 
 ## 3. BundleHandoff v1 与 IntakeDraft
 
@@ -194,7 +194,7 @@ DraftIssue  = {code:ID,path:string,severity:"info"|"warning"|"error"|"needs_revi
 
 `external-plugin` 的 `plugin_id/plugin_version/source_schema_version` 仅作来源证据，Go 核不按其值分派科学逻辑；原历史格式的转换和版本拒绝均由插件完成。核心验证这些字段非空、摘要绑定和统一草稿不变量。
 
-Binding.id、row_id 唯一，源 file_id 可在 planned/local 各出现一次。外部声明进入 unbound，不接受源绝对路径；本地重绑需受权 root_id 和根内相对路径。checksum 保留来源算法、状态和原摘要；admitted_sha256 仅在确已核本地字节时填入。确认检查读端一对一、SE/PE、控制引用、绑定和当前来源身份。全局不要求无条件在每次 resume 重哈希 FASTQ。保留 Pack schema 的 numeric 列和 SE 空串，未知 role 等 needs_review 有明确人工决议前不得用于要求该证据的运行。
+Binding.id、row_id 唯一，源 file_id 可在 planned/local 各出现一次。外部声明进入 unbound，不接受源绝对路径；本地重绑时，服务端按当前主体与草稿解析扫描所得 `file_ref`，重验文件身份并填写 Binding 的 `root_id` 和根内相对路径。行通过 `r1_binding_id/r2_binding_id` 引用这条 Binding。checksum 保留来源算法、状态和原摘要；admitted_sha256 仅在确已核本地字节时填入。确认检查读端一对一、SE/PE、控制引用、绑定和当前来源身份。全局不要求无条件在每次 resume 重哈希 FASTQ。保留 Pack schema 的 numeric 列和 SE 空串，未知 role 等 needs_review 有明确人工决议前不得用于要求该证据的运行。
 ## 4. helixweave-hook-v1 线协议
 
 每个动词启动一次新进程，结束即回收。v1 没有 FD-3、长会话或旧 22 方法协商。宿主依部署别名以固定 argv 启动解释器，然后传相对入口解析到的受控脚本；协议正常输入为 stdin 中恰好一个 UTF-8 JSON 对象（≤2 MiB）。大请求改用 `--request <path> --sha256 <hex>`，stdin 为空，按原字节验证大小和 digest 后才解析。正常输出为 stdout 中一个对象（≤1 MiB）。宿主预期大响应时给 `--response <path>`，Hook 写同目录临时文件并原子改名，stdout 必须为空。两个文件模式可组合；文件仅在本次私有传输目录，v1 每个上限 16 MiB。响应文件是唯一通用写权限例外，宿主以不跟随链接的 FD 读回。部分响应、同时写两通道、尾随另一对象、错 verb、重复键和非 UTF-8 均视作协议失败。stderr 上限 64 KiB/200 行，截断脱敏，只公开稳定错误码。
@@ -375,9 +375,9 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 
 ### 手写 Go 预算
 
-按 gofmt 后生产 .go 物理行计，含空行、注释、CLI 和任何手改生成物。测试、可原样重生的 sqlc/OpenAPI、第三方库、前端、Pack 声明和外部 Hook 分列报告。禁止移出通用业务逻辑绕开计数。S2 定义存储/状态、完整 11 包 DAG 与 runner 内部边界；S4 的 SPA/Agent 工作台契约固定为 **35 + 1 = 36 paths / 41 operations**。本规范不增加按下游或 Pack 的专用端点。
+按 gofmt 后生产 .go 物理行计，含空行、注释、CLI 和任何手改生成物。测试、可原样重生的 sqlc/OpenAPI、第三方库、前端、Pack 声明和外部 Hook 分列报告。禁止移出通用业务逻辑绕开计数。S2 定义存储/状态、完整 11 包 DAG 与 runner 内部边界；S4 的 SPA/Agent 工作台契约固定为 **35 paths / 40 operations** 加一个可选 Agent 路径和操作，合计 **36 paths / 41 operations**。本规范不增加按下游或 Pack 的专用端点。
 
-下表直接采用 S4 §9 的核定预算，不再保留旧压力列或 14,010 合计。三通道与双轨鉴权增量已经计入，`internal/bundle` 收紧至 1,870，`cmd/helixweave` 为 805。
+下表同步 S4 §9 的 v1 预算列。S4 的 R5 列记录 G0-S3 最初合入时的历史基准 14,010 LOC。三通道与双轨鉴权增量已经计入，`internal/bundle` 收紧至 1,870，`cmd/helixweave` 为 805。
 
 | 归属 | v1 核定 LOC | 计入的主要工作 |
 | --- | ---: | --- |

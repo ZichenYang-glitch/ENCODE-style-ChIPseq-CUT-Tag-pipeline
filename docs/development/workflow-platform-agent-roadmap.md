@@ -22,7 +22,7 @@ G0 完成判据是四份架构契约与共享 Roadmap 相互一致，11 个 `int
 IRENE-135 的 3:0 裁决已获维护者批准，执行拆为严格串联的 IRENE-136（Pre-G1-A）与 IRENE-137（Pre-G1-B），均在 `refactor/go-core` 上交付：
 
 1. **Pre-G1-A / IRENE-136：Go-Era CI。** 先落地目标 3–5 分钟的 `go-ci.yml` 与稳定汇总检查 `go-core-gate`，覆盖文档、契约、前端、静态 Go 构建、独立竞态检查、lint、LOC、DAG、Pack 故障注入和浏览器门禁；确认真实可绿、违规可拦后，再退役合计 64 KB 的 `ci.yml`、`lint.yml`、`lock-check.yml` 及写死旧 Job 名的测试。重型 ENOSPC、断电和集群压测进入夜间任务。未来脚本名只作为规划记录，不在本阶段创建。
-2. **Pre-G1-B / IRENE-137：工作区清创。** 用一笔可审计 PR 直接删除约 341 份旧文档、11 个旧 Agent Skills、395 个旧脚本、`deployment/` 以及已废弃的 LIMS/Catalog/Peri 控制面代码与测试，不另建历史归档目录。新建精简文档索引，指向不可变 Python 快照 `560565346103b3e5702e54c7b612080955e08a85`，保留活跃 Go 契约和科学真值。
+2. **Pre-G1-B / IRENE-137：工作区清创。** 用一笔可审计 PR 直接删除约 341 份旧文档、11 个旧 Agent Skills、395 个旧脚本、`deployment/` 以及已废弃的 LIMS/Catalog/Peri 控制面代码与测试，不另建历史归档目录。在 `docs/` 下新建 `README.md`，索引活跃 Go 契约、科学真值和不可变 Python 快照 `560565346103b3e5702e54c7b612080955e08a85`。
 3. **科学红线。** ENCODE ChIP-seq/CUT&Tag、Hi-TrAC、Bulk RNA-seq 三条科学管线及其传递依赖原样保留到 G2；每个 Pack 只有在科学等价验收通过后才能退役对应旧实现。清创前后都必须证明导入闭包、科学夹具和真实入口未断。
 
 ### G1：5–7 天最小垂直 PoC
@@ -41,7 +41,7 @@ IRENE-135 的 3:0 裁决已获维护者批准，执行拆为严格串联的 IREN
 ### G3：`v1.0.0` 公开发布与更名 `helixweave`
 
 - 在公开数据上完成最终科学等价、离线安装、恢复、删除/归档与公开导出审计，发布 Go 静态二进制和 `v1.0.0`，仓库更名 `helixweave`。
-- 补做老旧 Linux（内核 <5.6）的逐级 `openat` 回退，以及老旧无 root、无 Docker 高校 HPC 的嵌套 user namespace、Apptainer 和 Slurm/PBS 真机验证；这些兼容项不阻塞 G1 PoC，但阻塞最终发布。
+- 发布前在老旧 Linux（内核 <5.6）验证逐级 `openat` 回退，并在老旧无 root、无 Docker 高校 HPC 验证本地执行、嵌套 user namespace 与 Apptainer。v1.0 对两种预留的 Slurm/PBS 模式验收只读兼容和启动拒绝。今后启用真实调度驱动时，在对应站点验收提交与排空。
 - 交付独立 HelixWeave 产品官网与文档站：根 `README.md` 只保留定位、快速启动、关键特性与官网入口；`website/` 由 GitHub Pages 零后端、零运维托管，承载架构交互介绍、五大插件、三条管线和结构化文档。
 - 官网沿用 Precision Scientific Instrument / Lab Day / Dark Room 视觉语言，但与 Go 二进制和内嵌 SPA 彻底物理隔离：不计入 Go 15,000 LOC，不打进单二进制，也不占用 SPA 首包 650 KB / 全量 1.5 MB gzip 预算。可独立提前上线轻量介绍页，但不挤占 G1/G2 核心研发。
 

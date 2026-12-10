@@ -60,7 +60,9 @@ Preserve these invariants:
 - The engine and hooks never write the immutable generation root. Execution,
   control state, and scientific generations retain their separate ownership.
 
-CI must derive the dependency policy from this single matrix, run
+The table above mirrors the authoritative matrix in
+[the storage and lifecycle specification](docs/architecture/go-core-storage-lifecycle-v1-spec.md).
+CI must derive the dependency policy from that matrix, run
 `go list -deps -json` as a blocking check, and enforce the same boundaries with
 `depguard`. Unknown packages, reverse imports, and dependency cycles fail
 closed.
@@ -90,8 +92,10 @@ closed.
 - Go and frontend production dependencies share the strict license allowlist
   `MIT`, `Apache-2.0`, `ISC`, and `BSD-3-Clause`; unknown licenses and exceptions
   fail closed. Keep lockfiles, notices, and SBOM evidence reproducible.
-- The embedded SPA budget is **<=650 KB gzip for the first load** and
-  **<1.5 MB gzip overall**, with 3 MB as the absolute CI ceiling. AgentDock and
+- Target **<650 KB gzip** for first-load JS and CSS. The published
+  [S4 size gate](docs/architecture/frontend-and-agent-plugin-v1-spec.md)
+  admits **≤650 KB gzip**. The full SPA budget is **<1.5 MB gzip**, with
+  3 MB as the absolute CI ceiling. AgentDock and
   optional viewers stay lazy and isolated. An independent product website is not
   embedded and does not consume these budgets.
 
@@ -170,6 +174,16 @@ For documentation-only changes, run the internal-link/backtick-path checks,
 frozen pipelines, but passing them is not evidence of Go scientific equivalence.
 Record unexecuted site, cluster, operating-system, or scientific scenarios as
 `unverified`; never convert a skipped check into a pass.
+
+Until the Pre-G1 transition retires the Python CI jobs, use the locked
+checkout environment for the documentation suite and sample validation.
+The last command regenerates the current Python API client when its contract changes.
+
+```bash
+python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest test/docs
+python3 -I -S scripts/checkout_bootstrap.py --repository-root . validate --config config/config.yaml
+npm --prefix frontend run openapi:regenerate
+```
 
 ## Team Responsibilities
 

@@ -74,6 +74,7 @@ CREATE TABLE runs (
         CHECK (deletion_state IN ('active','deleting','deleted')),
     deleted_at TEXT, created_at TEXT NOT NULL,
     UNIQUE (owner_id, create_key),
+    CHECK (retention_policy <> 'ephemeral' OR retention_expires_at IS NOT NULL),
     CHECK ((cache_state = 'held') = (active_attempt_id IS NOT NULL)),
     CHECK ((cache_state = 'evicting') = (cache_gc_id IS NOT NULL)),
     FOREIGN KEY (run_id, active_attempt_id, owner_epoch)
@@ -127,6 +128,7 @@ CREATE TABLE run_generations (
         CHECK (retention_policy IN ('ephemeral','standard','pinned')),
     retention_expires_at TEXT, gc_id TEXT, prune_id TEXT,
     published_at TEXT, deleted_at TEXT, PRIMARY KEY (run_id, generation),
+    CHECK (retention_policy <> 'ephemeral' OR retention_expires_at IS NOT NULL),
     FOREIGN KEY (run_id, prev_g) REFERENCES run_generations,
     FOREIGN KEY (run_id, attempt_id, owner_epoch)
         REFERENCES run_attempts(run_id, attempt_id, owner_epoch)
@@ -158,9 +160,17 @@ CREATE TABLE security_audit_events (
     seq INTEGER PRIMARY KEY, event_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
     actor_id TEXT REFERENCES users, run_id TEXT REFERENCES runs, attempt_id TEXT,
     revision INTEGER, generation TEXT, artifact_id TEXT, operation_id TEXT,
+    operation_key TEXT, request_sha256 TEXT, lifecycle_payload TEXT,
     occurred_at TEXT NOT NULL, detail_code TEXT NOT NULL,
+    CHECK (kind <> 'lifecycle_intent' OR
+        (run_id IS NOT NULL AND operation_id IS NOT NULL AND operation_key IS NOT NULL
+         AND request_sha256 IS NOT NULL AND lifecycle_payload IS NOT NULL)),
     FOREIGN KEY (run_id, attempt_id) REFERENCES run_attempts(run_id, attempt_id)
 );
+CREATE UNIQUE INDEX one_lifecycle_key ON security_audit_events(run_id, operation_key)
+    WHERE kind = 'lifecycle_intent';
+CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operation_id)
+    WHERE kind = 'lifecycle_intent';
 ```
 
 所有 `*_at`、`*_until` 及 `scheduler_submit_time` 按同一编解码器写入 27 字符 UTC RFC3339，形如 `2026-12-10T13:56:01.000000Z`。Go 使用布局 `2006-01-02T15:04:05.000000Z`，写前转 UTC 并截到微秒，读取校验长度、日历和往返字节。用 `seq`、`revision`、`owner_epoch` 定序和隔离写者。摘要为小写 SHA-256 十六进制。整数保存计数、字节和秒数。QC 观测值存规范化十进制字符串，缺测及其原因保留在 `qc.json`，无需为缺测生成数值行。
@@ -213,9 +223,12 @@ CREATE TABLE security_audit_events (
 | `generations/<g>` 完整，`CURRENT=prev_g` | 重验身份/摘要和所有必要目录的持久化后切指针、投影 |
 | `CURRENT=g`，DB 仍指向 `prev_g` | 重验完整 G，同步指针及父目录，再补一次 SQL 投影 |
 | `CURRENT=g` 且 DB 已投影同一摘要 | 返回已完成，重复恢复的发布事件和引擎启动增量均为零 |
-| 无相符意图的孤立 staging/代、摘要冲突、指针缺失于非首发或意图之外的指针值 | 停止自动切换与 GC，隔离异常对象，保留最后可验证的视图并告警。禁止选择“最新目录”推断赢家 |
+| 删除或瘦身意图已提交 | 在 `publish.lock` 下优先按第 3 节恢复该操作。当前代有经核实的 deleting/deleted 墓碑时，已移除的 `CURRENT` 是预期结果。保留指向墓碑的 DB 投影用于默认视图返回 `410`，Run 仍可访问时，历史保留代仍可显式读取 |
+| 无相符意图的孤立 staging/代、摘要冲突、无删除依据的非首发指针缺失或意图之外的指针值 | 停止自动切换与 GC，隔离异常对象，保留最后可验证的视图并告警。禁止选择“最新目录”推断赢家 |
 
 `admin reindex` 在已准入的发布根校验 manifest 后仅重建结果读索引。账户、ACL、队列、取消意图和未释放的 pin 由控制面备份恢复。缺失时关闭相应访问、执行及回收。索引外键要求匹配的可信 R/A 记录。整库丢失时可离线核验封存字节，恢复控制记录后才可重建在线投影。旧 `run_result_attempts` 记录索引尝试。v1 的 `run_attempts` 记录引擎调用，两者不能按 Run ID 直接转换。[原 assignment L1228](../../src/encode_pipeline/persistence/models.py#L1228) · [旧结果尝试 L1576](../../src/encode_pipeline/persistence/models.py#L1576)
+
+已瘦身代的 `admin reindex` 以原 manifest 和控制库中已提交的逐产物瘦身事件为依据。灾后从可信备份恢复控制记录。重建索引时核验 manifest 原字节和留存文件摘要，再将有匹配 `(run_id,generation,manifest_sha256,artifact_id)` 墓碑的索引行重建为 `pruned`。其他缺件作为完整性错误阻断重建。已删除的代仅恢复墓碑。在线结果中的 `ARTIFACT_PRUNED` 需要控制面证据。离线仅有原 manifest 的副本列出缺件并以非零状态退出。
 
 ## 3. 同 Run 续跑与两种 GC
 
@@ -243,8 +256,8 @@ Nextflow 配置固定 `process.cache='standard'`，禁用 `lenient`。普通外�
 | --- | --- | --- |
 | 同 Run resume | 鉴权后要求 `R=retryable`、尚未发布、无取消意图、父 A 已排空、`cache_state=ready`、缓存未过期、能力及 envelope 匹配。一次 `ReserveResume` 插入新 A、设置 `resumed_from_attempt_id`、递增 epoch、`ready → held(A,epoch)` 并入队 | 两个不同键仅一方成功，同键返回同一个 A。撤权按 ACL 拒绝。已授权请求可区分 envelope 不匹配、`evicting`、`purged`、TTL 到期和 `cleanup_state` 未证实排空。冷跑需另行显式提交 |
 | work TTL / 配额 GC | 只选择完成过一次执行且 TTL 到期或被配额策略选中的 R。`ready → evicting(gc_id)` 要求无活动 A、发布/恢复占用且旧写者已排空。shim 在科学执行期间持稳定的 `db_root/locks/<run_id>/work.lock`。回收器取得同一物理锁后重查占用。shim 在首次 spawn 前也必须持锁复查自己的许可 | 仅将 `W/cache` 和另存的本地 nfmeta 在**各自卷内**改名至该 `gc_id` 的私有隔离区，逐项删除并同步父目录，全部完成才 `evicting → purged`。崩溃由同一 `gc_id` 识别原路径/隔离路径并补完。保留 `W/attempts` 和科学代。远端排空、锁或卷身份不明时停止 |
-| 打开代专属读请求 | 先鉴权并在一个短写事务内固定 `(run_id,generation)`，只接纳 `retained`，检查产物修订后插入 reader pin，提交后才开 FD。浏览器建立可续期 session pin 跨越相邻请求的空档。BAM、BAI 和后续 Range 共用 G。每个在途响应另持 reader pin | reader 的 `holder_ref` 绑定服务实例与进程身份，session/handoff 则绑定获准的会话/交接。每次请求重查 ACL。强 ETag 绑定该不可变文件摘要，选代 URL 和合法 Range 返回同代 `206`、准确 `Content-Range` 与字节数。pin 成功即登记释放，打开失败、审计失败、断连及正常关闭均关闭 FD、释放 reader pin。在途 reader 只有显式释放或证明持有进程已退才可清理 |
-| 旧代 GC | 取得 `publish.lock`，核对磁盘 `CURRENT`，再于同一短写事务比较 DB 投影、在途意图的前后代、`state=retained` 和零 pin，CAS 到 `retiring(gc_id)`。新 pin 与此 CAS 互斥。投影滞后期同时保护磁盘与 DB 两个头 | 同卷隔离后回收，删除该代衍生索引，留下 `deleted` 墓碑。按同一标记恢复中途回收。新请求对获准但已回收的代返回 `410 Gone`，禁止静默跳代。`retiring` 拒绝新读者。过期 session 不能再发新请求。已接纳的慢流仍由 reader pin 保护 |
+| 打开代专属读请求 | 先鉴权并在一个短写事务内固定 `(run_id,generation)`，同时要求 Run 的 `deletion_state=active`、代为 `retained`，检查产物修订及可用性，已瘦身时返回 `410 ARTIFACT_PRUNED`，仍可读时插入 reader pin，提交后才开 FD。浏览器建立可续期 session pin 跨越相邻请求的空档。BAM、BAI 和后续 Range 共用 G。每个在途响应另持 reader pin | reader 的 `holder_ref` 绑定服务实例与进程身份，session/handoff 则绑定获准的会话/交接。每次请求重查 ACL。强 ETag 绑定该不可变文件摘要，选代 URL 和合法 Range 返回同代 `206`、准确 `Content-Range` 与字节数。pin 成功即登记释放，打开失败、审计失败、断连及正常关闭均关闭 FD、释放 reader pin。在途 reader 只有显式释放或证明持有进程已退才可清理 |
+| 旧代自动 GC | 取得 `publish.lock`，核对磁盘 `CURRENT`，再于同一短写事务比较 DB 投影、在途意图的前后代、`state=retained`、零 pin、`runs.deletion_state=active` 及下文有效保留策略。仅终态 Run 上有效策略为 `ephemeral` 且所有适用期限已到的旧代可自动回收，CAS 到 `retiring(gc_id)`。新 pin 与此 CAS 互斥。投影滞后期同时保护磁盘与 DB 两个头 | 同卷隔离后回收，删除该代衍生索引，留下 `deleted` 墓碑。按同一标记恢复中途回收。新请求对获准但已回收的代返回 `410 Gone`，禁止静默跳代。`retiring` 拒绝新读者。过期 session 不能再发新请求。已接纳的慢流仍由 reader pin 保护 |
 
 清场标签绑定 `(run_id, attempt_id, epoch, endpoint_id)`，其中 endpoint 取持久的 `cleanup_endpoint_id`。清场命令只作用于该元组对应的 cgroup、容器或作业，先核实端点，旧 A 的迟到清场不能触碰新 A。旧实现仅对绝对工作路径取摘要，复用 W 会得到相同标签。[旧标签 L13](../../src/encode_pipeline/platform/managed_containers.py#L13)
 
@@ -253,6 +266,8 @@ Nextflow 配置固定 `process.cache='standard'`，禁用 `lenient`。普通外�
 ### 三级可控删除与保留策略
 
 **不可变不等于永久禁止删除。** 不可变保证活跃代存续期间不被原地改写、同一读者不跨代撕裂；经授权的用户或管理员仍可回收执行缓存、重型产物、整代或整次 Run。`runs` 与 `run_generations` 分别保存 `retention_policy` 和可选 `retention_expires_at`；两级同时存在时按 `pinned > standard > ephemeral` 取较强保护。策略变更本身需要独立权限、预期 revision 和审计，不能用普通运行编辑接口修改。
+
+创建 Generation 时从 Run 继承当时的策略和期限。整 Run 回收需要逐代核对有效策略及 reader/session/handoff pin。策略变更与领取回收在同一写连接上互斥，领取前发生的保留锁必须被看到，已领取的操作完成后才开放下一次变更。
 
 | `retention_policy` | 自动与手动回收语义 |
 | --- | --- |
@@ -263,8 +278,12 @@ Nextflow 配置固定 `process.cache='standard'`，禁用 `lenient`。普通外�
 | 级别 | 前置、原子状态与完成结果 |
 | --- | --- |
 | **1 · work Purge** | 完全复用上文 `ready → evicting(gc_id) → purged`、work 物理锁、TTL/配额与排空规则。只清执行缓存和另存引擎元数据，保留 Attempt 证据与全部科学代；`retention_policy=pinned` 不阻止这一级 |
-| **2 · Artifact Pruning** | 对选定 `retained` 代取得单 Run `publish.lock`，要求无发布/删除意图、非 pinned、活动 reader/session/handoff pin 为零。CAS `retained → pruning(prune_id)` 后拒绝新 pin；按显式 artifact ID 或 role 集合解析本次清单，在同卷隔离区改名、删除并同步父目录，再把 `run_artifacts.availability` 置 `pruned`、写 `pruned_at` 和审计，最后恢复 `retained`。崩溃按同一 `prune_id` 补完 |
-| **3 · Generation / Run Delete** | Generation 要求非 pinned、零 pin 且无发布占用；Run 还要求无活动 Attempt 或取消后已证实排空。先写含 actor、operation_id、预期 revision/manifest 的安全审计，再 CAS Generation `retained → deleting` 或 Run `active → deleting`，新访问立即 `410 GONE`。随后在同卷私有隔离区改名、递归删除并同步父目录，最后记 `deleted/deleted_at` 墓碑。Run 删除覆盖其全部代与 work，保留最小控制/安全墓碑，不保留业务读索引 |
+| **2 · Artifact Pruning** | 取得 `publish.lock`，在同一事务核对 Run 和目标代的有效策略、零 pin、当前 manifest 和发布意图。一次提交 `retained → pruning(prune_id)`、操作意图及展开后的确切重型产物清单。新读请求得到 `409 ARTIFACT_PRUNE_IN_PROGRESS`。按下述清单隔离并删除，提交逐件瘦身事件和 `run_artifacts.availability=pruned` 后才恢复 `retained` |
+| **3 · Generation / Run Delete** | 所属 Run 须无活动 Attempt、旧写者已证实排空。持 `publish.lock`，整 Run 删除时再取 `work.lock`。在短写事务内重查排空、发布意图、有效策略和目标的零 pin，整 Run 须逐一检查全部子代。连同安全审计和确切目标清单，原子地将 `run_generations.state` 从 `retained` 改为 `deleting` 或将 `runs.deletion_state` 从 `active` 改为 `deleting`。新读目标即得 `410`。领取启动、续跑、发布或新 pin 时须重查相关删除意图。各卷在本卷隔离并回收，全部目标同步后才记 `deleted/deleted_at`，清除目标的业务读索引并保留安全墓碑 |
+
+同一操作先校验权限，再查 `(run_id,operation_key)`。在 `security_audit_events` 中随状态 CAS 原子登记唯一 `lifecycle_intent`，绑定 actor、operation_id、预期版本、模式和规范请求的 SHA-256。同键同请求返回原进度，同键异请求返回 `409 IDEMPOTENCY_CONFLICT`。同一事务登记逐目标事件，载荷只含受控卷和对象的逻辑 ID、预期代/manifest 及文件身份。后续恢复以持久清单为准。这些审计事件独立于可重建的结果读索引。
+
+回收器先把目标改名到按操作及目标标识确定的同卷隔离位置，同步两个父目录并记下隔离完成，再删除隔离对象和同步父目录。恢复时继续持有相同的物理锁，按逐目标状态检查原位与隔离位并复核对象身份。已证实隔离的目标可幂等完成删除，尚无隔离证明且两处都缺失时报告完整性错误。各阶段事件键绑定操作、目标和阶段，重复恢复保持一次效果。多卷 Run 删除覆盖本 Run 已登记的 work、单独的引擎元数据和科学代。
 
 Pruning 只允许删除清单内的重型科学字节，轻量 counts、peaks、BigWig、QC、样本与谱系按请求保留。**绝不改写原 `manifest.json`、bundle 或幸存文件**：manifest 继续记录封存时真实字节和 SHA-256，在线索引的 `pruned` 是独立管理事实。被删产物及其 Range/download 返回 `410 GONE`，稳定错误码 `ARTIFACT_PRUNED`；不得改指 CURRENT、其他代或同名文件。裁剪后的离线副本不得宣称通过完整原始代 verify，必须报告缺失/已裁剪证据；轻量文件仍可逐项验原摘要。
 
@@ -275,9 +294,9 @@ Pruning 只允许删除清单内的重型科学字节，轻量 counts、peaks、
 | 操作 | 复用的既有 HTTP 资源与请求语义 |
 | --- | --- |
 | work / 整 Run 删除 | `DELETE /api/v1/runs/{run_id}`，封闭请求体 `{mode:"work"|"run",expected_revision,operation_key}` |
-| 整代删除 / 按角色瘦身 | `DELETE /api/v1/runs/{run_id}/generations`，封闭请求体 `{mode:"generation"|"artifacts",generation_id,manifest_sha256,artifact_roles?:[ID],expected_revision,operation_key}` |
+| 整代删除 / 按角色瘦身 | `DELETE /api/v1/runs/{run_id}/generations`，封闭请求体 `{mode:"generation"|"artifacts",generation_id,manifest_sha256,expected_revision,operation_key}`。`artifacts` 模式另要求 `artifact_roles` 或 `artifact_ids` 恰有一个非空集合，仅准入该代已声明、允许瘦身的重型产物。空选择、未知或跨代 ID、受保护成员均在领取前拒绝。`generation` 模式拒绝这两个选择字段 |
 
-两个入口只接受 owner/admin 的相应授权和 `execute` scope，成功受理返回 `202` 与 operation ID；pinned、版本不符、活动 Attempt/pin 或身份不符分别在删除任何字节前失败。CLI 提供对应的 `run delete`、`generation delete`、`generation prune --role ... --yes` 薄封装，均要求显式确认并输出相同 JSON 状态。**S4 §4 的 36 paths / 41 operations 是 SPA/Agent 工作台契约；这里新增的是同一既有路径上的 2 个特权运维 DELETE 操作，不新增 path、不进入 SPA 生成客户端，也不暗改其 41 操作计数。** 若未来把删除暴露给 SPA，必须单独修订 S4 的 operation 总数与前端契约。
+两个入口只接受 owner/admin 的相应授权和 `execute` scope，成功受理返回 `202` 与 operation ID；pinned、版本不符、活动 Attempt/pin 或身份不符分别在删除任何字节前失败。CLI 提供对应的 `run delete`、`generation delete`、`generation prune --role ... --yes` 薄封装，均要求显式确认并输出相同 JSON 状态。**S4 §4 的 36 paths / 41 operations 是 SPA/Agent 工作台契约；这里新增的是同一既有路径上的 2 个特权运维 DELETE 操作，不新增 path、不进入 SPA 生成客户端，也不暗改其 41 操作计数。** 工作台契约按 S4 表逐项计数，独立的运维契约核对上述两个方法。启用可选 Agent 路由时，两者合计注册 36 条路径、43 个操作。
 
 ## 4. 四卷准入与 Linux 路径绑定
 
@@ -416,11 +435,13 @@ G1 在现代 Linux（≥5.6）的一次性控制库和可重挂测试卷上做�
 | C1 领取/启动 | 用同一操作键重投，两个 worker 同时 claim。分别在许可前、shim 已启动但 handle 未提交时中止控制进程，再送迟到 ACK | 最多一次启动和一个活动 A。已领取不重投引擎。没有可靠回执时保持占用并对账。证实排空且无退出码才可记 interrupted |
 | C2 取消/resume | 对同一 `retryable` 版本同时发两个不同键的 resume 和一个 cancel。再分别用屏障固定取消先赢、续跑先赢。对新 A 重发当前授权取消 | 取消先赢则新 A 为零。续跑先赢则只增一个 A/epoch，旧版本取消 `409`。首个取消原因保持，stop/自然退出只得一个终态，旧 A 的清场标签不能命中新 A |
 | C3 取消/发布 | 在 `BeginPublish` 两侧分别放行 cancel。冻结到正在切代时再次 cancel | 取消先赢保持旧指针。发布先赢立即 `409 PUBLISH_IN_PROGRESS`，无需等待磁盘锁。重复请求读回同一发布结果 |
-| C4 双 GC | 在 TTL 到期边界两侧竞争 resume/清理，并在 TTL 尚有效时用配额 GC 令 `held`、`evicting` 分别先胜。并发启动旧代 GC。将 TTL 标记后或某一组件改名后中止 GC。再以心跳过期但旧作业仍写 work 重做 | 同一缓存只有一个赢家。`held` 保留缓存。`evicting/purged` 拒绝续跑。重启仅清原 `gc_id`，不动 attempts/科学代。旧作业未排空时无重启、无 work 删除。旧代仍需独立满足零 pin 及两个头保护 |
-| C5 Range/旧代 GC | 对 g0 建 session，在 reader pin 已提交但未 open、BAM 半途、相邻 Range 空档和打开 BAI 时切 g1 并触发旧代 GC。另测审计失败、断连、慢流超出 session 期限和 handoff pin | 每段 `206` 的范围、强 ETag、长度和摘要与 g0 对应字节相等。数据和索引均属 g0。控制端重启/超时不释放仍活的 reader。所有 FD、reader/session/handoff pin 归还后才可回收。新读 g0 得 `410` |
+| C4 双 GC | 在 TTL 到期边界两侧竞争 resume/清理，并在 TTL 尚有效时用配额 GC 令 `held`、`evicting` 分别先胜。并发启动旧代 GC。将 TTL 标记后或某一组件改名后中止 GC。再以心跳过期但旧作业仍写 work 重做 | 同一缓存只有一个赢家。`held` 保留缓存。`evicting/purged` 拒绝续跑。重启仅清原 `gc_id`，不动 attempts/科学代。旧作业未排空时无重启、无 work 删除。旧代仍需独立满足有效保留策略、零 pin 及两个头保护 |
+| C5 Range/旧代 GC | 将 Run 和 g0 的策略设为 ephemeral，在期限到达前对 g0 建 session，在 reader pin 已提交但未 open、BAM 半途、相邻 Range 空档和打开 BAI 时分别切 g1，使两个保留期限均到期后触发旧代 GC。另测审计失败、断连、慢流超出 session 期限和 handoff pin | 每段 `206` 的范围、强 ETag、长度和摘要与 g0 对应字节相等。数据和索引均属 g0。控制端重启/超时不释放仍活的 reader。所有 FD、reader/session/handoff pin 归还后才可回收。新读 g0 得 `410` |
 | C6 投影/权限 | 清空一次性库的衍生 artifact/QC 索引，对受信代执行两次 `helixweave admin reindex`。另用缺 ACL 的控制库尝试读取/启动 | 同代产物、轨道、十进制文本与封存字节一致，无第二个发布事件。仅凭磁盘不能恢复账户、执行许可或作业所有权 |
 | C7 Prune/pin | 对含 BAM、counts、QC 的 pinned/standard 代分别请求按 role 瘦身；在 reader pin 存活、prune 改名前后中断并重放 operation key。随后复制裁剪代离线 verify | pinned 在任何字节变化前 `409`；pin 未归零不删除。standard 完成后原 manifest/幸存文件字节不变，BAM 请求为 `410 ARTIFACT_PRUNED`，重放无新审计/删除。离线副本明确报告不完整，不冒充完整通过 |
+| C7 续 · 索引重建与崩溃 | 分别在意图提交、首件隔离、末件删除后重启两次。另清空衍生索引并重建两次，同时对照未经瘦身的缺件 | 只处理原清单一次。授权瘦身仍得 `410 ARTIFACT_PRUNED`，幸存文件可逐件验原摘要。无匹配墓碑的缺件报告完整性错误，离线完整性校验非零退出 |
 | C8 Delete/retention | 对当前代、历史代和整 Run 分别竞争新 pin、resume、cancel 与 Delete；覆盖活动 Attempt、取消未排空、deleting 中途崩溃、ephemeral 到期和显式 unpin | 未排空/有 pin/仍 pinned 时零删除。完成后 CURRENT 不跳旧代，目标请求稳定 `410`，重启仅续原 operation。Run/Generation 墓碑与 actor 审计可核，其他代不被隐式改写 |
+| C8 续 · 保留策略与指针 | 对策略为到期 ephemeral 的终态 Run，将其历史代分别设为 standard、pinned、到期 ephemeral，另对含 pinned 子代的 Run 请求整删。删除当前代并同步移除 CURRENT 后立即重启两次 | 自动 GC 只领取有效策略已到期的 ephemeral 代；pinned 子代使整 Run 删除零字节变更。有删除墓碑的缺指针持续返回 410，其他保留代可显式读取。没有删除依据的缺指针仍触发完整性告警 |
 | E1 真实 Nextflow | 按下述同一夹具分别在本地盘、实际两节点同路径 NFS 运行。站点声称支持 Lustre 时在 Lustre 重复。保留两个 A 的独立 trace 和 `-dump-hashes json`，并与一次独立全量冷跑对照 | 两盘分别得到指定的 `CACHED` 集合、实际重算集合和相同确定性产物。只提交本次 trace 可解释的文件。任何站点未满足路径、锁与 mtime 约束则不宣告该站点可续跑 |
 | E2 失效对照 | 引擎对照组分别同字节重写且改变 CSV mtime、换 FASTQ 绝对路径、删除一个原 task 输出。平台组改同大小同 mtime 的内容、容器/配置修订，或移除 history。在 outdir 留无主文件和陈旧同名文件 | 直接消费变化文件的任务重新计算，独立未变任务可命中。平台组对身份/元数据缺失明确拒绝。陈旧文件不得进入 manifest。同名目标须核实源字节 |
 | E3 Snakemake/Hi-TrAC | 在实际 ENCODE 小夹具中断一个已标 incomplete 的规则，保留另一个完整且依赖未变的规则。排空后原目录 `--rerun-incomplete`。另改身份标记，分别请求 ENCODE 和 Hi-TrAC 续跑 | 需重做规则实际重做，完整规则保留。ENCODE 身份不符拒绝。Hi-TrAC 报无续跑能力，旧 Attempt 原字节不变 |
