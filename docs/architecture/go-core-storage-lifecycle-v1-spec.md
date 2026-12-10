@@ -8,18 +8,24 @@
 
 ## 1. Go 分层与本地事务边界
 
-`cmd/helixweave` 装配服务和隐藏的 `__shim`。HTTP 和 CLI 通过同一组有鉴权的 Run 操作进入。下表规定六个包之间允许的直接导入，也是 `depguard` 的允许清单。包内拥有自己的值类型，库适配器实现消费方的窄接口。
+`cmd/helixweave` 装配服务和隐藏的 `__shim`。HTTP 和 CLI 通过同一组有鉴权的 Run 操作进入。下表是 **11 个 `internal/` 包 + 入口包**的完整直接导入允许矩阵，也是 `go list -deps -json` 阻断式检查与 `depguard` 的共同事实源。包内拥有自己的值类型，库适配器实现消费方的窄接口；未登记包或边一律 fail-closed。
 
-| 包 | 允许导入的表内包 | 持有的能力 |
+| 包 | 允许直接导入的表内包 | 持有的能力 |
 | --- | --- | --- |
-| `internal/run` | `runner`、`bundle` | 决定状态、准入、恢复和 GC 顺序，定义业务事务接口。把已提交的意图交给执行方 |
-| `internal/runner` | `proctree`、`safefs` | 定义第 5 节的驱动契约，受理一次受控引擎调用并返回证据 |
-| `internal/bundle` | `safefs` | 生成、校验、安装整代，读取指针和代专属文件 |
-| `internal/sqlite` | `run` | 独占驱动、DDL、`sqlc` 查询、锁方言和索引投影。对外返回领域值 |
-| `internal/proctree` | 无 | 管理本地 shim、进程身份和排空证明 |
 | `internal/safefs` | 无 | 审验卷、绑定根 FD、打开和同步受控对象 |
+| `internal/proctree` | 无 | 管理本地 shim、进程身份和排空证明 |
+| `internal/pack` | `internal/safefs` | 编译声明、参数防火墙与通用 Pack 约束 |
+| `internal/bundle` | `internal/safefs` | 生成、校验、安装整代，读取指针和代专属文件 |
+| `internal/auth` | `internal/safefs` | 鉴权、ACL、Scoped Token；定义 `AuthStore` 接口，禁止直接导入数据库驱动 |
+| `internal/hook` | `internal/proctree`、`internal/safefs`、`internal/pack` | 四动词 oneshot、解释器准入、限额与证据 |
+| `internal/track` | `internal/bundle`、`internal/safefs` | 展示轨道封存、索引和流式窗口读取 |
+| `internal/runner` | `internal/proctree`、`internal/safefs`、`internal/pack`、`internal/hook` | 定义第 5 节的驱动契约，受理一次受控引擎调用并返回证据 |
+| `internal/run` | `internal/runner`、`internal/bundle`、`internal/pack`、`internal/hook` | 决定状态、准入、恢复、发布、GC 与删除顺序，定义业务事务接口 |
+| `internal/sqlite` | `internal/run`、`internal/auth` | 唯一允许导入 `modernc.org/sqlite` 的包；独占 DDL、`sqlc` 查询、锁方言和索引投影 |
+| `internal/httpapi` | `internal/auth`、`internal/run`、`internal/bundle`、`internal/pack`、`internal/hook`、`internal/track` | HTTP 鉴权、路由与公共投影；不得直接导入 `internal/sqlite` |
+| `cmd/helixweave` | 上列全部 11 个 `internal/*` 包 | 唯一允许导入 `internal/httpapi` 的入口；装配具体存储实现、CLI、SPA 和 shim |
 
-`run` 不导入具体的数据库驱动。`runner`、`bundle` 不能互相调度或改 Run 状态。CI 同时检查反向导入和 `core`、`common`、`models`、`util` 万能包。交付二进制使用 `CGO_ENABLED=0`，竞态检查在独立的 cgo 作业运行。
+`run`、`auth` 不导入具体数据库驱动，消费方接口由 `sqlite` 在入口装配。`runner`、`bundle` 不能互相调度或改 Run 状态。任何 `internal/*` 都禁止反向导入 `cmd/*`；除 `cmd/helixweave` 外不得导入 `internal/httpapi`，除 `internal/sqlite` 外不得导入 SQLite 驱动。CI 同时检查反向导入、依赖环、未知包和 `core`、`common`、`models`、`util` 万能包。交付二进制使用 `CGO_ENABLED=0`，竞态检查在独立的 cgo 作业运行。
 
 ### SQLite v1 逻辑模式
 
@@ -60,7 +66,13 @@ CREATE TABLE runs (
     active_attempt_id TEXT, projected_generation TEXT,
     cancel_requested_at TEXT, cancel_reason TEXT,
     cache_state TEXT NOT NULL CHECK (cache_state IN ('ready','held','evicting','purged')),
-    cache_gc_id TEXT, cache_expires_at TEXT, created_at TEXT NOT NULL,
+    cache_gc_id TEXT, cache_expires_at TEXT,
+    retention_policy TEXT NOT NULL DEFAULT 'standard'
+        CHECK (retention_policy IN ('ephemeral','standard','pinned')),
+    retention_expires_at TEXT,
+    deletion_state TEXT NOT NULL DEFAULT 'active'
+        CHECK (deletion_state IN ('active','deleting','deleted')),
+    deleted_at TEXT, created_at TEXT NOT NULL,
     UNIQUE (owner_id, create_key),
     CHECK ((cache_state = 'held') = (active_attempt_id IS NOT NULL)),
     CHECK ((cache_state = 'evicting') = (cache_gc_id IS NOT NULL)),
@@ -110,8 +122,11 @@ CREATE TABLE run_generations (
     run_id TEXT NOT NULL REFERENCES runs, generation TEXT NOT NULL, prev_g TEXT,
     attempt_id TEXT NOT NULL, owner_epoch INTEGER NOT NULL,
     manifest_sha256 TEXT NOT NULL, state TEXT NOT NULL
-        CHECK (state IN ('publishing','retained','retiring','deleted')),
-    gc_id TEXT, published_at TEXT, PRIMARY KEY (run_id, generation),
+        CHECK (state IN ('publishing','retained','pruning','retiring','deleting','deleted')),
+    retention_policy TEXT NOT NULL DEFAULT 'standard'
+        CHECK (retention_policy IN ('ephemeral','standard','pinned')),
+    retention_expires_at TEXT, gc_id TEXT, prune_id TEXT,
+    published_at TEXT, deleted_at TEXT, PRIMARY KEY (run_id, generation),
     FOREIGN KEY (run_id, prev_g) REFERENCES run_generations,
     FOREIGN KEY (run_id, attempt_id, owner_epoch)
         REFERENCES run_attempts(run_id, attempt_id, owner_epoch)
@@ -127,7 +142,10 @@ CREATE INDEX pins_by_generation ON generation_pins(run_id, generation);
 CREATE TABLE run_artifacts (
     run_id TEXT NOT NULL, generation TEXT NOT NULL, artifact_id TEXT NOT NULL,
     relative_path TEXT NOT NULL, role TEXT NOT NULL, size_bytes INTEGER NOT NULL,
-    sha256 TEXT NOT NULL, PRIMARY KEY (run_id, generation, artifact_id),
+    sha256 TEXT NOT NULL,
+    availability TEXT NOT NULL DEFAULT 'present'
+        CHECK (availability IN ('present','pruned')),
+    pruned_at TEXT, PRIMARY KEY (run_id, generation, artifact_id),
     FOREIGN KEY (run_id, generation) REFERENCES run_generations
 );
 CREATE TABLE run_qc_metrics (
@@ -139,7 +157,8 @@ CREATE TABLE run_qc_metrics (
 CREATE TABLE security_audit_events (
     seq INTEGER PRIMARY KEY, event_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
     actor_id TEXT REFERENCES users, run_id TEXT REFERENCES runs, attempt_id TEXT,
-    revision INTEGER, generation TEXT, occurred_at TEXT NOT NULL, detail_code TEXT NOT NULL,
+    revision INTEGER, generation TEXT, artifact_id TEXT, operation_id TEXT,
+    occurred_at TEXT NOT NULL, detail_code TEXT NOT NULL,
     FOREIGN KEY (run_id, attempt_id) REFERENCES run_attempts(run_id, attempt_id)
 );
 ```
@@ -231,6 +250,35 @@ Nextflow 配置固定 `process.cache='standard'`，禁用 `lenient`。普通外�
 
 持久 handoff pin 保护直接读盘的受控交接。不能登记读者的直接分发代默认保留，或交付独立导出副本。单持 BAM FD 无法保护下一个 BAI 请求，也无法维持旧实现逐块检查的目录链。旧代 GC 与 work GC 各按自己的条件领取，各自只删除所属卷上已登记的对象。[下载逐块复核 L143](../../src/encode_pipeline/services/artifact_downloads.py#L143) · [Range 读取 L89](../../src/encode_pipeline/services/browser_bytes.py#L89)
 
+### 三级可控删除与保留策略
+
+**不可变不等于永久禁止删除。** 不可变保证活跃代存续期间不被原地改写、同一读者不跨代撕裂；经授权的用户或管理员仍可回收执行缓存、重型产物、整代或整次 Run。`runs` 与 `run_generations` 分别保存 `retention_policy` 和可选 `retention_expires_at`；两级同时存在时按 `pinned > standard > ephemeral` 取较强保护。策略变更本身需要独立权限、预期 revision 和审计，不能用普通运行编辑接口修改。
+
+| `retention_policy` | 自动与手动回收语义 |
+| --- | --- |
+| `ephemeral` | 用于测试/试跑，必须有到期时间；仅终态且满足全部排空/pin 条件时可按站点策略自动 Purge 或 Delete |
+| `standard` | 默认值；work 可按 TTL/配额清理，科学产物只允许授权用户或管理员显式 Prune/Delete |
+| `pinned` | 论文或重要成果；Artifact/Generation/Run 回收一律 `409 RETENTION_PINNED`，显式解除保留锁并审计后才可执行。终态 work 缓存仍可清理 |
+
+| 级别 | 前置、原子状态与完成结果 |
+| --- | --- |
+| **1 · work Purge** | 完全复用上文 `ready → evicting(gc_id) → purged`、work 物理锁、TTL/配额与排空规则。只清执行缓存和另存引擎元数据，保留 Attempt 证据与全部科学代；`retention_policy=pinned` 不阻止这一级 |
+| **2 · Artifact Pruning** | 对选定 `retained` 代取得单 Run `publish.lock`，要求无发布/删除意图、非 pinned、活动 reader/session/handoff pin 为零。CAS `retained → pruning(prune_id)` 后拒绝新 pin；按显式 artifact ID 或 role 集合解析本次清单，在同卷隔离区改名、删除并同步父目录，再把 `run_artifacts.availability` 置 `pruned`、写 `pruned_at` 和审计，最后恢复 `retained`。崩溃按同一 `prune_id` 补完 |
+| **3 · Generation / Run Delete** | Generation 要求非 pinned、零 pin 且无发布占用；Run 还要求无活动 Attempt 或取消后已证实排空。先写含 actor、operation_id、预期 revision/manifest 的安全审计，再 CAS Generation `retained → deleting` 或 Run `active → deleting`，新访问立即 `410 GONE`。随后在同卷私有隔离区改名、递归删除并同步父目录，最后记 `deleted/deleted_at` 墓碑。Run 删除覆盖其全部代与 work，保留最小控制/安全墓碑，不保留业务读索引 |
+
+Pruning 只允许删除清单内的重型科学字节，轻量 counts、peaks、BigWig、QC、样本与谱系按请求保留。**绝不改写原 `manifest.json`、bundle 或幸存文件**：manifest 继续记录封存时真实字节和 SHA-256，在线索引的 `pruned` 是独立管理事实。被删产物及其 Range/download 返回 `410 GONE`，稳定错误码 `ARTIFACT_PRUNED`；不得改指 CURRENT、其他代或同名文件。裁剪后的离线副本不得宣称通过完整原始代 verify，必须报告缺失/已裁剪证据；轻量文件仍可逐项验原摘要。
+
+删除当前代时不得自动提升旧代。服务先固定删除墓碑，再原子移除 CURRENT 并同步目录；默认视图和显式该代请求均返回 `410 GONE / GENERATION_DELETED`，其他幸存代只能被显式选择。Run 删除使用 `RUN_DELETED`。进行中的 Prune/Delete 分别返回 `409 ARTIFACT_PRUNE_IN_PROGRESS` 或 `410` 的 deleting 墓碑；重试同一 operation key 返回同一操作进度，不新增删除事件。
+
+业务事务接口增加 `PruneArtifacts`、`BeginGenerationDelete`、`BeginRunDelete`、`CompleteLifecycleOperation` 和策略变更操作，均执行授权、预期版本、非负/同代集合及幂等检查。操作入口如下；CLI 与 HTTP 共用 `internal/run`，不允许 CLI 直接删目录：
+
+| 操作 | 复用的既有 HTTP 资源与请求语义 |
+| --- | --- |
+| work / 整 Run 删除 | `DELETE /api/v1/runs/{run_id}`，封闭请求体 `{mode:"work"|"run",expected_revision,operation_key}` |
+| 整代删除 / 按角色瘦身 | `DELETE /api/v1/runs/{run_id}/generations`，封闭请求体 `{mode:"generation"|"artifacts",generation_id,manifest_sha256,artifact_roles?:[ID],expected_revision,operation_key}` |
+
+两个入口只接受 owner/admin 的相应授权和 `execute` scope，成功受理返回 `202` 与 operation ID；pinned、版本不符、活动 Attempt/pin 或身份不符分别在删除任何字节前失败。CLI 提供对应的 `run delete`、`generation delete`、`generation prune --role ... --yes` 薄封装，均要求显式确认并输出相同 JSON 状态。**S4 §4 的 36 paths / 41 operations 是 SPA/Agent 工作台契约；这里新增的是同一既有路径上的 2 个特权运维 DELETE 操作，不新增 path、不进入 SPA 生成客户端，也不暗改其 41 操作计数。** 若未来把删除暴露给 SPA，必须单独修订 S4 的 operation 总数与前端契约。
+
 ## 4. 四卷准入与 Linux 路径绑定
 
 卷角色是权限边界。同一物理盘可以提供互不重叠的受控目录。禁止通过 bind 别名或可写父目录把控制库、发布根或只读修订暴露给引擎。部署记录逻辑根、允许的子挂载和读写主体。`doctor` 与服务启动对实际打开的根执行相同检查。
@@ -265,7 +313,7 @@ leaf = openat2(rootfd, rel, {
 
 `fstat(leaf)` 确认普通文件、预期身份/大小，再按修订验证摘要。返回绑定的 FD 和关闭责任，从此 FD 读。审验过的路径字符串不能替代 FD。可变输入按绑定修订复查父项与叶，强不可变代加 pin 后才允许按固定范围流读。需要按文件名重开的外部引擎只能看到已绑定的只读修订或受管不可变副本。所有错误路径释放已取得的 FD。[输入 FD 交接 L192](../../src/encode_pipeline/services/input_file_access.py#L192) · [下载 FD 链 L650](../../src/encode_pipeline/services/artifact_downloads.py#L650)
 
-Linux 5.6 之前缺 `openat2` 时，仅在目录祖先由可信主体控制且遍历期间稳定的树上逐分量 `openat(parentfd,…)`。中间项要求 `O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC`，叶使用上列普通文件 flags，保留父 FD 并逐项核对身份和 mount ID。`STATX_MNT_ID` 自 Linux 5.8 提供，旧内核使用可信 `/proc/self/fdinfo/<fd>` 的 `mnt_id` 对同一份 mountinfo。`st_dev` 相等不能证明未跨 bind。无法证明边界或挂载身份时拒绝该卷/访问。`ELOOP`、`EXDEV`、权限拒绝不能触发较弱重试。[fdinfo 的挂载标识](https://man7.org/linux/man-pages/man5/proc_pid_fdinfo.5.html)
+Linux 5.6 之前缺 `openat2` 时，仅在目录祖先由可信主体控制且遍历期间稳定的树上逐分量 `openat(parentfd,…)`。中间项要求 `O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC`，叶使用上列普通文件 flags，保留父 FD 并逐项核对身份和 mount ID。`STATX_MNT_ID` 自 Linux 5.8 提供，旧内核使用可信 `/proc/self/fdinfo/<fd>` 的 `mnt_id` 对同一份 mountinfo。`st_dev` 相等不能证明未跨 bind。无法证明边界或挂载身份时拒绝该卷/访问。`ELOOP`、`EXDEV`、权限拒绝不能触发较弱重试。**该回退是 G3 发布前真机验证项，不是 G1 PoC 的硬阻断；G1/G2 先在现代 Linux（≥5.6）验证原生 `openat2` 路径，旧内核未实测前不得宣告支持。**[fdinfo 的挂载标识](https://man7.org/linux/man-pages/man5/proc_pid_fdinfo.5.html)
 
 ## 5. 清场证据与 Slurm / PBS 兼容契约
 
@@ -343,7 +391,7 @@ type Driver interface {
 
 ## 6. G1/G2 黑盒故障注入验收
 
-G1 在一次性控制库和可重挂的测试卷上做以下实验。G2 用正式 CLI/HTTP、实际鉴权和部署入口复验相同可观察结果。故障屏障由测试驱动提供，不开放生产 API。记录引擎启动次数、退出回执、`(R,A,epoch,revision)`、发布事件数、`CURRENT`、固定代的逐文件摘要、活 pin/FD 和调度端观察。每例从同一初始快照独立启动，两次重启恢复均读取同一结果。
+G1 在现代 Linux（≥5.6）的一次性控制库和可重挂测试卷上做以下实验，明确标为 G3 的旧内核/旧 HPC 重放除外。G2 用正式 CLI/HTTP、实际鉴权和部署入口复验相同可观察结果。故障屏障由测试驱动提供，不开放生产 API。记录引擎启动次数、退出回执、`(R,A,epoch,revision)`、发布事件数、`CURRENT`、固定代的逐文件摘要、活 pin/FD 和调度端观察。每例从同一初始快照独立启动，两次重启恢复均读取同一结果。
 
 ### 发布的五个中断点
 
@@ -371,12 +419,14 @@ G1 在一次性控制库和可重挂的测试卷上做以下实验。G2 用正�
 | C4 双 GC | 在 TTL 到期边界两侧竞争 resume/清理，并在 TTL 尚有效时用配额 GC 令 `held`、`evicting` 分别先胜。并发启动旧代 GC。将 TTL 标记后或某一组件改名后中止 GC。再以心跳过期但旧作业仍写 work 重做 | 同一缓存只有一个赢家。`held` 保留缓存。`evicting/purged` 拒绝续跑。重启仅清原 `gc_id`，不动 attempts/科学代。旧作业未排空时无重启、无 work 删除。旧代仍需独立满足零 pin 及两个头保护 |
 | C5 Range/旧代 GC | 对 g0 建 session，在 reader pin 已提交但未 open、BAM 半途、相邻 Range 空档和打开 BAI 时切 g1 并触发旧代 GC。另测审计失败、断连、慢流超出 session 期限和 handoff pin | 每段 `206` 的范围、强 ETag、长度和摘要与 g0 对应字节相等。数据和索引均属 g0。控制端重启/超时不释放仍活的 reader。所有 FD、reader/session/handoff pin 归还后才可回收。新读 g0 得 `410` |
 | C6 投影/权限 | 清空一次性库的衍生 artifact/QC 索引，对受信代执行两次 `helixweave admin reindex`。另用缺 ACL 的控制库尝试读取/启动 | 同代产物、轨道、十进制文本与封存字节一致，无第二个发布事件。仅凭磁盘不能恢复账户、执行许可或作业所有权 |
+| C7 Prune/pin | 对含 BAM、counts、QC 的 pinned/standard 代分别请求按 role 瘦身；在 reader pin 存活、prune 改名前后中断并重放 operation key。随后复制裁剪代离线 verify | pinned 在任何字节变化前 `409`；pin 未归零不删除。standard 完成后原 manifest/幸存文件字节不变，BAM 请求为 `410 ARTIFACT_PRUNED`，重放无新审计/删除。离线副本明确报告不完整，不冒充完整通过 |
+| C8 Delete/retention | 对当前代、历史代和整 Run 分别竞争新 pin、resume、cancel 与 Delete；覆盖活动 Attempt、取消未排空、deleting 中途崩溃、ephemeral 到期和显式 unpin | 未排空/有 pin/仍 pinned 时零删除。完成后 CURRENT 不跳旧代，目标请求稳定 `410`，重启仅续原 operation。Run/Generation 墓碑与 actor 审计可核，其他代不被隐式改写 |
 | E1 真实 Nextflow | 按下述同一夹具分别在本地盘、实际两节点同路径 NFS 运行。站点声称支持 Lustre 时在 Lustre 重复。保留两个 A 的独立 trace 和 `-dump-hashes json`，并与一次独立全量冷跑对照 | 两盘分别得到指定的 `CACHED` 集合、实际重算集合和相同确定性产物。只提交本次 trace 可解释的文件。任何站点未满足路径、锁与 mtime 约束则不宣告该站点可续跑 |
 | E2 失效对照 | 引擎对照组分别同字节重写且改变 CSV mtime、换 FASTQ 绝对路径、删除一个原 task 输出。平台组改同大小同 mtime 的内容、容器/配置修订，或移除 history。在 outdir 留无主文件和陈旧同名文件 | 直接消费变化文件的任务重新计算，独立未变任务可命中。平台组对身份/元数据缺失明确拒绝。陈旧文件不得进入 manifest。同名目标须核实源字节 |
 | E3 Snakemake/Hi-TrAC | 在实际 ENCODE 小夹具中断一个已标 incomplete 的规则，保留另一个完整且依赖未变的规则。排空后原目录 `--rerun-incomplete`。另改身份标记，分别请求 ENCODE 和 Hi-TrAC 续跑 | 需重做规则实际重做，完整规则保留。ENCODE 身份不符拒绝。Hi-TrAC 报无续跑能力，旧 Attempt 原字节不变 |
 | F1 卷和 WAL | 依次以本地 ext4/XFS、实际网络挂载、同设备 bind、overlay、tmpfs 为 DB 候选，记录 FD mount ID、fstype、magic 和 doctor 原因。两个进程写同一 claim，重开库查同步/外键、坏 FK 及固定宽度时间排序 | 仅已准入持久盘可运行生产 WAL。CI 临时例外有显式记录。跨进程只领取一次，外键拒绝跨代 QC，按 UTC 文本排序与时间序相符 |
-| F2 文件边界 | 分别在有 `openat2` 与旧内核 FD 回退的环境，尝试合法独立 inputs/reference bind、未登记子挂载、符号链接、普通文件与 FIFO。复核收到的 FD 及失败前后 FD 数 | 合法 bind 从自己的根 FD 可读。禁止跨挂载的卷返回 `EXDEV` 或等价的策略拒绝。未知边界、链接和非普通叶全部拒绝，无阻塞、无 FD 泄漏 |
-| F3 两级清场 | 在有委托的 cgroup v2 和无 root 的旧 HPC 各运行带子/孙进程的夹具。依次取消、终止控制端、终止 shim，模拟 PID 复用及旧端点回调 | doctor/lock 等级与实际一致，强模式验 `populated=0`，弱模式须有可归属的回执与完整清单。无法证明排空时仍 `reconciling`。强制要求 v2 的站点拒绝降级 |
+| F2 文件边界 | G1/G2 在有原生 `openat2` 的现代 Linux 尝试合法独立 inputs/reference bind、未登记子挂载、符号链接、普通文件与 FIFO；G3 在旧内核 FD 回退环境重放。复核收到的 FD 及失败前后 FD 数 | 合法 bind 从自己的根 FD 可读。禁止跨挂载的卷返回 `EXDEV` 或等价的策略拒绝。未知边界、链接和非普通叶全部拒绝，无阻塞、无 FD 泄漏。旧内核结果未实测前标 `unverified`，不阻塞 G1 |
+| F3 两级清场 | G1/G2 在有委托的 cgroup v2 运行带子/孙进程夹具；G3 在无 root 的旧 HPC 重放。依次取消、终止控制端、终止 shim，模拟 PID 复用及旧端点回调 | doctor/lock 等级与实际一致，强模式验 `populated=0`，弱模式须有可归属的回执与完整清单。无法证明排空时仍 `reconciling`。强制要求 v2 的站点拒绝降级 |
 | S1 fake scheduler | 用同一 v1 库测试 allocation/native 两套 fake driver。依次注入已接单丢回执、head 死子任务活、空活动队列但记账延迟、同 ID 新提交/数组/step、requeue、取消时又有任务到达、继承分配 | 原键零重复提交。按原生字符串、站点、提交时间和实例匹配，不能取消复用 ID 或别人的 allocation。封闭新增提交且清单完整、所有自有作业明确终态后才 ACK，否则 `reconciling` |
 | S2 兼容读取 | 用 v1 读取既有 local 行/lock，对三种模式往返序列化，比较 `external_jobs` 中的字符串 ID、提交时间、null/0，再由 v1.0 请求启动两个预留模式和未知模式 | 无 DDL 迁移，既有 lock 字节不改。预留模式可读，未启用/未知模式零提交。真实 Slurm/PBS 启用前须在各自站点重做 S1 并取得排空证明 |
 

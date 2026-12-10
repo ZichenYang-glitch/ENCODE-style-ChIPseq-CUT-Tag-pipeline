@@ -1,6 +1,84 @@
 # HelixWeave Product Roadmap
 
-## 2026-12 M1：公共核心解耦、插件化与 v1.0 开源发布
+## 2026-12 Go 重构：G0 → Pre-G1 → G1 → G2 → G3
+
+**当前状态：`Draft -> 待复核`。** Go 主线只在 `refactor/go-core` 推进；`main` 与 Python 冻结分支 `refactor/public-core` 不受改写。G0 先固定契约，维护者批准 `Accepted` 后才进入 Pre-G1；Pre-G1 完成 CI 切换与工作区清创后才允许编写 G1 Go 业务代码。
+
+Python 阶段的最终内部里程碑永久封存为 `refactor/public-core` 提交 `560565346103b3e5702e54c7b612080955e08a85`（短号 `56056534`）。它继续充当三条科学管线的对照基线；公开 `v1.0.0`、公开数据等价验收、仓库更名与对外发布全部移交 Go 主线，不再由旧 M1 Stage 4 交付。
+
+### G0 契约与合入台账
+
+| 切片 | 交付与正式契约 | 合入证据 |
+| --- | --- | --- |
+| G0-S1 / IRENE-134 | 本 Roadmap、[架构总览](../architecture/platform-overview.md)、根工程纪律，以及 S2/S3 跨文档纠偏 | 本切片 Draft PR；合入后补准确 merge SHA |
+| G0-S2 / IRENE-131 | [Go 存储与运行生命周期 v1](../architecture/go-core-storage-lifecycle-v1-spec.md)：三平面、12 表、完整 11 包 DAG、四卷安全、删除与保留策略 | [PR #290](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/290)，merge `87291feb6363674c8c1639c49e554e1460de93f9` |
+| G0-S3 / IRENE-132 | [Workflow Pack、科学交接与 Hook v1](../architecture/workflow-pack-and-hook-v1-spec.md)：声明式 Pack、五类核心科学不变量、四动词、双容器后端与轨道 | [PR #289](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/289)，merge `bf03bb81a616ca02c1bca6c24f0d88563d0b14ef` |
+| G0-S4 / IRENE-133 | [前端与开放 Agent 插件 v1](../architecture/frontend-and-agent-plugin-v1-spec.md) 及 [视觉与交互蓝图](frontend-visual-direction.md)：五页工作台、36 paths / 41 operations、三通道适配 | [PR #291](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/291)，merge `52f3666ccc6c7e540708c4365509cb39a74de8db` |
+
+G0 完成判据是四份架构契约与共享 Roadmap 相互一致，11 个 `internal/` 包和 `cmd/helixweave` 的依赖允许矩阵可机械执行，手写 Go 生产代码预算为 **14,425 / 15,000 LOC**，并经独立复审、CI 和维护者 `Accepted`。草案合入不自动等于科学结果已验收。
+
+### Pre-G1：先换 CI，再一次性清创
+
+IRENE-135 的 3:0 裁决已获维护者批准，执行拆为严格串联的 IRENE-136（Pre-G1-A）与 IRENE-137（Pre-G1-B），均在 `refactor/go-core` 上交付：
+
+1. **Pre-G1-A / IRENE-136：Go-Era CI。** 先落地目标 3–5 分钟的 `go-ci.yml` 与稳定汇总检查 `go-core-gate`，覆盖文档、契约、前端、静态 Go 构建、独立竞态检查、lint、LOC、DAG、Pack 故障注入和浏览器门禁；确认真实可绿、违规可拦后，再退役合计 64 KB 的 `ci.yml`、`lint.yml`、`lock-check.yml` 及写死旧 Job 名的测试。重型 ENOSPC、断电和集群压测进入夜间任务。未来脚本名只作为规划记录，不在本阶段创建。
+2. **Pre-G1-B / IRENE-137：工作区清创。** 用一笔可审计 PR 直接删除约 341 份旧文档、11 个旧 Agent Skills、395 个旧脚本、`deployment/` 以及已废弃的 LIMS/Catalog/Peri 控制面代码与测试，不另建历史归档目录。新建精简文档索引，指向不可变 Python 快照 `560565346103b3e5702e54c7b612080955e08a85`，保留活跃 Go 契约和科学真值。
+3. **科学红线。** ENCODE ChIP-seq/CUT&Tag、Hi-TrAC、Bulk RNA-seq 三条科学管线及其传递依赖原样保留到 G2；每个 Pack 只有在科学等价验收通过后才能退役对应旧实现。清创前后都必须证明导入闭包、科学夹具和真实入口未断。
+
+### G1：5–7 天最小垂直 PoC
+
+- 交付 `CGO_ENABLED=0` 的 Go 单二进制、内嵌五页精简 SPA、SQLite WAL 控制面、Local 执行驱动和一个可端到端运行的 Workflow Pack；CLI、浏览器与 MCP 共用同一鉴权业务入口。
+- 打通草稿校验 → Run/Attempt → 受控执行 → 提取/QC → Generation 发布 → Bundle verify/handoff，落实取消、同 Run `-resume`、两级清场、work TTL、代级 pin 和三级删除的最小闭环。
+- 在现代 Linux 上完成发布五节点崩溃/掉电、并发 resume/cancel/双 GC、96 样本、恶意 Agent Patch、双轨鉴权和体积/许可门禁；实测手写 LOC 与 DAG，未执行项记 `unverified`。
+- 容器验收先覆盖 Docker 本地/工作站主路径与现代本地 Apptainer。真实科学数据只用于声明过的 PoC 锚点，不把配置解析或单元测试写成科学等价。
+
+### G2：科学等价、正式入口与生态交接
+
+- 分别以 ENCODE、Hi-TrAC、Bulk RNA-seq Pack 对照 `56056534` 的公开/确定性数据结果，按预注册指标与容差验收；通过一条，才切换并退役一条旧科学实现。
+- 复验完整 36 paths / 41 operations 工作台契约、四动词 Hook conformance、三通道 Agent、安全 Range/轨道、双容器 profile 和全部故障矩阵。
+- 固化通用 `BundleHandoff`，让下游、Viewer 与 Archive 插件只读标准交接文档；`omics-intake` 与 `rnaseq-downstream` 都在仓外各自修订后接入，不在 Go 核恢复历史私有特判。
+
+### G3：`v1.0.0` 公开发布与更名 `helixweave`
+
+- 在公开数据上完成最终科学等价、离线安装、恢复、删除/归档与公开导出审计，发布 Go 静态二进制和 `v1.0.0`，仓库更名 `helixweave`。
+- 补做老旧 Linux（内核 <5.6）的逐级 `openat` 回退，以及老旧无 root、无 Docker 高校 HPC 的嵌套 user namespace、Apptainer 和 Slurm/PBS 真机验证；这些兼容项不阻塞 G1 PoC，但阻塞最终发布。
+- 交付独立 HelixWeave 产品官网与文档站：根 `README.md` 只保留定位、快速启动、关键特性与官网入口；`website/` 由 GitHub Pages 零后端、零运维托管，承载架构交互介绍、五大插件、三条管线和结构化文档。
+- 官网沿用 Precision Scientific Instrument / Lab Day / Dark Room 视觉语言，但与 Go 二进制和内嵌 SPA 彻底物理隔离：不计入 Go 15,000 LOC，不打进单二进制，也不占用 SPA 首包 650 KB / 全量 1.5 MB gzip 预算。可独立提前上线轻量介绍页，但不挤占 G1/G2 核心研发。
+
+### 现代 Linux 优先策略
+
+G1/G2 的目标环境是现代 Linux（内核 **≥5.6**），优先使用原生 `openat2` 与 `cgroup v2`，先跑通 Docker 和现代本地 Apptainer。老旧 Linux（<5.6）与老旧高校 HPC 的兼容回退统一后置到 G3 最终发布验证；不得为了旧环境削弱 G1 的 FD 绑定、排空证明或离线准入，也不得把未实测的旧环境标为支持。
+
+### 三层数据归档划界：统一集装箱，不统一货物
+
+1. **单次运行封存（核心内置）。** 每个 Generation 保存零绝对路径的科学 Bundle、全文件 SHA-256 manifest、QC、谱系和有界轨道，可直接复制到冷盘并离线 verify；大型原始输入与参考以不可变逻辑引用和摘要记录。
+2. **多数据类型封箱推冷盘（独立 Archive 插件）。** 外壳统一为 manifest、通用 bundle 面单与原样 data 载荷；单细胞、Hi-C、空间组、成像或外部交付都不迫使核心新增表和二进制解析器。
+3. **跨课题长期检索（独立目录应用，永久在核心外）。** 只读消费前两层 bundle 建索引，不与上游 Intake 或主控制库共享写模型；跨年份、跨硬盘检索不是 Go 核职责。
+
+### 可控删除、按角色瘦身与保留策略
+
+**不可变不等于永久禁止删除。** 它保证活跃代存续期间不被原地篡改、读者不跨代撕裂；授权用户和管理员仍可安全释放空间。所有删除复用执行排空、单 Run 发布锁与代级 reader/session pin，具体状态机见 [S2 删除契约](../architecture/go-core-storage-lifecycle-v1-spec.md#三级可控删除与保留策略)。
+
+| 级别 | 行为与可见结果 |
+| --- | --- |
+| 1 · work Purge | 手动或 TTL/配额清理执行缓存；成功封存或放弃续跑后回收临时空间，不影响已发布 Generation |
+| 2 · Artifact Pruning | 按角色删除 BAM 等重型产物，保留轻量 counts/peaks/BigWig/QC/谱系；原 manifest 不改写，索引显式记 `pruned`，后续请求返回 `410 GONE / ARTIFACT_PRUNED` |
+| 3 · Run / Generation Delete | 无活动 Attempt、已证实排空且无活跃 pin 后，先审计并标 `deleting`、阻断新访问，再移出目录彻底回收；保留安全墓碑，不静默跳到其他代 |
+
+`retention_policy` 三级为：`ephemeral`（测试/试跑，可按显式 TTL 自动清理）、`standard`（常规运行，可授权瘦身或删除）、`pinned`（论文/重要成果，须显式解除保留锁才可瘦身或删除）。pin 不阻止无科学结果影响的终态 work 缓存清理。
+
+### 永久 Anti-Scope（6 条）
+
+1. 永不内置下游差异分析、科学绘图引擎或托管 Notebook。
+2. 永不在 Go 核硬编码单一模型供应商 SDK、托管模型密钥/计费账本或私有 Agent 会话表。
+3. 永不把跨项目 LIMS、冻存盒/试剂库存或跨课题目录表放进主内核。
+4. 永不做可视化拖拽 DAG 编辑器。
+5. 永不自研分布式调度器或多云基础设施编排；只经窄驱动对接既有 Slurm/PBS。
+6. 永不在运行时自动联网拉取管线/镜像，也永不向普通用户暴露自由配置、执行器或额外参数透传逃生口。
+
+## 历史快照：2026-12 M1 公共核心解耦、插件化与旧发布计划
+
+以下 M1 内容保留为 Python 阶段历史记录，不再描述当前 Go 主线排期。其中旧 `v1.0.0` 导出计划由上述 G3 取代；准确 PR、SHA 和当时验收证据不倒写。
 
 M1 在独立集成分支 `refactor/public-core`（基线 `0c4d817b`，不直接改动 `main`）推进 HelixWeave 的公共核心解耦、外部插件化与纯 MIT 开源发布准备。
 

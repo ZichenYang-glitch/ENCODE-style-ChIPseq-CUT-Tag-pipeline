@@ -1,167 +1,84 @@
 # HelixWeave Architecture Overview
 
-HelixWeave is a workflow-neutral, local/small-team omics platform. This page is
-the maintained entry point for its durable architecture. It intentionally
-describes ownership and contracts rather than implementation history.
+**设计状态：`Draft -> 待复核`。** 本文是 `refactor/go-core` 的 Go 时代架构入口；Python `refactor/public-core` 固定为科学对照基线 `560565346103b3e5702e54c7b612080955e08a85`，不再描述目标控制面。实施顺序与发布门禁见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。
 
-## System boundary
+## 定位与系统边界
 
-The platform turns reviewed inputs into durable evidence:
+HelixWeave 是 **Local-First、Air-Gap-Ready 的上游可信生信批处理控制台**。它把经人工确认的样本和参数变成可追溯的科学 Generation，并通过开放文件与协议连接工作流、录入工具、Agent、查看器、归档和下游生态；它不是下游统计分析套件、跨课题 LIMS 或模型供应商控制台。
 
 ```text
-author inputs
-  -> adapter validation
-  -> immutable validated snapshot
-  -> SQLite run lifecycle
-  -> Redis/RQ execution handoff
-  -> workflow execution
-  -> adapter artifact/QC extraction
-  -> safe API projection
-  -> browser evidence review
+reviewed IntakeDraft
+  -> Workflow Pack validation / snapshot
+  -> Run + Attempt control state
+  -> site-locked container and executor
+  -> generic scientific checks
+  -> immutable Generation + manifest
+  -> Bundle / Track / Archive / Downstream handoff
 ```
 
-The supported deployment is a workstation or a small trusted team sharing a
-filesystem and runtime. In the trusted-LAN deployment, administrators manage
-member accounts and the team shares projects. The [authentication and roles
-decision](lan-authentication-decision.md) defines the access boundary.
-SQLite and local workspaces are product choices for
-that scope, not placeholders for an implied hosted service.
+核心只拥有安全、身份、状态机、执行清场、可复现封存和通用科学不变量。组学或下游私有规则位于 Pack、Intake 或 Handoff 插件，不进入通用控制面。
 
-## Ownership
+## Go 单二进制控制面
 
-Workflow-neutral code owns concepts that must work for every adapter:
+目标手写生产代码为 **14,425 / 15,000 LOC**，硬上限 15,000 物理行。`cmd/helixweave` 与 11 个领域短名 `internal/` 包组成单向 DAG；未登记包和依赖边 fail-closed。完整允许矩阵由 [S2 §1](go-core-storage-lifecycle-v1-spec.md) 唯一维护，CI 以 `go list -deps -json` 与同源 `depguard` 规则阻断环依赖和越界导入。
 
-- `helixweave.sdk` and `helixweave.testing` (M1 Stage 2 planned public plugin
-  contract and conformance facade; see [Adapter SDK v1 spec](adapter-sdk-v1-spec.md))
-  expose the stable contract boundary for external and refactored adapters.
-- `platform/` defines domain contracts such as results, issues, workflows,
-  runs, events, artifacts, QC, and lifecycle states.
-- `services/` orchestrates validation, planning, submission, execution,
-  cancellation, indexing, and read-only Agent context.
-- `api/` translates HTTP requests and responses over service contracts.
-- `persistence/` implements SQLAlchemy repositories and Alembic migrations.
-- `workers/` implements Redis/RQ process and queue mechanics.
-- `frontend/` consumes the generated API client and presents workflow/run UX.
+- `CGO_ENABLED=0` 构建静态二进制，`//go:embed` 内嵌精简 SPA；隐藏 shim 负责进程隔离与清场，竞态检测在独立 cgo 作业运行。
+- HTTP、JSON CLI 和 MCP 复用同一鉴权业务操作，不能绕过服务层直开数据库或受控文件根。
+- 浏览器使用 HttpOnly Cookie + CSRF；CLI/MCP 使用带 `read/draft/execute` scope 的 Bearer Token。请求携带 Bearer 时服务端强制忽略 Cookie。
+- Go 与前端生产依赖统一采用 `MIT / Apache-2.0 / ISC / BSD-3-Clause` 严格白名单。SPA 首包 `<=650 KB gzip`，全量 `<1.5 MB gzip`，硬上限 3 MB。
 
-Adapter code owns workflow-specific schemas, validation, workspace planning,
-commands, and artifact/QC extraction. The Snakemake files under `workflow/`
-own scientific rules, targets, config keys, environments, and output behavior.
-Generic platform layers must not depend on those private details.
+## 三平面各自单主权
 
-See [Adapter conformance](../development/adapter-conformance.md) for the
-executable adapter boundary and [assay policy](../assay-policy.md) for bundled
-workflow behavior.
+| 平面 | 唯一权威 | 可以决定什么 | 不能做什么 |
+| --- | --- | --- | --- |
+| 执行缓存 | 同 Run 的可变 work、引擎缓存、Attempt 私有回执和 trace | 哪些任务具有受控 `-resume` 复用证据 | 目录存在不能证明授权、启动或成功；缓存清理不能改科学代 |
+| 控制状态 | 本地持久盘 SQLite WAL、12 张业务表、租约、ACL、取消/发布意图与 pin | 谁可执行、取消、发布、读取、瘦身或删除；CURRENT 的数据库投影 | 不能用队列回执替代状态事务，也不能把 SQL 写事务跨越进程启动或文件同步 |
+| 科学结果 | 每代目录、原子 CURRENT 指针及不可变 manifest | 一次选定一整套 Bundle、产物、QC、轨道和索引字节 | 引擎与 Hook 无写权；读者不得跨代拼接，已回收对象不得静默跳 CURRENT |
 
-External reviewed inputs cross a separate, versioned trust boundary. The
-[Omics Intake Bundle consumption decision](omics-intake-bundle-consumption.md)
-defines the initial read-only, public-contract-only integration and its
-provenance limits.
+每次引擎调用都有独立 Attempt；同 Run 续跑只在父 Attempt 已排空、缓存 envelope 相符且 CAS 获胜时创建。发布经过冻结、fsync、同卷 rename、CURRENT 原子切换和 SQL 幂等投影；取消与发布竞争时，已提交发布意图返回 `409 PUBLISH_IN_PROGRESS`。详见 [S2 存储与生命周期](go-core-storage-lifecycle-v1-spec.md)。
 
-Project, Sample, managed local input, durable publication, and contributor
-provenance are governed by the
-[data foundation decision](data-foundation-decision.md). That decision also
-defines the conservative Legacy Project boundary for records that predate
-provable catalog bindings.
+## 官方五大插件体系
 
-The first implemented cross-run publication surface is intentionally narrower:
-it keeps artifact bytes in their existing run storage and derives Project and
-associated run Sample scope from immutable bindings. See the
-[artifact publication and provenance decision](artifact-publication-provenance-decision.md)
-for the authoritative publication contract and the publication-specific parts
-of the earlier design that it supersedes.
+站点核心之外只有以下五类开放插件槽位，全部通过文件、JSON、HTTP 或开放协议解耦，不允许进程内侵入核心。
 
-## Canonical state and execution
+| 插件 | 标准接入契约 | 典型实现 | 核心边界 |
+| --- | --- | --- | --- |
+| **Workflow Pack** | `workflow.yaml`、静态编译的 Draft 2020-12 Workbench Schema、结果词典，以及可选 `validate/plan/extract/qc` 四动词无状态 Hook | Bulk RNA-seq Tier 1；ENCODE 薄 validate；Hi-TrAC Qualified | 禁止 YAML 条件/循环 DSL；执行权只属于 runner；核心不含组学私有分支 |
+| **Intake** | `IntakeDraftV1`、opaque `file_ref`、受控扫描和人工配对对账 | 修订后的 omics-intake、测序中心模板导入器 | 历史 0.2/0.3 格式由外部插件转换；核心不硬编码版本哈希，人工确认前不得运行 |
+| **Agent 适配三通道** | JSON CLI + Agent Skills；内置 MCP；可选 AG-UI SSE AgentDock 与人工 Diff 审批 | 终端/IDE Agent、网页 Sidecar | 核心无模型 SDK、密钥托管和 Agent 私有表；未授权工具不注册，AI 不自动启动 Run |
+| **Viewer / Track** | 同代 Range、External Viewer Link、隔离查看器页面；未来只读外挂轨道工具 | 桌面查看器、后续离线 igv.js | 查看器固定 Generation；大型解析故障域与主二进制隔离，不外发私有路径或凭据 |
+| **Archive / Handoff** | `bundle.json`、`artifacts.json`、`samples.json`、`qc.json`、manifest 与 `bundle inspect/verify --json` | 修订后的 rnaseq-downstream、cLoops2、冷盘 Archive 插件 | 下游统计、跨课题检索和多组学封装均在外部；核心只提供标准自描述集装箱 |
 
-SQLite is the canonical store for run identity, lifecycle, events, logs, and
-indexed result metadata. Lifecycle transitions use repository contracts and
-compare-and-set ownership so API and worker processes cannot both claim truth.
+`omics-intake` 与 `rnaseq-downstream` 同步解绑：两者后期分别修订，前者对接 `IntakeDraftV1`，后者消费标准 `BundleHandoff`；核心不恢复任何一个项目的历史私有校验或版本特判。
 
-Redis/RQ is an execution handoff. Queue state may help operate workers, but it
-does not replace SQLite lifecycle state. Jobs carry durable run identity and
-reconstruct dependencies inside the worker process.
+## 站点驱动，不是用户插件
 
-Long-running Snakemake processes execute outside HTTP handlers. Cancellation
-is complete only after process-group termination is acknowledged and the
-canonical lifecycle transition succeeds. Recovery must never claim that an
-orphaned process is still running.
+以下能力由站点管理员在部署时锁定，普通用户、Pack 和 Agent 都不能在每次运行时切换：
 
-Lifecycle, repository, worker, cancellation, and recovery tests are the
-executable detail behind these invariants.
+| 驱动 | v1 口径 |
+| --- | --- |
+| 容器 | 本地/工作站优先 Docker；无 Docker HPC 使用离线 Apptainer，绝对 SIF 路径和 SHA-256 全量准入。运行时不联网拉取镜像 |
+| 执行 | v1.0 仅启用 Local；接口和 schema 预留 scheduler-single-allocation 与 scheduler-native，未来对接既有 Slurm/PBS，不自研调度器 |
+| 控制库 | v1.0 只有本地 SQLite WAL 实现；窄业务事务接口保留未来 PostgreSQL 等价实现，不做 Day-1 双驱动 |
+| 科学解释器 | `interpreters.yaml` 固定 R/Python/Shell 别名、绝对入口和权限；R/Python 可四动词，Shell 仅 extract/qc 且 helper 须准入 |
+| 隔离 | 现代 Linux 优先 `openat2` + `cgroup v2`；无 root 旧环境只能显式降级 `subreaper_pgid`，无法证明边界或排空即拒绝 |
 
-## Validated snapshot contract
+G1/G2 聚焦内核 ≥5.6 的现代 Linux；老旧内核与老旧高校 HPC 的真机兼容验证归 G3，不阻塞 PoC，但不得被提前宣称为已支持。
 
-Run submission is based on an immutable server-validated snapshot, not on
-untrusted browser validation or a mutable request body. The snapshot binds the
-workflow identity, adapter schema/validation result, normalized inputs, and
-workspace plan used for execution.
+## 科学不变量与交接
 
-The worker executes that durable identity. Revalidation or reconstruction must
-not silently change what the user submitted. Public platform code may use
-workflow-neutral snapshot fields but must not expose adapter-private validation
-payloads.
+通用核心只校验跨 Pack 可复用的规则：样本和读端完整性、矩阵真实表头与四分区成员、MultiQC 身份/缺测、参考闭包，以及产物 `role/entity_level/unit/scaling`。引擎退出零不代表可发布；`unknown > 0`、来源断裂、跨样本冲突或摘要漂移必须失败关闭。
 
-## HTTP and generated-client contract
+[Workflow Pack 与 Hook v1](workflow-pack-and-hook-v1-spec.md) 定义声明式编译、四动词线协议、BundleHandoff 和轨道契约。[前端与 Agent 插件 v1](frontend-and-agent-plugin-v1-spec.md) 定义五个核心界面、36 paths / 41 operations 的 SPA OpenAPI，以及 CLI/MCP/AG-UI 三通道。特权运维删除复用既有 Run/Generation 路径，不新增 REST 资源，也不计入 SPA 的 41 个操作。
 
-FastAPI routes remain thin over service objects. Pydantic models define public
-request, response, and error envelopes. The exported OpenAPI document is the
-source for the Orval-generated frontend client and mocks.
+## 归档、删除与保留
 
-Generated files under `frontend/src/api/generated/` are never edited by hand.
-Backend contract changes require regeneration and a zero-drift check. Stable
-routes remain under `/api/v1`; transport errors and structured workflow issues
-are distinct concepts.
+三层归档边界是：核心封存单次 Generation；独立 Archive 插件以统一集装箱封装任意数据类型并推冷盘；独立目录应用只读建立跨课题长期索引。后两层永不倒灌主控制库。
 
-Persisted run inputs keep their private execution and replay meaning, including
-for eligible trusted-local v1 compatibility runs. The public v1
-`RunRecordResponse` intentionally omits the raw `inputs` field because an
-adapter-private payload can contain operator paths. Supported generated clients
-consume the redacted projection; this is a security-driven projection change,
-not deletion or reinterpretation of SQLite run evidence.
+不可变不等于只能只增不减。核心支持 work Purge、按角色 Artifact Pruning、Run/Generation Delete 三级可控回收；`retention_policy` 为 `ephemeral / standard / pinned`。Pruning 不改写旧 manifest，显式记录 `pruned` 并返回 `410 GONE / ARTIFACT_PRUNED`；删除须先排空、清 pin、审计并标 `deleting`，`pinned` 必须显式解除后才可瘦身或删除。完整状态转换见 [S2 三级删除契约](go-core-storage-lifecycle-v1-spec.md#三级可控删除与保留策略)。
 
-## Artifacts, QC, and downloads
+## 永久边界与验证入口
 
-Adapters map successful workflow outputs into platform-owned artifact and QC
-records. The platform indexes metadata in SQLite while files remain in the
-run workspace. Artifact URIs are stable identifiers, not arbitrary filesystem
-paths.
+六条永久 Anti-Scope 是：不内置下游分析/绘图/托管 Notebook；不内置单一模型 SDK/密钥/计费/私有会话；不内置跨项目 LIMS 或目录；不做拖拽 DAG；不自研分布式调度与多云 IaC；不运行时联网拉取或开放任意参数透传。详细解释与阶段顺序见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。
 
-Downloads resolve an indexed artifact through fail-closed workspace policy.
-The API never accepts an arbitrary absolute path and does not reveal workspace
-locations, symlink targets, environment values, or raw exception text.
-
-The bundled workflow's scientific vocabulary is documented in the
-[output contract](../output-contract.md), [QC guide](../qc-interpretation.md),
-and [artifact inventory](artifact-inventory.yaml). Runtime artifact generation
-remains owned by Snakemake; see the
-[artifact adoption decision](artifact-adoption-decision.md).
-
-## Read-only Agent boundary
-
-The generic Agent chat can interpret structured schemas, issues, run state,
-logs, artifacts, and QC through read-only platform services. A signed-in member
-connected to Peri on a configuration draft can preview and confirm creation
-or cancellation through the workbench. Preflight and explicit start use the
-existing run controls. [Run operation boundaries](agent-run-operation-boundaries.md) ·
-[Peri run actions](peri-run-actions.md)
-
-Agent explanations are not provenance. Context construction applies the same
-redaction and path rules as public APIs, and unsupported operations fail closed.
-Service import-boundary, redaction, route, and frontend tests enforce this
-contract.
-
-## Compatibility anchors
-
-The canonical Python distribution and primary CLI are `helixweave`. Maintenance
-work preserves the `encode_pipeline` import namespace, existing `encode-*`
-CLIs, `/api/v1` routes, workflow/adapter identity, Alembic history, SQLite
-fields, Redis/RQ job identity, artifact URIs, environment variables, repository
-slug, and Snakemake behavior unless a separately reviewed migration explicitly
-changes one of those contracts.
-
-## Operational references
-
-- [Local platform runtime](../development/local-platform-runtime.md)
-- [Configuration reference](../configuration.md)
-- [Sample sheet reference](../sample-sheet.md)
-- [Reproducibility policy](../reproducibility-policy.md)
-- [Current product roadmap](../development/workflow-platform-agent-roadmap.md)
+契约实施前后分别按 [开发 SOP](../development/development-workflow.md) 复审。G1 以故障注入和最小垂直切片取得实测证据，G2 做三条科学管线等价与正式入口复验，G3 完成公开数据、老旧环境和 `v1.0.0` 发布验收；未执行的站点或科学能力一律标为 `unverified`。

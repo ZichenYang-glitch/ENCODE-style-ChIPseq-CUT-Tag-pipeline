@@ -10,7 +10,7 @@ v1 的接口都以本地、禁网、已准入的资源为前提。
 
 | 接入档 | 工作流及资格 | 编译与执行边界 |
 | --- | --- | --- |
-| Tier 1 Standard | `bulk-rnaseq`，固定 nf-core/rnaseq 3.26.0 的已核路线，为纯 Tier 1 黄金样板 | 原生 schema、投影、表格读法、产物及度量词典均为数据。通用核负责第 2 节全部适用规则，Hook 数为零。 |
+| Tier 1 Standard | `bulk-rnaseq`，固定 nf-core/rnaseq 3.26.0 的已核路线，为纯 Tier 1 黄金样板 | 原生 schema、投影、表格读法、产物及度量词典均为数据。通用核负责第 2 节第 1–5 项全部适用规则，Hook 数为零。 |
 | Standard 基础 + 专项校验 | `encode` 复用 Tier 1 描述，额外挂一个薄 `validate` 完成对照、assay 和 IDR 拓扑检查 | 有 Hook 的安装标为 `qualification_tier: qualified`，清单列明唯一扩展动词。执行与抽取仍走标准路径。 |
 | Tier 2 Qualified | `hitrac-preprocess`，按样本验证 PET 来源与 QC；`resume_capability: none` | 同一清单最多挂四个动词。大规模 BAM/PET 对账在 runner 启动的受控科学执行体中完成，Hook 只检查受限证据。记录原始产物，禁止用展示轨道代替。 |
 
@@ -84,16 +84,16 @@ hooks: {}
 
 **声明的上限。** YAML 永久禁止条件/循环 DSL、表达式求值、模板、任意命令与递归脚本。glob 只允许字面段、单段通配 `*` 和已定义标识 `{sample}`；捕获必须唯一命中本次提交的样本，多个规则不可认领同一文件。扫描在本 Attempt 的 trace 输出集合内，受深度、文件数及字节预算约束，超限拒绝。路线互斥用静态子集、预定义通用检查或 qualified Hook；需要新科学语义时先修订并复审词典。空锚点不免除适用格式、证据及成员完整性检查。
 
-## 2. 六类通用科学不变量
+## 2. 五类通用科学不变量与外部 Intake 边界
 
-`internal/pack` 在准入时校验跨行与词典约束，`internal/bundle` 在封存前对实际文件重复验证结果约束。以下拒绝都带稳定的 code、作用域与脱敏的证据 ID。引擎退出 0 仍须通过封存检查。
+`internal/pack` 在准入时校验跨行与词典约束，`internal/bundle` 在封存前对实际文件重复验证结果约束。第 1–5 项是 Go 核拥有的通用科学不变量；第 6 项只定义外部 Intake 插件边界，不计入核心不变量，也不在核心硬编码任何上游历史版本。以下拒绝都带稳定的 code、作用域与脱敏的证据 ID。引擎退出 0 仍须通过封存检查。
 
 1. **样本与读端。** 每个 read binding 全局唯一占用，检测同一路径、同一实际文件的别名及 R1/R2 互用。重复 sample_id 只允许为同一生物样本合并技术 lane；(library_id,lane_id) 在所属样本唯一，assay、实验、生物重复、角色/对照、layout、strandedness 与参考一致。PE 两端成对，SE 保留空 R2，UMI 丢端后另记有效 layout。冲突定位到两行。两 lane 同 owner 合法，两行复用同一 FASTQ 拒绝。
 2. **矩阵成员。** 对每个预期矩阵及路线单独取输入样本集合 S。先读真实 TSV 表头，严格核注释列、顺序、重复列和列宽，用锁定映射一对一解析样本列。其成员即 `published`。对 S 的剩余样本，只有该阶段的同定义观测与阈值能证明排除时，才记 `excluded_trim` 或 `excluded_mapping`；剪切先于比对。缺来源、阶段冲突或无法解释者记 `unknown`。四组互斥且并为 S，`unknown > 0`、表头出现外来成员或证据矛盾均阻断发布。剪切告警表以 `<=` 收录，实际淘汰用 `<`。比对告警表与该阶段的过滤均用 `<`；等于阈值者不得列入 fail_mapped_samples。两条路线中，有真实矩阵列的等号样本均为 published，低比对告警也可能保留 STAR/Salmon 列。全员剪切淘汰可合法无矩阵，必须逐人有证且发布空成员声明；有应存活样本却缺整张矩阵须拒绝。矩阵间成员可不同。[阈值证据](../../src/encode_pipeline/adapters/bulk_rnaseq/status_evidence.py)
 3. **MultiQC 身份与缺测。** 锁定 MultiQC 1.33、nf-core 配置和 159 个 literal 的顺序，依次运行 nf-core extra_fn_clean_exts（相应截断/移除动作）、默认 fn_clean_exts、fn_clean_trim、全局精确名替换。对 canonical、PE 的 `_1/_2`、UMI 后读端、FASTQ simpleName 建全 Run 的 (sample_id,mate) owner 表；规范名被改写、替换失效或撞 owner 均拒绝。分组表 `S Read 1/2` 单独按读端核验。只读有界、已登记列的 TSV/MultiQC 表，缺键/缺工具为 missing 或 not_applicable，实测 0 才写零。原始 MultiQC HTML、JSON、日志及来源路径默认私有；公共交接只含经白名单投影、可复核的证据。Tier 1 放弃 FastQC ZIP/STAR 日志的二次重算；无法得到同定义过滤证据时保留未知并按第 2 项阻断。[身份顺序与基线](bulk-rnaseq-adapter-decision.md) · [结果词典](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)
 4. **参考注册表。** 操作者在只读 reference_root 登记 `name,version,assembly,contract,closure_sha256` 和有序成员 `{slot,relative_path,size_bytes,sha256}`。closure 为该成员清单 canonical JSON 的 SHA-256。绑定只能选择登记版本；核按卷根打开并核同文件身份、成员值、索引家族与所选路线。FASTA 内容摘要、索引闭包和 assembly 各有其含义。替换同名同长度成员、混用版本、缺少消费者实际打开的 sidecar 均拒绝。重试绑定同一参考闭包。
 5. **产物与度量。** 每个 role 的词典锁定 scope、entity_level、unit、scaling、基数与源格式，按真实文件核类型、列、数值域及来源链。Salmon NumReads 是估计 counts（PE 按 fragments），gene TPM、scaledTPM/lengthScaledTPM、raw counts、长度表各有独立语义；featureCounts 的 biotype QC 不能充当 gene integer count 矩阵。STAR 百分数须核分母，转换为 Decimal fraction；有符号 RSC 和 ratio 保留各自值域。协议未知时保留 null，禁止从 SE/PE 推出 full_length 或 three_prime。
-6. **omics-intake 版本分派。** 按源 `bundle_schema_version` 选本地冻结 0.2（SHA-256 `6dcda336c9f0ba763383ddd58bec280946f8970af8bd730eb758fab5e3a8dd71`）或 0.3（`2992c5b1b982529f47eaa942e859f7155a2217275e86ba30a552c56d48374dff`）；未知版本拒绝。核 canonical_project.record 对应 intake.json 原字节和 artifact role 指向的样本 TSV/配置，按 file_id/读端/replicate/lane 关联 planned 与 local 记录。外部路径须重绑。0.3 的 `role: null` 原样入草稿并登记证据缺口，禁止默补 treatment；需要角色的路线由用户补证后再确认。导出 ready、严格校验 runnable、本地文件准入是三项独立事实。[现有导入契约](omics-intake-bundle-consumption.md)
+6. **外部 Intake 插件契约（非 Go 核心通用不变量）。** `omics-intake` 的历史 0.2/0.3 格式、摘要和字段分派全部由仓外修订后的 Intake 插件识别并转换为标准 `IntakeDraftV1`；Go 核只验证统一草稿的封闭结构、opaque `file_ref`、样本身份和人工确认 revision，不内置历史版本哈希或条件分支。插件对未知输入版本 fail-closed，保留 `role: null` 证据缺口，禁止默补 treatment；需要角色的路线由用户补证后再确认。外部路径须在插件输出前重绑为受控引用。导出 ready、严格校验 runnable、本地文件准入仍是三项独立事实。这与 `rnaseq-downstream` 在仓外反向适配标准 Bundle 的解绑方式一致。[现有导入契约](omics-intake-bundle-consumption.md)
 
 ## 3. BundleHandoff v1 与 IntakeDraft
 
@@ -175,7 +175,8 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 IntakeDraft = {kind:"IntakeDraft",schema_version:"1.0",draft_id:ID,revision:N,pack_id:ID,
                source:Source,bindings:[Binding],rows:[Row],issues:[DraftIssue]}
 Source      = {type:"csv"|"manual"|"scan", snapshot_sha256:H}
-            | {type:"omics-intake",bundle_schema_version:"0.2"|"0.3",bundle_sha256:H,
+            | {type:"external-plugin",plugin_id:ID,plugin_version:string,
+               source_schema_version:string,source_snapshot_sha256:H,source_contract_sha256:H,
                canonical_sha256:H,source_basis_fingerprint:ID,export_status:"draft"|"ready",
                execution_status:"not_ready"|"runnable",validator_status:Check,strict_validator_status:Check,
                unresolved_requirements:[ID]}
@@ -190,6 +191,8 @@ Row         = {row_id:ID,sample_id:ID?,library_id:ID?,lane_id:ID?,layout:"SE"|"P
                pack_fields:object}
 DraftIssue  = {code:ID,path:string,severity:"info"|"warning"|"error"|"needs_review"}
 ```
+
+`external-plugin` 的 `plugin_id/plugin_version/source_schema_version` 仅作来源证据，Go 核不按其值分派科学逻辑；原历史格式的转换和版本拒绝均由插件完成。核心验证这些字段非空、摘要绑定和统一草稿不变量。
 
 Binding.id、row_id 唯一，源 file_id 可在 planned/local 各出现一次。外部声明进入 unbound，不接受源绝对路径；本地重绑需受权 root_id 和根内相对路径。checksum 保留来源算法、状态和原摘要；admitted_sha256 仅在确已核本地字节时填入。确认检查读端一对一、SE/PE、控制引用、绑定和当前来源身份。全局不要求无条件在每次 resume 重哈希 FASTQ。保留 Pack schema 的 numeric 列和 SE 空串，未知 role 等 needs_review 有明确人工决议前不得用于要求该证据的运行。
 ## 4. helixweave-hook-v1 线协议
@@ -313,9 +316,16 @@ main <- function() {
 }
 tryCatch(main(), error = function(e) stop_hook(3L))
 ```
-## 5. 无 Docker 节点的离线 Apptainer
+## 5. Docker 与离线 Apptainer 双容器后端
 
-准入单位是固定 release 的**进程 → 本地镜像**映射。nf-core/rnaseq 3.26.0 清单有 56 个进程和 34 个唯一 image_coordinate（15 个 Wave、19 个 quay）。操作者带外提供逐项 `{image_coordinate, absolute_sif_path, size_bytes, sha256}`，及 56 个进程到该清单的引用。每个路径必须是获准只读镜像根下普通 `.sif`，计算节点服务账号可读、用户不可替换。doctor 核文件原字节；同坐标异摘要、少一个文件、漏一个进程、有未准入 selector 或仍解析到 registry 都拒绝启动。部署侧私有镜像准入锁 `apptainer-images.lock.json` 保留 34 个实际绝对路径与摘要；进入代的执行快照用逻辑镜像 ID、摘要与 selector 映射，保留 S2 脱敏边界。仓内现有清单给出上游坐标，站点烧制 SIF 的绝对路径与实测摘要在部署时生成。[源清单](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json)
+容器后端是站点部署锁，不是用户运行参数。管理员按节点选择且只启用一种后端，普通用户、Pack 与 Agent 不得切换；两种后端都固定镜像 digest、禁网执行、使用同一 runner/Attempt/清场契约，运行中不得自动拉取镜像。
+
+| 后端 | 主用环境 | G1/G2 与 G3 验证边界 |
+| --- | --- | --- |
+| **Docker（主路径）** | 现代本地 Linux、工作站和已有受管 Docker 的计算节点 | G1 优先跑通固定 digest、只读输入、受控 work/tmp、无 Docker socket 透传和两级清场；镜像必须带外准入，离线启动缺镜像即失败 |
+| **离线 Apptainer** | 无 Docker 的现代本地节点及无 Docker HPC | G1 验证现代本地 rootless Apptainer、34 件 SIF 闭包和基本隔离；老旧无 root 高校 HPC 的嵌套 user namespace 与真机站点兼容统一在 G3 发布前验证 |
+
+以下条款专用于离线 Apptainer。准入单位是固定 release 的**进程 → 本地镜像**映射。nf-core/rnaseq 3.26.0 清单有 56 个进程和 34 个唯一 image_coordinate（15 个 Wave、19 个 quay）。操作者带外提供逐项 `{image_coordinate, absolute_sif_path, size_bytes, sha256}`，及 56 个进程到该清单的引用。每个路径必须是获准只读镜像根下普通 `.sif`，计算节点服务账号可读、用户不可替换。doctor 核文件原字节；同坐标异摘要、少一个文件、漏一个进程、有未准入 selector 或仍解析到 registry 都拒绝启动。部署侧私有镜像准入锁 `apptainer-images.lock.json` 保留 34 个实际绝对路径与摘要；进入代的执行快照用逻辑镜像 ID、摘要与 selector 映射，保留 S2 脱敏边界。仓内现有清单给出上游坐标，站点烧制 SIF 的绝对路径与实测摘要在部署时生成。[源清单](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json)
 
 | runner/doctor 所有的配置 | v1 准入值 |
 | --- | --- |
@@ -327,12 +337,12 @@ tryCatch(main(), error = function(e) stop_hook(3L))
 
 doctor 用实际计算节点的 UID、挂载和部署锁验证 Nextflow/JDK/Apptainer 可执行文件及版本、上游版本约束、隔离能力、references/inputs/sifs 可见、缓存/temp 可写、引擎有效 selector、资源限额及受控环境。必须在禁网下真正 exec 已准入 SIF，核工作目录内的输入读、输出写、清场结果。`nextflow config` 成功只能证明配置可解析。[Nextflow 进程容器配置](https://docs.seqera.io/nextflow/container)
 
-**G1 真机 Go/No-Go。** 用无 root、无 Docker 的目标节点记录内核、Nextflow 25.04.3、Apptainer 版本、运行身份、站点策略、峰值空间/耗时和每项结果。以下任一必需能力失败则该部署 profile 为 No-Go，禁止静默放开网络、切 Docker 或把登录节点配置结果记为通过。
+**分阶段真机 Go/No-Go。** G1 先在现代 Linux（≥5.6）验证 Docker 主路径和现代本地 Apptainer，记录内核、Nextflow 25.04.3、容器后端版本、运行身份、站点策略、峰值空间/耗时和每项结果。任一该阶段必需能力失败则对应部署 profile 为 No-Go，禁止静默放开网络、切换后端或把配置解析记为通过。老旧无 root、无 Docker 高校 HPC 上的外层 user namespace 嵌套及站点兼容不是 G1 硬阻断，统一在 G3 发布前真机重放；未通过前该旧环境 profile 保持 `unverified`，不得纳入公开发布支持矩阵。
 
 | 用例 | 必须取得的观测 |
 | --- | --- |
-| rootless namespace 嵌套 | 在真实 `unshare --user --map-current-user --net` 中启动 rootless Apptainer 并运行一个固定任务；探针证实无外网、进程退出且已排空。若遇 EPERM，记录内核/站点因素并拒绝 profile。 |
-| 隔离与 autoMounts | 带三项 runOptions 读 staged 输入、只读 reference、写 work/tmp 和结果；宿主 HOME/凭据不可见。对比 TMPDIR/NXF_TEMP、XDG、需传入的任务变量与 `APPTAINERENV_*`/`SINGULARITYENV_*`，冻结最小 envWhitelist。 |
+| rootless namespace 嵌套（G3 旧 HPC） | 在老旧目标 HPC 的真实 `unshare --user --map-current-user --net` 中启动 rootless Apptainer 并运行固定任务；探针证实无外网、进程退出且已排空。若遇 EPERM，记录内核/站点因素并拒绝该旧环境 profile；此结果不阻塞 G1 现代 Linux PoC，但阻塞 G3 支持声明。 |
+| 现代本地隔离与 autoMounts（G1） | 在现代本地 rootless Apptainer 带三项 runOptions 读 staged 输入、只读 reference、写 work/tmp 和结果；宿主 HOME/凭据不可见。对比 TMPDIR/NXF_TEMP、XDG、需传入的任务变量与 `APPTAINERENV_*`/`SINGULARITYENV_*`，冻结最小 envWhitelist。 |
 | 缓存与离线闭包 | 空 HOME、空缓存下完整 SIF 运行；设互异的 legacy/env/config 路径观察实际优先级，再还原唯一受控路径。删除/改坏一只镜像须在启动前有界失败，无下载、无重试挂死。禁网离线 keyring 签名验证如启用，另记结果。 |
 | 部署/IO/恢复 | 对比绝对 SIF 的实际 inode、读写字节、scratch 峰值与 `stageInMode='copy'`，确认计算节点能读全量 34 件且配额覆盖；真实小任务中断后按 S2 核 cached task 集合、清场与本次 trace。 |
 
@@ -365,25 +375,27 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 
 ### 手写 Go 预算
 
-按 gofmt 后生产 .go 物理行计，含空行、注释、CLI 和任何手改生成物。测试、可原样重生的 sqlc/OpenAPI、第三方库、前端、Pack 声明和外部 Hook 分列报告。禁止移出通用业务逻辑绕开计数。S2 定义存储/状态与 runner 内部边界，S4 负责 35 路径/40 操作总表。本规范使用其现有 CLI/API 表面，不增加按下游或按 Pack 的专用端点。
+按 gofmt 后生产 .go 物理行计，含空行、注释、CLI 和任何手改生成物。测试、可原样重生的 sqlc/OpenAPI、第三方库、前端、Pack 声明和外部 Hook 分列报告。禁止移出通用业务逻辑绕开计数。S2 定义存储/状态、完整 11 包 DAG 与 runner 内部边界；S4 的 SPA/Agent 工作台契约固定为 **35 + 1 = 36 paths / 41 operations**。本规范不增加按下游或 Pack 的专用端点。
 
-| 归属 | 计入的主要工作 | 战线 B 基准 LOC | 压力 LOC |
-| --- | --- | ---: | ---: |
-| internal/httpapi | 路由、草稿/代/任务证据投影、embed | 1,470 | 1,800 |
-| internal/auth | 本地授权、审计与脱敏 | 530 | 650 |
-| internal/pack | 双草案离线编译、有限投影、输入防火墙与通用约束 | 2,250 | 3,050 |
-| internal/hook | 四动词、身份、限额与超时 | 740 | 950 |
-| internal/run | 生命周期、恢复、发布与 GC 仲裁 | 1,900 | 2,500 |
-| internal/runner | 驱动、resume、离线资格、trace | 1,300 | 1,650 |
-| internal/bundle | intake 分派、成员/来源、封存、通用交接 | 2,030 | 2,700 |
-| internal/proctree | 两级进程回收与排空 | 700 | 950 |
-| internal/safefs | 卷根 FD、文件身份、原子操作与 Range | 790 | 1,050 |
-| internal/sqlite | WAL/业务事务、租约与幂等投影 | 1,200 | 1,530 |
-| internal/track | 展示衍生物、索引、流式窗口 | 720 | 1,050 |
-| cmd/helixweave | CLI 参数、输出、装配 | 380 | 480 |
-| **合计** | **11 个 internal 包 + 入口** | **14,010** | **18,360** |
+下表直接采用 S4 §9 的核定预算，不再保留旧压力列或 14,010 合计。三通道与双轨鉴权增量已经计入，`internal/bundle` 收紧至 1,870，`cmd/helixweave` 为 805。
 
-硬上限 **15,000 LOC**。最新口径为 rnaseq-downstream 私有请求/索引兼容层分配 **0** 行，通用 quant、矩阵/来源对账仍在 bundle 的 2,030 行内。保守基准余量 **990** 行；解除私有适配可吸收 bundle 波动，G1 实测前不重复计作节省。若仅 pack/bundle 皆达压力值已为 15,480；全压力超 3,360。超线依次删重复 OpenAPI DTO/逐端点 CLI 镜像（估 250–400），合并重复导出格式/表单特例（估 300–500），再收窄未经资格验收的可选交接 profile。每次重新按实际行数及剩余包估算；仍超线即回到范围评审。样本归属、PET 溯源、文件完整性、resume 隔离与清场必须通过。
+| 归属 | v1 核定 LOC | 计入的主要工作 |
+| --- | ---: | --- |
+| `internal/httpapi` | 1,555 | 路由、草稿/代/任务证据投影、embed、Agent slots 与 SSE proxy |
+| `internal/auth` | 595 | 本地授权、Scoped Bearer、双轨隔离、审计与脱敏 |
+| `internal/pack` | 2,250 | 双草案离线编译、有限投影、输入防火墙与通用约束 |
+| `internal/hook` | 740 | 四动词、身份、限额与超时 |
+| `internal/run` | 1,900 | 生命周期、恢复、发布、GC 与删除仲裁 |
+| `internal/runner` | 1,300 | 驱动、resume、双容器资格、trace |
+| `internal/bundle` | 1,870 | 通用成员/来源、封存与标准交接；无历史 Intake/下游私有分派 |
+| `internal/proctree` | 700 | 两级进程回收与排空 |
+| `internal/safefs` | 790 | 卷根 FD、文件身份、原子操作与 Range |
+| `internal/sqlite` | 1,200 | WAL/业务事务、租约与幂等投影 |
+| `internal/track` | 720 | 展示衍生物、索引、流式窗口 |
+| `cmd/helixweave` | 805 | CLI 参数、JSON 输出、MCP 与装配 |
+| **合计** | **14,425** | **11 个 internal 包 + 入口；硬上限 15,000，余量 575** |
+
+`rnaseq-downstream` 与 `omics-intake` 的历史私有适配均分配 **0** 行；通用 quant、矩阵/来源对账和标准 Bundle 仍在 bundle 的 1,870 行预算内。预算收紧不是已实现的节省，G1 每个纵向切片必须重新报告实际行数与余量。超线依次删重复 OpenAPI DTO/逐端点 CLI 镜像、合并重复导出格式/表单特例，再收窄未经资格验收的可选交接 profile；仍超线即回到范围评审。样本归属、PET 溯源、文件完整性、双轨鉴权、resume 隔离与清场不得裁剪。
 
 ### 语言无关的 pack conformance
 
@@ -392,13 +404,13 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 | 入口 | 正例 / 反例与验收结果 |
 | --- | --- |
 | compile / submit | 等价 Draft 7、2020-12 输入生成等价且稳定的投影；原生升级留下可审 diff。注入每个保留键、未暴露字段、远程引用、模板或 Hook 计划越权，均在 runner 启动前失败。96 对 FASTQ 往返保留 lane、numeric 和 SE 空列。 |
-| intake / bulk | 两版真实导入，planned/local 同 ID、MD5 声明、nullable role、旧摘要分别验证。剪切阈值等号样本在告警表且有列，比对阈值等号样本不在告警表且有列。两者均为 published。若比对告警表包含等号样本，拒绝该证据。令两个不同 owner 经 MultiQC 1.33 固定清洗顺序得到同名，须在运行前拒绝；篡改 header 或证据后旧代不变。 |
+| intake / bulk | Go 核只验收标准 `IntakeDraftV1` 的封闭结构、受控引用和确认 revision；历史 0.2/0.3 的真实转换、nullable role 与旧摘要由仓外 Intake 插件自己的 conformance 分别验证，未知版本 fail-closed。剪切阈值等号样本在告警表且有列，比对阈值等号样本不在告警表且有列，两者均为 published。若比对告警表包含等号样本，拒绝该证据。令两个不同 owner 经 MultiQC 1.33 固定清洗顺序得到同名，须在运行前拒绝；篡改 header 或证据后旧代不变。 |
 | inspect / verify | 给一代真实 Salmon 结果，按 role 找到各 quant.sf、tx2gene 和 merged 文件，按真实表头重建有序列到样本映射。缺一列且无排除证据时 unknown 非空，阻断发布。无私有 cmd_info 也能 verify。交换样本、伪造整数 counts、来源循环、替换一字节均拒绝。全员淘汰/无矩阵须有完整证据。 |
 | 离线副本 | 将完整代复制到新目录，在断网且 Pack 缓存为空时运行 `bundle verify <copy> --json`，须 exit 0 且 ok:true。只替换代内词典中的一个单位（等长改写、其余文件不动），再验同一副本须非零、ok:false，指出 result-contract.json 摘要不符。 |
 | ArtifactID 往返 | 分配 `reads42`，经 SourceFile、R qc 返回的 source_artifact_id、qc.json 的 source_artifact_ids、manifest 轨道到 `tracks/reads42/`，各处字节相同。用 `42reads` 走分配/Hook 请求准入须在启动前拒绝；伪造该值的响应或代也须被拒绝。 |
 | TBI 边界 | 在足够长的同一 contig、充足预算下，分别封存单行 BED。对 `[536870911,536870912)` 用 TBI 查最后一个碱基须取回原行。对 `[536870912,536870913)` 须能验证并取回原始科学文件，manifest 为 unindexable/TBI_COORDINATE_RANGE，无展示文件。连续 Prepare 两次结果相同且无缓存写入。 |
 | qualified | 按上表的 ENCODE、Hi-TrAC 边界重放，用同一来源分别核 PET 行、Hi-TrAC unique、cLoops2 去重中点对；输入已调用 anchors 才允许对应 loop profile，PET 冒充拒绝。noBg 夹具保留有 linker 的 trans 和短距 cis；无 linker 的 trans、999.5 bp cis 排除，1000 bp cis 纳入。 |
 | hook | 4 动词、新进程、两种输入/输出通道、错摘要、非零退出、超限/超时分别断言。相同输入两次 plan 结果及文件相同；隔离探针核无网络、validate/plan 无子进程及无越权写。对照 R 与 Python 的 26 位整数和 12 位小数；Decimal 的 `1.0`、`0.0`、`-0`、`1.50` 拒绝，`-0.5` 与 `0.000000000001` 在允许负数的 score 词典中接受。另测非法指数、坏 path、禁用 Shell 动词和未准入 helper。 |
-| HPC / track / 规模 | 给站点 SIF 根植入唯一绝对路径标记，校验私有镜像锁可定位 SIF，代内 lock.json 和 manifest 均无宿主绝对路径。第 5 节须真实节点，第 6 节须流式定量及损坏、GC、预算耗尽对照；按 S2 在本地与共享盘中断并 resume，只封本次 trace。用同一纵向切片报告手写/生成/声明/Hook 实数及 15k 剩余量。 |
+| 容器 / HPC / track / 规模 | G1 先跑现代 Linux Docker 主路径与现代本地 Apptainer；给站点 SIF 根植入唯一绝对路径标记，校验私有镜像锁可定位 SIF，代内 lock.json 和 manifest 均无宿主绝对路径。G3 再在老旧无 root、无 Docker HPC 重放嵌套 namespace 和站点兼容，未实测标 unverified。第 6 节须流式定量及损坏、GC、预算耗尽对照；按 S2 在本地与共享盘中断并 resume，只封本次 trace。用同一纵向切片报告手写/生成/声明/Hook 实数及 15k 剩余量。 |
 
 G0 交付为可复核的规范。G1 需另记录目标节点、数据/Pack/参考版本、精确提交、判据与实际结果，供独立复核和维护者放行。
