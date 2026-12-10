@@ -38,6 +38,8 @@ def test_default_disables_owner_and_agent_composition(monkeypatch, tmp_path) -> 
         raise AssertionError("disabled Peri composition must not run")
 
     monkeypatch.delenv(ENABLE_PERI_ENV, raising=False)
+    monkeypatch.setenv("HELIXWEAVE_PERI_OWNER_SOCKET", str(tmp_path / "owner.sock"))
+    monkeypatch.setattr("encode_pipeline.api.main.load_catalog_model", unexpected)
     monkeypatch.setattr(
         "encode_pipeline.api.main.load_authoring_bridge",
         unexpected,
@@ -52,6 +54,7 @@ def test_default_disables_owner_and_agent_composition(monkeypatch, tmp_path) -> 
     )
     try:
         assert app.state.peri_enabled is False
+        assert app.state.experiment_catalog_service._catalog_model is None
         assert app.state.authoring_bridge is None
         assert app.state.agent_service is None
     finally:
@@ -83,6 +86,14 @@ def test_authenticated_peri_routes_are_absent_by_default(tmp_path) -> None:
             )
             assert created.status_code == 200, created.text
             sid = created.json()["sid"]
+            experiment_url = (
+                f"/api/v1/catalog/projects/{project.project_id}/experiments"
+            )
+            assert client.get(experiment_url).status_code == 200
+            suggestion = client.post(
+                f"{experiment_url}/experiment-test/classification-suggestions", json={}
+            )
+            assert suggestion.status_code == 404
             requests = (
                 (
                     f"/api/v1/workflows/{WORKFLOW_ID}/agent/chat",
@@ -145,5 +156,31 @@ def test_explicit_enable_restores_composition_and_session_capability(
                 json={"message": "Explain this workflow."},
             )
             assert response.status_code == 200, response.text
+    finally:
+        _close(app)
+
+
+@pytest.mark.parametrize("enable_peri", [False, True])
+def test_manual_authoring_request_limits(tmp_path, enable_peri):
+    app = create_app(
+        database_url=f"sqlite:///{tmp_path / 'limits.db'}",
+        workspace_root=tmp_path / "workspaces",
+        enable_peri=enable_peri,
+    )
+    seed_test_authentication(app)
+    try:
+        with ApiTestClient(app) as client:
+            body = b" " * (256 * 1024 + 1)
+            for method, path in (
+                ("POST", SESSIONS),
+                ("PUT", f"{SESSIONS}/session/draft"),
+                ("POST", f"{SESSIONS}/session/validate"),
+            ):
+                response = client.request(method, path, content=body)
+                assert response.status_code == 413
+                assert response.json()["reason_code"] == "REQUEST_TOO_LARGE"
+            assert client.post(
+                f"{SESSIONS}/session/turns", content=body
+            ).status_code == (413 if enable_peri else 404)
     finally:
         _close(app)

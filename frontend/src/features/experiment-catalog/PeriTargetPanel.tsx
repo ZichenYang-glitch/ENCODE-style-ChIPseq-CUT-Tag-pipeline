@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { catalogGenerateClassificationSuggestion } from '../../api/generated/catalog/catalog';
+import { catalogGenerateClassificationSuggestion } from '../../api/periClient';
 import type {
   CatalogAdoptionReceiptResponse,
   CatalogExperimentResponse,

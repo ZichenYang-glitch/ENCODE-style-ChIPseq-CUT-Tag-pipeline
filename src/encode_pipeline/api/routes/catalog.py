@@ -50,6 +50,7 @@ from encode_pipeline.services.experiment_catalog import ExperimentCatalogService
 
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
+peri_router = APIRouter(prefix="/catalog", tags=["catalog"])
 # OpenAPI array query parameters repeat keys. anyOf [array, null] makes the
 # generated client join values with a comma, which the filter rejects.
 CatalogTermIds = Annotated[
@@ -708,7 +709,7 @@ async def list_experiment_run_results(
     )
 
 
-@router.post(
+@peri_router.post(
     "/projects/{project_id}/experiments/{experiment_id}/classification-suggestions",
     response_model=CatalogClassificationSuggestionResponse,
     operation_id="catalogGenerateClassificationSuggestion",

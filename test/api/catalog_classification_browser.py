@@ -110,7 +110,11 @@ def test_packaged_catalog_classification(
     monkeypatch.setenv(
         "HELIXWEAVE_PERI_OWNER_SOCKET", env["HELIXWEAVE_PERI_OWNER_SOCKET"]
     )
-    app = create_app(database_url=str(database), workspace_root=tmp_path / "workspaces")
+    app = create_app(
+        enable_peri=True,
+        database_url=str(database),
+        workspace_root=tmp_path / "workspaces",
+    )
     request.addfinalizer(app.state.persistence.close)
     request.addfinalizer(app.state.run_queue.close)
     verify_frontend_api_contract(wheel_assets.manifest, app.openapi())

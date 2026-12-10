@@ -180,8 +180,9 @@ def create_app(
         AuthoringRequestLimitMiddleware,
         max_request_bytes=MAX_AUTHORING_REQUEST_BYTES,
     )
-    if resolved_enable_peri:
-        app.add_middleware(AgentAuthoringRequestLimitMiddleware)
+    app.add_middleware(
+        AgentAuthoringRequestLimitMiddleware, enable_peri=resolved_enable_peri
+    )
 
     registry = (
         create_default_workflow_registry(environ=settings_environment)
@@ -339,7 +340,9 @@ def create_app(
     )
     app.state.experiment_catalog_service = ExperimentCatalogService(
         repository=persistence.catalog_repository,
-        catalog_model=load_catalog_model(settings_environment),
+        catalog_model=load_catalog_model(settings_environment)
+        if resolved_enable_peri
+        else None,
     )
 
     def _drop_authoring_natives(digests: tuple[str, ...]) -> None:

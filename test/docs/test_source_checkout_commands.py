@@ -56,7 +56,7 @@ def test_documented_openapi_regeneration_delegates_to_canonical_bootstrap() -> N
     assert "npm --prefix frontend run openapi:regenerate" in agents
     assert scripts["openapi:export"] == (
         "python3 -I -S ../scripts/checkout_bootstrap.py "
-        "--repository-root .. openapi --output openapi.json"
+        "--repository-root .. openapi --output openapi.json --peri-digest-output openapi.peri.sha256"
     )
     assert scripts["openapi:regenerate"] == (
         "npm run openapi:export && npm run openapi:generate"

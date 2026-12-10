@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
+import shutil
 from pathlib import Path
 import socket
 import subprocess
@@ -37,7 +37,7 @@ def test_peri_run_actions_from_wheel_in_chromium(peri_case, repo_root, tmp_path)
     run_a, assignment = seed_run(client, running=True)
     run_b, _ = seed_run(client)
     frontend = Path(repo_root) / "frontend"
-    assets = _build_wheel_assets(repo_root, tmp_path, enable_peri=True)
+    assets = _build_wheel_assets(repo_root, tmp_path)
 
     @app.post("/fixture/acknowledge-stop", include_in_schema=False)
     def acknowledge():
@@ -95,54 +95,44 @@ def test_peri_run_actions_from_wheel_in_chromium(peri_case, repo_root, tmp_path)
             assert not thread.is_alive(), "Acceptance HTTP server did not stop"
 
 
-def _build_wheel_assets(
-    repo_root, tmp_path, *, enable_peri: bool
-) -> VerifiedFrontendAssets:
+def _build_wheel_assets(repo_root, tmp_path) -> VerifiedFrontendAssets:
     output = tmp_path / "wheel"
-    contract = Path(repo_root) / "frontend" / "openapi.json"
-    original_contract = contract.read_bytes()
-    environment = dict(os.environ)
-    environment["HELIXWEAVE_ENABLE_PERI"] = "true" if enable_peri else "false"
-    try:
-        exported = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-S",
-                "scripts/checkout_bootstrap.py",
-                "--repository-root",
-                ".",
-                "openapi",
-                "--output",
-                str(contract),
-            ],
-            cwd=repo_root,
-            env=environment,
-            text=True,
-            capture_output=True,
-            timeout=60,
-            check=False,
+    source = tmp_path / "source"
+    source.mkdir()
+    root = Path(repo_root)
+    for name in ("pyproject.toml", "MANIFEST.in", "README.md", "LICENSE"):
+        shutil.copy2(root / name, source / name)
+    for name in ("src", "workflow/envs"):
+        shutil.copytree(
+            root / name,
+            source / name,
+            ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
         )
-        assert exported.returncode == 0, exported.stdout + exported.stderr
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "build",
-                "--wheel",
-                "--no-isolation",
-                "--outdir",
-                str(output),
-            ],
-            cwd=repo_root,
-            text=True,
-            capture_output=True,
-            timeout=60,
-            check=False,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-    finally:
-        contract.write_bytes(original_contract)
+    (source / "scripts").mkdir()
+    shutil.copy2(root / "scripts/package_frontend_assets.py", source / "scripts")
+    frontend = source / "frontend"
+    shutil.copytree(root / "frontend/dist", frontend / "dist")
+    for name in (
+        "package.json",
+        "package-lock.json",
+        "openapi.json",
+        "openapi.peri.sha256",
+    ):
+        shutil.copy2(root / "frontend" / name, frontend / name)
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "build",
+            "--wheel",
+            "--no-isolation",
+            "--outdir",
+            str(output),
+        ],
+        cwd=source,
+        check=True,
+        timeout=60,
+    )
     (wheel,) = output.glob("*.whl")
     prefix = "encode_pipeline/frontend_assets/"
     with ZipFile(wheel) as package:

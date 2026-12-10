@@ -389,6 +389,7 @@ def test_openapi_operations_match_expected_contract(tmp_path):
     assert len(operation_ids) == len(set(operation_ids)), "duplicate operation_id found"
 
     peri_paths = {
+        "/api/v1/catalog/projects/{project_id}/experiments/{experiment_id}/classification-suggestions",
         "/api/v1/workflows/{workflow_id}/agent/chat",
         "/api/v1/agent/authoring-sessions/{sid}/connection",
         "/api/v1/agent/authoring-sessions/{sid}/turns",

@@ -21,6 +21,7 @@ from encode_pipeline.api.routes.auth import router as auth_router
 from encode_pipeline.api.routes.archived_tracks import (
     router as archived_tracks_router,
 )
+from encode_pipeline.api.routes.catalog import peri_router as catalog_peri_router
 from encode_pipeline.api.routes.catalog import router as catalog_router
 from encode_pipeline.api.routes.peri_run_actions import (
     router as peri_run_actions_router,
@@ -46,6 +47,7 @@ def build_api_v1_router(*, enable_peri: bool = False) -> APIRouter:
     )
     router.include_router(authoring_router, dependencies=member_dependencies)
     if enable_peri:
+        router.include_router(catalog_peri_router, dependencies=member_dependencies)
         router.include_router(agent_router, dependencies=member_dependencies)
         router.include_router(authoring_peri_router, dependencies=member_dependencies)
         router.include_router(

@@ -27,7 +27,7 @@ M1 在独立集成分支 `refactor/public-core`（基线 `0c4d817b`，不直接�
 
 | 切片 | PR | Reviewed head | 准确 merge SHA |
 | --- | --- | --- | --- |
-| M1-S0 | [#278](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/278) | `93d8078b86b783108edae8d7cd9dbee5d3506e70` | `224e463a29fc3a16494d0870887fffc228f94e93` |
+| M1-S0 | [#278](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/278) | `cfb5d0b6e1f2fe0b756458fe6a483f0e6820f25e` | `224e463a29fc3a16494d0870887fffc228f94e93` |
 | M1-S1A | [#279](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/279) | `b8daa89f` | `89400d6670154446e62f3607f99c38cb0b9fe00f` |
 | M1-S1B | [#280](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/280) | `26ca2ed2` | `a7b680ece8ba6d54fe669fa44b2d55135b8371be` |
 | M1-S1C | [#281](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/281) | `9abe2b51` | `25b051e85769ceeaf5e9da9464e22a1a9dd6a63a` |

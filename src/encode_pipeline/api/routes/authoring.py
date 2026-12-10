@@ -185,7 +185,7 @@ def list_sessions(
     "",
     response_model=AuthoringSessionResponse,
     operation_id="authoringCreateSession",
-    responses=_INTERNAL_ERROR,
+    responses={**_INTERNAL_ERROR, 413: {"model": AuthoringErrorResponse}},
 )
 def create_session(
     body: AuthoringSessionCreateRequest,
@@ -237,7 +237,7 @@ def list_receipts(
     "/{sid}/draft",
     response_model=AuthoringSessionResponse,
     operation_id="authoringSaveDraft",
-    responses=_INTERNAL_ERROR,
+    responses={**_INTERNAL_ERROR, 413: {"model": AuthoringErrorResponse}},
 )
 def save_draft(
     sid: str,

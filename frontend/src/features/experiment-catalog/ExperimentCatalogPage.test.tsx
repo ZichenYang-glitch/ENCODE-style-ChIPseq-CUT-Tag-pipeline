@@ -8,7 +8,6 @@ import { authoringListProjects } from '../../api/generated/authoring/authoring';
 import { catalogListArchivedTracks } from '../../api/archivedTracks';
 import {
   catalogCreateExperiment,
-  catalogGenerateClassificationSuggestion,
   catalogCreateTerm,
   catalogListExperimentRevisionRunResults,
   catalogListExperimentRevisions,
@@ -24,6 +23,7 @@ import type {
   CatalogTermSummaryResponse,
 } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
+import { catalogGenerateClassificationSuggestion } from '../../api/periClient';
 import { ExperimentCatalogPage } from './ExperimentCatalogPage';
 
 vi.mock('../../api/generated/catalog/catalog', () => ({
@@ -34,7 +34,6 @@ vi.mock('../../api/generated/catalog/catalog', () => ({
   catalogListTerms: vi.fn(),
   catalogListSamples: vi.fn(),
   catalogCreateTerm: vi.fn(),
-  catalogGenerateClassificationSuggestion: vi.fn(),
   catalogPreviewProposal: vi.fn(),
   catalogAdoptProposal: vi.fn(),
   catalogCreateExperiment: vi.fn(),
@@ -44,6 +43,8 @@ vi.mock('../../api/generated/catalog/catalog', () => ({
 vi.mock('../../api/generated/authoring/authoring', () => ({
   authoringListProjects: vi.fn(),
 }));
+
+vi.mock('../../api/periClient', () => ({ catalogGenerateClassificationSuggestion: vi.fn() }));
 
 vi.mock('../../api/archivedTracks', () => ({
   catalogListArchivedTracks: vi.fn(async () => ({ items: [], next_offset: null })),
@@ -321,11 +322,8 @@ describe('Experiment catalog page', () => {
     vi.mocked(catalogGenerateClassificationSuggestion).mockReset()
       .mockRejectedValueOnce(new Error('lost response'))
       .mockResolvedValueOnce({
-        ok: true, outcome: 'insufficient_evidence', field: 'target', reason_code: 'TARGET_TERM_MATCH',
-        experiment_id: EXPERIMENT_ID, experiment_revision_id: REV_2, experiment_revision_number: 2,
-        catalog_revision_changed: false, decision: 'insufficient_evidence', proposal: null,
-        projection: { field: 'experiment.target', reason_code: 'TARGET_TERM_MATCH', clue: 'CTCF',
-          candidates: [{ token: 'ctcf', label: 'CTCF' }] },
+        outcome: 'insufficient_evidence', experiment_id: EXPERIMENT_ID,
+        experiment_revision_id: REV_2, proposal: null,
       });
     renderWithRouter(routes, { initialEntries: ['/catalog'] });
     await search(user);

@@ -611,7 +611,7 @@ def test_deployed_factory_uses_the_fixed_environment_runtime_root(
     import encode_pipeline.services.defaults as service_defaults
 
     runtime_root = _runtime_root(tmp_path)
-    assets = _verified(tmp_path / "dist")
+    assets = _verified(tmp_path / "dist", schema=FastAPI().openapi())
     registry = object()
     captured: dict[str, object] = {}
 
@@ -797,3 +797,39 @@ def test_deployed_factory_rejects_api_contract_before_api_factory_side_effects(
 
     assert caught.value.issue.code == "FRONTEND_API_INCOMPATIBLE"
     assert invoked is False
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_deployed_wheel_supports_both_feature_states(
+    tmp_path, frontend_release_dir, monkeypatch, enabled
+):
+    from encode_pipeline.persistence import open_run_persistence
+
+    monkeypatch.setenv("HELIXWEAVE_ENABLE_PERI", str(enabled))
+    database_url = f"sqlite:///{tmp_path / 'deployed.db'}"
+    open_run_persistence(database_url).close()
+    assets = load_frontend_asset_directory(frontend_release_dir)
+    app = create_deployed_app(
+        database_url=database_url,
+        workspace_root=tmp_path / "ws",
+        project_root=REPOSITORY_ROOT,
+        verified_assets=assets,
+        api_contract_sha256=assets.manifest.api_contract_sha256,
+    )
+    try:
+        assert app.state.peri_enabled is enabled
+        assert app.state.frontend_api_contract_sha256 == (
+            assets.manifest.peri_api_contract_sha256
+            if enabled
+            else assets.manifest.api_contract_sha256
+        )
+        verify_frontend_api_contract(assets.manifest, app.openapi())
+        if not enabled:
+            for method, path in (
+                ("POST", "/api/v1/workflows/test/agent/chat"),
+                ("DELETE", "/api/v1/agent/authoring-sessions/test/connection"),
+            ):
+                assert _request(app, method, path).status_code == 404
+    finally:
+        app.state.run_queue.close()
+        app.state.persistence.close()
