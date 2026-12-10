@@ -2,7 +2,7 @@
 
 **设计状态**　`Draft -> 待复核`。适用分支为 `refactor/go-core`，G0 固定工程与线协议，G1/G2 按本文黑盒门禁验收；独立复审、合入并经维护者批准后方可标记 `Accepted`。[视觉与交互蓝图](../development/frontend-visual-direction.md) · [开发 SOP](../development/development-workflow.md)
 
-决策依据为 IRENE-128 汇总 `01a2603d-53af-7351-8f6c-b0abb18b0c88`、战线 C 取证 `01a26019-0d4b-7ca5-8c7d-3ead84ead8f7` 及 IRENE-129 最终联合设计。旧源码路径和行号以 `560565346103b3e5702e54c7b612080955e08a85` 为准。Run/Attempt/Generation、四卷、发布锁和 GC 以 [G0-S2](go-core-storage-lifecycle-v1-spec.md) 为准；Pack、`IntakeDraft` 科学记录、`Issue.path`、BundleHandoff 和轨道以 [G0-S3 审定草案](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/3609fabd71ffe9b63067ffe2d843c73a81e359a3/docs/architecture/workflow-pack-and-hook-v1-spec.md)为准；其合入后由 G0-S1 收口为仓内相对链接。本文不另建这三份事实源。
+决策依据为 IRENE-128 汇总 `01a2603d-53af-7351-8f6c-b0abb18b0c88`、战线 C 取证 `01a26019-0d4b-7ca5-8c7d-3ead84ead8f7` 及 IRENE-129 最终联合设计。旧源码路径和行号以 `560565346103b3e5702e54c7b612080955e08a85` 为准。Run/Attempt/Generation、四卷、发布锁和 GC 以 [G0-S2](go-core-storage-lifecycle-v1-spec.md) 为准；Pack、`IntakeDraft` 科学记录、`Issue.path`、BundleHandoff 和轨道以 [G0-S3](workflow-pack-and-hook-v1-spec.md) 为准。本文不另建这三份事实源。
 
 ## 1. 目标、技术栈与永久边界
 
@@ -166,7 +166,7 @@ IntakeDraftWorkbenchV1 = {
   config, options, yaml_text, reference_profile_revision_id,
   sample_rows:[DraftSampleRow],
   intake:IntakeDraft,                         # S3 科学记录
-  pairing_confirmation:{scan_id,proposal_id,confirmed_at,proposal_digest}|null
+  pairing_confirmation:{scan_id,pairing_proposal_id,confirmed_at,proposal_digest}|null
 }
 ```
 
@@ -180,7 +180,7 @@ type IntakeCommand =
   | {type:'set_cell'; row_id:string; column:string; value:string}
   | {type:'add_rows'; rows:DraftSampleRow[]}
   | {type:'remove_rows'; row_ids:string[]}
-  | {type:'apply_pairing'; proposal_id:string; proposal_digest:string}
+  | {type:'apply_pairing'; pairing_proposal_id:string; proposal_digest:string}
   | {type:'clear_conditional'; controller_path:string[]; confirmed:true};
 ```
 
@@ -197,7 +197,7 @@ PairingProposal = {
 }
 ```
 
-`proposal_digest` 是上述完整对象（不含 detached digest 自身）的 RFC 8785 canonical JSON 原字节 SHA-256，数组保持服务端生成顺序。`proposal_id` 为服务端不透明 ID，与扫描快照、proposal 密封字节一起保存在有界短期服务端状态，不信任浏览器回传科学内容。PUT 收到 `apply_pairing` 时，服务端按当前主体、draft、scan、proposal 查找密封记录，核对 base revision、contract、TTL，并从密封字节重算 digest；随后按当前准入根、opaque `file_ref`、regular file 与 stat 身份重验，存在阻断 issue 即拒绝。只有全部通过才原子应用**服务端 entries** 并写入 `pairing_confirmation`。未知/伪造 ID、digest、跨 Draft/Scan 重放、过期或文件漂移均失败关闭，客户端 digest 不是事实源。
+`proposal_digest` 是上述完整对象（不含 detached digest 自身）的 RFC 8785 canonical JSON 原字节 SHA-256，数组保持服务端生成顺序。`PairingProposal` 自身的主键仍名 `proposal_id`；`IntakeCommand`、`AgentIntakeCommand` 和 `pairing_confirmation` 对它的引用统一命名为 `pairing_proposal_id`，而 `IntakePatchV1.proposal_id` 只标识 Agent Patch，两者不得互相赋值。服务端 `proposal_id` 为不透明 ID，与扫描快照、proposal 密封字节一起保存在有界短期服务端状态，不信任浏览器回传科学内容。PUT 收到 `apply_pairing` 时，服务端按当前主体、draft、scan、pairing_proposal_id 查找密封记录，核对 base revision、contract、TTL，并从密封字节重算 digest；随后按当前准入根、opaque `file_ref`、regular file 与 stat 身份重验，存在阻断 issue 即拒绝。只有全部通过才原子应用**服务端 entries** 并写入 `pairing_confirmation`。未知/伪造 ID、digest、跨 Draft/Scan 重放、过期或文件漂移均失败关闭，客户端 digest 不是事实源。
 
 排序、筛选和虚拟化不改变 `row_id`。身份单元格变化令 `pairing_confirmation` 失效。保存使用 500–800 ms debounce、`base_revision + contract_sha256` 条件 PUT；409 冻结自动保存/提交，不得 last-write-wins。“另存副本”明确指**导出本地 JSON/YAML 备份文件**，不创建第二份服务端草稿、不增加 API；随后加载服务端最新稿并人工重放所需编辑，导入时重新校验 file_ref。标签页休眠、断网和 visibility change 后先重查 revision。
 
@@ -211,7 +211,7 @@ type AgentIntakeCommand =
   | {type:'set_cell'; row_id:string; column:string; value:string}
   | {type:'add_rows'; rows:DraftSampleRow[]}
   | {type:'remove_rows'; row_ids:string[]}
-  | {type:'apply_pairing'; proposal_id:string; proposal_digest:string};
+  | {type:'apply_pairing'; pairing_proposal_id:string; proposal_digest:string};
 
 interface IntakePatchV1 {
   schema_version:'intake-patch-v1';
@@ -297,7 +297,7 @@ Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexa
 
 保留路径可按新控制面重实现 DTO，但不得在 UI 中恢复 Project/Catalog/Experiment 字段。旧 `agent/*`、`projects*`、`artifact-publications*`、`catalog/*` 和 result-context 路径全部移除。
 
-**`validateWorkflow` 的两种显式模式。** `ValidationRequestV1` 在既有 `{config,options,samples}` 上增加 `mode:"shadow"|"issue_snapshot"` 及 `draft_id/base_revision/contract_sha256`。`shadow` 只做无副作用校验，Bearer 只需 `read`，响应 `snapshot_id=null,snapshot_sha256=null`，不得增加 `input_snapshots` 行或改草稿；MCP `validate_inputs` 固定使用此模式。`issue_snapshot` 需要浏览器写权限或 Bearer `draft`，在同一事务重查当前 Draft revision/contract，成功才签发快照。S2 `input_snapshots.canonical_payload` 的版本化信封必须包含并绑定 `source_draft_id/source_draft_revision/contract_sha256`，无需新增表或列。两种模式都返回相同 `valid/issues[]` 科学结果，只有签发模式的快照字段非空。
+**`validateWorkflow` 的两种显式模式。** `ValidationRequestV1` 在既有 `{config,options,samples}` 上增加 `mode:"shadow"|"issue_snapshot"` 及 `draft_id/base_revision/contract_sha256`。`mode` 为**显式必填**；缺失、null 或未知值必须在权限判定、Hook 调用和科学校验前以 400/422 失败关闭，服务端不得默认 `issue_snapshot`，也不得根据 Token scope 推断模式。CLI 的“默认 shadow”仅指客户端显式发送 `mode:"shadow"`。`shadow` 只做无副作用校验，Bearer 只需 `read`，响应 `snapshot_id=null,snapshot_sha256=null`，不得增加 `input_snapshots` 行或改草稿；MCP `validate_inputs` 固定使用此模式。`issue_snapshot` 需要浏览器写权限或 Bearer `draft`，在同一事务重查当前 Draft revision/contract，成功才签发快照。S2 `input_snapshots.canonical_payload` 的版本化信封必须包含并绑定 `source_draft_id/source_draft_revision/contract_sha256`，无需新增表或列。两种模式都返回相同 `valid/issues[]` 科学结果，只有签发模式的快照字段非空。
 
 `createRun` 消费快照时在**同一写事务**重读快照和当前 Draft；对尚未创建 Run 的新请求，只有 `source_draft_id/source_draft_revision/contract_sha256` 与当前草稿一致、快照未过期且 ACL/参数防火墙通过才可创建。任一项失配返回 `409 SNAPSHOT_STALE`，Run 和 Attempt 增量均为零。已消费快照的同 create_key/同快照幂等重放只返回原 Run，即使草稿后来前进也不创建第二个 Run；草稿在 Run 创建后继续修订不影响已锁定的 Run。既有 `create_key` 仍提供同请求幂等；Agent 采纳或人工编辑使 revision 前进后，旧 snapshot 不能用新 create_key 绕过新鲜度检查。
 
@@ -485,15 +485,15 @@ G1 在最小纵向切片取得实测证据，G2 从正式二进制、浏览器�
 
 保存后刷新恢复；双标签页 409 零覆盖；“导出本地副本”只产生下载文件、服务端草稿数不变，加载最新稿后人工重放并重新校验 file_ref。contract SHA 改变拒绝静默恢复；导入隐藏值不丢，显式切换才清除且可 Undo；保存中断、断网和休眠恢复不丢最后一次已确认编辑。扫描分页、symlink 越根、file_ref 撤销和文件替换全部失败关闭。
 
-对同一候选分别调用 shadow 与 issue_snapshot：两者科学 issues 相同，前者调用前后 `input_snapshots` 计数不变且 snapshot 字段为 null；后者只在 Draft revision/contract 匹配时签发。签发后修改草稿，再 createRun 必须 `409 SNAPSHOT_STALE` 且 Run/Attempt 增量为零。`startRun` 分别覆盖 initial 与 resume 的 revision、父 Attempt、cache envelope 和 ACL；同 operation_key 同体重试只返回原 Attempt，同键异体及不同键并发均不多启动一个 Attempt。
+对同一候选分别调用 shadow 与 issue_snapshot：两者科学 issues 相同，前者调用前后 `input_snapshots` 计数不变且 snapshot 字段为 null；后者只在 Draft revision/contract 匹配时签发。缺失、null 或未知 mode 必须在 Hook 调用前以 400/422 拒绝，快照数不变。签发后修改草稿，再 createRun 必须 `409 SNAPSHOT_STALE` 且 Run/Attempt 增量为零。`startRun` 分别覆盖 initial 与 resume 的 revision、父 Attempt、cache envelope 和 ACL；同 operation_key 同体重试只返回原 Attempt，同键异体及不同键并发均不多启动一个 Attempt。
 
-配对正例只能应用服务端密封 proposal；伪造/未知 `proposal_id`、篡改 `proposal_digest`、跨 Draft/Scan 重放、TTL 过期及扫描后文件替换均在 PUT 前或有界校验中拒绝，草稿 revision 与科学行不变。
+配对正例只能应用服务端密封 proposal；伪造/未知 `pairing_proposal_id`、篡改 `proposal_digest`、跨 Draft/Scan 重放、TTL 过期及扫描后文件替换均在 PUT 前或有界校验中拒绝，草稿 revision 与科学行不变。
 
 ### 11.3 恶意 Agent Patch 五类对抗载荷
 
 对前端隔离池与 MCP/PUT 后端分别注入，要求双层均拒绝：
 
-1. 伪造未扫描宿主路径、非法/未知 `file_ref`，或伪造/未知 `proposal_id` / `proposal_digest`；
+1. 伪造未扫描宿主路径、非法/未知 `file_ref`，或伪造/未知 `pairing_proposal_id` / `proposal_digest`；
 2. 把字符串 `"001"` 篡成数字 `1`、清空 PE 必填 R2、注入 boolean/非有限数；
 3. 向 `visibleWhen=false` 的隐藏字段写值，提交 Agent 禁止的 `clear_conditional`，或伪造 `confirmed:true` 绕过人工影响清单；
 4. 使用过期 `base_revision` 或错误 `contract_sha256`；
