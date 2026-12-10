@@ -96,9 +96,12 @@ def test_prepare_run_recompare(tmp_path, monkeypatch, dataset):
     cache.mkdir()
     work = tmp_path / "work"
     for a in case["inputs"]:
-        if a["url"].startswith("repo:"):
+        if a["role"] == "blacklist":
+            a["url"] = "https://example.test/blacklist"
+            a["sha256"] = manifest.checksum(put(cache / a["name"], "chr1\t0\t1\n"))
             continue
-        body = gzip.compress(a["role"].encode())
+        content = b">chr1\nAAAAAAAAAA\n" if a["role"] == "fasta" else a["role"].encode()
+        body = gzip.compress(content)
         (cache / a["name"]).write_bytes(body)
         a["md5"] = hashlib.md5(body).hexdigest()
     monkeypatch.setattr(cli, "registration", lambda: reg)
@@ -170,11 +173,28 @@ def test_prepare_run_recompare(tmp_path, monkeypatch, dataset):
             platform = work / "execution/workspaces/run_one"
             make_outputs(platform / "results", case)
             if dataset == "ENCSR000DRZ":
-                for filename in ("config.yaml", "samples.tsv"):
-                    put(
-                        platform / "config" / filename,
-                        (work / "native/config" / filename).read_text(),
-                    )
+                from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
+                from encode_pipeline.platform.adapters import WorkflowInputs
+
+                inputs = WorkflowInputs(
+                    config=json.loads((work / "config.json").read_text()),
+                    samples=json.loads((work / "samples.json").read_text()),
+                    options=json.loads((work / "options.json").read_text()),
+                )
+                private = json.loads((work / "reference.json").read_text())
+                payload = private["profiles"]["public-parity"]["bindings"][
+                    case["workflow"]
+                ]
+                bound = EncodeStyleWorkflowAdapter().bind_reference_profile(
+                    inputs, payload
+                )
+                assert bound.is_success, [i.code for i in bound.issues]
+                plan = bound.value.adapter.plan_workspace(bound.value.inputs, platform)
+                assert plan.is_success, [i.code for i in plan.issues]
+                for rel, content in plan.value.files:
+                    target = platform / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
             if dataset == "GSE52778":
                 refs = json.loads((work / "native/config/references.json").read_text())
                 cfg = platform / "config"

@@ -2,7 +2,7 @@
 
 **failed** · prepare
 
-Registration SHA-256 `01b210f875c5a1c6fe6f81e84eaebc70b73b6d7b487bb996fb492073a08c24bc`
+Registration SHA-256 `1c47cebf1161fc155a72971a9341f35ecaaf7c35190b2fd992f043ef590c5795`
 
 official test profile skip_bbsplit=false, adapter skip_bbsplit=true
 

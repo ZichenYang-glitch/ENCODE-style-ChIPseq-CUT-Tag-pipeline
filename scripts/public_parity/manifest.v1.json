@@ -163,7 +163,9 @@
         "qc": {
           "frip": true,
           "picard_metrics": false
-        }
+        },
+        "reference_mode": "strict",
+        "external_control_policy": "validate"
       }
     },
     "GSE52778": {

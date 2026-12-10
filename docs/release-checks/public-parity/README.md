@@ -22,7 +22,7 @@ The host returned ENCODE file metadata and the ENA file report. Full GETs subseq
 | GRCh38.primary_assembly.genome.fa.gz | 551,689 | 845,635,028 |
 | SRR1039508_1.fastq.gz | 1,119,688 | 1,243,786,980 |
 
-The release-47 GTF endpoint also closed the TLS handshake on retry. The dataset subdirectories contain the JSON and Markdown reports from the registered preparation command. Each records the manifest digest, expected settings, arm status and failure. The initial human-data probes used the input registration at `db0286e4`. The later `ecfc5b21` commit added descriptions of the comparison algorithms. Both registrations specify the same inputs, parameters and cutoffs.
+The release-47 GTF endpoint also closed the TLS handshake on retry. The dataset subdirectories contain the JSON and Markdown reports from the registered preparation command. Each records the manifest digest, expected settings, arm status and failure. The initial human-data probes used the input registration at `db0286e4`. The later `ecfc5b21` commit added descriptions of the comparison algorithms. Both registrations specify the same inputs, parameters and cutoffs. The current ChIP registration also makes the platform reference and control admission settings explicit for the native arm.
 
 A later GRCh38 download failed its registered MD5 check. The GTF server accepted HTTP range requests, but only three of eight chunks completed. TLS failures persisted after retrying the missing ranges. The duplicate GRCh38 transfer for the second dataset was stopped after this shared prerequisite failed. See `host-retries.json` for the byte counts.
 
