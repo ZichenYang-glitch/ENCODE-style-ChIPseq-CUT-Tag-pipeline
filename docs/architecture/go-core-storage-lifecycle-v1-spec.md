@@ -176,11 +176,13 @@ CREATE TABLE security_audit_events (
 
 ### 发布协议与恢复判定
 
-每个 `generations/<g>/` 共同封存 `bundle.json`、`artifacts.json`、`samples.json`、`qc.json`、`lock.json` 和 `manifest.json`。有界预计算轨道放 `tracks/<artifact_id>/`，数据与索引同代列入 manifest。超出 `track_precompute` 预算的项目标 `deferred`，在独立的易失 `track_cache_root` 生成，任何延迟读取均不能修改已封存代。
+每个 `generations/<g>/` 共同封存 `bundle.json`、`artifacts.json`、`samples.json`、`qc.json`、`result-contract.json`、`lock.json` 和 `manifest.json`。`result-contract.json` 是 G0-S3 §3 的公开验证词典。`bundle.pack.lock_sha256` 指向 Pack 准入锁，其中记录词典 RFC 8785 原字节的 SHA-256。封存者核对摘要后将词典原样复制到代根。`bundle.documents["result-contract.json"]` 和 manifest 的同路径成员均记录该文件的原字节数与 SHA-256。复制出的完整代在断网且 Pack 缓存为空时也能校验结果。
+
+`manifest.tracks[]` 按 G0-S3 §6 记录展示轨道。`ready` 项在 `tracks/<artifact_id>/` 同代封存 BGZF 数据、TBI 索引和 provenance，manifest 逐件绑定路径、字节数和摘要。超出 `track_precompute` 预算记 `deferred`，超出单件硬上限记 `source_too_large`。通过科学校验的 BED/BEDPE 若任一区间的半开终点超过 `2^29`，整条展示轨道记 `unindexable`，`reason_code` 为 `TBI_COORDINATE_RANGE`，原始科学文件照常封存、校验和下载。这三类条目保留公共标识、`status` 和 `reason_code`，省略 data、index 和 provenance 文件引用。显式 Prepare 可将 `deferred` 项生成到易失的 `track_cache_root`。对已封存的 `unindexable` 项，重复 Prepare 直接返回同一状态和原因，缓存与封存代均无写入。
 
 设 `B=bundle_root/runs/<run_id>`。`g` 是服务分配的永不复用的单个安全路径分量。`CURRENT` 的字节为 ASCII 代标识加一个 LF，首发前文件缺席。旧代保持只读。默认在线请求固定 DB 已投影的代，显式选代则固定已获准的保留代。磁盘消费者一次读取 `CURRENT`，随后所有文件使用同一 `g`。指针已切、投影未完成的间隙，在线读者可继续读完整旧代，首发时报告正在发布。
 
-1. `verifying` 中冻结本 A 的封存清单、各文件大小与摘要、`lock.json` 和最终 manifest 字节。有界轨道在此时生成并随 data/index 一起列入。`manifest.json` 最后写入，列出其余封存文件，自己的摘要由发布意图绑定。授予发布许可前保证冻结证据与清单已持久化，保留至恢复结束。
+1. `verifying` 中冻结本 A 的封存清单、各文件字节数与摘要，包括核过 Pack 准入锁的词典、执行快照及已生成的轨道成员。将各轨道的最终状态写入冻结的 manifest 字节。`manifest.json` 列出其余封存文件，在第 3 步最后写入，自己的摘要由发布意图绑定。授予发布许可前保证冻结证据与清单已持久化，保留至恢复结束。
 2. 唯一控制宿主上的发布者、恢复器和旧代 GC 共用 `db_root/locks/<run_id>/publish.lock` 的内核排他锁（`flock`）。锁文件位于受控持久目录，永不随缓存/代回收或换 inode。服务用可加锁的常规 FD 持锁并设置 `O_CLOEXEC`。持锁后重读 DB 和 `CURRENT`，再执行 `BeginPublish(prev_g,g,A,epoch,manifest_sha256)`。锁持续到磁盘切换和 SQL 投影结束。任何 SQL 租约过期都不能越过还持锁的旧进程。所有文件写者遵守同一把锁。
 3. 在目标卷私密 `B/.staging/<g>/` 新建独立文件，跨卷用复制。逐件核实字节数与 SHA-256，封存后工作目录的修改不得改变代内字节。禁止指向可写源的软链/硬链。同步每个文件、manifest 和自底向上的各级目录（含新建的上层目录）。同步目录须另开可 `fsync` 的目录 FD。
 4. 在同一挂载无覆盖 rename 为 `B/generations/<g>/`，同步源、目标父目录。已存在目的地时只可验证完整相同代。将新指针写入同目录的独占临时普通文件并 `fsync`，核对前代，再原子 rename 替换 `B/CURRENT` 并 `fsync(B)`。这是磁盘提交点。`EXDEV`、`ENOSPC`、同步错误和摘要冲突都须留下可诊断状态。[rename 语义](https://man7.org/linux/man-pages/man2/rename.2.html) · [目录项持久化](https://man7.org/linux/man-pages/man2/fsync.2.html)
@@ -356,6 +358,8 @@ G1 在一次性控制库和可重挂的测试卷上做以下实验。G2 用正�
 | P5 | SQL 投影写入部分索引但未提交。另在 COMMIT 后、答复前重复 | 未提交时独立连接仍读完整旧投影。已提交时收到原结果。重复恢复仅有一个 `published` 事件 |
 
 每次重新打开的视图只能是完整 g0 或完整 g1（首发前可为无结果），QC 外键只指同代产物。保有冻结源的正例最后均为 `CURRENT=g1`、DB 投影 g1、R/A 成功。两次恢复的引擎启动增量为 0。使旧发布者停在 P3 后尝试恢复。第二个写者须等旧锁释放，重读意图和物理指针后才可 rename。篡改目标摘要或给意图之外的指针值时自动发布与旧代 GC 均停止。
+
+在 P2 恢复出的 g1 副本上，断网并清空测试用 Pack 缓存，`helixweave bundle verify <copy> --json` 须成功。仅等长替换副本词典中的单位，再验须非零退出并指出 `result-contract.json` 摘要不符。给 C6 的 g1 配置充足预算，在足够长的同一 contig 上分别封存两份单行 BED。`[536870911,536870912)` 的 `ready` 索引须能查回原行。`[536870912,536870913)` 的原件须可校验和下载，重建投影后仍报告 `unindexable/TBI_COORDINATE_RANGE`，连续 Prepare 两次均无展示文件或缓存写入。
 
 ### 操作竞争、引擎对照与站点准入
 
