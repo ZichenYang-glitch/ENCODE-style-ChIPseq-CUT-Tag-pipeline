@@ -2,85 +2,108 @@
 
 ## Mission
 
-This repository contains HelixWeave—a workflow-neutral, local/small-team omics
-platform—and its bundled scientific adapters (starting with the ENCODE-style
-ChIP-seq, CUT&Tag, ATAC-seq, and MNase-seq Snakemake workflow). The codebase is
-evolving toward a pure-MIT public core for local trusted execution and
-provenance plus a `helixweave.sdk` plugin ecosystem: during M1, existing
-internal modules under `src/encode_pipeline/` stay in place while new top-level
-public surfaces will be added under `helixweave.sdk` and `helixweave.testing`
-(Stage 2 planned top-level packages).
+HelixWeave is a local-first, air-gap-ready control plane for trusted upstream
+omics batch processing. The active architecture on `refactor/go-core` is a
+static Go binary with an embedded workbench, three separately authoritative
+storage planes, and five open plugin families. The Python
+`refactor/public-core` branch is frozen at
+`560565346103b3e5702e54c7b612080955e08a85` as the scientific comparison
+baseline, not as the target control-plane architecture.
 
-Keep this file limited to durable defaults. Current priorities and delivery
-sequence belong in `docs/development/workflow-platform-agent-roadmap.md`.
+Keep this file limited to durable engineering defaults. Milestones, delivery
+sequence, anti-scope, and release policy belong in
+[the product roadmap](docs/development/workflow-platform-agent-roadmap.md).
+Contract details live in the architecture specifications linked from
+[the architecture overview](docs/architecture/platform-overview.md).
 
-Use a lightweight, risk-driven workflow. Do not invoke Superpowers or external
-Agency/swarm-style process frameworks by default. Subagents may handle
-independent exploration, test or log analysis, disjoint implementation, or
-read-only review when useful. Avoid duplicate work and overlapping writes; the
-primary agent owns synthesis, integration, and verification.
+Use a lightweight, risk-driven workflow. Do not invoke external process
+frameworks by default. Subagents may handle genuinely independent exploration,
+test or log analysis, disjoint implementation, or read-only review when useful.
+Avoid duplicate work and overlapping writes; the primary agent owns synthesis,
+integration, and verification.
 
-## Architecture Boundaries
+## Go Package DAG
 
-- `helixweave.sdk` and `helixweave.testing` (M1 Stage 2 planned public plugin
-  contract and conformance facade) will become the sole public surface for
-  external and refactored adapters, while internal implementation modules remain
-  under `src/encode_pipeline/` during M1:
-  - `src/encode_pipeline/platform/` owns workflow-neutral domain contracts.
-  - `src/encode_pipeline/services/` owns workflow-neutral orchestration.
-  - `src/encode_pipeline/api/` translates HTTP requests and responses; routes
-    should stay thin.
-  - `src/encode_pipeline/persistence/` owns SQLAlchemy repositories and Alembic
-    migrations.
-  - `src/encode_pipeline/workers/` owns Redis/RQ execution mechanics.
-  - `src/encode_pipeline/adapters/` owns bundled workflow-specific schemas,
-    validation, workspace planning, commands, and artifact/QC extraction.
-- `workflow/` owns Snakemake rules and scientific behavior.
-- `frontend/` owns workflow/run UX and consumes the generated API client.
+`cmd/helixweave` is the only composition root. The following table is the
+complete allowlist for direct imports among module-local packages. An
+unregistered package or edge is a build-gate failure, not a request for an
+implicit exception.
+
+| Package | Allowed module-local imports | Ownership |
+| --- | --- | --- |
+| `internal/safefs` | none | Volume admission, root FDs, safe file and atomic operations |
+| `internal/proctree` | none | Shim, process identity, containment, and drain evidence |
+| `internal/pack` | `internal/safefs` | Pack compilation, parameter firewall, and generic declarations |
+| `internal/bundle` | `internal/safefs` | Scientific bundle verification, sealing, and handoff |
+| `internal/auth` | `internal/safefs` | Identity, ACL, scoped tokens, and the consumer-owned `AuthStore` interface |
+| `internal/hook` | `internal/proctree`, `internal/safefs`, `internal/pack` | Four-verb oneshot protocol and interpreter admission |
+| `internal/track` | `internal/bundle`, `internal/safefs` | Bounded display tracks, indexes, and streaming reads |
+| `internal/runner` | `internal/proctree`, `internal/safefs`, `internal/pack`, `internal/hook` | Executor drivers, launch, resume, observation, and reconciliation |
+| `internal/run` | `internal/runner`, `internal/bundle`, `internal/pack`, `internal/hook` | Lifecycle, transactions, recovery, publication, and deletion arbitration |
+| `internal/sqlite` | `internal/run`, `internal/auth` | SQLite implementation of consumer-owned stores and projections |
+| `internal/httpapi` | `internal/auth`, `internal/run`, `internal/bundle`, `internal/pack`, `internal/hook`, `internal/track` | Thin HTTP transport and public projections |
+| `cmd/helixweave` | all eleven `internal/*` packages above | Composition root, CLI, embed, and concrete store wiring |
 
 Preserve these invariants:
 
-- SQLite is the canonical lifecycle and result-metadata store. Redis/RQ is a
-  queue and worker boundary, not a second lifecycle source of truth.
-- Platform code must not depend on adapter-private validation payloads,
-  workflow rule names, sample columns, or output paths.
-- Generic API and frontend code must support adapter-owned schema contracts;
-  never hard-code the current ENCODE schema version or limits as universal.
-- Validated snapshots, durable job identity, lifecycle transitions, and
-  cancellation acknowledgement are contracts. Change them deliberately.
-- Scientific behavior stays in the adapter or workflow unless it is truly
-  reusable across adapters.
+- Only `internal/sqlite` may import the SQLite driver. Domain packages define
+  narrow store interfaces; they never import a concrete database driver.
+- Only `cmd/helixweave` may import `internal/httpapi` and wire the concrete
+  SQLite implementation. No `internal/*` package may import `cmd/*`.
+- `internal/httpapi` must not import `internal/sqlite`; HTTP remains a transport
+  over authenticated domain operations.
+- Do not create catch-all packages named `core`, `common`, `models`, or `util`.
+  Use short domain names and keep types with their owner.
+- Workflow-specific scientific policy belongs in a Pack or external plugin.
+  Generic code must not branch on a particular downstream project, intake
+  release, assay, sample column, or private output layout.
+- The engine and hooks never write the immutable generation root. Execution,
+  control state, and scientific generations retain their separate ownership.
 
-M1 architectural red lines (enforced on `refactor/public-core` and downstream
-work):
+The table above mirrors the authoritative matrix in
+[the storage and lifecycle specification](docs/architecture/go-core-storage-lifecycle-v1-spec.md).
+CI must derive the dependency policy from that matrix, run
+`go list -deps -json` as a blocking check, and enforce the same boundaries with
+`depguard`. Unknown packages, reverse imports, and dependency cycles fail
+closed.
 
-1. **SDK-only boundary**: External and refactored adapters may import only
-   `helixweave.sdk` and `helixweave.testing`. Core, registry, CLI, and browser
-   services must not hard-code specific workflow IDs or import adapter-private
-   implementations.
-2. **Minimal-hashing principle**: Do not add cross-layer or cross-adapter
-   source-tree SHA-256 self-locks, host binary/tool-directory byte locks,
-   Alembic migration byte-inventory locks, allowlist wheel hashes, or mandatory
-   full-file hashing of large sequencing inputs/outputs on the execution hot
-   path. Core retains only the `ValidatedInputSnapshot` canonical input digest;
-   other layers record versions, Git commits, or container-native digests.
-3. **Pure-MIT public surface**: The public core, frontend dependencies, and
-   distributed wheels must never bundle non-commercial components (such as
-   `wuepgg`) or commit large compiled frontend static artifacts into Git. Lab
-   viewers attach through an optional external extension slot.
-4. **Core persistence isolation**: Peri/AI write paths and lab-private archiving
-   must not add coupling into Core run-creation or cancellation paths. In M1,
-   they are disabled by default via configuration flags while retaining
-   historical tables and migration compatibility.
-5. **Self-contained package resources**: Runtime-required resources (such as
-   `artifact-inventory.yaml` and demo/fixture profiles) must load from packaged
-   resources rather than hard-coding runtime reads from `docs/` or `test/`.
+## Go Engineering Discipline
+
+- Build the delivery binary with `CGO_ENABLED=0` and `-trimpath`; verify the
+  resulting ELF has no dynamic interpreter or shared-library dependency.
+- Run `go test ./...` normally and `go test -race ./...` in a separate cgo-enabled
+  job. Never treat the race job as optional when concurrency code changes.
+- Use a pinned `golangci-lint` version, gofmt, `go mod tidy` zero-drift, and
+  `go mod verify`. Generate `sqlc` and OpenAPI bindings, then require a clean
+  diff instead of hand-editing generated output.
+- Handwritten Go production code has a hard ceiling of **15,000 physical LOC**;
+  the current contract budget is **14,425 LOC**. Count tracked non-test `.go`
+  files under the command and internal trees after gofmt, including blank lines,
+  comments, CLI code, and any hand-edited generated file.
+- LOC accounting is fail-closed: reject symlinks, production `//line`
+  directives, unknown packages, extra modules or workspace-file escapes, and
+  business logic moved into handwritten SQL, templates, sidecars, or scripts to
+  evade the budget. A generated-file exception must be individually registered
+  and exactly reproducible. Tests, third-party code, frontend, Pack declarations,
+  and external hooks are reported separately, not silently omitted from review.
+- If the budget is exceeded, remove duplicate DTO/CLI mirrors and optional
+  integration surface first. Never buy lines by weakening sample attribution,
+  scientific checks, authentication, containment, or byte integrity.
+- Go and frontend production dependencies share the strict license allowlist
+  `MIT`, `Apache-2.0`, `ISC`, and `BSD-3-Clause`; unknown licenses and exceptions
+  fail closed. Keep lockfiles, notices, and SBOM evidence reproducible.
+- Target **<650 KB gzip** for first-load JS and CSS. The published
+  [S4 size gate](docs/architecture/frontend-and-agent-plugin-v1-spec.md)
+  admits **≤650 KB gzip**. The full SPA budget is **<1.5 MB gzip**, with
+  3 MB as the absolute CI ceiling. AgentDock and
+  optional viewers stay lazy and isolated. An independent product website is not
+  embedded and does not consume these budgets.
 
 ## Change Discipline
 
 Follow the [development workflow](docs/development/development-workflow.md) for
-planning, specification depth, implementation handoff, and review. Use its
-documentation guidance when scope, architecture, or user-facing behavior changes.
+planning, specification depth, implementation handoff, and review. Update the
+relevant contract before changing behavior governed by it.
 
 Search and read the relevant implementation and tests before editing. Prefer
 established project seams, mature upstream projects, and applicable standards
@@ -91,71 +114,92 @@ before adding an abstraction.
   must have a real non-test consumer in the same PR; do not fold opportunistic
   refactors into the change.
 - Do not combine unrelated refactors, formatting, or roadmap work.
-- Small changes need no standalone plan document.
-- For medium changes, keep a short in-session plan.
-- Write a focused ADR or design note only for material changes to architecture,
-  persistence, public contracts, worker semantics, or cross-repo integration.
+- Small changes need no standalone plan document. For medium changes, keep a
+  short in-session plan.
+- Write or revise a focused specification for material changes to architecture,
+  persistence, public contracts, execution semantics, scientific interpretation,
+  or cross-repo integration.
 - Explicit user instructions override roadmap sequencing. Surface conflicts
   instead of silently widening or redirecting scope.
 
 ## Contract Rules
 
-- Never hand-edit `frontend/src/api/generated/`.
-- When backend OpenAPI changes, run the frontend `openapi:regenerate` script
-  and inspect both the specification and generated-client diff.
-- Persistence schema changes require an Alembic revision and upgrade coverage
-  from the supported prior schema.
-- Treat workflow authoring schemas, artifact/QC models, and public error
-  envelopes as versioned contracts.
-- Preserve fail-closed path handling and redaction. Do not expose workspace
-  paths, environment values, exception text, or private payloads through APIs.
+- Keep the 11-package DAG, 12-table control schema, Run/Attempt/Generation
+  identities, four-verb hook protocol, BundleHandoff, and public error envelopes
+  versioned and deliberately reviewed.
+- The SPA OpenAPI contract is 36 paths / 41 operations, including the optional
+  Agent path and counting HEAD separately. Regenerate the client after contract
+  changes and require zero drift; never hand-edit generated client files.
+- Privileged deletion reuses existing Run/Generation route resources. Keep its
+  operator contract separate from the SPA operation budget rather than adding
+  duplicate paths or silently changing the SPA count.
+- Preserve fail-closed path handling, redaction, scoped authorization, and
+  request idempotency. Do not expose controlled roots, environment values,
+  credentials, exception text, or private payloads through APIs or Agent tools.
+- Immutable generations are never edited in place. Pruning records `pruned`
+  without rewriting the old manifest; deletion uses pins, drain proof, audit,
+  and tombstones as specified in the storage contract.
+- Preserve the three frozen scientific pipelines and their transitive
+  dependencies until each corresponding Go Pack passes its G2 scientific
+  equivalence gate.
 
 ## Testing
 
-Run the minimum tests that provide credible evidence for the changed behavior.
-Start at the lowest relevant layer and broaden according to blast radius.
+Run the minimum tests that provide credible evidence for the changed behavior,
+then broaden according to blast radius. Add tests for real behavior or
+contracts, not duplicate coverage at every layer. Do not weaken assertions, add
+skips, or delete coverage merely to make a change pass.
 
-- Add tests for real behavior or contracts, not duplicate coverage at every
-  unit/API/browser layer.
-- Broaden validation for lifecycle, persistence, worker, migration, OpenAPI,
-  generated-client, artifact/QC, shared adapter, or browser-flow changes.
-- For scientific workflow changes, run the relevant validator, DAG dry-run,
-  snapshot, or tiny execution tests.
-- Do not weaken assertions, add skips, or delete coverage merely to make a
-  change pass.
-- Run the full suites only when the change is cross-cutting, a release gate or
-  CI requires them, or the user explicitly requests them.
-- Historical Protected Bulk Gate SHA evidence recorded on `main` applies only
-  to those corresponding historical commits and must never be carried forward as
-  blanket evidence for refactored code. On `refactor/public-core` and exported
-  public releases, release gating relies on the 4-layer lightweight identity
-  model, out-of-tree plugin `AdapterConformanceSuite` checks, and native-CLI
-  result parity on public datasets.
-- Trust the pinned nf-core workflow for its internal scientific implementation.
-  HelixWeave verifies the pinned identity and its own adapter, offline-execution,
-  lifecycle, artifact/QC, API, and browser integration boundaries; do not
-  recreate the upstream workflow's internal test system here.
+For Go changes, start with the owning package, then run the full static build,
+tests, race checks, lint, DAG, LOC, and affected black-box contract suites.
+Lifecycle or storage changes require the relevant crash, cancellation, resume,
+pin, pruning, and deletion fault injection. Pack changes require language-neutral
+conformance and the affected scientific fixtures. Frontend changes require
+typecheck, unit tests, production build, size and license checks, plus targeted
+browser tests.
 
-Common commands, run from the repository root:
+Common commands once the Go tree exists:
 
 ```bash
-python3 -I -S scripts/checkout_bootstrap.py --repository-root . \
-  pytest <targeted paths> -v
-python3 -m ruff check <changed paths>
-python3 -m ruff format --check <changed paths>
-python3 -I -S scripts/checkout_bootstrap.py --repository-root . \
-  validate --config config/config.yaml
-snakemake -s workflow/Snakefile --configfile config/config.yaml -n
+CGO_ENABLED=0 go build -trimpath ./cmd/helixweave
+go test ./...
+go test -race ./...
+go list -deps -json ./...
+golangci-lint run
+```
 
-npm --prefix frontend test -- --run
-npm --prefix frontend run typecheck
-npm --prefix frontend run build
+For documentation-only changes, run the internal-link/backtick-path checks,
+`python3 scripts/audit_public_release_sbom.py --source-only`, and
+`git diff --check`. Historical Python scientific checks remain valid for the
+frozen pipelines, but passing them is not evidence of Go scientific equivalence.
+Record unexecuted site, cluster, operating-system, or scientific scenarios as
+`unverified`; never convert a skipped check into a pass.
+
+Until the Pre-G1 transition retires the Python CI jobs, use the locked
+checkout environment for the documentation suite and sample validation.
+The last command regenerates the current Python API client when its contract changes.
+
+```bash
+python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest test/docs
+python3 -I -S scripts/checkout_bootstrap.py --repository-root . validate --config config/config.yaml
 npm --prefix frontend run openapi:regenerate
 ```
 
-Use `npm --prefix frontend run test:e2e` only for relevant browser/runtime
-changes. See `docs/development/local-platform-runtime.md` for the real local
-stack and its doctor/demo commands.
+## Team Responsibilities
+
+The maintainer-approved division of labor is part of the review discipline:
+
+- **Gemini** (`gimi`, `HW-Design`, and on-demand design support) owns direction,
+  top-level design, and milestone acceptance. Use this family sparingly;
+  `carbon` is not invoked unless a concrete architecture need justifies it.
+- **GPT / Codex**: `durandal` at xhigh is the primary coding executor; `Tibo` at
+  max owns deep technical audit and architecture guardrails, with difficult
+  implementation work when needed.
+- **Kimi** (`HW-Workbench`, `kk`) owns frontend design/implementation and
+  bioinformatics, roadmap, and documentation collaboration.
+- **Peri** owns independent technical review, black-box verification, and fault
+  injection. An author never substitutes self-review for this independent gate.
+- Do not route work to Grok.
 
 ## Workspace And Git Safety
 
@@ -165,12 +209,9 @@ stack and its doctor/demo commands.
 - Do not merge, push, rebase, tag, rewrite history, or delete branches unless
   the user explicitly requests that action.
 - Prefer an isolated worktree when the root tree is dirty or PR work needs a
-  clean base.
-- Shared environments contain only locked dependencies. Never install
-  HelixWeave editable or leave a temporary checkout path in shared
-  site-packages. For source-checkout verification, create a task-local
-  environment from the locked dependencies, install that exact checkout in
-  the task-local environment, and invoke it through the canonical bootstrap.
+  clean base. Never touch `main` or the frozen Python branch for Go-era work.
+- Shared environments contain only locked dependencies. Never install the
+  project editable or leave temporary checkout paths in shared site-packages.
 - Clean up only processes and temporary files that your own work created.
 
 ## Commit Attribution
