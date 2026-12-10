@@ -24,6 +24,8 @@ The host returned ENCODE file metadata and the ENA file report. Full GETs subseq
 
 The release-47 GTF endpoint also closed the TLS handshake on retry. The dataset subdirectories contain the JSON and Markdown reports from the registered preparation command. Each records the manifest digest, expected settings, arm status and failure. The initial human-data probes used the input registration at `db0286e4`. The later `ecfc5b21` commit added descriptions of the comparison algorithms. Both registrations specify the same inputs, parameters and cutoffs.
 
+A later GRCh38 download failed its registered MD5 check. The GTF server accepted HTTP range requests, but only three of eight chunks completed. TLS failures persisted after retrying the missing ranges. The duplicate GRCh38 transfer for the second dataset was stopped after this shared prerequisite failed. See `host-retries.json` for the byte counts.
+
 ## Reproduce
 
 Run from the repository root with the exact checkout installed in a task-local environment. Use a cache and a fresh work directory outside Git. A verified local mirror can prepopulate the cache with the filenames and exact byte digests in `scripts/public_parity/manifest.v1.json`. Preparation checks the compressed input bytes and shared reference identities before either engine starts.

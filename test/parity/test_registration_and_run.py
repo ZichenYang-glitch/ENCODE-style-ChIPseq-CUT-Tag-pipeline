@@ -89,6 +89,7 @@ def test_test_profile_fail_closed(tmp_path, monkeypatch):
 def test_prepare_run_recompare(tmp_path, monkeypatch, dataset):
     # Substitute only external science/execution in this test. Exercise the CLI,
     # input staging, private profile, native input generation, receipts and reports.
+    monkeypatch.chdir(tmp_path)
     reg = manifest.registration()
     case = reg["datasets"][dataset]
     cache = tmp_path / "cache"

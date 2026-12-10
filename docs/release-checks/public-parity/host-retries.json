@@ -1,0 +1,36 @@
+{
+  "preparation_retry": {
+    "dataset": "ENCSR000DRZ",
+    "command": "prepare",
+    "status": "failed",
+    "manifest_sha256": "01b210f875c5a1c6fe6f81e84eaebc70b73b6d7b487bb996fb492073a08c24bc",
+    "error": "checksum mismatch GRCh38.primary_assembly.genome.fa.gz",
+    "arms": {
+      "platform": {
+        "status": "not_run"
+      },
+      "native": {
+        "status": "not_run"
+      }
+    }
+  },
+  "gencode_gtf_range_retry": {
+    "source": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.primary_assembly.annotation.gtf.gz",
+    "bytes_expected": 59075910,
+    "chunk_bytes": 8388608,
+    "attempts_per_incomplete_chunk": 2,
+    "bytes_by_chunk": [
+      8388608,
+      0,
+      8126464,
+      8388608,
+      0,
+      8388608,
+      0,
+      0
+    ],
+    "error": "TLS errors during resumed HTTP range requests",
+    "complete": false
+  },
+  "GSE52778_repeat": "Stopped the duplicate GRCh38 reference GET after the shared GTF range retry failed. The initial preparation attempt is in the PR."
+}

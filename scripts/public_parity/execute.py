@@ -140,11 +140,14 @@ def native_chip(case, work, platform, env):
     from encode_pipeline.samples.load import load_and_validate_samples
 
     def effective(root):
-        config = validate_config(
-            yaml.safe_load((root / "config/config.yaml").read_text())
-        )
+        raw = yaml.safe_load((root / "config/config.yaml").read_text())
+        if raw["samples"] != "config/samples.tsv":
+            raise Invalid("unexpected ChIP-seq sample sheet")
+        sample_path = str(root / raw["samples"])
+        config = validate_config({**raw, "samples": sample_path})
+        config.pop("samples")
         rows = load_and_validate_samples(
-            str(root / "config/samples.tsv"), use_control=True, chipseq_idr_enabled=True
+            sample_path, use_control=True, chipseq_idr_enabled=True
         )
         return config, rows
 
