@@ -25,3 +25,16 @@ Install each wheel in a fresh environment outside the checkout, with the API dep
 ```sh
 python3 -I -S scripts/checkout_bootstrap.py --repository-root . pytest
 ```
+
+## Refresh the dependency inventory
+
+The Python resolution in `scripts/public_release_data/python.json` targets Linux x86-64 and CPython 3.12. Refresh it from pip's installation report with all project extras and build requirements selected. Record each artifact URL, SHA-256, version, dependencies and reviewed SPDX license. The audit evaluates the dependency markers and extras from the project metadata against that resolution. For the frontend, commit both npm manifests together. The SBOM includes the integrity digests from the lockfile, including optional platform packages.
+
+The Quickstart and runner inventories use the exact artifact URLs in the CI and runner Conda locks. Review the package metadata for changed coordinates before updating `scripts/public_release_data/conda-licenses.json`. The SBOM identifies external Conda packages individually and identifies base and service images by the references in the container definitions. Their OS package inventories depend on the resolved image digests. An audit of a built image requires its digest and layer inventory.
+
+Regenerate the notices after reviewing a dependency change, then run the two-wheel audit above.
+
+```sh
+python scripts/audit_public_release_sbom.py --source-only --write-notices --sbom ../source.cdx.json
+git diff -- THIRD_PARTY_NOTICES
+```

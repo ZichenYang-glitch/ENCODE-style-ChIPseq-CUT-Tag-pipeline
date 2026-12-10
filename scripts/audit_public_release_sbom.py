@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from collections import defaultdict
 from email.parser import BytesParser
 import json
@@ -21,7 +22,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 import yaml
 
-from export_public_repo import excluded
+from export_public_repo import EXCLUSIONS, excluded
 from package_frontend_assets import build_frontend_assets
 
 
@@ -106,6 +107,12 @@ def python_components(root, project):
     refs = {name: f"pkg:pypi/{name}@{row['version']}" for name, row in packages.items()}
     components = []
     for name, row in packages.items():
+        if urlsplit(
+            row["url"]
+        ).hostname != "files.pythonhosted.org" or not re.fullmatch(
+            r"[0-9a-f]{64}", row["sha256"]
+        ):
+            raise ValueError(f"unreviewed Python artifact: {name}")
         item = component(
             name,
             row["version"],
@@ -165,11 +172,15 @@ def npm_components(root):
         if not path:
             continue
         name = record.get("name", path.rsplit("node_modules/", 1)[-1])
+        algorithm, _, digest = record.get("integrity", "").partition("-")
         if (
-            not record.get("integrity")
+            algorithm != "sha512"
             or urlsplit(record["resolved"]).hostname != "registry.npmjs.org"
         ):
             raise ValueError(f"unreviewed npm source: {path}")
+        checksum = base64.b64decode(digest, validate=True)
+        if len(checksum) != 64:
+            raise ValueError(f"invalid npm integrity: {path}")
         item = component(
             name,
             record["version"],
@@ -179,6 +190,7 @@ def npm_components(root):
             url=record["resolved"],
         )
         item["purl"] = f"pkg:npm/{quote(name, safe='/')}@{record['version']}"
+        item["hashes"] = [{"alg": "SHA-512", "content": checksum.hex()}]
         items.append(item)
     return items, edges
 
@@ -187,6 +199,12 @@ def container_components(root, policy):
     # Review the artifact coordinates and the dependency-bearing Docker instructions.
     # A new downloader, unreviewed COPY, stage, or base must acquire an inventory.
     images = set()
+    directory = root / "containers"
+    recipes = {
+        p.relative_to(directory).as_posix() for p in directory.rglob("Dockerfile*")
+    }
+    if recipes != policy["recipes"].keys():
+        raise ValueError("unreviewed container recipe")
     for filename, approved in policy["recipes"].items():
         raw = (root / "containers" / filename).read_text().replace("\\\n", " ")
         instructions = [
@@ -349,6 +367,11 @@ class ContentAudit:
         }
 
     def check(self, name: str, content: bytes):
+        if Path(name).name in {"package.json", "package-lock.json"} and name not in {
+            "frontend/package.json",
+            "frontend/package-lock.json",
+        }:
+            raise ValueError(f"unreviewed npm package manifest: {name}")
         if self.pattern.search(name.encode()):
             raise ValueError(f"forbidden release filename: {name}")
         if self.pattern.search(content):
@@ -384,6 +407,10 @@ def source_files(root):
 
 
 def audit_source(root, audit, *, candidate):
+    if candidate:
+        for pattern in EXCLUSIONS:
+            for path in root.glob(pattern):
+                raise ValueError(f"private path in candidate: {path.relative_to(root)}")
     for path in source_files(root):
         name = path.relative_to(root).as_posix()
         if excluded(name):

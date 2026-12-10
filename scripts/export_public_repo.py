@@ -118,17 +118,26 @@ def calibrate(root: Path) -> None:
         flags=re.MULTILINE,
     )
     project.write_text(metadata.replace("extend-exclude = [\n]\n", ""))
-    for name in ("MANIFEST.in", ".gitattributes"):
-        path = root / name
-        if path.is_file():
-            lines = path.read_text().splitlines(keepends=True)
-            path.write_text(
-                "".join(
-                    line
-                    for line in lines
-                    if not any(excluded(token) for token in line.split())
-                )
+    manifest = root / "MANIFEST.in"
+    if manifest.is_file():
+        # The generated UI files are absent at export, but must enter a later sdist.
+        manifest.write_text(
+            "".join(
+                line
+                for line in manifest.read_text().splitlines(keepends=True)
+                if line.split()
+                != ["include", "scripts/bootstrap_helixweave_operator.py"]
             )
+        )
+    attributes = root / ".gitattributes"
+    if attributes.is_file():
+        attributes.write_text(
+            "".join(
+                line
+                for line in attributes.read_text().splitlines(keepends=True)
+                if not any(excluded(token) for token in line.split())
+            )
+        )
     for path in sorted(root.rglob("*.md")):
         rendered = public_markdown(path, root)
         path.write_text(rendered, encoding="utf-8")

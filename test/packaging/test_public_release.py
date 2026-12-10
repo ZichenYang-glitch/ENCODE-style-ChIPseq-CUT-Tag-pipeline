@@ -52,6 +52,13 @@ def test_export_selects_only_the_requested_commit_and_preserves_modes(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("internal")
     (repo / "pyproject.toml").write_text('[project]\nname = "example"\n')
+    ui_includes = (
+        "include src/encode_pipeline/frontend_assets/asset-manifest.json\n"
+        "recursive-include src/encode_pipeline/frontend_assets/static *\n"
+    )
+    (repo / "MANIFEST.in").write_text(
+        "include scripts/bootstrap_helixweave_operator.py\n" + ui_includes
+    )
     (repo / "public").write_text("original")
     (repo / "public").chmod(0o755)
     (repo / "alias").symlink_to("public")
@@ -84,7 +91,8 @@ def test_export_selects_only_the_requested_commit_and_preserves_modes(tmp_path):
     candidate = tmp_path / "candidate"
     receipt = exporter.export(repo, revision, candidate)
     assert receipt["source_commit"] == revision
-    assert receipt["file_count"] == 4
+    assert receipt["file_count"] == 5
+    assert (candidate / "MANIFEST.in").read_text() == ui_includes
     assert receipt["excluded_paths_present"] == []
     assert (candidate / "alias").readlink() == Path("public")
     assert (candidate / "alias").read_text() == "original"
@@ -138,6 +146,11 @@ def test_audit_built_candidate_and_reject_changed_inputs(
     assert {
         r["bom-ref"][4:] for r in records if r["bom-ref"].startswith("npm:")
     } == set(npm_lock["packages"])
+    assert all(
+        r["hashes"][0]["alg"] == "SHA-512"
+        for r in records
+        if r["bom-ref"].startswith("npm:node_modules/")
+    )
     assert {
         "pytest",
         "openai",
@@ -185,6 +198,11 @@ def test_audit_built_candidate_and_reject_changed_inputs(
         archive.writestr("unreviewed/vendored.py", "print(42)")
     with pytest.raises(ValueError, match="unreviewed wheel member"):
         audit.main(args)
+    ignored = candidate / "src/encode_pipeline/frontend_assets/static"
+    ignored.mkdir()
+    with pytest.raises(ValueError, match="private path in candidate"):
+        audit.main(args)
+    ignored.rmdir()
     notices.write_text("stale")
     with pytest.raises(ValueError, match="stale THIRD_PARTY_NOTICES"):
         audit.main(["--root", str(candidate), "--source-only"])
@@ -211,6 +229,8 @@ def test_policy_distinguishes_reviewed_references_from_distributed_content():
         checker.check("plugin.py", b"# SPDX-License-Identifier: LicenseRef-Unknown")
     with pytest.raises(ValueError, match="unrecognized license file"):
         checker.check("vendor/LICENSE.txt", b"special terms")
+    with pytest.raises(ValueError, match="unreviewed npm package manifest"):
+        checker.check("vendor/package.json", b'{"license":"unknown"}')
 
 
 def test_incomplete_release_gate_and_unknown_container_install_fail(tmp_path):
