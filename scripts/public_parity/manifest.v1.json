@@ -1,0 +1,579 @@
+{
+  "schema_version": 1,
+  "workflow_baseline": "6bd506924a4feb5f1298df52c58bacb8092e1e50",
+  "thresholds": {
+    "jaccard_min": 0.999,
+    "coverage_min": 0.999,
+    "frip_relative_max": 1e-06,
+    "mapped_difference_max": 0,
+    "multiqc_relative_max": 0.0001,
+    "counts_relative_max": 0.0001,
+    "counts_absolute_max": 0.01,
+    "near_zero_max": 1,
+    "integer_difference_max": 0
+  },
+  "chromosomes": [
+    "chr1",
+    "chr2",
+    "chr3",
+    "chr4",
+    "chr5",
+    "chr6",
+    "chr7",
+    "chr8",
+    "chr9",
+    "chr10",
+    "chr11",
+    "chr12",
+    "chr13",
+    "chr14",
+    "chr15",
+    "chr16",
+    "chr17",
+    "chr18",
+    "chr19",
+    "chr20",
+    "chr21",
+    "chr22",
+    "chrX",
+    "chrY",
+    "chrM"
+  ],
+  "datasets": {
+    "ENCSR000DRZ": {
+      "workflow": "encode-style-chipseq-cuttag-atac-mnase",
+      "experiments": [
+        "ENCSR000DRZ",
+        "ENCSR000DRV"
+      ],
+      "resources": {
+        "cpus": 8,
+        "memory": "64.GB",
+        "time": "24.h"
+      },
+      "inputs": [
+        {
+          "name": "GRCh38.primary_assembly.genome.fa.gz",
+          "role": "fasta",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/GRCh38.primary_assembly.genome.fa.gz",
+          "md5": "0c33152bea6f09b89fb5e3f89558771e"
+        },
+        {
+          "name": "gencode.v47.primary_assembly.annotation.gtf.gz",
+          "role": "gtf",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.primary_assembly.annotation.gtf.gz",
+          "md5": "81cf2337bb31aeaddba7059a3b0f14f5"
+        },
+        {
+          "name": "hg38-blacklist.v2.bed",
+          "role": "blacklist",
+          "url": "repo:config/blacklist/hg38-blacklist.v2.bed",
+          "sha256": "506e78fea20595ec81d6d7955928b068d9a73a945f49d6049d898af8a1d45aea"
+        },
+        {
+          "name": "ENCFF001HHX.fastq.gz",
+          "role": "fastq",
+          "url": "https://www.encodeproject.org/files/ENCFF001HHX/@@download/ENCFF001HHX.fastq.gz",
+          "md5": "81eedfd11fcdb0d7dc55f4c7a0d4dc37"
+        },
+        {
+          "name": "ENCFF001HIA.fastq.gz",
+          "role": "fastq",
+          "url": "https://www.encodeproject.org/files/ENCFF001HIA/@@download/ENCFF001HIA.fastq.gz",
+          "md5": "9ab5067b99eef80955a450838000d2c2"
+        },
+        {
+          "name": "ENCFF001HID.fastq.gz",
+          "role": "fastq",
+          "url": "https://www.encodeproject.org/files/ENCFF001HID/@@download/ENCFF001HID.fastq.gz",
+          "md5": "dd208b0322c2ae946934173ec06cceb0"
+        }
+      ],
+      "samples": [
+        {
+          "sample": "ENCFF001HHX",
+          "fastq_1": "ENCFF001HHX.fastq.gz",
+          "fastq_2": "",
+          "layout": "SE",
+          "assay": "chipseq",
+          "target": "CTCF",
+          "peak_mode": "narrow",
+          "experiment": "ENCSR000DRZ",
+          "condition": "GM12878",
+          "biological_replicate": "1",
+          "technical_replicate": "1",
+          "replicate": "1",
+          "role": "treatment",
+          "control_sample": "ENCFF001HID"
+        },
+        {
+          "sample": "ENCFF001HIA",
+          "fastq_1": "ENCFF001HIA.fastq.gz",
+          "fastq_2": "",
+          "layout": "SE",
+          "assay": "chipseq",
+          "target": "CTCF",
+          "peak_mode": "narrow",
+          "experiment": "ENCSR000DRZ",
+          "condition": "GM12878",
+          "biological_replicate": "2",
+          "technical_replicate": "1",
+          "replicate": "2",
+          "role": "treatment",
+          "control_sample": "ENCFF001HID"
+        },
+        {
+          "sample": "ENCFF001HID",
+          "fastq_1": "ENCFF001HID.fastq.gz",
+          "fastq_2": "",
+          "layout": "SE",
+          "assay": "chipseq",
+          "target": "Input",
+          "peak_mode": "narrow",
+          "experiment": "ENCSR000DRZ",
+          "condition": "GM12878",
+          "biological_replicate": "1",
+          "technical_replicate": "1",
+          "replicate": "1",
+          "role": "control",
+          "control_sample": ""
+        }
+      ],
+      "parameters": {
+        "samples": "config/samples.tsv",
+        "outdir": "results",
+        "threads": 8,
+        "trim": true,
+        "mapq": 30,
+        "use_control": true,
+        "multiqc": true,
+        "replicate_analysis": true,
+        "chipseq_idr": true,
+        "blacklist_mode": "analysis",
+        "idr": {
+          "seed": 42,
+          "threshold": 0.05,
+          "rank": "p.value"
+        },
+        "tool_parameters": {
+          "macs3": {
+            "qvalue": 0.01
+          }
+        },
+        "qc": {
+          "frip": true,
+          "picard_metrics": false
+        }
+      }
+    },
+    "GSE52778": {
+      "workflow": "bulk-rnaseq",
+      "release": "3.26.0",
+      "source_commit": "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4",
+      "resources": {
+        "cpus": 12,
+        "memory": "64.GB",
+        "time": "12.h"
+      },
+      "inputs": [
+        {
+          "name": "GRCh38.primary_assembly.genome.fa.gz",
+          "role": "fasta",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/GRCh38.primary_assembly.genome.fa.gz",
+          "md5": "0c33152bea6f09b89fb5e3f89558771e"
+        },
+        {
+          "name": "gencode.v47.primary_assembly.annotation.gtf.gz",
+          "role": "gtf",
+          "url": "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.primary_assembly.annotation.gtf.gz",
+          "md5": "81cf2337bb31aeaddba7059a3b0f14f5"
+        },
+        {
+          "name": "SRR1039508_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR103/008/SRR1039508/SRR1039508_1.fastq.gz",
+          "md5": "d57df747bc142e9850074d512ab9d6db"
+        },
+        {
+          "name": "SRR1039508_2.fastq.gz",
+          "role": "fastq",
+          "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR103/008/SRR1039508/SRR1039508_2.fastq.gz",
+          "md5": "3331c6a9e0183ff9d398a3292dd45f66"
+        },
+        {
+          "name": "SRR1039509_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR103/009/SRR1039509/SRR1039509_1.fastq.gz",
+          "md5": "49400c5685f36f830a277a59004b119d"
+        },
+        {
+          "name": "SRR1039509_2.fastq.gz",
+          "role": "fastq",
+          "url": "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR103/009/SRR1039509/SRR1039509_2.fastq.gz",
+          "md5": "ab4410a432cc18c1b9f10f93634e5310"
+        }
+      ],
+      "samples": [
+        {
+          "sample": "SRR1039508",
+          "library": "SRR1039508",
+          "lane": "L001",
+          "layout": "PE",
+          "platform": "ILLUMINA",
+          "strandedness": "auto",
+          "fastq_1": "SRR1039508_1.fastq.gz",
+          "fastq_2": "SRR1039508_2.fastq.gz"
+        },
+        {
+          "sample": "SRR1039509",
+          "library": "SRR1039509",
+          "lane": "L001",
+          "layout": "PE",
+          "platform": "ILLUMINA",
+          "strandedness": "auto",
+          "fastq_1": "SRR1039509_1.fastq.gz",
+          "fastq_2": "SRR1039509_2.fastq.gz"
+        }
+      ],
+      "parameters": {
+        "aligner": "star_salmon",
+        "execution_mode": "standard-v1",
+        "annotation_style": "gencode",
+        "skip_bbsplit": true,
+        "transcriptome_preparation": "gffread -w transcripts.fa -g genome.fa annotation.gtf"
+      },
+      "native_params": {
+        "aligner": "star_salmon",
+        "gencode": true,
+        "igenomes_ignore": true,
+        "remove_ribo_rna": false,
+        "save_align_intermeds": false,
+        "save_merged_fastq": false,
+        "save_non_ribo_reads": false,
+        "save_reference": false,
+        "save_trimmed": false,
+        "save_umi_intermeds": false,
+        "save_unaligned": false,
+        "skip_alignment": false,
+        "skip_bbsplit": true,
+        "skip_bigwig": false,
+        "skip_biotype_qc": false,
+        "skip_deseq2_qc": false,
+        "skip_dupradar": false,
+        "skip_fastqc": false,
+        "skip_linting": false,
+        "skip_markduplicates": false,
+        "skip_multiqc": false,
+        "skip_preseq": true,
+        "skip_pseudo_alignment": true,
+        "skip_qc": false,
+        "skip_qualimap": false,
+        "skip_quantification_merge": false,
+        "skip_rseqc": false,
+        "skip_stringtie": true,
+        "skip_trimming": false,
+        "trimmer": "trimgalore",
+        "with_umi": false
+      }
+    },
+    "nfcore-test": {
+      "workflow": "bulk-rnaseq",
+      "release": "3.26.0",
+      "source_commit": "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4",
+      "resources": {
+        "cpus": 12,
+        "memory": "64.GB",
+        "time": "12.h"
+      },
+      "inputs": [
+        {
+          "name": "test.config",
+          "role": "profile",
+          "url": "https://raw.githubusercontent.com/nf-core/rnaseq/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/test.config",
+          "sha256": "d301e3fef63eff53d7dbf58727d472c234e0515da925a95a344404575845c1a4"
+        },
+        {
+          "name": "samplesheet_test.csv",
+          "role": "samplesheet",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/samplesheet/v3.10/samplesheet_test.csv",
+          "git_blob_sha1": "b183db0a4833cfb850cdfccf8508be169d959086"
+        },
+        {
+          "name": "genome.fasta",
+          "role": "fasta",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/genome.fasta",
+          "git_blob_sha1": "3bc8c8d0732d4a82b033451473fe4a5e85716475"
+        },
+        {
+          "name": "genes_with_empty_tid.gtf.gz",
+          "role": "gtf",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/genes_with_empty_tid.gtf.gz",
+          "git_blob_sha1": "fff382ff6b5b8590c60121e6fb47df255fbec4e9"
+        },
+        {
+          "name": "genes.gff.gz",
+          "role": "gff",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/genes.gff.gz",
+          "git_blob_sha1": "53d4cde98adaf0781db1c75a7af74b6052c1c6d8"
+        },
+        {
+          "name": "transcriptome.fasta",
+          "role": "transcript_fasta",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/transcriptome.fasta",
+          "git_blob_sha1": "14f6e8c8010ec8db1e0afda534fdacb0cad30151"
+        },
+        {
+          "name": "gfp.fa.gz",
+          "role": "additional_fasta",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/gfp.fa.gz",
+          "git_blob_sha1": "0c0fb59d414720158bb40570bb5f68dac945565d"
+        },
+        {
+          "name": "bbsplit_fasta_list.txt",
+          "role": "bbsplit_fasta_list",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/bbsplit_fasta_list.txt",
+          "git_blob_sha1": "1df93abe3ff57c478ad5ff070ac900ade2253ae9"
+        },
+        {
+          "name": "hisat2.tar.gz",
+          "role": "hisat2_index",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/hisat2.tar.gz",
+          "git_blob_sha1": "8d40baef8cc81bd3a3773b43fe09ff345d829788"
+        },
+        {
+          "name": "salmon.tar.gz",
+          "role": "salmon_index",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/reference/salmon.tar.gz",
+          "git_blob_sha1": "a7f462311dab49ae0c80ea680266233f6dfca6c1"
+        },
+        {
+          "name": "SRR6357070_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357070_1.fastq.gz",
+          "git_blob_sha1": "1842fc6bf799e1744caef4c36dd53d02e594fc28"
+        },
+        {
+          "name": "SRR6357070_2.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357070_2.fastq.gz",
+          "git_blob_sha1": "2d2e36e54b74ccc4614c0602a3623d02a2b0aa07"
+        },
+        {
+          "name": "SRR6357071_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357071_1.fastq.gz",
+          "git_blob_sha1": "644238f09ed99d6b45a1b0d84fc9c878c87bcb8a"
+        },
+        {
+          "name": "SRR6357071_2.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357071_2.fastq.gz",
+          "git_blob_sha1": "f211cf4c99698f4a6658bf944488691f5f014980"
+        },
+        {
+          "name": "SRR6357072_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357072_1.fastq.gz",
+          "git_blob_sha1": "812ac365aa2d337bdda0614a5e4bbeed4d44b53e"
+        },
+        {
+          "name": "SRR6357072_2.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357072_2.fastq.gz",
+          "git_blob_sha1": "1dddc837422cdd8dffac8eb50bb6121bf63f3412"
+        },
+        {
+          "name": "SRR6357073_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357073_1.fastq.gz",
+          "git_blob_sha1": "1dcac2806ec9025e98efa0008e8ffab0ef88d31d"
+        },
+        {
+          "name": "SRR6357074_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357074_1.fastq.gz",
+          "git_blob_sha1": "04fea669c27518059c409c7cbc0e8308b6e164f1"
+        },
+        {
+          "name": "SRR6357075_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357075_1.fastq.gz",
+          "git_blob_sha1": "a0c4ab103e7b32a027acebeec52a6f2f2021c84f"
+        },
+        {
+          "name": "SRR6357076_1.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357076_1.fastq.gz",
+          "git_blob_sha1": "3036da1db704e61bc1fcba1e7a393b3540f287bc"
+        },
+        {
+          "name": "SRR6357076_2.fastq.gz",
+          "role": "fastq",
+          "url": "https://raw.githubusercontent.com/nf-core/test-datasets/626c8fab639062eade4b10747e919341cbf9b41a/testdata/GSE110004/SRR6357076_2.fastq.gz",
+          "git_blob_sha1": "f9bc1113e93c9bbbcac728c4e9abd445cabbde87"
+        }
+      ],
+      "samples": [
+        {
+          "sample": "WT_REP1",
+          "layout": "PE",
+          "strandedness": "auto",
+          "library": "WT_REP1",
+          "lane": "SRR6357070",
+          "platform": "ILLUMINA",
+          "fastq_1": "SRR6357070_1.fastq.gz",
+          "fastq_2": "SRR6357070_2.fastq.gz"
+        },
+        {
+          "sample": "WT_REP1",
+          "layout": "PE",
+          "strandedness": "auto",
+          "library": "WT_REP1",
+          "lane": "SRR6357071",
+          "platform": "ILLUMINA",
+          "fastq_1": "SRR6357071_1.fastq.gz",
+          "fastq_2": "SRR6357071_2.fastq.gz"
+        },
+        {
+          "sample": "WT_REP2",
+          "layout": "PE",
+          "strandedness": "reverse",
+          "library": "WT_REP2",
+          "lane": "SRR6357072",
+          "platform": "ILLUMINA",
+          "fastq_1": "SRR6357072_1.fastq.gz",
+          "fastq_2": "SRR6357072_2.fastq.gz"
+        },
+        {
+          "sample": "RAP1_UNINDUCED_REP1",
+          "layout": "SE",
+          "strandedness": "reverse",
+          "library": "RAP1_UNINDUCED_REP1",
+          "lane": "SRR6357073",
+          "platform": "ILLUMINA",
+          "fastq_1": "SRR6357073_1.fastq.gz"
+        },
+        {
+          "sample": "RAP1_UNINDUCED_REP2",
+          "layout": "SE",
+          "strandedness": "reverse",
+          "library": "RAP1_UNINDUCED_REP2",
+          "lane": "SRR6357074",
+          "platform": "ILLUMINA",
+          "fastq_1": "SRR6357074_1.fastq.gz"
+        },
+        {
+          "sample": "RAP1_UNINDUCED_REP2",
+          "layout": "SE",
+          "strandedness": "reverse",
+          "library": "RAP1_UNINDUCED_REP2",
+          "lane": "SRR6357075",
+          "platform": "ILLUMINA",
+          "fastq_1": "SRR6357075_1.fastq.gz"
+        },
+        {
+          "sample": "RAP1_IAA_30M_REP1",
+          "layout": "PE",
+          "strandedness": "reverse",
+          "library": "RAP1_IAA_30M_REP1",
+          "lane": "SRR6357076",
+          "platform": "ILLUMINA",
+          "fastq_1": "SRR6357076_1.fastq.gz",
+          "fastq_2": "SRR6357076_2.fastq.gz"
+        }
+      ],
+      "parameters": {
+        "aligner": "star_salmon",
+        "execution_mode": "standard-v1",
+        "profile": "test",
+        "skip_bbsplit": false,
+        "pseudo_aligner": "salmon",
+        "umitools_bc_pattern": "NNNN",
+        "test_config_sha256": "d301e3fef63eff53d7dbf58727d472c234e0515da925a95a344404575845c1a4"
+      }
+    }
+  },
+  "locks": {
+    "workflow/envs/align.lock": "109d95ac0fd784dd99ff6968e5bb7f9a07e6a8f1c7c2bae9bdb497ae256df60d",
+    "workflow/envs/chipseq.lock": "9850154bf27e73c8ef0a52ffe68d4b9b2e4f9e9cdadbdb9b831b97ada252ab4a",
+    "workflow/envs/ci-conda.lock": "04d9344a0ad7835019e951bfbe2cde9416d86aca4eb043bb5577973cf111b067",
+    "workflow/envs/ci-fast.lock": "83a226d92dcc363d05ab516408c0945591fd56dd7fff895efe200da70339bb91",
+    "workflow/envs/ci-lint.lock": "64c37abf116e46547491ce923d69302b4ee6b816f59abad65484a046639f76b8",
+    "workflow/envs/deeptools.lock": "5903d5e90b1c3306990a6d1fac8a9cd028f3c9075089082396cb4d2fc45bce74",
+    "workflow/envs/duplicate.lock": "deea1bd69ee2da52322a4fc9c8008d1c0b0595ed49554e0be29d66d73480a5d4",
+    "workflow/envs/fastqc.lock": "3bbe95d39317180f6d6bae77670a42863cf526fe608091dfec4085d9b344e215",
+    "workflow/envs/idr.lock": "9d83369d783d32ba29ff7eb1903d021e6089e2f5ef26c901987738935f28a62f",
+    "workflow/envs/macs3.lock": "b2961feb01b1d6ab544d37289579b069b522c42f7045615235fec8328edba065",
+    "workflow/envs/multiqc.lock": "62279fa610fc8d801b8ffa0f84bf4defd6d1c1d2cc2ff8ac86479ce92aefe979",
+    "workflow/envs/phantompeakqualtools.lock": "456a2fd64bf3e187b72783bd7ccc15b77355b09e3ed89a2c498c00b95a203927",
+    "workflow/envs/picard.lock": "e0943b1b7ee75c973f2e14a1c12ffd5bcbb35fe795168dd921475cf7d5ab7583",
+    "workflow/envs/preseq.lock": "4e0118e8dd9680c9f6f5d25f4844df11883a1a341ed486c93a8e52defe06743d",
+    "workflow/envs/python.lock": "afdd0087e5bbe3638f64066bd846f1898bd54fe92d601ffb013bca997dc6be51",
+    "workflow/envs/runner.lock": "96f6c0788861f724343858c87e659f8deed82023fc64a13c52c197d38e9207c9",
+    "workflow/envs/samtools.lock": "e8a18e683a8ffbbc4de677e389762adbda4de2f86ae0dab531aa0d645e5b2410",
+    "workflow/envs/seacr.lock": "23a35f6d707b5e0e0bd72ef42b8001b1d75f89b2be96b72ba8f3e15c69e1cbb4",
+    "workflow/envs/trim.lock": "d914440edb9bf3f18599ce89f3b80593f177e5ec6b4719bbb25dbf9eedff30d8",
+    "workflow/envs/ucsc.lock": "f1ef8c77a71f3123ef5b871948b99a64a6bc897c124756781b9c42e1f9a5d329",
+    "src/encode_pipeline/contracts/nfcore_rnaseq/runtime-identity-3.26.0.json": "62cf06b9612239cd799bb458135194206b3a76ca0209fb9dd6ad56e35ac3bcee",
+    "src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json": "3cae9f36c2b872958dd82b2233cc178aa53fe7ab6111f7bdb0346f8e2bbbe9cf"
+  },
+  "bulk_images": {
+    "BEDTOOLS_GENOMECOV": "community.wave.seqera.io/library/bedtools_coreutils:a623c13f66d5262b@sha256:87d2a7cad1272517e4b6e7e2f846a3763c012b46978f1ff0dc5c345f32dbeeac",
+    "BOWTIE2_ALIGN": "community.wave.seqera.io/library/bowtie2_htslib_samtools_pigz:edeb13799090a2a6@sha256:26758d72855cd44c475c24360f2cdcc2120955e182c680427c5d099a06b1423e",
+    "BOWTIE2_BUILD": "community.wave.seqera.io/library/bowtie2_htslib_samtools_pigz:edeb13799090a2a6@sha256:26758d72855cd44c475c24360f2cdcc2120955e182c680427c5d099a06b1423e",
+    "CAT_FASTQ": "community.wave.seqera.io/library/coreutils_grep_gzip_lbzip2_pruned:838ba80435a629f8@sha256:63c2c6b22e83b2f656e88fbb1553e595da4e9e58794e3bfcb98b20b3837f328a",
+    "CUSTOM_GTFFILTER": "quay.io/biocontainers/python:3.9--1@sha256:d97d2b329b4e44d2e07a9737ba348b185d6a47f34fba0ef301d44d11669cac60",
+    "CUSTOM_MULTIQCCUSTOMBIOTYPE": "quay.io/biocontainers/python:3.12.12@sha256:4cc84261c4b7a77a23cfbaa5b5316416a507b42ac8cde330b002631666d99ca2",
+    "CUSTOM_TX2GENE": "quay.io/biocontainers/python:3.10.4@sha256:6745f24775c46d74a7c6e0f9d9b3b4cb3b14cadf531e9670f8b2fa26d1dbc637",
+    "DESEQ2_QC": "community.wave.seqera.io/library/r-base_r-optparse_r-ggplot2_r-rcolorbrewer_pruned:9e75394d0bc21987@sha256:afd00df7ce26f38ecb2a063f65d441fc20c0803e5c7319ee5cbe3a23732a30dd",
+    "DUPRADAR": "community.wave.seqera.io/library/bioconductor-dupradar:1.38.0--831da16eb40a64ab@sha256:9509e959f6a9fe5ebc3cc16b907ba0fc0423fe03d2c02d6ac2e05c5fb50114fb",
+    "EAUTILS_GTF2BED": "quay.io/biocontainers/perl:5.26.2@sha256:8ae3c6d2fc43fb73efb20e26dd1d780ef05c32977435bb0bdfa670037913848f",
+    "FASTP": "community.wave.seqera.io/library/fastp:1.0.1--c8b87fe62dcc103c@sha256:d228dace961ab50d04471e02e7fd2c8f2b8cd5b1b37be2d4039e2db64fcfae45",
+    "FASTQC": "quay.io/biocontainers/fastqc:0.12.1--hdfd78af_0@sha256:e194048df39c3145d9b4e0a14f4da20b59d59250465b6f2a9cb698445fd45900",
+    "FQ_LINT": "quay.io/biocontainers/fq:0.12.0--h9ee0642_0@sha256:74b59572f1d05b4829b45b599ee04311c8b3acec510f3cfb879f23b4bbd2090b",
+    "FQ_SUBSAMPLE": "quay.io/biocontainers/fq:0.12.0--h9ee0642_0@sha256:74b59572f1d05b4829b45b599ee04311c8b3acec510f3cfb879f23b4bbd2090b",
+    "GFFREAD": "quay.io/biocontainers/gffread:0.12.7--hdcf5f25_4@sha256:88df8382561fbe6b8ad43279c649d0139fbee022127ebdff4608da845d703bab",
+    "GUNZIP": "community.wave.seqera.io/library/coreutils_grep_gzip_lbzip2_pruned:838ba80435a629f8@sha256:63c2c6b22e83b2f656e88fbb1553e595da4e9e58794e3bfcb98b20b3837f328a",
+    "MULTIQC": "community.wave.seqera.io/library/multiqc:1.33--ee7739d47738383b@sha256:abd5751768f8dadb626cd9698d3d11be8f1b6458074757df57c08a0b909dac93",
+    "PICARD_MARKDUPLICATES": "community.wave.seqera.io/library/picard:3.4.0--e9963040df0a9bf6@sha256:e269216786463d44f9d83a0d6e877b34bca2c7b4d35211b4b369fe98e39ef1a5",
+    "PREPROCESS_TRANSCRIPTS_FASTA_GENCODE": "quay.io/nf-core/ubuntu:20.04@sha256:59e9d08d8dc153bfc704de15af5b14ac82f5ac695377fa29dd5087b6fea7942e",
+    "PRESEQ_LCEXTRAP": "quay.io/biocontainers/preseq:3.2.0--hdcf5f25_6@sha256:1eb53f4bb69b092bbef9d199a4ff177954e36ba13cf84c263326d37a95044475",
+    "QUALIMAP_RNASEQ": "quay.io/biocontainers/qualimap:2.3--hdfd78af_0@sha256:49d81e27bf995d0ef72ae46c79c22c8c779e21573cd76f7b60cf3f73af61b087",
+    "RSEQC_BAMSTAT": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "RSEQC_INFEREXPERIMENT": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "RSEQC_INNERDISTANCE": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "RSEQC_JUNCTIONANNOTATION": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "RSEQC_JUNCTIONSATURATION": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "RSEQC_READDISTRIBUTION": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "RSEQC_READDUPLICATION": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "RSEQC_TIN": "community.wave.seqera.io/library/rseqc_r-base:2e29d2dfda9cef15@sha256:4f5926eeef842405756ca3453cd534b72d941c119b8e4785565c7918e05cd8ab",
+    "SALMON_INDEX": "quay.io/biocontainers/salmon:1.10.3--h6dccd9a_2@sha256:f83ebb158845ee8138d793347f83b92c75e83c58dd8f4600c6fea2a2453ef08e",
+    "SALMON_QUANT": "quay.io/biocontainers/salmon:1.10.3--h6dccd9a_2@sha256:f83ebb158845ee8138d793347f83b92c75e83c58dd8f4600c6fea2a2453ef08e",
+    "SAMTOOLS_FAIDX": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SAMTOOLS_FASTQ": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SAMTOOLS_FLAGSTAT": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SAMTOOLS_IDXSTATS": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SAMTOOLS_INDEX": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SAMTOOLS_SORT": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SAMTOOLS_STATS": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SAMTOOLS_VIEW": "community.wave.seqera.io/library/htslib_samtools:1.23.1--5b6bb4ede7e612e5@sha256:6df2a43541963ac73551a79c48bf2dbd743b37ab8dd1bdec364de1d6bc8cd7f0",
+    "SEQKIT_REPLACE": "quay.io/biocontainers/seqkit:2.9.0--h9ee0642_0@sha256:8c028b568104c072b029e1e818b5184afea2bc68a9985b1276760913c0b94e39",
+    "SORTMERNA": "community.wave.seqera.io/library/sortmerna:4.3.7--b730cad73fc42b8e@sha256:3c873f2a4c007c17b3b30aedab6b1d0d0670a9c629033686508c2d80d780a4af",
+    "STAR_ALIGN": "community.wave.seqera.io/library/htslib_samtools_star_gawk:ae438e9a604351a4@sha256:4a468118dbd7491a69bf9813c68233afa8558d1f3380fd8cab03e0e3d3135190",
+    "STAR_GENOMEGENERATE": "community.wave.seqera.io/library/htslib_samtools_star_gawk:ae438e9a604351a4@sha256:4a468118dbd7491a69bf9813c68233afa8558d1f3380fd8cab03e0e3d3135190",
+    "STAR_GENOMEPARAMS_UPGRADE": "community.wave.seqera.io/library/gawk:5.3.1--e09efb5dfc4b8156@sha256:3f253db588d0a3e9526734cda5f6c0e3cdd3038a7106d23a609c7a3fdc1205f2",
+    "STRINGTIE_MERGE": "quay.io/biocontainers/stringtie:2.2.1--hecb563c_2@sha256:8f557d827442a99b264caf623e075f4e3bd4421b2ffc8de69bc45156a076dadf",
+    "STRINGTIE_STRINGTIE": "quay.io/biocontainers/stringtie:2.2.3--h43eeafb_0@sha256:3ae64324a4729c6af09eb1246cd315920136758c0d5743845fd1980769087aa3",
+    "SUBREAD_FEATURECOUNTS": "quay.io/biocontainers/subread:2.0.6--he4a0461_2@sha256:114390a783c77f7739d86e474bedfa5a4e65309a2f71d4db430803fb04601f5d",
+    "SUMMARIZEDEXPERIMENT_SUMMARIZEDEXPERIMENT": "quay.io/biocontainers/bioconductor-summarizedexperiment:1.32.0--r43hdfd78af_0@sha256:17fe194827b1e08aeda6e0505439aaec24e677a52d785da2f7d8b3ff35758687",
+    "TRIMGALORE": "community.wave.seqera.io/library/trim-galore:2.1.0--27e6376b8f6c1872@sha256:9d747504e44dbf5dfa8a2d66cbbd3bd80f897cc2e17ebe406821b4809b34a3a4",
+    "TXIMETA_TXIMPORT": "quay.io/biocontainers/bioconductor-tximeta:1.20.1--r43hdfd78af_0@sha256:3dfeb5c838ed192efaab23476078775ef214bd6b4472fb5b966bfc119e0b77c0",
+    "UCSC_BEDCLIP": "quay.io/biocontainers/ucsc-bedclip:377--h0b8a92a_2@sha256:d848a443bc2ee59504de4a2389abc196f48b3f1886938eb7d3c1cbf4a260b285",
+    "UCSC_BEDGRAPHTOBIGWIG": "quay.io/biocontainers/ucsc-bedgraphtobigwig:469--h9b8f530_0@sha256:8b789d0f8b293eff4e54946df880f43bd2e33fa025acf9e2ccd407dd8e988c1d",
+    "UMITOOLS_DEDUP": "community.wave.seqera.io/library/umi_tools_future_matplotlib_numpy_pruned:1ee668bafc8c9f81@sha256:a20d09462e610e7965b306247b54256881035069e95867d12e11540fd7190f7c",
+    "UMITOOLS_EXTRACT": "community.wave.seqera.io/library/umi_tools_future_matplotlib_numpy_pruned:1ee668bafc8c9f81@sha256:a20d09462e610e7965b306247b54256881035069e95867d12e11540fd7190f7c",
+    "UMITOOLS_PREPAREFORRSEM": "community.wave.seqera.io/library/umi_tools_future_matplotlib_numpy_pruned:1ee668bafc8c9f81@sha256:a20d09462e610e7965b306247b54256881035069e95867d12e11540fd7190f7c",
+    "UNTAR": "community.wave.seqera.io/library/coreutils_grep_gzip_lbzip2_pruned:838ba80435a629f8@sha256:63c2c6b22e83b2f656e88fbb1553e595da4e9e58794e3bfcb98b20b3837f328a"
+  },
+  "availability_lock_sha256": "3452681794b267d22bd96b6c5cec2523c3ed14222c3ce99f572a1b78e341c191"
+}
