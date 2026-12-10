@@ -575,5 +575,26 @@
     "UMITOOLS_PREPAREFORRSEM": "community.wave.seqera.io/library/umi_tools_future_matplotlib_numpy_pruned:1ee668bafc8c9f81@sha256:a20d09462e610e7965b306247b54256881035069e95867d12e11540fd7190f7c",
     "UNTAR": "community.wave.seqera.io/library/coreutils_grep_gzip_lbzip2_pruned:838ba80435a629f8@sha256:63c2c6b22e83b2f656e88fbb1553e595da4e9e58794e3bfcb98b20b3837f328a"
   },
-  "availability_lock_sha256": "3452681794b267d22bd96b6c5cec2523c3ed14222c3ce99f572a1b78e341c191"
+  "availability_lock_sha256": "3452681794b267d22bd96b6c5cec2523c3ed14222c3ce99f572a1b78e341c191",
+  "comparison": {
+    "peak_intervals": "zero-based half-open hg38 primary chromosomes, per-chromosome sort and bedtools merge semantics including book-ended intervals",
+    "peak_measurements": "intersection bp / union bp, intersection bp / platform bp, intersection bp / native bp; either empty fails",
+    "frip": "calc_frip.py read records, compare reads_in_peaks and total_reads separately",
+    "mapped_reads": "sum QC-pass and QC-fail records on the mapped flagstat line before filtering",
+    "relative_error": "absolute difference divided by the native absolute value; native zero requires exact equality except the registered near-zero float count rule",
+    "count_alignment": "full gene_id with versions and exact sample column set, lexicographic alignment",
+    "count_type": "exact comparison when the entire native matrix has integral values, otherwise relative cutoff or absolute cutoff when both values are at most near_zero_max",
+    "digest": "SHA-256 over UTF-8 compact JSON rows with LF separators, full sorted BED records and gene tables with sorted columns and gene IDs; skip comments and UCSC track/browser headers",
+    "chip_multiqc": [
+      "bowtie2.overall_alignment_rate",
+      "picard_dups.PERCENT_DUPLICATION"
+    ],
+    "bulk_multiqc": [
+      "star.uniquely_mapped_percent",
+      "picard_dups.PERCENT_DUPLICATION",
+      "rseqc_infer_experiment.layout_sense",
+      "rseqc_infer_experiment.layout_antisense",
+      "rseqc_infer_experiment.failed"
+    ]
+  }
 }
