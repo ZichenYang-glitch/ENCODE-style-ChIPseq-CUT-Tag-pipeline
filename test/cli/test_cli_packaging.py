@@ -57,6 +57,21 @@ def test_cli_module_does_not_import_scripts(module_name):
             )
 
 
+def test_public_command_help_with_only_core_dependencies(tmp_path):
+    probe = """
+import sys
+sys.modules.update(dict.fromkeys(('sqlalchemy', 'redis', 'encode_pipeline.deployment')))
+from encode_pipeline.cli.app import main
+for command in ([], ['validate'], ['run'], ['admin'], ['archive'], ['catalog'], ['local_platform']):
+    try:
+        status = main([*command, '--help'])
+    except SystemExit as exc:
+        status = exc.code
+    assert status == 0, (command, status)
+"""
+    subprocess.run([sys.executable, "-I", "-c", probe], cwd=tmp_path, check=True)
+
+
 def test_manifest_cli_has_no_sys_path_insert():
     source = _read_module_source("encode_pipeline.cli.manifest")
     assert "sys.path.insert" not in source

@@ -8,20 +8,12 @@ import json
 import os
 from pathlib import Path
 import sys
+from typing import TYPE_CHECKING
 
-from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.persistence.runtime import DATABASE_URL_ENV
-from encode_pipeline.services.archive_sealing import (
-    ArchiveSealError,
-    require_operator_receipt,
-)
-from encode_pipeline.workers.settings import (
-    ARCHIVE_ROOT_ENV,
-    STORAGE_POOL_CONFIG_ENV,
-    WORKSPACE_ROOT_ENV,
-    WorkerSettings,
-    load_worker_settings,
-)
+if TYPE_CHECKING:
+    from encode_pipeline.platform.registry import WorkflowRegistry
+    from encode_pipeline.services.archive_sealing import ArchiveSealError
+    from encode_pipeline.workers.settings import WorkerSettings
 
 
 _EXAMPLES = """
@@ -120,6 +112,16 @@ def main(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    try:
+        from encode_pipeline.services.archive_sealing import (
+            ArchiveSealError,
+            require_operator_receipt,
+        )
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"alembic", "sqlalchemy", "redis", "rq"}:
+            raise
+        print("Install helixweave[api] to use archive storage.", file=sys.stderr)
+        return 1
     persistence = None
     try:
         settings = settings_from_args(args)
@@ -180,6 +182,15 @@ def main(
 def settings_from_args(args: argparse.Namespace) -> WorkerSettings:
     """Load WorkerSettings, with explicit flags overriding the environment."""
 
+    from encode_pipeline.persistence.runtime import DATABASE_URL_ENV
+    from encode_pipeline.services.archive_sealing import ArchiveSealError
+    from encode_pipeline.workers.settings import (
+        ARCHIVE_ROOT_ENV,
+        STORAGE_POOL_CONFIG_ENV,
+        WORKSPACE_ROOT_ENV,
+        load_worker_settings,
+    )
+
     environ = dict(os.environ)
     if args.database_url:
         environ[DATABASE_URL_ENV] = args.database_url
@@ -209,6 +220,8 @@ def compose_sealer(
     relocation_root: Path | None = None,
 ) -> tuple[object, object]:
     """Open the archive store from WorkerSettings.archive_root."""
+
+    from encode_pipeline.services.archive_sealing import ArchiveSealError
 
     if settings.archive_root is None:
         raise ArchiveSealError(
