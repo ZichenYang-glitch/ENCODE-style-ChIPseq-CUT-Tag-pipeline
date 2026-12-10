@@ -10,7 +10,7 @@ RUN conda create --prefix /opt/helixweave-env --file /opt/helixweave/ci-fast.loc
     conda clean -afy
 ENV PATH=/opt/helixweave-env/bin:$PATH
 
-COPY pyproject.toml README.md LICENSE MANIFEST.in ./
+COPY pyproject.toml README.md LICENSE THIRD_PARTY_NOTICES MANIFEST.in ./
 COPY workflow/envs ./workflow/envs
 COPY src ./src
 RUN python -m pip install --no-cache-dir --no-deps .

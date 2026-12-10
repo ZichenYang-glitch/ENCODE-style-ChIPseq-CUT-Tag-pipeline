@@ -51,6 +51,7 @@ def _candidate_source_tree(
         "pyproject.toml",
         "README.md",
         "LICENSE",
+        "THIRD_PARTY_NOTICES",
         "MANIFEST.in",
     ):
         shutil.copy2(REPOSITORY_ROOT / filename, source / filename)

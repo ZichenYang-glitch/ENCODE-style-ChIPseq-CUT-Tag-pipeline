@@ -28,7 +28,13 @@ def _build_distributions(
 ) -> tuple[Path, Path]:
     source = tmp_path / "source"
     source.mkdir()
-    for filename in ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
+    for filename in (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "MANIFEST.in",
+    ):
         shutil.copy2(REPOSITORY_ROOT / filename, source / filename)
     shutil.copytree(REPOSITORY_ROOT / "scripts", source / "scripts")
     shutil.copytree(REPOSITORY_ROOT / "workflow", source / "workflow")

@@ -240,6 +240,19 @@ CLOSURE_SPECS = (
         Path("lib/encode_pipeline/deployment/__init__.py"),
         0o444,
     ),
+    # The isolated operator runs under -I -S with only this package closure.
+    InstallSpec(
+        "../canonical.py",
+        Path("lib/encode_pipeline/canonical.py"),
+        0o444,
+        package_source=True,
+    ),
+    InstallSpec(
+        "../release_errors.py",
+        Path("lib/encode_pipeline/release_errors.py"),
+        0o444,
+        package_source=True,
+    ),
     *tuple(
         InstallSpec(
             name,

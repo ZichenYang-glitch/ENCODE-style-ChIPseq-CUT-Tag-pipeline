@@ -37,7 +37,13 @@ CHECKOUT_BOOTSTRAP = REPO_ROOT / "scripts" / "checkout_bootstrap.py"
 
 
 def _copy_release_source(build_root: Path) -> None:
-    for filename in ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
+    for filename in (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "MANIFEST.in",
+    ):
         shutil.copy2(REPO_ROOT / filename, build_root / filename)
     shutil.copytree(REPO_ROOT / "scripts", build_root / "scripts")
     shutil.copytree(REPO_ROOT / "workflow", build_root / "workflow")

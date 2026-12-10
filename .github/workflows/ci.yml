@@ -485,6 +485,38 @@ jobs:
           python3 scripts/package_frontend_assets.py --output-root "$RUNNER_TEMP/frontend-assets"
           test -z "$(git ls-files -- src/encode_pipeline/frontend_assets/static)"
 
+      - name: Set up the locked public release tooling
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-file: workflow/envs/ci-fast.lock
+          environment-name: ci-fast
+          cache-environment: true
+          cache-environment-key: ci-fast-${{ runner.os }}-${{ hashFiles('workflow/envs/ci-fast.lock') }}
+
+      - name: Audit the public candidate and both wheel variants
+        shell: micromamba-shell {0}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/helixweave"
+          python3 scripts/audit_public_release_sbom.py --source-only
+          python3 scripts/export_public_repo.py --output "$candidate" > "$RUNNER_TEMP/public-export.json"
+          git -C "$candidate" init -q
+          git -C "$candidate" add .
+          python3 -m pip wheel --no-index --no-deps --no-build-isolation -w "$RUNNER_TEMP/core" "$candidate"
+          cp -R frontend/dist "$candidate/frontend/dist"
+          python3 -m pip wheel --no-index --no-deps --no-build-isolation -w "$RUNNER_TEMP/ui" "$candidate"
+          python3 "$candidate/scripts/audit_public_release_sbom.py" --core-wheel "$RUNNER_TEMP"/core/*.whl \
+            --ui-wheel "$RUNNER_TEMP"/ui/*.whl --dist "$candidate/frontend/dist" --sbom "$RUNNER_TEMP/sbom.cdx.json"
+
+      - name: Publish public release audit evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-release-audit
+          path: |
+            ${{ runner.temp }}/public-export.json
+            ${{ runner.temp }}/sbom.cdx.json
+          if-no-files-found: error
+
       - name: Report frontend wall time
         if: always()
         run: |
@@ -498,7 +530,7 @@ jobs:
     timeout-minutes: 20
     services:
       redis:
-        image: redis:7.4.9-alpine
+        image: redis:7.2.17-alpine
         ports:
           - 6379:6379
         options: >-
@@ -636,7 +668,7 @@ jobs:
     timeout-minutes: 12
     services:
       redis:
-        image: redis:7.4.9-alpine
+        image: redis:7.2.17-alpine
         ports:
           - 6379:6379
         options: >-

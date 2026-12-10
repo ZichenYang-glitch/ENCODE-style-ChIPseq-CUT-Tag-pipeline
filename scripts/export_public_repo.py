@@ -92,7 +92,13 @@ def public_markdown(path: Path, root: Path) -> str:
             raise ValueError(f"reference definition needs a public guide: {relative}")
         return match["label"].strip("`").split("/")[-1] + " (internal)"
 
-    return _MARKDOWN.sub(replace, path.read_text(encoding="utf-8"))
+    markdown = path.read_text(encoding="utf-8")
+    markdown = re.sub(
+        r"(?ms)^<!-- lab-distribution -->\n.*?^<!-- /lab-distribution -->\n\n?",
+        "",
+        markdown,
+    )
+    return _MARKDOWN.sub(replace, markdown)
 
 
 def calibrate(root: Path) -> None:

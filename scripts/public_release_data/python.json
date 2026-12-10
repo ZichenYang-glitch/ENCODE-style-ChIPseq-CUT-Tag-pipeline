@@ -1,0 +1,944 @@
+{
+  "environment": {
+    "implementation_name": "cpython",
+    "implementation_version": "3.12.13",
+    "os_name": "posix",
+    "platform_machine": "x86_64",
+    "platform_python_implementation": "CPython",
+    "platform_system": "Linux",
+    "python_full_version": "3.12.13",
+    "python_version": "3.12",
+    "sys_platform": "linux"
+  },
+  "packages": {
+    "alembic": {
+      "license": "MIT",
+      "requires_dist": [
+        "Mako",
+        "SQLAlchemy>=2.0",
+        "tomli; python_version < \"3.11\"",
+        "typing-extensions>=4.12",
+        "tzdata; extra == \"tz\""
+      ],
+      "sha256": "9970712cfb81ea26c8658d378aaa5b8f6ff9146e5bb111d70497c164016cf598",
+      "url": "https://files.pythonhosted.org/packages/11/3c/8740f5b4e1bd57333e4f84265b9b6363da4f7cf70f5622dd1e2fde7a0bd5/alembic-1.20.1-py3-none-any.whl",
+      "version": "1.20.1"
+    },
+    "annotated-doc": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6",
+      "url": "https://files.pythonhosted.org/packages/5e/b1/9530d6bee606979d54501adcc767d958a38929827f11a524b0d93429d2ad/annotated_doc-0.0.7-py3-none-any.whl",
+      "version": "0.0.7"
+    },
+    "annotated-types": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+      "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl",
+      "version": "0.8.0"
+    },
+    "anyio": {
+      "license": "MIT",
+      "requires_dist": [
+        "exceptiongroup>=1.0.2; python_version < \"3.11\"",
+        "idna>=2.8",
+        "trio>=0.32.0; extra == \"trio\"",
+        "typing_extensions>=4.16.0; python_version < \"3.15\""
+      ],
+      "sha256": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+      "url": "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl",
+      "version": "4.16.0"
+    },
+    "argon2-cffi": {
+      "license": "MIT",
+      "requires_dist": [
+        "argon2-cffi-bindings"
+      ],
+      "sha256": "fdc8b074db390fccb6eb4a3604ae7231f219aa669a2652e0f20e16ba513d5741",
+      "url": "https://files.pythonhosted.org/packages/4f/d3/a8b22fa575b297cd6e3e3b0155c7e25db170edf1c74783d6a31a2490b8d9/argon2_cffi-25.1.0-py3-none-any.whl",
+      "version": "25.1.0"
+    },
+    "argon2-cffi-bindings": {
+      "license": "MIT",
+      "requires_dist": [
+        "cffi>=1.0.1; python_version < \"3.14\"",
+        "cffi>=2.1.1; python_version >= \"3.15\"",
+        "cffi>=2; python_version >= \"3.14\" and python_version < \"3.15\""
+      ],
+      "sha256": "2d475baecbcb506e40ab1cb05a84c9cc913a8950061a4045fd0ec0eb54aa7fa2",
+      "url": "https://files.pythonhosted.org/packages/7a/82/a9226c27133c26c7892ebc7b174304f81774a78c5b1e97a96e3c15b2cba8/argon2_cffi_bindings-26.2.0-cp310-abi3-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "26.2.0"
+    },
+    "ast-serialize": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "9f99786e0d62082a5b121b3437f3167562133711df22128de1e9886f57f0b226",
+      "url": "https://files.pythonhosted.org/packages/c5/fa/da311559dd3dae9af5825cf21660775a929b970f72e3786af3f2cd667944/ast_serialize-0.13.1-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "version": "0.13.1"
+    },
+    "attrs": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309",
+      "url": "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl",
+      "version": "26.1.0"
+    },
+    "black": {
+      "license": "MIT",
+      "requires_dist": [
+        "aiohttp>=3.10; extra == 'd'",
+        "click>=8.0.0",
+        "colorama>=0.4.3; extra == 'colorama'",
+        "ipython>=7.8.0; extra == 'jupyter'",
+        "mypy-extensions>=0.4.3",
+        "packaging>=22.0",
+        "pathspec>=1.0.0",
+        "platformdirs>=2",
+        "pytokens~=0.4.0",
+        "tokenize-rt>=3.2.0; extra == 'jupyter'",
+        "uvloop>=0.15.2; (sys_platform != 'win32') and extra == 'uvloop'",
+        "winloop>=0.5.0; (sys_platform == 'win32') and extra == 'uvloop'"
+      ],
+      "sha256": "9a61cbe8408cf43847fafff8316aef808815b595a60f8435f6fe6c48d45b964b",
+      "url": "https://files.pythonhosted.org/packages/d4/3e/d603f69bced9cb78ed81f200c4d425aa25a15e4bd99e666620170afe10e7/black-26.12.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "26.12.0"
+    },
+    "certifi": {
+      "license": "MPL-2.0",
+      "requires_dist": [],
+      "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+      "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl",
+      "version": "2026.11.20"
+    },
+    "cffi": {
+      "license": "MIT-0",
+      "requires_dist": [
+        "pycparser; implementation_name != \"PyPy\""
+      ],
+      "sha256": "c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf",
+      "url": "https://files.pythonhosted.org/packages/b1/db/dceb9dd5b231e1da801793f8acc9f3c52a7e1afe40bb1aae37e02b0faad5/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "version": "2.1.1"
+    },
+    "chardet": {
+      "license": "0BSD",
+      "requires_dist": [],
+      "sha256": "feb66c96264e3e6a9ff0c7318ce0028800b6c18ad07c8000d2404a108d1ef767",
+      "url": "https://files.pythonhosted.org/packages/28/af/8cf3a99fe518abbc314f873cc5aeaa412b4817c927b643cbe3fcf8b30122/chardet-7.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "7.7.0"
+    },
+    "click": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [],
+      "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+      "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+      "version": "8.5.1"
+    },
+    "coverage": {
+      "license": "Apache-2.0",
+      "requires_dist": [],
+      "sha256": "d1a1a25e4b1090df14e09d75f6d9d72540533861ddc1c42e496aa00a92a49155",
+      "url": "https://files.pythonhosted.org/packages/38/06/14603f50a8424cbb276163059b1de82159e50843f487ce322fc65b2ceed9/coverage-7.18.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "version": "7.18.0"
+    },
+    "croniter": {
+      "license": "MIT",
+      "requires_dist": [
+        "python-dateutil"
+      ],
+      "sha256": "92090bce3cef195a037a46b78430c4cdd6250e90671d9d7dcd9e486147daaca4",
+      "url": "https://files.pythonhosted.org/packages/4c/89/10f9987ebdef47dbe9db94e9c00dcbd91a6ff1aa46ad58bee5b50fa454c9/croniter-7.0.0-py3-none-any.whl",
+      "version": "7.0.0"
+    },
+    "diff-cover": {
+      "license": "Apache-2.0",
+      "requires_dist": [
+        "Jinja2 (>=2.7.1)",
+        "Pygments (>=2.19.1,<3.0.0)",
+        "chardet (>=3.0.0)",
+        "pluggy (>=0.13.1,<2)",
+        "tomli (>=1.2.1) ; extra == \"toml\""
+      ],
+      "sha256": "cd6498620c747c2493a6c83c14362c32868bfd91cd8d0dd093f136070ec4ffc5",
+      "url": "https://files.pythonhosted.org/packages/21/dd/6db45462ffbfe3791c6de81be5db1c9e883e6b664ae39fc8adf947c738a6/diff_cover-9.7.2-py3-none-any.whl",
+      "version": "9.7.2"
+    },
+    "fakeredis": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "jsonpath-ng>=1.6; (python_version >= '3.11') and extra == 'vectorset'",
+        "jsonpath-ng>=1.6; extra == 'json'",
+        "lupa>=2.1; extra == 'lua'",
+        "numpy>=2.4.0; (python_version >= '3.11') and extra == 'vectorset'",
+        "pyprobables>=0.6; extra == 'bf'",
+        "pyprobables>=0.6; extra == 'cf'",
+        "pyprobables>=0.6; extra == 'probabilistic'",
+        "redis>=4.3",
+        "sortedcontainers>=2",
+        "typing-extensions>=4.7; python_version < '3.11'",
+        "valkey>=6; extra == 'valkey'",
+        "xxhash>=3; extra == 'digest'"
+      ],
+      "sha256": "9a2bb58889e8bf646b991324ac4d226a3ae74a3bdde7b6e533c7072c853f236e",
+      "url": "https://files.pythonhosted.org/packages/3a/47/1a20be7813c4f079b478d9d2c54fcfc4178062a3acd028dd289cdced3904/fakeredis-2.41.0-py3-none-any.whl",
+      "version": "2.41.0"
+    },
+    "fastapi": {
+      "license": "MIT",
+      "requires_dist": [
+        "annotated-doc>=0.0.2",
+        "anyio>=4.1.0",
+        "email-validator>=2.0.0; extra == \"all\"",
+        "email-validator>=2.0.0; extra == \"standard\"",
+        "email-validator>=2.0.0; extra == \"standard-no-fastapi-cloud-cli\"",
+        "fastapi-cli[standard-no-fastapi-cloud-cli]>=0.0.32; extra == \"standard-no-fastapi-cloud-cli\"",
+        "fastapi-cli[standard]>=0.0.32; extra == \"all\"",
+        "fastapi-cli[standard]>=0.0.32; extra == \"standard\"",
+        "fastar>=0.9.0; extra == \"standard\"",
+        "httpx2>=2.0.0; extra == \"all\"",
+        "httpx2>=2.0.0; extra == \"standard\"",
+        "httpx2>=2.0.0; extra == \"standard-no-fastapi-cloud-cli\"",
+        "httpx<1.0.0,>=0.23.0; extra == \"all\"",
+        "httpx<1.0.0,>=0.23.0; extra == \"standard\"",
+        "httpx<1.0.0,>=0.23.0; extra == \"standard-no-fastapi-cloud-cli\"",
+        "itsdangerous>=1.1.0; extra == \"all\"",
+        "jinja2>=3.1.5; extra == \"all\"",
+        "jinja2>=3.1.5; extra == \"standard\"",
+        "jinja2>=3.1.5; extra == \"standard-no-fastapi-cloud-cli\"",
+        "opentelemetry-api>=1.44.0",
+        "opentelemetry-exporter-otlp-proto-http>=1.44.0; extra == \"all\"",
+        "opentelemetry-exporter-otlp-proto-http>=1.44.0; extra == \"opentelemetry\"",
+        "opentelemetry-exporter-otlp-proto-http>=1.44.0; extra == \"standard\"",
+        "opentelemetry-exporter-otlp-proto-http>=1.44.0; extra == \"standard-no-fastapi-cloud-cli\"",
+        "opentelemetry-sdk>=1.44.0; extra == \"all\"",
+        "opentelemetry-sdk>=1.44.0; extra == \"opentelemetry\"",
+        "opentelemetry-sdk>=1.44.0; extra == \"standard\"",
+        "opentelemetry-sdk>=1.44.0; extra == \"standard-no-fastapi-cloud-cli\"",
+        "pydantic-extra-types>=2.0.0; extra == \"all\"",
+        "pydantic-extra-types>=2.0.0; extra == \"standard\"",
+        "pydantic-extra-types>=2.0.0; extra == \"standard-no-fastapi-cloud-cli\"",
+        "pydantic-settings>=2.0.0; extra == \"all\"",
+        "pydantic-settings>=2.0.0; extra == \"standard\"",
+        "pydantic-settings>=2.0.0; extra == \"standard-no-fastapi-cloud-cli\"",
+        "pydantic>=2.9.0",
+        "python-multipart>=0.0.18; extra == \"all\"",
+        "python-multipart>=0.0.18; extra == \"standard\"",
+        "python-multipart>=0.0.18; extra == \"standard-no-fastapi-cloud-cli\"",
+        "pyyaml>=5.3.1; extra == \"all\"",
+        "starlette>=1.6.0",
+        "typing-extensions>=4.8.0",
+        "typing-inspection>=0.4.2",
+        "uvicorn[standard]>=0.12.0; extra == \"all\"",
+        "uvicorn[standard]>=0.12.0; extra == \"standard\"",
+        "uvicorn[standard]>=0.12.0; extra == \"standard-no-fastapi-cloud-cli\""
+      ],
+      "sha256": "1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011",
+      "url": "https://files.pythonhosted.org/packages/df/48/610571d52434f658a11439e19273e8231c3de266533137153d998c017670/fastapi-0.166.0-py3-none-any.whl",
+      "version": "0.166.0"
+    },
+    "h11": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+      "url": "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl",
+      "version": "0.16.0"
+    },
+    "httpcore": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "anyio<5.0,>=4.0; extra == 'asyncio'",
+        "certifi",
+        "h11>=0.16",
+        "h2<5,>=3; extra == 'http2'",
+        "socksio==1.*; extra == 'socks'",
+        "trio<1.0,>=0.22.0; extra == 'trio'"
+      ],
+      "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+      "url": "https://files.pythonhosted.org/packages/7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/httpcore-1.0.9-py3-none-any.whl",
+      "version": "1.0.9"
+    },
+    "httpcore2": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "anyio<5.0,>=4.5.0; extra == 'asyncio'",
+        "h11>=0.16",
+        "h2<5,>=3; extra == 'http2'",
+        "socksio==1.*; extra == 'socks'",
+        "trio<1.0,>=0.34.0; extra == 'trio'",
+        "truststore>=0.10"
+      ],
+      "sha256": "7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252",
+      "url": "https://files.pythonhosted.org/packages/3a/99/f09b0debe5548a1c72bda118309d664b281d463670d7afc54094e21784ab/httpcore2-2.18.1-py3-none-any.whl",
+      "version": "2.18.1"
+    },
+    "httptools": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "3e3201fe4d46e0d15d7ff9fafc94a605da9eb82d2c5b9837f0368acb325481f1",
+      "url": "https://files.pythonhosted.org/packages/85/3f/642113e9882f53158ecddf58003d25f18ded2c210ed23bf6eb663d4d51c3/httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "version": "0.9.0"
+    },
+    "httpx": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "anyio",
+        "brotli; (platform_python_implementation == 'CPython') and extra == 'brotli'",
+        "brotlicffi; (platform_python_implementation != 'CPython') and extra == 'brotli'",
+        "certifi",
+        "click==8.*; extra == 'cli'",
+        "h2<5,>=3; extra == 'http2'",
+        "httpcore==1.*",
+        "idna",
+        "pygments==2.*; extra == 'cli'",
+        "rich<15,>=10; extra == 'cli'",
+        "socksio==1.*; extra == 'socks'",
+        "zstandard>=0.18.0; extra == 'zstd'"
+      ],
+      "sha256": "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1",
+      "url": "https://files.pythonhosted.org/packages/82/c6/dddba524648da23345e446e6413530474e19e44122dba752d34ae7c4ae57/httpx-0.29.0-py3-none-any.whl",
+      "version": "0.29.0"
+    },
+    "httpx2": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "anyio>=4.10; sys_platform != 'emscripten'",
+        "backports-zstd>=1.0.0; (python_version <= '3.13') and extra == 'zstd'",
+        "brotli>=1.2.0; (platform_python_implementation == 'CPython') and extra == 'brotli'",
+        "brotlicffi>=1.2.0.2; (platform_python_implementation != 'CPython') and extra == 'brotli'",
+        "click>=8.4.2; extra == 'cli'",
+        "h2<5,>=3; extra == 'http2'",
+        "httpcore2==2.18.1; sys_platform != 'emscripten'",
+        "httpx2-jsfetch; sys_platform == 'emscripten' and python_version >= '3.12'",
+        "idna>=3.18",
+        "pygments==2.*; extra == 'cli'",
+        "rich<16,>=10; extra == 'cli'",
+        "socksio==1.*; extra == 'socks'",
+        "truststore>=0.10; sys_platform != 'emscripten'",
+        "typing-extensions>=4.5.0; python_version < '3.13'",
+        "wsproto>=1.2; extra == 'ws'"
+      ],
+      "sha256": "72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372",
+      "url": "https://files.pythonhosted.org/packages/ec/bc/be583006efe6a5bd50d64d3bbbea90d2bd42a5541868eda4d13359e17d18/httpx2-2.18.1-py3-none-any.whl",
+      "version": "2.18.1"
+    },
+    "idna": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "coverage >= 7.10.0 ; extra == \"all\"",
+        "hypothesis >= 6.141.1 ; extra == \"all\"",
+        "mypy >= 1.11.2 ; extra == \"all\"",
+        "pytest >= 8.3.2 ; extra == \"all\"",
+        "ruff >= 0.16.0 ; extra == \"all\"",
+        "ty >= 0.0.37 ; extra == \"all\""
+      ],
+      "sha256": "387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7",
+      "url": "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl",
+      "version": "3.21"
+    },
+    "iniconfig": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7",
+      "url": "https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl",
+      "version": "2.3.1"
+    },
+    "jinja2": {
+      "license": "BSD-3-Clause",
+      "license_source": "https://github.com/pallets/jinja/blob/3.1.6/LICENSE.txt",
+      "requires_dist": [
+        "Babel>=2.7 ; extra == \"i18n\"",
+        "MarkupSafe>=2.0"
+      ],
+      "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+      "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+      "version": "3.1.6"
+    },
+    "jiter": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "0956b5f58b804221dfb929c120e6d4032138fed20c1cc0ef683a2d1326255e46",
+      "url": "https://files.pythonhosted.org/packages/8c/41/22f74631763c50a6ec76fec1e6a9557ffba181fe5048135520284a5746f3/jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "version": "0.19.0"
+    },
+    "jsonschema": {
+      "license": "MIT",
+      "requires_dist": [
+        "attrs>=22.2.0",
+        "fqdn; extra == 'format'",
+        "fqdn; extra == 'format-nongpl'",
+        "idna; extra == 'format'",
+        "idna; extra == 'format-nongpl'",
+        "isoduration; extra == 'format'",
+        "isoduration; extra == 'format-nongpl'",
+        "jsonpointer>1.13; extra == 'format'",
+        "jsonpointer>1.13; extra == 'format-nongpl'",
+        "jsonschema-specifications>=2023.03.6",
+        "referencing>=0.28.4",
+        "rfc3339-validator; extra == 'format'",
+        "rfc3339-validator; extra == 'format-nongpl'",
+        "rfc3986-validator>0.1.0; extra == 'format-nongpl'",
+        "rfc3987-syntax>=1.1.0; extra == 'format-nongpl'",
+        "rfc3987; extra == 'format'",
+        "rpds-py>=0.25.0",
+        "uri-template; extra == 'format'",
+        "uri-template; extra == 'format-nongpl'",
+        "webcolors>=1.11; extra == 'format'",
+        "webcolors>=24.6.0; extra == 'format-nongpl'"
+      ],
+      "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce",
+      "url": "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl",
+      "version": "4.26.0"
+    },
+    "jsonschema-specifications": {
+      "license": "MIT",
+      "requires_dist": [
+        "referencing>=0.31.0"
+      ],
+      "sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe",
+      "url": "https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl",
+      "version": "2025.9.1"
+    },
+    "librt": {
+      "license": "MIT",
+      "requires_dist": [
+        "mypy_extensions>=1.2.0"
+      ],
+      "sha256": "afa8a6a1916f155e6f35c48d6cb547849af79e07060e36b6aaec1d1c63dc3c7e",
+      "url": "https://files.pythonhosted.org/packages/12/7d/cc942cf3088e1544053ec36bd3a8266a755251eeb2c3cb5329eab54c80a3/librt-0.17.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "0.17.0"
+    },
+    "lupa": {
+      "license": "MIT",
+      "license_source": "https://github.com/scoder/lupa/blob/lupa-2.8/LICENSE.txt",
+      "requires_dist": [],
+      "sha256": "8cf4f064a0e5531afce2d7d750120c10c10f9529139af6ca6150d13151034398",
+      "url": "https://files.pythonhosted.org/packages/a1/ac/4ade7d15ff5c61758d7943ac6f0a496bf1cc65b6c09f842b52a0702e664c/lupa-2.8-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "2.8"
+    },
+    "mako": {
+      "license": "MIT",
+      "requires_dist": [
+        "Babel; extra == \"babel\"",
+        "MarkupSafe>=2.0",
+        "lingua>=4.16; extra == \"lingua\"",
+        "pytest; extra == \"testing\""
+      ],
+      "sha256": "723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f",
+      "url": "https://files.pythonhosted.org/packages/6d/a0/053d6af3e8f871e0073b4a36732d9e65be77a72e5434c31b94f6af78a6bb/mako-1.4.3-py3-none-any.whl",
+      "version": "1.4.3"
+    },
+    "markupsafe": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [],
+      "sha256": "8e124f974786f831d6043728e38296969d3579db8896fe004682f5758e613581",
+      "url": "https://files.pythonhosted.org/packages/4f/a7/aeedb5140afa41fc74c225e9184ab96723a6e873b6ee1c9fede7283456d8/markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "3.0.4"
+    },
+    "mypy": {
+      "license": "MIT",
+      "requires_dist": [
+        "ast-serialize<1.0.0,>=0.12.1",
+        "librt>=0.16.0; platform_python_implementation != \"PyPy\"",
+        "lxml; extra == \"reports\"",
+        "mypy_extensions>=1.0.0",
+        "orjson; extra == \"faster-cache\"",
+        "pathspec>=1.0.0",
+        "pip; extra == \"install-types\"",
+        "psutil>=4.0; extra == \"dmypy\"",
+        "setuptools>=50; extra == \"mypyc\"",
+        "tomli>=1.1.0; python_version < \"3.11\"",
+        "typing_extensions>=4.14.0; python_version >= \"3.15\"",
+        "typing_extensions>=4.6.0; python_version < \"3.15\""
+      ],
+      "sha256": "a20ff6cd2af7a670c64f089bfa5fbcebe8ff3bf896c5e6ac7c9862c7960e4494",
+      "url": "https://files.pythonhosted.org/packages/5d/b8/7313212b29de570c25c9859d7c8e4ef2251a6d34338a1e20031d94297721/mypy-2.4.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "2.4.1"
+    },
+    "mypy-extensions": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768",
+      "url": "https://files.pythonhosted.org/packages/b5/99/7b1adac7e97ce7bbda34792dc6e9b2f5cc5cffd1875883f78a818b2a2687/mypy_extensions-1.2.0-py3-none-any.whl",
+      "version": "1.2.0"
+    },
+    "openai": {
+      "license": "Apache-2.0",
+      "requires_dist": [
+        "aiohttp>=3.14.4; extra == 'aiohttp'",
+        "anyio<5,>=4.10.0",
+        "botocore<2,>=1.40.0; extra == 'bedrock'",
+        "google-auth[requests]<3,>=2.36; extra == 'vertex'",
+        "httpx2<3,>=2.12.0",
+        "jiter<1,>=0.16.0",
+        "multidict>=6.9.1; extra == 'aiohttp'",
+        "numpy>=1; extra == 'datalib'",
+        "numpy>=2.0.2; extra == 'voice-helpers'",
+        "pandas>=1.2.3; extra == 'datalib'",
+        "pydantic!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,<3,>=1.10.13",
+        "sniffio",
+        "sounddevice>=0.5.1; extra == 'voice-helpers'",
+        "typing-extensions<5,>=4.14",
+        "urllib3<3,>=2.7.0; extra == 'bedrock'",
+        "websockets<18,>=13; extra == 'realtime'",
+        "yarl>=1.25.1; extra == 'aiohttp'"
+      ],
+      "sha256": "8c7436cd737cc08dc33f6154f284065ebed17643ece9558982efa908fb76e794",
+      "url": "https://files.pythonhosted.org/packages/48/5b/4e59853072e27be02f6b5f8f4b0a5e0cec5ef3505b385358f77e2137d243/openai-3.66.0-py3-none-any.whl",
+      "version": "3.66.0"
+    },
+    "opentelemetry-api": {
+      "license": "Apache-2.0",
+      "requires_dist": [
+        "typing-extensions>=4.5.0"
+      ],
+      "sha256": "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5",
+      "url": "https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl",
+      "version": "1.46.1"
+    },
+    "packaging": {
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "requires_dist": [],
+      "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+      "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+      "version": "26.4"
+    },
+    "pathspec": {
+      "license": "MPL-2.0",
+      "license_source": "https://pypi.org/project/pathspec/1.1.1/",
+      "requires_dist": [
+        "google-re2 >=1.1 ; extra == \"re2\"",
+        "hyperscan >=0.7 ; extra == \"hyperscan\"",
+        "typing-extensions >=4 ; extra == \"optional\""
+      ],
+      "sha256": "a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+      "url": "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl",
+      "version": "1.1.1"
+    },
+    "platformdirs": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "07e98f10d92bf06a67da3ed7c0ddaf972b44d2325294e42e63bf7ac56eb98207",
+      "url": "https://files.pythonhosted.org/packages/30/d1/e53f93d1c9aa896c5ac3519fe96f159a04b7f2c141ffe44c5791014ea0ac/platformdirs-4.14.10-py3-none-any.whl",
+      "version": "4.14.10"
+    },
+    "pluggy": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+      "url": "https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl",
+      "version": "1.7.0"
+    },
+    "pycparser": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [],
+      "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+      "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl",
+      "version": "3.12"
+    },
+    "pydantic": {
+      "license": "MIT",
+      "requires_dist": [
+        "annotated-types>=0.6.0",
+        "email-validator>=2.0.0; extra == 'email'",
+        "pydantic-core==2.50.5",
+        "typing-extensions>=4.16.0",
+        "typing-inspection>=0.4.4",
+        "tzdata; (platform_system == 'Windows') and extra == 'timezone'"
+      ],
+      "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc",
+      "url": "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl",
+      "version": "2.14.4"
+    },
+    "pydantic-core": {
+      "license": "MIT",
+      "requires_dist": [
+        "typing-extensions>=4.16.0"
+      ],
+      "sha256": "470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d",
+      "url": "https://files.pythonhosted.org/packages/be/5b/897bf2e3cc5f65dc01507d90323c13cab659c0432cc3c70b353e5be40f2f/pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "version": "2.50.5"
+    },
+    "pygments": {
+      "license": "BSD-2-Clause",
+      "requires_dist": [
+        "colorama>=0.4.6; extra == 'windows-terminal'"
+      ],
+      "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+      "url": "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl",
+      "version": "2.21.0"
+    },
+    "pytest": {
+      "license": "MIT",
+      "requires_dist": [
+        "argcomplete; extra == \"dev\"",
+        "asynctest; python_version < \"3.11\" and extra == \"dev\"",
+        "attrs>=23.1; extra == \"dev\"",
+        "colorama>=0.4; sys_platform == \"win32\"",
+        "coverage>=7.5; extra == \"dev\"",
+        "exceptiongroup>=1; python_version < \"3.11\"",
+        "hypothesis>=6.75; extra == \"dev\"",
+        "iniconfig>=2",
+        "mock; extra == \"dev\"",
+        "numpy>=1.26; extra == \"dev\"",
+        "packaging>=24",
+        "pexpect>=4.9; extra == \"dev\"",
+        "pluggy<2,>=1.6",
+        "pygments>=2.15",
+        "pytest-xdist>=3.5; extra == \"dev\"",
+        "pyyaml; extra == \"dev\"",
+        "requests; extra == \"dev\"",
+        "setuptools; extra == \"dev\"",
+        "tomli>=2; python_version < \"3.11\"",
+        "xmlschema; extra == \"dev\""
+      ],
+      "sha256": "07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588",
+      "url": "https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl",
+      "version": "9.2.0"
+    },
+    "pytest-cov": {
+      "license": "MIT",
+      "requires_dist": [
+        "coverage[toml]>=7.10.6",
+        "pluggy>=1.2",
+        "process-tests; extra == 'testing'",
+        "pytest-xdist; extra == 'testing'",
+        "pytest>=7",
+        "virtualenv; extra == 'testing'"
+      ],
+      "sha256": "a0461110b7865f9a271aa1b51e516c9a95de9d696734a2f71e3e78f46e1d4678",
+      "url": "https://files.pythonhosted.org/packages/9d/7a/d968e294073affff457b041c2be9868a40c1c71f4a35fcc1e45e5493067b/pytest_cov-7.1.0-py3-none-any.whl",
+      "version": "7.1.0"
+    },
+    "python-dateutil": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "tzdata"
+      ],
+      "sha256": "a5e246f79eb80475e691bf93862cead98decd8a498cf53ba0516fcdc0f50dc1c",
+      "url": "https://files.pythonhosted.org/packages/2f/a9/52b89563d154433d79b51ed1eb4842bf7334cb2696891a7fe135618853d7/python_dateutil-4.0.0-py3-none-any.whl",
+      "version": "4.0.0"
+    },
+    "python-dotenv": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "click>=5.0; extra == \"cli\""
+      ],
+      "sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc",
+      "url": "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl",
+      "version": "1.2.4"
+    },
+    "pytokens": {
+      "license": "MIT",
+      "requires_dist": [
+        "black; extra == \"dev\"",
+        "build; extra == \"dev\"",
+        "mypy; extra == \"dev\"",
+        "pytest-cov; extra == \"dev\"",
+        "pytest; extra == \"dev\"",
+        "setuptools; extra == \"dev\"",
+        "tox; extra == \"dev\"",
+        "twine; extra == \"dev\"",
+        "wheel; extra == \"dev\""
+      ],
+      "sha256": "24afde1f53d95348b5a0eb19488661147285ca4dd7ed752bbc3e1c6242a304d1",
+      "url": "https://files.pythonhosted.org/packages/bf/3c/2d5297d82286f6f3d92770289fd439956b201c0a4fc7e72efb9b2293758e/pytokens-0.4.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "0.4.1"
+    },
+    "pyyaml": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0",
+      "url": "https://files.pythonhosted.org/packages/94/80/1d27f7084b983b7cfd1fb35e65a38276d9eddfdcdabc0922bb26cf9521bc/pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "6.0.4"
+    },
+    "redis": {
+      "license": "MIT",
+      "requires_dist": [
+        "async-timeout>=4.0.3; python_full_version < '3.11.3'",
+        "cryptography>=41.0.0; extra == 'ocsp'",
+        "hiredis>=3.2.0; extra == 'hiredis'",
+        "opentelemetry-api>=1.39.1; extra == 'otel'",
+        "opentelemetry-exporter-otlp-proto-http>=1.39.1; extra == 'otel'",
+        "opentelemetry-sdk>=1.39.1; extra == 'otel'",
+        "pybreaker>=1.4.0; extra == 'circuit-breaker'",
+        "pyjwt>=2.15.1; extra == 'jwt'",
+        "pyopenssl>=23.2.0; extra == 'ocsp'",
+        "requests>=2.31.0; extra == 'ocsp'",
+        "xxhash~=3.6.0; extra == 'xxhash'"
+      ],
+      "sha256": "4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7",
+      "url": "https://files.pythonhosted.org/packages/ea/8f/98458650cca985032598a59caca0641e7889cf4d536dc12dc032bef7df47/redis-8.2.0-py3-none-any.whl",
+      "version": "8.2.0"
+    },
+    "referencing": {
+      "license": "MIT",
+      "requires_dist": [
+        "attrs>=22.2.0",
+        "rpds-py>=0.7.0",
+        "typing-extensions>=4.4.0; python_version < '3.13'"
+      ],
+      "sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231",
+      "url": "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl",
+      "version": "0.37.0"
+    },
+    "rpds-py": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab",
+      "url": "https://files.pythonhosted.org/packages/1d/6d/b26eb1e75395925b3a142ed351cbed2ec8212f5c9d937aee3df32c701baa/rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "version": "2026.9.1"
+    },
+    "rq": {
+      "license": "BSD-2-Clause",
+      "requires_dist": [
+        "click>=5",
+        "croniter",
+        "redis!=6,>=3.5"
+      ],
+      "sha256": "1f072e0ff79771f3d3a810170df4c4836dca9ce9f31330a9fc25e25277620ec8",
+      "url": "https://files.pythonhosted.org/packages/c5/d3/f8c59750a1c98f99d225954eb2c3dd89f2d66b666c448b4b0dff79ab29ed/rq-2.10.0-py3-none-any.whl",
+      "version": "2.10.0"
+    },
+    "ruff": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "bab0905d2f29e0d9fbc3c373ed23db0095edaa3f71f1f4f519ec15134d9e85c8",
+      "url": "https://files.pythonhosted.org/packages/b2/97/f63084cf55444fc110e8cb985ebfcc592af47f597d44453d778cb81bc156/ruff-0.15.21-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "version": "0.15.21"
+    },
+    "setuptools": {
+      "license": "MIT",
+      "requires_dist": [
+        "build[virtualenv]>=1.0.3; extra == \"test\"",
+        "filelock>=3.4.0; extra == \"test\"",
+        "furo; extra == \"doc\"",
+        "importlib_metadata>=6; python_version < \"3.10\" and extra == \"core\"",
+        "importlib_metadata>=7.0.2; python_version < \"3.10\" and extra == \"type\"",
+        "ini2toml[lite]>=0.14; extra == \"test\"",
+        "jaraco.develop>=7.21; (python_version >= \"3.9\" and sys_platform != \"cygwin\") and extra == \"test\"",
+        "jaraco.develop>=7.21; sys_platform != \"cygwin\" and extra == \"type\"",
+        "jaraco.envs>=2.2; extra == \"test\"",
+        "jaraco.functools>=4; extra == \"core\"",
+        "jaraco.packaging>=9.3; extra == \"doc\"",
+        "jaraco.path>=3.7.2; extra == \"test\"",
+        "jaraco.test>=5.5; extra == \"test\"",
+        "jaraco.text>=3.7; extra == \"core\"",
+        "jaraco.tidelift>=1.4; extra == \"doc\"",
+        "more_itertools; extra == \"core\"",
+        "more_itertools>=8.8; extra == \"core\"",
+        "mypy==1.18.*; extra == \"type\"",
+        "packaging>=26.3; extra == \"core\"",
+        "packaging>=26.3; extra == \"test\"",
+        "pip>=19.1; extra == \"test\"",
+        "pygments-github-lexers==0.0.5; extra == \"doc\"",
+        "pyproject-hooks!=1.1; extra == \"doc\"",
+        "pyproject-hooks!=1.1; extra == \"test\"",
+        "pytest!=8.1.*,>=6; extra == \"test\"",
+        "pytest-checkdocs>=2.14; extra == \"check\"",
+        "pytest-cov; extra == \"cover\"",
+        "pytest-enabler>=3.4; extra == \"enabler\"",
+        "pytest-home>=0.5; extra == \"test\"",
+        "pytest-mypy>=1.0.1; platform_python_implementation != \"PyPy\" and extra == \"type\"",
+        "pytest-perf; sys_platform != \"cygwin\" and extra == \"test\"",
+        "pytest-ruff>=0.2.1; sys_platform != \"cygwin\" and extra == \"check\"",
+        "pytest-subprocess; extra == \"test\"",
+        "pytest-timeout; extra == \"test\"",
+        "pytest-xdist>=3; extra == \"test\"",
+        "rst.linker>=1.9; extra == \"doc\"",
+        "ruff>=0.13.0; sys_platform != \"cygwin\" and extra == \"check\"",
+        "sphinx-favicon; extra == \"doc\"",
+        "sphinx-inline-tabs; extra == \"doc\"",
+        "sphinx-lint; extra == \"doc\"",
+        "sphinx-notfound-page<2,>=1; extra == \"doc\"",
+        "sphinx-reredirects; extra == \"doc\"",
+        "sphinx>=3.5; extra == \"doc\"",
+        "sphinxcontrib-towncrier; extra == \"doc\"",
+        "tomli-w>=1.0.0; extra == \"test\"",
+        "tomli>=2.0.1; python_version < \"3.11\" and extra == \"core\"",
+        "towncrier<24.7; extra == \"doc\"",
+        "virtualenv>=13.0.0; extra == \"test\"",
+        "wheel>=0.43.0; extra == \"core\"",
+        "wheel>=0.44.0; extra == \"test\""
+      ],
+      "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+      "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl",
+      "version": "84.2.1"
+    },
+    "shfmt-py": {
+      "license": "MIT AND BSD-3-Clause",
+      "requires_dist": [
+        "pytest>=7; extra == \"test\"",
+        "setuptools>=70.1; extra == \"test\""
+      ],
+      "sha256": "030c3cb46b7ed3a03245b926d39b1bd481ae47e88596619c60708c0cf4fdcda8",
+      "url": "https://files.pythonhosted.org/packages/71/b6/8ecf663425172f937011719209fa91416e9d7a3c3fa05698e8e39a83f42b/shfmt_py-4.3.0-py2.py3-none-manylinux2014_x86_64.whl",
+      "version": "4.3.0"
+    },
+    "snakefmt": {
+      "license": "MIT",
+      "requires_dist": [
+        "black<27,>=26.3.1",
+        "click<9,>=8.2.0",
+        "shfmt-py<5.0.0,>=4.0.0"
+      ],
+      "sha256": "0b40e563d21b09e6ea7224f260145b2f2061ace9ada2a4cbdf1deb8c8ce5592d",
+      "url": "https://files.pythonhosted.org/packages/c3/5b/befabe163eb6b25b08f5e667c011f7489d70f4b6fe50c094de53e6a5c05c/snakefmt-2.1.0-py3-none-any.whl",
+      "version": "2.1.0"
+    },
+    "sniffio": {
+      "license": "MIT OR Apache-2.0",
+      "requires_dist": [],
+      "sha256": "2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2",
+      "url": "https://files.pythonhosted.org/packages/e9/44/75a9c9421471a6c4805dbf2356f7c181a29c1879239abab1ea2cc8f38b40/sniffio-1.3.1-py3-none-any.whl",
+      "version": "1.3.1"
+    },
+    "sortedcontainers": {
+      "license": "Apache-2.0",
+      "requires_dist": [],
+      "sha256": "a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0",
+      "url": "https://files.pythonhosted.org/packages/32/46/9cb0e58b2deb7f82b84065f37f3bffeb12413f947f9388e4cac22c4621ce/sortedcontainers-2.4.0-py2.py3-none-any.whl",
+      "version": "2.4.0"
+    },
+    "sqlalchemy": {
+      "license": "MIT",
+      "requires_dist": [
+        "aiomysql; extra == \"aiomysql\"",
+        "aioodbc; extra == \"aioodbc\"",
+        "aiosqlite; extra == \"aiosqlite\"",
+        "asyncmy>=0.2.12; extra == \"asyncmy\"",
+        "asyncpg; extra == \"postgresql-asyncpg\"",
+        "cx_oracle>=8; extra == \"oracle-cxoracle\"",
+        "cymysql; extra == \"cymysql\"",
+        "greenlet>=1; extra == \"asyncio\"",
+        "mariadb!=1.1.10,!=1.1.2,!=1.1.5,>=1.0.1; extra == \"mariadb-connector\"",
+        "mssql-python>=1.9.0; extra == \"mssql-python\"",
+        "mypy>=2.4; extra == \"mypy\"",
+        "mysql-connector-python; extra == \"mysql-connector\"",
+        "mysqlclient>=1.4.0; extra == \"mysql\"",
+        "oracledb>=2.0.1; extra == \"oracle\"",
+        "oracledb>=2.0.1; extra == \"oracle-oracledb\"",
+        "pg8000>=1.29.3; extra == \"postgresql-pg8000\"",
+        "psycopg!=3.1.15,>=3.0.7; extra == \"postgresql\"",
+        "psycopg!=3.1.15,>=3.0.7; extra == \"postgresql-psycopg\"",
+        "psycopg2-binary; extra == \"postgresql-psycopg2binary\"",
+        "psycopg2cffi; extra == \"postgresql-psycopg2cffi\"",
+        "psycopg[binary]!=3.1.15,>=3.0.7; extra == \"postgresql-psycopgbinary\"",
+        "pymssql; extra == \"mssql-pymssql\"",
+        "pymysql; extra == \"pymysql\"",
+        "pyodbc; extra == \"mssql\"",
+        "pyodbc; extra == \"mssql-pyodbc\"",
+        "sqlalchemy[asyncio]; extra == \"aiomysql\"",
+        "sqlalchemy[asyncio]; extra == \"aioodbc\"",
+        "sqlalchemy[asyncio]; extra == \"aiosqlite\"",
+        "sqlalchemy[asyncio]; extra == \"asyncmy\"",
+        "sqlalchemy[asyncio]; extra == \"postgresql-asyncpg\"",
+        "sqlcipher3_binary; extra == \"sqlcipher\"",
+        "types-greenlet>=2; extra == \"mypy\"",
+        "typing-extensions>=4.6.0"
+      ],
+      "sha256": "e2a8b2602a100a9c57ce82e9f346360f26348f4da1ec288f7c72b1b08c4e3ca0",
+      "url": "https://files.pythonhosted.org/packages/50/1a/5f305bd94576eefcfaafbe584cb408291170338c6fa480e9e45590e21b26/sqlalchemy-2.1.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "2.1.10"
+    },
+    "starlette": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "anyio<5,>=4.0.0",
+        "httpx2>=2.0.0; extra == 'full'",
+        "httpx<0.29.0,>=0.27.0; extra == 'full'",
+        "itsdangerous; extra == 'full'",
+        "jinja2; extra == 'full'",
+        "opentelemetry-api; extra == 'full'",
+        "python-multipart>=0.0.18; extra == 'full'",
+        "pyyaml; extra == 'full'",
+        "typing-extensions>=4.10.0; python_version < '3.13'"
+      ],
+      "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
+      "url": "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl",
+      "version": "1.10.0"
+    },
+    "truststore": {
+      "license": "MIT",
+      "requires_dist": [],
+      "sha256": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c",
+      "url": "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl",
+      "version": "0.10.5"
+    },
+    "typing-extensions": {
+      "license": "PSF-2.0",
+      "requires_dist": [],
+      "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+      "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+      "version": "4.16.0"
+    },
+    "typing-inspection": {
+      "license": "MIT",
+      "requires_dist": [
+        "typing-extensions>=4.15.0"
+      ],
+      "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+      "url": "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl",
+      "version": "0.4.5"
+    },
+    "tzdata": {
+      "license": "Apache-2.0",
+      "requires_dist": [],
+      "sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+      "url": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl",
+      "version": "2026.6"
+    },
+    "uvicorn": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [
+        "click>=7.0",
+        "h11>=0.8",
+        "httptools>=0.8.0; extra == 'standard'",
+        "python-dotenv>=0.13; extra == 'standard'",
+        "pyyaml>=5.1; extra == 'standard'",
+        "uvloop>=0.15.1; (sys_platform != 'win32' and (sys_platform != 'cygwin' and platform_python_implementation != 'PyPy')) and extra == 'standard'",
+        "watchfiles>=0.20; extra == 'standard'",
+        "websockets>=13.0; extra == 'standard'"
+      ],
+      "sha256": "978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d",
+      "url": "https://files.pythonhosted.org/packages/89/03/e02c59c64b5e225d7a277e10586ac3e60ddb3c9ee839ce201313520d914a/uvicorn-0.56.0-py3-none-any.whl",
+      "version": "0.56.0"
+    },
+    "uvloop": {
+      "license": "MIT OR Apache-2.0",
+      "license_source": "https://github.com/MagicStack/uvloop/tree/v0.24.0",
+      "requires_dist": [
+        "Cython~=3.1; extra == \"dev\"",
+        "Sphinx~=4.1.2; extra == \"docs\"",
+        "aiohttp>=3.10.5; extra == \"test\"",
+        "flake8~=6.1; extra == \"test\"",
+        "mypy>=0.800; extra == \"test\"",
+        "packaging>=20; extra == \"dev\"",
+        "psutil; extra == \"test\"",
+        "pyOpenSSL~=26.4.0; extra == \"test\"",
+        "pycodestyle~=2.11.0; extra == \"test\"",
+        "setuptools>=60; extra == \"dev\"",
+        "sphinx_rtd_theme~=0.5.2; extra == \"docs\"",
+        "sphinxcontrib-asyncio~=0.3.0; extra == \"docs\""
+      ],
+      "sha256": "d4b46b9b381bdab5fcd12b0757a96333c8c89b5ea97613a73b71f9ffef8d9956",
+      "url": "https://files.pythonhosted.org/packages/73/a6/9095927cadc099ad7d101027e3a0a02e919d5c6a51ded17a8df5f857c828/uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "version": "0.24.0"
+    },
+    "watchfiles": {
+      "license": "MIT",
+      "requires_dist": [
+        "anyio>=3.0.0"
+      ],
+      "sha256": "b5768b49e426fd5b550b012c866db347cdf15c398ef98dc557b6e6b72fa74cd1",
+      "url": "https://files.pythonhosted.org/packages/8a/cf/e3ad894ed5909a7c44b0707e89bc25d19a3d78b3a7aec846119443b6ae56/watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "version": "1.3.0"
+    },
+    "websockets": {
+      "license": "BSD-3-Clause",
+      "requires_dist": [],
+      "sha256": "9ae1429ee9e52b139167ed0169757806a27ed7307e942e8c62037a9184e9843b",
+      "url": "https://files.pythonhosted.org/packages/cb/18/6229d6583031ca81d092a0cd887a13a57b402fb555acc323d39b45967eb7/websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl",
+      "version": "17.4"
+    }
+  }
+}
