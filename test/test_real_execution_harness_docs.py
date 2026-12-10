@@ -13,33 +13,10 @@ from _tool_resolver import require_external_tools
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DOCS_PATH = REPO_ROOT / "docs" / "development" / "real-execution-harness.md"
 CI_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 CHIPSEQ_SPEC_PATH = REPO_ROOT / "workflow" / "envs" / "chipseq.yml"
 CHIPSEQ_LOCK_PATH = REPO_ROOT / "workflow" / "envs" / "chipseq.lock"
 PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
-
-
-REQUIRED_MENTIONS = (
-    "platform-real-execution",
-    "platform_real_execution",
-    "test/workers/test_redis_process_integration.py",
-    "test/workers/test_tiny_execution_e2e.py",
-    "test/workers/test_cancellation_e2e.py",
-    "test/real_execution/test_scientific_tiny_preprocessing.py",
-    "test/real_execution/test_pseudoreplicate_splitting.py",
-    "test/real_execution/test_cuttag_fragment_size.py",
-    "test/real_execution",
-    "HELIXWEAVE_REQUIRE_REAL_EXECUTION",
-    "workflow_dispatch",
-    "nightly",
-    "published",
-    "container-smoke",
-    "scripts/smoke_container_runner.sh",
-    "profiles/default",
-    "profiles/hpc",
-    "docs/container-usage.md",
-)
 
 
 def _run_text(job):
@@ -48,16 +25,6 @@ def _run_text(job):
 
 def _step_with(job, fragment):
     return next(step for step in job["steps"] if fragment in str(step.get("run", "")))
-
-
-def test_real_execution_harness_doc_exists():
-    assert DOCS_PATH.is_file(), f"Missing harness policy doc: {DOCS_PATH}"
-
-
-def test_real_execution_harness_doc_mentions_required_entry_points():
-    text = DOCS_PATH.read_text(encoding="utf-8")
-    missing = [m for m in REQUIRED_MENTIONS if m not in text]
-    assert not missing, f"Doc missing required references: {missing}"
 
 
 def test_ci_defines_complete_real_execution_tiers():

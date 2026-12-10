@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/check-viewer-isolation.mjs",
+    "notices:update": "vite build --mode update-notices",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest",

@@ -66,7 +66,13 @@ SOURCE_OWNED_EXECUTION_CONTRACTS = (
 def test_wheel_ships_exact_pinned_nfcore_contracts(tmp_path: Path) -> None:
     build_root = tmp_path / "source"
     build_root.mkdir()
-    for filename in ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
+    for filename in (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "MANIFEST.in",
+    ):
         shutil.copy2(REPO_ROOT / filename, build_root / filename)
     shutil.copytree(
         REPO_ROOT / "src",

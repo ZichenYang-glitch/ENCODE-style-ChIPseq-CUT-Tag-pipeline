@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 
 from encode_pipeline.api.main import create_app
-from encode_pipeline.deployment.frontend import ManifestStaticApplication
+from encode_pipeline.frontend_assets.asgi import ManifestStaticApplication
 from encode_pipeline.frontend_assets import load_packaged_frontend_assets
 from encode_pipeline.services.authentication_service import (
     AccountAdministrationService,

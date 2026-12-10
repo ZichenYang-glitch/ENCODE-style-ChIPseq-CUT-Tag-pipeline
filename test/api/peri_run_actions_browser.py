@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 import uvicorn
 
-from encode_pipeline.deployment.frontend import ManifestStaticApplication
+from encode_pipeline.frontend_assets.asgi import ManifestStaticApplication
 from encode_pipeline.frontend_assets import (
     VerifiedFrontendAssets,
     parse_manifest_bytes,
@@ -100,7 +100,13 @@ def _build_wheel_assets(repo_root, tmp_path) -> VerifiedFrontendAssets:
     source = tmp_path / "source"
     source.mkdir()
     root = Path(repo_root)
-    for name in ("pyproject.toml", "MANIFEST.in", "README.md", "LICENSE"):
+    for name in (
+        "pyproject.toml",
+        "MANIFEST.in",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+    ):
         shutil.copy2(root / name, source / name)
     for name in ("src", "workflow/envs"):
         shutil.copytree(

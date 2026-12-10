@@ -16,12 +16,12 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
 
-from encode_pipeline.deployment.canonical import (
+from encode_pipeline.canonical import (
     canonical_identity,
     canonical_json_bytes,
     without_key,
 )
-from encode_pipeline.deployment.errors import DeploymentError, fail
+from encode_pipeline.release_errors import DeploymentError, fail
 
 
 FRONTEND_ASSET_MANIFEST_SCHEMA = "helixweave-frontend-assets-v1"

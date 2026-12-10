@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy.engine import URL
 
 from encode_pipeline.api.main import create_app
-from encode_pipeline.deployment.frontend import ManifestStaticApplication
+from encode_pipeline.frontend_assets.asgi import ManifestStaticApplication
 from encode_pipeline.frontend_assets import verify_frontend_api_contract
 from encode_pipeline.services.authentication_service import AccountAdministrationService
 from encode_pipeline.services.data_registry import DataRegistryService

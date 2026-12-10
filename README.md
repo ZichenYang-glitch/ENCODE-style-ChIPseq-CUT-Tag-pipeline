@@ -124,28 +124,21 @@ or `docker compose down`; named volumes retain the database and workspaces.
 
 ### Source-checkout trial
 
-Use the [local trial checklist](docs/local-trial-checklist.md) for the supported
-fresh-install path, database upgrade check, runtime doctor, both workflow
-availability states, deterministic ENCODE demo, and browser evidence. Detailed
-ports, storage, process ownership, and cleanup behavior live in the
-[local runtime guide](docs/development/local-platform-runtime.md).
+Install the wheel with its API dependencies to use `helixweave` or
+`python -m encode_pipeline`. A UI wheel also carries the verified frontend
+assets. The sdist includes the ENCODE workflow, profiles and scripts.
+Scientific environments, reference data, indexes, Nextflow, the JDK and
+OCI images are separate operator inputs.
 
-The verified wheel exposes `helixweave --help` and the equivalent
-`python -m encode_pipeline --help`. It includes deployment operator resources and, for a UI release, the
-verified frontend assets. The sdist includes the exact
-release-owned ENCODE workflow/profile/script source closure used by the
-offline bundle producer. Scientific environments, reference data, indexes,
-Nextflow/JDK, and OCI images remain explicit operator inputs; neither artifact
-downloads them or requires a Git checkout.
+<!-- lab-distribution -->
+The lab distribution adds the offline bundle producer and Linux host operator.
+Run `helixweave bundle --help` for the producer commands. The
+[local trial checklist](docs/local-trial-checklist.md) covers the historical
+systemd release. The [local runtime guide](docs/development/local-platform-runtime.md)
+describes host prerequisites and cleanup.
+<!-- /lab-distribution -->
 
-Use `helixweave bundle --help` to discover the public offline producer for
-platform, ENCODE runtime, and Bulk RNA-seq runtime deployment transports. The
-[local runtime guide](docs/development/local-platform-runtime.md) documents the
-required release artifacts and operator-prepared caches. Deployment bundles
-are local operator transports, not additional GitHub Release assets.
-
-After completing the checklist prerequisites, the maintained launcher checks
-the product environment and starts the deterministic input-to-results demo:
+From a prepared checkout, check the environment and start the input-to-results demo:
 
 ```bash
 helixweave --doctor
@@ -221,7 +214,7 @@ and in the [environment guide](docs/environments.md).
 Bulk RNA-seq authoring and validation do not require local execution assets.
 Execution remains unavailable until an operator admits the complete pinned
 runtime, reference/index closure, and managed Docker endpoint described in the
-[local runtime guide](docs/development/local-platform-runtime.md). The
+[Bulk RNA-seq runtime contract](docs/architecture/bulk-rnaseq-adapter-decision.md). The
 controlled tiny acceptance fixture proves execution and result contracts, not
 biological validity or production-scale performance.
 
@@ -269,10 +262,10 @@ python3 -I -S scripts/checkout_bootstrap.py --repository-root . \
 npm --prefix frontend test -- --run
 ```
 
-The [development harness](docs/development/harness.md) defines PR-fast,
-full-main, real-execution, frontend, browser, lint, and lock layers. Current
-measured test and coverage facts have one authoritative home in the
-[quality baseline](docs/development/coverage-policy.md).
+The [CI workflow](.github/workflows/ci.yml) defines the Python shards,
+coverage thresholds, frontend, browser and real-execution checks. Follow the
+[public export guide](docs/release-checks/public-export.md) to build and audit
+a candidate from a specific commit.
 
 ## Current limits
 

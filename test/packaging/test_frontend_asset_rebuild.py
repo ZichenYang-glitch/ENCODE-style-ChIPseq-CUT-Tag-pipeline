@@ -39,7 +39,13 @@ _PACKAGE_JSON = b'{"name":"helixweave-frontend","version":"0.4.1"}\n'
 def _checkout(tmp_path: Path) -> Path:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    for name in ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
+    for name in (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "MANIFEST.in",
+    ):
         shutil.copy2(REPOSITORY_ROOT / name, checkout / name)
     shutil.copytree(
         REPOSITORY_ROOT / "src",

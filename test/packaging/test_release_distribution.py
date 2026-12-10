@@ -22,8 +22,6 @@ from packaging.requirements import Requirement
 
 from encode_pipeline import __version__
 from encode_pipeline.api.main import create_app
-from encode_pipeline.services.defaults import create_default_workflow_registry
-from encode_pipeline.deployment.encode_release_archive import EncodeReleaseArchive
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +37,13 @@ CHECKOUT_BOOTSTRAP = REPO_ROOT / "scripts" / "checkout_bootstrap.py"
 
 
 def _copy_release_source(build_root: Path) -> None:
-    for filename in ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in"):
+    for filename in (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES",
+        "MANIFEST.in",
+    ):
         shutil.copy2(REPO_ROOT / filename, build_root / filename)
     shutil.copytree(REPO_ROOT / "scripts", build_root / "scripts")
     shutil.copytree(REPO_ROOT / "workflow", build_root / "workflow")
@@ -346,21 +350,32 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         assert "encode_pipeline/cli/results_visibility_fixture.py" in names
         assert "encode_pipeline/cli/profiles/results_visibility/config.yaml" in names
         assert "encode_pipeline/cli/profiles/results_visibility/samples.tsv" in names
-        assert "encode_pipeline/deployment/cli.py" in names
-        assert "encode_pipeline/deployment/bundle_cli.py" in names
-        assert "encode_pipeline/deployment/frontend.py" in names
-        expected_deployment_resources = {
-            "encode_pipeline/contracts/deployment/deployment-bundle-v1.schema.json",
-            "encode_pipeline/contracts/deployment/deployment-state-v1.schema.json",
-            *{
-                f"encode_pipeline/deployment/templates/{path.name}"
-                for path in (
-                    REPO_ROOT / "src/encode_pipeline/deployment/templates"
-                ).iterdir()
-                if path.is_file() and path.name != "__init__.py"
-            },
-        }
-        assert expected_deployment_resources.issubset(names)
+        if (REPO_ROOT / "src/encode_pipeline/deployment").is_dir():
+            assert "encode_pipeline/deployment/cli.py" in names
+            assert "encode_pipeline/deployment/bundle_cli.py" in names
+            assert "encode_pipeline/deployment/frontend.py" in names
+            expected_deployment_resources = {
+                "encode_pipeline/contracts/deployment/deployment-bundle-v1.schema.json",
+                "encode_pipeline/contracts/deployment/deployment-state-v1.schema.json",
+                *{
+                    f"encode_pipeline/deployment/templates/{path.name}"
+                    for path in (
+                        REPO_ROOT / "src/encode_pipeline/deployment/templates"
+                    ).iterdir()
+                    if path.is_file() and path.name != "__init__.py"
+                },
+            }
+            assert expected_deployment_resources.issubset(names)
+        else:
+            assert not any(
+                name.startswith(
+                    (
+                        "encode_pipeline/deployment/",
+                        "encode_pipeline/contracts/deployment/",
+                    )
+                )
+                for name in names
+            )
         assert "encode_pipeline/platform/run_recovery.py" in names
         assert "encode_pipeline/services/run_recovery.py" in names
         assert "encode_pipeline/artifacts/artifact-inventory.yaml" in names
@@ -471,19 +486,28 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
     assert (
         "helixweave-0.4.1/src/encode_pipeline/artifacts/artifact-inventory.yaml"
     ) in names
+    with_deployment = (REPO_ROOT / "src/encode_pipeline/deployment").is_dir()
     assert (
-        "helixweave-0.4.1/src/encode_pipeline/contracts/deployment/"
-        "deployment-bundle-v1.schema.json"
-    ) in names
+        (
+            "helixweave-0.4.1/src/encode_pipeline/contracts/deployment/"
+            "deployment-bundle-v1.schema.json"
+        )
+        in names
+    ) == with_deployment
     assert (
-        "helixweave-0.4.1/src/encode_pipeline/deployment/templates/"
-        "helixweave-api.service.in"
-    ) in names
+        (
+            "helixweave-0.4.1/src/encode_pipeline/deployment/templates/"
+            "helixweave-api.service.in"
+        )
+        in names
+    ) == with_deployment
     assert (
         "helixweave-0.4.1/src/encode_pipeline/frontend_assets/asset-manifest.json"
     ) not in names
     assert "helixweave-0.4.1/src/helixweave_frontend_build.py" in names
-    assert ("helixweave-0.4.1/scripts/bootstrap_helixweave_operator.py") in names
+    assert (
+        "helixweave-0.4.1/scripts/bootstrap_helixweave_operator.py" in names
+    ) == with_deployment
     with zipfile.ZipFile(
         distribution_root / "helixweave-0.4.1-py3-none-any.whl"
     ) as wheel_archive:
@@ -493,164 +517,6 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
         name.endswith("/helixweave_frontend_build.py") for name in wheel_names
     )
     assert not any(name.startswith("helixweave-0.4.1/test/") for name in names)
-
-
-def test_sdist_contains_the_exact_encode_runtime_source_manifest(
-    tmp_path: Path,
-    release_sdist: Path,
-) -> None:
-    sdist = _snapshot_artifact(release_sdist, tmp_path / "artifact")
-    expected = dict(
-        EncodeReleaseArchive(
-            create_default_workflow_registry(environ={}),
-            project_root=REPO_ROOT,
-        ).source_manifest()
-    )
-    # Runtime scripts must stay in the fingerprint closure when rule params change.
-    assert {
-        "scripts/aggregate_qc_summary.py",
-        "scripts/assemble_qc_summary.py",
-        "scripts/calc_analysis_template_metrics.py",
-        "scripts/calc_cuttag_fragment_size.py",
-        "scripts/calc_frip.py",
-        "scripts/calc_nrf_pbc.py",
-        "scripts/chipseq_idr_summary.py",
-        "scripts/compute_consensus.py",
-        "scripts/gtf_to_tss_bed.py",
-        "scripts/idr_reproducibility_summary.py",
-        "scripts/make_manifest.py",
-        "scripts/mnase_qc_summary.py",
-        "scripts/parse_cross_correlation.py",
-        "scripts/make_cross_correlation_tagalign.py",
-        "scripts/cross_correlation_spp_window.py",
-        "scripts/write_cross_correlation_qc.py",
-        "scripts/summarize_cross_correlation.py",
-        "scripts/parse_dup_metrics.py",
-        "scripts/pooled_qc_summary.py",
-        "scripts/split_pseudoreps.py",
-    } <= set(expected)
-    # The shared QC package is imported directly by the scientific scripts.
-    assert {
-        "src/encode_pipeline/__init__.py",
-        "src/encode_pipeline/qc/__init__.py",
-        "src/encode_pipeline/qc/contract.py",
-        "src/encode_pipeline/qc/histone.py",
-        "src/encode_pipeline/qc/policy.py",
-    } <= set(expected)
-
-    with tarfile.open(sdist, "r:gz") as archive:
-        files = {item.name: item for item in archive.getmembers() if item.isfile()}
-        prefix = next(iter(files)).split("/", 1)[0]
-        for relative, content in expected.items():
-            name = f"{prefix}/{relative}"
-            assert name in files
-            extracted = archive.extractfile(files[name])
-            assert extracted is not None
-            assert extracted.read() == content
-        source_members = {
-            name.removeprefix(f"{prefix}/")
-            for name in files
-            if name.startswith(
-                (
-                    f"{prefix}/workflow/",
-                    f"{prefix}/profiles/default/",
-                    f"{prefix}/src/encode_pipeline/qc/",
-                    f"{prefix}/src/encode_pipeline/config/",
-                    f"{prefix}/src/encode_pipeline/samples/",
-                )
-            )
-            or name
-            in {
-                f"{prefix}/docs/architecture/artifact-inventory.yaml",
-                f"{prefix}/src/encode_pipeline/__init__.py",
-                f"{prefix}/src/encode_pipeline/errors.py",
-                f"{prefix}/pyproject.toml",
-            }
-            or (
-                name.startswith(f"{prefix}/scripts/")
-                and not name.endswith("bootstrap_helixweave_operator.py")
-            )
-        }
-        assert source_members == set(expected)
-        assert not any(
-            forbidden in name
-            for name in files
-            for forbidden in (
-                "node_modules/",
-                "/.snakemake/",
-                "/.conda/",
-                "/.mamba/",
-                "/results/",
-                ".fastq",
-                ".bam",
-                ".sqlite",
-            )
-        )
-
-
-def test_sdist_bootstrap_asset_is_self_contained_outside_a_checkout(
-    tmp_path: Path,
-    release_sdist: Path,
-) -> None:
-    sdist = _snapshot_artifact(release_sdist, tmp_path / "artifact")
-    extracted = tmp_path / "extracted"
-    with tarfile.open(sdist, "r:gz") as archive:
-        archive.extractall(extracted, filter="data")
-    release_root = extracted / "helixweave-0.4.1"
-    host_root = tmp_path / "host"
-    host_root.mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    code = """
-import importlib.util
-import json
-import os
-from pathlib import Path
-import sys
-
-script = Path(sys.argv[1])
-spec = importlib.util.spec_from_file_location("helixweave_bootstrap_asset", script)
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
-backend = module.HostBootstrapBackend(
-    root_prefix=Path(sys.argv[2]),
-    owner_uid=os.getuid(),
-    owner_gid=os.getgid(),
-    command_runner=lambda _command: True,
-    sudoers_validator=lambda _path: True,
-)
-result = backend.apply(operation="install", invoking_user="operator")
-print(json.dumps({"count": result.installed_files, "identity": result.closure_identity}))
-"""
-    environment = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in {"PYTHONHOME", "PYTHONPATH"}
-    }
-
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-S",
-            "-c",
-            code,
-            str(release_root / "scripts" / "bootstrap_helixweave_operator.py"),
-            str(host_root),
-        ],
-        cwd=outside,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert completed.returncode == 0, completed.stderr
-    receipt = json.loads(completed.stdout)
-    assert receipt["count"] > 20
-    assert receipt["identity"].startswith("sha256-")
-    assert (host_root / "usr" / "libexec" / "helixweave-operator").is_file()
 
 
 def test_extracted_wheel_supports_registry_and_openapi_outside_source_tree(

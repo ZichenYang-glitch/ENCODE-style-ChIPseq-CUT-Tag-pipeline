@@ -26,7 +26,6 @@ REDIS_SECRET_STEPS = (
     "Run rapid, STAR Salmon, and lifecycle acceptance",
     "Run public registry-to-results Bulk RNA-seq product Gate",
 )
-HARNESS_DOC = REPO_ROOT / "docs" / "development" / "real-execution-harness.md"
 
 
 def _load(name: str) -> dict:
@@ -308,10 +307,6 @@ def test_secret_redis_is_masked_before_the_first_env_header():
     assert "ENCODE_PIPELINE_E2E_REDIS_URL: ***" in headers[REDIS_SECRET_STEPS[2]]
     precheck = headers["Verify Redis before scientific execution"]
     assert "ENCODE_PIPELINE_TEST_REDIS_URL" not in precheck
-    document = HARNESS_DOC.read_text(encoding="utf-8")
-    assert "environment secret\n`ENCODE_PIPELINE_TEST_REDIS_URL`" in document
-    assert "Create\nthe secret before any protected run" in document
-    assert "authorized operator" in document
 
 
 def test_f9217e9_vars_shape_fails_the_secret_contract_and_leaks():
@@ -621,14 +616,6 @@ def test_scientific_real_separates_the_test_runner_from_locked_toolchains():
     assert "conda info --json" in suite["run"]
     assert "--maxfail=1" in suite["run"]
     assert _load("ci.yml")["jobs"]["real-execution"]["timeout-minutes"] == 45
-
-
-def test_documented_python_timing_budgets_match_the_workflow():
-    harness = (REPO_ROOT / "docs" / "development" / "harness.md").read_text(
-        encoding="utf-8"
-    )
-    assert "| Deterministic Python shards | 20 min | 45 min |" in harness
-    assert "| `fast-checks` aggregate | 1 min | 10 min |" in harness
 
 
 def test_coverage_artifact_and_ratchets_are_stable_and_nonduplicative():

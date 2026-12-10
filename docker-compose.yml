@@ -12,7 +12,7 @@ x-quickstart-environment: &quickstart-environment
 
 services:
   redis:
-    image: redis:7.4.9-alpine
+    image: redis:7.2.17-alpine
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data

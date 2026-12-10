@@ -12,7 +12,13 @@ import venv
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PACKAGING_FILES = ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in")
+PACKAGING_FILES = (
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES",
+    "MANIFEST.in",
+)
 CONSOLE_SCRIPTS = (
     "helixweave",
     "encode-validate",

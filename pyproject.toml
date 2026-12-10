@@ -8,7 +8,7 @@ version = "0.4.1"
 description = "HelixWeave local omics platform Python package"
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 authors = [
     { name = "Zichen Yang" },
 ]

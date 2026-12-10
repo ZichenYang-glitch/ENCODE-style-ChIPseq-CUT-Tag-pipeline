@@ -23,7 +23,11 @@ CLI_MODULES = [
     "encode_pipeline.cli.app",
     "encode_pipeline.cli.admin",
     "encode_pipeline.cli.local_platform",
-    "encode_pipeline.deployment.cli",
+    *(
+        ["encode_pipeline.deployment.cli"]
+        if (REPO_ROOT / "src/encode_pipeline/deployment").is_dir()
+        else []
+    ),
     "encode_pipeline.cli.results_visibility_fixture",
     "encode_pipeline.cli.validate",
     "encode_pipeline.cli.manifest",
@@ -51,6 +55,21 @@ def test_cli_module_does_not_import_scripts(module_name):
             assert node.module is None or not node.module.startswith("scripts"), (
                 f"{module_name} imports from {node.module}"
             )
+
+
+def test_public_command_help_with_only_core_dependencies(tmp_path):
+    probe = """
+import sys
+sys.modules.update(dict.fromkeys(('sqlalchemy', 'redis', 'encode_pipeline.deployment')))
+from encode_pipeline.cli.app import main
+for command in ([], ['validate'], ['run'], ['admin'], ['archive'], ['catalog'], ['local_platform']):
+    try:
+        status = main([*command, '--help'])
+    except SystemExit as exc:
+        status = exc.code
+    assert status == 0, (command, status)
+"""
+    subprocess.run([sys.executable, "-I", "-c", probe], cwd=tmp_path, check=True)
 
 
 def test_manifest_cli_has_no_sys_path_insert():
@@ -208,6 +227,7 @@ def test_validate_cli_emits_single_structured_log_line():
             "--config",
             str(REPO_ROOT / "config" / "config.yaml"),
         ],
+        cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
@@ -242,6 +262,7 @@ def test_manifest_cli_matches_legacy_script(tmp_path):
             str(legacy),
         ],
         check=True,
+        cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
@@ -257,6 +278,7 @@ def test_manifest_cli_matches_legacy_script(tmp_path):
             str(new_cli),
         ],
         check=True,
+        cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},

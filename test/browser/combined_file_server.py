@@ -32,7 +32,7 @@ from catalog_page_server import (  # noqa: E402
     _seed,
 )
 from encode_pipeline.api.main import create_app  # noqa: E402
-from encode_pipeline.deployment.frontend import ManifestStaticApplication  # noqa: E402
+from encode_pipeline.frontend_assets.asgi import ManifestStaticApplication  # noqa: E402
 from encode_pipeline.frontend_assets import load_packaged_frontend_assets  # noqa: E402
 from encode_pipeline.platform.adapters import WorkflowInputs  # noqa: E402
 from encode_pipeline.platform.builds import WorkflowBuildIdentity  # noqa: E402

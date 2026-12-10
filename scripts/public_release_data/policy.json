@@ -1,0 +1,196 @@
+{
+  "apptainer_runner": [
+    "Bootstrap: docker",
+    "From: condaforge/miniforge3:24.11.3-0",
+    "%files",
+    "workflow/envs/runner.lock /opt/pipeline/workflow/envs/runner.lock",
+    "%post",
+    "conda create -n chipseq-runner --file /opt/pipeline/workflow/envs/runner.lock -y",
+    "conda clean -afy",
+    "%environment",
+    "export PATH=/opt/conda/envs/chipseq-runner/bin:$PATH",
+    "%runscript",
+    "exec snakemake \"$@\""
+  ],
+  "conda_licenses": [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSD-3-Clause AND MIT AND EPL-2.0",
+    "EPL-2.0",
+    "GPL-3.0-only",
+    "GPL-3.0-only WITH GCC-exception-3.1",
+    "ISC",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LicenseRef-Public-Domain",
+    "MIT",
+    "MIT AND BSD-3-Clause",
+    "MIT AND PSF-2.0",
+    "MIT OR Apache-2.0",
+    "MPL-2.0",
+    "PSF-2.0",
+    "Python-2.0",
+    "TCL",
+    "Unlicense",
+    "X11 AND BSD-3-Clause",
+    "Zlib",
+    "blessing",
+    "bzip2-1.0.6"
+  ],
+  "forbidden": "wuepgg|epigenome\\.wustl\\.edu|\\b(?:non[- ]?commercial|research[- ](?:use[- ])?only|CC[- ]BY[- ]NC|Commons Clause|(?:GNU (?:AFFERO |LESSER )?GENERAL PUBLIC LICENSE)|(?:[LA]?GPL)(?:\\b|v?\\d))",
+  "images": {
+    "condaforge/miniforge3:24.11.3-0": "Miniforge bootstrap and base OS. Resolved application prefixes are listed separately.",
+    "nginx:1.29-alpine": "NGINX frontend service on Alpine. Base system packages retain their own terms.",
+    "node:22.23.1-bookworm-slim": "Node.js build image. Debian system packages and bundled development tools retain their own terms.",
+    "redis:7.2.17-alpine": "Redis 7.2 uses BSD-3-Clause. Alpine and other base packages retain their own terms."
+  },
+  "recipes": {
+    "Dockerfile.frontend": [
+      "FROM node:22.23.1-bookworm-slim AS build",
+      "COPY frontend/package.json frontend/package-lock.json ./",
+      "RUN npm ci",
+      "COPY frontend ./",
+      "RUN npm run build",
+      "FROM nginx:1.29-alpine",
+      "COPY containers/quickstart/nginx.conf /etc/nginx/conf.d/default.conf",
+      "COPY --from=build /app/dist /usr/share/nginx/html"
+    ],
+    "Dockerfile.quickstart": [
+      "FROM condaforge/miniforge3:24.11.3-0",
+      "COPY workflow/envs/ci-fast.lock /opt/helixweave/ci-fast.lock",
+      "RUN conda create --prefix /opt/helixweave-env --file /opt/helixweave/ci-fast.lock -y && conda clean -afy",
+      "COPY pyproject.toml README.md LICENSE THIRD_PARTY_NOTICES MANIFEST.in ./",
+      "COPY workflow/envs ./workflow/envs",
+      "COPY src ./src",
+      "RUN python -m pip install --no-cache-dir --no-deps .",
+      "COPY containers/quickstart/init.py /usr/local/bin/helixweave-quickstart-init",
+      "COPY containers/quickstart/demo.py /usr/local/bin/helixweave-quickstart-demo",
+      "RUN mkdir -p /data/tmp"
+    ],
+    "Dockerfile.runner": [
+      "FROM condaforge/miniforge3:24.11.3-0",
+      "COPY workflow/envs/runner.lock /opt/pipeline/workflow/envs/runner.lock",
+      "RUN conda create -n chipseq-runner --file /opt/pipeline/workflow/envs/runner.lock -y && conda clean -afy",
+      "COPY containers/conda-locked /opt/conda/envs/chipseq-runner/bin/conda",
+      "COPY containers/snakemake-locked /opt/conda/envs/chipseq-runner/bin/snakemake-locked",
+      "RUN chmod 0555 /opt/conda/envs/chipseq-runner/bin/conda /opt/conda/envs/chipseq-runner/bin/snakemake-locked"
+    ]
+  },
+  "references": {
+    "AGENTS.md": {
+      "lines": [
+        "`wuepgg`) or commit large compiled frontend static artifacts into Git. Lab",
+        "distributed wheels must never bundle non-commercial components (such as"
+      ],
+      "reason": "Explicit public distribution prohibition."
+    },
+    "config/hitrac_preprocess/tools.lock.json": {
+      "lines": [
+        "\"license\": \"BSD-2-Clause OR GPL-2.0-or-later\",",
+        "\"license\": \"GPL-1.0-or-later OR Artistic-1.0-Perl\",",
+        "\"license\": \"GPL-2.0-only OR FTL\",",
+        "\"license\": \"GPL-3.0-only WITH GCC-exception-3.1\",",
+        "\"license\": \"GPL-3.0-only\",",
+        "\"license\": \"GPL-3.0-or-later\",",
+        "\"license\": \"LGPL-2.1-only\",",
+        "\"license\": \"LGPL-2.1-or-later\","
+      ],
+      "reason": "License fields of separately provisioned scientific tools."
+    },
+    "docs/architecture/bulk-rnaseq-adapter-decision.md": {
+      "lines": [
+        "(runtime `21.0.7+6-LTS`, GPL-2.0 with Classpath Exception). The release",
+        "[GPLv2 license and Classpath Exception](https://github.com/corretto/corretto-21/blob/21.0.7.6.1/LICENSE)."
+      ],
+      "reason": "License of the external JVM."
+    },
+    "frontend/scripts/check-viewer-isolation.mjs": {
+      "lines": [
+        "const forbidden = /wuepgg(?:3-track)?|epigenome\\.wustl\\.edu/i;"
+      ],
+      "reason": "Viewer rejection expression."
+    },
+    "src/encode_pipeline/adapters/bulk_rnaseq/runtime_assets.py": {
+      "lines": [
+        "or jdk.get(\"license\") != \"GPL-2.0-only WITH Classpath-exception-2.0\""
+      ],
+      "reason": "Admission of an external JVM."
+    },
+    "src/encode_pipeline/adapters/encode_locks/chipseq.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    },
+    "src/encode_pipeline/adapters/encode_locks/fastqc.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    },
+    "src/encode_pipeline/adapters/encode_locks/preseq.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    },
+    "src/encode_pipeline/adapters/encode_locks/trim.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    },
+    "src/encode_pipeline/contracts/nfcore_rnaseq/runtime-identity-3.26.0.json": {
+      "lines": [
+        "\"license\": \"GPL-2.0-only WITH Classpath-exception-2.0\","
+      ],
+      "reason": "Metadata for an external JVM."
+    },
+    "src/encode_pipeline/frontend_assets/manifest.py": {
+      "lines": [
+        "_EXCLUDED_VIEWER = re.compile(rb\"wuepgg|epigenome\\.wustl\\.edu\", re.IGNORECASE)"
+      ],
+      "reason": "Viewer rejection expression."
+    },
+    "test/adapters/test_bulk_rnaseq_runtime_assets.py": {
+      "lines": [
+        "\"LICENSE\": b\"synthetic GPLv2 license\\n\",",
+        "assert jdk[\"license\"] == \"GPL-2.0-only WITH Classpath-exception-2.0\""
+      ],
+      "reason": "Synthetic external JVM fixture."
+    },
+    "test/fixtures/bulk-runtime-3.26.0-pre-m1.json": {
+      "lines": [
+        "\"license\": \"GPL-2.0-only WITH Classpath-exception-2.0\","
+      ],
+      "reason": "Legacy external JVM metadata fixture."
+    },
+    "workflow/envs/chipseq.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    },
+    "workflow/envs/fastqc.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    },
+    "workflow/envs/preseq.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    },
+    "workflow/envs/trim.lock": {
+      "lines": [
+        "https://conda.anaconda.org/conda-forge/linux-64/xz-gpl-tools-5.8.3-ha02ee65_0.conda#8f5e2c6726c1339287a3c76a2c138ac7"
+      ],
+      "reason": "Coordinate of an external scientific tool."
+    }
+  }
+}
