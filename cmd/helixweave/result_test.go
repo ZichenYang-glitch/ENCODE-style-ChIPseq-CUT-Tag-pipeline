@@ -108,6 +108,28 @@ func TestGenerationTransport(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	requireOK(t, f.svc.Publish(ctx, f.disk, pub))
+	t.Run("cancel reason boundary", func(t *testing.T) {
+		for _, tc := range []struct{ length, status int }{{500, 200}, {501, 422}} {
+			body := fmt.Sprintf(`{"expected_run_revision":%d,"reason":%q}`, f.state(t).Revision, strings.Repeat("a", tc.length))
+			if got := request("POST", "/cancel", body, ""); got.Code != tc.status {
+				t.Fatalf("%d bytes: %d %s", tc.length, got.Code, got.Body.String())
+			}
+		}
+	})
+	t.Run("sealed artifact cursor", func(t *testing.T) {
+		for _, cursor := range []string{"bad", "-1"} {
+			got := request("GET", "/artifacts?generation_id=g1&cursor="+cursor, "", "")
+			if got.Code != 422 {
+				t.Fatalf("cursor %s: %d %s", cursor, got.Code, got.Body.String())
+			}
+		}
+		got := request("GET", "/artifacts?generation_id=g1&cursor=1", "", "")
+		var page map[string]json.RawMessage
+		requireOK(t, json.Unmarshal(got.Body.Bytes(), &page))
+		if got.Code != 200 || string(page["artifacts"]) != "[]" || string(page["next_cursor"]) != "null" {
+			t.Fatal(got.Code, got.Body.String())
+		}
+	})
 	w = request("GET", "/generations/g1/handoff", "", "")
 	var handoff struct {
 		Text     string `json:"bundle_json"`

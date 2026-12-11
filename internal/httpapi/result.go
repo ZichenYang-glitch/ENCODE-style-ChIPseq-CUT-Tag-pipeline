@@ -178,6 +178,12 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		if !ok {
 			return nil, errors.New("invalid artifact inventory")
 		}
+		if op == "listRunArtifacts" {
+			entries, out["next_cursor"], e = artifactPage(r, entries)
+			if e != nil {
+				return nil, e
+			}
+		}
 		for _, raw := range entries {
 			a, ok := raw.(object)
 			if !ok {
@@ -212,7 +218,7 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 			return nil, nil
 		}
 		if art == "" {
-			out["artifacts"], out["next_cursor"] = entries, nil
+			out["artifacts"] = entries
 			return out, nil
 		}
 		return nil, fs.ErrNotExist
@@ -344,4 +350,18 @@ func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (objec
 	}
 	out["metrics"], out["matrix_columns"], out["ready_handoff"] = metrics, columns, ready
 	return out, nil
+}
+
+func artifactPage(r *http.Request, entries []any) ([]any, any, error) {
+	cursor, limit, err := pageArgs(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	start := min(cursor, int64(len(entries)))
+	end := min(start+int64(limit), int64(len(entries)))
+	var next any
+	if end < int64(len(entries)) {
+		next = strconv.FormatInt(end, 10)
+	}
+	return entries[start:end], next, nil
 }

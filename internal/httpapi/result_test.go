@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/http/httptest"
 	"slices"
 	"testing"
 
@@ -29,5 +30,22 @@ func TestQCUsesSealedMembership(t *testing.T) {
 	member["published"] = []any{"B"}
 	if _, err = projectQC(meta, samples, qc, catalog, object{}); err == nil {
 		t.Fatal("accepted inconsistent matrix header")
+	}
+}
+
+func TestArtifactPages(t *testing.T) {
+	entries := []any{"a", "b", "c"}
+	for _, tc := range []struct {
+		cursor string
+		items  []any
+		next   any
+	}{
+		{"0", entries[:2], "2"}, {"2", entries[2:], nil}, {"9223372036854775807", []any{}, nil},
+	} {
+		r := httptest.NewRequest("GET", "/artifacts?limit=2&cursor="+tc.cursor, nil)
+		got, next, err := artifactPage(r, entries)
+		if err != nil || !slices.Equal(got, tc.items) || next != tc.next {
+			t.Fatalf("cursor %s: got %v, next %v, err %v", tc.cursor, got, next, err)
+		}
 	}
 }

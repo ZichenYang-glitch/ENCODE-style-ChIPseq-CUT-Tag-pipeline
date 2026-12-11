@@ -151,7 +151,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		reason := "user_requested"
 		if v, exists := m["reason"]; exists {
 			reason = str(v)
-			if !exact(m, "reason", "expected_run_revision") || reason == "" || len(reason) > 256 {
+			if !exact(m, "reason", "expected_run_revision") || reason == "" || len(reason) > 500 {
 				return nil, invalid
 			}
 		} else if !exact(m, "expected_run_revision") {
