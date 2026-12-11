@@ -133,6 +133,11 @@ func Supervise() int {
 			}
 		}
 	}
+	// A durable drain receipt authorizes immediate resume or work GC. Release
+	// the inherited open-file-description lock before making that receipt visible.
+	if e := unix.Flock(4, unix.LOCK_UN); e != nil {
+		return 1
+	}
 	if record("exit", r) != nil {
 		return 1
 	}
