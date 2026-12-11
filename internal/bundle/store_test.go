@@ -314,7 +314,22 @@ func TestPublishRecovery(t *testing.T) {
 		t.Fatal("republished history")
 	}
 	// Simulate the complete target just before atomic CURRENT replacement.
+	if err := f.db.Write(f.control+"/published-head", strings.NewReader("g1\n"), true); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.volume.Write(f.base+"/CURRENT", strings.NewReader("g1\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.volume.Rename(f.base+"/.staging", f.base+"/held"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Publish("g1", "g2", sources(t, "g2")); err == nil {
+		t.Fatal("advanced despite unavailable rename source parent")
+	}
+	if g, err := f.current(); err != nil || g != "g1" {
+		t.Fatal(g, err)
+	}
+	if err := f.volume.Rename(f.base+"/held", f.base+"/.staging"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Publish("g1", "g2", sources(t, "g2")); err != nil {
@@ -322,5 +337,102 @@ func TestPublishRecovery(t *testing.T) {
 	}
 	if g, err := f.current(); err != nil || g != "g2" {
 		t.Fatal(g, err)
+	}
+}
+
+func TestWithdrawnHeadNeverBecomesFirstPublication(t *testing.T) {
+	f := newFixture(t)
+	f.publish(t, "g1")
+	f.publish(t, "g2")
+	if err := f.DeleteGeneration("g2", true, f.load); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range []string{"g1", "fresh"} {
+		err := f.Publish("", g, sources(t, g))
+		var gone *ErrArtifactGone
+		if !errors.As(err, &gone) || gone.Generation != "g2" || gone.Code != "GENERATION_DELETED" {
+			t.Fatalf("publish %s: %v", g, err)
+		}
+		if current, err := f.current(); err != nil || current != "" {
+			t.Fatalf("withdrawn head changed to %q: %v", current, err)
+		}
+	}
+	// Pre-receipt control directories still contain the original intents and tombstone.
+	if err := f.db.Remove(f.control+"/published-head", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Publish("", "g1", sources(t, "g1")); err == nil {
+		t.Fatal("replayed prior-format initial intent")
+	}
+	if current, err := f.current(); err != nil || current != "" {
+		t.Fatal(current, err)
+	}
+	pin, err := f.Pin("g1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pin.Close()
+}
+
+func TestRetireRecoveryRequiresQuarantineParent(t *testing.T) {
+	f := newFixture(t)
+	const key = "work-gc1"
+	source := f.base + "/cache"
+	if err := f.work.EnsureDir(source); err != nil {
+		t.Fatal(err)
+	}
+	id, err := identity(f.work, source, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []string{".target", ".isolated"} {
+		if err = f.record(key+phase, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = f.work.Remove(source, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.work.Remove(f.base, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.retire(f.work, source, key, true, false); err == nil {
+		t.Fatal("completed retirement without quarantine parent")
+	}
+	if done, err := f.recorded(key + ".done"); done || err != nil {
+		t.Fatal(done, err)
+	}
+	if err = f.work.Mkdir(f.base); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.retire(f.work, source, key, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := f.recorded(key + ".done"); !done || err != nil {
+		t.Fatal(done, err)
+	}
+}
+
+func TestPruneChecksOriginalManifestBytes(t *testing.T) {
+	f := newFixture(t)
+	f.publish(t, "g1")
+	dir := f.base + "/generations/g1/"
+	b, err := read(f.volume, dir+"manifest.json", 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An equivalent JSON document with different bytes still breaks the seal.
+	if err = f.volume.Write(dir+"manifest.json", strings.NewReader(string(b)+"\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.PruneRole("g1", "bam", []string{"bam"}, true, f.load); err == nil {
+		t.Fatal("pruned a generation with a broken manifest seal")
+	}
+	if marked, err := f.recorded(pruneKey("g1", "data/a.bam")); marked || err != nil {
+		t.Fatal(marked, err)
+	}
+	data, err := read(f.volume, dir+"data/a.bam", 100)
+	if err != nil || string(data) != "heavy g1" {
+		t.Fatal(string(data), err)
 	}
 }

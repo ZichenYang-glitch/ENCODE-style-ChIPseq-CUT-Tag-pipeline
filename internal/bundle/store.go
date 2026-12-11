@@ -34,7 +34,10 @@ func New(db, volume *safefs.Root, run string) (*Store, error) {
 }
 func (s *Store) lock() (*os.File, error) { return s.db.Lock(s.control+"/publish.lock", false, false) }
 func (s *Store) current() (string, error) {
-	data, err := read(s.volume, s.base+"/CURRENT", 130)
+	return readHead(s.volume, s.base+"/CURRENT")
+}
+func readHead(root *safefs.Root, name string) (string, error) {
+	data, err := read(root, name, 130)
 	if missing(err) {
 		return "", nil
 	}
@@ -43,7 +46,7 @@ func (s *Store) current() (string, error) {
 	}
 	g, ok := strings.CutSuffix(string(data), "\n")
 	if !ok || !identifier.MatchString(g) {
-		return "", errors.New("invalid CURRENT")
+		return "", errors.New("invalid generation pointer")
 	}
 	return g, nil
 }
@@ -65,6 +68,56 @@ func (s *Store) checkGone(g string) error {
 		if !missing(err) {
 			return err
 		}
+	}
+	return nil
+}
+
+type publishIntent struct{ Previous, Manifest string }
+
+// Earlier stores have publication intents but no control-side head receipt.
+// A missing CURRENT can be the first rename-to-pointer gap only if there
+// is no evidence of a different publication or a retired generation.
+func (s *Store) checkFirstIntent(g string) error {
+	dir, err := s.db.Directory(s.control)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, "deleted-") || strings.HasPrefix(name, "publish-") && name != "publish-"+g {
+			return errors.New("missing CURRENT with existing publication history")
+		}
+	}
+	return nil
+}
+
+// The control-side receipt is written only after CURRENT is durable.
+// An empty disk head following a committed publication cannot restart the run.
+func (s *Store) checkPublicationHeads(previous, g, current, committed string) error {
+	if current != "" {
+		if err := s.checkGone(current); err != nil {
+			return err
+		}
+	} else if committed != "" {
+		if err := s.checkGone(committed); err != nil {
+			return err
+		}
+		return errors.New("missing committed CURRENT")
+	} else if err := s.checkFirstIntent(g); err != nil {
+		return err
+	}
+	if current != previous && current != g {
+		return errors.New("CURRENT changed")
+	}
+	// After CURRENT is switched, only its own pending receipt may catch up.
+	awaitingReceipt := current == g && committed == previous
+	if committed != "" && committed != current && !awaitingReceipt {
+		return errors.New("publication heads disagree")
 	}
 	return nil
 }
@@ -91,8 +144,12 @@ func (s *Store) Publish(previous, g string, sources map[string]Source) error {
 	if err != nil {
 		return err
 	}
-	if current != previous && current != g {
-		return errors.New("CURRENT changed")
+	committed, err := readHead(s.db, s.control+"/published-head")
+	if err != nil {
+		return err
+	}
+	if err = s.checkPublicationHeads(previous, g, current, committed); err != nil {
+		return err
 	}
 	m := Manifest{"1.0", make(map[string]File, len(sources))}
 	for name, src := range sources {
@@ -106,14 +163,18 @@ func (s *Store) Publish(previous, g string, sources map[string]Source) error {
 	if err != nil {
 		return err
 	}
-	intent := struct{ Previous, Manifest string }{previous, fmt.Sprintf("%x", sha256.Sum256(expected))}
-	if err = s.record("publish-"+g, intent); err != nil {
-		return err
-	}
+	intent := publishIntent{previous, fmt.Sprintf("%x", sha256.Sum256(expected))}
 	f, err := s.volume.Directory(target)
 	switch {
 	case err == nil:
 		_ = f.Close()
+		var recorded publishIntent
+		if err = metadata(s.db, s.control+"/publish-"+g, &recorded); err != nil {
+			return err
+		}
+		if recorded != intent {
+			return errors.New("publication intent conflict")
+		}
 		b, err := read(s.volume, target+"/manifest.json", 32<<20)
 		if err != nil {
 			return err
@@ -121,7 +182,17 @@ func (s *Store) Publish(previous, g string, sources map[string]Source) error {
 		if !bytes.Equal(b, expected) {
 			return errors.New("immutable generation conflict")
 		}
+		err = errors.Join(
+			s.volume.SyncDirectory(s.base+"/.staging"),
+			s.volume.SyncDirectory(s.base+"/generations"),
+		)
+		if err != nil {
+			return err
+		}
 	case missing(err) && current != g:
+		if err = s.record("publish-"+g, intent); err != nil {
+			return err
+		}
 		// The durable intent binds retries to the same frozen bytes.
 		if err = s.volume.EnsureDir(s.base + "/.staging"); err != nil {
 			return err
@@ -160,7 +231,17 @@ func (s *Store) Publish(previous, g string, sources map[string]Source) error {
 	if check := verify(s.volume, target, s.run, g); !check.OK {
 		return errors.New("published generation verification failed")
 	}
-	return s.volume.Write(s.base+"/CURRENT", strings.NewReader(g+"\n"), true)
+	if current == g && committed == g {
+		return s.db.SyncDirectory(s.control)
+	}
+	if err = s.volume.Write(s.base+"/CURRENT", strings.NewReader(g+"\n"), true); err != nil {
+		return err
+	}
+	return s.commitHead(g)
+}
+
+func (s *Store) commitHead(g string) error {
+	return s.db.Write(s.control+"/published-head", strings.NewReader(g+"\n"), true)
 }
 
 type Pin struct {

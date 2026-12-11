@@ -12,6 +12,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// SyncDirectory makes already-observed directory entry changes durable on retry.
+func (r *Root) SyncDirectory(name string) error {
+	dir, err := r.Directory(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
+}
+
 // Mkdir creates a private directory and syncs its entry.
 func (r *Root) Mkdir(name string) error {
 	parent, leaf, err := r.parent(name)

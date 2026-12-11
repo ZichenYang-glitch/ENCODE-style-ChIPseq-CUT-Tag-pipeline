@@ -3,6 +3,7 @@ package proctree
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -62,5 +63,60 @@ func testDrain(t *testing.T, cfg Config, level string) {
 	}
 	if e := unix.Kill(pid, 0); e != unix.ESRCH {
 		t.Fatalf("child still present: %v", e)
+	}
+}
+
+func TestDrainWithOpenInput(t *testing.T) {
+	for _, test := range []struct {
+		name, command string
+		cancel        bool
+	}{{"exit", "/bin/true", false}, {"cancel", "/bin/cat", true}} {
+		t.Run(test.name, func(t *testing.T) {
+			input, writer := io.Pipe()
+			defer func() { _ = writer.Close() }()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var report IsolationReport
+			var err error
+			done := make(chan struct{})
+			cfg := Config{CgroupParent: t.TempDir(), AllowSubreaper: true}
+			go func() {
+				defer close(done)
+				report, err = Run(ctx, cfg, []string{test.command}, input, nil, nil)
+			}()
+			if test.cancel {
+				// A successful write proves forwarding has started.
+				wrote := make(chan error, 1)
+				go func() { _, e := writer.Write([]byte("ready")); wrote <- e }()
+				select {
+				case e := <-wrote:
+					if e != nil {
+						t.Fatal(e)
+					}
+				case <-done:
+					t.Fatalf("early exit: %+v %v", report, err)
+				case <-time.After(3 * time.Second):
+					t.Fatal("stdin forwarding did not start")
+				}
+				cancel()
+			}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				_ = writer.Close()
+				<-done
+				t.Fatal("caller had to close the writer to receive the receipt")
+			}
+			if report.State != "drained" || report.Residual {
+				t.Fatal(report, err)
+			}
+			if test.cancel {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+			} else if err != nil || report.ExitCode != 0 {
+				t.Fatal(report, err)
+			}
+		})
 	}
 }

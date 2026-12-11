@@ -3,6 +3,7 @@
 package proctree
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -34,8 +37,42 @@ type IsolationReport struct {
 	ExitCode int    `json:"exit_code"`
 }
 
+// streamInput turns interruption by the controller into EOF for os/exec's
+// copying goroutine, while preserving errors from the producer during execution.
+type streamInput struct {
+	source  io.ReadCloser
+	stopped atomic.Bool
+}
+
+func (in *streamInput) Read(p []byte) (int, error) {
+	n, err := in.source.Read(p)
+	if in.stopped.Load() {
+		return n, io.EOF
+	}
+	return n, err
+}
+func commandInput(src io.Reader) (io.Reader, func(), error) {
+	switch in := src.(type) {
+	case nil, *os.File, *bytes.Reader, *bytes.Buffer, *strings.Reader:
+		// Files pass directly to the child. In-memory reads never await a producer.
+		return src, func() {}, nil
+	case io.ReadCloser:
+		stream := &streamInput{source: in}
+		stop := sync.OnceFunc(func() {
+			stream.stopped.Store(true)
+			_ = in.Close()
+		})
+		return stream, stop, nil
+	default:
+		return nil, nil, errors.New("streaming stdin requires a closer that interrupts Read")
+	}
+}
+
 // Run re-execs the calling binary, whose main must dispatch __shim to Shim.
 // EOF on the control pipe (including controller death) requests drain.
+// Files are borrowed. After a successful start, Run owns streaming stdin:
+// its Close must promptly interrupt Read. In-memory byte/string readers can
+// be passed directly. A finite custom reader can be wrapped in io.NopCloser.
 func Run(ctx context.Context, cfg Config, argv []string, stdin io.Reader, stdout, stderr io.Writer) (IsolationReport, error) {
 	unknown := IsolationReport{Scope: "local_controller", State: "reconciling", Residual: true, ExitCode: -1}
 	exe, err := os.Executable()
@@ -63,16 +100,26 @@ func Run(ctx context.Context, cfg Config, argv []string, stdin io.Reader, stdout
 	args := []string{"__shim", cfg.CgroupParent, strconv.FormatBool(cfg.AllowSubreaper), cfg.Grace.String()}
 	cmd := exec.Command(exe, append(args, argv...)...)
 	cmd.ExtraFiles = []*os.File{cancel, result}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	input, stopInput, err := commandInput(stdin)
+	if err != nil {
+		return unknown, err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, stdout, stderr
 	if err = cmd.Start(); err != nil {
 		return unknown, err
 	}
 	_ = cancel.Close()
 	_ = result.Close()
-	stop := context.AfterFunc(ctx, func() { _ = notify.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		_ = notify.Close()
+		stopInput()
+	})
 	defer stop()
 	report := unknown
 	decode := json.NewDecoder(reports).Decode(&report)
+	// The receipt (or EOF if the shim failed) ends our input lifetime.
+	// Stop the producer before Wait joins the stdin copy goroutine.
+	stopInput()
 	err = errors.Join(decode, cmd.Wait(), ctx.Err())
 	if report.State != "drained" || report.Residual {
 		err = errors.Join(err, errors.New("drain unconfirmed"))

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 func TestMain(m *testing.M) {
@@ -40,5 +42,24 @@ func TestCLI(t *testing.T) {
 	dir := t.TempDir()
 	if code = run([]string{"bundle", "verify", dir, "--json"}, &out); code == 0 || !json.Valid(out.Bytes()) || strings.Contains(out.String(), dir) {
 		t.Fatal(code, out.String())
+	}
+}
+
+func TestDoctorReferenceAccess(t *testing.T) {
+	dir := t.TempDir()
+	for _, mode := range []os.FileMode{0000, 0400, 0100, 0500} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		accessible := unix.Faccessat(unix.AT_FDCWD, dir, unix.R_OK|unix.X_OK, unix.AT_EACCESS) == nil
+		var out bytes.Buffer
+		code := run([]string{"doctor", "--json", "--reference-root", dir, "--cgroup-parent", t.TempDir()}, &out)
+		var d diagnostics
+		if err := json.Unmarshal(out.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.OK != accessible || (code == 0) != accessible || (d.Volumes[safefs.Reference].Error == "") != accessible {
+			t.Fatalf("mode %o: %s", mode, out.String())
+		}
 	}
 }

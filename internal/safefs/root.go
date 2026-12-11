@@ -92,8 +92,12 @@ func Open(role Role, absolute string, opts Options) (*Root, error) {
 			err = errors.New("control directory writable by group or others")
 		}
 	}
-	if err == nil && role != Reference {
-		err = unix.Faccessat(int(dir.Fd()), ".", unix.W_OK|unix.X_OK, unix.AT_EACCESS)
+	if err == nil {
+		access := uint32(unix.W_OK | unix.X_OK)
+		if role == Reference {
+			access = unix.R_OK | unix.X_OK
+		}
+		err = unix.Faccessat(int(dir.Fd()), ".", access, unix.AT_EACCESS)
 	}
 	if err != nil {
 		_ = dir.Close()

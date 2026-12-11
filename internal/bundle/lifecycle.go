@@ -98,7 +98,7 @@ func (s *Store) record(name string, obj any) error {
 			return e
 		}
 		if bytes.Equal(old, b) {
-			return nil
+			return s.db.SyncDirectory(s.control)
 		}
 		return errors.New("lifecycle record conflict")
 	}
@@ -164,6 +164,14 @@ func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load 
 	if err != nil {
 		return err
 	}
+	var intent publishIntent
+	if err = metadata(s.db, s.control+"/publish-"+g, &intent); err != nil {
+		return err
+	}
+	hash := sha256.Sum256(manifest)
+	if hex.EncodeToString(hash[:]) != intent.Manifest {
+		return errors.New("manifest differs from publication seal")
+	}
 	var m Manifest
 	if err = checkJSON(manifest); err != nil {
 		return err
@@ -171,8 +179,6 @@ func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load 
 	if err = json.Unmarshal(manifest, &m); err != nil {
 		return err
 	}
-	hash := sha256.Sum256(manifest)
-	manifestHash := hex.EncodeToString(hash[:])
 	docs, err := read(s.volume, dir+"/artifacts.json", 32<<20)
 	if err != nil {
 		return err
@@ -221,7 +227,7 @@ func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load 
 		return fs.ErrNotExist
 	}
 	for _, a := range targets {
-		if err = s.record(pruneKey(g, a.Path), pruneRecord{g, a.ID, a.Path, role, manifestHash}); err != nil {
+		if err = s.record(pruneKey(g, a.Path), pruneRecord{g, a.ID, a.Path, role, intent.Manifest}); err != nil {
 			return err
 		}
 		if err = s.retire(s.volume, dir+"/"+a.Path, pruneKey(g, a.Path), false, false); err != nil {
@@ -269,7 +275,15 @@ func (s *Store) DeleteGeneration(g string, human bool, load LoadState) error {
 		}
 	}
 	if st.Current == g {
-		if err = s.volume.Remove(s.base+"/CURRENT", false); err != nil && !missing(err) {
+		// Includes runs first published before control-side head receipts.
+		if err = s.commitHead(g); err != nil {
+			return err
+		}
+		err = s.volume.Remove(s.base+"/CURRENT", false)
+		if missing(err) {
+			err = s.volume.SyncDirectory(s.base)
+		}
+		if err != nil {
 			return err
 		}
 	}

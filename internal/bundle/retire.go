@@ -75,6 +75,9 @@ func (s *Store) retire(root *safefs.Root, source, key string, directory, optiona
 	got, err := identity(root, dst, directory)
 	if missing(err) {
 		if isolated {
+			if err = root.SyncDirectory(path.Dir(dst)); err != nil {
+				return err
+			}
 			return s.record(key+".done", "removed")
 		}
 		got, err = identity(root, source, directory)
@@ -97,14 +100,8 @@ func (s *Store) retire(root *safefs.Root, source, key string, directory, optiona
 	}
 	// Retry the directory fsync as well when recovering a rename observed after
 	// a crash, before creating any positive evidence that the move is durable.
-	parent, e := root.Directory(path.Dir(dst))
-	if e != nil {
-		return e
-	}
-	e = parent.Sync()
-	_ = parent.Close()
-	if e != nil {
-		return e
+	if err = root.SyncDirectory(path.Dir(dst)); err != nil {
+		return err
 	}
 	if err = s.record(key+".isolated", want); err != nil {
 		return err
