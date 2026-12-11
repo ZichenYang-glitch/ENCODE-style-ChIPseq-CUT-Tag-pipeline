@@ -1,0 +1,368 @@
+package run
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+)
+
+// Volume uses only root-relative, no-follow operations on already admitted volumes.
+type Volume interface {
+	Read(string) (*os.File, error)
+	Directory(string) (*os.File, error)
+	Write(string, io.Reader, bool) error
+	EnsureDir(string) error
+	Rename(string, string) error
+	SyncDirectory(string) error
+	Lock(string, bool, bool) (*os.File, error)
+}
+type Disk struct {
+	Control, Work, Results Volume
+	Verify                 func(Volume, string) error
+}
+type Publication struct {
+	Run, Attempt, Previous, ID, Digest string
+	Epoch, Revision                    int64
+}
+
+func (p Publication) valid() bool {
+	return runner.ID.MatchString(p.Run) && runner.ID.MatchString(p.Attempt) && runner.ID.MatchString(p.ID) && p.ID != p.Previous && (p.Previous == "" || runner.ID.MatchString(p.Previous)) && p.Epoch > 0 && runner.SHA.MatchString(p.Digest)
+}
+func bytesAt(v Volume, name string, limit int64) ([]byte, error) {
+	f, e := v.Read(name)
+	if e != nil {
+		return nil, e
+	}
+	defer func() { _ = f.Close() }()
+	b, e := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(b)) > limit {
+		return nil, fs.ErrInvalid
+	}
+	return b, e
+}
+func writeOnce(v Volume, name string, data []byte) error {
+	err := v.Write(name, bytes.NewReader(data), false)
+	if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	old, err := bytesAt(v, name, int64(len(data)))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(old, data) {
+		return ErrConflict
+	}
+	return v.SyncDirectory(path.Dir(name))
+}
+func head(v Volume, name string) (string, error) {
+	b, e := bytesAt(v, name, 130)
+	if errors.Is(e, fs.ErrNotExist) {
+		return "", nil
+	}
+	if e != nil {
+		return "", e
+	}
+	g, ok := strings.CutSuffix(string(b), "\n")
+	if !ok || !runner.ID.MatchString(g) {
+		return "", fs.ErrInvalid
+	}
+	return g, nil
+}
+func frozen(p Publication) string { return "runs/" + p.Run + "/frozen/" + p.Attempt + "/" + p.ID }
+
+// Freeze copies admitted sources before arbitration. Only the controller can
+// write frozen/, which is outside every engine mount. A manifest seals the set.
+func (d Disk) Freeze(p Publication, sources map[string]bundle.Source) (Publication, error) {
+	m := bundle.Manifest{Version: "1.0", Files: map[string]bundle.File{}}
+	for name, src := range sources {
+		if !pack.ReferencePath(name) || name == "manifest.json" || src.Content == nil || !runner.SHA.MatchString(src.Expected.SHA256) || src.Expected.Size < 0 {
+			return p, fs.ErrInvalid
+		}
+		m.Files[name] = src.Expected
+	}
+	raw, e := json.Marshal(m)
+	if e != nil {
+		return p, e
+	}
+	p.Digest = pack.Digest(raw)
+	if !p.valid() {
+		return p, fs.ErrInvalid
+	}
+	base := frozen(p)
+	for name, src := range sources {
+		dst := base + "/" + name
+		if e = d.Work.EnsureDir(path.Dir(dst)); e != nil {
+			return p, e
+		}
+		e = d.Work.Write(dst, src.Content, false)
+		if e != nil && !errors.Is(e, fs.ErrExist) {
+			return p, e
+		}
+	}
+	if e = writeOnce(d.Work, base+"/manifest.json", raw); e != nil {
+		return p, e
+	}
+	_, e = d.inspect(d.Work, base, p)
+	return p, e
+}
+func (d Disk) inspect(v Volume, dir string, p Publication) (Generation, error) {
+	g := Generation{ID: p.ID, Previous: p.Previous, Digest: p.Digest}
+	if d.Verify == nil {
+		return g, errors.New("bundle verifier required")
+	}
+	if e := d.Verify(v, dir); e != nil {
+		return g, e
+	}
+	raw, e := bytesAt(v, dir+"/manifest.json", 32<<20)
+	if e != nil || pack.Digest(raw) != p.Digest {
+		return g, ErrConflict
+	}
+	var manifest bundle.Manifest
+	if e = json.Unmarshal(raw, &manifest); e != nil {
+		return g, e
+	}
+	read := func(name string, value any) error {
+		b, e := bytesAt(v, dir+"/"+name, 32<<20)
+		if e != nil {
+			return e
+		}
+		return json.Unmarshal(b, value)
+	}
+	var h struct {
+		Run        string `json:"run_id"`
+		Attempt    string `json:"attempt_id"`
+		Generation string `json:"generation_id"`
+	}
+	if e = read("bundle.json", &h); e != nil || h.Run != p.Run || h.Attempt != p.Attempt || h.Generation != p.ID {
+		return g, ErrConflict
+	}
+	var cat struct {
+		Artifacts []struct {
+			ID, Path, Role string
+			bundle.File
+		}
+	}
+	if e = read("artifacts.json", &cat); e != nil {
+		return g, e
+	}
+	ids := map[string]bool{}
+	for _, a := range cat.Artifacts {
+		f, ok := manifest.Files[a.Path]
+		if !ok || !pack.ValidArtifactID(a.ID) || ids[a.ID] || f != a.File || a.Role == "" {
+			return g, ErrConflict
+		}
+		ids[a.ID] = true
+		g.Artifacts = append(g.Artifacts, Artifact{a.ID, a.Path, a.Role, f.SHA256, f.Size})
+	}
+	var qc struct {
+		Metrics []struct {
+			ID, Value, Unit string
+			Source          string `json:"source_artifact_id"`
+		}
+	}
+	if e = read("qc.json", &qc); e != nil {
+		return g, e
+	}
+	seen := map[string]bool{}
+	for _, m := range qc.Metrics {
+		if m.ID == "" || seen[m.ID] || !ids[m.Source] || m.Value == "" || m.Unit == "" {
+			return g, ErrConflict
+		}
+		seen[m.ID] = true
+		g.Metrics = append(g.Metrics, Metric{m.ID, m.Source, m.Value, m.Unit})
+	}
+	return g, nil
+}
+func (d Disk) install(p Publication, dir string) error {
+	v := d.Results
+	stage := "runs/" + p.Run + "/.staging/" + p.ID
+	if err := v.EnsureDir(path.Dir(dir)); err != nil {
+		return err
+	}
+	// Move partial copies aside as a unit so files outside the manifest
+	// never enter the generation.
+	if existing, err := v.Directory(stage); err == nil {
+		_ = existing.Close()
+		if _, err = d.inspect(v, stage, p); err == nil {
+			// The manifest is written last, after syncing all member entries.
+			// Seeing its name after restart does not prove its parent was synced.
+			if err = v.SyncDirectory(stage); err != nil {
+				return err
+			}
+			return v.Rename(stage, dir)
+		}
+		if err = v.Rename(stage, path.Dir(stage)+"/.incomplete-"+rand.Text()); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	src := frozen(p)
+	raw, e := bytesAt(d.Work, src+"/manifest.json", 32<<20)
+	if e != nil {
+		return e
+	}
+	var m bundle.Manifest
+	if pack.Digest(raw) != p.Digest || json.Unmarshal(raw, &m) != nil {
+		return ErrConflict
+	}
+	for name := range m.Files {
+		if !pack.ReferencePath(name) || name == "manifest.json" {
+			return fs.ErrInvalid
+		}
+		dst := stage + "/" + name
+		if e = v.EnsureDir(path.Dir(dst)); e != nil {
+			return e
+		}
+		f, e := d.Work.Read(src + "/" + name)
+		if e != nil {
+			return e
+		}
+		e = v.Write(dst, f, true)
+		_ = f.Close()
+		if e != nil {
+			return e
+		}
+	}
+	if e = v.Write(stage+"/manifest.json", bytes.NewReader(raw), true); e != nil {
+		return e
+	}
+	if _, e = d.inspect(v, stage, p); e != nil {
+		return e
+	}
+	return v.Rename(stage, dir)
+}
+
+// Publish holds the stable per-run kernel lock across both SQL decisions.
+// Retrying a committed intent verifies existing bytes and never starts a driver.
+func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
+	if !p.valid() {
+		return fs.ErrInvalid
+	}
+	control := "locks/" + p.Run
+	base := "runs/" + p.Run
+	if e := d.Control.EnsureDir(control); e != nil {
+		return e
+	}
+	lock, e := d.Control.Lock(control+"/publish.lock", false, false)
+	if e != nil {
+		return e
+	}
+	defer func() { _ = lock.Close() }()
+	current, e := head(d.Results, base+"/CURRENT")
+	if e != nil {
+		return e
+	}
+	committed, e := head(d.Control, control+"/published-head")
+	if e != nil {
+		return e
+	}
+	awaitingReceipt := current == p.ID && committed == p.Previous
+	if current != p.ID && current != p.Previous || committed != "" && committed != current && !awaitingReceipt {
+		return ErrConflict
+	}
+	var before State
+	if e = s.Store.Edit(ctx, p.Run, nil, func(_ Tx, r State) error { before = r; return nil }); e != nil {
+		return e
+	}
+	if before.Attempt.Intent.Mode != "local" {
+		return ErrDenied
+	}
+	if before.Phase == "verifying" {
+		if _, e = d.inspect(d.Work, frozen(p), p); e != nil {
+			return e
+		}
+		for _, name := range []string{base + "/.staging/" + p.ID, base + "/generations/" + p.ID} {
+			dir, e := d.Results.Directory(name)
+			if e == nil {
+				_ = dir.Close()
+				return errors.New("orphan publication directory")
+			}
+			if !errors.Is(e, fs.ErrNotExist) {
+				return e
+			}
+		}
+	}
+	var complete bool
+	e = s.Store.Edit(ctx, p.Run, nil, func(tx Tx, r State) error {
+		if r.Epoch != p.Epoch || r.Attempt.Intent.Attempt != p.Attempt {
+			return ErrConflict
+		}
+		if r.Phase == "succeeded" && r.Generation == p.ID && current == p.ID {
+			complete = true
+			return nil
+		}
+		if r.Active != p.Attempt || !r.CancelAt.IsZero() || r.Generation != p.Previous {
+			return ErrConflict
+		}
+		if r.Phase == "publishing" {
+			return tx.CheckIntent(p)
+		}
+		if r.Phase != "verifying" || !r.Attempt.Drained || r.Revision != p.Revision || current != p.Previous {
+			return ErrConflict
+		}
+		r.Phase = "publishing"
+		r.Attempt.Phase = r.Phase
+		return tx.Save(Change{State: r, Begin: &Generation{ID: p.ID, Previous: p.Previous, Digest: p.Digest}}, "publishing")
+	})
+	if e != nil {
+		return e
+	}
+	dir := base + "/generations/" + p.ID
+	// Share the Stage 1 control-side seal format with manual prune/delete.
+	seal, _ := json.Marshal(struct{ Previous, Manifest string }{p.Previous, p.Digest})
+	if e = writeOnce(d.Control, control+"/publish-"+p.ID, seal); e != nil {
+		return e
+	}
+	fd, e := d.Results.Directory(dir)
+	if errors.Is(e, fs.ErrNotExist) && !complete && current != p.ID {
+		e = d.install(p, dir)
+	} else if e == nil {
+		_ = fd.Close()
+		if !complete {
+			e = d.Results.SyncDirectory(dir)
+		}
+	}
+	if e != nil {
+		return e
+	}
+	g, e := d.inspect(d.Results, dir, p)
+	if e != nil {
+		return e
+	}
+	if complete {
+		return nil
+	}
+	if e = errors.Join(d.Results.SyncDirectory(base+"/.staging"), d.Results.SyncDirectory(base+"/generations")); e != nil {
+		return e
+	}
+	if e = d.Results.Write(base+"/CURRENT", strings.NewReader(p.ID+"\n"), true); e != nil {
+		return e
+	}
+	if e = d.Control.Write(control+"/published-head", strings.NewReader(p.ID+"\n"), true); e != nil {
+		return e
+	}
+	return s.Store.Edit(ctx, p.Run, nil, func(tx Tx, r State) error {
+		if r.Phase != "publishing" || r.Active != p.Attempt || r.Epoch != p.Epoch {
+			return ErrConflict
+		}
+		if e := tx.CheckIntent(p); e != nil {
+			return e
+		}
+		r.Generation = p.ID
+		s.finish(&r, "succeeded", "succeeded", time.Now())
+		return tx.Save(Change{State: r, Project: &g}, "published")
+	})
+}

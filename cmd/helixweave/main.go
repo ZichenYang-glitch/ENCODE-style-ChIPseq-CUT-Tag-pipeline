@@ -20,7 +20,9 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/ZichenYang-glitch/helixweave/internal/sqlite"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,6 +33,8 @@ func main() {
 			os.Exit(hook.Collect(os.Args[2:]))
 		case "__hook_filter":
 			os.Exit(hook.FilterExec(os.Args[2:]))
+		case "__engine":
+			os.Exit(runner.Supervise())
 		case "__shim":
 			os.Exit(proctree.Shim(os.Args[2:]))
 		case "__probe":
@@ -122,6 +126,8 @@ func doctor(args []string) (any, error) {
 	for _, role := range []safefs.Role{safefs.Database, safefs.Work, safefs.Bundle, safefs.Reference} {
 		roots[role] = flags.String(strings.ReplaceAll(string(role), "_", "-"), "", "absolute volume root")
 	}
+	profile := flags.String("recover-profile", "", "reconcile durable intents with this admitted site profile")
+	control := flags.Bool("control-db", false, "initialize or verify the admitted control database")
 	temp := flags.Bool("temporary-ci", false, "allow temporary CI volumes")
 	parent := flags.String("cgroup-parent", "", "delegated cgroup parent")
 	strict := flags.Bool("require-cgroup-v2", false, "require atomic cgroup placement")
@@ -167,6 +173,29 @@ func doctor(args []string) (any, error) {
 		}
 		bound[role] = f
 		defer func() { _ = f.Close() }()
+	}
+	if (*control || *profile != "") && d.OK {
+		root := bound[safefs.Database]
+		if root == nil {
+			return d, errors.New("control database requires db-root")
+		}
+		dir, e := root.Directory(".")
+		if e != nil {
+			return d, e
+		}
+		defer func() { _ = dir.Close() }()
+		store, e := sqlite.Open(context.Background(), dir)
+		if e != nil {
+			d.OK = false
+			return d, e
+		}
+		if *profile != "" {
+			e = recoverControl(context.Background(), store, bound, *profile)
+		}
+		if e = errors.Join(e, store.Close()); e != nil {
+			d.OK = false
+			return d, e
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {
