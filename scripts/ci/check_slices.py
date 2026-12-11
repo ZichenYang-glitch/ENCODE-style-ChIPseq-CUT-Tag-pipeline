@@ -148,7 +148,9 @@ def browser_results(report):
                     r["status"] for r in test["results"]
                 ] != ["passed"]:
                     raise SystemExit(f"Browser test did not pass: {spec['title']}")
-                passed.update(spec.get("tags", []))
+                if test["projectName"] == "chromium":
+                    # Playwright's JSON reporter strips the leading @.
+                    passed.update("@" + tag.removeprefix("@") for tag in spec.get("tags", []))
         for child in suite.get("suites", []):
             walk(child)
 

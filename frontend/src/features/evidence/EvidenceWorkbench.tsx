@@ -81,7 +81,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const evidenceEnabled = Boolean(attemptId) || !preAttemptState;
 
   const evidence = useInfiniteQuery({
-    queryKey: ['task-evidence', run.run_id, attemptId, execution],
+    queryKey: ['task-evidence', run.run_id, attemptId, execution, attemptId === defaultAttemptId ? run.revision : null],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       getRunTaskEvidence(run.run_id, {

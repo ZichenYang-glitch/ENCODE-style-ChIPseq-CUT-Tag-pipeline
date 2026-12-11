@@ -288,14 +288,17 @@ func (t *edit) project(g run.Generation, now string) error {
 	if e = one(res.RowsAffected()); e != nil {
 		return e
 	}
+	return insertProjection(ctx, q, t.r.ID, g)
+}
+func insertProjection(ctx context.Context, q *Queries, id string, g run.Generation) error {
 	for _, a := range g.Artifacts {
-		_, e = q.db.ExecContext(ctx, `INSERT INTO run_artifacts(run_id,generation,artifact_id,relative_path,role,size_bytes,sha256) VALUES(?,?,?,?,?,?,?)`, t.r.ID, g.ID, a.ID, a.Path, a.Role, a.Size, a.SHA)
+		_, e := q.db.ExecContext(ctx, `INSERT INTO run_artifacts(run_id,generation,artifact_id,relative_path,role,size_bytes,sha256) VALUES(?,?,?,?,?,?,?)`, id, g.ID, a.ID, a.Path, a.Role, a.Size, a.SHA)
 		if e != nil {
 			return e
 		}
 	}
 	for _, m := range g.Metrics {
-		_, e = q.db.ExecContext(ctx, `INSERT INTO run_qc_metrics(run_id,generation,metric_id,source_artifact_id,value_text,unit) VALUES(?,?,?,?,?,?)`, t.r.ID, g.ID, m.ID, m.Source, m.Value, m.Unit)
+		_, e := q.db.ExecContext(ctx, `INSERT INTO run_qc_metrics(run_id,generation,metric_id,source_artifact_id,value_text,unit) VALUES(?,?,?,?,?,?)`, id, g.ID, m.ID, m.Source, m.Value, m.Unit)
 		if e != nil {
 			return e
 		}

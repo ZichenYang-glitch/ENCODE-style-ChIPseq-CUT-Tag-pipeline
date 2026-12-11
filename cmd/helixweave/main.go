@@ -83,6 +83,8 @@ func run(args []string, out io.Writer) int {
 }
 func command(args []string) (any, error) {
 	switch {
+	case len(args) >= 2 && args[0] == "admin" && args[1] == "reindex":
+		return reindex(args[2:])
 	case len(args) > 1 && args[0] == "auth":
 		return operatorAuth(args[1:])
 	case slices.Equal(args, []string{"version"}):

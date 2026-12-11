@@ -125,6 +125,10 @@ func (d Disk) inspect(v Volume, dir string, p Publication) (Generation, error) {
 	if e := d.Verify(v, dir); e != nil {
 		return g, e
 	}
+	return readProjection(v, dir, p)
+}
+func readProjection(v Volume, dir string, p Publication) (Generation, error) {
+	g := Generation{ID: p.ID, Previous: p.Previous, Digest: p.Digest}
 	raw, e := bytesAt(v, dir+"/manifest.json", 32<<20)
 	if e != nil || pack.Digest(raw) != p.Digest {
 		return g, ErrConflict
