@@ -244,6 +244,40 @@ func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) er
 	return err
 }
 
+const interruptedValidations = `-- name: InterruptedValidations :many
+SELECT r.run_id, i.payload_sha256 FROM runs AS r
+JOIN input_snapshots AS i ON r.snapshot_id = i.snapshot_id
+WHERE r.state = 'validating'
+`
+
+type InterruptedValidationsRow struct {
+	RunID         string
+	PayloadSha256 string
+}
+
+func (q *Queries) InterruptedValidations(ctx context.Context) ([]InterruptedValidationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, interruptedValidations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InterruptedValidationsRow
+	for rows.Next() {
+		var i InterruptedValidationsRow
+		if err := rows.Scan(&i.RunID, &i.PayloadSha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lastAttempt = `-- name: LastAttempt :one
 SELECT attempt_id, run_id, requested_isolation, resume_session, request_sha256, attempt_no, resumed_from_attempt_id, operation_key, state, owner_epoch, lease_owner, lease_until, created_at, dispatched_at, claimed_at, launch_permitted_at, finished_at, exit_code, exit_signal, failure_phase, cancel_requested_at, cancel_reason, cancel_ack_at, engine_kind, engine_version, engine_session_id, cache_key, cache_envelope_sha256, launch_root_ref, work_root_ref, executor_mode, engine_executor, scheduler_kind, site_id, cluster, site_profile_sha256, submit_host, resource_request, isolation_level, cleanup_scope, cleanup_scope_id, cleanup_endpoint_id, cleanup_state, handle_version, handle_json, jobs_inventory_complete FROM run_attempts WHERE run_id=? ORDER BY attempt_no DESC LIMIT 1
 `
@@ -328,18 +362,19 @@ func (q *Queries) PendingGeneration(ctx context.Context, runID string) (RunGener
 }
 
 const permission = `-- name: Permission :one
-SELECT owner_id, acl_json FROM runs WHERE run_id=? AND deletion_state='active'
+SELECT owner_id, acl_json, deletion_state FROM runs WHERE run_id=?
 `
 
 type PermissionRow struct {
-	OwnerID string
-	AclJson string
+	OwnerID       string
+	AclJson       string
+	DeletionState string
 }
 
 func (q *Queries) Permission(ctx context.Context, runID string) (PermissionRow, error) {
 	row := q.db.QueryRowContext(ctx, permission, runID)
 	var i PermissionRow
-	err := row.Scan(&i.OwnerID, &i.AclJson)
+	err := row.Scan(&i.OwnerID, &i.AclJson, &i.DeletionState)
 	return i, err
 }
 

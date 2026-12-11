@@ -85,9 +85,9 @@ func setupControl(t *testing.T) *controlFixture {
 	saved, e := db.SaveDraft(ctx, p, draft)
 	requireOK(t, e)
 	draft.Revision = saved.Revision
-	snap, e := db.IssueSnapshot(ctx, p, draft, json.RawMessage("[]"), now.Add(time.Hour))
+	snap, e := db.IssueSnapshot(ctx, p, lifecycle.SnapshotRequest{DraftInput: draft, DraftID: saved.SnapshotID, DraftDigest: saved.Digest}, json.RawMessage("[]"), now.Add(time.Hour))
 	requireOK(t, e)
-	r, e := db.CreateRun(ctx, p, "create", snap.SnapshotID)
+	r, e := db.CreateRun(ctx, p, lifecycle.CreateRequest{Key: "create", SnapshotID: snap.SnapshotID, Workflow: draft.Workflow, Contract: snap.Contract, Digest: snap.Digest})
 	requireOK(t, e)
 	entry, e := filepath.Abs("../../packs/sample-count/upstream/count.py")
 	requireOK(t, e)

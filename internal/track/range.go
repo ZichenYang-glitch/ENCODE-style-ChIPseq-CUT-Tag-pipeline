@@ -17,6 +17,7 @@ import (
 )
 
 type Server struct {
+	Cache      *Cache
 	store      *bundle.Store
 	db, volume *safefs.Root
 	run        string
@@ -27,7 +28,7 @@ func New(db, volume *safefs.Root, run string) (*Server, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Server{store, db, volume, run}, nil
+	return &Server{store: store, db: db, volume: volume, run: run}, nil
 }
 
 // Stage 1 stores additional inventory documents as manifest members. Accept
@@ -71,19 +72,23 @@ func (s *Server) inventory(pin *bundle.Pin, g string) (*Inventory, error) {
 	} else {
 		expected, ok := m.Files["track-inventory.json"]
 		if !ok {
-			return nil, fs.ErrNotExist
-		}
-		if expected.Size > MaxInventory {
-			return nil, errors.New("track inventory too large")
-		}
-		catalog, e := pin.Open("track-inventory.json")
-		if e != nil {
-			return nil, e
-		}
-		defer func() { _ = catalog.Close() }()
-		b, e = io.ReadAll(io.LimitReader(catalog, MaxInventory+1))
-		if e != nil || int64(len(b)) != expected.Size || fmt.Sprintf("%x", sha256.Sum256(b)) != expected.SHA256 {
-			return nil, errors.New("track inventory digest mismatch")
+			b, e = historical(pin, g, m.Files)
+			if e != nil {
+				return nil, e
+			}
+		} else {
+			if expected.Size > MaxInventory {
+				return nil, errors.New("track inventory too large")
+			}
+			catalog, e := pin.Open("track-inventory.json")
+			if e != nil {
+				return nil, e
+			}
+			defer func() { _ = catalog.Close() }()
+			b, e = io.ReadAll(io.LimitReader(catalog, MaxInventory+1))
+			if e != nil || int64(len(b)) != expected.Size || fmt.Sprintf("%x", sha256.Sum256(b)) != expected.SHA256 {
+				return nil, errors.New("track inventory digest mismatch")
+			}
 		}
 	}
 	inv, e := Parse(bytes.NewReader(b), g)
@@ -119,6 +124,15 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, generation, artif
 	if e != nil {
 		serveError(w, e)
 		return
+	}
+	for _, t := range inventory.Tracks() {
+		if t.ID == artifact {
+			if cached := s.Cache.get(s.cacheKey(t)); cached != nil {
+				cached.serve(w, r, part)
+				return
+			}
+			break
+		}
 	}
 	obj, ok := inventory.Lookup(artifact, part)
 	if !ok {

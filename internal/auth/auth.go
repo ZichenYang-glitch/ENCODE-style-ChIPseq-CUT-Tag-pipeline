@@ -32,6 +32,7 @@ const (
 )
 
 var ErrUnauthorized = errors.New("invalid or expired credential")
+var ErrGone = errors.New("resource deleted")
 var ErrForbidden = errors.New("permission denied")
 
 type Record struct {
@@ -164,6 +165,9 @@ func (v Validator) Authorize(r *http.Request, resource string, need Scope, now t
 		return Principal{}, ErrForbidden
 	}
 	allowed, err := v.Store.Allowed(r.Context(), record.UserID, resource, need)
+	if errors.Is(err, ErrGone) {
+		return Principal{}, ErrGone
+	}
 	if err != nil || !allowed {
 		return Principal{}, ErrForbidden
 	}

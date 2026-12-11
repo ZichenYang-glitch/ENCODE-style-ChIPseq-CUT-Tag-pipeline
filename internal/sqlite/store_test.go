@@ -73,7 +73,8 @@ func TestSnapshotBindsLatestDraftAndSession(t *testing.T) {
 		t.Fatal(saved)
 	}
 	d.Revision = 1
-	snap, e := s.IssueSnapshot(ctx, p, d, []byte("[]"), now.Add(time.Minute))
+	d.Payload = []byte(`{"config":{},"options":{},"samples":[]}`)
+	snap, e := s.IssueSnapshot(ctx, p, run.SnapshotRequest{DraftInput: d, DraftID: saved.SnapshotID, DraftDigest: saved.Digest}, []byte("[]"), now.Add(time.Minute))
 	must(t, e)
 	replies := make(chan error, 2)
 	for range 2 {
@@ -83,7 +84,7 @@ func TestSnapshotBindsLatestDraftAndSession(t *testing.T) {
 	if (first == nil) == (second == nil) {
 		t.Fatalf("draft CAS %v %v", first, second)
 	}
-	if _, e = s.CreateRun(ctx, p, "key", snap.SnapshotID); !errors.Is(e, run.ErrStale) {
+	if _, e = s.CreateRun(ctx, p, run.CreateRequest{Key: "key", SnapshotID: snap.SnapshotID, Workflow: d.Workflow, Contract: snap.Contract, Digest: snap.Digest}); !errors.Is(e, run.ErrStale) {
 		t.Fatal(e)
 	}
 	must(t, s.write(ctx, func(q *Queries) error {
@@ -128,9 +129,10 @@ func TestReservedSchedulerReadOnly(t *testing.T) {
 	draft, e := s.SaveDraft(ctx, p, v)
 	must(t, e)
 	v.Revision = draft.Revision
-	snap, e := s.IssueSnapshot(ctx, p, v, []byte("[]"), now.Add(time.Minute))
+	v.Payload = []byte(`{"config":{},"options":{},"samples":[]}`)
+	snap, e := s.IssueSnapshot(ctx, p, run.SnapshotRequest{DraftInput: v, DraftID: draft.SnapshotID, DraftDigest: draft.Digest}, []byte("[]"), now.Add(time.Minute))
 	must(t, e)
-	r, e := s.CreateRun(ctx, p, "create", snap.SnapshotID)
+	r, e := s.CreateRun(ctx, p, run.CreateRequest{Key: "create", SnapshotID: snap.SnapshotID, Workflow: v.Workflow, Contract: snap.Contract, Digest: snap.Digest})
 	must(t, e)
 	svc := run.Service{Store: s}
 	must(t, svc.Preflight(ctx, p, r.RunID, 1, "validating"))
@@ -176,5 +178,111 @@ func TestReservedSchedulerReadOnly(t *testing.T) {
 		if e = svc.Cancel(ctx, p, r.RunID, 4, "stop"); !errors.Is(e, run.ErrDenied) {
 			t.Fatal(e)
 		}
+	}
+}
+
+func TestProjectionAndCreateKeyAreAtomic(t *testing.T) {
+	dir, e := os.Open(t.TempDir())
+	must(t, e)
+	defer func() { _ = dir.Close() }()
+	ctx := t.Context()
+	s, e := Open(ctx, dir)
+	must(t, e)
+	defer func() { _ = s.Close() }()
+	must(t, s.Bootstrap(ctx, "admin", "fixture-password"))
+	c, e := s.Login(ctx, "admin", "fixture-password")
+	must(t, e)
+	p := run.Principal{User: c.Record.UserID, Session: c.Record.SessionID, Scopes: 7}
+	d := DraftInput{Workflow: "wf", Contract: strings.Repeat("a", 64), Payload: []byte(`{"config":{},"options":{},"sample_rows":[]}`)}
+	saved, e := s.SaveDraft(ctx, p, d)
+	must(t, e)
+	d.Payload = []byte(`{"config":{},"options":{},"samples":[]}`)
+	d.Revision = saved.Revision
+	sign := run.SnapshotRequest{DraftInput: d, DraftID: saved.SnapshotID, DraftDigest: "wrong"}
+	if _, e = s.IssueSnapshot(ctx, p, sign, []byte("[]"), time.Now().Add(time.Hour)); !errors.Is(e, run.ErrStale) {
+		t.Fatal(e)
+	}
+	sign.DraftDigest = saved.Digest
+	snap, e := s.IssueSnapshot(ctx, p, sign, []byte("[]"), time.Now().Add(time.Hour))
+	must(t, e)
+	req := run.CreateRequest{Key: "once", Workflow: "wf", Contract: d.Contract, SnapshotID: snap.SnapshotID, Digest: snap.Digest}
+	override := func(field string) run.CreateRequest {
+		r := req
+		switch field {
+		case "workflow":
+			r.Workflow = "other"
+		case "contract":
+			r.Contract = "other"
+		case "snapshot":
+			r.SnapshotID = "other"
+		case "digest":
+			r.Digest = "other"
+		}
+		return r
+	}
+	fields := []string{"workflow", "contract", "snapshot", "digest"}
+	for _, field := range fields {
+		if _, e = s.CreateRun(ctx, p, override(field)); !errors.Is(e, run.ErrStale) {
+			t.Fatal(field, e)
+		}
+	}
+	type result struct {
+		r run.RunReceipt
+		e error
+	}
+	res := make(chan result, 8)
+	for range cap(res) {
+		go func() { r, e := s.CreateRun(ctx, p, req); res <- result{r, e} }()
+	}
+	first := <-res
+	must(t, first.e)
+	for range cap(res) - 1 {
+		next := <-res
+		must(t, next.e)
+		if next.r != first.r {
+			t.Fatal("duplicate Run")
+		}
+	}
+	for _, field := range fields {
+		if _, e = s.CreateRun(ctx, p, override(field)); !errors.Is(e, run.ErrKey) {
+			t.Fatal(field, e)
+		}
+	}
+	_, e = s.SaveDraft(ctx, p, d)
+	must(t, e)
+	replay, e := s.CreateRun(ctx, p, req)
+	must(t, e)
+	if replay != first.r {
+		t.Fatal(replay)
+	}
+	var runs, attempts int
+	must(t, s.reader.QueryRowContext(ctx, "SELECT (SELECT count(*) FROM runs),(SELECT count(*) FROM run_attempts)").Scan(&runs, &attempts))
+	if runs != 1 || attempts != 0 {
+		t.Fatal(runs, attempts)
+	}
+	account, e := s.Accounts(ctx, p, "create_member_account", "", "member", "member-password", false)
+	must(t, e)
+	uid := account["account"].(map[string]any)["user_id"].(string)
+	member, e := s.Login(ctx, "member", "member-password")
+	must(t, e)
+	mp := run.Principal{User: uid, Session: member.Record.SessionID, Scopes: 7}
+	for _, op := range []string{"list_accounts", "create_member_account", "set_account_status", "reset_account_password", "revoke_account_sessions"} {
+		_, e = s.Accounts(ctx, mp, op, uid, "bad", "bad-password", false)
+		if !errors.Is(e, run.ErrDenied) {
+			t.Fatal(op, e)
+		}
+	}
+	_, e = s.Accounts(ctx, p, "reset_account_password", uid, "", "changed-password", true)
+	must(t, e)
+	if _, e = s.Identity(ctx, mp); !errors.Is(e, run.ErrDenied) {
+		t.Fatal("old session after password reset", e)
+	}
+	member, e = s.Login(ctx, "member", "changed-password")
+	must(t, e)
+	mp.Session = member.Record.SessionID
+	_, e = s.Accounts(ctx, p, "set_account_status", uid, "", "", false)
+	must(t, e)
+	if _, e = s.Identity(ctx, mp); !errors.Is(e, run.ErrDenied) {
+		t.Fatal("old session after disable", e)
 	}
 }

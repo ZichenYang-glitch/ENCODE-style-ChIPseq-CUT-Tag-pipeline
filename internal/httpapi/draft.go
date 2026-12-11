@@ -8,7 +8,9 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
+	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,16 +18,22 @@ import (
 )
 
 type draft struct {
-	payload  json.RawMessage
-	ID       string `json:"draft_id"`
-	Workflow string `json:"workflow_id"`
-	Pack     string `json:"pack_id"`
-	Version  string `json:"schema_version"`
-	Revision int64  `json:"revision"`
-	Contract string `json:"contract_sha256"`
-	Config   object `json:"config"`
-	Options  object `json:"options"`
-	Rows     []row  `json:"sample_rows"`
+	Updated     string              `json:"updated_at"`
+	YAML        string              `json:"yaml_text"`
+	ReferenceID *string             `json:"reference_profile_revision_id"`
+	Intake      *pack.IntakeDraftV1 `json:"intake"`
+	bindings    map[string]pack.ScanBinding
+	Pairing     object `json:"pairing_confirmation"`
+	digest      string
+	ID          string `json:"draft_id"`
+	Workflow    string `json:"workflow_id"`
+	Pack        string `json:"pack_id"`
+	Version     string `json:"schema_version"`
+	Revision    int64  `json:"revision"`
+	Contract    string `json:"contract_sha256"`
+	Config      object `json:"config"`
+	Options     object `json:"options"`
+	Rows        []row  `json:"sample_rows"`
 }
 type row struct {
 	ID    string            `json:"row_id"`
@@ -33,20 +41,39 @@ type row struct {
 }
 
 func (s *server) draft(ctx context.Context, p run.Principal) (draft, error) {
-	d := draft{Workflow: s.Workflow.ID(), Pack: s.Workflow.ID(), Version: "intake-draft-workbench-v1", Contract: s.contract, Config: object{}, Options: object{}, Rows: []row{}}
+	d := draft{ID: run.DraftID(p.User, s.Workflow.ID()), Workflow: s.Workflow.ID(), Pack: s.Workflow.ID(), Version: "intake-draft-workbench-v1", Contract: s.contract, Config: object{}, Options: object{}, Rows: []row{}}
+	if s.Reference != nil {
+		d.ReferenceID = &s.Reference.Version
+	}
 	v, e := s.Store.GetDraft(ctx, p, d.Pack)
 	if errors.Is(e, sql.ErrNoRows) {
+		d.digest = pack.Digest([]byte("{}"))
+		d.project()
 		return d, nil
 	}
 	if e != nil {
 		return d, e
 	}
-	d.payload = v.Payload
+	d.digest = v.Digest
 	doc, e := pack.JSON(v.Payload)
 	m, ok := doc.(object)
 	if e != nil || !ok {
 		return d, invalid
 	}
+	d.Updated = str(m["updated_at"])
+	if d.Updated == "" {
+		d.Updated = v.Created
+	}
+	d.YAML = str(m["yaml_text"])
+	if ref, ok := m["reference_profile_revision_id"].(string); ok {
+		d.ReferenceID = &ref
+	}
+	d.Pairing = child(m, "pairing_confirmation")
+	var private struct{ Bindings map[string]pack.ScanBinding }
+	if e := json.Unmarshal(v.Payload, &private); e != nil {
+		return d, e
+	}
+	d.bindings = private.Bindings
 	d.Config, d.Options = child(m, "config"), child(m, "options")
 	if rows, ok := m["sample_rows"].([]any); ok {
 		if e := appendRows(&d, rows); e != nil {
@@ -78,6 +105,7 @@ func (s *server) draft(ctx context.Context, p run.Principal) (draft, error) {
 		}
 	}
 	d.ID, d.Revision, d.Contract = v.SnapshotID, v.Revision, v.Contract
+	d.project()
 	return d, nil
 }
 func child(m object, k string) object { next, _ := m[k].(object); return next }
@@ -114,6 +142,12 @@ func (s *server) inputs(d draft) (object, error) {
 				}
 				sample[k] = json.Number(v)
 			case "string":
+				if v != "" && slices.Contains(s.Workflow.PathColumns(), k) {
+					b, ok := d.bindings[v]
+					if !ok || s.Scanner.Check(b) != nil {
+						return nil, invalid
+					}
+				}
 				sample[k] = v
 			default:
 				return nil, invalid
@@ -125,14 +159,14 @@ func (s *server) inputs(d draft) (object, error) {
 }
 func (s *server) check(ctx context.Context, inputs object) ([]object, error) {
 	issue := func(code, path string) object { return object{"code": code, "path": path, "severity": "error"} }
-	if _, e := s.Workflow.Parameters(inputs, nil, nil); e != nil {
+	if _, e := s.Workflow.Parameters(inputs, s.ReferenceSlots, nil); e != nil {
 		return []object{issue("INVALID_INPUTS", "inputs")}, nil
 	}
 	if _, e := s.Workflow.SampleSheet(inputs); e != nil {
 		return []object{issue("INVALID_SAMPLE", "samples")}, nil
 	}
 	if _, _, ok := s.Workflow.Hook("validate"); ok {
-		result, e := s.Hooks.Run(ctx, s.Workflow, hook.Call{Verb: "validate", Inputs: inputs})
+		result, e := s.Hooks.Run(ctx, s.Workflow, hook.Call{Verb: "validate", Inputs: inputs, Reference: s.ReferenceSlots})
 		if e != nil {
 			if e.Error() != "HOOK_REJECTED" {
 				return nil, unavailable
@@ -178,16 +212,28 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 	if m["mode"] == "shadow" || len(issues) > 0 {
 		return res, nil
 	}
+	if len(d.bindings) > 0 && d.Pairing == nil {
+		return nil, problem{409, "PAIRING_CONFIRMATION_REQUIRED"}
+	}
 	expected, e := s.inputs(d)
 	if e != nil || !pack.EqualJSON(inputs, expected) {
 		return nil, run.ErrStale
 	}
-	// Stage 3 consumes canonical Pack inputs. Never sign editing rows as engine inputs.
-	persisted, e := pack.JSON(d.payload)
-	if e != nil || !pack.EqualJSON(inputs, persisted) {
-		return nil, problem{503, "SNAPSHOT_PROJECTION_REQUIRED"}
+	raw, e := json.Marshal(expected)
+	if e != nil {
+		return nil, e
 	}
-	snap, e := s.Store.IssueSnapshot(ctx, p, run.DraftInput{Workflow: d.Pack, Contract: d.Contract, Revision: d.Revision, Payload: d.payload}, json.RawMessage("[]"), time.Now().Add(15*time.Minute))
+	references := json.RawMessage("[]")
+	if s.Reference != nil {
+		if d.ReferenceID == nil || *d.ReferenceID != s.Reference.Version {
+			return nil, run.ErrStale
+		}
+		references, e = json.Marshal([]*pack.Reference{s.Reference})
+		if e != nil {
+			return nil, e
+		}
+	}
+	snap, e := s.Store.IssueSnapshot(ctx, p, run.SnapshotRequest{DraftID: d.ID, DraftDigest: d.digest, DraftInput: run.DraftInput{Workflow: d.Pack, Contract: d.Contract, Revision: d.Revision, Payload: raw}}, references, time.Now().Add(15*time.Minute))
 	if e != nil {
 		return nil, e
 	}
@@ -209,6 +255,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	if e = s.match(d, m); e != nil {
 		return nil, e
 	}
+	var deadline time.Time
 	patch := m["schema_version"] == "intake-patch-v1"
 	if patch {
 		if !exact(m, "schema_version", "proposal_id", "agent_id", "draft_id", "base_revision", "contract_sha256", "commands") || !identifier.MatchString(str(m["proposal_id"])) || !identifier.MatchString(str(m["agent_id"])) {
@@ -220,6 +267,29 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		}
 		for _, raw := range commands {
 			cmd, _ := raw.(object)
+			if cmd["type"] == "apply_pairing" {
+				if !exact(cmd, "type", "pairing_proposal_id", "proposal_digest") {
+					return nil, invalid
+				}
+				id, sha := str(cmd["pairing_proposal_id"]), str(cmd["proposal_digest"])
+				pair, bindings, e := s.Scanner.Confirm(ctx, p.User, d.ID, d.Contract, id, sha, d.Revision)
+				if e != nil {
+					return nil, invalid
+				}
+				if d.bindings == nil {
+					d.bindings = map[string]pack.ScanBinding{}
+				}
+				maps.Copy(d.bindings, bindings)
+				deadline = pair.Expires
+				for n, entry := range pair.Entries {
+					d.Rows = append(d.Rows, row{ID: "scan-" + id + "-" + strconv.Itoa(n), Cells: entry.Cells})
+				}
+				d.Pairing = object{"scan_id": pair.Scan, "pairing_proposal_id": id, "confirmed_at": time.Now().UTC(), "proposal_digest": sha}
+				continue
+			}
+			if cmd["type"] != "set_config" {
+				d.Pairing = nil
+			}
 			if e = apply(&d, cmd); e != nil {
 				return nil, e
 			}
@@ -227,6 +297,21 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	} else {
 		if bearer {
 			return nil, problem{403, "PATCH_REQUIRED"}
+		}
+		m = maps.Clone(m)
+		if yaml, ok := m["yaml_text"]; ok {
+			value, ok := yaml.(string)
+			if !ok || len(value) > 256<<10 {
+				return nil, invalid
+			}
+			d.YAML = value
+			delete(m, "yaml_text")
+		}
+		if ref, ok := m["reference_profile_revision_id"]; ok {
+			if ref != nil && (s.Reference == nil || ref != s.Reference.Version) {
+				return nil, invalid
+			}
+			delete(m, "reference_profile_revision_id")
 		}
 		if !exact(m, "draft_id", "base_revision", "contract_sha256", "config", "options", "sample_rows") {
 			return nil, invalid
@@ -236,9 +321,13 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		if !ok || d.Config == nil || d.Options == nil {
 			return nil, invalid
 		}
+		oldRows := d.Rows
 		d.Rows = []row{}
 		if e = appendRows(&d, rows); e != nil {
 			return nil, e
+		}
+		if !reflect.DeepEqual(oldRows, d.Rows) {
+			d.Pairing = nil
 		}
 	}
 	inputs, e := s.inputs(d)
@@ -250,22 +339,42 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		if e != nil {
 			return nil, e
 		}
-		if len(issues) > 0 {
+		if patch && len(issues) > 0 {
 			return nil, invalid
+		}
+	}
+	used := map[string]bool{}
+	for _, row := range d.Rows {
+		for _, column := range s.Workflow.PathColumns() {
+			used[row.Cells[column]] = true
+		}
+	}
+	for ref := range d.bindings {
+		if !used[ref] {
+			delete(d.bindings, ref)
 		}
 	}
 	if patch && bearer {
 		return object{"proposal": m, "preview": d, "requires_human_approval": true}, nil
 	}
-	raw, e := json.Marshal(object{"config": d.Config, "options": d.Options, "sample_rows": d.Rows})
+	d.Updated = time.Now().UTC().Format(time.RFC3339Nano)
+	raw, e := json.Marshal(object{"updated_at": d.Updated, "yaml_text": d.YAML, "reference_profile_revision_id": d.ReferenceID, "config": d.Config, "options": d.Options, "sample_rows": d.Rows, "pairing_confirmation": d.Pairing, "bindings": d.bindings})
 	if e != nil {
 		return nil, e
 	}
-	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
+	if !deadline.IsZero() {
+		for _, b := range d.bindings {
+			if e := s.Scanner.Check(b); e != nil {
+				return nil, invalid
+			}
+		}
+	}
+	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{Deadline: deadline, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
 	if e != nil {
 		return nil, e
 	}
-	d.ID, d.Revision = saved.SnapshotID, saved.Revision
+	d.ID, d.Revision, d.digest = saved.SnapshotID, saved.Revision, saved.Digest
+	d.project()
 	return d, nil
 }
 func appendRows(d *draft, rows []any) error {
@@ -352,4 +461,31 @@ func apply(d *draft, m object) error {
 		return invalid
 	}
 	return nil
+}
+
+func (d *draft) project() {
+	source := "manual"
+	if d.Pairing != nil {
+		source = "scan"
+	}
+	i := &pack.IntakeDraftV1{Kind: "IntakeDraft", Version: "1.0", ID: d.ID, Revision: d.Revision, Pack: d.Pack, Source: object{"type": source, "snapshot_sha256": d.digest}, Rows: []pack.Row{}, Bindings: []pack.Binding{}, Issues: []pack.DraftIssue{}}
+	for _, id := range slices.Sorted(maps.Keys(d.bindings)) {
+		b := d.bindings[id]
+		i.Bindings = append(i.Bindings, pack.Binding{ID: id, Kind: "local", Scope: "project", SourceFile: &id, Root: &b.Root, Path: &b.Path, Size: &b.Size, SHA: &b.SHA, Checksum: pack.Checksum{Status: "unavailable"}})
+	}
+	for _, r := range d.Rows {
+		values := object{}
+		for k, v := range r.Cells {
+			values[k] = v
+		}
+		row := pack.Row{ID: r.ID, Fields: values}
+		for k, p := range map[string]**string{"sample": &row.Sample, "sample_id": &row.Sample, "library_id": &row.Library, "lane_id": &row.Lane, "assay": &row.Assay, "layout": &row.Layout, "role": &row.Role, "experiment_id": &row.Experiment, "control_sample_id": &row.Control, "fastq_1": &row.R1, "fastq_2": &row.R2} {
+			if v := r.Cells[k]; v != "" {
+				*p = &v
+				delete(values, k)
+			}
+		}
+		i.Rows = append(i.Rows, row)
+	}
+	d.Intake = i
 }

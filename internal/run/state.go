@@ -89,6 +89,7 @@ func (s Service) ttl() time.Duration {
 }
 
 type Start struct {
+	Confirmed                                                            string `json:",omitempty"`
 	Isolation                                                            string
 	Run, Key, Parent, Mode, Engine, Version, Endpoint, Profile, Envelope string
 	Revision                                                             int64
@@ -106,6 +107,9 @@ func (s Service) Reserve(ctx context.Context, p Principal, v Start) (runner.Laun
 		if ok {
 			out = old
 			return nil
+		}
+		if v.Confirmed != "" && v.Envelope != v.Confirmed {
+			return ErrConflict
 		}
 		if v.Revision != r.Revision || r.Active != "" || r.Cache != "ready" || r.Generation != "" || !r.CancelAt.IsZero() {
 			return ErrConflict

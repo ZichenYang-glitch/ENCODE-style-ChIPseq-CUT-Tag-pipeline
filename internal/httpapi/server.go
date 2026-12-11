@@ -26,25 +26,37 @@ import (
 )
 
 type Store interface {
+	Identity(context.Context, run.Principal) (map[string]any, error)
+	SetupRequired(context.Context) (bool, error)
 	auth.Store
+	Login(context.Context, string, string) (auth.Credentials, error)
+	Logout(context.Context, run.Principal) error
+	Accounts(context.Context, run.Principal, string, string, string, string, bool) (map[string]any, error)
+	TerminalEmail(context.Context, run.Principal, *bool) (bool, error)
 	run.Store
 	run.Inputs
 	run.DraftStore
+	Page(context.Context, run.Principal, string, string, int64, int) (map[string]any, error)
+	Attempt(context.Context, run.Principal, string, string) (run.Attempt, error)
 	PinGeneration(context.Context, run.Principal, run.Pin) error
 	ReleasePin(context.Context, string, string) error
 }
 type Config struct {
-	Cleanup  func(context.Context, *run.Principal, run.Cleanup) error
-	Origin   string
-	Static   fs.FS
-	Store    Store
-	Workflow *pack.AST
-	Hooks    hook.Site
-	Runs     run.Service
-	Bundle   func(string) (*bundle.Store, error)
-	Manifest func(string, string) (bundle.Manifest, string, error)
-	Tracks   func(string) (*track.Server, error)
-	Slot     *Relay
+	Reference      *pack.Reference
+	ReferenceSlots map[string]string
+	Scanner        *pack.Scanner
+	Executor       *run.Executor
+	Cleanup        func(context.Context, *run.Principal, run.Cleanup) error
+	Origin         string
+	Static         fs.FS
+	Store          Store
+	Workflow       *pack.AST
+	Hooks          hook.Site
+	Runs           run.Service
+	Bundle         func(string) (*bundle.Store, error)
+	Manifest       func(string, string) (bundle.Manifest, string, error)
+	Tracks         func(string) (*track.Server, error)
+	Slot           *Relay
 }
 type object = map[string]any
 type problem struct {
@@ -73,6 +85,7 @@ type server struct {
 	Config
 	auth     auth.Validator
 	contract string
+	logins   chan struct{}
 }
 
 func New(c Config) (http.Handler, error) {
@@ -86,7 +99,7 @@ func New(c Config) (http.Handler, error) {
 	if json.Unmarshal(c.Workflow.Lock(), &lock) != nil || len(lock.Contract) != 64 {
 		return nil, invalid
 	}
-	s := &server{c, auth.Validator{Store: gate{c.Store}, SecureCookies: u.Scheme == "https"}, lock.Contract}
+	s := &server{c, auth.Validator{Store: gate{c.Store}, SecureCookies: u.Scheme == "https"}, lock.Contract, make(chan struct{}, 4)}
 	mux := http.NewServeMux()
 	for _, op := range slices.Concat(operations, operatorOperations) {
 		if op.id == "runAgentSlot" && c.Slot == nil {
@@ -163,6 +176,9 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, op operation) {
 	write := op.method != "GET" && op.method != "HEAD"
 	if write && r.ContentLength != 0 {
 		max := int64(2 << 20)
+		if op.id == "login" {
+			max = 4096
+		}
 		if op.id == "runAgentSlot" {
 			max = 256 << 10
 		}
@@ -187,11 +203,52 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, op operation) {
 		reject(w, auth.ErrForbidden)
 		return
 	}
+	if op.id == "login" {
+		if !browser {
+			reject(w, auth.ErrForbidden)
+			return
+		}
+		if !exact(body, "username", "password") || str(body["username"]) == "" || str(body["password"]) == "" {
+			reject(w, invalid)
+			return
+		}
+		select {
+		case s.logins <- struct{}{}:
+			defer func() { <-s.logins }()
+		default:
+			reject(w, problem{429, "LOGIN_BUSY"})
+			return
+		}
+		c, e := s.Store.Login(r.Context(), str(body["username"]), str(body["password"]))
+		if e != nil {
+			reject(w, e)
+			return
+		}
+		who, e := s.Store.Identity(r.Context(), run.Principal{User: c.Record.UserID, Session: c.Record.SessionID})
+		if e != nil {
+			reject(w, e)
+			return
+		}
+		for _, cookie := range s.auth.Cookies(c) {
+			http.SetCookie(w, cookie)
+		}
+		send(w, 200, object{"ok": true, "principal": who, "issues": []any{}})
+		return
+	}
 	id := r.PathValue("run_id")
 	if id == "" {
 		id = "@session"
 	}
 	p, e := s.auth.Authorize(r, id, op.scope, time.Now())
+	if op.id == "session_state" && browser && errors.Is(e, auth.ErrUnauthorized) {
+		empty, e := s.Store.SetupRequired(r.Context())
+		if e != nil {
+			reject(w, e)
+			return
+		}
+		send(w, 200, object{"ok": true, "setup_required": empty, "authenticated": false, "peri_enabled": false, "principal": nil, "issues": []any{}})
+		return
+	}
 	if e != nil {
 		reject(w, e)
 		return
@@ -200,7 +257,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, op operation) {
 		reject(w, auth.ErrForbidden)
 		return
 	}
-	if wf := r.PathValue("workflow_id"); wf != "" && wf != s.Workflow.ID() {
+	if wf := r.PathValue("workflow_id"); op.id != "createRun" && wf != "" && wf != s.Workflow.ID() {
 		reject(w, fs.ErrNotExist)
 		return
 	}
@@ -227,7 +284,7 @@ func reject(w http.ResponseWriter, e error) {
 		p = problem{401, "UNAUTHORIZED"}
 	case errors.Is(e, auth.ErrForbidden), errors.Is(e, run.ErrDenied), errors.Is(e, fs.ErrPermission):
 		p = problem{403, "SCOPE_INSUFFICIENT"}
-	case errors.As(e, &gone), errors.Is(e, run.ErrGone), e.Error() == "ARTIFACT_PRUNED":
+	case errors.Is(e, auth.ErrGone), errors.As(e, &gone), errors.Is(e, run.ErrGone), e.Error() == "ARTIFACT_PRUNED":
 		p = problem{410, "GONE"}
 	case errors.Is(e, sql.ErrNoRows), errors.Is(e, fs.ErrNotExist):
 		p = problem{404, "NOT_FOUND"}

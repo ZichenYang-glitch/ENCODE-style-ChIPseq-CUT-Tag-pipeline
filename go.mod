@@ -3,6 +3,7 @@ module github.com/ZichenYang-glitch/helixweave
 go 1.27.5
 
 require (
+	github.com/biogo/hts v1.4.5
 	github.com/goccy/go-yaml v1.19.2
 	github.com/gowebpki/jcs v1.0.1
 	github.com/modelcontextprotocol/go-sdk v1.3.1

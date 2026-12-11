@@ -70,14 +70,16 @@ func allowed(ctx context.Context, q *Queries, user, id string, scope auth.Scope)
 	if e != nil {
 		return false, e
 	}
-	if row.OwnerID == user {
-		return true, nil
-	}
+	owner := row.OwnerID == user
 	var acl map[string]auth.Scope
 	if e = json.Unmarshal([]byte(row.AclJson), &acl); e != nil {
 		return false, e
 	}
-	return acl[user]&scope == scope, nil
+	ok := owner || acl[user]&scope == scope
+	if ok && row.DeletionState != "active" {
+		return false, auth.ErrGone
+	}
+	return ok, nil
 }
 func (s *Store) Allowed(ctx context.Context, user, id string, scope auth.Scope) (bool, error) {
 	return allowed(ctx, New(s.reader), user, id, scope)

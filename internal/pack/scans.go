@@ -1,0 +1,274 @@
+package pack
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/gowebpki/jcs"
+	"io"
+	"io/fs"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type ScanBinding struct {
+	SHA            string
+	Root, Path     string
+	Size, Modified int64
+	Device, Inode  uint64
+}
+type scanRecord struct {
+	user, draft, contract, root, prefix string
+	revision                            int64
+	expires                             time.Time
+	proposal                            json.RawMessage
+	digest                              string
+	files                               []object
+	bindings                            map[string]ScanBinding
+}
+type Scanner struct {
+	Roots map[string]*safefs.Root
+	mu    sync.Mutex
+	scans map[string]*scanRecord
+}
+
+func (s *Scanner) RootsView() []object {
+	out := []object{}
+	if s != nil {
+		for _, k := range slices.Sorted(maps.Keys(s.Roots)) {
+			out = append(out, object{"root_id": k})
+		}
+	}
+	return out
+}
+func (s *Scanner) stat(root, name string) (ScanBinding, error) {
+	if s == nil || s.Roots[root] == nil {
+		return ScanBinding{}, fs.ErrNotExist
+	}
+	f, e := s.Roots[root].Read(name)
+	if e != nil {
+		return ScanBinding{}, e
+	}
+	defer func() { _ = f.Close() }()
+	info, e := f.Stat()
+	if e != nil {
+		return ScanBinding{}, e
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	return ScanBinding{"", root, name, info.Size(), info.ModTime().UnixNano(), uint64(st.Dev), st.Ino}, nil
+}
+func (s *Scanner) Check(b ScanBinding) error {
+	got, e := s.stat(b.Root, b.Path)
+	b.SHA = ""
+	if e != nil || got != b {
+		return fs.ErrInvalid
+	}
+	return nil
+}
+func (a *AST) PathColumns() []string { return slices.Clone(a.decl.Engine.Sheet.Paths) }
+
+var mate = regexp.MustCompile(`(?i)^(.+?)[_.-]R?([12])(?:_001)?\.(?:fastq|fq)(?:\.gz)?$`)
+
+func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string, revision int64, root, prefix, cursor string) (object, error) {
+	if s == nil || s.Roots[root] == nil {
+		return nil, fs.ErrNotExist
+	}
+	if prefix != "" && !ReferencePath(prefix) {
+		return nil, fs.ErrInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.scans == nil {
+		s.scans = map[string]*scanRecord{}
+	}
+	for k, v := range s.scans {
+		if !now.Before(v.expires) {
+			delete(s.scans, k)
+		}
+	}
+	var v *scanRecord
+	var proposalID string
+	offset := 0
+	if cursor != "" {
+		key, num, ok := strings.Cut(cursor, ".")
+		n, e := strconv.Atoi(num)
+		v = s.scans[key]
+		if !ok || e != nil || v == nil || v.user != user || v.draft != draft || v.revision != revision || v.contract != contract || v.root != root || v.prefix != prefix || n < 0 || n >= len(v.files) {
+			return nil, fs.ErrInvalid
+		}
+		offset, proposalID = n, key
+	} else {
+		if len(s.scans) >= 32 {
+			return nil, errors.New("scan capacity reached")
+		}
+		proposalID = rand.Text()
+		v = &scanRecord{user: user, draft: draft, contract: contract, revision: revision, root: root, prefix: prefix, expires: now.Add(5 * time.Minute), bindings: map[string]ScanBinding{}, files: []object{}}
+		pending := []string{prefix}
+		visited := 0
+		pairs := map[string]map[string]string{}
+		issues := []DraftIssue{}
+		for len(pending) > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			dir := pending[0]
+			pending = pending[1:]
+			name := dir
+			if name == "" {
+				name = "."
+			}
+			fd, e := s.Roots[root].Directory(name)
+			if e != nil {
+				return nil, e
+			}
+			children, e := fd.ReadDir(2001 - visited)
+			_ = fd.Close()
+			if e != nil && !errors.Is(e, io.EOF) {
+				return nil, e
+			}
+			visited += len(children)
+			if visited > 2000 {
+				return nil, fs.ErrInvalid
+			}
+			slices.SortFunc(children, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+			for _, f := range children {
+				name := path.Join(dir, f.Name())
+				if !ReferencePath(name) {
+					continue
+				}
+				if f.IsDir() {
+					pending = append(pending, name)
+					continue
+				}
+				if !f.Type().IsRegular() {
+					continue
+				}
+				b, e := s.stat(root, name)
+				if e != nil {
+					return nil, e
+				}
+				ref := "file-" + rand.Text()
+				v.bindings[ref] = b
+				v.files = append(v.files, object{"file_ref": ref, "relative_path": name, "size_bytes": b.Size, "mtime": time.Unix(0, b.Modified).UTC()})
+				m := mate.FindStringSubmatch(f.Name())
+				if m == nil {
+					continue
+				}
+				sample := m[1]
+				if !ident.MatchString(sample) {
+					issues = append(issues, DraftIssue{"INVALID_SAMPLE_ID", name, "error"})
+					continue
+				}
+				if pairs[sample] == nil {
+					pairs[sample] = map[string]string{}
+				}
+				if pairs[sample][m[2]] != "" {
+					issues = append(issues, DraftIssue{"AMBIGUOUS_READ_PAIR", name, "error"})
+				}
+				pairs[sample][m[2]] = ref
+			}
+		}
+		entries := []object{}
+		cols := a.PathColumns()
+		for _, sample := range slices.Sorted(maps.Keys(pairs)) {
+			reads := pairs[sample]
+			if len(cols) == 0 || reads["1"] == "" || len(cols) > 1 && reads["2"] == "" {
+				issues = append(issues, DraftIssue{"INCOMPLETE_READ_PAIR", sample, "error"})
+				continue
+			}
+			sampleCol := "sample"
+			if slices.Contains(a.decl.Engine.Sheet.Columns, "sample_id") {
+				sampleCol = "sample_id"
+			}
+			cells := map[string]string{sampleCol: sample, cols[0]: reads["1"]}
+			if len(cols) > 1 {
+				cells[cols[1]] = reads["2"]
+			}
+			entries = append(entries, object{"operation": "add", "row_id": nil, "cells": cells})
+		}
+		if len(entries) == 0 && len(issues) == 0 {
+			issues = append(issues, DraftIssue{"NO_COMPATIBLE_READS", "samples", "error"})
+		}
+		raw, e := json.Marshal(object{"schema_version": "pairing-proposal-v1", "proposal_id": proposalID, "scan_id": rand.Text(), "draft_id": draft, "base_revision": revision, "contract_sha256": contract, "entries": entries, "issues": issues, "created_at": now.UTC(), "expires_at": v.expires.UTC()})
+		if e != nil {
+			return nil, e
+		}
+		v.proposal, e = jcs.Transform(raw)
+		if e != nil {
+			return nil, e
+		}
+		v.digest = Digest(v.proposal)
+		s.scans[proposalID] = v
+	}
+	end := min(offset+100, len(v.files))
+	out := object{"files": v.files[offset:end], "pairing_proposal": v.proposal, "proposal_digest": v.digest, "next_cursor": nil, "complete": end == len(v.files)}
+	if end < len(v.files) {
+		out["next_cursor"] = proposalID + "." + strconv.Itoa(end)
+	}
+	return out, nil
+}
+
+type Pairing struct {
+	Expires time.Time `json:"expires_at"`
+	Scan    string    `json:"scan_id"`
+	Entries []struct {
+		Cells map[string]string `json:"cells"`
+	} `json:"entries"`
+	Issues []DraftIssue `json:"issues"`
+}
+
+func (s *Scanner) Confirm(ctx context.Context, user, draft, contract, id, digest string, revision int64) (out Pairing, bindings map[string]ScanBinding, err error) {
+	if s == nil {
+		return out, nil, fs.ErrInvalid
+	}
+	s.mu.Lock()
+	v := s.scans[id]
+	s.mu.Unlock() // Records are immutable after publication.
+	if v == nil || v.user != user || v.draft != draft || v.contract != contract || v.revision != revision || !time.Now().Before(v.expires) || Digest(v.proposal) != digest {
+		return out, nil, fs.ErrInvalid
+	}
+	if e := json.Unmarshal(v.proposal, &out); e != nil || len(out.Issues) > 0 {
+		return out, nil, fs.ErrInvalid
+	}
+	bindings = map[string]ScanBinding{}
+	for _, entry := range out.Entries {
+		for _, ref := range entry.Cells {
+			if b, ok := v.bindings[ref]; ok {
+				if e := ctx.Err(); e != nil {
+					return out, nil, e
+				}
+				if e := s.Check(b); e != nil {
+					return out, nil, e
+				}
+				fd, e := s.Roots[b.Root].Read(b.Path)
+				if e != nil {
+					return out, nil, e
+				}
+				h := sha256.New()
+				n, e := io.Copy(h, io.LimitReader(fd, b.Size+1))
+				_ = fd.Close()
+				if e != nil || n != b.Size || s.Check(b) != nil {
+					return out, nil, fs.ErrInvalid
+				}
+				b.SHA = fmt.Sprintf("%x", h.Sum(nil))
+				bindings[ref] = b
+			}
+		}
+	}
+	if !time.Now().Before(v.expires) {
+		return out, nil, fs.ErrInvalid
+	}
+	return
+}

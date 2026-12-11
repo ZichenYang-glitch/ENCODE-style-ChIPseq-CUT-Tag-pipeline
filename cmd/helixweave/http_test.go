@@ -186,10 +186,10 @@ func TestWorkbenchTransport(t *testing.T) {
 		t.Fatal(code)
 	}
 	code, out = call("POST", base+"validate", validation, draftToken.Value, false, "", "")
-	if code != 503 || out["code"] != "SNAPSHOT_PROJECTION_REQUIRED" {
+	if code != 200 || out["snapshot_sha256"] == nil {
 		t.Fatal(code, out)
 	}
-	if _, e := f.db.CreateRun(t.Context(), f.p, "after-edit", signed["snapshot_id"].(string)); !errors.Is(e, lifecycle.ErrStale) {
+	if _, e := f.db.CreateRun(t.Context(), f.p, lifecycle.CreateRequest{Key: "after-edit", Workflow: d["workflow_id"].(string), Contract: d["contract_sha256"].(string), SnapshotID: signed["snapshot_id"].(string), Digest: signed["snapshot_sha256"].(string)}); !errors.Is(e, lifecycle.ErrStale) {
 		t.Fatal("stale snapshot", e)
 	}
 	input := map[string]any{"context": []any{}}
