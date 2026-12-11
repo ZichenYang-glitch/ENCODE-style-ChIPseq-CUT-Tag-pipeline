@@ -1,33 +1,64 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { listRunLogs } from '../../api/generated/runs/runs';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
 
-const STREAMS = ['.command.err', 'stdout', 'engine.log'] as const;
+const STREAM_ARTIFACTS = {
+  '.command.err': 'stderr',
+  stdout: 'stdout',
+  'engine.log': 'engine.log',
+} as const;
 
-export function LogReader({ runId, taskKey, artifactId, onClose }: { runId: string; taskKey: string; artifactId: string; onClose: () => void }) {
-  const [stream, setStream] = useState<(typeof STREAMS)[number]>('.command.err');
-  const [cursor, setCursor] = useState<string | undefined>();
-  const [chunks, setChunks] = useState<{ cursor: string; text: string }[]>([]);
+export type LogStream = keyof typeof STREAM_ARTIFACTS;
+const STREAMS: readonly LogStream[] = ['.command.err', 'stdout', 'engine.log'];
+
+export function buildLogArtifactId(attemptId: string, stream: LogStream, fallbackArtifactId?: string): string | undefined {
+  const cleanAttempt = attemptId.trim();
+  if (cleanAttempt && !cleanAttempt.includes('.')) {
+    return `${cleanAttempt}.${STREAM_ARTIFACTS[stream]}`;
+  }
+  return stream === '.command.err' ? (fallbackArtifactId || undefined) : undefined;
+}
+
+export function LogReader({
+  runId,
+  attemptId,
+  taskKey,
+  artifactId,
+  onClose,
+}: {
+  runId: string;
+  attemptId: string;
+  taskKey: string;
+  artifactId: string;
+  onClose: () => void;
+}) {
+  const [stream, setStream] = useState<LogStream>('.command.err');
   const [copied, setCopied] = useState(false);
 
-  const query = useQuery({
-    queryKey: ['run-log', runId, artifactId, stream, cursor],
-    queryFn: async () => {
-      const response = await listRunLogs(runId, {
-        artifact_id: stream === '.command.err' ? artifactId : undefined,
+  const requestArtifactId = buildLogArtifactId(attemptId, stream, artifactId);
+
+  const query = useInfiniteQuery({
+    queryKey: ['run-log', runId, attemptId, taskKey, requestArtifactId ?? '', stream],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      listRunLogs(runId, {
+        artifact_id: requestArtifactId,
         stream_name: stream,
-        cursor,
+        cursor: pageParam,
         limit: 200,
-      });
-      setChunks((current) => (cursor ? [...current, ...response.chunks] : response.chunks));
-      return response;
-    },
+      }),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
   });
 
+  const chunks = useMemo(
+    () => query.data?.pages.flatMap((page) => page.chunks) ?? [],
+    [query.data],
+  );
+  const nextCursor = query.data?.pages.at(-1)?.next_cursor ?? null;
   const fullText = useMemo(() => chunks.map((chunk) => chunk.text).join(''), [chunks]);
   const lines = useMemo(() => (fullText ? fullText.replace(/\n$/, '').split('\n') : []), [fullText]);
 
@@ -44,7 +75,7 @@ export function LogReader({ runId, taskKey, artifactId, onClose }: { runId: stri
       <DialogContent className="w-[min(72rem,calc(100vw-2rem))]">
         <DialogTitle>Log · <code className="metric">{taskKey}</code></DialogTitle>
         <DialogDescription className="mt-1 text-xs text-ink-muted">
-          Second click · server artifact/log reference · cursor resume · no workdir, environment, or inferred sample identity
+          Second click · attempt <code className="metric text-ink">{attemptId || '—'}</code> · cursor resume · no workdir, environment, or inferred sample identity
         </DialogDescription>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -56,9 +87,7 @@ export function LogReader({ runId, taskKey, artifactId, onClose }: { runId: stri
                 variant={stream === name ? 'primary' : 'ghost'}
                 aria-pressed={stream === name}
                 onClick={() => {
-                  setStream(name);
-                  setCursor(undefined);
-                  setChunks([]);
+                  if (name !== stream) setStream(name);
                 }}
               >
                 <span className="font-mono text-[11px]">{name}</span>
@@ -97,11 +126,13 @@ export function LogReader({ runId, taskKey, artifactId, onClose }: { runId: stri
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span className="metric text-xs text-ink-muted">
-            {lines.length} line(s) · {chunks.length} chunk(s) · next_cursor={query.data?.next_cursor ?? 'null'}
+            {lines.length} line(s) · {chunks.length} chunk(s) · next_cursor={nextCursor ?? 'null'}
           </span>
           <div className="flex gap-2">
-            {query.data?.next_cursor && (
-              <Button size="sm" onClick={() => setCursor(query.data?.next_cursor ?? undefined)}>Load next cursor</Button>
+            {query.hasNextPage && (
+              <Button size="sm" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+                {query.isFetchingNextPage ? 'Loading next cursor…' : 'Load next cursor'}
+              </Button>
             )}
             <Button variant="primary" size="sm" onClick={onClose}>Close log</Button>
           </div>

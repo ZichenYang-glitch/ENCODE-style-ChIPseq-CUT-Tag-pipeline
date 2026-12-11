@@ -1,4 +1,11 @@
-import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table';
+import {
+  flexRender,
+  getCoreRowModel,
+  useReactTable,
+  type CellContext,
+  type ColumnDef,
+  type HeaderContext,
+} from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, Plus, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
@@ -11,6 +18,122 @@ import { StatusGlyph } from '../../../components/scientific/StatusPill';
 export interface SampleCellEdit { row_id: string; column: string; value: string }
 export interface SampleFocusTarget { row_id: string; column: string; nonce: number }
 export interface SampleCellIssue { severity: 'error' | 'warning'; message: string; code: string }
+
+interface ActiveSampleCell {
+  row_id: string;
+  column: string;
+}
+
+interface SampleTableMeta {
+  cellIssues?: Map<string, SampleCellIssue>;
+  onEdit: (edit: SampleCellEdit) => void;
+  onRemove: (rowIds: string[]) => void;
+  onActivate: (cell: ActiveSampleCell) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>, rowId: string, column: string) => void;
+  onPaste: (event: ClipboardEvent<HTMLInputElement>, rowId: string, column: string) => void;
+}
+
+interface SampleColumnMeta {
+  sampleColumn?: SampleColumn;
+}
+
+function SampleRowIdHeader() {
+  return (
+    <span className="flex flex-col leading-tight">
+      <span># / stable row</span>
+      <span className="font-mono text-[10px] font-normal text-ink-muted">immutable ID</span>
+    </span>
+  );
+}
+
+function SampleRowIdCell({ row }: CellContext<DraftSampleRow, unknown>) {
+  return (
+    <span className="flex w-full items-center justify-between gap-1 font-mono text-[11px] text-ink-muted tnum" title={row.original.row_id}>
+      <span className="truncate">{row.original.row_id.slice(0, 10)}</span>
+      <span className="text-[10px] opacity-65">{row.index + 1}</span>
+    </span>
+  );
+}
+
+function SampleColumnHeader({ column }: HeaderContext<DraftSampleRow, unknown>) {
+  const sampleColumn = (column.columnDef.meta as SampleColumnMeta | undefined)?.sampleColumn;
+  if (!sampleColumn) return null;
+  return (
+    <span className="flex flex-col leading-tight" title={sampleColumn.description ?? undefined}>
+      <span className="truncate text-ink">
+        {sampleColumn.label}
+        {sampleColumn.required && <span className="text-status-failed"> *</span>}
+      </span>
+      <span className="font-mono text-[10px] font-normal text-ink-muted">
+        {sampleColumn.kind}{sampleColumn.readOnly ? ' · const' : ''}
+      </span>
+    </span>
+  );
+}
+
+function SampleDataCell({ row, column, table }: CellContext<DraftSampleRow, unknown>) {
+  const sampleColumn = (column.columnDef.meta as SampleColumnMeta | undefined)?.sampleColumn;
+  const meta = table.options.meta as SampleTableMeta | undefined;
+  if (!sampleColumn || !meta) return null;
+
+  const value = row.original.cells[sampleColumn.key] ?? '';
+  const sample = row.original.cells.sample || row.original.row_id;
+  const issue = meta.cellIssues?.get(`${row.original.row_id}:${sampleColumn.key}`);
+  const isNumeric = sampleColumn.kind !== 'string';
+
+  return (
+    <div className="relative flex h-full w-full items-center">
+      <input
+        className={`h-full w-full min-w-36 border-0 px-2 font-mono text-xs text-ink outline-none transition-colors placeholder:italic placeholder:text-ink-muted/80 focus:bg-surface-selected focus:ring-2 focus:ring-inset focus:ring-focus-ring ${
+          isNumeric ? 'text-right tnum' : ''
+        } ${
+          issue?.severity === 'error'
+            ? 'bg-[var(--hw-tint-failed)] pr-6 ring-1 ring-inset ring-status-failed'
+            : issue?.severity === 'warning'
+              ? 'bg-[var(--hw-tint-filtered)] pr-6 ring-1 ring-inset ring-status-filtered'
+              : sampleColumn.readOnly
+                ? 'bg-surface-inset/50 text-ink-muted'
+                : 'bg-transparent'
+        }`}
+        value={value}
+        readOnly={sampleColumn.readOnly}
+        placeholder={value === '' ? '<"">' : undefined}
+        title={issue ? `${issue.code}: ${issue.message}` : undefined}
+        aria-label={`Sample ${sample} ${sampleColumn.label}`}
+        aria-readonly={sampleColumn.readOnly}
+        aria-invalid={issue?.severity === 'error' ? true : undefined}
+        data-cell={`${row.original.row_id}:${sampleColumn.key}`}
+        onFocus={() => meta.onActivate({ row_id: row.original.row_id, column: sampleColumn.key })}
+        onChange={(event) => meta.onEdit({ row_id: row.original.row_id, column: sampleColumn.key, value: event.target.value })}
+        onPaste={(event) => meta.onPaste(event, row.original.row_id, sampleColumn.key)}
+        onKeyDown={(event) => meta.onKeyDown(event, row.original.row_id, sampleColumn.key)}
+      />
+      {issue && (
+        <span
+          className={`pointer-events-none absolute right-1.5 flex items-center ${issue.severity === 'error' ? 'text-status-failed' : 'text-status-filtered'}`}
+          title={`${issue.code}: ${issue.message}`}
+        >
+          <StatusGlyph status={issue.severity === 'error' ? 'FAILED' : 'FILTERED'} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+function SampleActionsCell({ row, table }: CellContext<DraftSampleRow, unknown>) {
+  const meta = table.options.meta as SampleTableMeta | undefined;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-6 min-h-6 text-ink-muted hover:text-status-failed"
+      aria-label={`Remove ${row.original.cells.sample || row.original.row_id}`}
+      onClick={() => meta?.onRemove([row.original.row_id])}
+    >
+      <Trash2 aria-hidden="true" size={13} />
+    </Button>
+  );
+}
 
 export function SampleTable({
   rows,
@@ -35,7 +158,7 @@ export function SampleTable({
 }) {
   const [filter, setFilter] = useState('');
   const [descending, setDescending] = useState(false);
-  const [active, setActive] = useState<SampleCellEdit | null>(null);
+  const [activeCell, setActiveCell] = useState<ActiveSampleCell | null>(null);
   const [fillOpen, setFillOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -49,6 +172,17 @@ export function SampleTable({
     });
   }, [rows, filter, descending]);
 
+  const activeRow = useMemo(
+    () => (activeCell ? rows.find((row) => row.row_id === activeCell.row_id) ?? null : null),
+    [activeCell, rows],
+  );
+  const activeColumn = useMemo(
+    () => (activeCell ? columns.find((column) => column.key === activeCell.column) ?? null : null),
+    [activeCell, columns],
+  );
+  const activeValue = activeRow && activeColumn ? (activeRow.cells[activeColumn.key] ?? '') : '';
+  const canFillDown = Boolean(activeRow && activeColumn && !activeColumn.readOnly);
+
   const issueCount = cellIssues?.size ?? 0;
 
   const focusCell = useCallback((rowId: string, column: string, attempts = 3) => {
@@ -58,6 +192,14 @@ export function SampleTable({
     if (attempts <= 0) return;
     requestAnimationFrame(() => focusCell(rowId, column, attempts - 1));
   }, []);
+
+  const virtualizer = useVirtualizer({
+    count: visibleRows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 32,
+    overscan: 12,
+    initialRect: { width: 1_280, height: 416 },
+  });
 
   const handleKey = useCallback((event: KeyboardEvent<HTMLInputElement>, rowId: string, column: string) => {
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -80,7 +222,7 @@ export function SampleTable({
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') virtualizer.scrollToIndex(nextRowIndex, { align: 'auto' });
       focusCell(targetRow.row_id, targetColumn.key);
     }
-  }, [visibleRows, columns, focusCell]);
+  }, [visibleRows, columns, focusCell, virtualizer]);
 
   const handlePaste = useCallback((event: ClipboardEvent<HTMLInputElement>, rowId: string, column: string) => {
     const text = event.clipboardData.getData('text/plain');
@@ -101,100 +243,37 @@ export function SampleTable({
   const tableColumns = useMemo<ColumnDef<DraftSampleRow>[]>(() => [
     {
       id: 'row_id',
-      header: () => (
-        <span className="flex flex-col leading-tight">
-          <span># / stable row</span>
-          <span className="font-mono text-[10px] font-normal text-ink-muted">immutable ID</span>
-        </span>
-      ),
-      cell: ({ row }) => (
-        <span className="flex w-full items-center justify-between gap-1 font-mono text-[11px] text-ink-muted tnum" title={row.original.row_id}>
-          <span className="truncate">{row.original.row_id.slice(0, 10)}</span>
-          <span className="text-[10px] opacity-65">{row.index + 1}</span>
-        </span>
-      ),
+      header: SampleRowIdHeader,
+      cell: SampleRowIdCell,
     },
     ...columns.map<ColumnDef<DraftSampleRow>>((column) => ({
       id: column.key,
-      header: () => (
-        <span className="flex flex-col leading-tight" title={column.description ?? undefined}>
-          <span className="truncate text-ink">
-            {column.label}
-            {column.required && <span className="text-status-failed"> *</span>}
-          </span>
-          <span className="font-mono text-[10px] font-normal text-ink-muted">
-            {column.kind}{column.readOnly ? ' · const' : ''}
-          </span>
-        </span>
-      ),
-      cell: ({ row }) => {
-        const value = row.original.cells[column.key] ?? '';
-        const sample = row.original.cells.sample || row.original.row_id;
-        const issue = cellIssues?.get(`${row.original.row_id}:${column.key}`);
-        const isNumeric = column.kind !== 'string';
-        return (
-          <div className="relative flex h-full w-full items-center">
-            <input
-              className={`h-full w-full min-w-36 border-0 px-2 font-mono text-xs text-ink outline-none transition-colors placeholder:italic placeholder:text-ink-muted/80 focus:bg-surface-selected focus:ring-2 focus:ring-inset focus:ring-focus-ring ${
-                isNumeric ? 'text-right tnum' : ''
-              } ${
-                issue?.severity === 'error'
-                  ? 'bg-[var(--hw-tint-failed)] pr-6 ring-1 ring-inset ring-status-failed'
-                  : issue?.severity === 'warning'
-                    ? 'bg-[var(--hw-tint-filtered)] pr-6 ring-1 ring-inset ring-status-filtered'
-                    : column.readOnly
-                      ? 'bg-surface-inset/50 text-ink-muted'
-                      : 'bg-transparent'
-              }`}
-              value={value}
-              readOnly={column.readOnly}
-              placeholder={value === '' ? '<"">' : undefined}
-              title={issue ? `${issue.code}: ${issue.message}` : undefined}
-              aria-label={`Sample ${sample} ${column.label}`}
-              aria-readonly={column.readOnly}
-              aria-invalid={issue?.severity === 'error' ? true : undefined}
-              data-cell={`${row.original.row_id}:${column.key}`}
-              onFocus={() => setActive({ row_id: row.original.row_id, column: column.key, value })}
-              onChange={(event) => onEdit({ row_id: row.original.row_id, column: column.key, value: event.target.value })}
-              onPaste={(event) => handlePaste(event, row.original.row_id, column.key)}
-              onKeyDown={(event) => handleKey(event, row.original.row_id, column.key)}
-            />
-            {issue && (
-              <span
-                className={`pointer-events-none absolute right-1.5 flex items-center ${issue.severity === 'error' ? 'text-status-failed' : 'text-status-filtered'}`}
-                title={`${issue.code}: ${issue.message}`}
-              >
-                <StatusGlyph status={issue.severity === 'error' ? 'FAILED' : 'FILTERED'} />
-              </span>
-            )}
-          </div>
-        );
-      },
+      header: SampleColumnHeader,
+      cell: SampleDataCell,
+      meta: { sampleColumn: column } satisfies SampleColumnMeta,
     })),
     {
       id: 'actions',
       header: '',
-      cell: ({ row }) => (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-6 min-h-6 text-ink-muted hover:text-status-failed"
-          aria-label={`Remove ${row.original.cells.sample || row.original.row_id}`}
-          onClick={() => onRemove([row.original.row_id])}
-        >
-          <Trash2 aria-hidden="true" size={13} />
-        </Button>
-      ),
+      cell: SampleActionsCell,
     },
-  ], [columns, cellIssues, onEdit, onRemove, handleKey, handlePaste]);
+  ], [columns]);
 
-  const table = useReactTable({ data: visibleRows, columns: tableColumns, getCoreRowModel: getCoreRowModel(), getRowId: (row) => row.row_id });
-  const virtualizer = useVirtualizer({
-    count: visibleRows.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => 32,
-    overscan: 12,
-    initialRect: { width: 1_280, height: 416 },
+  const tableMeta = useMemo<SampleTableMeta>(() => ({
+    cellIssues,
+    onEdit,
+    onRemove,
+    onActivate: setActiveCell,
+    onKeyDown: handleKey,
+    onPaste: handlePaste,
+  }), [cellIssues, onEdit, onRemove, handleKey, handlePaste]);
+
+  const table = useReactTable({
+    data: visibleRows,
+    columns: tableColumns,
+    meta: tableMeta,
+    getCoreRowModel: getCoreRowModel(),
+    getRowId: (row) => row.row_id,
   });
   const virtualRows = virtualizer.getVirtualItems();
 
@@ -231,13 +310,13 @@ export function SampleTable({
           <p className="m-0 text-xs text-ink-muted">32 px virtual rows · stable row_id · strings &amp; &lt;""&gt; preserved until Review</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {active && (
+          {activeRow && activeColumn && (
             <span className="hidden metric-chip lg:inline-flex">
-              {active.row_id.slice(0, 10)} · {active.column}
+              {activeRow.row_id.slice(0, 10)} · {activeColumn.key}
             </span>
           )}
           <Button size="sm" onClick={onAdd}><Plus aria-hidden="true" size={13} /> Add row</Button>
-          <Button size="sm" disabled={!active} onClick={() => setFillOpen(true)}><ArrowDown aria-hidden="true" size={13} /> Fill down</Button>
+          <Button size="sm" disabled={!canFillDown} onClick={() => setFillOpen(true)}><ArrowDown aria-hidden="true" size={13} /> Fill down</Button>
         </div>
       </div>
 
@@ -315,17 +394,21 @@ export function SampleTable({
 
       <Dialog open={fillOpen} onOpenChange={setFillOpen}>
         <DialogContent>
-          <DialogTitle>Fill down {active?.column}</DialogTitle>
+          <DialogTitle>Fill down {activeColumn?.key ?? activeCell?.column}</DialogTitle>
           <DialogDescription className="mt-2 text-sm text-ink-muted">
-            Apply the active cell value <code className="metric-chip">{active?.value === '' ? '<"">' : active?.value}</code> to{' '}
+            Apply the active cell value <code className="metric-chip">{activeValue === '' ? '<"">' : activeValue}</code> to{' '}
             <strong className="metric text-ink">{visibleRows.length}</strong> visible row(s), using stable row IDs. Identity edits invalidate pairing confirmation.
           </DialogDescription>
           <div className="mt-4 flex justify-end gap-2">
             <Button onClick={() => setFillOpen(false)}>Cancel</Button>
             <Button
               variant="primary"
+              disabled={!canFillDown}
               onClick={() => {
-                if (active) onFillDown(visibleRows.map((row) => row.row_id), active.column, active.value);
+                if (activeRow && activeColumn && !activeColumn.readOnly) {
+                  const liveValue = activeRow.cells[activeColumn.key] ?? '';
+                  onFillDown(visibleRows.map((row) => row.row_id), activeColumn.key, liveValue);
+                }
                 setFillOpen(false);
               }}
             >

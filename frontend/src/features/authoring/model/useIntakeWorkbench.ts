@@ -101,6 +101,11 @@ export function useIntakeWorkbench(workflowId: string) {
     applyLocalMutation((prev) => applyIntakeCommand(prev, command));
   }, [applyLocalMutation]);
 
+  const updateMany = useCallback((commands: IntakeCommand[]) => {
+    if (commands.length === 0) return;
+    applyLocalMutation((prev) => commands.reduce(applyIntakeCommand, prev));
+  }, [applyLocalMutation]);
+
   const updateConfig = useCallback((config: JsonObject) => {
     applyLocalMutation((prev) => ({ ...prev, config }));
   }, [applyLocalMutation]);
@@ -282,7 +287,7 @@ export function useIntakeWorkbench(workflowId: string) {
     if (!schema || !rjsfValidator.isValid(schema.configSchema, next.config, schema.configSchema) ||
         !rjsfValidator.isValid(schema.optionSchema, next.options, schema.optionSchema) ||
         !normalizeSampleRows(next.rows, schema.sampleColumns, schema.limits.max_sample_cell_length).ok) {
-      throw new Error('Agent patch failed the Ajv2020 shadow validation; zero draft writes were made.');
+      throw new Error('Agent patch failed the Draft 2020-12 shadow validation; zero draft writes were made.');
     }
     const requestVersion = ++editVersion.current;
     stateVersion.current = requestVersion;
@@ -319,7 +324,7 @@ export function useIntakeWorkbench(workflowId: string) {
     loading: schemaQuery.isPending || draftQuery.isPending,
     loadError: schemaQuery.isError || draftQuery.isError ? 'Schema or server draft could not be loaded.' : schemaError,
     saveState, issues, validation, validating, creating, review,
-    update, updateConfig, updateOptions, replaceState, saveNow, validate, create, applyAgentPatch, applyPairing,
+    update, updateMany, updateConfig, updateOptions, replaceState, saveNow, validate, create, applyAgentPatch, applyPairing,
     loadServerDraft, exportLocalCopy,
   };
 }

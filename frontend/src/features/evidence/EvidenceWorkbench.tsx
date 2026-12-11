@@ -20,6 +20,11 @@ type ExtendedRunRecord = RunRecord & {
   cache_state?: string | null;
 };
 
+type ExtendedRunResponse = {
+  run: RunRecord;
+  attempts?: Array<{ attempt_id?: string | null }>;
+};
+
 function readRunPlanes(run: RunRecord) {
   const ext = run as ExtendedRunRecord;
   return {
@@ -162,9 +167,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
       ),
   });
 
+  const responseAttempts = ((runQuery.data as ExtendedRunResponse).attempts ?? [])
+    .map((item) => item.attempt_id)
+    .filter((value): value is string => typeof value === 'string' && value.length > 0);
   const attempts = [
     ...new Set(
-      [run.active_attempt_id, planes.lastAttemptId, run.parent_attempt_id, serverResolvedAttempt].filter(
+      [run.active_attempt_id, planes.lastAttemptId, run.parent_attempt_id, serverResolvedAttempt, ...responseAttempts].filter(
         (value): value is string => Boolean(value),
       ),
     ),
@@ -501,7 +509,14 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
       </Dialog>
 
       {logOpen && selected?.log_artifact_id && (
-        <LogReader runId={run.run_id} taskKey={selected.task_key} artifactId={selected.log_artifact_id} onClose={() => setLogOpen(false)} />
+        <LogReader
+          key={`${selected.attempt_id || attemptId}:${selected.task_key}`}
+          runId={run.run_id}
+          attemptId={selected.attempt_id || attemptId}
+          taskKey={selected.task_key}
+          artifactId={selected.log_artifact_id}
+          onClose={() => setLogOpen(false)}
+        />
       )}
     </div>
   );

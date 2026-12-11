@@ -212,9 +212,9 @@ export function NewRunPage() {
             onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })}
             onAdd={() => workbench.update({ type: 'add_rows', rows: [createEmptySampleRow(schema)] })}
             onRemove={(rowIds) => workbench.update({ type: 'remove_rows', row_ids: rowIds })}
-            onFillDown={(rowIds, column, value) => {
-              for (const rowId of rowIds) workbench.update({ type: 'set_cell', row_id: rowId, column, value });
-            }}
+            onFillDown={(rowIds, column, value) =>
+              workbench.updateMany(rowIds.map((row_id) => ({ type: 'set_cell' as const, row_id, column, value })))
+            }
           />
           <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
             <section className="panel flex h-full flex-col overflow-hidden">

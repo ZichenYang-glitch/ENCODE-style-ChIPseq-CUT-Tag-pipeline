@@ -4,7 +4,7 @@ import { createAuthoringSchemaFixture } from './test-fixtures';
 import { createDefaultObject, readWorkbenchSchema, rjsfValidator } from './schemaContract';
 
 describe('readWorkbenchSchema', () => {
-  it('compiles Draft 2020-12 schemas with the explicit Ajv2020 adapter', () => {
+  it('validates Draft 2020-12 schemas with the CSP-safe interpreter adapter', () => {
     const result = readWorkbenchSchema(createAuthoringSchemaFixture());
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -110,5 +110,59 @@ describe('readWorkbenchSchema', () => {
     } finally {
       functionSpy.mockRestore();
     }
+  });
+
+  it('evaluates multipleOf with exact decimal/integer arithmetic across large integer and fractional boundaries', () => {
+    const intMultipleSchema: RJSFSchema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      required: ['count'],
+      additionalProperties: false,
+      properties: {
+        count: { type: 'integer', multipleOf: 2 },
+      },
+    };
+    const decimalMultipleSchema: RJSFSchema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        step_tenth: { type: 'number', multipleOf: 0.1 },
+        step_ten_thousandth: { type: 'number', multipleOf: 0.0001 },
+        step_one_half: { type: 'number', multipleOf: 1.5 },
+        step_tiny: { type: 'number', multipleOf: 1e-8 },
+        step_three: { type: 'number', multipleOf: 3 },
+      },
+    };
+
+    // Large integer boundary reported against Go jsonschema: 1000000000 valid, 1000000001 invalid.
+    for (const validInt of [0, -2, 2, 1_000_000_000, -1_000_000_000, Number.MAX_SAFE_INTEGER - 1]) {
+      expect(rjsfValidator.isValid(intMultipleSchema, { count: validInt }, intMultipleSchema)).toBe(true);
+      expect(rjsfValidator.validateFormData({ count: validInt }, intMultipleSchema).errors).toHaveLength(0);
+    }
+    for (const invalidInt of [1, -1, 1_000_000_001, -1_000_000_001, Number.MAX_SAFE_INTEGER]) {
+      expect(rjsfValidator.isValid(intMultipleSchema, { count: invalidInt }, intMultipleSchema)).toBe(false);
+      const formResult = rjsfValidator.validateFormData({ count: invalidInt }, intMultipleSchema);
+      expect(formResult.errors).toHaveLength(1);
+      expect(formResult.errors[0].name).toBe('multipleOf');
+      expect(formResult.errorSchema.count?.__errors?.length).toBeGreaterThan(0);
+    }
+
+    // Decimal & scientific-notation boundaries (no floating-point false positives or false negatives).
+    expect(rjsfValidator.isValid(decimalMultipleSchema, {
+      step_tenth: 0.3,
+      step_ten_thousandth: 0.0075,
+      step_one_half: -4.5,
+      step_tiny: 1e-7,
+      step_three: 3e20,
+    }, decimalMultipleSchema)).toBe(true);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tenth: 100_000_000.1 }, decimalMultipleSchema)).toBe(true);
+
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tenth: 0.3000000001 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tenth: 100_000_000.15 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_ten_thousandth: 0.00751 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_one_half: 4.55 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tiny: 1.5e-8 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_three: 1e20 }, decimalMultipleSchema)).toBe(false);
   });
 });

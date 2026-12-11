@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SampleTable } from './SampleTable';
+import { SampleTable, type SampleCellIssue } from './SampleTable';
 import type { SampleColumn } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
 
@@ -61,5 +62,86 @@ describe('virtual sample sheet', () => {
 
     rerender(<SampleTable rows={rows} columns={columns} focusTarget={{ row_id: 'row-80', column: 'sample', nonce: 1 }} onEdit={vi.fn()} onAdd={vi.fn()} onRemove={vi.fn()} onFillDown={vi.fn()} />);
     await waitFor(() => expect(screen.getByLabelText('Sample S80 Sample')).toHaveFocus());
+  });
+
+  it('keeps input DOM node, focus, and caret stable during continuous typing and fills down the live cell value across all 96 rows', async () => {
+    const user = userEvent.setup();
+    const countColumns: SampleColumn[] = [
+      { key: 'sample', label: 'sample', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+      { key: 'fragments', label: 'fragments', description: null, required: true, kind: 'integer', enumValues: null, defaultValue: '12', readOnly: false },
+    ];
+    let latestRows: DraftSampleRow[] = [];
+    const savedSnapshots: DraftSampleRow[][] = [];
+
+    function ControlledHarness() {
+      const [draftRows, setDraftRows] = useState<DraftSampleRow[]>(() =>
+        Array.from({ length: 96 }, (_, index) => ({
+          row_id: `row-${String(index + 1).padStart(3, '0')}`,
+          cells: { sample: `S${String(index + 1).padStart(3, '0')}`, fragments: '12' },
+        })),
+      );
+      latestRows = draftRows;
+      // Intentionally recreate Map and inline callbacks every render to mirror NewRunPage.
+      const freshIssues = new Map<string, SampleCellIssue>();
+      return (
+        <>
+          <SampleTable
+            rows={draftRows}
+            columns={countColumns}
+            cellIssues={freshIssues}
+            onEdit={({ row_id, column, value }) => {
+              setDraftRows((prev) =>
+                prev.map((row) => (row.row_id === row_id ? { ...row, cells: { ...row.cells, [column]: value } } : row)),
+              );
+            }}
+            onAdd={() => undefined}
+            onRemove={() => undefined}
+            onFillDown={(rowIds, column, value) => {
+              const target = new Set(rowIds);
+              setDraftRows((prev) => {
+                const updated = prev.map((row) => (target.has(row.row_id) ? { ...row, cells: { ...row.cells, [column]: value } } : row));
+                savedSnapshots.push(updated);
+                return updated;
+              });
+            }}
+          />
+          <button type="button" onClick={() => savedSnapshots.push(draftRows)}>Save snapshot</button>
+        </>
+      );
+    }
+
+    render(<ControlledHarness />);
+    const firstFragments = screen.getByLabelText('Sample S001 fragments') as HTMLInputElement;
+    expect(firstFragments).toHaveValue('12');
+
+    await user.click(firstFragments);
+    firstFragments.setSelectionRange(2, 2);
+    await user.type(firstFragments, '345');
+
+    // Exact same DOM node must remain mounted, focused, with full typed text and caret at end.
+    const afterTyping = screen.getByLabelText('Sample S001 fragments') as HTMLInputElement;
+    expect(afterTyping).toBe(firstFragments);
+    expect(afterTyping).toHaveFocus();
+    expect(afterTyping).toHaveValue('12345');
+    expect(afterTyping.selectionStart).toBe(5);
+    expect(afterTyping.selectionEnd).toBe(5);
+
+    // Mid-string insertion via keyboard arrow navigation preserves DOM node and caret position.
+    await user.keyboard('{ArrowLeft}{ArrowLeft}{ArrowLeft}9');
+    expect(screen.getByLabelText('Sample S001 fragments')).toBe(firstFragments);
+    expect(afterTyping).toHaveFocus();
+    expect(afterTyping).toHaveValue('129345');
+    expect(afterTyping.selectionStart).toBe(3);
+
+    // Fill down dialog must preview the live edited value (129345), NOT focus-time 12.
+    await user.click(screen.getByRole('button', { name: 'Fill down' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('129345');
+    expect(dialog).not.toHaveTextContent('value 12 to');
+
+    await user.click(screen.getByRole('button', { name: 'Apply to 96 row(s)' }));
+    expect(latestRows).toHaveLength(96);
+    expect(latestRows.every((row) => row.cells.fragments === '129345')).toBe(true);
+    expect(savedSnapshots.at(-1)?.every((row) => row.cells.fragments === '129345')).toBe(true);
   });
 });

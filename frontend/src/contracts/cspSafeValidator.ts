@@ -92,11 +92,43 @@ function compileRegex(pattern: string): RegExp {
   }
 }
 
+function toExactDecimal(num: number): { mantissa: bigint; exp10: number } {
+  const raw = num.toString().toLowerCase();
+  const [coeff, expPart] = raw.split('e');
+  const exp = expPart ? Number.parseInt(expPart, 10) : 0;
+  const negative = coeff.startsWith('-');
+  const unsigned = negative ? coeff.slice(1) : coeff;
+  const dotIdx = unsigned.indexOf('.');
+  if (dotIdx === -1) {
+    const mantissa = BigInt(unsigned);
+    return { mantissa: negative ? -mantissa : mantissa, exp10: exp };
+  }
+  const intPart = unsigned.slice(0, dotIdx);
+  const fracPart = unsigned.slice(dotIdx + 1);
+  const mantissa = BigInt(`${intPart}${fracPart}`);
+  return {
+    mantissa: negative ? -mantissa : mantissa,
+    exp10: exp - fracPart.length,
+  };
+}
+
 function isMultipleOf(value: number, divisor: number): boolean {
+  if (!Number.isFinite(value)) return false;
   if (divisor <= 0 || !Number.isFinite(divisor)) return true;
-  const quotient = value / divisor;
-  if (!Number.isFinite(quotient)) return false;
-  return Math.abs(quotient - Math.round(quotient)) <= 1e-9 * Math.max(1, Math.abs(quotient));
+  if (value === 0) return true;
+  if (Number.isSafeInteger(value) && Number.isSafeInteger(divisor)) {
+    return value % divisor === 0;
+  }
+  const v = toExactDecimal(value);
+  const d = toExactDecimal(divisor);
+  if (d.mantissa === 0n) return false;
+  if (v.mantissa === 0n) return true;
+  if (v.exp10 >= d.exp10) {
+    const shift = BigInt(v.exp10 - d.exp10);
+    return (v.mantissa * 10n ** shift) % d.mantissa === 0n;
+  }
+  const shift = BigInt(d.exp10 - v.exp10);
+  return v.mantissa % (d.mantissa * 10n ** shift) === 0n;
 }
 
 function validateNode(

@@ -1,7 +1,9 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ApiError } from '../../../api/fetcher';
+import { SampleTable } from '../samples/SampleTable';
 import { TestProviders } from '../../../test/test-utils';
 import { useIntakeWorkbench } from './useIntakeWorkbench';
 
@@ -253,5 +255,124 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     });
     expect(result.current.validation).toBeNull();
     expect(result.current.validating).toBe(false);
+  });
+
+  it('persists continuous sample typing and live Fill down across 96 rows and reads back the saved draft', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 1_280, height: 416, top: 0, left: 0, right: 1_280, bottom: 416, x: 0, y: 0,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(416);
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1_280);
+    HTMLElement.prototype.scrollTo = function (options?: ScrollToOptions | number, y?: number) {
+      const top = typeof options === 'number' ? (y ?? 0) : (options?.top ?? 0);
+      Object.defineProperty(this, 'scrollTop', { value: top, configurable: true, writable: true });
+      this.dispatchEvent(new Event('scroll'));
+    };
+
+    const sampleCountSchema = {
+      ...schemaResponse,
+      sample_schema: {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['sample', 'fragments'],
+          additionalProperties: false,
+          properties: {
+            sample: { type: 'string', minLength: 1 },
+            fragments: { type: 'integer', minimum: 1 },
+          },
+        },
+      },
+    };
+
+    let serverDraft = {
+      ...baseDraft,
+      workflow_id: 'sample-count',
+      pack_id: 'sample-count',
+      revision: 1,
+      sample_rows: Array.from({ length: 96 }, (_, idx) => ({
+        row_id: `row-${String(idx + 1).padStart(3, '0')}`,
+        cells: { sample: `S${String(idx + 1).padStart(3, '0')}`, fragments: '12' },
+      })),
+    };
+
+    api.getWorkflowSchema.mockResolvedValue(sampleCountSchema);
+    api.getIntakeDraft.mockImplementation(async () => ({
+      ...serverDraft,
+      sample_rows: serverDraft.sample_rows.map((r) => ({ row_id: r.row_id, cells: { ...r.cells } })),
+    }));
+    api.putIntakeDraft.mockImplementation(async (_wf: string, body: { sample_rows: typeof serverDraft.sample_rows; base_revision: number }) => {
+      serverDraft = {
+        ...serverDraft,
+        revision: body.base_revision + 1,
+        sample_rows: body.sample_rows.map((r) => ({ row_id: r.row_id, cells: { ...r.cells } })),
+      };
+      return {
+        ...serverDraft,
+        sample_rows: serverDraft.sample_rows.map((r) => ({ row_id: r.row_id, cells: { ...r.cells } })),
+      };
+    });
+
+    function SampleWorkbenchHarness() {
+      const workbench = useIntakeWorkbench('sample-count');
+      if (!workbench.ready || !workbench.schema) return <p>loading</p>;
+      return (
+        <SampleTable
+          rows={workbench.state.rows}
+          columns={workbench.schema.sampleColumns}
+          onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })}
+          onAdd={() => undefined}
+          onRemove={(rowIds) => workbench.update({ type: 'remove_rows', row_ids: rowIds })}
+          onFillDown={(rowIds, column, value) =>
+            workbench.updateMany(rowIds.map((row_id) => ({ type: 'set_cell' as const, row_id, column, value })))
+          }
+        />
+      );
+    }
+
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <TestProviders route="/author/sample-count">
+        <SampleWorkbenchHarness />
+      </TestProviders>,
+    );
+
+    const cell = await screen.findByLabelText('Sample S001 fragments') as HTMLInputElement;
+    expect(cell).toHaveValue('12');
+
+    await user.click(cell);
+    cell.setSelectionRange(2, 2);
+    await user.type(cell, '345');
+
+    expect(screen.getByLabelText('Sample S001 fragments')).toBe(cell);
+    expect(cell).toHaveFocus();
+    expect(cell).toHaveValue('12345');
+
+    await user.click(screen.getByRole('button', { name: 'Fill down' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('12345');
+    await user.click(screen.getByRole('button', { name: 'Apply to 96 row(s)' }));
+
+    // Wait for debounced PUT autosave to persist all 96 rows to the server draft.
+    await waitFor(
+      () => {
+        expect(api.putIntakeDraft).toHaveBeenCalled();
+        expect(serverDraft.sample_rows).toHaveLength(96);
+        expect(serverDraft.sample_rows.every((r) => r.cells.fragments === '12345')).toBe(true);
+      },
+      { timeout: 3_000 },
+    );
+
+    // Remount fresh workbench and read back from server API.
+    unmount();
+    render(
+      <TestProviders route="/author/sample-count">
+        <SampleWorkbenchHarness />
+      </TestProviders>,
+    );
+    expect(await screen.findByLabelText('Sample S001 fragments')).toHaveValue('12345');
+    expect(screen.getByLabelText('Sample S002 fragments')).toHaveValue('12345');
   });
 });
