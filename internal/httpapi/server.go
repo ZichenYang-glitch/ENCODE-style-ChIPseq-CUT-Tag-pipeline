@@ -104,12 +104,8 @@ func New(c Config) (http.Handler, error) {
 	}
 	mux.HandleFunc("/api/", http.NotFound)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" && r.Method != "HEAD" {
-			http.NotFound(w, r)
-			return
-		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
-		if c.Static == nil || name != "" && !fs.ValidPath(name) {
+		if (r.Method != "GET" && r.Method != "HEAD") || c.Static == nil || (name != "" && !fs.ValidPath(name)) {
 			http.NotFound(w, r)
 			return
 		}
@@ -123,15 +119,19 @@ func New(c Config) (http.Handler, error) {
 		}
 		http.ServeFileFS(w, r, c.Static, name)
 	})
+	return sameOriginHandler(u.Host, mux), nil
+}
+
+func sameOriginHandler(host string, mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-		if r.Host != u.Host {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		if r.Host != host {
 			reject(w, auth.ErrForbidden)
 			return
 		}
 		mux.ServeHTTP(&apiResponse{ResponseWriter: w}, r)
-	}), nil
+	})
 }
 func incoming(w http.ResponseWriter, r *http.Request, max int64) (object, error) {
 	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
