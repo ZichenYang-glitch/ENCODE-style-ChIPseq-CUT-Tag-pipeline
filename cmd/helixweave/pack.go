@@ -1,0 +1,300 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/hook"
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/ZichenYang-glitch/helixweave/internal/track"
+)
+
+func packCommand(args []string) (any, error) {
+	if len(args) < 2 {
+		return nil, errors.New("expected pack compile or conformance and a directory")
+	}
+	dir, e := filepath.Abs(args[1])
+	if e != nil {
+		return nil, e
+	}
+	root, e := safefs.Open(safefs.Reference, dir, safefs.Options{})
+	if e != nil {
+		return nil, e
+	}
+	defer func() { _ = root.Close() }()
+	a, e := pack.Compile(root)
+	if e != nil {
+		return nil, e
+	}
+	if args[0] == "compile" && len(args) == 2 {
+		return map[string]any{"ok": true, "pack_id": a.ID(), "lock": json.RawMessage(a.Lock()), "workbench_schema": json.RawMessage(a.Projection()), "result_contract": json.RawMessage(a.ResultContract())}, nil
+	}
+	if args[0] != "conformance" {
+		return nil, errors.New("unknown pack command")
+	}
+	flags := flag.NewFlagSet("conformance", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	fixtures := flags.String("fixtures", filepath.Join(dir, "fixtures"), "fixture directory")
+	site := flags.String("site", "local-fixture", "site name")
+	if e = flags.Parse(args[2:]); e != nil || flags.NArg() != 0 {
+		return nil, errors.New("invalid conformance arguments")
+	}
+	fixtureDir, e := filepath.Abs(*fixtures)
+	if e != nil {
+		return nil, e
+	}
+	fr, e := safefs.Open(safefs.Reference, fixtureDir, safefs.Options{})
+	if e != nil {
+		return nil, e
+	}
+	defer func() { _ = fr.Close() }()
+	return conformance(root, fr, a, *site)
+}
+
+type fixtureCase struct {
+	ID           string `json:"case_id"`
+	Inputs       any    `json:"inputs"`
+	Expected     string `json:"expected"`
+	ExpectedCode string `json:"issue_code"`
+	Engine       *struct {
+		Output     string `json:"output"`
+		Role       string `json:"role"`
+		ArtifactID string `json:"artifact_id"`
+		Golden     string `json:"golden"`
+	} `json:"engine"`
+	Results    map[string]any `json:"results"`
+	Inventory  string         `json:"inventory"`
+	Generation string         `json:"generation"`
+}
+type caseResult struct {
+	ID     string   `json:"case_id"`
+	Status string   `json:"status"`
+	Issues []string `json:"issues"`
+}
+type suiteReport struct {
+	Pack     string       `json:"pack_id"`
+	Contract string       `json:"contract_sha256"`
+	OK       bool         `json:"ok"`
+	Cases    []caseResult `json:"cases"`
+}
+
+func fixtureSite(a *pack.AST) (hook.Site, error) {
+	site := hook.Site{Processes: proctree.Config{AllowSubreaper: true}, Interpreters: map[string]hook.Interpreter{}}
+	aliases := map[string]string{"python": "/usr/bin/python3", "r": "/usr/lib/R/bin/exec/R", "sh": "/usr/bin/dash"}
+	langs := map[string]bool{}
+	if a.Driver() == "custom" {
+		langs["python"] = true
+	}
+	for _, verb := range []string{"validate", "plan", "extract", "qc"} {
+		h, _, ok := a.Hook(verb)
+		if ok {
+			langs[h.Interpreter] = true
+		}
+	}
+	for lang := range langs {
+		p, e := filepath.EvalSymlinks(aliases[lang])
+		if e != nil {
+			return site, errors.New("site interpreter unavailable")
+		}
+		b, e := os.ReadFile(p)
+		if e != nil {
+			return site, e
+		}
+		site.Interpreters[lang] = hook.Interpreter{Path: p, SHA256: pack.Digest(b)}
+	}
+	return site, nil
+}
+func conformance(root, fr *safefs.Root, a *pack.AST, siteID string) (suiteReport, error) {
+	report := suiteReport{Pack: a.ID(), Contract: pack.Digest(a.Projection()), OK: true}
+	add := func(id, status string, e error) {
+		r := caseResult{ID: id, Status: status, Issues: []string{}}
+		if e != nil {
+			msg := e.Error()
+			var pathErr *os.PathError
+			if errors.As(e, &pathErr) {
+				msg = "fixture file unavailable"
+			}
+			r.Issues = append(r.Issues, msg)
+			report.OK = false
+		}
+		report.Cases = append(report.Cases, r)
+	}
+	lock, e := pack.Read(root, "pack.lock.json", 2<<20)
+	if e != nil || !bytes.Equal(lock, a.Lock()) {
+		e = errors.New("pack lock differs")
+		add("locked-compile", "fail", e)
+		return report, e
+	}
+	schema, e := pack.Read(root, "workbench.schema.json", 2<<20)
+	if e != nil || !bytes.Equal(schema, a.Projection()) {
+		e = errors.New("workbench schema differs")
+		add("locked-compile", "fail", e)
+		return report, e
+	}
+	add("locked-compile", "pass", nil)
+	var cases []fixtureCase
+	b, e := pack.Read(fr, "conformance.json", 2<<20)
+	if e == nil {
+		_, e = pack.JSON(b)
+	}
+	if e == nil {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		dec.DisallowUnknownFields()
+		e = dec.Decode(&cases)
+	}
+	if e != nil || len(cases) == 0 || len(cases) > 128 {
+		e = errors.New("invalid conformance fixtures")
+		add("fixtures", "fail", e)
+		return report, e
+	}
+	site, e := fixtureSite(a)
+	if e != nil || siteID != "local-fixture" {
+		e = errors.New("requested site unavailable")
+		add("site", "unverified", e)
+		return report, e
+	}
+	seen := map[string]bool{}
+	verified := map[string]bool{}
+	for _, c := range cases {
+		if seen[c.ID] || c.ID == "" {
+			e = errors.New("duplicate or missing case identity")
+		} else {
+			e = runFixture(root, fr, a, site, c, verified)
+		}
+		seen[c.ID] = true
+		if e != nil {
+			add(c.ID, "fail", e)
+		} else {
+			add(c.ID, "pass", nil)
+		}
+	}
+	for _, v := range []string{"validate", "plan", "extract", "qc"} {
+		if _, _, ok := a.Hook(v); ok && !verified[v] {
+			add(v, "fail", errors.New("declared verb lacks passing result fixture"))
+		}
+	}
+	if !report.OK {
+		return report, errors.New("conformance failed")
+	}
+	return report, nil
+}
+func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCase, verified map[string]bool) error {
+	if c.Inventory != "" {
+		b, e := pack.Read(fr, c.Inventory, track.MaxInventory)
+		if e != nil {
+			return e
+		}
+		_, e = track.Parse(bytes.NewReader(b), c.Generation)
+		return e
+	}
+	if !slices.Contains([]string{"pass", "schema-reject", "hook-reject"}, c.Expected) {
+		return errors.New("invalid expected outcome")
+	}
+	sheet, e := a.SampleSheet(c.Inputs)
+	if e == nil {
+		_, e = a.Parameters(c.Inputs, nil, nil)
+	}
+	if c.Expected == "schema-reject" {
+		if e == nil {
+			return errors.New("invalid inputs accepted")
+		}
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	dir, e := os.MkdirTemp("", "conformance-")
+	if e != nil {
+		return e
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	work, e := safefs.Open(safefs.Work, dir, safefs.Options{TemporaryCI: true})
+	if e != nil {
+		return e
+	}
+	defer func() { _ = work.Close() }()
+	call := hook.Call{Inputs: c.Inputs, Argv: []string{"python3", a.Entrypoint()}, Root: work}
+	ctx := context.Background()
+	for _, v := range []string{"validate", "plan", "engine", "extract", "qc"} {
+		if v == "engine" {
+			if c.Engine != nil {
+				if a.Driver() != "custom" {
+					return errors.New("fixture site requires custom driver")
+				}
+				script, e := pack.Read(root, a.Entrypoint(), 2<<20)
+				if e != nil {
+					return e
+				}
+				out, e := site.Fixture(ctx, script, a.Revision(), sheet)
+				if e != nil {
+					return e
+				}
+				gold, e := pack.Read(fr, c.Engine.Golden, 1<<20)
+				if e != nil || !bytes.Equal(out, gold) {
+					return errors.New("engine bytes differ from golden")
+				}
+				p := c.Engine.Output
+				if base := filepath.Dir(p); base != "." {
+					if e = work.EnsureDir(base); e != nil {
+						return e
+					}
+				}
+				if !pack.ReferencePath(p) {
+					return errors.New("invalid engine output path")
+				}
+				if e = work.Write(p, bytes.NewReader(out), false); e != nil {
+					return e
+				}
+				call.Sources = []hook.Source{{ID: c.Engine.ArtifactID, Role: c.Engine.Role, Path: p, Size: int64(len(out)), SHA: pack.Digest(out)}}
+			}
+			continue
+		}
+		if _, _, ok := a.Hook(v); !ok {
+			continue
+		}
+		call.Verb = v
+		call.FileRequest = false
+		call.FileResponse = false
+		first, e := site.Run(ctx, a, call)
+		if v == "validate" && c.Expected == "hook-reject" {
+			for _, i := range first.Issues {
+				if e != nil && e.Error() == "HOOK_REJECTED" && i.Code == c.ExpectedCode && i.Severity == "error" {
+					return nil
+				}
+			}
+			return errors.New("missing expected scientific rejection")
+		}
+		if e != nil {
+			return fmt.Errorf("%s: %w", v, e)
+		}
+		if !reflect.DeepEqual(first.Object, c.Results[v]) {
+			return fmt.Errorf("%s result differs from golden", v)
+		}
+		call.FileRequest = true
+		call.FileResponse = true
+		second, e := site.Run(ctx, a, call)
+		if e != nil {
+			return fmt.Errorf("%s file transport: %w", v, e)
+		}
+		if !reflect.DeepEqual(first.Object, second.Object) || !reflect.DeepEqual(first.Files, second.Files) {
+			return fmt.Errorf("%s replay differs", v)
+		}
+		verified[v] = true
+	}
+	if c.Expected != "pass" {
+		return errors.New("expected rejection was absent")
+	}
+	return nil
+}

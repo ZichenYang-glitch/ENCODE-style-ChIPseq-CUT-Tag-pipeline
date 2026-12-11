@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"golang.org/x/sys/unix"
@@ -15,6 +16,8 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "__hook_filter":
+			os.Exit(hook.FilterExec(os.Args[2:]))
 		case "__shim":
 			os.Exit(proctree.Shim(os.Args[2:]))
 		case "__probe":

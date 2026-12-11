@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "sample": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+    "fragments": {"type": "integer", "minimum": 0, "maximum": 1000000000}
+  },
+  "required": ["sample", "fragments"],
+  "additionalProperties": false
+}
