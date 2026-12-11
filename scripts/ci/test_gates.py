@@ -29,6 +29,8 @@ class GateTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.enterContext(chdir(temp.name))
         shutil.copytree(ROOT / "ci", "ci")
+        # Generated paths belong to the repository that contains their sources.
+        Path("ci/generated-go-files.txt").write_text("", encoding="utf-8")
         subprocess.run(["git", "init", "-q"], check=True)
         subprocess.run(["git", "add", "ci"], check=True)
         self.put("go.mod", "module example.org/app\n\ngo 1.22\n")
@@ -196,8 +198,10 @@ class GateTests(unittest.TestCase):
                 subprocess.run(["git", "rm", "-qf", name], check=True)
 
     def test_unregistered_generation(self):
-        self.put("internal/run/r.go", "package run\n")
         self.put("ci/generated-go-files.txt", "internal/run/r.go\n")
+        with self.assertRaisesRegex(SystemExit, "Invalid generated Go path"):
+            generated()
+        self.put("internal/run/r.go", "package run\n")
         with self.assertRaisesRegex(SystemExit, "generator header"):
             generated()
 
