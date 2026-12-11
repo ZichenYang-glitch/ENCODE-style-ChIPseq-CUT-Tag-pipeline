@@ -63,6 +63,7 @@ def fault_results(lines):
     missing = {f"C{i}" for i in range(1, 7)} - passed
     if missing:
         raise SystemExit(f"Missing passing fault cases: {sorted(missing)}")
+    print(f"Passed PR fault groups with zero skips: {', '.join(sorted(passed))}")
 
 
 def pack_and_fault(base=None):
@@ -158,6 +159,7 @@ def browser_results(report):
     missing = {"@packs", "@author", "@evidence", "@handoff", "@agent-dock"} - passed
     if missing:
         raise SystemExit(f"Missing Chromium page coverage: {sorted(missing)}")
+    print(f"Passed Chromium tags on the first attempt: {', '.join(sorted(passed))}")
 
 
 if __name__ == "__main__":
