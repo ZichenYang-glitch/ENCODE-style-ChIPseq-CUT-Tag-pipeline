@@ -77,6 +77,24 @@ func TestOperatorInventory(t *testing.T) {
 	}
 }
 
+func TestWorkbenchContentSecurityPolicy(t *testing.T) {
+	const want = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+	handler := sameOriginHandler("localhost", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	resp := w.Result()
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("workbench returned %s", resp.Status)
+	}
+	if got := resp.Header.Values("Content-Security-Policy"); !reflect.DeepEqual(got, []string{want}) {
+		t.Fatalf("Content-Security-Policy = %q, want %q", got, want)
+	}
+}
+
 func TestPrivilegedCLIRequiresConfirmation(t *testing.T) {
 	var path string
 	var body object
