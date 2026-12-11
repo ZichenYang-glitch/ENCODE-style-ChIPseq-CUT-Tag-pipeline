@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { RJSFSchema } from '@rjsf/utils';
 import { createAuthoringSchemaFixture } from './test-fixtures';
 import { createDefaultObject, readWorkbenchSchema, rjsfValidator } from './schemaContract';
 
 describe('readWorkbenchSchema', () => {
-  it('compiles Draft 2020-12 schemas with the explicit Ajv2020 adapter', () => {
+  it('validates Draft 2020-12 schemas with the CSP-safe interpreter adapter', () => {
     const result = readWorkbenchSchema(createAuthoringSchemaFixture());
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -66,5 +67,102 @@ describe('readWorkbenchSchema', () => {
     expect(result.value.sampleColumns.at(-1)).toMatchObject({
       enumValues: ['ILLUMINA'], defaultValue: 'ILLUMINA', readOnly: true,
     });
+  });
+
+  it('validates Draft 2020-12 schemas without invoking Function/eval (strict script-src CSP)', () => {
+    const schema: RJSFSchema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      $defs: {
+        positiveInt: { type: 'integer', minimum: 1, maximum: 64 },
+      },
+      required: ['threads', 'mode'],
+      additionalProperties: false,
+      properties: {
+        threads: { $ref: '#/$defs/positiveInt', title: 'CPU Threads', default: 8 },
+        mode: { type: 'string', enum: ['fast', 'strict'], default: 'fast' },
+        enable_spikein: { type: 'boolean', default: false },
+        spikein_scale: { type: 'number', minimum: 1 },
+        sample_id: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]*$' },
+        tuple: { type: 'array', prefixItems: [{ type: 'string' }, { type: 'integer' }], items: false } as RJSFSchema,
+      },
+      if: { properties: { enable_spikein: { const: true } }, required: ['enable_spikein'] },
+      then: { required: ['spikein_scale'] },
+    };
+
+    const functionSpy = vi.spyOn(globalThis, 'Function').mockImplementation(() => {
+      throw new Error('CSP violation: dynamic Function constructor is forbidden');
+    });
+    try {
+      const defaults = createDefaultObject(schema);
+      expect(defaults).toMatchObject({ threads: 8, mode: 'fast', enable_spikein: false });
+      expect(rjsfValidator.isValid(schema, { threads: 16, mode: 'strict', enable_spikein: true, spikein_scale: 1000, tuple: ['chr1', 42] }, schema)).toBe(true);
+      expect(rjsfValidator.isValid(schema, { threads: 0, mode: 'strict' }, schema)).toBe(false);
+      expect(rjsfValidator.isValid(schema, { threads: 8, mode: 'fast', enable_spikein: true }, schema)).toBe(false);
+      expect(rjsfValidator.isValid(schema, { threads: 8, mode: 'fast', extra: 1 }, schema)).toBe(false);
+      expect(rjsfValidator.isValid(schema, { threads: 8, mode: 'fast', tuple: ['chr1', 42, 'extra'] }, schema)).toBe(false);
+
+      const formResult = rjsfValidator.validateFormData({ threads: 0, mode: 'fast', enable_spikein: true }, schema);
+      expect(formResult.errors.length).toBeGreaterThanOrEqual(2);
+      expect(formResult.errorSchema.threads?.__errors?.length).toBeGreaterThan(0);
+      expect(formResult.errorSchema.spikein_scale?.__errors?.length).toBeGreaterThan(0);
+      expect(functionSpy).not.toHaveBeenCalled();
+    } finally {
+      functionSpy.mockRestore();
+    }
+  });
+
+  it('evaluates multipleOf with exact decimal/integer arithmetic across large integer and fractional boundaries', () => {
+    const intMultipleSchema: RJSFSchema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      required: ['count'],
+      additionalProperties: false,
+      properties: {
+        count: { type: 'integer', multipleOf: 2 },
+      },
+    };
+    const decimalMultipleSchema: RJSFSchema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        step_tenth: { type: 'number', multipleOf: 0.1 },
+        step_ten_thousandth: { type: 'number', multipleOf: 0.0001 },
+        step_one_half: { type: 'number', multipleOf: 1.5 },
+        step_tiny: { type: 'number', multipleOf: 1e-8 },
+        step_three: { type: 'number', multipleOf: 3 },
+      },
+    };
+
+    // Large integer boundary reported against Go jsonschema: 1000000000 valid, 1000000001 invalid.
+    for (const validInt of [0, -2, 2, 1_000_000_000, -1_000_000_000, Number.MAX_SAFE_INTEGER - 1]) {
+      expect(rjsfValidator.isValid(intMultipleSchema, { count: validInt }, intMultipleSchema)).toBe(true);
+      expect(rjsfValidator.validateFormData({ count: validInt }, intMultipleSchema).errors).toHaveLength(0);
+    }
+    for (const invalidInt of [1, -1, 1_000_000_001, -1_000_000_001, Number.MAX_SAFE_INTEGER]) {
+      expect(rjsfValidator.isValid(intMultipleSchema, { count: invalidInt }, intMultipleSchema)).toBe(false);
+      const formResult = rjsfValidator.validateFormData({ count: invalidInt }, intMultipleSchema);
+      expect(formResult.errors).toHaveLength(1);
+      expect(formResult.errors[0].name).toBe('multipleOf');
+      expect(formResult.errorSchema.count?.__errors?.length).toBeGreaterThan(0);
+    }
+
+    // Decimal & scientific-notation boundaries (no floating-point false positives or false negatives).
+    expect(rjsfValidator.isValid(decimalMultipleSchema, {
+      step_tenth: 0.3,
+      step_ten_thousandth: 0.0075,
+      step_one_half: -4.5,
+      step_tiny: 1e-7,
+      step_three: 3e20,
+    }, decimalMultipleSchema)).toBe(true);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tenth: 100_000_000.1 }, decimalMultipleSchema)).toBe(true);
+
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tenth: 0.3000000001 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tenth: 100_000_000.15 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_ten_thousandth: 0.00751 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_one_half: 4.55 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_tiny: 1.5e-8 }, decimalMultipleSchema)).toBe(false);
+    expect(rjsfValidator.isValid(decimalMultipleSchema, { step_three: 1e20 }, decimalMultipleSchema)).toBe(false);
   });
 });
