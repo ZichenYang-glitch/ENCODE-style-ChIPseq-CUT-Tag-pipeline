@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +32,12 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/sqlite"
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
 )
+
+// The wildcard also matches the tracked .keep in source-only checkouts.
+// Release builds populate this directory with the checked workbench artifact.
+//
+//go:embed dist/*
+var workbench embed.FS
 
 type deployment struct {
 	Reference                                                                *pack.Reference
@@ -185,6 +193,11 @@ func serve(args []string) error {
 		}
 		defer func() { _ = root.Close() }()
 		c.Static = root.FS()
+	} else {
+		c.Static, e = fs.Sub(workbench, "dist")
+		if e != nil {
+			return e
+		}
 	}
 	if d.SidecarURL != "" {
 		c.Slot, e = httpapi.NewRelay(d.SlotID, d.SidecarURL)

@@ -56,25 +56,39 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 		defer cancel()
 		return out, errors.Join(e, s.Preflight(cleanup, p, id, rev+1, "failed"))
 	}
-	call.Verb = "validate"
-	if _, e = site.Run(ctx, ast, call); e != nil {
+	if e = ast.ValidateInputs(call.Inputs); e != nil {
 		return fail(e)
 	}
-	call.Verb = "plan"
-	result, e := site.Run(ctx, ast, call)
-	if e != nil {
-		return fail(e)
+	if _, _, ok := ast.Hook("validate"); ok {
+		call.Verb = "validate"
+		if _, e = site.Run(ctx, ast, call); e != nil {
+			return fail(e)
+		}
+	}
+	var files map[string][]byte
+	if _, _, ok := ast.Hook("plan"); ok {
+		call.Verb = "plan"
+		result, err := site.Run(ctx, ast, call)
+		if err != nil {
+			return fail(err)
+		}
+		files = result.Files
+		for _, name := range result.Object["expected_outputs"].([]any) {
+			out.Anchors = append(out.Anchors, name.(string))
+		}
+	} else {
+		files, out.Anchors, e = ast.RenderPlan(call.PlanFiles, call.Inputs, call.Reference, call.Engine)
+		if e != nil {
+			return fail(e)
+		}
 	}
 	out.Inputs = map[string][]byte{}
-	for name, b := range result.Files {
+	for name, b := range files {
 		member, ok := strings.CutPrefix(name, "plan/")
 		if !ok || strings.Contains(member, "/") {
 			return fail(fs.ErrInvalid)
 		}
 		out.Inputs[member] = b
-	}
-	for _, name := range result.Object["expected_outputs"].([]any) {
-		out.Anchors = append(out.Anchors, name.(string))
 	}
 	out.PackLock = pack.Digest(ast.Lock())
 	out.Digest = snap.Digest

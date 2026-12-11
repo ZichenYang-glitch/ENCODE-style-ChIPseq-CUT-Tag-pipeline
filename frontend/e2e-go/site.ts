@@ -1,0 +1,155 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parse, stringify } from 'yaml';
+import { test as base, expect } from '@playwright/test';
+
+export const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+export const rows = Array.from({ length: 96 }, (_, index) => {
+  const sample = 'S' + String(index + 1).padStart(3, '0');
+  return { row_id: 'row-' + sample, cells: { sample, fragments: String(index + 1) } };
+});
+const original = resolve('../packs/sample-count');
+
+async function browserPack(root: string, binary: string) {
+  const dir = join(root, 'pack');
+  for (const sub of ['upstream', 'hooks']) await mkdir(join(dir, sub), { recursive: true });
+  for (const file of ['upstream/params.json', 'upstream/sample.json', 'dictionary.json', 'workbench.schema.json']) {
+    await copyFile(join(original, file), join(dir, file));
+  }
+  const decl = parse(await readFile(join(original, 'workflow.yaml'), 'utf8'));
+  decl.id = 'browser-count';
+  decl.engine.entrypoint = 'upstream/count.sh';
+  await copyFile(resolve('e2e-go/fixture/count.sh'), join(dir, decl.engine.entrypoint));
+  decl.upstream.revision = sha(await readFile(join(dir, decl.engine.entrypoint)));
+  await copyFile(resolve('e2e-go/fixture/oneshot.sh'), join(dir, 'hooks/oneshot.sh'));
+  decl.hooks = Object.fromEntries(['extract', 'qc'].map(verb => [verb, { interpreter: 'sh', entry: 'hooks/oneshot.sh' }]));
+  await writeFile(join(dir, 'workflow.yaml'), stringify(decl));
+  const compiled = JSON.parse(execFileSync(binary, ['pack', 'compile', dir, '--json'], { encoding: 'utf8' }));
+  await writeFile(join(dir, 'pack.lock.json'), JSON.stringify(compiled.lock));
+  return dir;
+}
+
+// The sidecar implements only the AG-UI plugin protocol. The browser submits
+// every application request to the Go server and authenticates there.
+function suggestionSlot() {
+  const calls: { cookie: boolean; authorization: boolean }[] = [];
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== 'POST' || req.url !== '/suggest') { res.writeHead(404).end(); return; }
+      calls.push({ cookie: 'cookie' in req.headers, authorization: 'authorization' in req.headers });
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const input = JSON.parse(Buffer.concat(chunks).toString());
+      const draft = JSON.parse(input.context.find((c: { description: string }) => c.description === 'draft').value);
+      const patch = {
+        schema_version: 'intake-patch-v1', proposal_id: randomUUID(), agent_id: 'count-assistant',
+        draft_id: draft.draft_id, base_revision: draft.revision, contract_sha256: draft.contract_sha256,
+        commands: draft.selected_row_ids.slice(0, 2).map((id: string, index: number) =>
+          ({ type: 'set_cell', row_id: id, column: 'sample', value: 'Revised' + index })),
+      };
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      for (const frame of [
+        { type: 'RUN_STARTED', threadId: input.threadId, runId: input.runId },
+        { type: 'CUSTOM', name: 'helixweave.intake_patch', value: patch },
+        { type: 'RUN_FINISHED', threadId: input.threadId, runId: input.runId },
+      ]) res.write('data: ' + JSON.stringify(frame) + '\n\n');
+      res.end();
+    } catch { res.writeHead(400).end(); }
+  });
+  return { server, calls };
+}
+
+export interface Site {
+  binary: string; origin: string; workflow: string; password: string; bundleRoot: string; token: string;
+  calls: ReturnType<typeof suggestionSlot>['calls'];
+}
+
+export const test = base.extend<{ site: Site }>({
+  site: async ({}, use) => {
+    if (!process.env.HELIXWEAVE_BINARY) throw new Error('Set HELIXWEAVE_BINARY to the Go executable with the embedded workbench');
+    const binary = await realpath(process.env.HELIXWEAVE_BINARY);
+    const root = await mkdtemp(join(tmpdir(), 'hw-browser-'));
+    const slot = suggestionSlot();
+    try {
+      slot.server.listen(0, '127.0.0.1');
+      await once(slot.server, 'listening');
+      const slotPort = (slot.server.address() as AddressInfo).port;
+      const reservation = createServer().listen(0, '127.0.0.1');
+      await once(reservation, 'listening');
+      const listen = '127.0.0.1:' + (reservation.address() as AddressInfo).port;
+      await new Promise<void>(resolve => reservation.close(() => resolve()));
+      const origin = 'http://' + listen;
+      const image = process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
+      const pack = image ? original : await browserPack(root, binary);
+      const interpreter = await realpath(image ? '/usr/bin/python3' : '/usr/bin/dash');
+      const entry = join(pack, image ? 'upstream/count.py' : 'upstream/count.sh');
+      const volumes: Record<string, string> = {};
+      for (const role of ['db_root', 'work_root', 'bundle_root', 'reference_root']) {
+        volumes[role] = join(root, role);
+        await mkdir(volumes[role], { mode: 0o700 });
+      }
+      const profile = join(root, 'site.json');
+      await writeFile(profile, JSON.stringify({
+        Runtime: image ? 'docker' : 'local', Program: image ? '/usr/local/bin/python3' : interpreter,
+        Image: image, Entry: entry, Endpoint: 'browser', Profile: sha('browser'), Engine: 'custom',
+        Version: '1', Config: { AllowSubreaper: true },
+      }));
+      const config = join(root, 'deployment.json');
+      await writeFile(config, JSON.stringify({
+        Volumes: volumes, TemporaryCI: true, Listen: listen, Origin: origin, SiteProfile: profile,
+        PackDir: pack, PackLockSHA256: sha(await readFile(join(pack, 'pack.lock.json'))),
+        Hooks: { Processes: { AllowSubreaper: true }, Interpreters: {
+          [image ? 'python' : 'sh']: { Path: interpreter, SHA256: sha(await readFile(interpreter)) },
+        } },
+        SlotID: 'count-assistant', SidecarURL: 'http://127.0.0.1:' + slotPort + '/suggest',
+      }));
+      const password = randomUUID();
+      const operator = ['--config', config, '--username', 'scientist', '--json'];
+      execFileSync(binary, ['auth', 'bootstrap', ...operator], { input: password });
+      const { token } = JSON.parse(execFileSync(binary,
+        ['auth', 'token', '--scopes', 'read', ...operator], { encoding: 'utf8' }));
+      const child = spawn(binary, ['serve', '--config', config], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+      const exited = once(child, 'exit');
+      let diagnostic = '';
+      child.stdout.on('data', b => { diagnostic += b; });
+      child.stderr.on('data', b => { diagnostic += b; });
+      try {
+        await expect.poll(async () => {
+          if (child.exitCode !== null) throw new Error(diagnostic);
+          return (await fetch(origin + '/api/v1/auth/session').catch(() => null))?.status;
+        }).toBe(200);
+        await use({ binary, origin, workflow: image ? 'sample-count' : 'browser-count', password,
+          bundleRoot: volumes.bundle_root, token, calls: slot.calls });
+      } finally {
+        child.kill('SIGTERM');
+        const force = setTimeout(() => child.kill('SIGKILL'), 5000);
+        try { await exited; } finally { clearTimeout(force); }
+      }
+    } finally {
+      await new Promise<void>(resolve => slot.server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  page: async ({ page, site }, use) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.exposeFunction('reportCSP', (directive: string) => errors.push(directive));
+    await page.addInitScript(() => document.addEventListener('securitypolicyviolation', event => {
+      void (window as unknown as { reportCSP: (s: string) => void }).reportCSP(event.violatedDirective);
+    }));
+    const response = await page.goto(site.origin + '/login');
+    expect(response?.headers()['content-security-policy']?.split(';').map(s => s.trim())).toContain("script-src 'self'");
+    await page.getByLabel('Username').fill('scientist');
+    await page.getByLabel('Password').fill(site.password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByTestId('pack-catalog')).toBeVisible();
+    await use(page);
+    expect(errors).toEqual([]);
+  },
+});

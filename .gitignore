@@ -24,6 +24,9 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+!cmd/helixweave/dist/
+cmd/helixweave/dist/*
+!cmd/helixweave/dist/.keep
 .coverage
 .coverage.*
 coverage.xml

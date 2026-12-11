@@ -63,6 +63,7 @@ def fault_results(lines):
     missing = {f"C{i}" for i in range(1, 7)} - passed
     if missing:
         raise SystemExit(f"Missing passing fault cases: {sorted(missing)}")
+    print(f"Passed PR fault groups with zero skips: {', '.join(sorted(passed))}")
 
 
 def pack_and_fault(base=None):
@@ -148,7 +149,9 @@ def browser_results(report):
                     r["status"] for r in test["results"]
                 ] != ["passed"]:
                     raise SystemExit(f"Browser test did not pass: {spec['title']}")
-                passed.update(spec.get("tags", []))
+                if test["projectName"] == "chromium":
+                    # Playwright's JSON reporter strips the leading @.
+                    passed.update("@" + tag.removeprefix("@") for tag in spec.get("tags", []))
         for child in suite.get("suites", []):
             walk(child)
 
@@ -156,6 +159,7 @@ def browser_results(report):
     missing = {"@packs", "@author", "@evidence", "@handoff", "@agent-dock"} - passed
     if missing:
         raise SystemExit(f"Missing Chromium page coverage: {sorted(missing)}")
+    print(f"Passed Chromium tags on the first attempt: {', '.join(sorted(passed))}")
 
 
 if __name__ == "__main__":

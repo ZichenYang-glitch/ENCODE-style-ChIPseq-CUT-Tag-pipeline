@@ -2,7 +2,9 @@ package pack
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -11,6 +13,31 @@ import (
 type PlanFiles struct {
 	Parameters  string `json:"parameters"`
 	SampleSheet string `json:"samplesheet"`
+}
+
+// RenderPlan supplies the declared engine inputs when a Pack has no plan hook.
+func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]string, engine map[string]any) (map[string][]byte, []string, error) {
+	files := map[string][]byte{}
+	params, err := a.Parameters(inputs, reference, engine)
+	if err != nil {
+		return nil, nil, err
+	}
+	if layout.Parameters != "" {
+		files[layout.Parameters], err = json.Marshal(params)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if layout.SampleSheet != "" {
+		files[layout.SampleSheet], err = a.SampleSheet(inputs)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := a.CheckPlanFiles(layout, inputs, reference, engine, files); err != nil {
+		return nil, nil, err
+	}
+	return files, slices.Clone(a.decl.Outputs.Anchors), nil
 }
 
 func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]string, engine map[string]any, files map[string][]byte) error {

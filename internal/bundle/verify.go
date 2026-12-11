@@ -158,6 +158,9 @@ func walk(root *safefs.Root, dir string, visit func(string) error) error {
 // Verify checks a standalone generation directory, including unlisted entries.
 func Verify(root *safefs.Root) Verification { return verify(root, ".", "", "") }
 func verify(root *safefs.Root, dir, run, g string) Verification {
+	return verifyInventory(root, dir, run, g, nil)
+}
+func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bool) Verification {
 	result := Verification{Issues: []string{}}
 	var h header
 	var m Manifest
@@ -193,13 +196,16 @@ func verify(root *safefs.Root, dir, run, g string) Verification {
 			continue
 		}
 		f, err := root.Read(path.Join(dir, name))
+		if pruned[name] && missing(err) {
+			continue
+		}
 		if err != nil {
 			result.Issues = append(result.Issues, "unreadable member "+name)
 			continue
 		}
 		got, err := digest(f)
 		_ = f.Close()
-		if err != nil || got != expected {
+		if err != nil || got != expected || pruned[name] {
 			result.Issues = append(result.Issues, "digest mismatch "+name)
 		}
 	}
