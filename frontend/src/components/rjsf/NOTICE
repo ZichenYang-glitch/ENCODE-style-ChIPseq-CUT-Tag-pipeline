@@ -1,0 +1,5 @@
+HelixWeave inline RJSF workbench templates
+
+These small templates implement the RJSF v6 public widget/template interface for the project's shadcn-style semantic tokens. They are an independent local implementation; no @rjsf/shadcn package is delivered or linked at runtime.
+
+RJSF itself is licensed under Apache-2.0. The RJSF license and copyright notices are included in the generated THIRD_PARTY_NOTICES.txt from the locked @rjsf/* packages. The local templates are covered by the repository's MIT license.

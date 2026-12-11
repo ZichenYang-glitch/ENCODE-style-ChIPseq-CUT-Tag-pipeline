@@ -17,6 +17,8 @@ const upstream = new Map([
   ['@rjsf/core@6.6.2', 'rjsf-6.6.2.txt'],
   ['@rjsf/utils@6.6.2', 'rjsf-6.6.2.txt'],
   ['@rjsf/validator-ajv8@6.6.2', 'rjsf-6.6.2.txt'],
+  ['@radix-ui/react-compose-refs@1.1.2', 'radix-ui-mit.txt'],
+  ['react-resizable-panels@2.1.7', 'react-resizable-panels-mit.txt'],
   ['@uiw/react-codemirror@4.25.11', 'uiw-4.25.11.txt'],
   ['@uiw/codemirror-extensions-basic-setup@4.25.11', 'uiw-4.25.11.txt'],
 ]);

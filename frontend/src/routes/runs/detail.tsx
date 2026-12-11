@@ -1,101 +1,20 @@
-import { useCallback } from 'react';
-import {
-  useLocation,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from 'react-router-dom';
-import { useClients } from '../../api/client-context';
-import { Panel } from '../../components/Panel';
-import {
-  RunProgressPanel,
-  type RunDetailView,
-} from '../../features/run-progress/RunProgressPanel';
+import { useQuery } from '@tanstack/react-query';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { getRun } from '../../api/generated/runs/runs';
+import { EvidenceWorkbench } from '../../features/evidence/EvidenceWorkbench';
+import { HandoffWorkbench } from '../../features/handoff/HandoffWorkbench';
 
 export function RunDetailPage() {
-  const { runId } = useParams<{ runId: string }>();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const { runClient, workflowClient } = useClients();
-  const selectedArtifactId = searchParams.get('artifact');
-  const requestedView = searchParams.get('view');
-  const activeView: RunDetailView =
-    requestedView === 'artifacts' || selectedArtifactId !== null
-      ? 'artifacts'
-      : requestedView === 'qc'
-        ? 'qc'
-        : 'activity';
-  const beginPreflight =
-    typeof location.state === 'object' &&
-    location.state !== null &&
-    'beginPreflight' in location.state &&
-    location.state.beginPreflight === true;
-  const preflightRequestId =
-    typeof location.state === 'object' &&
-    location.state !== null &&
-    'preflightRequestId' in location.state &&
-    typeof location.state.preflightRequestId === 'string'
-      ? location.state.preflightRequestId
-      : null;
-  const handlePreflightConsumed = useCallback(() => {
-    navigate(`${location.pathname}${location.search}`, {
-      replace: true,
-      state: null,
-    });
-  }, [location.pathname, location.search, navigate]);
-
-  const handleViewChange = useCallback(
-    (view: RunDetailView) => {
-      const next = new URLSearchParams(searchParams);
-      if (view === 'artifacts') {
-        next.set('view', 'artifacts');
-      } else if (view === 'qc') {
-        next.set('view', 'qc');
-        next.delete('artifact');
-      } else {
-        next.delete('view');
-        next.delete('artifact');
-      }
-      setSearchParams(next);
-    },
-    [searchParams, setSearchParams],
-  );
-
-  const handleArtifactSelect = useCallback(
-    (artifactId: string) => {
-      const next = new URLSearchParams(searchParams);
-      next.set('view', 'artifacts');
-      next.set('artifact', artifactId);
-      setSearchParams(next);
-    },
-    [searchParams, setSearchParams],
-  );
-
-  if (!runId) {
-    return (
-      <Panel title="Run">
-        <p className="text-sm text-[var(--color-error)]">Missing run ID.</p>
-      </Panel>
-    );
-  }
-
+  const { runId = '' } = useParams();
+  const [search, setSearch] = useSearchParams();
+  const view = search.get('view') === 'handoff' ? 'handoff' : 'evidence';
+  const query = useQuery({ queryKey: ['run', runId], queryFn: () => getRun(runId), enabled: Boolean(runId) });
+  if (query.isPending) return <p role="status">Loading Run identity…</p>;
+  if (query.isError) return <p role="alert" className="notice notice-error">Run unavailable. No state was inferred from cached tasks.</p>;
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-3">
-      <Panel title="Run">
-        <RunProgressPanel
-          runId={runId}
-          runClient={runClient}
-          workflowClient={workflowClient}
-          beginPreflight={beginPreflight}
-          preflightRequestId={preflightRequestId}
-          onPreflightConsumed={handlePreflightConsumed}
-          activeView={activeView}
-          selectedArtifactId={selectedArtifactId}
-          onViewChange={handleViewChange}
-          onArtifactSelect={handleArtifactSelect}
-        />
-      </Panel>
-    </section>
+    <div className="space-y-3">
+      <section className="panel flex flex-wrap items-center justify-between gap-2 px-3 py-2"><div><h2 className="panel-title">Run <code className="metric">{query.data.run.run_id}</code></h2><p className="m-0 text-xs text-ink-muted">{query.data.run.workflow_id} · three planes: Run / Attempt / Generation</p></div><nav className="flex gap-1" aria-label="Run views"><Link className={view === 'evidence' ? 'button-primary' : 'button-secondary'} aria-current={view === 'evidence' ? 'page' : undefined} to={`/runs/${encodeURIComponent(runId)}?view=evidence`} onClick={() => setSearch({ view: 'evidence' })}>Evidence</Link><Link className={view === 'handoff' ? 'button-primary' : 'button-secondary'} aria-current={view === 'handoff' ? 'page' : undefined} to={`/runs/${encodeURIComponent(runId)}?view=handoff`} onClick={() => setSearch({ view: 'handoff' })}>Bundle & Tracks</Link></nav></section>
+      {view === 'evidence' ? <EvidenceWorkbench key={`${runId}-evidence`} initialRun={query.data.run} /> : <HandoffWorkbench key={`${runId}-handoff`} run={query.data.run} />}
+    </div>
   );
 }

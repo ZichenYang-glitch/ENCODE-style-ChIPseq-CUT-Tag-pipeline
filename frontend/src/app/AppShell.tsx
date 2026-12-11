@@ -1,169 +1,81 @@
-import {
-  Dna,
-  FileArchive,
-  FilePenLine,
-  Files,
-  History,
-  ListTree,
-} from 'lucide-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import {
-  getTerminalEmailPreference,
-  setTerminalEmailPreference,
-} from '../api/generated/auth/auth';
+import { lazy, Suspense } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Activity, Dna, History, Moon, Settings, Sparkles, Sun } from 'lucide-react';
+import { Link, Outlet, useLocation } from 'react-router-dom';
+import { getViewerConfig } from '../api/generated/viewer/viewer';
+import { Button } from '../components/ui/button';
+import { useAgentContext } from './agent-context';
 import { useAuth } from './auth';
-import { AccountMenu } from './AccountMenu';
+import { CommandPalette } from './CommandPalette';
+import { useTheme } from './theme';
+
+const AgentDock = lazy(() => import('../features/agent-dock/AgentDock'));
+
+function routeTitle(pathname: string): string {
+  if (pathname.endsWith('/new-run')) return 'Run Authoring · Config / Samples / Review';
+  if (pathname.startsWith('/workflows/')) return 'Workflow Pack · Contract & Launch';
+  if (pathname === '/workflows') return 'Workflow Catalog & Launch';
+  if (pathname.startsWith('/runs/')) return 'Run Console · Evidence / Bundle Handoff';
+  if (pathname === '/runs') return 'Run Inventory';
+  return 'System · Environment & Account';
+}
 
 export function AppShell() {
   const { pathname } = useLocation();
-  const navigate = useNavigate();
+  const { theme, setTheme } = useTheme();
   const { principal, logout } = useAuth();
-  const queryClient = useQueryClient();
-  const isMember = principal?.role === 'member';
-  const terminalEmailPreference = useQuery({
-    queryKey: ['auth', 'terminal-email-preference'],
-    queryFn: () => getTerminalEmailPreference(),
-    enabled: isMember,
-  });
-  const updateTerminalEmailPreference = useMutation({
-    mutationFn: (enabled: boolean) =>
-      setTerminalEmailPreference({ terminal_email_enabled: enabled }),
-    onSuccess: (preference) => {
-      queryClient.setQueryData(
-        ['auth', 'terminal-email-preference'],
-        preference,
-      );
-    },
-  });
-  const workflowRoute = matchPath(
-    { path: '/workflows/:workflowId/*', end: false },
-    pathname,
-  );
-  const workflowDetailRoute = matchPath(
-    { path: '/workflows/:workflowId', end: true },
-    pathname,
-  );
-  const workflowCatalogRoute = matchPath(
-    { path: '/workflows', end: true },
-    pathname,
-  );
-  const authoringRoute = matchPath(
-    { path: '/workflows/:workflowId/new-run', end: true },
-    pathname,
-  );
-  const draftRoute = matchPath(
-    { path: '/workflows/:workflowId/configuration-drafts', end: true },
-    pathname,
-  );
-  const runHistoryRoute = matchPath({ path: '/runs', end: true }, pathname);
-  const runDetailRoute = matchPath(
-    { path: '/runs/:runId', end: true },
-    pathname,
-  );
-  const artifactIndexRoute = matchPath(
-    { path: '/artifacts', end: true },
-    pathname,
-  );
-  const artifactDetailRoute = matchPath(
-    { path: '/artifacts/:runId/:artifactId', end: true },
-    pathname,
-  );
-  const workflowId = workflowRoute?.params.workflowId;
-  const workflowsCurrent =
-    workflowCatalogRoute !== null || workflowDetailRoute !== null;
-  const runsCurrent = runHistoryRoute !== null || runDetailRoute !== null;
-  const artifactsCurrent =
-    artifactIndexRoute !== null || artifactDetailRoute !== null;
-
+  const { open, setOpen, grant } = useAgentContext();
+  const viewer = useQuery({ queryKey: ['viewer-config'], queryFn: () => getViewerConfig(), staleTime: 60_000 });
+  const slots = viewer.data?.agent_slots ?? [];
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--color-bg)] text-[var(--color-text)]">
-      <header className="border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 sm:px-4">
-        <div className="mx-auto grid w-full max-w-screen-2xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 md:grid-cols-[auto_minmax(0,1fr)_auto] md:gap-x-6">
-          <h1 className="min-w-0 text-base font-semibold text-[var(--color-accent)]">
-            <Link
-              className="inline-flex min-h-11 items-center gap-2 rounded-[4px] sm:min-h-9"
-              to="/workflows"
-            >
-              <Dna aria-hidden="true" size={18} />
-              HelixWeave
-            </Link>
-          </h1>
-          <nav
-            aria-label="Primary"
-            className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-1 md:col-span-1 md:col-start-2 md:row-start-1"
-          >
-            <Link
-              className="primary-nav-link"
-              aria-current={workflowsCurrent ? 'page' : undefined}
-              to="/workflows"
-            >
-              <ListTree className="hidden sm:block" aria-hidden="true" size={16} />
-              Workflows
-            </Link>
-            <Link
-              className="primary-nav-link"
-              aria-current={runsCurrent ? 'page' : undefined}
-              to="/runs"
-            >
-              <History className="hidden sm:block" aria-hidden="true" size={16} />
-              Runs
-            </Link>
-            <Link
-              className="primary-nav-link"
-              aria-current={artifactsCurrent ? 'page' : undefined}
-              to="/artifacts"
-            >
-              <FileArchive className="hidden sm:block" aria-hidden="true" size={16} />
-              Artifacts
-            </Link>
-            {workflowId && (
-              <Link
-                className="primary-nav-link"
-                aria-label="New analysis"
-                title="New analysis"
-                aria-current={authoringRoute ? 'page' : undefined}
-                to={`/workflows/${encodeURIComponent(workflowId)}/new-run`}
-              >
-                <FilePenLine className="hidden sm:block" aria-hidden="true" size={16} />
-                <span className="sm:hidden">New</span>
-                <span className="hidden sm:inline">New analysis</span>
-              </Link>
+    <div className="min-h-screen bg-canvas text-ink lg:grid lg:grid-cols-[11rem_minmax(0,1fr)]">
+      <aside className="border-b border-border-hairline bg-surface p-3 lg:min-h-screen lg:border-b-0 lg:border-r">
+        <Link to="/workflows" className="mb-4 flex min-h-9 items-center gap-2 px-2 text-base font-semibold text-accent">
+          <Dna aria-hidden="true" size={20} /> HelixWeave
+        </Link>
+        <nav aria-label="Primary" className="flex gap-1 lg:flex-col">
+          <Link className="nav-link" aria-current={pathname.startsWith('/workflows') ? 'page' : undefined} to="/workflows">
+            <Activity aria-hidden="true" size={16} /> Packs
+          </Link>
+          <Link className="nav-link" aria-current={pathname.startsWith('/runs') ? 'page' : undefined} to="/runs">
+            <History aria-hidden="true" size={16} /> Runs
+          </Link>
+          <Link className="nav-link" aria-current={pathname === '/system' ? 'page' : undefined} to="/system">
+            <Settings aria-hidden="true" size={16} /> System
+          </Link>
+        </nav>
+        <p className="mt-5 hidden px-3 text-[11px] leading-4 text-ink-muted lg:block">Local-first<br />Air-gap ready<br />Evidence over inference</p>
+      </aside>
+      <div className="flex min-w-0 flex-col">
+        <header className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-surface px-3 py-2">
+          <div className="min-w-0">
+            <h1 className="m-0 truncate text-sm font-semibold">{routeTitle(pathname)}</h1>
+            <p className="m-0 text-[11px] text-ink-muted">Precision Scientific Instrument · same-origin control plane</p>
+          </div>
+          <div className="flex items-center gap-1">
+            <kbd className="hidden rounded-md border border-border-hairline px-2 py-1 font-mono text-[11px] text-ink-muted sm:block">⌘K</kbd>
+            <Button variant="ghost" size="icon" onClick={() => setTheme(theme === 'lab-day' ? 'dark-room' : 'lab-day')} aria-label={`Switch to ${theme === 'lab-day' ? 'Dark Room' : 'Lab Day'}`}>
+              {theme === 'lab-day' ? <Moon aria-hidden="true" size={16} /> : <Sun aria-hidden="true" size={16} />}
+            </Button>
+            {slots.length > 0 && (
+              <Button variant={open ? 'primary' : 'secondary'} size="sm" onClick={() => setOpen(!open)} aria-expanded={open}>
+                <Sparkles aria-hidden="true" size={14} /> Agent
+              </Button>
             )}
-            {workflowId && (
-              <Link
-                className="primary-nav-link"
-                aria-label="Configuration drafts"
-                title="Configuration drafts"
-                aria-current={draftRoute ? 'page' : undefined}
-                to={`/workflows/${encodeURIComponent(workflowId)}/configuration-drafts`}
-              >
-                <Files className="hidden sm:block" aria-hidden="true" size={16} />
-                <span className="sm:hidden">Drafts</span>
-                <span className="hidden sm:inline">Configuration drafts</span>
-              </Link>
-            )}
-          </nav>
-          {principal !== null && (
-            <div className="col-start-2 row-start-1 justify-self-end md:col-start-3">
-              <AccountMenu
-                principal={principal}
-                terminalEmailPreference={terminalEmailPreference.data}
-                preferencePending={updateTerminalEmailPreference.isPending}
-                onPreferenceChange={(enabled) =>
-                  updateTerminalEmailPreference.mutate(enabled)
-                }
-                onSignOut={() => {
-                  void logout().then(() => navigate('/login'));
-                }}
-              />
-            </div>
-          )}
-        </div>
-      </header>
-      <main className="mx-auto flex w-full max-w-screen-2xl flex-1 flex-col gap-3 p-3 lg:flex-row lg:p-4">
-        <Outlet />
-      </main>
+            <span className="hidden px-2 text-xs text-ink-muted md:inline">{principal?.username}</span>
+            <Button variant="ghost" size="sm" onClick={() => void logout()}>Sign out</Button>
+          </div>
+        </header>
+        <main className="min-w-0 flex-1 p-2 sm:p-3 lg:p-4">
+          <Outlet />
+        </main>
+      </div>
+      <CommandPalette />
+      {open && slots.length > 0 && (
+        <Suspense fallback={<aside className="fixed bottom-0 right-0 top-0 z-30 w-96 border-l border-border-strong bg-surface p-4" role="status">Loading AgentDock…</aside>}>
+          <AgentDock slots={slots} grant={grant} onClose={() => setOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

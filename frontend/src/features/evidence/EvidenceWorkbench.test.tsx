@@ -1,0 +1,88 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
+import { renderWithProviders } from '../../test/test-utils';
+import { EvidenceWorkbench } from './EvidenceWorkbench';
+
+const api = vi.hoisted(() => ({
+  getRun: vi.fn(), getRunTaskEvidence: vi.fn(), startRun: vi.fn(), cancelRun: vi.fn(), triggerPreflight: vi.fn(), listRunLogs: vi.fn(),
+}));
+vi.mock('../../api/generated/runs/runs', () => api);
+
+const run: RunRecord = {
+  run_id: 'run-1', workflow_id: 'pack-1', revision: 3, state: 'failed', active_attempt_id: 'attempt-2',
+  parent_attempt_id: 'attempt-1', resume_eligible: true, resume_reasons: [], cache_envelope_sha256: 'abc',
+  isolation_level: 'cgroup_v2', cleanup_scope: 'process_tree', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+};
+const failed: TaskEvidenceItem = {
+  task_key: 'task-failed', attempt_id: 'attempt-2', process: 'FQC', execution: 'FAILED', sample_id: null,
+  sample_attribution: 'UNASSIGNED', task_hash: 'hash', native_id: '17', exit_status: 137,
+  started_at: null, completed_at: null, duration_seconds: null, log_artifact_id: 'log-1', filtered_upstream: false,
+};
+
+describe('TaskEvidence two-click diagnosis', () => {
+  it('keeps FAILED and UNASSIGNED orthogonal, clears Attempt state, and opens logs on second click', async () => {
+    api.getRun.mockResolvedValue({ run });
+    api.getRunTaskEvidence.mockImplementation((_runId: string, params: { attempt_id?: string }) => Promise.resolve({
+      run_id: 'run-1', attempt_id: params.attempt_id, items: params.attempt_id === 'attempt-2' ? [failed] : [],
+      next_cursor: null, complete: true, issues: [],
+    }));
+    api.listRunLogs.mockResolvedValue({ chunks: [{ cursor: '1', text: 'exit=137\n' }], next_cursor: null, complete: true });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    const cell = await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' });
+    expect(screen.getByRole('button', { name: 'Unassigned' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Explicit filtered' })).toHaveAttribute('aria-pressed', 'false');
+    await user.click(cell);
+    expect(screen.getByText('UNASSIGNED · null (not guessed)')).toBeInTheDocument();
+    expect(screen.getByText('137')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '.command.err · Open Full Log' }));
+    expect(await screen.findByLabelText('Full task log')).toHaveTextContent('exit=137');
+    expect(api.listRunLogs).toHaveBeenCalledWith('run-1', expect.objectContaining({ limit: 200 }));
+    await user.click(screen.getByRole('button', { name: 'Close log' }));
+    await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-1');
+    await waitFor(() => expect(screen.queryByText('UNASSIGNED · null (not guessed)')).not.toBeInTheDocument());
+  });
+
+  it('triggers preflight on created state and sends expected_run_revision on cancel', async () => {
+    const createdRun: RunRecord = { ...run, state: 'created', revision: 4, active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
+    api.getRun.mockResolvedValue({ run: createdRun });
+    api.triggerPreflight.mockResolvedValue({ run: { ...createdRun, state: 'planned', revision: 5 } });
+    api.cancelRun.mockResolvedValue({ run: { ...createdRun, state: 'cancelled', revision: 5 } });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={createdRun} />);
+    await user.click(await screen.findByRole('button', { name: 'Run Preflight' }));
+    expect(api.triggerPreflight).toHaveBeenCalledWith('run-1', { expected_run_revision: 4 });
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm cancellation' }));
+    expect(api.cancelRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ expected_run_revision: 4 }));
+  });
+
+  it('paginates task evidence with next_cursor and forwards execution filter to the server', async () => {
+    const page1Item: TaskEvidenceItem = {
+      ...failed, task_key: 'task-1', sample_id: 'S1', sample_attribution: 'TAG', execution: 'SUCCEEDED', exit_status: 0, log_artifact_id: null,
+    };
+    const page2Item: TaskEvidenceItem = {
+      ...failed, task_key: 'task-2', sample_id: 'S2', sample_attribution: 'TAG', execution: 'FAILED', exit_status: 137,
+    };
+    api.getRun.mockResolvedValue({ run });
+    api.getRunTaskEvidence.mockImplementation((_runId: string, params: { cursor?: string; execution?: string }) => {
+      if (params.execution === 'FAILED') {
+        return Promise.resolve({ run_id: 'run-1', attempt_id: 'attempt-2', items: [page2Item], next_cursor: null, complete: true, issues: [] });
+      }
+      if (params.cursor === '100') {
+        return Promise.resolve({ run_id: 'run-1', attempt_id: 'attempt-2', items: [page2Item], next_cursor: null, complete: true, issues: [] });
+      }
+      return Promise.resolve({ run_id: 'run-1', attempt_id: 'attempt-2', items: [page1Item], next_cursor: '100', complete: false, issues: [] });
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    expect(await screen.findByRole('button', { name: 'S1 FQC SUCCEEDED' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load more evidence' }));
+    expect(await screen.findByRole('button', { name: 'S2 FQC FAILED' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'FAILED' }));
+    await waitFor(() => expect(api.getRunTaskEvidence).toHaveBeenCalledWith('run-1', expect.objectContaining({ execution: 'FAILED' })));
+    expect(await screen.findByRole('button', { name: 'S2 FQC FAILED' })).toBeInTheDocument();
+  });
+});
