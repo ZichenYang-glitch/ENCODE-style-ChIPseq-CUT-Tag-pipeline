@@ -1,6 +1,6 @@
 # HelixWeave 前端视觉方向与核心交互蓝图
 
-**设计状态**　`Draft -> 待复核`。适用分支为 `refactor/go-core`，G0 定义目标体验，G1 以真实构建和浏览器验收；独立复审、合入并经维护者批准后方可标记 `Accepted`。工程契约、OpenAPI 与 Agent 安全边界见[前端与开放多 Agent 插件规范](../architecture/frontend-and-agent-plugin-v1-spec.md)，流程遵循[开发 SOP](development-workflow.md)。
+**设计状态**　`Accepted`。适用分支为 `refactor/go-core`，G0 定义目标体验，G1 以真实构建和浏览器验收。工程契约、OpenAPI 与 Agent 安全边界见[前端与开放多 Agent 插件规范](../architecture/frontend-and-agent-plugin-v1-spec.md)，流程遵循[开发 SOP](development-workflow.md)。 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
 本文取代此前“Light theme only / 保留旧组件结构”的视觉探索。新方向不是给旧页面换肤，而是在保留科学契约和纯逻辑核的前提下重写信息架构与表现层。
 

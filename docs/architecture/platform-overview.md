@@ -1,6 +1,6 @@
 # HelixWeave Architecture Overview
 
-**设计状态：`Draft -> 待复核`。** 本文是 `refactor/go-core` 的 Go 时代架构入口；Python `refactor/public-core` 固定为科学对照基线 `560565346103b3e5702e54c7b612080955e08a85`，不再描述目标控制面。实施顺序与发布门禁见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。
+**设计状态：`Accepted`。** 本文是 `refactor/go-core` 的 Go 时代架构入口；Python `refactor/public-core` 固定为科学对照基线 `560565346103b3e5702e54c7b612080955e08a85`，不再描述目标控制面。实施顺序与发布门禁见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
 ## 定位与系统边界
 

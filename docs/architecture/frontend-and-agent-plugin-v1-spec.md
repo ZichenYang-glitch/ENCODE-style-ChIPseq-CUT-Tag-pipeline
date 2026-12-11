@@ -1,6 +1,6 @@
 # 前端工程与开放多 Agent 插件 v1 规范
 
-**设计状态**　`Draft -> 待复核`。适用分支为 `refactor/go-core`，G0 固定工程与线协议，G1/G2 按本文黑盒门禁验收；独立复审、合入并经维护者批准后方可标记 `Accepted`。[视觉与交互蓝图](../development/frontend-visual-direction.md) · [开发 SOP](../development/development-workflow.md)
+**设计状态**　`Accepted`。适用分支为 `refactor/go-core`，G0 固定工程与线协议，G1/G2 按本文黑盒门禁验收。[视觉与交互蓝图](../development/frontend-visual-direction.md) · [开发 SOP](../development/development-workflow.md) 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
 决策依据为 IRENE-128 汇总 `01a2603d-53af-7351-8f6c-b0abb18b0c88`、战线 C 取证 `01a26019-0d4b-7ca5-8c7d-3ead84ead8f7` 及 IRENE-129 最终联合设计。旧源码路径和行号以 `560565346103b3e5702e54c7b612080955e08a85` 为准。Run/Attempt/Generation、四卷、发布锁和 GC 以 [G0-S2](go-core-storage-lifecycle-v1-spec.md) 为准；Pack、`IntakeDraft` 科学记录、`Issue.path`、BundleHandoff 和轨道以 [G0-S3](workflow-pack-and-hook-v1-spec.md) 为准。本文不另建这三份事实源。
 

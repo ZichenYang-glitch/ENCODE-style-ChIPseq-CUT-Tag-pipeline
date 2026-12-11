@@ -1,6 +1,6 @@
 # Go 控制面的存储与运行生命周期 v1
 
-**设计状态**　`Draft -> 待复核`。适用分支为 `refactor/go-core`。G0 交付契约，G1 验证故障边界，G2 从正式入口复验。独立复核、合入并取得维护者批准后方可标记 `Accepted`。[开发 SOP](../development/development-workflow.md)
+**设计状态**　`Accepted`。适用分支为 `refactor/go-core`。G0 交付契约，G1 验证故障边界，G2 从正式入口复验。[开发 SOP](../development/development-workflow.md) 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
 研究者提交一次 Run，可以对符合条件的中断执行显式续跑。每次引擎调用有独立的 Attempt。读者选择一个 Generation 后，产物、QC、轨道和索引都固定在该代。本文规定谁可以改变这三个身份，以及客户端在写入或清理中途失去连接后能读到什么。
 
