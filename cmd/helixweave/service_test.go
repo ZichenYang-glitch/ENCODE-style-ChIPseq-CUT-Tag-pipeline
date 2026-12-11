@@ -228,6 +228,14 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	if !strings.Contains(tool("inspect_bundle_handoff", obj{"run_id": id, "generation_id": st["current_generation_id"]}), "bundle_json_sha256") {
 		t.Fatal("missing canonical handoff")
 	}
+	logFile := filepath.Join(volumes[safefs.Work], "runs", id, "attempts", st["last_attempt_id"].(string), "stdout")
+	logLine := strings.Repeat("diagnostic ", 12) + " API_KEY=fixture_private_value\n"
+	requireOK(t, os.WriteFile(logFile, []byte(strings.Repeat(logLine, 1024)), 0600))
+	requireOK(t, os.Truncate(logFile, 50<<20))
+	excerpt := tool("read_task_log_excerpt", obj{"run_id": id, "artifact_id": "stdout"})
+	if !strings.Contains(excerpt, "diagnostic") || strings.Contains(excerpt, "fixture_private_value") || len(excerpt) > 32<<10 {
+		t.Fatalf("invalid log excerpt (%d bytes)", len(excerpt))
+	}
 	snap = issue()
 	data := tool("submit_validated_run", obj{"workflow_id": "sample-count", "body": obj{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"]}})
 	var next obj

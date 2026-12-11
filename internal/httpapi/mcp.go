@@ -116,7 +116,12 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			} else if spec.name == "scan_intake_files" && len(body) == 0 {
 				data, e = c.Call(ctx, "listIntakeScanRoots", nil, nil, 60<<10)
 			} else {
-				data, e = c.Call(ctx, spec.op, params, body, 60<<10)
+				limit := int64(60 << 10)
+				if spec.name == "read_task_log_excerpt" {
+					// The HTTP envelope carries the same bounded text in two JSON fields.
+					limit = 512 << 10
+				}
+				data, e = c.Call(ctx, spec.op, params, body, limit)
 			}
 			if e != nil {
 				return nil, e
@@ -202,7 +207,14 @@ func logExcerpt(raw []byte) ([]byte, error) {
 	if len(v.Text) > 32<<10 {
 		return nil, problem{413, "LOG_LIMIT"}
 	}
-	return json.Marshal(v)
+	for {
+		excerpt, err := json.Marshal(v)
+		if err != nil || len(excerpt) <= 30<<10 {
+			return excerpt, err
+		}
+		// Leave room for quoting the excerpt in the outer MCP message.
+		v.Text = strings.ToValidUTF8(v.Text[:len(v.Text)*30*1024/len(excerpt)], "")
+	}
 }
 
 func canonicalBundle(b []byte) (string, error) {
