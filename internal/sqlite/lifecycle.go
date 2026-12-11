@@ -462,7 +462,6 @@ func (s *Store) PruneRoles(ctx context.Context, c run.Cleanup) ([]string, error)
 
 	roles := map[string]bool{}
 	matched := map[string]bool{}
-	unselected := map[string]bool{}
 	selected := slices.Concat(c.IDs, c.Roles)
 	for _, row := range rows {
 		id, role := row["artifact_id"].(string), row["role"].(string)
@@ -473,18 +472,11 @@ func (s *Store) PruneRoles(ctx context.Context, c run.Cleanup) ([]string, error)
 		if slices.Contains(selected, key) {
 			matched[key] = true
 			roles[role] = true
-		} else {
-			unselected[role] = true
 		}
 	}
 
 	if len(matched) != len(selected) {
 		return nil, run.ErrSelection
-	}
-	for role := range roles {
-		if unselected[role] {
-			return nil, run.ErrSelection
-		}
 	}
 	return slices.Sorted(maps.Keys(roles)), nil
 }

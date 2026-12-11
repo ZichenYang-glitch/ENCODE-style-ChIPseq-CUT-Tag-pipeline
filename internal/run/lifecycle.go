@@ -102,18 +102,14 @@ func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 		if err != nil {
 			return err
 		}
-		if !recovering {
-			for _, role := range roles {
-				if !slices.Contains(heavy, role) {
-					return ErrDenied
-				}
-			}
+		if recovering {
+			heavy = roles
 		}
-		for _, role := range roles {
-			if e = store.PruneRole(c.Generation, role, roles, c.Manual, load); e != nil {
-				break
-			}
+		selectRoles := c.Roles
+		if c.Role != "" {
+			selectRoles = []string{c.Role}
 		}
+		e = store.PruneArtifacts(c.Generation, c.Digest, selectRoles, c.IDs, heavy, c.Manual, load)
 	}
 	if errors.Is(e, done) {
 		return nil

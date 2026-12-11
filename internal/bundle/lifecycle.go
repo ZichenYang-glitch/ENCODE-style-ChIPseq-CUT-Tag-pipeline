@@ -136,8 +136,21 @@ type catalog struct {
 // PruneRole expands a role using the sealed catalog. heavyRoles is the trusted
 // site's eligible role set; passing a path cannot authorize file deletion.
 func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load LoadState) error {
-	if !human || !identifier.MatchString(role) || !slices.Contains(heavyRoles, role) {
+	return s.PruneArtifacts(g, "", []string{role}, nil, heavyRoles, human, load)
+}
+
+// PruneArtifacts validates the entire selector against the sealed generation
+// before load may claim a durable intent. All selected files share one lock.
+func (s *Store) PruneArtifacts(g, expectedDigest string, roles, ids, heavyRoles []string, human bool, load LoadState) error {
+	if !human || !identifier.MatchString(g) || (len(roles) == 0) == (len(ids) == 0) {
 		return fs.ErrPermission
+	}
+	pending := map[string]bool{}
+	for _, key := range slices.Concat(roles, ids) {
+		if !identifier.MatchString(key) || pending[key] {
+			return fs.ErrInvalid
+		}
+		pending[key] = true
 	}
 	guard, err := s.lock()
 	if err != nil {
@@ -145,13 +158,6 @@ func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load 
 	}
 	defer func() { _ = guard.Close() }()
 	if err = s.checkGone(g); err != nil {
-		return err
-	}
-	st, err := s.state(load)
-	if err != nil {
-		return err
-	}
-	if err = st.authorize(g, human, time.Now()); err != nil {
 		return err
 	}
 	pin, err := s.exclusive(g)
@@ -169,7 +175,7 @@ func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load 
 		return err
 	}
 	hash := sha256.Sum256(manifest)
-	if hex.EncodeToString(hash[:]) != intent.Manifest {
+	if hex.EncodeToString(hash[:]) != intent.Manifest || expectedDigest != "" && expectedDigest != intent.Manifest {
 		return errors.New("manifest differs from publication seal")
 	}
 	var m Manifest
@@ -196,13 +202,22 @@ func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load 
 	}
 	var targets []artifact
 	seen := map[string]bool{}
+	seenIDs := map[string]bool{}
 	for _, a := range cat.Artifacts {
-		if !identifier.MatchString(a.ID) || !validPath(a.Path) || seen[a.Path] || a.Path == "manifest.json" || a.Path == "lock.json" || a.Path == "bundle.json" || slices.Contains(required, a.Path) {
+		if !identifier.MatchString(a.ID) || !validPath(a.Path) || seen[a.Path] || seenIDs[a.ID] || a.Path == "manifest.json" || a.Path == "lock.json" || a.Path == "bundle.json" || slices.Contains(required, a.Path) {
 			return errors.New("invalid artifact catalog")
 		}
-		seen[a.Path] = true
-		if a.Role != role {
+		seen[a.Path], seenIDs[a.ID] = true, true
+		if !slices.Contains(roles, a.Role) && !slices.Contains(ids, a.ID) {
 			continue
+		}
+		if !slices.Contains(heavyRoles, a.Role) {
+			return fs.ErrPermission
+		}
+		if len(ids) > 0 {
+			delete(pending, a.ID)
+		} else {
+			delete(pending, a.Role)
 		}
 		expected, ok := m.Files[a.Path]
 		if !ok || expected != a.File {
@@ -223,11 +238,18 @@ func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load 
 		}
 		targets = append(targets, a)
 	}
-	if len(targets) == 0 {
+	if len(pending) != 0 {
 		return fs.ErrNotExist
 	}
+	st, err := s.state(load)
+	if err != nil {
+		return err
+	}
+	if err = st.authorize(g, human, time.Now()); err != nil {
+		return err
+	}
 	for _, a := range targets {
-		if err = s.record(pruneKey(g, a.Path), pruneRecord{g, a.ID, a.Path, role, intent.Manifest}); err != nil {
+		if err = s.record(pruneKey(g, a.Path), pruneRecord{g, a.ID, a.Path, a.Role, intent.Manifest}); err != nil {
 			return err
 		}
 		if err = s.retire(s.volume, dir+"/"+a.Path, pruneKey(g, a.Path), false, false); err != nil {

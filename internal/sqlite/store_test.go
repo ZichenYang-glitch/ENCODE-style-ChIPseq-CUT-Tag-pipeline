@@ -287,7 +287,7 @@ func TestProjectionAndCreateKeyAreAtomic(t *testing.T) {
 	}
 }
 
-func TestArtifactSelectionNeverExpandsARequestedID(t *testing.T) {
+func TestArtifactSelectionResolvesEligibleRoles(t *testing.T) {
 	db, e := sql.Open("sqlite", ":memory:")
 	must(t, e)
 	defer func() { _ = db.Close() }()
@@ -299,7 +299,7 @@ func TestArtifactSelectionNeverExpandsARequestedID(t *testing.T) {
 		ids     []string
 		allowed bool
 	}{
-		{[]string{"a"}, false}, {[]string{"missing"}, false}, {[]string{"a", "b"}, true}, {[]string{"c"}, true},
+		{[]string{"a"}, true}, {[]string{"missing"}, false}, {[]string{"a", "b"}, true}, {[]string{"c"}, true},
 	} {
 		roles, e := store.PruneRoles(t.Context(), run.Cleanup{Run: "r", Generation: "g", IDs: tc.ids})
 		if tc.allowed && (e != nil || len(roles) != 1) || !tc.allowed && !errors.Is(e, run.ErrSelection) {

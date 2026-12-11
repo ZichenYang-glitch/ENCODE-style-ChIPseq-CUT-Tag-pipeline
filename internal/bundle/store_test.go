@@ -58,6 +58,8 @@ func sources(t *testing.T, g string) map[string]Source {
 	}
 	bam := add("data/a.bam", "heavy "+g)
 	catalog := map[string]any{"artifacts": []map[string]any{{"id": "alignment", "role": "bam", "path": "data/a.bam", "size_bytes": bam.Size, "sha256": bam.SHA256}}}
+	sibling := add("data/b.bam", "sibling "+g)
+	catalog["artifacts"] = append(catalog["artifacts"].([]map[string]any), map[string]any{"id": "sibling", "role": "bam", "path": "data/b.bam", "size_bytes": sibling.Size, "sha256": sibling.SHA256})
 	cat, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
@@ -433,6 +435,41 @@ func TestPruneChecksOriginalManifestBytes(t *testing.T) {
 	}
 	data, err := read(f.volume, dir+"data/a.bam", 100)
 	if err != nil || string(data) != "heavy g1" {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestPruneExactIDs(t *testing.T) {
+	f := newFixture(t)
+	f.publish(t, "g1")
+	claims := 0
+	load := func() (State, error) { claims++; return f.load() }
+	for _, bad := range []struct{ ids, heavy []string }{{[]string{"alignment", "unknown"}, []string{"bam"}}, {[]string{"alignment"}, []string{"other"}}} {
+		if err := f.PruneArtifacts("g1", "", nil, bad.ids, bad.heavy, true, load); err == nil || claims != 0 {
+			t.Fatal("invalid selection reached claim", err, claims)
+		}
+	}
+	for range 2 {
+		if err := f.PruneArtifacts("g1", "", nil, []string{"alignment"}, []string{"bam"}, true, load); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := f.Pin("g1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	var gone *ErrArtifactGone
+	if _, err = p.Open("data/a.bam"); !errors.As(err, &gone) || gone.Code != "ARTIFACT_PRUNED" {
+		t.Fatal(err)
+	}
+	r, err := p.Open("data/b.bam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	data, err := io.ReadAll(r)
+	if err != nil || string(data) != "sibling g1" {
 		t.Fatal(string(data), err)
 	}
 }
