@@ -16,6 +16,7 @@ from check_licenses import check_npm, check_sbom
 from check_package_dag import check as dag
 from check_slices import fault_results, pack_and_fault
 import check_docs
+import check_openapi
 from contracts import generate_sqlc, sqlc_configs
 from gate import clean_generation, generated, policy
 
@@ -95,6 +96,23 @@ class GateTests(unittest.TestCase):
             policy("go-loc-budget")["packages"],
             {name: int(size.replace(",", "")) for name, size in rows},
         )
+
+    def test_frozen_client_until_http_slice(self):
+        self.put(str(check_openapi.SPEC), (ROOT / check_openapi.SPEC).read_text())
+        frozen = json.dumps({"openapi": "3.1.0", "paths": {}})
+        self.put(str(check_openapi.SPA), frozen)
+        digest = subprocess.check_output(
+            ["git", "hash-object", str(check_openapi.SPA)], text=True
+        ).strip()
+        self.enterContext(patch.object(check_openapi, "FROZEN_BLOB", digest))
+        check_openapi.check()
+        self.put(str(check_openapi.SPA), frozen + "\n")
+        with self.assertRaisesRegex(SystemExit, "SPA OpenAPI drift"):
+            check_openapi.check()
+        self.put(str(check_openapi.SPA), frozen)
+        self.put("internal/httpapi/server.go", "package httpapi\n")
+        with self.assertRaisesRegex(SystemExit, "SPA OpenAPI drift"):
+            check_openapi.check()
 
     def test_budget_boundary(self):
         name = "internal/pack/pack.go"

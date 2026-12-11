@@ -1,0 +1,382 @@
+package bundle
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+type Policy string
+
+const (
+	Ephemeral Policy = "ephemeral"
+	Standard  Policy = "standard"
+	Pinned    Policy = "pinned"
+)
+
+type Retention struct {
+	Policy  Policy
+	Expires time.Time
+}
+
+func (p Retention) valid() bool {
+	return p.Policy == Standard || p.Policy == Pinned || p.Policy == Ephemeral && !p.Expires.IsZero()
+}
+
+type State struct {
+	Run         Retention
+	Generations map[string]Retention
+	// Idle means no active writer, publication, recovery or lifecycle conflict.
+	Idle, Drained, Terminal, CacheDue bool
+	// The control-plane projection must agree with disk before destructive work.
+	Current string
+}
+
+// LoadState is called under the physical lock. The control layer owns ACL,
+// policy revisions and the transaction excluding conflicting transitions.
+type LoadState func() (State, error)
+
+func (s *Store) state(load LoadState) (State, error) {
+	if load == nil {
+		return State{}, fs.ErrInvalid
+	}
+	state, err := load()
+	if err != nil {
+		return state, err
+	}
+	current, err := s.current()
+	if err != nil {
+		return state, err
+	}
+	if current == "" && identifier.MatchString(state.Current) {
+		var gone *ErrArtifactGone
+		if errors.As(s.checkGone(state.Current), &gone) {
+			current = state.Current
+		}
+	}
+	if current != state.Current || !state.Idle || !state.Drained || !state.Run.valid() {
+		return state, errors.New("lifecycle preconditions unsatisfied")
+	}
+	return state, nil
+}
+func (st State) authorize(g string, human bool, now time.Time) error {
+	generation := st.Generations[g]
+	for _, p := range []Retention{st.Run, generation} {
+		if !p.valid() || p.Policy == Pinned {
+			return fs.ErrPermission
+		}
+		if !human && (p.Policy != Ephemeral || now.Before(p.Expires)) {
+			return fs.ErrPermission
+		}
+	}
+	if !human && (!st.Terminal || st.Current == g) {
+		return fs.ErrPermission
+	}
+	return nil
+}
+
+// record creates immutable control-side evidence. Only identical retries succeed.
+func (s *Store) record(name string, obj any) error {
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	name = s.control + "/" + name
+	err = s.db.Write(name, bytes.NewReader(b), false)
+	if errors.Is(err, fs.ErrExist) {
+		old, e := read(s.db, name, 1<<20)
+		if e != nil {
+			return e
+		}
+		if bytes.Equal(old, b) {
+			return s.db.SyncDirectory(s.control)
+		}
+		return errors.New("lifecycle record conflict")
+	}
+	return err
+}
+func pruneKey(g, name string) string {
+	return fmt.Sprintf("pruned-%s-%x", g, sha256.Sum256([]byte(name)))
+}
+
+type pruneRecord struct{ Generation, ArtifactID, Path, Role, ManifestSHA256 string }
+
+func (s *Store) pruned(g, name string) error {
+	var record pruneRecord
+	err := metadata(s.db, s.control+"/"+pruneKey(g, name), &record)
+	if missing(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if record.Path != name || record.Generation != g {
+		return errors.New("prune record mismatch")
+	}
+	return &ErrArtifactGone{"ARTIFACT_PRUNED", g, name}
+}
+
+type artifact struct {
+	ID, Role, Path string
+	File
+}
+type catalog struct {
+	Artifacts []artifact `json:"artifacts"`
+}
+
+// PruneRole expands a role using the sealed catalog. heavyRoles is the trusted
+// site's eligible role set; passing a path cannot authorize file deletion.
+func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load LoadState) error {
+	if !human || !identifier.MatchString(role) || !slices.Contains(heavyRoles, role) {
+		return fs.ErrPermission
+	}
+	guard, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = guard.Close() }()
+	if err = s.checkGone(g); err != nil {
+		return err
+	}
+	st, err := s.state(load)
+	if err != nil {
+		return err
+	}
+	if err = st.authorize(g, human, time.Now()); err != nil {
+		return err
+	}
+	pin, err := s.exclusive(g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = pin.Close() }()
+	dir := s.base + "/generations/" + g
+	manifest, err := read(s.volume, dir+"/manifest.json", 32<<20)
+	if err != nil {
+		return err
+	}
+	var intent publishIntent
+	if err = metadata(s.db, s.control+"/publish-"+g, &intent); err != nil {
+		return err
+	}
+	hash := sha256.Sum256(manifest)
+	if hex.EncodeToString(hash[:]) != intent.Manifest {
+		return errors.New("manifest differs from publication seal")
+	}
+	var m Manifest
+	if err = checkJSON(manifest); err != nil {
+		return err
+	}
+	if err = json.Unmarshal(manifest, &m); err != nil {
+		return err
+	}
+	docs, err := read(s.volume, dir+"/artifacts.json", 32<<20)
+	if err != nil {
+		return err
+	}
+	actual, err := digest(bytes.NewReader(docs))
+	if err != nil || actual != m.Files["artifacts.json"] {
+		return errors.New("catalog integrity error")
+	}
+	var cat catalog
+	if err = checkJSON(docs); err != nil {
+		return err
+	}
+	if err = json.Unmarshal(docs, &cat); err != nil {
+		return err
+	}
+	var targets []artifact
+	seen := map[string]bool{}
+	for _, a := range cat.Artifacts {
+		if !identifier.MatchString(a.ID) || !validPath(a.Path) || seen[a.Path] || a.Path == "manifest.json" || a.Path == "lock.json" || a.Path == "bundle.json" || slices.Contains(required, a.Path) {
+			return errors.New("invalid artifact catalog")
+		}
+		seen[a.Path] = true
+		if a.Role != role {
+			continue
+		}
+		expected, ok := m.Files[a.Path]
+		if !ok || expected != a.File {
+			return errors.New("artifact manifest mismatch")
+		}
+		f, e := s.volume.Read(dir + "/" + a.Path)
+		if e != nil {
+			var gone *ErrArtifactGone
+			if !missing(e) || !errors.As(s.pruned(g, a.Path), &gone) {
+				return e
+			}
+		} else {
+			got, e := digest(f)
+			_ = f.Close()
+			if e != nil || got != expected {
+				return errors.New("artifact digest mismatch")
+			}
+		}
+		targets = append(targets, a)
+	}
+	if len(targets) == 0 {
+		return fs.ErrNotExist
+	}
+	for _, a := range targets {
+		if err = s.record(pruneKey(g, a.Path), pruneRecord{g, a.ID, a.Path, role, intent.Manifest}); err != nil {
+			return err
+		}
+		if err = s.retire(s.volume, dir+"/"+a.Path, pruneKey(g, a.Path), false, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeleteGeneration(g string, human bool, load LoadState) error {
+	if !identifier.MatchString(g) {
+		return fs.ErrInvalid
+	}
+	guard, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = guard.Close() }()
+	st, err := s.state(load)
+	if err != nil {
+		return err
+	}
+	if err = st.authorize(g, human, time.Now()); err != nil {
+		return err
+	}
+	pin, err := s.exclusive(g)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = pin.Close() }()
+	dir := s.base + "/generations/" + g
+	if err = s.checkGone(g); err != nil {
+		var gone *ErrArtifactGone
+		if !errors.As(err, &gone) || gone.Code != "GENERATION_DELETED" {
+			return err
+		}
+	} else {
+		f, e := s.volume.Directory(dir)
+		if e != nil {
+			return e
+		}
+		_ = f.Close()
+		if err = s.record("deleted-"+g, g); err != nil {
+			return err
+		}
+	}
+	if st.Current == g {
+		// Includes runs first published before control-side head receipts.
+		if err = s.commitHead(g); err != nil {
+			return err
+		}
+		err = s.volume.Remove(s.base+"/CURRENT", false)
+		if missing(err) {
+			err = s.volume.SyncDirectory(s.base)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return s.retire(s.volume, dir, "generation-"+g, true, false)
+}
+
+// PurgeWork removes the run's engine cache only, retaining attempts and generations.
+// work is the admitted work volume with the run-scoped cache at runs/<id>/cache.
+func (s *Store) validWork(work *safefs.Root) bool {
+	return work != nil && work.Role() == safefs.Work && !s.db.Overlaps(work) && !s.volume.Overlaps(work)
+}
+func (s *Store) PurgeWork(work *safefs.Root, operation string, load LoadState) error {
+	if !s.validWork(work) || !identifier.MatchString(operation) {
+		return fs.ErrInvalid
+	}
+	lock, err := s.db.Lock(s.control+"/work.lock", false, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	st, err := s.state(load)
+	if err != nil {
+		return err
+	}
+	if !st.Terminal || !st.CacheDue {
+		return fs.ErrPermission
+	}
+	return s.retire(work, s.base+"/cache", "work-"+operation, true, false)
+}
+
+func (s *Store) DeleteRun(work *safefs.Root, human bool, load LoadState) error {
+	if !human || !s.validWork(work) {
+		return fs.ErrPermission
+	}
+	guard, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = guard.Close() }()
+	lock, err := s.db.Lock(s.control+"/work.lock", false, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	st, err := s.state(load)
+	if err != nil {
+		return err
+	}
+	if st.Run.Policy == Pinned {
+		return fs.ErrPermission
+	}
+	// Compare disk with the projection: an unknown generation has unknown pins/policy.
+	dir, err := s.volume.Directory(s.base + "/generations")
+	if err == nil {
+		entries, e := dir.ReadDir(-1)
+		_ = dir.Close()
+		if e != nil {
+			return e
+		}
+		for _, entry := range entries {
+			if _, ok := st.Generations[entry.Name()]; !ok {
+				return errors.New("unknown generation")
+			}
+		}
+	} else if !missing(err) {
+		return err
+	}
+	var pins []*os.File
+	defer func() {
+		for _, pin := range pins {
+			_ = pin.Close()
+		}
+	}()
+	for g := range st.Generations {
+		if !identifier.MatchString(g) {
+			return fs.ErrInvalid
+		}
+		if err = st.authorize(g, human, time.Now()); err != nil {
+			return err
+		}
+		pin, e := s.exclusive(g)
+		if e != nil {
+			return e
+		}
+		pins = append(pins, pin)
+	}
+	if err = s.record("run.deleted", s.run); err != nil {
+		return err
+	}
+	for _, vol := range []*safefs.Root{s.volume, work} {
+		if err = s.retire(vol, s.base, "run-"+string(vol.Role())+"-"+s.run, true, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}

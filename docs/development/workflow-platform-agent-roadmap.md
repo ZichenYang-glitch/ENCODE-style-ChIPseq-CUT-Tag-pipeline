@@ -2,7 +2,7 @@
 
 ## 2026-12 Go 重构：G0 → Pre-G1 → G1 → G2 → G3
 
-**当前状态：`Draft -> 待复核`。** Go 主线只在 `refactor/go-core` 推进；`main` 与 Python 冻结分支 `refactor/public-core` 不受改写。G0 先固定契约，维护者批准 `Accepted` 后才进入 Pre-G1；Pre-G1 完成 CI 切换与工作区清创后才允许编写 G1 Go 业务代码。
+**当前状态：`Accepted`。** Go 主线只在 `refactor/go-core` 推进；`main` 与 Python 冻结分支 `refactor/public-core` 不受改写。G0 先固定契约，维护者批准 `Accepted` 后才进入 Pre-G1；Pre-G1 完成 CI 切换与工作区清创后才允许编写 G1 Go 业务代码。 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
 Python 阶段的最终内部里程碑永久封存为 `refactor/public-core` 提交 `560565346103b3e5702e54c7b612080955e08a85`（短号 `56056534`）。它继续充当三条科学管线的对照基线；公开 `v1.0.0`、公开数据等价验收、仓库更名与对外发布全部移交 Go 主线，不再由旧 M1 Stage 4 交付。
 

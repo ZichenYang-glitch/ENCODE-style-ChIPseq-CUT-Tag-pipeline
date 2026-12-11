@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from gate import output
+from gate import output, tracked
 
 SPEC = Path("docs/architecture/frontend-and-agent-plugin-v1-spec.md")
 SPA = Path("frontend/openapi.json")
@@ -35,11 +35,11 @@ def inventory():
 def check():
     expected = inventory()
     if (
-        not Path("go.mod").exists()
+        not tracked("internal/httpapi/*.go")
         and output("git", "hash-object", str(SPA)).strip() == FROZEN_BLOB
     ):
         print(
-            "Pre-G1 frozen Python client. S4 inventory verified: 36 paths / 41 operations."
+            "Pre-HTTP frozen Python client. S4 inventory verified: 36 paths / 41 operations."
         )
         return
     spec = json.loads(SPA.read_text())
