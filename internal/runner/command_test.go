@@ -3,7 +3,9 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -198,5 +200,63 @@ func TestUnsubmittedReceiptRequiresWorkLockHandoff(t *testing.T) {
 	}
 	if r, err := d.Reconcile(t.Context(), i, nil); err != nil || !r.Drained || !r.InventoryComplete {
 		t.Fatalf("after handoff: %+v, %v", r, err)
+	}
+}
+
+// A supervisor can leave local drain evidence while its Docker container is
+// still running. Recovery needs both a cancellation request and the bound ID.
+func TestDockerRecoveryRetriesScopedStop(t *testing.T) {
+	image := os.Getenv("HELIXWEAVE_TEST_DOCKER_IMAGE")
+	if image == "" {
+		t.Skip("requires a local Python image digest")
+	}
+	d, i, _ := setup(t, "custom", "docker")
+	i.Attempt = rand.Text()
+	h := handle(i)
+	name := h.containerName()
+	ctx := t.Context()
+	id, err := docker(ctx, "run", "--detach", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--name", name, "--label", "helixweave.scope="+name, "--entrypoint", "/usr/local/bin/python3", image, "-c", "import time; time.sleep(120)")
+	if err != nil || !SHA.MatchString(id) {
+		t.Fatalf("start test container: %v", err)
+	}
+	t.Cleanup(func() {
+		timeout, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		_, _ = docker(timeout, "rm", "-f", id)
+	})
+	if err := d.DB.EnsureDir(area(h)); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := d.DB.Write(area(h)+"/"+name, bytes.NewReader(data), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := Reconciliation{Scope: h.Scope, Observation: Observation{Status: "unknown"}}
+	raw, _ := json.Marshal(unknown)
+	write("docker-local-exit", raw)
+	checkRunning := func() {
+		t.Helper()
+		status, err := docker(ctx, "inspect", "--format", "{{.State.Status}}", id)
+		if err != nil || status != "running" {
+			t.Fatalf("container status %q: %v", status, err)
+		}
+	}
+	if r, err := d.reconcileDocker(ctx, h, unknown); err != nil || r.Drained {
+		t.Fatalf("without a cancel request: %+v, %v", r, err)
+	}
+	checkRunning()
+	write("cancel", []byte("stop"))
+	wrong, _ := json.Marshal(strings.Repeat("0", 64))
+	write("docker-id", wrong)
+	if r, err := d.reconcileDocker(ctx, h, unknown); !errors.Is(err, ErrUnknown) || r.Drained {
+		t.Fatalf("different container ID: %+v, %v", r, err)
+	}
+	checkRunning()
+	bound, _ := json.Marshal(id)
+	write("docker-id", bound)
+	if r, err := d.reconcileDocker(ctx, h, unknown); err != nil || !r.Drained || !r.InventoryComplete {
+		t.Fatalf("cancel on bound container: %+v, %v", r, err)
 	}
 }

@@ -134,13 +134,20 @@ func Supervise() int {
 			return 1
 		}
 	}
-	if job.Runtime == "docker" && ctx.Err() != nil {
-		timeout, stop := context.WithTimeout(context.Background(), 12*time.Second)
-		_ = d.stopContainer(timeout, job.Handle)
-		stop()
-	}
-	if job.Runtime == "docker" && drained {
-		container = d.confirmDocker(context.Background(), job.Handle, &r)
+	if job.Runtime == "docker" && (drained || ctx.Err() != nil) {
+		timeout, stop := context.WithTimeout(context.Background(), 20*time.Second)
+		defer stop()
+		if id, err := d.containerID(timeout, job.Handle); err == nil {
+			if record("docker-id", id) != nil {
+				return 1
+			}
+			if ctx.Err() != nil {
+				_ = stopContainer(timeout, id)
+			}
+			if drained && confirmDocker(timeout, id, &r) {
+				container = id
+			}
+		}
 		if container == "" {
 			r.Status, r.Exit = "unknown", nil
 		}

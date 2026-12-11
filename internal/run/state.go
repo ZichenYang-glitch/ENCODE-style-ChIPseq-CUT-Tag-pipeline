@@ -272,11 +272,11 @@ func (s Service) Reconcile(ctx context.Context, id string) error {
 	if a.Phase == "launching" && snap.CancelAt.IsZero() && time.Now().Before(a.Lease) {
 		return nil
 	}
-	proof, e := s.Driver.Reconcile(ctx, a.Intent, a.Handle)
-	if !snap.CancelAt.IsZero() && !proof.Drained {
+	if !snap.CancelAt.IsZero() {
 		h := runner.Handle{Version: 1, Scope: a.Intent.CleanupScope, Operation: a.Intent.Operation}
 		_ = s.Driver.Cancel(ctx, h, h.Scope)
 	}
+	proof, e := s.Driver.Reconcile(ctx, a.Intent, a.Handle)
 	return s.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {
 		if r.Revision != snap.Revision {
 			return ErrConflict

@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -171,6 +172,26 @@ func (v partialStage) Write(name string, data io.Reader, replace bool) error {
 	return v.Volume.Write(name, data, replace)
 }
 
+type failedManifestSync struct {
+	lifecycle.Volume
+	stage string
+}
+
+func (v failedManifestSync) Write(name string, data io.Reader, replace bool) error {
+	err := v.Volume.Write(name, data, replace)
+	if err == nil && name == v.stage+"/manifest.json" {
+		// The rename is visible even when the subsequent directory sync fails.
+		return syscall.EIO
+	}
+	return err
+}
+func (v failedManifestSync) SyncDirectory(name string) error {
+	if name == v.stage {
+		return syscall.EIO
+	}
+	return v.Volume.SyncDirectory(name)
+}
+
 type failPointer struct{ lifecycle.Volume }
 
 func (v failPointer) SyncDirectory(name string) error {
@@ -188,6 +209,21 @@ func TestPublicationRecoveryAndCleanup(t *testing.T) {
 	disk.Results = partialStage{f.disk.Results}
 	if e := f.svc.Publish(ctx, disk, p); !errors.Is(e, io.ErrUnexpectedEOF) {
 		t.Fatalf("interrupt first staging write: %v", e)
+	}
+	disk.Results = failedManifestSync{f.disk.Results, "runs/" + i.Run + "/.staging/" + p.ID}
+	for range 2 {
+		if err := f.svc.Publish(ctx, disk, p); !errors.Is(err, syscall.EIO) {
+			t.Fatalf("manifest directory sync: %v", err)
+		}
+		if s := f.state(t); s.Phase != "publishing" || s.Generation != "" {
+			t.Fatal(s)
+		}
+		if head, err := disk.Results.Read("runs/" + i.Run + "/CURRENT"); !errors.Is(err, os.ErrNotExist) {
+			if head != nil {
+				_ = head.Close()
+			}
+			t.Fatalf("CURRENT after failed manifest sync: %v", err)
+		}
 	}
 	disk.Results = failPointer{f.disk.Results}
 	if e := f.svc.Publish(ctx, disk, p); e == nil {

@@ -191,11 +191,16 @@ func (d Disk) install(p Publication, dir string) error {
 	if err := v.EnsureDir(path.Dir(dir)); err != nil {
 		return err
 	}
-	// A complete stage can be installed directly. Move a partial copy aside
-	// as a unit so that files outside the manifest never enter the generation.
+	// Move partial copies aside as a unit so files outside the manifest
+	// never enter the generation.
 	if existing, err := v.Directory(stage); err == nil {
 		_ = existing.Close()
 		if _, err = d.inspect(v, stage, p); err == nil {
+			// The manifest is written last, after syncing all member entries.
+			// Seeing its name after restart does not prove its parent was synced.
+			if err = v.SyncDirectory(stage); err != nil {
+				return err
+			}
 			return v.Rename(stage, dir)
 		}
 		if err = v.Rename(stage, path.Dir(stage)+"/.incomplete-"+rand.Text()); err != nil {
@@ -326,6 +331,9 @@ func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
 		e = d.install(p, dir)
 	} else if e == nil {
 		_ = fd.Close()
+		if !complete {
+			e = d.Results.SyncDirectory(dir)
+		}
 	}
 	if e != nil {
 		return e

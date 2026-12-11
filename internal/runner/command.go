@@ -210,28 +210,22 @@ func (d *Local) containerID(ctx context.Context, h Handle) (string, error) {
 
 // confirmDocker combines a local tree receipt with terminal inventory for
 // the scoped container. Never promote a failed or unflushed invocation to success.
-func (d *Local) confirmDocker(ctx context.Context, h Handle, r *Reconciliation) string {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	id, err := d.containerID(ctx, h)
-	if err != nil {
-		return ""
-	}
+func confirmDocker(ctx context.Context, id string, r *Reconciliation) bool {
 	state, err := docker(ctx, "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", id)
 	fields := strings.Fields(state)
 	if err != nil || len(fields) != 2 || fields[0] != "exited" {
-		return ""
+		return false
 	}
 	code, err := strconv.Atoi(fields[1])
 	if err != nil || code < 0 {
-		return ""
+		return false
 	}
 	if r.Exit != nil && *r.Exit != code {
 		r.Exit, r.Status = nil, "unknown"
 	}
 	r.Drained, r.InventoryComplete = true, true
 	r.ObservedAt = time.Now().UTC()
-	return id
+	return true
 }
 
 func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliation) (Reconciliation, error) {
@@ -243,9 +237,27 @@ func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliat
 	if err != nil || json.Unmarshal(raw, &local) != nil || local.Scope != h.Scope {
 		return prior, ErrUnknown
 	}
-	id := d.confirmDocker(ctx, h, &local)
-	if id == "" {
-		return prior, nil
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	id, err := d.containerID(ctx, h)
+	if err != nil {
+		return prior, err
+	}
+	if err = d.bindDockerID(h, id); err != nil {
+		return prior, err
+	}
+	if !confirmDocker(ctx, id, &local) {
+		request, err := pack.Read(d.DB, area(h)+"/cancel", 4)
+		if errors.Is(err, fs.ErrNotExist) {
+			return prior, nil
+		}
+		if err != nil || string(request) != "stop" {
+			return prior, ErrUnknown
+		}
+		err = stopContainer(ctx, id)
+		if !confirmDocker(ctx, id, &local) {
+			return prior, err
+		}
 	}
 	raw, err = json.Marshal(local)
 	if err != nil {
@@ -263,13 +275,27 @@ func removeContainer(id string) {
 	defer cancel()
 	_, _ = docker(ctx, "rm", id)
 }
-func (d *Local) stopContainer(ctx context.Context, h Handle) error {
-	id, e := d.containerID(ctx, h)
-	if e != nil {
-		return e
+
+// Bind the first verified daemon ID for recovery, including attempts whose
+// supervisor could not inspect Docker. A replacement must never receive stop.
+func (d *Local) bindDockerID(h Handle, id string) error {
+	name := area(h) + "/docker-id"
+	raw, err := pack.Read(d.DB, name, 128)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, _ := json.Marshal(id)
+		return d.DB.Write(name, bytes.NewReader(data), false)
 	}
-	_, e = docker(ctx, "stop", "--time", "5", id)
-	return e
+	var stored string
+	if err != nil || json.Unmarshal(raw, &stored) != nil || stored != id {
+		return ErrUnknown
+	}
+	return d.DB.SyncDirectory(area(h))
+}
+
+func stopContainer(ctx context.Context, id string) error {
+	// Only an independent terminal observation acknowledges the stop request.
+	_, err := docker(ctx, "stop", "--time", "5", id)
+	return err
 }
 func (d *Local) history(i LaunchIntent) [][]string {
 	// history records the run name and session UUID as separate tab fields.
