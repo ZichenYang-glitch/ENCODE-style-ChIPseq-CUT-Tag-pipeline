@@ -40,10 +40,24 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
   const labelledBy = props['aria-label'] ? undefined : (props['aria-labelledby'] ?? context.titleId);
   return createPortal(
     <div className="fixed inset-0 z-40 grid place-items-center p-4">
-      <div className="absolute inset-0 bg-canvas/80" aria-hidden="true" onClick={() => context.onOpenChange(false)} />
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={labelledBy} className={cn('relative z-50 max-h-[85vh] w-[min(36rem,calc(100vw-2rem))] overflow-auto rounded-md border border-border-strong bg-surface p-4 text-ink shadow-lg', className)} {...props}>
+      <div className="absolute inset-0 bg-canvas/75 backdrop-blur-[2px]" aria-hidden="true" onClick={() => context.onOpenChange(false)} />
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        className={cn('panel-elevated relative z-50 max-h-[85vh] w-[min(36rem,calc(100vw-2rem))] overflow-auto p-5 text-ink', className)}
+        {...props}
+      >
         {children}
-        <button className="absolute right-3 top-3 inline-flex size-6 items-center justify-center rounded-md" onClick={() => context.onOpenChange(false)} aria-label="Close dialog"><X aria-hidden="true" size={16} /></button>
+        <button
+          type="button"
+          className="absolute right-3 top-3 inline-flex size-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-surface-inset hover:text-ink"
+          onClick={() => context.onOpenChange(false)}
+          aria-label="Close dialog"
+        >
+          <X aria-hidden="true" size={16} />
+        </button>
       </div>
     </div>,
     document.body,
@@ -52,7 +66,7 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
 
 export function DialogTitle({ id, ...props }: ComponentProps<'h2'>) {
   const context = useContext(DialogContext);
-  return <h2 id={id ?? context?.titleId} className="m-0 pr-8 text-base font-semibold" {...props} />;
+  return <h2 id={id ?? context?.titleId} className="m-0 pr-8 text-base font-semibold tracking-tight text-ink" {...props} />;
 }
 
 export function DialogDescription(props: ComponentProps<'div'>) {

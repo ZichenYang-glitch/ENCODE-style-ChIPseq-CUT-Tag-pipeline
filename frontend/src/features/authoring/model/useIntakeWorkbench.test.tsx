@@ -201,4 +201,57 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     }));
     expect(result.current.saveState).toBe('saved');
   });
+
+  it('drops stale out-of-order validate() responses and invalidates in-flight validation on local edit', async () => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValue(baseDraft);
+
+    let resolveFirst!: (val: unknown) => void;
+    let resolveSecond!: (val: unknown) => void;
+    let resolveThird!: (val: unknown) => void;
+    api.validateWorkflow
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveThird = resolve; }));
+
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    let firstPromise!: Promise<void>;
+    let secondPromise!: Promise<void>;
+    act(() => {
+      firstPromise = result.current.validate('issue_snapshot');
+      secondPromise = result.current.validate('shadow');
+    });
+
+    await act(async () => {
+      resolveSecond({ valid: false, issues: [{ code: 'NEWER_ERR', message: 'Newer validation issue', severity: 'error', path: 'config.threads', source: 'validate', hint: null }], snapshot_id: null, snapshot_sha256: null });
+      await secondPromise;
+    });
+    expect(result.current.validation?.valid).toBe(false);
+    expect(result.current.issues.map((item) => item.code)).toEqual(['NEWER_ERR']);
+
+    // Older first request resolves AFTER newer second request: MUST be dropped!
+    await act(async () => {
+      resolveFirst({ valid: true, issues: [], snapshot_id: 'stale-snap', snapshot_sha256: 'b'.repeat(64) });
+      await firstPromise;
+    });
+    expect(result.current.validation?.snapshot_id).toBeNull();
+    expect(result.current.issues.map((item) => item.code)).toEqual(['NEWER_ERR']);
+
+    // Local edit while a third validation is in-flight invalidates the in-flight response.
+    let thirdPromise!: Promise<void>;
+    act(() => {
+      thirdPromise = result.current.validate('issue_snapshot');
+    });
+    act(() => {
+      result.current.updateConfig({ threads: 16 });
+    });
+    await act(async () => {
+      resolveThird({ valid: true, issues: [], snapshot_id: 'snap-before-edit', snapshot_sha256: 'c'.repeat(64) });
+      await thirdPromise;
+    });
+    expect(result.current.validation).toBeNull();
+    expect(result.current.validating).toBe(false);
+  });
 });

@@ -42,6 +42,7 @@ export function useIntakeWorkbench(workflowId: string) {
   const stateVersion = useRef(0);
   const editLogRef = useRef<LoggedEdit[]>([]);
   const inFlightPutRef = useRef<Promise<IntakeDraftWorkbenchV1> | null>(null);
+  const validateSeqRef = useRef(0);
 
   const setSaveStateSynced = useCallback((next: SaveState) => {
     saveStateRef.current = next;
@@ -68,11 +69,13 @@ export function useIntakeWorkbench(workflowId: string) {
       pairing_confirmation: serverDraft.pairing_confirmation,
     };
     editLogRef.current = [];
+    validateSeqRef.current += 1;
     stateRef.current = next;
     draftRef.current = serverDraft;
     setState(next);
     setDraft(serverDraft);
     setValidation(null);
+    setValidating(false);
     setInitialized(true);
   }, []);
 
@@ -86,10 +89,12 @@ export function useIntakeWorkbench(workflowId: string) {
     const version = ++editVersion.current;
     stateVersion.current = version;
     editLogRef.current.push({ version, apply });
+    validateSeqRef.current += 1;
     stateRef.current = next;
     setState(next);
     setSaveStateSynced('dirty');
     setValidation(null);
+    setValidating(false);
   }, [setSaveStateSynced]);
 
   const update = useCallback((command: IntakeCommand) => {
@@ -150,18 +155,22 @@ export function useIntakeWorkbench(workflowId: string) {
       };
       if (stateVersion.current === requestVersion) {
         editLogRef.current = [];
+        validateSeqRef.current += 1;
         stateRef.current = baseFromServer;
         setState(baseFromServer);
         stateVersion.current = editVersion.current;
         setValidation(null);
+        setValidating(false);
         setSaveStateSynced('saved');
       } else {
         const pendingEdits = editLogRef.current.filter((entry) => entry.version > requestVersion);
         editLogRef.current = pendingEdits;
         const merged = pendingEdits.reduce((acc, entry) => entry.apply(acc), baseFromServer);
+        validateSeqRef.current += 1;
         stateRef.current = merged;
         setState(merged);
         setValidation(null);
+        setValidating(false);
         setSaveStateSynced('dirty');
       }
       await queryClient.invalidateQueries({ queryKey: ['intake-draft', workflowId] });
@@ -218,6 +227,7 @@ export function useIntakeWorkbench(workflowId: string) {
 
   const validate = useCallback(async (mode: ValidationRequest['mode']) => {
     if (!schema || !draftRef.current || !review?.ok || saveStateRef.current === 'conflict') return;
+    const seq = ++validateSeqRef.current;
     setValidating(true);
     try {
       const identity: ValidationRequest = {
@@ -228,10 +238,11 @@ export function useIntakeWorkbench(workflowId: string) {
         contract_sha256: draftRef.current.contract_sha256,
       };
       const response = await validateWorkflow(workflowId, identity as ValidationRequestV1);
+      if (seq !== validateSeqRef.current) return;
       setValidation(response);
       setIssues(response.issues);
     } finally {
-      setValidating(false);
+      if (seq === validateSeqRef.current) setValidating(false);
     }
   }, [workflowId, schema, review]);
 

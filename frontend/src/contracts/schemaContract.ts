@@ -1,6 +1,5 @@
-import Ajv2020 from 'ajv/dist/2020';
-import { getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
-import { customizeValidator } from '@rjsf/validator-ajv8';
+import { getDefaultFormState, type RJSFSchema, type ValidatorType } from '@rjsf/utils';
+import { createCspSafeValidator } from './cspSafeValidator';
 import { isJsonObject, isPlainObject } from './jsonSafety';
 import { isSampleCellSafe, isSampleColumnNameSafe } from '../domain/samples/sampleValidation';
 import type { JsonObject, WorkflowInputLimits, WorkflowSchemaResponse } from './types';
@@ -15,10 +14,9 @@ export const PLATFORM_AUTHORING_LIMITS: WorkflowInputLimits = {
   max_sample_cell_length: 4_096,
 };
 
-export const rjsfValidator = customizeValidator({
-  AjvClass: Ajv2020,
-  ajvOptionsOverrides: { allErrors: true, strict: false },
-});
+// Zero-eval pure-interpreted Draft 2020-12 validator for strict CSP `script-src 'self'`.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const rjsfValidator: ValidatorType<any, RJSFSchema, any> = createCspSafeValidator<any, RJSFSchema, any>();
 
 export interface SampleColumn {
   key: string;
@@ -183,7 +181,7 @@ export function readWorkbenchSchema(contract: WorkflowSchemaResponse): Workbench
 }
 
 export function createDefaultObject(schema: RJSFSchema): JsonObject {
-  const defaults = getDefaultFormState(rjsfValidator, schema);
+  const defaults = getDefaultFormState(rjsfValidator, schema, undefined, schema);
   if (defaults === undefined) return {};
   if (!isJsonObject(defaults)) throw new Error('Schema defaults must produce one JSON object.');
   return defaults;

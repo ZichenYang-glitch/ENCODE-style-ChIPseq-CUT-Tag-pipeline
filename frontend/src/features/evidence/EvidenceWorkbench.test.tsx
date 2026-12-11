@@ -85,4 +85,41 @@ describe('TaskEvidence two-click diagnosis', () => {
     await waitFor(() => expect(api.getRunTaskEvidence).toHaveBeenCalledWith('run-1', expect.objectContaining({ execution: 'FAILED' })));
     expect(await screen.findByRole('button', { name: 'S2 FQC FAILED' })).toBeInTheDocument();
   });
+
+  it('populates Attempt dropdown and loads evidence from last_attempt_id after a first succeeded Attempt', async () => {
+    const succeededFirstRun = {
+      ...run,
+      state: 'succeeded' as const,
+      active_attempt_id: null,
+      parent_attempt_id: null,
+      last_attempt_id: 'attempt-first-ok',
+      current_generation_id: 'g-attempt-first-ok',
+      resume_eligible: false,
+      resume_reasons: ['RUN_NOT_RETRYABLE'],
+    } as RunRecord;
+    const succeededItem: TaskEvidenceItem = {
+      ...failed,
+      task_key: 'attempt-first-ok',
+      attempt_id: 'attempt-first-ok',
+      process: 'custom',
+      execution: 'SUCCEEDED',
+      exit_status: 0,
+      log_artifact_id: 'attempt-first-ok.stdout',
+    };
+    api.getRun.mockResolvedValue({ run: succeededFirstRun });
+    api.getRunTaskEvidence.mockResolvedValue({
+      run_id: 'run-1',
+      attempt_id: 'attempt-first-ok',
+      items: [succeededItem],
+      next_cursor: null,
+      complete: true,
+      issues: [],
+    });
+
+    renderWithProviders(<EvidenceWorkbench initialRun={succeededFirstRun} />);
+    const select = await screen.findByLabelText('Attempt') as HTMLSelectElement;
+    expect(select.value).toBe('attempt-first-ok');
+    expect(Array.from(select.options).map((opt) => opt.value)).toContain('attempt-first-ok');
+    expect(await screen.findByRole('button', { name: 'UNASSIGNED custom SUCCEEDED' })).toBeInTheDocument();
+  });
 });
