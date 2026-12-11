@@ -2,16 +2,14 @@
 package hook
 
 import (
-	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-// FilterExec installs the inner process policy after Bubblewrap constructs
+// FilterExec installs the inner process policy after the OCI runtime constructs
 // the private mount, PID and network namespaces.
 func FilterExec(args []string) int {
 	runtime.LockOSThread()
@@ -77,37 +75,3 @@ func limitExec(interpreter string) bool {
 // Interpreter is selected by deployment, independently of the Pack. These
 // defaults target distro runtimes, with no shell or PATH-based resolution.
 type Interpreter struct{ Path, SHA256 string }
-
-func sandbox(dir, lang string, rt Interpreter, writes []string, transport []string) ([]string, error) {
-	exe, e := os.Executable()
-	if e != nil {
-		return nil, e
-	}
-	argv := []string{
-		"/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
-		"--setenv", "PATH", "/nonexistent", "--setenv", "LANG", "C", "--setenv", "TZ", "UTC",
-		"--setenv", "HOME", "/work", "--setenv", "TMPDIR", "/work",
-		"--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind-try", "/usr/lib64", "/usr/lib64",
-		"--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-		"--ro-bind", exe, "/launch", "--ro-bind", filepath.Join(dir, "interpreter"), rt.Path,
-		"--ro-bind", dir, "/work", "--chdir", "/work",
-	}
-	var cmd []string
-	switch lang {
-	case "python":
-		cmd = []string{rt.Path, "-I", "-B", "-S", "entry"}
-	case "sh":
-		cmd = []string{rt.Path, "entry"}
-	case "r":
-		argv = append(argv, "--ro-bind-try", "/etc/R", "/etc/R", "--ro-bind-try", "/usr/share/R", "/usr/share/R", "--setenv", "R_HOME", "/usr/lib/R", "--setenv", "LD_LIBRARY_PATH", "/usr/lib/R/lib", "--setenv", "R_DEFAULT_PACKAGES", "NULL", "--size", "16777216", "--tmpfs", "/tmp", "--setenv", "TMPDIR", "/tmp", "--dev-bind", "/dev/null", "/dev/null")
-		cmd = []string{rt.Path, "--vanilla", "--slave", "-f", "entry", "--args"}
-	default:
-		return nil, errors.New("interpreter unavailable")
-	}
-	for _, p := range writes {
-		argv = append(argv, "--bind", filepath.Join(dir, p), "/work/"+p)
-	}
-	argv = append(argv, "--remount-ro", "/", "--", "/launch", "__hook_filter")
-	argv = append(argv, cmd...)
-	return append(argv, transport...), nil
-}
