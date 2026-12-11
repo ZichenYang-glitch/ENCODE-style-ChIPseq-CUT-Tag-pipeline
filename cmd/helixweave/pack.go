@@ -8,9 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
@@ -285,7 +285,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		if e != nil {
 			return fmt.Errorf("%s: %w", v, e)
 		}
-		if !reflect.DeepEqual(first.Object, c.Results[v]) {
+		if !pack.EqualJSON(first.Object, c.Results[v]) {
 			return fmt.Errorf("%s result differs from golden", v)
 		}
 		call.FileRequest = true
@@ -294,7 +294,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		if e != nil {
 			return fmt.Errorf("%s file transport: %w", v, e)
 		}
-		if !reflect.DeepEqual(first.Object, second.Object) || !reflect.DeepEqual(first.Files, second.Files) {
+		if !maps.EqualFunc(first.Files, second.Files, bytes.Equal) || !pack.EqualJSON(first.Object, second.Object) {
 			return fmt.Errorf("%s replay differs", v)
 		}
 		if v == "validate" {

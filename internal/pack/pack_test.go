@@ -282,3 +282,21 @@ func TestPlanParameterNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestEqualJSONNativeNumbers(t *testing.T) {
+	for _, tc := range []struct {
+		native any
+		wire   json.Number
+		equal  bool
+	}{
+		{int(1), "1.00", true},
+		{float32(2.5), "25e-1", true},
+		{uint64(9007199254740993), "9007199254740993.0", true},
+		{uint64(9007199254740993), "9007199254740992.0", false},
+		{"2.5", "2.5", false},
+	} {
+		if EqualJSON(tc.native, tc.wire) != tc.equal || EqualJSON(tc.wire, tc.native) != tc.equal {
+			t.Errorf("%T(%v) vs %s: want equal=%v", tc.native, tc.native, tc.wire, tc.equal)
+		}
+	}
+}

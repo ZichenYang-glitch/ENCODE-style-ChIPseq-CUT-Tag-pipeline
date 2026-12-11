@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math/big"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -129,4 +132,63 @@ func canonical(v any) ([]byte, error) {
 		return nil, e
 	}
 	return jcs.Transform(b)
+}
+
+// EqualJSON compares valid JSON values structurally, using exact decimal
+// equality for numbers and preserving array order and object membership.
+func EqualJSON(left, right any) bool {
+	switch x := left.(type) {
+	case object:
+		y, ok := right.(object)
+		return ok && maps.EqualFunc(x, y, EqualJSON)
+	case []any:
+		y, ok := right.([]any)
+		return ok && slices.EqualFunc(x, y, EqualJSON)
+	case nil, bool, string:
+		return left == right
+	default:
+		a, aOK := jsonNumber(left)
+		b, bOK := jsonNumber(right)
+		return aOK && bOK && (a == b || decimalKey(a) == decimalKey(b))
+	}
+}
+
+// Programmatic callers may supply the same numeric types accepted by the
+// native schema validator. Compare their JSON encoding with the wire value.
+func jsonNumber(v any) (json.Number, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		return n, true
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		b, err := json.Marshal(n)
+		return json.Number(b), err == nil
+	default:
+		return "", false
+	}
+}
+
+// Express a valid JSON number as a signed coefficient times a power of ten.
+// Keeping the exponent separate avoids expanding powers or rounding decimals.
+func decimalKey(number json.Number) string {
+	mantissa := number.String()
+	exponent := ""
+	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+		mantissa, exponent = mantissa[:i], mantissa[i+1:]
+	}
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0"
+	}
+	coefficient := strings.TrimRight(digits, "0")
+	power := new(big.Int)
+	if exponent != "" {
+		power.SetString(exponent, 10)
+	}
+	power.Add(power, big.NewInt(int64(len(digits)-len(coefficient)-len(fraction))))
+	if negative {
+		coefficient = "-" + coefficient
+	}
+	return coefficient + "e" + power.String()
 }

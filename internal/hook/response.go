@@ -3,7 +3,6 @@ package hook
 import (
 	"embed"
 	"errors"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -98,7 +97,7 @@ func checkResponse(a *pack.AST, c Call, b []byte, files map[string][]byte, res R
 	switch c.Verb {
 	case "validate":
 		if norm, ok := o["normalized_inputs"]; ok {
-			if a.ValidateInputs(norm) != nil || !reflect.DeepEqual(norm.(map[string]any)["samples"], c.Inputs.(map[string]any)["samples"]) {
+			if a.ValidateInputs(norm) != nil || !pack.EqualJSON(norm.(map[string]any)["samples"], c.Inputs.(map[string]any)["samples"]) {
 				return res, errors.New("normalized sample identity conflict")
 			}
 		}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"reflect"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
@@ -56,7 +55,7 @@ func (a *AST) ValidateInputs(v any) error {
 					return errors.New("ambiguous sample identity")
 				}
 				for _, field := range []string{"assay", "experiment_id", "role", "control_sample_id", "biological_replicate", "layout", "strandedness", "condition", "group", "reference"} {
-					if !reflect.DeepEqual(row[field], old[field]) {
+					if !EqualJSON(row[field], old[field]) {
 						return errors.New("sample identity conflict")
 					}
 				}
