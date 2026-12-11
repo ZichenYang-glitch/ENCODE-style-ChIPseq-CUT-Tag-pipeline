@@ -100,7 +100,7 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 					return d, invalid
 				}
 			}
-			d.Rows = append(d.Rows, row{"row-" + strconv.Itoa(i+1), cells})
+			d.Rows = append(d.Rows, row{ID: "row-" + strconv.Itoa(i+1), Cells: cells})
 		}
 	}
 	d.ID, d.Revision, d.Contract = v.SnapshotID, v.Revision, v.Contract
