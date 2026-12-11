@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -27,9 +28,15 @@ func member(p *bundle.Pin, name string) ([]byte, error) {
 	}
 	return raw, e
 }
-func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal, op string) (any, error) {
+func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal, op string, body object) (any, error) {
 	id := r.PathValue("run_id")
 	g := r.PathValue("generation_id")
+	if op == "prepareRunBrowserTrack" {
+		if !exact(body, "generation", "revision") || !identifier.MatchString(str(body["generation"])) || !identifier.MatchString(str(body["revision"])) {
+			return nil, invalid
+		}
+		g = str(body["generation"])
+	}
 	if g == "" {
 		g = r.PathValue("generation")
 	}
@@ -92,33 +99,49 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		out["consumers"] = []object{{"consumer_id": "verify", "display_name": "Verify generation", "argv": []string{"helixweave", "bundle", "verify", "<generation-dir>"}}}
 		out["issues"] = []any{}
 	case "getRunBrowserSession", "prepareRunBrowserTrack", "summarizeRunBrowserTrackRegion":
-		f, e := pin.Open("track-inventory.json")
-		var tracks []track.Track
-		if e == nil {
-			defer func() { _ = f.Close() }()
-			inv, e := track.Parse(f, g)
-			if e != nil {
-				return nil, e
-			}
-			tracks = inv.Tracks()
-		} else if !errors.Is(e, fs.ErrNotExist) {
+		ts, e := s.Tracks(id)
+		if e != nil {
+			return nil, e
+		}
+		tracks, e := ts.Catalog(pin, g)
+		if e != nil {
 			return nil, e
 		}
 		if op != "getRunBrowserSession" {
 			for _, t := range tracks {
-				if t.ID == art {
-					if op == "summarizeRunBrowserTrackRegion" {
-						return nil, problem{422, "REGION_SUMMARY_UNAVAILABLE"}
-					}
-					return t, nil
+				if t.ID != art {
+					continue
 				}
+				if op == "prepareRunBrowserTrack" {
+					if t.Revision != body["revision"] {
+						return nil, run.ErrConflict
+					}
+					v, e := ts.Prepare(pin, t, manifest.Files)
+					return object{"ok": true, "run_id": id, "track": trackView(id, v)}, e
+				}
+				if t.Revision != r.PathValue("revision") {
+					return nil, run.ErrConflict
+				}
+				q := r.URL.Query()
+				a, e := strconv.Atoi(q.Get("start"))
+				b, f := strconv.Atoi(q.Get("end"))
+				if e != nil || f != nil {
+					return nil, invalid
+				}
+				v, e := ts.Summary(pin, t, q.Get("chrom"), a, b)
+				if errors.Is(e, fs.ErrInvalid) {
+					return nil, invalid
+				}
+				return v, e
 			}
 			return nil, fs.ErrNotExist
 		}
-		if tracks == nil {
-			tracks = []track.Track{}
+		out["workflow_id"], out["artifact_generation"], out["reference"], out["issues"] = meta.Pack.ID, g, meta.Reference, []any{}
+		rows := make([]object, 0, len(tracks))
+		for _, t := range tracks {
+			rows = append(rows, trackView(id, t))
 		}
-		out["tracks"] = tracks
+		out["tracks"], out["ok"], out["unavailable"], out["draw_record_limit"] = rows, true, []any{}, 100000
 	default:
 		name, key := "artifacts.json", "artifacts"
 		if op == "listRunQcMetrics" {
@@ -170,4 +193,17 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		return nil, fs.ErrNotExist
 	}
 	return out, nil
+}
+
+func trackView(id string, t track.Track) object {
+	base := "/api/v1/runs/" + id + "/browser-tracks/" + t.ID
+	v := object{"artifact_id": t.ID, "name": t.ID, "label": t.ID, "revision": t.Revision, "source_revision": t.Revision, "source_generation": t.Generation, "role": t.Role, "kind": t.Kind, "preparation": t.Status, "status": t.Status, "reason_code": t.Reason, "converter_id": t.Converter, "content_format": t.Format, "coordinate_convention": t.Coordinates, "suggested_region": t.Region, "pair_count": t.Pairs, "anchor_row_count": t.Anchors, "score_meaning": t.Score, "content_path": nil, "index_path": nil}
+	if t.Status == "ready" || t.Status == "cache_only" {
+		v["content_path"] = base + "/bytes/" + t.Generation + "/data"
+		if t.Index != "" || t.Status == "cache_only" {
+			v["index_path"] = base + "/bytes/" + t.Generation + "/index"
+		}
+		v["region_summary_path"] = base + "/region-summary/" + t.Generation + "/" + t.Revision
+	}
+	return v
 }

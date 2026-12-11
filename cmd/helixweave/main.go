@@ -83,6 +83,8 @@ func run(args []string, out io.Writer) int {
 }
 func command(args []string) (any, error) {
 	switch {
+	case len(args) > 1 && args[0] == "auth":
+		return operatorAuth(args[1:])
 	case slices.Equal(args, []string{"version"}):
 		version := "devel"
 		revision := ""

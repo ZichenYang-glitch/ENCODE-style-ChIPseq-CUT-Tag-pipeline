@@ -53,6 +53,9 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	wait := f.Bool("wait", false, "wait for terminal Run")
 	snap := f.String("snapshot-id", "", "validated snapshot")
 	confirm := f.String("confirm-snapshot", "", "confirmed snapshot digest")
+	root := f.String("root", "", "intake root ID")
+	cursor := f.String("cursor", "", "page cursor")
+	tail := f.String("tail", "", "tail lines")
 	key := f.String("operation-key", "", "idempotency key")
 	if e := f.Parse(args); e != nil || f.NArg() != 0 || *canonical && name != "bundle handoff" {
 		return nil, invalid
@@ -88,6 +91,19 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	default:
 		params["run_id"] = id
 	}
+	if name == "bundle handoff" && *generation == "" {
+		raw, e := c.Call(ctx, "getRun", params, nil, 1<<20)
+		if e != nil {
+			return nil, e
+		}
+		var st struct {
+			G string `json:"current_generation_id"`
+		}
+		if json.Unmarshal(raw, &st) != nil || st.G == "" {
+			return nil, problem{404, "GENERATION_NOT_FOUND"}
+		}
+		*generation = st.G
+	}
 	if *generation != "" {
 		params["generation_id"] = *generation
 		if op == "deleteRun" {
@@ -116,6 +132,17 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 				body["mode"] = "issue_snapshot"
 			}
 		}
+	case "intake scan":
+		if body == nil {
+			body = object{"root_id": *root}
+		}
+		if *cursor != "" {
+			body["cursor"] = *cursor
+		}
+	case "run logs":
+		if *tail != "" {
+			params["tail"] = *tail
+		}
 	case "run submit":
 		if *confirm == "" || *snap == "" {
 			return nil, invalid
@@ -125,13 +152,43 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 		}
 		body = object{"create_key": *key, "snapshot_id": *snap, "snapshot_sha256": *confirm}
 	case "run cancel":
+		if *rev < 1 {
+			raw, e := c.Call(ctx, "getRun", params, nil, 1<<20)
+			if e != nil {
+				return nil, e
+			}
+			var st struct{ Revision int64 }
+			if json.Unmarshal(raw, &st) != nil || st.Revision < 1 {
+				return nil, invalid
+			}
+			*rev = st.Revision
+		}
 		body = object{"expected_run_revision": *rev}
 	}
-	if *wait && name != "run get" && name != "run start" {
+	if *cursor != "" && name != "intake scan" {
+		params["cursor"] = *cursor
+	}
+	if *issue && (*rev < 1 || *contract == "") {
+		return nil, invalid
+	}
+	if *wait && name != "run submit" && name != "run get" && name != "run start" {
 		return nil, invalid
 	}
 	for {
-		raw, e := c.Call(ctx, op, params, body, 4<<20)
+		var raw json.RawMessage
+		var e error
+		if op == "createRun" {
+			raw, e = c.submit(ctx, params, body)
+			if e == nil {
+				var v struct {
+					ID string `json:"run_id"`
+				}
+				e = json.Unmarshal(raw, &v)
+				params = map[string]string{"run_id": v.ID}
+			}
+		} else {
+			raw, e = c.Call(ctx, op, params, body, 4<<20)
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -157,7 +214,7 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 		switch st.State {
 		case "succeeded":
 			return raw, nil
-		case "failed", "cancelled", "retryable":
+		case "failed", "cancelled", "retryable", "verification_failed":
 			return raw, problem{409, "RUN_STOPPED"}
 		}
 		select {
@@ -167,4 +224,34 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 		}
 		op, body = "getRun", nil
 	}
+}
+
+func (c *Client) submit(ctx context.Context, params map[string]string, body object) (json.RawMessage, error) {
+	raw, e := c.Call(ctx, "createRun", params, body, 1<<20)
+	if e != nil {
+		return nil, e
+	}
+	var st struct {
+		ID       string `json:"run_id"`
+		State    string
+		Revision int64
+	}
+	if e = json.Unmarshal(raw, &st); e != nil {
+		return nil, e
+	}
+	params = map[string]string{"run_id": st.ID}
+	if st.State == "created" {
+		raw, e = c.Call(ctx, "triggerPreflight", params, object{"expected_run_revision": st.Revision}, 1<<20)
+		if e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal(raw, &st); e != nil {
+			return nil, e
+		}
+	}
+	if st.State == "planned" {
+		key := pack.Digest([]byte("start/" + str(body["create_key"])))
+		return c.Call(ctx, "startRun", params, object{"schema_version": "run-start-v1", "mode": "initial", "expected_run_revision": st.Revision, "operation_key": key, "parent_attempt_id": nil, "cache_envelope_sha256": nil}, 1<<20)
+	}
+	return raw, nil
 }

@@ -25,7 +25,7 @@ var toolset = []toolSpec{
 	{"get_intake_draft", "getIntakeDraft", "workflow_id", auth.Read, false},
 	{"validate_inputs", "validateWorkflow", "workflow_id", auth.Read, true},
 	{"get_run_evidence", "getRunTaskEvidence", "run_id attempt_id", auth.Read, false},
-	{"read_task_log_excerpt", "listRunLogs", "run_id artifact_id", auth.Read, false},
+	{"read_task_log_excerpt", "listRunLogs", "run_id artifact_id attempt_id cursor", auth.Read, false},
 	{"inspect_bundle_handoff", "getRunGenerationHandoff", "run_id generation_id", auth.Read, false},
 	{"propose_intake_draft", "putIntakeDraft", "workflow_id", auth.Draft, true},
 	{"submit_validated_run", "createRun", "workflow_id", auth.Execute, true},
@@ -53,8 +53,11 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			continue
 		}
 		props := object{}
-		required := strings.Fields(spec.params)
-		for _, name := range required {
+		required := []string{}
+		for _, name := range strings.Fields(spec.params) {
+			if name != "attempt_id" && name != "cursor" {
+				required = append(required, name)
+			}
 			props[name] = object{"type": "string", "maxLength": 128}
 		}
 		if spec.body {
@@ -81,6 +84,9 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			}
 			params := map[string]string{}
 			for _, name := range strings.Fields(spec.params) {
+				if (name == "attempt_id" || name == "cursor") && m[name] == nil {
+					continue
+				}
 				params[name] = str(m[name])
 				if !identifier.MatchString(params[name]) {
 					return nil, invalid
@@ -96,9 +102,42 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if spec.name == "propose_intake_draft" && body["schema_version"] != "intake-patch-v1" {
 				return nil, invalid
 			}
-			data, e := c.Call(ctx, spec.op, params, body, 60<<10)
+			var data json.RawMessage
+			if spec.name == "submit_validated_run" {
+				if body["create_key"] == nil {
+					body["create_key"] = pack.Digest([]byte(str(body["snapshot_id"]) + "/" + str(body["snapshot_sha256"])))
+				}
+				if caps := req.Session.InitializeParams().Capabilities; caps != nil && caps.Elicitation != nil {
+					result, e := req.Session.Elicit(ctx, &mcp.ElicitParams{Message: "Submit validated snapshot " + str(body["snapshot_id"]) + " with SHA-256 " + str(body["snapshot_sha256"]) + "?", RequestedSchema: object{"type": "object", "properties": object{"confirm": object{"type": "boolean"}}, "required": []string{"confirm"}}})
+					if e != nil {
+						return nil, e
+					}
+					if result.Action != "accept" || result.Content["confirm"] != true {
+						return nil, auth.ErrForbidden
+					}
+				}
+				data, e = c.submit(ctx, params, body)
+			} else if spec.name == "scan_intake_files" && len(body) == 0 {
+				data, e = c.Call(ctx, "listIntakeScanRoots", nil, nil, 60<<10)
+			} else {
+				data, e = c.Call(ctx, spec.op, params, body, 60<<10)
+			}
 			if e != nil {
 				return nil, e
+			}
+			extra := map[string][]string{"get_pack_contract": {"getWorkflow", "listCompatibleReferenceProfiles"}, "get_run_evidence": {"getRun"}, "inspect_bundle_handoff": {"listRunGenerations", "listRunQcMetrics"}}
+			if ops := extra[spec.name]; len(ops) > 0 {
+				result := map[string]json.RawMessage{spec.op: data}
+				for _, op := range ops {
+					result[op], e = c.Call(ctx, op, params, nil, 60<<10)
+					if e != nil {
+						return nil, e
+					}
+				}
+				data, e = json.Marshal(result)
+				if e != nil {
+					return nil, e
+				}
 			}
 			if spec.name == "read_task_log_excerpt" {
 				data, e = logExcerpt(data)
