@@ -2,8 +2,11 @@ package pack
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
-	"reflect"
+	"maps"
+	"math/big"
+	"slices"
 	"strings"
 )
 
@@ -38,7 +41,7 @@ func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]
 	}
 	if layout.Parameters != "" {
 		value, err := JSON(files[layout.Parameters])
-		if err != nil || !reflect.DeepEqual(value, params) {
+		if err != nil || !sameJSON(value, params) {
 			return errors.New("plan parameters differ from admitted inputs")
 		}
 	}
@@ -49,4 +52,47 @@ func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]
 		}
 	}
 	return nil
+}
+
+// Both values come from JSON with UseNumber, including the admitted parameters.
+func sameJSON(left, right any) bool {
+	switch x := left.(type) {
+	case object:
+		y, ok := right.(object)
+		return ok && maps.EqualFunc(x, y, sameJSON)
+	case []any:
+		y, ok := right.([]any)
+		return ok && slices.EqualFunc(x, y, sameJSON)
+	case json.Number:
+		y, ok := right.(json.Number)
+		return ok && (x == y || decimalKey(x) == decimalKey(y))
+	default:
+		return left == right
+	}
+}
+
+// Express a valid JSON number as a signed coefficient times a power of ten.
+// Keeping the exponent separate avoids expanding powers or rounding decimals.
+func decimalKey(number json.Number) string {
+	mantissa := number.String()
+	exponent := ""
+	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+		mantissa, exponent = mantissa[:i], mantissa[i+1:]
+	}
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0"
+	}
+	coefficient := strings.TrimRight(digits, "0")
+	power := new(big.Int)
+	if exponent != "" {
+		power.SetString(exponent, 10)
+	}
+	power.Add(power, big.NewInt(int64(len(digits)-len(coefficient)-len(fraction))))
+	if negative {
+		coefficient = "-" + coefficient
+	}
+	return coefficient + "e" + power.String()
 }

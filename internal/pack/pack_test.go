@@ -202,3 +202,83 @@ func TestProjectionClosesContainers(t *testing.T) {
 		}
 	}
 }
+
+func TestUnselectedNativeFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, schema, selection, exposed string
+	}{
+		{"parameter", "upstream/params.json", "sections: []", "sections: [{id: notes, title: Notes, expose: [upstream_note]}]"},
+		{"sample column", "upstream/sample.json", "expose_columns: [sample, fragments]", "expose_columns: [sample, fragments, upstream_note]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, root := fixture(t)
+			native, err := os.ReadFile(filepath.Join(dir, tc.schema))
+			if err != nil {
+				t.Fatal(err)
+			}
+			setNote := func(shape string) {
+				put(t, dir, tc.schema, bytes.Replace(native, []byte(`"properties": {`), []byte(`"properties": {"upstream_note":`+shape+","), 1))
+			}
+			setNote(`{"description":"Optional upstream note"}`)
+			a, err := Compile(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(a.Projection(), []byte("upstream_note")) {
+				t.Fatal("unselected field in workbench schema")
+			}
+
+			setNote(`{"type":"invalid-native-type"}`)
+			if _, err := Compile(root); err == nil {
+				t.Fatal("invalid native schema accepted")
+			}
+			setNote(`{"description":"Optional upstream note"}`)
+			decl, err := os.ReadFile(filepath.Join(dir, "workflow.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			put(t, dir, "workflow.yaml", bytes.Replace(decl, []byte(tc.selection), []byte(tc.exposed), 1))
+			if _, err := Compile(root); err == nil {
+				t.Fatal("untyped selected field accepted")
+			}
+		})
+	}
+}
+
+func TestPlanParameterNumbers(t *testing.T) {
+	dir, root := fixture(t)
+	decl, err := os.ReadFile(filepath.Join(dir, "workflow.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "workflow.yaml", bytes.Replace(decl, []byte("sections: []"), []byte("sections: [{id: settings, title: Settings, expose: [threshold, levels]}]"), 1))
+	put(t, dir, "upstream/params.json", []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"unit":{"type":"string"},"threshold":{"type":"number"},"levels":{"type":"array","items":{"type":"number"}}}}`))
+	a, err := Compile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := PlanFiles{Parameters: "plan/params.json"}
+	for _, tc := range []struct {
+		admitted, planned, level string
+		accept                   bool
+	}{
+		{"1.00", "1.0", "10e-1", true},
+		{"-0e20", "0.000", "0", true},
+		{"-123.450", "-12345e-2", "-1.2345e2", true},
+		{"1E+12345678901234567890", "0.1e12345678901234567891", "10e12345678901234567889", true},
+		{"9007199254740993", "9007199254740993.0", "9007199254740993e0", true},
+		{"9007199254740993", "9007199254740992", "9007199254740993", false},
+		{"1.00", "1.00", "1.00000000000000001", false},
+		{"1.00", `"1.00"`, "1.00", false},
+	} {
+		inputs, err := JSON([]byte(`{"config":{"threshold":` + tc.admitted + `,"levels":[` + tc.admitted + `]},"samples":[{"sample":"S","fragments":2}],"options":{}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := []byte(`{"unit":"fragments","threshold":` + tc.planned + `,"levels":[` + tc.level + `]}`)
+		err = a.CheckPlanFiles(layout, inputs, nil, nil, map[string][]byte{layout.Parameters: file})
+		if (err == nil) != tc.accept {
+			t.Errorf("input %s, file %s: %v", tc.admitted, file, err)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,7 +27,8 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
-func TestIsolatedValidate(t *testing.T) {
+func validateFixture(t *testing.T) (string, *safefs.Root, Site, any) {
+	t.Helper()
 	dir := t.TempDir()
 	if e := os.CopyFS(dir, os.DirFS("../../packs/sample-count")); e != nil {
 		t.Fatal(e)
@@ -35,7 +37,7 @@ func TestIsolatedValidate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer func() { _ = r.Close() }()
+	t.Cleanup(func() { _ = r.Close() })
 	p, e := filepath.EvalSymlinks("/usr/bin/python3")
 	if e != nil {
 		t.Fatal(e)
@@ -49,6 +51,37 @@ func TestIsolatedValidate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	return dir, r, site, inputs
+}
+
+func TestValidateExitStatus(t *testing.T) {
+	dir, root, site, inputs := validateFixture(t)
+	for _, code := range []int{2, 4, 65} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			script := []byte("raise SystemExit(" + strconv.Itoa(code) + ")")
+			if err := os.WriteFile(filepath.Join(dir, "hooks/oneshot.py"), script, 0600); err != nil {
+				t.Fatal(err)
+			}
+			a, err := pack.Compile(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []bool{false, true} {
+				result, err := site.Run(context.Background(), a, Call{Verb: "validate", Inputs: inputs, FileRequest: file, FileResponse: file})
+				want := "HOOK_EXECUTION_FAILED"
+				if code == 4 {
+					want = "HOOK_RESOURCE_LIMIT"
+				}
+				if err == nil || err.Error() != want || result.Report.ExitCode != code || result.Report.State != "drained" || result.Report.Residual || result.Object != nil {
+					t.Errorf("file=%v exit=%d: report=%+v result=%v err=%v", file, code, result.Report, result.Object, err)
+				}
+			}
+		})
+	}
+}
+
+func TestIsolatedValidate(t *testing.T) {
+	dir, r, site, inputs := validateFixture(t)
 	decl, e := os.ReadFile(filepath.Join(dir, "workflow.yaml"))
 	if e != nil {
 		t.Fatal(e)

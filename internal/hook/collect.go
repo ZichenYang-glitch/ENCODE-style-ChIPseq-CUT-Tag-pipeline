@@ -33,8 +33,8 @@ func Collect(args []string) int {
 		return 4
 	}
 	if err != nil {
-		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 4 {
-			return 4
+		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0 {
+			return cmd.ProcessState.ExitCode()
 		}
 		return 3
 	}

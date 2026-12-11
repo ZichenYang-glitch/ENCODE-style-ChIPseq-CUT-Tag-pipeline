@@ -170,7 +170,7 @@ type fields struct {
 	required []string
 }
 
-func (s *schemas) fields(node object, loc string, depth int) (fields, error) {
+func (s *schemas) fields(node object, loc string, depth int, selected map[string]bool) (fields, error) {
 	f := fields{props: object{}}
 	if e := s.budget(depth); e != nil {
 		return f, e
@@ -180,7 +180,7 @@ func (s *schemas) fields(node object, loc string, depth int) (fields, error) {
 		if e != nil {
 			return f, e
 		}
-		return s.fields(n, l, depth+1)
+		return s.fields(n, l, depth+1, selected)
 	}
 	for k := range node {
 		if !slices.Contains(strings.Fields("$schema $id title description type properties additionalProperties definitions $defs required allOf"), k) {
@@ -191,6 +191,9 @@ func (s *schemas) fields(node object, loc string, depth int) (fields, error) {
 		return f, errors.New("expected object schema")
 	}
 	for k, v := range asObject(node["properties"]) {
+		if !selected[k] {
+			continue
+		}
 		p, e := s.project(asObject(v), loc, depth+1)
 		if e != nil {
 			return f, fmt.Errorf("%s: %w", k, e)
@@ -201,7 +204,7 @@ func (s *schemas) fields(node object, loc string, depth int) (fields, error) {
 		f.required = append(f.required, v.(string))
 	}
 	for _, sub := range asArray(node["allOf"]) {
-		g, e := s.fields(asObject(sub), loc, depth+1)
+		g, e := s.fields(asObject(sub), loc, depth+1, selected)
 		if e != nil {
 			return f, e
 		}
@@ -302,7 +305,21 @@ func (a *AST) compileInputs(r *resources) error {
 	if e != nil {
 		return e
 	}
-	f, e := s.fields(raw, prefix+d.Schema.Params, 0)
+	paramKeys := make(map[string]bool)
+	for _, section := range d.Schema.Sections {
+		for _, k := range section.Expose {
+			paramKeys[k] = true
+		}
+	}
+	for k := range d.Schema.Locked {
+		paramKeys[k] = true
+	}
+	if d.Reference != nil {
+		for _, k := range d.Reference.Bind {
+			paramKeys[k] = true
+		}
+	}
+	f, e := s.fields(raw, prefix+d.Schema.Params, 0, paramKeys)
 	if e != nil {
 		return e
 	}
@@ -378,7 +395,11 @@ func (a *AST) compileInputs(r *resources) error {
 	if raw["type"] == "array" {
 		raw = asObject(raw["items"])
 	}
-	rows, e := s.fields(raw, loc, 0)
+	columns := make(map[string]bool, len(sheet.Columns))
+	for _, k := range sheet.Columns {
+		columns[k] = true
+	}
+	rows, e := s.fields(raw, loc, 0, columns)
 	if e != nil {
 		return e
 	}
