@@ -20,15 +20,19 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
 )
 
+func openReference(dir string) (*safefs.Root, error) {
+	absolute, e := filepath.Abs(dir)
+	if e != nil {
+		return nil, e
+	}
+	return safefs.Open(safefs.Reference, absolute, safefs.Options{})
+}
 func packCommand(args []string) (any, error) {
 	if len(args) < 2 {
 		return nil, errors.New("expected pack compile or conformance and a directory")
 	}
-	dir, e := filepath.Abs(args[1])
-	if e != nil {
-		return nil, e
-	}
-	root, e := safefs.Open(safefs.Reference, dir, safefs.Options{})
+	dir := args[1]
+	root, e := openReference(dir)
 	if e != nil {
 		return nil, e
 	}
@@ -50,11 +54,7 @@ func packCommand(args []string) (any, error) {
 	if e = flags.Parse(args[2:]); e != nil || flags.NArg() != 0 {
 		return nil, errors.New("invalid conformance arguments")
 	}
-	fixtureDir, e := filepath.Abs(*fixtures)
-	if e != nil {
-		return nil, e
-	}
-	fr, e := safefs.Open(safefs.Reference, fixtureDir, safefs.Options{})
+	fr, e := openReference(*fixtures)
 	if e != nil {
 		return nil, e
 	}
@@ -132,17 +132,16 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string) (suiteReport
 		}
 		report.Cases = append(report.Cases, r)
 	}
-	lock, e := pack.Read(root, "pack.lock.json", 2<<20)
-	if e != nil || !bytes.Equal(lock, a.Lock()) {
-		e = errors.New("pack lock differs")
-		add("locked-compile", "fail", e)
-		return report, e
-	}
-	schema, e := pack.Read(root, "workbench.schema.json", 2<<20)
-	if e != nil || !bytes.Equal(schema, a.Projection()) {
-		e = errors.New("workbench schema differs")
-		add("locked-compile", "fail", e)
-		return report, e
+	for _, file := range []struct {
+		name     string
+		expected []byte
+	}{{"pack.lock.json", a.Lock()}, {"workbench.schema.json", a.Projection()}} {
+		data, e := pack.Read(root, file.name, 2<<20)
+		if e != nil || !bytes.Equal(data, file.expected) {
+			err := fmt.Errorf("%s differs", file.name)
+			add("locked-compile", "fail", err)
+			return report, err
+		}
 	}
 	add("locked-compile", "pass", nil)
 	var cases []fixtureCase

@@ -1,0 +1,170 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+)
+
+// Command maps the scripted surface onto the same routes as stdio MCP.
+func (c *Client) Command(ctx context.Context, args []string) (any, error) {
+	if len(args) == 0 {
+		return nil, invalid
+	}
+	name := args[0]
+	args = args[1:]
+	if name != "validate" {
+		if len(args) == 0 {
+			return nil, invalid
+		}
+		if name == "run" && !slices.Contains(strings.Fields("list get start submit cancel logs evidence"), args[0]) {
+			name = "run get"
+		} else {
+			name += " " + args[0]
+			args = args[1:]
+		}
+	}
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	var id string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		id = args[0]
+		args = args[1:]
+	}
+	workflow := f.String("workflow", id, "Pack ID")
+	file := f.String("file", "", "request JSON")
+	generation := f.String("generation", "", "generation ID")
+	attempt := f.String("attempt", "", "attempt ID")
+	status := f.String("status", "", "execution status")
+	artifact := f.String("artifact", "", "log artifact")
+	rev := f.Int64("if-revision", -1, "expected revision")
+	contract := f.String("contract-sha256", "", "draft contract")
+	issue := f.Bool("issue-snapshot", false, "issue a validation snapshot")
+	canonical := f.Bool("raw-canonical", false, "write original bundle bytes")
+	wait := f.Bool("wait", false, "wait for terminal Run")
+	snap := f.String("snapshot-id", "", "validated snapshot")
+	confirm := f.String("confirm-snapshot", "", "confirmed snapshot digest")
+	key := f.String("operation-key", "", "idempotency key")
+	if e := f.Parse(args); e != nil || f.NArg() != 0 || *canonical && name != "bundle handoff" {
+		return nil, invalid
+	}
+	ops := map[string]string{"validate": "validateWorkflow", "draft get": "getIntakeDraft", "draft put": "putIntakeDraft", "pack list": "listWorkflows", "pack schema": "getWorkflowSchema", "ref list": "listCompatibleReferenceProfiles", "intake roots": "listIntakeScanRoots", "intake scan": "createIntakeScan", "run list": "listRuns", "run get": "getRun", "run evidence": "getRunTaskEvidence", "run logs": "listRunLogs", "run start": "startRun", "run submit": "createRun", "run cancel": "cancelRun", "bundle list": "listRunGenerations", "bundle handoff": "getRunGenerationHandoff", "bundle prune": "deleteGeneration", "bundle delete": "deleteRun"}
+	op := ops[name]
+	if op == "" {
+		return nil, invalid
+	}
+	params := map[string]string{}
+	var body object
+	if *file != "" {
+		fd, e := os.Open(*file)
+		if e != nil {
+			return nil, e
+		}
+		defer func() { _ = fd.Close() }()
+		raw, e := io.ReadAll(io.LimitReader(fd, (2<<20)+1))
+		if e != nil || len(raw) > 2<<20 {
+			return nil, invalid
+		}
+		doc, e := pack.JSON(raw)
+		var ok bool
+		body, ok = doc.(object)
+		if e != nil || !ok {
+			return nil, invalid
+		}
+	}
+	switch name {
+	case "validate", "draft get", "draft put", "pack schema", "ref list", "run submit":
+		params["workflow_id"] = *workflow
+	case "pack list", "intake roots", "intake scan", "run list":
+	default:
+		params["run_id"] = id
+	}
+	if *generation != "" {
+		params["generation_id"] = *generation
+		if op == "deleteRun" {
+			op = "deleteGeneration"
+		}
+	}
+	for k, v := range map[string]string{"attempt_id": *attempt, "execution": *status, "artifact_id": *artifact} {
+		if v != "" {
+			params[k] = v
+		}
+	}
+	switch name {
+	case "validate", "draft put":
+		if body == nil {
+			return nil, invalid
+		}
+		if *rev >= 0 {
+			body["base_revision"] = *rev
+		}
+		if *contract != "" {
+			body["contract_sha256"] = *contract
+		}
+		if name == "validate" {
+			body["mode"] = "shadow"
+			if *issue {
+				body["mode"] = "issue_snapshot"
+			}
+		}
+	case "run submit":
+		if *confirm == "" || *snap == "" {
+			return nil, invalid
+		}
+		if *key == "" {
+			*key = rand.Text()
+		}
+		body = object{"create_key": *key, "snapshot_id": *snap, "snapshot_sha256": *confirm}
+	case "run cancel":
+		body = object{"expected_run_revision": *rev}
+	}
+	if *wait && name != "run get" && name != "run start" {
+		return nil, invalid
+	}
+	for {
+		raw, e := c.Call(ctx, op, params, body, 4<<20)
+		if e != nil {
+			return nil, e
+		}
+		if name == "validate" {
+			var v struct{ Valid bool }
+			if json.Unmarshal(raw, &v) != nil {
+				return nil, invalid
+			}
+			if !v.Valid {
+				return raw, problem{422, "INVALID_INPUTS"}
+			}
+		}
+		if *canonical {
+			return canonicalBundle(raw)
+		}
+		if !*wait {
+			return raw, nil
+		}
+		var st struct{ State string }
+		if json.Unmarshal(raw, &st) != nil || st.State == "" {
+			return nil, errors.New("missing Run state")
+		}
+		switch st.State {
+		case "succeeded":
+			return raw, nil
+		case "failed", "cancelled", "retryable":
+			return raw, problem{409, "RUN_STOPPED"}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+		op, body = "getRun", nil
+	}
+}
