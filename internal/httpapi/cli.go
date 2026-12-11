@@ -17,10 +17,12 @@ import (
 )
 
 type runResponse struct {
-	ID         string `json:"run_id"`
-	Generation string `json:"current_generation_id"`
-	State      string
-	Revision   int64
+	Run struct {
+		ID         string `json:"run_id"`
+		Generation string `json:"current_generation_id"`
+		State      string
+		Revision   int64
+	}
 }
 
 // Command maps the scripted surface onto the same routes as stdio MCP.
@@ -107,15 +109,15 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 			return nil, e
 		}
 		var st runResponse
-		if json.Unmarshal(raw, &st) != nil || st.Revision < 1 {
+		if json.Unmarshal(raw, &st) != nil || st.Run.Revision < 1 {
 			return nil, invalid
 		}
-		*rev = st.Revision
+		*rev = st.Run.Revision
 		if name == "bundle handoff" {
-			if st.Generation == "" {
+			if st.Run.Generation == "" {
 				return nil, problem{404, "GENERATION_NOT_FOUND"}
 			}
-			*generation = st.Generation
+			*generation = st.Run.Generation
 		}
 	}
 	if op == "deleteRun" || op == "deleteGeneration" {
@@ -225,10 +227,10 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 			return raw, nil
 		}
 		var st runResponse
-		if json.Unmarshal(raw, &st) != nil || st.State == "" {
+		if json.Unmarshal(raw, &st) != nil || st.Run.State == "" {
 			return nil, errors.New("missing Run state")
 		}
-		switch st.State {
+		switch st.Run.State {
 		case "succeeded":
 			return raw, nil
 		case "failed", "cancelled", "retryable", "verification_failed":
@@ -239,7 +241,7 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 			return nil, ctx.Err()
 		case <-time.After(time.Second):
 		}
-		params = map[string]string{"run_id": st.ID}
+		params = map[string]string{"run_id": st.Run.ID}
 		op, body = "getRun", nil
 	}
 }
@@ -253,9 +255,9 @@ func (c *Client) submit(ctx context.Context, params map[string]string, body obje
 	if e = json.Unmarshal(raw, &st); e != nil {
 		return nil, e
 	}
-	params = map[string]string{"run_id": st.ID}
-	if st.State == "created" {
-		raw, e = c.Call(ctx, "triggerPreflight", params, object{"expected_run_revision": st.Revision}, 1<<20)
+	params = map[string]string{"run_id": st.Run.ID}
+	if st.Run.State == "created" {
+		raw, e = c.Call(ctx, "triggerPreflight", params, object{"expected_run_revision": st.Run.Revision}, 1<<20)
 		if e != nil {
 			return nil, e
 		}
@@ -263,9 +265,9 @@ func (c *Client) submit(ctx context.Context, params map[string]string, body obje
 			return nil, e
 		}
 	}
-	if st.State == "planned" {
+	if st.Run.State == "planned" {
 		key := pack.Digest([]byte("start/" + str(body["create_key"])))
-		return c.Call(ctx, "startRun", params, object{"schema_version": "run-start-v1", "mode": "initial", "expected_run_revision": st.Revision, "operation_key": key, "parent_attempt_id": nil, "cache_envelope_sha256": nil}, 1<<20)
+		return c.Call(ctx, "startRun", params, object{"schema_version": "run-start-v1", "mode": "initial", "expected_run_revision": st.Run.Revision, "operation_key": key, "parent_attempt_id": nil, "cache_envelope_sha256": nil}, 1<<20)
 	}
 	return raw, nil
 }

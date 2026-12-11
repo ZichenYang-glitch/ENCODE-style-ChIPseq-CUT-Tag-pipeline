@@ -80,14 +80,18 @@ func projection(ctx context.Context, q *Queries, query string, args ...any) ([]m
 		}
 		item := map[string]any{}
 		for i, col := range cols {
-			item[col] = vals[i]
+			if col == "disabled" {
+				item[col] = vals[i] == int64(1)
+			} else {
+				item[col] = vals[i]
+			}
 		}
 		out = append(out, item)
 	}
 	return out, rows.Err()
 }
 
-const accountView = "SELECT user_id,login_name AS username,role,CASE WHEN disabled_at IS NULL THEN 'enabled' ELSE 'disabled' END AS status FROM users"
+const accountView = "SELECT user_id,login_name AS username,role,disabled_at IS NOT NULL AS disabled,CASE WHEN disabled_at IS NULL THEN 'enabled' ELSE 'disabled' END AS status FROM users"
 
 func (s *Store) Accounts(ctx context.Context, p run.Principal, op, target, name, password string, enabled bool) (out map[string]any, err error) {
 	scope := run.Draft
@@ -155,6 +159,12 @@ func (s *Store) Accounts(ctx context.Context, p run.Principal, op, target, name,
 			return sql.ErrNoRows
 		}
 		out["account"] = accounts[0]
+		if op == "create_member_account" {
+			out["accounts"], e = projection(ctx, q, accountView+" ORDER BY login_name")
+			if e != nil {
+				return e
+			}
+		}
 		if op == "reset_account_password" || op == "set_account_status" && !enabled || op == "revoke_account_sessions" {
 			res, e := q.db.ExecContext(ctx, "UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND expires_at>?", now, target, now)
 			if e != nil {

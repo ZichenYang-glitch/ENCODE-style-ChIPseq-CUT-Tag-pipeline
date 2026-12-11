@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"path"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -32,10 +35,17 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 	id := r.PathValue("run_id")
 	g := r.PathValue("generation_id")
 	if op == "prepareRunBrowserTrack" {
-		if !exact(body, "generation", "revision") || !identifier.MatchString(str(body["generation"])) || !identifier.MatchString(str(body["revision"])) {
+		if _, given := body["revision"]; given {
+			if !exact(body, "generation_id", "revision") || !identifier.MatchString(str(body["revision"])) {
+				return nil, invalid
+			}
+		} else if !exact(body, "generation_id") {
 			return nil, invalid
 		}
-		g = str(body["generation"])
+		if !identifier.MatchString(str(body["generation_id"])) {
+			return nil, invalid
+		}
+		g = str(body["generation_id"])
 	}
 	if g == "" {
 		g = r.PathValue("generation")
@@ -59,9 +69,9 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		return nil, e
 	}
 	defer release()
+	sessionID := pack.Digest([]byte(p.Session + "/" + id + "/" + g))
 	if len(r.Header.Values("Authorization")) == 0 && (op == "getRunBrowserSession" || op == "readRunBrowserTrackBytes" || op == "headRunBrowserTrackBytes") {
-		key := pack.Digest([]byte(p.Session + "/" + id + "/" + g))
-		if e := s.Store.PinGeneration(r.Context(), p, run.Pin{ID: key, Holder: p.Session, Run: id, Generation: g, Kind: "session", Until: time.Now().Add(time.Minute)}); e != nil {
+		if e := s.Store.PinGeneration(r.Context(), p, run.Pin{ID: sessionID, Holder: p.Session, Run: id, Generation: g, Kind: "session", Until: time.Now().Add(time.Minute)}); e != nil {
 			return nil, e
 		}
 	}
@@ -119,11 +129,11 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 					continue
 				}
 				if op == "prepareRunBrowserTrack" {
-					if t.Revision != body["revision"] {
+					if body["revision"] != nil && t.Revision != body["revision"] {
 						return nil, run.ErrConflict
 					}
 					v, e := ts.Prepare(pin, t, manifest.Files)
-					return object{"ok": true, "run_id": id, "track": trackView(id, v)}, e
+					return trackView(id, v), e
 				}
 				if t.Revision != r.PathValue("revision") {
 					return nil, run.ErrConflict
@@ -138,6 +148,13 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 				if errors.Is(e, fs.ErrInvalid) {
 					return nil, invalid
 				}
+				if e == nil {
+					v["generation_id"] = g
+					v["bins"] = []int{}
+					if n, ok := v["records"].(int); ok {
+						v["bins"] = []int{n}
+					}
+				}
 				return v, e
 			}
 			return nil, fs.ErrNotExist
@@ -147,32 +164,30 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		for _, t := range tracks {
 			rows = append(rows, trackView(id, t))
 		}
+		out["session_id"] = sessionID
 		out["tracks"], out["ok"], out["unavailable"], out["draw_record_limit"] = rows, true, []any{}, 100000
 	default:
-		name, key := "artifacts.json", "artifacts"
-		if op == "listRunQcMetrics" {
-			name, key = "qc.json", "metrics"
-		}
-		data, e := member(pin, name)
+		catalog, e := sealedDocument(pin, meta, "artifacts.json")
 		if e != nil {
 			return nil, e
 		}
-		if pack.Digest(data) != meta.Documents[name].SHA {
-			return nil, errors.New("document digest mismatch")
+		if op == "listRunQcMetrics" {
+			return qcView(pin, meta, catalog, out)
 		}
-		var doc map[string]json.RawMessage
-		if json.Unmarshal(data, &doc) != nil || doc[key] == nil {
-			return nil, errors.New("invalid result inventory")
+		entries, ok := catalog["artifacts"].([]any)
+		if !ok {
+			return nil, errors.New("invalid artifact inventory")
 		}
-		if art == "" {
-			out[key] = doc[key]
-			return out, nil
-		}
-		var entries []object
-		if json.Unmarshal(doc[key], &entries) != nil {
-			return nil, errors.New("invalid artifact")
-		}
-		for _, a := range entries {
+		for _, raw := range entries {
+			a, ok := raw.(object)
+			if !ok {
+				return nil, errors.New("invalid artifact")
+			}
+			a["generation_id"], a["artifact_id"], a["filename"] = g, a["id"], path.Base(str(a["path"]))
+			a["protocol"] = cmp.Or(str(a["protocol"]), str(a["assay_protocol"]), "unknown")
+			for _, key := range []string{"entity_level", "unit", "scaling"} {
+				a[key] = cmp.Or(str(a[key]), "unknown")
+			}
 			if a["id"] != art {
 				continue
 			}
@@ -182,8 +197,7 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 			}
 			defer func() { _ = f.Close() }()
 			if op == "getRunArtifact" {
-				out["artifact"] = a
-				return out, nil
+				return a, nil
 			}
 			expected, ok := manifest.Files[str(a["path"])]
 			hash := sha256.New()
@@ -196,6 +210,10 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 			http.ServeContent(w, r, art, time.Time{}, f)
 			return nil, nil
 		}
+		if art == "" {
+			out["artifacts"], out["next_cursor"] = entries, nil
+			return out, nil
+		}
 		return nil, fs.ErrNotExist
 	}
 	return out, nil
@@ -203,8 +221,13 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 
 func trackView(id string, t track.Track) object {
 	base := "/api/v1/runs/" + id + "/browser-tracks/" + t.ID
-	v := object{"artifact_id": t.ID, "name": t.ID, "label": t.ID, "revision": t.Revision, "source_revision": t.Revision, "source_generation": t.Generation, "role": t.Role, "kind": t.Kind, "preparation": t.Status, "status": t.Status, "reason_code": t.Reason, "converter_id": t.Converter, "content_format": t.Format, "coordinate_convention": t.Coordinates, "suggested_region": t.Region, "pair_count": t.Pairs, "anchor_row_count": t.Anchors, "score_meaning": t.Score, "content_path": nil, "index_path": nil}
+	size := int64(0)
+	if t.DataSize != nil {
+		size = *t.DataSize
+	}
+	v := object{"generation_id": t.Generation, "format": t.Format, "data_size": size, "index_size": t.IndexSize, "artifact_id": t.ID, "name": t.ID, "label": t.ID, "revision": t.Revision, "source_revision": t.Revision, "source_generation": t.Generation, "role": t.Role, "kind": t.Kind, "preparation": t.Status, "status": t.Status, "reason_code": nullable(t.Reason), "converter_id": t.Converter, "content_format": t.Format, "coordinate_convention": t.Coordinates, "suggested_region": t.Region, "pair_count": t.Pairs, "anchor_row_count": t.Anchors, "score_meaning": t.Score, "content_path": nil, "index_path": nil}
 	if t.Status == "ready" || t.Status == "cache_only" {
+		v["status"] = "ready"
 		v["content_path"] = base + "/bytes/" + t.Generation + "/data"
 		if t.Index != "" || t.Status == "cache_only" {
 			v["index_path"] = base + "/bytes/" + t.Generation + "/index"
@@ -212,4 +235,112 @@ func trackView(id string, t track.Track) object {
 		v["region_summary_path"] = base + "/region-summary/" + t.Generation + "/" + t.Revision
 	}
 	return v
+}
+
+func sealedDocument(pin *bundle.Pin, meta pack.BundleHandoff, name string) (object, error) {
+	raw, e := member(pin, name)
+	if e != nil {
+		return nil, e
+	}
+	if pack.Digest(raw) != meta.Documents[name].SHA {
+		return nil, errors.New("document digest mismatch")
+	}
+	return parseObject(raw)
+}
+func array(v any) []any { a, _ := v.([]any); return a }
+func sampleID(v any) string {
+	if m, ok := v.(object); ok {
+		return str(m["sample_id"])
+	}
+	return str(v)
+}
+func qcView(pin *bundle.Pin, meta pack.BundleHandoff, catalog, out object) (object, error) {
+	samples, e := sealedDocument(pin, meta, "samples.json")
+	if e != nil {
+		return nil, e
+	}
+	qc, e := sealedDocument(pin, meta, "qc.json")
+	if e != nil {
+		return nil, e
+	}
+	return projectQC(meta, samples, qc, catalog, out)
+}
+
+func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (object, error) {
+	// A sample can be published in one matrix and excluded from another.
+	// Preserve such disagreements as unknown in the cross-matrix summary.
+	states := map[string]string{}
+	columns := []string{}
+	headers := map[string][]string{}
+	for _, v := range array(catalog["artifacts"]) {
+		a, _ := v.(object)
+		for _, v := range array(child(a, "details")["sample_columns"]) {
+			col, _ := v.(object)
+			name, id := str(col["column"]), sampleID(col)
+			if name == "" || id == "" {
+				return nil, errors.New("invalid sealed sample column")
+			}
+			headers[str(a["id"])] = append(headers[str(a["id"])], id)
+			if !slices.Contains(columns, name) {
+				columns = append(columns, name)
+			}
+		}
+	}
+	for _, v := range array(catalog["matrix_membership"]) {
+		m, _ := v.(object)
+		var published []string
+		for _, group := range []string{"published", "excluded_trim", "excluded_mapping", "unknown"} {
+			for _, v := range array(m[group]) {
+				id := sampleID(v)
+				if id == "" {
+					return nil, errors.New("invalid sealed membership")
+				}
+				if group == "published" {
+					published = append(published, id)
+				}
+				if prev := states[id]; prev != "" && prev != group {
+					states[id] = "unknown"
+				} else {
+					states[id] = group
+				}
+			}
+		}
+		if !slices.Equal(published, headers[str(m["artifact_id"])]) {
+			return nil, errors.New("matrix membership differs from sealed header")
+		}
+	}
+	ready := slices.ContainsFunc(meta.Handoffs, func(p pack.Profile) bool { return p.Status == "ready" })
+	for _, v := range array(samples["samples"]) {
+		id := sampleID(v)
+		if states[id] == "" {
+			states[id] = "unknown"
+		}
+	}
+	for _, state := range states {
+		if state == "unknown" {
+			ready = false
+		}
+	}
+	metrics := []object{}
+	for _, v := range array(qc["metrics"]) {
+		m, ok := v.(object)
+		if !ok {
+			return nil, errors.New("invalid sealed metric")
+		}
+		id := cmp.Or(sampleID(m), sampleID(child(m, "scope")))
+		m["sample_id"], m["membership"] = id, cmp.Or(states[id], "unknown")
+		m["metric"] = cmp.Or(str(m["metric_key"]), str(m["name"]), str(m["id"]))
+		if m["value"] == nil {
+			m["value"] = m["value_decimal"]
+		}
+		if _, ok := m["reason_code"]; !ok {
+			m["reason_code"] = nil
+		}
+		if m["membership"] == "unknown" {
+			ready = false
+		}
+		metrics = append(metrics, m)
+	}
+	out["metrics"], out["matrix_columns"], out["ready_handoff"] = metrics, columns, ready
+	return out, nil
 }

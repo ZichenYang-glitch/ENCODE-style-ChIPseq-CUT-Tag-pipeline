@@ -42,6 +42,7 @@ type Store interface {
 	ReleasePin(context.Context, string, string) error
 }
 type Config struct {
+	Environment    Environment
 	Reference      *pack.Reference
 	ReferenceSlots map[string]string
 	Scanner        *pack.Scanner
@@ -128,7 +129,7 @@ func New(c Config) (http.Handler, error) {
 			reject(w, auth.ErrForbidden)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		mux.ServeHTTP(&apiResponse{ResponseWriter: w}, r)
 	}), nil
 }
 func incoming(w http.ResponseWriter, r *http.Request, max int64) (object, error) {
@@ -264,6 +265,30 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, op operation) {
 		send(w, 200, data)
 	}
 }
+
+// Normalize errors emitted by ServeMux, ServeContent and the track reader.
+type apiResponse struct {
+	http.ResponseWriter
+	rejected bool
+}
+
+func (w *apiResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *apiResponse) WriteHeader(status int) {
+	if status >= 400 && w.Header().Get("Content-Type") != "application/json" {
+		w.rejected = true
+		w.Header().Del("Content-Length")
+		reject(w.ResponseWriter, problem{status, strings.ToUpper(strings.ReplaceAll(http.StatusText(status), " ", "_"))})
+		return
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *apiResponse) Write(b []byte) (int, error) {
+	if w.rejected {
+		return len(b), nil
+	}
+	return w.ResponseWriter.Write(b)
+}
+
 func send(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -297,7 +322,7 @@ func reject(w http.ResponseWriter, e error) {
 			break
 		}
 	}
-	send(w, p.status, object{"code": p.code})
+	send(w, p.status, object{"ok": false, "code": p.code, "issues": []object{{"code": p.code, "message": p.code, "severity": "error"}}})
 }
 func principal(p auth.Principal) run.Principal {
 	return run.Principal{User: p.UserID, Session: p.SessionID, Scopes: uint8(p.Scopes)}

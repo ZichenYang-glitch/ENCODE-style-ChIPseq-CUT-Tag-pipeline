@@ -2,15 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
+	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -110,6 +116,7 @@ func serve(args []string) error {
 			return e
 		}
 	}
+	c.Environment = environment(ctx, driver.Site, ast, d.Hooks)
 	worker.Reference, worker.ReferenceSlots = d.Reference, c.ReferenceSlots
 	interrupted, e := db.InterruptedPlans(ctx)
 	if e != nil {
@@ -225,4 +232,53 @@ func openStore(ctx context.Context, root *safefs.Root) (*sqlite.Store, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	return sqlite.Open(ctx, dir)
+}
+
+// Volumes, Pack and reference closure have passed admission before this probe.
+func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hook.Site) httpapi.Environment {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	exe, err := os.Executable()
+	env := httpapi.Environment{Isolation: "unavailable", Cleanup: "local_controller", Reference: true}
+	if err == nil {
+		report, e := proctree.Run(ctx, site.Config, []string{exe, "__probe"}, nil, io.Discard, io.Discard)
+		if e == nil && !report.Residual && report.ExitCode == 0 {
+			env.Isolation, env.Cleanup = report.Level, report.Scope
+		}
+	}
+	switch site.Runtime {
+	case "local":
+		f, e := os.Stat(site.Program)
+		env.Offline = e == nil && f.Mode().IsRegular() && f.Mode()&0111 != 0
+	case "docker":
+		env.Containers = 1
+		_, digest, ok := strings.Cut(site.Image, "@sha256:")
+		if ok && runner.SHA.MatchString(digest) {
+			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "image", "inspect", "--", site.Image)
+			cmd.Env = []string{"PATH=/usr/bin:/bin"}
+			env.Offline = cmd.Run() == nil
+		}
+	case "apptainer":
+		env.Containers = 1
+		f, e := os.Open(site.Image)
+		if e == nil {
+			defer func() { _ = f.Close() }()
+			h := sha256.New()
+			_, e = io.Copy(h, f)
+			_, tool := os.Stat("/usr/bin/apptainer")
+			env.Offline = tool == nil && e == nil && fmt.Sprintf("%x", h.Sum(nil)) == site.ImageSHA
+		}
+	}
+	if env.Offline {
+		env.Available = env.Containers
+	}
+	env.Offline = env.Offline && ast.Driver() == site.Engine
+	for _, name := range []string{"validate", "plan", "extract", "qc"} {
+		if h, _, ok := ast.Hook(name); ok {
+			if _, ok := hooks.Interpreters[h.Interpreter]; !ok {
+				env.Offline = false
+			}
+		}
+	}
+	return env
 }

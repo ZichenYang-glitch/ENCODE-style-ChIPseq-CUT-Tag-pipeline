@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
@@ -18,9 +17,6 @@ func (s *server) state(ctx context.Context, id string) (st run.State, err error)
 	// requires execute scope, so use only its read callback here.
 	err = s.Store.Edit(ctx, id, nil, func(_ run.Tx, r run.State) error { st = r; return nil })
 	return
-}
-func view(st run.State) object {
-	return object{"run_id": st.ID, "state": st.Phase, "revision": st.Revision, "active_attempt_id": nullable(st.Active), "current_generation_id": nullable(st.Generation), "cache_state": st.Cache, "last_attempt_id": nullable(st.Attempt.Intent.Attempt)}
 }
 func nullable(s string) any {
 	if s == "" {
@@ -58,17 +54,20 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		if user.Bearer {
 			return nil, auth.ErrForbidden
 		}
-		enabled, ok := m["enabled"].(bool)
-		if op == "set_account_status" && (!ok || !exact(m, "enabled")) || op == "create_member_account" && (!exact(m, "username", "password") || !identifier.MatchString(str(m["username"]))) || op == "reset_account_password" && !exact(m, "password") {
+		disabled, ok := m["disabled"].(bool)
+		if op == "set_account_status" && (!ok || !exact(m, "disabled")) || op == "create_member_account" && (!exact(m, "username", "password") || !identifier.MatchString(str(m["username"]))) || op == "reset_account_password" && !exact(m, "password") {
 			return nil, invalid
 		}
-		return s.Store.Accounts(ctx, p, op, r.PathValue("user_id"), str(m["username"]), str(m["password"]), enabled)
+		return s.Store.Accounts(ctx, p, op, r.PathValue("user_id"), str(m["username"]), str(m["password"]), !disabled)
 	case "createRun":
 		if !exact(m, "snapshot_id", "snapshot_sha256", "create_key") || !identifier.MatchString(str(m["create_key"])) {
 			return nil, invalid
 		}
 		rec, e := s.Store.CreateRun(ctx, p, run.CreateRequest{SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: r.PathValue("workflow_id"), Contract: s.contract})
-		return object{"run_id": rec.RunID, "state": rec.State, "revision": rec.Revision}, e
+		if e != nil {
+			return nil, e
+		}
+		return s.Store.Page(ctx, p, "executed_run", rec.RunID, 0, 1)
 	case "session_state":
 		who, e := s.Store.Identity(ctx, p)
 		return object{"ok": true, "setup_required": false, "authenticated": true, "user_id": p.User, "scopes": p.Scopes, "peri_enabled": s.Slot != nil, "principal": who, "issues": []any{}}, e
@@ -77,17 +76,13 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		if s.Slot != nil {
 			slots = append(slots, s.Slot.descriptor())
 		}
-		return object{"agent_slots": slots}, nil
+		return object{"agent_slots": slots, "viewer_url": nil}, nil
 	case "runAgentSlot":
 		return nil, s.relay(w, r, user, m)
 	case "listWorkflows", "getWorkflow":
-		v := object{"workflow_id": wf.ID(), "pack_id": wf.ID(), "version": wf.Version(), "engine": wf.Driver(), "qualification_tier": wf.Tier(), "offline_ready": true, "contract_sha256": s.contract}
-		if op == "listWorkflows" {
-			return object{"workflows": []object{v}}, nil
-		}
-		return v, nil
+		return s.workflowView(ctx, p, op)
 	case "getWorkflowSchema":
-		return json.RawMessage(wf.Projection()), nil
+		return s.workflowSchema()
 	case "getIntakeDraft":
 		return s.draft(ctx, p)
 	case "putIntakeDraft":
@@ -133,8 +128,10 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 			}
 			attempt = i.Attempt
 		}
-		st, e := s.state(ctx, id)
-		out := view(st)
+		out, e := s.Store.Page(ctx, p, "executed_run", id, 0, 1)
+		if e != nil {
+			return nil, e
+		}
 		if attempt != "" {
 			out["attempt_id"] = attempt
 		}
@@ -148,11 +145,10 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "getRunTaskEvidence", "listRunLogs":
 		return s.evidence(r, p, op == "listRunLogs")
 	case "getRun":
-		st, e := s.state(ctx, id)
+		out, e := s.Store.Page(ctx, p, "run", id, 0, 1)
 		if e != nil {
 			return nil, e
 		}
-		out := view(st)
 		attempts, e := s.page(r, p, "attempts")
 		if e != nil {
 			return nil, e
@@ -162,14 +158,22 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		return out, nil
 	case "cancelRun":
 		n := revision(m["expected_run_revision"])
-		if n < 1 || !exact(m, "expected_run_revision") {
+		reason := "user_requested"
+		if v, exists := m["reason"]; exists {
+			reason = str(v)
+			if !exact(m, "reason", "expected_run_revision") || reason == "" || len(reason) > 256 {
+				return nil, invalid
+			}
+		} else if !exact(m, "expected_run_revision") {
 			return nil, invalid
 		}
-		if e := s.Runs.Cancel(ctx, p, id, n, "user_requested"); e != nil {
+		if n < 1 {
+			return nil, invalid
+		}
+		if e := s.Runs.Cancel(ctx, p, id, n, reason); e != nil {
 			return nil, e
 		}
-		st, e := s.state(ctx, id)
-		return view(st), e
+		return s.Store.Page(ctx, p, "executed_run", id, 0, 1)
 	case "deleteRun", "deleteGeneration":
 		c := run.Cleanup{Run: id, Mode: str(m["mode"]), Manual: true, Operation: str(m["operation_key"]), Revision: revision(m["expected_revision"])}
 		keys := []string{"mode", "operation_key", "expected_revision"}
@@ -220,6 +224,23 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		d, e := s.draft(ctx, p)
 		if e != nil {
 			return nil, e
+		}
+		_, idGiven := m["draft_id"]
+		_, revGiven := m["base_revision"]
+		_, contractGiven := m["contract_sha256"]
+		if idGiven || revGiven || contractGiven {
+			if !idGiven || !revGiven || !contractGiven {
+				return nil, invalid
+			}
+			if e = s.match(d, m); e != nil {
+				return nil, e
+			}
+			delete(m, "draft_id")
+			delete(m, "contract_sha256")
+			delete(m, "base_revision")
+		}
+		if str(m["root_id"]) == "" {
+			return nil, invalid
 		}
 		for k, v := range m {
 			if k != "root_id" && k != "prefix" && k != "cursor" {

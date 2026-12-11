@@ -192,7 +192,18 @@ func TestWorkbenchTransport(t *testing.T) {
 	if _, e := f.db.CreateRun(t.Context(), f.p, lifecycle.CreateRequest{Key: "after-edit", Workflow: d["workflow_id"].(string), Contract: d["contract_sha256"].(string), SnapshotID: signed["snapshot_id"].(string), Digest: signed["snapshot_sha256"].(string)}); !errors.Is(e, lifecycle.ErrStale) {
 		t.Fatal("stale snapshot", e)
 	}
-	input := map[string]any{"context": []any{}}
+	grant, e := json.Marshal(map[string]any{"draft_id": d2["draft_id"], "revision": d2["revision"], "contract_sha256": d2["contract_sha256"]})
+	requireOK(t, e)
+	input := map[string]any{"context": []any{map[string]any{"description": "draft", "value": string(grant)}}}
+	for _, bad := range []map[string]any{
+		{"description": "draft", "value": d2},
+		{"description": "draft summary", "value": string(grant)},
+	} {
+		code, out := call("POST", "/api/v1/agent-slots/one/runs", map[string]any{"context": []any{bad}}, "", true, cred.CSRF, origin)
+		if code != 422 || out["ok"] != false {
+			t.Fatal(code, out)
+		}
+	}
 	code, _ = call("POST", "/api/v1/agent-slots/one/runs", input, draftToken.Value, true, cred.CSRF, origin)
 	if code != 403 {
 		t.Fatal(code)

@@ -66,7 +66,7 @@ func (s *server) evidence(r *http.Request, p run.Principal, logs bool) (object, 
 		}
 	}
 	a, e := s.Store.Attempt(r.Context(), p, id, attempt)
-	empty := object{"items": []object{}, "issues": []object{}, "complete": true, "next_cursor": nil}
+	empty := object{"run_id": id, "attempt_id": a.Intent.Attempt, "items": []object{}, "issues": []object{}, "complete": true, "next_cursor": nil}
 	if !logs && errors.Is(e, sql.ErrNoRows) && q.Get("attempt_id") == "" {
 		return empty, nil
 	}
@@ -101,14 +101,14 @@ func (s *server) evidence(r *http.Request, p run.Principal, logs bool) (object, 
 		if strings.Trim(hash, "0123456789abcdef/") != "" || len(hash) > 64 {
 			hash = ""
 		}
-		rows = append(rows, object{"task_key": key, "attempt_id": i.Attempt, "process": process, "execution": status, "sample_id": nullable(sample), "sample_attribution": attribution, "task_hash": nullable(hash), "native_id": nil, "exit_status": exit, "started_at": nil, "completed_at": nil, "duration_seconds": nil, "log_artifact_id": nil})
+		rows = append(rows, object{"task_key": key, "attempt_id": i.Attempt, "process": process, "execution": status, "sample_id": nullable(sample), "sample_attribution": attribution, "task_hash": hash, "filtered_upstream": false, "native_id": nil, "exit_status": exit, "started_at": nil, "completed_at": nil, "duration_seconds": nil, "log_artifact_id": nil})
 	}
 	phases := map[string]string{"reserved": "PENDING", "launching": "PENDING", "running": "RUNNING", "succeeded": "SUCCEEDED", "failed": "FAILED", "cancelled": "ABORTED", "interrupted": "INTERRUPTED", "COMPLETED": "SUCCEEDED", "CACHED": "CACHED", "FAILED": "FAILED", "ABORTED": "ABORTED", "RUNNING": "RUNNING", "SUBMITTED": "PENDING"}
 	switch i.Engine {
 	case "nextflow":
 		tasks, e := s.Executor.Local.Tasks(i)
 		if e != nil {
-			empty["issues"] = []object{{"code": "TRACE_UNAVAILABLE"}}
+			empty["issues"] = []object{issue("TRACE_UNAVAILABLE", "trace")}
 			empty["complete"] = false
 			return empty, nil
 		}
@@ -139,7 +139,7 @@ func (s *server) evidence(r *http.Request, p run.Principal, logs bool) (object, 
 			rows[0]["log_artifact_id"] = i.Attempt + ".stdout"
 		}
 	default:
-		empty["issues"] = []object{{"code": "TRACE_UNAVAILABLE"}}
+		empty["issues"] = []object{issue("TRACE_UNAVAILABLE", "trace")}
 		empty["complete"] = false
 		return empty, nil
 	}
@@ -217,6 +217,11 @@ func (s *server) logPage(ctx context.Context, i run.Intent, artifact string, cur
 		result = result[:maxPage]
 	}
 	out := object{"attempt_id": i.Attempt, "artifact_id": artifact, "text": result, "next_cursor": nil, "complete": end >= size}
+	chunks := []object{}
+	if result != "" {
+		chunks = append(chunks, object{"cursor": strconv.FormatInt(cursor, 10), "text": result})
+	}
+	out["chunks"] = chunks
 	if end < size {
 		out["next_cursor"] = strconv.FormatInt(end, 10)
 	}

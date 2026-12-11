@@ -45,7 +45,10 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request, p auth.Principal,
 	}
 	for _, v := range grants {
 		grant, _ := v.(object)
-		resource := child(grant, "value")
+		resource, e := parseObject([]byte(str(grant["value"])))
+		if e != nil {
+			return invalid
+		}
 		switch str(grant["description"]) {
 		case "evidence", "bundle":
 			id := str(resource["run_id"])
@@ -57,11 +60,11 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request, p auth.Principal,
 				return auth.ErrForbidden
 			}
 		case "draft":
-			d, e := s.Store.GetDraft(r.Context(), principal(p), s.Workflow.ID())
+			d, e := s.draft(r.Context(), principal(p))
 			if e != nil {
 				return e
 			}
-			if str(resource["draft_id"]) != d.SnapshotID || revision(resource["revision"]) != d.Revision || str(resource["contract_sha256"]) != d.Contract {
+			if str(resource["draft_id"]) != d.ID || revision(resource["revision"]) != d.Revision || str(resource["contract_sha256"]) != d.Contract {
 				return auth.ErrForbidden
 			}
 		default:

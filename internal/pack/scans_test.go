@@ -3,6 +3,7 @@ package pack
 import (
 	"encoding/json"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/gowebpki/jcs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,15 +30,22 @@ func TestScanConfirmation(t *testing.T) {
 		t.Fatal(e)
 	}
 	sha := v["proposal_digest"].(string)
-	raw := v["pairing_proposal"].(json.RawMessage)
-	var p struct {
-		ID string `json:"proposal_id"`
+	proposal := v["pairing_proposal"].(object)
+	id := proposal["proposal_id"].(string)
+	if proposal["proposal_digest"] != sha || len(proposal) != 11 || v["scan_id"] != proposal["scan_id"] {
+		t.Fatal("invalid proposal")
 	}
-	if e = json.Unmarshal(raw, &p); e != nil || Digest(raw) != sha {
+	delete(proposal, "proposal_digest")
+	raw, e := json.Marshal(proposal)
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, e = jcs.Transform(raw)
+	if e != nil || Digest(raw) != sha {
 		t.Fatal("seal mismatch", e)
 	}
 	confirm := func(user, draft, digest string, rev int64) error {
-		pair, bindings, e := s.Confirm(t.Context(), user, draft, "contract", p.ID, digest, rev)
+		pair, bindings, e := s.Confirm(t.Context(), user, draft, "contract", id, digest, rev)
 		if e == nil {
 			if len(pair.Entries) != 1 || len(bindings) != 2 {
 				t.Fatal("missing pair")
@@ -64,7 +72,7 @@ func TestScanConfirmation(t *testing.T) {
 	if confirm("user", "draft", sha, 1) == nil {
 		t.Fatal("accepted changed file")
 	}
-	s.scans[p.ID].expires = time.Now().Add(-time.Minute)
+	s.scans[id].expires = time.Now().Add(-time.Minute)
 	if confirm("user", "draft", sha, 1) == nil {
 		t.Fatal("accepted expired proposal")
 	}

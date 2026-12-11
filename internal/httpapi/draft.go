@@ -64,8 +64,11 @@ func (s *server) draft(ctx context.Context, p run.Principal) (draft, error) {
 		d.Updated = v.Created
 	}
 	d.YAML = str(m["yaml_text"])
-	if ref, ok := m["reference_profile_revision_id"].(string); ok {
-		d.ReferenceID = &ref
+	if ref, ok := m["reference_profile_revision_id"]; ok {
+		d.ReferenceID = nil
+		if id, ok := ref.(string); ok {
+			d.ReferenceID = &id
+		}
 	}
 	d.Pairing = child(m, "pairing_confirmation")
 	var private struct{ Bindings map[string]pack.ScanBinding }
@@ -156,8 +159,10 @@ func (s *server) inputs(d draft) (object, error) {
 	}
 	return object{"config": d.Config, "options": d.Options, "samples": rows}, nil
 }
+func issue(code, path string) object {
+	return object{"code": code, "message": code, "severity": "error", "path": path}
+}
 func (s *server) check(ctx context.Context, inputs object) ([]object, error) {
-	issue := func(code, path string) object { return object{"code": code, "path": path, "severity": "error"} }
 	if _, e := s.Workflow.Parameters(inputs, s.ReferenceSlots, nil); e != nil {
 		return []object{issue("INVALID_INPUTS", "inputs")}, nil
 	}
@@ -256,16 +261,78 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	}
 	var deadline time.Time
 	patch := m["schema_version"] == "intake-patch-v1"
+	commands, present := m["commands"]
 	if patch {
 		if !exact(m, "schema_version", "proposal_id", "agent_id", "draft_id", "base_revision", "contract_sha256", "commands") || !identifier.MatchString(str(m["proposal_id"])) || !identifier.MatchString(str(m["agent_id"])) {
 			return nil, invalid
 		}
-		commands, ok := m["commands"].([]any)
-		if !ok || len(commands) == 0 || len(commands) > 128 {
+	} else {
+		if bearer {
+			return nil, problem{403, "PATCH_REQUIRED"}
+		}
+		m = maps.Clone(m)
+		delete(m, "commands")
+		if yaml, ok := m["yaml_text"]; ok {
+			value, ok := yaml.(string)
+			if !ok || len(value) > 256<<10 {
+				return nil, invalid
+			}
+			d.YAML = value
+			delete(m, "yaml_text")
+		}
+		if ref, ok := m["reference_profile_revision_id"]; ok {
+			if ref != nil && (s.Reference == nil || ref != s.Reference.Version) {
+				return nil, invalid
+			}
+			d.ReferenceID = nil
+			if ref != nil {
+				d.ReferenceID = &s.Reference.Version
+			}
+			delete(m, "reference_profile_revision_id")
+		}
+		if !exact(m, "draft_id", "base_revision", "contract_sha256", "config", "options", "sample_rows") {
 			return nil, invalid
 		}
-		for _, raw := range commands {
+		d.Config, d.Options = child(m, "config"), child(m, "options")
+		rows, ok := m["sample_rows"].([]any)
+		if !ok || d.Config == nil || d.Options == nil {
+			return nil, invalid
+		}
+		oldRows := d.Rows
+		d.Rows = []row{}
+		if e = appendRows(&d, rows); e != nil {
+			return nil, e
+		}
+		if !reflect.DeepEqual(oldRows, d.Rows) {
+			d.Pairing = nil
+		}
+	}
+	if patch || present {
+		list, ok := commands.([]any)
+		if !ok || len(list) == 0 || len(list) > 128 {
+			return nil, invalid
+		}
+		for _, raw := range list {
 			cmd, _ := raw.(object)
+			if !patch && cmd["type"] == "clear_conditional" {
+				path, ok := cmd["controller_path"].([]any)
+				if !ok || len(path) == 0 || len(path) > 8 || !exact(cmd, "type", "controller_path", "confirmed") || cmd["confirmed"] != true {
+					return nil, invalid
+				}
+				parent := d.Config
+				for i, v := range path {
+					k := str(v)
+					if !safeField(k) {
+						return nil, invalid
+					}
+					if i == len(path)-1 {
+						delete(parent, k)
+					} else {
+						parent = child(parent, k)
+					}
+				}
+				continue
+			}
 			if cmd["type"] == "apply_pairing" {
 				if !exact(cmd, "type", "pairing_proposal_id", "proposal_digest") {
 					return nil, invalid
@@ -294,41 +361,6 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 			if e = apply(&d, cmd); e != nil {
 				return nil, e
 			}
-		}
-	} else {
-		if bearer {
-			return nil, problem{403, "PATCH_REQUIRED"}
-		}
-		m = maps.Clone(m)
-		if yaml, ok := m["yaml_text"]; ok {
-			value, ok := yaml.(string)
-			if !ok || len(value) > 256<<10 {
-				return nil, invalid
-			}
-			d.YAML = value
-			delete(m, "yaml_text")
-		}
-		if ref, ok := m["reference_profile_revision_id"]; ok {
-			if ref != nil && (s.Reference == nil || ref != s.Reference.Version) {
-				return nil, invalid
-			}
-			delete(m, "reference_profile_revision_id")
-		}
-		if !exact(m, "draft_id", "base_revision", "contract_sha256", "config", "options", "sample_rows") {
-			return nil, invalid
-		}
-		d.Config, d.Options = child(m, "config"), child(m, "options")
-		rows, ok := m["sample_rows"].([]any)
-		if !ok || d.Config == nil || d.Options == nil {
-			return nil, invalid
-		}
-		oldRows := d.Rows
-		d.Rows = []row{}
-		if e = appendRows(&d, rows); e != nil {
-			return nil, e
-		}
-		if !reflect.DeepEqual(oldRows, d.Rows) {
-			d.Pairing = nil
 		}
 	}
 	inputs, e := s.inputs(d)

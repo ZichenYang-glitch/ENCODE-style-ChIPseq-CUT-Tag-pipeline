@@ -8,6 +8,33 @@ import (
 	"time"
 )
 
+const runView = `SELECT r.rowid AS cursor,r.run_id,s.workflow_id,r.revision,r.state,r.active_attempt_id,r.projected_generation AS current_generation_id,r.cache_state,r.created_at,
+ COALESCE((SELECT occurred_at FROM security_audit_events WHERE run_id=r.run_id ORDER BY seq DESC LIMIT 1),r.created_at) AS updated_at,
+ a.attempt_id AS last_attempt_id,CASE WHEN r.state='retryable' THEN a.attempt_id ELSE a.resumed_from_attempt_id END AS parent_attempt_id,a.cache_envelope_sha256,
+ COALESCE(a.isolation_level,'unavailable') AS isolation_level,COALESCE(a.cleanup_scope,'none') AS cleanup_scope,
+ a.cleanup_state,a.jobs_inventory_complete,a.engine_kind,a.executor_mode,a.resume_session,r.cache_expires_at
+ FROM runs r JOIN input_snapshots s ON s.snapshot_id=r.snapshot_id
+ LEFT JOIN run_attempts a ON a.attempt_id=(SELECT attempt_id FROM run_attempts WHERE run_id=r.run_id ORDER BY attempt_no DESC LIMIT 1)`
+
+func projectRun(row map[string]any) {
+	expiry, _ := row["cache_expires_at"].(string)
+	reasons := []string{}
+	switch {
+	case row["state"] != "retryable":
+		reasons = append(reasons, "RUN_NOT_RETRYABLE")
+	case row["cache_state"] != "ready" || expiry <= stamp(time.Now()):
+		reasons = append(reasons, "CACHE_UNAVAILABLE")
+	case row["cleanup_state"] != "drained" || row["jobs_inventory_complete"] != int64(1):
+		reasons = append(reasons, "ATTEMPT_NOT_DRAINED")
+	case row["executor_mode"] != "local" || row["engine_kind"] == "custom" || row["engine_kind"] == "nextflow" && (row["resume_session"] == nil || row["resume_session"] == ""):
+		reasons = append(reasons, "ENGINE_RESUME_UNAVAILABLE")
+	}
+	row["resume_reasons"], row["resume_eligible"] = reasons, len(reasons) == 0
+	for _, k := range []string{"cleanup_state", "jobs_inventory_complete", "engine_kind", "executor_mode", "resume_session", "cache_expires_at"} {
+		delete(row, k)
+	}
+}
+
 func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, after int64, limit int) (out map[string]any, err error) {
 	tx, e := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
@@ -19,7 +46,11 @@ func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, afte
 	if kind == "profiles" {
 		resource = ""
 	}
-	if e = authorize(ctx, q, p, resource, run.Read); e != nil {
+	scope := run.Read
+	if kind == "executed_run" {
+		scope = run.Execute
+	}
+	if e = authorize(ctx, q, p, resource, scope); e != nil {
 		return nil, e
 	}
 	if after < 0 || limit < 1 || limit > 200 {
@@ -30,24 +61,26 @@ func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, afte
 	out = map[string]any{}
 	switch kind {
 	case "runs":
-		query = `SELECT r.rowid AS cursor,r.run_id,r.state,r.revision,r.active_attempt_id,r.projected_generation AS current_generation_id,s.workflow_id,r.created_at
- FROM runs r JOIN input_snapshots s ON s.snapshot_id=r.snapshot_id
- WHERE r.rowid>? AND r.deletion_state='active' AND (r.owner_id=? OR EXISTS(SELECT 1 FROM json_each(r.acl_json) WHERE key=? AND type='integer' AND value BETWEEN 0 AND 7 AND (value & 1)=1))
+		query = runView + ` WHERE r.rowid>? AND r.deletion_state='active' AND (r.owner_id=? OR EXISTS(SELECT 1 FROM json_each(r.acl_json) WHERE key=? AND type='integer' AND value BETWEEN 0 AND 7 AND (value & 1)=1))
  ORDER BY r.rowid LIMIT ?`
 		args = []any{after, p.User, p.User, limit + 1}
+	case "run", "executed_run":
+		query = runView + " WHERE r.run_id=?"
+		args = []any{id}
 	case "generations":
-		query = "SELECT rowid AS cursor,generation AS generation_id,attempt_id,manifest_sha256,state,published_at FROM run_generations WHERE run_id=? AND rowid>? ORDER BY rowid LIMIT ?"
+		out["run_id"] = id
+		query = "SELECT rowid AS cursor,generation AS generation_id,attempt_id,manifest_sha256,state,published_at,retention_policy FROM run_generations WHERE run_id=? AND rowid>? ORDER BY rowid LIMIT ?"
 		var current sql.NullString
 		if e = q.db.QueryRowContext(ctx, "SELECT projected_generation FROM runs WHERE run_id=?", id).Scan(&current); e != nil {
 			return nil, e
 		}
 		out["current_generation_id"], _ = current.Value()
 	case "events":
-		query = "SELECT seq AS cursor,seq,kind,detail_code,attempt_id,revision,generation,occurred_at FROM security_audit_events WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?"
+		query = "SELECT seq AS cursor,event_key AS event_id,occurred_at AS timestamp,detail_code AS message,seq,kind,detail_code,attempt_id,revision,generation,occurred_at FROM security_audit_events WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?"
 	case "attempts":
 		query = "SELECT attempt_no AS cursor,attempt_no,attempt_id,state,created_at,finished_at,resumed_from_attempt_id,cache_envelope_sha256 FROM run_attempts WHERE run_id=? AND attempt_no>? ORDER BY attempt_no LIMIT ?"
 	case "profiles":
-		query = "SELECT rowid AS cursor,profile_id,revision_id,manifest_sha256 FROM reference_revisions WHERE profile_id=? AND is_current=1 AND rowid>? ORDER BY rowid LIMIT ?"
+		query = "SELECT rowid AS cursor,profile_id,profile_id AS name,revision_id,revision_id AS reference_profile_revision_id,manifest_sha256 FROM reference_revisions WHERE profile_id=? AND is_current=1 AND rowid>? ORDER BY rowid LIMIT ?"
 	default:
 		return nil, run.ErrDenied
 	}
@@ -66,6 +99,20 @@ func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, afte
 	}
 	for _, item := range items {
 		delete(item, "cursor")
+		switch kind {
+		case "run", "executed_run", "runs":
+			projectRun(item)
+		case "profiles":
+			item["ready"] = true
+		case "generations":
+			item["current"] = item["generation_id"] == out["current_generation_id"]
+		}
+	}
+	if kind == "run" || kind == "executed_run" {
+		if len(items) != 1 {
+			return nil, sql.ErrNoRows
+		}
+		return map[string]any{"run": items[0]}, nil
 	}
 	out[kind] = items
 	return out, nil

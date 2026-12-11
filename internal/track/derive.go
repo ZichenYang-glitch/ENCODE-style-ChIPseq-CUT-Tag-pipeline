@@ -240,6 +240,8 @@ func (s *Server) Prepare(pin *bundle.Pin, t Track, files map[string]bundle.File)
 			c.size -= c.entries[oldest].size
 			delete(c.entries, oldest)
 		}
+		dataSize, indexSize := int64(len(data)), int64(len(index))
+		t.DataSize, t.IndexSize = &dataSize, &indexSize
 		t.Status, t.Reason = "cache_only", ""
 		c.entries[key] = &cacheEntry{t, parts, size, time.Now()}
 		c.size += size

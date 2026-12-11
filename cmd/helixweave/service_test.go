@@ -129,6 +129,12 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 		if method != "HEAD" && len(b) > 0 {
 			requireOK(t, json.Unmarshal(b, &v))
 		}
+		if want >= 400 && method != "HEAD" {
+			issue := v["issues"].([]any)[0].(obj)
+			if v["ok"] != false || issue["code"] != v["code"] || issue["message"] != v["code"] || issue["severity"] != "error" {
+				t.Fatal(path, v)
+			}
+		}
 		return v
 	}
 	request("POST", "auth/login", obj{"username": "tester", "password": "incorrect"}, true, 401)
@@ -136,7 +142,7 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	acc := request("POST", "auth/accounts", obj{"username": "member", "password": "member-pass"}, true, 200)["account"].(obj)["user_id"].(string)
 	request("POST", "auth/accounts/"+acc+"/password", obj{"password": "another-pass"}, true, 200)
 	request("POST", "auth/accounts/"+acc+"/sessions/revoke", obj{}, true, 200)
-	request("POST", "auth/accounts/"+acc+"/status", obj{"enabled": false}, true, 200)
+	request("POST", "auth/accounts/"+acc+"/status", obj{"disabled": true}, true, 200)
 	request("POST", "auth/login", obj{"username": "member", "password": "another-pass"}, true, 401)
 	if list := request("GET", "auth/accounts", nil, true, 200); len(list["accounts"].([]any)) != 2 {
 		t.Fatal(list)
@@ -149,6 +155,15 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	base := "workflows/sample-count/"
 	d := request("GET", base+"intake-draft", nil, true, 200)
 	d = request("PUT", base+"intake-draft", obj{"base_revision": 0, "draft_id": d["draft_id"], "contract_sha256": d["contract_sha256"], "config": obj{}, "options": obj{}, "sample_rows": []obj{{"row_id": "first", "cells": obj{"sample": "A", "fragments": "12"}}}}, true, 200)
+	flat := obj{"base_revision": d["revision"], "draft_id": d["draft_id"], "contract_sha256": d["contract_sha256"], "config": obj{}, "options": obj{}, "sample_rows": d["sample_rows"], "pairing_confirmation": obj{}}
+	request("PUT", base+"intake-draft", flat, true, 422)
+	request("POST", "intake-scans", obj{"root_id": "intake", "base_revision": d["revision"]}, true, 422)
+	request("POST", "intake-scans", obj{"root_id": "intake", "base_revision": 0, "draft_id": d["draft_id"], "contract_sha256": d["contract_sha256"]}, true, 409)
+	scan := request("POST", "intake-scans", obj{"root_id": "intake", "base_revision": d["revision"], "draft_id": d["draft_id"], "contract_sha256": d["contract_sha256"]}, true, 200)
+	proposal := scan["pairing_proposal"].(obj)
+	if scan["scan_id"] != proposal["scan_id"] || scan["proposal_digest"] != proposal["proposal_digest"] || scan["files"].([]any)[0].(obj)["display_path"] != "pair_R1.fq" {
+		t.Fatal(scan)
+	}
 	if scan := cli("", "intake", "scan", "--root", "intake"); len(scan["files"].([]any)) != 1 {
 		t.Fatal(scan)
 	}
@@ -159,13 +174,19 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	snap := issue()
 	request("POST", base+"runs", obj{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": strings.Repeat("0", 64), "create_key": "submit-key"}, false, 409)
 	st := cli("", "run", "submit", "sample-count", "--operation-key", "submit-key", "--snapshot-id", snap["snapshot_id"].(string), "--confirm-snapshot", snap["snapshot_sha256"].(string), "--wait")
+	st = st["run"].(obj)
+	for _, key := range strings.Fields("run_id workflow_id revision state active_attempt_id current_generation_id last_attempt_id parent_attempt_id cache_envelope_sha256 cache_state resume_eligible resume_reasons isolation_level cleanup_scope created_at updated_at") {
+		if _, ok := st[key]; !ok {
+			t.Fatalf("RunRecord lacks %s", key)
+		}
+	}
 	if st["state"] != "succeeded" {
 		t.Fatal(st)
 	}
 	id := st["run_id"].(string)
 	path := "runs/" + id + "/"
 	replay := request("POST", base+"runs", obj{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "submit-key"}, false, 200)
-	if replay["run_id"] != id {
+	if replay["run"].(obj)["run_id"] != id {
 		t.Fatal(replay)
 	}
 	request("POST", base+"runs", obj{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": strings.Repeat("0", 64), "create_key": "submit-key"}, false, 409)
@@ -183,7 +204,7 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 		t.Fatal(v)
 	}
 	generation := st["current_generation_id"].(string)
-	request("POST", path+"browser-tracks/counts/derivative", obj{"generation": generation, "revision": "none"}, false, 404)
+	request("POST", path+"browser-tracks/counts/derivative", obj{"generation_id": generation, "revision": "none"}, false, 404)
 	request("GET", path+"browser-tracks/counts/region-summary/"+generation+"/none?chrom=chr1&start=0&end=2", nil, false, 404)
 	for _, method := range []string{"GET", "HEAD"} {
 		request(method, path+"browser-tracks/counts/bytes/"+generation+"/data", nil, false, 404)
@@ -211,10 +232,11 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	data := tool("submit_validated_run", obj{"workflow_id": "sample-count", "body": obj{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"]}})
 	var next obj
 	requireOK(t, json.Unmarshal([]byte(data), &next))
+	next = next["run"].(obj)
 	if next["run_id"] == id {
 		t.Fatal(next)
 	}
-	if cli("", "run", "get", next["run_id"].(string), "--wait")["state"] != "succeeded" {
+	if cli("", "run", "get", next["run_id"].(string), "--wait")["run"].(obj)["state"] != "succeeded" {
 		t.Fatal(next)
 	}
 	request("POST", "auth/logout", obj{}, true, 200)

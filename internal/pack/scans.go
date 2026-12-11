@@ -47,7 +47,7 @@ func (s *Scanner) RootsView() []object {
 	out := []object{}
 	if s != nil {
 		for _, k := range slices.Sorted(maps.Keys(s.Roots)) {
-			out = append(out, object{"root_id": k})
+			out = append(out, object{"root_id": k, "display_name": k})
 		}
 	}
 	return out
@@ -118,7 +118,10 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		pending := []string{prefix}
 		visited := 0
 		pairs := map[string]map[string]string{}
-		issues := []DraftIssue{}
+		issues := []object{}
+		addIssue := func(code, path string) {
+			issues = append(issues, object{"code": code, "message": code, "path": path, "severity": "error"})
+		}
 		for len(pending) > 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -161,21 +164,21 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 				}
 				ref := "file-" + rand.Text()
 				v.bindings[ref] = b
-				v.files = append(v.files, object{"file_ref": ref, "relative_path": name, "size_bytes": b.Size, "mtime": time.Unix(0, b.Modified).UTC()})
+				v.files = append(v.files, object{"file_ref": ref, "display_path": name, "size_bytes": b.Size, "mtime": time.Unix(0, b.Modified).UTC()})
 				m := mate.FindStringSubmatch(f.Name())
 				if m == nil {
 					continue
 				}
 				sample := m[1]
 				if !ident.MatchString(sample) {
-					issues = append(issues, DraftIssue{"INVALID_SAMPLE_ID", name, "error"})
+					addIssue("INVALID_SAMPLE_ID", name)
 					continue
 				}
 				if pairs[sample] == nil {
 					pairs[sample] = map[string]string{}
 				}
 				if pairs[sample][m[2]] != "" {
-					issues = append(issues, DraftIssue{"AMBIGUOUS_READ_PAIR", name, "error"})
+					addIssue("AMBIGUOUS_READ_PAIR", name)
 				}
 				pairs[sample][m[2]] = ref
 			}
@@ -185,7 +188,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		for _, sample := range slices.Sorted(maps.Keys(pairs)) {
 			reads := pairs[sample]
 			if len(cols) == 0 || reads["1"] == "" || len(cols) > 1 && reads["2"] == "" {
-				issues = append(issues, DraftIssue{"INCOMPLETE_READ_PAIR", sample, "error"})
+				addIssue("INCOMPLETE_READ_PAIR", sample)
 				continue
 			}
 			sampleCol := "sample"
@@ -199,7 +202,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 			entries = append(entries, object{"operation": "add", "row_id": nil, "cells": cells})
 		}
 		if len(entries) == 0 && len(issues) == 0 {
-			issues = append(issues, DraftIssue{"NO_COMPATIBLE_READS", "samples", "error"})
+			addIssue("NO_COMPATIBLE_READS", "samples")
 		}
 		raw, e := json.Marshal(object{"schema_version": "pairing-proposal-v1", "proposal_id": proposalID, "scan_id": rand.Text(), "draft_id": draft, "base_revision": revision, "contract_sha256": contract, "entries": entries, "issues": issues, "created_at": now.UTC(), "expires_at": v.expires.UTC()})
 		if e != nil {
@@ -213,7 +216,12 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		s.scans[proposalID] = v
 	}
 	end := min(offset+100, len(v.files))
-	out := object{"files": v.files[offset:end], "pairing_proposal": v.proposal, "proposal_digest": v.digest, "next_cursor": nil, "complete": end == len(v.files)}
+	var proposal object
+	if e := json.Unmarshal(v.proposal, &proposal); e != nil {
+		return nil, e
+	}
+	proposal["proposal_digest"] = v.digest
+	out := object{"scan_id": proposal["scan_id"], "files": v.files[offset:end], "pairing_proposal": proposal, "proposal_digest": v.digest, "next_cursor": nil, "complete": end == len(v.files)}
 	if end < len(v.files) {
 		out["next_cursor"] = proposalID + "." + strconv.Itoa(end)
 	}

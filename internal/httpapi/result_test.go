@@ -1,0 +1,33 @@
+package httpapi
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+)
+
+func TestQCUsesSealedMembership(t *testing.T) {
+	meta := pack.BundleHandoff{Handoffs: []pack.Profile{{Status: "ready"}}}
+	samples := object{"samples": []any{object{"sample_id": "A"}, object{"sample_id": "B"}}}
+	member := object{"artifact_id": "counts", "published": []any{"A"}, "excluded_trim": []any{"B"}}
+	catalog := object{"matrix_membership": []any{member}, "artifacts": []any{object{"id": "counts", "details": object{"sample_columns": []any{object{"column": "A counts", "sample_id": "A"}}}}}}
+	qc := object{"metrics": []any{object{"sample_id": "B", "metric_key": "count", "reason_code": "NOT_MEASURED"}}}
+	out, err := projectQC(meta, samples, qc, catalog, object{})
+	if err != nil || out["ready_handoff"] != true || !slices.Equal(out["matrix_columns"].([]string), []string{"A counts"}) {
+		t.Fatal(out, err)
+	}
+	m := out["metrics"].([]object)[0]
+	if m["membership"] != "excluded_trim" || m["metric"] != "count" || m["value"] != nil || m["reason_code"] != "NOT_MEASURED" {
+		t.Fatal(m)
+	}
+	member["unknown"], member["excluded_trim"] = member["excluded_trim"], nil
+	out, err = projectQC(meta, samples, qc, catalog, object{})
+	if err != nil || out["ready_handoff"] != false {
+		t.Fatal(out, err)
+	}
+	member["published"] = []any{"B"}
+	if _, err = projectQC(meta, samples, qc, catalog, object{}); err == nil {
+		t.Fatal("accepted inconsistent matrix header")
+	}
+}
