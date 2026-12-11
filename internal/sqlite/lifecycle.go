@@ -205,7 +205,7 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 			if e != nil {
 				return e
 			}
-			if count == 0 {
+			if count == 0 || len(c.IDs) != 0 && count != int64(len(c.IDs)) {
 				return run.ErrConflict
 			}
 		}
@@ -455,7 +455,7 @@ func (s *Store) PruneRoles(ctx context.Context, c run.Cleanup) ([]string, error)
 	if c.Role != "" {
 		return []string{c.Role}, nil
 	}
-	rows, e := projection(ctx, New(s.reader), "SELECT artifact_id,role FROM run_artifacts WHERE run_id=? AND generation=? AND availability='present'", c.Run, c.Generation)
+	rows, e := projection(ctx, New(s.reader), "SELECT artifact_id,role FROM run_artifacts WHERE run_id=? AND generation=?", c.Run, c.Generation)
 	if e != nil {
 		return nil, e
 	}

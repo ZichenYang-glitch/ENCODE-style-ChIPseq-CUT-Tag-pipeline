@@ -107,6 +107,10 @@ func TestGenerationTransport(t *testing.T) {
 		t.Fatal("work delete damaged generation", w.Code)
 	}
 	prune := fmt.Sprintf(`{"mode":"artifacts","generation_id":"g1","manifest_sha256":"%s","operation_key":"prune","expected_revision":%d,"artifact_ids":["counts"]}`, pub.Digest, f.state(t).Revision)
+	wrongDigest := strings.Replace(prune, pub.Digest, strings.Repeat("0", 64), 1)
+	if w = request("DELETE", "/generations", wrongDigest, ""); w.Code != 409 {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	browser, e := auth.NewSession("u", time.Now(), time.Now().Add(time.Hour))
 	requireOK(t, e)
 	requireOK(t, f.db.PutSession(ctx, browser.Record))
@@ -122,8 +126,10 @@ func TestGenerationTransport(t *testing.T) {
 	}
 	sid := browser.Record.SessionID
 	requireOK(t, f.db.ReleasePin(ctx, pack.Digest([]byte(sid+"/"+f.runID+"/g1")), sid))
-	if w = request("DELETE", "/generations", prune, ""); w.Code != 202 {
-		t.Fatal(w.Code, w.Body.String())
+	for range 2 {
+		if w = request("DELETE", "/generations", prune, ""); w.Code != 202 {
+			t.Fatal(w.Code, w.Body.String())
+		}
 	}
 	w = request("GET", "/artifacts/counts/download?generation_id=g1", "", "bytes=0-3")
 	if w.Code != 410 || !strings.Contains(w.Body.String(), "ARTIFACT_PRUNED") {

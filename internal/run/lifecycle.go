@@ -16,7 +16,7 @@ import (
 type Retention = bundle.Retention
 type LifecycleState = bundle.State
 
-var ErrSelection = errors.New("artifact selection is not an exact set of eligible roles")
+var ErrSelection = errors.New("artifact selection contains ineligible targets")
 
 type Cleanup struct {
 	Roles                                          []string `json:",omitempty"`
@@ -110,6 +110,9 @@ func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 			selectRoles = []string{c.Role}
 		}
 		e = store.PruneArtifacts(c.Generation, c.Digest, selectRoles, c.IDs, heavy, c.Manual, load)
+	}
+	if errors.Is(e, bundle.ErrManifestChanged) {
+		return ErrConflict
 	}
 	if errors.Is(e, done) {
 		return nil

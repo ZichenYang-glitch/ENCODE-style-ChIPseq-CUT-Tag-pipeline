@@ -133,9 +133,14 @@ type catalog struct {
 	Artifacts []artifact `json:"artifacts"`
 }
 
+var ErrManifestChanged = errors.New("generation manifest confirmation is stale")
+
 // PruneRole expands a role using the sealed catalog. heavyRoles is the trusted
 // site's eligible role set; passing a path cannot authorize file deletion.
 func (s *Store) PruneRole(g, role string, heavyRoles []string, human bool, load LoadState) error {
+	if !identifier.MatchString(role) || !slices.Contains(heavyRoles, role) {
+		return fs.ErrPermission
+	}
 	return s.PruneArtifacts(g, "", []string{role}, nil, heavyRoles, human, load)
 }
 
@@ -175,8 +180,11 @@ func (s *Store) PruneArtifacts(g, expectedDigest string, roles, ids, heavyRoles 
 		return err
 	}
 	hash := sha256.Sum256(manifest)
-	if hex.EncodeToString(hash[:]) != intent.Manifest || expectedDigest != "" && expectedDigest != intent.Manifest {
+	if hex.EncodeToString(hash[:]) != intent.Manifest {
 		return errors.New("manifest differs from publication seal")
+	}
+	if expectedDigest != "" && expectedDigest != intent.Manifest {
+		return ErrManifestChanged
 	}
 	var m Manifest
 	if err = checkJSON(manifest); err != nil {
