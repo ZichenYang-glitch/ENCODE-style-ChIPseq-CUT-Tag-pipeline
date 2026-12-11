@@ -15,7 +15,14 @@ export function PackDetailPage() {
     <div className="mx-auto max-w-6xl space-y-3">
       <EnvironmentStrip environment={environment} />
       <Panel>
-        <PanelHeader title={workflow.name} actions={<Button asChild variant="primary" disabled={!workflow.ready}><Link to={workflow.ready ? `/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run` : '#'} aria-disabled={!workflow.ready}>{workflow.ready ? 'Author New Run' : 'Inspect Readiness'}</Link></Button>}>
+        <PanelHeader
+          title={workflow.name}
+          actions={workflow.ready ? (
+            <Button asChild variant="primary"><Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run`}>Author New Run</Link></Button>
+          ) : (
+            <Button variant="primary" disabled title={workflow.readiness_reasons?.join(' · ') || 'Pack readiness checks failed'}>Author New Run</Button>
+          )}
+        >
           <p className="m-0 font-mono text-xs text-ink-muted">{workflow.workflow_id} · {workflow.version}</p>
         </PanelHeader>
         <div className="grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_18rem]">

@@ -5,4 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export type RunCreateRequestV1Tags = {[key: string]: string};
+export interface PreflightRequestV1 {
+  /** @minimum 1 */
+  expected_run_revision: number;
+}

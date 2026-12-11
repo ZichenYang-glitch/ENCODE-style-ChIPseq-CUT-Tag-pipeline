@@ -53,7 +53,7 @@ async function mockControlPlane(page: Page, agent = false) {
     config: { threads: 8 }, options: { strict_inputs: false }, yaml_text: 'threads: 8\n',
     reference_profile_revision_id: null, sample_rows: rows, intake: {}, pairing_confirmation: null,
   };
-  const state = { putCount: 0, createCount: 0, startCount: 0, agentCount: 0, validationModes: [] as string[] };
+  const state = { putCount: 0, createCount: 0, startCount: 0, agentCount: 0, validationModes: [] as string[], putBodies: [] as unknown[], agentContexts: [] as unknown[] };
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -69,7 +69,25 @@ async function mockControlPlane(page: Page, agent = false) {
     if (path === '/api/v1/workflows/pack-1/intake-draft' && method === 'PUT') {
       state.putCount += 1;
       const body = request.postDataJSON();
-      draft = { ...body.draft, revision: draft.revision + 1, updated_at: '2026-12-11T00:01:00Z' };
+      state.putBodies.push(body);
+      if (body.schema_version === 'intake-patch-v1') {
+        const nextRows = draft.sample_rows.map((row) => {
+          const cellCmd = body.commands.find((cmd: { type: string; row_id?: string; column?: string; value?: string }) => cmd.type === 'set_cell' && cmd.row_id === row.row_id);
+          return cellCmd ? { ...row, cells: { ...row.cells, [cellCmd.column]: cellCmd.value } } : row;
+        });
+        draft = { ...draft, sample_rows: nextRows, revision: draft.revision + 1, updated_at: '2026-12-11T00:01:00Z' };
+      } else {
+        draft = {
+          ...draft,
+          config: body.config,
+          options: body.options,
+          sample_rows: body.sample_rows,
+          yaml_text: body.yaml_text ?? draft.yaml_text,
+          reference_profile_revision_id: body.reference_profile_revision_id ?? draft.reference_profile_revision_id,
+          revision: draft.revision + 1,
+          updated_at: '2026-12-11T00:01:00Z',
+        };
+      }
       return json(draft);
     }
     if (path === '/api/v1/workflows/pack-1/validate') {
@@ -86,8 +104,8 @@ async function mockControlPlane(page: Page, agent = false) {
     if (path === '/api/v1/runs/run-1/task-evidence') return json({ run_id: 'run-1', attempt_id: url.searchParams.get('attempt_id') ?? 'attempt-2', items: [failedTask], next_cursor: null, complete: true, issues: [] });
     if (path === '/api/v1/runs/run-1/logs') return json({ chunks: [{ cursor: '1', text: 'process exited 137\n' }], next_cursor: null, complete: true });
     if (path === '/api/v1/runs/run-1/generations') return json({ run_id: 'run-1', current_generation_id: 'gen-current', generations: [
-      { generation_id: 'gen-current', attempt_id: 'attempt-2', manifest_sha256: 'c'.repeat(64), current: true, state: 'published', retention_policy: 'standard' },
-      { generation_id: 'gen-old', attempt_id: 'attempt-1', manifest_sha256: 'd'.repeat(64), current: false, state: 'reclaimed', retention_policy: 'ephemeral' },
+      { generation_id: 'gen-current', attempt_id: 'attempt-2', manifest_sha256: 'c'.repeat(64), current: true, state: 'retained', retention_policy: 'standard' },
+      { generation_id: 'gen-old', attempt_id: 'attempt-1', manifest_sha256: 'd'.repeat(64), current: false, state: 'deleted', retention_policy: 'ephemeral' },
     ] });
     if (path === '/api/v1/runs/run-1/generations/gen-old/handoff') return json({ ok: false, issues: [{ code: 'GENERATION_RECLAIMED', message: 'Generation reclaimed.', severity: 'error', path: null, source: null, hint: null }] }, 410);
     if (path === '/api/v1/runs/run-1/generations/gen-current/handoff') return json({ run_id: 'run-1', attempt_id: 'attempt-2', generation_id: 'gen-current', manifest_sha256: 'c'.repeat(64), bundle_json: canonical, bundle_json_sha256: canonicalSha, consumers: [{ consumer_id: 'inspector', display_name: 'Standard Bundle Inspector', argv: ['bundle', 'verify', '<generation-dir>'] }], issues: [] });
@@ -96,6 +114,7 @@ async function mockControlPlane(page: Page, agent = false) {
     if (path === '/api/v1/runs/run-1/browser-session') return json({ run_id: 'run-1', generation_id: url.searchParams.get('generation_id'), session_id: 'pin-1', tracks: [{ artifact_id: 'track-1', generation_id: url.searchParams.get('generation_id'), name: 'Coverage', format: 'bigWig', status: 'ready', reason_code: null, data_size: 4096, index_size: null }] });
     if (path === '/api/v1/agent-slots/local/runs' && method === 'POST') {
       state.agentCount += 1;
+      state.agentContexts.push(request.postDataJSON()?.context ?? []);
       const patch = { schema_version: 'intake-patch-v1', proposal_id: 'proposal-1', agent_id: 'offline-agent', draft_id: 'draft-1', base_revision: draft.revision, contract_sha256: 'a'.repeat(64), commands: [{ type: 'set_cell', row_id: 'row-40', column: 'sample', value: '002' }] };
       const frames = [
         { type: 'RUN_STARTED' },
@@ -143,7 +162,7 @@ test('@author loads 96 stable samples and sends explicit validation modes', asyn
 test('@evidence preserves FAILED + UNASSIGNED and reaches logs in two clicks', async ({ page }) => {
   await mockControlPlane(page);
   await page.goto('/runs/run-1?view=evidence');
-  await page.getByRole('button', { name: '□ UNASSIGNED FQC FAILED' }).click();
+  await page.getByRole('button', { name: 'UNASSIGNED FQC FAILED' }).click();
   await expect(page.getByText('UNASSIGNED · null (not guessed)')).toBeVisible();
   await expect(page.getByText('137')).toBeVisible();
   await page.getByRole('button', { name: '.command.err · Open Full Log' }).click();
@@ -179,6 +198,8 @@ test('@agent-dock is lazy and a legal patch causes exactly one CAS PUT and no ru
   await page.getByRole('button', { name: 'Apply whole patch via CAS' }).click();
   await expect(page.getByText('One conditional draft PUT completed. Any old snapshot is stale; no run action was started.')).toBeVisible();
   await expect.poll(() => state.putCount).toBe(1);
+  expect(state.putBodies[0]).toMatchObject({ schema_version: 'intake-patch-v1', proposal_id: 'proposal-1' });
+  expect(state.agentContexts[0]).toEqual([expect.objectContaining({ description: 'draft' })]);
   expect(state.createCount).toBe(0);
   expect(state.startCount).toBe(0);
 });

@@ -10,7 +10,7 @@ export function LogReader({ runId, taskKey, artifactId, onClose }: { runId: stri
   const query = useQuery({
     queryKey: ['run-log', runId, artifactId, cursor],
     queryFn: async () => {
-      const response = await listRunLogs(runId, { artifact_id: artifactId, stream_name: '.command.err', cursor, limit: 1_000 });
+      const response = await listRunLogs(runId, { artifact_id: artifactId, stream_name: '.command.err', cursor, limit: 200 });
       setChunks((current) => cursor ? [...current, ...response.chunks] : response.chunks);
       return response;
     },

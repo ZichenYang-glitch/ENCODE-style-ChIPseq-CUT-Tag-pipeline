@@ -17,6 +17,7 @@ import type {
   ListRunEventsParams,
   ListRunLogsParams,
   ListRunQcMetricsParams,
+  PreflightRequestV1,
   QcMetricsResponse,
   RunEventsResponse,
   RunListResponse,
@@ -123,7 +124,7 @@ export const getCancelRunUrl = (runId: string,) => {
 }
 
 export const cancelRun = async (runId: string,
-    cancelRunBody?: CancelRunBody, options?: Parameters<typeof fetcher>[1]): Promise<RunResponse> => {
+    cancelRunBody: CancelRunBody, options?: Parameters<typeof fetcher>[1]): Promise<RunResponse> => {
 
   return fetcher<RunResponse>(getCancelRunUrl(runId),
   {
@@ -199,14 +200,13 @@ export const getTriggerPreflightUrl = (runId: string,) => {
   return `/api/v1/runs/${runId}/preflight`
 }
 
-export const triggerPreflight = async (runId: string, options?: Parameters<typeof fetcher>[1]): Promise<RunResponse> => {
+export const triggerPreflight = async (runId: string,
+    preflightRequestV1: PreflightRequestV1, options?: Parameters<typeof fetcher>[1]): Promise<RunResponse> => {
 
   return fetcher<RunResponse>(getTriggerPreflightUrl(runId),
   {
     ...options,
-    method: 'POST'
-
-
+    ...jsonRequestOptions('POST', preflightRequestV1, options?.headers)
   }
 );}
 

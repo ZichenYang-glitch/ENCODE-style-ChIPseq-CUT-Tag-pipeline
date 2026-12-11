@@ -4,12 +4,17 @@ import { RouterProvider } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider } from './auth';
 import { AgentProvider } from './agent-context';
-import { ThemeProvider } from './theme';
+import { ThemeProvider, useTheme } from './theme';
 import { createAppRouter } from './router';
 
 const defaultQueryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 } },
 });
+
+function ThemedToaster() {
+  const { theme } = useTheme();
+  return <Toaster position="bottom-right" closeButton theme={theme === 'dark-room' ? 'dark' : 'light'} />;
+}
 
 export function Providers({ queryClient = defaultQueryClient }: { queryClient?: QueryClient }) {
   const router = useMemo(() => createAppRouter(), []);
@@ -19,7 +24,7 @@ export function Providers({ queryClient = defaultQueryClient }: { queryClient?: 
         <AuthProvider>
           <AgentProvider>
             <RouterProvider router={router} />
-            <Toaster position="bottom-right" closeButton />
+            <ThemedToaster />
           </AgentProvider>
         </AuthProvider>
       </ThemeProvider>

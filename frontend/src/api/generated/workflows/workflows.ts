@@ -6,6 +6,7 @@
  */
 import type {
   IntakeDraftResponse,
+  IntakePatchV1,
   PutIntakeDraftRequestV1,
   ReferenceProfilesResponse,
   RunCreateRequestV1,
@@ -192,11 +193,11 @@ export const getPutIntakeDraftUrl = (workflowId: string,) => {
 }
 
 export const putIntakeDraft = async (workflowId: string,
-    putIntakeDraftRequestV1: PutIntakeDraftRequestV1, options?: Parameters<typeof fetcher>[1]): Promise<IntakeDraftResponse> => {
+    putIntakeDraftRequestV1IntakePatchV1: PutIntakeDraftRequestV1 | IntakePatchV1, options?: Parameters<typeof fetcher>[1]): Promise<IntakeDraftResponse> => {
 
   return fetcher<IntakeDraftResponse>(getPutIntakeDraftUrl(workflowId),
   {
     ...options,
-    ...jsonRequestOptions('PUT', putIntakeDraftRequestV1, options?.headers)
+    ...jsonRequestOptions('PUT', putIntakeDraftRequestV1IntakePatchV1, options?.headers)
   }
 );}

@@ -7,4 +7,6 @@
 
 export type PrepareRunBrowserTrackBody = {
   generation_id: string;
+  /** @minimum 0 */
+  revision?: number;
 };

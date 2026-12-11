@@ -38,14 +38,23 @@ export function PackCatalog({ data }: { data: WorkflowListResponse }) {
             <dl className="my-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
               <div><dt className="text-ink-muted">Engine</dt><dd className="metric">{workflow.engine}</dd></div>
               <div><dt className="text-ink-muted">Hooks</dt><dd className="metric">{workflow.hooks.join(' · ') || 'none'}</dd></div>
-              <div><dt className="text-ink-muted">Offline</dt><dd>{workflow.offline_ready ? '● Ready' : '✕ Missing assets'}</dd></div>
-              <div><dt className="text-ink-muted">Reference</dt><dd>{workflow.reference_ready ? '● Available' : '✕ Missing'}</dd></div>
+              <div><dt className="text-ink-muted">Offline</dt><dd><StatusPill status={workflow.offline_ready ? 'READY' : 'FAILED'} label={workflow.offline_ready ? 'Ready' : 'Missing assets'} /></dd></div>
+              <div><dt className="text-ink-muted">Reference</dt><dd><StatusPill status={workflow.reference_ready ? 'READY' : 'FAILED'} label={workflow.reference_ready ? 'Available' : 'Missing'} /></dd></div>
             </dl>
             {workflow.readiness_reasons && workflow.readiness_reasons.length > 0 && <p className="notice notice-warning">{workflow.readiness_reasons.join(' · ')}</p>}
             {workflow.draft && <p className="text-xs text-ink-muted">Server draft · <span className="metric">{workflow.draft.sample_count}</span> samples · updated {workflow.draft.updated_at}</p>}
             <div className="mt-3 flex flex-wrap justify-end gap-2">
-              <Button asChild size="sm"><Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}`}>Inspect Pack <ArrowRight aria-hidden="true" size={13} /></Link></Button>
-              <Button asChild variant="primary" size="sm" disabled={!workflow.ready}><Link aria-disabled={!workflow.ready} tabIndex={workflow.ready ? 0 : -1} to={workflow.ready ? `/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run` : '#'}><FilePenLine aria-hidden="true" size={13} />{workflow.draft ? 'Resume Draft' : 'New Run'}</Link></Button>
+              {workflow.ready ? (
+                <>
+                  <Button asChild size="sm"><Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}`}>Inspect Pack <ArrowRight aria-hidden="true" size={13} /></Link></Button>
+                  <Button asChild variant="primary" size="sm"><Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run`}><FilePenLine aria-hidden="true" size={13} />{workflow.draft ? 'Resume Draft' : 'New Run'}</Link></Button>
+                </>
+              ) : (
+                <>
+                  <Button asChild variant="primary" size="sm"><Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}`}>Inspect Readiness <ArrowRight aria-hidden="true" size={13} /></Link></Button>
+                  <Button variant="secondary" size="sm" disabled><FilePenLine aria-hidden="true" size={13} />{workflow.draft ? 'Resume Draft' : 'New Run'}</Button>
+                </>
+              )}
             </div>
           </article>
         ))}

@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Download, Upload } from 'lucide-react';
 import { ConfigEditor } from '../../features/authoring/config/ConfigEditor';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
-import { SampleTable } from '../../features/authoring/samples/SampleTable';
+import { SampleTable, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
 import { PairingReconciliation } from '../../features/authoring/pairing/PairingReconciliation';
 import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
@@ -24,6 +24,8 @@ export function NewRunPage() {
   const [step, setStep] = useState<Step>('config');
   const [tsv, setTsv] = useState('');
   const [importIssue, setImportIssue] = useState<string | null>(null);
+  const [focusTarget, setFocusTarget] = useState<SampleFocusTarget | null>(null);
+  const focusNonce = useRef(0);
   const configRef = useRef<HTMLDivElement>(null);
   const { setGrant } = useAgentContext();
 
@@ -57,8 +59,8 @@ export function NewRunPage() {
     if (sample) {
       const row = state.rows[Number(sample[1])];
       if (row) {
+        setFocusTarget({ row_id: row.row_id, column: sample[2], nonce: ++focusNonce.current });
         setStep('samples');
-        window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-cell="${CSS.escape(`${row.row_id}:${sample[2]}`)}"]`)?.focus(), 0);
       }
       return;
     }
@@ -79,7 +81,7 @@ export function NewRunPage() {
       {step === 'config' && <div ref={configRef}><ConfigEditor schema={schema.configSchema} value={state.config} onChange={(value) => workbench.replaceState({ ...state, config: value })} /></div>}
       {step === 'options' && <OptionsEditor schema={schema.optionSchema} value={state.options} onChange={(value) => workbench.replaceState({ ...state, options: value })} />}
       {step === 'samples' && <div className="space-y-3">
-        <SampleTable rows={state.rows} columns={schema.sampleColumns} onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })} onAdd={() => workbench.update({ type: 'add_rows', rows: [createEmptySampleRow(schema)] })} onRemove={(rowIds) => workbench.update({ type: 'remove_rows', row_ids: rowIds })} onFillDown={(rowIds, column, value) => { for (const rowId of rowIds) workbench.update({ type: 'set_cell', row_id: rowId, column, value }); }} />
+        <SampleTable rows={state.rows} columns={schema.sampleColumns} focusTarget={focusTarget} onFocusHandled={() => setFocusTarget(null)} onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })} onAdd={() => workbench.update({ type: 'add_rows', rows: [createEmptySampleRow(schema)] })} onRemove={(rowIds) => workbench.update({ type: 'remove_rows', row_ids: rowIds })} onFillDown={(rowIds, column, value) => { for (const rowId of rowIds) workbench.update({ type: 'set_cell', row_id: rowId, column, value }); }} />
         <section className="panel p-3"><label className="label" htmlFor="tsv-import">TSV paste / import · header required</label><textarea id="tsv-import" className="input min-h-28 font-mono text-xs" value={tsv} onChange={(event) => setTsv(event.target.value)} placeholder={'sample\tfastq_1\tlayout\tfastq_2\nS1\t…\tPE\t…'} /><div className="mt-2 flex items-center gap-2"><Button size="sm" disabled={!tsv} onClick={importTsv}><Upload aria-hidden="true" size={13} /> Validate & append TSV</Button><span className="text-xs text-ink-muted">Atomic parse: existing rows are untouched on any error.</span></div>{importIssue && <p role="alert" className="notice notice-error mt-2">{importIssue}</p>}</section>
         <PairingReconciliation workflowId={workflowId} draftId={draft.draft_id} revision={draft.revision} contractSha256={draft.contract_sha256} onApply={workbench.applyPairing} />
       </div>}

@@ -4,12 +4,20 @@
  * HelixWeave Workbench API
  * OpenAPI spec version: 1.0.0
  */
+import type { DraftSampleRow } from './draftSampleRow.ts';
 import type { IntakeCommand } from './intakeCommand.ts';
-import type { IntakeDraftWorkbenchV1 } from './intakeDraftWorkbenchV1.ts';
+import type { JsonObject } from './jsonObject.ts';
 
 export interface PutIntakeDraftRequestV1 {
+  draft_id: string;
+  /** @minimum 0 */
   base_revision: number;
   contract_sha256: string;
-  draft: IntakeDraftWorkbenchV1;
+  config: JsonObject;
+  options: JsonObject;
+  sample_rows: DraftSampleRow[];
+  yaml_text?: string;
+  /** @nullable */
+  reference_profile_revision_id?: string | null;
   commands?: IntakeCommand[];
 }

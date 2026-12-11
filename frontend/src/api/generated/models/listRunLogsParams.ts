@@ -12,7 +12,7 @@ export type ListRunLogsParams = {
   stream_name?: string;
   /**
    * @minimum 1
-   * @maximum 1000
+   * @maximum 200
    */
   limit?: number;
 };

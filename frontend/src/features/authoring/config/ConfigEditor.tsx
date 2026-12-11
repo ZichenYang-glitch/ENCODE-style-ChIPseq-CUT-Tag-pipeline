@@ -4,6 +4,7 @@ import CodeMirror from '@uiw/react-codemirror';
 import { yaml } from '@codemirror/lang-yaml';
 import { useMemo, useState } from 'react';
 import { Panel as ResizablePanel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
+import { useTheme } from '../../../app/theme';
 import { Panel, PanelHeader } from '../../../components/ui/panel';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
@@ -25,6 +26,7 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
 }
 
 export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; value: JsonObject; onChange: (value: JsonObject) => void }) {
+  const { theme } = useTheme();
   const [mode, setMode] = useState<'form' | 'yaml' | 'split'>('split');
   const [yamlText, setYamlText] = useState(() => stringifyConfigYaml(value));
   const [yamlError, setYamlError] = useState<string | null>(null);
@@ -74,6 +76,8 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
     <div>
       <CodeMirror
         aria-label="Config YAML editor"
+        className="overflow-hidden rounded-md border border-border-strong"
+        theme={theme === 'dark-room' ? 'dark' : 'light'}
         value={yamlText}
         extensions={[yaml()]}
         height="28rem"

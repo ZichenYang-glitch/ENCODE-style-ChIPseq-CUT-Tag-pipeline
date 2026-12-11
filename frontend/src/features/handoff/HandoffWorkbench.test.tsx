@@ -19,8 +19,8 @@ const run: RunRecord = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 const generations = [
-  { generation_id: 'gen-current', attempt_id: 'attempt-1', manifest_sha256: 'a'.repeat(64), current: true, state: 'published', retention_policy: 'standard' },
-  { generation_id: 'gen-old', attempt_id: 'attempt-0', manifest_sha256: 'b'.repeat(64), current: false, state: 'reclaimed', retention_policy: 'ephemeral' },
+  { generation_id: 'gen-current', attempt_id: 'attempt-1', manifest_sha256: 'a'.repeat(64), current: true, state: 'retained' as const, retention_policy: 'standard' as const },
+  { generation_id: 'gen-old', attempt_id: 'attempt-0', manifest_sha256: 'b'.repeat(64), current: false, state: 'deleted' as const, retention_policy: 'ephemeral' as const },
 ];
 
 describe('Generation pin and 410 tombstone', () => {
@@ -41,5 +41,40 @@ describe('Generation pin and 410 tombstone', () => {
     const currentCalls = runs.getRunGenerationHandoff.mock.calls.filter((call) => call[1] === 'gen-current').length;
     await waitFor(() => expect(runs.getRunGenerationHandoff).toHaveBeenCalledWith('run-1', 'gen-old', expect.anything()));
     expect(runs.getRunGenerationHandoff.mock.calls.filter((call) => call[1] === 'gen-current')).toHaveLength(currentCalls);
+  });
+
+  it('keeps focus in confirmation input across keystrokes and submits S2 DELETE envelope', async () => {
+    runs.listRunGenerations.mockResolvedValue({ run_id: 'run-1', current_generation_id: 'gen-current', generations });
+    runs.getRunGenerationHandoff.mockResolvedValue({ run_id: 'run-1', attempt_id: 'attempt-1', generation_id: 'gen-current', manifest_sha256: 'a'.repeat(64), bundle_json: '{}\n', bundle_json_sha256: '0'.repeat(64), consumers: [], issues: [] });
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [], next_cursor: null });
+    runs.listRunQcMetrics.mockResolvedValue({ generation_id: 'gen-current', metrics: [], matrix_columns: [], ready_handoff: true });
+    viewer.getRunBrowserSession.mockResolvedValue({ run_id: 'run-1', generation_id: 'gen-current', session_id: 'session', tracks: [] });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(<HandoffWorkbench run={run} />);
+      await user.click(await screen.findByRole('button', { name: 'Prune by role…' }));
+      const dialog = screen.getByRole('dialog', { name: 'Prune selected artifact roles' });
+      expect(dialog).toBeInTheDocument();
+      const input = screen.getByLabelText('Type exact generation ID to authorize');
+      await user.click(input);
+      await user.keyboard('gen-current');
+      expect(input).toHaveValue('gen-current');
+      expect(input).toHaveFocus();
+      await user.click(screen.getByRole('button', { name: 'Authorize role prune' }));
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+      const [url, init] = fetchSpy.mock.calls[0];
+      expect(url).toBe('/api/v1/runs/run-1/generations');
+      expect(init?.method).toBe('DELETE');
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        mode: 'artifacts',
+        generation_id: 'gen-current',
+        manifest_sha256: 'a'.repeat(64),
+        artifact_roles: ['intermediate_cache'],
+        expected_revision: 1,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

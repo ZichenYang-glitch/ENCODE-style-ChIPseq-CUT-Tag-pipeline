@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SampleTable } from './SampleTable';
@@ -20,6 +20,11 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(416);
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1_280);
+  HTMLElement.prototype.scrollTo = function (options?: ScrollToOptions | number, y?: number) {
+    const top = typeof options === 'number' ? (y ?? 0) : (options?.top ?? 0);
+    Object.defineProperty(this, 'scrollTop', { value: top, configurable: true, writable: true });
+    this.dispatchEvent(new Event('scroll'));
+  };
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -40,5 +45,21 @@ describe('virtual sample sheet', () => {
     const input = screen.getByLabelText('Sample S2 Sample');
     fireEvent.change(input, { target: { value: '002' } });
     expect(onEdit).toHaveBeenLastCalledWith({ row_id: 'row-2', column: 'sample', value: '002' });
+  });
+
+  it('moves cursor inside cell on ArrowLeft/Right until boundary, and focuses offscreen rows via focusTarget', async () => {
+    const { rerender } = render(<SampleTable rows={rows} columns={columns} onEdit={vi.fn()} onAdd={vi.fn()} onRemove={vi.fn()} onFillDown={vi.fn()} />);
+    const sampleCell = screen.getByLabelText('Sample S0 Sample') as HTMLInputElement;
+    const r2Cell = screen.getByLabelText('Sample S0 R2') as HTMLInputElement;
+    sampleCell.focus();
+    sampleCell.setSelectionRange(1, 1);
+    fireEvent.keyDown(sampleCell, { key: 'ArrowRight' });
+    expect(sampleCell).toHaveFocus();
+    sampleCell.setSelectionRange(2, 2);
+    fireEvent.keyDown(sampleCell, { key: 'ArrowRight' });
+    expect(r2Cell).toHaveFocus();
+
+    rerender(<SampleTable rows={rows} columns={columns} focusTarget={{ row_id: 'row-80', column: 'sample', nonce: 1 }} onEdit={vi.fn()} onAdd={vi.fn()} onRemove={vi.fn()} onFillDown={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText('Sample S80 Sample')).toHaveFocus());
   });
 });

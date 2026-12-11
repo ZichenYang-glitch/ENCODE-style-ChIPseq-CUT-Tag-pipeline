@@ -76,7 +76,7 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
     setPatch(null);
     setDiagnosisCard(null);
     setGuideCard(null);
-    const context = grant ? [{ description: `${grant.kind} metadata only · 0 FASTQ bytes · no credentials`, value: JSON.stringify(grant.kind === 'draft' ? { draft_id: grant.draft_id, revision: grant.revision, contract_sha256: grant.contract_sha256, selected_row_ids: grant.rows.slice(0, 96).map((row) => row.row_id) } : grant) }] : [];
+    const context = grant ? [{ description: grant.kind, value: JSON.stringify(grant.kind === 'draft' ? { draft_id: grant.draft_id, revision: grant.revision, contract_sha256: grant.contract_sha256, selected_row_ids: grant.rows.slice(0, 96).map((row) => row.row_id) } : grant) }] : [];
     const input: RunAgentInput = {
       threadId: crypto.randomUUID(), runId: crypto.randomUUID(), messages: [{ id: crypto.randomUUID(), role: 'user', content: prompt }],
       context, tools: [], forwardedProps: {}, state: {},

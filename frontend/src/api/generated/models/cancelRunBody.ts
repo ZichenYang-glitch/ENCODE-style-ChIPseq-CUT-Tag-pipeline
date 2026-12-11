@@ -6,6 +6,8 @@
  */
 
 export type CancelRunBody = {
+  /** @minimum 1 */
+  expected_run_revision: number;
   /** @maxLength 500 */
   reason?: string;
 };

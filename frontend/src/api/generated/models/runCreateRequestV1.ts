@@ -4,11 +4,9 @@
  * HelixWeave Workbench API
  * OpenAPI spec version: 1.0.0
  */
-import type { RunCreateRequestV1Tags } from './runCreateRequestV1Tags.ts';
 
 export interface RunCreateRequestV1 {
   snapshot_id: string;
   snapshot_sha256: string;
   create_key: string;
-  tags?: RunCreateRequestV1Tags;
 }

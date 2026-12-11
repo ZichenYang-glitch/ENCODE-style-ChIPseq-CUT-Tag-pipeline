@@ -7,9 +7,9 @@
 
 export interface CreateIntakeScanRequestV1 {
   root_id: string;
-  draft_id: string;
-  base_revision: number;
-  contract_sha256: string;
+  draft_id?: string;
+  base_revision?: number;
+  contract_sha256?: string;
   prefix?: string;
   cursor?: string;
 }

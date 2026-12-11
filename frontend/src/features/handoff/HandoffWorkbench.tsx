@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, ExternalLink, Trash2 } from 'lucide-react';
 import { downloadRunArtifact, getRunGenerationHandoff, listRunArtifacts, listRunGenerations, listRunQcMetrics } from '../../api/generated/runs/runs';
 import { getRunBrowserSession, readRunBrowserTrackBytes } from '../../api/generated/viewer/viewer';
@@ -66,23 +66,47 @@ export function HandoffWorkbench({ run }: { run: RunRecord }) {
     for (const metric of bundle.data?.qc.metrics ?? []) groups[metric.membership] += 1;
     return groups;
   }, [bundle.data]);
+  const queryClient = useQueryClient();
   const gone = bundle.error instanceof ApiError && bundle.error.status === 410;
+  const parsedRoles = useMemo(() => roles.split(',').map((role) => role.trim()).filter(Boolean), [roles]);
   const submitLifecycle = async () => {
     if (!generation || confirmation !== generation.generation_id) return;
+    const isDelete = lifecycle === 'delete';
+    if (!isDelete && parsedRoles.length === 0) return;
     setLifecyclePending(true);
     setLifecycleMessage(null);
     try {
-      const isDelete = lifecycle === 'delete';
-      const response = await fetch(`/api/v1/runs/${encodeURIComponent(run.run_id)}/generations/${encodeURIComponent(generation.generation_id)}`, {
-        method: isDelete ? 'DELETE' : 'POST',
+      const response = await fetch(`/api/v1/runs/${encodeURIComponent(run.run_id)}/generations`, {
+        method: 'DELETE',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', ...csrfHeader() },
-        body: JSON.stringify(isDelete ? { action: 'delete', authorization: 'EXPLICIT_GENERATION_DELETE', confirmation } : { action: 'prune', roles: roles.split(',').map((role) => role.trim()).filter(Boolean), confirmation }),
+        body: JSON.stringify(
+          isDelete
+            ? {
+              mode: 'generation',
+              generation_id: generation.generation_id,
+              manifest_sha256: generation.manifest_sha256,
+              expected_revision: run.revision,
+              operation_key: crypto.randomUUID(),
+            }
+            : {
+              mode: 'artifacts',
+              generation_id: generation.generation_id,
+              manifest_sha256: generation.manifest_sha256,
+              artifact_roles: parsedRoles,
+              expected_revision: run.revision,
+              operation_key: crypto.randomUUID(),
+            },
+        ),
       });
       if (!response.ok) throw new Error(`${response.status} lifecycle rejection`);
       setLifecycleMessage(isDelete ? 'Explicit deletion accepted; audit/tombstone is authoritative.' : 'Role pruning accepted; immutable pruned tombstone recorded without rewriting the old manifest.');
       setLifecycle(null);
       setConfirmation('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['generations', run.run_id] }),
+        queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }),
+      ]);
     } catch (error) {
       setLifecycleMessage(error instanceof Error ? error.message : 'Lifecycle request failed.');
     } finally {
@@ -105,7 +129,7 @@ export function HandoffWorkbench({ run }: { run: RunRecord }) {
         <Panel><PanelHeader title="Bundle consumers · argv array, not shell text" /><div className="grid gap-2 p-3 md:grid-cols-2">{bundle.data.handoff.consumers.map((consumer) => <article className="rounded-md border border-border-hairline p-3" key={consumer.consumer_id}><h3 className="mt-0 text-sm">{consumer.display_name}</h3><p className="font-mono text-xs text-ink-muted">{consumer.consumer_id}</p><ol className="code-box mb-0 list-inside list-decimal">{consumer.argv.map((arg, index) => <li key={`${index}-${arg}`}>{arg}</li>)}</ol></article>)}</div></Panel>
       </>}
       {lifecycleMessage && <p role="status" className="notice">{lifecycleMessage}</p>}
-      <Dialog open={lifecycle !== null} onOpenChange={(open) => { if (!open) setLifecycle(null); }}><DialogContent><DialogTitle>{lifecycle === 'delete' ? 'Explicit generation deletion (Plan A)' : 'Prune selected artifact roles'}</DialogTitle><DialogDescription className="mt-2 text-sm text-ink-muted">{lifecycle === 'delete' ? 'Automatic cleanup never authorizes this action. CURRENT and Run deletion require explicit human authorization, pins/drain proof and audit.' : 'Pruning records an immutable pruned tombstone and never silently rewrites the old manifest.'}</DialogDescription>{lifecycle === 'prune' && <div className="mt-3"><label className="label" htmlFor="prune-roles">Comma-separated approved roles</label><input id="prune-roles" className="input font-mono" value={roles} onChange={(event) => setRoles(event.target.value)} /></div>}<div className="mt-3"><label className="label" htmlFor="generation-confirmation">Type exact generation ID to authorize</label><input id="generation-confirmation" className="input font-mono" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={generation?.generation_id} /></div><div className="mt-4 flex justify-end gap-2"><Button onClick={() => setLifecycle(null)}>Cancel</Button><Button variant="danger" disabled={confirmation !== generation?.generation_id || lifecyclePending} onClick={() => void submitLifecycle()}>{lifecycle === 'delete' ? 'Authorize exact delete' : 'Authorize role prune'}</Button></div></DialogContent></Dialog>
+      <Dialog open={lifecycle !== null} onOpenChange={(open) => { if (!open) setLifecycle(null); }}><DialogContent><DialogTitle>{lifecycle === 'delete' ? 'Explicit generation deletion (Plan A)' : 'Prune selected artifact roles'}</DialogTitle><DialogDescription className="mt-2 text-sm text-ink-muted">{lifecycle === 'delete' ? 'Automatic cleanup never authorizes this action. CURRENT and Run deletion require explicit human authorization, pins/drain proof and audit.' : 'Pruning records an immutable pruned tombstone and never silently rewrites the old manifest.'}</DialogDescription>{lifecycle === 'prune' && <div className="mt-3"><label className="label" htmlFor="prune-roles">Comma-separated approved roles</label><input id="prune-roles" className="input font-mono" value={roles} onChange={(event) => setRoles(event.target.value)} /></div>}<div className="mt-3"><label className="label" htmlFor="generation-confirmation">Type exact generation ID to authorize</label><input id="generation-confirmation" className="input font-mono" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={generation?.generation_id} /></div><div className="mt-4 flex justify-end gap-2"><Button onClick={() => setLifecycle(null)}>Cancel</Button><Button variant="danger" disabled={confirmation !== generation?.generation_id || (lifecycle === 'prune' && parsedRoles.length === 0) || lifecyclePending} onClick={() => void submitLifecycle()}>{lifecycle === 'delete' ? 'Authorize exact delete' : 'Authorize role prune'}</Button></div></DialogContent></Dialog>
     </div>
   );
 }

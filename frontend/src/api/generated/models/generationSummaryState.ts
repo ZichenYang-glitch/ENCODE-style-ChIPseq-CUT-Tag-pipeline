@@ -9,7 +9,10 @@ export type GenerationSummaryState = typeof GenerationSummaryState[keyof typeof 
 
 
 export const GenerationSummaryState = {
-  published: 'published',
-  pruned: 'pruned',
-  reclaimed: 'reclaimed',
+  publishing: 'publishing',
+  retained: 'retained',
+  pruning: 'pruning',
+  retiring: 'retiring',
+  deleting: 'deleting',
+  deleted: 'deleted',
 } as const;

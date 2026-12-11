@@ -9,13 +9,18 @@ export type RunRecordState = typeof RunRecordState[keyof typeof RunRecordState];
 
 
 export const RunRecordState = {
-  draft: 'draft',
+  created: 'created',
+  validating: 'validating',
   planned: 'planned',
+  queued: 'queued',
   running: 'running',
+  cancelling: 'cancelling',
+  reconciling: 'reconciling',
+  verifying: 'verifying',
+  verification_failed: 'verification_failed',
   publishing: 'publishing',
   retryable: 'retryable',
   succeeded: 'succeeded',
   failed: 'failed',
-  reconciling: 'reconciling',
   cancelled: 'cancelled',
 } as const;

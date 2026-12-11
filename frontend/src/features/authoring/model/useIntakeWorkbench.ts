@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { createRun, getIntakeDraft, getWorkflowSchema, putIntakeDraft, validateWorkflow } from '../../../api/generated/workflows/workflows';
-import type { IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, Issue, ValidationResponseV1, ValidationRequestV1 } from '../../../api/generated/models';
+import type { IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, IntakePatchV1 as ApiIntakePatchV1, Issue, PutIntakeDraftRequestV1, ValidationRequestV1, ValidationResponseV1 } from '../../../api/generated/models';
 import { ApiError } from '../../../api/fetcher';
 import { buildDraftReview } from '../../../contracts/draft';
 import { createDefaultObject, readWorkbenchSchema, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
@@ -78,37 +78,26 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [saveState]);
 
   const replaceState = useCallback((next: IntakeState) => {
+    if (saveState === 'conflict') return;
     stateRef.current = next;
     editVersion.current += 1;
     stateVersion.current = editVersion.current;
     setState(next);
     setSaveState('dirty');
     setValidation(null);
-  }, []);
+  }, [saveState]);
 
-  const saveNow = useCallback(async (requested?: IntakeState, commands: IntakeCommand[] = []) => {
-    const currentDraft = draftRef.current;
-    const next = requested ?? stateRef.current;
-    if (!currentDraft) throw new Error('Draft is not loaded.');
-    const requestVersion = requested ? ++editVersion.current : editVersion.current;
+  const submitDraftPut = useCallback(async (
+    body: PutIntakeDraftRequestV1 | ApiIntakePatchV1,
+    requestVersion: number,
+    forceInstall: boolean,
+  ) => {
     setSaveState('saving');
     try {
-      const response = await putIntakeDraft(workflowId, {
-        base_revision: currentDraft.revision,
-        contract_sha256: currentDraft.contract_sha256,
-        draft: {
-          ...currentDraft,
-          config: next.config,
-          options: next.options,
-          sample_rows: next.rows,
-          pairing_confirmation: next.pairing_confirmation,
-          yaml_text: stringifyConfigYaml(next.config),
-        },
-        ...(commands.length > 0 ? { commands: commands as unknown as ApiIntakeCommand[] } : {}),
-      });
+      const response = await putIntakeDraft(workflowId, body);
       draftRef.current = response;
       setDraft(response);
-      if (stateVersion.current === requestVersion || requested) {
+      if (stateVersion.current === requestVersion || forceInstall) {
         const installed: IntakeState = {
           config: response.config,
           options: response.options,
@@ -118,6 +107,7 @@ export function useIntakeWorkbench(workflowId: string) {
         stateRef.current = installed;
         setState(installed);
         stateVersion.current = editVersion.current;
+        setValidation(null);
         setSaveState('saved');
       } else {
         setSaveState('dirty');
@@ -130,6 +120,24 @@ export function useIntakeWorkbench(workflowId: string) {
       throw error;
     }
   }, [workflowId, queryClient]);
+
+  const saveNow = useCallback(async (requested?: IntakeState, commands: IntakeCommand[] = []) => {
+    const currentDraft = draftRef.current;
+    const next = requested ?? stateRef.current;
+    if (!currentDraft) throw new Error('Draft is not loaded.');
+    const requestVersion = requested ? ++editVersion.current : editVersion.current;
+    return submitDraftPut({
+      draft_id: currentDraft.draft_id,
+      base_revision: currentDraft.revision,
+      contract_sha256: currentDraft.contract_sha256,
+      config: next.config,
+      options: next.options,
+      sample_rows: next.rows,
+      yaml_text: stringifyConfigYaml(next.config),
+      reference_profile_revision_id: currentDraft.reference_profile_revision_id,
+      ...(commands.length > 0 ? { commands: commands as unknown as ApiIntakeCommand[] } : {}),
+    }, requestVersion, Boolean(requested));
+  }, [submitDraftPut]);
 
   useEffect(() => {
     if (!initialized || saveState !== 'dirty') return;
@@ -199,8 +207,8 @@ export function useIntakeWorkbench(workflowId: string) {
         !normalizeSampleRows(next.rows, schema.sampleColumns, schema.limits.max_sample_cell_length).ok) {
       throw new Error('Agent patch failed the Ajv2020 shadow validation; zero draft writes were made.');
     }
-    await saveNow(next, checked.value.commands);
-  }, [schema, saveNow]);
+    await submitDraftPut(checked.value as unknown as ApiIntakePatchV1, ++editVersion.current, true);
+  }, [schema, submitDraftPut]);
 
   const applyPairing = useCallback(async (proposal: { proposal_id: string; proposal_digest: string }) => {
     await saveNow(stateRef.current, [{ type: 'apply_pairing', pairing_proposal_id: proposal.proposal_id, proposal_digest: proposal.proposal_digest }]);

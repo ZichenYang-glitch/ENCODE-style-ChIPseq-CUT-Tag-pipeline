@@ -6,7 +6,7 @@ import { renderWithProviders } from '../../test/test-utils';
 import { EvidenceWorkbench } from './EvidenceWorkbench';
 
 const api = vi.hoisted(() => ({
-  getRun: vi.fn(), getRunTaskEvidence: vi.fn(), startRun: vi.fn(), cancelRun: vi.fn(), listRunLogs: vi.fn(),
+  getRun: vi.fn(), getRunTaskEvidence: vi.fn(), startRun: vi.fn(), cancelRun: vi.fn(), triggerPreflight: vi.fn(), listRunLogs: vi.fn(),
 }));
 vi.mock('../../api/generated/runs/runs', () => api);
 
@@ -31,14 +31,31 @@ describe('TaskEvidence two-click diagnosis', () => {
     api.listRunLogs.mockResolvedValue({ chunks: [{ cursor: '1', text: 'exit=137\n' }], next_cursor: null, complete: true });
     const user = userEvent.setup();
     renderWithProviders(<EvidenceWorkbench initialRun={run} />);
-    const cell = await screen.findByRole('button', { name: '□ UNASSIGNED FQC FAILED' });
+    const cell = await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' });
+    expect(screen.getByRole('button', { name: 'Unassigned' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Explicit filtered' })).toHaveAttribute('aria-pressed', 'false');
     await user.click(cell);
     expect(screen.getByText('UNASSIGNED · null (not guessed)')).toBeInTheDocument();
     expect(screen.getByText('137')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '.command.err · Open Full Log' }));
     expect(await screen.findByLabelText('Full task log')).toHaveTextContent('exit=137');
+    expect(api.listRunLogs).toHaveBeenCalledWith('run-1', expect.objectContaining({ limit: 200 }));
     await user.click(screen.getByRole('button', { name: 'Close log' }));
     await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-1');
     await waitFor(() => expect(screen.queryByText('UNASSIGNED · null (not guessed)')).not.toBeInTheDocument());
+  });
+
+  it('triggers preflight on created state and sends expected_run_revision on cancel', async () => {
+    const createdRun: RunRecord = { ...run, state: 'created', revision: 4, active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
+    api.getRun.mockResolvedValue({ run: createdRun });
+    api.triggerPreflight.mockResolvedValue({ run: { ...createdRun, state: 'planned', revision: 5 } });
+    api.cancelRun.mockResolvedValue({ run: { ...createdRun, state: 'cancelled', revision: 5 } });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={createdRun} />);
+    await user.click(await screen.findByRole('button', { name: 'Run Preflight' }));
+    expect(api.triggerPreflight).toHaveBeenCalledWith('run-1', { expected_run_revision: 4 });
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm cancellation' }));
+    expect(api.cancelRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ expected_run_revision: 4 }));
   });
 });
