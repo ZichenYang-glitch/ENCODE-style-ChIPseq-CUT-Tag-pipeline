@@ -80,8 +80,8 @@ func TestPinnedHTTP(t *testing.T) {
 		t.Fatal(e)
 	}
 	expired := bundle.Retention{Policy: bundle.Ephemeral, Expires: time.Now().Add(-time.Hour)}
-	load := func() (bundle.State, error) {
-		return bundle.State{Run: expired, Current: "g2", Generations: map[string]bundle.Retention{"g1": expired, "g2": expired}, Terminal: true, Drained: true, Idle: true}, nil
+	load := func(check bundle.CheckHead) (bundle.State, error) {
+		return bundle.State{Run: expired, Current: "g2", Generations: map[string]bundle.Retention{"g1": expired, "g2": expired}, Terminal: true, Drained: true, Idle: true}, check("g2")
 	}
 	for _, tc := range []struct {
 		ranges, ifRange string

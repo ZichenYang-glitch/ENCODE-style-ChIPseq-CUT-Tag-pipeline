@@ -16,6 +16,7 @@ import (
 
 type Retention = bundle.Retention
 type LifecycleState = bundle.State
+type CheckHead = bundle.CheckHead
 
 var ErrSelection = errors.New("artifact selection contains ineligible targets")
 
@@ -58,8 +59,8 @@ func (c Cleanup) Hash() string { raw, _ := json.Marshal(c); return pack.Digest(r
 type LifecycleStore interface {
 	CleanupAccess(context.Context, *Principal, Cleanup) (bool, error)
 	ClaimedIDs(context.Context, Cleanup) ([]string, error)
-	BeginCleanup(context.Context, *Principal, Cleanup) (LifecycleState, bool, error)
-	ContinueCleanup(context.Context, Cleanup) (LifecycleState, bool, error)
+	BeginCleanup(context.Context, *Principal, Cleanup, CheckHead) (LifecycleState, bool, error)
+	ContinueCleanup(context.Context, Cleanup, CheckHead) (LifecycleState, bool, error)
 	EndCleanup(context.Context, Cleanup) error
 }
 type WorkPurge func(string, bundle.LoadState) error
@@ -74,18 +75,22 @@ func Collect(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 	if complete, e := db.CleanupAccess(ctx, p, c); complete || e != nil {
 		return e
 	}
-	return perform(ctx, db, store, purge, del, heavy, false, c, func(c Cleanup) (LifecycleState, bool, error) { return db.BeginCleanup(ctx, p, c) })
+	return perform(ctx, db, store, purge, del, heavy, false, c, func(c Cleanup, check CheckHead) (LifecycleState, bool, error) {
+		return db.BeginCleanup(ctx, p, c, check)
+	})
 }
 func ResumeCleanup(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, c Cleanup) error {
 	if !c.Valid() {
 		return fs.ErrPermission
 	}
-	return perform(ctx, db, store, purge, del, nil, true, c, func(c Cleanup) (LifecycleState, bool, error) { return db.ContinueCleanup(ctx, c) })
+	return perform(ctx, db, store, purge, del, nil, true, c, func(c Cleanup, check CheckHead) (LifecycleState, bool, error) {
+		return db.ContinueCleanup(ctx, c, check)
+	})
 }
-func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, heavy []string, recovering bool, c Cleanup, claim func(Cleanup) (LifecycleState, bool, error)) error {
+func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, heavy []string, recovering bool, c Cleanup, claim func(Cleanup, CheckHead) (LifecycleState, bool, error)) error {
 	done := errors.New("operation already complete")
-	load := func() (bundle.State, error) {
-		st, complete, e := claim(c)
+	load := func(check CheckHead) (bundle.State, error) {
+		st, complete, e := claim(c, check)
 		if e == nil && complete {
 			e = done
 		}
@@ -115,15 +120,15 @@ func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 		if replay {
 			ids, roles = claimed, nil
 		}
-		e = store.PruneSelection(c.Generation, c.Digest, roles, ids, heavy, c.Manual, replay, func(targets []bundle.PruneTarget) (bundle.State, error) {
+		e = store.PruneSelection(c.Generation, c.Digest, roles, ids, heavy, c.Manual, replay, func(targets []bundle.PruneTarget, check CheckHead) (bundle.State, error) {
 			c.Targets = targets
-			return load()
+			return load(check)
 		})
 		if errors.Is(e, fs.ErrNotExist) && !replay {
 			return ErrSelection
 		}
 	}
-	if errors.Is(e, bundle.ErrManifestChanged) || errors.Is(e, syscall.EWOULDBLOCK) {
+	if errors.Is(e, bundle.ErrHeadMismatch) || errors.Is(e, bundle.ErrManifestChanged) || errors.Is(e, syscall.EWOULDBLOCK) {
 		return ErrConflict
 	}
 	if errors.Is(e, done) {

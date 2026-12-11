@@ -33,14 +33,14 @@ func retention(name string, expires sql.NullString) (r run.Retention, err error)
 	}
 	return
 }
-func (s *Store) BeginCleanup(ctx context.Context, p *run.Principal, c run.Cleanup) (st run.LifecycleState, complete bool, err error) {
-	return s.beginCleanup(ctx, p, c, false)
+func (s *Store) BeginCleanup(ctx context.Context, p *run.Principal, c run.Cleanup, check run.CheckHead) (st run.LifecycleState, complete bool, err error) {
+	return s.beginCleanup(ctx, p, c, check, false)
 }
-func (s *Store) ContinueCleanup(ctx context.Context, c run.Cleanup) (run.LifecycleState, bool, error) {
-	return s.beginCleanup(ctx, nil, c, true)
+func (s *Store) ContinueCleanup(ctx context.Context, c run.Cleanup, check run.CheckHead) (run.LifecycleState, bool, error) {
+	return s.beginCleanup(ctx, nil, c, check, true)
 }
-func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanup, recovering bool) (st run.LifecycleState, complete bool, err error) {
-	if !c.Valid() || !recovering && c.Manual != (p != nil) {
+func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanup, check run.CheckHead, recovering bool) (st run.LifecycleState, complete bool, err error) {
+	if check == nil || !c.Valid() || !recovering && c.Manual != (p != nil) {
 		return st, false, run.ErrDenied
 	}
 	var absent bool
@@ -151,6 +151,9 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 		}
 		if absent && (a.AttemptNo != 1 || a.HandleJson.Valid || a.ExitCode.Valid) {
 			return errors.New("executed attempt has no work cache or retirement receipt")
+		}
+		if e := check(st.Current); e != nil {
+			return e
 		}
 		if !replay {
 			data, e := json.Marshal(c)
@@ -331,10 +334,14 @@ func (s *Store) PinGeneration(ctx context.Context, p run.Principal, v run.Pin) e
 	})
 }
 func (s *Store) ReleasePin(ctx context.Context, id, holder string) error {
-	return s.write(ctx, func(q *Queries) error {
+	err := s.write(ctx, func(q *Queries) error {
 		_, e := q.db.ExecContext(ctx, "DELETE FROM generation_pins WHERE pin_id=? AND holder_ref=?", id, holder)
 		return e
 	})
+	if err != nil && holder == s.readerHolder {
+		s.closedReaders.Store(id, struct{}{})
+	}
+	return err
 }
 
 func (s *Store) Cleanups(ctx context.Context) ([]run.Cleanup, error) {
@@ -361,7 +368,18 @@ func (s *Store) Cleanups(ctx context.Context) ([]run.Cleanup, error) {
 // Due returns bounded candidates. Collect repeats every eligibility check when
 // it claims the physical target. Expired sessions never release an in-flight reader.
 func (s *Store) Due(ctx context.Context) (items []run.Cleanup, err error) {
+	// Only closed streams enter this set. Keep their IDs queued until COMMIT.
+	var closed []string
+	s.closedReaders.Range(func(key, _ any) bool {
+		closed = append(closed, key.(string))
+		return true
+	})
 	err = s.write(ctx, func(q *Queries) error {
+		for _, id := range closed {
+			if _, e := q.db.ExecContext(ctx, "DELETE FROM generation_pins WHERE kind='reader' AND holder_ref=? AND pin_id=?", s.readerHolder, id); e != nil {
+				return e
+			}
+		}
 		at := str(stamp(time.Now()))
 		if _, e := q.db.ExecContext(ctx, "DELETE FROM generation_pins WHERE kind='session' AND expires_at<=?", at); e != nil {
 			return e
@@ -382,6 +400,11 @@ func (s *Store) Due(ctx context.Context) (items []run.Cleanup, err error) {
 		}
 		return nil
 	})
+	if err == nil {
+		for _, id := range closed {
+			s.closedReaders.Delete(id)
+		}
+	}
 	return
 }
 

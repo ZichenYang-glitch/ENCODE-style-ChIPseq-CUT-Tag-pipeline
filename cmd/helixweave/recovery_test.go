@@ -65,8 +65,8 @@ type cleanupDisconnect struct {
 	loseCommit bool
 }
 
-func (s cleanupDisconnect) BeginCleanup(ctx context.Context, p *lifecycle.Principal, c lifecycle.Cleanup) (lifecycle.LifecycleState, bool, error) {
-	state, done, err := s.Store.BeginCleanup(ctx, p, c)
+func (s cleanupDisconnect) BeginCleanup(ctx context.Context, p *lifecycle.Principal, c lifecycle.Cleanup, check lifecycle.CheckHead) (lifecycle.LifecycleState, bool, error) {
+	state, done, err := s.Store.BeginCleanup(ctx, p, c, check)
 	if err == nil {
 		s.cancel()
 	}

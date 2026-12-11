@@ -37,6 +37,7 @@ type Store struct {
 	CacheAbsent     func(run, operation string) (bool, error)
 	ProjectDraft    func(workflow, contract string, payload []byte) ([]byte, error)
 	readerHolder    string
+	closedReaders   sync.Map // per-response pin IDs whose release needs a retry
 	reader          *sql.DB
 	db              *sql.DB
 	writer          *sql.Conn

@@ -207,6 +207,7 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Disposition", "attachment")
+			w.Header().Set("ETag", strconv.Quote(expected.SHA256))
 			http.ServeContent(w, r, art, time.Time{}, f)
 			return nil, nil
 		}

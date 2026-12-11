@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +19,34 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/ZichenYang-glitch/helixweave/internal/sqlite"
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
 )
+
+// Start a real competing write transaction after the response has been served.
+type busyRelease struct {
+	*sqlite.Store
+	runID      string
+	releaseErr error
+}
+
+func (b *busyRelease) ReleasePin(ctx context.Context, id, holder string) error {
+	locked, finished := make(chan struct{}), make(chan error, 1)
+	go func() {
+		finished <- b.Edit(context.Background(), b.runID, nil, func(lifecycle.Tx, lifecycle.State) error {
+			close(locked)
+			<-ctx.Done()
+			return nil
+		})
+	}()
+	select {
+	case <-locked:
+		b.releaseErr = b.Store.ReleasePin(ctx, id, holder)
+		return errors.Join(b.releaseErr, <-finished)
+	case err := <-finished:
+		return err
+	}
+}
 
 func TestGenerationTransport(t *testing.T) {
 	f := setupControl(t)
@@ -61,12 +89,15 @@ func TestGenerationTransport(t *testing.T) {
 	}
 	h, e := httpapi.New(c)
 	requireOK(t, e)
-	request := func(method, path, body, rangeHeader string) *httptest.ResponseRecorder {
+	request := func(method, path, body, rangeHeader string, ifRange ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, c.Origin+"/api/v1/runs/"+f.runID+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Authorization", "Bearer "+token.Value)
 		if rangeHeader != "" {
 			r.Header.Set("Range", rangeHeader)
+		}
+		if len(ifRange) > 0 {
+			r.Header.Set("If-Range", ifRange[0])
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -87,10 +118,79 @@ func TestGenerationTransport(t *testing.T) {
 	if w.Code != 200 || handoff.SHA != pack.Digest([]byte(handoff.Text)) || handoff.Manifest != pub.Digest {
 		t.Fatal(w.Code, handoff)
 	}
-	w = request("GET", "/artifacts/counts/download?generation_id=g1", "", "bytes=0-3")
-	if w.Code != 206 || w.Body.String() != "frag" {
-		t.Fatal(w.Code, w.Body.String())
-	}
+	const download = "/artifacts/counts/download?generation_id=g1"
+	t.Run("artifact range validator", func(t *testing.T) {
+		full := request("GET", download, "", "")
+		etag := strconv.Quote(pack.Digest(full.Body.Bytes()))
+		if full.Code != 200 || full.Header().Get("ETag") != etag {
+			t.Fatalf("full response %d, ETag %q, want %q", full.Code, full.Header().Get("ETag"), etag)
+		}
+		for _, validator := range []string{"", etag} {
+			got := request("GET", download, "", "bytes=0-3", validator)
+			if got.Code != 206 || got.Body.String() != "frag" || got.Header().Get("ETag") != etag || got.Header().Get("Content-Range") != fmt.Sprintf("bytes 0-3/%d", full.Body.Len()) {
+				t.Fatalf("range %d %q %v", got.Code, got.Body.String(), got.Header())
+			}
+		}
+		got := request("GET", download, "", "bytes=0-3", `"stale"`)
+		if got.Code != 200 || got.Body.String() != full.Body.String() || got.Header().Get("ETag") != etag {
+			t.Fatalf("stale validator %d %q", got.Code, got.Body.String())
+		}
+	})
+	t.Run("head mismatch leaves no cleanup intent", func(t *testing.T) {
+		root := f.roots[safefs.Bundle]
+		current := "runs/" + f.runID + "/CURRENT"
+		requireOK(t, root.Rename(current, current+".saved"))
+		defer func() { requireOK(t, root.Rename(current+".saved", current)) }()
+		revision := f.state(t).Revision
+		sql := fixtureSQL(t, f)
+		for _, head := range []string{"missing", "different"} {
+			if head == "different" {
+				requireOK(t, root.Write(current, strings.NewReader("g2\n"), false))
+				defer func() { requireOK(t, root.Remove(current, false)) }()
+			}
+			for _, selector := range []string{`"mode":"generation"`, `"mode":"artifacts","artifact_ids":["counts"]`} {
+				body := fmt.Sprintf(`{%s,"operation_key":"head-check","generation_id":"g1","manifest_sha256":"%s","expected_revision":%d}`, selector, pub.Digest, revision)
+				got := request("DELETE", "/generations", body, "")
+				if got.Code != 409 || !strings.Contains(got.Body.String(), "REVISION_CONFLICT") {
+					t.Fatalf("%s CURRENT, %s: %d %s", head, selector, got.Code, got.Body.String())
+				}
+				if f.state(t).Revision != revision || sql.count("SELECT count(*) FROM run_generations WHERE run_id=? AND generation='g1' AND state='retained'", f.runID) != 1 || sql.count("SELECT count(*) FROM security_audit_events WHERE run_id=? AND kind='lifecycle_intent'", f.runID) != 0 {
+					t.Fatalf("%s CURRENT, %s changed lifecycle state", head, selector)
+				}
+			}
+		}
+	})
+	t.Run("retry closed reader after write timeout", func(t *testing.T) {
+		live := lifecycle.Pin{Run: f.runID, Generation: "g1", ID: "other-live-reader", Holder: f.db.ReaderHolder(), Kind: "reader"}
+		requireOK(t, f.db.PinGeneration(ctx, f.p, live))
+		defer func() { requireOK(t, f.db.ReleasePin(ctx, live.ID, live.Holder)) }()
+		blocked := &busyRelease{Store: f.db, runID: f.runID}
+		config := c
+		config.Store = blocked
+		handler, err := httpapi.New(config)
+		requireOK(t, err)
+		r := httptest.NewRequest("GET", c.Origin+"/api/v1/runs/"+f.runID+download, nil)
+		r.Header.Set("Authorization", "Bearer "+token.Value)
+		r.Header.Set("Range", "bytes=0-3")
+		got := httptest.NewRecorder()
+		handler.ServeHTTP(got, r)
+		if got.Code != 206 || got.Body.String() != "frag" || !errors.Is(blocked.releaseErr, context.DeadlineExceeded) {
+			t.Fatalf("range %d %q, release %v", got.Code, got.Body.String(), blocked.releaseErr)
+		}
+		sql := fixtureSQL(t, f)
+		closedCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err = f.db.Due(closedCtx); err == nil || sql.count("SELECT count(*) FROM generation_pins WHERE kind='reader'") != 2 {
+			t.Fatalf("failed sweep: %v", err)
+		}
+		for range 2 {
+			_, err = f.db.Due(ctx)
+			requireOK(t, err)
+			if sql.count("SELECT count(*) FROM generation_pins WHERE kind='reader'") != 1 || sql.count("SELECT count(*) FROM generation_pins WHERE pin_id=?", live.ID) != 1 {
+				t.Fatal("sweep must retain exactly the live reader")
+			}
+		}
+	})
 	t.Run("slow range holds generation", func(t *testing.T) {
 		r := httptest.NewRequest("GET", c.Origin+"/api/v1/runs/"+f.runID+"/artifacts/counts/download?generation_id=g1", nil)
 		r.Header.Set("Authorization", "Bearer "+token.Value)
@@ -186,7 +286,12 @@ func TestGenerationTransport(t *testing.T) {
 	}
 	rev = f.state(t).Revision
 	op := lifecycle.Cleanup{Run: f.runID, Mode: "run", Operation: "delete-run", Manual: true, Revision: rev}
-	_, _, e = f.db.BeginCleanup(ctx, &f.p, op)
+	_, _, e = f.db.BeginCleanup(ctx, &f.p, op, func(projected string) error {
+		if projected != pub.ID {
+			return bundle.ErrHeadMismatch
+		}
+		return nil
+	})
 	requireOK(t, e)
 	if w = request("GET", "", "", ""); w.Code != 410 || !strings.Contains(w.Body.String(), "RUN_DELETED") {
 		t.Fatal("deleting", w.Code, w.Body.String())

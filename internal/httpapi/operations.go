@@ -261,6 +261,7 @@ func (s *server) pin(ctx context.Context, p run.Principal, id, g, artifact strin
 	return func() {
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
+		// The controller retries failed releases during its next sweep.
 		_ = s.Store.ReleasePin(c, pin.ID, pin.Holder)
 	}, nil
 }

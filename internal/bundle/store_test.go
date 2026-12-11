@@ -44,7 +44,7 @@ func newFixture(t *testing.T) *fixture {
 	expired := Retention{Ephemeral, time.Now().Add(-time.Hour)}
 	return &fixture{s, State{Run: expired, Generations: map[string]Retention{"g1": expired, "g2": expired}, Idle: true, Drained: true, Terminal: true, CacheDue: true}, roots[safefs.Work], physical}
 }
-func (f *fixture) load() (State, error) { return f.state, nil }
+func (f *fixture) load(check CheckHead) (State, error) { return f.state, check(f.state.Current) }
 func sources(t *testing.T, g string) map[string]Source {
 	t.Helper()
 	m := map[string]Source{}
@@ -443,7 +443,7 @@ func TestPruneExactIDs(t *testing.T) {
 	f := newFixture(t)
 	f.publish(t, "g1")
 	claims := 0
-	load := func() (State, error) { claims++; return f.load() }
+	load := func(check CheckHead) (State, error) { claims++; return f.load(check) }
 	for _, bad := range []struct{ ids, heavy []string }{{[]string{"alignment", "unknown"}, []string{"bam"}}, {[]string{"alignment"}, []string{"other"}}} {
 		if err := f.PruneArtifacts("g1", "", nil, bad.ids, bad.heavy, true, load); err == nil || claims != 0 {
 			t.Fatal("invalid selection reached claim", err, claims)

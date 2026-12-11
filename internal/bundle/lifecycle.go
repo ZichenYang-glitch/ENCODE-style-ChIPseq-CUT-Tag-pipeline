@@ -41,32 +41,47 @@ type State struct {
 	Current string
 }
 
-// LoadState is called under the physical lock. The control layer owns ACL,
-// policy revisions and the transaction excluding conflicting transitions.
-type LoadState func() (State, error)
+var ErrHeadMismatch = errors.New("projected generation differs from disk CURRENT")
+
+// CheckHead compares the SQL projection with CURRENT captured under publish.lock.
+// A missing head is valid during replay after a tombstoned deletion.
+type CheckHead func(projected string) error
+
+// LoadState must call check inside the claim transaction before writing an intent.
+type LoadState func(check CheckHead) (State, error)
 
 func (s *Store) state(load LoadState) (State, error) {
 	if load == nil {
 		return State{}, fs.ErrInvalid
 	}
-	state, err := load()
-	if err != nil {
-		return state, err
-	}
 	current, err := s.current()
 	if err != nil {
-		return state, err
+		return State{}, err
 	}
-	if current == "" && identifier.MatchString(state.Current) {
-		var gone *ErrArtifactGone
-		if errors.As(s.checkGone(state.Current), &gone) {
-			current = state.Current
+	check := func(projected string) error {
+		if projected == current {
+			return nil
 		}
+		if current == "" && identifier.MatchString(projected) {
+			var gone *ErrArtifactGone
+			err := s.checkGone(projected)
+			if errors.As(err, &gone) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return ErrHeadMismatch
 	}
-	if current != state.Current || !state.Idle || !state.Drained || !state.Run.valid() {
-		return state, errors.New("lifecycle preconditions unsatisfied")
+	state, err := load(check)
+	if err == nil {
+		err = check(state.Current)
 	}
-	return state, nil
+	if err == nil && (!state.Idle || !state.Drained || !state.Run.valid()) {
+		err = errors.New("lifecycle preconditions unsatisfied")
+	}
+	return state, err
 }
 func (st State) authorize(g string, human bool, now time.Time) error {
 	generation := st.Generations[g]
@@ -150,12 +165,12 @@ func (s *Store) PruneArtifacts(g, expectedDigest string, roles, ids, heavyRoles 
 	if load == nil {
 		return fs.ErrInvalid
 	}
-	return s.PruneSelection(g, expectedDigest, roles, ids, heavyRoles, human, false, func([]PruneTarget) (State, error) { return load() })
+	return s.PruneSelection(g, expectedDigest, roles, ids, heavyRoles, human, false, func(_ []PruneTarget, check CheckHead) (State, error) { return load(check) })
 }
 
 // PruneSelection hands the sealed identity of every target to the transaction.
 // Recovery uses only IDs read from that operation's committed claims.
-func (s *Store) PruneSelection(g, expectedDigest string, roles, ids, heavyRoles []string, human, recovering bool, claim func([]PruneTarget) (State, error)) error {
+func (s *Store) PruneSelection(g, expectedDigest string, roles, ids, heavyRoles []string, human, recovering bool, claim func([]PruneTarget, CheckHead) (State, error)) error {
 	if claim == nil {
 		return fs.ErrInvalid
 	}
@@ -264,7 +279,7 @@ func (s *Store) PruneSelection(g, expectedDigest string, roles, ids, heavyRoles 
 	if len(pending) != 0 {
 		return fs.ErrNotExist
 	}
-	st, err := s.state(func() (State, error) { return claim(targets) })
+	st, err := s.state(func(check CheckHead) (State, error) { return claim(targets, check) })
 	if err != nil {
 		return err
 	}
@@ -344,6 +359,11 @@ func (s *Store) PurgeWork(work *safefs.Root, operation string, load LoadState) e
 	if !s.validWork(work) || !identifier.MatchString(operation) {
 		return fs.ErrInvalid
 	}
+	guard, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = guard.Close() }()
 	lock, err := s.db.Lock(s.control+"/work.lock", false, true)
 	if err != nil {
 		return err
