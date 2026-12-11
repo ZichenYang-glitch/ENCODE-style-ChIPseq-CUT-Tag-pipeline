@@ -108,3 +108,59 @@ func TestClockCodec(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedSchedulerReadOnly(t *testing.T) {
+	ctx := t.Context()
+	dir, e := os.Open(t.TempDir())
+	must(t, e)
+	defer func() { _ = dir.Close() }()
+	s, e := Open(ctx, dir)
+	must(t, e)
+	defer func() { _ = s.Close() }()
+	now := time.Now()
+	must(t, s.PutUser(ctx, "owner", "owner", "hash", "user"))
+	cred, e := auth.NewSession("owner", now, now.Add(time.Hour))
+	must(t, e)
+	must(t, s.PutSession(ctx, cred.Record))
+	p := run.Principal{User: "owner", Session: cred.Record.SessionID, Scopes: 7}
+	hash := strings.Repeat("3", 64)
+	v := DraftInput{Workflow: "wf", Contract: hash, Payload: []byte("{}")}
+	draft, e := s.SaveDraft(ctx, p, v)
+	must(t, e)
+	v.Revision = draft.Revision
+	snap, e := s.IssueSnapshot(ctx, p, v, []byte("[]"), now.Add(time.Minute))
+	must(t, e)
+	r, e := s.CreateRun(ctx, p, "create", snap.SnapshotID)
+	must(t, e)
+	svc := run.Service{Store: s}
+	must(t, svc.Preflight(ctx, p, r.RunID, 1, "validating"))
+	must(t, svc.Preflight(ctx, p, r.RunID, 2, "planned"))
+	i, e := svc.Reserve(ctx, p, run.Start{Run: r.RunID, Revision: 3, Key: "one", Mode: "local", Isolation: "subreaper_pgid", Endpoint: "site", Envelope: hash, Profile: hash, Engine: "snakemake", Version: "8.30.0"})
+	must(t, e)
+	for _, tc := range []struct{ scheduler, native string }{{"pbs", "123[7].server"}, {"slurm", "123_7.batch"}} {
+		must(t, s.write(ctx, func(q *Queries) error {
+			if _, e := q.db.ExecContext(ctx, "UPDATE run_attempts SET executor_mode='scheduler-native',engine_executor=?,scheduler_kind=?,cluster='station' WHERE attempt_id=?", tc.scheduler, tc.scheduler, i.Attempt); e != nil {
+				return e
+			}
+			_, e := q.db.ExecContext(ctx, `INSERT INTO attempt_jobs(ref_id,attempt_id,submission_key,role,ownership,scheduler,cluster_or_server,native_id) VALUES(?,?,?,'task','owned',?,'station',?)`, tc.scheduler, i.Attempt, tc.scheduler, tc.scheduler, tc.native)
+			return e
+		}))
+		ev, e := s.Execution(ctx, p, r.RunID, i.Attempt)
+		must(t, e)
+		found := false
+		for _, j := range ev.Jobs {
+			if j.Scheduler == tc.scheduler && j.NativeID != nil && *j.NativeID == tc.native && j.ExitCode == nil {
+				found = true
+			}
+		}
+		if ev.Mode != "scheduler-native" || !found || ev.InventoryComplete {
+			t.Fatal(ev)
+		}
+		if e = svc.Reconcile(ctx, r.RunID); !errors.Is(e, run.ErrDenied) {
+			t.Fatal(e)
+		}
+		if e = svc.Cancel(ctx, p, r.RunID, 4, "stop"); !errors.Is(e, run.ErrDenied) {
+			t.Fatal(e)
+		}
+	}
+}
