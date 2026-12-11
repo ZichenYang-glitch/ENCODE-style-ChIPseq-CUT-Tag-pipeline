@@ -1,0 +1,37 @@
+api_version: helixweave.io/v1
+id: sample-count
+version: "1.0.0"
+name: Sample fragment count
+qualification_tier: qualified
+upstream:
+  name: sample-count-fixture
+  release: "1.0.0"
+  revision: b6fcab3af55fa0ef29b079a26be773aadcb50a10abd96be99e5f24d9ab2acc04
+  license: MIT
+engine:
+  driver: custom
+  entrypoint: upstream/count.py
+  runtime_profile: local-fixture
+  resume_capability: none
+  samplesheet:
+    format: tsv
+    upstream_schema: upstream/sample.json
+    expose_columns: [sample, fragments]
+    path_columns: []
+schema:
+  upstream_params: upstream/params.json
+  sections: []
+  locked_params: {unit: fragments}
+reference: null
+outputs:
+  required_anchors: [counts.tsv]
+  artifacts:
+    - {role: counts, glob: counts.tsv, scope: run, cardinality: one, format_profile: counts-v1}
+qc:
+  dictionary: dictionary.json
+  sources: [{role: counts, reader: tsv, selector: counts}]
+hooks:
+  validate: {interpreter: python, entry: hooks/oneshot.py}
+  plan: {interpreter: python, entry: hooks/oneshot.py}
+  extract: {interpreter: python, entry: hooks/oneshot.py}
+  qc: {interpreter: python, entry: hooks/oneshot.py}

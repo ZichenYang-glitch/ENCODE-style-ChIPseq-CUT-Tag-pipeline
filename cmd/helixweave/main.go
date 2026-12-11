@@ -18,6 +18,7 @@ import (
 
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
+	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"golang.org/x/sys/unix"
@@ -26,6 +27,10 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "__hook_collect":
+			os.Exit(hook.Collect(os.Args[2:]))
+		case "__hook_filter":
+			os.Exit(hook.FilterExec(os.Args[2:]))
 		case "__shim":
 			os.Exit(proctree.Shim(os.Args[2:]))
 		case "__probe":
@@ -73,6 +78,8 @@ func command(args []string) (any, error) {
 			}
 		}
 		return map[string]string{"version": version, "revision": revision, "go": runtime.Version()}, nil
+	case len(args) > 0 && args[0] == "pack":
+		return packCommand(args[1:])
 	case len(args) > 0 && args[0] == "doctor":
 		return doctor(args[1:])
 	case len(args) == 3 && args[0] == "bundle" && args[1] == "verify":
@@ -91,7 +98,7 @@ func command(args []string) (any, error) {
 		}
 		return result, nil
 	default:
-		return nil, errors.New("usage: helixweave version | doctor | bundle verify <generation-dir> [--json]")
+		return nil, errors.New("usage: helixweave version | doctor | pack compile/conformance <dir> | bundle verify <generation-dir> [--json]")
 	}
 }
 

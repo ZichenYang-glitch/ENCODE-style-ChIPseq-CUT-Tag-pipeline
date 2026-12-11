@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "api_version",
+    "id",
+    "version",
+    "name",
+    "qualification_tier",
+    "upstream",
+    "engine",
+    "schema",
+    "reference",
+    "outputs",
+    "qc"
+  ],
+  "properties": {
+    "api_version": {
+      "const": "helixweave.io/v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "qualification_tier": {
+      "enum": [
+        "standard",
+        "qualified"
+      ]
+    },
+    "upstream": {
+      "type": "object",
+      "required": [
+        "name",
+        "release",
+        "revision",
+        "license"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "release": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "engine": {
+      "type": "object",
+      "required": [
+        "driver",
+        "entrypoint",
+        "runtime_profile",
+        "resume_capability",
+        "samplesheet"
+      ],
+      "properties": {
+        "driver": {
+          "enum": [
+            "nextflow",
+            "snakemake",
+            "custom"
+          ]
+        },
+        "entrypoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runtime_profile": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "resume_capability": {
+          "enum": [
+            "none",
+            "nextflow",
+            "snakemake"
+          ]
+        },
+        "samplesheet": {
+          "type": "object",
+          "required": [
+            "format",
+            "upstream_schema",
+            "expose_columns",
+            "path_columns"
+          ],
+          "properties": {
+            "format": {
+              "enum": [
+                "csv",
+                "tsv"
+              ]
+            },
+            "upstream_schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expose_columns": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "path_columns": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "schema": {
+      "type": "object",
+      "required": [
+        "upstream_params",
+        "sections",
+        "locked_params"
+      ],
+      "properties": {
+        "upstream_params": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "expose"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expose": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "minItems": 0,
+                "uniqueItems": true
+              },
+              "defaults": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "additionalProperties": {}
+              },
+              "overrides": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "locked_params": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false
+    },
+    "reference": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "contract",
+            "bind_params"
+          ],
+          "properties": {
+            "contract": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+            },
+            "bind_params": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outputs": {
+      "type": "object",
+      "required": [
+        "required_anchors",
+        "artifacts"
+      ],
+      "properties": {
+        "required_anchors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "role",
+              "glob",
+              "scope",
+              "cardinality",
+              "format_profile"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "glob": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scope": {
+                "enum": [
+                  "run",
+                  "sample",
+                  "experiment"
+                ]
+              },
+              "cardinality": {
+                "enum": [
+                  "one",
+                  "optional",
+                  "many"
+                ]
+              },
+              "format_profile": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "qc": {
+      "type": "object",
+      "required": [
+        "dictionary",
+        "sources"
+      ],
+      "properties": {
+        "dictionary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "role",
+              "reader",
+              "selector"
+            ],
+            "properties": {
+              "role": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "reader": {
+                "enum": [
+                  "tsv",
+                  "multiqc"
+                ]
+              },
+              "selector": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "hooks": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "validate",
+          "plan",
+          "extract",
+          "qc"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "interpreter",
+          "entry"
+        ],
+        "properties": {
+          "interpreter": {
+            "enum": [
+              "python",
+              "r",
+              "sh"
+            ]
+          },
+          "entry": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

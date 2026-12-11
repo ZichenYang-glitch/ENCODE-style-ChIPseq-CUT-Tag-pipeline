@@ -1,0 +1,130 @@
+[
+  {
+    "case_id": "two-samples",
+    "inputs": {
+      "config": {},
+      "options": {},
+      "samples": [
+        {
+          "sample": "A",
+          "fragments": 8
+        },
+        {
+          "sample": "B",
+          "fragments": 9
+        }
+      ]
+    },
+    "expected": "pass",
+    "engine": {
+      "output": "counts.tsv",
+      "role": "counts",
+      "artifact_id": "counts1",
+      "golden": "counts.tsv"
+    },
+    "results": {
+      "validate": {},
+      "plan": {
+        "command": {
+          "argv": [
+            "python3",
+            "upstream/count.py"
+          ],
+          "cwd": "work",
+          "env": {}
+        },
+        "writes": [
+          {
+            "path": "plan/samples.tsv",
+            "sha256": "b963de19c81babb87f74a97c06b266c8eaea8bb7a6e576eded6930cf8e62e1fa"
+          }
+        ],
+        "expected_outputs": [
+          "counts.tsv"
+        ]
+      },
+      "extract": {
+        "artifacts": [
+          {
+            "output_type": "counts",
+            "relative_path": "results/counts.tsv",
+            "mime_type": "text/tab-separated-values"
+          }
+        ]
+      },
+      "qc": {
+        "metrics": [
+          {
+            "name": "fragments",
+            "display_name": "Fragments",
+            "value": "17",
+            "unit": "count",
+            "scope": "run",
+            "source_artifact_id": "counts1"
+          }
+        ]
+      }
+    },
+    "plan_files": {
+      "samplesheet": "plan/samples.tsv"
+    }
+  },
+  {
+    "case_id": "locked-unit",
+    "inputs": {
+      "config": {
+        "unit": "rpm"
+      },
+      "options": {},
+      "samples": [
+        {
+          "sample": "A",
+          "fragments": 8
+        },
+        {
+          "sample": "B",
+          "fragments": 9
+        }
+      ]
+    },
+    "expected": "schema-reject"
+  },
+  {
+    "case_id": "duplicate-label",
+    "inputs": {
+      "config": {},
+      "options": {},
+      "samples": [
+        {
+          "sample": "A",
+          "fragments": 8
+        },
+        {
+          "sample": "A",
+          "fragments": 8
+        }
+      ]
+    },
+    "expected": "schema-reject"
+  },
+  {
+    "case_id": "empty-measurement",
+    "expected": "hook-reject",
+    "issue_code": "EMPTY_MEASUREMENT",
+    "inputs": {
+      "config": {},
+      "options": {},
+      "samples": [
+        {
+          "sample": "A",
+          "fragments": 0
+        }
+      ]
+    }
+  },
+  {
+    "case_id": "no-browser-tracks",
+    "inventory": "track-inventory.json",
+    "generation": "g1"
+  }
+]

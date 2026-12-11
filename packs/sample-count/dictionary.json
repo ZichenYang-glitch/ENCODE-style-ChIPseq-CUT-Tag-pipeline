@@ -1,0 +1,18 @@
+{
+  "version": "1.0",
+  "formats": {
+    "counts-v1": {
+      "media_type": "text/tab-separated-values", "encoding": "identity",
+      "entity_level": "run", "unit": "count", "scaling": "none",
+      "reader": "tsv", "visibility": "public",
+      "columns": [{"name": "fragments", "type": "integer", "unit": "count"}]
+    }
+  },
+  "metrics": {
+    "fragments": {
+      "source_role": "counts", "selector": "counts", "owner_column": null,
+      "value_column": "fragments", "quantity": "fragments", "unit": "count",
+      "scope": "run", "denominator": null, "missing_policy": "required"
+    }
+  }
+}
