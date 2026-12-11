@@ -8,10 +8,57 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/gowebpki/jcs"
 )
+
+// CacheAbsent is sampled by the GC claim while PurgeWork owns work.lock.
+// A prior retirement must replay its own inode-bound receipt; an allocated
+// cache which disappeared otherwise is an error, even before the input seal.
+func (d *Local) CacheAbsent(run, operation string) (bool, error) {
+	if !ID.MatchString(run) || !ID.MatchString(operation) {
+		return false, fs.ErrInvalid
+	}
+	dir, err := d.Work.Directory("runs/" + run + "/cache")
+	if err == nil {
+		return false, dir.Close()
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	control := "locks/" + run + "/"
+	for _, name := range []string{"work-" + operation + ".target", "cache-created", "cache.json"} {
+		f, err := d.DB.Read(control + name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if err = f.Close(); err != nil {
+			return false, err
+		}
+		if name == "work-"+operation+".target" {
+			return false, nil
+		}
+		return false, errors.New("allocated work cache is missing")
+	}
+	return true, nil
+}
+
+func (d *Local) createCache(i LaunchIntent, base string) error {
+	if err := d.Work.EnsureDir(base); err != nil {
+		return err
+	}
+	control := "locks/" + i.Run
+	err := d.DB.Write(control+"/cache-created", strings.NewReader(i.Run), false)
+	if errors.Is(err, fs.ErrExist) {
+		return d.DB.SyncDirectory(control)
+	}
+	return err
+}
 
 type fileStamp struct {
 	Size, Modified int64

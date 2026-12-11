@@ -62,6 +62,8 @@ func recoverControl(ctx context.Context, store *sqlite.Store, roots map[safefs.R
 	driver := &runner.Local{Site: site, Work: roots[safefs.Work], DB: roots[safefs.Database]}
 	svc := lifecycle.Service{Store: store, Driver: driver}
 	driver.Permit = svc.CheckPermit
+	driver.CheckMaterialize = svc.CheckMaterialize
+	store.CacheAbsent = driver.CacheAbsent
 	disk := lifecycle.Disk{Work: driver.Work, Control: driver.DB, Results: roots[safefs.Bundle], Verify: verifyAt}
 	if e = svc.Recover(ctx, func(ctx context.Context, id string) error {
 		p, e := store.Pending(ctx, id)

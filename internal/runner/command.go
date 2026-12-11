@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,11 +27,25 @@ var imageID = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
 // Materialize installs admitted input bytes exactly once. Resume reopens every
 // input and validates its bytes without touching file mtimes.
 func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
-	if !d.admissible(i) {
+	if !d.admissible(i) || d.CheckMaterialize == nil {
 		return fs.ErrPermission
+	}
+	if err := d.DB.EnsureDir("locks/" + i.Run); err != nil {
+		return err
+	}
+	lock, err := d.DB.Lock("locks/"+i.Run+"/work.lock", false, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := d.CheckMaterialize(context.Background(), i); err != nil {
+		return err
 	}
 	base := "runs/" + i.Run + "/cache"
 	if i.Parent == "" {
+		if err := d.createCache(i, base); err != nil {
+			return err
+		}
 		for _, p := range []string{"config", "launch", "work/tmp", "out", "home", "nxf-home", "tmp", "nfmeta"} {
 			if err := d.Work.EnsureDir(base + "/" + p); err != nil {
 				return err
@@ -192,15 +207,61 @@ func (d *Local) containerID(ctx context.Context, h Handle) (string, error) {
 	}
 	return fields[0], nil
 }
-func (d *Local) containerStopped(h Handle) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+
+// confirmDocker combines a local tree receipt with terminal inventory for
+// the scoped container. Never promote a failed or unflushed invocation to success.
+func (d *Local) confirmDocker(ctx context.Context, h Handle, r *Reconciliation) string {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	id, e := d.containerID(ctx, h)
-	if e != nil {
-		return false
+	id, err := d.containerID(ctx, h)
+	if err != nil {
+		return ""
 	}
-	state, e := docker(ctx, "inspect", "--format", "{{.State.Status}}", id)
-	return e == nil && state == "exited"
+	state, err := docker(ctx, "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", id)
+	fields := strings.Fields(state)
+	if err != nil || len(fields) != 2 || fields[0] != "exited" {
+		return ""
+	}
+	code, err := strconv.Atoi(fields[1])
+	if err != nil || code < 0 {
+		return ""
+	}
+	if r.Exit != nil && *r.Exit != code {
+		r.Exit, r.Status = nil, "unknown"
+	}
+	r.Drained, r.InventoryComplete = true, true
+	r.ObservedAt = time.Now().UTC()
+	return id
+}
+
+func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliation) (Reconciliation, error) {
+	raw, err := pack.Read(d.DB, area(h)+"/docker-local-exit", 8192)
+	if errors.Is(err, fs.ErrNotExist) {
+		return prior, nil
+	}
+	var local Reconciliation
+	if err != nil || json.Unmarshal(raw, &local) != nil || local.Scope != h.Scope {
+		return prior, ErrUnknown
+	}
+	id := d.confirmDocker(ctx, h, &local)
+	if id == "" {
+		return prior, nil
+	}
+	raw, err = json.Marshal(local)
+	if err != nil {
+		return prior, err
+	}
+	if err = d.DB.Write(area(h)+"/exit", bytes.NewReader(raw), true); err != nil {
+		return prior, err
+	}
+	removeContainer(id)
+	return local, nil
+}
+
+func removeContainer(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	_, _ = docker(ctx, "rm", id)
 }
 func (d *Local) stopContainer(ctx context.Context, h Handle) error {
 	id, e := d.containerID(ctx, h)

@@ -149,6 +149,9 @@ func (s Service) Preflight(ctx context.Context, p Principal, id string, revision
 func (s Service) claim(ctx context.Context, i runner.LaunchIntent, worker string, until time.Time, permit bool) error {
 	return s.Store.Edit(ctx, i.Run, nil, func(tx Tx, r State) error {
 		a := &r.Attempt
+		if a.Intent.Mode != "local" {
+			return ErrDenied
+		}
 		now := time.Now()
 		if r.Active != i.Attempt || a.Intent != i || a.Phase != "reserved" || r.Phase != "queued" || !r.CancelAt.IsZero() || !runner.ID.MatchString(worker) {
 			return ErrConflict
@@ -373,9 +376,16 @@ func (s Service) Recover(ctx context.Context, resumePublish func(context.Context
 type Intent = runner.LaunchIntent
 type Handle = runner.Handle
 
+// CheckMaterialize runs while the caller owns work.lock, before any cache writes.
+func (s Service) CheckMaterialize(ctx context.Context, i Intent) error {
+	return s.checkActive(ctx, i, "reserved")
+}
 func (s Service) CheckPermit(ctx context.Context, i Intent) error {
+	return s.checkActive(ctx, i, "launching")
+}
+func (s Service) checkActive(ctx context.Context, i Intent, phase string) error {
 	return s.Store.Edit(ctx, i.Run, nil, func(_ Tx, r State) error {
-		if r.Active != i.Attempt || r.Attempt.Intent != i || r.Attempt.Phase != "launching" || !r.CancelAt.IsZero() || r.Cache != "held" {
+		if i.Mode != "local" || r.Active != i.Attempt || r.Epoch != i.Epoch || r.Attempt.Intent != i || r.Attempt.Phase != phase || !r.CancelAt.IsZero() || r.Cache != "held" {
 			return ErrDenied
 		}
 		return nil

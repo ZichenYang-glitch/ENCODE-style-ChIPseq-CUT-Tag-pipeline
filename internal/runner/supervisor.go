@@ -113,14 +113,6 @@ func Supervise() int {
 	flushed := errors.Join(os.Stdout.Sync(), os.Stderr.Sync()) == nil
 	drained := report.State == "drained" && !report.Residual
 	d := Local{}
-	if job.Runtime == "docker" {
-		if ctx.Err() != nil {
-			timeout, stop := context.WithTimeout(context.Background(), 12*time.Second)
-			_ = d.stopContainer(timeout, job.Handle)
-			stop()
-		}
-		drained = drained && d.containerStopped(job.Handle)
-	}
 	r := Reconciliation{Scope: job.Handle.Scope, ObservedAt: time.Now().UTC(), Observation: Observation{Status: "unknown", Isolation: report.Level}, InventoryComplete: drained, Drained: drained}
 	if drained && flushed && report.ExitCode >= 0 {
 		r.Status = "exited"
@@ -133,20 +125,31 @@ func Supervise() int {
 			}
 		}
 	}
-	// A durable drain receipt authorizes immediate resume or work GC. Release
-	// the inherited open-file-description lock before making that receipt visible.
-	if e := unix.Flock(4, unix.LOCK_UN); e != nil {
-		return 1
-	}
-	if record("exit", r) != nil {
-		return 1
-	}
-	if drained && job.Runtime == "docker" {
-		timeout, stop := context.WithTimeout(context.Background(), 12*time.Second)
-		if id, e := d.containerID(timeout, job.Handle); e == nil {
-			_, _ = docker(timeout, "rm", id)
+	var container string
+	if job.Runtime == "docker" && drained {
+		// Keep local accounting across a daemon outage or a supervisor restart.
+		// Only a fresh terminal observation can complete the container inventory.
+		r.InventoryComplete, r.Drained = false, false
+		if record("docker-local-exit", r) != nil {
+			return 1
 		}
+	}
+	if job.Runtime == "docker" && ctx.Err() != nil {
+		timeout, stop := context.WithTimeout(context.Background(), 12*time.Second)
+		_ = d.stopContainer(timeout, job.Handle)
 		stop()
+	}
+	if job.Runtime == "docker" && drained {
+		container = d.confirmDocker(context.Background(), job.Handle, &r)
+		if container == "" {
+			r.Status, r.Exit = "unknown", nil
+		}
+	}
+	if unix.Flock(4, unix.LOCK_UN) != nil || record("exit", r) != nil {
+		return 1
+	}
+	if container != "" {
+		removeContainer(container)
 	}
 	return 0
 }

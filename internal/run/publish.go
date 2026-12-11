@@ -3,6 +3,7 @@ package run
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -187,6 +188,22 @@ func (d Disk) inspect(v Volume, dir string, p Publication) (Generation, error) {
 func (d Disk) install(p Publication, dir string) error {
 	v := d.Results
 	stage := "runs/" + p.Run + "/.staging/" + p.ID
+	if err := v.EnsureDir(path.Dir(dir)); err != nil {
+		return err
+	}
+	// A complete stage can be installed directly. Move a partial copy aside
+	// as a unit so that files outside the manifest never enter the generation.
+	if existing, err := v.Directory(stage); err == nil {
+		_ = existing.Close()
+		if _, err = d.inspect(v, stage, p); err == nil {
+			return v.Rename(stage, dir)
+		}
+		if err = v.Rename(stage, path.Dir(stage)+"/.incomplete-"+rand.Text()); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	src := frozen(p)
 	raw, e := bytesAt(d.Work, src+"/manifest.json", 32<<20)
 	if e != nil {
@@ -195,9 +212,6 @@ func (d Disk) install(p Publication, dir string) error {
 	var m bundle.Manifest
 	if pack.Digest(raw) != p.Digest || json.Unmarshal(raw, &m) != nil {
 		return ErrConflict
-	}
-	if e = v.EnsureDir(path.Dir(dir)); e != nil {
-		return e
 	}
 	for name := range m.Files {
 		if !pack.ReferencePath(name) || name == "manifest.json" {

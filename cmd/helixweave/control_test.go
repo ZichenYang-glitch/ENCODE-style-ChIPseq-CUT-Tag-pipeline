@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,6 +94,8 @@ func setupControl(t *testing.T) *controlFixture {
 	driver := &runner.Local{DB: roots[safefs.Database], Work: roots[safefs.Work], Site: site}
 	svc := lifecycle.Service{Store: db, Driver: driver, CacheTTL: time.Millisecond}
 	driver.Permit = svc.CheckPermit
+	driver.CheckMaterialize = svc.CheckMaterialize
+	db.CacheAbsent = driver.CacheAbsent
 	hooks, e := fixtureSite(ast)
 	requireOK(t, e)
 	prepared, e := svc.PlanSnapshot(ctx, db, p, r.RunID, r.Revision, ast, hooks, hook.Call{Argv: []string{"python3", ast.Entrypoint()}, PlanFiles: pack.PlanFiles{SampleSheet: "plan/samples.tsv"}})
@@ -154,6 +158,19 @@ func (f *controlFixture) freeze(t *testing.T, i runner.LaunchIntent) lifecycle.P
 	return p
 }
 
+type partialStage struct{ lifecycle.Volume }
+
+func (v partialStage) Write(name string, data io.Reader, replace bool) error {
+	if strings.Contains(name, "/.staging/") {
+		// The copy died after its temporary file reached disk.
+		if err := v.Volume.Write(path.Dir(name)+"/.tmp-partial", strings.NewReader("partial"), false); err != nil {
+			return err
+		}
+		return io.ErrUnexpectedEOF
+	}
+	return v.Volume.Write(name, data, replace)
+}
+
 type failPointer struct{ lifecycle.Volume }
 
 func (v failPointer) SyncDirectory(name string) error {
@@ -168,7 +185,11 @@ func TestPublicationRecoveryAndCleanup(t *testing.T) {
 	i := f.execute(t)
 	p := f.freeze(t, i)
 	disk := f.disk
-	disk.Results = failPointer{disk.Results}
+	disk.Results = partialStage{f.disk.Results}
+	if e := f.svc.Publish(ctx, disk, p); !errors.Is(e, io.ErrUnexpectedEOF) {
+		t.Fatalf("interrupt first staging write: %v", e)
+	}
+	disk.Results = failPointer{f.disk.Results}
 	if e := f.svc.Publish(ctx, disk, p); e == nil {
 		t.Fatal("expected interruption")
 	}
@@ -220,6 +241,60 @@ func TestPublicationRecoveryAndCleanup(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestWorkGCBeforeLaunch(t *testing.T) {
+	for _, condition := range []string{"never-created", "materialized", "missing-after-materialization"} {
+		t.Run(condition, func(t *testing.T) {
+			f := setupControl(t)
+			ctx := t.Context()
+			f.svc.CacheTTL = time.Nanosecond
+			i, err := f.svc.Reserve(ctx, f.p, f.plan)
+			requireOK(t, err)
+			cache := "runs/" + i.Run + "/cache"
+			if condition != "never-created" {
+				requireOK(t, f.driver.Materialize(i, f.files))
+			}
+			if condition == "missing-after-materialization" {
+				requireOK(t, f.driver.Work.Rename(cache, cache+"-saved"))
+			}
+			requireOK(t, f.svc.Cancel(ctx, f.p, i.Run, f.state(t).Revision, "stop"))
+			items, err := f.db.Due(ctx)
+			requireOK(t, err)
+			if len(items) != 1 {
+				t.Fatal(items)
+			}
+			b, err := bundle.New(f.driver.DB, f.roots[safefs.Bundle], i.Run)
+			requireOK(t, err)
+			purge := func(id string, load bundle.LoadState) error { return b.PurgeWork(f.driver.Work, id, load) }
+			err = lifecycle.Collect(ctx, f.db, b, purge, nil, nil, nil, items[0])
+			if condition == "missing-after-materialization" {
+				if err == nil || f.state(t).Cache != "ready" {
+					t.Fatalf("claimed missing cache: %v", err)
+				}
+			} else {
+				requireOK(t, err)
+				requireOK(t, lifecycle.ResumeCleanup(ctx, f.db, b, purge, nil, items[0]))
+				if f.state(t).Cache != "purged" {
+					t.Fatal(f.state(t))
+				}
+				if err := f.driver.Materialize(i, f.files); !errors.Is(err, lifecycle.ErrDenied) {
+					t.Fatal(err)
+				}
+				if dir, err := f.driver.Work.Directory(cache); !errors.Is(err, os.ErrNotExist) {
+					if dir != nil {
+						_ = dir.Close()
+					}
+					t.Fatalf("cache recreated: %v", err)
+				}
+			}
+			pending, err := f.db.Cleanups(ctx)
+			requireOK(t, err)
+			if len(pending) != 0 {
+				t.Fatal(pending)
+			}
+		})
+	}
+}
+
 func TestControlRejectsStaleAndRemote(t *testing.T) {
 	f := setupControl(t)
 	ctx := t.Context()
@@ -323,6 +398,8 @@ sys.exit(0 if "--rerun-incomplete" in sys.argv else 7)
 	f.db = db
 	f.svc.Store = db
 	f.driver.Permit = f.svc.CheckPermit
+	f.driver.CheckMaterialize = f.svc.CheckMaterialize
+	db.CacheAbsent = f.driver.CacheAbsent
 	v := f.plan
 	v.Key = "resume"
 	v.Parent = first.Attempt

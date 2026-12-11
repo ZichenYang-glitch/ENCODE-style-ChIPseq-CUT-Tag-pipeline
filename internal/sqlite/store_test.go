@@ -156,6 +156,20 @@ func TestReservedSchedulerReadOnly(t *testing.T) {
 		if ev.Mode != "scheduler-native" || !found || ev.InventoryComplete {
 			t.Fatal(ev)
 		}
+		imported := i
+		imported.Mode = ev.Mode
+		if e = svc.ClaimAttempt(ctx, imported, "worker", now.Add(time.Hour)); !errors.Is(e, run.ErrDenied) {
+			t.Fatal(e)
+		}
+		if e = svc.Launch(ctx, imported, "worker"); !errors.Is(e, run.ErrDenied) {
+			t.Fatal(e)
+		}
+		must(t, s.Edit(ctx, r.RunID, nil, func(_ run.Tx, state run.State) error {
+			if state.Revision != 4 || state.Attempt.Worker != "" || !state.Attempt.Permitted.IsZero() {
+				t.Fatal(state)
+			}
+			return nil
+		}))
 		if e = svc.Reconcile(ctx, r.RunID); !errors.Is(e, run.ErrDenied) {
 			t.Fatal(e)
 		}

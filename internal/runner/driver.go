@@ -18,6 +18,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 var ID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$`)
@@ -73,9 +74,10 @@ type Site struct {
 	Config                                                      proctree.Config
 }
 type Local struct {
-	DB, Work *safefs.Root
-	Site     Site
-	Permit   func(context.Context, LaunchIntent) error
+	DB, Work         *safefs.Root
+	Site             Site
+	CheckMaterialize func(context.Context, LaunchIntent) error
+	Permit           func(context.Context, LaunchIntent) error
 }
 
 func (d *Local) Capabilities() Capabilities { return Capabilities{"local", d.Site.Runtime} }
@@ -108,9 +110,7 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 	submitted := false
 	defer func() {
 		if !submitted {
-			r := Reconciliation{Scope: h.Scope, ObservedAt: time.Now().UTC(), Observation: Observation{Status: "not_submitted"}, InventoryComplete: true, Drained: true}
-			b, _ := json.Marshal(r)
-			_ = d.DB.Write(area(h)+"/exit", bytes.NewReader(b), false)
+			_, _ = d.closeUnsubmitted(h, lock)
 		}
 	}()
 	if d.Permit == nil {
@@ -247,28 +247,35 @@ func (d *Local) Cancel(_ context.Context, h Handle, scope CleanupScope) error {
 	}
 	return err
 }
-func (d *Local) Reconcile(_ context.Context, i LaunchIntent, h *Handle) (Reconciliation, error) {
+func (d *Local) Reconcile(ctx context.Context, i LaunchIntent, h *Handle) (Reconciliation, error) {
 	if !d.admissible(i) || h != nil && *h != handle(i) {
 		return Reconciliation{}, fs.ErrPermission
 	}
 	bound := handle(i)
 	result, err := d.proof(bound)
-	if err == nil && result.Status != "unknown" || err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if result.Status == "running" || err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return result, err
 	}
-	// Close an unsubmitted permit while holding the same lock as first spawn.
-	// A submission marker with no final receipt remains quarantined.
+	// A receipt can become visible while its writer still owns work.lock.
+	// Prove physical handoff before releasing the SQL reservation.
 	if e := d.DB.EnsureDir("locks/" + i.Run); e != nil {
 		return result, e
 	}
 	lock, e := d.DB.Lock("locks/"+i.Run+"/work.lock", false, true)
 	if e != nil {
-		return result, err
+		return Reconciliation{Scope: bound.Scope, Observation: Observation{Status: "unknown"}}, e
 	}
 	defer func() { _ = lock.Close() }()
+	if result.Drained {
+		return result, nil
+	}
 	if f, e := d.DB.Read(area(bound) + "/submission"); e == nil {
 		_ = f.Close()
-		return d.proof(bound)
+		result, err = d.proof(bound)
+		if err == nil && result.Status == "unknown" && !result.Drained && d.Site.Runtime == "docker" {
+			return d.reconcileDocker(ctx, bound, result)
+		}
+		return result, err
 	} else if !errors.Is(e, fs.ErrNotExist) {
 		return result, e
 	}
@@ -283,16 +290,22 @@ func (d *Local) Reconcile(_ context.Context, i LaunchIntent, h *Handle) (Reconci
 	if e != nil || proof.Drained {
 		return proof, e
 	}
-	proof.Status = "not_submitted"
-	proof.Scope = i.CleanupScope
-	proof.ObservedAt = time.Now().UTC()
-	proof.InventoryComplete = true
-	proof.Drained = true
-	data, _ = json.Marshal(proof)
-	if e = d.DB.Write(area(bound)+"/exit", bytes.NewReader(data), false); e != nil {
-		return result, e
+	return d.closeUnsubmitted(bound, lock)
+}
+
+// The immutable attempt directory already fences late launches. Either the
+// failed launcher or a reconciler can finish the receipt after lock handoff.
+func (d *Local) closeUnsubmitted(h Handle, lock *os.File) (Reconciliation, error) {
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_UN); err != nil {
+		return Reconciliation{}, err
 	}
-	return proof, nil
+	r := Reconciliation{Scope: h.Scope, ObservedAt: time.Now().UTC(), Observation: Observation{Status: "not_submitted"}, InventoryComplete: true, Drained: true}
+	data, _ := json.Marshal(r)
+	err := d.DB.Write(area(h)+"/exit", bytes.NewReader(data), false)
+	if errors.Is(err, fs.ErrExist) {
+		return d.proof(h)
+	}
+	return r, err
 }
 func (h Handle) containerName() string {
 	return "hw-" + pack.Digest([]byte(h.Scope.Run + "/" + h.Scope.Attempt + "/" + h.Scope.Endpoint + "/" + strconv.FormatInt(h.Scope.Epoch, 10)))[:32]

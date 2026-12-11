@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -30,7 +31,7 @@ func setup(t *testing.T, engine, rt string) (*Local, LaunchIntent, string) {
 	t.Cleanup(func() { _ = work.Close() })
 	i := LaunchIntent{CleanupScope: CleanupScope{"run", "a1", "site", 1}, Operation: "initial", Mode: "local", Isolation: "subreaper_pgid", Engine: engine, Version: "test", Profile: strings.Repeat("a", 64), Envelope: strings.Repeat("b", 64), Number: 1}
 	site := Site{Runtime: rt, Program: "/bin/engine", Entry: "/admitted/main", Endpoint: i.Endpoint, Profile: i.Profile, Engine: engine, Version: i.Version}
-	return &Local{DB: db, Work: work, Site: site}, i, workdir
+	return &Local{DB: db, Work: work, Site: site, CheckMaterialize: func(context.Context, LaunchIntent) error { return nil }}, i, workdir
 }
 func TestResumeArgumentsAndCacheIdentity(t *testing.T) {
 	for _, engine := range []string{"nextflow", "snakemake"} {
@@ -165,5 +166,37 @@ func TestTraceIdentifiesThisAttemptsTaskBytes(t *testing.T) {
 	i.Mode = "scheduler-native"
 	if _, e = d.Launch(context.Background(), i); e == nil {
 		t.Fatal("remote launch accepted")
+	}
+}
+
+func TestUnsubmittedReceiptRequiresWorkLockHandoff(t *testing.T) {
+	d, i, _ := setup(t, "snakemake", "local")
+	h := handle(i)
+	if err := d.DB.EnsureDir(area(h)); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := d.DB.Lock("locks/"+i.Run+"/work.lock", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	receipt := Reconciliation{Scope: i.CleanupScope, Drained: true, InventoryComplete: true, Observation: Observation{Status: "not_submitted"}}
+	for name, v := range map[string]any{"permit": h, "exit": receipt} {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.DB.Write(area(h)+"/"+name, bytes.NewReader(raw), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, _ := d.Reconcile(t.Context(), i, nil); r.Drained || r.InventoryComplete {
+		t.Fatal("accepted receipt while old writer still holds work.lock")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := d.Reconcile(t.Context(), i, nil); err != nil || !r.Drained || !r.InventoryComplete {
+		t.Fatalf("after handoff: %+v, %v", r, err)
 	}
 }

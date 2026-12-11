@@ -33,6 +33,8 @@ func parse(s string) (time.Time, error) {
 }
 
 type Store struct {
+	// CacheAbsent checks the admitted work and control volumes under the GC caller's work.lock.
+	CacheAbsent     func(run, operation string) (bool, error)
 	reader          *sql.DB
 	db              *sql.DB
 	writer          *sql.Conn

@@ -40,6 +40,15 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 	if !c.Valid() || !recovering && c.Manual != (p != nil) {
 		return st, false, run.ErrDenied
 	}
+	var absent bool
+	var probeErr error
+	if c.Mode == "work" {
+		if s.CacheAbsent == nil {
+			probeErr = errors.New("work cache probe required")
+		} else {
+			absent, probeErr = s.CacheAbsent(c.Run, c.Operation)
+		}
+	}
 	err = s.write(ctx, func(q *Queries) error {
 		r, e := q.ReadRun(ctx, c.Run)
 		if e != nil {
@@ -140,16 +149,32 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 		if c.Mode == "run" && st.Run.Policy == "pinned" {
 			return run.ErrDenied
 		}
+		if probeErr != nil {
+			return probeErr
+		}
+		if absent && (a.AttemptNo != 1 || a.HandleJson.Valid || a.ExitCode.Valid) {
+			return errors.New("executed attempt has no work cache or retirement receipt")
+		}
+		if !replay {
+			data, e := json.Marshal(c)
+			if e != nil {
+				return e
+			}
+			_, e = q.db.ExecContext(ctx, `INSERT INTO security_audit_events(event_key,kind,actor_id,run_id,operation_id,operation_key,request_sha256,lifecycle_payload,revision,occurred_at,detail_code) VALUES(?,'lifecycle_intent',?,?,?,?,?,?,?,?,?)`, lifeKey(c, "intent"), str(actor), c.Run, c.Operation, c.Operation, c.Hash(), string(data), r.Revision+1, stamp(time.Now()), c.Mode)
+			if e != nil {
+				return e
+			}
+		}
+		if absent {
+			_, e = q.db.ExecContext(ctx, "UPDATE runs SET cache_state='purged',cache_gc_id=NULL,revision=revision+1 WHERE run_id=?", c.Run)
+			if e != nil {
+				return e
+			}
+			complete = true
+			return target(ctx, q, c, "complete")
+		}
 		if replay {
 			return nil
-		}
-		data, e := json.Marshal(c)
-		if e != nil {
-			return e
-		}
-		_, e = q.db.ExecContext(ctx, `INSERT INTO security_audit_events(event_key,kind,actor_id,run_id,operation_id,operation_key,request_sha256,lifecycle_payload,revision,occurred_at,detail_code) VALUES(?,'lifecycle_intent',?,?,?,?,?,?,?,?,?)`, lifeKey(c, "intent"), str(actor), c.Run, c.Operation, c.Operation, c.Hash(), string(data), r.Revision+1, stamp(time.Now()), c.Mode)
-		if e != nil {
-			return e
 		}
 		switch c.Mode {
 		case "work":
