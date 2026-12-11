@@ -258,6 +258,9 @@ func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
 	if e = s.Store.Edit(ctx, p.Run, nil, func(_ Tx, r State) error { before = r; return nil }); e != nil {
 		return e
 	}
+	if before.Attempt.Intent.Mode != "local" {
+		return ErrDenied
+	}
 	if before.Phase == "verifying" {
 		if _, e = d.inspect(d.Work, frozen(p), p); e != nil {
 			return e

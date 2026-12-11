@@ -77,6 +77,9 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 			return run.ErrConflict
 		}
 		a, e := q.LastAttempt(ctx, c.Run)
+		if e == nil && a.ExecutorMode != "local" {
+			return run.ErrDenied
+		}
 		st.Drained = errors.Is(e, sql.ErrNoRows) || e == nil && a.FinishedAt.Valid && a.CleanupState == "drained" && a.JobsInventoryComplete == 1
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e

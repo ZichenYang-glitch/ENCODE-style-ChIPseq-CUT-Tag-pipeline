@@ -111,6 +111,9 @@ func (s Service) Reserve(ctx context.Context, p Principal, v Start) (runner.Laun
 			return ErrConflict
 		}
 		prior := r.Attempt
+		if prior.Intent.Mode != "" && prior.Intent.Mode != "local" {
+			return ErrDenied
+		}
 		if v.Parent == "" {
 			if r.Phase != "planned" || prior.Intent.Attempt != "" {
 				return ErrConflict
@@ -213,6 +216,9 @@ func (s Service) finish(r *State, attempt, phase string, now time.Time) {
 func (s Service) Cancel(ctx context.Context, p Principal, id string, rev int64, reason string) error {
 	var stop bool
 	err := s.Store.Edit(ctx, id, &p, func(tx Tx, r State) error {
+		if r.Attempt.Intent.Mode != "" && r.Attempt.Intent.Mode != "local" {
+			return ErrDenied
+		}
 		if r.Phase == "publishing" {
 			return ErrPublish
 		}
@@ -254,6 +260,9 @@ func (s Service) Reconcile(ctx context.Context, id string) error {
 		return e
 	}
 	a := snap.Attempt
+	if a.Intent.Mode != "" && a.Intent.Mode != "local" || a.Handle != nil && a.Handle.Version != 1 {
+		return ErrDenied
+	}
 	if snap.Active == "" || a.Permitted.IsZero() || a.Drained || a.Phase == "publishing" {
 		return nil
 	}

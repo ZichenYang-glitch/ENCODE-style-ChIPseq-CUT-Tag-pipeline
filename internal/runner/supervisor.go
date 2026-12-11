@@ -133,15 +133,15 @@ func Supervise() int {
 			}
 		}
 	}
+	if record("exit", r) != nil {
+		return 1
+	}
 	if drained && job.Runtime == "docker" {
 		timeout, stop := context.WithTimeout(context.Background(), 12*time.Second)
 		if id, e := d.containerID(timeout, job.Handle); e == nil {
 			_, _ = docker(timeout, "rm", id)
 		}
 		stop()
-	}
-	if record("exit", r) != nil {
-		return 1
 	}
 	return 0
 }
