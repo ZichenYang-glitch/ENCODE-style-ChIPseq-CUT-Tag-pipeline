@@ -1,0 +1,299 @@
+// Package runner controls an already authorized, local engine invocation.
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+var ID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$`)
+var SHA = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var ErrUnknown = errors.New("launch or drain unconfirmed")
+
+type CleanupScope struct {
+	Run, Attempt, Endpoint string
+	Epoch                  int64
+}
+type LaunchIntent struct {
+	CleanupScope
+	Operation, Mode, Engine, Version, Profile, Envelope string
+	Number                                              int64
+	Parent, Session, Isolation                          string
+}
+
+func (i LaunchIntent) Valid() bool {
+	return ID.MatchString(i.Run) && ID.MatchString(i.Attempt) && ID.MatchString(i.Endpoint) && ID.MatchString(i.Operation) && i.Epoch > 0 && i.Number > 0 && i.Mode == "local" && (i.Isolation == "subreaper_pgid" || i.Isolation == "cgroup_v2") && SHA.MatchString(i.Envelope) && SHA.MatchString(i.Profile) && i.Version != "" && (i.Engine == "nextflow" || i.Engine == "snakemake" || i.Engine == "custom")
+}
+
+type Handle struct {
+	Version   int
+	Scope     CleanupScope
+	Operation string
+}
+type Observation struct {
+	Status    string
+	Exit      *int
+	Isolation string
+	Session   string
+}
+type Reconciliation struct {
+	Observation
+	InventoryComplete, Drained bool
+	Scope                      CleanupScope
+	ObservedAt                 time.Time
+}
+type Capabilities struct{ ExecutorMode, Runtime string }
+type Driver interface {
+	Capabilities() Capabilities
+	Launch(context.Context, LaunchIntent) (Handle, error)
+	Observe(context.Context, Handle) (Observation, error)
+	Cancel(context.Context, Handle, CleanupScope) error
+	Reconcile(context.Context, LaunchIntent, *Handle) (Reconciliation, error)
+}
+
+// Site is selected by the operator at admission. Programs, images and engine
+// entrypoints are site resources, never client-supplied command fragments.
+type Site struct {
+	Endpoint, Profile, Runtime, Program, Entry, Image, ImageSHA string
+	Engine, Version                                             string
+	Config                                                      proctree.Config
+}
+type Local struct {
+	DB, Work *safefs.Root
+	Site     Site
+	Permit   func(context.Context, LaunchIntent) error
+}
+
+func (d *Local) Capabilities() Capabilities { return Capabilities{"local", d.Site.Runtime} }
+func handle(i LaunchIntent) Handle          { return Handle{1, i.CleanupScope, i.Operation} }
+func area(h Handle) string                  { return "locks/" + h.Scope.Run + "/executions/" + h.Scope.Attempt }
+func (d *Local) admissible(i LaunchIntent) bool {
+	return i.Valid() && i.Endpoint == d.Site.Endpoint && i.Profile == d.Site.Profile && i.Engine == d.Site.Engine && i.Version == d.Site.Version && d.DB != nil && d.Work != nil && d.DB.Role() == safefs.Database && d.Work.Role() == safefs.Work && !d.DB.Overlaps(d.Work)
+}
+func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
+	if !d.admissible(i) {
+		return Handle{}, fs.ErrPermission
+	}
+	h := handle(i)
+	if err := d.DB.EnsureDir(path.Dir(area(h))); err != nil {
+		return Handle{}, err
+	}
+	lock, err := d.DB.Lock("locks/"+i.Run+"/work.lock", false, true)
+	if err != nil {
+		return Handle{}, err
+	}
+	defer func() { _ = lock.Close() }()
+	// Exclusive, persistent admission prevents re-spawn even after a lost receipt.
+	if err = d.DB.Mkdir(area(h)); err != nil {
+		return Handle{}, err
+	}
+	data, _ := json.Marshal(h)
+	if err = d.DB.Write(area(h)+"/permit", bytes.NewReader(data), false); err != nil {
+		return Handle{}, err
+	}
+	submitted := false
+	defer func() {
+		if !submitted {
+			r := Reconciliation{Scope: h.Scope, ObservedAt: time.Now().UTC(), Observation: Observation{Status: "not_submitted"}, InventoryComplete: true, Drained: true}
+			b, _ := json.Marshal(r)
+			_ = d.DB.Write(area(h)+"/exit", bytes.NewReader(b), false)
+		}
+	}()
+	if d.Permit == nil {
+		return Handle{}, fs.ErrPermission
+	}
+	if err = d.Permit(ctx, i); err != nil {
+		return Handle{}, err
+	}
+	argv, cwd, err := d.command(i)
+	if err != nil {
+		return Handle{}, err
+	}
+	dir, err := d.Work.Directory("runs/" + i.Run + "/attempts/" + i.Attempt)
+	if err != nil {
+		return Handle{}, err
+	}
+	defer func() { _ = dir.Close() }()
+	openLog := func(name string) (*os.File, error) {
+		return os.OpenFile(fmt.Sprintf("/proc/self/fd/%d/%s", dir.Fd(), name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	}
+	out, err := openLog("stdout")
+	if err != nil {
+		return Handle{}, err
+	}
+	log, err := openLog("stderr")
+	if err != nil {
+		_ = out.Close()
+		return Handle{}, err
+	}
+	defer func() { _ = out.Close(); _ = log.Close() }()
+	if err := ctx.Err(); err != nil {
+		return Handle{}, err
+	}
+	var input *os.File
+	if i.Engine == "custom" {
+		input, err = d.Work.Read("runs/" + i.Run + "/cache/config/samples.tsv")
+	} else {
+		input, err = os.Open(os.DevNull)
+	}
+	if err != nil {
+		return Handle{}, err
+	}
+	defer func() { _ = input.Close() }()
+	control, err := d.DB.Directory(area(h))
+	if err != nil {
+		return Handle{}, err
+	}
+	defer func() { _ = control.Close() }()
+	readEnd, controller, err := os.Pipe()
+	if err != nil {
+		return Handle{}, err
+	}
+	defer func() { _ = readEnd.Close() }()
+	keep := false
+	defer func() {
+		if !keep {
+			_ = controller.Close()
+		}
+	}()
+	exe, err := os.Executable()
+	if err != nil {
+		return Handle{}, err
+	}
+	cfg := d.Site.Config
+	if i.Isolation == "cgroup_v2" {
+		cfg.AllowSubreaper = false
+	}
+	spec, err := json.Marshal(invocation{h, cfg, d.Site.Runtime, argv, cwd, i})
+	if err != nil {
+		return Handle{}, err
+	}
+	cmd := exec.Command(exe, "__engine")
+	cmd.Stdin = bytes.NewReader(spec)
+	cmd.Stdout = out
+	cmd.Stderr = log
+	cmd.ExtraFiles = []*os.File{control, lock, input, readEnd}
+	if err = d.DB.Write(area(h)+"/submission", bytes.NewReader(data), false); err != nil {
+		return Handle{}, err
+	}
+	if err = cmd.Start(); err != nil {
+		return Handle{}, err
+	}
+	submitted = true
+	keep = true
+	go func() { _ = cmd.Wait(); _ = controller.Close() }()
+	return h, nil
+}
+func (d *Local) proof(h Handle) (Reconciliation, error) {
+	result := Reconciliation{Observation: Observation{Status: "unknown"}, Scope: h.Scope}
+	if h.Version != 1 || !ID.MatchString(h.Scope.Run) || !ID.MatchString(h.Scope.Attempt) || h.Scope.Endpoint != d.Site.Endpoint {
+		return result, fs.ErrPermission
+	}
+	raw, err := pack.Read(d.DB, area(h)+"/permit", 8192)
+	if err != nil {
+		return result, err
+	}
+	var stored Handle
+	if json.Unmarshal(raw, &stored) != nil || stored != h {
+		return result, fs.ErrPermission
+	}
+	raw, err = pack.Read(d.DB, area(h)+"/exit", 8192)
+	if errors.Is(err, fs.ErrNotExist) {
+		raw, e := pack.Read(d.DB, area(h)+"/supervisor", 4096)
+		var id identity
+		if e == nil && json.Unmarshal(raw, &id) == nil && id.live() {
+			result.Status = "running"
+		}
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	var receipt Reconciliation
+	if err = json.Unmarshal(raw, &receipt); err != nil || receipt.Scope != h.Scope {
+		return result, ErrUnknown
+	}
+	return receipt, nil
+}
+func (d *Local) Observe(_ context.Context, h Handle) (Observation, error) {
+	r, e := d.proof(h)
+	return r.Observation, e
+}
+func (d *Local) Cancel(_ context.Context, h Handle, scope CleanupScope) error {
+	if h.Scope != scope {
+		return fs.ErrPermission
+	}
+	r, err := d.proof(h)
+	if err != nil || r.Drained {
+		return err
+	}
+	err = d.DB.Write(area(h)+"/cancel", bytes.NewReader([]byte("stop")), false)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	return err
+}
+func (d *Local) Reconcile(_ context.Context, i LaunchIntent, h *Handle) (Reconciliation, error) {
+	if !d.admissible(i) || h != nil && *h != handle(i) {
+		return Reconciliation{}, fs.ErrPermission
+	}
+	bound := handle(i)
+	result, err := d.proof(bound)
+	if err == nil && result.Status != "unknown" || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return result, err
+	}
+	// Close an unsubmitted permit while holding the same lock as first spawn.
+	// A submission marker with no final receipt remains quarantined.
+	if e := d.DB.EnsureDir("locks/" + i.Run); e != nil {
+		return result, e
+	}
+	lock, e := d.DB.Lock("locks/"+i.Run+"/work.lock", false, true)
+	if e != nil {
+		return result, err
+	}
+	defer func() { _ = lock.Close() }()
+	if f, e := d.DB.Read(area(bound) + "/submission"); e == nil {
+		_ = f.Close()
+		return d.proof(bound)
+	} else if !errors.Is(e, fs.ErrNotExist) {
+		return result, e
+	}
+	if e = d.DB.EnsureDir(area(bound)); e != nil {
+		return result, e
+	}
+	data, _ := json.Marshal(bound)
+	if e = d.DB.Write(area(bound)+"/permit", bytes.NewReader(data), false); e != nil && !errors.Is(e, fs.ErrExist) {
+		return result, e
+	}
+	proof, e := d.proof(bound)
+	if e != nil || proof.Drained {
+		return proof, e
+	}
+	proof.Status = "not_submitted"
+	proof.Scope = i.CleanupScope
+	proof.ObservedAt = time.Now().UTC()
+	proof.InventoryComplete = true
+	proof.Drained = true
+	data, _ = json.Marshal(proof)
+	if e = d.DB.Write(area(bound)+"/exit", bytes.NewReader(data), false); e != nil {
+		return result, e
+	}
+	return proof, nil
+}
+func (h Handle) containerName() string {
+	return "hw-" + pack.Digest([]byte(h.Scope.Run + "/" + h.Scope.Attempt + "/" + h.Scope.Endpoint + "/" + strconv.FormatInt(h.Scope.Epoch, 10)))[:32]
+}

@@ -1,2 +1,5 @@
 # One repository-relative path per line. Contracts CI removes these files
 # before running the generators and requires identical tracked output.
+internal/sqlite/control.sql.go
+internal/sqlite/db.go
+internal/sqlite/models.go

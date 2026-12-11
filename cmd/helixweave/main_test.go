@@ -9,6 +9,7 @@ import (
 
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"golang.org/x/sys/unix"
 )
@@ -20,6 +21,8 @@ func TestMain(m *testing.M) {
 			os.Exit(hook.Collect(os.Args[2:]))
 		case "__hook_filter":
 			os.Exit(hook.FilterExec(os.Args[2:]))
+		case "__engine":
+			os.Exit(runner.Supervise())
 		case "__shim":
 			os.Exit(proctree.Shim(os.Args[2:]))
 		case "__probe":
