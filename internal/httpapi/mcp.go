@@ -1,0 +1,229 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"strings"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/auth"
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type toolSpec struct {
+	name, op, params string
+	scope            auth.Scope
+	body             bool
+}
+
+var toolset = []toolSpec{
+	{"list_packs", "listWorkflows", "", auth.Read, false},
+	{"get_pack_contract", "getWorkflowSchema", "workflow_id", auth.Read, false},
+	{"scan_intake_files", "createIntakeScan", "", auth.Read, true},
+	{"get_intake_draft", "getIntakeDraft", "workflow_id", auth.Read, false},
+	{"validate_inputs", "validateWorkflow", "workflow_id", auth.Read, true},
+	{"get_run_evidence", "getRunTaskEvidence", "run_id attempt_id", auth.Read, false},
+	{"read_task_log_excerpt", "listRunLogs", "run_id artifact_id attempt_id cursor", auth.Read, false},
+	{"inspect_bundle_handoff", "getRunGenerationHandoff", "run_id generation_id", auth.Read, false},
+	{"propose_intake_draft", "putIntakeDraft", "workflow_id", auth.Draft, true},
+	{"submit_validated_run", "createRun", "workflow_id", auth.Execute, true},
+	{"cancel_run", "cancelRun", "run_id", auth.Execute, true},
+}
+
+func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) error {
+	modes := map[string]auth.Scope{"read-only": auth.Read, "draft": auth.Read | auth.Draft, "execute": auth.Read | auth.Draft | auth.Execute}
+	allowed, ok := modes[mode]
+	if !ok {
+		return invalid
+	}
+	raw, e := c.Call(ctx, "session_state", nil, nil, 4096)
+	if e != nil {
+		return e
+	}
+	var sess struct{ Scopes auth.Scope }
+	if json.Unmarshal(raw, &sess) != nil {
+		return invalid
+	}
+	allowed &= sess.Scopes
+	srv := mcp.NewServer(&mcp.Implementation{Name: "helixweave", Version: "1"}, nil)
+	for _, spec := range toolset {
+		if allowed&spec.scope == 0 {
+			continue
+		}
+		props := object{}
+		required := []string{}
+		for _, name := range strings.Fields(spec.params) {
+			if name != "attempt_id" && name != "cursor" {
+				required = append(required, name)
+			}
+			props[name] = object{"type": "string", "maxLength": 128}
+		}
+		if spec.body {
+			props["body"] = object{"type": "object"}
+			required = append(required, "body")
+		}
+		schema := object{"type": "object", "properties": props, "additionalProperties": false}
+		if len(required) > 0 {
+			schema["required"] = required
+		}
+		open, destructive := false, spec.scope == auth.Execute
+		t := &mcp.Tool{Name: spec.name, Description: spec.op, InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: spec.scope == auth.Read, OpenWorldHint: &open, DestructiveHint: &destructive, IdempotentHint: true}}
+		srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if len(req.Params.Arguments) > 256<<10 {
+				return nil, invalid
+			}
+			m, e := parseObject(req.Params.Arguments)
+			if e != nil {
+				return nil, invalid
+			}
+			params := map[string]string{}
+			for _, name := range strings.Fields(spec.params) {
+				if (name == "attempt_id" || name == "cursor") && m[name] == nil {
+					continue
+				}
+				params[name] = str(m[name])
+				if !identifier.MatchString(params[name]) {
+					return nil, invalid
+				}
+			}
+			body := child(m, "body")
+			if spec.body && body == nil {
+				return nil, invalid
+			}
+			if spec.name == "validate_inputs" {
+				body["mode"] = "shadow"
+			}
+			if spec.name == "propose_intake_draft" && body["schema_version"] != "intake-patch-v1" {
+				return nil, invalid
+			}
+			var data json.RawMessage
+			if spec.name == "submit_validated_run" {
+				if body["create_key"] == nil {
+					body["create_key"] = pack.Digest([]byte(str(body["snapshot_id"]) + "/" + str(body["snapshot_sha256"])))
+				}
+				if caps := req.Session.InitializeParams().Capabilities; caps != nil && caps.Elicitation != nil {
+					result, e := req.Session.Elicit(ctx, &mcp.ElicitParams{Message: "Submit validated snapshot " + str(body["snapshot_id"]) + " with SHA-256 " + str(body["snapshot_sha256"]) + "?", RequestedSchema: object{"type": "object", "properties": object{"confirm": object{"type": "boolean"}}, "required": []string{"confirm"}}})
+					if e != nil {
+						return nil, e
+					}
+					if result.Action != "accept" || result.Content["confirm"] != true {
+						return nil, auth.ErrForbidden
+					}
+				}
+				data, e = c.submit(ctx, params, body)
+			} else if spec.name == "scan_intake_files" && len(body) == 0 {
+				data, e = c.Call(ctx, "listIntakeScanRoots", nil, nil, 60<<10)
+			} else {
+				limit := int64(60 << 10)
+				if spec.name == "read_task_log_excerpt" {
+					// The HTTP envelope carries the same bounded text in two JSON fields.
+					limit = 512 << 10
+				}
+				data, e = c.Call(ctx, spec.op, params, body, limit)
+			}
+			if e != nil {
+				return nil, e
+			}
+			extra := map[string][]string{"get_pack_contract": {"getWorkflow", "listCompatibleReferenceProfiles"}, "get_run_evidence": {"getRun"}, "inspect_bundle_handoff": {"listRunGenerations", "listRunQcMetrics"}}
+			if ops := extra[spec.name]; len(ops) > 0 {
+				result := map[string]json.RawMessage{spec.op: data}
+				for _, op := range ops {
+					result[op], e = c.Call(ctx, op, params, nil, 60<<10)
+					if e != nil {
+						return nil, e
+					}
+				}
+				data, e = json.Marshal(result)
+				if e != nil {
+					return nil, e
+				}
+			}
+			if spec.name == "read_task_log_excerpt" {
+				data, e = logExcerpt(data)
+				if e != nil {
+					return nil, e
+				}
+			}
+			res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
+			return bounded(res)
+		})
+	}
+	if allowed&auth.Read != 0 {
+		for _, t := range []struct{ uri, op string }{
+			{"packs/{workflow_id}/workbench.schema.json", "getWorkflowSchema"}, {"packs/{workflow_id}/intake-draft", "getIntakeDraft"}, {"runs/{run_id}/task-evidence", "getRunTaskEvidence"}, {"runs/{run_id}/generations/{generation_id}/bundle.json", "getRunGenerationHandoff"}} {
+			srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: "helixweave://" + t.uri, Name: t.op, MIMEType: "application/json"}, func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				u, e := url.Parse(req.Params.URI)
+				if e != nil || u.Scheme != "helixweave" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+					return nil, invalid
+				}
+				parts := strings.Split(u.Host+u.EscapedPath(), "/")
+				pattern := strings.Split(t.uri, "/")
+				if len(parts) != len(pattern) {
+					return nil, invalid
+				}
+				args := map[string]string{}
+				for i, p := range pattern {
+					if strings.HasPrefix(p, "{") && identifier.MatchString(parts[i]) {
+						args[strings.Trim(p, "{}")] = parts[i]
+					} else if parts[i] != p {
+						return nil, invalid
+					}
+				}
+				raw, e := c.Call(ctx, t.op, args, nil, 60<<10)
+				if e != nil {
+					return nil, e
+				}
+				content := string(raw)
+				if t.op == "getRunGenerationHandoff" {
+					content, e = canonicalBundle(raw)
+					if e != nil {
+						return nil, e
+					}
+				}
+				res := &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/json", Text: content}}}
+				return bounded(res)
+			})
+		}
+	}
+	return srv.Run(ctx, transport)
+}
+func bounded[T any](v *T) (*T, error) {
+	raw, e := json.Marshal(v)
+	if e != nil || len(raw) > 63<<10 {
+		return nil, errors.New("MCP response exceeds limit")
+	}
+	return v, nil
+}
+func logExcerpt(raw []byte) ([]byte, error) {
+	var v struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return nil, invalid
+	}
+	v.Text = auth.NewRedactor(nil, nil).Text(v.Text)
+	if len(v.Text) > 32<<10 {
+		return nil, problem{413, "LOG_LIMIT"}
+	}
+	for {
+		excerpt, err := json.Marshal(v)
+		if err != nil || len(excerpt) <= 30<<10 {
+			return excerpt, err
+		}
+		// Leave room for quoting the excerpt in the outer MCP message.
+		v.Text = strings.ToValidUTF8(v.Text[:len(v.Text)*30*1024/len(excerpt)], "")
+	}
+}
+
+func canonicalBundle(b []byte) (string, error) {
+	var v struct {
+		Text string `json:"bundle_json"`
+		SHA  string `json:"bundle_json_sha256"`
+	}
+	if json.Unmarshal(b, &v) != nil || pack.Digest([]byte(v.Text)) != v.SHA {
+		return "", invalid
+	}
+	return v.Text, nil
+}

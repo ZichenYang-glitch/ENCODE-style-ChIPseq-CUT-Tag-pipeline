@@ -20,6 +20,9 @@ var (
 	ErrPublish  = errors.New("PUBLISH_IN_PROGRESS")
 	ErrStale    = errors.New("SNAPSHOT_STALE")
 	ErrDenied   = errors.New("PERMISSION_DENIED")
+	ErrPinned   = errors.New("RETENTION_PINNED")
+	ErrPruning  = errors.New("ARTIFACT_PRUNE_IN_PROGRESS")
+	ErrPruned   = errors.New("ARTIFACT_PRUNED")
 	ErrGone     = errors.New("GENERATION_DELETED")
 )
 
@@ -67,7 +70,7 @@ type Change struct {
 }
 type Tx interface {
 	CheckIntent(Publication) error
-	Replay(key, digest string) (runner.LaunchIntent, bool, error)
+	Replay(Start) (runner.LaunchIntent, bool, error)
 	Save(change Change, event string) error
 }
 type Store interface {
@@ -89,23 +92,31 @@ func (s Service) ttl() time.Duration {
 }
 
 type Start struct {
+	Confirmed                                                            string `json:",omitempty"`
 	Isolation                                                            string
 	Run, Key, Parent, Mode, Engine, Version, Endpoint, Profile, Envelope string
 	Revision                                                             int64
 }
 
+// RequestDigest binds only the authenticated client's start envelope. Site
+// admission and the resolved cache envelope are properties of the receipt.
+func (v Start) RequestDigest() string {
+	raw, _ := json.Marshal([]any{"run-start-v1", v.Run, v.Key, v.Parent, v.Confirmed, v.Revision})
+	return pack.Digest(raw)
+}
 func (s Service) Reserve(ctx context.Context, p Principal, v Start) (runner.LaunchIntent, error) {
 	var out runner.LaunchIntent
-	raw, _ := json.Marshal(v)
-	digest := pack.Digest(raw)
 	err := s.Store.Edit(ctx, v.Run, &p, func(tx Tx, r State) error {
-		old, ok, e := tx.Replay(v.Key, digest)
+		old, ok, e := tx.Replay(v)
 		if e != nil {
 			return e
 		}
 		if ok {
 			out = old
 			return nil
+		}
+		if v.Confirmed != "" && v.Envelope != v.Confirmed {
+			return ErrConflict
 		}
 		if v.Revision != r.Revision || r.Active != "" || r.Cache != "ready" || r.Generation != "" || !r.CancelAt.IsZero() {
 			return ErrConflict

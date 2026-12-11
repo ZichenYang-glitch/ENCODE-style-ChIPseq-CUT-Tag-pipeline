@@ -47,17 +47,13 @@ func verifyAt(v lifecycle.Volume, name string) error {
 	}
 	return nil
 }
-func recoverControl(ctx context.Context, store *sqlite.Store, roots map[safefs.Role]*safefs.Root, profile string) error {
+func control(ctx context.Context, store *sqlite.Store, roots map[safefs.Role]*safefs.Root, profile string) (*runner.Local, lifecycle.Service, error) {
 	if roots[safefs.Work] == nil || roots[safefs.Bundle] == nil {
-		return errors.New("recovery requires work and bundle volumes")
-	}
-	raw, e := os.ReadFile(profile)
-	if e != nil {
-		return e
+		return nil, lifecycle.Service{}, errors.New("recovery requires work and bundle volumes")
 	}
 	var site runner.Site
-	if e = json.Unmarshal(raw, &site); e != nil {
-		return e
+	if e := loadConfig(profile, &site); e != nil {
+		return nil, lifecycle.Service{}, e
 	}
 	driver := &runner.Local{Site: site, Work: roots[safefs.Work], DB: roots[safefs.Database]}
 	svc := lifecycle.Service{Store: store, Driver: driver}
@@ -65,7 +61,13 @@ func recoverControl(ctx context.Context, store *sqlite.Store, roots map[safefs.R
 	driver.CheckMaterialize = svc.CheckMaterialize
 	store.CacheAbsent = driver.CacheAbsent
 	disk := lifecycle.Disk{Work: driver.Work, Control: driver.DB, Results: roots[safefs.Bundle], Verify: verifyAt}
-	if e = svc.Recover(ctx, func(ctx context.Context, id string) error {
+	return driver, svc, reconcile(ctx, store, driver, svc, disk, roots[safefs.Bundle])
+}
+func cleanupFiles(driver *runner.Local, b *bundle.Store) (lifecycle.WorkPurge, lifecycle.RunDelete) {
+	return func(id string, load bundle.LoadState) error { return b.PurgeWork(driver.Work, id, load) }, func(manual bool, load bundle.LoadState) error { return b.DeleteRun(driver.Work, manual, load) }
+}
+func reconcile(ctx context.Context, store *sqlite.Store, driver *runner.Local, svc lifecycle.Service, disk lifecycle.Disk, results *safefs.Root) error {
+	if e := svc.Recover(ctx, func(ctx context.Context, id string) error {
 		p, e := store.Pending(ctx, id)
 		if e != nil {
 			return e
@@ -74,20 +76,31 @@ func recoverControl(ctx context.Context, store *sqlite.Store, roots map[safefs.R
 	}); e != nil {
 		return e
 	}
+	return recoverCleanups(ctx, store, driver, results)
+}
+func recoverCleanups(ctx context.Context, store *sqlite.Store, driver *runner.Local, results *safefs.Root) error {
 	pending, e := store.Cleanups(ctx)
 	if e != nil {
 		return e
 	}
+	var errs []error
 	for _, op := range pending {
-		b, e := bundle.New(driver.DB, roots[safefs.Bundle], op.Run)
-		if e != nil {
-			return e
+		b, err := bundle.New(driver.DB, results, op.Run)
+		if err == nil {
+			purge, del := cleanupFiles(driver, b)
+			err = lifecycle.ResumeCleanup(ctx, store, b, purge, del, op)
 		}
-		purge := func(id string, load bundle.LoadState) error { return b.PurgeWork(driver.Work, id, load) }
-		del := func(manual bool, load bundle.LoadState) error { return b.DeleteRun(driver.Work, manual, load) }
-		if e = lifecycle.ResumeCleanup(ctx, store, b, purge, del, op); e != nil {
-			return e
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+func loadConfig(path string, v any) error {
+	raw, e := os.ReadFile(path)
+	if e != nil {
+		return e
+	}
+	return json.Unmarshal(raw, v)
 }

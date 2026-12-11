@@ -77,6 +77,8 @@ type AST struct {
 	dictionary                       Dictionary
 }
 
+func (a *AST) Name() string           { return a.decl.Name }
+func (a *AST) Upstream() string       { return a.decl.Upstream.Name }
 func (a *AST) ID() string             { return a.decl.ID }
 func (a *AST) Version() string        { return a.decl.Version }
 func (a *AST) Driver() string         { return a.decl.Engine.Driver }
@@ -394,6 +396,7 @@ func (a *AST) Parameters(inputs any, reference map[string]string, engine map[str
 	return value.(object), nil
 }
 
+func (a *AST) Format(profile string) Format { return a.dictionary.Formats[profile] }
 func (a *AST) MIME(role string) string {
 	r, ok := a.Rule(role)
 	if !ok {
@@ -403,3 +406,6 @@ func (a *AST) MIME(role string) string {
 }
 
 func (a *AST) Revision() string { return a.decl.Upstream.Revision }
+
+func (a *AST) Tier() string          { return a.decl.Tier }
+func (a *AST) Rules() []ArtifactRule { return slices.Clone(a.decl.Outputs.Artifacts) }

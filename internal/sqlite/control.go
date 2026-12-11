@@ -70,14 +70,16 @@ func allowed(ctx context.Context, q *Queries, user, id string, scope auth.Scope)
 	if e != nil {
 		return false, e
 	}
-	if row.OwnerID == user {
-		return true, nil
-	}
+	owner := row.OwnerID == user
 	var acl map[string]auth.Scope
 	if e = json.Unmarshal([]byte(row.AclJson), &acl); e != nil {
 		return false, e
 	}
-	return acl[user]&scope == scope, nil
+	ok := owner || acl[user]&scope == scope
+	if ok && row.DeletionState != "active" {
+		return false, auth.ErrGone
+	}
+	return ok, nil
 }
 func (s *Store) Allowed(ctx context.Context, user, id string, scope auth.Scope) (bool, error) {
 	return allowed(ctx, New(s.reader), user, id, scope)
@@ -90,6 +92,9 @@ func authorize(ctx context.Context, q *Queries, p run.Principal, id string, scop
 	}
 	if id != "" {
 		ok, e := allowed(ctx, q, p.User, id, auth.Scope(scope))
+		if errors.Is(e, auth.ErrGone) {
+			return e
+		}
 		if e != nil || !ok {
 			return run.ErrDenied
 		}
@@ -103,10 +108,11 @@ func (s *Store) PutUser(ctx context.Context, id, login, hash, role string) error
 	})
 }
 func (s *Store) PutSession(ctx context.Context, r auth.Record) error {
-	return s.write(ctx, func(q *Queries) error {
-		_, e := q.db.ExecContext(ctx, `INSERT INTO auth_sessions(session_id,user_id,token_hash,issued_at,expires_at) VALUES(?,?,?,?,?)`, r.SessionID, r.UserID, hex.EncodeToString(r.TokenHash[:]), stamp(r.IssuedAt), stamp(r.ExpiresAt))
-		return e
-	})
+	return s.write(ctx, func(q *Queries) error { return putSession(ctx, q, r) })
+}
+func putSession(ctx context.Context, q *Queries, r auth.Record) error {
+	_, e := q.db.ExecContext(ctx, `INSERT INTO auth_sessions(session_id,user_id,token_hash,issued_at,expires_at) VALUES(?,?,?,?,?)`, r.SessionID, r.UserID, hex.EncodeToString(r.TokenHash[:]), stamp(r.IssuedAt), stamp(r.ExpiresAt))
+	return e
 }
 func intent(a RunAttempt) (i run.Intent) {
 	i.Isolation = a.RequestedIsolation
@@ -196,17 +202,23 @@ func (s *Store) Edit(ctx context.Context, id string, p *run.Principal, fn func(r
 func (s *Store) Recoverable(ctx context.Context) ([]string, error) {
 	return New(s.reader).ActiveRuns(ctx)
 }
-func (t *edit) Replay(key, digest string) (run.Intent, bool, error) {
-	t.digest = digest
-	a, e := t.q.FindOperation(t.ctx, FindOperationParams{RunID: t.r.ID, OperationKey: key})
+func (t *edit) Replay(req run.Start) (run.Intent, bool, error) {
+	t.digest = req.RequestDigest()
+	a, e := t.q.FindOperation(t.ctx, FindOperationParams{RunID: t.r.ID, OperationKey: req.Key})
 	if errors.Is(e, sql.ErrNoRows) {
 		return run.Intent{}, false, nil
 	}
 	if e != nil {
 		return run.Intent{}, false, e
 	}
-	if a.RequestSha256 != digest {
-		return run.Intent{}, false, run.ErrKey
+	if a.RequestSha256 != t.digest {
+		// Receipts created before client-only digests included the original site.
+		req.Isolation, req.Mode, req.Engine, req.Version = a.RequestedIsolation, a.ExecutorMode, a.EngineKind, a.EngineVersion
+		req.Endpoint, req.Profile, req.Envelope = a.CleanupEndpointID, a.SiteProfileSha256, a.CacheEnvelopeSha256
+		raw, _ := json.Marshal(req)
+		if a.RequestSha256 != digest(raw) {
+			return run.Intent{}, false, run.ErrKey
+		}
 	}
 	return intent(a), true, nil
 }

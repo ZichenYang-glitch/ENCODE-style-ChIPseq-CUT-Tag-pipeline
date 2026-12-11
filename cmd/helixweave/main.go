@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -19,16 +18,34 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
+	"github.com/ZichenYang-glitch/helixweave/internal/httpapi"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
-	"github.com/ZichenYang-glitch/helixweave/internal/sqlite"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
 )
 
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "mcp":
+			flags := flag.NewFlagSet("mcp", flag.ExitOnError)
+			mode := flags.String("mode", "draft", "read-only, draft or execute")
+			_ = flags.Parse(os.Args[2:])
+			c, e := client()
+			if flags.NArg() != 0 {
+				flags.Usage()
+				os.Exit(2)
+			}
+			if e == nil {
+				e = c.MCP(context.Background(), *mode, &mcp.StdioTransport{})
+			}
+			if e != nil {
+				fmt.Fprintln(os.Stderr, e)
+				os.Exit(httpapi.ExitCode(e))
+			}
+			return
 		case "__hook_collect":
 			os.Exit(hook.Collect(os.Args[2:]))
 		case "__hook_filter":
@@ -44,17 +61,16 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout))
 }
 
-type response struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error"`
-}
-
 func run(args []string, out io.Writer) int {
 	machine := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
 	data, err := command(args)
 	if data == nil && err != nil {
-		data = response{false, auth.NewRedactor(nil, nil).Text(err.Error())}
+		data = map[string]any{"ok": false, "error": auth.NewRedactor(nil, nil).Text(err.Error())}
+	}
+	if raw, ok := data.(string); ok && err == nil {
+		_, e := io.WriteString(out, raw)
+		return httpapi.ExitCode(e)
 	}
 	enc := json.NewEncoder(out)
 	if !machine {
@@ -63,13 +79,12 @@ func run(args []string, out io.Writer) int {
 	if e := enc.Encode(data); e != nil {
 		return 1
 	}
-	if err != nil {
-		return 1
-	}
-	return 0
+	return httpapi.ExitCode(err)
 }
 func command(args []string) (any, error) {
 	switch {
+	case len(args) > 1 && args[0] == "auth":
+		return operatorAuth(args[1:])
 	case slices.Equal(args, []string{"version"}):
 		version := "devel"
 		revision := ""
@@ -82,16 +97,14 @@ func command(args []string) (any, error) {
 			}
 		}
 		return map[string]string{"version": version, "revision": revision, "go": runtime.Version()}, nil
-	case len(args) > 0 && args[0] == "pack":
+	case len(args) > 0 && args[0] == "serve":
+		return nil, serve(args[1:])
+	case len(args) > 1 && args[0] == "pack" && (args[1] == "compile" || args[1] == "conformance"):
 		return packCommand(args[1:])
 	case len(args) > 0 && args[0] == "doctor":
 		return doctor(args[1:])
 	case len(args) == 3 && args[0] == "bundle" && args[1] == "verify":
-		dir, err := filepath.Abs(args[2])
-		if err != nil {
-			return nil, err
-		}
-		root, err := safefs.Open(safefs.Reference, dir, safefs.Options{})
+		root, err := openReference(args[2])
 		if err != nil {
 			return bundle.Verification{Issues: []string{"generation directory unavailable"}}, err
 		}
@@ -102,7 +115,11 @@ func command(args []string) (any, error) {
 		}
 		return result, nil
 	default:
-		return nil, errors.New("usage: helixweave version | doctor | pack compile/conformance <dir> | bundle verify <generation-dir> [--json]")
+		c, e := client()
+		if e != nil {
+			return nil, e
+		}
+		return c.Command(context.Background(), args)
 	}
 }
 
@@ -127,7 +144,7 @@ func doctor(args []string) (any, error) {
 		roots[role] = flags.String(strings.ReplaceAll(string(role), "_", "-"), "", "absolute volume root")
 	}
 	profile := flags.String("recover-profile", "", "reconcile durable intents with this admitted site profile")
-	control := flags.Bool("control-db", false, "initialize or verify the admitted control database")
+	controlDB := flags.Bool("control-db", false, "initialize or verify the admitted control database")
 	temp := flags.Bool("temporary-ci", false, "allow temporary CI volumes")
 	parent := flags.String("cgroup-parent", "", "delegated cgroup parent")
 	strict := flags.Bool("require-cgroup-v2", false, "require atomic cgroup placement")
@@ -141,11 +158,10 @@ func doctor(args []string) (any, error) {
 	}
 	d.Kernel = unix.ByteSliceToString(u.Release[:])
 	probe, err := unix.Openat2(unix.AT_FDCWD, ".", &unix.OpenHow{Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
-	if err == nil {
+	d.Openat2 = err == nil
+	d.OK = d.Openat2
+	if d.Openat2 {
 		_ = unix.Close(probe)
-		d.Openat2 = true
-	} else {
-		d.OK = false
 	}
 	bound := map[safefs.Role]*safefs.Root{}
 	for role, root := range roots {
@@ -174,23 +190,18 @@ func doctor(args []string) (any, error) {
 		bound[role] = f
 		defer func() { _ = f.Close() }()
 	}
-	if (*control || *profile != "") && d.OK {
+	if (*controlDB || *profile != "") && d.OK {
 		root := bound[safefs.Database]
 		if root == nil {
 			return d, errors.New("control database requires db-root")
 		}
-		dir, e := root.Directory(".")
-		if e != nil {
-			return d, e
-		}
-		defer func() { _ = dir.Close() }()
-		store, e := sqlite.Open(context.Background(), dir)
+		store, e := openStore(context.Background(), root)
 		if e != nil {
 			d.OK = false
 			return d, e
 		}
 		if *profile != "" {
-			e = recoverControl(context.Background(), store, bound, *profile)
+			_, _, e = control(context.Background(), store, bound, *profile)
 		}
 		if e = errors.Join(e, store.Close()); e != nil {
 			d.OK = false
@@ -211,4 +222,8 @@ func doctor(args []string) (any, error) {
 		return d, fmt.Errorf("admission failed")
 	}
 	return d, nil
+}
+
+func client() (*httpapi.Client, error) {
+	return httpapi.NewClient(os.Getenv("HELIXWEAVE_URL"), os.Getenv("HELIXWEAVE_TOKEN"))
 }

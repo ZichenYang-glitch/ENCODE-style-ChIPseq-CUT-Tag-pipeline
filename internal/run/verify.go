@@ -84,7 +84,9 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		opened = append(opened, f)
 		sources[name] = bundle.Source{Content: f, Expected: bundle.File{Size: proof.Size, SHA256: proof.SHA}}
 		ids[proof.ID] = true
-		artifacts = append(artifacts, map[string]any{"id": proof.ID, "role": proof.Role, "path": name, "size_bytes": proof.Size, "sha256": proof.SHA, "sample_id": proof.Sample, "experiment_id": proof.Experiment})
+		rule, _ := v.Pack.Rule(proof.Role)
+		format := v.Pack.Format(rule.Profile)
+		artifacts = append(artifacts, map[string]any{"entity_level": format.Entity, "unit": format.Unit, "scaling": format.Scaling, "format_profile": rule.Profile, "id": proof.ID, "role": proof.Role, "path": name, "size_bytes": proof.Size, "sha256": proof.SHA, "sample_id": proof.Sample, "experiment_id": proof.Experiment})
 	}
 	raw, e := json.Marshal(map[string]any{"artifacts": artifacts})
 	if e != nil {

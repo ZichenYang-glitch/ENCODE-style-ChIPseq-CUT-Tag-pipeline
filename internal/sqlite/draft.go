@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,11 +20,14 @@ type DraftInput = run.DraftInput
 var _ run.DraftStore = (*Store)(nil)
 
 func snapshot(v InputSnapshot, e error) (run.Snapshot, error) {
-	return run.Snapshot{SnapshotID: v.SnapshotID, Contract: v.PackContractSha256, Digest: v.PayloadSha256, Revision: v.Revision, Payload: json.RawMessage(v.CanonicalPayload)}, e
+	return run.Snapshot{SnapshotID: v.SnapshotID, Created: v.CreatedAt, Contract: v.PackContractSha256, Digest: v.PayloadSha256, Revision: v.Revision, Payload: json.RawMessage(v.CanonicalPayload)}, e
 }
-func (s *Store) GetDraft(ctx context.Context, p run.Principal, wf string) (out run.Snapshot, err error) {
+func (s *Store) GetDraft(ctx context.Context, p run.Principal, wf string, scope uint8) (out run.Snapshot, err error) {
 	err = s.write(ctx, func(q *Queries) error {
-		if e := authorize(ctx, q, p, "", run.Read); e != nil {
+		if scope != run.Read && scope != run.Draft {
+			return run.ErrDenied
+		}
+		if e := authorize(ctx, q, p, "", scope); e != nil {
 			return e
 		}
 		var e error
@@ -54,11 +58,14 @@ func (s *Store) SaveDraft(ctx context.Context, p run.Principal, v DraftInput) (o
 		if e := authorize(ctx, q, p, "", run.Draft); e != nil {
 			return e
 		}
+		if !v.Deadline.IsZero() && !time.Now().Before(v.Deadline) {
+			return run.ErrStale
+		}
 		args := ReadDraftParams{p.User, v.Workflow}
 		prior, e := q.ReadDraft(ctx, args)
 		now := stamp(time.Now())
 		if errors.Is(e, sql.ErrNoRows) && v.Revision == 0 {
-			_, e = q.db.ExecContext(ctx, `INSERT INTO input_snapshots(snapshot_id,owner_id,workflow_id,revision,kind,canonical_payload,payload_sha256,pack_contract_sha256,reference_set_json,created_at,expires_at) VALUES(?,?,?,1,'draft',?,?,?,'[]',?,?)`, rand.Text(), p.User, v.Workflow, string(raw), digest(raw), v.Contract, now, "9999-12-31T23:59:59.999999Z")
+			_, e = q.db.ExecContext(ctx, `INSERT INTO input_snapshots(snapshot_id,owner_id,workflow_id,revision,kind,canonical_payload,payload_sha256,pack_contract_sha256,reference_set_json,created_at,expires_at) VALUES(?,?,?,1,'draft',?,?,?,'[]',?,?)`, run.DraftID(p.User, v.Workflow), p.User, v.Workflow, string(raw), digest(raw), v.Contract, now, "9999-12-31T23:59:59.999999Z")
 		} else if e == nil && prior.Revision == v.Revision && prior.PackContractSha256 == v.Contract {
 			_, e = q.db.ExecContext(ctx, `UPDATE input_snapshots SET canonical_payload=?,payload_sha256=?,revision=revision+1 WHERE snapshot_id=? AND revision=?`, string(raw), digest(raw), prior.SnapshotID, v.Revision)
 		} else if e == nil || errors.Is(e, sql.ErrNoRows) {
@@ -74,27 +81,56 @@ func (s *Store) SaveDraft(ctx context.Context, p run.Principal, v DraftInput) (o
 }
 
 // IssueSnapshot consumes the result of validation for this exact draft revision.
-func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v DraftInput, references json.RawMessage, expiry time.Time) (out run.Snapshot, err error) {
+func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v run.SnapshotRequest, references json.RawMessage, expiry time.Time) (out run.Snapshot, err error) {
 	data, e := jcs.Transform(v.Payload)
 	if e != nil {
 		return out, e
 	}
+	var inputs map[string]json.RawMessage
+	if json.Unmarshal(data, &inputs) != nil || len(inputs) != 3 || len(inputs["config"]) == 0 || inputs["config"][0] != '{' || len(inputs["options"]) == 0 || inputs["options"][0] != '{' || len(inputs["samples"]) == 0 || inputs["samples"][0] != '[' {
+		return out, run.ErrStale
+	}
 	refs, e := jcs.Transform(references)
 	if e != nil {
 		return out, e
+	}
+	if len(refs) == 0 || refs[0] != '[' {
+		return out, run.ErrStale
 	}
 	err = s.write(ctx, func(q *Queries) error {
 		if e := authorize(ctx, q, p, "", run.Draft); e != nil {
 			return e
 		}
 		d, e := q.ReadDraft(ctx, ReadDraftParams{p.User, v.Workflow})
+		if errors.Is(e, sql.ErrNoRows) {
+			return run.ErrStale
+		}
 		if e != nil {
 			return e
 		}
-		if d.Revision != v.Revision || v.Contract != d.PackContractSha256 || d.PayloadSha256 != digest(data) || !expiry.After(time.Now()) {
+		if d.Revision != v.Revision || v.Contract != d.PackContractSha256 || d.SnapshotID != v.DraftID || d.PayloadSha256 != v.DraftDigest || !expiry.After(time.Now()) {
 			return run.ErrStale
 		}
-		payload, e := json.Marshal(map[string]any{"schema_version": 1, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)})
+		// Stage 3 drafts already store normalized inputs. Workbench drafts
+		// retain editing rows and must be projected from the stored bytes.
+		projected := []byte(d.CanonicalPayload)
+		var shape map[string]json.RawMessage
+		if json.Unmarshal(projected, &shape) != nil {
+			return run.ErrStale
+		}
+		if _, editing := shape["sample_rows"]; editing {
+			if s.ProjectDraft == nil {
+				return run.ErrStale
+			}
+			projected, e = s.ProjectDraft(v.Workflow, v.Contract, projected)
+			if e != nil {
+				return run.ErrStale
+			}
+		}
+		if !bytes.Equal(projected, data) {
+			return run.ErrStale
+		}
+		payload, e := json.Marshal(map[string]any{"schema_version": 1, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "source_draft_sha256": d.PayloadSha256, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)})
 		if e != nil {
 			return e
 		}
@@ -112,17 +148,22 @@ func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v DraftInput
 	})
 	return
 }
-func (s *Store) CreateRun(ctx context.Context, p run.Principal, key, snapshot string) (out run.RunReceipt, err error) {
+func (s *Store) CreateRun(ctx context.Context, p run.Principal, req run.CreateRequest) (out run.RunReceipt, err error) {
 	err = s.write(ctx, func(q *Queries) error {
 		if e := authorize(ctx, q, p, "", run.Execute); e != nil {
 			return e
 		}
+		key, snapshot := req.Key, req.SnapshotID
 		if key == "" {
 			return run.ErrKey
 		}
 		prior, e := q.RunByKey(ctx, RunByKeyParams{p.User, key})
 		if e == nil {
-			if prior.SnapshotID != snapshot {
+			bound, err := q.ReadSnapshot(ctx, ReadSnapshotParams{prior.SnapshotID, p.User})
+			if err != nil {
+				return err
+			}
+			if prior.SnapshotID != snapshot || bound.WorkflowID != req.Workflow || bound.PackContractSha256 != req.Contract || bound.PayloadSha256 != req.Digest {
 				return run.ErrKey
 			}
 			out = run.RunReceipt{RunID: prior.RunID, State: prior.State, Revision: prior.Revision}
@@ -132,15 +173,38 @@ func (s *Store) CreateRun(ctx context.Context, p run.Principal, key, snapshot st
 			return e
 		}
 		in, e := q.ReadSnapshot(ctx, ReadSnapshotParams{snapshot, p.User})
+		if errors.Is(e, sql.ErrNoRows) {
+			return run.ErrStale
+		}
 		if e != nil {
 			return e
+		}
+		if digest([]byte(in.CanonicalPayload)) != in.PayloadSha256 || in.WorkflowID != req.Workflow || in.PackContractSha256 != req.Contract || in.PayloadSha256 != req.Digest {
+			return run.ErrStale
 		}
 		d, e := q.ReadDraft(ctx, ReadDraftParams{p.User, in.WorkflowID})
 		if e != nil {
 			return e
 		}
-		if d.SnapshotID != in.SourceDraftID.String || d.Revision != in.Revision || d.PackContractSha256 != in.PackContractSha256 || in.ExpiresAt <= stamp(time.Now()) {
+		var binding struct {
+			DraftDigest string          `json:"source_draft_sha256"`
+			Inputs      json.RawMessage `json:"inputs"`
+		}
+		if json.Unmarshal([]byte(in.CanonicalPayload), &binding) != nil {
 			return run.ErrStale
+		}
+		if binding.DraftDigest == "" {
+			binding.DraftDigest = digest(binding.Inputs)
+		} // v1 normalized drafts
+		if binding.DraftDigest != d.PayloadSha256 || d.SnapshotID != in.SourceDraftID.String || d.Revision != in.Revision || d.PackContractSha256 != in.PackContractSha256 || in.ExpiresAt <= stamp(time.Now()) {
+			return run.ErrStale
+		}
+		var used bool
+		if e = q.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM runs WHERE snapshot_id=?)", snapshot).Scan(&used); e != nil {
+			return e
+		}
+		if used {
+			return run.ErrKey
 		}
 		id := rand.Text()
 		now := stamp(time.Now())

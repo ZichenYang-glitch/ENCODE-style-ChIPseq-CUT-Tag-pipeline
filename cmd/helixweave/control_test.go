@@ -85,9 +85,9 @@ func setupControl(t *testing.T) *controlFixture {
 	saved, e := db.SaveDraft(ctx, p, draft)
 	requireOK(t, e)
 	draft.Revision = saved.Revision
-	snap, e := db.IssueSnapshot(ctx, p, draft, json.RawMessage("[]"), now.Add(time.Hour))
+	snap, e := db.IssueSnapshot(ctx, p, lifecycle.SnapshotRequest{DraftInput: draft, DraftID: saved.SnapshotID, DraftDigest: saved.Digest}, json.RawMessage("[]"), now.Add(time.Hour))
 	requireOK(t, e)
-	r, e := db.CreateRun(ctx, p, "create", snap.SnapshotID)
+	r, e := db.CreateRun(ctx, p, lifecycle.CreateRequest{Key: "create", SnapshotID: snap.SnapshotID, Workflow: draft.Workflow, Contract: snap.Contract, Digest: snap.Digest})
 	requireOK(t, e)
 	entry, e := filepath.Abs("../../packs/sample-count/upstream/count.py")
 	requireOK(t, e)
@@ -436,6 +436,25 @@ sys.exit(0 if "--rerun-incomplete" in sys.argv else 7)
 	f.driver.Permit = f.svc.CheckPermit
 	f.driver.CheckMaterialize = f.svc.CheckMaterialize
 	db.CacheAbsent = f.driver.CacheAbsent
+	x := lifecycle.Executor{Local: f.driver, Store: db, Service: f.svc, Disk: f.disk}
+	oldProfile := f.driver.Site.Profile
+	f.driver.Site.Profile = strings.Repeat("c", 64)
+	for _, legacy := range []bool{false, true} {
+		if legacy {
+			raw, e := json.Marshal(f.plan)
+			requireOK(t, e)
+			fixtureSQL(t, f).exec("UPDATE run_attempts SET request_sha256=? WHERE attempt_id=?", pack.Digest(raw), first.Attempt)
+		}
+		replay, e := x.Start(ctx, f.p, f.runID, f.plan.Key, "", "", f.plan.Revision)
+		requireOK(t, e)
+		if replay != first {
+			t.Fatal("changed replay after reopen", replay)
+		}
+		if _, e = x.Start(ctx, f.p, f.runID, f.plan.Key, "", "", f.plan.Revision+1); !errors.Is(e, lifecycle.ErrKey) {
+			t.Fatal("reused key", e)
+		}
+	}
+	f.driver.Site.Profile = oldProfile
 	v := f.plan
 	v.Key = "resume"
 	v.Parent = first.Attempt

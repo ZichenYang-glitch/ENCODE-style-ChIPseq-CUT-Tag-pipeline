@@ -2,7 +2,7 @@
 SELECT s.*, u.disabled_at FROM auth_sessions s JOIN users u USING(user_id) WHERE session_id=?;
 
 -- name: Permission :one
-SELECT owner_id, acl_json FROM runs WHERE run_id=? AND deletion_state='active';
+SELECT owner_id, acl_json, deletion_state FROM runs WHERE run_id=?;
 
 -- name: ReadRun :one
 SELECT * FROM runs WHERE run_id=?;
@@ -76,3 +76,8 @@ ORDER BY g.retention_expires_at LIMIT 128;
 -- name: ReadJobs :many
 SELECT role,ownership,scheduler,cluster_or_server,native_id,scheduler_submit_time,native_epoch,
 raw_state,terminal_at,exit_code,exit_signal FROM attempt_jobs WHERE attempt_id=? ORDER BY ref_id;
+
+-- name: InterruptedValidations :many
+SELECT r.run_id, i.payload_sha256 FROM runs AS r
+JOIN input_snapshots AS i ON r.snapshot_id = i.snapshot_id
+WHERE r.state = 'validating';

@@ -3,32 +3,45 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"time"
 )
 
 type DraftInput struct {
+	Deadline           time.Time
 	Workflow, Contract string
 	Revision           int64
 	Payload            json.RawMessage
 }
 
+type SnapshotRequest struct {
+	DraftInput
+	DraftID, DraftDigest string
+}
+
+type CreateRequest struct{ Key, SnapshotID, Workflow, Contract, Digest string }
+
 type Snapshot struct {
-	SnapshotID, Contract, Digest string
-	Revision                     int64
-	Payload                      json.RawMessage
+	SnapshotID, Contract, Digest, Created string
+	Revision                              int64
+	Payload                               json.RawMessage
 }
 type RunReceipt struct {
 	RunID, State string
 	Revision     int64
 }
 type DraftStore interface {
-	GetDraft(context.Context, Principal, string) (Snapshot, error)
+	GetDraft(context.Context, Principal, string, uint8) (Snapshot, error)
 	SaveDraft(context.Context, Principal, DraftInput) (Snapshot, error)
-	IssueSnapshot(context.Context, Principal, DraftInput, json.RawMessage, time.Time) (Snapshot, error)
-	CreateRun(context.Context, Principal, string, string) (RunReceipt, error)
+	IssueSnapshot(context.Context, Principal, SnapshotRequest, json.RawMessage, time.Time) (Snapshot, error)
+	CreateRun(context.Context, Principal, CreateRequest) (RunReceipt, error)
 }
 
 // SnapshotForRun returns the immutable snapshot consumed by this Run.
 type Inputs interface {
 	SnapshotForRun(context.Context, Principal, string) (Snapshot, error)
+}
+
+func DraftID(user, workflow string) string {
+	return "draft-" + pack.Digest([]byte(user+"\x00"+workflow))
 }

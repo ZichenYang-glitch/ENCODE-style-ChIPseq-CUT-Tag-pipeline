@@ -80,8 +80,8 @@ func TestPinnedHTTP(t *testing.T) {
 		t.Fatal(e)
 	}
 	expired := bundle.Retention{Policy: bundle.Ephemeral, Expires: time.Now().Add(-time.Hour)}
-	load := func() (bundle.State, error) {
-		return bundle.State{Run: expired, Current: "g2", Generations: map[string]bundle.Retention{"g1": expired, "g2": expired}, Terminal: true, Drained: true, Idle: true}, nil
+	load := func(check bundle.CheckHead) (bundle.State, error) {
+		return bundle.State{Run: expired, Current: "g2", Generations: map[string]bundle.Retention{"g1": expired, "g2": expired}, Terminal: true, Drained: true, Idle: true}, check("g2")
 	}
 	for _, tc := range []struct {
 		ranges, ifRange string
@@ -200,5 +200,64 @@ func TestRangeStreamsVerifiedDescriptor(t *testing.T) {
 	want := fmt.Sprintf("\"%x\"", sha256.Sum256([]byte("0123456789")))
 	if rec.Code != 206 || rec.Body.String() != "234" || rec.Header().Get("ETag") != want {
 		t.Fatal(rec.Result().Status, rec.Body, rec.Header())
+	}
+}
+
+func TestDeferredBEDPairAndWindow(t *testing.T) {
+	s := newServer(t)
+	s.Cache = &Cache{}
+	src := sources(t, "g1", false)
+	delete(src, "track-inventory.json")
+	add := func(name string, data []byte) bundle.File {
+		f := bundle.File{Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+		src[name] = bundle.Source{Content: bytes.NewReader(data), Expected: f}
+		return f
+	}
+	bed := add("results/loop.bedpe", []byte("chr1\t0\t6\tchr2\t10\t15\n"))
+	catalog, _ := json.Marshal(map[string]any{"artifacts": []map[string]any{{"id": "loop", "role": "loops", "sha256": bed.SHA256, "path": "results/loop.bedpe"}}})
+	add("artifacts.json", catalog)
+	docs := map[string]bundle.File{}
+	for _, name := range []string{"artifacts.json", "samples.json", "qc.json", "result-contract.json"} {
+		docs[name] = src[name].Expected
+	}
+	b, _ := json.Marshal(map[string]any{"kind": "BundleHandoff", "schema_version": "1.0", "run_id": "run1", "attempt_id": "a1", "generation_id": "g1", "documents": docs})
+	add("bundle.json", b)
+	if e := s.store.Publish("", "g1", src); e != nil {
+		t.Fatal(e)
+	}
+	pin, e := s.store.Pin("g1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() { _ = pin.Close() }()
+	tracks, e := s.Catalog(pin, "g1")
+	if e != nil || len(tracks) != 1 || tracks[0].Status != "deferred" {
+		t.Fatal(tracks, e)
+	}
+	files := map[string]bundle.File{}
+	for name, v := range src {
+		files[name] = v.Expected
+	}
+	tr, e := s.Prepare(pin, tracks[0], files)
+	if e != nil || tr.Status != "cache_only" || *tr.Anchors != 2 || *tr.Pairs != 1 {
+		t.Fatal(tr, e)
+	}
+	for _, q := range []struct {
+		chrom   string
+		a, b, n int
+	}{{"chr1", 5, 7, 1}, {"chr2", 15, 16, 0}, {"chr2", 14, 16, 1}} {
+		v, e := s.Summary(pin, tr, q.chrom, q.a, q.b)
+		if e != nil || v["records"] != q.n {
+			t.Fatal(q, v, e)
+		}
+	}
+	for _, part := range []string{"data", "index", "provenance"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Range", "bytes=0-1")
+		s.Serve(w, r, "g1", "loop", part)
+		if w.Code != 206 || w.Body.Len() != 2 {
+			t.Fatal(part, w.Code)
+		}
 	}
 }
