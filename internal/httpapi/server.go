@@ -70,17 +70,6 @@ var invalid = problem{422, "INVALID_REQUEST"}
 var unavailable = problem{503, "SERVICE_UNAVAILABLE"}
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
-// The session resource has no run ACL. Its operations use the authenticated
-// subject as their owner. A path parameter can never name this sentinel.
-type gate struct{ auth.Store }
-
-func (g gate) Allowed(ctx context.Context, user, id string, scope auth.Scope) (bool, error) {
-	if id == "@session" {
-		return true, nil
-	}
-	return g.Store.Allowed(ctx, user, id, scope)
-}
-
 type server struct {
 	Config
 	auth     auth.Validator
@@ -99,7 +88,7 @@ func New(c Config) (http.Handler, error) {
 	if json.Unmarshal(c.Workflow.Lock(), &lock) != nil || len(lock.Contract) != 64 {
 		return nil, invalid
 	}
-	s := &server{c, auth.Validator{Store: gate{c.Store}, SecureCookies: u.Scheme == "https"}, lock.Contract, make(chan struct{}, 4)}
+	s := &server{c, auth.Validator{Store: c.Store, SecureCookies: u.Scheme == "https"}, lock.Contract, make(chan struct{}, 4)}
 	mux := http.NewServeMux()
 	for _, op := range slices.Concat(operations, operatorOperations) {
 		if op.id == "runAgentSlot" && c.Slot == nil {
@@ -151,6 +140,9 @@ func incoming(w http.ResponseWriter, r *http.Request, max int64) (object, error)
 	if e != nil {
 		return nil, problem{413, "BODY_TOO_LARGE"}
 	}
+	return parseObject(raw)
+}
+func parseObject(raw []byte) (object, error) {
 	v, e := pack.JSON(raw)
 	m, ok := v.(object)
 	if e != nil || !ok {
@@ -236,10 +228,12 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, op operation) {
 		return
 	}
 	id := r.PathValue("run_id")
-	if id == "" {
-		id = "@session"
+	var p auth.Principal
+	if id == "" || op.method == "DELETE" {
+		p, e = s.auth.Authenticate(r, op.scope, time.Now())
+	} else {
+		p, e = s.auth.Authorize(r, id, op.scope, time.Now())
 	}
-	p, e := s.auth.Authorize(r, id, op.scope, time.Now())
 	if op.id == "session_state" && browser && errors.Is(e, auth.ErrUnauthorized) {
 		empty, e := s.Store.SetupRequired(r.Context())
 		if e != nil {
@@ -284,12 +278,20 @@ func reject(w http.ResponseWriter, e error) {
 		p = problem{401, "UNAUTHORIZED"}
 	case errors.Is(e, auth.ErrForbidden), errors.Is(e, run.ErrDenied), errors.Is(e, fs.ErrPermission):
 		p = problem{403, "SCOPE_INSUFFICIENT"}
-	case errors.Is(e, auth.ErrGone), errors.As(e, &gone), errors.Is(e, run.ErrGone), e.Error() == "ARTIFACT_PRUNED":
-		p = problem{410, "GONE"}
+	case errors.Is(e, auth.ErrGone):
+		p = problem{410, "RUN_DELETED"}
+	case errors.Is(e, run.ErrSelection):
+		p = problem{422, "ARTIFACT_SELECTION_UNSUPPORTED"}
+	case errors.As(e, &gone):
+		p = problem{410, gone.Code}
+	case errors.Is(e, run.ErrGone):
+		p = problem{410, run.ErrGone.Error()}
+	case errors.Is(e, run.ErrPruned):
+		p = problem{410, run.ErrPruned.Error()}
 	case errors.Is(e, sql.ErrNoRows), errors.Is(e, fs.ErrNotExist):
 		p = problem{404, "NOT_FOUND"}
 	}
-	for _, kind := range []error{run.ErrPublish, run.ErrKey, run.ErrStale, run.ErrConflict} {
+	for _, kind := range []error{run.ErrPublish, run.ErrKey, run.ErrStale, run.ErrConflict, run.ErrPinned, run.ErrPruning} {
 		if errors.Is(e, kind) {
 			p = problem{409, kind.Error()}
 			break

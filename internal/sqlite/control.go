@@ -92,6 +92,9 @@ func authorize(ctx context.Context, q *Queries, p run.Principal, id string, scop
 	}
 	if id != "" {
 		ok, e := allowed(ctx, q, p.User, id, auth.Scope(scope))
+		if errors.Is(e, auth.ErrGone) {
+			return e
+		}
 		if e != nil || !ok {
 			return run.ErrDenied
 		}
@@ -105,10 +108,11 @@ func (s *Store) PutUser(ctx context.Context, id, login, hash, role string) error
 	})
 }
 func (s *Store) PutSession(ctx context.Context, r auth.Record) error {
-	return s.write(ctx, func(q *Queries) error {
-		_, e := q.db.ExecContext(ctx, `INSERT INTO auth_sessions(session_id,user_id,token_hash,issued_at,expires_at) VALUES(?,?,?,?,?)`, r.SessionID, r.UserID, hex.EncodeToString(r.TokenHash[:]), stamp(r.IssuedAt), stamp(r.ExpiresAt))
-		return e
-	})
+	return s.write(ctx, func(q *Queries) error { return putSession(ctx, q, r) })
+}
+func putSession(ctx context.Context, q *Queries, r auth.Record) error {
+	_, e := q.db.ExecContext(ctx, `INSERT INTO auth_sessions(session_id,user_id,token_hash,issued_at,expires_at) VALUES(?,?,?,?,?)`, r.SessionID, r.UserID, hex.EncodeToString(r.TokenHash[:]), stamp(r.IssuedAt), stamp(r.ExpiresAt))
+	return e
 }
 func intent(a RunAttempt) (i run.Intent) {
 	i.Isolation = a.RequestedIsolation

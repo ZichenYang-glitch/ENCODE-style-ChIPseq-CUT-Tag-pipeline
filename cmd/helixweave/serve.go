@@ -58,11 +58,9 @@ func serve(args []string) error {
 	if e != nil {
 		return e
 	}
-	defer func() {
-		for _, r := range roots {
-			_ = r.Close()
-		}
-	}()
+	for _, r := range roots {
+		defer func() { _ = r.Close() }()
+	}
 	db, e := openStore(ctx, roots[safefs.Database])
 	if e != nil {
 		return e
@@ -162,6 +160,9 @@ func serve(args []string) error {
 		return m, rec.Manifest, e
 	}
 	c.Cleanup = func(ctx context.Context, p *lifecycle.Principal, op lifecycle.Cleanup) error {
+		if done, e := db.CleanupAccess(ctx, p, op); done || e != nil {
+			return e
+		}
 		b, e := c.Bundle(op.Run)
 		if e != nil {
 			return e

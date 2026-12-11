@@ -59,6 +59,12 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		return nil, e
 	}
 	defer release()
+	if len(r.Header.Values("Authorization")) == 0 && (op == "getRunBrowserSession" || op == "readRunBrowserTrackBytes" || op == "headRunBrowserTrackBytes") {
+		key := pack.Digest([]byte(p.Session + "/" + id + "/" + g))
+		if e := s.Store.PinGeneration(r.Context(), p, run.Pin{ID: key, Holder: p.Session, Run: id, Generation: g, Kind: "session", Until: time.Now().Add(time.Minute)}); e != nil {
+			return nil, e
+		}
+	}
 	if op == "readRunBrowserTrackBytes" || op == "headRunBrowserTrackBytes" {
 		t, e := s.Tracks(id)
 		if e != nil {

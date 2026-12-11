@@ -48,7 +48,6 @@ func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, afte
 		query = "SELECT attempt_no AS cursor,attempt_no,attempt_id,state,created_at,finished_at,resumed_from_attempt_id,cache_envelope_sha256 FROM run_attempts WHERE run_id=? AND attempt_no>? ORDER BY attempt_no LIMIT ?"
 	case "profiles":
 		query = "SELECT rowid AS cursor,profile_id,revision_id,manifest_sha256 FROM reference_revisions WHERE profile_id=? AND is_current=1 AND rowid>? ORDER BY rowid LIMIT ?"
-		args = []any{id, after, limit + 1}
 	default:
 		return nil, run.ErrDenied
 	}

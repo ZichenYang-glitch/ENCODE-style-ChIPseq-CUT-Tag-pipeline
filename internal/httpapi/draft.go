@@ -55,9 +55,8 @@ func (s *server) draft(ctx context.Context, p run.Principal) (draft, error) {
 		return d, e
 	}
 	d.digest = v.Digest
-	doc, e := pack.JSON(v.Payload)
-	m, ok := doc.(object)
-	if e != nil || !ok {
+	m, e := parseObject(v.Payload)
+	if e != nil {
 		return d, invalid
 	}
 	d.Updated = str(m["updated_at"])
@@ -280,7 +279,9 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 					d.bindings = map[string]pack.ScanBinding{}
 				}
 				maps.Copy(d.bindings, bindings)
-				deadline = pair.Expires
+				if deadline.IsZero() || pair.Expires.Before(deadline) {
+					deadline = pair.Expires
+				}
 				for n, entry := range pair.Entries {
 					d.Rows = append(d.Rows, row{ID: "scan-" + id + "-" + strconv.Itoa(n), Cells: entry.Cells})
 				}

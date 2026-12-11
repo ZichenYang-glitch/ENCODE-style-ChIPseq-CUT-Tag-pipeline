@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
@@ -61,21 +63,12 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 			}
 			actor = p.User
 		}
-		var hash string
-		var owner sql.NullString
-		e = q.db.QueryRowContext(ctx, `SELECT request_sha256,actor_id FROM security_audit_events WHERE run_id=? AND operation_key=? AND kind='lifecycle_intent'`, c.Run, c.Operation).Scan(&hash, &owner)
-		replay := e == nil
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		replay, finished, e := cleanupReplay(ctx, q, c, actor, recovering)
+		if e != nil || finished {
+			complete = finished
 			return e
 		}
-		if replay {
-			if hash != c.Hash() || !recovering && owner.String != actor {
-				return run.ErrKey
-			}
-			if e = q.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM security_audit_events WHERE event_key=?)`, lifeKey(c, "complete")).Scan(&complete); e != nil || complete {
-				return e
-			}
-		} else if recovering || r.Revision != c.Revision || r.DeletionState != "active" {
+		if !replay && (recovering || r.Revision != c.Revision || r.DeletionState != "active") {
 			return run.ErrConflict
 		}
 		var other bool
@@ -132,7 +125,10 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 				return run.ErrConflict
 			}
 			for _, v := range []run.Retention{st.Run, policy} {
-				if v.Policy == "pinned" || !c.Manual && (v.Policy != "ephemeral" || v.Expires.IsZero() || time.Now().Before(v.Expires) || g.Generation == st.Current) {
+				if v.Policy == "pinned" {
+					return run.ErrPinned
+				}
+				if !c.Manual && (v.Policy != "ephemeral" || v.Expires.IsZero() || time.Now().Before(v.Expires) || g.Generation == st.Current) {
 					return run.ErrDenied
 				}
 			}
@@ -147,7 +143,7 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 			return run.ErrConflict
 		}
 		if c.Mode == "run" && st.Run.Policy == "pinned" {
-			return run.ErrDenied
+			return run.ErrPinned
 		}
 		if probeErr != nil {
 			return probeErr
@@ -198,8 +194,10 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 			return e
 		}
 		if c.Mode == "artifacts" {
+			roles, _ := json.Marshal(c.Roles)
+			ids, _ := json.Marshal(c.IDs)
 			res, e := q.db.ExecContext(ctx, `INSERT INTO security_audit_events(event_key,kind,run_id,generation,artifact_id,operation_id,request_sha256,occurred_at,detail_code)
-   SELECT ? || artifact_id,'lifecycle_target',run_id,generation,artifact_id,?,?,?,'artifact_claimed' FROM run_artifacts WHERE run_id=? AND generation=? AND role=? AND availability='present'`, lifeKey(c, "artifact/"), c.Operation, c.Digest, stamp(time.Now()), c.Run, c.Generation, c.Role)
+   SELECT ? || artifact_id,'lifecycle_target',run_id,generation,artifact_id,?,?,?,'artifact_claimed' FROM run_artifacts WHERE run_id=? AND generation=? AND (role=? OR role IN (SELECT value FROM json_each(?)) OR artifact_id IN (SELECT value FROM json_each(?))) AND availability='present'`, lifeKey(c, "artifact/"), c.Operation, c.Digest, stamp(time.Now()), c.Run, c.Generation, c.Role, string(roles), string(ids))
 			if e != nil {
 				return e
 			}
@@ -249,7 +247,7 @@ func (s *Store) EndCleanup(ctx context.Context, c run.Cleanup) error {
 		case "work":
 			_, e = q.db.ExecContext(ctx, "UPDATE runs SET cache_state='purged',cache_gc_id=NULL WHERE run_id=? AND cache_gc_id=?", c.Run, c.Operation)
 		case "artifacts":
-			_, e = q.db.ExecContext(ctx, "UPDATE run_artifacts SET availability='pruned',pruned_at=? WHERE run_id=? AND generation=? AND role=?", now, c.Run, c.Generation, c.Role)
+			_, e = q.db.ExecContext(ctx, "UPDATE run_artifacts SET availability='pruned',pruned_at=? WHERE run_id=? AND generation=? AND artifact_id IN (SELECT artifact_id FROM security_audit_events WHERE run_id=? AND operation_id=? AND detail_code='artifact_claimed')", now, c.Run, c.Generation, c.Run, c.Operation)
 			if e != nil {
 				return e
 			}
@@ -289,7 +287,9 @@ func (s *Store) PinGeneration(ctx context.Context, p run.Principal, v run.Pin) e
 		}
 		switch g.State {
 		case "retained":
-		case "pruning", "publishing":
+		case "pruning":
+			return run.ErrPruning
+		case "publishing":
 			return run.ErrConflict
 		default:
 			return run.ErrGone
@@ -304,10 +304,10 @@ func (s *Store) PinGeneration(ctx context.Context, p run.Principal, v run.Pin) e
 				return e
 			}
 			if status != "present" {
-				return errors.New("ARTIFACT_PRUNED")
+				return run.ErrPruned
 			}
 		}
-		_, e = q.db.ExecContext(ctx, `INSERT INTO generation_pins(pin_id,run_id,generation,kind,holder_ref,artifact_revision,acquired_at,expires_at) VALUES(?,?,?,?,?,?,?,?)`, v.ID, v.Run, v.Generation, v.Kind, v.Holder, str(v.Artifact), stamp(time.Now()), instant(v.Until))
+		_, e = q.db.ExecContext(ctx, `INSERT INTO generation_pins(pin_id,run_id,generation,kind,holder_ref,artifact_revision,acquired_at,expires_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(pin_id) DO UPDATE SET expires_at=excluded.expires_at WHERE generation_pins.holder_ref=excluded.holder_ref AND generation_pins.kind='session' AND generation_pins.run_id=excluded.run_id AND generation_pins.generation=excluded.generation`, v.ID, v.Run, v.Generation, v.Kind, v.Holder, str(v.Artifact), stamp(time.Now()), instant(v.Until))
 		return e
 	})
 }
@@ -423,9 +423,86 @@ func ownerAccess(ctx context.Context, q *Queries, p run.Principal, r Run) error 
 	if r.OwnerID == p.User {
 		return nil
 	}
+	return requireAdmin(ctx, q, p.User)
+}
+
+func requireAdmin(ctx context.Context, q *Queries, user string) error {
 	var role string
-	if e := q.db.QueryRowContext(ctx, "SELECT role FROM users WHERE user_id=?", p.User).Scan(&role); e != nil || role != "admin" {
+	if e := q.db.QueryRowContext(ctx, "SELECT role FROM users WHERE user_id=?", user).Scan(&role); e != nil || role != "admin" {
 		return run.ErrDenied
 	}
 	return nil
+}
+
+func (s *Store) CleanupAccess(ctx context.Context, p *run.Principal, c run.Cleanup) (done bool, err error) {
+	if p == nil {
+		return false, nil
+	}
+	err = s.write(ctx, func(q *Queries) error {
+		r, e := q.ReadRun(ctx, c.Run)
+		if e != nil {
+			return e
+		}
+		if e = ownerAccess(ctx, q, *p, r); e != nil {
+			return e
+		}
+		_, done, e = cleanupReplay(ctx, q, c, p.User, false)
+		return e
+	})
+	return
+}
+func (s *Store) PruneRoles(ctx context.Context, c run.Cleanup) ([]string, error) {
+	if c.Role != "" {
+		return []string{c.Role}, nil
+	}
+	rows, e := projection(ctx, New(s.reader), "SELECT artifact_id,role FROM run_artifacts WHERE run_id=? AND generation=? AND availability='present'", c.Run, c.Generation)
+	if e != nil {
+		return nil, e
+	}
+
+	roles := map[string]bool{}
+	matched := map[string]bool{}
+	unselected := map[string]bool{}
+	selected := slices.Concat(c.IDs, c.Roles)
+	for _, row := range rows {
+		id, role := row["artifact_id"].(string), row["role"].(string)
+		key := role
+		if len(c.IDs) > 0 {
+			key = id
+		}
+		if slices.Contains(selected, key) {
+			matched[key] = true
+			roles[role] = true
+		} else {
+			unselected[role] = true
+		}
+	}
+
+	if len(matched) != len(selected) {
+		return nil, run.ErrSelection
+	}
+	for role := range roles {
+		if unselected[role] {
+			return nil, run.ErrSelection
+		}
+	}
+	return slices.Sorted(maps.Keys(roles)), nil
+}
+
+func cleanupReplay(ctx context.Context, q *Queries, c run.Cleanup, actor string, recovering bool) (bool, bool, error) {
+	var hash string
+	var owner sql.NullString
+	err := q.db.QueryRowContext(ctx, "SELECT request_sha256,actor_id FROM security_audit_events WHERE run_id=? AND operation_key=? AND kind='lifecycle_intent'", c.Run, c.Operation).Scan(&hash, &owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if hash != c.Hash() || !recovering && owner.String != actor {
+		return false, false, run.ErrKey
+	}
+	var done bool
+	err = q.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM security_audit_events WHERE event_key=?)", lifeKey(c, "complete")).Scan(&done)
+	return true, done, err
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
+
 	"errors"
 	"time"
 
@@ -38,8 +38,7 @@ func (s *Store) Login(ctx context.Context, name, password string) (c auth.Creden
 		if e != nil {
 			return e
 		}
-		r := c.Record
-		if _, e = q.db.ExecContext(ctx, "INSERT INTO auth_sessions(session_id,user_id,token_hash,issued_at,expires_at) VALUES(?,?,?,?,?)", r.SessionID, id, hex.EncodeToString(r.TokenHash[:]), stamp(now), stamp(r.ExpiresAt)); e != nil {
+		if e = putSession(ctx, q, c.Record); e != nil {
 			return e
 		}
 		return audit(ctx, q, id, "authentication", "login", nil)
@@ -100,14 +99,7 @@ func (s *Store) Accounts(ctx context.Context, p run.Principal, op, target, name,
 		if e := authorize(ctx, q, p, "", scope); e != nil {
 			return e
 		}
-		var role string
-		if e := q.db.QueryRowContext(ctx, "SELECT role FROM users WHERE user_id=?", p.User).Scan(&role); e != nil {
-			return e
-		}
-		if role != "admin" {
-			return run.ErrDenied
-		}
-		return nil
+		return requireAdmin(ctx, q, p.User)
 	}
 	var hash string
 	if op == "create_member_account" || op == "reset_account_password" {

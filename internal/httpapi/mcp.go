@@ -74,12 +74,8 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if len(req.Params.Arguments) > 256<<10 {
 				return nil, invalid
 			}
-			args, e := pack.JSON(req.Params.Arguments)
+			m, e := parseObject(req.Params.Arguments)
 			if e != nil {
-				return nil, invalid
-			}
-			m, ok := args.(object)
-			if !ok {
 				return nil, invalid
 			}
 			params := map[string]string{}

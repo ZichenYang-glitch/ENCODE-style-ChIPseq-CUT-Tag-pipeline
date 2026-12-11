@@ -53,5 +53,5 @@ var operations = []operation{
 
 var operatorOperations = []operation{
 	{"DELETE", "/api/v1/runs/{run_id}", "deleteRun", auth.Execute},
-	{"DELETE", "/api/v1/runs/{run_id}/generations/{generation_id}", "deleteGeneration", auth.Execute},
+	{"DELETE", "/api/v1/runs/{run_id}/generations", "deleteGeneration", auth.Execute},
 }

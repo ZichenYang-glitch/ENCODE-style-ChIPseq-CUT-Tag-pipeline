@@ -9,6 +9,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
 	"io/fs"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -170,22 +171,49 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		st, e := s.state(ctx, id)
 		return view(st), e
 	case "deleteRun", "deleteGeneration":
-		g := r.PathValue("generation_id")
-		mode := "run"
-		if g != "" {
-			mode = "generation"
-			if m["role"] != nil {
-				mode = "artifacts"
+		c := run.Cleanup{Run: id, Mode: str(m["mode"]), Manual: true, Operation: str(m["operation_key"]), Revision: revision(m["expected_revision"])}
+		keys := []string{"mode", "operation_key", "expected_revision"}
+		if op == "deleteGeneration" {
+			if c.Mode != "generation" && c.Mode != "artifacts" {
+				return nil, invalid
 			}
+			c.Generation, c.Digest = str(m["generation_id"]), str(m["manifest_sha256"])
+			keys = append(keys, "generation_id", "manifest_sha256")
+			if c.Mode == "artifacts" {
+				field := "artifact_roles"
+				if m["artifact_ids"] != nil {
+					field = "artifact_ids"
+				}
+				values, ok := m[field].([]any)
+				if !ok || len(values) == 0 || len(values) > 128 {
+					return nil, invalid
+				}
+				names := make([]string, len(values))
+				for i, v := range values {
+					names[i] = str(v)
+				}
+				slices.Sort(names)
+				if field == "artifact_ids" {
+					c.IDs = names
+				} else {
+					c.Roles = names
+				}
+				keys = append(keys, field)
+			}
+		} else if c.Mode != "run" && c.Mode != "work" {
+			return nil, invalid
 		}
-		c := run.Cleanup{Run: id, Generation: g, Mode: mode, Manual: true, Operation: str(m["operation_key"]), Digest: str(m["manifest_sha256"]), Revision: revision(m["expected_run_revision"]), Role: str(m["role"])}
-		if m["confirm_run_id"] != id || !c.Valid() {
+		if !exact(m, keys...) || !c.Valid() {
 			return nil, invalid
 		}
 		if s.Cleanup == nil {
 			return nil, unavailable
 		}
-		return object{"ok": true}, s.Cleanup(ctx, &p, c)
+		if e := s.Cleanup(ctx, &p, c); e != nil {
+			return nil, e
+		}
+		send(w, 202, object{"operation_id": c.Operation, "ok": true})
+		return nil, nil
 	case "listIntakeScanRoots":
 		return object{"roots": s.Scanner.RootsView()}, nil
 	case "createIntakeScan":

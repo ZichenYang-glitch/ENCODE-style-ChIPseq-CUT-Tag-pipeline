@@ -20,6 +20,9 @@ var (
 	ErrPublish  = errors.New("PUBLISH_IN_PROGRESS")
 	ErrStale    = errors.New("SNAPSHOT_STALE")
 	ErrDenied   = errors.New("PERMISSION_DENIED")
+	ErrPinned   = errors.New("RETENTION_PINNED")
+	ErrPruning  = errors.New("ARTIFACT_PRUNE_IN_PROGRESS")
+	ErrPruned   = errors.New("ARTIFACT_PRUNED")
 	ErrGone     = errors.New("GENERATION_DELETED")
 )
 

@@ -268,7 +268,7 @@ func (s *Server) Summary(pin *bundle.Pin, t Track, chrom string, a, b int) (map[
 			return nil, e
 		}
 		defer func() { _ = f.Close() }()
-		if e = s.verifyData(f, t); e != nil {
+		if e = s.verifyMember(f, Object{t.Data, t.DataHash, *t.DataSize}); e != nil {
 			return nil, e
 		}
 		data = f
@@ -295,20 +295,20 @@ func (e *cacheEntry) serve(w http.ResponseWriter, r *http.Request, part string) 
 
 // Verify the pinned inode on its first indexed read. Mutation changes ctime,
 // and replacement changes inode, so subsequent seeks can reuse the receipt.
-func (s *Server) verifyData(f *bundle.Reader, t Track) error {
+func (s *Server) verifyMember(f *bundle.Reader, obj Object) error {
 	st, e := f.Stat()
 	if e != nil {
 		return e
 	}
 	key := *st.Sys().(*syscall.Stat_t)
-	if t.DataSize == nil || st.Size() != *t.DataSize {
+	if st.Size() != obj.Size {
 		return fs.ErrInvalid
 	}
 	key.Atim = syscall.Timespec{}
 	c := s.Cache
 	if c != nil {
 		c.mu.Lock()
-		match := c.verified[key] == t.DataHash
+		match := c.verified[key] == obj.SHA256
 		c.mu.Unlock()
 		if match {
 			return nil
@@ -318,7 +318,7 @@ func (s *Server) verifyData(f *bundle.Reader, t Track) error {
 	if _, e = io.Copy(h, io.NewSectionReader(f, 0, st.Size())); e != nil {
 		return e
 	}
-	if fmt.Sprintf("%x", h.Sum(nil)) != t.DataHash {
+	if fmt.Sprintf("%x", h.Sum(nil)) != obj.SHA256 {
 		return fs.ErrInvalid
 	}
 	if c != nil {
@@ -327,7 +327,7 @@ func (s *Server) verifyData(f *bundle.Reader, t Track) error {
 		if c.verified == nil || len(c.verified) >= 128 {
 			c.verified = map[syscall.Stat_t]string{}
 		}
-		c.verified[key] = t.DataHash
+		c.verified[key] = obj.SHA256
 	}
 	return nil
 }

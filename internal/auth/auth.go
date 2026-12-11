@@ -106,8 +106,8 @@ func (v Validator) Cookies(c Credentials) []*http.Cookie {
 	}
 }
 
-func (v Validator) Authorize(r *http.Request, resource string, need Scope, now time.Time) (Principal, error) {
-	if need == 0 || need & ^all != 0 || v.Store == nil || resource == "" {
+func (v Validator) Authenticate(r *http.Request, need Scope, now time.Time) (Principal, error) {
+	if need == 0 || need & ^all != 0 || v.Store == nil {
 		return Principal{}, ErrForbidden
 	}
 	fields, hasHeader := r.Header[http.CanonicalHeaderKey("Authorization")]
@@ -164,12 +164,22 @@ func (v Validator) Authorize(r *http.Request, resource string, need Scope, now t
 	if Scope(scope)&need != need {
 		return Principal{}, ErrForbidden
 	}
-	allowed, err := v.Store.Allowed(r.Context(), record.UserID, resource, need)
-	if errors.Is(err, ErrGone) {
-		return Principal{}, ErrGone
+	return Principal{record.UserID, record.SessionID, hasHeader, Scope(scope)}, nil
+}
+func (v Validator) Authorize(r *http.Request, resource string, need Scope, now time.Time) (Principal, error) {
+	p, e := v.Authenticate(r, need, now)
+	if e != nil {
+		return p, e
 	}
-	if err != nil || !allowed {
+	if resource == "" {
 		return Principal{}, ErrForbidden
 	}
-	return Principal{record.UserID, record.SessionID, hasHeader, Scope(scope)}, nil
+	allowed, e := v.Store.Allowed(r.Context(), p.UserID, resource, need)
+	if errors.Is(e, ErrGone) {
+		return Principal{}, ErrGone
+	}
+	if e != nil || !allowed {
+		return Principal{}, ErrForbidden
+	}
+	return p, nil
 }

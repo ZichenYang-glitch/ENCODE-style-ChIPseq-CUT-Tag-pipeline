@@ -66,30 +66,16 @@ func (s *Server) inventory(pin *bundle.Pin, g string) (*Inventory, error) {
 			return nil, errors.New("ambiguous track inventory")
 		}
 		b, e = json.Marshal(map[string]any{"schema_version": m.Version, "tracks": m.Tracks})
-		if e != nil {
-			return nil, e
+	} else if expected, ok := m.Files["track-inventory.json"]; ok {
+		b, e = sealed(pin, "track-inventory.json", expected, MaxInventory)
+		if errors.Is(e, fs.ErrInvalid) {
+			return nil, errors.New("track inventory integrity error")
 		}
 	} else {
-		expected, ok := m.Files["track-inventory.json"]
-		if !ok {
-			b, e = historical(pin, g, m.Files)
-			if e != nil {
-				return nil, e
-			}
-		} else {
-			if expected.Size > MaxInventory {
-				return nil, errors.New("track inventory too large")
-			}
-			catalog, e := pin.Open("track-inventory.json")
-			if e != nil {
-				return nil, e
-			}
-			defer func() { _ = catalog.Close() }()
-			b, e = io.ReadAll(io.LimitReader(catalog, MaxInventory+1))
-			if e != nil || int64(len(b)) != expected.Size || fmt.Sprintf("%x", sha256.Sum256(b)) != expected.SHA256 {
-				return nil, errors.New("track inventory digest mismatch")
-			}
-		}
+		b, e = historical(pin, g, m.Files)
+	}
+	if e != nil {
+		return nil, e
 	}
 	inv, e := Parse(bytes.NewReader(b), g)
 	if e != nil {
@@ -147,14 +133,7 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, generation, artif
 			return
 		}
 		defer func() { _ = reader.Close() }()
-		st, err := reader.Stat()
-		if err != nil || st.Size() != member.Size {
-			w.WriteHeader(500)
-			return
-		}
-		hash := sha256.New()
-		size, err := io.Copy(hash, reader)
-		if err != nil || size != member.Size || fmt.Sprintf("%x", hash.Sum(nil)) != member.SHA256 {
+		if err := s.verifyMember(reader, member); err != nil {
 			w.WriteHeader(500)
 			return
 		}

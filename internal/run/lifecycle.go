@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
@@ -14,7 +15,12 @@ import (
 
 type Retention = bundle.Retention
 type LifecycleState = bundle.State
+
+var ErrSelection = errors.New("artifact selection is not an exact set of eligible roles")
+
 type Cleanup struct {
+	Roles                                          []string `json:",omitempty"`
+	IDs                                            []string `json:",omitempty"`
 	Run, Operation, Mode, Generation, Digest, Role string
 	Revision                                       int64
 	Manual                                         bool
@@ -24,11 +30,21 @@ func (c Cleanup) Valid() bool {
 	if !runner.ID.MatchString(c.Run) || !runner.ID.MatchString(c.Operation) || c.Revision < 1 {
 		return false
 	}
+	if len(c.Roles)+len(c.IDs) > 0 {
+		names := slices.Concat(c.Roles, c.IDs)
+		if c.Mode != "artifacts" || c.Role != "" || len(c.Roles) > 0 && len(c.IDs) > 0 || !slices.IsSorted(names) {
+			return false
+		}
+		for i, n := range names {
+			if !runner.ID.MatchString(n) || i > 0 && n == names[i-1] {
+				return false
+			}
+		}
+		return c.Manual && runner.ID.MatchString(c.Generation) && runner.SHA.MatchString(c.Digest)
+	}
 	switch c.Mode {
-	case "run":
-		return c.Manual && c.Generation == "" && c.Digest == "" && c.Role == ""
-	case "work":
-		return c.Generation == "" && c.Digest == "" && c.Role == ""
+	case "run", "work":
+		return (c.Mode == "work" || c.Manual) && c.Generation == "" && c.Digest == "" && c.Role == ""
 	case "generation", "artifacts":
 		return runner.ID.MatchString(c.Generation) && runner.SHA.MatchString(c.Digest) && (c.Mode == "generation" && c.Role == "" || c.Mode == "artifacts" && c.Manual && runner.ID.MatchString(c.Role))
 	default:
@@ -38,6 +54,8 @@ func (c Cleanup) Valid() bool {
 func (c Cleanup) Hash() string { raw, _ := json.Marshal(c); return pack.Digest(raw) }
 
 type LifecycleStore interface {
+	CleanupAccess(context.Context, *Principal, Cleanup) (bool, error)
+	PruneRoles(context.Context, Cleanup) ([]string, error)
 	BeginCleanup(context.Context, *Principal, Cleanup) (LifecycleState, bool, error)
 	ContinueCleanup(context.Context, Cleanup) (LifecycleState, bool, error)
 	EndCleanup(context.Context, Cleanup) error
@@ -51,15 +69,18 @@ func Collect(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 	if !c.Valid() || c.Manual != (p != nil) {
 		return fs.ErrPermission
 	}
-	return perform(ctx, db, store, purge, del, heavy, c, func() (LifecycleState, bool, error) { return db.BeginCleanup(ctx, p, c) })
+	if complete, e := db.CleanupAccess(ctx, p, c); complete || e != nil {
+		return e
+	}
+	return perform(ctx, db, store, purge, del, heavy, false, c, func() (LifecycleState, bool, error) { return db.BeginCleanup(ctx, p, c) })
 }
 func ResumeCleanup(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, c Cleanup) error {
 	if !c.Valid() {
 		return fs.ErrPermission
 	}
-	return perform(ctx, db, store, purge, del, []string{c.Role}, c, func() (LifecycleState, bool, error) { return db.ContinueCleanup(ctx, c) })
+	return perform(ctx, db, store, purge, del, nil, true, c, func() (LifecycleState, bool, error) { return db.ContinueCleanup(ctx, c) })
 }
-func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, heavy []string, c Cleanup, claim func() (LifecycleState, bool, error)) error {
+func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, heavy []string, recovering bool, c Cleanup, claim func() (LifecycleState, bool, error)) error {
 	done := errors.New("operation already complete")
 	load := func() (bundle.State, error) {
 		st, complete, e := claim()
@@ -77,7 +98,22 @@ func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 	case "generation":
 		e = store.DeleteGeneration(c.Generation, c.Manual, load)
 	case "artifacts":
-		e = store.PruneRole(c.Generation, c.Role, heavy, c.Manual, load)
+		roles, err := db.PruneRoles(ctx, c)
+		if err != nil {
+			return err
+		}
+		if !recovering {
+			for _, role := range roles {
+				if !slices.Contains(heavy, role) {
+					return ErrDenied
+				}
+			}
+		}
+		for _, role := range roles {
+			if e = store.PruneRole(c.Generation, role, roles, c.Manual, load); e != nil {
+				break
+			}
+		}
 	}
 	if errors.Is(e, done) {
 		return nil

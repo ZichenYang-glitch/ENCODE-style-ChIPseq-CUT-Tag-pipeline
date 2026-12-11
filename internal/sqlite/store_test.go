@@ -286,3 +286,24 @@ func TestProjectionAndCreateKeyAreAtomic(t *testing.T) {
 		t.Fatal("old session after disable", e)
 	}
 }
+
+func TestArtifactSelectionNeverExpandsARequestedID(t *testing.T) {
+	db, e := sql.Open("sqlite", ":memory:")
+	must(t, e)
+	defer func() { _ = db.Close() }()
+	_, e = db.Exec(`CREATE TABLE run_artifacts(run_id, generation, artifact_id, role, availability);
+	INSERT INTO run_artifacts VALUES ('r','g','a','alignments','present'),('r','g','b','alignments','present'),('r','g','c','logs','present')`)
+	must(t, e)
+	store := &Store{reader: db}
+	for _, tc := range []struct {
+		ids     []string
+		allowed bool
+	}{
+		{[]string{"a"}, false}, {[]string{"missing"}, false}, {[]string{"a", "b"}, true}, {[]string{"c"}, true},
+	} {
+		roles, e := store.PruneRoles(t.Context(), run.Cleanup{Run: "r", Generation: "g", IDs: tc.ids})
+		if tc.allowed && (e != nil || len(roles) != 1) || !tc.allowed && !errors.Is(e, run.ErrSelection) {
+			t.Fatal(tc, roles, e)
+		}
+	}
+}
