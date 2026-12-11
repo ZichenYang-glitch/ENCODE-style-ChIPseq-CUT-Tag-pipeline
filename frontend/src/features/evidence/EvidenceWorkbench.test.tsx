@@ -1,0 +1,44 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
+import { renderWithProviders } from '../../test/test-utils';
+import { EvidenceWorkbench } from './EvidenceWorkbench';
+
+const api = vi.hoisted(() => ({
+  getRun: vi.fn(), getRunTaskEvidence: vi.fn(), startRun: vi.fn(), cancelRun: vi.fn(), listRunLogs: vi.fn(),
+}));
+vi.mock('../../api/generated/runs/runs', () => api);
+
+const run: RunRecord = {
+  run_id: 'run-1', workflow_id: 'pack-1', revision: 3, state: 'failed', active_attempt_id: 'attempt-2',
+  parent_attempt_id: 'attempt-1', resume_eligible: true, resume_reasons: [], cache_envelope_sha256: 'abc',
+  isolation_level: 'cgroup_v2', cleanup_scope: 'process_tree', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+};
+const failed: TaskEvidenceItem = {
+  task_key: 'task-failed', attempt_id: 'attempt-2', process: 'FQC', execution: 'FAILED', sample_id: null,
+  sample_attribution: 'UNASSIGNED', task_hash: 'hash', native_id: '17', exit_status: 137,
+  started_at: null, completed_at: null, duration_seconds: null, log_artifact_id: 'log-1', filtered_upstream: false,
+};
+
+describe('TaskEvidence two-click diagnosis', () => {
+  it('keeps FAILED and UNASSIGNED orthogonal, clears Attempt state, and opens logs on second click', async () => {
+    api.getRun.mockResolvedValue({ run });
+    api.getRunTaskEvidence.mockImplementation((_runId: string, params: { attempt_id?: string }) => Promise.resolve({
+      run_id: 'run-1', attempt_id: params.attempt_id, items: params.attempt_id === 'attempt-2' ? [failed] : [],
+      next_cursor: null, complete: true, issues: [],
+    }));
+    api.listRunLogs.mockResolvedValue({ chunks: [{ cursor: '1', text: 'exit=137\n' }], next_cursor: null, complete: true });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    const cell = await screen.findByRole('button', { name: '□ UNASSIGNED FQC FAILED' });
+    await user.click(cell);
+    expect(screen.getByText('UNASSIGNED · null (not guessed)')).toBeInTheDocument();
+    expect(screen.getByText('137')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '.command.err · Open Full Log' }));
+    expect(await screen.findByLabelText('Full task log')).toHaveTextContent('exit=137');
+    await user.click(screen.getByRole('button', { name: 'Close log' }));
+    await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-1');
+    await waitFor(() => expect(screen.queryByText('UNASSIGNED · null (not guessed)')).not.toBeInTheDocument());
+  });
+});

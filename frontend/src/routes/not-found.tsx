@@ -1,16 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
 
 export function NotFoundPage() {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
-      <h2 className="text-2xl font-semibold text-[var(--color-text)]">404</h2>
-      <p className="text-sm text-[var(--color-text-muted)]">
-        This page does not exist.
-      </p>
-      <Button variant="primary" asChild>
-        <Link to="/workflows">Back to workflows</Link>
-      </Button>
-    </div>
-  );
+  return <section className="panel mx-auto mt-12 max-w-lg p-6 text-center"><h1 className="text-lg">Route not found</h1><p className="text-ink-muted">Legacy Catalog, Projects, Artifacts and Configuration Drafts routes are retired.</p><Link className="button-primary inline-flex" to="/workflows">Return to Packs</Link></section>;
 }

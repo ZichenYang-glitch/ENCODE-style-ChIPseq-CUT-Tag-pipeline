@@ -1,58 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { render } from '@testing-library/react';
-import { ClientProvider, type ClientContextValue } from '../api/client-context';
-import { AuthProvider } from '../app/auth';
-import { createStubWorkflowClient } from '../api/client';
-import { createStubRunApiClient } from '../api/runClient';
-import type { AgentApiClient } from '../api/agentClient';
+import { render, type RenderOptions } from '@testing-library/react';
+import type { ReactElement, ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '../app/theme';
+import { AgentProvider } from '../app/agent-context';
 
-export interface RenderWithRouterOptions {
-  initialEntries?: string[];
-  initialIndex?: number;
-  clients?: Partial<ClientContextValue>;
+export function createTestQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 }
 
-export function renderWithRouter(
-  routes: Parameters<typeof createMemoryRouter>[0],
-  options: RenderWithRouterOptions = {},
-) {
-  const stubAgentClient: AgentApiClient = {
-    async chat() {
-      return {
-        ok: true,
-        session_id: null,
-        message: 'Stub agent response.',
-        suggestions: [],
-        tool_calls: [],
-        issues: [],
-      };
-    },
-  };
-  const clients: ClientContextValue = {
-    workflowClient: createStubWorkflowClient(),
-    runClient: createStubRunApiClient(),
-    agentClient: stubAgentClient,
-    ...options.clients,
-  };
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const router = createMemoryRouter(routes, {
-    initialEntries: options.initialEntries,
-    initialIndex: options.initialIndex,
-  });
+export function TestProviders({ children, route = '/' }: { children: ReactNode; route?: string }) {
+  return <QueryClientProvider client={createTestQueryClient()}><ThemeProvider><AgentProvider><MemoryRouter initialEntries={[route]}>{children}</MemoryRouter></AgentProvider></ThemeProvider></QueryClientProvider>;
+}
 
-  return {
-    router,
-    ...render(
-      <QueryClientProvider client={queryClient}>
-        <ClientProvider clients={clients}>
-          <AuthProvider>
-            <RouterProvider router={router} />
-          </AuthProvider>
-        </ClientProvider>
-      </QueryClientProvider>,
-    ),
-  };
+export function renderWithProviders(ui: ReactElement, options: RenderOptions & { route?: string } = {}) {
+  const { route, ...renderOptions } = options;
+  return render(ui, { wrapper: ({ children }) => <TestProviders route={route}>{children}</TestProviders>, ...renderOptions });
 }
