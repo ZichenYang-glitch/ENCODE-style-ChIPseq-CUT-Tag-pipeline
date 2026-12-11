@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"strings"
 )
+
+var ErrPassword = errors.New("password length outside accepted bounds")
 
 const hashFormat = "pbkdf2-sha256-600000"
 
@@ -17,7 +20,7 @@ func passwordKey(password string, salt []byte) []byte {
 }
 func HashPassword(password string) (string, error) {
 	if len(password) < 8 || len(password) > 1024 {
-		return "", ErrForbidden
+		return "", ErrPassword
 	}
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)

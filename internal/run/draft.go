@@ -31,7 +31,7 @@ type RunReceipt struct {
 	Revision     int64
 }
 type DraftStore interface {
-	GetDraft(context.Context, Principal, string) (Snapshot, error)
+	GetDraft(context.Context, Principal, string, uint8) (Snapshot, error)
 	SaveDraft(context.Context, Principal, DraftInput) (Snapshot, error)
 	IssueSnapshot(context.Context, Principal, SnapshotRequest, json.RawMessage, time.Time) (Snapshot, error)
 	CreateRun(context.Context, Principal, CreateRequest) (RunReceipt, error)

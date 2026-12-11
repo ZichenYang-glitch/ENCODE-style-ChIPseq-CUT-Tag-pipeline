@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
@@ -170,6 +171,20 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 			return target(ctx, q, c, "complete")
 		}
 		if replay {
+			if c.Mode == "artifacts" {
+				ids, err := claimedIDs(ctx, q, c)
+				if err != nil {
+					return err
+				}
+				if len(ids) != len(c.Targets) {
+					return run.ErrConflict
+				}
+				for _, t := range c.Targets {
+					if !ids[t.ID] {
+						return run.ErrConflict
+					}
+				}
+			}
 			return nil
 		}
 		switch c.Mode {
@@ -194,19 +209,8 @@ func (s *Store) beginCleanup(ctx context.Context, p *run.Principal, c run.Cleanu
 			return e
 		}
 		if c.Mode == "artifacts" {
-			roles, _ := json.Marshal(c.Roles)
-			ids, _ := json.Marshal(c.IDs)
-			res, e := q.db.ExecContext(ctx, `INSERT INTO security_audit_events(event_key,kind,run_id,generation,artifact_id,operation_id,request_sha256,occurred_at,detail_code)
-   SELECT ? || artifact_id,'lifecycle_target',run_id,generation,artifact_id,?,?,?,'artifact_claimed' FROM run_artifacts WHERE run_id=? AND generation=? AND (role=? OR role IN (SELECT value FROM json_each(?)) OR artifact_id IN (SELECT value FROM json_each(?))) AND availability='present'`, lifeKey(c, "artifact/"), c.Operation, c.Digest, stamp(time.Now()), c.Run, c.Generation, c.Role, string(roles), string(ids))
-			if e != nil {
-				return e
-			}
-			count, e := res.RowsAffected()
-			if e != nil {
-				return e
-			}
-			if count == 0 || len(c.IDs) != 0 && count != int64(len(c.IDs)) {
-				return run.ErrConflict
+			if err := claimArtifacts(ctx, q, c); err != nil {
+				return err
 			}
 		}
 		if c.Mode == "run" {
@@ -247,9 +251,24 @@ func (s *Store) EndCleanup(ctx context.Context, c run.Cleanup) error {
 		case "work":
 			_, e = q.db.ExecContext(ctx, "UPDATE runs SET cache_state='purged',cache_gc_id=NULL WHERE run_id=? AND cache_gc_id=?", c.Run, c.Operation)
 		case "artifacts":
-			_, e = q.db.ExecContext(ctx, "UPDATE run_artifacts SET availability='pruned',pruned_at=? WHERE run_id=? AND generation=? AND artifact_id IN (SELECT artifact_id FROM security_audit_events WHERE run_id=? AND operation_id=? AND detail_code='artifact_claimed')", now, c.Run, c.Generation, c.Run, c.Operation)
-			if e != nil {
-				return e
+			ids, err := claimedIDs(ctx, q, c)
+			if err != nil {
+				return err
+			}
+			if len(ids) == 0 || len(c.Targets) != len(ids) {
+				return run.ErrConflict
+			}
+			for _, t := range c.Targets {
+				if !ids[t.ID] {
+					return run.ErrConflict
+				}
+				delete(ids, t.ID)
+				if _, err = q.db.ExecContext(ctx, `INSERT INTO run_artifacts(run_id,generation,artifact_id,relative_path,role,size_bytes,sha256,availability,pruned_at) VALUES(?,?,?,?,?,?,?,'pruned',?) ON CONFLICT(run_id,generation,artifact_id) DO UPDATE SET availability='pruned',pruned_at=excluded.pruned_at,relative_path=excluded.relative_path,role=excluded.role,size_bytes=excluded.size_bytes,sha256=excluded.sha256`, c.Run, c.Generation, t.ID, t.Path, t.Role, t.Size, t.SHA256, now); err != nil {
+					return err
+				}
+			}
+			if len(ids) != 0 {
+				return run.ErrConflict
 			}
 			_, e = q.db.ExecContext(ctx, "UPDATE run_generations SET state='retained',prune_id=NULL WHERE run_id=? AND generation=? AND prune_id=?", c.Run, c.Generation, c.Operation)
 		case "run", "generation":
@@ -451,34 +470,46 @@ func (s *Store) CleanupAccess(ctx context.Context, p *run.Principal, c run.Clean
 	})
 	return
 }
-func (s *Store) PruneRoles(ctx context.Context, c run.Cleanup) ([]string, error) {
-	if c.Role != "" {
-		return []string{c.Role}, nil
+func claimArtifacts(ctx context.Context, q *Queries, c run.Cleanup) error {
+	roles, _ := json.Marshal(c.Roles)
+	ids, _ := json.Marshal(c.IDs)
+	rows, err := projection(ctx, q, `SELECT artifact_id,relative_path,role,size_bytes,sha256 FROM run_artifacts WHERE run_id=? AND generation=? AND availability='present' AND (role=? OR role IN (SELECT value FROM json_each(?)) OR artifact_id IN (SELECT value FROM json_each(?)))`, c.Run, c.Generation, c.Role, string(roles), string(ids))
+	if err != nil {
+		return err
 	}
-	rows, e := projection(ctx, New(s.reader), "SELECT artifact_id,role FROM run_artifacts WHERE run_id=? AND generation=?", c.Run, c.Generation)
-	if e != nil {
-		return nil, e
+	if len(c.Targets) == 0 || len(rows) != len(c.Targets) || len(c.IDs) > 0 && len(c.IDs) != len(c.Targets) {
+		return run.ErrSelection
 	}
-
-	roles := map[string]bool{}
-	matched := map[string]bool{}
-	selected := slices.Concat(c.IDs, c.Roles)
+	index := map[string]map[string]any{}
+	for _, r := range rows {
+		index[r["artifact_id"].(string)] = r
+	}
+	for _, t := range c.Targets {
+		r := index[t.ID]
+		if r["role"] != t.Role || r["relative_path"] != t.Path || r["size_bytes"] != t.Size || r["sha256"] != t.SHA256 {
+			return run.ErrSelection
+		}
+		_, err = q.db.ExecContext(ctx, `INSERT INTO security_audit_events(event_key,kind,run_id,generation,artifact_id,operation_id,request_sha256,occurred_at,detail_code) VALUES(?,'lifecycle_target',?,?,?,?,?,?,'artifact_claimed')`, lifeKey(c, "artifact/"+t.ID), c.Run, c.Generation, t.ID, c.Operation, c.Digest, stamp(time.Now()))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func claimedIDs(ctx context.Context, q *Queries, c run.Cleanup) (map[string]bool, error) {
+	rows, err := projection(ctx, q, "SELECT artifact_id FROM security_audit_events WHERE kind='lifecycle_target' AND detail_code='artifact_claimed' AND run_id=? AND generation=? AND operation_id=? AND request_sha256=?", c.Run, c.Generation, c.Operation, c.Digest)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]bool{}
 	for _, row := range rows {
-		id, role := row["artifact_id"].(string), row["role"].(string)
-		key := role
-		if len(c.IDs) > 0 {
-			key = id
-		}
-		if slices.Contains(selected, key) {
-			matched[key] = true
-			roles[role] = true
-		}
+		ids[row["artifact_id"].(string)] = true
 	}
-
-	if len(matched) != len(selected) {
-		return nil, run.ErrSelection
-	}
-	return slices.Sorted(maps.Keys(roles)), nil
+	return ids, nil
+}
+func (s *Store) ClaimedIDs(ctx context.Context, c run.Cleanup) ([]string, error) {
+	ids, err := claimedIDs(ctx, New(s.reader), c)
+	return slices.Sorted(maps.Keys(ids)), err
 }
 
 func cleanupReplay(ctx context.Context, q *Queries, c run.Cleanup, actor string, recovering bool) (bool, bool, error) {

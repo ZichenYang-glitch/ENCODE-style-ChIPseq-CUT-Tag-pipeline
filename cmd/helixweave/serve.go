@@ -81,6 +81,7 @@ func serve(args []string) error {
 	if e != nil {
 		return e
 	}
+	db.ProjectDraft = ast.ProjectStoredDraft
 	driver, svc, e := control(ctx, db, roots, d.SiteProfile)
 	if e != nil {
 		return e
@@ -213,6 +214,12 @@ func serve(args []string) error {
 				log.Print("attempt reconciliation deferred")
 			}
 		case <-ticker.C:
+			if err := recoverCleanups(ctx, db, driver, roots[safefs.Bundle]); err != nil {
+				log.Print("pending cleanup deferred")
+			}
+			if interrupted, err := db.InterruptedPlans(ctx); err != nil || worker.RestorePlans(ctx, interrupted) != nil {
+				log.Print("pending preflight deferred")
+			}
 			due, e := db.Due(ctx)
 			if e != nil {
 				log.Print("cleanup scan failed")

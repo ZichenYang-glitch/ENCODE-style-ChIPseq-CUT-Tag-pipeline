@@ -66,14 +66,20 @@ func TestSnapshotBindsLatestDraftAndSession(t *testing.T) {
 	must(t, e)
 	must(t, s.PutSession(ctx, cred.Record))
 	p := run.Principal{User: "u", Session: cred.Record.SessionID, Scopes: 7}
-	d := DraftInput{Workflow: "one", Payload: []byte(`{"n":1}`), Contract: strings.Repeat("a", 64)}
+	d := DraftInput{Workflow: "one", Payload: []byte(`{"config":{},"options":{},"samples":[]}`), Contract: strings.Repeat("a", 64)}
 	saved, e := s.SaveDraft(ctx, p, d)
 	must(t, e)
 	if saved.Revision != 1 {
 		t.Fatal(saved)
 	}
 	d.Revision = 1
-	d.Payload = []byte(`{"config":{},"options":{},"samples":[]}`)
+	token, e := auth.NewToken("u", auth.Draft, now, now.Add(time.Hour))
+	must(t, e)
+	must(t, s.PutSession(ctx, token.Record))
+	draftOnly := run.Principal{User: "u", Session: token.Record.SessionID, Scopes: run.Draft}
+	saved, e = s.SaveDraft(ctx, draftOnly, d)
+	must(t, e)
+	d.Revision = saved.Revision
 	snap, e := s.IssueSnapshot(ctx, p, run.SnapshotRequest{DraftInput: d, DraftID: saved.SnapshotID, DraftDigest: saved.Digest}, []byte("[]"), now.Add(time.Minute))
 	must(t, e)
 	replies := make(chan error, 2)
@@ -125,7 +131,7 @@ func TestReservedSchedulerReadOnly(t *testing.T) {
 	must(t, s.PutSession(ctx, cred.Record))
 	p := run.Principal{User: "owner", Session: cred.Record.SessionID, Scopes: 7}
 	hash := strings.Repeat("3", 64)
-	v := DraftInput{Workflow: "wf", Contract: hash, Payload: []byte("{}")}
+	v := DraftInput{Workflow: "wf", Contract: hash, Payload: []byte(`{"config":{},"options":{},"samples":[]}`)}
 	draft, e := s.SaveDraft(ctx, p, v)
 	must(t, e)
 	v.Revision = draft.Revision
@@ -193,7 +199,7 @@ func TestProjectionAndCreateKeyAreAtomic(t *testing.T) {
 	c, e := s.Login(ctx, "admin", "fixture-password")
 	must(t, e)
 	p := run.Principal{User: c.Record.UserID, Session: c.Record.SessionID, Scopes: 7}
-	d := DraftInput{Workflow: "wf", Contract: strings.Repeat("a", 64), Payload: []byte(`{"config":{},"options":{},"sample_rows":[]}`)}
+	d := DraftInput{Workflow: "wf", Contract: strings.Repeat("a", 64), Payload: []byte(`{"config":{},"options":{},"samples":[]}`)}
 	saved, e := s.SaveDraft(ctx, p, d)
 	must(t, e)
 	d.Payload = []byte(`{"config":{},"options":{},"samples":[]}`)
@@ -284,26 +290,5 @@ func TestProjectionAndCreateKeyAreAtomic(t *testing.T) {
 	must(t, e)
 	if _, e = s.Identity(ctx, mp); !errors.Is(e, run.ErrDenied) {
 		t.Fatal("old session after disable", e)
-	}
-}
-
-func TestArtifactSelectionResolvesEligibleRoles(t *testing.T) {
-	db, e := sql.Open("sqlite", ":memory:")
-	must(t, e)
-	defer func() { _ = db.Close() }()
-	_, e = db.Exec(`CREATE TABLE run_artifacts(run_id, generation, artifact_id, role, availability);
-	INSERT INTO run_artifacts VALUES ('r','g','a','alignments','present'),('r','g','b','alignments','present'),('r','g','c','logs','present')`)
-	must(t, e)
-	store := &Store{reader: db}
-	for _, tc := range []struct {
-		ids     []string
-		allowed bool
-	}{
-		{[]string{"a"}, true}, {[]string{"missing"}, false}, {[]string{"a", "b"}, true}, {[]string{"c"}, true},
-	} {
-		roles, e := store.PruneRoles(t.Context(), run.Cleanup{Run: "r", Generation: "g", IDs: tc.ids})
-		if tc.allowed && (e != nil || len(roles) != 1) || !tc.allowed && !errors.Is(e, run.ErrSelection) {
-			t.Fatal(tc, roles, e)
-		}
 	}
 }

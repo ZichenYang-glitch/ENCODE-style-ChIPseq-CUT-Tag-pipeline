@@ -84,7 +84,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "getWorkflowSchema":
 		return s.workflowSchema()
 	case "getIntakeDraft":
-		return s.draft(ctx, p)
+		return s.draft(ctx, p, run.Read)
 	case "putIntakeDraft":
 		return s.edit(ctx, p, m, user.Bearer)
 	case "validateWorkflow":
@@ -145,17 +145,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "getRunTaskEvidence", "listRunLogs":
 		return s.evidence(r, p, op == "listRunLogs")
 	case "getRun":
-		out, e := s.Store.Page(ctx, p, "run", id, 0, 1)
-		if e != nil {
-			return nil, e
-		}
-		attempts, e := s.page(r, p, "attempts")
-		if e != nil {
-			return nil, e
-		}
-		out["attempts"] = attempts["attempts"]
-		out["next_cursor"] = attempts["next_cursor"]
-		return out, nil
+		return s.page(r, p, "run")
 	case "cancelRun":
 		n := revision(m["expected_run_revision"])
 		reason := "user_requested"
@@ -221,7 +211,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "listIntakeScanRoots":
 		return object{"roots": s.Scanner.RootsView()}, nil
 	case "createIntakeScan":
-		d, e := s.draft(ctx, p)
+		d, e := s.draft(ctx, p, run.Read)
 		if e != nil {
 			return nil, e
 		}
@@ -264,9 +254,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	}
 }
 func (s *server) pin(ctx context.Context, p run.Principal, id, g, artifact string) (func(), error) {
-	// A bounded session row survives crashes only until expiry. The independent
-	// physical reader pin remains held even across expiry during a slow download.
-	pin := run.Pin{Run: id, Generation: g, ID: rand.Text(), Holder: rand.Text(), Kind: "session", Artifact: artifact, Until: time.Now().Add(time.Minute)}
+	pin := run.Pin{Run: id, Generation: g, ID: rand.Text(), Holder: s.Store.ReaderHolder(), Kind: "reader", Artifact: artifact}
 	if e := s.Store.PinGeneration(ctx, p, pin); e != nil {
 		return nil, e
 	}

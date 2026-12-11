@@ -76,21 +76,25 @@ func reconcile(ctx context.Context, store *sqlite.Store, driver *runner.Local, s
 	}); e != nil {
 		return e
 	}
+	return recoverCleanups(ctx, store, driver, results)
+}
+func recoverCleanups(ctx context.Context, store *sqlite.Store, driver *runner.Local, results *safefs.Root) error {
 	pending, e := store.Cleanups(ctx)
 	if e != nil {
 		return e
 	}
+	var errs []error
 	for _, op := range pending {
-		b, e := bundle.New(driver.DB, results, op.Run)
-		if e != nil {
-			return e
+		b, err := bundle.New(driver.DB, results, op.Run)
+		if err == nil {
+			purge, del := cleanupFiles(driver, b)
+			err = lifecycle.ResumeCleanup(ctx, store, b, purge, del, op)
 		}
-		purge, del := cleanupFiles(driver, b)
-		if e = lifecycle.ResumeCleanup(ctx, store, b, purge, del, op); e != nil {
-			return e
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func loadConfig(path string, v any) error {

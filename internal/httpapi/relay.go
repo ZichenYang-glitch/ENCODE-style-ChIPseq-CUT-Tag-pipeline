@@ -60,7 +60,7 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request, p auth.Principal,
 				return auth.ErrForbidden
 			}
 		case "draft":
-			d, e := s.draft(r.Context(), principal(p))
+			d, e := s.draft(r.Context(), principal(p), uint8(auth.Read))
 			if e != nil {
 				return e
 			}

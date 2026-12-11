@@ -39,6 +39,7 @@ type Store interface {
 	Page(context.Context, run.Principal, string, string, int64, int) (map[string]any, error)
 	Attempt(context.Context, run.Principal, string, string) (run.Attempt, error)
 	PinGeneration(context.Context, run.Principal, run.Pin) error
+	ReaderHolder() string
 	ReleasePin(context.Context, string, string) error
 }
 type Config struct {
@@ -299,6 +300,8 @@ func reject(w http.ResponseWriter, e error) {
 	var gone *bundle.ErrArtifactGone
 	switch {
 	case errors.As(e, &p):
+	case errors.Is(e, auth.ErrPassword):
+		p = problem{422, "INVALID_PASSWORD"}
 	case errors.Is(e, auth.ErrUnauthorized):
 		p = problem{401, "UNAUTHORIZED"}
 	case errors.Is(e, auth.ErrForbidden), errors.Is(e, run.ErrDenied), errors.Is(e, fs.ErrPermission):

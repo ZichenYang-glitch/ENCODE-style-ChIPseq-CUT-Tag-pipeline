@@ -49,6 +49,8 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	if e = s.Preflight(ctx, p, id, rev, "validating"); e != nil {
 		return out, e
 	}
+	ctx, finish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer finish()
 	fail := func(e error) (Plan, error) {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

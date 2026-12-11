@@ -139,6 +139,9 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	}
 	request("POST", "auth/login", obj{"username": "tester", "password": "incorrect"}, true, 401)
 	request("POST", "auth/login", obj{"username": "tester", "password": "fixture-password"}, true, 200)
+	if v := request("POST", "auth/accounts", obj{"username": "weak", "password": "123"}, true, 422); v["code"] != "INVALID_PASSWORD" {
+		t.Fatal(v)
+	}
 	acc := request("POST", "auth/accounts", obj{"username": "member", "password": "member-pass"}, true, 200)["account"].(obj)["user_id"].(string)
 	request("POST", "auth/accounts/"+acc+"/password", obj{"password": "another-pass"}, true, 200)
 	request("POST", "auth/accounts/"+acc+"/sessions/revoke", obj{}, true, 200)
@@ -198,6 +201,9 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	start["expected_run_revision"] = 4
 	request("POST", path+"start", start, false, 409)
 	if v := request("GET", path+"task-evidence", nil, false, 200)["items"].([]any)[0].(obj); v["sample_attribution"] != "UNASSIGNED" || v["execution"] != "SUCCEEDED" {
+		t.Fatal(v)
+	}
+	if v := request("GET", path+"logs?stream_name=.command.err", nil, false, 200); v["artifact_id"] != "stderr" {
 		t.Fatal(v)
 	}
 	if v := request("GET", path+"logs?artifact_id=stdout", nil, false, 200); !strings.Contains(v["text"].(string), "12") {

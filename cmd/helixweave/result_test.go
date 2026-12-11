@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,6 +91,44 @@ func TestGenerationTransport(t *testing.T) {
 	if w.Code != 206 || w.Body.String() != "frag" {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	t.Run("slow range holds generation", func(t *testing.T) {
+		r := httptest.NewRequest("GET", c.Origin+"/api/v1/runs/"+f.runID+"/artifacts/counts/download?generation_id=g1", nil)
+		r.Header.Set("Authorization", "Bearer "+token.Value)
+		r.Header.Set("Range", "bytes=0-3")
+		slow := &pausedWrite{ResponseRecorder: httptest.NewRecorder(), writing: make(chan struct{}), resume: make(chan struct{})}
+		finished := make(chan struct{})
+		go func() { defer close(finished); h.ServeHTTP(slow, r) }()
+		release := sync.OnceFunc(func() { close(slow.resume); <-finished })
+		defer release()
+		select {
+		case <-slow.writing:
+		case <-finished:
+			t.Fatalf("no stream: %d", slow.Code)
+		case <-time.After(5 * time.Second):
+			t.Fatal("stream timeout")
+		}
+		sql := fixtureSQL(t, f)
+		sql.exec("UPDATE generation_pins SET expires_at='2000-01-01T00:00:00.000000Z' WHERE kind='session'")
+		_, e := f.db.Due(ctx)
+		requireOK(t, e)
+		if n := sql.count("SELECT count(*) FROM generation_pins WHERE kind='reader' AND holder_ref=? AND expires_at IS NULL", f.db.ReaderHolder()); n != 1 {
+			t.Fatalf("in-flight readers %d", n)
+		}
+		revision := f.state(t).Revision
+		for _, selector := range []string{`"mode":"generation"`, `"mode":"artifacts","artifact_ids":["counts"]`} {
+			body := fmt.Sprintf(`{%s,"operation_key":"busy","expected_revision":%d,"generation_id":"g1","manifest_sha256":"%s"}`, selector, revision, pub.Digest)
+			if got := request("DELETE", "/generations", body, ""); got.Code != 409 {
+				t.Fatal(got.Code, got.Body.String())
+			}
+		}
+		if n := sql.count("SELECT count(*) FROM security_audit_events WHERE operation_id='busy'"); n != 0 {
+			t.Fatal("cleanup claimed", n)
+		}
+		release()
+		if slow.Code != 206 || slow.Body.String() != "frag" || sql.count("SELECT count(*) FROM generation_pins WHERE kind='reader'") != 0 {
+			t.Fatal(slow.Code, slow.Body.String())
+		}
+	})
 	rev := f.state(t).Revision
 	for _, bad := range []string{
 		fmt.Sprintf(`{"mode":"generation","generation_id":"g1","manifest_sha256":"%s","operation_key":"bad","expected_revision":%d,"artifact_roles":["counts"]}`, pub.Digest, rev),

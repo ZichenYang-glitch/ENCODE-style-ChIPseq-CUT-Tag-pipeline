@@ -70,7 +70,7 @@ type Change struct {
 }
 type Tx interface {
 	CheckIntent(Publication) error
-	Replay(key, digest string) (runner.LaunchIntent, bool, error)
+	Replay(Start) (runner.LaunchIntent, bool, error)
 	Save(change Change, event string) error
 }
 type Store interface {
@@ -98,12 +98,16 @@ type Start struct {
 	Revision                                                             int64
 }
 
+// RequestDigest binds only the authenticated client's start envelope. Site
+// admission and the resolved cache envelope are properties of the receipt.
+func (v Start) RequestDigest() string {
+	raw, _ := json.Marshal([]any{"run-start-v1", v.Run, v.Key, v.Parent, v.Confirmed, v.Revision})
+	return pack.Digest(raw)
+}
 func (s Service) Reserve(ctx context.Context, p Principal, v Start) (runner.LaunchIntent, error) {
 	var out runner.LaunchIntent
-	raw, _ := json.Marshal(v)
-	digest := pack.Digest(raw)
 	err := s.Store.Edit(ctx, v.Run, &p, func(tx Tx, r State) error {
-		old, ok, e := tx.Replay(v.Key, digest)
+		old, ok, e := tx.Replay(v)
 		if e != nil {
 			return e
 		}

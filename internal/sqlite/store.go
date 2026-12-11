@@ -35,6 +35,8 @@ func parse(s string) (time.Time, error) {
 type Store struct {
 	// CacheAbsent checks the admitted work and control volumes under the GC caller's work.lock.
 	CacheAbsent     func(run, operation string) (bool, error)
+	ProjectDraft    func(workflow, contract string, payload []byte) ([]byte, error)
+	readerHolder    string
 	reader          *sql.DB
 	db              *sql.DB
 	writer          *sql.Conn
@@ -120,6 +122,9 @@ func Open(ctx context.Context, dir *os.File) (_ *Store, err error) {
 		if got != p.want {
 			return nil, errors.New("read connection settings mismatch")
 		}
+	}
+	if err = s.startReaders(ctx); err != nil {
+		return nil, err
 	}
 	return s, nil
 }

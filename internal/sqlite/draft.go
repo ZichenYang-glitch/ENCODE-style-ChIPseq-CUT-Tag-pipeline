@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,9 +22,12 @@ var _ run.DraftStore = (*Store)(nil)
 func snapshot(v InputSnapshot, e error) (run.Snapshot, error) {
 	return run.Snapshot{SnapshotID: v.SnapshotID, Created: v.CreatedAt, Contract: v.PackContractSha256, Digest: v.PayloadSha256, Revision: v.Revision, Payload: json.RawMessage(v.CanonicalPayload)}, e
 }
-func (s *Store) GetDraft(ctx context.Context, p run.Principal, wf string) (out run.Snapshot, err error) {
+func (s *Store) GetDraft(ctx context.Context, p run.Principal, wf string, scope uint8) (out run.Snapshot, err error) {
 	err = s.write(ctx, func(q *Queries) error {
-		if e := authorize(ctx, q, p, "", run.Read); e != nil {
+		if scope != run.Read && scope != run.Draft {
+			return run.ErrDenied
+		}
+		if e := authorize(ctx, q, p, "", scope); e != nil {
 			return e
 		}
 		var e error
@@ -105,6 +109,25 @@ func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v run.Snapsh
 			return e
 		}
 		if d.Revision != v.Revision || v.Contract != d.PackContractSha256 || d.SnapshotID != v.DraftID || d.PayloadSha256 != v.DraftDigest || !expiry.After(time.Now()) {
+			return run.ErrStale
+		}
+		// Stage 3 drafts already store normalized inputs. Workbench drafts
+		// retain editing rows and must be projected from the stored bytes.
+		projected := []byte(d.CanonicalPayload)
+		var shape map[string]json.RawMessage
+		if json.Unmarshal(projected, &shape) != nil {
+			return run.ErrStale
+		}
+		if _, editing := shape["sample_rows"]; editing {
+			if s.ProjectDraft == nil {
+				return run.ErrStale
+			}
+			projected, e = s.ProjectDraft(v.Workflow, v.Contract, projected)
+			if e != nil {
+				return run.ErrStale
+			}
+		}
+		if !bytes.Equal(projected, data) {
 			return run.ErrStale
 		}
 		payload, e := json.Marshal(map[string]any{"schema_version": 1, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "source_draft_sha256": d.PayloadSha256, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)})

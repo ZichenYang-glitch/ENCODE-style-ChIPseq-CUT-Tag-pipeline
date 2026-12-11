@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
@@ -20,6 +21,7 @@ type ExecutionStore interface {
 
 // Executor is polled by the single controller that owns the DB volume lock.
 type Executor struct {
+	planning       sync.Map // run IDs currently owned by a preflight or recovery pass
 	Reference      *pack.Reference
 	ReferenceSlots map[string]string
 	Service        Service
@@ -33,6 +35,10 @@ type Executor struct {
 }
 
 func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
+	if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
+		return ErrConflict
+	}
+	defer x.planning.Delete(id)
 	site := x.Local.Site
 	layout := x.PlanFiles
 	if layout == (pack.PlanFiles{}) {
@@ -77,6 +83,17 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 	return
 }
 func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, confirmed string, rev int64) (Intent, error) {
+	request := Start{Run: id, Key: key, Parent: parent, Confirmed: confirmed, Revision: rev}
+	var receipt Intent
+	var replay bool
+	err := x.Store.Edit(ctx, id, &p, func(tx Tx, _ State) error {
+		var err error
+		receipt, replay, err = tx.Replay(request)
+		return err
+	})
+	if replay || err != nil {
+		return receipt, err
+	}
 	plan, e := x.plan(id)
 	if e != nil {
 		return Intent{}, ErrConflict
@@ -94,7 +111,9 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	if site.Config.CgroupParent == "" && site.Config.AllowSubreaper {
 		isolation = "subreaper_pgid"
 	}
-	return x.Service.Reserve(ctx, p, Start{Run: id, Key: key, Parent: parent, Confirmed: confirmed, Envelope: envelope, Revision: rev, Endpoint: site.Endpoint, Profile: site.Profile, Mode: "local", Isolation: isolation, Engine: site.Engine, Version: site.Version})
+	request.Envelope, request.Endpoint, request.Profile = envelope, site.Endpoint, site.Profile
+	request.Mode, request.Isolation, request.Engine, request.Version = "local", isolation, site.Engine, site.Version
+	return x.Service.Reserve(ctx, p, request)
 }
 func (x *Executor) Step(ctx context.Context, id string) error {
 	var st State
@@ -186,25 +205,31 @@ func (x *Executor) Poll(ctx context.Context) error {
 }
 
 // RestorePlans resolves a preflight interrupted between its two SQL transitions.
-// The exclusive controller lock is held and no HTTP request has started yet.
+// An active request owns its plan until the hooks and final transition return.
 func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]string) error {
+	var errs []error
 	for id, sha := range interrupted {
+		if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
+			continue
+		}
 		plan, err := x.plan(id)
 		phase := "failed"
 		if err == nil && plan.Digest == sha {
 			phase = "planned"
 		}
-		if err := x.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {
+		err = x.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {
 			if r.Phase != "validating" {
 				return ErrConflict
 			}
 			r.Phase = phase
 			return tx.Save(Change{State: r}, "preflight_recovered")
-		}); err != nil {
-			return err
+		})
+		x.planning.Delete(id)
+		if err != nil && !errors.Is(err, ErrConflict) {
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (x *Executor) SampleIDs(id string) map[string]bool {

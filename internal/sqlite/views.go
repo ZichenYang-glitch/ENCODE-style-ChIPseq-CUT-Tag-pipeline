@@ -12,7 +12,7 @@ const runView = `SELECT r.rowid AS cursor,r.run_id,s.workflow_id,r.revision,r.st
  COALESCE((SELECT occurred_at FROM security_audit_events WHERE run_id=r.run_id ORDER BY seq DESC LIMIT 1),r.created_at) AS updated_at,
  a.attempt_id AS last_attempt_id,CASE WHEN r.state='retryable' THEN a.attempt_id ELSE a.resumed_from_attempt_id END AS parent_attempt_id,a.cache_envelope_sha256,
  COALESCE(a.isolation_level,'unavailable') AS isolation_level,COALESCE(a.cleanup_scope,'none') AS cleanup_scope,
- a.cleanup_state,a.jobs_inventory_complete,a.engine_kind,a.executor_mode,a.resume_session,r.cache_expires_at
+ a.cleanup_state,a.jobs_inventory_complete,a.engine_kind,a.executor_mode,a.engine_session_id,r.cache_expires_at
  FROM runs r JOIN input_snapshots s ON s.snapshot_id=r.snapshot_id
  LEFT JOIN run_attempts a ON a.attempt_id=(SELECT attempt_id FROM run_attempts WHERE run_id=r.run_id ORDER BY attempt_no DESC LIMIT 1)`
 
@@ -26,11 +26,11 @@ func projectRun(row map[string]any) {
 		reasons = append(reasons, "CACHE_UNAVAILABLE")
 	case row["cleanup_state"] != "drained" || row["jobs_inventory_complete"] != int64(1):
 		reasons = append(reasons, "ATTEMPT_NOT_DRAINED")
-	case row["executor_mode"] != "local" || row["engine_kind"] == "custom" || row["engine_kind"] == "nextflow" && (row["resume_session"] == nil || row["resume_session"] == ""):
+	case row["executor_mode"] != "local" || row["engine_kind"] == "custom" || row["engine_kind"] == "nextflow" && (row["engine_session_id"] == nil || row["engine_session_id"] == ""):
 		reasons = append(reasons, "ENGINE_RESUME_UNAVAILABLE")
 	}
 	row["resume_reasons"], row["resume_eligible"] = reasons, len(reasons) == 0
-	for _, k := range []string{"cleanup_state", "jobs_inventory_complete", "engine_kind", "executor_mode", "resume_session", "cache_expires_at"} {
+	for _, k := range []string{"cleanup_state", "jobs_inventory_complete", "engine_kind", "executor_mode", "engine_session_id", "cache_expires_at"} {
 		delete(row, k)
 	}
 }
@@ -56,9 +56,12 @@ func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, afte
 	if after < 0 || limit < 1 || limit > 200 {
 		return nil, run.ErrConflict
 	}
+	return readPage(ctx, q, p, kind, id, after, limit)
+}
+func readPage(ctx context.Context, q *Queries, p run.Principal, kind, id string, after int64, limit int) (map[string]any, error) {
 	var query string
 	var args []any
-	out = map[string]any{}
+	out := map[string]any{}
 	switch kind {
 	case "runs":
 		query = runView + ` WHERE r.rowid>? AND r.deletion_state='active' AND (r.owner_id=? OR EXISTS(SELECT 1 FROM json_each(r.acl_json) WHERE key=? AND type='integer' AND value BETWEEN 0 AND 7 AND (value & 1)=1))
@@ -71,7 +74,7 @@ func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, afte
 		out["run_id"] = id
 		query = "SELECT rowid AS cursor,generation AS generation_id,attempt_id,manifest_sha256,state,published_at,retention_policy FROM run_generations WHERE run_id=? AND rowid>? ORDER BY rowid LIMIT ?"
 		var current sql.NullString
-		if e = q.db.QueryRowContext(ctx, "SELECT projected_generation FROM runs WHERE run_id=?", id).Scan(&current); e != nil {
+		if e := q.db.QueryRowContext(ctx, "SELECT projected_generation FROM runs WHERE run_id=?", id).Scan(&current); e != nil {
 			return nil, e
 		}
 		out["current_generation_id"], _ = current.Value()
@@ -112,7 +115,15 @@ func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, afte
 		if len(items) != 1 {
 			return nil, sql.ErrNoRows
 		}
-		return map[string]any{"run": items[0]}, nil
+		if kind == "executed_run" {
+			return map[string]any{"run": items[0]}, nil
+		}
+		page, e := readPage(ctx, q, p, "attempts", id, after, limit)
+		if e != nil {
+			return nil, e
+		}
+		page["run"] = items[0]
+		return page, nil
 	}
 	out[kind] = items
 	return out, nil

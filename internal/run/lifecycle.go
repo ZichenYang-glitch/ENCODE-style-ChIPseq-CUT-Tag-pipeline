@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
@@ -19,8 +20,9 @@ type LifecycleState = bundle.State
 var ErrSelection = errors.New("artifact selection contains ineligible targets")
 
 type Cleanup struct {
-	Roles                                          []string `json:",omitempty"`
-	IDs                                            []string `json:",omitempty"`
+	Targets                                        []bundle.PruneTarget `json:"-"`
+	Roles                                          []string             `json:",omitempty"`
+	IDs                                            []string             `json:",omitempty"`
 	Run, Operation, Mode, Generation, Digest, Role string
 	Revision                                       int64
 	Manual                                         bool
@@ -36,7 +38,7 @@ func (c Cleanup) Valid() bool {
 			return false
 		}
 		for i, n := range names {
-			if !runner.ID.MatchString(n) || i > 0 && n == names[i-1] {
+			if (len(c.IDs) > 0 && !pack.ValidArtifactID(n) || len(c.IDs) == 0 && !runner.ID.MatchString(n)) || i > 0 && n == names[i-1] {
 				return false
 			}
 		}
@@ -55,7 +57,7 @@ func (c Cleanup) Hash() string { raw, _ := json.Marshal(c); return pack.Digest(r
 
 type LifecycleStore interface {
 	CleanupAccess(context.Context, *Principal, Cleanup) (bool, error)
-	PruneRoles(context.Context, Cleanup) ([]string, error)
+	ClaimedIDs(context.Context, Cleanup) ([]string, error)
 	BeginCleanup(context.Context, *Principal, Cleanup) (LifecycleState, bool, error)
 	ContinueCleanup(context.Context, Cleanup) (LifecycleState, bool, error)
 	EndCleanup(context.Context, Cleanup) error
@@ -72,18 +74,18 @@ func Collect(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 	if complete, e := db.CleanupAccess(ctx, p, c); complete || e != nil {
 		return e
 	}
-	return perform(ctx, db, store, purge, del, heavy, false, c, func() (LifecycleState, bool, error) { return db.BeginCleanup(ctx, p, c) })
+	return perform(ctx, db, store, purge, del, heavy, false, c, func(c Cleanup) (LifecycleState, bool, error) { return db.BeginCleanup(ctx, p, c) })
 }
 func ResumeCleanup(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, c Cleanup) error {
 	if !c.Valid() {
 		return fs.ErrPermission
 	}
-	return perform(ctx, db, store, purge, del, nil, true, c, func() (LifecycleState, bool, error) { return db.ContinueCleanup(ctx, c) })
+	return perform(ctx, db, store, purge, del, nil, true, c, func(c Cleanup) (LifecycleState, bool, error) { return db.ContinueCleanup(ctx, c) })
 }
-func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, heavy []string, recovering bool, c Cleanup, claim func() (LifecycleState, bool, error)) error {
+func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge WorkPurge, del RunDelete, heavy []string, recovering bool, c Cleanup, claim func(Cleanup) (LifecycleState, bool, error)) error {
 	done := errors.New("operation already complete")
 	load := func() (bundle.State, error) {
-		st, complete, e := claim()
+		st, complete, e := claim(c)
 		if e == nil && complete {
 			e = done
 		}
@@ -98,20 +100,30 @@ func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 	case "generation":
 		e = store.DeleteGeneration(c.Generation, c.Manual, load)
 	case "artifacts":
-		roles, err := db.PruneRoles(ctx, c)
+		claimed, err := db.ClaimedIDs(ctx, c)
 		if err != nil {
 			return err
 		}
-		if recovering {
-			heavy = roles
+		if recovering && len(claimed) == 0 {
+			return ErrConflict
 		}
-		selectRoles := c.Roles
+		ids, roles := c.IDs, c.Roles
 		if c.Role != "" {
-			selectRoles = []string{c.Role}
+			roles = []string{c.Role}
 		}
-		e = store.PruneArtifacts(c.Generation, c.Digest, selectRoles, c.IDs, heavy, c.Manual, load)
+		replay := len(claimed) > 0
+		if replay {
+			ids, roles = claimed, nil
+		}
+		e = store.PruneSelection(c.Generation, c.Digest, roles, ids, heavy, c.Manual, replay, func(targets []bundle.PruneTarget) (bundle.State, error) {
+			c.Targets = targets
+			return load()
+		})
+		if errors.Is(e, fs.ErrNotExist) && !replay {
+			return ErrSelection
+		}
 	}
-	if errors.Is(e, bundle.ErrManifestChanged) {
+	if errors.Is(e, bundle.ErrManifestChanged) || errors.Is(e, syscall.EWOULDBLOCK) {
 		return ErrConflict
 	}
 	if errors.Is(e, done) {
@@ -120,7 +132,9 @@ func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 	if e != nil {
 		return e
 	}
-	return db.EndCleanup(ctx, c)
+	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return db.EndCleanup(finish, c)
 }
 
 type Pin struct {

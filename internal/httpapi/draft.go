@@ -9,7 +9,6 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
 	"maps"
-	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -35,18 +34,16 @@ type draft struct {
 	Options     object `json:"options"`
 	Rows        []row  `json:"sample_rows"`
 }
-type row struct {
-	ID    string            `json:"row_id"`
-	Cells map[string]string `json:"cells"`
-}
+type row = pack.WorkbenchRow
 
-func (s *server) draft(ctx context.Context, p run.Principal) (draft, error) {
+func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft, error) {
 	d := draft{ID: run.DraftID(p.User, s.Workflow.ID()), Workflow: s.Workflow.ID(), Pack: s.Workflow.ID(), Version: "intake-draft-workbench-v1", Contract: s.contract, Config: object{}, Options: object{}, Rows: []row{}}
-	if s.Reference != nil {
-		d.ReferenceID = &s.Reference.Version
-	}
-	v, e := s.Store.GetDraft(ctx, p, d.Pack)
+
+	v, e := s.Store.GetDraft(ctx, p, d.Pack, scope)
 	if errors.Is(e, sql.ErrNoRows) {
+		if s.Reference != nil {
+			d.ReferenceID = &s.Reference.Version
+		}
 		d.digest = pack.Digest([]byte("{}"))
 		d.project()
 		return d, nil
@@ -112,52 +109,21 @@ func (s *server) draft(ctx context.Context, p run.Principal) (draft, error) {
 }
 func child(m object, k string) object { next, _ := m[k].(object); return next }
 func (s *server) inputs(d draft) (object, error) {
-	var schema object
-	if json.Unmarshal(s.Workflow.Projection(), &schema) != nil {
-		return nil, invalid
-	}
-	cols := child(child(child(child(schema, "properties"), "samples"), "items"), "properties")
-	rows := make([]any, 0, len(d.Rows))
-	seen := map[string]bool{}
-	if len(d.Rows) > 2000 {
-		return nil, invalid
-	}
 	for _, r := range d.Rows {
-		if !identifier.MatchString(r.ID) || seen[r.ID] {
-			return nil, invalid
-		}
-		seen[r.ID] = true
-		sample := object{}
-		for k, v := range r.Cells {
-			def := child(cols, k)
-			if def == nil || len(v) > 4096 {
-				return nil, invalid
-			}
-			switch def["type"] {
-			case "integer", "number":
-				if v == "" {
-					continue
-				}
-				n, e := strconv.ParseFloat(v, 64)
-				if e != nil || !json.Valid([]byte(v)) || math.IsInf(n, 0) || math.IsNaN(n) || def["type"] == "integer" && (math.Trunc(n) != n || math.Abs(n) > 9007199254740991) {
+		for _, col := range s.Workflow.PathColumns() {
+			if ref := r.Cells[col]; ref != "" {
+				b, ok := d.bindings[ref]
+				if !ok || s.Scanner.Check(b) != nil {
 					return nil, invalid
 				}
-				sample[k] = json.Number(v)
-			case "string":
-				if v != "" && slices.Contains(s.Workflow.PathColumns(), k) {
-					b, ok := d.bindings[v]
-					if !ok || s.Scanner.Check(b) != nil {
-						return nil, invalid
-					}
-				}
-				sample[k] = v
-			default:
-				return nil, invalid
 			}
 		}
-		rows = append(rows, sample)
 	}
-	return object{"config": d.Config, "options": d.Options, "samples": rows}, nil
+	inputs, e := s.Workflow.WorkbenchInputs(d.Config, d.Options, d.Rows)
+	if e != nil {
+		return nil, invalid
+	}
+	return inputs, nil
 }
 func issue(code, path string) object {
 	return object{"code": code, "message": code, "severity": "error", "path": path}
@@ -197,15 +163,23 @@ func (s *server) match(d draft, m object) error {
 	return nil
 }
 func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, error) {
-	if !exact(m, "draft_id", "base_revision", "contract_sha256", "config", "options", "samples", "mode") {
-		return nil, invalid
-	}
-	d, e := s.draft(ctx, p)
-	if e != nil {
-		return nil, e
-	}
-	if e = s.match(d, m); e != nil {
-		return nil, e
+	var d draft
+	var e error
+	if m["mode"] != "shadow" || !exact(m, "config", "options", "samples", "mode") {
+		if !exact(m, "draft_id", "base_revision", "contract_sha256", "config", "options", "samples", "mode") {
+			return nil, invalid
+		}
+		scope := run.Read
+		if m["mode"] == "issue_snapshot" {
+			scope = run.Draft
+		}
+		d, e = s.draft(ctx, p, scope)
+		if e != nil {
+			return nil, e
+		}
+		if e = s.match(d, m); e != nil {
+			return nil, e
+		}
 	}
 	inputs := object{"config": m["config"], "options": m["options"], "samples": m["samples"]}
 	issues, e := s.check(ctx, inputs)
@@ -252,7 +226,7 @@ func cellValue(v any) (string, bool) {
 	return s, ok && len(s) <= 4096 && !strings.ContainsAny(s, "/\\\x00\r\n")
 }
 func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer bool) (any, error) {
-	d, e := s.draft(ctx, p)
+	d, e := s.draft(ctx, p, run.Draft)
 	if e != nil {
 		return nil, e
 	}
@@ -420,7 +394,7 @@ func appendRows(d *draft, rows []any) error {
 		if !exact(m, "row_id", "cells") || cells == nil || !identifier.MatchString(str(m["row_id"])) {
 			return invalid
 		}
-		item := row{str(m["row_id"]), map[string]string{}}
+		item := row{ID: str(m["row_id"]), Cells: map[string]string{}}
 		for k, v := range cells {
 			s, ok := cellValue(v)
 			if !safeField(k) || !ok {

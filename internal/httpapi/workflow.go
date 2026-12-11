@@ -13,7 +13,7 @@ type Environment struct {
 
 func (s *server) workflowView(ctx context.Context, p run.Principal, op string) (object, error) {
 	wf := s.Workflow
-	d, e := s.draft(ctx, p)
+	d, e := s.draft(ctx, p, run.Read)
 	if e != nil {
 		return nil, e
 	}

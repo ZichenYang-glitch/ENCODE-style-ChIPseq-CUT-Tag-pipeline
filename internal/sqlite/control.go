@@ -202,17 +202,23 @@ func (s *Store) Edit(ctx context.Context, id string, p *run.Principal, fn func(r
 func (s *Store) Recoverable(ctx context.Context) ([]string, error) {
 	return New(s.reader).ActiveRuns(ctx)
 }
-func (t *edit) Replay(key, digest string) (run.Intent, bool, error) {
-	t.digest = digest
-	a, e := t.q.FindOperation(t.ctx, FindOperationParams{RunID: t.r.ID, OperationKey: key})
+func (t *edit) Replay(req run.Start) (run.Intent, bool, error) {
+	t.digest = req.RequestDigest()
+	a, e := t.q.FindOperation(t.ctx, FindOperationParams{RunID: t.r.ID, OperationKey: req.Key})
 	if errors.Is(e, sql.ErrNoRows) {
 		return run.Intent{}, false, nil
 	}
 	if e != nil {
 		return run.Intent{}, false, e
 	}
-	if a.RequestSha256 != digest {
-		return run.Intent{}, false, run.ErrKey
+	if a.RequestSha256 != t.digest {
+		// Receipts created before client-only digests included the original site.
+		req.Isolation, req.Mode, req.Engine, req.Version = a.RequestedIsolation, a.ExecutorMode, a.EngineKind, a.EngineVersion
+		req.Endpoint, req.Profile, req.Envelope = a.CleanupEndpointID, a.SiteProfileSha256, a.CacheEnvelopeSha256
+		raw, _ := json.Marshal(req)
+		if a.RequestSha256 != digest(raw) {
+			return run.Intent{}, false, run.ErrKey
+		}
 	}
 	return intent(a), true, nil
 }

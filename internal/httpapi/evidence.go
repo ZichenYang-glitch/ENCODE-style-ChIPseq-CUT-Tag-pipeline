@@ -78,6 +78,20 @@ func (s *server) evidence(r *http.Request, p run.Principal, logs bool) (object, 
 	}
 	i := a.Intent
 	if logs {
+		// Explicit artifact IDs address a published log. A stream selector
+		// without an artifact addresses the corresponding attempt stream.
+		if artifact == "" {
+			switch q.Get("stream_name") {
+			case "", "stdout", ".command.out":
+				artifact = "stdout"
+			case "stderr", ".command.err":
+				artifact = "stderr"
+			case "engine.log":
+				artifact = "engine.log"
+			default:
+				return nil, invalid
+			}
+		}
 		return s.logPage(r.Context(), i, artifact, cursor, q.Get("tail"))
 	}
 	rows := []object{}

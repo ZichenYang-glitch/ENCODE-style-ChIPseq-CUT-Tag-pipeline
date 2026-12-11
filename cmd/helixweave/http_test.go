@@ -42,7 +42,7 @@ func TestWorkbenchTransport(t *testing.T) {
 	token, e := auth.NewToken("u", auth.Read, time.Now(), time.Now().Add(time.Hour))
 	requireOK(t, e)
 	requireOK(t, f.db.PutSession(t.Context(), token.Record))
-	draftToken, e := auth.NewToken("u", auth.Read|auth.Draft, time.Now(), time.Now().Add(time.Hour))
+	draftToken, e := auth.NewToken("u", auth.Draft, time.Now(), time.Now().Add(time.Hour))
 	requireOK(t, e)
 	requireOK(t, f.db.PutSession(t.Context(), draftToken.Record))
 	challenge := make(chan http.Header, 1)
@@ -72,6 +72,7 @@ func TestWorkbenchTransport(t *testing.T) {
 	relay, e := httpapi.NewRelay("one", sidecar.URL+"/agent")
 	requireOK(t, e)
 	c := httpapi.Config{Store: f.db, Runs: f.svc, Workflow: wf, Hooks: hooks, Origin: origin, Static: fstest.MapFS{"index.html": {Data: []byte("workbench")}}, Slot: relay}
+	f.db.ProjectDraft = wf.ProjectStoredDraft
 	api.Config.Handler, e = httpapi.New(c)
 	requireOK(t, e)
 	api.Start()
@@ -140,6 +141,17 @@ func TestWorkbenchTransport(t *testing.T) {
 		t.Fatal(code, d)
 	}
 	validated := map[string]any{"mode": "issue_snapshot", "draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"], "config": map[string]any{}, "options": map[string]any{}, "samples": []any{map[string]any{"sample": "A", "fragments": 7}, map[string]any{"sample": "B", "fragments": 4}}}
+	if got, _ := call("GET", base+"intake-draft", nil, draftToken.Value, false, "", ""); got != 403 {
+		t.Fatalf("draft-only read: %d", got)
+	}
+	shadow := map[string]any{"mode": "shadow", "config": validated["config"], "options": validated["options"], "samples": validated["samples"]}
+	if got, v := call("POST", base+"validate", shadow, token.Value, false, "", ""); got != 200 || v["valid"] != true || v["snapshot_id"] != nil {
+		t.Fatal(got, v)
+	}
+	shadow["draft_id"] = d["draft_id"]
+	if got, _ := call("POST", base+"validate", shadow, token.Value, false, "", ""); got != 422 {
+		t.Fatal(got)
+	}
 	code, signed := call("POST", base+"validate", validated, draftToken.Value, false, "", "")
 	if code != 200 || signed["snapshot_id"] == nil {
 		t.Fatal(code, signed)
@@ -179,6 +191,12 @@ func TestWorkbenchTransport(t *testing.T) {
 	code, out := call("POST", base+"validate", validation, token.Value, false, "", "")
 	if code != 200 || out["valid"] != true || out["snapshot_id"] != nil {
 		t.Fatal(code, out)
+	}
+	stored, e := f.db.GetDraft(t.Context(), f.p, wf.ID(), lifecycle.Draft)
+	requireOK(t, e)
+	forged := lifecycle.SnapshotRequest{DraftID: stored.SnapshotID, DraftDigest: stored.Digest, DraftInput: lifecycle.DraftInput{Workflow: wf.ID(), Contract: stored.Contract, Revision: stored.Revision, Payload: []byte(`{"config":{},"options":{},"samples":[{"sample":"B","fragments":4}]}`)}}
+	if _, e := f.db.IssueSnapshot(t.Context(), f.p, forged, []byte("[]"), time.Now().Add(time.Minute)); !errors.Is(e, lifecycle.ErrStale) {
+		t.Fatal("store signed unrelated samples", e)
 	}
 	validation["mode"] = "issue_snapshot"
 	code, _ = call("POST", base+"validate", validation, token.Value, true, cred.CSRF, origin)
