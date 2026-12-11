@@ -1,10 +1,12 @@
 package proctree
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +17,14 @@ import (
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__shim" {
+		if len(os.Args) == 6 && os.Args[5] == "test-no-receipt" {
+			// The test owns the peer socket. Its queued message keeps both
+			// pipe writers open independently of this process's lifetime.
+			if err := unix.Sendmsg(0, []byte{1}, unix.UnixRights(1, 2), nil, 0); err != nil {
+				os.Exit(2)
+			}
+			os.Exit(0)
+		}
 		os.Exit(Shim(os.Args[2:]))
 	}
 	os.Exit(m.Run())
@@ -116,6 +126,54 @@ func TestDrainWithOpenInput(t *testing.T) {
 				}
 			} else if err != nil || report.ExitCode != 0 {
 				t.Fatal(report, err)
+			}
+		})
+	}
+}
+
+func TestExitedShimWithOpenOutput(t *testing.T) {
+	sockets, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := os.NewFile(uintptr(sockets[0]), "test-held pipe writers")
+	input := os.NewFile(uintptr(sockets[1]), "fixture socket")
+	defer func() { _ = input.Close() }()
+	defer func() { _ = holder.Close() }()
+
+	// Release the descriptors even if the regression causes Wait to hang.
+	// Allow scheduling overhead and the race runtime's process-exit delay.
+	release := time.AfterFunc(4*time.Second, func() { _ = holder.Close() })
+	defer release.Stop()
+	var stdout, stderr bytes.Buffer
+	report, err := Run(context.Background(), Config{}, []string{"test-no-receipt"}, input, &stdout, &stderr)
+	if !release.Stop() {
+		t.Fatal("Wait needed the test to release the output descriptors")
+	}
+	if !errors.Is(err, io.EOF) || !errors.Is(err, exec.ErrWaitDelay) {
+		t.Fatalf("expected missing receipt and output timeout, got %v", err)
+	}
+	if report.State != "reconciling" || !report.Residual || report.ExitCode != -1 {
+		t.Fatalf("unexpected cleanup receipt: %+v", report)
+	}
+}
+
+func TestDrainedShimDeliversBothOutputs(t *testing.T) {
+	modes := map[string]Config{"subreaper_pgid": {CgroupParent: t.TempDir(), AllowSubreaper: true}}
+	if os.Getenv("HELIXWEAVE_TEST_DELEGATED") == "1" {
+		modes["cgroup_v2"] = Config{}
+	}
+	payload := strings.Repeat("output data\n", 16384)
+	args := []string{"/bin/sh", "-c", `printf 'stdout\n'; printf 'stderr\n' >&2; exec tee /dev/stderr`}
+	for level, cfg := range modes {
+		t.Run(level, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			report, err := Run(context.Background(), cfg, args, strings.NewReader(payload), &stdout, &stderr)
+			if err != nil || report.Level != level || report.State != "drained" || report.Residual || report.ExitCode != 0 {
+				t.Fatal(report, err)
+			}
+			if stdout.String() != "stdout\n"+payload || stderr.String() != "stderr\n"+payload {
+				t.Fatalf("incomplete stdout/stderr: got %d/%d bytes", stdout.Len(), stderr.Len())
 			}
 		})
 	}

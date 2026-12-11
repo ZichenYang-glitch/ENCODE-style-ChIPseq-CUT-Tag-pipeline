@@ -99,6 +99,8 @@ func Run(ctx context.Context, cfg Config, argv []string, stdin io.Reader, stdout
 	defer func() { _ = result.Close() }()
 	args := []string{"__shim", cfg.CgroupParent, strconv.FormatBool(cfg.AllowSubreaper), cfg.Grace.String()}
 	cmd := exec.Command(exe, append(args, argv...)...)
+	// Once the shim exits, an open output pipe must not hold Wait indefinitely.
+	cmd.WaitDelay = time.Second
 	cmd.ExtraFiles = []*os.File{cancel, result}
 	input, stopInput, err := commandInput(stdin)
 	if err != nil {
@@ -117,6 +119,9 @@ func Run(ctx context.Context, cfg Config, argv []string, stdin io.Reader, stdout
 	defer stop()
 	report := unknown
 	decode := json.NewDecoder(reports).Decode(&report)
+	if decode != nil {
+		report = unknown
+	}
 	// The receipt (or EOF if the shim failed) ends our input lifetime.
 	// Stop the producer before Wait joins the stdin copy goroutine.
 	stopInput()
