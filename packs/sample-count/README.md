@@ -10,6 +10,6 @@ go build -o /tmp/helixweave ./cmd/helixweave
 /tmp/helixweave pack conformance packs/sample-count --json
 ```
 
-Compile prints the Pack lock, form schema and public result dictionary. Conformance checks the installed lock and form schema against those bytes. It renders the sample sheet, checks the exit status and exact output bytes of the content-addressed Python engine, and compares the results of all four Hooks to the fixture. Each Hook runs twice, once over standard streams and once using private request and response files.
+Compile prints the Pack lock, form schema and public result dictionary. Conformance checks the installed lock and form schema against those bytes. The positive case declares the engine sample sheet in `plan_files.samplesheet`. Conformance compares its bytes with the native rows rendered by the host, checks the exit status and exact output bytes of the content-addressed Python engine, and compares the results of all four Hooks to the fixture. Each Hook runs twice, once over standard streams and once using private request and response files.
 
 The `local-fixture` site uses Linux amd64, a rootless OCI runtime (crun or runc), user namespaces, Landlock and the distribution Python 3 interpreter. The engine receives its sheet on stdin and emits the table on stdout. The Pack and fixture directories are read-only throughout the run.

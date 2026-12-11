@@ -35,8 +35,8 @@
         },
         "writes": [
           {
-            "path": "plan/columns.tsv",
-            "sha256": "673562e4cab3728ea2c457dfc6d29840e8ae5b5e72a6a842fa177db9bee040e4"
+            "path": "plan/samples.tsv",
+            "sha256": "b963de19c81babb87f74a97c06b266c8eaea8bb7a6e576eded6930cf8e62e1fa"
           }
         ],
         "expected_outputs": [
@@ -64,6 +64,9 @@
           }
         ]
       }
+    },
+    "plan_files": {
+      "samplesheet": "plan/samples.tsv"
     }
   },
   {

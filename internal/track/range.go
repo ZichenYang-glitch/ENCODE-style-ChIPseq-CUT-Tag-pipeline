@@ -17,9 +17,9 @@ import (
 )
 
 type Server struct {
-	store  *bundle.Store
-	volume *safefs.Root
-	run    string
+	store      *bundle.Store
+	db, volume *safefs.Root
+	run        string
 }
 
 func New(db, volume *safefs.Root, run string) (*Server, error) {
@@ -27,7 +27,7 @@ func New(db, volume *safefs.Root, run string) (*Server, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Server{store, volume, run}, nil
+	return &Server{store, db, volume, run}, nil
 }
 
 // Stage 1 stores additional inventory documents as manifest members. Accept
@@ -41,6 +41,16 @@ func (s *Server) inventory(pin *bundle.Pin, g string) (*Inventory, error) {
 	b, e := io.ReadAll(io.LimitReader(f, (32<<20)+1))
 	if e != nil || len(b) > 32<<20 || !json.Valid(b) {
 		return nil, errors.New("invalid manifest")
+	}
+	// The durable control-volume publication record binds these exact bytes.
+	receipt, e := s.db.Read("locks/" + s.run + "/publish-" + g)
+	if e != nil {
+		return nil, e
+	}
+	defer func() { _ = receipt.Close() }()
+	var published struct{ Manifest string }
+	if e := json.NewDecoder(io.LimitReader(receipt, 4096)).Decode(&published); e != nil || published.Manifest != fmt.Sprintf("%x", sha256.Sum256(b)) {
+		return nil, errors.New("manifest differs from publication record")
 	}
 	var m struct {
 		Version string                 `json:"schema_version"`
@@ -115,16 +125,28 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, generation, artif
 		w.WriteHeader(404)
 		return
 	}
-	f, e := pin.Open(obj.Path)
-	if e != nil {
-		serveError(w, e)
-		return
-	}
-	defer func() { _ = f.Close() }()
-	st, e := f.Stat()
-	if e != nil || st.Size() != obj.Size {
-		w.WriteHeader(500)
-		return
+	var f *bundle.Reader
+	for key, member := range inventory.entries[artifact] {
+		reader, err := pin.Open(member.Path)
+		if err != nil {
+			serveError(w, err)
+			return
+		}
+		defer func() { _ = reader.Close() }()
+		st, err := reader.Stat()
+		if err != nil || st.Size() != member.Size {
+			w.WriteHeader(500)
+			return
+		}
+		hash := sha256.New()
+		size, err := io.Copy(hash, reader)
+		if err != nil || size != member.Size || fmt.Sprintf("%x", hash.Sum(nil)) != member.SHA256 {
+			w.WriteHeader(500)
+			return
+		}
+		if key == part {
+			f = reader
+		}
 	}
 	tag := strconv.Quote(obj.SHA256)
 	h := w.Header()

@@ -63,10 +63,12 @@ func packCommand(args []string) (any, error) {
 }
 
 type fixtureCase struct {
-	ID           string `json:"case_id"`
-	Inputs       any    `json:"inputs"`
-	Expected     string `json:"expected"`
-	ExpectedCode string `json:"issue_code"`
+	ID           string          `json:"case_id"`
+	Inputs       any             `json:"inputs"`
+	Reference    *pack.Reference `json:"reference"`
+	PlanFiles    pack.PlanFiles  `json:"plan_files"`
+	Expected     string          `json:"expected"`
+	ExpectedCode string          `json:"issue_code"`
 	Engine       *struct {
 		Output     string `json:"output"`
 		Role       string `json:"role"`
@@ -202,9 +204,13 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	if !slices.Contains([]string{"pass", "schema-reject", "hook-reject"}, c.Expected) {
 		return errors.New("invalid expected outcome")
 	}
+	slots, e := a.BindReference(fr, c.Reference)
+	if e != nil {
+		return e
+	}
 	sheet, e := a.SampleSheet(c.Inputs)
 	if e == nil {
-		_, e = a.Parameters(c.Inputs, nil, nil)
+		_, e = a.Parameters(c.Inputs, slots, nil)
 	}
 	if c.Expected == "schema-reject" {
 		if e == nil {
@@ -225,7 +231,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		return e
 	}
 	defer func() { _ = work.Close() }()
-	call := hook.Call{Inputs: c.Inputs, Argv: []string{"python3", a.Entrypoint()}, Root: work}
+	call := hook.Call{Inputs: c.Inputs, Reference: slots, PlanFiles: c.PlanFiles, Argv: []string{"python3", a.Entrypoint()}, Root: work}
 	ctx := context.Background()
 	for _, v := range []string{"validate", "plan", "engine", "extract", "qc"} {
 		if v == "engine" {
@@ -290,6 +296,21 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		}
 		if !reflect.DeepEqual(first.Object, second.Object) || !reflect.DeepEqual(first.Files, second.Files) {
 			return fmt.Errorf("%s replay differs", v)
+		}
+		if v == "validate" {
+			if norm, ok := first.Object["normalized_inputs"]; ok {
+				if _, e = a.Parameters(norm, slots, nil); e != nil {
+					return e
+				}
+				sheet, e = a.SampleSheet(norm)
+				if e != nil {
+					return e
+				}
+				call.Inputs = norm
+			}
+		}
+		if v == "plan" && c.PlanFiles.SampleSheet != "" {
+			sheet = first.Files[c.PlanFiles.SampleSheet]
 		}
 		verified[v] = true
 	}

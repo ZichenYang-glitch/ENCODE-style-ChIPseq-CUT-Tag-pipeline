@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -27,10 +28,14 @@ if verb == "validate":
                            path="samples", message="At least one sample must have observed fragments"))
     result = {}
 elif verb == "plan":
-    body = b"sample\tfragments\n"
-    Path("plan/columns.tsv").write_bytes(body)
+    table = io.StringIO()
+    writer = csv.DictWriter(table, ["sample", "fragments"], delimiter="\t", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(payload["inputs"]["samples"])
+    body = table.getvalue().encode()
+    Path("plan/samples.tsv").write_bytes(body)
     result = dict(command=dict(argv=["python3", "upstream/count.py"], cwd="work", env={}),
-                  writes=[dict(path="plan/columns.tsv", sha256=hashlib.sha256(body).hexdigest())],
+                  writes=[dict(path="plan/samples.tsv", sha256=hashlib.sha256(body).hexdigest())],
                   expected_outputs=["counts.tsv"])
 elif verb == "extract":
     result = {"artifacts": [dict(output_type=s["output_type"], relative_path=s["relative_path"],

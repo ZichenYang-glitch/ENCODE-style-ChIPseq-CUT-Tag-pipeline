@@ -163,3 +163,42 @@ func TestReferenceClosure(t *testing.T) {
 		t.Fatal("equal-size replacement admitted")
 	}
 }
+
+func TestProjectionClosesContainers(t *testing.T) {
+	dir, root := fixture(t)
+	decl, err := os.ReadFile(filepath.Join(dir, "workflow.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "workflow.yaml", bytes.Replace(decl, []byte("sections: []"), []byte("sections: [{id: settings, title: Settings, expose: [field]}]"), 1))
+	for _, tc := range []struct {
+		shape  string
+		closed bool
+	}{
+		{`{}`, false}, {`{"description":"value"}`, false},
+		{`{"type":"array"}`, false}, {`{"type":"array","items":{}}`, false},
+		{`{"type":"object","properties":{"label":{}}}`, false},
+		{`{"type":["object","null"],"properties":{"label":{"type":"string"}}}`, true},
+		{`{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"}}}}`, true},
+	} {
+		params := `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"field":` + tc.shape + `,"unit":{"type":"string"}}}`
+		put(t, dir, "upstream/params.json", []byte(params))
+		a, err := Compile(root)
+		if (err == nil) != tc.closed {
+			t.Fatalf("%s: %v", tc.shape, err)
+		}
+		if err != nil {
+			continue
+		}
+		for _, key := range []string{"label", "extra"} {
+			var field any = object{key: "ok"}
+			if strings.Contains(tc.shape, `"items"`) {
+				field = []any{field}
+			}
+			inputs := object{"config": object{"field": field}, "samples": []any{object{"sample": "S", "fragments": 1}}, "options": object{}}
+			if err := a.ValidateInputs(inputs); (err == nil) != (key == "label") {
+				t.Fatal(tc.shape, key, err)
+			}
+		}
+	}
+}

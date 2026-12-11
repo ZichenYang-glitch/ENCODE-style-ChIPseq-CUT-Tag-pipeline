@@ -16,6 +16,8 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "__hook_collect":
+			os.Exit(hook.Collect(os.Args[2:]))
 		case "__hook_filter":
 			os.Exit(hook.FilterExec(os.Args[2:]))
 		case "__shim":

@@ -18,7 +18,7 @@ import (
 //go:embed contracts/*.json
 var contracts embed.FS
 
-func builtin(name string) *js.Schema {
+func MustContract(contracts embed.FS, name string) *js.Schema {
 	b, e := contracts.ReadFile("contracts/" + name + ".json")
 	if e != nil {
 		panic(e)
@@ -34,7 +34,7 @@ func builtin(name string) *js.Schema {
 	return s
 }
 
-var workflowSchema, dictionarySchema, intakeSchema, handoffSchema = builtin("workflow"), builtin("dictionary"), builtin("intake"), builtin("handoff")
+var workflowSchema, dictionarySchema, intakeSchema, handoffSchema = MustContract(contracts, "workflow"), MustContract(contracts, "dictionary"), MustContract(contracts, "intake"), MustContract(contracts, "handoff")
 
 const draft = "https://json-schema.org/draft/2020-12/schema"
 const prefix = "https://pack.invalid/"
@@ -231,6 +231,19 @@ func (s *schemas) project(node object, loc string, depth int) (object, error) {
 		}
 		return s.project(n, l, depth+1)
 	}
+	// Type unions are closed if each container branch is closed. A const
+	// or finite enum also fixes the entire value, including nested keys.
+	types := asArray(node["type"])
+	if kind, ok := node["type"].(string); ok {
+		types = []any{kind}
+	}
+	_, constant := node["const"]
+	if len(types) == 0 && !constant && len(asArray(node["enum"])) == 0 {
+		return nil, errors.New("projected field admits untyped values")
+	}
+	if slices.Contains(types, any("array")) && asObject(node["items"]) == nil {
+		return nil, errors.New("projected array needs a typed item schema")
+	}
 	out := maps.Clone(node)
 	for k, v := range node {
 		switch k {
@@ -259,7 +272,7 @@ func (s *schemas) project(node object, loc string, depth int) (object, error) {
 			return nil, fmt.Errorf("unsupported projected assertion %s", k)
 		}
 	}
-	if node["type"] == "object" {
+	if slices.Contains(types, any("object")) {
 		out["additionalProperties"] = false
 	}
 	return out, nil

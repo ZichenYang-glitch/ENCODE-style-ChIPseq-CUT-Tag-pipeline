@@ -1,9 +1,11 @@
 package track
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,7 +15,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-func sources(t *testing.T, g string) map[string]bundle.Source {
+func sources(t *testing.T, g string, bam bool) map[string]bundle.Source {
 	src := map[string]bundle.Source{}
 	add := func(p, data string) bundle.File {
 		f := bundle.File{Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(data)))}
@@ -22,6 +24,13 @@ func sources(t *testing.T, g string) map[string]bundle.Source {
 	}
 	data := add("results/demo.bw", "0123456789")
 	track := map[string]any{"artifact_id": "demo", "source_generation": g, "source_revision": "r1", "converter_id": "native", "role": "signal", "kind": "signal", "content_format": "bigwig", "coordinate_convention": "0-based-half-open", "status": "ready", "data_path": "results/demo.bw", "data_sha256": data.SHA256, "data_size": data.Size}
+	if bam {
+		src["results/demo.bam"] = src["results/demo.bw"]
+		delete(src, "results/demo.bw")
+		idx := add("results/demo.bai", "index")
+		track["content_format"], track["data_path"] = "bam", "results/demo.bam"
+		track["index_path"], track["index_sha256"], track["index_size"] = "results/demo.bai", idx.SHA256, idx.Size
+	}
 	b, e := json.Marshal(map[string]any{"schema_version": "1.0", "tracks": []any{track}})
 	if e != nil {
 		t.Fatal(e)
@@ -46,7 +55,8 @@ type slowWriter struct {
 }
 
 func (w slowWriter) Write(p []byte) (int, error) { w.check(); return w.ResponseRecorder.Write(p) }
-func TestPinnedHTTP(t *testing.T) {
+func newServer(t *testing.T) *Server {
+	t.Helper()
 	root := func(role safefs.Role) *safefs.Root {
 		v, e := safefs.Open(role, t.TempDir(), safefs.Options{TemporaryCI: true})
 		if e != nil {
@@ -59,10 +69,14 @@ func TestPinnedHTTP(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = s.store.Publish("", "g1", sources(t, "g1")); e != nil {
+	return s
+}
+func TestPinnedHTTP(t *testing.T) {
+	s := newServer(t)
+	if e := s.store.Publish("", "g1", sources(t, "g1", false)); e != nil {
 		t.Fatal(e)
 	}
-	if e = s.store.Publish("g1", "g2", sources(t, "g2")); e != nil {
+	if e := s.store.Publish("g1", "g2", sources(t, "g2", false)); e != nil {
 		t.Fatal(e)
 	}
 	expired := bundle.Retention{Policy: bundle.Ephemeral, Expires: time.Now().Add(-time.Hour)}
@@ -90,12 +104,101 @@ func TestPinnedHTTP(t *testing.T) {
 			t.Fatal("missing strong ETag")
 		}
 	}
-	if e = s.store.DeleteGeneration("g1", false, load); e != nil {
+	if e := s.store.DeleteGeneration("g1", false, load); e != nil {
 		t.Fatal(e)
 	}
 	w := httptest.NewRecorder()
 	s.Serve(w, httptest.NewRequest("GET", "/", nil), "g1", "demo", "data")
 	if w.Code != 410 {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestRangeRequiresPublishedPair(t *testing.T) {
+	for _, tc := range []struct {
+		name, changed, requested string
+		remove                   bool
+	}{
+		{"data contents", "results/demo.bam", "data", false},
+		{"index contents", "results/demo.bai", "data", false},
+		{"data for index request", "results/demo.bam", "index", false},
+		{"missing index", "results/demo.bai", "data", true},
+		{"unpublished manifest", "manifest.json", "data", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newServer(t)
+			if err := s.store.Publish("", "g1", sources(t, "g1", true)); err != nil {
+				t.Fatal(err)
+			}
+			request := func(method string) *httptest.ResponseRecorder {
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest(method, "/", nil)
+				r.Header.Set("Range", "bytes=1-2")
+				s.Serve(w, r, "g1", "demo", tc.requested)
+				return w
+			}
+			if w := request("GET"); w.Code != 206 {
+				t.Fatal(w.Code)
+			}
+			path := "runs/run1/generations/g1/" + tc.changed
+			if tc.remove {
+				if err := s.volume.Remove(path, false); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f, err := s.volume.Read(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := io.ReadAll(f)
+				_ = f.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.changed == "manifest.json" {
+					data = append(data, '\n')
+				} else {
+					data[0] ^= 1
+				}
+				if err := s.volume.Write(path, bytes.NewReader(data), true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, method := range []string{"GET", "HEAD"} {
+				w := request(method)
+				if w.Code < 400 || w.Header().Get("ETag") != "" || w.Body.Len() != 0 {
+					t.Fatalf("%s returned %d %v %q", method, w.Code, w.Header(), w.Body.String())
+				}
+			}
+		})
+	}
+}
+
+type onHeaders struct {
+	*httptest.ResponseRecorder
+	after func()
+}
+
+func (w onHeaders) WriteHeader(code int) {
+	w.ResponseRecorder.WriteHeader(code)
+	w.after()
+}
+
+func TestRangeStreamsVerifiedDescriptor(t *testing.T) {
+	s := newServer(t)
+	if err := s.store.Publish("", "g1", sources(t, "g1", true)); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Range", "bytes=2-4")
+	rec := httptest.NewRecorder()
+	s.Serve(onHeaders{rec, func() {
+		if err := s.volume.Write("runs/run1/generations/g1/results/demo.bam", strings.NewReader("abcdefghij"), true); err != nil {
+			t.Fatal(err)
+		}
+	}}, r, "g1", "demo", "data")
+	want := fmt.Sprintf("\"%x\"", sha256.Sum256([]byte("0123456789")))
+	if rec.Code != 206 || rec.Body.String() != "234" || rec.Header().Get("ETag") != want {
+		t.Fatal(rec.Result().Status, rec.Body, rec.Header())
 	}
 }

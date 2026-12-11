@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
@@ -17,19 +16,14 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-type Source struct {
-	ID         string `json:"artifact_id"`
-	Role       string `json:"output_type"`
-	Path       string `json:"relative_path"`
-	Size       int64  `json:"size"`
-	SHA        string `json:"sha256"`
-	Sample     string `json:"-"`
-	Experiment string `json:"-"`
-}
+type Source = pack.EvidenceSource
 type Call struct {
 	Verb                      string
 	Inputs                    any
 	Argv                      []string
+	PlanFiles                 pack.PlanFiles
+	Reference                 map[string]string
+	Engine                    map[string]any
 	Sources                   []Source
 	Root                      *safefs.Root
 	FileRequest, FileResponse bool
@@ -178,11 +172,6 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 		writes = append(writes, "response")
 		transport = append(transport, "--response", "response/result.json")
 	}
-	for _, d := range writes {
-		if e = temp.Mkdir(d); e != nil {
-			return res, e
-		}
-	}
 	argv, e := sandbox(dir, h.Interpreter, rt, writes, transport)
 	if e != nil {
 		return res, e
@@ -193,7 +182,11 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
-	out, logs := &capped{max: 1 << 20, cancel: cancel}, &capped{max: 64 << 10, cancel: cancel}
+	outputLimit := 1 << 20
+	if len(writes) > 0 {
+		outputLimit = 48 << 20 // JSON/base64 framing of two 16 MiB views
+	}
+	out, logs := &capped{max: outputLimit, cancel: cancel}, &capped{max: 64 << 10, cancel: cancel}
 	cfg := site.Processes
 	cfg.Grace = time.Second
 	res.Report, e = proctree.Run(ctx, cfg, argv, input, out, logs)
@@ -204,14 +197,12 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 		return res, errors.New("HOOK_EXECUTION_FAILED")
 	}
 	response := out.buf.Bytes()
-	if c.FileResponse {
-		if len(response) != 0 {
-			return res, errors.New("ambiguous response channel")
+	var exported snapshot
+	if len(writes) > 0 {
+		if e := json.Unmarshal(response, &exported); e != nil {
+			return res, errors.New("invalid sandbox export")
 		}
-		response, e = pack.Read(temp, "response/result.json", 16<<20)
-		if e != nil {
-			return res, errors.New("missing response")
-		}
+		response = exported.Response
 	}
 	if c.identities != nil {
 		for _, s := range c.Sources {
@@ -221,13 +212,8 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 			}
 		}
 	}
-	return checkResponse(a, c, temp, response, res)
+	return checkResponse(a, c, response, exported.Files, res)
 }
-func shortPath(p, dir string) (string, bool) {
-	v, ok := strings.CutPrefix(p, dir+"/")
-	return v, ok && pack.ReferencePath(v)
-}
-
 func (site Site) stageRuntime(dir string, temp *safefs.Root, lang string, script []byte) (Interpreter, error) {
 	rt, ok := site.Interpreters[lang]
 	if !ok || !filepath.IsAbs(rt.Path) {

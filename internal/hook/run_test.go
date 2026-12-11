@@ -18,6 +18,8 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case "__shim":
 			os.Exit(proctree.Shim(os.Args[2:]))
+		case "__hook_collect":
+			os.Exit(Collect(os.Args[2:]))
 		case "__hook_filter":
 			os.Exit(FilterExec(os.Args[2:]))
 		}
@@ -104,7 +106,7 @@ func TestMetricChecks(t *testing.T) {
 	for _, v := range []string{"0", "1.0", "-0", "99999999999999999999999999", "01", "1e3", "-1", "0.000000000001"} {
 		metric := map[string]any{"name": "fragments", "display_name": "Fragments", "value": v, "unit": "count", "scope": "run", "source_artifact_id": "counts1"}
 		b, _ := json.Marshal(map[string]any{"schema_version": "helixweave-hook-v1", "verb": "qc", "ok": true, "issues": []any{}, "result": map[string]any{"metrics": []any{metric}}})
-		_, e = checkResponse(a, c, nil, b, Result{})
+		_, e = checkResponse(a, c, b, nil, Result{})
 		if (e == nil) != (v == "0" || len(v) == 26) {
 			t.Fatalf("%s: %v", v, e)
 		}
@@ -150,5 +152,138 @@ func TestShellObservations(t *testing.T) {
 		if res, e := site.Run(context.Background(), a, Call{Verb: verb}); e != nil || res.Object[key] == nil {
 			t.Fatal(res, e)
 		}
+	}
+}
+
+// Exercise the same response validation used after both transports. Even a
+// matching Hook digest cannot authorize different engine inputs.
+func TestPlanConsumesAdmittedFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../packs/sample-count")); err != nil {
+		t.Fatal(err)
+	}
+	decl, err := os.ReadFile(filepath.Join(dir, "workflow.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, data string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("workflow.yaml", strings.Replace(string(decl), "reference: null", "reference: {contract: ref-v1, bind_params: {index: assembly}}", 1))
+	write("upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","properties":{"unit":{"type":"string"},"assembly":{"type":"string"}}}`)
+	root, err := safefs.Open(safefs.Reference, dir, safefs.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	a, err := pack.Compile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := pack.JSON([]byte(`{"config":{},"options":{},"samples":[{"sample":"R1","fragments":9}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := pack.PlanFiles{Parameters: "plan/params.json", SampleSheet: "plan/sheet.tsv"}
+	call := Call{Verb: "plan", Inputs: inputs, Reference: map[string]string{"index": "ref/index"},
+		Argv: []string{"engine", "--params", layout.Parameters, "--samples", layout.SampleSheet}, PlanFiles: layout}
+	const params = `{"assembly":"ref/index","unit":"fragments"}`
+	const sheet = "sample\tfragments\nR1\t9\n"
+	for _, tc := range []struct {
+		name, params, sheet string
+		pass                bool
+	}{
+		{"matched", params, sheet, true},
+		{"locked value", strings.Replace(params, "fragments", "reads", 1), sheet, false},
+		{"reference slot", strings.Replace(params, "ref/index", "other", 1), sheet, false},
+		{"sample identity", params, strings.Replace(sheet, "R1", "R2", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string][]byte{layout.Parameters: []byte(tc.params), layout.SampleSheet: []byte(tc.sheet)}
+			var writes []map[string]string
+			for name, content := range files {
+				writes = append(writes, map[string]string{"path": name, "sha256": pack.Digest(content)})
+			}
+			obj := map[string]any{"command": map[string]any{"argv": call.Argv, "env": map[string]string{}, "cwd": "work"}, "writes": writes, "expected_outputs": []string{"counts.tsv"}}
+			b, err := json.Marshal(map[string]any{"schema_version": "helixweave-hook-v1", "verb": "plan", "ok": true, "issues": []any{}, "result": obj})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := checkResponse(a, call, b, files, Result{})
+			if (err == nil) != tc.pass || (result.Files != nil) != tc.pass {
+				t.Fatalf("exported=%v err=%v", result.Files != nil, err)
+			}
+		})
+	}
+}
+
+func TestWritableViewsHaveLiveQuotas(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS("../../packs/sample-count")); err != nil {
+		t.Fatal(err)
+	}
+	// statvfs reports the quotas of the mounted filesystems seen by the running
+	// Hook. Reserve the last response inode and check the kernel refuses one more.
+	script := `import errno, json, os
+from pathlib import Path
+for name, inode_limit in [('plan', 513), ('response', 4)]:
+    stat = os.statvfs(name)
+    assert 0 < stat.f_blocks * stat.f_frsize <= 16 * 1024**2
+    assert 0 < stat.f_files <= inode_limit
+with open("plan/first", "wb") as first, open("plan/second", "wb") as second:
+    os.posix_fallocate(first.fileno(), 0, 9 * 1024**2)
+    try:
+        os.posix_fallocate(second.fileno(), 0, 8 * 1024**2)
+    except OSError as err:
+        assert err.errno == errno.ENOSPC
+    else:
+        raise AssertionError("aggregate byte quota missing")
+Path("plan/first").unlink()
+Path("plan/second").unlink()
+held = []
+for n in range(os.statvfs("response").f_favail):
+    member = Path("response") / str(n)
+    member.touch()
+    held.append(member)
+try:
+    Path("response/full").touch()
+except OSError as err:
+    assert err.errno == errno.ENOSPC
+else:
+    raise AssertionError("inode quota missing")
+for member in held:
+    member.unlink()
+result = dict(command=dict(argv=["engine"],cwd="work",env={}),writes=[],expected_outputs=[])
+Path("response/result.json").write_text(json.dumps(dict(schema_version="helixweave-hook-v1",verb="plan",ok=True,issues=[],result=result)))
+`
+	if err := os.WriteFile(filepath.Join(dir, "hooks/oneshot.py"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := safefs.Open(safefs.Reference, dir, safefs.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	a, err := pack.Compile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := filepath.EvalSymlinks("/usr/bin/python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := Site{map[string]Interpreter{"python": {p, pack.Digest(b)}}, proctree.Config{AllowSubreaper: true}}
+	inputs, err := pack.JSON([]byte(`{"config":{},"options":{},"samples":[{"sample":"S","fragments":1}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = site.Run(context.Background(), a, Call{Inputs: inputs, Argv: []string{"engine"}, Verb: "plan", FileResponse: true}); err != nil {
+		t.Fatal(err)
 	}
 }

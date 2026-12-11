@@ -4,6 +4,7 @@ package hook
 import (
 	"os"
 	"runtime"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -28,7 +29,14 @@ func FilterExec(args []string) int {
 		policy = append(policy, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: nr, Jf: 1}, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)})
 	}
 	policy = append(policy, unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW})
-	for resource, limit := range map[int]uint64{unix.RLIMIT_FSIZE: 16 << 20, unix.RLIMIT_NOFILE: 1024, unix.RLIMIT_AS: 1 << 30, unix.RLIMIT_CORE: 0} {
+	// Prepare both vectors before applying the interpreter's address-space cap.
+	// The Go launcher's existing mappings can already exceed that cap.
+	argv, argErr := syscall.SlicePtrFromStrings(args)
+	envp, envErr := syscall.SlicePtrFromStrings(os.Environ())
+	if argErr != nil || envErr != nil {
+		return 3
+	}
+	for resource, limit := range map[int]uint64{unix.RLIMIT_FSIZE: 16 << 20, unix.RLIMIT_NOFILE: 1024, unix.RLIMIT_CORE: 0} {
 		if unix.Setrlimit(resource, &unix.Rlimit{Cur: limit, Max: limit}) != nil {
 			return 3
 		}
@@ -37,10 +45,11 @@ func FilterExec(args []string) int {
 	if unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0) != nil {
 		return 3
 	}
-	if unix.Exec(args[0], args, os.Environ()) != nil {
+	if unix.Setrlimit(unix.RLIMIT_AS, &unix.Rlimit{Cur: 1 << 30, Max: 1 << 30}) != nil {
 		return 3
 	}
-	return 0
+	_, _, _ = unix.RawSyscall(unix.SYS_EXECVE, uintptr(unsafe.Pointer(argv[0])), uintptr(unsafe.Pointer(&argv[0])), uintptr(unsafe.Pointer(&envp[0])))
+	return 3
 }
 
 // The filter permits exec for the initial interpreter transition. Landlock

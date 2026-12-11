@@ -244,8 +244,9 @@ type ReferenceMember struct {
 	SHA  string `json:"sha256"`
 }
 type Reference struct {
-	Name, Version, Assembly, Contract, ClosureSHA256 string
-	Members                                          []ReferenceMember
+	Name, Version, Assembly, Contract string
+	ClosureSHA256                     string `json:"closure_sha256"`
+	Members                           []ReferenceMember
 }
 
 func (a *AST) BindReference(root *safefs.Root, ref *Reference) (map[string]string, error) {
