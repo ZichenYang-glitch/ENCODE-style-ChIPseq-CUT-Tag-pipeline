@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, RotateCcw, Square } from 'lucide-react';
 import { cancelRun, getRun, getRunTaskEvidence, startRun, triggerPreflight } from '../../api/generated/runs/runs';
 import type { RunRecord, TaskEvidenceItem, TaskExecution } from '../../api/generated/models';
@@ -43,13 +43,20 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     setGrant({ kind: 'evidence', run_id: run.run_id, attempt_id: attemptId || undefined, task_key: selected?.task_key });
   }, [run.run_id, attemptId, selected, setGrant]);
   useEffect(() => () => setGrant(null), [setGrant]);
-  const evidence = useQuery({
-    queryKey: ['task-evidence', run.run_id, attemptId],
-    queryFn: () => getRunTaskEvidence(run.run_id, { attempt_id: attemptId || undefined }),
+  const evidence = useInfiniteQuery({
+    queryKey: ['task-evidence', run.run_id, attemptId, execution],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => getRunTaskEvidence(run.run_id, {
+      attempt_id: attemptId || undefined,
+      execution: execution === 'ALL' ? undefined : execution,
+      cursor: pageParam,
+    }),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: Boolean(attemptId),
   });
-  const items = useMemo(() => (evidence.data?.items ?? []).filter((item) =>
-    (execution === 'ALL' || item.execution === execution) && (!unassignedOnly || item.sample_attribution === 'UNASSIGNED') && (!filteredOnly || item.filtered_upstream)), [evidence.data, execution, unassignedOnly, filteredOnly]);
+  const allItems = useMemo(() => evidence.data?.pages.flatMap((page) => page.items) ?? [], [evidence.data]);
+  const items = useMemo(() => allItems.filter((item) =>
+    (execution === 'ALL' || item.execution === execution) && (!unassignedOnly || item.sample_attribution === 'UNASSIGNED') && (!filteredOnly || item.filtered_upstream)), [allItems, execution, unassignedOnly, filteredOnly]);
   const processes = useMemo(() => [...new Set(items.map((item) => item.process))].sort(), [items]);
   const groups = useMemo(() => {
     const result = new Map<string, { label: string; unassigned: boolean; tasks: TaskEvidenceItem[] }>();
@@ -81,7 +88,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     onSuccess: async () => { setCancelOpen(false); setActionError(null); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
     onError: (error) => setActionError(error instanceof ApiError && error.status === 409 ? '409 PUBLISH_IN_PROGRESS · publication is active; cancellation was not retried.' : 'Cancellation failed; no automatic retry was made.'),
   });
-  const attempts = [...new Set([run.active_attempt_id, run.parent_attempt_id, evidence.data?.attempt_id].filter((value): value is string => Boolean(value)))];
+  const attempts = [...new Set([run.active_attempt_id, run.parent_attempt_id, evidence.data?.pages[0]?.attempt_id].filter((value): value is string => Boolean(value)))];
   return (
     <div className="space-y-3" data-testid="evidence-workbench">
       <section className="panel flex flex-wrap items-center justify-between gap-2 p-3">
@@ -113,7 +120,17 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         {evidence.isPending && <p role="status" className="p-4">Loading selected Attempt evidence; previous Attempt cells are cleared…</p>}
         {evidence.isError && <p role="alert" className="notice notice-error m-3">Task evidence unavailable. Run summary is not substituted for task truth.</p>}
         {evidence.data && <div className="grid min-w-0 xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="max-h-[34rem] overflow-auto"><table className="data-table min-w-max"><thead><tr><th className="sticky left-0 z-10">Sample / Process</th>{processes.map((process) => <th key={process}>{process}</th>)}</tr></thead><tbody>{[...groups.entries()].map(([key, group]) => <tr key={key}><th className="sticky left-0 z-10 bg-surface text-ink">{group.unassigned ? <span className="inline-flex items-center gap-1"><StatusGlyph status="PENDING" className="text-status-unassigned" /><span>UNASSIGNED</span></span> : <SampleIdentity sampleId={group.label} />}<span className="block font-normal text-ink-muted">{group.unassigned ? 'evidence absent or UNASSIGNED' : group.tasks[0]?.sample_attribution}</span></th>{processes.map((process) => { const task = group.tasks.find((item) => item.process === process); return <td key={process}>{task ? <button className={`flex min-w-28 items-center gap-1 rounded-md border px-2 py-1 text-left text-xs ${selected?.task_key === task.task_key ? 'border-accent bg-surface-selected' : 'border-border-hairline'}`} onClick={() => { setSelected(task); setLogOpen(false); }} aria-label={`${group.label} ${process} ${task.execution}${task.filtered_upstream ? ', explicit filtered upstream' : ''}`}><StatusGlyph status={task.execution} className={statusTone(task.execution)} /><span className={statusTone(task.execution)}>{task.execution}</span>{task.filtered_upstream && <span title="Explicit filtered upstream evidence"><StatusGlyph status="FILTERED" className="text-status-filtered" /></span>}</button> : <span className="inline-flex items-center gap-1 text-status-unassigned" title="No task evidence; not inferred filtered"><StatusGlyph status="UNKNOWN" /><span>UNKNOWN</span></span>}</td>; })}</tr>)}</tbody></table>{items.length === 0 && <p className="p-5 text-center text-sm text-ink-muted">No evidence matches these filters. Missing rows are never inferred as filtered.</p>}</div>
+          <div className="flex min-w-0 flex-col">
+            <div className="max-h-[34rem] overflow-auto"><table className="data-table min-w-max"><thead><tr><th className="sticky left-0 z-10">Sample / Process</th>{processes.map((process) => <th key={process}>{process}</th>)}</tr></thead><tbody>{[...groups.entries()].map(([key, group]) => <tr key={key}><th className="sticky left-0 z-10 bg-surface text-ink">{group.unassigned ? <span className="inline-flex items-center gap-1"><StatusGlyph status="PENDING" className="text-status-unassigned" /><span>UNASSIGNED</span></span> : <SampleIdentity sampleId={group.label} />}<span className="block font-normal text-ink-muted">{group.unassigned ? 'evidence absent or UNASSIGNED' : group.tasks[0]?.sample_attribution}</span></th>{processes.map((process) => { const task = group.tasks.find((item) => item.process === process); return <td key={process}>{task ? <button className={`flex min-w-28 items-center gap-1 rounded-md border px-2 py-1 text-left text-xs ${selected?.task_key === task.task_key ? 'border-accent bg-surface-selected' : 'border-border-hairline'}`} onClick={() => { setSelected(task); setLogOpen(false); }} aria-label={`${group.label} ${process} ${task.execution}${task.filtered_upstream ? ', explicit filtered upstream' : ''}`}><StatusGlyph status={task.execution} className={statusTone(task.execution)} /><span className={statusTone(task.execution)}>{task.execution}</span>{task.filtered_upstream && <span title="Explicit filtered upstream evidence"><StatusGlyph status="FILTERED" className="text-status-filtered" /></span>}</button> : <span className="inline-flex items-center gap-1 text-status-unassigned" title="No task evidence; not inferred filtered"><StatusGlyph status="UNKNOWN" /><span>UNKNOWN</span></span>}</td>; })}</tr>)}</tbody></table>{items.length === 0 && <p className="p-5 text-center text-sm text-ink-muted">No evidence matches these filters. Missing rows are never inferred as filtered.</p>}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline px-3 py-2 text-xs text-ink-muted">
+              <span>{items.length} shown · {allItems.length} loaded{evidence.hasNextPage ? ' · more cursor pages available' : ' · complete'}</span>
+              {evidence.hasNextPage && (
+                <Button size="sm" disabled={evidence.isFetchingNextPage} onClick={() => void evidence.fetchNextPage()}>
+                  {evidence.isFetchingNextPage ? 'Loading more…' : 'Load more evidence'}
+                </Button>
+              )}
+            </div>
+          </div>
           <aside className="border-t border-border-hairline p-3 xl:border-l xl:border-t-0" aria-label="Task Inspector"><h3 className="mt-0 text-sm">Task Inspector · first click</h3>{selected ? <dl className="space-y-2 text-xs"><div><dt className="text-ink-muted">Execution</dt><dd><StatusPill status={selected.execution} />{selected.filtered_upstream && <StatusPill status="FILTERED" className="ml-2" />}</dd></div><div><dt className="text-ink-muted">Process / task key</dt><dd className="metric break-all">{selected.process}<br />{selected.task_key}</dd></div><div><dt className="text-ink-muted">Attribution</dt><dd>{selected.sample_attribution} · {selected.sample_id ?? 'null (not guessed)'}</dd></div><div><dt className="text-ink-muted">Exit status</dt><dd className="metric">{selected.exit_status ?? '—'}</dd></div><div><dt className="text-ink-muted">Attempt / hash</dt><dd className="metric break-all">{selected.attempt_id}<br />{selected.task_hash}</dd></div><div><dt className="text-ink-muted">Started / duration</dt><dd className="metric">{selected.started_at ?? '—'} · {selected.duration_seconds ?? '—'}s</dd></div><Button disabled={!selected.log_artifact_id} variant="primary" onClick={() => setLogOpen(true)}>{selected.log_artifact_id ? '.command.err · Open Full Log' : 'No log artifact'}</Button></dl> : <p className="text-sm text-ink-muted">Select a matrix cell to inspect execution, attribution, exit status and logs.</p>}</aside>
         </div>}
       </section>

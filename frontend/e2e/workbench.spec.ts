@@ -203,3 +203,103 @@ test('@agent-dock is lazy and a legal patch causes exactly one CAS PUT and no ru
   expect(state.createCount).toBe(0);
   expect(state.startCount).toBe(0);
 });
+
+test('a subsequent manual edit survives an in-flight approved draft update', async ({ page }) => {
+  const state = await mockControlPlane(page, true);
+  let release!: () => void;
+  const responseGate = new Promise<void>((resolve) => { release = resolve; });
+  let accepted!: () => void;
+  const requestStarted = new Promise<void>((resolve) => { accepted = resolve; });
+  await page.route('**/api/v1/workflows/pack-1/intake-draft', async (route) => {
+    if (route.request().method() === 'PUT' && route.request().postDataJSON().schema_version === 'intake-patch-v1') {
+      accepted();
+      await responseGate;
+    }
+    await route.fallback();
+  });
+  await page.goto('/workflows/pack-1/new-run');
+  const threads = page.getByRole('spinbutton').first();
+  await expect(threads).toHaveValue('8');
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByLabel('Request', { exact: true }).fill('Correct the selected sample label.');
+  await page.getByRole('button', { name: 'Send metadata-only request' }).click();
+  await page.getByRole('button', { name: 'Apply whole patch via CAS' }).click();
+  await requestStarted;
+  await threads.fill('16');
+  await expect(threads).toHaveValue('16');
+  release();
+  await expect(page.getByText(/One conditional draft PUT completed/)).toBeVisible();
+  await expect(threads).toHaveValue('16', { timeout: 2000 });
+  await expect.poll(() => state.putCount).toBe(2);
+});
+
+test('the failed task on the final evidence page is discoverable', async ({ page }) => {
+  await mockControlPlane(page);
+  await page.route('**/api/v1/runs/run-1', (route) => route.fulfill({ json: {
+    run: { ...run, state: 'running', parent_attempt_id: null, resume_eligible: false },
+  } }));
+  await page.route('**/api/v1/runs/run-1/task-evidence*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const start = Number(params.get('cursor') ?? 0);
+    const pageSize = Number(params.get('limit') ?? 100);
+    const all = Array.from({ length: 501 }, (_, i) => ({
+      ...failedTask, process: 'Count', task_key: 'task-' + (i + 1), sample_id: 'S' + (i + 1),
+      execution: i === 500 ? 'FAILED' : 'SUCCEEDED', exit_status: i === 500 ? 137 : 0, sample_attribution: 'TAG',
+    }));
+    const matches = params.get('execution') ? all.filter((row) => row.execution === params.get('execution')) : all;
+    const next = start + pageSize < matches.length ? String(start + pageSize) : null;
+    await route.fulfill({ json: { run_id: 'run-1', attempt_id: 'attempt-2', items: matches.slice(start, start + pageSize), next_cursor: next, complete: next === null, issues: [] } });
+  });
+  await page.goto('/runs/run-1?view=evidence');
+  await expect(page.getByRole('button', { name: 'S1 Count SUCCEEDED' })).toBeVisible();
+  await page.getByRole('button', { name: 'FAILED', exact: true }).click();
+  const next = page.getByRole('button', { name: /next|load more/i });
+  for (let pageIndex = 0; pageIndex < 6 && await next.isVisible() && await next.isEnabled(); pageIndex++) await next.click();
+  await expect(page.getByRole('button', { name: 'S501 Count FAILED' })).toBeVisible({ timeout: 1500 });
+});
+
+test('an open handoff page observes reclamation after explicit deletion', async ({ page }) => {
+  await mockControlPlane(page);
+  await page.route('**/api/v1/runs/run-1', (route) => route.fulfill({ json: {
+    run: { ...run, state: 'succeeded', active_attempt_id: null, parent_attempt_id: 'attempt-2', resume_eligible: false },
+  } }));
+  let deleted = false;
+  let readsAfter = 0;
+  await page.route('**/api/v1/runs/run-1/generations', async (route) => {
+    if (route.request().method() === 'DELETE') {
+      deleted = true;
+      return route.fulfill({ status: 202, json: { ok: true, operation_id: 'local-fixture-operation' } });
+    }
+    if (deleted) return route.fulfill({ json: { run_id: 'run-1', current_generation_id: 'gen-current', generations: [
+      { generation_id: 'gen-current', attempt_id: 'attempt-2', manifest_sha256: 'c'.repeat(64), current: true, state: 'deleted', retention_policy: 'standard' },
+    ] } });
+    return route.fallback();
+  });
+  await page.route('**/api/v1/runs/run-1/generations/gen-current/handoff', (route) => {
+    if (!deleted) return route.fallback();
+    readsAfter++;
+    return route.fulfill({ status: 410, json: { ok: false, issues: [{ code: 'GENERATION_RECLAIMED', message: 'Generation reclaimed.' }] } });
+  });
+  await page.goto('/runs/run-1?view=handoff');
+  await expect(page.getByText('SHA-256 Verified')).toBeVisible();
+  await page.getByRole('button', { name: 'Explicit delete…' }).click();
+  await page.getByLabel('Type exact generation ID to authorize').fill('gen-current');
+  await page.getByRole('button', { name: 'Authorize exact delete' }).click();
+  await expect(page.getByLabel('Generation pin · never auto-fallback').locator('option:checked')).toContainText('deleted');
+  await expect(page.getByText('Tombstone for gen-current')).toBeVisible({ timeout: 1500 });
+  await expect(page.getByText('SHA-256 Verified')).toHaveCount(0);
+  expect(readsAfter).toBeGreaterThanOrEqual(1);
+});
+
+test('a draft conflict freezes snapshot submission until the server draft is reloaded', async ({ page }) => {
+  await mockControlPlane(page);
+  await page.route('**/api/v1/workflows/pack-1/intake-draft', (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    return route.fulfill({ status: 409, json: { ok: false, issues: [{ code: 'REVISION_CONFLICT', message: 'A newer draft was saved.' }] } });
+  });
+  await page.goto('/workflows/pack-1/new-run');
+  await page.getByRole('spinbutton').first().fill('16');
+  await expect(page.getByText(/409 REVISION\/CONTRACT CONFLICT/)).toBeVisible();
+  await page.getByRole('button', { name: /Review/ }).click();
+  await expect(page.getByRole('button', { name: 'Issue Snapshot' })).toBeDisabled({ timeout: 1500 });
+});

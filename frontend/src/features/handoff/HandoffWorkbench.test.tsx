@@ -77,4 +77,39 @@ describe('Generation pin and 410 tombstone', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('refetches selected generation bundle after explicit delete and shows 410 tombstone instead of exports', async () => {
+    let deleted = false;
+    runs.listRunGenerations.mockImplementation(() => Promise.resolve({
+      run_id: 'run-1',
+      current_generation_id: 'gen-current',
+      generations: deleted
+        ? [{ generation_id: 'gen-current', attempt_id: 'attempt-1', manifest_sha256: 'a'.repeat(64), current: true, state: 'deleted' as const, retention_policy: 'standard' as const }]
+        : generations,
+    }));
+    runs.getRunGenerationHandoff.mockImplementation((_run: string, generation: string) => deleted
+      ? Promise.reject(new ApiError(410, 'GENERATION_RECLAIMED', 'Generation reclaimed.'))
+      : Promise.resolve({ run_id: 'run-1', attempt_id: 'attempt-1', generation_id: generation, manifest_sha256: 'a'.repeat(64), bundle_json: '{}\n', bundle_json_sha256: '0'.repeat(64), consumers: [], issues: [] }));
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [], next_cursor: null });
+    runs.listRunQcMetrics.mockResolvedValue({ generation_id: 'gen-current', metrics: [], matrix_columns: [], ready_handoff: true });
+    viewer.getRunBrowserSession.mockResolvedValue({ run_id: 'run-1', generation_id: 'gen-current', session_id: 'session', tracks: [] });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      deleted = true;
+      return new Response(JSON.stringify({ ok: true }), { status: 202 });
+    });
+    try {
+      const user = userEvent.setup();
+      renderWithProviders(<HandoffWorkbench run={run} />);
+      expect(await screen.findByText('Canonical Vault · original server bytes')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Explicit delete…' }));
+      await user.type(screen.getByLabelText('Type exact generation ID to authorize'), 'gen-current');
+      await user.click(screen.getByRole('button', { name: 'Authorize exact delete' }));
+      expect(await screen.findByText('Tombstone for gen-current')).toBeInTheDocument();
+      expect(screen.getByText('410 GONE — Generation Reclaimed')).toBeInTheDocument();
+      expect(screen.queryByText('Canonical Vault · original server bytes')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Download original' })).not.toBeInTheDocument();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

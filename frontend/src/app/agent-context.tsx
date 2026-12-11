@@ -7,6 +7,7 @@ export interface DraftAgentContext {
   draft_id: string;
   revision: number;
   contract_sha256: string;
+  frozen?: boolean;
   rows: DraftSampleRow[];
   config: import('../contracts/types').JsonObject;
   columns: string[];

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ApiError } from '../../../api/fetcher';
 import { TestProviders } from '../../../test/test-utils';
 import { useIntakeWorkbench } from './useIntakeWorkbench';
@@ -68,13 +68,19 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
-  it('sends flat PutIntakeDraftRequestV1, freezes replaceState on 409, and sends IntakePatchV1 directly', async () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sends flat PutIntakeDraftRequestV1, freezes all submit paths on 409 until loadServerDraft, and sends IntakePatchV1 directly', async () => {
     api.getWorkflowSchema.mockResolvedValue(schemaResponse);
-    api.getIntakeDraft.mockResolvedValue(baseDraft);
+    api.getIntakeDraft
+      .mockResolvedValueOnce(baseDraft)
+      .mockResolvedValueOnce({ ...baseDraft, revision: 3, config: { threads: 16 } });
     api.putIntakeDraft
       .mockResolvedValueOnce({ ...baseDraft, revision: 3, config: { threads: 16 } })
       .mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'Stale revision'))
-      .mockResolvedValueOnce({ ...baseDraft, revision: 4, sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2' } }] });
+      .mockResolvedValueOnce({ ...baseDraft, revision: 4, config: { threads: 16 }, sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2' } }] });
 
     const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
     await waitFor(() => expect(result.current.ready).toBe(true));
@@ -119,10 +125,80 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
       contract_sha256: 'a'.repeat(64),
       commands: [{ type: 'set_cell' as const, row_id: 'row-1', column: 'sample', value: 'S2' }],
     };
+
+    await expect(result.current.applyAgentPatch(patch)).rejects.toBeInstanceOf(ApiError);
+    await expect(result.current.applyPairing({ proposal_id: 'p1', proposal_digest: 'd1' })).rejects.toBeInstanceOf(ApiError);
+    await act(async () => {
+      await result.current.validate('issue_snapshot');
+    });
+    expect(api.validateWorkflow).not.toHaveBeenCalled();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await result.current.loadServerDraft();
+    });
+    expect(result.current.saveState).toBe('saved');
+
     await act(async () => {
       await result.current.applyAgentPatch(patch);
     });
     expect(api.putIntakeDraft).toHaveBeenNthCalledWith(3, 'pack-1', patch);
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  it('preserves concurrent manual edits made while an approved patch PUT is in-flight', async () => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValue(baseDraft);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    api.putIntakeDraft
+      .mockImplementationOnce(async () => {
+        await gate;
+        return { ...baseDraft, revision: 3, sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2' } }] };
+      })
+      .mockResolvedValueOnce({ ...baseDraft, revision: 4, config: { threads: 16 }, sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2' } }] });
+
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    const patch = {
+      schema_version: 'intake-patch-v1' as const,
+      proposal_id: 'prop-2',
+      agent_id: 'offline-agent',
+      draft_id: 'draft-1',
+      base_revision: 2,
+      contract_sha256: 'a'.repeat(64),
+      commands: [{ type: 'set_cell' as const, row_id: 'row-1', column: 'sample', value: 'S2' }],
+    };
+
+    let patchPromise!: Promise<void>;
+    act(() => {
+      patchPromise = result.current.applyAgentPatch(patch);
+    });
+    await waitFor(() => expect(result.current.saveState).toBe('saving'));
+
+    act(() => {
+      result.current.updateConfig({ threads: 16 });
+    });
+    expect(result.current.state.config).toEqual({ threads: 16 });
+
+    release();
+    await act(async () => {
+      await patchPromise;
+    });
+
+    expect(result.current.state.config).toEqual({ threads: 16 });
+    expect(result.current.state.rows).toEqual([{ row_id: 'row-1', cells: { sample: 'S2' } }]);
+    expect(result.current.saveState).toBe('dirty');
+
+    await act(async () => {
+      await result.current.saveNow();
+    });
+    expect(api.putIntakeDraft).toHaveBeenNthCalledWith(2, 'pack-1', expect.objectContaining({
+      base_revision: 3,
+      config: { threads: 16 },
+      sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2' } }],
+    }));
     expect(result.current.saveState).toBe('saved');
   });
 });

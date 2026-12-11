@@ -33,12 +33,13 @@ export function NewRunPage() {
     if (!schema || !draft || !workbench.ready) return;
     setGrant({
       kind: 'draft', draft_id: draft.draft_id, revision: draft.revision,
-      contract_sha256: draft.contract_sha256, rows: state.rows, config: state.config,
+      contract_sha256: draft.contract_sha256, frozen: workbench.saveState === 'conflict',
+      rows: state.rows, config: state.config,
       columns: schema.sampleColumns.map((column) => column.key),
       visible_config_paths: collectVisibleConfigPaths(schema.configSchema, state.config),
       applyPatch: workbench.applyAgentPatch,
     });
-  }, [schema, draft, state, workbench.ready, workbench.applyAgentPatch, setGrant]);
+  }, [schema, draft, state, workbench.ready, workbench.saveState, workbench.applyAgentPatch, setGrant]);
   useEffect(() => () => setGrant(null), [setGrant]);
 
   if (workbench.loading) return <p role="status" className="panel p-4">Loading both Schema and server draft before initializing…</p>;
@@ -78,14 +79,14 @@ export function NewRunPage() {
       </section>
       {workbench.saveState === 'conflict' && <section role="alert" className="notice notice-error sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2"><span>409 REVISION/CONTRACT CONFLICT · autosave and submission are frozen; no last-write-wins overwrite.</span><span className="flex gap-2"><Button size="sm" onClick={workbench.exportLocalCopy}>Export local JSON</Button><Button size="sm" variant="primary" onClick={() => void workbench.loadServerDraft()}>Load server draft</Button></span></section>}
       <nav aria-label="Authoring steps" className="grid grid-cols-2 gap-1 rounded-md border border-border-hairline bg-surface p-1 sm:grid-cols-4">{steps.map((item, index) => <button key={item} className={`min-h-9 rounded-md px-3 text-left text-sm ${step === item ? 'bg-surface-selected font-semibold text-ink' : 'text-ink-muted'}`} aria-current={step === item ? 'step' : undefined} onClick={() => setStep(item)}><span className="metric mr-2">{index + 1}</span>{item[0].toUpperCase() + item.slice(1)}</button>)}</nav>
-      {step === 'config' && <div ref={configRef}><ConfigEditor schema={schema.configSchema} value={state.config} onChange={(value) => workbench.replaceState({ ...state, config: value })} /></div>}
-      {step === 'options' && <OptionsEditor schema={schema.optionSchema} value={state.options} onChange={(value) => workbench.replaceState({ ...state, options: value })} />}
+      {step === 'config' && <div ref={configRef}><ConfigEditor schema={schema.configSchema} value={state.config} onChange={workbench.updateConfig} /></div>}
+      {step === 'options' && <OptionsEditor schema={schema.optionSchema} value={state.options} onChange={workbench.updateOptions} />}
       {step === 'samples' && <div className="space-y-3">
         <SampleTable rows={state.rows} columns={schema.sampleColumns} focusTarget={focusTarget} onFocusHandled={() => setFocusTarget(null)} onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })} onAdd={() => workbench.update({ type: 'add_rows', rows: [createEmptySampleRow(schema)] })} onRemove={(rowIds) => workbench.update({ type: 'remove_rows', row_ids: rowIds })} onFillDown={(rowIds, column, value) => { for (const rowId of rowIds) workbench.update({ type: 'set_cell', row_id: rowId, column, value }); }} />
         <section className="panel p-3"><label className="label" htmlFor="tsv-import">TSV paste / import · header required</label><textarea id="tsv-import" className="input min-h-28 font-mono text-xs" value={tsv} onChange={(event) => setTsv(event.target.value)} placeholder={'sample\tfastq_1\tlayout\tfastq_2\nS1\t…\tPE\t…'} /><div className="mt-2 flex items-center gap-2"><Button size="sm" disabled={!tsv} onClick={importTsv}><Upload aria-hidden="true" size={13} /> Validate & append TSV</Button><span className="text-xs text-ink-muted">Atomic parse: existing rows are untouched on any error.</span></div>{importIssue && <p role="alert" className="notice notice-error mt-2">{importIssue}</p>}</section>
-        <PairingReconciliation workflowId={workflowId} draftId={draft.draft_id} revision={draft.revision} contractSha256={draft.contract_sha256} onApply={workbench.applyPairing} />
+        <PairingReconciliation workflowId={workflowId} draftId={draft.draft_id} revision={draft.revision} contractSha256={draft.contract_sha256} frozen={workbench.saveState === 'conflict'} onApply={workbench.applyPairing} />
       </div>}
-      {step === 'review' && <ReviewPanel samples={reviewSamples} issues={workbench.issues} validation={workbench.validation} pending={workbench.validating} onValidate={(mode) => void workbench.validate(mode)} onCreate={() => void workbench.create()} creating={workbench.creating} onFocusIssue={focusIssue} />}
+      {step === 'review' && <ReviewPanel samples={reviewSamples} issues={workbench.issues} validation={workbench.validation} pending={workbench.validating} frozen={workbench.saveState === 'conflict'} onValidate={(mode) => void workbench.validate(mode)} onCreate={() => void workbench.create()} creating={workbench.creating} onFocusIssue={focusIssue} />}
     </div>
   );
 }

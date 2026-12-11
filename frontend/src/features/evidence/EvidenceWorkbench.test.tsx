@@ -58,4 +58,31 @@ describe('TaskEvidence two-click diagnosis', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm cancellation' }));
     expect(api.cancelRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ expected_run_revision: 4 }));
   });
+
+  it('paginates task evidence with next_cursor and forwards execution filter to the server', async () => {
+    const page1Item: TaskEvidenceItem = {
+      ...failed, task_key: 'task-1', sample_id: 'S1', sample_attribution: 'TAG', execution: 'SUCCEEDED', exit_status: 0, log_artifact_id: null,
+    };
+    const page2Item: TaskEvidenceItem = {
+      ...failed, task_key: 'task-2', sample_id: 'S2', sample_attribution: 'TAG', execution: 'FAILED', exit_status: 137,
+    };
+    api.getRun.mockResolvedValue({ run });
+    api.getRunTaskEvidence.mockImplementation((_runId: string, params: { cursor?: string; execution?: string }) => {
+      if (params.execution === 'FAILED') {
+        return Promise.resolve({ run_id: 'run-1', attempt_id: 'attempt-2', items: [page2Item], next_cursor: null, complete: true, issues: [] });
+      }
+      if (params.cursor === '100') {
+        return Promise.resolve({ run_id: 'run-1', attempt_id: 'attempt-2', items: [page2Item], next_cursor: null, complete: true, issues: [] });
+      }
+      return Promise.resolve({ run_id: 'run-1', attempt_id: 'attempt-2', items: [page1Item], next_cursor: '100', complete: false, issues: [] });
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    expect(await screen.findByRole('button', { name: 'S1 FQC SUCCEEDED' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load more evidence' }));
+    expect(await screen.findByRole('button', { name: 'S2 FQC FAILED' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'FAILED' }));
+    await waitFor(() => expect(api.getRunTaskEvidence).toHaveBeenCalledWith('run-1', expect.objectContaining({ execution: 'FAILED' })));
+    expect(await screen.findByRole('button', { name: 'S2 FQC FAILED' })).toBeInTheDocument();
+  });
 });
