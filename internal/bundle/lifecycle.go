@@ -3,7 +3,6 @@ package bundle
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -141,7 +140,9 @@ func (s *Store) pruned(g, name string) error {
 }
 
 type PruneTarget struct {
-	ID, Role, Path string
+	ID   string `json:"id"`
+	Role string `json:"role"`
+	Path string `json:"path"`
 	File
 }
 type catalog struct {
@@ -198,27 +199,12 @@ func (s *Store) PruneSelection(g, expectedDigest string, roles, ids, heavyRoles 
 	}
 	defer func() { _ = pin.Close() }()
 	dir := s.base + "/generations/" + g
-	manifest, err := read(s.volume, dir+"/manifest.json", 32<<20)
+	m, seal, err := s.PublishedManifest(g)
 	if err != nil {
 		return err
 	}
-	var intent publishIntent
-	if err = metadata(s.db, s.control+"/publish-"+g, &intent); err != nil {
-		return err
-	}
-	hash := sha256.Sum256(manifest)
-	if hex.EncodeToString(hash[:]) != intent.Manifest {
-		return errors.New("manifest differs from publication seal")
-	}
-	if expectedDigest != "" && expectedDigest != intent.Manifest {
+	if expectedDigest != "" && expectedDigest != seal.Manifest {
 		return ErrManifestChanged
-	}
-	var m Manifest
-	if err = checkJSON(manifest); err != nil {
-		return err
-	}
-	if err = json.Unmarshal(manifest, &m); err != nil {
-		return err
 	}
 	docs, err := read(s.volume, dir+"/artifacts.json", 32<<20)
 	if err != nil {
@@ -287,7 +273,7 @@ func (s *Store) PruneSelection(g, expectedDigest string, roles, ids, heavyRoles 
 		return err
 	}
 	for _, a := range targets {
-		if err = s.record(pruneKey(g, a.Path), pruneRecord{g, a.ID, a.Path, a.Role, intent.Manifest}); err != nil {
+		if err = s.record(pruneKey(g, a.Path), pruneRecord{g, a.ID, a.Path, a.Role, seal.Manifest}); err != nil {
 			return err
 		}
 		if err = s.retire(s.volume, dir+"/"+a.Path, pruneKey(g, a.Path), false, false); err != nil {

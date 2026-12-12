@@ -40,6 +40,7 @@ func sources(t *testing.T, g string, bam bool) map[string]bundle.Source {
 	for _, p := range []string{"artifacts.json", "samples.json", "qc.json", "result-contract.json"} {
 		docs[p] = add(p, "{}")
 	}
+	docs["result-contract.json"] = add("result-contract.json", `{"schema_version":"1.0","roles":{},"formats":{},"metrics":{}}`)
 	add("lock.json", "{}")
 	b, e = json.Marshal(map[string]any{"kind": "BundleHandoff", "schema_version": "1.0", "run_id": "run1", "attempt_id": "a1", "generation_id": g, "documents": docs})
 	if e != nil {
@@ -204,6 +205,11 @@ func TestRangeStreamsVerifiedDescriptor(t *testing.T) {
 }
 
 func TestDeferredBEDPairAndWindow(t *testing.T) {
+	for _, prefix := range []string{"results", "data"} {
+		t.Run(prefix, func(t *testing.T) { deferredBEDPairAndWindow(t, prefix+"/loop.bedpe") })
+	}
+}
+func deferredBEDPairAndWindow(t *testing.T, name string) {
 	s := newServer(t)
 	s.Cache = &Cache{}
 	src := sources(t, "g1", false)
@@ -213,8 +219,8 @@ func TestDeferredBEDPairAndWindow(t *testing.T) {
 		src[name] = bundle.Source{Content: bytes.NewReader(data), Expected: f}
 		return f
 	}
-	bed := add("results/loop.bedpe", []byte("chr1\t0\t6\tchr2\t10\t15\n"))
-	catalog, _ := json.Marshal(map[string]any{"artifacts": []map[string]any{{"id": "loop", "role": "loops", "sha256": bed.SHA256, "path": "results/loop.bedpe"}}})
+	bed := add(name, []byte("chr1\t0\t6\tchr2\t10\t15\n"))
+	catalog, _ := json.Marshal(map[string]any{"artifacts": []map[string]any{{"id": "loop", "role": "loops", "sha256": bed.SHA256, "path": name}}})
 	add("artifacts.json", catalog)
 	docs := map[string]bundle.File{}
 	for _, name := range []string{"artifacts.json", "samples.json", "qc.json", "result-contract.json"} {

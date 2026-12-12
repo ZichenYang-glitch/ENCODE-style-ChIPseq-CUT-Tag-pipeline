@@ -34,13 +34,16 @@ func (a *AST) CheckEvidence(verb string, sources []EvidenceSource, o map[string]
 			}
 			delete(byPath, p)
 		}
+		if len(byPath) != 0 {
+			return errors.New("incomplete artifact inventory")
+		}
 		return nil
 	}
 	seen := map[[3]string]bool{}
 	for _, raw := range asArray(o["metrics"]) {
 		r := asObject(raw)
 		s, ok := byID[r["source_artifact_id"].(string)]
-		m, declared := a.Metric(r["name"].(string))
+		m, declared := a.dictionary.Metrics[r["name"].(string)]
 		if !ok || !declared || m.Role != s.Role || m.Scope != r["scope"] || m.Unit != r["unit"] {
 			return errors.New("unbound metric")
 		}
@@ -61,4 +64,29 @@ func (a *AST) CheckEvidence(verb string, sources []EvidenceSource, o map[string]
 		}
 	}
 	return nil
+}
+
+// Extract builds the default response from authenticated candidates. A second
+// matching rule would make even an otherwise valid Hook claim ambiguous.
+func (a *AST) Extract(sources []EvidenceSource) (object, error) {
+	artifacts := make([]any, 0, len(sources))
+	paths := map[string]bool{}
+	for _, s := range sources {
+		if !ValidArtifactID(s.ID) || paths[s.Path] || !a.Matches(s.Role, s.Path, s.Sample) {
+			return nil, errors.New("invalid output claim")
+		}
+		for _, r := range a.decl.Outputs.Artifacts {
+			if r.Role != s.Role && a.Matches(r.Role, s.Path, s.Sample) {
+				return nil, errors.New("ambiguous output")
+			}
+		}
+		paths[s.Path] = true
+		artifacts = append(artifacts, object{"output_type": s.Role, "relative_path": "results/" + s.Path, "mime_type": a.MIME(s.Role)})
+	}
+	for _, name := range a.decl.Outputs.Anchors {
+		if !paths[name] {
+			return nil, errors.New("required anchor missing")
+		}
+	}
+	return object{"artifacts": artifacts}, nil
 }

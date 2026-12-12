@@ -1,0 +1,55 @@
+package bundle
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestMeasurePerSample(t *testing.T) {
+	raw := []byte(`{
+		"schema_version":"1.1","tracks":[],"handoffs":[],
+		"roles":{"stats":{"scope":"sample","cardinality":"one","format_profile":"table","artifact_role":null}},
+		"formats":{"table":{"media_type":"text/tab-separated-values","encoding":"identity","visibility":"public",
+			"entity_level":"sample","unit":"count","scaling":"none","reader":"tsv","columns":[
+				{"name":"owner","type":"string","unit":"id"},{"name":"total","type":"integer","unit":"count"}]}},
+		"metrics":{"total":{"scope":"sample","source_role":"stats","selector":"stats","quantity":"reads",
+			"unit":"count","owner_column":"owner","value_column":"total","denominator":null,"missing_policy":"required"}}
+	}`)
+	root := newFixture(t).work
+	table := func(id, owner, value string) Artifact {
+		t.Helper()
+		body := "owner\ttotal\n" + owner + "\t" + value + "\n"
+		f, err := digest(strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := root.Write(id+".tsv", strings.NewReader(body), false); err != nil {
+			t.Fatal(err)
+		}
+		return Artifact{PruneTarget: PruneTarget{ID: id, Role: "stats", Path: "results/" + id + ".tsv", File: f},
+			Scope: Scope{"sample", owner}, Profile: "table", Media: "text/tab-separated-values",
+			Encoding: "identity", Entity: "sample", Unit: "count", Scaling: "none"}
+	}
+	a, b := table("first", "A", "8"), table("second", "B", "9")
+	samples := []string{"B", "A", "B"}
+	got, err := Measure(root, raw, []Artifact{b, a}, samples)
+	if err != nil || len(got) != 2 {
+		t.Fatal(got, err)
+	}
+	for i, src := range []Artifact{a, b} {
+		if got[i].Scope != src.Scope || !slices.Equal(got[i].Sources, []string{src.ID}) || got[i].Value != []string{"8", "9"}[i] {
+			t.Fatal(got)
+		}
+	}
+	swappedA, swappedB := a, b
+	swappedA.Scope, swappedB.Scope = b.Scope, a.Scope
+	for name, set := range map[string][]Artifact{
+		"wrong owner": {swappedA, swappedB}, "missing owner": {a},
+		"duplicate owner": {a, b, table("another", "A", "8")}, "foreign owner": {a, b, table("third", "C", "0")},
+	} {
+		if _, err := Measure(root, raw, set, samples); err == nil {
+			t.Fatalf("accepted %s", name)
+		}
+	}
+}

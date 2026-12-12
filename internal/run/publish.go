@@ -142,6 +142,9 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 		if e != nil {
 			return e
 		}
+		if f := manifest.Files[name]; f.Size != int64(len(b)) || f.SHA256 != pack.Digest(b) {
+			return ErrConflict
+		}
 		return json.Unmarshal(b, value)
 	}
 	var h struct {
@@ -152,12 +155,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	if e = read("bundle.json", &h); e != nil || h.Run != p.Run || h.Attempt != p.Attempt || h.Generation != p.ID {
 		return g, ErrConflict
 	}
-	var cat struct {
-		Artifacts []struct {
-			ID, Path, Role string
-			bundle.File
-		}
-	}
+	var cat struct{ Artifacts []bundle.PruneTarget }
 	if e = read("artifacts.json", &cat); e != nil {
 		return g, e
 	}
@@ -169,6 +167,37 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 		}
 		ids[a.ID] = true
 		g.Artifacts = append(g.Artifacts, Artifact{a.ID, a.Path, a.Role, f.SHA256, f.Size})
+	}
+	var contract struct {
+		Version string `json:"schema_version"`
+	}
+	if e = read("result-contract.json", &contract); e != nil {
+		return g, e
+	}
+	if contract.Version == "1.1" {
+		var qc struct{ Metrics []bundle.Measurement }
+		if e = read("qc.json", &qc); e != nil {
+			return g, e
+		}
+		seen := map[string]bool{}
+		for _, m := range qc.Metrics {
+			key := path.Join(m.Scope.Kind, m.Scope.ID, m.Key)
+			if seen[key] || len(m.Sources) > 1 {
+				return g, ErrConflict
+			}
+			seen[key] = true
+			if m.Status != "measured" {
+				continue
+			}
+			if len(m.Sources) != 1 || !ids[m.Sources[0]] || m.Value == "" || m.Unit == "" {
+				return g, ErrConflict
+			}
+			g.Metrics = append(g.Metrics, Metric{key, m.Sources[0], m.Value, m.Unit})
+		}
+		return g, nil
+	}
+	if contract.Version != "1.0" {
+		return g, ErrConflict
 	}
 	var qc struct {
 		Metrics []struct {

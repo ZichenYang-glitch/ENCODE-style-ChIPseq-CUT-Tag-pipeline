@@ -22,6 +22,18 @@ func TestQCUsesSealedMembership(t *testing.T) {
 	if m["membership"] != "excluded_trim" || m["metric"] != "count" || m["value"] != nil || m["reason_code"] != "NOT_MEASURED" {
 		t.Fatal(m)
 	}
+	scoped := object{"metrics": []any{object{
+		"scope": object{"kind": "sample", "id": "B"}, "metric_key": "count", "status": "missing",
+		"source_artifact_ids": []any{}, "reason_code": "NOT_MEASURED",
+	}}}
+	out, err = projectQC(meta, samples, scoped, catalog, object{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = out["metrics"].([]object)[0]
+	if out["ready_handoff"] != true || m["sample_id"] != "B" || m["membership"] != "excluded_trim" || m["value"] != nil || m["reason_code"] != "NOT_MEASURED" {
+		t.Fatal(out)
+	}
 	member["unknown"], member["excluded_trim"] = member["excluded_trim"], nil
 	out, err = projectQC(meta, samples, qc, catalog, object{})
 	if err != nil || out["ready_handoff"] != false {

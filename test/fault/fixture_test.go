@@ -185,8 +185,14 @@ func newFixture(t *testing.T) *fixture {
 // Seed only a planned Run. Each test owns the decision or physical operation it exercises.
 func (f *fixture) planned(t *testing.T) {
 	t.Helper()
+	f.planCount(t, 1)
+}
+
+func (f *fixture) planCount(t *testing.T, count int) {
+	t.Helper()
 	ctx := t.Context()
-	input := run.DraftInput{Workflow: f.ast.ID(), Contract: pack.Digest(f.ast.Projection()), Payload: json.RawMessage(`{"config":{},"options":{},"samples":[{"sample":"A","fragments":1}]}`)}
+	payload := fmt.Sprintf(`{"config":{},"options":{},"samples":[{"sample":"A","fragments":%d}]}`, count)
+	input := run.DraftInput{Workflow: f.ast.ID(), Contract: pack.Digest(f.ast.Projection()), Payload: json.RawMessage(payload)}
 	saved, err := f.db.SaveDraft(ctx, f.user, input)
 	must(t, err)
 	input.Revision = saved.Revision

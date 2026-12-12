@@ -2,7 +2,6 @@ package track
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,10 +16,10 @@ import (
 )
 
 type Server struct {
-	Cache      *Cache
-	store      *bundle.Store
-	db, volume *safefs.Root
-	run        string
+	Cache  *Cache
+	store  *bundle.Store
+	volume *safefs.Root
+	run    string
 }
 
 func New(db, volume *safefs.Root, run string) (*Server, error) {
@@ -28,54 +27,43 @@ func New(db, volume *safefs.Root, run string) (*Server, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Server{store: store, db: db, volume: volume, run: run}, nil
+	return &Server{store: store, volume: volume, run: run}, nil
 }
 
 // Stage 1 stores additional inventory documents as manifest members. Accept
 // both that encoding and inline S3 tracks, authenticated by the pinned manifest.
 func (s *Server) inventory(pin *bundle.Pin, g string) (*Inventory, error) {
-	f, e := s.volume.Read("runs/" + s.run + "/generations/" + g + "/manifest.json")
+	m, _, e := s.store.PublishedManifest(g)
 	if e != nil {
 		return nil, e
 	}
-	defer func() { _ = f.Close() }()
-	b, e := io.ReadAll(io.LimitReader(f, (32<<20)+1))
-	if e != nil || len(b) > 32<<20 || !json.Valid(b) {
-		return nil, errors.New("invalid manifest")
-	}
-	// The durable control-volume publication record binds these exact bytes.
-	receipt, e := s.db.Read("locks/" + s.run + "/publish-" + g)
-	if e != nil {
-		return nil, e
-	}
-	defer func() { _ = receipt.Close() }()
-	var published struct{ Manifest string }
-	if e := json.NewDecoder(io.LimitReader(receipt, 4096)).Decode(&published); e != nil || published.Manifest != fmt.Sprintf("%x", sha256.Sum256(b)) {
-		return nil, errors.New("manifest differs from publication record")
-	}
-	var m struct {
-		Version string                 `json:"schema_version"`
-		Files   map[string]bundle.File `json:"files"`
-		Tracks  json.RawMessage        `json:"tracks"`
-	}
-	if e = json.Unmarshal(b, &m); e != nil || m.Version != "1.0" {
-		return nil, errors.New("invalid manifest")
-	}
-	if len(m.Tracks) > 0 {
-		if _, ambiguous := m.Files["track-inventory.json"]; ambiguous {
-			return nil, errors.New("ambiguous track inventory")
-		}
-		b, e = json.Marshal(map[string]any{"schema_version": m.Version, "tracks": m.Tracks})
-	} else if expected, ok := m.Files["track-inventory.json"]; ok {
+	var b []byte
+	if expected, ok := m.Files["track-inventory.json"]; ok {
 		b, e = sealed(pin, "track-inventory.json", expected, MaxInventory)
 		if errors.Is(e, fs.ErrInvalid) {
 			return nil, errors.New("track inventory integrity error")
 		}
-	} else {
+	} else if len(m.Tracks) == 0 {
 		b, e = historical(pin, g, m.Files)
 	}
 	if e != nil {
 		return nil, e
+	}
+	return CheckInventory(m, g, b)
+}
+
+// CheckInventory checks both inline and standalone inventories against one
+// authenticated manifest. The offline verifier has no control volume or pin.
+func CheckInventory(m bundle.Manifest, g string, b []byte) (*Inventory, error) {
+	if len(m.Tracks) > 0 {
+		if _, ambiguous := m.Files["track-inventory.json"]; ambiguous {
+			return nil, errors.New("ambiguous track inventory")
+		}
+		var err error
+		b, err = json.Marshal(map[string]any{"schema_version": m.Version, "tracks": m.Tracks})
+		if err != nil {
+			return nil, err
+		}
 	}
 	inv, e := Parse(bytes.NewReader(b), g)
 	if e != nil {

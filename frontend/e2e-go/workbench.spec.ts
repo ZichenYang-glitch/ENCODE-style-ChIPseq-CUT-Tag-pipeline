@@ -102,7 +102,10 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   expect(canonical).toEqual(bytes);
   expect(JSON.parse(bytes.toString())).toMatchObject({ run_id: run, attempt_id: attempt, generation_id: generation });
   expect(JSON.parse(await readFile(join(dir, 'qc.json'), 'utf8')).metrics).toContainEqual(
-    expect.objectContaining({ value: '4656', unit: 'count', source_artifact_id: 'counts' }));
+    expect.objectContaining({ metric_key: 'fragments', scope: { kind: 'run' }, status: 'measured',
+      value_decimal: '4656', unit: 'count', source_artifact_ids: ['counts'] }));
+  expect(await readFile(join(dir, 'results', 'counts.tsv'), 'utf8')).toBe('fragments\n4656\n');
+  expect(JSON.parse(await readFile(join(dir, 'result-contract.json'), 'utf8')).schema_version).toBe('1.1');
   expect(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')).files['bundle.json'].sha256).toBe(sha(bytes));
   const offline = execFileSync(site.binary, ['bundle', 'verify', '.', '--json'], { cwd: dir, env: {} });
   expect(JSON.parse(offline.toString())).toMatchObject({ ok: true, generation_id: generation, issues: [] });

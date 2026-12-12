@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ type File struct {
 type Manifest struct {
 	Version string          `json:"schema_version"`
 	Files   map[string]File `json:"files"`
+	Tracks  json.RawMessage `json:"tracks,omitempty"`
 }
 type header struct {
 	Kind       string          `json:"kind"`
@@ -36,9 +38,11 @@ type header struct {
 	Documents  map[string]File `json:"documents"`
 }
 type Verification struct {
-	OK         bool     `json:"ok"`
-	Generation string   `json:"generation_id,omitempty"`
-	Issues     []string `json:"issues"`
+	OK         bool              `json:"ok"`
+	Generation string            `json:"generation_id,omitempty"`
+	Issues     []string          `json:"issues"`
+	Manifest   Manifest          `json:"-"`
+	Documents  map[string][]byte `json:"-"`
 }
 
 var required = []string{"artifacts.json", "samples.json", "qc.json", "result-contract.json"}
@@ -66,7 +70,11 @@ func digest(r io.Reader) (File, error) {
 }
 
 // Validate keys before unmarshalling: encoding/json otherwise silently accepts duplicates.
-func checkJSON(data []byte) error {
+func checkJSON(data []byte) error { return CheckMetadata(data, 128, false) }
+
+// CheckMetadata applies the common metadata restrictions. Track inventories
+// also reserve case-insensitive aliases and have a smaller depth budget.
+func CheckMetadata(data []byte, limit int, lowerKeys bool) error {
 	if !utf8.Valid(data) || !json.Valid(data) {
 		return errors.New("invalid JSON")
 	}
@@ -74,7 +82,7 @@ func checkJSON(data []byte) error {
 	dec.UseNumber()
 	var visit func(int) error
 	visit = func(depth int) error {
-		if depth > 128 {
+		if depth > limit {
 			return errors.New("metadata too deeply nested")
 		}
 		token, err := dec.Token()
@@ -95,7 +103,7 @@ func checkJSON(data []byte) error {
 						return err
 					}
 					s := key.(string)
-					if seen[s] || strings.HasPrefix(s, "/") || strings.Contains(s, "\\") || windowsPath.MatchString(s) {
+					if seen[s] || lowerKeys && s != strings.ToLower(s) || strings.HasPrefix(s, "/") || strings.Contains(s, "\\") || windowsPath.MatchString(s) {
 						return errors.New("invalid or duplicate metadata key")
 					}
 					seen[s] = true
@@ -110,13 +118,6 @@ func checkJSON(data []byte) error {
 		return nil
 	}
 	return visit(0)
-}
-func checkedDocument(root *safefs.Root, name string) error {
-	b, err := read(root, name, 32<<20)
-	if err != nil {
-		return err
-	}
-	return checkJSON(b)
 }
 func metadata(root *safefs.Root, name string, dst any) error {
 	b, err := read(root, name, 32<<20)
@@ -168,18 +169,29 @@ func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bo
 		result.Issues = append(result.Issues, "invalid manifest")
 		return result
 	}
-	if err := metadata(root, path.Join(dir, "bundle.json"), &h); err != nil || h.Kind != "BundleHandoff" || h.Version != "1.0" || !identifier.MatchString(h.Run) || !identifier.MatchString(h.Attempt) || !identifier.MatchString(h.Generation) || run != "" && h.Run != run || g != "" && h.Generation != g {
+	result.Manifest = m
+	result.Documents = map[string][]byte{}
+	for _, name := range append(slices.Clone(required), "bundle.json", "lock.json", "track-inventory.json") {
+		file, ok := m.Files[name]
+		if !ok {
+			if name != "track-inventory.json" {
+				result.Issues = append(result.Issues, "missing manifest member "+name)
+			}
+			continue
+		}
+		b, err := read(root, path.Join(dir, name), 32<<20)
+		got, e := digest(bytes.NewReader(b))
+		if err != nil || e != nil || got != file {
+			result.Issues = append(result.Issues, "digest mismatch "+name)
+		} else if checkJSON(b) != nil {
+			result.Issues = append(result.Issues, "invalid document "+name)
+		}
+		result.Documents[name] = b
+	}
+	if err := json.Unmarshal(result.Documents["bundle.json"], &h); err != nil || h.Kind != "BundleHandoff" || h.Version != "1.0" || !identifier.MatchString(h.Run) || !identifier.MatchString(h.Attempt) || !identifier.MatchString(h.Generation) || run != "" && h.Run != run || g != "" && h.Generation != g {
 		result.Issues = append(result.Issues, "invalid bundle identity")
 	} else {
 		result.Generation = h.Generation
-	}
-	for _, name := range append(slices.Clone(required), "bundle.json", "lock.json") {
-		if name != "bundle.json" && checkedDocument(root, path.Join(dir, name)) != nil {
-			result.Issues = append(result.Issues, "invalid document "+name)
-		}
-		if _, ok := m.Files[name]; !ok {
-			result.Issues = append(result.Issues, "missing manifest member "+name)
-		}
 	}
 	if len(h.Documents) != len(required) {
 		result.Issues = append(result.Issues, "invalid document set")
@@ -191,6 +203,9 @@ func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bo
 		}
 	}
 	for name, expected := range m.Files {
+		if _, checked := result.Documents[name]; checked {
+			continue
+		}
 		if !validPath(name) || name == "manifest.json" {
 			result.Issues = append(result.Issues, "invalid manifest path")
 			continue
@@ -219,6 +234,9 @@ func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bo
 	if err != nil {
 		result.Issues = append(result.Issues, "invalid inventory tree")
 	}
+	if len(result.Issues) == 0 && !verifyResults(root, dir, h, m.Files, result.Documents, pruned) {
+		result.Issues = append(result.Issues, "invalid result evidence")
+	}
 	slices.Sort(result.Issues)
 	result.OK = len(result.Issues) == 0
 	return result
@@ -232,3 +250,63 @@ func writeJSON(root *safefs.Root, name string, obj any) error {
 	return root.Write(name, bytes.NewReader(b), false)
 }
 func missing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
+
+// Dispatch only after the manifest, handoff documents and member bytes agree.
+// A control-verified tombstone can stand in for a pruned file during reindex,
+// never during standalone verification.
+func verifyResults(root *safefs.Root, dir string, h header, files map[string]File, docs map[string][]byte, pruned map[string]bool) bool {
+	var lock struct {
+		Run        string `json:"run_id"`
+		Attempt    string `json:"attempt_id"`
+		Generation string
+		Dictionary string `json:"result_contract_sha256"`
+	}
+	raw := docs["result-contract.json"]
+	var d dictionary
+	if !decodeDocument(raw, &d) || json.Unmarshal(docs["lock.json"], &lock) != nil {
+		return false
+	}
+	if d.Version == "1.0" {
+		for _, role := range d.Roles {
+			if role.Class != nil {
+				return false
+			}
+		}
+		return lock.Dictionary == "" && d.Handoffs == nil && d.Tracks == nil && d.Roles != nil && d.Formats != nil && d.Metrics != nil
+	}
+	if d.Version != "1.1" || lock.Dictionary != files["result-contract.json"].SHA256 || lock.Run != h.Run || lock.Attempt != h.Attempt || lock.Generation != h.Generation {
+		return false
+	}
+	var samples struct{ Samples []string }
+	var cat struct{ Artifacts []Artifact }
+	var qc struct {
+		Kind    string
+		Version string `json:"schema_version"`
+		Metrics []Measurement
+	}
+	for name, dst := range map[string]any{"artifacts.json": &cat, "qc.json": &qc, "samples.json": &samples} {
+		if !decodeDocument(docs[name], dst) {
+			return false
+		}
+	}
+	omitted := map[string]bool{}
+	for _, a := range cat.Artifacts {
+		if files[a.Path] != a.File {
+			return false
+		}
+		omitted[a.ID] = pruned[a.Path]
+	}
+	qc.Metrics = slices.DeleteFunc(qc.Metrics, func(m Measurement) bool {
+		return len(m.Sources) == 1 && omitted[m.Sources[0]]
+	})
+	measured, err := d.measure(root, dir, cat.Artifacts, samples.Samples, omitted)
+	if err != nil || qc.Kind != "QC" || qc.Version != "1.0" || len(qc.Metrics) != len(measured) {
+		return false
+	}
+	for i, m := range qc.Metrics {
+		if m.Status == "measured" && slices.Contains([]string{"pass", "warning", "fail"}, m.Flag) {
+			measured[i].Flag = m.Flag
+		}
+	}
+	return reflect.DeepEqual(measured, qc.Metrics)
+}

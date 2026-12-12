@@ -99,18 +99,6 @@ func (a *AST) Rule(role string) (ArtifactRule, bool) {
 	return ArtifactRule{}, false
 }
 func (a *AST) Anchored(name string) bool { return slices.Contains(a.decl.Outputs.Anchors, name) }
-func (a *AST) Metric(name string) (Metric, bool) {
-	m, ok := a.dictionary.Metrics[name]
-	if m.Owner != nil {
-		owner := *m.Owner
-		m.Owner = &owner
-	}
-	if m.Denominator != nil {
-		denom := *m.Denominator
-		m.Denominator = &denom
-	}
-	return m, ok
-}
 
 type yamlVisitor struct {
 	bad   bool
@@ -277,23 +265,21 @@ func (a *AST) compileDictionary(r *resources) error {
 		}
 		roles[rule.Role] = true
 	}
+	sources := map[[2]string]bool{}
 	for _, s := range d.QC.Sources {
-		if !roles[s.Role] {
-			return errors.New("unknown QC source role")
+		rule, ok := a.Rule(s.Role)
+		key := [2]string{s.Role, s.Selector}
+		if !ok || sources[key] || s.Reader != a.dictionary.Formats[rule.Profile].Reader {
+			return errors.New("invalid QC source")
 		}
+		sources[key] = true
 	}
 	for _, m := range a.dictionary.Metrics {
-		found := false
-		for _, s := range d.QC.Sources {
-			if m.Role == s.Role && m.Selector == s.Selector {
-				found = true
-			}
-		}
-		if !found {
-			return fmt.Errorf("unknown metric source for %s", m.Value)
-		}
 		rule, _ := a.Rule(m.Role)
 		f := a.dictionary.Formats[rule.Profile]
+		if !sources[[2]string{m.Role, m.Selector}] || f.Visibility != "public" {
+			return fmt.Errorf("unknown public metric source for %s", m.Value)
+		}
 		names := []string{}
 		for _, col := range f.Columns {
 			names = append(names, col.Name)
@@ -302,22 +288,17 @@ func (a *AST) compileDictionary(r *resources) error {
 			return errors.New("unknown metric column")
 		}
 	}
-	rolesOut, formatsOut, metricsOut := object{}, object{}, object{}
+	rolesOut, formatsOut := object{}, object{}
 	raw := asObject(v)
 	for _, r := range d.Outputs.Artifacts {
 		f := a.dictionary.Formats[r.Profile]
 		if f.Visibility != "public" {
 			continue
 		}
-		rolesOut[r.Role] = object{"scope": r.Scope, "cardinality": r.Cardinality, "format_profile": r.Profile}
+		rolesOut[r.Role] = object{"scope": r.Scope, "cardinality": r.Cardinality, "format_profile": r.Profile, "artifact_role": nil}
 		formatsOut[r.Profile] = asObject(raw["formats"])[r.Profile]
 	}
-	for key, m := range a.dictionary.Metrics {
-		if _, ok := rolesOut[m.Role]; ok {
-			metricsOut[key] = asObject(raw["metrics"])[key]
-		}
-	}
-	a.resultContract, e = canonical(object{"schema_version": "1.0", "roles": rolesOut, "formats": formatsOut, "metrics": metricsOut})
+	a.resultContract, e = canonical(object{"schema_version": "1.1", "roles": rolesOut, "formats": formatsOut, "metrics": raw["metrics"], "handoffs": []any{}, "tracks": []any{}})
 	return e
 }
 func (a *AST) Matches(role, name, sample string) bool {

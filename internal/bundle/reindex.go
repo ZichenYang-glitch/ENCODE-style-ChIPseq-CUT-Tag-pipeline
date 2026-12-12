@@ -1,8 +1,6 @@
 package bundle
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"slices"
 )
@@ -15,16 +13,11 @@ func (p *Pin) VerifyRetained(previous, expected string, claims map[string]string
 		return err
 	}
 	dir := s.base + "/generations/" + g
-	var seal publishIntent
-	if err := metadata(s.db, s.control+"/publish-"+g, &seal); err != nil {
-		return err
-	}
-	raw, err := read(s.volume, dir+"/manifest.json", 32<<20)
+	_, seal, err := s.PublishedManifest(g)
 	if err != nil {
 		return err
 	}
-	hash := sha256.Sum256(raw)
-	if seal.Previous != previous || seal.Manifest != expected || hex.EncodeToString(hash[:]) != expected {
+	if seal.Previous != previous || seal.Manifest != expected {
 		return ErrManifestChanged
 	}
 	var cat catalog

@@ -16,6 +16,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
 )
@@ -232,40 +233,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	defer func() { _ = work.Close() }()
 	call := hook.Call{Inputs: c.Inputs, Reference: slots, PlanFiles: c.PlanFiles, Argv: []string{"python3", a.Entrypoint()}, Root: work}
 	ctx := context.Background()
-	for _, v := range []string{"validate", "plan", "engine", "extract", "qc"} {
-		if v == "engine" {
-			if c.Engine != nil {
-				if a.Driver() != "custom" {
-					return errors.New("fixture site requires custom driver")
-				}
-				script, e := pack.Read(root, a.Entrypoint(), 2<<20)
-				if e != nil {
-					return e
-				}
-				out, e := site.Fixture(ctx, script, a.Revision(), sheet)
-				if e != nil {
-					return e
-				}
-				gold, e := pack.Read(fr, c.Engine.Golden, 1<<20)
-				if e != nil || !bytes.Equal(out, gold) {
-					return errors.New("engine bytes differ from golden")
-				}
-				p := c.Engine.Output
-				if base := filepath.Dir(p); base != "." {
-					if e = work.EnsureDir(base); e != nil {
-						return e
-					}
-				}
-				if !pack.ReferencePath(p) {
-					return errors.New("invalid engine output path")
-				}
-				if e = work.Write(p, bytes.NewReader(out), false); e != nil {
-					return e
-				}
-				call.Sources = []hook.Source{{ID: c.Engine.ArtifactID, Role: c.Engine.Role, Path: p, Size: int64(len(out)), SHA: pack.Digest(out)}}
-			}
-			continue
-		}
+	for _, v := range []string{"validate", "plan"} {
 		if _, _, ok := a.Hook(v); !ok {
 			continue
 		}
@@ -315,6 +283,53 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	}
 	if c.Expected != "pass" {
 		return errors.New("expected rejection was absent")
+	}
+	if c.Engine == nil {
+		if c.Results["qc"] != nil || c.Results["extract"] != nil {
+			return errors.New("result lacks engine evidence")
+		}
+		return nil
+	}
+	if a.Driver() != "custom" {
+		return errors.New("fixture site requires custom driver")
+	}
+	script, e := pack.Read(root, a.Entrypoint(), 2<<20)
+	if e != nil {
+		return e
+	}
+	out, e := site.Fixture(ctx, script, a.Revision(), sheet)
+	if e != nil {
+		return e
+	}
+	gold, e := pack.Read(fr, c.Engine.Golden, 1<<20)
+	if e != nil || !bytes.Equal(out, gold) {
+		return errors.New("engine bytes differ from golden")
+	}
+	p := c.Engine.Output
+	if !pack.ReferencePath(p) {
+		return errors.New("invalid engine output path")
+	}
+	if base := filepath.Dir(p); base != "." {
+		if e = work.EnsureDir(base); e != nil {
+			return e
+		}
+	}
+	if e = work.Write(p, bytes.NewReader(out), false); e != nil {
+		return e
+	}
+	call.Sources = []hook.Source{{ID: c.Engine.ArtifactID, Role: c.Engine.Role, Path: p, Size: int64(len(out)), SHA: pack.Digest(out)}}
+	for _, transport := range []bool{false, true} {
+		call.FileRequest, call.FileResponse = transport, transport
+		obs, err := lifecycle.Observe(ctx, a, site, call, nil)
+		if err != nil {
+			return fmt.Errorf("%s: %w", obs.Phase, err)
+		}
+		for verb, actual := range map[string]any{"extract": obs.Extract, "qc": obs.QC} {
+			if !pack.EqualJSON(actual, c.Results[verb]) {
+				return fmt.Errorf("%s result differs from golden", verb)
+			}
+			verified[verb] = true
+		}
 	}
 	return nil
 }

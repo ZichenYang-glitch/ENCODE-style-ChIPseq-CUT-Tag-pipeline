@@ -68,6 +68,7 @@ func sources(t *testing.T, g string) map[string]Source {
 	for _, d := range required[1:] {
 		docs[d] = add(d, "{}")
 	}
+	docs["result-contract.json"] = add("result-contract.json", `{"schema_version":"1.0","roles":{},"formats":{},"metrics":{}}`)
 	add("lock.json", "{}")
 	h, err := json.Marshal(header{"BundleHandoff", "1.0", "run1", "a1", g, docs})
 	if err != nil {

@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
@@ -54,43 +54,12 @@ type Inventory struct {
 	entries map[string]map[string]Object
 }
 
-func strictJSON(d *json.Decoder, depth int) error {
-	if depth > 16 {
-		return errors.New("inventory too deeply nested")
-	}
-	t, e := d.Token()
-	if e != nil {
-		return e
-	}
-	if t != json.Delim('{') && t != json.Delim('[') {
-		return nil
-	}
-	keys := map[string]bool{}
-	for d.More() {
-		if t == json.Delim('{') {
-			key, e := d.Token()
-			if e != nil {
-				return e
-			}
-			s := key.(string)
-			if keys[s] || s != strings.ToLower(s) {
-				return errors.New("ambiguous inventory key")
-			}
-			keys[s] = true
-		}
-		if e = strictJSON(d, depth+1); e != nil {
-			return e
-		}
-	}
-	_, e = d.Token()
-	return e
-}
 func Parse(r io.Reader, generation string) (*Inventory, error) {
 	b, e := io.ReadAll(io.LimitReader(r, MaxInventory+1))
-	if e != nil || len(b) > MaxInventory || !utf8.Valid(b) || !json.Valid(b) || !genID.MatchString(generation) {
+	if e != nil || len(b) > MaxInventory || !genID.MatchString(generation) {
 		return nil, errors.New("invalid track inventory")
 	}
-	if e = strictJSON(json.NewDecoder(bytes.NewReader(b)), 0); e != nil {
+	if e = bundle.CheckMetadata(b, 16, true); e != nil {
 		return nil, e
 	}
 	var doc struct {

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,20 +22,33 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestServeSubmitAndHandoff(t *testing.T) {
+type serviceTest struct {
+	origin, token, cfg string
+	volumes            map[safefs.Role]string
+	write              func(any) string
+	cli                func(string, ...string) map[string]any
+	request            func(string, string, any, bool, int) map[string]any
+	stop               func()
+}
+
+func buildService(t *testing.T) string {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), "helixweave")
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	if out, e := exec.CommandContext(ctx, "go", "build", "-o", bin, ".").CombinedOutput(); e != nil {
 		t.Fatalf("build %v %s", e, out)
 	}
+	return bin
+}
+
+func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit int) serviceTest {
+	t.Helper()
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	requireOK(t, e)
 	addr := l.Addr().String()
 	requireOK(t, l.Close())
 	origin := "http://" + addr
-	dir, e := filepath.Abs("../../packs/sample-count")
-	requireOK(t, e)
 	root, e := openReference(dir)
 	requireOK(t, e)
 	defer func() { _ = root.Close() }()
@@ -63,8 +77,12 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 		cmd.Stdin = strings.NewReader(stdin)
 		cmd.Env = append(os.Environ(), "HELIXWEAVE_URL="+origin, "HELIXWEAVE_TOKEN="+token)
 		out, e := cmd.CombinedOutput()
-		if e != nil {
-			t.Fatalf("%s: %v %s", args[0], e, out)
+		want := 0
+		if args[0] == "run" && args[1] == "submit" {
+			want = wantExit
+		}
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want {
+			t.Fatalf("%s: %v %s (want exit %d)", args[0], e, out, want)
 		}
 		var m map[string]any
 		requireOK(t, json.Unmarshal(out, &m))
@@ -76,13 +94,14 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	var diag bytes.Buffer
 	server.Stderr = &diag
 	requireOK(t, server.Start())
-	defer func() {
+	stop := sync.OnceFunc(func() {
 		_ = server.Process.Signal(os.Interrupt)
 		_ = server.Wait()
 		if t.Failed() {
 			t.Log(diag.String())
 		}
-	}()
+	})
+	t.Cleanup(stop)
 	cl := http.Client{Timeout: 15 * time.Second}
 	for end := time.Now().Add(10 * time.Second); ; {
 		res, e := cl.Get(origin + "/api/v1/auth/session")
@@ -137,6 +156,19 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 		}
 		return v
 	}
+	return serviceTest{origin, token, cfg, volumes, write, cli, request, stop}
+}
+
+func TestServeSubmitAndHandoff(t *testing.T) {
+	type obj = map[string]any
+	bin := buildService(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	dir, e := filepath.Abs("../../packs/sample-count")
+	requireOK(t, e)
+	s := startService(t, ctx, bin, dir, 0)
+	defer s.stop()
+	origin, token, volumes, write, cli, request := s.origin, s.token, s.volumes, s.write, s.cli, s.request
 	request("POST", "auth/login", obj{"username": "tester", "password": "incorrect"}, true, 401)
 	request("POST", "auth/login", obj{"username": "tester", "password": "fixture-password"}, true, 200)
 	if v := request("POST", "auth/accounts", obj{"username": "weak", "password": "123"}, true, 422); v["code"] != "INVALID_PASSWORD" {

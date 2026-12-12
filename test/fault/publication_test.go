@@ -26,12 +26,11 @@ import (
 
 // The publisher can be exercised with an existing protected generation even
 // when the installed engine has no UI action to supersede a successful run.
-func (f *fixture) frozen(t *testing.T, generation string) run.Publication {
+func (f *fixture) publicationAttempt(t *testing.T) run.Intent {
 	t.Helper()
 	ctx := t.Context()
-	st := f.state(t)
 	var intent run.Intent
-	if st.Generation == "" {
+	if f.state(t).Generation == "" {
 		intent = f.reserve(t)
 	} else {
 		must(t, f.db.Edit(ctx, f.start.Run, nil, func(tx run.Tx, r run.State) error {
@@ -49,6 +48,14 @@ func (f *fixture) frozen(t *testing.T, generation string) run.Publication {
 			return tx.Save(run.Change{State: r, NewAttempt: true}, "reserved")
 		}))
 	}
+	return intent
+}
+
+func (f *fixture) frozen(t *testing.T, generation string) run.Publication {
+	t.Helper()
+	ctx := t.Context()
+	st := f.state(t)
+	intent := f.publicationAttempt(t)
 	// Drain evidence is a fixture precondition. The separate 96-row case
 	// exercises the real engine, extraction and QC before publication.
 	must(t, f.db.Edit(ctx, intent.Run, nil, func(tx run.Tx, r run.State) error {
@@ -69,15 +76,18 @@ func (f *fixture) frozen(t *testing.T, generation string) run.Publication {
 		artifacts = append(artifacts, object{"id": role, "role": role, "path": name, "sha256": proof.SHA256, "size_bytes": proof.Size})
 		metrics = append(metrics, object{"id": role, "value": fmt.Sprintf("%d.001", n+1), "unit": "count", "source_artifact_id": role})
 	}
+	// Crash points cover recovery of G1 data/ intents after upgrading.
+	legacy, err := os.ReadFile("../../cmd/helixweave/testdata/g1/result-contract.json")
+	must(t, err)
 	docs := map[string]bundle.File{
 		"artifacts.json":       add("artifacts.json", encoded(t, object{"artifacts": artifacts})),
 		"qc.json":              add("qc.json", encoded(t, object{"metrics": metrics})),
 		"samples.json":         add("samples.json", []byte(`{"samples":["A"]}`)),
-		"result-contract.json": add("result-contract.json", f.ast.ResultContract()),
+		"result-contract.json": add("result-contract.json", legacy),
 	}
 	add("lock.json", encoded(t, object{"epoch": intent.Epoch}))
 	add("bundle.json", encoded(t, object{"kind": "BundleHandoff", "schema_version": "1.0", "run_id": p.Run, "attempt_id": p.Attempt, "generation_id": p.ID, "documents": docs}))
-	p, err := f.disk.Freeze(p, sources)
+	p, err = f.disk.Freeze(p, sources)
 	must(t, err)
 	return p
 }

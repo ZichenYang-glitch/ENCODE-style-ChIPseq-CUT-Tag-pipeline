@@ -72,7 +72,27 @@ func (s *Store) checkGone(g string) error {
 	return nil
 }
 
-type publishIntent struct{ Previous, Manifest string }
+type PublishIntent struct{ Previous, Manifest string }
+
+// PublishedManifest binds the pinned generation to the control-side receipt.
+// Always hash the original bytes, including for pre-upgrade generations.
+func (s *Store) PublishedManifest(g string) (m Manifest, seal PublishIntent, err error) {
+	if !identifier.MatchString(g) {
+		return m, seal, fs.ErrInvalid
+	}
+	raw, err := read(s.volume, s.base+"/generations/"+g+"/manifest.json", 32<<20)
+	if err != nil {
+		return m, seal, err
+	}
+	b, err := read(s.db, s.control+"/publish-"+g, 4096)
+	if err != nil || checkJSON(b) != nil || json.Unmarshal(b, &seal) != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != seal.Manifest {
+		return m, PublishIntent{}, ErrManifestChanged
+	}
+	if checkJSON(raw) != nil || json.Unmarshal(raw, &m) != nil || m.Version != "1.0" {
+		return m, PublishIntent{}, fs.ErrInvalid
+	}
+	return m, seal, nil
+}
 
 // Earlier stores have publication intents but no control-side head receipt.
 // A missing CURRENT can be the first rename-to-pointer gap only if there
@@ -151,7 +171,7 @@ func (s *Store) Publish(previous, g string, sources map[string]Source) error {
 	if err = s.checkPublicationHeads(previous, g, current, committed); err != nil {
 		return err
 	}
-	m := Manifest{"1.0", make(map[string]File, len(sources))}
+	m := Manifest{Version: "1.0", Files: make(map[string]File, len(sources))}
 	for name, src := range sources {
 		if !validPath(name) || name == "manifest.json" || src.Content == nil {
 			return fs.ErrInvalid
@@ -163,12 +183,12 @@ func (s *Store) Publish(previous, g string, sources map[string]Source) error {
 	if err != nil {
 		return err
 	}
-	intent := publishIntent{previous, fmt.Sprintf("%x", sha256.Sum256(expected))}
+	intent := PublishIntent{previous, fmt.Sprintf("%x", sha256.Sum256(expected))}
 	f, err := s.volume.Directory(target)
 	switch {
 	case err == nil:
 		_ = f.Close()
-		var recorded publishIntent
+		var recorded PublishIntent
 		if err = metadata(s.db, s.control+"/publish-"+g, &recorded); err != nil {
 			return err
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -162,18 +161,13 @@ func serve(args []string) error {
 		}
 		return t, e
 	}
-	c.Manifest = func(id, g string) (m bundle.Manifest, digest string, err error) {
-		raw, e := pack.Read(roots[safefs.Bundle], "runs/"+id+"/generations/"+g+"/manifest.json", 32<<20)
+	c.Manifest = func(id, g string) (bundle.Manifest, string, error) {
+		store, e := c.Bundle(id)
 		if e != nil {
-			return m, "", e
+			return bundle.Manifest{}, "", e
 		}
-		seal, e := pack.Read(driver.DB, "locks/"+id+"/publish-"+g, 4096)
-		var rec struct{ Manifest string }
-		if e != nil || json.Unmarshal(seal, &rec) != nil || pack.Digest(raw) != rec.Manifest {
-			return m, "", errors.New("manifest seal mismatch")
-		}
-		e = json.Unmarshal(raw, &m)
-		return m, rec.Manifest, e
+		m, seal, e := store.PublishedManifest(g)
+		return m, seal.Manifest, e
 	}
 	c.Cleanup = func(ctx context.Context, p *lifecycle.Principal, op lifecycle.Cleanup) error {
 		if done, e := db.CleanupAccess(ctx, p, op); done || e != nil {

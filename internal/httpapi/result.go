@@ -334,7 +334,14 @@ func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (objec
 		if !ok {
 			return nil, errors.New("invalid sealed metric")
 		}
-		id := cmp.Or(sampleID(m), sampleID(child(m, "scope")))
+		scope := child(m, "scope")
+		id := cmp.Or(sampleID(m), sampleID(scope))
+		if scope["kind"] == "sample" {
+			id = cmp.Or(str(scope["id"]), id)
+		}
+		if sources := array(m["source_artifact_ids"]); len(sources) == 1 {
+			m["source_artifact_id"] = sources[0]
+		}
 		m["sample_id"], m["membership"] = id, cmp.Or(states[id], "unknown")
 		m["metric"] = cmp.Or(str(m["metric_key"]), str(m["name"]), str(m["id"]))
 		if m["value"] == nil {

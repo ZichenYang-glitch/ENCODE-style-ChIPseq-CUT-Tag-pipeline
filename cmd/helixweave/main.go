@@ -19,9 +19,11 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/httpapi"
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/ZichenYang-glitch/helixweave/internal/track"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sys/unix"
 )
@@ -112,6 +114,12 @@ func command(args []string) (any, error) {
 		}
 		defer func() { _ = root.Close() }()
 		result := bundle.Verify(root)
+		if result.OK {
+			if e := checkHandoff(result); e != nil {
+				result.OK = false
+				result.Issues = append(result.Issues, e.Error())
+			}
+		}
 		if !result.OK {
 			return result, errors.New("verification failed")
 		}
@@ -123,6 +131,31 @@ func command(args []string) (any, error) {
 		}
 		return c.Command(context.Background(), args)
 	}
+}
+
+func checkHandoff(result bundle.Verification) error {
+	var cat struct{ Artifacts []bundle.PruneTarget }
+	if json.Unmarshal(result.Documents["artifacts.json"], &cat) != nil {
+		return errors.New("invalid catalog")
+	}
+	ids := map[string]bool{}
+	for _, a := range cat.Artifacts {
+		file, ok := result.Manifest.Files[a.Path]
+		if !ok || !pack.ValidArtifactID(a.ID) || ids[a.ID] || a.File != file {
+			return errors.New("invalid handoff artifact")
+		}
+		ids[a.ID] = true
+	}
+	if _, err := pack.ParseHandoff(result.Documents["bundle.json"], ids); err != nil {
+		return errors.New("invalid handoff")
+	}
+	raw := result.Documents["track-inventory.json"]
+	if raw != nil || len(result.Manifest.Tracks) > 0 {
+		if _, err := track.CheckInventory(result.Manifest, result.Generation, raw); err != nil {
+			return errors.New("invalid track inventory")
+		}
+	}
+	return nil
 }
 
 type volumeReport struct {
