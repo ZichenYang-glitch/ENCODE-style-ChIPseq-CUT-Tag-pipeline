@@ -76,6 +76,14 @@ print("fragments")`}},
 	remnant := filepath.Join(dir, files[0].Name())
 	f.openDB(t)
 	f.handler(t, nil)
+	lock, err := f.disk.Control.Lock("locks/"+id+"/work.lock", false, true)
+	must(t, err)
+	before := f.state(t)
+	err = f.worker.Poll(ctx)
+	must(t, lock.Close())
+	if err == nil || f.state(t).Revision != before.Revision {
+		t.Fatal("freeze must defer to an existing work owner", err)
+	}
 	if err = f.worker.Poll(ctx); err == nil {
 		t.Fatal("unlisted member accepted")
 	}

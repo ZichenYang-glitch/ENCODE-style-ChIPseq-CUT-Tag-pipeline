@@ -186,7 +186,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	}
 	// Exclude work cleanup and other materializers while checking ownership
 	// and writing the private frozen inventory. No SQL transaction spans I/O.
-	lockFile, e := disk.Control.Lock("locks/"+p.Run+"/work.lock", false, false)
+	lockFile, e := disk.Control.Lock("locks/"+p.Run+"/work.lock", false, true)
 	if e != nil {
 		return p, e
 	}

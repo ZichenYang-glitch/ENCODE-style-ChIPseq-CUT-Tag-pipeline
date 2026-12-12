@@ -47,7 +47,7 @@ func verifyAt(v lifecycle.Volume, name string) error {
 	}
 	return nil
 }
-func control(ctx context.Context, store *sqlite.Store, roots map[safefs.Role]*safefs.Root, profile string) (*runner.Local, lifecycle.Service, error) {
+func control(ctx context.Context, store *sqlite.Store, roots map[safefs.Role]*safefs.Root, profile string, report func(*lifecycle.PublicationQuarantined)) (*runner.Local, lifecycle.Service, error) {
 	if roots[safefs.Work] == nil || roots[safefs.Bundle] == nil {
 		return nil, lifecycle.Service{}, errors.New("recovery requires work and bundle volumes")
 	}
@@ -61,18 +61,25 @@ func control(ctx context.Context, store *sqlite.Store, roots map[safefs.Role]*sa
 	driver.CheckMaterialize = svc.CheckMaterialize
 	store.CacheAbsent = driver.CacheAbsent
 	disk := lifecycle.Disk{Work: driver.Work, Control: driver.DB, Results: roots[safefs.Bundle], Verify: verifyAt}
-	return driver, svc, reconcile(ctx, store, driver, svc, disk, roots[safefs.Bundle])
+	return driver, svc, reconcile(ctx, store, driver, svc, disk, roots[safefs.Bundle], report)
 }
 func cleanupFiles(driver *runner.Local, b *bundle.Store) (lifecycle.WorkPurge, lifecycle.RunDelete) {
 	return func(id string, load bundle.LoadState) error { return b.PurgeWork(driver.Work, id, load) }, func(manual bool, load bundle.LoadState) error { return b.DeleteRun(driver.Work, manual, load) }
 }
-func reconcile(ctx context.Context, store *sqlite.Store, driver *runner.Local, svc lifecycle.Service, disk lifecycle.Disk, results *safefs.Root) error {
+func reconcile(ctx context.Context, store *sqlite.Store, driver *runner.Local, svc lifecycle.Service, disk lifecycle.Disk, results *safefs.Root, report func(*lifecycle.PublicationQuarantined)) error {
 	if e := svc.Recover(ctx, func(ctx context.Context, id string) error {
 		p, e := store.Pending(ctx, id)
 		if e != nil {
 			return e
 		}
-		return svc.Publish(ctx, disk, p)
+		e = svc.Publish(ctx, disk, p)
+		// The server can continue serving the previous verified view.
+		// A recovery-only caller receives the diagnostic as an error.
+		if q, ok := e.(*lifecycle.PublicationQuarantined); ok && report != nil {
+			report(q)
+			return nil
+		}
+		return e
 	}); e != nil {
 		return e
 	}

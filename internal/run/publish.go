@@ -3,7 +3,6 @@ package run
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,8 +10,10 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,18 @@ type Disk struct {
 type Publication struct {
 	Run, Attempt, Previous, ID, Digest string
 	Epoch, Revision                    int64
+}
+
+// A content mismatch is never a revision race. Keep the durable intent and
+// the active Attempt so cancellation, new work and GC cannot bypass it.
+var errIntegrity = errors.New("publication integrity check failed")
+
+const publishFailure = "publish_integrity"
+
+type PublicationQuarantined struct{ Run, Generation string }
+
+func (e *PublicationQuarantined) Error() string {
+	return "PUBLICATION_QUARANTINED run=" + e.Run + " generation=" + e.Generation
 }
 
 func (p Publication) valid() bool {
@@ -143,7 +156,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	g := Generation{ID: p.ID, Previous: p.Previous, Digest: p.Digest}
 	raw, e := bytesAt(v, dir+"/manifest.json", 32<<20)
 	if e != nil || pack.Digest(raw) != p.Digest {
-		return g, ErrConflict
+		return g, errIntegrity
 	}
 	var manifest bundle.Manifest
 	if e = json.Unmarshal(raw, &manifest); e != nil {
@@ -155,7 +168,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 			return e
 		}
 		if f := manifest.Files[name]; f.Size != int64(len(b)) || f.SHA256 != pack.Digest(b) {
-			return ErrConflict
+			return errIntegrity
 		}
 		return json.Unmarshal(b, value)
 	}
@@ -165,7 +178,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 		Generation string `json:"generation_id"`
 	}
 	if e = read("bundle.json", &h); e != nil || h.Run != p.Run || h.Attempt != p.Attempt || h.Generation != p.ID {
-		return g, ErrConflict
+		return g, errIntegrity
 	}
 	var cat struct{ Artifacts []bundle.PruneTarget }
 	if e = read("artifacts.json", &cat); e != nil {
@@ -175,7 +188,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	for _, a := range cat.Artifacts {
 		f, ok := manifest.Files[a.Path]
 		if !ok || !pack.ValidArtifactID(a.ID) || ids[a.ID] || f != a.File || a.Role == "" {
-			return g, ErrConflict
+			return g, errIntegrity
 		}
 		ids[a.ID] = true
 		g.Artifacts = append(g.Artifacts, Artifact{a.ID, a.Path, a.Role, f.SHA256, f.Size})
@@ -195,21 +208,21 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 		for _, m := range qc.Metrics {
 			key := path.Join(m.Scope.Kind, m.Scope.ID, m.Key)
 			if seen[key] || len(m.Sources) > 1 {
-				return g, ErrConflict
+				return g, errIntegrity
 			}
 			seen[key] = true
 			if m.Status != "measured" {
 				continue
 			}
 			if len(m.Sources) != 1 || !ids[m.Sources[0]] || m.Value == "" || m.Unit == "" {
-				return g, ErrConflict
+				return g, errIntegrity
 			}
 			g.Metrics = append(g.Metrics, Metric{key, m.Sources[0], m.Value, m.Unit})
 		}
 		return g, nil
 	}
 	if contract.Version != "1.0" {
-		return g, ErrConflict
+		return g, errIntegrity
 	}
 	var qc bundle.LegacyQC
 	if e = read("qc.json", &qc); e != nil {
@@ -218,7 +231,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	seen := map[string]bool{}
 	for _, m := range qc.Metrics {
 		if m.ID == "" || seen[m.ID] || !ids[m.Source] || m.Value == "" || m.Unit == "" {
-			return g, ErrConflict
+			return g, errIntegrity
 		}
 		seen[m.ID] = true
 		g.Metrics = append(g.Metrics, Metric{m.ID, m.Source, m.Value, m.Unit})
@@ -241,11 +254,11 @@ func (r *checkedReader) Read(b []byte) (int, error) {
 	r.n += int64(n)
 	_, _ = r.hash.Write(b[:n])
 	if r.n > r.want.Size {
-		return n, ErrConflict
+		return n, errIntegrity
 	}
 	if err == io.EOF {
 		if r.n != r.want.Size || hex.EncodeToString(r.hash.Sum(nil)) != r.want.SHA256 {
-			return n, ErrConflict
+			return n, errIntegrity
 		}
 		r.complete = true
 	}
@@ -258,7 +271,7 @@ func copyMember(v Volume, dst string, src bundle.Source) error {
 		return err
 	}
 	if !r.complete {
-		return io.ErrUnexpectedEOF
+		return errors.Join(errIntegrity, io.ErrUnexpectedEOF)
 	}
 	return nil
 }
@@ -270,18 +283,24 @@ func (d Disk) install(p Publication, dir string) (Generation, error) {
 	if err := v.EnsureDir(path.Dir(dir)); err != nil {
 		return g, err
 	}
-	// Move partial copies aside as a unit so files outside the manifest
-	// never enter the generation.
+	// The manifest is written last. A sealed stage must verify in full.
+	// Preserve an interrupted tree as a unit, in a single no-replace slot
+	// per intent. Never accumulate anonymous copies or delete unknown files.
 	if existing, err := v.Directory(stage); err == nil {
 		_ = existing.Close()
-		if g, err = d.inspect(v, stage, p); err == nil {
-			// A prior writer may have failed its last directory sync.
+		if seal, err := v.Read(stage + "/manifest.json"); err == nil {
+			_ = seal.Close()
+			if g, err = d.inspect(v, stage, p); err != nil {
+				return g, errIntegrity
+			}
 			if err = v.SyncDirectory(stage); err != nil {
 				return g, err
 			}
 			return g, v.Rename(stage, dir)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return g, err
 		}
-		if err = v.Rename(stage, path.Dir(stage)+"/.incomplete-"+rand.Text()); err != nil {
+		if err = v.Rename(stage, path.Dir(stage)+"/.incomplete-"+p.ID); err != nil {
 			return g, err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -294,7 +313,7 @@ func (d Disk) install(p Publication, dir string) (Generation, error) {
 	}
 	var m bundle.Manifest
 	if pack.Digest(raw) != p.Digest || json.Unmarshal(raw, &m) != nil {
-		return g, ErrConflict
+		return g, errIntegrity
 	}
 	// BeginPublish verified this exact manifest and its semantic projection.
 	// Only this writer owns a fresh directory under publish.lock.
@@ -304,7 +323,7 @@ func (d Disk) install(p Publication, dir string) (Generation, error) {
 	if e = v.Mkdir(stage); e != nil {
 		return g, e
 	}
-	for name, expected := range m.Files {
+	for _, name := range slices.Sorted(maps.Keys(m.Files)) {
 		if !pack.ReferencePath(name) || name == "manifest.json" {
 			return g, fs.ErrInvalid
 		}
@@ -316,7 +335,7 @@ func (d Disk) install(p Publication, dir string) (Generation, error) {
 		if e != nil {
 			return g, e
 		}
-		e = copyMember(v, dst, bundle.Source{Content: f, Expected: expected})
+		e = copyMember(v, dst, bundle.Source{Content: f, Expected: m.Files[name]})
 		if e = errors.Join(e, f.Close()); e != nil {
 			return g, e
 		}
@@ -329,6 +348,30 @@ func (d Disk) install(p Publication, dir string) (Generation, error) {
 		return g, e
 	}
 	return g, v.Rename(stage, dir)
+}
+
+// quarantine runs under publish.lock. Only the exact committed intent may
+// suspend automatic recovery. The prior generation remains readable.
+func (s Service) quarantine(ctx context.Context, p Publication) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := s.Store.Edit(ctx, p.Run, nil, func(tx Tx, r State) error {
+		if r.Phase != "publishing" || r.Active != p.Attempt || r.Epoch != p.Epoch {
+			return ErrConflict
+		}
+		if err := tx.CheckIntent(p); err != nil {
+			return err
+		}
+		if r.Attempt.Failure == publishFailure {
+			return nil
+		}
+		r.Attempt.Failure = publishFailure
+		return tx.Save(Change{State: r}, "publication_quarantined")
+	})
+	if err != nil {
+		return errors.Join(errIntegrity, err)
+	}
+	return &PublicationQuarantined{p.Run, p.ID}
 }
 
 // Publish holds the stable per-run kernel lock across both SQL decisions.
@@ -347,24 +390,33 @@ func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
 		return e
 	}
 	defer func() { _ = lock.Close() }()
-	current, e := head(d.Results, base+"/CURRENT")
-	if e != nil {
-		return e
-	}
-	committed, e := head(d.Control, control+"/published-head")
-	if e != nil {
-		return e
-	}
-	awaitingReceipt := current == p.ID && committed == p.Previous
-	if current != p.ID && current != p.Previous || committed != "" && committed != current && !awaitingReceipt {
-		return ErrConflict
-	}
 	var before State
 	if e = s.Store.Edit(ctx, p.Run, nil, func(_ Tx, r State) error { before = r; return nil }); e != nil {
 		return e
 	}
 	if before.Attempt.Intent.Mode != "local" {
 		return ErrDenied
+	}
+	if before.Phase == "publishing" && before.Attempt.Failure == publishFailure {
+		return s.quarantine(ctx, p)
+	}
+	current, e := head(d.Results, base+"/CURRENT")
+	var committed string
+	if e == nil {
+		committed, e = head(d.Control, control+"/published-head")
+	}
+	if e != nil {
+		if before.Phase == "publishing" && errors.Is(e, fs.ErrInvalid) {
+			return s.quarantine(ctx, p)
+		}
+		return e
+	}
+	awaitingReceipt := current == p.ID && committed == p.Previous
+	if current != p.ID && current != p.Previous || committed != "" && committed != current && !awaitingReceipt {
+		if before.Phase == "publishing" {
+			return s.quarantine(ctx, p)
+		}
+		return ErrConflict
 	}
 	if before.Phase == "verifying" {
 		if _, e = d.inspect(d.Work, frozen(p), p); e != nil {
@@ -410,6 +462,9 @@ func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
 	// Share the Stage 1 control-side seal format with manual prune/delete.
 	seal, _ := json.Marshal(struct{ Previous, Manifest string }{p.Previous, p.Digest})
 	if e = writeOnce(d.Control, control+"/publish-"+p.ID, seal); e != nil {
+		if !complete && (errors.Is(e, ErrConflict) || errors.Is(e, fs.ErrInvalid)) {
+			return s.quarantine(ctx, p)
+		}
 		return e
 	}
 	var g Generation
@@ -423,9 +478,15 @@ func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
 		}
 		if e == nil {
 			g, e = d.inspect(d.Results, dir, p)
+			if e != nil && !complete {
+				return s.quarantine(ctx, p)
+			}
 		}
 	}
 	if e != nil {
+		if !complete && (errors.Is(e, errIntegrity) || errors.Is(e, fs.ErrNotExist) || errors.Is(e, fs.ErrInvalid) || errors.Is(e, fs.ErrExist) || errors.Is(e, io.ErrShortWrite)) {
+			return s.quarantine(ctx, p)
+		}
 		return e
 	}
 	if complete {

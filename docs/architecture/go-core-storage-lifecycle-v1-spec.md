@@ -227,6 +227,10 @@ CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operat
 | 删除或瘦身意图已提交 | 在 `publish.lock` 下优先按第 3 节恢复该操作。当前代有经核实的 deleting/deleted 墓碑时，已移除的 `CURRENT` 是预期结果。保留指向墓碑的 DB 投影用于默认视图返回 `410`，Run 仍可访问时，历史保留代仍可显式读取 |
 | 无相符意图的孤立 staging/代、摘要冲突、无删除依据的非首发指针缺失或意图之外的指针值 | 停止自动切换与 GC，隔离异常对象，保留最后可验证的视图并告警。禁止选择“最新目录”推断赢家 |
 
+已提交的发布意图发生完整性冲突时，在 `publish.lock` 下复核意图、Attempt 与 epoch，保留 `publishing` 及缓存占用，将 `failure_phase` 记为 `publish_integrity`，只写一次 `publication_quarantined` 审计。首次报告 `PUBLICATION_QUARANTINED`、Run 和目标代。自动轮询跳过该意图，重启时服务报告隔离并继续提供已验证视图，`doctor --recover-profile` 返回失败。保留现场供人工核查，恢复源字节不会自动解除隔离。
+
+清单最后写入。已写清单的暂存目录须整代验读。未写清单的暂存目录可整体移到同代唯一的 `.staging/.incomplete-<g>`，再从冻结源恢复一次。该位置已占用时隔离，禁止覆盖、盲删或另起随机目录。
+
 `admin reindex` 在已准入的发布根校验 manifest 后仅重建结果读索引。账户、ACL、队列、取消意图和未释放的 pin 由控制面备份恢复。缺失时关闭相应访问、执行及回收。索引外键要求匹配的可信 R/A 记录。整库丢失时可离线核验封存字节，恢复控制记录后才可重建在线投影。旧 `run_result_attempts` 记录索引尝试。v1 的 `run_attempts` 记录引擎调用，两者不能按 Run ID 直接转换。[原 assignment L1228](../../src/encode_pipeline/persistence/models.py#L1228) · [旧结果尝试 L1576](../../src/encode_pipeline/persistence/models.py#L1576)
 
 已瘦身代的 `admin reindex` 以原 manifest 和控制库中已提交的逐产物瘦身事件为依据。灾后从可信备份恢复控制记录。重建索引时核验 manifest 原字节和留存文件摘要，再将有匹配 `(run_id,generation,manifest_sha256,artifact_id)` 墓碑的索引行重建为 `pruned`。其他缺件作为完整性错误阻断重建。已删除的代仅恢复墓碑。在线结果中的 `ARTIFACT_PRUNED` 需要控制面证据。离线仅有原 manifest 的副本列出缺件并以非零状态退出。

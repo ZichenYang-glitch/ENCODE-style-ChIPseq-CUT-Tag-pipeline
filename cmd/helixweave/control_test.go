@@ -200,6 +200,33 @@ func (v failPointer) SyncDirectory(name string) error {
 	}
 	return v.Volume.SyncDirectory(name)
 }
+func TestQuarantinedPublicationRecovery(t *testing.T) {
+	f := setupControl(t)
+	ctx := t.Context()
+	p := f.freeze(t, f.execute(t))
+	disk := f.disk
+	disk.Results = failPointer{f.disk.Results}
+	if err := f.svc.Publish(ctx, disk, p); err == nil {
+		t.Fatal("expected interruption")
+	}
+	root := f.roots[safefs.Bundle]
+	requireOK(t, root.Write("runs/"+p.Run+"/generations/"+p.ID+"/unlisted", strings.NewReader("unexpected"), false))
+	resume := func(report func(*lifecycle.PublicationQuarantined)) error {
+		return reconcile(ctx, f.db, f.driver, f.svc, f.disk, root, report)
+	}
+	var reported []*lifecycle.PublicationQuarantined
+	requireOK(t, resume(func(q *lifecycle.PublicationQuarantined) { reported = append(reported, q) }))
+	if len(reported) != 1 || reported[0].Run != p.Run || reported[0].Generation != p.ID {
+		t.Fatal(reported)
+	}
+	if q, ok := errors.AsType[*lifecycle.PublicationQuarantined](resume(nil)); !ok || *q != *reported[0] {
+		t.Fatal("missing recovery diagnostic", q)
+	}
+	if st := f.state(t); st.Generation != "" || st.Attempt.Failure != "publish_integrity" {
+		t.Fatal(st)
+	}
+}
+
 func TestPublicationRecoveryAndCleanup(t *testing.T) {
 	f := setupControl(t)
 	ctx := t.Context()

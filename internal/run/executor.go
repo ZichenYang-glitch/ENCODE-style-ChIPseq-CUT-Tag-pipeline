@@ -202,6 +202,9 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 		}
 		return x.Service.Publish(ctx, x.Disk, pub)
 	case "publishing":
+		if st.Attempt.Failure == publishFailure {
+			return nil
+		}
 		pub, e := x.Store.Pending(ctx, id)
 		if e != nil {
 			return e
@@ -223,7 +226,7 @@ func (x *Executor) Poll(ctx context.Context) error {
 			return ctx.Err()
 		}
 		err := x.Step(ctx, id)
-		if !errors.Is(err, ErrConflict) {
+		if err != ErrConflict {
 			e = errors.Join(e, err)
 		}
 	}

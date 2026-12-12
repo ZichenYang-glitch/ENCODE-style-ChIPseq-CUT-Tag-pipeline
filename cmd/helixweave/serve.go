@@ -89,7 +89,7 @@ func serve(args []string) error {
 		return e
 	}
 	db.ProjectDraft = ast.ProjectStoredDraft
-	driver, svc, e := control(ctx, db, roots, d.SiteProfile)
+	driver, svc, e := control(ctx, db, roots, d.SiteProfile, func(q *lifecycle.PublicationQuarantined) { log.Print(q) })
 	if e != nil {
 		return e
 	}
@@ -219,7 +219,11 @@ func serve(args []string) error {
 			return srv.Shutdown(context.Background())
 		case <-dispatch.C:
 			if err := worker.Poll(ctx); err != nil {
-				log.Print("attempt reconciliation deferred")
+				if q, ok := errors.AsType[*lifecycle.PublicationQuarantined](err); ok {
+					log.Print(q)
+				} else {
+					log.Print("attempt reconciliation deferred")
+				}
 			}
 		case <-ticker.C:
 			if err := recoverCleanups(ctx, db, driver, roots[safefs.Bundle]); err != nil {

@@ -35,8 +35,8 @@ func TestCopyMemberChecksBeforeRename(t *testing.T) {
 		short bool
 		want  error
 	}{
-		{"abc", false, nil}, {"abcd", false, ErrConflict}, {"ab", false, ErrConflict},
-		{"aBc", false, ErrConflict}, {"abc", true, io.ErrUnexpectedEOF},
+		{"abc", false, nil}, {"abcd", false, errIntegrity}, {"ab", false, errIntegrity},
+		{"aBc", false, errIntegrity}, {"abc", true, io.ErrUnexpectedEOF},
 	} {
 		s := bundle.Source{Content: strings.NewReader(tc.body), Expected: bundle.File{Size: 3, SHA256: pack.Digest([]byte("abc"))}}
 		w := &atomicProbe{short: tc.short}

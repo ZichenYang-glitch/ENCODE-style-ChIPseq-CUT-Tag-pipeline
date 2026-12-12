@@ -236,7 +236,7 @@ func doctor(args []string) (any, error) {
 			return d, e
 		}
 		if *profile != "" {
-			_, _, e = control(context.Background(), store, bound, *profile)
+			_, _, e = control(context.Background(), store, bound, *profile, nil)
 		}
 		if e = errors.Join(e, store.Close()); e != nil {
 			d.OK = false
