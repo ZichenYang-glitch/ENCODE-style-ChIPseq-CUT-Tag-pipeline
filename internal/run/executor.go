@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -34,23 +35,27 @@ type Executor struct {
 	Outputs        []runner.TraceOutput
 }
 
-func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
-	if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
-		return ErrConflict
-	}
-	defer x.planning.Delete(id)
-	site := x.Local.Site
-	layout := x.PlanFiles
+func (x *Executor) planCall() hook.Call {
+	site, layout := x.Local.Site, x.PlanFiles
 	if layout == (pack.PlanFiles{}) {
 		layout.SampleSheet = "plan/samples.tsv"
 		if site.Engine != "custom" {
 			layout.Parameters = "plan/params.json"
 		}
 	}
+	return hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout, Reference: x.ReferenceSlots}
+}
+
+func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
+	if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
+		return ErrConflict
+	}
+	defer x.planning.Delete(id)
+	site := x.Local.Site
 	if site.Engine != x.Workflow.Driver() {
 		return ErrDenied
 	}
-	call := hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout, Reference: x.ReferenceSlots}
+	call := x.planCall()
 	_, e := x.Service.plan(ctx, x.Store, p, id, rev, x.Workflow, x.Hooks, call, func(plan Plan) error {
 		var refs []*pack.Reference
 		if e := json.Unmarshal(plan.References, &refs); e != nil {
@@ -76,7 +81,7 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 	if e != nil {
 		return plan, e
 	}
-	err = json.Unmarshal(raw, &plan)
+	err = jsonv2.Unmarshal(raw, &plan, jsonv2.RejectUnknownMembers(true))
 	if err == nil && plan.PackLock != pack.Digest(x.Workflow.Lock()) {
 		err = ErrStale
 	}
@@ -98,11 +103,9 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	if e != nil {
 		return Intent{}, ErrConflict
 	}
-	if x.Workflow.FileOutputs() {
-		snap, err := x.Store.SnapshotForRun(ctx, p, id)
-		if err != nil || !plan.matches(x.Workflow, snap) {
-			return Intent{}, ErrStale
-		}
+	snap, err := x.Store.SnapshotForRun(ctx, p, id)
+	if err != nil || !plan.matches(x.Workflow, snap, x.planCall()) {
+		return Intent{}, ErrStale
 	}
 	site := x.Local.Site
 	envelope, e := x.envelope(plan)
@@ -132,7 +135,7 @@ func (x *Executor) envelope(plan Plan) (string, error) {
 
 func (x *Executor) boundPlan(i Intent) (Plan, error) {
 	p, e := x.plan(i.Run)
-	if e == nil && x.Workflow.FileOutputs() {
+	if e == nil {
 		if digest, err := x.envelope(p); err != nil || digest != i.Envelope {
 			return p, ErrStale
 		}

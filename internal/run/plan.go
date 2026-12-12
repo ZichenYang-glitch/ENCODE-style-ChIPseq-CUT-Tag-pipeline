@@ -28,9 +28,9 @@ type snapshotInputs struct {
 	References json.RawMessage `json:"references"`
 }
 
-// Reconstruct the named-output owner mapping from the consumed snapshot
-// before binding it into the durable attempt envelope.
-func (p Plan) matches(a *pack.AST, snap Snapshot) bool {
+// Recheck the persisted plan under the same site permissions as preflight.
+// Never sign a new file into the Attempt just because the snapshot still matches.
+func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call) bool {
 	var env snapshotInputs
 	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || !bytes.Equal(p.References, env.References) {
 		return false
@@ -39,9 +39,22 @@ func (p Plan) matches(a *pack.AST, snap Snapshot) bool {
 	if err != nil {
 		return false
 	}
-	sheet, err := a.SampleSheet(inputs)
-	if err != nil || !bytes.Equal(sheet, p.Inputs["samples.tsv"]) {
+	files := make(map[string][]byte, len(p.Inputs))
+	for name, b := range p.Inputs {
+		if strings.Contains(name, "/") {
+			return false
+		}
+		files["plan/"+name] = b
+	}
+	if a.CheckPlanFiles(call.PlanFiles, inputs, call.Reference, call.Engine, files) != nil || !a.AllAnchors(len(p.Anchors)) {
 		return false
+	}
+	seen := map[string]bool{}
+	for _, name := range p.Anchors {
+		if seen[name] || !a.Anchored(name) {
+			return false
+		}
+		seen[name] = true
 	}
 	doc, err := a.SampleDocument(inputs)
 	return err == nil && bytes.Equal(doc, p.Samples)
