@@ -1,14 +1,17 @@
 package runner
 
 import (
+	"bytes"
 	"crypto/sha256"
-	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"math"
 	"os"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,161 +19,476 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 )
 
-var taskDir = regexp.MustCompile(`^[0-9a-f]{2}/[0-9a-f]{30}$`)
+const traceFields = "task_id,hash,native_id,process,tag,name,status,exit,submit,start,complete,duration,realtime,%cpu,peak_rss,peak_vmem,rchar,wchar,read_bytes,write_bytes,container,attempt,workdir"
 
-// TraceOutput binds a declared output to one task and sample from this attempt.
+var taskDir = regexp.MustCompile(`^[0-9a-f]{2}/[0-9a-f]{30}$`)
+var positive = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
+
 type TraceOutput struct {
 	TaskID, Process, Tag, Member string
 	Evidence                     pack.EvidenceSource
 }
 
-func (d *Local) Trace(i LaunchIntent, requested []TraceOutput) ([]pack.EvidenceSource, error) {
-	if !d.admissible(i) || i.Engine != "nextflow" || len(requested) == 0 {
+// TraceRule is expanded from the locked plan before any command runs.
+type TraceRule struct {
+	Process, Tag, Role, Pattern, Kind, Owner, Cardinality string
+}
+
+type TracePlan struct {
+	Entry, Site, Launcher string
+	Rules                 []TraceRule
+}
+
+type Member struct {
+	Role, SHA, Stamp string
+	Size             int64
+}
+
+type TaskEvidence struct {
+	ID, Hash, Process, Status, Tag, Image, Origin, Sample string
+	Attempt, Exit                                         int
+	Files                                                 map[string]Member
+}
+
+type TraceReport struct {
+	Seal                                    string
+	Intent                                  LaunchIntent
+	Session, SHA, Index, ParentSHA, Receipt string
+	Tasks                                   []TaskEvidence
+	Reused                                  []TaskEvidence
+}
+
+func (t TaskEvidence) key() [2]string { return [2]string{t.Process, t.Tag} }
+func (t TaskEvidence) dir(run string) string {
+	return "runs/" + run + "/cache/work/" + t.Hash[:2] + "/" + t.Hash[2:]
+}
+
+func (d *Local) traceBytes(i LaunchIntent, session string) ([]byte, []byte, error) {
+	if !sessionID.MatchString(session) {
+		return nil, nil, fs.ErrInvalid
+	}
+	base := "runs/" + i.Run
+	trace, e := pack.Read(d.Work, base+"/attempts/"+i.Attempt+"/trace.tsv", 64<<20)
+	if e != nil {
+		return nil, nil, e
+	}
+	index, e := pack.Read(d.Work, base+"/cache/nfmeta/cache/"+session+"/index."+runName(i), 4096*17)
+	return trace, index, e
+}
+
+// Each Nextflow local index record is the full 16-byte work key and a
+// one-byte cache flag. The trace renders just eight hex digits. Require a
+// bijection, independent of the order in which tasks finished.
+func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, error) {
+	trace, index, e := d.traceBytes(i, r.Session)
+	if e != nil || r.Session != d.nextflowSession(i) || i.Parent != "" && i.Session != r.Session ||
+		pack.Digest(trace) != r.TraceSHA || pack.Digest(index) != r.IndexSHA || len(index) == 0 || len(index)%17 != 0 ||
+		!bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
 		return nil, fs.ErrInvalid
 	}
-	r, e := d.proof(handle(i))
-	if e != nil || !r.Drained || r.Exit == nil || *r.Exit != 0 || r.Session == "" {
-		return nil, ErrUnknown
+	keys := map[string]bool{}
+	for len(index) > 0 {
+		key := fmt.Sprintf("%x", index[:16])
+		if _, dup := keys[key]; dup || index[16] > 1 {
+			return nil, fs.ErrInvalid
+		}
+		keys[key] = index[16] == 1
+		index = index[17:]
 	}
-	base := "runs/" + i.Run + "/cache/work"
-	dir, e := d.Work.Directory(base)
+	dir, e := d.Work.Directory("runs/" + i.Run + "/cache/work")
 	if e != nil {
 		return nil, e
 	}
-	defer func() { _ = dir.Close() }()
 	work, e := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", dir.Fd()))
+	_ = dir.Close()
 	if e != nil {
 		return nil, e
 	}
-	table, col, e := d.taskRows(i)
-	if e != nil {
-		return nil, e
+	actual := map[string]containerFact{}
+	for _, f := range r.Containers {
+		if _, dup := actual[f.Workdir]; dup {
+			return nil, fs.ErrInvalid
+		}
+		actual[f.Workdir] = f
 	}
-	seen := map[string][]string{}
-	for {
-		row, err := table.Read()
-		if errors.Is(err, io.EOF) {
-			break
+	header, body, _ := bytes.Cut(trace, []byte("\n"))
+	if string(header) != strings.ReplaceAll(traceFields, ",", "\t") {
+		return nil, fs.ErrInvalid
+	}
+	ids := map[string]bool{}
+	var tasks []TaskEvidence
+	for line := range strings.Lines(string(body)) {
+		fields := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
+		if len(fields) != 23 {
+			return nil, fs.ErrInvalid
 		}
-		if err != nil {
-			return nil, err
+		t := TaskEvidence{ID: fields[0], Process: fields[3], Tag: fields[4], Status: fields[6], Files: map[string]Member{}}
+		ref, ok := d.Site.TaskImages[t.Process]
+		if !ok || ref.Image != fields[20] || !positive.MatchString(t.ID) || ids[t.ID] || !positive.MatchString(fields[2]) || fields[5] == "" || !positive.MatchString(fields[21]) {
+			return nil, fs.ErrInvalid
 		}
-		if row[col["status"]] != "COMPLETED" && row[col["status"]] != "CACHED" {
+		t.Image, ids[t.ID] = ref.SHA256, true
+		t.Attempt, _ = strconv.Atoi(fields[21])
+		t.Exit, e = strconv.Atoi(fields[7])
+		cached := t.Status == "CACHED"
+		failed := t.Status == "FAILED" || t.Status == "ABORTED"
+		if e != nil || t.Exit < 0 || failed != (t.Exit != 0) || !failed && !cached && t.Status != "COMPLETED" ||
+			failed && *r.Exit == 0 || !validResources(fields[8:20], failed) {
+			return nil, fs.ErrInvalid
+		}
+		rel, ok := strings.CutPrefix(fields[22], work+"/")
+		if !ok || !taskDir.MatchString(rel) || rel[:9] != fields[1] {
+			return nil, fs.ErrInvalid
+		}
+		t.Hash = rel[:2] + rel[3:]
+		if hit, ok := keys[t.Hash]; !ok || hit != cached {
+			return nil, fs.ErrInvalid
+		}
+		delete(keys, t.Hash)
+		if !cached && d.Site.Runtime == "docker" {
+			f, ok := actual[fields[22]]
+			if !ok || f.Image != ref.Image || f.Exit != t.Exit || f.ImageID != f.ExpectedID || !SHA.MatchString(strings.TrimPrefix(f.ImageID, "sha256:")) {
+				return nil, fs.ErrInvalid
+			}
+			delete(actual, fields[22])
+		}
+		exit, e := pack.Read(d.Work, t.dir(i.Run)+"/.exitcode", 32)
+		if e != nil || strings.TrimSpace(string(exit)) != strconv.Itoa(t.Exit) {
+			return nil, fs.ErrInvalid
+		}
+		tasks = append(tasks, t)
+	}
+	if len(keys)+len(actual) != 0 {
+		return nil, fs.ErrInvalid
+	}
+	return tasks, nil
+}
+
+func validResources(values []string, failed bool) bool {
+	var times [4]int64
+	for n, s := range values {
+		if s == "-" && (n >= 4 || failed) {
 			continue
 		}
-		key := row[col["task_id"]]
-		n, err := strconv.Atoi(row[col["attempt"]])
-		if key == "" || seen[key] != nil || row[col["exit"]] != "0" || row[col["hash"]] == "" || row[col["name"]] == "" || err != nil || n < 1 {
-			return nil, fs.ErrInvalid
+		if n == 5 {
+			x, err := strconv.ParseFloat(s, 64)
+			if err != nil || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 {
+				return false
+			}
+			continue
 		}
-		seen[key] = row
+		v, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || v < 0 {
+			return false
+		}
+		if n < 4 {
+			times[n] = v
+		}
 	}
-	outputs := make([]pack.EvidenceSource, 0, len(requested))
-	paths := map[string]bool{}
-	for _, item := range requested {
-		row := seen[item.TaskID]
-		if row == nil || row[col["process"]] != item.Process || !pack.ReferencePath(item.Member) {
-			return nil, fs.ErrInvalid
-		}
-		idx, hasTag := col["tag"]
-		if item.Evidence.Sample != "" && item.Tag != item.Evidence.Sample {
-			return nil, fs.ErrInvalid
-		}
-		if item.Tag != "" && (!hasTag || row[idx] != item.Tag) {
-			return nil, fs.ErrInvalid
-		}
-		rel, ok := strings.CutPrefix(row[col["workdir"]], work+"/")
-		if !ok || !taskDir.MatchString(rel) || !strings.HasPrefix(rel, row[col["hash"]]) || len(row[col["hash"]]) < 8 {
-			return nil, fs.ErrInvalid
-		}
-		source := base + "/" + rel + "/" + item.Member
-		if paths[source] {
-			return nil, errors.New("ambiguous trace source")
-		}
-		paths[source] = true
-		f, err := d.Work.Read(source)
-		if err != nil {
-			return nil, err
-		}
-		hash := sha256.New()
-		size, err := io.Copy(hash, f)
-		_ = f.Close()
-		if err != nil {
-			return nil, err
-		}
-		proof := item.Evidence
-		proof.Path = filepath.Join(rel, item.Member)
-		proof.SHA = fmt.Sprintf("%x", hash.Sum(nil))
-		proof.Size = size
-		outputs = append(outputs, proof)
-	}
-	return outputs, nil
+	return failed || times[0] > 0 && times[0] <= times[1] && times[1] <= times[2] && times[2]-times[0] == times[3]
 }
 
-func (d *Local) taskRows(i LaunchIntent) (*csv.Reader, map[string]int, error) {
-	b, e := pack.Read(d.Work, "runs/"+i.Run+"/attempts/"+i.Attempt+"/trace.tsv", 64<<20)
-	if e != nil {
-		return nil, nil, e
+// Only descend through path components of the selected rule. A workdir can
+// also contain staged inputs, private engine files and unrelated symlinks.
+func (d *Local) members(base, pattern string, budget *int) ([]string, error) {
+	if !pack.ReferencePath(pattern) || strings.Count(pattern, "/") >= 32 {
+		return nil, fs.ErrInvalid
 	}
-	table := csv.NewReader(strings.NewReader(string(b)))
-	table.Comma = '\t'
-	header, e := table.Read()
-	if e != nil {
-		return nil, nil, e
-	}
-	col := map[string]int{}
-	for n, h := range header {
-		if _, dup := col[h]; dup {
-			return nil, nil, fs.ErrInvalid
+	paths := []string{""}
+	for part := range strings.SplitSeq(pattern, "/") {
+		var next []string
+		for _, prefix := range paths {
+			if !strings.Contains(part, "*") {
+				next = append(next, path.Join(prefix, part))
+				continue
+			}
+			dir, e := d.Work.Directory(path.Join(base, prefix))
+			if errors.Is(e, fs.ErrNotExist) {
+				continue
+			}
+			if e != nil {
+				return nil, e
+			}
+			files, e := dir.ReadDir(4097)
+			_ = dir.Close()
+			*budget -= len(files)
+			if e != nil && !errors.Is(e, io.EOF) || len(files) > 4096 || *budget < 0 {
+				return nil, fs.ErrInvalid
+			}
+			for _, f := range files {
+				if match, _ := path.Match(part, f.Name()); match && !strings.HasPrefix(f.Name(), ".") {
+					next = append(next, path.Join(prefix, f.Name()))
+				}
+			}
 		}
-		col[h] = n
+		paths = next
 	}
-	for _, h := range strings.Fields("task_id hash process name attempt status exit workdir") {
-		if _, ok := col[h]; !ok {
-			return nil, nil, fs.ErrInvalid
-		}
-	}
-	return table, col, nil
+	return paths, nil
 }
 
-// TaskEvidence projects only task-local facts. The workdir stays private.
-type TaskEvidence struct {
-	ID, Hash, Process, Name, Status, Tag string
-	Attempt                              int
-	Exit                                 *int
+func (d *Local) measureOutput(name, role string) (Member, error) {
+	f, e := d.Work.Read(name)
+	if e != nil {
+		return Member{}, e
+	}
+	defer func() { _ = f.Close() }()
+	before, e := f.Stat()
+	if e != nil {
+		return Member{}, e
+	}
+	h := sha256.New()
+	n, e := io.Copy(h, io.LimitReader(f, before.Size()+1))
+	after, err := f.Stat()
+	if e != nil || err != nil || n != before.Size() || pack.FileStamp(before) != pack.FileStamp(after) {
+		return Member{}, fs.ErrInvalid
+	}
+	return Member{role, fmt.Sprintf("%x", h.Sum(nil)), pack.FileStamp(before), n}, nil
+}
+
+func (d *Local) taskPlan(run string) (TracePlan, error) {
+	var p TracePlan
+	raw, e := pack.Read(d.DB, "locks/"+run+"/trace-plan.json", 16<<20)
+	site, err := json.Marshal(d.Site)
+	if e != nil || err != nil || json.Unmarshal(raw, &p) != nil || p.Site != pack.Digest(site) || len(p.Rules) == 0 {
+		return p, fs.ErrInvalid
+	}
+	return p, nil
+}
+
+func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
+	if !r.Drained || !r.InventoryComplete || r.Scope != i.CleanupScope || r.Exit == nil || d.checkPlan(i, false) != nil {
+		return ErrUnknown
+	}
+	plan, e := d.taskPlan(i.Run)
+	if e != nil {
+		return e
+	}
+	if d.checkPrograms(plan) != nil || d.Site.Runtime == "apptainer" && d.checkImages() != nil {
+		return fs.ErrInvalid
+	}
+	rows, e := d.taskRows(i, r)
+	if e != nil {
+		return e
+	}
+	raw, _ := json.Marshal(r)
+	report := TraceReport{Intent: i, Session: r.Session, SHA: r.TraceSHA, Index: r.IndexSHA, Receipt: pack.Digest(raw), Tasks: rows}
+	prior := map[[2]string]TaskEvidence{}
+	if i.Parent != "" {
+		parent, err := d.parent(i, false)
+		if err != nil || parent.SHA == r.TraceSHA {
+			return fs.ErrInvalid
+		}
+		report.ParentSHA = parent.SHA
+		for _, t := range parent.Tasks {
+			if t.Exit == 0 {
+				prior[t.key()] = t
+			}
+		}
+	}
+	expected := map[[2]string][]TraceRule{}
+	for _, rule := range plan.Rules {
+		key := [2]string{rule.Process, rule.Tag}
+		expected[key] = append(expected[key], rule)
+	}
+	seen := map[string]bool{}
+	budget := 4096 * 32
+	for n := range rows {
+		t := &rows[n]
+		rules := expected[t.key()]
+		if len(rules) == 0 {
+			return fs.ErrInvalid
+		}
+		delete(expected, t.key())
+		if rules[0].Kind == "sample" {
+			t.Sample = rules[0].Owner
+		}
+		if t.Exit != 0 {
+			continue
+		}
+		t.Origin = i.Attempt
+		base := t.dir(i.Run)
+		for _, rule := range rules {
+			if rule.Kind != rules[0].Kind || rule.Owner != rules[0].Owner {
+				return fs.ErrInvalid
+			}
+			names, err := d.members(base, rule.Pattern, &budget)
+			if err != nil {
+				return err
+			}
+			hits := 0
+			for _, name := range names {
+				if !pack.ReferencePath(name) || seen[name] || len(seen) >= 4096 {
+					return fs.ErrInvalid
+				}
+				m, err := d.measureOutput(base+"/"+name, rule.Role)
+				if errors.Is(err, fs.ErrNotExist) && !strings.Contains(rule.Pattern, "*") {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				t.Files[name], seen[name] = m, true
+				hits++
+			}
+			if rule.Cardinality == "one" && hits != 1 || rule.Cardinality == "optional" && hits > 1 {
+				return fs.ErrInvalid
+			}
+		}
+		old, hit := prior[t.key()]
+		if (t.Status == "CACHED") != hit {
+			return fs.ErrInvalid
+		}
+		if hit {
+			if old.Hash != t.Hash || old.Attempt != t.Attempt || old.Image != t.Image || !maps.Equal(old.Files, t.Files) {
+				return fs.ErrInvalid
+			}
+			t.Origin = old.Origin
+			report.Reused = append(report.Reused, old)
+			delete(prior, t.key())
+		}
+	}
+	if len(prior) > 0 || *r.Exit == 0 && len(expected) != 0 {
+		return fs.ErrInvalid
+	}
+	report.Seal = report.digest()
+	raw, e = json.Marshal(report)
+	if e != nil || len(raw) > 32<<20 {
+		return fs.ErrInvalid
+	}
+	name := area(handle(i)) + "/tasks.json"
+	if e = d.DB.Write(name, bytes.NewReader(raw), false); errors.Is(e, fs.ErrExist) {
+		old, err := pack.Read(d.DB, name, int64(len(raw)))
+		if err != nil || !bytes.Equal(old, raw) {
+			return fs.ErrInvalid
+		}
+		return d.DB.SyncDirectory(path.Dir(name))
+	}
+	return e
+}
+
+func (v TraceReport) digest() string {
+	v.Seal = ""
+	raw, _ := json.Marshal(v)
+	return pack.Digest(raw)
+}
+
+func (d *Local) report(run, attempt string) (TraceReport, error) {
+	var v TraceReport
+	if !ID.MatchString(run) || !ID.MatchString(attempt) {
+		return v, fs.ErrInvalid
+	}
+	raw, e := pack.Read(d.DB, "locks/"+run+"/executions/"+attempt+"/tasks.json", 32<<20)
+	if e != nil || json.Unmarshal(raw, &v) != nil || v.Seal != v.digest() || v.Intent.Run != run || v.Intent.Attempt != attempt || !d.admissible(v.Intent) {
+		return v, ErrUnknown
+	}
+	for _, t := range v.Tasks {
+		if len(t.Hash) != 32 || strings.Trim(t.Hash, "0123456789abcdef") != "" {
+			return v, ErrUnknown
+		}
+	}
+	r, e := d.proof(handle(v.Intent))
+	rec, _ := json.Marshal(r)
+	if e != nil || r.Exit == nil || !r.Drained || !r.InventoryComplete || v.Receipt != pack.Digest(rec) || r.Session != v.Session || r.TraceSHA != v.SHA || r.IndexSHA != v.Index {
+		return v, ErrUnknown
+	}
+	return v, nil
+}
+
+// Reject stale cache requests before reserving a new Attempt. This check
+// reads metadata only for outputs. Rehash under work.lock just before launch.
+func (d *Local) CheckResume(i LaunchIntent, session string) error {
+	if !d.admissible(i) || !sessionID.MatchString(session) || d.checkPlan(i, false) != nil {
+		return fs.ErrInvalid
+	}
+	next := i
+	next.Parent, next.Number, next.Session = i.Attempt, i.Number+1, session
+	v, e := d.parent(next, false)
+	if e != nil || v.Intent != i {
+		return fs.ErrInvalid
+	}
+	for _, t := range v.Tasks {
+		for file, want := range t.Files {
+			f, e := d.Work.Read(t.dir(i.Run) + "/" + file)
+			if e != nil {
+				return e
+			}
+			st, err := f.Stat()
+			_ = f.Close()
+			if err != nil || pack.FileStamp(st) != want.Stamp || st.Size() != want.Size {
+				return fs.ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
+func (d *Local) parent(i LaunchIntent, recheck bool) (TraceReport, error) {
+	v, e := d.report(i.Run, i.Parent)
+	if e != nil || v.Intent.Number+1 != i.Number || v.Intent.Envelope != i.Envelope || v.Session != i.Session || !d.historyHas(i, i.Session) {
+		return v, fs.ErrInvalid
+	}
+	r, e := d.proof(handle(v.Intent))
+	if e != nil || r.Exit == nil || *r.Exit == 0 {
+		return v, fs.ErrInvalid
+	}
+	db, e := d.Work.Directory("runs/" + i.Run + "/cache/nfmeta/cache/" + i.Session + "/db")
+	if e != nil {
+		return v, e
+	}
+	_ = db.Close()
+	trace, index, e := d.traceBytes(v.Intent, i.Session)
+	if e != nil || pack.Digest(trace) != v.SHA || pack.Digest(index) != v.Index {
+		return v, fs.ErrInvalid
+	}
+	if recheck {
+		for _, t := range v.Tasks {
+			for file, want := range t.Files {
+				got, e := d.measureOutput(t.dir(i.Run)+"/"+file, want.Role)
+				if e != nil || got != want {
+					return v, fs.ErrInvalid
+				}
+			}
+		}
+	}
+	return v, nil
 }
 
 func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
-	if !d.admissible(i) || i.Engine != "nextflow" {
-		return nil, fs.ErrInvalid
+	v, err := d.report(i.Run, i.Attempt)
+	if err != nil || v.Intent != i || i.Engine != "nextflow" {
+		return nil, ErrUnknown
 	}
-	if _, e := d.proof(handle(i)); e != nil {
-		return nil, e
+	return v.Tasks, nil
+}
+
+// Re-read this Attempt's raw evidence, never a previous publish directory.
+// Reuse checkpoint digests here. snapshot compares every byte during copying.
+func (d *Local) Trace(i LaunchIntent) (TraceReport, error) {
+	v, e := d.report(i.Run, i.Attempt)
+	if e != nil || v.Intent != i || i.Engine != "nextflow" || d.checkPlan(i, false) != nil {
+		return v, ErrUnknown
 	}
-	rows, col, e := d.taskRows(i)
-	if e != nil {
-		return nil, e
+	r, e := d.proof(handle(i))
+	if e != nil || r.Exit == nil || *r.Exit != 0 {
+		return v, ErrUnknown
 	}
-	var out []TaskEvidence
-	for {
-		row, e := rows.Read()
-		if errors.Is(e, io.EOF) {
-			return out, nil
-		}
-		if e != nil {
-			return nil, e
-		}
-		n, e := strconv.Atoi(row[col["attempt"]])
-		if e != nil || n < 1 {
-			return nil, fs.ErrInvalid
-		}
-		t := TaskEvidence{ID: row[col["task_id"]], Hash: row[col["hash"]], Process: row[col["process"]], Name: row[col["name"]], Status: row[col["status"]], Attempt: n}
-		if tag, ok := col["tag"]; ok {
-			t.Tag = row[tag]
-		}
-		if exit, e := strconv.Atoi(row[col["exit"]]); e == nil {
-			t.Exit = &exit
-		}
-		out = append(out, t)
+	if _, e = d.taskRows(i, r); e != nil {
+		return v, e
 	}
+	if i.Parent != "" {
+		if _, e := d.parent(i, false); e != nil {
+			return v, e
+		}
+	}
+	return v, nil
+}
+
+func (v TraceReport) Sources() map[string]TraceOutput {
+	out := map[string]TraceOutput{}
+	for _, t := range v.Tasks {
+		for name, m := range t.Files {
+			out[name] = TraceOutput{t.ID, t.Process, t.Tag, t.dir(v.Intent.Run) + "/" + name, pack.EvidenceSource{Path: name, Role: m.Role, SHA: m.SHA, Size: m.Size}}
+		}
+	}
+	return out
 }

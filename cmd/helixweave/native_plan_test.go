@@ -391,6 +391,9 @@ func checkSelectionCopies(t *testing.T, bin, src, mode string) {
 		{"samples.json", `"samples":["S","S1"]`, `"samples":["S","S1","S"]`},
 		{"samples.json", `"reference_id":"v2"`, `"reference_id":"v1"`},
 		{"lock.json", `"route_id":"default"`, `"route_id":"bad"`},
+		{"lock.json", `"execution":{`, `"execution":{"engine_session_sha256":null,`},
+		{"lock.json", `"cache":{`, `"cache":{"reused_task_sha256":[],`},
+		{"lock.json", `"execution":{`, `"trace":null,"execution":{`},
 		{"artifacts.json", `"id":"S1"`, `"id":"S"`},
 	}
 	if mode != "qualified" {

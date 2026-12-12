@@ -57,6 +57,9 @@ type Reconciliation struct {
 	InventoryComplete, Drained bool
 	Scope                      CleanupScope
 	ObservedAt                 time.Time
+	TraceSHA                   string          `json:",omitempty"`
+	IndexSHA                   string          `json:",omitempty"`
+	Containers                 []containerFact `json:",omitempty"`
 }
 type Capabilities struct{ ExecutorMode, Runtime string }
 type Driver interface {
@@ -70,6 +73,7 @@ type Driver interface {
 // Site is selected by the operator at admission. Programs, images and engine
 // entrypoints are site resources, never client-supplied command fragments.
 type Site struct {
+	TaskImages                                                  map[string]TaskImage `json:",omitempty"`
 	Endpoint, Profile, Runtime, Program, Entry, Image, ImageSHA string
 	Engine, Version                                             string
 	Config                                                      proctree.Config
@@ -148,10 +152,12 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 		return Handle{}, err
 	}
 	var input *os.File
-	if i.Engine == "custom" {
+	if i.Engine == "custom" || i.Engine == "nextflow" {
 		if err := d.stagePlan(i); err != nil {
 			return Handle{}, err
 		}
+	}
+	if i.Engine == "custom" {
 		sheet := path.Base(d.PlanFiles.ForDriver(i.Engine).SampleSheet)
 		input, err = d.Work.Read("runs/" + i.Run + "/cache/config/" + sheet)
 	} else {
@@ -187,7 +193,10 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 	}
 	job := invocation{Handle: h, Config: cfg, Runtime: d.Site.Runtime, Args: argv, WorkingRoot: cwd, Intent: i}
 	cmd := exec.Command(exe, "__engine")
-	if i.Engine == "custom" && d.Site.Runtime == "local" {
+	if i.Engine == "nextflow" && d.Site.Runtime == "docker" {
+		job.Runtime = "nextflow-docker"
+	}
+	if i.Engine == "custom" && d.Site.Runtime == "local" || i.Engine == "nextflow" {
 		// Mount privileges exist only inside a new unprivileged user
 		// namespace and are dropped before starting the engine.
 		job.PlanDir = d.planDir(i)
@@ -228,7 +237,7 @@ func (d *Local) proof(h Handle) (Reconciliation, error) {
 	if json.Unmarshal(raw, &stored) != nil || stored != h {
 		return result, fs.ErrPermission
 	}
-	raw, err = pack.Read(d.DB, area(h)+"/exit", 8192)
+	raw, err = pack.Read(d.DB, area(h)+"/exit", 32<<20)
 	if errors.Is(err, fs.ErrNotExist) {
 		raw, e := pack.Read(d.DB, area(h)+"/supervisor", 4096)
 		var id identity
@@ -264,7 +273,7 @@ func (d *Local) Cancel(_ context.Context, h Handle, scope CleanupScope) error {
 	}
 	return err
 }
-func (d *Local) Reconcile(ctx context.Context, i LaunchIntent, h *Handle) (Reconciliation, error) {
+func (d *Local) Reconcile(ctx context.Context, i LaunchIntent, h *Handle) (out Reconciliation, err error) {
 	if !d.admissible(i) || h != nil && *h != handle(i) {
 		return Reconciliation{}, fs.ErrPermission
 	}
@@ -283,6 +292,15 @@ func (d *Local) Reconcile(ctx context.Context, i LaunchIntent, h *Handle) (Recon
 		return Reconciliation{Scope: bound.Scope, Observation: Observation{Status: "unknown"}}, e
 	}
 	defer func() { _ = lock.Close() }()
+	// Cache evidence must be durable before the SQL transition releases
+	// this Attempt. A bad trace never prevents a physical drain.
+	if i.Engine == "nextflow" {
+		defer func() {
+			if err == nil && out.Drained && out.InventoryComplete && d.checkpoint(i, out) != nil {
+				out.Session = ""
+			}
+		}()
+	}
 	if result.Drained {
 		return result, nil
 	}

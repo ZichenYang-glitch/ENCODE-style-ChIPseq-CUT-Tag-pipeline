@@ -16,6 +16,9 @@ export interface TaskEvidenceItem {
   sample_id: string | null;
   sample_attribution: TaskEvidenceItemSampleAttribution;
   task_hash: string;
+  image_sha256?: string;
+  /** @nullable */
+  produced_by_attempt_id?: string | null;
   /** @nullable */
   native_id: string | null;
   /** @nullable */

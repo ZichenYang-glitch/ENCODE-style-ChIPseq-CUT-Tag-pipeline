@@ -113,7 +113,7 @@ func (s *server) evidence(r *http.Request, p run.Principal, logs bool) (object, 
 		if !identifier.MatchString(process) {
 			process = i.Engine
 		}
-		if !identifier.MatchString(sample) {
+		if i.Engine != "nextflow" && !identifier.MatchString(sample) {
 			sample = ""
 		}
 		if q.Get("sample_id") != "" && q.Get("sample_id") != sample || q.Get("execution") != "" && q.Get("execution") != status {
@@ -137,17 +137,19 @@ func (s *server) evidence(r *http.Request, p run.Principal, logs bool) (object, 
 			empty["complete"] = false
 			return empty, nil
 		}
-		known := s.Executor.SampleIDs(id)
 		for _, task := range tasks {
 			status := phases[task.Status]
 			if status == "" {
 				status = "UNKNOWN"
 			}
-			sample := ""
-			if known[task.Tag] {
-				sample = task.Tag
+			before := len(rows)
+			add(task.ID, task.Process, status, task.Hash, task.Sample, &task.Exit)
+			if len(rows) > before {
+				row := rows[before]
+				row["process"] = task.Process
+				row["image_sha256"] = task.Image
+				row["produced_by_attempt_id"] = nullable(task.Origin)
 			}
-			add(task.ID, task.Process, status, task.Hash, sample, task.Exit)
 		}
 	case "custom":
 		status := phases[a.Phase]

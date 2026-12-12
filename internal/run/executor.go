@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
@@ -66,6 +67,32 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 		if e != nil {
 			return e
 		}
+		if x.Workflow.Driver() == "nextflow" {
+			frozen, err := bundle.Plan(x.Workflow.ResultContract(), plan.Samples)
+			if err != nil || len(x.Outputs) > 0 || len(frozen.Tasks) == 0 || x.Local.Site.CheckImages(ctx, x.Workflow.Processes()) != nil {
+				return ErrConflict
+			}
+			raw, err := json.Marshal(x.Local.Site)
+			if err != nil {
+				return err
+			}
+			launcher, err := x.Local.Site.LauncherSHA()
+			if err != nil {
+				return ErrConflict
+			}
+			trace := runner.TracePlan{Site: pack.Digest(raw), Entry: x.Workflow.Revision(), Launcher: launcher}
+			for _, rule := range frozen.Tasks {
+				trace.Rules = append(trace.Rules, runner.TraceRule{Process: rule.Process, Tag: rule.Tag, Role: rule.Role, Pattern: rule.Pattern, Kind: rule.Scope.Kind, Owner: rule.Scope.ID, Cardinality: rule.Cardinality})
+			}
+			raw, err = json.Marshal(trace)
+			if err != nil || len(raw) > 16<<20 {
+				return ErrConflict
+			}
+			plan.TraceSHA = pack.Digest(raw)
+			if err = writeOnce(x.Disk.Control, dir+"/trace-plan.json", raw); err != nil {
+				return err
+			}
+		}
 		plan.SiteSHA = site
 		raw, e := json.Marshal(plan)
 		if e != nil {
@@ -96,6 +123,12 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 	if err == nil {
 		err = (*jsontext.Value)(&plan.References).Format()
 	}
+	if x.Workflow.Driver() == "nextflow" {
+		trace, err := bytesAt(x.Disk.Control, "locks/"+id+"/trace-plan.json", 16<<20)
+		if err != nil || pack.Digest(trace) != plan.TraceSHA {
+			return plan, ErrStale
+		}
+	}
 	site, e := x.siteDigest()
 	if err == nil && (e != nil || site != plan.SiteSHA || plan.PackLock != pack.Digest(x.Workflow.Lock())) {
 		err = ErrStale
@@ -105,8 +138,10 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, confirmed string, rev int64) (Intent, error) {
 	request := Start{Run: id, Key: key, Parent: parent, Confirmed: confirmed, Revision: rev}
 	var receipt Intent
+	var prior Attempt
 	var replay bool
-	err := x.Store.Edit(ctx, id, &p, func(tx Tx, _ State) error {
+	err := x.Store.Edit(ctx, id, &p, func(tx Tx, st State) error {
+		prior = st.Attempt
 		var err error
 		receipt, replay, err = tx.Replay(request)
 		return err
@@ -129,6 +164,14 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	envelope, e := x.envelope(plan)
 	if e != nil {
 		return Intent{}, e
+	}
+	if site.Engine == "nextflow" {
+		if x.Local.CheckLaunch(id, plan.TraceSHA) != nil {
+			return Intent{}, ErrStale
+		}
+		if parent != "" && (prior.Intent.Attempt != parent || prior.Intent.Envelope != envelope || prior.Phase == "succeeded" || !prior.Drained || x.Local.CheckResume(prior.Intent, prior.ResumeSession) != nil) {
+			return Intent{}, ErrConflict
+		}
 	}
 	isolation := "cgroup_v2"
 	if site.Config.CgroupParent == "" && site.Config.AllowSubreaper {
@@ -280,20 +323,4 @@ func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]stri
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func (x *Executor) SampleIDs(id string) map[string]bool {
-	plan, e := x.plan(id)
-	if e != nil {
-		return nil
-	}
-	var d struct{ Samples []string }
-	if json.Unmarshal(plan.Samples, &d) != nil {
-		return nil
-	}
-	ids := map[string]bool{}
-	for _, s := range d.Samples {
-		ids[s] = true
-	}
-	return ids
 }

@@ -199,7 +199,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	if e = read("result-contract.json", &contract); e != nil {
 		return g, e
 	}
-	if contract.Version == "1.1" || contract.Version == "1.2" || contract.Version == "1.3" {
+	if contract.Version == "1.1" || contract.Version == "1.2" || contract.Version == "1.3" || contract.Version == "1.4" {
 		var qc struct{ Metrics []bundle.Measurement }
 		if e = read("qc.json", &qc); e != nil {
 			return g, e

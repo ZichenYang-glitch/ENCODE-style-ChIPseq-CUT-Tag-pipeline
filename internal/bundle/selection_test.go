@@ -225,3 +225,23 @@ func TestSelectionLaneProof(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessSelectionIsVersioned(t *testing.T) {
+	const field = `"process":"PIPE:COUNT",`
+	v14 := strings.Replace(selectedRules, "1.3", "1.4", 1)
+	rules := strings.ReplaceAll(v14, `{"scope":`, "{"+field+`"scope":`)
+	p, e := Plan([]byte(rules), []byte(selectedRows))
+	if e != nil || len(p.Tasks) != 7 {
+		t.Fatal(p.Tasks, e)
+	}
+	for _, r := range p.Tasks {
+		if r.Process != "PIPE:COUNT" || r.Role == "raw" || r.Scope.Kind == "sample" && r.Tag != "s000001" && r.Tag != "s000002" || r.Scope.Kind == "experiment" && r.Tag != r.Scope.ID || r.Scope.Kind == "run" && r.Tag != "-" {
+			t.Fatal(r)
+		}
+	}
+	for _, bad := range []string{v14, strings.Replace(rules, field, "", 1), strings.Replace(rules, "1.4", "1.3", 1), strings.Replace(selectedRules, `{"scope":`, `{"process":null,"scope":`, 1), strings.Replace(rules, "PIPE:COUNT", "PIPE:.*", 1)} {
+		if _, e := Plan([]byte(bad), []byte(selectedRows)); e == nil {
+			t.Fatal("admitted invalid selector", bad)
+		}
+	}
+}

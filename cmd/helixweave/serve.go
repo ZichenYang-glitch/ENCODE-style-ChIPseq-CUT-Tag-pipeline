@@ -109,11 +109,16 @@ func serve(args []string) error {
 		return errors.New("engine entry differs from installed Pack")
 	}
 	driver.PlanFiles = d.PlanFiles
-	if ast.Driver() == "custom" {
-		driver.FileOutputs = ast.FileOutputs()
+	if ast.Driver() == "nextflow" {
+		if len(d.Outputs) != 0 || driver.Site.CheckImages(ctx, ast.Processes()) != nil {
+			return errors.New("invalid Nextflow process image lock")
+		}
+	}
+	if ast.Driver() == "custom" || ast.Driver() == "nextflow" {
+		driver.FileOutputs = ast.Driver() == "custom" && ast.FileOutputs()
 		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
 		if e != nil || pack.Digest(raw) != ast.Revision() {
-			return errors.New("custom engine entry digest mismatch")
+			return errors.New("engine entry digest mismatch")
 		}
 	}
 	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
@@ -273,27 +278,41 @@ func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hoo
 			env.Isolation, env.Cleanup = report.Level, report.Scope
 		}
 	}
-	switch site.Runtime {
-	case "local":
-		f, e := os.Stat(site.Program)
-		env.Offline = e == nil && f.Mode().IsRegular() && f.Mode()&0111 != 0
-	case "docker":
-		env.Containers = 1
-		_, digest, ok := strings.Cut(site.Image, "@sha256:")
-		if ok && runner.SHA.MatchString(digest) {
-			cmd := exec.CommandContext(ctx, "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "image", "inspect", "--", site.Image)
-			cmd.Env = []string{"PATH=/usr/bin:/bin"}
-			env.Offline = cmd.Run() == nil
+	if ast.Driver() == "nextflow" {
+		images := map[string]bool{}
+		for _, ref := range site.TaskImages {
+			images[ref.SHA256] = true
 		}
-	case "apptainer":
-		env.Containers = 1
-		f, e := os.Open(site.Image)
-		if e == nil {
-			defer func() { _ = f.Close() }()
-			h := sha256.New()
-			_, e = io.Copy(h, f)
-			_, tool := os.Stat("/usr/bin/apptainer")
-			env.Offline = tool == nil && e == nil && fmt.Sprintf("%x", h.Sum(nil)) == site.ImageSHA
+		env.Containers = len(images)
+		prog, err := os.Stat(site.Program)
+		env.Offline = err == nil && prog.Mode().IsRegular() && prog.Mode()&0111 != 0 && site.CheckImages(ctx, ast.Processes()) == nil
+		if site.Runtime == "apptainer" {
+			_, err := exec.LookPath("apptainer")
+			env.Offline = env.Offline && err == nil
+		}
+	} else {
+		switch site.Runtime {
+		case "local":
+			f, e := os.Stat(site.Program)
+			env.Offline = e == nil && f.Mode().IsRegular() && f.Mode()&0111 != 0
+		case "docker":
+			env.Containers = 1
+			_, digest, ok := strings.Cut(site.Image, "@sha256:")
+			if ok && runner.SHA.MatchString(digest) {
+				cmd := exec.CommandContext(ctx, "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "image", "inspect", "--", site.Image)
+				cmd.Env = []string{"PATH=/usr/bin:/bin"}
+				env.Offline = cmd.Run() == nil
+			}
+		case "apptainer":
+			env.Containers = 1
+			f, e := os.Open(site.Image)
+			if e == nil {
+				defer func() { _ = f.Close() }()
+				h := sha256.New()
+				_, e = io.Copy(h, f)
+				_, tool := os.Stat("/usr/bin/apptainer")
+				env.Offline = tool == nil && e == nil && fmt.Sprintf("%x", h.Sum(nil)) == site.ImageSHA
+			}
 		}
 	}
 	if env.Offline {

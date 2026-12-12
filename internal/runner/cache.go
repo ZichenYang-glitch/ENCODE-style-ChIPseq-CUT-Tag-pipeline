@@ -70,18 +70,26 @@ type cacheSeal struct {
 	Run, Envelope, Site, Engine, EngineVersion, Program, Entry, Image, ImageSHA, Runtime string
 	Files                                                                                map[string]fileStamp
 	Directory                                                                            string `json:",omitempty"`
+	TraceSHA                                                                             string `json:",omitempty"`
 }
 
 func (d *Local) measure(i LaunchIntent, rel string) (cacheSeal, error) {
 	s := d.Site
-	result := cacheSeal{1, i.Run, i.Envelope, i.Profile, i.Engine, i.Version, s.Program, s.Entry, s.Image, s.ImageSHA, s.Runtime, map[string]fileStamp{}, ""}
+	result := cacheSeal{1, i.Run, i.Envelope, i.Profile, i.Engine, i.Version, s.Program, s.Entry, s.Image, s.ImageSHA, s.Runtime, map[string]fileStamp{}, "", ""}
+	if i.Engine == "nextflow" {
+		b, e := pack.Read(d.DB, "locks/"+i.Run+"/trace-plan.json", 16<<20)
+		if e != nil {
+			return result, e
+		}
+		result.TraceSHA = pack.Digest(b)
+	}
 	base := "runs/" + i.Run + "/" + rel
 	dir, e := d.Work.Directory(base)
 	if e != nil {
 		return result, e
 	}
 	defer func() { _ = dir.Close() }()
-	if i.Engine == "custom" {
+	if i.Engine == "custom" || i.Engine == "nextflow" {
 		st, err := dir.Stat()
 		if err != nil {
 			return result, err
@@ -116,7 +124,7 @@ func (d *Local) measure(i LaunchIntent, rel string) (cacheSeal, error) {
 			return result, fs.ErrInvalid
 		}
 		stamp := fileStamp{Size: n, Modified: st.ModTime().UnixNano(), SHA: fmt.Sprintf("%x", h.Sum(nil))}
-		if i.Engine == "custom" {
+		if i.Engine == "custom" || i.Engine == "nextflow" {
 			stamp.Identity = pack.FileStamp(st)
 		}
 		result.Files[entry.Name()] = stamp
@@ -189,6 +197,9 @@ func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
 		return err
 	}
 	delete(cache.Files, "envelope")
+	if i.Engine == "nextflow" {
+		delete(cache.Files, "nextflow.config")
+	}
 	if len(view.Files) != len(cache.Files) {
 		return errors.New("launch plan inventory changed")
 	}
@@ -202,6 +213,9 @@ func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
 		return err
 	}
 	name, digest := area(handle(i))+"/plan.sha256", pack.Digest(raw)
+	if i.Engine == "nextflow" {
+		name = "locks/" + i.Run + "/launch-plan.sha256"
+	}
 	if initial {
 		return d.DB.Write(name, strings.NewReader(digest), false)
 	}

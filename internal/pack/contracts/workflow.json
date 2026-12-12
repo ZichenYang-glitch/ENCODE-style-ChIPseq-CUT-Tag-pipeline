@@ -285,6 +285,7 @@
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
               },
+              "process": {"type": "string", "maxLength": 192, "pattern": "^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$"},
               "owner_evidence_role": {"type": "string", "minLength": 1},
               "when_config": {
                 "type": "object",

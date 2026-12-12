@@ -43,6 +43,9 @@ func (a *AST) CheckPlanLayout(layout PlanFiles, engine map[string]any) error {
 			return errors.New("invalid site plan file")
 		}
 	}
+	if a.Driver() == "nextflow" && (layout.Parameters == "" || layout.SampleSheet == "") {
+		return errors.New("missing stable Nextflow parameter file or sample sheet")
+	}
 	if (a.decl.Reference != nil || len(engine) > 0) && layout.Parameters == "" {
 		return errors.New("reference parameters require an approved parameter file")
 	}

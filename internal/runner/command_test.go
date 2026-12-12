@@ -40,6 +40,9 @@ func TestResumeArgumentsAndCacheIdentity(t *testing.T) {
 		t.Run(engine, func(t *testing.T) {
 			d, i, root := setup(t, engine, "local")
 			inputs := map[string][]byte{"params.json": []byte("{}")}
+			if engine == "nextflow" {
+				inputs = traceInputs(t, d)
+			}
 			if e := d.Materialize(i, inputs); e != nil {
 				t.Fatal(e)
 			}
@@ -72,6 +75,11 @@ func TestResumeArgumentsAndCacheIdentity(t *testing.T) {
 			mkdir("nfmeta/cache/" + uuid + "/db")
 			write("nfmeta/cache/"+uuid+"/index."+prior, "index")
 			write("nfmeta/history", "date\t1s\t"+prior+"\tERR\t-\t"+uuid+"\tcmd\n")
+			if engine == "nextflow" {
+				traceOK(t, d.stagePlan(i))
+				r := traceFixture(t, d, i, root, 1, "COMPLETED", nil)
+				traceOK(t, d.checkpoint(i, r))
+			}
 			i.Parent = i.Attempt
 			i.Attempt = "a2"
 			i.Epoch++
@@ -125,52 +133,6 @@ func TestApptainerOfflineBinding(t *testing.T) {
 		t.Fatal("unapproved SIF")
 	}
 }
-func TestTraceIdentifiesThisAttemptsTaskBytes(t *testing.T) {
-	d, i, root := setup(t, "nextflow", "local")
-	h := handle(i)
-	dir := "aa/" + strings.Repeat("3", 30)
-	base := "runs/" + i.Run + "/cache/work/" + dir
-	for _, p := range []string{base, "runs/" + i.Run + "/attempts/" + i.Attempt, "runs/" + i.Run + "/cache/out"} {
-		if e := d.Work.EnsureDir(p); e != nil {
-			t.Fatal(e)
-		}
-	}
-	if e := d.DB.EnsureDir(area(h)); e != nil {
-		t.Fatal(e)
-	}
-	zero := 0
-	receipt := Reconciliation{Observation: Observation{Exit: &zero, Status: "exited", Session: "s"}, Scope: i.CleanupScope, Drained: true, InventoryComplete: true}
-	for name, v := range map[string]any{"permit": h, "exit": receipt} {
-		raw, _ := json.Marshal(v)
-		if e := d.DB.Write(area(h)+"/"+name, strings.NewReader(string(raw)), false); e != nil {
-			t.Fatal(e)
-		}
-	}
-	write := func(name, b string) {
-		t.Helper()
-		if e := d.Work.Write(name, strings.NewReader(b), true); e != nil {
-			t.Fatal(e)
-		}
-	}
-	write(base+"/output", "task result")
-	write("runs/run/cache/out/output", "stale")
-	trace := "task_id\thash\tprocess\tname\tattempt\tstatus\texit\tworkdir\ttag\n1\taa/333333\tCOUNT\tCOUNT (S)\t1\tCACHED\t0\t" + filepath.Join(root, base) + "\tS\n"
-	write("runs/run/attempts/a1/trace.tsv", trace)
-	out := TraceOutput{TaskID: "1", Process: "COUNT", Tag: "S", Member: "output", Evidence: pack.EvidenceSource{Sample: "S"}}
-	results, e := d.Trace(i, []TraceOutput{out})
-	if e != nil || len(results) != 1 || results[0].SHA != pack.Digest([]byte("task result")) {
-		t.Fatal(results, e)
-	}
-	out.Tag = "X"
-	if _, e = d.Trace(i, []TraceOutput{out}); e == nil {
-		t.Fatal("wrong sample accepted")
-	}
-	i.Mode = "scheduler-native"
-	if _, e = d.Launch(context.Background(), i); e == nil {
-		t.Fatal("remote launch accepted")
-	}
-}
-
 func TestUnsubmittedReceiptRequiresWorkLockHandoff(t *testing.T) {
 	d, i, _ := setup(t, "snakemake", "local")
 	h := handle(i)

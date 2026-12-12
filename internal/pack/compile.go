@@ -25,6 +25,7 @@ type Hook struct {
 }
 type ArtifactRule struct {
 	Role, Glob, Scope, Cardinality string
+	Process                        string `json:"process,omitempty"`
 	Profile                        string `json:"format_profile"`
 	Witness                        string `json:"owner_evidence_role"`
 	When                           object `json:"when_config"`
@@ -111,6 +112,15 @@ func (a *AST) Rule(role string) (ArtifactRule, bool) {
 		}
 	}
 	return ArtifactRule{}, false
+}
+func (a *AST) Processes() map[string]bool {
+	m := map[string]bool{}
+	for _, r := range a.decl.Outputs.Artifacts {
+		if r.Process != "" {
+			m[r.Process] = true
+		}
+	}
+	return m
 }
 func (a *AST) AllAnchors(n int) bool     { return len(a.decl.Outputs.Anchors) == n }
 func (a *AST) Anchors() []string         { return slices.Clone(a.decl.Outputs.Anchors) }
@@ -269,10 +279,11 @@ func (a *AST) compileDictionary(r *resources) error {
 	if e = decode(v, &a.dictionary); e != nil {
 		return e
 	}
-	if a.FileOutputs() && a.Driver() != "custom" {
-		return errors.New("named outputs require custom driver")
+	traced := a.Driver() == "nextflow"
+	if traced && (!a.FileOutputs() || d.Engine.Resume != "nextflow") || a.FileOutputs() && !traced && a.Driver() != "custom" {
+		return errors.New("invalid named output driver or resume capability")
 	}
-	a.selection = a.FileOutputs() && d.Reference != nil
+	a.selection = traced || a.FileOutputs() && d.Reference != nil
 	for _, f := range a.dictionary.Formats {
 		if f.Reader == "bytes" {
 			if !a.FileOutputs() || f.Media != "application/octet-stream" || f.Encoding != "identity" || len(f.Columns) != 0 {
@@ -289,6 +300,9 @@ func (a *AST) compileDictionary(r *resources) error {
 		}
 	}
 	for i, rule := range d.Outputs.Artifacts {
+		if traced != (rule.Process != "") {
+			return errors.New("each Nextflow output needs a process selector")
+		}
 		pattern := strings.ReplaceAll(rule.Glob, "{sample}", "sample")
 		if a.FileOutputs() {
 			pattern = strings.ReplaceAll(pattern, "{experiment}", "experiment")
@@ -361,6 +375,9 @@ func (a *AST) compileDictionary(r *resources) error {
 		role := object{"scope": r.Scope, "cardinality": r.Cardinality, "format_profile": r.Profile, "artifact_role": nil}
 		if a.FileOutputs() {
 			role["glob"] = r.Glob
+			if traced {
+				role["process"] = r.Process
+			}
 			if r.When != nil {
 				if _, e := canonicalObject(r.When); e != nil {
 					return e
@@ -384,6 +401,9 @@ func (a *AST) compileDictionary(r *resources) error {
 		contract["required_anchors"] = d.Outputs.Anchors
 		if a.selection {
 			contract["schema_version"] = "1.3"
+		}
+		if traced {
+			contract["schema_version"] = "1.4"
 		}
 	}
 	a.resultContract, e = canonical(contract)

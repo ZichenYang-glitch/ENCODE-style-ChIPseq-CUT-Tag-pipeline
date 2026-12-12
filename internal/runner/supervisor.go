@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"golang.org/x/sys/unix"
@@ -136,6 +137,16 @@ func Supervise() int {
 			}
 		}
 	}()
+	// Pin the private evidence root before a worker thread unshares its
+	// mount namespace. /proc/self/mountinfo describes the thread group
+	// leader and can otherwise report a different mount ID.
+	d := Local{}
+	if job.Intent.Engine == "nextflow" {
+		d.Work, e = safefs.Open(safefs.Reference, filepath.Dir(filepath.Dir(job.WorkingRoot)), safefs.Options{})
+		if e == nil {
+			defer func() { _ = d.Work.Close() }()
+		}
+	}
 	var report proctree.IsolationReport
 	if job.PlanDir != "" {
 		runtime.LockOSThread()
@@ -150,26 +161,27 @@ func Supervise() int {
 	}
 	flushed := errors.Join(os.Stdout.Sync(), os.Stderr.Sync()) == nil
 	drained := report.State == "drained" && !report.Residual
-	d := Local{}
 	r := Reconciliation{Scope: job.Handle.Scope, ObservedAt: time.Now().UTC(), Observation: Observation{Status: "unknown", Isolation: report.Level}, InventoryComplete: drained, Drained: drained}
 	if drained && flushed && report.ExitCode >= 0 {
 		r.Status = "exited"
 		r.Exit = &report.ExitCode
-		if job.Intent.Engine == "nextflow" {
-			d.Work, e = safefs.Open(safefs.Reference, filepath.Dir(filepath.Dir(job.WorkingRoot)), safefs.Options{})
-			if e == nil {
-				r.Session = d.nextflowSession(job.Intent)
-				_ = d.Work.Close()
+		if d.Work != nil {
+			r.Session = d.nextflowSession(job.Intent)
+			if trace, index, err := d.traceBytes(job.Intent, r.Session); err == nil {
+				r.TraceSHA, r.IndexSHA = pack.Digest(trace), pack.Digest(index)
 			}
 		}
 	}
 	var container string
-	if job.Runtime == "docker" && drained {
+	if (job.Runtime == "docker" || job.Runtime == "nextflow-docker") && drained {
 		// Keep local accounting across a daemon outage or a supervisor restart.
 		// Only a fresh terminal observation can complete the container inventory.
 		r.InventoryComplete, r.Drained = false, false
 		if record("docker-local-exit", r) != nil {
 			return 1
+		}
+		if job.Runtime == "nextflow-docker" {
+			r.Status, r.Exit = "unknown", nil
 		}
 	}
 	if job.Runtime == "docker" && (drained || ctx.Err() != nil) {

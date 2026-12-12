@@ -19,6 +19,7 @@ type Plan struct {
 	PackLock   string
 	Argv       []string
 	SiteSHA    string
+	TraceSHA   string `json:",omitempty"`
 	Inputs     map[string][]byte
 	Anchors    []string
 	Digest     string

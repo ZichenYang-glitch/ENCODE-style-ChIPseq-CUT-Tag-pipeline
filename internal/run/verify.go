@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -216,7 +217,30 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	if e != nil {
 		return p, e
 	}
-	if v.Pack.FileOutputs() {
+	var report runner.TraceReport
+	if r.Attempt.Intent.Engine == "nextflow" {
+		phase = "trace"
+		if len(v.Outputs) > 0 || len(plan.Tasks) == 0 {
+			return p, fs.ErrInvalid
+		}
+		report, e = driver.Trace(r.Attempt.Intent)
+		if e != nil || report.Session != r.Attempt.ResumeSession {
+			return p, runner.ErrUnknown
+		}
+		files := report.Sources()
+		sources, err := ExpectedSources(plan, slices.Collect(maps.Keys(files)))
+		if err != nil {
+			return p, err
+		}
+		for _, s := range sources {
+			t := files[s.Path]
+			if t.Evidence.Role != s.Role {
+				return p, fs.ErrInvalid
+			}
+			t.Evidence = s
+			v.Outputs = append(v.Outputs, t)
+		}
+	} else if v.Pack.FileOutputs() {
 		names, err := driver.OutputNames(r.Attempt.Intent)
 		if err != nil {
 			return p, err
@@ -239,6 +263,12 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		return p, e
 	}
 	defer func() { _ = call.Root.Close() }()
+	var traced bundle.TraceLock
+	if r.Attempt.Intent.Engine == "nextflow" {
+		traced = traceLock(p.ID, v.Pack, r.Attempt, driver.Site, call.Sources, report)
+		call.Receipt = traced.Receipt()
+	}
+	phase = "extract"
 	obs, e := Observe(ctx, v.Pack, v.Hooks, call, plan, p, disk.Control)
 	if e != nil {
 		phase = obs.Phase
@@ -291,14 +321,58 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	}
 	add("bundle.json", raw)
 	i := r.Attempt.Intent
-	execution := map[string]any{"schema_version": 1, "run_id": p.Run, "attempt_id": p.Attempt, "generation": p.ID, "result_contract_sha256": lock.Dictionary, "execution": map[string]any{"engine_kind": i.Engine, "engine_version": i.Version, "engine_session_id": r.Attempt.ResumeSession, "executor_mode": i.Mode, "engine_executor": "local", "site_id": i.Endpoint, "site_profile_sha256": i.Profile, "isolation_level": r.Attempt.Isolation, "cleanup_scope": "local_controller", "cleanup_state": r.Attempt.Cleanup, "jobs_inventory_complete": true, "external_jobs": []any{}, "cache": map[string]any{"envelope_sha256": i.Envelope, "resumed_from_attempt_id": i.Parent}}}
-	if v.Pack.FileOutputs() {
-		execution["evidence"] = obs.Proofs
+	if i.Engine == "nextflow" {
+		traced.Evidence = obs.Proofs
+		raw, e = json.Marshal(traced)
+	} else {
+		execution := map[string]any{"schema_version": 1, "run_id": p.Run, "attempt_id": p.Attempt, "generation": p.ID, "result_contract_sha256": lock.Dictionary, "execution": map[string]any{"engine_kind": i.Engine, "engine_version": i.Version, "engine_session_id": r.Attempt.ResumeSession, "executor_mode": i.Mode, "engine_executor": "local", "site_id": i.Endpoint, "site_profile_sha256": i.Profile, "isolation_level": r.Attempt.Isolation, "cleanup_scope": "local_controller", "cleanup_state": r.Attempt.Cleanup, "jobs_inventory_complete": true, "external_jobs": []any{}, "cache": map[string]any{"envelope_sha256": i.Envelope, "resumed_from_attempt_id": i.Parent}}}
+		if v.Pack.FileOutputs() {
+			execution["evidence"] = obs.Proofs
+		}
+		raw, e = json.Marshal(execution)
 	}
-	raw, e = json.Marshal(execution)
 	if e != nil {
 		return p, e
 	}
 	add("lock.json", raw)
 	return disk.freeze(p, sources, json.RawMessage("[]"), obs.Artifacts)
+}
+
+// This is the only conversion from private task facts to portable evidence.
+func traceLock(generation string, ast *pack.AST, a Attempt, site runner.Site, sources []pack.EvidenceSource, report runner.TraceReport) bundle.TraceLock {
+	i := a.Intent
+	l := bundle.TraceLock{Version: 2, Run: i.Run, Attempt: i.Attempt, Generation: generation, Pack: pack.Digest(ast.Lock()), Dictionary: pack.Digest(ast.ResultContract())}
+	l.Trace.Drain = report.Receipt
+	e := &l.Execution
+	e.Engine, e.Version, e.Session = i.Engine, i.Version, pack.Digest([]byte(report.Session))
+	e.Mode, e.Executor, e.Site, e.Profile = i.Mode, "local", i.Endpoint, i.Profile
+	e.Isolation, e.Scope, e.Cleanup, e.Complete, e.Jobs = a.Isolation, "local_controller", a.Cleanup, a.Drained, []string{}
+	e.Cache.Envelope, e.Cache.Parent, e.Cache.Trace, e.Cache.Keys = i.Envelope, i.Parent, report.ParentSHA, []string{}
+	l.Trace.SHA, l.Trace.Index, l.Trace.Runtime = report.SHA, report.Index, site.Runtime
+	for _, name := range slices.Sorted(maps.Keys(site.TaskImages)) {
+		l.Trace.Images = append(l.Trace.Images, bundle.ProcessImage{Process: name, Image: site.TaskImages[name].SHA256})
+	}
+	ids := map[string]string{}
+	for _, s := range sources {
+		ids[s.Path] = s.ID
+	}
+	project := func(t runner.TaskEvidence) (bundle.Task, map[string]bundle.File) {
+		files := map[string]bundle.File{}
+		for name, f := range t.Files {
+			files[ids[name]] = bundle.File{SHA256: f.SHA, Size: f.Size}
+		}
+		keys := slices.Sorted(maps.Keys(files))
+		if keys == nil {
+			keys = []string{}
+		}
+		return bundle.Task{ProcessImage: bundle.ProcessImage{Process: t.Process, Image: t.Image}, ID: t.ID, Tag: t.Tag, Hash: t.Hash, Status: t.Status, Attempt: t.Attempt, Exit: &t.Exit, Origin: t.Origin, Sources: keys}, files
+	}
+	for _, row := range report.Tasks {
+		t, _ := project(row)
+		l.Trace.Tasks = append(l.Trace.Tasks, t)
+	}
+	for _, old := range report.Reused {
+		e.Cache.Keys = append(e.Cache.Keys, l.ReuseKey(project(old)))
+	}
+	return l
 }

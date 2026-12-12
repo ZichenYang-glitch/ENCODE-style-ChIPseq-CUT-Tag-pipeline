@@ -138,6 +138,7 @@ type dictionary struct {
 		Scope       string             `json:"scope"`
 		Cardinality string             `json:"cardinality"`
 		Profile     string             `json:"format_profile"`
+		Process     planField[string]  `json:"process,omitempty"`
 		Glob        planField[string]  `json:"glob,omitempty"`
 		When        planField[scalars] `json:"when_config,omitempty"`
 		Witness     planField[string]  `json:"owner_evidence_role,omitempty"`
@@ -159,6 +160,8 @@ type dictionary struct {
 	Handoffs json.RawMessage `json:"handoffs"`
 }
 
+var processName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$`)
+
 func (d *dictionary) decode(raw []byte) bool {
 	if !decodeDocument(raw, d) {
 		return false
@@ -167,7 +170,10 @@ func (d *dictionary) decode(raw []byte) bool {
 		return false
 	}
 	for _, r := range d.Roles {
-		if !d.named() && (r.Glob.present || r.Witness.present) || d.Version != "1.3" && r.When.present {
+		if (d.Version == "1.4") != r.Process.present || r.Process.present && (len(r.Process.value) > 192 || !processName.MatchString(r.Process.value)) {
+			return false
+		}
+		if !d.named() && (r.Glob.present || r.Witness.present) || !d.selects() && r.When.present {
 			return false
 		}
 	}
@@ -342,7 +348,7 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		f := d.Formats[r.Profile]
 		k := source{a.Role, a.Scope.ID}
 		name, ok := strings.CutPrefix(a.Path, "results/")
-		many := d.Version == "1.3" && r.Cardinality == "many"
+		many := d.selects() && r.Cardinality == "many"
 		if !ok || !validOriginal(name) || paths[a.Path] || !artifactID.MatchString(a.ID) || seen[a.ID] || ids[k] != "" && !many {
 			return nil, ErrInventory
 		}

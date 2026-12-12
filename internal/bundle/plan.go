@@ -54,9 +54,21 @@ type pattern struct {
 	cardinality string
 }
 
+// TaskRule is an expanded, active rule. Only these selectors and owners
+// can contribute task bytes, including when two branches share a path.
+type TaskRule struct {
+	Process     string `json:"process"`
+	Tag         string `json:"tag"`
+	Role        string `json:"role"`
+	Pattern     string `json:"pattern"`
+	Scope       Scope  `json:"scope"`
+	Cardinality string `json:"cardinality"`
+}
+
 // OutputPlan is derived from the admitted owners and dictionary, never from
 // the directory entries or the order of observations returned by the engine.
 type OutputPlan struct {
+	Tasks     []TaskRule                   `json:"tasks,omitempty"`
 	Owners    []owner                      `json:"owners"`
 	Rows      []string                     `json:"sample_rows,omitempty"`
 	Routes    []route                      `json:"routes"`
@@ -78,12 +90,14 @@ func Plan(raw, data []byte) (OutputPlan, error) {
 	return d.plan(s)
 }
 
-func (d dictionary) named() bool { return d.Version == "1.2" || d.Version == "1.3" }
+func (d dictionary) named() bool { return d.Version == "1.2" || d.selects() }
+
+func (d dictionary) selects() bool { return d.Version == "1.3" || d.Version == "1.4" }
 
 func (d dictionary) plan(s samples) (OutputPlan, error) {
 	tokens := map[string]string{}
 	p := OutputPlan{Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
-	if (d.Version == "1.3") != s.Selection.present || s.Selection.present && p.selection == nil {
+	if d.selects() != s.Selection.present || s.Selection.present && p.selection == nil {
 		return p, ErrInventory
 	}
 	if p.selection != nil {
@@ -198,6 +212,9 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 				return ErrInventory
 			}
 			ids[id] = true
+			if r.Process.present {
+				p.Tasks = append(p.Tasks, TaskRule{r.Process.value, cmp.Or(token, "-"), role, name, Scope{r.Scope, owners[token]}, r.Cardinality})
+			}
 			entry := pattern{Member: Member{rt, role, name, id, token}, cardinality: r.Cardinality}
 			if strings.Contains(name, "*") {
 				p.globs = append(p.globs, entry)

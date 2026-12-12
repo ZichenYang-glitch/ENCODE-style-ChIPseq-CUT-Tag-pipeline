@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-
 	"strconv"
 	"strings"
 	"time"
@@ -60,11 +59,11 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 		files[key] = b
 	}
 	if i.Engine == "nextflow" {
-		config := ""
-		if _, ok := inputs["scientific.config"]; ok {
-			config = "includeConfig 'scientific.config'\n"
+		layout := d.PlanFiles.ForDriver(i.Engine)
+		if len(inputs) != 2 || inputs[filepath.Base(layout.Parameters)] == nil || inputs[filepath.Base(layout.SampleSheet)] == nil {
+			return fs.ErrInvalid
 		}
-		files["nextflow.config"] = []byte(config + "process.executor='local'\nprocess.cache='standard'\ntrace.fields='task_id,hash,process,name,attempt,status,exit,workdir,tag'\n")
+		files["nextflow.config"] = d.Site.nextflowConfig()
 	}
 	files["envelope"] = []byte(i.Envelope)
 	for key, b := range files {
@@ -86,7 +85,8 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	return d.sealInputs(i, files)
 }
 func (d *Local) command(i LaunchIntent) ([]string, string, error) {
-	if _, err := d.checkInputs(i); err != nil {
+	inputs, err := d.checkInputs(i)
+	if err != nil {
 		return nil, "", err
 	}
 	base := "runs/" + i.Run
@@ -116,28 +116,12 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	if !filepath.IsAbs(site.Program) || !filepath.IsAbs(site.Entry) || strings.ContainsAny(site.Entry, ",:\n") {
 		return nil, "", fs.ErrInvalid
 	}
-	name := "hw-" + pack.Digest([]byte(i.Run))[:20] + "-a" + strconv.FormatInt(i.Number, 10)
+	name := runName(i)
 	engine := []string{site.Program}
 	switch i.Engine {
 	case "nextflow":
-		engine = append(engine, "-C", cache+"/config/nextflow.config", "-log", diag+"/engine.log", "run", site.Entry, "-name", name, "-work-dir", cache+"/work", "-params-file", cache+"/config/params.json", "--outdir", cache+"/out", "-with-trace", diag+"/trace.tsv", "-with-report", diag+"/report.html", "-with-timeline", diag+"/timeline.html", "-with-dag", diag+"/dag.dot")
+		engine = append(engine, "-C", cache+"/config/nextflow.config", "-log", diag+"/engine.log", "run", site.Entry, "-offline", "-name", name, "-work-dir", cache+"/work", "-params-file", launch+"/"+d.PlanFiles.ForDriver(i.Engine).Parameters, "-with-trace", diag+"/trace.tsv", "-with-report", diag+"/report.html", "-with-timeline", diag+"/timeline.html", "-with-dag", diag+"/dag.dot")
 		if i.Parent != "" {
-			if !sessionID.MatchString(i.Session) || !d.historyHas(i, i.Session) {
-				return nil, "", errors.New("resume session unavailable")
-			}
-			for _, p := range []string{"nfmeta/cache/" + i.Session + "/db", "work"} {
-				f, e := d.Work.Directory(base + "/cache/" + p)
-				if e != nil {
-					return nil, "", e
-				}
-				_ = f.Close()
-			}
-			priorName := "hw-" + pack.Digest([]byte(i.Run))[:20] + "-a" + strconv.FormatInt(i.Number-1, 10)
-			index, e := d.Work.Read(base + "/cache/nfmeta/cache/" + i.Session + "/index." + priorName)
-			if e != nil {
-				return nil, "", e
-			}
-			_ = index.Close()
 			engine = append(engine, "-resume", i.Session)
 		}
 	case "snakemake":
@@ -167,8 +151,22 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		return nil, "", fs.ErrInvalid
 	}
 	vars := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
+	if i.Engine == "nextflow" {
+		vars = append(vars, "HW_SCOPE="+handle(i).containerName(), "NXF_APPTAINER_CACHEDIR="+cache+"/nxf-home")
+	}
 	inner := append([]string{"/usr/bin/env", "-i", "-C", launch}, vars...)
 	inner = append(inner, engine...)
+	if i.Engine == "nextflow" {
+		if err := d.CheckLaunch(i.Run, inputs.TraceSHA); err != nil {
+			return nil, "", err
+		}
+		if i.Parent != "" {
+			if _, err := d.parent(i, true); err != nil {
+				return nil, "", err
+			}
+		}
+		return inner, root, nil
+	}
 	switch site.Runtime {
 	case "local":
 		return inner, root, nil
@@ -255,6 +253,9 @@ func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliat
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if d.Site.Engine == "nextflow" {
+		return d.finishTasks(ctx, h, local)
+	}
 	id, err := d.containerID(ctx, h)
 	if err != nil {
 		return prior, err
@@ -330,8 +331,11 @@ func (d *Local) historyHas(i LaunchIntent, session string) bool {
 	prior.Number--
 	return d.nextflowSession(prior) == session
 }
+func runName(i LaunchIntent) string {
+	return "hw-" + pack.Digest([]byte(i.Run))[:20] + "-a" + strconv.FormatInt(i.Number, 10)
+}
 func (d *Local) nextflowSession(i LaunchIntent) string {
-	name := "hw-" + pack.Digest([]byte(i.Run))[:20] + "-a" + strconv.FormatInt(i.Number, 10)
+	name := runName(i)
 	var found string
 	for _, row := range d.history(i) {
 		if len(row) != 7 || row[2] != name {
@@ -354,6 +358,9 @@ func (d *Local) planDir(i LaunchIntent) string {
 }
 
 func (d *Local) stagePlan(i LaunchIntent) error {
+	if i.Engine == "nextflow" && i.Parent != "" {
+		return d.checkPlan(i, false)
+	}
 	// Never give the engine a link to the cache or its private envelope.
 	view := "runs/" + i.Run + "/" + d.planDir(i)
 	if err := d.Work.Mkdir(view); err != nil {

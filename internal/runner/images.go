@@ -1,0 +1,202 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+// TaskImage is private site data. Only the digest crosses into a generation.
+type TaskImage struct{ Image, SHA256 string }
+
+var selector = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$`)
+var sifPath = regexp.MustCompile(`^/[a-zA-Z0-9_./-]+\.sif$`)
+
+func (s Site) CheckImages(ctx context.Context, processes map[string]bool) error {
+	if s.Engine != "nextflow" || !ID.MatchString(s.Version) || s.Image != "" || s.ImageSHA != "" || len(processes) == 0 || len(processes) != len(s.TaskImages) {
+		return fs.ErrInvalid
+	}
+	seen := map[string]string{}
+	for name, ref := range s.TaskImages {
+		if !processes[name] || !selector.MatchString(name) || !SHA.MatchString(ref.SHA256) {
+			return fs.ErrInvalid
+		}
+		if old, ok := seen[ref.Image]; ok {
+			if old != ref.SHA256 {
+				return fs.ErrInvalid
+			}
+			continue
+		}
+		seen[ref.Image] = ref.SHA256
+		switch s.Runtime {
+		case "docker":
+			if !imageID.MatchString(ref.Image) || !strings.HasSuffix(ref.Image, "@sha256:"+ref.SHA256) {
+				return fs.ErrInvalid
+			}
+			if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref.Image); err != nil {
+				return err
+			}
+		case "apptainer":
+			if !sifPath.MatchString(ref.Image) || filepath.Clean(ref.Image) != ref.Image {
+				return fs.ErrInvalid
+			}
+			root, err := safefs.Open(safefs.Reference, filepath.Dir(ref.Image), safefs.Options{})
+			if err != nil {
+				return err
+			}
+			f, err := root.Read(filepath.Base(ref.Image))
+			_ = root.Close()
+			if err != nil {
+				return err
+			}
+			h := sha256.New()
+			_, err = io.Copy(h, f)
+			if errors.Join(err, f.Close()) != nil || fmt.Sprintf("%x", h.Sum(nil)) != ref.SHA256 {
+				return fs.ErrInvalid
+			}
+		default:
+			return fs.ErrInvalid
+		}
+	}
+	return nil
+}
+
+func programSHA(name string) (string, error) {
+	root, err := safefs.Open(safefs.Reference, filepath.Dir(name), safefs.Options{})
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	data, err := pack.Read(root, filepath.Base(name), 32<<20)
+	return pack.Digest(data), err
+}
+func (s Site) LauncherSHA() (string, error) { return programSHA(s.Program) }
+
+func (d *Local) CheckLaunch(run, digest string) error {
+	p, err := d.taskPlan(run)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(p)
+	if err != nil || digest != pack.Digest(raw) {
+		return fs.ErrInvalid
+	}
+	if err = d.checkPrograms(p); err != nil {
+		return err
+	}
+	return d.checkImages()
+}
+
+func (d *Local) checkPrograms(p TracePlan) error {
+	entry, err := programSHA(d.Site.Entry)
+	if err != nil || entry != p.Entry {
+		return fs.ErrInvalid
+	}
+	launcher, err := d.Site.LauncherSHA()
+	if err != nil || launcher != p.Launcher {
+		return fs.ErrInvalid
+	}
+	return nil
+}
+
+func (d *Local) checkImages() error {
+	processes := map[string]bool{}
+	for name := range d.Site.TaskImages {
+		processes[name] = true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return d.Site.CheckImages(ctx, processes)
+}
+
+func (s Site) nextflowConfig() []byte {
+	var cfg strings.Builder
+	cfg.WriteString("process.executor='local'\nprocess.cache='standard'\ntrace.raw=true\ntrace.fields='" + traceFields + "'\n")
+	if s.Runtime == "docker" {
+		// Leave the scoped containers available for a terminal inspection.
+		// The label changes per launch without rewriting the cache config.
+		fmt.Fprintf(&cfg, `docker.enabled=true
+docker.remove=false
+docker.runOptions="--network=none --pull=never --cap-drop=ALL --security-opt=no-new-privileges --user %d:%d --label helixweave.task=${System.getenv('HW_SCOPE')}"
+`, os.Getuid(), os.Getgid())
+	} else {
+		cfg.WriteString("apptainer.enabled=true\napptainer.autoMounts=true\nprocess.stageInMode='copy'\napptainer.runOptions='--containall --cleanenv --no-home --net --network none'\n")
+	}
+	cfg.WriteString("process {\n")
+	for _, name := range slices.Sorted(maps.Keys(s.TaskImages)) {
+		fmt.Fprintf(&cfg, "  withName: '%s' { container = '%s' }\n", name, s.TaskImages[name].Image)
+	}
+	cfg.WriteString("}\n")
+	return []byte(cfg.String())
+}
+
+type containerFact struct {
+	Workdir, Image, ID, ImageID, ExpectedID string
+	Exit                                    int
+}
+
+// The head can exit before its last container. Keep the SQL lease and retry
+// on any uncertainty. No socket or controller FD is passed into a task.
+func (d *Local) finishTasks(ctx context.Context, h Handle, r Reconciliation) (Reconciliation, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	label := h.containerName()
+	ids, err := docker(ctx, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label=helixweave.task="+label)
+	if err != nil {
+		return r, err
+	}
+	var facts []containerFact
+	resolved := map[string]string{}
+	for _, id := range strings.Fields(ids) {
+		if !SHA.MatchString(id) || len(facts) >= 4096 {
+			return r, ErrUnknown
+		}
+		info, err := docker(ctx, "inspect", "--type", "container", "--format", `{{index .Config.Labels "helixweave.task"}}{{"\t"}}{{.State.Status}}{{"\t"}}{{.State.ExitCode}}{{"\t"}}{{.Config.Image}}{{"\t"}}{{.Config.WorkingDir}}{{"\t"}}{{.Image}}`, id)
+		fields := strings.Split(info, "\t")
+		if err != nil || len(fields) != 6 || fields[0] != label {
+			return r, ErrUnknown
+		}
+		if fields[1] != "exited" {
+			_ = stopContainer(ctx, id)
+			return r, ErrUnknown
+		}
+		code, err := strconv.Atoi(fields[2])
+		if err != nil || code < 0 {
+			return r, ErrUnknown
+		}
+		ref := fields[3]
+		if _, ok := resolved[ref]; !ok && imageID.MatchString(ref) {
+			resolved[ref], _ = docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+		}
+		facts = append(facts, containerFact{Workdir: fields[4], Image: ref, ID: id, Exit: code, ImageID: fields[5], ExpectedID: resolved[ref]})
+	}
+	r.Drained, r.InventoryComplete, r.ObservedAt = true, true, time.Now().UTC()
+	r.Containers = facts
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return r, err
+	}
+	if err = d.DB.Write(area(h)+"/exit", bytes.NewReader(raw), true); err != nil {
+		return r, err
+	}
+	for _, f := range facts {
+		removeContainer(f.ID)
+	}
+	return r, nil
+}

@@ -82,18 +82,22 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 		return call, e
 	}
 	call.Receipt = pack.Digest(receipt)
-	var trace []pack.EvidenceSource
+	var trace map[string]TraceOutput
 	if i.Engine == "nextflow" {
-		trace, e = d.Trace(i, outputs)
-		if e != nil {
-			return call, e
+		report, err := d.report(i.Run, i.Attempt)
+		if err != nil || report.Intent != i || report.Receipt != call.Receipt {
+			return call, ErrUnknown
+		}
+		trace = report.Sources()
+		if len(trace) != len(outputs) {
+			return call, fs.ErrInvalid
 		}
 	}
 	base := "runs/" + i.Run
 	frozen := base + "/frozen/" + i.Attempt + "/" + generation + "/results"
 	seen := map[string]bool{}
 	ids := map[string]bool{}
-	for n, item := range outputs {
+	for _, item := range outputs {
 		proof := item.Evidence
 		if !pack.ValidArtifactID(proof.ID) || ids[proof.ID] || !pack.ReferencePath(proof.Path) || seen[proof.Path] || !a.Matches(proof.Role, proof.Path, proof.PathOwner()) {
 			return call, fs.ErrInvalid
@@ -112,10 +116,11 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 			}
 			src = base + "/attempts/" + i.Attempt + "/stdout"
 		case "nextflow":
-			if item.Member != proof.Path && item.Member != path.Base(proof.Path) {
-				return call, errors.New("trace member differs from declared output")
+			bound, ok := trace[proof.Path]
+			if !ok || bound.Evidence.Role != proof.Role || bound.TaskID != item.TaskID || bound.Process != item.Process || bound.Tag != item.Tag || bound.Member != item.Member {
+				return call, fs.ErrInvalid
 			}
-			src = base + "/cache/work/" + trace[n].Path
+			src = bound.Member
 		case "snakemake":
 			src = base + "/cache/launch/" + proof.Path
 		}
@@ -126,7 +131,7 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 		if e = d.snapshot(src, dst, &proof); e != nil {
 			return call, e
 		}
-		if trace != nil && (trace[n].SHA != proof.SHA || trace[n].Size != proof.Size) {
+		if trace != nil && (trace[proof.Path].Evidence.SHA != proof.SHA || trace[proof.Path].Evidence.Size != proof.Size) {
 			return call, errors.New("trace source changed")
 		}
 		call.Sources = append(call.Sources, proof)

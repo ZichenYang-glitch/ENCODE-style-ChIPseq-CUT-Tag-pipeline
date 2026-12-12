@@ -1,0 +1,316 @@
+package runner
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+const session = "10b1aeb9-1a4a-4dec-b9e6-ce1a87d40006"
+
+func traceOK(t *testing.T, e error) {
+	t.Helper()
+	if e != nil {
+		t.Fatal(e)
+	}
+}
+
+func putTrace(t *testing.T, root *safefs.Root, name string, bytesOrValue any) {
+	t.Helper()
+	var data []byte
+	switch v := bytesOrValue.(type) {
+	case string:
+		data = []byte(v)
+	case []byte:
+		data = v
+	default:
+		var e error
+		data, e = json.Marshal(v)
+		traceOK(t, e)
+	}
+	traceOK(t, root.EnsureDir(filepath.Dir(name)))
+	traceOK(t, root.Write(name, bytes.NewReader(data), true))
+}
+
+func traceInputs(t *testing.T, d *Local) map[string][]byte {
+	t.Helper()
+	dir := t.TempDir()
+	d.Site.Runtime, d.Site.Entry = "apptainer", filepath.Join(dir, "main.nf")
+	traceOK(t, os.WriteFile(d.Site.Entry, []byte("engine"), 0600))
+	d.Site.Program = d.Site.Entry
+	ref := TaskImage{Image: filepath.Join(dir, "approved.sif"), SHA256: pack.Digest([]byte("fixture"))}
+	traceOK(t, os.WriteFile(ref.Image, []byte("fixture"), 0600))
+	d.Site.TaskImages = map[string]TaskImage{"COUNT": ref}
+	site, e := json.Marshal(d.Site)
+	traceOK(t, e)
+	p := TracePlan{Launcher: pack.Digest([]byte("engine")), Entry: pack.Digest([]byte("engine")), Site: pack.Digest(site), Rules: []TraceRule{{"COUNT", "s000001", "item", "s000001.txt", "sample", "S", "one"}}}
+	putTrace(t, d.DB, "locks/run/trace-plan.json", p)
+	return map[string][]byte{"params.json": []byte("{}"), "samples.tsv": []byte("sample\ns000001\n")}
+}
+
+func traceFixture(t *testing.T, d *Local, i LaunchIntent, root string, code int, status string, edit func([]string)) Reconciliation {
+	t.Helper()
+	hash := "aa" + strings.Repeat("3", 30)
+	base := "runs/run/cache/work/aa/" + hash[2:]
+	if i.Parent == "" {
+		putTrace(t, d.Work, base+"/s000001.txt", "task result")
+		putTrace(t, d.Work, base+"/.exitcode", "0")
+		putTrace(t, d.Work, "runs/run/cache/out/s000001.txt", "stale")
+	}
+	meta := "runs/run/cache/nfmeta/"
+	history := ""
+	for n := int64(1); n <= i.Number; n++ {
+		prior := i
+		prior.Number = n
+		history += "date\t1s\t" + runName(prior) + "\tERR\t-\t" + session + "\tcmd\n"
+	}
+	putTrace(t, d.Work, meta+"history", history)
+	traceOK(t, d.Work.EnsureDir(meta+"cache/"+session+"/db"))
+	index, _ := hex.DecodeString(hash + "00")
+	if status == "CACHED" {
+		index[16] = 1
+	}
+	putTrace(t, d.Work, meta+"cache/"+session+"/index."+runName(i), index)
+	row := []string{"1", "aa/333333", "100", "COUNT", "s000001", "COUNT (s000001)", status, "0", "100", "110", "121", "21", "8", "12.5", "1000", "1000", "0", "0", "0", "0", d.Site.TaskImages["COUNT"].Image, "1", filepath.Join(root, base)}
+	if edit != nil {
+		edit(row)
+	}
+	b := strings.ReplaceAll(traceFields, ",", "\t") + "\n" + strings.Join(row, "\t") + "\n"
+	putTrace(t, d.Work, "runs/run/attempts/"+i.Attempt+"/trace.tsv", b)
+	h := handle(i)
+	r := Reconciliation{Observation: Observation{Exit: &code, Status: "exited", Session: session}, Scope: i.CleanupScope, Drained: true, InventoryComplete: true, TraceSHA: pack.Digest([]byte(b)), IndexSHA: pack.Digest(index)}
+	putTrace(t, d.DB, area(h)+"/permit", h)
+	putTrace(t, d.DB, area(h)+"/exit", r)
+	return r
+}
+
+func traceSetup(t *testing.T) (*Local, LaunchIntent, string) {
+	t.Helper()
+	d, i, root := setup(t, "nextflow", "apptainer")
+	traceOK(t, d.Materialize(i, traceInputs(t, d)))
+	traceOK(t, d.stagePlan(i))
+	return d, i, root
+}
+
+func TestTraceIdentifiesThisAttemptsTaskBytes(t *testing.T) {
+	d, i, root := traceSetup(t)
+	r := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
+	traceOK(t, d.checkpoint(i, r))
+	v, e := d.Trace(i)
+	traceOK(t, e)
+	out := v.Sources()["s000001.txt"]
+	if len(v.Tasks) != 1 || out.Tag != "s000001" || out.Evidence.SHA != pack.Digest([]byte("task result")) || v.Tasks[0].Sample != "S" || v.Tasks[0].Origin != i.Attempt {
+		t.Fatal(v)
+	}
+	traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) { row[4] = "X" })
+	if _, e = d.Trace(i); e == nil {
+		t.Fatal("wrong sample accepted")
+	}
+	i.Mode = "scheduler-native"
+	if _, e = d.Launch(t.Context(), i); e == nil {
+		t.Fatal("remote launch accepted")
+	}
+}
+
+func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
+	for name, field := range map[string]int{"empty-id": 0, "short-hash": 1, "missing-native": 2, "wrong-process": 3, "wrong-owner": 4, "empty-name": 5, "bad-status": 6, "nonzero": 7, "bad-start": 9, "bad-duration": 11, "bad-cpu": 13, "bad-memory": 14, "missing-resource": 19, "image-drift": 20, "bad-attempt": 21, "wrong-dir": 22} {
+		t.Run(name, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			r := traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) {
+				row[field] = ""
+				switch field {
+				case 1:
+					row[field] = "aa/33333"
+				case 3:
+					row[field] = "OTHER"
+				case 4:
+					row[field] = "s000002"
+				case 7:
+					row[field] = "42"
+				case 9, 11:
+					row[field] = "122"
+				case 13:
+					row[field] = "NaN"
+				case 14:
+					row[field] = "-1"
+				case 20:
+					row[field] = "/other.sif"
+				case 22:
+					row[field] = filepath.Join(root, "aa", strings.Repeat("3", 30))
+				}
+			})
+			if d.checkpoint(i, r) == nil {
+				t.Fatal("invalid evidence accepted")
+			}
+		})
+	}
+	for _, mode := range []string{"cold-hit", "no-workdir", "missing-column", "duplicate", "missing-line", "index-suffix", "cache-flag", "no-output", "raw-drift", "history", "plan", "foreign-task", "link", "truncated", "no-exit", "sif-drift", "entry-drift"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			status := "COMPLETED"
+			if mode == "cold-hit" {
+				status = "CACHED"
+			}
+			r := traceFixture(t, d, i, root, 0, status, nil)
+			raw, index, err := d.traceBytes(i, r.Session)
+			traceOK(t, err)
+			s := string(raw)
+			src := filepath.Join(root, "runs/run/cache/work/aa", strings.Repeat("3", 30), "s000001.txt")
+			switch mode {
+			case "no-workdir":
+				s = strings.Replace(s, "workdir", "w", 1)
+			case "missing-column":
+				s = strings.Replace(s, "peak_rss", "rss", 1)
+			case "duplicate":
+				s += s[strings.Index(s, "\n")+1:]
+			case "missing-line":
+				s = s[:strings.Index(s, "\n")+1]
+			case "index-suffix":
+				index[15]++
+			case "cache-flag":
+				index[16] = 1
+			case "no-output":
+				traceOK(t, os.Remove(src))
+			case "link":
+				traceOK(t, os.Remove(src))
+				traceOK(t, os.Symlink(filepath.Join(root, "runs/run/cache/out/s000001.txt"), src))
+			case "history":
+				putTrace(t, d.Work, "runs/run/cache/nfmeta/history", "")
+			case "plan":
+				putTrace(t, d.Work, "runs/run/cache/launch/plan/params.json", "{}")
+			case "foreign-task":
+				s = strings.Replace(s, "\ts000001\t", "\ts000002\t", 1)
+			case "truncated":
+				s = strings.TrimSuffix(s, "\n")
+			case "sif-drift":
+				traceOK(t, os.WriteFile(d.Site.TaskImages["COUNT"].Image, []byte("substitute"), 0600))
+			case "entry-drift":
+				traceOK(t, os.WriteFile(d.Site.Entry, []byte("substitute"), 0600))
+			case "no-exit":
+				traceOK(t, os.Remove(filepath.Join(filepath.Dir(src), ".exitcode")))
+			}
+			r.TraceSHA, r.IndexSHA = pack.Digest([]byte(s)), pack.Digest(index)
+			if mode == "raw-drift" {
+				s = strings.Replace(s, "12.5", "12.6", 1)
+			}
+			putTrace(t, d.Work, "runs/run/attempts/a1/trace.tsv", s)
+			putTrace(t, d.Work, "runs/run/cache/nfmeta/cache/"+session+"/index."+runName(i), index)
+			if d.checkpoint(i, r) == nil {
+				t.Fatal("corrupt evidence accepted")
+			}
+		})
+	}
+}
+
+func TestTraceResumeRequiresExactPriorSuccess(t *testing.T) {
+	for _, mode := range []string{"matched", "different-task-id", "recomputed", "other-session", "stale-trace", "substitution", "input-drift", "foreign-cache", "lost-prior", "image-drift"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			p := traceFixture(t, d, i, root, 42, "COMPLETED", nil)
+			traceOK(t, d.checkpoint(i, p))
+			i.Parent, i.Attempt, i.Session, i.Number, i.Epoch = i.Attempt, "a2", session, 2, 2
+			status := "CACHED"
+			if mode == "recomputed" {
+				status = "COMPLETED"
+			}
+			r := traceFixture(t, d, i, root, 0, status, func(row []string) {
+				if mode == "different-task-id" {
+					row[0] = "5"
+				}
+			})
+			switch mode {
+			case "other-session":
+				i.Session = "12345678-1234-4321-abcd-123456789abc"
+			case "stale-trace":
+				putTrace(t, d.Work, "runs/run/attempts/a2/trace.tsv", "stale")
+			case "substitution":
+				putTrace(t, d.Work, "runs/run/cache/work/aa/"+strings.Repeat("3", 30)+"/s000001.txt", "fake result")
+				if _, err := d.parent(i, true); err == nil {
+					t.Fatal("changed source admitted before resume")
+				}
+			case "input-drift":
+				putTrace(t, d.Work, "runs/run/cache/config/samples.tsv", "different")
+			case "foreign-cache":
+				i.Envelope = strings.Repeat("c", 64)
+			case "lost-prior":
+				putTrace(t, d.Work, "runs/run/attempts/a1/trace.tsv", "")
+			case "image-drift":
+				delete(d.Site.TaskImages, "COUNT")
+			}
+			err := d.checkpoint(i, r)
+			if mode == "matched" || mode == "different-task-id" {
+				traceOK(t, err)
+				v, e := d.Trace(i)
+				traceOK(t, e)
+				if v.Tasks[0].Origin != "a1" || len(v.Reused) != 1 || v.ParentSHA != p.TraceSHA {
+					t.Fatal(v)
+				}
+			} else if err == nil {
+				t.Fatal("false cache hit accepted")
+			}
+		})
+	}
+}
+
+func TestTraceDockerInventory(t *testing.T) {
+	d, i, root := traceSetup(t)
+	ref := TaskImage{SHA256: strings.Repeat("1", 64)}
+	ref.Image = "local/count@sha256:" + ref.SHA256
+	d.Site.Runtime, d.Site.TaskImages["COUNT"] = "docker", ref
+	r := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
+	config := "sha256:" + strings.Repeat("2", 64)
+	f := containerFact{Workdir: filepath.Join(root, "runs/run/cache/work/aa", strings.Repeat("3", 30)), Image: ref.Image, ID: strings.Repeat("3", 64), ImageID: config, ExpectedID: config}
+	r.Containers = []containerFact{f}
+	_, e := d.taskRows(i, r)
+	traceOK(t, e)
+	for _, mode := range []string{"missing", "extra", "workdir", "digest", "config", "exit"} {
+		t.Run(mode, func(t *testing.T) {
+			bad := f
+			switch mode {
+			case "workdir":
+				bad.Workdir += "/elsewhere"
+			case "digest":
+				bad.Image = "other@sha256:" + ref.SHA256
+			case "config":
+				bad.ImageID = "sha256:" + strings.Repeat("9", 64)
+			case "exit":
+				bad.Exit = 42
+			}
+			r.Containers = []containerFact{bad}
+			if mode == "missing" {
+				r.Containers = nil
+			}
+			if mode == "extra" {
+				r.Containers = append(r.Containers, f)
+			}
+			if _, e := d.taskRows(i, r); e == nil {
+				t.Fatal("accepted wrong container inventory")
+			}
+		})
+	}
+}
+
+func TestTraceSiteClosure(t *testing.T) {
+	d, i, _ := traceSetup(t)
+	want := map[string]bool{"COUNT": true}
+	traceOK(t, d.Site.CheckImages(t.Context(), want))
+	if d.Site.CheckImages(t.Context(), map[string]bool{"OTHER": true}) == nil || d.Site.CheckImages(t.Context(), map[string]bool{"COUNT": true, "OTHER": true}) == nil {
+		t.Fatal("accepted incomplete deployment")
+	}
+	raw, e := pack.Read(d.DB, "locks/run/trace-plan.json", 1<<20)
+	traceOK(t, e)
+	traceOK(t, d.CheckLaunch(i.Run, pack.Digest(raw)))
+	other := d.Site.TaskImages["COUNT"]
+	other.SHA256 = strings.Repeat("3", 64)
+	d.Site.TaskImages["COUNT"] = other
+	if d.Site.CheckImages(t.Context(), want) == nil || d.CheckLaunch(i.Run, pack.Digest(raw)) == nil {
+		t.Fatal("accepted drifted site")
+	}
+}

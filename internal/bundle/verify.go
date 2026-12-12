@@ -39,6 +39,9 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 }
 
 type header struct {
+	Pack struct {
+		Lock string `json:"lock_sha256"`
+	} `json:"pack"`
 	Kind       string          `json:"kind"`
 	Version    string          `json:"schema_version"`
 	Run        string          `json:"run_id"`
@@ -267,6 +270,16 @@ func missing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 // never during standalone verification.
 func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, docs map[string][]byte, pruned map[string]bool) bool {
 	var lock struct {
+		Execution struct {
+			Session json.RawMessage `json:"engine_session_sha256"`
+			Cache   struct {
+				Trace json.RawMessage `json:"parent_trace_sha256"`
+				Keys  json.RawMessage `json:"reused_task_sha256"`
+			} `json:"cache"`
+		} `json:"execution"`
+		Trace      json.RawMessage `json:"trace"`
+		Pack       json.RawMessage `json:"pack_lock_sha256"`
+		Version    json.RawMessage `json:"schema_version"`
 		Run        string          `json:"run_id"`
 		Attempt    string          `json:"attempt_id"`
 		Generation string          `json:"generation"`
@@ -282,6 +295,10 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	raw := docs["result-contract.json"]
 	var d dictionary
 	if !d.decode(raw) || json.Unmarshal(docs["lock.json"], &lock) != nil {
+		return false
+	}
+	if d.Version != "1.4" && (lock.Trace != nil || lock.Pack != nil || string(lock.Version) == "2" ||
+		lock.Execution.Session != nil || lock.Execution.Cache.Trace != nil || lock.Execution.Cache.Keys != nil) {
 		return false
 	}
 	var s samples
@@ -309,6 +326,9 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 		Metrics []Measurement `json:"metrics"`
 	}
 	if !decodeDocument(docs["artifacts.json"], &cat) || !decodeDocument(docs["qc.json"], &qc) {
+		return false
+	}
+	if d.Version == "1.4" && !d.verifyTrace(docs["lock.json"], h, plan, cat.Artifacts) {
 		return false
 	}
 	if d.named() && !verifyProofs(lock.Evidence, h, plan, cat.Artifacts) {

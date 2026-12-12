@@ -314,6 +314,8 @@ func (s Service) Reconcile(ctx context.Context, id string) error {
 				phase := "failed"
 				if a.Intent.Engine == "snakemake" || a.Intent.Engine == "nextflow" && proof.Session != "" {
 					phase = "retryable"
+				} else if a.Intent.Engine == "nextflow" && proof.Exit != nil {
+					r.Attempt.Failure = "trace"
 				}
 				outcome := "failed"
 				if proof.Exit == nil {
@@ -343,7 +345,7 @@ func (s Service) Verification(ctx context.Context, i runner.LaunchIntent, rev in
 			return ErrConflict
 		}
 		switch {
-		case r.Phase == "verifying" && (phase == "extract" || phase == "qc" || phase == "freeze"):
+		case r.Phase == "verifying" && (phase == "trace" || phase == "extract" || phase == "qc" || phase == "freeze"):
 			r.Phase = "verification_failed"
 			r.Attempt.Failure = phase
 		case r.Phase == "verification_failed" && phase == "retry":
