@@ -2,8 +2,11 @@ package pack
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
@@ -43,6 +46,41 @@ func SampleIDs(inputs any) []string {
 	return ids
 }
 
+// The display label never becomes a disk component. A technical lane reuses
+// the first token issued to the same confirmed sample.
+var displayName = regexp.MustCompile(`^[A-Za-z0-9_. -]{1,255}$`)
+
+func (a *AST) validSample(id string) bool {
+	if !a.FileOutputs() {
+		return ident.MatchString(id)
+	}
+	return displayName.MatchString(id) && strings.TrimSpace(id) != "" && id != "." && id != ".."
+}
+
+func (a *AST) tokens(rows []any) (map[string]string, []object) {
+	tokens := map[string]string{}
+	var owners []object
+	if a.FileOutputs() {
+		for _, v := range rows {
+			r := asObject(v)
+			id, _ := sampleOwner(r).(string)
+			if tokens[id] == "" {
+				tokens[id] = fmt.Sprintf("s%06d", len(tokens)+1)
+				owners = append(owners, object{"sample_id": id, "execution_token": tokens[id], "experiment_id": r["experiment_id"], "reference_id": r["reference_id"]})
+			}
+		}
+	}
+	return tokens, owners
+}
+
+func (a *AST) SampleDocument(inputs any) ([]byte, error) {
+	doc := object{"samples": SampleIDs(inputs)}
+	if _, owners := a.tokens(asArray(asObject(inputs)["samples"])); owners != nil {
+		doc["owners"] = owners
+	}
+	return json.Marshal(doc)
+}
+
 func (a *AST) ValidateInputs(v any) error {
 	if e := validate(a.workbench, v); e != nil {
 		return e
@@ -52,9 +90,19 @@ func (a *AST) ValidateInputs(v any) error {
 	lanes := map[[3]string]bool{}
 	for _, raw := range asArray(asObject(v)["samples"]) {
 		row := asObject(raw)
+		if a.FileOutputs() {
+			if sampleOwner(row) == nil || row["sample"] != nil && row["sample_id"] != nil {
+				return errors.New("ambiguous sample column")
+			}
+			if v, exists := row["experiment_id"]; exists {
+				if id, ok := v.(string); !ok || !ident.MatchString(id) {
+					return errors.New("invalid experiment identity")
+				}
+			}
+		}
 		if owner := sampleOwner(row); owner != nil {
 			sample, ok := owner.(string)
-			if !ok || !ident.MatchString(sample) {
+			if !ok || !a.validSample(sample) {
 				return errors.New("invalid sample identity")
 			}
 			lib, _ := row["library_id"].(string)
@@ -68,7 +116,7 @@ func (a *AST) ValidateInputs(v any) error {
 				if lib == "" || lane == "" || old["library_id"] == nil || old["lane_id"] == nil || old["library_id"] == "" || old["lane_id"] == "" {
 					return errors.New("ambiguous sample identity")
 				}
-				for _, field := range []string{"assay", "experiment_id", "role", "control_sample_id", "biological_replicate", "layout", "strandedness", "condition", "group", "reference"} {
+				for _, field := range []string{"assay", "experiment_id", "role", "control_sample_id", "biological_replicate", "layout", "strandedness", "condition", "group", "reference", "reference_id"} {
 					if !EqualJSON(row[field], old[field]) {
 						return errors.New("sample identity conflict")
 					}

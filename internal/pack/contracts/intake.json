@@ -342,7 +342,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                "pattern": "^[A-Za-z0-9_. -]{1,255}$"
               },
               {
                 "type": "null"
@@ -434,7 +434,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                "pattern": "^[A-Za-z0-9_. -]{1,255}$"
               },
               {
                 "type": "null"

@@ -89,6 +89,14 @@ hooks: {}
 
 格式 reader 与 QC 读表器分开。G2 按需登记 `json/text/bed/narrow_peak/broad_peak/bedpe/bam/bigwig/salmon_quant/matrix/nextflow_trace` 等固定读法，只有无需列的格式可用 `columns: []`。PDF、HTML、ZIP 和日志最多做有界类型与大小检查。重型核验见第 4 节。QC 仍按 `tsv/multiqc`、selector 和词典列取值，不执行表达式。
 
+### S1b 的可执行子集
+
+- 默认 custom 保留单份 stdout 和 1.1 词典。显式声明 `engine.output_mode: files` 的 custom 使用 1.2 词典，按已确认顺序给去重样本分配 `s000001` 起的 token，写入引擎样本列。工作台和 QC 保留原 ID。仅在该模式下允许第 2 节约定的含空格 ID。实验使用确认的 `experiment_id`。控制端按词典展开唯一静态路线的 `one` 成员，样本和实验占位符分别取 token 和实验 ID。每个 Run 最多 4096 件，路径最多 32 段。没有锚点也须核齐成员。动态 glob 和条件路线另行准入。
+- 仅命名输出模式从本次 custom 独占创建的 `cache/launch/<attempt>/results/` 逐件收取，不扫描其他目录。该驱动禁止 resume。运行级 ID 为 role，样本或实验级为 `role.token` 或 `role.experiment_id`，非法或冲突即拒绝。完整 conformance 的 `engine.outputs` 为同序的 `{output,role,artifact_id,golden}` 数组，隔离夹具只导出 16 MiB 内且最多 256 件的小型结果集合。大文件压力测试经真实 runner 入口执行。
+- `reader: bytes` 仅限 `application/octet-stream`、identity、空列。只证明字节完整性，不提供格式或科学资格，禁止用作 QC 表。宿主内置校验器 `helixweave-sha256` v1 随流计算，身份为运行中二进制的 SHA-256。控制面在首次 Hook 前独占记录本 Attempt 的整组证明摘要，重验必须一致。1.2 的 `lock.json` 保存本次排空回执摘要、校验器摘要、冻结计划摘要和逐件脱敏证明。离线核对证明与原件、词典、计划及代身份的一致性。证明不代替外部可信根。
+- 共享 TSV 的 run 角色用 `owner_evidence_role` 指定同格式、同列顺序的逐 owner 独立 TSV 角色。独立表的路径在启动前冻结，每件恰有一行。汇总表的所有度量须共用一个 selector、scope 和字符串 owner 列。每行按 token 或实验 ID 找到唯一 owner，再与其独立表逐列核对。此对照只验证归属，度量仍只从汇总表取值，保留该表唯一的来源 ID。禁止合并多来源度量。真实 PET 等格式的独立校验程序另行登记。
+- `samples.json` 在 1.2 保存有序样本与去重的 owners。按该文件和锁定词典重建 Hook 的 `plan`，交叉核对路径、角色、范围、owner 及 ID。只有声明的 TSV 可进入 Hook 临时只读视图。证明经请求传输，受同一请求上限和合计预算限制。大原件始终只传描述符及证明。
+
 **参数所有权。** 编译器检查 `expose`、`locked_params`、`reference.bind_params` 三组互斥、目标键确实存在。表单、CLI、导入、确认运行和 Hook 返回的计划均走同一检查。用户只可提交投影内的有型字段；runner 独占样本表、输出/缓存目录、profile、配置、resume、执行器、插件和容器。全局封锁 `input`、`outdir`、`-profile`、`-c/-C`、`workDir`、`resume`、`custom_config_base`、`publish_dir_mode`、`extra_*_args`、`executor`、`plugins` 及驱动等价拼写（包括前导横杠、大小写和连字符/下划线别名）。保留键连 locked_params 也不可占用。未知嵌套键、重复/别名歧义、用户路径占参考槽、参数串透传均拒绝；返回 `UPSTREAM_PARAMETER_CONFLICT` 和字段路径。填入平台接管值、从受控绑定解析路径后，再按原生方言验证完整引擎输入。调用一律为固定 argv 和数据文件。
 
 检查递归覆盖对象、数组元素和引用展开后的属性。ENCODE 使用封闭的原生投影，连同 `tool_parameters` 下的 `extra_args`、`extra_*_args` 一并封锁任意参数串。拒绝外部 `control_bam`。`bowtie2_index` 只从样本获准的参考槽派生。后两者均不得出现在 `expose_columns`。例如 `column_map` 可把 `experiment_id`、`control_sample_id` 分别映到 `experiment`、`control_sample`，不改变其确认身份。
@@ -170,7 +178,7 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 
 **公开验证词典。** 编译器把本包公开结果规则生成到 `result-contract.json`，对 RFC 8785 原字节计算 SHA-256 并写入 Pack 准入锁。封存者按准入锁核对该文件后原样复制到代根，把字节数和摘要同时写入 `bundle.documents["result-contract.json"]` 与 manifest 的同路径成员。该摘要与工作台 schema 的 `contract_sha256` 各自绑定一个文件。
 
-G2 提议用公开词典的 `schema_version: "1.1"` 区分扩展记录，`bundle.json` 仍为 BundleHandoff 1.0。核实 manifest 和词典摘要后按词典版本选用一组读法。原词典 1.0 仍为封闭的 `{schema_version,roles,formats,metrics}`，每个 role 只含 `format_profile,scope,cardinality`。新词典的 `roles[role]` 为 `{format_profile,scope,cardinality,artifact_role}`，未分类时 `artifact_role` 为 null，`formats` 和 `metrics` 沿用第 1 节的公开定义，另投影 `handoffs` 的具体角色要求和 `tracks` 的来源、格式、转换器。保留所有公开可选项。私有源先转为独立的公开脱敏证据，公开指标只引用该证据的角色、表和列。编译时核引用闭包，词典中不含 Hook 或私有路径。
+1.1 公开词典区分扩展记录，1.2 在其上增加必填的 `required_anchors`、各角色的 `glob` 及共享表使用的 `owner_evidence_role`，`bundle.json` 仍为 BundleHandoff 1.0。核实 manifest 和词典摘要后按词典版本选用一组读法。原词典 1.0 仍为封闭的 `{schema_version,roles,formats,metrics}`，每个 role 只含 `format_profile,scope,cardinality`。新词典的 `roles[role]` 为 `{format_profile,scope,cardinality,artifact_role}`，未分类时 `artifact_role` 为 null，`formats` 和 `metrics` 沿用第 1 节的公开定义，另投影 `handoffs` 的具体角色要求和 `tracks` 的来源、格式、转换器。保留所有公开可选项。私有源先转为独立的公开脱敏证据，公开指标只引用该证据的角色、表和列。编译时核引用闭包，词典中不含 Hook 或私有路径。
 
 **角色、交接与回收。**
 

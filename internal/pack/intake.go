@@ -193,7 +193,7 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 	files := map[identity]string{}
 	for _, row := range d.Rows {
 		sample := str(row.Sample)
-		if sample == "" || row.Library == nil || row.Lane == nil || row.Assay == nil || row.Layout == nil || row.R1 == nil || (*row.Layout == "PE") != (row.R2 != nil) {
+		if !a.validSample(sample) || row.Library == nil || row.Lane == nil || row.Assay == nil || row.Layout == nil || row.R1 == nil || (*row.Layout == "PE") != (row.R2 != nil) {
 			return fmt.Errorf("incomplete sample at %s", row.ID)
 		}
 		lane := [3]string{sample, *row.Library, *row.Lane}

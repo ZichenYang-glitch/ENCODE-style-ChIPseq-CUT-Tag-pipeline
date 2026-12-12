@@ -18,10 +18,18 @@ func (a *AST) renderRows(rows []any) ([]byte, error) {
 		return nil, e
 	}
 	native := make([]any, 0, len(rows))
+	tokens, _ := a.tokens(rows)
 	for _, v := range rows {
 		r := maps.Clone(asObject(v))
 		if r["fastq_2"] == "" {
 			delete(r, "fastq_2")
+		}
+		if a.FileOutputs() {
+			for _, key := range []string{"sample", "sample_id", "control_sample_id"} {
+				if id, ok := r[key].(string); ok && id != "" {
+					r[key] = tokens[id]
+				}
+			}
 		}
 		native = append(native, r)
 		if a.row.Items2020 == nil && a.row.Items == nil {

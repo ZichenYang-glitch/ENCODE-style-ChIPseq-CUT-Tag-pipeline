@@ -1,6 +1,7 @@
 package pack
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math/big"
@@ -15,7 +16,10 @@ type EvidenceSource struct {
 	SHA        string `json:"sha256"`
 	Sample     string `json:"-"`
 	Experiment string `json:"-"`
+	Token      string `json:"-"`
 }
+
+func (s EvidenceSource) PathOwner() string { return cmp.Or(s.Token, s.Sample, s.Experiment) }
 
 // DefaultSource binds an engine anchor to its declared run role. A role
 // outside the ArtifactID grammar needs an explicit site binding.
@@ -60,7 +64,9 @@ func (a *AST) CheckEvidence(verb string, sources []EvidenceSource, o map[string]
 		}
 		sample, _ := r["sample_id"].(string)
 		exp, _ := r["experiment_id"].(string)
-		if (m.Scope == "sample") != (sample != "") || (m.Scope == "experiment") != (exp != "") || sample != "" && sample != s.Sample || exp != "" && exp != s.Experiment {
+		role, _ := a.Rule(s.Role)
+		if (m.Scope == "sample") != (sample != "") || (m.Scope == "experiment") != (exp != "") ||
+			role.Witness == "" && (sample != s.Sample || exp != s.Experiment) {
 			return errors.New("metric scope conflict")
 		}
 		key := [3]string{r["name"].(string), sample, exp}
@@ -83,12 +89,15 @@ func (a *AST) Extract(sources []EvidenceSource) (object, error) {
 	artifacts := make([]any, 0, len(sources))
 	paths := map[string]bool{}
 	for _, s := range sources {
-		if !ValidArtifactID(s.ID) || paths[s.Path] || !a.Matches(s.Role, s.Path, s.Sample) {
+		if !ValidArtifactID(s.ID) || paths[s.Path] || !a.Matches(s.Role, s.Path, s.PathOwner()) {
 			return nil, errors.New("invalid output claim")
 		}
-		for _, r := range a.decl.Outputs.Artifacts {
-			if r.Role != s.Role && a.Matches(r.Role, s.Path, s.Sample) {
-				return nil, errors.New("ambiguous output")
+		// Named outputs already have one exact path per plan member.
+		if !a.FileOutputs() {
+			for _, r := range a.decl.Outputs.Artifacts {
+				if r.Role != s.Role && a.Matches(r.Role, s.Path, s.PathOwner()) {
+					return nil, errors.New("ambiguous output")
+				}
 			}
 		}
 		paths[s.Path] = true

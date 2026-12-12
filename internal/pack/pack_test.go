@@ -103,6 +103,16 @@ func TestIntakeAdmission(t *testing.T) {
 		}
 	}
 	check(2, true)
+	d.Rows[0].Sample = ref("S 1 ")
+	check(2, false)
+	a.decl.Engine.OutputMode = "files"
+	check(2, true)
+	for _, bad := range []string{"   ", ".", "..", "A/B", "A\tB", strings.Repeat("a", 256)} {
+		d.Rows[0].Sample = ref(bad)
+		check(2, false)
+	}
+	a.decl.Engine.OutputMode = ""
+	d.Rows[0] = row
 	check(1, false)
 	d.Rows[0].Layout = ref("PE")
 	check(2, false)
@@ -297,6 +307,38 @@ func TestEqualJSONNativeNumbers(t *testing.T) {
 	} {
 		if EqualJSON(tc.native, tc.wire) != tc.equal || EqualJSON(tc.wire, tc.native) != tc.equal {
 			t.Errorf("%T(%v) vs %s: want equal=%v", tc.native, tc.native, tc.wire, tc.equal)
+		}
+	}
+}
+
+func TestNamedOutputAdmission(t *testing.T) {
+	dir, root := fixture(t)
+	b, err := os.ReadFile(filepath.Join(dir, "workflow.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl := strings.Replace(string(b), "driver: custom", "driver: custom\n  output_mode: files", 1)
+	put(t, dir, "workflow.yaml", []byte(decl))
+	a, err := Compile(root)
+	if err != nil || !a.FileOutputs() {
+		t.Fatal(err)
+	}
+	tokens, owners := a.tokens([]any{
+		object{"sample": "A B "}, object{"sample": "A B"}, object{"sample": "A B "},
+	})
+	if len(owners) != 2 || tokens["A B "] != "s000001" || tokens["A B"] != "s000002" {
+		t.Fatal(tokens, owners)
+	}
+	for _, edit := range [][2]string{
+		{"driver: custom", "driver: nextflow"},
+		{"glob: counts.tsv", "glob: '*.tsv'"},
+		{"glob: counts.tsv", "glob: 'stats/{sample}.tsv'"},
+		{"cardinality: one", "cardinality: optional"},
+		{"scope: run", "scope: run, owner_evidence_role: counts"},
+	} {
+		put(t, dir, "workflow.yaml", []byte(strings.Replace(decl, edit[0], edit[1], 1)))
+		if _, err := Compile(root); err == nil {
+			t.Fatal("accepted", edit)
 		}
 	}
 }
