@@ -302,6 +302,9 @@ func (p OutputPlan) Select(names []string) ([]Member, error) {
 		return nil, ErrInventory
 	}
 	paths, ids := map[string]bool{}, map[string]bool{}
+	// Count the expanded rule (including scope and owner) before deriving
+	// the file ID. A many member's ID can spell another role's name.
+	hits := map[pattern]int{}
 	members := make([]Member, 0, len(names))
 	for _, name := range names {
 		if paths[name] || len(name) > 4095 || !validOriginal(name) || strings.ContainsAny(name, "*[]{}$") || strings.Count(name, "/") >= 32 {
@@ -309,6 +312,10 @@ func (p OutputPlan) Select(names []string) ([]Member, error) {
 		}
 		entry, ok := p.match(name)
 		if !ok {
+			return nil, ErrInventory
+		}
+		hits[entry]++
+		if entry.cardinality != "many" && hits[entry] > 1 {
 			return nil, ErrInventory
 		}
 		m := entry.Member
@@ -328,7 +335,7 @@ func (p OutputPlan) Select(names []string) ([]Member, error) {
 		}
 	}
 	for _, g := range p.globs {
-		if g.cardinality == "one" && !ids[g.ID] {
+		if g.cardinality == "one" && hits[g] != 1 {
 			return nil, ErrInventory
 		}
 	}

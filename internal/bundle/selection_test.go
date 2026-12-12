@@ -2,6 +2,8 @@ package bundle
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -51,6 +53,61 @@ func TestOutputSelection(t *testing.T) {
 		if _, e := p.Select(append(all, bad)); e == nil {
 			t.Fatal("extra or duplicate", bad)
 		}
+	}
+}
+
+func TestRuleCardinality(t *testing.T) {
+	const lane = "s000002/lane-2.bin"
+	const suffix = "bae3e1f4fd8d71b3" // first eight SHA-256 bytes of lane
+	const id = "lanes.s000002." + suffix
+	const rows = `{"samples":["S","S1","S"],"owners":[
+		{"sample_id":"S","execution_token":"s000001","experiment_id":"E","reference_id":null},
+		{"sample_id":"S1","execution_token":"s000002","experiment_id":"` + suffix + `","reference_id":null}],
+		"selection":{"config":{},"references":{},"members":[]}}`
+	for _, tc := range []struct {
+		name, role, scope, glob string
+		anchors                 []string
+		valid                   bool
+	}{
+		{"missing-run", id, "run", "required-*.bin", []string{lane}, false},
+		{"missing-experiment", "lanes.s000002", "experiment", "{experiment}/required-*.bin", []string{lane, "E/required-A.bin"}, false},
+		{"duplicate-id", id, "run", "required-*.bin", []string{lane, "required-A.bin"}, false},
+		{"too-many", "needed", "run", "required-*.bin", []string{"required-A.bin", "required-B.bin"}, false},
+		{"one-only", id, "run", "required-*.bin", []string{"required-A.bin"}, true},
+		{"distinct-ids", "needed", "run", "required-*.bin", []string{lane, "required-A.bin"}, true},
+		{"each-owner", "needed", "experiment", "{experiment}/required-*.bin", []string{lane, "E/required-A.bin", suffix + "/required-B.bin"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			anchors, err := json.Marshal(tc.anchors)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules := fmt.Sprintf(`{"schema_version":"1.3","required_anchors":%s,"roles":{
+				"lanes":{"scope":"sample","glob":"{sample}/lane-*.bin","cardinality":"many"},
+				%q:{"scope":%q,"glob":%q,"cardinality":"one"}}}`, anchors, tc.role, tc.scope, tc.glob)
+			plan, err := Plan([]byte(rules), []byte(rows))
+			if !tc.valid {
+				if !errors.Is(err, ErrInventory) {
+					t.Fatalf("expected inventory rejection, got %v, members %+v", err, plan.Members)
+				}
+				return
+			}
+			if err != nil || len(plan.Members) != len(tc.anchors) {
+				t.Fatal(err, plan.Members)
+			}
+			if got, err := plan.Select(tc.anchors); err != nil || !slices.Equal(got, plan.Members) {
+				t.Fatal(err, got)
+			}
+			if tc.role == id {
+				// Another lane may appear at extraction only if its ID is distinct.
+				if _, err := plan.Select([]string{"required-A.bin", "s000002/lane-1.bin"}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := plan.Select([]string{"required-A.bin", lane}); !errors.Is(err, ErrInventory) {
+					t.Fatal("accepted duplicate final ID", err)
+				}
+			}
+		})
 	}
 }
 

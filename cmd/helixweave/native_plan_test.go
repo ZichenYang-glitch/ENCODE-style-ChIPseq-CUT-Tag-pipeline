@@ -61,7 +61,16 @@ outputs:
     - {role: lanes, glob: '{sample}/lane-*.bin', scope: sample, cardinality: many, format_profile: opaque}
     - {role: note, glob: '{sample}/note-*.bin', scope: sample, cardinality: optional, format_profile: opaque}
 `
-	standard := mode == "declarative" || mode == "wrong-branch" || mode == "site-names" || strings.HasPrefix(mode, "mutate-")
+	// The lane's generated artifact ID is also a legal, unrelated run role.
+	// Freeze the lane via an anchor or the existing plan Hook, never the run file.
+	if mode == "missing-one-anchor" || mode == "missing-one-hook" {
+		const lane = "s000002/lane-2.bin"
+		if mode == "missing-one-anchor" {
+			decl = strings.Replace(decl, "required_anchors: []", "required_anchors: ["+lane+"]", 1)
+		}
+		decl += fmt.Sprintf("    - {role: lanes.s000002.%s, glob: 'required-*.bin', scope: run, cardinality: one, format_profile: opaque}\n", pack.Digest([]byte(lane))[:16])
+	}
+	standard := mode == "declarative" || mode == "missing-one-anchor" || mode == "wrong-branch" || mode == "site-names" || strings.HasPrefix(mode, "mutate-")
 	if standard {
 		decl += `    - {role: selected, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: true, unit: fragments}}
     - {role: alternate, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: false}}
@@ -220,6 +229,7 @@ response = dict(` + after
 func TestNativePlanDelivery(t *testing.T) {
 	bin := buildService(t)
 	for _, mode := range []string{"declarative", "qualified", "extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch",
+		"missing-one-anchor", "missing-one-hook",
 		"site-names", "mutate-add", "mutate-write", "mutate-remove", "mutate-replace",
 		"nondeterministic", "unstable-route", "extra-plan", "swapped", "read-drift", "locked-drift", "exposed-drift", "reserved", "argv", "route", "claim"} {
 		t.Run(mode, func(t *testing.T) {
@@ -239,7 +249,7 @@ func TestNativePlanDelivery(t *testing.T) {
 			if (mode == "nondeterministic" || mode == "unstable-route") && !slices.Contains(report.Cases[1].Issues, "plan replay differs") {
 				t.Fatal("expected independent replay rejection", report)
 			}
-			if (verifyFail || mode == "route" || mode == "claim") && !slices.Contains(report.Cases[1].Issues, bundle.ErrInventory.Error()) {
+			if (verifyFail || mode == "route" || mode == "claim" || strings.HasPrefix(mode, "missing-one-")) && !slices.Contains(report.Cases[1].Issues, bundle.ErrInventory.Error()) {
 				t.Fatal("expected rejection by output selection", report)
 			}
 			want := 0
