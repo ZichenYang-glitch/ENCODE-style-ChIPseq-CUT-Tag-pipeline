@@ -8,7 +8,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from gate import clean_generation, tracked
+from gate import clean_generation, policy, tracked
 
 
 def has_directive(pattern, paths):
@@ -50,20 +50,19 @@ def fault_suite_present(ref=None):
 
 
 def fault_results(lines):
-    passed = set()
+    matrix = policy("fault-matrix")
+    missing = set(matrix["tests"])
     for line in lines:
         event = json.loads(line)
         name = event.get("Test", "")
         case = re.match(r"^(?:Test|TestFaultMatrix/)(C[1-6])(?:$|[/_]|(?=[A-Z]))", name)
-        if case:
-            if event["Action"] in {"skip", "fail"}:
-                raise SystemExit(f"Fault suite {event['Action']}: {name}")
-            if event["Action"] == "pass":
-                passed.add(case[1])
-    missing = {f"C{i}" for i in range(1, 7)} - passed
+        if (case or name == "TestFaultMatrix") and event["Action"] in {"skip", "fail"}:
+            raise SystemExit(f"Fault suite {event['Action']}: {name}")
+        if event["Action"] == "pass" and event.get("Package") == matrix["package"]:
+            missing.discard(name)
     if missing:
         raise SystemExit(f"Missing passing fault cases: {sorted(missing)}")
-    print(f"Passed PR fault groups with zero skips: {', '.join(sorted(passed))}")
+    print(f"Passed {len(matrix['tests'])} required fault tests with zero skips")
 
 
 def pack_and_fault(base=None):
@@ -120,7 +119,7 @@ def pack_and_fault(base=None):
                 stream.seek(0)
                 fault_results(stream)
         else:
-            print("Unverified: faultinject suite has not landed")
+            raise SystemExit("Required faultinject suite is missing")
 
 
 def browser_ready():

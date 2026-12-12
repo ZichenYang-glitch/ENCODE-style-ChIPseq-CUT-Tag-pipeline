@@ -243,25 +243,46 @@ class GateTests(unittest.TestCase):
                         check_npm(npm)
 
     def test_fault_matrix(self):
-        events = [
-            json.dumps(
-                {"Action": "pass", "Test": f"TestC{i}", "Package": "internal/run"}
-            )
-            for i in range(1, 7)
-        ]
-        fault_results(events + [json.dumps({"Action": "skip", "Test": "TestG3Site"})])
-        with self.assertRaisesRegex(SystemExit, "fail"):
+        matrix = policy("fault-matrix")
+        names = matrix["tests"]
+        self.assertGreaterEqual(len(set(names)), 45)
+        self.assertEqual(len(names), len(set(names)))
+        leaf = "TestFaultMatrix/C3/with-previous/after-commit"
+        self.assertIn(leaf, names)
+
+        def event(name, action="pass", package=matrix["package"]):
+            return json.dumps({"Action": action, "Test": name, "Package": package})
+
+        events = [event(name) for name in names]
+        fault_results(events + [event("TestG3Site", "skip"), event("TestC6/new")])
+        for i, name in enumerate(names):
+            with self.subTest(missing=name), self.assertRaisesRegex(SystemExit, name):
+                fault_results(events[:i] + events[i + 1 :])
+        # Neither a passing group nor a test with the same name elsewhere counts.
+        with self.assertRaisesRegex(SystemExit, leaf):
+            fault_results([event(n) for n in names if n.count("/") <= 1])
+        with self.assertRaisesRegex(SystemExit, leaf):
             fault_results(
-                events + [json.dumps({"Action": "fail", "Test": "TestC6/sub"})]
+                [e for e in events if e != event(leaf)]
+                + [event(leaf, package="example.org/other"), event(leaf, "run")]
             )
-        with self.assertRaisesRegex(SystemExit, "C6"):
-            fault_results(events[:-1])
-        with self.assertRaisesRegex(SystemExit, "skip"):
-            fault_results(
-                events + [json.dumps({"Action": "skip", "Test": "TestC6/sub"})]
-            )
+        for name in ("TestFaultMatrix", leaf, "TestC6/sub"):
+            for action in ("fail", "skip"):
+                with self.subTest(name=name, action=action):
+                    with self.assertRaisesRegex(SystemExit, action):
+                        fault_results(events + [event(name, action)])
 
     def test_fault_scope_and_deleted_suite(self):
+        self.put(
+            "ci/fault-matrix.yaml",
+            json.dumps(
+                {
+                    "package": "example.org/app/internal/run",
+                    "tests": [f"TestC{i}" for i in range(1, 4)]
+                    + [f"TestFaultMatrix/C{i}" for i in range(4, 7)],
+                }
+            ),
+        )
         cases = "\n".join(f"func TestC{i}(t *testing.T) {{}}" for i in range(1, 4))
         cases += "\nfunc TestFaultMatrix(t *testing.T) {\n"
         cases += "\n".join(
@@ -281,6 +302,8 @@ class GateTests(unittest.TestCase):
         subprocess.run(["git", "rm", "-q", suite], check=True)
         with self.assertRaisesRegex(SystemExit, "Previously active"):
             pack_and_fault("HEAD")
+        with self.assertRaisesRegex(SystemExit, "suite is missing"):
+            pack_and_fault()
 
     def test_sqlc_configs_and_binding_drift(self):
         configs = [
