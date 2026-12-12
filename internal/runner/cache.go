@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"regexp"
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
@@ -250,4 +251,51 @@ func (e Envelope) Digest() (string, error) {
 		return "", err
 	}
 	return pack.Digest(raw), nil
+}
+
+var manifestName = regexp.MustCompile(`^MANIFEST-[0-9]{6,}$`)
+var tableName = regexp.MustCompile(`^[0-9]{6,}\.(log|sst|ldb)$`)
+
+// A LevelDB open can create a new database or rotate the journal. Keep the
+// engine's drained inventory instead. Directory renames used to restore the
+// original database do not change the identities of the files inside it.
+func (d *Local) sessionDB(run, session string) (string, error) {
+	base := "runs/" + run + "/cache/nfmeta/cache/" + session + "/db"
+	ptr, e := pack.Read(d.Work, base+"/CURRENT", 128)
+	current, ok := strings.CutSuffix(string(ptr), "\n")
+	if e != nil || !ok || !manifestName.MatchString(current) {
+		return "", fs.ErrInvalid
+	}
+	dir, e := d.Work.Directory(base)
+	if e != nil {
+		return "", e
+	}
+	names, e := dir.Readdirnames(4097)
+	_ = dir.Close()
+	if e != nil || len(names) > 4096 {
+		return "", fs.ErrInvalid
+	}
+	files := map[string]string{}
+	var manifest, data bool
+	for _, name := range names {
+		f, err := d.Work.Read(base + "/" + name)
+		if err != nil {
+			return "", err
+		}
+		st, err := f.Stat()
+		_ = f.Close()
+		if err != nil {
+			return "", err
+		}
+		files[name] = fmt.Sprintf("%d:%s", st.Size(), pack.FileStamp(st))
+		if st.Size() > 0 {
+			manifest = manifest || name == current
+			data = data || tableName.MatchString(name)
+		}
+	}
+	if !manifest || !data || files["CURRENT"] == "" || files["LOCK"] == "" {
+		return "", fs.ErrInvalid
+	}
+	raw, e := json.Marshal(files)
+	return pack.Digest(raw), e
 }

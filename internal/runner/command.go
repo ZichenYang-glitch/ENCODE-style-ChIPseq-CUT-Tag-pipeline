@@ -152,7 +152,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	}
 	vars := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
 	if i.Engine == "nextflow" {
-		vars = append(vars, "HW_SCOPE="+handle(i).containerName(), "NXF_APPTAINER_CACHEDIR="+cache+"/nxf-home")
+		vars = append(vars, "HW_OUTPUTS="+diag+"/outputs", "HW_SCOPE="+handle(i).containerName(), "NXF_APPTAINER_CACHEDIR="+cache+"/nxf-home")
 	}
 	inner := append([]string{"/usr/bin/env", "-i", "-C", launch}, vars...)
 	inner = append(inner, engine...)
@@ -161,7 +161,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 			return nil, "", err
 		}
 		if i.Parent != "" {
-			if _, err := d.parent(i, true); err != nil {
+			if _, err := d.resumeParent(i, true); err != nil {
 				return nil, "", err
 			}
 		}

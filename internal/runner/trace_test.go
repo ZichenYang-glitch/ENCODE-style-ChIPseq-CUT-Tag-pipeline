@@ -64,6 +64,12 @@ func traceFixture(t *testing.T, d *Local, i LaunchIntent, root string, code int,
 		putTrace(t, d.Work, base+"/.exitcode", "0")
 		putTrace(t, d.Work, "runs/run/cache/out/s000001.txt", "stale")
 	}
+	markers := filepath.Join(root, "runs/run/attempts", i.Attempt, "outputs/COUNT/73303030303031")
+	traceOK(t, os.MkdirAll(markers, 0700))
+	link := filepath.Join(markers, "s000001.txt")
+	if _, err := os.Lstat(link); os.IsNotExist(err) {
+		traceOK(t, os.Symlink(filepath.Join(root, base, "s000001.txt"), link))
+	}
 	meta := "runs/run/cache/nfmeta/"
 	history := ""
 	for n := int64(1); n <= i.Number; n++ {
@@ -72,7 +78,13 @@ func traceFixture(t *testing.T, d *Local, i LaunchIntent, root string, code int,
 		history += "date\t1s\t" + runName(prior) + "\tERR\t-\t" + session + "\tcmd\n"
 	}
 	putTrace(t, d.Work, meta+"history", history)
-	traceOK(t, d.Work.EnsureDir(meta+"cache/"+session+"/db"))
+	if i.Parent == "" {
+		db := meta + "cache/" + session + "/db/"
+		putTrace(t, d.Work, db+"CURRENT", "MANIFEST-000002\n")
+		putTrace(t, d.Work, db+"MANIFEST-000002", "manifest")
+		putTrace(t, d.Work, db+"000003.log", "records")
+		putTrace(t, d.Work, db+"LOCK", "")
+	}
 	index, _ := hex.DecodeString(hash + "00")
 	if status == "CACHED" {
 		index[16] = 1
@@ -232,7 +244,7 @@ func TestTraceResumeRequiresExactPriorSuccess(t *testing.T) {
 				putTrace(t, d.Work, "runs/run/attempts/a2/trace.tsv", "stale")
 			case "substitution":
 				putTrace(t, d.Work, "runs/run/cache/work/aa/"+strings.Repeat("3", 30)+"/s000001.txt", "fake result")
-				if _, err := d.parent(i, true); err == nil {
+				if _, err := d.resumeParent(i, true); err == nil {
 					t.Fatal("changed source admitted before resume")
 				}
 			case "input-drift":
@@ -312,5 +324,74 @@ func TestTraceSiteClosure(t *testing.T) {
 	d.Site.TaskImages["COUNT"] = other
 	if d.Site.CheckImages(t.Context(), want) == nil || d.CheckLaunch(i.Run, pack.Digest(raw)) == nil {
 		t.Fatal("accepted drifted site")
+	}
+}
+
+func TestTraceRequiresNativePublication(t *testing.T) {
+	for _, mode := range []string{"missing", "ordinary", "wrong-directory", "wrong-file", "trailing-slash", "hidden-path"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			r := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
+			marker := filepath.Join(root, "runs/run/attempts/a1/outputs/COUNT/73303030303031/s000001.txt")
+			src, e := os.Readlink(marker)
+			traceOK(t, e)
+			traceOK(t, os.Remove(marker))
+			switch mode {
+			case "ordinary":
+				traceOK(t, os.WriteFile(marker, []byte("task result"), 0600))
+			case "wrong-directory":
+				traceOK(t, os.Symlink(filepath.Join(root, "runs/run/cache/out/s000001.txt"), marker))
+			case "wrong-file":
+				traceOK(t, os.Symlink(filepath.Join(filepath.Dir(src), ".command.sh"), marker))
+			case "trailing-slash":
+				traceOK(t, os.Symlink(src+"/", marker))
+			case "hidden-path":
+				budget := 100
+				for _, p := range []string{".command.sh", ".command.*", "dir/.private/file", ".exitcode"} {
+					if _, err := d.members("runs/run", p, &budget); err == nil {
+						t.Fatal("admitted private path", p)
+					}
+				}
+			}
+			if d.checkpoint(i, r) == nil {
+				t.Fatal("accepted unsupported publication")
+			}
+		})
+	}
+}
+
+func TestResumeRequiresDrainedDatabase(t *testing.T) {
+	for _, mode := range []string{"missing-manifest", "empty-table", "changed-current", "same-size-data", "unrelated-db", "linked-member"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			r := traceFixture(t, d, i, root, 42, "COMPLETED", nil)
+			traceOK(t, d.checkpoint(i, r))
+			traceOK(t, d.CheckResume(i, session))
+			base := filepath.Join(root, "runs/run/cache/nfmeta/cache", session, "db")
+			log := filepath.Join(base, "000003.log")
+			switch mode {
+			case "missing-manifest":
+				traceOK(t, os.Remove(filepath.Join(base, "MANIFEST-000002")))
+			case "empty-table":
+				traceOK(t, os.Truncate(log, 0))
+			case "changed-current":
+				traceOK(t, os.WriteFile(filepath.Join(base, "CURRENT"), []byte("MANIFEST-000004\n"), 0600))
+			case "same-size-data":
+				traceOK(t, os.WriteFile(log, []byte("changed"), 0600))
+			case "unrelated-db":
+				traceOK(t, os.Rename(base, base+".other"))
+				traceOK(t, os.CopyFS(base, os.DirFS(base+".other")))
+			case "linked-member":
+				traceOK(t, os.Rename(log, log+".other"))
+				traceOK(t, os.Symlink(log+".other", log))
+			}
+			if d.CheckResume(i, session) == nil {
+				t.Fatal("accepted replaced database")
+			}
+			i.Parent, i.Attempt, i.Session, i.Number, i.Epoch = i.Attempt, "a2", session, 2, 2
+			if _, _, e := d.command(i); e == nil {
+				t.Fatal("launch skipped database check")
+			}
+		})
 	}
 }

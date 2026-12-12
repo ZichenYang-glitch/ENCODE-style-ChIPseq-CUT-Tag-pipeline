@@ -138,7 +138,13 @@ docker.runOptions="--network=none --pull=never --cap-drop=ALL --security-opt=no-
 	} else {
 		cfg.WriteString("apptainer.enabled=true\napptainer.autoMounts=true\nprocess.stageInMode='copy'\napptainer.runOptions='--containall --cleanenv --no-home --net --network none'\n")
 	}
-	cfg.WriteString("process {\n")
+	// Nextflow emits links only for declared task outputs, including hits.
+	// The per-Attempt destination is diagnostic and stays out of cache keys.
+	cfg.WriteString(`process {
+  withName: '.*' {
+    publishDir = [path: { System.getenv('HW_OUTPUTS') + '/' + task.process + '/' + (task.tag ?: '-').toString().getBytes('UTF-8').encodeHex() }, mode: 'symlink', overwrite: false, failOnError: true]
+  }
+`)
 	for _, name := range slices.Sorted(maps.Keys(s.TaskImages)) {
 		fmt.Fprintf(&cfg, "  withName: '%s' { container = '%s' }\n", name, s.TaskImages[name].Image)
 	}

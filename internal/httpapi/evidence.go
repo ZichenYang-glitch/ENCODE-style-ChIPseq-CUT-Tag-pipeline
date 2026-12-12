@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -179,6 +180,11 @@ func (s *server) evidence(r *http.Request, p run.Principal, logs bool) (object, 
 	}
 	return empty, nil
 }
+
+// The initial engine log can precede the session receipt. Cover this
+// window as well as previous sessions mentioned by a resumed launch.
+var nextflowSession = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
 func (s *server) logPage(ctx context.Context, i run.Intent, artifact string, cursor int64, tail string) (object, error) {
 	if artifact == "" {
 		artifact = "stdout"
@@ -238,6 +244,9 @@ func (s *server) logPage(ctx context.Context, i run.Intent, artifact string, cur
 			lines = lines[:len(lines)-1]
 		}
 		raw = bytes.Join(lines[max(0, len(lines)-nlines):], nil)
+	}
+	if i.Engine == "nextflow" {
+		raw = nextflowSession.ReplaceAll(raw, []byte("[redacted]"))
 	}
 	result := auth.NewRedactor(nil, nil).Text(string(raw))
 	if len(result) > maxPage {

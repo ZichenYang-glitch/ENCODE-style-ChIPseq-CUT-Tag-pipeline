@@ -173,7 +173,7 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 	for _, role := range slices.Sorted(maps.Keys(d.Roles)) {
 		r := d.Roles[role]
 		owners, glob := p.byScope[r.Scope], r.Glob.value
-		if owners == nil || !artifactID.MatchString(role) || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) ||
+		if r.Process.present && strings.Contains("/"+glob, "/.") || owners == nil || !artifactID.MatchString(role) || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) ||
 			r.Witness.present && !artifactID.MatchString(r.Witness.value) ||
 			strings.Contains(glob, "{sample}") != (r.Scope == "sample") || strings.Contains(glob, "{experiment}") != (r.Scope == "experiment") ||
 			!validOriginal(glob) || len(glob) > 4095 || strings.Count(glob, "/") >= 32 || strings.Contains(glob, "**") ||
@@ -324,7 +324,7 @@ func (p OutputPlan) Select(names []string) ([]Member, error) {
 	hits := map[pattern]int{}
 	members := make([]Member, 0, len(names))
 	for _, name := range names {
-		if paths[name] || len(name) > 4095 || !validOriginal(name) || strings.ContainsAny(name, "*[]{}$") || strings.Count(name, "/") >= 32 {
+		if len(p.Tasks) != 0 && strings.Contains("/"+name, "/.") || paths[name] || len(name) > 4095 || !validOriginal(name) || strings.ContainsAny(name, "*[]{}$") || strings.Count(name, "/") >= 32 {
 			return nil, ErrInventory
 		}
 		entry, ok := p.match(name)

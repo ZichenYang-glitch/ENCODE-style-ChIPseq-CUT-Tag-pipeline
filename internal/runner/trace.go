@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"golang.org/x/sys/unix"
 )
 
 const traceFields = "task_id,hash,native_id,process,tag,name,status,exit,submit,start,complete,duration,realtime,%cpu,peak_rss,peak_vmem,rchar,wchar,read_bytes,write_bytes,container,attempt,workdir"
@@ -45,12 +46,14 @@ type Member struct {
 }
 
 type TaskEvidence struct {
+	workdir                                               string // verified absolute path used only while processing the raw trace
 	ID, Hash, Process, Status, Tag, Image, Origin, Sample string
 	Attempt, Exit                                         int
 	Files                                                 map[string]Member
 }
 
 type TraceReport struct {
+	Database                                string `json:",omitempty"`
 	Seal                                    string
 	Intent                                  LaunchIntent
 	Session, SHA, Index, ParentSHA, Receipt string
@@ -141,6 +144,7 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 			return nil, fs.ErrInvalid
 		}
 		t.Hash = rel[:2] + rel[3:]
+		t.workdir = fields[22]
 		if hit, ok := keys[t.Hash]; !ok || hit != cached {
 			return nil, fs.ErrInvalid
 		}
@@ -188,10 +192,30 @@ func validResources(values []string, failed bool) bool {
 	return failed || times[0] > 0 && times[0] <= times[1] && times[1] <= times[2] && times[2]-times[0] == times[3]
 }
 
-// Only descend through path components of the selected rule. A workdir can
-// also contain staged inputs, private engine files and unrelated symlinks.
+// Only the engine's per-Attempt publication list witnesses an output. Never
+// traverse its links. Compare the literal target and independently open the
+// verified task file beneath the work root.
+func (d *Local) witness(prefix, name, workdir string) error {
+	dir, e := d.Work.Directory(path.Join(prefix, path.Dir(name)))
+	if e != nil {
+		return e
+	}
+	defer func() { _ = dir.Close() }()
+	want := workdir + "/" + name
+	b := make([]byte, len(want)+1)
+	n, e := unix.Readlinkat(int(dir.Fd()), path.Base(name), b)
+	if e != nil {
+		return e
+	}
+	if string(b[:n]) != want {
+		return fs.ErrInvalid
+	}
+	return nil
+}
+
+// Descend only through the literal or wildcard components of a selected rule.
 func (d *Local) members(base, pattern string, budget *int) ([]string, error) {
-	if !pack.ReferencePath(pattern) || strings.Count(pattern, "/") >= 32 {
+	if !pack.ReferencePath(pattern) || strings.Contains("/"+pattern, "/.") || strings.Count(pattern, "/") >= 32 {
 		return nil, fs.ErrInvalid
 	}
 	paths := []string{""}
@@ -272,9 +296,15 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 	}
 	raw, _ := json.Marshal(r)
 	report := TraceReport{Intent: i, Session: r.Session, SHA: r.TraceSHA, Index: r.IndexSHA, Receipt: pack.Digest(raw), Tasks: rows}
+	if *r.Exit != 0 {
+		report.Database, e = d.sessionDB(i.Run, r.Session)
+		if e != nil {
+			return e
+		}
+	}
 	prior := map[[2]string]TaskEvidence{}
 	if i.Parent != "" {
-		parent, err := d.parent(i, false)
+		parent, err := d.parent(i)
 		if err != nil || parent.SHA == r.TraceSHA {
 			return fs.ErrInvalid
 		}
@@ -307,11 +337,12 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 		}
 		t.Origin = i.Attempt
 		base := t.dir(i.Run)
+		prefix := fmt.Sprintf("runs/%s/attempts/%s/outputs/%s/%x", i.Run, i.Attempt, t.Process, t.Tag)
 		for _, rule := range rules {
 			if rule.Kind != rules[0].Kind || rule.Owner != rules[0].Owner {
 				return fs.ErrInvalid
 			}
-			names, err := d.members(base, rule.Pattern, &budget)
+			names, err := d.members(prefix, rule.Pattern, &budget)
 			if err != nil {
 				return err
 			}
@@ -320,10 +351,13 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 				if !pack.ReferencePath(name) || seen[name] || len(seen) >= 4096 {
 					return fs.ErrInvalid
 				}
-				m, err := d.measureOutput(base+"/"+name, rule.Role)
-				if errors.Is(err, fs.ErrNotExist) && !strings.Contains(rule.Pattern, "*") {
-					continue
+				if err := d.witness(prefix, name, t.workdir); err != nil {
+					if errors.Is(err, fs.ErrNotExist) && !strings.Contains(rule.Pattern, "*") {
+						continue
+					}
+					return err
 				}
+				m, err := d.measureOutput(base+"/"+name, rule.Role)
 				if err != nil {
 					return err
 				}
@@ -402,27 +436,48 @@ func (d *Local) CheckResume(i LaunchIntent, session string) error {
 	}
 	next := i
 	next.Parent, next.Number, next.Session = i.Attempt, i.Number+1, session
-	v, e := d.parent(next, false)
+	v, e := d.resumeParent(next, false)
 	if e != nil || v.Intent != i {
 		return fs.ErrInvalid
-	}
-	for _, t := range v.Tasks {
-		for file, want := range t.Files {
-			f, e := d.Work.Read(t.dir(i.Run) + "/" + file)
-			if e != nil {
-				return e
-			}
-			st, err := f.Stat()
-			_ = f.Close()
-			if err != nil || pack.FileStamp(st) != want.Stamp || st.Size() != want.Size {
-				return fs.ErrInvalid
-			}
-		}
 	}
 	return nil
 }
 
-func (d *Local) parent(i LaunchIntent, recheck bool) (TraceReport, error) {
+// Compare the saved database only before invoking the engine. By the time
+// the next trace is available Nextflow may have compacted that same store.
+func (d *Local) resumeParent(i LaunchIntent, rehash bool) (TraceReport, error) {
+	v, e := d.parent(i)
+	if e != nil {
+		return v, e
+	}
+	db, e := d.sessionDB(i.Run, i.Session)
+	if e != nil || db != v.Database {
+		return v, fs.ErrInvalid
+	}
+	for _, t := range v.Tasks {
+		for file, want := range t.Files {
+			if rehash {
+				got, e := d.measureOutput(t.dir(i.Run)+"/"+file, want.Role)
+				if e != nil || got != want {
+					return v, fs.ErrInvalid
+				}
+				continue
+			}
+			f, e := d.Work.Read(t.dir(i.Run) + "/" + file)
+			if e != nil {
+				return v, e
+			}
+			st, err := f.Stat()
+			_ = f.Close()
+			if err != nil || pack.FileStamp(st) != want.Stamp || st.Size() != want.Size {
+				return v, fs.ErrInvalid
+			}
+		}
+	}
+	return v, nil
+}
+
+func (d *Local) parent(i LaunchIntent) (TraceReport, error) {
 	v, e := d.report(i.Run, i.Parent)
 	if e != nil || v.Intent.Number+1 != i.Number || v.Intent.Envelope != i.Envelope || v.Session != i.Session || !d.historyHas(i, i.Session) {
 		return v, fs.ErrInvalid
@@ -431,24 +486,9 @@ func (d *Local) parent(i LaunchIntent, recheck bool) (TraceReport, error) {
 	if e != nil || r.Exit == nil || *r.Exit == 0 {
 		return v, fs.ErrInvalid
 	}
-	db, e := d.Work.Directory("runs/" + i.Run + "/cache/nfmeta/cache/" + i.Session + "/db")
-	if e != nil {
-		return v, e
-	}
-	_ = db.Close()
 	trace, index, e := d.traceBytes(v.Intent, i.Session)
 	if e != nil || pack.Digest(trace) != v.SHA || pack.Digest(index) != v.Index {
 		return v, fs.ErrInvalid
-	}
-	if recheck {
-		for _, t := range v.Tasks {
-			for file, want := range t.Files {
-				got, e := d.measureOutput(t.dir(i.Run)+"/"+file, want.Role)
-				if e != nil || got != want {
-					return v, fs.ErrInvalid
-				}
-			}
-		}
 	}
 	return v, nil
 }
@@ -476,7 +516,7 @@ func (d *Local) Trace(i LaunchIntent) (TraceReport, error) {
 		return v, e
 	}
 	if i.Parent != "" {
-		if _, e := d.parent(i, false); e != nil {
+		if _, e := d.parent(i); e != nil {
 			return v, e
 		}
 	}

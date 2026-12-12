@@ -242,7 +242,7 @@ execution = PENDING | RUNNING | SUCCEEDED | CACHED | FAILED | ABORTED | INTERRUP
 sample_attribution = TAG | HOOK | UNASSIGNED
 ```
 
-Item 至少含 `task_key,attempt_id,process,execution,sample_id|null,sample_attribution,task_hash,native_id|null,exit_status|null,started_at,completed_at,duration_seconds|null,log_artifact_id|null`。Nextflow 在排空核验后按已冻结的 tag 映射公开样本身份，以可选的 `image_sha256` 和 `produced_by_attempt_id` 标明实际镜像与产出来源。缺少完整证据时返回 `TRACE_UNAVAILABLE`。禁止返回 workdir、完整命令、环境变量。无明确 TAG/HOOK 证据时 `sample_id=null` 且 `UNASSIGNED`，不得从命令、路径或文件名猜样本。
+Item 至少含 `task_key,attempt_id,process,execution,sample_id|null,sample_attribution,task_hash,native_id|null,exit_status|null,started_at,completed_at,duration_seconds|null,log_artifact_id|null`。Nextflow 在排空核验后按已冻结的 tag 映射公开样本身份，以可选的 `image_sha256` 和 `produced_by_attempt_id` 标明实际镜像与产出来源。缺少完整证据时返回 `TRACE_UNAVAILABLE`。Nextflow 会话 UUID 仅留在私有日志，初跑和续跑的公开日志在分页、尾读时对 `text` 及 `chunks` 统一脱敏。禁止返回 workdir、完整命令、环境变量。无明确 TAG/HOOK 证据时 `sample_id=null` 且 `UNASSIGNED`，不得从命令、路径或文件名猜样本。
 
 `FILTERED_UPSTREAM` 不是 execution 枚举。它只能由 S3 `Membership.excluded_trim/excluded_mapping` 或等价的显式样本阶段证据生成展示 overlay；缺 task 行不能推断 filtered，缺证据显示 UNKNOWN。CACHED 仅属于所选 Attempt trace；切换 Attempt 清空旧矩阵、日志和筛选。
 

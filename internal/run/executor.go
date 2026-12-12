@@ -48,6 +48,24 @@ func (x *Executor) siteDigest() (string, error) {
 	return pack.Digest(b), err
 }
 
+// Use the same conversion after replaying the confirmed snapshot. A
+// self-consistent local seal cannot authorize a different task assignment.
+func (x *Executor) tracePlan(frozen bundle.OutputPlan) ([]byte, error) {
+	raw, err := json.Marshal(x.Local.Site)
+	if err != nil {
+		return nil, err
+	}
+	launcher, err := x.Local.Site.LauncherSHA()
+	if err != nil {
+		return nil, ErrConflict
+	}
+	trace := runner.TracePlan{Site: pack.Digest(raw), Entry: x.Workflow.Revision(), Launcher: launcher}
+	for _, rule := range frozen.Tasks {
+		trace.Rules = append(trace.Rules, runner.TraceRule{Process: rule.Process, Tag: rule.Tag, Role: rule.Role, Pattern: rule.Pattern, Kind: rule.Scope.Kind, Owner: rule.Scope.ID, Cardinality: rule.Cardinality})
+	}
+	return json.Marshal(trace)
+}
+
 func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
 	if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
 		return ErrConflict
@@ -58,7 +76,7 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 		return ErrDenied
 	}
 	call := x.planCall()
-	_, e := x.Service.plan(ctx, x.Store, p, id, rev, x.Workflow, x.Hooks, call, x.Sources, func(plan Plan) error {
+	_, e := x.Service.plan(ctx, x.Store, p, id, rev, x.Workflow, x.Hooks, call, x.Sources, func(plan Plan, frozen bundle.OutputPlan) error {
 		dir := "locks/" + id
 		if e := x.Disk.Control.EnsureDir(dir); e != nil {
 			return e
@@ -68,23 +86,10 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 			return e
 		}
 		if x.Workflow.Driver() == "nextflow" {
-			frozen, err := bundle.Plan(x.Workflow.ResultContract(), plan.Samples)
-			if err != nil || len(x.Outputs) > 0 || len(frozen.Tasks) == 0 || x.Local.Site.CheckImages(ctx, x.Workflow.Processes()) != nil {
+			if len(x.Outputs) > 0 || len(frozen.Tasks) == 0 || x.Local.Site.CheckImages(ctx, x.Workflow.Processes()) != nil {
 				return ErrConflict
 			}
-			raw, err := json.Marshal(x.Local.Site)
-			if err != nil {
-				return err
-			}
-			launcher, err := x.Local.Site.LauncherSHA()
-			if err != nil {
-				return ErrConflict
-			}
-			trace := runner.TracePlan{Site: pack.Digest(raw), Entry: x.Workflow.Revision(), Launcher: launcher}
-			for _, rule := range frozen.Tasks {
-				trace.Rules = append(trace.Rules, runner.TraceRule{Process: rule.Process, Tag: rule.Tag, Role: rule.Role, Pattern: rule.Pattern, Kind: rule.Scope.Kind, Owner: rule.Scope.ID, Cardinality: rule.Cardinality})
-			}
-			raw, err = json.Marshal(trace)
+			raw, err := x.tracePlan(frozen)
 			if err != nil || len(raw) > 16<<20 {
 				return ErrConflict
 			}
@@ -157,7 +162,7 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 		return Intent{}, ErrConflict
 	}
 	snap, err := x.Store.SnapshotForRun(ctx, p, id)
-	if err != nil || !plan.matches(x.Workflow, snap, x.planCall(), x.Sources) {
+	if err != nil || !x.matches(plan, snap) {
 		return Intent{}, ErrStale
 	}
 	site := x.Local.Site
@@ -216,7 +221,7 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 	switch st.Attempt.Phase {
 	case "reserved":
 		plan, e := x.boundPlan(i)
-		if e == nil && x.Workflow.Controlled() && !plan.matches(x.Workflow, Snapshot{Digest: plan.Digest, Payload: plan.Bound}, x.planCall(), x.Sources) {
+		if e == nil && x.Workflow.Controlled() && !x.matches(plan, Snapshot{Digest: plan.Digest, Payload: plan.Bound}) {
 			e = ErrStale
 		}
 		if e == nil {

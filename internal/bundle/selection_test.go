@@ -245,3 +245,23 @@ func TestProcessSelectionIsVersioned(t *testing.T) {
 		}
 	}
 }
+
+func TestTraceInventoryExcludesHiddenMembers(t *testing.T) {
+	rules := strings.NewReplacer("1.3", "1.4", `{"scope":`, `{"process":"COUNT","scope":`, "lane-*.bin", "*.bin").Replace(selectedRules)
+	p, e := Plan([]byte(rules), []byte(selectedRows))
+	if e != nil {
+		t.Fatal(e)
+	}
+	names := []string{"note.txt", "s000002/lane-2.bin", "s000002/chosen", "s000001/chosen"}
+	if _, err := p.Select(append(names, "s000001/also.bin")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Select(append(names, "s000001/.command.bin")); err == nil {
+		t.Fatal("wildcard accepted hidden file")
+	}
+	for _, bad := range []string{".command.sh", ".command.*", "sub/.private/note.txt"} {
+		if _, err := Plan([]byte(strings.ReplaceAll(rules, "note.txt", bad)), []byte(selectedRows)); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}

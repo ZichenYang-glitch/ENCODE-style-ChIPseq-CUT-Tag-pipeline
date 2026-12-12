@@ -61,8 +61,15 @@ images=dict(re.findall("withName: '([^']+)' .*container = '([^']+)'",conf))
 meta=Path(os.environ['NXF_CACHE_DIR'])
 session=arg('-resume') if '-resume' in sys.argv else str(uuid.uuid4())
 name=arg('-name')
+Path(arg('-log')).write_text("Session UUID: "+session+"\n")
+script=Path(arg('run')).read_text()
 idx=meta/'cache'/session
-(idx/'db').mkdir(parents=True,exist_ok=True)
+db=idx/'db'
+db.mkdir(parents=True,exist_ok=True)
+(db/'CURRENT').write_text('MANIFEST-000002\n')
+(db/'MANIFEST-000002').write_text('fixture')
+(db/'000003.log').write_text(name)
+(db/'LOCK').touch()
 failed=Path('interrupt').exists()
 fault=Path('fault').read_text() if Path('fault').exists() else ""
 with (meta/'history').open('a') as f:
@@ -71,7 +78,7 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
  print(fields.replace(',','\t'),file=f)
  def task(i,process,tag,output,data,stop=False):
   hit=process=='COUNT' and '-resume' in sys.argv
-  h=hashlib.sha256((session+process+tag+str(stop)).encode()).hexdigest()[:32]
+  h=hashlib.sha256((session+process+tag+(name if stop else '')).encode()).hexdigest()[:32]
   d=work/h[:2]/h[2:]
   if not hit:
    d.mkdir(parents=True)
@@ -83,6 +90,16 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
    if fault=="reused": hit=True
    if fault=="missing": return
    if fault=="owner": tag='s000003'
+  if not stop:
+   publish=Path(os.environ['HW_OUTPUTS'])/process/tag.encode().hex()/output
+   publish.parent.mkdir(parents=True,exist_ok=True)
+   publish.symlink_to(d/output)
+   if process=="JOIN" and "stageAs:" in script:
+    (d/"in").mkdir()
+    (d/"in"/"s000001.txt").write_text("8\n")
+    (d/"other.txt").write_text("8\n")
+    if "path 'other.txt'" in script:
+     (publish.parent/"other.txt").symlink_to(d/"other.txt")
   index.write(bytes.fromhex(h)+bytes([hit]))
   print(i,h[:2]+'/'+h[2:8],4091,process,tag,'private-name','FAILED' if stop else 'CACHED' if hit else 'COMPLETED',42 if stop else 0,100,103,120,20,12,0.2,0,0,1234,5678,123,400,images[process],1,d,sep='\t',file=f)
  total=0
@@ -96,13 +113,37 @@ sys.exit(42 if failed else 0)
 
 func traceService(t *testing.T, bin string) (serviceTest, record) {
 	t.Helper()
+	return traceVariant(t, bin, "")
+}
+func traceVariant(t *testing.T, bin, variant string) (serviceTest, record) {
+	t.Helper()
 	dir, c, _ := observationPack(t, "zero")
 	decl := readFixture(t, dir, "workflow.yaml")
+	script := nfScript
+	var extra string
+	switch variant {
+	case "private":
+		extra = ".command.sh"
+	case "private-glob":
+		extra = ".command.*"
+	case "staged", "undeclared", "multi":
+		script = strings.NewReplacer("input: path parts", "stageInMode 'copy'\n input: path parts, stageAs: 'in/*'", " *.txt >> counts.tsv", " in/*.txt >> counts.tsv\n cp in/s000001.txt other.txt").Replace(script)
+		extra = "other.txt"
+		if variant == "staged" {
+			extra = "in/s000001.txt"
+		}
+		if variant == "multi" {
+			script = strings.Replace(script, "output: path \"counts.tsv\"", "output: path \"counts.tsv\"\n path 'other.txt'", 1)
+		}
+	}
+	if extra != "" {
+		decl = strings.Replace(decl, "\nqc:", "\n    - {role: extra, process: JOIN, glob: '"+extra+"', scope: run, cardinality: one, format_profile: opaque}\nqc:", 1)
+	}
 	decl = strings.NewReplacer(
 		"driver: custom", "driver: nextflow\n  output_mode: files",
 		"resume_capability: none", "resume_capability: nextflow",
 		"upstream/count.py", "upstream/main.nf",
-		pack.Digest([]byte(readFixture(t, dir, "upstream/count.py"))), pack.Digest([]byte(nfScript)),
+		pack.Digest([]byte(readFixture(t, dir, "upstream/count.py"))), pack.Digest([]byte(script)),
 		"role: counts, glob:", "role: counts, process: JOIN, glob:",
 		"sections: []", "sections: [{id: switches, title: Switches, expose: [enabled]}]",
 		"\nqc:", `
@@ -113,7 +154,7 @@ qc:`,
 	const schema = "upstream/params.json"
 	writeFixture(t, dir, schema, strings.Replace(readFixture(t, dir, schema), `"properties": {`, `"properties": {"enabled":{"type":"boolean"},`, 1))
 	writeFixture(t, dir, "workflow.yaml", decl)
-	writeFixture(t, dir, "upstream/main.nf", nfScript)
+	writeFixture(t, dir, "upstream/main.nf", script)
 	var dict record
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "dictionary.json")), &dict))
 	dict["formats"].(record)["opaque"] = record{"media_type": "application/octet-stream", "encoding": "identity", "entity_level": "owner", "unit": "bytes", "scaling": "none", "reader": "bytes", "visibility": "public", "columns": []string{}}
@@ -179,13 +220,23 @@ func waitTrace(t *testing.T, s serviceTest, id, want string) record {
 	}
 }
 
-func startTrace(t *testing.T, s serviceTest, inputs record, key, fault, want string) (string, record) {
+func planTrace(t *testing.T, s serviceTest, inputs record, key string, status int) string {
 	t.Helper()
-	work := s.volumes[safefs.Work]
 	snap := s.cli("", "validate", "sample-count", "--file", s.write(inputs), "--issue-snapshot", "--if-revision", "1", "--contract-sha256", inputs["contract_sha256"].(string))
 	req := record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": key}
 	id := s.request("POST", countAPI+"runs", req, false, 200)["run"].(record)["run_id"].(string)
-	s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, 200)
+	s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, status)
+	return id
+}
+
+func initialTrace() record {
+	return record{"schema_version": "run-start-v1", "mode": "initial", "expected_run_revision": 3, "operation_key": "first", "parent_attempt_id": nil, "cache_envelope_sha256": nil}
+}
+
+func startTrace(t *testing.T, s serviceTest, inputs record, key, fault, want string) (string, record) {
+	t.Helper()
+	work := s.volumes[safefs.Work]
+	id := planTrace(t, s, inputs, key, 200)
 	if fault != "" {
 		launch := filepath.Join(work, "runs", id, "cache/launch")
 		requireOK(t, os.MkdirAll(launch, 0700))
@@ -195,7 +246,7 @@ func startTrace(t *testing.T, s serviceTest, inputs record, key, fault, want str
 			writeFixture(t, launch, "fault", fault)
 		}
 	}
-	s.request("POST", "runs/"+id+"/start", record{"schema_version": "run-start-v1", "mode": "initial", "expected_run_revision": 3, "operation_key": "first", "parent_attempt_id": nil, "cache_envelope_sha256": nil}, false, 200)
+	s.request("POST", "runs/"+id+"/start", initialTrace(), false, 200)
 	return id, waitTrace(t, s, id, want)
 }
 

@@ -66,7 +66,8 @@ func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *h
 
 // Recheck the persisted plan under the same site permissions as preflight.
 // Never sign a new file into the Attempt just because the snapshot still matches.
-func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call, sources pack.InputSources) bool {
+func (x *Executor) matches(p Plan, snap Snapshot) bool {
+	a, call, sources := x.Workflow, x.planCall(), x.Sources
 	var env snapshotInputs
 	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || !bytes.Equal(p.References, env.References) {
 		return false
@@ -92,8 +93,15 @@ func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call, sources pack.I
 	if err != nil || !bytes.Equal(doc, p.Samples) {
 		return false
 	}
-	_, err = bundle.Plan(a.ResultContract(), doc)
-	return err == nil
+	frozen, err := bundle.Plan(a.ResultContract(), doc)
+	if err != nil {
+		return false
+	}
+	if a.Driver() != "nextflow" {
+		return p.TraceSHA == ""
+	}
+	want, err := x.tracePlan(frozen)
+	return err == nil && pack.Digest(want) == p.TraceSHA
 }
 
 // PlanSnapshot binds the hook input to the consumed revision. The caller
@@ -102,7 +110,7 @@ func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call, sources pack.I
 func (s Service) PlanSnapshot(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call) (out Plan, err error) {
 	return s.plan(ctx, db, p, id, rev, ast, site, call, pack.InputSources{}, nil)
 }
-func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call, sources pack.InputSources, save func(Plan) error) (out Plan, err error) {
+func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call, sources pack.InputSources, save func(Plan, bundle.OutputPlan) error) (out Plan, err error) {
 	snap, e := db.SnapshotForRun(ctx, p, id)
 	if e != nil {
 		return out, e
@@ -159,11 +167,12 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	if e != nil {
 		return fail(errors.Join(ErrConflict, e))
 	}
-	if _, e = bundle.Plan(ast.ResultContract(), out.Samples); e != nil {
+	frozen, e := bundle.Plan(ast.ResultContract(), out.Samples)
+	if e != nil {
 		return fail(errors.Join(ErrConflict, e))
 	}
 	if save != nil {
-		if e = save(out); e != nil {
+		if e = save(out, frozen); e != nil {
 			return fail(e)
 		}
 	}
