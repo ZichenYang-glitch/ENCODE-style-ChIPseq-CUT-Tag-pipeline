@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -24,6 +27,7 @@ type Volume interface {
 	Directory(string) (*os.File, error)
 	Write(string, io.Reader, bool) error
 	EnsureDir(string) error
+	Mkdir(string) error
 	Rename(string, string) error
 	SyncDirectory(string) error
 	Lock(string, bool, bool) (*os.File, error)
@@ -106,7 +110,7 @@ func (d Disk) Freeze(p Publication, sources map[string]bundle.Source, tracks jso
 		if e = d.Work.EnsureDir(path.Dir(dst)); e != nil {
 			return p, e
 		}
-		e = d.Work.Write(dst, src.Content, false)
+		e = copyMember(d.Work, dst, src)
 		if e != nil && !errors.Is(e, fs.ErrExist) {
 			return p, e
 		}
@@ -213,64 +217,110 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	}
 	return g, nil
 }
-func (d Disk) install(p Publication, dir string) error {
+
+// Return a non-EOF error to the atomic writer before it can sync and rename
+// a truncated, extended or substituted member. Never trust a short consumer.
+type checkedReader struct {
+	src      io.Reader
+	hash     hash.Hash
+	want     bundle.File
+	n        int64
+	complete bool
+}
+
+func (r *checkedReader) Read(b []byte) (int, error) {
+	n, err := r.src.Read(b)
+	r.n += int64(n)
+	_, _ = r.hash.Write(b[:n])
+	if r.n > r.want.Size {
+		return n, ErrConflict
+	}
+	if err == io.EOF {
+		if r.n != r.want.Size || hex.EncodeToString(r.hash.Sum(nil)) != r.want.SHA256 {
+			return n, ErrConflict
+		}
+		r.complete = true
+	}
+	return n, err
+}
+
+func copyMember(v Volume, dst string, src bundle.Source) error {
+	r := &checkedReader{src: src.Content, want: src.Expected, hash: sha256.New()}
+	if err := v.Write(dst, r, false); err != nil {
+		return err
+	}
+	if !r.complete {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (d Disk) install(p Publication, dir string) (Generation, error) {
 	v := d.Results
 	stage := "runs/" + p.Run + "/.staging/" + p.ID
+	var g Generation
 	if err := v.EnsureDir(path.Dir(dir)); err != nil {
-		return err
+		return g, err
 	}
 	// Move partial copies aside as a unit so files outside the manifest
 	// never enter the generation.
 	if existing, err := v.Directory(stage); err == nil {
 		_ = existing.Close()
-		if _, err = d.inspect(v, stage, p); err == nil {
-			// The manifest is written last, after syncing all member entries.
-			// Seeing its name after restart does not prove its parent was synced.
+		if g, err = d.inspect(v, stage, p); err == nil {
+			// A prior writer may have failed its last directory sync.
 			if err = v.SyncDirectory(stage); err != nil {
-				return err
+				return g, err
 			}
-			return v.Rename(stage, dir)
+			return g, v.Rename(stage, dir)
 		}
 		if err = v.Rename(stage, path.Dir(stage)+"/.incomplete-"+rand.Text()); err != nil {
-			return err
+			return g, err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return g, err
 	}
 	src := frozen(p)
 	raw, e := bytesAt(d.Work, src+"/manifest.json", 32<<20)
 	if e != nil {
-		return e
+		return g, e
 	}
 	var m bundle.Manifest
 	if pack.Digest(raw) != p.Digest || json.Unmarshal(raw, &m) != nil {
-		return ErrConflict
+		return g, ErrConflict
 	}
-	for name := range m.Files {
+	// BeginPublish verified this exact manifest and its semantic projection.
+	// Only this writer owns a fresh directory under publish.lock.
+	if e = v.EnsureDir(path.Dir(stage)); e != nil {
+		return g, e
+	}
+	if e = v.Mkdir(stage); e != nil {
+		return g, e
+	}
+	for name, expected := range m.Files {
 		if !pack.ReferencePath(name) || name == "manifest.json" {
-			return fs.ErrInvalid
+			return g, fs.ErrInvalid
 		}
 		dst := stage + "/" + name
 		if e = v.EnsureDir(path.Dir(dst)); e != nil {
-			return e
+			return g, e
 		}
 		f, e := d.Work.Read(src + "/" + name)
 		if e != nil {
-			return e
+			return g, e
 		}
-		e = v.Write(dst, f, true)
-		_ = f.Close()
-		if e != nil {
-			return e
+		e = copyMember(v, dst, bundle.Source{Content: f, Expected: expected})
+		if e = errors.Join(e, f.Close()); e != nil {
+			return g, e
 		}
 	}
-	if e = v.Write(stage+"/manifest.json", bytes.NewReader(raw), true); e != nil {
-		return e
+	if e = v.Write(stage+"/manifest.json", bytes.NewReader(raw), false); e != nil {
+		return g, e
 	}
-	if _, e = d.inspect(v, stage, p); e != nil {
-		return e
+	g, e = readProjection(v, stage, p)
+	if e != nil {
+		return g, e
 	}
-	return v.Rename(stage, dir)
+	return g, v.Rename(stage, dir)
 }
 
 // Publish holds the stable per-run kernel lock across both SQL decisions.
@@ -354,19 +404,19 @@ func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
 	if e = writeOnce(d.Control, control+"/publish-"+p.ID, seal); e != nil {
 		return e
 	}
+	var g Generation
 	fd, e := d.Results.Directory(dir)
 	if errors.Is(e, fs.ErrNotExist) && !complete && current != p.ID {
-		e = d.install(p, dir)
+		g, e = d.install(p, dir)
 	} else if e == nil {
 		_ = fd.Close()
 		if !complete {
 			e = d.Results.SyncDirectory(dir)
 		}
+		if e == nil {
+			g, e = d.inspect(d.Results, dir, p)
+		}
 	}
-	if e != nil {
-		return e
-	}
-	g, e := d.inspect(d.Results, dir, p)
 	if e != nil {
 		return e
 	}

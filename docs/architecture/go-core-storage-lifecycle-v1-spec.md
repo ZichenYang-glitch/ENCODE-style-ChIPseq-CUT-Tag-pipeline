@@ -213,7 +213,7 @@ CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operat
 
 1. `verifying` 中冻结本 A 的封存清单、各文件字节数与摘要，包括核过 Pack 准入锁的词典、执行快照及已生成的轨道成员。将各轨道的最终状态写入冻结的 manifest 字节。`manifest.json` 列出其余封存文件，在第 3 步最后写入，自己的摘要由发布意图绑定。授予发布许可前保证冻结证据与清单已持久化，保留至恢复结束。
 2. 唯一控制宿主上的发布者、恢复器和旧代 GC 共用 `db_root/locks/<run_id>/publish.lock` 的内核排他锁（`flock`）。锁文件位于受控持久目录，永不随缓存/代回收或换 inode。服务用可加锁的常规 FD 持锁并设置 `O_CLOEXEC`。持锁后重读 DB 和 `CURRENT`，再执行 `BeginPublish(prev_g,g,A,epoch,manifest_sha256)`。锁持续到磁盘切换和 SQL 投影结束。任何 SQL 租约过期都不能越过还持锁的旧进程。所有文件写者遵守同一把锁。
-3. 在目标卷私密 `B/.staging/<g>/` 新建独立文件，跨卷用复制。逐件核实字节数与 SHA-256，封存后工作目录的修改不得改变代内字节。禁止指向可写源的软链/硬链。同步每个文件、manifest 和自底向上的各级目录（含新建的上层目录）。同步目录须另开可 `fsync` 的目录 FD。
+3. 在目标卷私密 `B/.staging/<g>/` 新建独立文件，跨卷用复制。按已验证的意图和 manifest 逐件复制，在独占临时文件写入过程中同时核实字节数与 SHA-256。完整读到 EOF、核对通过并成功写入和同步才可改名。新写成员无需复制前预读或写后重读原件。恢复时复用 staging 或目标代必须重新完整验读。封存后工作目录的修改不得改变代内字节。禁止指向可写源的软链/硬链。同步每个文件、manifest 和自底向上的各级目录（含新建的上层目录）。同步目录须另开可 `fsync` 的目录 FD。
 4. 在同一挂载无覆盖 rename 为 `B/generations/<g>/`，同步源、目标父目录。已存在目的地时只可验证完整相同代。将新指针写入同目录的独占临时普通文件并 `fsync`，核对前代，再原子 rename 替换 `B/CURRENT` 并 `fsync(B)`。这是磁盘提交点。`EXDEV`、`ENOSPC`、同步错误和摘要冲突都须留下可诊断状态。[rename 语义](https://man7.org/linux/man-pages/man2/rename.2.html) · [目录项持久化](https://man7.org/linux/man-pages/man2/fsync.2.html)
 5. `ProjectGeneration` 按相同意图及 manifest 摘要幂等提交。事件键由 `(run_id,g,published)` 确定。同键异摘要为冲突。成功 Run 的同代重建索引不产生新 Attempt。若将来授权以冻结证据重新封代，仍比较旧 G，走同一物理锁、意图和投影协议，不能重开已成功的引擎。
 
