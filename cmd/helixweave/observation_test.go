@@ -444,26 +444,47 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 		resealCopy(t, dir, readManifest(t, dir))
 		check(dir, true)
 	})
-	for _, keep := range []string{"both", "qc", "artifacts", "path-only"} {
-		t.Run("mixed/"+keep, func(t *testing.T) {
-			dir := copyDir()
-			m := readManifest(t, dir)
-			writeFixture(t, dir, "result-contract.json", readFixture(t, "testdata/g1", "result-contract.json"))
-			var lock record
-			requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "lock.json")), &lock))
-			delete(lock, "result_contract_sha256")
-			writeFixture(t, dir, "lock.json", lock)
-			writeFixture(t, dir, "qc.json", strings.Replace(readFixture(t, dir, "qc.json"), `"17"`, `"99"`, 1))
-			if keep == "artifacts" || keep == "path-only" {
-				writeFixture(t, dir, "qc.json", readFixture(t, "testdata/g1", "qc.json"))
-			}
-			if keep == "qc" || keep == "path-only" {
-				writeFixture(t, dir, "artifacts.json", strings.Replace(readFixture(t, "testdata/g1", "artifacts.json"), "data/", "results/", 1))
-			}
-			resealCopy(t, dir, m)
+	const g1 = "testdata/g1"
+	qc := readFixture(t, base, "qc.json")
+	wrongQC := strings.Replace(qc, `"value_decimal":"17"`, `"value_decimal":"99"`, 1)
+	t.Run("mixed/downgrade", func(t *testing.T) {
+		dir := copyDir()
+		writeFixture(t, dir, "result-contract.json", readFixture(t, g1, "result-contract.json"))
+		var lock record
+		requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "lock.json")), &lock))
+		delete(lock, "result_contract_sha256")
+		writeFixture(t, dir, "lock.json", lock)
+		writeFixture(t, dir, "qc.json", wrongQC)
+		resealCopy(t, dir, readManifest(t, dir))
+		check(dir, false)
+	})
+	// Substitute one real 1.1 document at a time. Keep G1's paths, lock and
+	// dictionary intact so a path check alone cannot reject the copy.
+	catalog := readFixture(t, base, "artifacts.json")
+	for _, tc := range []struct{ name, doc, content string }{
+		{"qc-17", "qc.json", qc},
+		{"qc-99", "qc.json", wrongQC},
+		{"artifacts", "artifacts.json", strings.Replace(catalog, "results/counts.tsv", "data/counts.tsv", 1)},
+	} {
+		t.Run("mixed/"+tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			requireOK(t, os.CopyFS(dir, os.DirFS(g1)))
+			writeFixture(t, dir, tc.doc, tc.content)
+			resealCopy(t, dir, readManifest(t, dir))
 			check(dir, false)
 		})
 	}
+	t.Run("mixed/path-only", func(t *testing.T) {
+		dir := t.TempDir()
+		requireOK(t, os.CopyFS(dir, os.DirFS(g1)))
+		m := readManifest(t, dir)
+		requireOK(t, os.Rename(filepath.Join(dir, "data"), filepath.Join(dir, "results")))
+		m.Files["results/counts.tsv"] = m.Files["data/counts.tsv"]
+		delete(m.Files, "data/counts.tsv")
+		writeFixture(t, dir, "artifacts.json", strings.Replace(readFixture(t, g1, "artifacts.json"), "data/", "results/", 1))
+		resealCopy(t, dir, m)
+		check(dir, false)
+	})
 	for _, tc := range []struct{ name, doc, from, to string }{
 		{"lying", "qc.json", `"value_decimal":"17"`, `"value_decimal":"99"`},
 		{"alias", "qc.json", `"value_decimal":"17"`, `"value_decimal":"99","VALUE_DECIMAL":"17"`},
