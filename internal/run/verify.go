@@ -199,5 +199,5 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		return p, e
 	}
 	add("lock.json", raw)
-	return disk.Freeze(p, sources)
+	return disk.Freeze(p, sources, json.RawMessage("[]"))
 }

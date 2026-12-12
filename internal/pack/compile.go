@@ -388,5 +388,4 @@ func (a *AST) MIME(role string) string {
 
 func (a *AST) Revision() string { return a.decl.Upstream.Revision }
 
-func (a *AST) Tier() string          { return a.decl.Tier }
-func (a *AST) Rules() []ArtifactRule { return slices.Clone(a.decl.Outputs.Artifacts) }
+func (a *AST) Tier() string { return a.decl.Tier }

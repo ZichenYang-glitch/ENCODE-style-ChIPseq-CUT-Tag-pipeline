@@ -69,12 +69,19 @@ func CheckInventory(m bundle.Manifest, g string, b []byte) (*Inventory, error) {
 	if e != nil {
 		return nil, e
 	}
+	claimed := map[string]bool{}
 	for _, parts := range inv.entries {
 		for _, part := range parts {
 			file, ok := m.Files[part.Path]
 			if !ok || file.Size != part.Size || file.SHA256 != part.SHA256 {
 				return nil, errors.New("track identity differs from manifest")
 			}
+			claimed[part.Path] = true
+		}
+	}
+	for name := range m.Files {
+		if strings.HasPrefix(name, "tracks/") && !claimed[name] {
+			return nil, errors.New("unclaimed track member")
 		}
 	}
 	return inv, nil

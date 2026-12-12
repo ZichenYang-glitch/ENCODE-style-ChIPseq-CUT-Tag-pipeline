@@ -29,6 +29,15 @@ type Manifest struct {
 	Files   map[string]File `json:"files"`
 	Tracks  json.RawMessage `json:"tracks,omitempty"`
 }
+
+func (m *Manifest) UnmarshalJSON(b []byte) error {
+	type wire Manifest
+	if !decodeDocument(b, (*wire)(m)) {
+		return errors.New("invalid manifest")
+	}
+	return nil
+}
+
 type header struct {
 	Kind       string          `json:"kind"`
 	Version    string          `json:"schema_version"`
@@ -48,6 +57,7 @@ type Verification struct {
 var required = []string{"artifacts.json", "samples.json", "qc.json", "result-contract.json"}
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 var windowsPath = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+var fieldName = regexp.MustCompile(`^[a-z0-9_.-]+$`)
 
 func validPath(s string) bool { return safefs.Valid(s) && !windowsPath.MatchString(s) }
 
@@ -103,7 +113,7 @@ func CheckMetadata(data []byte, limit int, lowerKeys bool) error {
 						return err
 					}
 					s := key.(string)
-					if seen[s] || lowerKeys && s != strings.ToLower(s) || strings.HasPrefix(s, "/") || strings.Contains(s, "\\") || windowsPath.MatchString(s) {
+					if seen[s] || lowerKeys && !fieldName.MatchString(s) || strings.HasPrefix(s, "/") || strings.Contains(s, "\\") || windowsPath.MatchString(s) {
 						return errors.New("invalid or duplicate metadata key")
 					}
 					seen[s] = true
@@ -183,7 +193,7 @@ func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bo
 		got, e := digest(bytes.NewReader(b))
 		if err != nil || e != nil || got != file {
 			result.Issues = append(result.Issues, "digest mismatch "+name)
-		} else if checkJSON(b) != nil {
+		} else if CheckMetadata(b, 128, name == "lock.json" || name == "bundle.json") != nil {
 			result.Issues = append(result.Issues, "invalid document "+name)
 		}
 		result.Documents[name] = b
@@ -234,7 +244,7 @@ func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bo
 	if err != nil {
 		result.Issues = append(result.Issues, "invalid inventory tree")
 	}
-	if len(result.Issues) == 0 && !verifyResults(root, dir, h, m.Files, result.Documents, pruned) {
+	if len(result.Issues) == 0 && !verifyResults(root, dir, h, m, result.Documents, pruned) {
 		result.Issues = append(result.Issues, "invalid result evidence")
 	}
 	slices.Sort(result.Issues)
@@ -254,47 +264,62 @@ func missing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 // Dispatch only after the manifest, handoff documents and member bytes agree.
 // A control-verified tombstone can stand in for a pruned file during reindex,
 // never during standalone verification.
-func verifyResults(root *safefs.Root, dir string, h header, files map[string]File, docs map[string][]byte, pruned map[string]bool) bool {
+func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, docs map[string][]byte, pruned map[string]bool) bool {
 	var lock struct {
-		Run        string `json:"run_id"`
-		Attempt    string `json:"attempt_id"`
-		Generation string
-		Dictionary string `json:"result_contract_sha256"`
+		Run        string          `json:"run_id"`
+		Attempt    string          `json:"attempt_id"`
+		Generation string          `json:"generation"`
+		Dictionary json.RawMessage `json:"result_contract_sha256"`
+	}
+	files := manifest.Files
+	_, sidecar := files["track-inventory.json"]
+	inline := manifest.Tracks
+	if inline != nil && (sidecar || inline[0] != '[') {
+		return false
 	}
 	raw := docs["result-contract.json"]
 	var d dictionary
 	if !decodeDocument(raw, &d) || json.Unmarshal(docs["lock.json"], &lock) != nil {
 		return false
 	}
-	if d.Version == "1.0" {
-		for _, role := range d.Roles {
-			if role.Class != nil {
-				return false
-			}
-		}
-		return lock.Dictionary == "" && d.Handoffs == nil && d.Tracks == nil && d.Roles != nil && d.Formats != nil && d.Metrics != nil
+	var samples struct {
+		Samples []string `json:"samples"`
 	}
-	if d.Version != "1.1" || lock.Dictionary != files["result-contract.json"].SHA256 || lock.Run != h.Run || lock.Attempt != h.Attempt || lock.Generation != h.Generation {
+	if !decodeDocument(docs["samples.json"], &samples) {
 		return false
 	}
-	var samples struct{ Samples []string }
-	var cat struct{ Artifacts []Artifact }
-	var qc struct {
-		Kind    string
-		Version string `json:"schema_version"`
-		Metrics []Measurement
+	if d.Version == "1.0" {
+		return lock.Dictionary == nil && d.legacyRecords(docs)
 	}
-	for name, dst := range map[string]any{"artifacts.json": &cat, "qc.json": &qc, "samples.json": &samples} {
-		if !decodeDocument(docs[name], dst) {
-			return false
-		}
+	var sha string
+	if d.Version != "1.1" || inline == nil || json.Unmarshal(lock.Dictionary, &sha) != nil || sha != files["result-contract.json"].SHA256 ||
+		lock.Run != h.Run || lock.Attempt != h.Attempt || lock.Generation != h.Generation {
+		return false
+	}
+	var cat struct {
+		Artifacts []Artifact `json:"artifacts"`
+	}
+	var qc struct {
+		Kind    string        `json:"kind"`
+		Version string        `json:"schema_version"`
+		Metrics []Measurement `json:"metrics"`
+	}
+	if !decodeDocument(docs["artifacts.json"], &cat) || !decodeDocument(docs["qc.json"], &qc) {
+		return false
 	}
 	omitted := map[string]bool{}
+	originals := map[string]bool{}
 	for _, a := range cat.Artifacts {
-		if files[a.Path] != a.File {
+		if f, ok := files[a.Path]; !ok || f != a.File {
 			return false
 		}
+		originals[a.Path] = true
 		omitted[a.ID] = pruned[a.Path]
+	}
+	for name := range files {
+		if _, doc := docs[name]; !doc && !originals[name] && !strings.HasPrefix(name, "tracks/") {
+			return false
+		}
 	}
 	qc.Metrics = slices.DeleteFunc(qc.Metrics, func(m Measurement) bool {
 		return len(m.Sources) == 1 && omitted[m.Sources[0]]

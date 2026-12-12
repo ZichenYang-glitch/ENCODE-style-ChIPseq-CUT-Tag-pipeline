@@ -154,10 +154,8 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 		outputs := x.Outputs
 		if len(outputs) == 0 {
 			for _, anchor := range plan.Anchors {
-				for _, rule := range x.Workflow.Rules() {
-					if rule.Scope == "run" && x.Workflow.Matches(rule.Role, anchor, "") {
-						outputs = append(outputs, runner.TraceOutput{Evidence: pack.EvidenceSource{Role: rule.Role, ID: rule.Role, Path: anchor}})
-					}
+				if source, ok := x.Workflow.DefaultSource(anchor); ok {
+					outputs = append(outputs, runner.TraceOutput{Evidence: source})
 				}
 			}
 		}

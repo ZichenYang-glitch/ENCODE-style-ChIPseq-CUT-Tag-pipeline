@@ -93,24 +93,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	out.PackLock = pack.Digest(ast.Lock())
 	out.Digest = snap.Digest
 	out.References = envelope.References
-	var inputs struct {
-		Samples []struct {
-			Sample   string `json:"sample"`
-			SampleID string `json:"sample_id"`
-		}
-	}
-	if e = json.Unmarshal(envelope.Inputs, &inputs); e != nil {
-		return fail(e)
-	}
-	samples := []string{}
-	for _, row := range inputs.Samples {
-		if row.SampleID != "" {
-			samples = append(samples, row.SampleID)
-		} else if row.Sample != "" {
-			samples = append(samples, row.Sample)
-		}
-	}
-	out.Samples, e = json.Marshal(map[string]any{"samples": samples})
+	out.Samples, e = json.Marshal(map[string]any{"samples": pack.SampleIDs(call.Inputs)})
 	if e != nil {
 		return fail(e)
 	}

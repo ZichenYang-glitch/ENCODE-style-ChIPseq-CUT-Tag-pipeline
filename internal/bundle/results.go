@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"maps"
 	"path"
@@ -42,31 +43,104 @@ type Measurement struct {
 	Reason   string   `json:"reason_code,omitempty"`
 }
 
-type column struct{ Name, Type, Unit string }
+// LegacyQC is the original G1 projection. Keep its wire shape closed so an
+// old dictionary cannot make a 1.1 measurement disappear during recovery.
+type LegacyQC struct {
+	Metrics []struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		Display    string `json:"display_name"`
+		Value      string `json:"value"`
+		Unit       string `json:"unit"`
+		Scope      string `json:"scope"`
+		Source     string `json:"source_artifact_id"`
+		Sample     string `json:"sample_id"`
+		Experiment string `json:"experiment_id"`
+		Flag       string `json:"flag"`
+	} `json:"metrics"`
+}
+
+func (d dictionary) legacyRecords(docs map[string][]byte) bool {
+	if d.Handoffs != nil || d.Tracks != nil || d.Roles == nil || d.Formats == nil || d.Metrics == nil {
+		return false
+	}
+	for _, role := range d.Roles {
+		if role.Class != nil {
+			return false
+		}
+	}
+	var cat struct {
+		Artifacts []struct {
+			PruneTarget
+			Profile    string `json:"format_profile"`
+			Entity     string `json:"entity_level"`
+			Unit       string `json:"unit"`
+			Scaling    string `json:"scaling"`
+			Sample     string `json:"sample_id"`
+			Experiment string `json:"experiment_id"`
+		} `json:"artifacts"`
+	}
+	var qc LegacyQC
+	if !decodeDocument(docs["artifacts.json"], &cat) || !decodeDocument(docs["qc.json"], &qc) {
+		return false
+	}
+	// G1 wrote QC evidence under data/. Historical display tracks can
+	// have other paths, but cannot serve as a replacement measurement.
+	paths := map[string]string{}
+	for _, a := range cat.Artifacts {
+		paths[a.ID] = a.Path
+	}
+	for _, m := range qc.Metrics {
+		if !strings.HasPrefix(paths[m.Source], "data/") {
+			return false
+		}
+	}
+	return true
+}
+
+type column struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Unit string `json:"unit"`
+}
 
 type format struct {
-	Media                                       string `json:"media_type"`
-	Entity                                      string `json:"entity_level"`
-	Encoding, Unit, Scaling, Reader, Visibility string
-	Columns                                     []column
+	Media      string   `json:"media_type"`
+	Entity     string   `json:"entity_level"`
+	Encoding   string   `json:"encoding"`
+	Unit       string   `json:"unit"`
+	Scaling    string   `json:"scaling"`
+	Reader     string   `json:"reader"`
+	Visibility string   `json:"visibility"`
+	Columns    []column `json:"columns"`
 }
 type dictionary struct {
 	Version string `json:"schema_version"`
 	Roles   map[string]struct {
-		Scope, Cardinality string
-		Profile            string          `json:"format_profile"`
-		Class              json.RawMessage `json:"artifact_role"`
-	}
-	Formats map[string]format
+		Scope       string          `json:"scope"`
+		Cardinality string          `json:"cardinality"`
+		Profile     string          `json:"format_profile"`
+		Class       json.RawMessage `json:"artifact_role"`
+	} `json:"roles"`
+	Formats map[string]format `json:"formats"`
 	Metrics map[string]struct {
-		Role                            string  `json:"source_role"`
-		Owner                           *string `json:"owner_column"`
-		Column                          string  `json:"value_column"`
-		Policy                          string  `json:"missing_policy"`
-		Quantity, Unit, Scope, Selector string
-		Denominator                     *string
-	}
-	Tracks, Handoffs []json.RawMessage
+		Role        string  `json:"source_role"`
+		Owner       *string `json:"owner_column"`
+		Column      string  `json:"value_column"`
+		Policy      string  `json:"missing_policy"`
+		Quantity    string  `json:"quantity"`
+		Unit        string  `json:"unit"`
+		Scope       string  `json:"scope"`
+		Selector    string  `json:"selector"`
+		Denominator *string `json:"denominator"`
+	} `json:"metrics"`
+	Tracks   json.RawMessage `json:"tracks"`
+	Handoffs json.RawMessage `json:"handoffs"`
+}
+
+func emptyList(raw json.RawMessage) bool {
+	var list []json.RawMessage
+	return json.Unmarshal(raw, &list) == nil && list != nil && len(list) == 0
 }
 
 var decimal = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,25})(\.[0-9]{0,11}[1-9])?$`)
@@ -99,10 +173,9 @@ func (f format) row(b []byte) (map[string]string, error) {
 	return row, nil
 }
 
+// Match fixed fields byte-for-byte while preserving case-sensitive map keys.
 func decodeDocument(b []byte, dst any) bool {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	return dec.Decode(dst) == nil
+	return jsonv2.Unmarshal(b, dst, jsonv2.RejectUnknownMembers(true)) == nil
 }
 
 // Measure derives the public QC records from the attempt-private view.
@@ -117,7 +190,7 @@ func Measure(root *safefs.Root, raw []byte, artifacts []Artifact, samples []stri
 // The dictionary binds each role and owner to a single TSV. Only a retained
 // projection under a pin can omit a table with an authenticated tombstone.
 func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, samples []string, pruned map[string]bool) ([]Measurement, error) {
-	if d.Version != "1.1" || d.Metrics == nil || len(artifacts) == 0 || d.Tracks == nil || d.Handoffs == nil || len(d.Tracks)+len(d.Handoffs) > 0 {
+	if d.Version != "1.1" || d.Metrics == nil || len(artifacts) == 0 || !emptyList(d.Tracks) || !emptyList(d.Handoffs) {
 		return nil, errEvidence
 	}
 	type source struct{ role, owner string }
@@ -138,7 +211,11 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		f := d.Formats[r.Profile]
 		k := source{a.Role, a.Scope.ID}
 		name, ok := strings.CutPrefix(a.Path, "results/")
-		if !ok || !validPath(name) || paths[a.Path] || !artifactID.MatchString(a.ID) || seen[a.ID] || ids[k] != "" {
+		prefix, _, nested := strings.Cut(name, "/")
+		if !ok || !validPath(name) || strings.ContainsAny(name, ":?#\r\n\t") || nested && slices.Contains([]string{"results", "data", "tracks", "sources"}, prefix) {
+			return nil, ErrInventory
+		}
+		if paths[a.Path] || !artifactID.MatchString(a.ID) || seen[a.ID] || ids[k] != "" {
 			return nil, ErrInventory
 		}
 		if a.Scope.Kind != r.Scope || (r.Scope == "run") != (k.owner == "") || k.owner != "" && !known[k.owner] {

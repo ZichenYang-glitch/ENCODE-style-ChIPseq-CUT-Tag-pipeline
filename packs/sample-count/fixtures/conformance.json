@@ -19,7 +19,7 @@
     "engine": {
       "output": "counts.tsv",
       "role": "counts",
-      "artifact_id": "counts1",
+      "artifact_id": "counts",
       "golden": "counts.tsv"
     },
     "results": {
@@ -60,7 +60,7 @@
             "value": "17",
             "unit": "count",
             "scope": "run",
-            "source_artifact_id": "counts1"
+            "source_artifact_id": "counts"
           }
         ]
       }

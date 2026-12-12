@@ -88,7 +88,7 @@ func TestConformanceAdmittedInputs(t *testing.T) {
 			check := func(want int) {
 				t.Helper()
 				var out bytes.Buffer
-				if code := run([]string{"pack", "conformance", dir, "--json"}, &out); code != want {
+				if code := run([]string{"pack", "conformance", dir, "--inputs-only", "--json"}, &out); code != want {
 					t.Fatalf("exit=%d %s", code, out.String())
 				}
 			}
@@ -187,7 +187,7 @@ func TestConformanceNumericEquality(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stdout bytes.Buffer
-			code := run([]string{"pack", "conformance", dir, "--json"}, &stdout)
+			code := run([]string{"pack", "conformance", dir, "--inputs-only", "--json"}, &stdout)
 			var report suiteReport
 			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 				t.Fatal(stdout.String(), err)

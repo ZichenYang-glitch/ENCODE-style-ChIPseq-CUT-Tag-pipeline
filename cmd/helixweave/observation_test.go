@@ -62,9 +62,29 @@ func observationPack(t *testing.T, mode string) (string, record, string) {
 				decl = header + "hooks:\n" + line
 			}
 		}
-	case "zero", "missing-column", "empty-value", "duplicate-row", "ambiguous", "missing-role":
+	case "zero", "missing-column", "empty-value", "duplicate-row", "ambiguous", "missing-role",
+		"numeric-role", "optional-sample", "required-sample", "prefix", "legacy-prefix", "track-prefix":
 		decl = strings.Replace(header, "qualification_tier: qualified", "qualification_tier: standard", 1)
+		engine := c["engine"].(record)
+		item := results["extract"].(record)["artifacts"].([]any)[0].(record)
 		switch mode {
+		case "numeric-role":
+			decl = strings.ReplaceAll(decl, "role: counts,", "role: 3prime,")
+			raw := readFixture(t, dir, "dictionary.json")
+			writeFixture(t, dir, "dictionary.json", strings.Replace(raw, `"source_role": "counts"`, `"source_role": "3prime"`, 1))
+			engine["role"], item["output_type"] = "3prime", "3prime"
+			engine["artifact_id"], metric["source_artifact_id"] = "counts1", "counts1"
+		case "optional-sample", "required-sample":
+			cardinality := "optional"
+			if mode == "required-sample" {
+				cardinality = "one"
+			}
+			decl = strings.Replace(decl, "\nqc:", "\n    - {role: extra, glob: 'extra/{sample}.tsv', scope: sample, cardinality: "+cardinality+", format_profile: counts-v1}\nqc:", 1)
+		case "prefix", "legacy-prefix", "track-prefix":
+			root := map[string]string{"prefix": "results", "legacy-prefix": "data", "track-prefix": "tracks"}[mode]
+			name := root + "/counts.tsv"
+			decl = strings.ReplaceAll(decl, "counts.tsv", name)
+			engine["output"], item["relative_path"] = name, "results/"+name
 		case "missing-column":
 			table = "other\n17\n"
 		case "empty-value":
@@ -120,6 +140,8 @@ func TestPackObservation(t *testing.T) {
 	bin := buildService(t)
 	for _, tc := range []struct{ mode, phase string }{
 		{"zero", ""}, {"extract", ""}, {"qc", ""}, {"all", ""},
+		{"numeric-role", "extract"}, {"optional-sample", ""}, {"required-sample", "extract"},
+		{"prefix", "extract"}, {"legacy-prefix", "extract"}, {"track-prefix", "extract"},
 		{"missing-column", "qc"}, {"empty-value", "qc"}, {"duplicate-row", "qc"},
 		{"ambiguous", "extract"}, {"missing-role", "extract"}, {"wrong-source", "qc"},
 		{"double-claim", "extract"}, {"wrong-value", "qc"}, {"empty", "qc"}, {"rejected", "qc"},
@@ -138,6 +160,14 @@ func TestPackObservation(t *testing.T) {
 				}
 			}
 			check(tc.phase == "")
+			if tc.mode == "zero" {
+				engine := c["engine"].(record)
+				metric := c["results"].(record)["qc"].(record)["metrics"].([]any)[0].(record)
+				// Even a matching golden cannot rename the admitted source.
+				engine["artifact_id"], metric["source_artifact_id"] = "Counts", "Counts"
+				check(false)
+				engine["artifact_id"], metric["source_artifact_id"] = "counts", "counts"
+			}
 			want := 4
 			if tc.phase == "" {
 				want = 0
@@ -184,6 +214,9 @@ func TestPackObservation(t *testing.T) {
 			}
 			g := st["current_generation_id"].(string)
 			gen := filepath.Join(base, "generations", g)
+			if string(readManifest(t, gen).Tracks) != "[]" {
+				t.Fatal("new generations require explicit empty tracks")
+			}
 			if readFixture(t, base, "CURRENT") != g+"\n" || readFixture(t, gen, "results/counts.tsv") != "fragments\n17\n" {
 				t.Fatal("wrong published evidence")
 			}
@@ -218,6 +251,58 @@ func TestPackObservation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInputFixturesCannotQualifyPublication(t *testing.T) {
+	bin := buildService(t)
+	dir, c, _ := observationPack(t, "zero")
+	check := func(ok bool, options ...string) suiteReport {
+		t.Helper()
+		writeFixture(t, dir, "fixtures/conformance.json", []record{c})
+		args := append([]string{"pack", "conformance", dir, "--json"}, options...)
+		b, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
+		var report suiteReport
+		if json.Unmarshal(b, &report) != nil || report.OK != ok || (err == nil) != ok {
+			t.Fatal(err, string(b))
+		}
+		return report
+	}
+	check(false, "--inputs-only")
+	delete(c, "engine")
+	delete(c["results"].(record), "extract")
+	delete(c["results"].(record), "qc")
+	report := check(false)
+	if last := report.Cases[len(report.Cases)-1]; last.ID != "publication" || last.Status != "unverified" {
+		t.Fatal(report)
+	}
+	check(true, "--inputs-only")
+}
+
+func readManifest(t *testing.T, dir string) bundle.Manifest {
+	t.Helper()
+	var m bundle.Manifest
+	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "manifest.json")), &m))
+	return m
+}
+
+// Recompute every seal from the mutated copy. A failure must be semantic.
+func resealCopy(t *testing.T, dir string, manifest bundle.Manifest) {
+	t.Helper()
+	var h pack.BundleHandoff
+	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "bundle.json")), &h))
+	digest := func(name string) bundle.File {
+		b := []byte(readFixture(t, dir, name))
+		return bundle.File{Size: int64(len(b)), SHA256: pack.Digest(b)}
+	}
+	for name := range h.Documents {
+		f := digest(name)
+		h.Documents[name] = pack.FileDigest{Size: f.Size, SHA: f.SHA256}
+	}
+	writeFixture(t, dir, "bundle.json", h)
+	for name := range manifest.Files {
+		manifest.Files[name] = digest(name)
+	}
+	writeFixture(t, dir, "manifest.json", manifest)
 }
 
 func checkCopy(t *testing.T, bin, src string, current bool) {
@@ -266,6 +351,9 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 	writeFixture(t, dir, "result-contract.json", strings.Replace(contract, `"unit":"count"`, `"unit":"ratio"`, 1))
 	check(dir, false)
 	dir = copyDir()
+	writeFixture(t, dir, "manifest.json", strings.Replace(readFixture(t, dir, "manifest.json"), `"files":`, `"FILES":`, 1))
+	check(dir, false)
+	dir = copyDir()
 	other := "results"
 	if current {
 		other = "data"
@@ -278,18 +366,15 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 
 	// These copies have intact byte seals. Only the handoff or track binding changes.
 	dir = copyDir()
-	var manifest bundle.Manifest
-	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "manifest.json")), &manifest))
+	manifest := readManifest(t, dir)
 	for _, member := range []string{"counts", "foreign"} {
 		h.Handoffs = []pack.Profile{{Profile: "consumer", Status: "ready", Members: []string{member}}}
 		writeFixture(t, dir, "bundle.json", h)
-		raw := []byte(readFixture(t, dir, "bundle.json"))
-		manifest.Files["bundle.json"] = bundle.File{Size: int64(len(raw)), SHA256: pack.Digest(raw)}
-		writeFixture(t, dir, "manifest.json", manifest)
+		resealCopy(t, dir, manifest)
 		check(dir, member == "counts")
 	}
 	dir = copyDir()
-	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "manifest.json")), &manifest))
+	manifest = readManifest(t, dir)
 	for _, source := range []string{h.Generation, "foreign"} {
 		inv := []record{{"artifact_id": "demo", "role": "signal", "kind": "signal", "content_format": "bigwig",
 			"converter_id": "native", "coordinate_convention": "0-based-half-open", "source_generation": source,
@@ -300,11 +385,94 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 		writeFixture(t, dir, "manifest.json", manifest)
 		check(dir, source == h.Generation)
 	}
+	t.Run("tracks-by-version", func(t *testing.T) {
+		dir := copyDir()
+		m := readManifest(t, dir)
+		if !current && m.Tracks != nil {
+			t.Fatal("the G1 fixture should exercise an absent inventory")
+		}
+		for _, raw := range []string{"[]", "null", ""} {
+			m.Tracks = json.RawMessage(raw)
+			writeFixture(t, dir, "manifest.json", m)
+			check(dir, raw == "[]" || raw == "" && !current)
+		}
+		writeFixture(t, dir, "track-inventory.json", `{"schema_version":"1.0","tracks":[]}`)
+		m.Files["track-inventory.json"] = bundle.File{}
+		resealCopy(t, dir, m)
+		check(dir, !current)
+		m.Tracks = json.RawMessage("[]")
+		resealCopy(t, dir, m)
+		check(dir, false)
+	})
 	if !current {
 		return
 	}
+	for _, name := range []string{"data/counts.tsv", "results/extra.tsv", "tracks/other/extra.tsv"} {
+		t.Run("unclaimed/"+name, func(t *testing.T) {
+			dir := copyDir()
+			m := readManifest(t, dir)
+			requireOK(t, os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0700))
+			writeFixture(t, dir, name, "fragments\n99\n")
+			m.Files[name] = bundle.File{}
+			resealCopy(t, dir, m)
+			check(dir, false)
+		})
+	}
+	for _, name := range []string{"results/results/counts.tsv", "results/data/counts.tsv", "results/tracks/counts.tsv", "results/Case/Counts.tsv"} {
+		t.Run("catalog/"+name, func(t *testing.T) {
+			dir := copyDir()
+			m := readManifest(t, dir)
+			const original = "results/counts.tsv"
+			requireOK(t, os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0700))
+			requireOK(t, os.Rename(filepath.Join(dir, original), filepath.Join(dir, name)))
+			delete(m.Files, original)
+			m.Files[name] = bundle.File{}
+			writeFixture(t, dir, "artifacts.json", strings.Replace(readFixture(t, dir, "artifacts.json"), original, name, 1))
+			resealCopy(t, dir, m)
+			check(dir, name == "results/Case/Counts.tsv")
+		})
+	}
+	t.Run("case-sensitive-identifiers", func(t *testing.T) {
+		dir := copyDir()
+		for _, name := range []string{"artifacts.json", "qc.json", "result-contract.json"} {
+			raw := strings.NewReplacer(`"counts"`, `"Counts"`, `"counts-v1"`, `"Counts-v1"`,
+				`"fragments":{`, `"Fragments":{`, `"metric_key":"fragments"`, `"metric_key":"Fragments"`).Replace(readFixture(t, dir, name))
+			writeFixture(t, dir, name, raw)
+		}
+		sha := pack.Digest([]byte(readFixture(t, dir, "result-contract.json")))
+		writeFixture(t, dir, "lock.json", strings.Replace(readFixture(t, dir, "lock.json"), h.Documents["result-contract.json"].SHA, sha, 1))
+		resealCopy(t, dir, readManifest(t, dir))
+		check(dir, true)
+	})
+	for _, keep := range []string{"both", "qc", "artifacts", "path-only"} {
+		t.Run("mixed/"+keep, func(t *testing.T) {
+			dir := copyDir()
+			m := readManifest(t, dir)
+			writeFixture(t, dir, "result-contract.json", readFixture(t, "testdata/g1", "result-contract.json"))
+			var lock record
+			requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "lock.json")), &lock))
+			delete(lock, "result_contract_sha256")
+			writeFixture(t, dir, "lock.json", lock)
+			writeFixture(t, dir, "qc.json", strings.Replace(readFixture(t, dir, "qc.json"), `"17"`, `"99"`, 1))
+			if keep == "artifacts" || keep == "path-only" {
+				writeFixture(t, dir, "qc.json", readFixture(t, "testdata/g1", "qc.json"))
+			}
+			if keep == "qc" || keep == "path-only" {
+				writeFixture(t, dir, "artifacts.json", strings.Replace(readFixture(t, "testdata/g1", "artifacts.json"), "data/", "results/", 1))
+			}
+			resealCopy(t, dir, m)
+			check(dir, false)
+		})
+	}
 	for _, tc := range []struct{ name, doc, from, to string }{
 		{"lying", "qc.json", `"value_decimal":"17"`, `"value_decimal":"99"`},
+		{"alias", "qc.json", `"value_decimal":"17"`, `"value_decimal":"99","VALUE_DECIMAL":"17"`},
+		{"alias-only", "qc.json", `"value_decimal":`, `"VALUE_DECIMAL":`},
+		{"alias-source", "qc.json", `"source_artifact_ids":`, `"SOURCE_ARTIFACT_IDS":`},
+		{"alias-artifact", "artifacts.json", `"role":`, `"ROLE":`},
+		{"alias-samples", "samples.json", `"samples":`, `"SAMPLES":`},
+		{"alias-dictionary", "result-contract.json", `"reader":`, `"READER":`},
+		{"alias-lock", "lock.json", `"generation":`, `"GENERATION":`},
 		{"changed-cell", "results/counts.tsv", "17", "18"},
 		{"foreign", "qc.json", `["counts"]`, `["foreign"]`},
 		{"multiple", "qc.json", `["counts"]`, `["counts","other"]`},
@@ -327,33 +495,16 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 				t.Fatal(raw)
 			}
 			writeFixture(t, dir, tc.doc, s)
-			var manifest bundle.Manifest
-			requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "manifest.json")), &manifest))
-			seal := func(name string) bundle.File {
-				b := []byte(readFixture(t, dir, name))
-				f := bundle.File{Size: int64(len(b)), SHA256: pack.Digest(b)}
-				manifest.Files[name] = f
-				return f
+			manifest := readManifest(t, dir)
+			if tc.doc == "results/counts.tsv" {
+				old := manifest.Files[tc.doc]
+				catalog := readFixture(t, dir, "artifacts.json")
+				writeFixture(t, dir, "artifacts.json", strings.Replace(catalog, old.SHA256, pack.Digest([]byte(s)), 1))
 			}
-			document := tc.doc
-			if document == "results/counts.tsv" {
-				old := manifest.Files[document]
-				f := seal(document)
-				document = "artifacts.json"
-				catalog := readFixture(t, dir, document)
-				writeFixture(t, dir, document, strings.Replace(catalog, old.SHA256, f.SHA256, 1))
-			}
-			if document == "result-contract.json" {
+			if tc.doc == "result-contract.json" {
 				writeFixture(t, dir, "lock.json", strings.Replace(readFixture(t, dir, "lock.json"), h.Documents[tc.doc].SHA, pack.Digest([]byte(s)), 1))
-				seal("lock.json")
 			}
-			var handoff pack.BundleHandoff
-			requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "bundle.json")), &handoff))
-			f := seal(document)
-			handoff.Documents[document] = pack.FileDigest{Size: f.Size, SHA: f.SHA256}
-			writeFixture(t, dir, "bundle.json", handoff)
-			seal("bundle.json")
-			writeFixture(t, dir, "manifest.json", manifest)
+			resealCopy(t, dir, manifest)
 			check(dir, false)
 		})
 	}

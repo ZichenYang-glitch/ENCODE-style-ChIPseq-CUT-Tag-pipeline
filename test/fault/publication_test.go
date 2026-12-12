@@ -87,7 +87,7 @@ func (f *fixture) frozen(t *testing.T, generation string) run.Publication {
 	}
 	add("lock.json", encoded(t, object{"epoch": intent.Epoch}))
 	add("bundle.json", encoded(t, object{"kind": "BundleHandoff", "schema_version": "1.0", "run_id": p.Run, "attempt_id": p.Attempt, "generation_id": p.ID, "documents": docs}))
-	p, err = f.disk.Freeze(p, sources)
+	p, err = f.disk.Freeze(p, sources, nil)
 	must(t, err)
 	return p
 }

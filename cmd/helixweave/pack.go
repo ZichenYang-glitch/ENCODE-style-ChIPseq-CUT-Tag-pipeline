@@ -52,6 +52,7 @@ func packCommand(args []string) (any, error) {
 	flags.SetOutput(io.Discard)
 	fixtures := flags.String("fixtures", filepath.Join(dir, "fixtures"), "fixture directory")
 	site := flags.String("site", "local-fixture", "site name")
+	inputsOnly := flags.Bool("inputs-only", false, "check input fixtures without qualifying publication")
 	if e = flags.Parse(args[2:]); e != nil || flags.NArg() != 0 {
 		return nil, errors.New("invalid conformance arguments")
 	}
@@ -60,7 +61,7 @@ func packCommand(args []string) (any, error) {
 		return nil, e
 	}
 	defer func() { _ = fr.Close() }()
-	return conformance(root, fr, a, *site)
+	return conformance(root, fr, a, *site, *inputsOnly)
 }
 
 type fixtureCase struct {
@@ -118,7 +119,7 @@ func fixtureSite(a *pack.AST) (hook.Site, error) {
 	}
 	return site, nil
 }
-func conformance(root, fr *safefs.Root, a *pack.AST, siteID string) (suiteReport, error) {
+func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly bool) (suiteReport, error) {
 	report := suiteReport{Pack: a.ID(), Contract: pack.Digest(a.Projection()), OK: true}
 	add := func(id, status string, e error) {
 		r := caseResult{ID: id, Status: status, Issues: []string{}}
@@ -172,6 +173,8 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string) (suiteReport
 	for _, c := range cases {
 		if seen[c.ID] || c.ID == "" {
 			e = errors.New("duplicate or missing case identity")
+		} else if inputsOnly && (c.Engine != nil || c.Inventory != "") {
+			e = errors.New("expected only input fixtures")
 		} else {
 			e = runFixture(root, fr, a, site, c, verified)
 		}
@@ -182,10 +185,13 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string) (suiteReport
 			add(c.ID, "pass", nil)
 		}
 	}
-	for _, v := range []string{"validate", "plan", "extract", "qc"} {
+	for _, v := range []string{"validate", "plan"} {
 		if _, _, ok := a.Hook(v); ok && !verified[v] {
 			add(v, "fail", errors.New("declared verb lacks passing result fixture"))
 		}
+	}
+	if !inputsOnly && report.OK && !verified["qc"] {
+		add("publication", "unverified", errors.New("no passing engine result fixture"))
 	}
 	if !report.OK {
 		return report, errors.New("conformance failed")
@@ -306,8 +312,9 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		return errors.New("engine bytes differ from golden")
 	}
 	p := c.Engine.Output
-	if !pack.ReferencePath(p) {
-		return errors.New("invalid engine output path")
+	source, ok := a.DefaultSource(p)
+	if !ok || source.Role != c.Engine.Role || source.ID != c.Engine.ArtifactID {
+		return errors.New("fixture differs from default engine output")
 	}
 	if base := filepath.Dir(p); base != "." {
 		if e = work.EnsureDir(base); e != nil {
@@ -317,10 +324,12 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	if e = work.Write(p, bytes.NewReader(out), false); e != nil {
 		return e
 	}
-	call.Sources = []hook.Source{{ID: c.Engine.ArtifactID, Role: c.Engine.Role, Path: p, Size: int64(len(out)), SHA: pack.Digest(out)}}
+	source.Size, source.SHA = int64(len(out)), pack.Digest(out)
+	call.Sources = []hook.Source{source}
+	samples := pack.SampleIDs(call.Inputs)
 	for _, transport := range []bool{false, true} {
 		call.FileRequest, call.FileResponse = transport, transport
-		obs, err := lifecycle.Observe(ctx, a, site, call, nil)
+		obs, err := lifecycle.Observe(ctx, a, site, call, samples)
 		if err != nil {
 			return fmt.Errorf("%s: %w", obs.Phase, err)
 		}

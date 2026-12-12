@@ -25,6 +25,24 @@ func Load(root *safefs.Root, approved string) (*AST, error) {
 	}
 	return a, nil
 }
+func sampleOwner(row object) any {
+	if id := row["sample_id"]; id != nil {
+		return id
+	}
+	return row["sample"]
+}
+
+// SampleIDs preserves the row order of the admitted inputs, including lanes.
+func SampleIDs(inputs any) []string {
+	ids := []string{}
+	for _, raw := range asArray(asObject(inputs)["samples"]) {
+		if id, ok := sampleOwner(asObject(raw)).(string); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func (a *AST) ValidateInputs(v any) error {
 	if e := validate(a.workbench, v); e != nil {
 		return e
@@ -34,11 +52,7 @@ func (a *AST) ValidateInputs(v any) error {
 	lanes := map[[3]string]bool{}
 	for _, raw := range asArray(asObject(v)["samples"]) {
 		row := asObject(raw)
-		owner := row["sample_id"]
-		if owner == nil {
-			owner = row["sample"]
-		}
-		if owner != nil {
+		if owner := sampleOwner(row); owner != nil {
 			sample, ok := owner.(string)
 			if !ok || !ident.MatchString(sample) {
 				return errors.New("invalid sample identity")

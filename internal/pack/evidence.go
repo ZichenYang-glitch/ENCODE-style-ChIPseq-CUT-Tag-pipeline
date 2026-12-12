@@ -17,6 +17,17 @@ type EvidenceSource struct {
 	Experiment string `json:"-"`
 }
 
+// DefaultSource binds an engine anchor to its declared run role. A role
+// outside the ArtifactID grammar needs an explicit site binding.
+func (a *AST) DefaultSource(name string) (EvidenceSource, bool) {
+	for _, r := range a.decl.Outputs.Artifacts {
+		if r.Scope == "run" && a.Matches(r.Role, name, "") && a.Anchored(name) && ValidArtifactID(r.Role) {
+			return EvidenceSource{ID: r.Role, Role: r.Role, Path: name}, true
+		}
+	}
+	return EvidenceSource{}, false
+}
+
 // CheckEvidence binds schema-validated claims to declared artifact roles and metric domains.
 func (a *AST) CheckEvidence(verb string, sources []EvidenceSource, o map[string]any) error {
 	byPath, byID := map[string]EvidenceSource{}, map[string]EvidenceSource{}

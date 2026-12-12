@@ -84,8 +84,8 @@ func frozen(p Publication) string { return "runs/" + p.Run + "/frozen/" + p.Atte
 
 // Freeze copies admitted sources before arbitration. Only the controller can
 // write frozen/, which is outside every engine mount. A manifest seals the set.
-func (d Disk) Freeze(p Publication, sources map[string]bundle.Source) (Publication, error) {
-	m := bundle.Manifest{Version: "1.0", Files: map[string]bundle.File{}}
+func (d Disk) Freeze(p Publication, sources map[string]bundle.Source, tracks json.RawMessage) (Publication, error) {
+	m := bundle.Manifest{Version: "1.0", Files: map[string]bundle.File{}, Tracks: tracks}
 	for name, src := range sources {
 		if !pack.ReferencePath(name) || name == "manifest.json" || src.Content == nil || !runner.SHA.MatchString(src.Expected.SHA256) || src.Expected.Size < 0 {
 			return p, fs.ErrInvalid
@@ -199,12 +199,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	if contract.Version != "1.0" {
 		return g, ErrConflict
 	}
-	var qc struct {
-		Metrics []struct {
-			ID, Value, Unit string
-			Source          string `json:"source_artifact_id"`
-		}
-	}
+	var qc bundle.LegacyQC
 	if e = read("qc.json", &qc); e != nil {
 		return g, e
 	}
