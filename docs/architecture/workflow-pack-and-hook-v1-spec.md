@@ -178,7 +178,7 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 
 **公开验证词典。** 编译器把本包公开结果规则生成到 `result-contract.json`，对 RFC 8785 原字节计算 SHA-256 并写入 Pack 准入锁。封存者按准入锁核对该文件后原样复制到代根，把字节数和摘要同时写入 `bundle.documents["result-contract.json"]` 与 manifest 的同路径成员。该摘要与工作台 schema 的 `contract_sha256` 各自绑定一个文件。
 
-1.1 公开词典区分扩展记录，1.2 在其上增加必填的 `required_anchors`、各角色的 `glob` 及共享表使用的 `owner_evidence_role`，`bundle.json` 仍为 BundleHandoff 1.0。核实 manifest 和词典摘要后按词典版本选用一组读法。原词典 1.0 仍为封闭的 `{schema_version,roles,formats,metrics}`，每个 role 只含 `format_profile,scope,cardinality`。新词典的 `roles[role]` 为 `{format_profile,scope,cardinality,artifact_role}`，未分类时 `artifact_role` 为 null，`formats` 和 `metrics` 沿用第 1 节的公开定义，另投影 `handoffs` 的具体角色要求和 `tracks` 的来源、格式、转换器。保留所有公开可选项。私有源先转为独立的公开脱敏证据，公开指标只引用该证据的角色、表和列。编译时核引用闭包，词典中不含 Hook 或私有路径。
+1.1 公开词典区分扩展记录，1.2 在其上增加必填的 `required_anchors`、各角色的 `glob` 及共享表使用的 `owner_evidence_role`，`bundle.json` 仍为 BundleHandoff 1.0。核实 manifest 和词典摘要后按词典版本选用一组读法。1.0 和 1.1 均禁止在词典中出现 `required_anchors`、在角色中出现 `glob` 或 `owner_evidence_role`、在 `samples.json` 中出现 `owners`。显式 `null`、空字符串或空数组仍视为字段存在。原词典 1.0 仍为封闭的 `{schema_version,roles,formats,metrics}`，每个 role 只含 `format_profile,scope,cardinality`。新词典的 `roles[role]` 为 `{format_profile,scope,cardinality,artifact_role}`，未分类时 `artifact_role` 为 null，`formats` 和 `metrics` 沿用第 1 节的公开定义，另投影 `handoffs` 的具体角色要求和 `tracks` 的来源、格式、转换器。保留所有公开可选项。私有源先转为独立的公开脱敏证据，公开指标只引用该证据的角色、表和列。编译时核引用闭包，词典中不含 Hook 或私有路径。
 
 **角色、交接与回收。**
 

@@ -65,6 +65,9 @@ func TestPlanMemberConflicts(t *testing.T) {
 		{"sample_id":"B","execution_token":"s000001","experiment_id":"E1","reference_id":null},
 		{"sample_id":"A","execution_token":"s000002","experiment_id":null,"reference_id":null}]}`
 	p, err := Plan([]byte(template), []byte(samples))
+	if _, e := Plan([]byte(template), []byte(strings.Replace(samples, `"sample_id"`, `"extra":null,"sample_id"`, 1))); e == nil {
+		t.Fatal("accepted unknown owner field")
+	}
 	if err != nil || len(p.Members) != 3 || p.Members[0].Path != "stats/s000001.tsv" || p.Members[0].Owner != "B" {
 		t.Fatal(p, err)
 	}
@@ -73,6 +76,8 @@ func TestPlanMemberConflicts(t *testing.T) {
 		{"report.tsv", "results/x.tsv"}, {"report.tsv", "../other.tsv"},
 		{"report.tsv", "*.tsv"}, {"report.tsv", strings.Repeat("d/", 32) + "x"},
 		{"summary", "detail.s000001"}, {"sample", "experiment"},
+		{`"scope":"run"`, `"scope":"run","owner_evidence_role":""`},
+		{`"scope":"run"`, `"scope":"run","owner_evidence_role":null`},
 	} {
 		if _, err := Plan([]byte(strings.ReplaceAll(template, edit[0], edit[1])), []byte(samples)); err == nil {
 			t.Fatal("accepted", edit)

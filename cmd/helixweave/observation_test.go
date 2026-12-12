@@ -317,7 +317,7 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 	// Use a fresh network namespace on hosts that allow user namespaces.
 	// The empty environment and cache are required in either case.
 	isolated := exec.CommandContext(t.Context(), "unshare", "-Urn", "true").Run() == nil
-	check := func(dir string, ok bool) {
+	verify := func(t *testing.T, dir string, ok bool) bundle.Verification {
 		t.Helper()
 		home := t.TempDir()
 		args := []string{bin, "bundle", "verify", dir, "--json"}
@@ -332,7 +332,9 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 		if json.Unmarshal(b, &report) != nil || (e == nil) != ok || report.OK != ok || ok && report.Generation != h.Generation {
 			t.Fatalf("verify want %v, got %v %s", ok, e, b)
 		}
+		return report
 	}
+	check := func(dir string, ok bool) { verify(t, dir, ok) }
 	check(base, true)
 	contract := readFixture(t, base, "result-contract.json")
 	version, path := "1.0", "data"
@@ -346,6 +348,39 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 		dir := t.TempDir()
 		requireOK(t, os.CopyFS(dir, os.DirFS(base)))
 		return dir
+	}
+	// The same resealed copy must pass without edits and reject any 1.2
+	// field on either historical version, even when it decodes to zero.
+	for _, field := range []string{"unchanged", "glob", "owner_evidence_role", "required_anchors", "owners"} {
+		t.Run("version/"+field, func(t *testing.T) {
+			dir := copyDir()
+			load := func(name string) record {
+				var doc record
+				requireOK(t, loadConfig(filepath.Join(dir, name), &doc))
+				return doc
+			}
+			d, s := load("result-contract.json"), load("samples.json")
+			switch field {
+			case "glob", "owner_evidence_role":
+				d["roles"].(record)["counts"].(record)[field] = ""
+			case "required_anchors":
+				d[field] = nil
+			case "owners":
+				s[field] = nil
+			}
+			writeFixture(t, dir, "result-contract.json", d)
+			writeFixture(t, dir, "samples.json", s)
+			if current {
+				lock := load("lock.json")
+				lock["result_contract_sha256"] = pack.Digest([]byte(readFixture(t, dir, "result-contract.json")))
+				writeFixture(t, dir, "lock.json", lock)
+			}
+			resealCopy(t, dir, readManifest(t, dir))
+			report := verify(t, dir, field == "unchanged")
+			if !report.OK && (len(report.Issues) != 1 || report.Issues[0] != "invalid result evidence") {
+				t.Fatal(report)
+			}
+		})
 	}
 	dir := copyDir()
 	writeFixture(t, dir, "result-contract.json", strings.Replace(contract, `"unit":"count"`, `"unit":"ratio"`, 1))

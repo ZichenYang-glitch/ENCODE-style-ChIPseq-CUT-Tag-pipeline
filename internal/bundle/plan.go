@@ -18,8 +18,8 @@ type owner struct {
 }
 
 type samples struct {
-	Samples []string `json:"samples"`
-	Owners  []owner  `json:"owners,omitempty"`
+	Samples []string           `json:"samples"`
+	Owners  planField[[]owner] `json:"owners,omitempty"`
 }
 
 type route struct {
@@ -50,7 +50,7 @@ var label = regexp.MustCompile(`^[A-Za-z0-9_. -]{1,255}$`)
 func Plan(raw, data []byte) (OutputPlan, error) {
 	var d dictionary
 	var s samples
-	if !decodeDocument(raw, &d) || !decodeDocument(data, &s) {
+	if !d.decode(raw) || !decodeDocument(data, &s) {
 		return OutputPlan{}, ErrInventory
 	}
 	return d.plan(s)
@@ -58,15 +58,10 @@ func Plan(raw, data []byte) (OutputPlan, error) {
 
 func (d dictionary) plan(s samples) (OutputPlan, error) {
 	tokens := map[string]string{}
-	p := OutputPlan{Owners: s.Owners, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}}
+	p := OutputPlan{Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}}
 	if d.Version != "1.2" {
-		if s.Owners != nil || d.Anchors != nil {
+		if s.Owners.present {
 			return p, ErrInventory
-		}
-		for _, r := range d.Roles {
-			if r.Glob != "" || r.Witness != "" {
-				return p, ErrInventory
-			}
 		}
 		for _, id := range s.Samples {
 			if d.Version != "1.0" && !identifier.MatchString(id) {
@@ -83,10 +78,10 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 			continue
 		}
 		n := len(seen)
-		if n >= len(s.Owners) || !label.MatchString(id) || strings.TrimSpace(id) == "" || id == "." || id == ".." {
+		if n >= len(p.Owners) || !label.MatchString(id) || strings.TrimSpace(id) == "" || id == "." || id == ".." {
 			return p, ErrInventory
 		}
-		o := s.Owners[n]
+		o := p.Owners[n]
 		if o.ID != id || o.Token != fmt.Sprintf("s%06d", n+1) || o.Reference != nil && !identifier.MatchString(*o.Reference) {
 			return p, ErrInventory
 		}
@@ -100,16 +95,19 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 			missingExperiment = true
 		}
 	}
-	if len(seen) == 0 || len(s.Owners) != len(seen) || d.Anchors == nil {
+	if len(seen) == 0 || len(p.Owners) != len(seen) || d.Anchors.value == nil {
 		return p, ErrInventory
 	}
 	paths, ids := map[string]bool{}, map[string]bool{}
 	routes := map[route]bool{}
 	for _, role := range slices.Sorted(maps.Keys(d.Roles)) {
 		r := d.Roles[role]
-		owners := p.byScope[r.Scope]
-		if r.Scope == "experiment" && missingExperiment || len(r.Glob) > 4095 || len(owners) == 0 || len(owners)+len(p.Members) > 4096 || r.Cardinality != "one" || !artifactID.MatchString(role) ||
-			strings.Contains(r.Glob, "{sample}") != (r.Scope == "sample") || strings.Contains(r.Glob, "{experiment}") != (r.Scope == "experiment") {
+		if r.Witness.present && !artifactID.MatchString(r.Witness.value) {
+			return p, ErrInventory
+		}
+		owners, glob := p.byScope[r.Scope], r.Glob.value
+		if r.Scope == "experiment" && missingExperiment || len(glob) > 4095 || len(owners) == 0 || len(owners)+len(p.Members) > 4096 || r.Cardinality != "one" || !artifactID.MatchString(role) ||
+			strings.Contains(glob, "{sample}") != (r.Scope == "sample") || strings.Contains(glob, "{experiment}") != (r.Scope == "experiment") {
 			return p, ErrInventory
 		}
 		for _, token := range slices.Sorted(maps.Keys(owners)) {
@@ -118,7 +116,7 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 				routes[rt] = true
 				p.Routes = append(p.Routes, rt)
 			}
-			name, id := r.Glob, role
+			name, id := glob, role
 			if token != "" {
 				name = strings.ReplaceAll(name, "{"+r.Scope+"}", token)
 				id += "." + token
@@ -138,7 +136,7 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 			}
 		}
 	}
-	for _, anchor := range d.Anchors {
+	for _, anchor := range d.Anchors.value {
 		if !paths[anchor] {
 			return p, ErrInventory
 		}

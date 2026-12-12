@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
@@ -68,7 +69,7 @@ func (d dictionary) legacyRecords(docs map[string][]byte) bool {
 		return false
 	}
 	for _, role := range d.Roles {
-		if role.Class != nil || role.Glob != "" || role.Witness != "" {
+		if role.Class != nil {
 			return false
 		}
 	}
@@ -117,16 +118,29 @@ type format struct {
 	Visibility string   `json:"visibility"`
 	Columns    []column `json:"columns"`
 }
+
+// A 1.2 field is forbidden in older documents even when explicitly null
+// or empty. Decode with the enclosing document's strict JSON options.
+type planField[T any] struct {
+	value   T
+	present bool
+}
+
+func (f *planField[T]) UnmarshalJSONFrom(in *jsontext.Decoder) error {
+	f.present = true
+	return jsonv2.UnmarshalDecode(in, &f.value)
+}
+
 type dictionary struct {
-	Version string   `json:"schema_version"`
-	Anchors []string `json:"required_anchors,omitempty"`
+	Version string              `json:"schema_version"`
+	Anchors planField[[]string] `json:"required_anchors,omitempty"`
 	Roles   map[string]struct {
-		Scope       string          `json:"scope"`
-		Cardinality string          `json:"cardinality"`
-		Profile     string          `json:"format_profile"`
-		Glob        string          `json:"glob,omitempty"`
-		Witness     string          `json:"owner_evidence_role,omitempty"`
-		Class       json.RawMessage `json:"artifact_role"`
+		Scope       string            `json:"scope"`
+		Cardinality string            `json:"cardinality"`
+		Profile     string            `json:"format_profile"`
+		Glob        planField[string] `json:"glob,omitempty"`
+		Witness     planField[string] `json:"owner_evidence_role,omitempty"`
+		Class       json.RawMessage   `json:"artifact_role"`
 	} `json:"roles"`
 	Formats map[string]format `json:"formats"`
 	Metrics map[string]struct {
@@ -142,6 +156,24 @@ type dictionary struct {
 	} `json:"metrics"`
 	Tracks   json.RawMessage `json:"tracks"`
 	Handoffs json.RawMessage `json:"handoffs"`
+}
+
+func (d *dictionary) decode(raw []byte) bool {
+	if !decodeDocument(raw, d) {
+		return false
+	}
+	if d.Version == "1.2" {
+		return true
+	}
+	if d.Version != "1.0" && d.Version != "1.1" || d.Anchors.present {
+		return false
+	}
+	for _, r := range d.Roles {
+		if r.Glob.present || r.Witness.present {
+			return false
+		}
+	}
+	return true
 }
 
 func emptyList(raw json.RawMessage) bool {
@@ -185,7 +217,7 @@ func decodeDocument(b []byte, dst any) bool {
 // Measure derives the public QC records from the attempt-private view.
 func Measure(root *safefs.Root, raw []byte, artifacts []Artifact, plan OutputPlan) ([]Measurement, error) {
 	var d dictionary
-	if !decodeDocument(raw, &d) {
+	if !d.decode(raw) {
 		return nil, errEvidence
 	}
 	return d.measure(root, "", artifacts, plan, nil)
@@ -278,7 +310,7 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 	for _, m := range d.Metrics {
 		r := d.Roles[m.Role]
 		f := d.Formats[r.Profile]
-		if m.Scope != r.Scope && (r.Witness == "" || d.Roles[r.Witness].Scope != m.Scope) || (m.Owner == nil) != (m.Scope == "run") {
+		if m.Scope != r.Scope && (r.Witness.value == "" || d.Roles[r.Witness.value].Scope != m.Scope) || (m.Owner == nil) != (m.Scope == "run") {
 			return nil, errEvidence
 		}
 		if m.Owner != nil {
@@ -342,14 +374,14 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 				return nil, ErrInventory
 			}
 		}
-		if r.Witness != "" {
-			w := d.Roles[r.Witness]
+		if r.Witness.present {
+			w := d.Roles[r.Witness.value]
 			if r.Scope != "run" || w.Scope == "run" || w.Scope != bindings[role].scope || r.Profile != w.Profile {
 				return nil, errEvidence
 			}
 			for _, id := range owners[w.Scope] {
 				row := rows[source{role, id}]
-				if row.values == nil || row.digest != rows[source{r.Witness, id}].digest {
+				if row.values == nil || row.digest != rows[source{r.Witness.value, id}].digest {
 					return nil, errEvidence
 				}
 			}

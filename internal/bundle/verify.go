@@ -280,7 +280,7 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	}
 	raw := docs["result-contract.json"]
 	var d dictionary
-	if !decodeDocument(raw, &d) || json.Unmarshal(docs["lock.json"], &lock) != nil {
+	if !d.decode(raw) || json.Unmarshal(docs["lock.json"], &lock) != nil {
 		return false
 	}
 	var s samples
@@ -295,7 +295,7 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 		return lock.Dictionary == nil && d.legacyRecords(docs)
 	}
 	var sha string
-	if d.Version != "1.1" && d.Version != "1.2" || inline == nil || json.Unmarshal(lock.Dictionary, &sha) != nil || sha != files["result-contract.json"].SHA256 ||
+	if inline == nil || json.Unmarshal(lock.Dictionary, &sha) != nil || sha != files["result-contract.json"].SHA256 ||
 		lock.Run != h.Run || lock.Attempt != h.Attempt || lock.Generation != h.Generation {
 		return false
 	}
