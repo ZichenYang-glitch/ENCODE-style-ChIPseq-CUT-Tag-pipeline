@@ -1,7 +1,11 @@
 package bundle
 
 import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"path"
@@ -18,8 +22,17 @@ type owner struct {
 }
 
 type samples struct {
-	Samples []string           `json:"samples"`
-	Owners  planField[[]owner] `json:"owners,omitempty"`
+	Samples   []string              `json:"samples"`
+	Owners    planField[[]owner]    `json:"owners,omitempty"`
+	Selection planField[*selection] `json:"selection,omitempty"`
+}
+
+type scalars = map[string]jsontext.Value
+
+type selection struct {
+	Config     scalars           `json:"config"`
+	References map[string]string `json:"references"`
+	Members    []Member          `json:"members"`
 }
 
 type route struct {
@@ -36,13 +49,21 @@ type Member struct {
 	Token string `json:"-"`
 }
 
+type pattern struct {
+	Member
+	cardinality string
+}
+
 // OutputPlan is derived from the admitted owners and dictionary, never from
 // the directory entries or the order of observations returned by the engine.
 type OutputPlan struct {
-	Owners  []owner                      `json:"owners"`
-	Routes  []route                      `json:"routes"`
-	Members []Member                     `json:"expected_members"`
-	byScope map[string]map[string]string // token -> display ID
+	Owners    []owner                      `json:"owners"`
+	Routes    []route                      `json:"routes"`
+	Members   []Member                     `json:"expected_members"`
+	byScope   map[string]map[string]string // token -> display ID
+	selection *selection
+	fixed     map[string]pattern
+	globs     []pattern
 }
 
 var label = regexp.MustCompile(`^[A-Za-z0-9_. -]{1,255}$`)
@@ -56,10 +77,15 @@ func Plan(raw, data []byte) (OutputPlan, error) {
 	return d.plan(s)
 }
 
+func (d dictionary) named() bool { return d.Version == "1.2" || d.Version == "1.3" }
+
 func (d dictionary) plan(s samples) (OutputPlan, error) {
 	tokens := map[string]string{}
-	p := OutputPlan{Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}}
-	if d.Version != "1.2" {
+	p := OutputPlan{Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
+	if (d.Version == "1.3") != s.Selection.present || s.Selection.present && p.selection == nil {
+		return p, ErrInventory
+	}
+	if !d.named() {
 		if s.Owners.present {
 			return p, ErrInventory
 		}
@@ -73,6 +99,7 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 	}
 	seen := map[string]bool{}
 	missingExperiment := false
+	refs := map[string]bool{}
 	for _, id := range s.Samples {
 		if seen[id] {
 			continue
@@ -84,6 +111,16 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 		o := p.Owners[n]
 		if o.ID != id || o.Token != fmt.Sprintf("s%06d", n+1) || o.Reference != nil && !identifier.MatchString(*o.Reference) {
 			return p, ErrInventory
+		}
+		if sel := p.selection; sel != nil {
+			if o.Reference != nil {
+				if !sha256Hex.MatchString(sel.References[*o.Reference]) {
+					return p, ErrInventory
+				}
+				refs[*o.Reference] = true
+			} else if len(sel.References) > 0 {
+				return p, ErrInventory
+			}
 		}
 		tokens[o.Token], seen[id] = id, true
 		if o.Experiment != nil {
@@ -98,54 +135,209 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 	if len(seen) == 0 || len(p.Owners) != len(seen) || d.Anchors.value == nil {
 		return p, ErrInventory
 	}
-	paths, ids := map[string]bool{}, map[string]bool{}
+	if sel := p.selection; sel != nil && (sel.Config == nil || sel.Members == nil || sel.References == nil || len(sel.References) != len(refs)) {
+		return p, ErrInventory
+	}
+	if err := p.expand(d, missingExperiment); err != nil {
+		return p, err
+	}
+	err := p.freeze(d.Anchors.value)
+	return p, err
+}
+
+func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
+	p.fixed = map[string]pattern{}
+	p.Members = []Member{}
+	ids := map[string]bool{}
 	routes := map[route]bool{}
+	keys := map[string]bool{}
 	for _, role := range slices.Sorted(maps.Keys(d.Roles)) {
 		r := d.Roles[role]
-		if r.Witness.present && !artifactID.MatchString(r.Witness.value) {
-			return p, ErrInventory
-		}
 		owners, glob := p.byScope[r.Scope], r.Glob.value
-		if r.Scope == "experiment" && missingExperiment || len(glob) > 4095 || len(owners) == 0 || len(owners)+len(p.Members) > 4096 || r.Cardinality != "one" || !artifactID.MatchString(role) ||
-			strings.Contains(glob, "{sample}") != (r.Scope == "sample") || strings.Contains(glob, "{experiment}") != (r.Scope == "experiment") {
-			return p, ErrInventory
+		if owners == nil || !artifactID.MatchString(role) || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) ||
+			r.Witness.present && !artifactID.MatchString(r.Witness.value) ||
+			strings.Contains(glob, "{sample}") != (r.Scope == "sample") || strings.Contains(glob, "{experiment}") != (r.Scope == "experiment") ||
+			!validOriginal(glob) || len(glob) > 4095 || strings.Count(glob, "/") >= 32 || strings.Contains(glob, "**") ||
+			strings.ContainsAny(strings.ReplaceAll(glob, "{"+r.Scope+"}", ""), "[]{}$") || strings.Contains(glob, "{run}") {
+			return ErrInventory
+		}
+		routeID := "default"
+		if r.When.present || r.Cardinality != "one" || strings.Contains(glob, "*") {
+			if p.selection == nil || r.When.present && len(r.When.value) == 0 {
+				return ErrInventory
+			}
+			routeID = role
+		}
+		active, err := p.applies(r.When.value, keys)
+		if err != nil {
+			return err
+		}
+		if !active {
+			continue
+		}
+		if r.Scope == "experiment" && missingExperiment && p.selection == nil || len(owners) == 0 && r.Cardinality == "one" || len(owners)+len(p.fixed)+len(p.globs) > 4096 {
+			return ErrInventory
 		}
 		for _, token := range slices.Sorted(maps.Keys(owners)) {
-			rt := route{r.Scope, owners[token], "default"}
+			rt := route{r.Scope, owners[token], routeID}
 			if !routes[rt] {
 				routes[rt] = true
 				p.Routes = append(p.Routes, rt)
 			}
 			name, id := glob, role
 			if token != "" {
-				name = strings.ReplaceAll(name, "{"+r.Scope+"}", token)
+				name = strings.ReplaceAll(glob, "{"+r.Scope+"}", token)
 				id += "." + token
 			}
-			if paths[name] || ids[id] || !artifactID.MatchString(id) || !validOriginal(name) ||
-				strings.ContainsAny(name, "*[]{}$") || strings.Count(name, "/") >= 32 || len(name) > 4095 {
-				return p, ErrInventory
+			if !artifactID.MatchString(id) || ids[id] || !validOriginal(name) || len(name) > 4095 {
+				return ErrInventory
 			}
-			paths[name], ids[id] = true, true
-			p.Members = append(p.Members, Member{rt, role, name, id, token})
+			ids[id] = true
+			entry := pattern{Member: Member{rt, role, name, id, token}, cardinality: r.Cardinality}
+			if strings.Contains(name, "*") {
+				p.globs = append(p.globs, entry)
+				continue
+			}
+			if _, duplicate := p.fixed[name]; duplicate {
+				return ErrInventory
+			}
+			p.fixed[name] = entry
+		}
+	}
+	if p.selection != nil && len(keys) != len(p.selection.Config) || len(routes) == 0 {
+		return ErrInventory
+	}
+	return nil
+}
+
+func (p *OutputPlan) freeze(requiredAnchors []string) error {
+	paths := map[string]bool{}
+	for name, entry := range p.fixed {
+		if entry.cardinality == "one" {
+			paths[name] = true
+		}
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			if _, ok := p.fixed[parent]; ok {
+				return ErrInventory
+			}
+		}
+	}
+	anchors := map[string]bool{}
+	for _, name := range requiredAnchors {
+		if anchors[name] {
+			return ErrInventory
+		}
+		anchors[name], paths[name] = true, true
+	}
+	if p.selection != nil {
+		for _, m := range p.selection.Members {
+			entry, ok := p.match(m.Path)
+			if !ok || paths[m.Path] || m.Role != entry.Role || m.route != entry.route {
+				return ErrInventory
+			}
+			paths[m.Path] = true
+		}
+	}
+	required, err := p.Select(slices.Collect(maps.Keys(paths)))
+	if err != nil {
+		return err
+	}
+	p.Members = required
+	if raw, err := json.Marshal(p); err != nil || len(raw) > 16<<20 {
+		return ErrInventory
+	}
+	return nil
+}
+
+// Both the dictionary and selection use canonical numeric literals. Never
+// round an untrusted value in order to decide a route.
+func scalar(v jsontext.Value) (jsontext.Kind, jsontext.Value) {
+	kind := v.Kind()
+	if kind == 'f' {
+		kind = 't'
+	}
+	canonical := v.Clone()
+	if !slices.Contains([]jsontext.Kind{'t', '0', '"'}, kind) || canonical.Canonicalize() != nil || kind == '0' && !bytes.Equal(v, canonical) {
+		return 0, nil
+	}
+	return kind, canonical
+}
+
+func (p OutputPlan) applies(when scalars, keys map[string]bool) (bool, error) {
+	active := true
+	for key, literal := range when {
+		keys[key] = true
+		kind, have := scalar(p.selection.Config[key])
+		target, want := scalar(literal)
+		if kind == 0 || kind != target {
+			return false, ErrInventory
+		}
+		active = active && bytes.Equal(have, want)
+	}
+	return active, nil
+}
+
+func (p OutputPlan) match(name string) (pattern, bool) {
+	entry, found := p.fixed[name]
+	for _, g := range p.globs {
+		if ok, _ := path.Match(g.Path, name); ok {
+			if found {
+				return pattern{}, false
+			}
+			entry, found = g, true
+		}
+	}
+	return entry, found
+}
+
+// Select resolves only witnessed names. Preflight calls it with the union of
+// mandatory paths, verification with the complete attempt or manifest list.
+func (p OutputPlan) Select(names []string) ([]Member, error) {
+	if len(names) > 4096 {
+		return nil, ErrInventory
+	}
+	paths, ids := map[string]bool{}, map[string]bool{}
+	members := make([]Member, 0, len(names))
+	for _, name := range names {
+		if paths[name] || len(name) > 4095 || !validOriginal(name) || strings.ContainsAny(name, "*[]{}$") || strings.Count(name, "/") >= 32 {
+			return nil, ErrInventory
+		}
+		entry, ok := p.match(name)
+		if !ok {
+			return nil, ErrInventory
+		}
+		m := entry.Member
+		m.Path = name
+		if entry.cardinality == "many" {
+			m.ID += fmt.Sprintf(".%.8x", sha256.Sum256([]byte(name)))
+		}
+		if ids[m.ID] || !artifactID.MatchString(m.ID) {
+			return nil, ErrInventory
+		}
+		paths[name], ids[m.ID] = true, true
+		members = append(members, m)
+	}
+	for _, m := range p.Members {
+		if !paths[m.Path] {
+			return nil, ErrInventory
+		}
+	}
+	for _, g := range p.globs {
+		if g.cardinality == "one" && !ids[g.ID] {
+			return nil, ErrInventory
 		}
 	}
 	for name := range paths {
 		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
 			if paths[parent] {
-				return p, ErrInventory
+				return nil, ErrInventory
 			}
 		}
 	}
-	for _, anchor := range d.Anchors.value {
-		if !paths[anchor] {
-			return p, ErrInventory
-		}
-		delete(paths, anchor)
-	}
-	if raw, err := json.Marshal(p); err != nil || len(raw) > 16<<20 || len(p.Members) == 0 {
-		return p, ErrInventory
-	}
-	return p, nil
+	slices.SortFunc(members, func(a, b Member) int {
+		return cmp.Or(cmp.Compare(a.Role, b.Role), cmp.Compare(a.Token, b.Token), cmp.Compare(a.Path, b.Path))
+	})
+	return members, nil
 }
 
 func validOriginal(name string) bool {

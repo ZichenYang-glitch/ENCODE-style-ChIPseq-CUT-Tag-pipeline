@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,7 +25,7 @@ type Call struct {
 	Inputs                    any
 	Argv                      []string
 	PlanFiles                 pack.PlanFiles
-	Reference                 map[string]string
+	Reference                 map[string]any
 	Engine                    map[string]any
 	Sources                   []Source
 	Root                      *safefs.Root
@@ -38,10 +39,41 @@ type Site struct {
 	Processes    proctree.Config
 }
 type Result struct {
-	Object map[string]any
-	Issues []Issue
-	Files  map[string][]byte
-	Report proctree.IsolationReport
+	Object   map[string]any
+	Issues   []Issue
+	Files    map[string][]byte
+	Report   proctree.IsolationReport
+	response string
+}
+
+// Plan repeats generation in independent workspaces. Both transports must
+// describe the same invocation and export byte-identical approved files.
+func (site Site) Plan(ctx context.Context, a *pack.AST, c Call) (Result, error) {
+	if len(c.Argv) == 0 {
+		return Result{}, errors.New("missing site command")
+	}
+	c.Verb = "plan"
+	_, _, declared := a.Hook(c.Verb)
+	generate := func(file bool) (Result, error) {
+		if declared {
+			c.FileRequest, c.FileResponse = file, file
+			return site.Run(ctx, a, c)
+		}
+		files, _, err := a.RenderPlan(c.PlanFiles, c.Inputs, c.Reference, c.Engine)
+		return Result{Files: files}, err
+	}
+	first, err := generate(false)
+	if err != nil {
+		return Result{}, err
+	}
+	second, err := generate(true)
+	if err != nil {
+		return Result{}, err
+	}
+	if !maps.EqualFunc(first.Files, second.Files, bytes.Equal) || first.response != second.response {
+		return Result{}, errors.New("plan replay differs")
+	}
+	return first, nil
 }
 
 // Capped output keeps draining until the shim reports cleanup. On overflow the
@@ -164,12 +196,22 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 		}
 		payload = map[string]any{"inputs": c.Inputs}
 		if c.Verb == "plan" {
-			if len(c.Argv) == 0 {
-				return res, errors.New("missing site command")
+			if len(c.Argv) == 0 || a.CheckPlanLayout(c.PlanFiles, c.Engine) != nil {
+				return res, errors.New("invalid site plan")
+			}
+			if _, err := a.Parameters(c.Inputs, c.Reference, c.Engine); err != nil {
+				return res, err
 			}
 			writes = append(writes, "plan")
 			payload["workspace"] = map[string]string{"root": ".", "plan_dir": "plan"}
 			payload["engine"] = a.Driver()
+			if c.Reference == nil {
+				c.Reference = map[string]any{}
+			}
+			if c.Engine == nil {
+				c.Engine = map[string]any{}
+			}
+			payload["reference"], payload["engine_params"], payload["plan_files"] = c.Reference, c.Engine, c.PlanFiles
 		}
 	case "qc", "extract":
 		c.identities = map[string]os.FileInfo{}

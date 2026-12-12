@@ -27,6 +27,7 @@ type ArtifactRule struct {
 	Role, Glob, Scope, Cardinality string
 	Profile                        string `json:"format_profile"`
 	Witness                        string `json:"owner_evidence_role"`
+	When                           object `json:"when_config"`
 }
 type section struct {
 	ID, Title           string
@@ -81,6 +82,8 @@ type AST struct {
 	optional                         []string // String cells whose empty editing value means absent.
 	cells                            object
 	preview                          object
+	engineKeys                       map[string]bool
+	selection                        bool
 	formats                          map[string]fileFormat
 	lock, projection, resultContract []byte
 	dictionary                       Dictionary
@@ -103,12 +106,14 @@ func (a *AST) Hook(verb string) (Hook, []byte, bool) {
 func (a *AST) Rule(role string) (ArtifactRule, bool) {
 	for _, r := range a.decl.Outputs.Artifacts {
 		if r.Role == role {
+			r.When = maps.Clone(r.When)
 			return r, true
 		}
 	}
 	return ArtifactRule{}, false
 }
 func (a *AST) AllAnchors(n int) bool     { return len(a.decl.Outputs.Anchors) == n }
+func (a *AST) Anchors() []string         { return slices.Clone(a.decl.Outputs.Anchors) }
 func (a *AST) Anchored(name string) bool { return slices.Contains(a.decl.Outputs.Anchors, name) }
 
 type yamlVisitor struct {
@@ -267,6 +272,7 @@ func (a *AST) compileDictionary(r *resources) error {
 	if a.FileOutputs() && a.Driver() != "custom" {
 		return errors.New("named outputs require custom driver")
 	}
+	a.selection = a.FileOutputs() && d.Reference != nil
 	for _, f := range a.dictionary.Formats {
 		if f.Reader == "bytes" {
 			if !a.FileOutputs() || f.Media != "application/octet-stream" || f.Encoding != "identity" || len(f.Columns) != 0 {
@@ -282,18 +288,26 @@ func (a *AST) compileDictionary(r *resources) error {
 			return errors.New("invalid output anchor")
 		}
 	}
-	for _, rule := range d.Outputs.Artifacts {
+	for i, rule := range d.Outputs.Artifacts {
 		pattern := strings.ReplaceAll(rule.Glob, "{sample}", "sample")
 		if a.FileOutputs() {
 			pattern = strings.ReplaceAll(pattern, "{experiment}", "experiment")
-			if strings.Contains(pattern, "*") || rule.Cardinality != "one" || !ValidArtifactID(rule.Role) ||
+			if !ValidArtifactID(rule.Role) || strings.Contains(pattern, "**") || len(rule.Glob) > 4095 || strings.Count(pattern, "/") >= 32 ||
 				strings.Contains(rule.Glob, "{sample}") != (rule.Scope == "sample") ||
 				strings.Contains(rule.Glob, "{experiment}") != (rule.Scope == "experiment") ||
 				a.dictionary.Formats[rule.Profile].Visibility != "public" {
-				return errors.New("expected a fixed public output per owner")
+				return errors.New("invalid public output pattern")
 			}
-		} else if rule.Witness != "" {
-			return errors.New("owner evidence needs named outputs")
+			if !rule.fixed() {
+				a.selection = true
+			}
+			for _, prev := range d.Outputs.Artifacts[:i] {
+				if !disjoint(prev, rule) {
+					return fmt.Errorf("overlapping output rules %s and %s", prev.Role, rule.Role)
+				}
+			}
+		} else if rule.Witness != "" || rule.When != nil {
+			return errors.New("owner evidence or conditions need named outputs")
 		}
 		if _, ok := a.dictionary.Formats[rule.Profile]; !ok || roles[rule.Role] || !safePath(rule.Glob) || strings.ContainsAny(pattern, "[]?{}$\\") {
 			return errors.New("invalid artifact rule")
@@ -313,7 +327,7 @@ func (a *AST) compileDictionary(r *resources) error {
 	for _, m := range a.dictionary.Metrics {
 		rule, _ := a.Rule(m.Role)
 		f := a.dictionary.Formats[rule.Profile]
-		if !sources[[2]string{m.Role, m.Selector}] || f.Visibility != "public" {
+		if !sources[[2]string{m.Role, m.Selector}] || f.Visibility != "public" || a.FileOutputs() && !rule.fixed() {
 			return fmt.Errorf("unknown public metric source for %s", m.Value)
 		}
 		if rule.Witness != "" {
@@ -347,9 +361,15 @@ func (a *AST) compileDictionary(r *resources) error {
 		role := object{"scope": r.Scope, "cardinality": r.Cardinality, "format_profile": r.Profile, "artifact_role": nil}
 		if a.FileOutputs() {
 			role["glob"] = r.Glob
+			if r.When != nil {
+				if _, e := canonicalObject(r.When); e != nil {
+					return e
+				}
+				role["when_config"] = r.When
+			}
 			if r.Witness != "" {
 				witness, ok := a.Rule(r.Witness)
-				if !ok || shared[r.Role][0] == "" || witness.Scope == "run" || r.Scope != "run" || witness.Profile != r.Profile || f.Reader != "tsv" {
+				if !ok || !witness.fixed() || shared[r.Role][0] == "" || witness.Scope == "run" || r.Scope != "run" || witness.Profile != r.Profile || f.Reader != "tsv" {
 					return errors.New("invalid owner evidence role")
 				}
 				role["owner_evidence_role"] = r.Witness
@@ -362,6 +382,9 @@ func (a *AST) compileDictionary(r *resources) error {
 	if a.FileOutputs() {
 		contract["schema_version"] = "1.2"
 		contract["required_anchors"] = d.Outputs.Anchors
+		if a.selection {
+			contract["schema_version"] = "1.3"
+		}
 	}
 	a.resultContract, e = canonical(contract)
 	return e
@@ -375,7 +398,8 @@ func (a *AST) Matches(role, name, sample string) bool {
 		return false
 	}
 	if a.FileOutputs() {
-		return strings.ReplaceAll(rule.Glob, "{"+rule.Scope+"}", sample) == name
+		ok, _ = path.Match(strings.ReplaceAll(rule.Glob, "{"+rule.Scope+"}", sample), name)
+		return ok
 	}
 	ok, _ = path.Match(strings.ReplaceAll(rule.Glob, "{sample}", sample), name)
 	return ok
@@ -406,31 +430,34 @@ func normalized(v any) (any, error) {
 
 // Parameters maps only exposed user fields and site-owned reference slots. The
 // runner supplies its own engine parameters separately before native validation.
-func (a *AST) Parameters(inputs any, reference map[string]string, engine map[string]any) (map[string]any, error) {
+func (a *AST) Parameters(inputs any, reference map[string]any, engine map[string]any) (map[string]any, error) {
 	if err := a.ValidateInputs(inputs); err != nil {
 		return nil, err
 	}
 	return a.parameters(inputs, reference, engine)
 }
 
-func (a *AST) parameters(inputs any, reference map[string]string, engine map[string]any) (map[string]any, error) {
+func (a *AST) parameters(inputs any, reference map[string]any, engine map[string]any) (map[string]any, error) {
 	obj, ok := inputs.(object)
 	if !ok {
 		return nil, errors.New("expected JSON object")
 	}
-	cfg, ok := obj["config"].(object)
+	_, ok = obj["config"].(object)
 	if !ok {
 		return nil, errors.New("expected configuration object")
 	}
-	result := maps.Clone(a.defaults)
-	maps.Copy(result, cfg)
-	maps.Copy(result, a.decl.Schema.Locked)
+	result := a.effective(inputs)
 	if a.decl.Reference != nil {
 		if len(reference) != len(a.decl.Reference.Bind) {
 			return nil, errors.New("reference slots differ")
 		}
 		for slot, key := range a.decl.Reference.Bind {
-			if !ReferencePath(reference[slot]) {
+			if a.formats[slot].perRow {
+				values, ok := reference[slot].([]string)
+				if !ok || len(values) != len(asArray(obj["samples"])) || slices.ContainsFunc(values, func(v string) bool { return !ReferencePath(v) }) {
+					return nil, errors.New("missing row reference")
+				}
+			} else if value, ok := reference[slot].(string); !ok || !ReferencePath(value) {
 				return nil, errors.New("missing reference slot")
 			}
 			result[key] = reference[slot]
@@ -439,7 +466,7 @@ func (a *AST) parameters(inputs any, reference map[string]string, engine map[str
 		return nil, errors.New("unexpected reference")
 	}
 	for key, val := range engine {
-		if p, ok := val.(string); !ok || !ReferencePath(p) || !slices.Contains([]string{"input", "outdir"}, key) {
+		if p, ok := val.(string); !ok || !ReferencePath(p) || !a.engineKeys[key] {
 			return nil, errors.New("unexpected engine key")
 		}
 		result[key] = val

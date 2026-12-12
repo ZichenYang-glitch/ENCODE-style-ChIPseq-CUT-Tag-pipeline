@@ -220,7 +220,7 @@ func TestPlanConsumesAdmittedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout := pack.PlanFiles{Parameters: "plan/params.json", SampleSheet: "plan/sheet.tsv"}
-	call := Call{Verb: "plan", Inputs: inputs, Reference: map[string]string{"index": "ref/index"},
+	call := Call{Verb: "plan", Inputs: inputs, Reference: map[string]any{"index": "ref/index"},
 		Argv: []string{"engine", "--params", layout.Parameters, "--samples", layout.SampleSheet}, PlanFiles: layout}
 	const params = `{"assembly":"ref/index","unit":"fragments"}`
 	const sheet = "sample\tfragments\nR1\t9\n"

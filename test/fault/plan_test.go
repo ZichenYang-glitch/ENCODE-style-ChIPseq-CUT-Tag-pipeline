@@ -15,7 +15,7 @@ import (
 
 // Change the stored plan on either side of Reserve. No engine may see it.
 func TestC3FrozenOwners(t *testing.T) {
-	for _, target := range []string{"samples", "sheet", "references", "added", "missing", "renamed", "params", "anchor-added", "anchor-missing", "anchor-replaced", "anchor-duplicate"} {
+	for _, target := range []string{"samples", "sheet", "references", "added", "missing", "renamed", "params", "anchor-added", "anchor-missing", "anchor-replaced", "anchor-duplicate", "argv", "whitespace", "site"} {
 		t.Run(target, func(t *testing.T) {
 			f := newFixture(t)
 			f.changePack(t, map[string][][2]string{"workflow.yaml": {
@@ -25,7 +25,7 @@ func TestC3FrozenOwners(t *testing.T) {
 				{"  artifacts:", "  artifacts:\n    - {role: other, glob: other.tsv, scope: run, cardinality: one, format_profile: counts-v1}"},
 			}})
 			f.handler(t, nil)
-			f.worker.PlanFiles = pack.PlanFiles{SampleSheet: "plan/samples.tsv", Parameters: "plan/site.json"}
+			f.worker.Local.PlanFiles = pack.PlanFiles{SampleSheet: "plan/samples.tsv", Parameters: "plan/site.json"}
 			f.planned(t)
 			id, ctx := f.start.Run, t.Context()
 			path := "locks/" + id + "/plan.json"
@@ -35,6 +35,10 @@ func TestC3FrozenOwners(t *testing.T) {
 			must(t, json.Unmarshal(raw, &p))
 			alter := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte("s000001"), []byte("s000002")) }
 			switch target {
+			case "argv":
+				p.Argv = append(p.Argv, "--extra")
+			case "whitespace":
+				p.Inputs["site.json"] = append(p.Inputs["site.json"], ' ')
 			case "added":
 				p.Inputs["undeclared.tsv"] = []byte("unapproved")
 			case "missing":
@@ -63,7 +67,16 @@ func TestC3FrozenOwners(t *testing.T) {
 			start := func() (run.Intent, error) {
 				return f.worker.Start(ctx, f.user, id, "start", "", "", f.start.Revision)
 			}
-			write(encoded(t, p))
+			program := f.local.Site.Program
+			drift := func() {
+				if target == "site" {
+					// The public command stays unchanged across site revisions.
+					f.local.Site.Program = "/replacement" + program
+				} else {
+					write(encoded(t, p))
+				}
+			}
+			drift()
 			if _, err := start(); !errors.Is(err, run.ErrStale) || f.count(t, "SELECT count(*) FROM run_attempts") != 0 || f.pointer(t) != "" {
 				t.Fatal("accepted before reserve", err)
 			}
@@ -73,15 +86,77 @@ func TestC3FrozenOwners(t *testing.T) {
 				}
 				t.Fatal("execution cache before reserve", err)
 			}
+			f.local.Site.Program = program
 			write(raw)
 			first, err := start()
 			must(t, err)
-			write(encoded(t, p))
+			drift()
 			if replay, err := start(); err != nil || replay != first || f.count(t, "SELECT count(*) FROM run_attempts") != 1 {
 				t.Fatal("start replay changed", err, replay)
 			}
 			if err := f.worker.Step(ctx, id); !errors.Is(err, run.ErrStale) || f.state(t).Attempt.Failure != "materialize" {
 				t.Fatal("accepted after reserve", err, f.state(t))
+			}
+		})
+	}
+}
+
+// A failed replacement must not reserve a publication or disturb a readable
+// predecessor, including after the controller reopens the same database.
+func TestC3RejectedSelection(t *testing.T) {
+	for _, tc := range []struct{ name, output string }{
+		{"inactive", `emit("off.tsv")`},
+		{"missing", `(root/"on.tsv").unlink()`},
+		{"wrong-owner", `(root/"s000001.tsv").rename(root/"s000002.tsv")`},
+		{"optional-overflow", `emit("item1.tsv");emit("item2.tsv")`},
+		{"unknown", `emit("extra.tsv")`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.planCount(t, 17)
+			g0 := f.frozen(t, "g0")
+			must(t, f.svc.Publish(t.Context(), f.disk, g0))
+			f.changePack(t, map[string][][2]string{
+				"workflow.yaml": {
+					{"driver: custom", "driver: custom\n  output_mode: files"},
+					{"qualification_tier: qualified", "qualification_tier: standard"},
+					{"required_anchors: [counts.tsv]", "required_anchors: []"},
+					{"  artifacts:", `  artifacts:
+    - {role: enabled, glob: on.tsv, scope: run, cardinality: one, format_profile: counts-v1, when_config: {unit: fragments}}
+    - {role: disabled, glob: off.tsv, scope: run, cardinality: optional, format_profile: counts-v1, when_config: {unit: reads}}
+    - {role: bysample, glob: '{sample}.tsv', scope: sample, cardinality: one, format_profile: counts-v1}
+    - {role: item, glob: 'item*.tsv', scope: run, cardinality: optional, format_profile: counts-v1}`},
+				},
+				"upstream/params.json": {{`"const": "fragments", `, ``}},
+				"upstream/count.py": {{`print("fragments")`, `from pathlib import Path
+root = Path("results")
+root.mkdir()
+def emit(name):
+    (root/name).write_text("fragments\n17\n")
+emit("counts.tsv")
+emit("on.tsv")
+emit("s000001.tsv")
+` + tc.output}},
+			})
+			f.handler(t, nil)
+			p, err := f.observe(t, "sample\tfragments\ns000001\t17\n", pack.EvidenceSource{})
+			if err == nil || p.Digest != "" || f.state(t).Attempt.Failure != "extract" {
+				t.Fatal(p, err, f.state(t))
+			}
+			f.reopenWorker(t)
+			must(t, f.worker.Poll(t.Context()))
+			if f.pointer(t) != "g0" || f.state(t).Generation != "g0" {
+				t.Fatal(f.state(t))
+			}
+			for _, table := range []string{"run_generations", "run_artifacts", "run_qc_metrics"} {
+				if f.count(t, "SELECT count(*) FROM "+table+" WHERE generation!='g0'") != 0 {
+					t.Fatal(table)
+				}
+			}
+			rec := response(f.handler(t, nil), f.request(t.Context(), "GET", "runs/"+p.Run+"/artifacts/counts/download?generation_id=g0", nil))
+			checkResponse(t, rec, 200, "")
+			if rec.Body.String() != "g0-counts\n" {
+				t.Fatal("predecessor changed")
 			}
 		})
 	}

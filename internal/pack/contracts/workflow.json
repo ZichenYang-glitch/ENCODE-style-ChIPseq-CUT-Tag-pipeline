@@ -286,6 +286,13 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
               },
               "owner_evidence_role": {"type": "string", "minLength": 1},
+              "when_config": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 64,
+                "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+                "additionalProperties": {"type": ["boolean", "string", "number"]}
+              },
               "glob": {
                 "type": "string",
                 "minLength": 1

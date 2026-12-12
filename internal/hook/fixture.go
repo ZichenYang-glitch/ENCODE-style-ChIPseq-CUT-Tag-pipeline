@@ -15,7 +15,7 @@ import (
 
 // Fixture runs the conformance site's content-addressed Python engine on a
 // rendered sample sheet. Named fixtures use a private, size-limited tmpfs.
-func (site Site) Fixture(ctx context.Context, script []byte, revision string, sheet []byte, named bool) (map[string][]byte, error) {
+func (site Site) Fixture(ctx context.Context, script []byte, revision string, sheet []byte, plan map[string][]byte, named bool) (map[string][]byte, error) {
 	if pack.Digest(script) != revision {
 		return nil, errors.New("fixture upstream revision mismatch")
 	}
@@ -29,6 +29,14 @@ func (site Site) Fixture(ctx context.Context, script []byte, revision string, sh
 		return nil, e
 	}
 	defer func() { _ = root.Close() }()
+	if e = root.EnsureDir("plan"); e != nil {
+		return nil, e
+	}
+	for name, data := range plan {
+		if e = root.Write(name, bytes.NewReader(data), false); e != nil {
+			return nil, e
+		}
+	}
 	rt, e := site.stageRuntime(dir, root, "python", script)
 	if e != nil {
 		return nil, e

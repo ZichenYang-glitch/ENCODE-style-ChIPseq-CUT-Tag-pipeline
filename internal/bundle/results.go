@@ -135,12 +135,13 @@ type dictionary struct {
 	Version string              `json:"schema_version"`
 	Anchors planField[[]string] `json:"required_anchors,omitempty"`
 	Roles   map[string]struct {
-		Scope       string            `json:"scope"`
-		Cardinality string            `json:"cardinality"`
-		Profile     string            `json:"format_profile"`
-		Glob        planField[string] `json:"glob,omitempty"`
-		Witness     planField[string] `json:"owner_evidence_role,omitempty"`
-		Class       json.RawMessage   `json:"artifact_role"`
+		Scope       string             `json:"scope"`
+		Cardinality string             `json:"cardinality"`
+		Profile     string             `json:"format_profile"`
+		Glob        planField[string]  `json:"glob,omitempty"`
+		When        planField[scalars] `json:"when_config,omitempty"`
+		Witness     planField[string]  `json:"owner_evidence_role,omitempty"`
+		Class       json.RawMessage    `json:"artifact_role"`
 	} `json:"roles"`
 	Formats map[string]format `json:"formats"`
 	Metrics map[string]struct {
@@ -162,14 +163,11 @@ func (d *dictionary) decode(raw []byte) bool {
 	if !decodeDocument(raw, d) {
 		return false
 	}
-	if d.Version == "1.2" {
-		return true
-	}
-	if d.Version != "1.0" && d.Version != "1.1" || d.Anchors.present {
+	if !d.named() && (d.Version != "1.0" && d.Version != "1.1" || d.Anchors.present) {
 		return false
 	}
 	for _, r := range d.Roles {
-		if r.Glob.present || r.Witness.present {
+		if !d.named() && (r.Glob.present || r.Witness.present) || d.Version != "1.3" && r.When.present {
 			return false
 		}
 	}
@@ -296,11 +294,20 @@ func (f format) table(root *safefs.Root, name string, a Artifact, b binding, tok
 }
 
 func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, pruned map[string]bool) ([]Measurement, error) {
-	if d.Version != "1.1" && d.Version != "1.2" || d.Metrics == nil || len(artifacts) == 0 || !emptyList(d.Tracks) || !emptyList(d.Handoffs) {
+	if d.Version != "1.1" && !d.named() || d.Metrics == nil || len(artifacts) == 0 || !emptyList(d.Tracks) || !emptyList(d.Handoffs) {
 		return nil, errEvidence
 	}
-	if d.Version == "1.2" && len(plan.Members) != len(artifacts) {
-		return nil, ErrInventory
+	var selected []Member
+	if d.named() {
+		names := make([]string, len(artifacts))
+		for i, a := range artifacts {
+			names[i] = strings.TrimPrefix(a.Path, "results/")
+		}
+		var err error
+		selected, err = plan.Select(names)
+		if err != nil {
+			return nil, err
+		}
 	}
 	owners := map[string][]string{}
 	for kind, ids := range plan.byScope {
@@ -309,6 +316,9 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 	bindings := map[string]binding{}
 	for _, m := range d.Metrics {
 		r := d.Roles[m.Role]
+		if d.named() && (r.Cardinality != "one" || r.When.present || strings.Contains(r.Glob.value, "*")) {
+			return nil, errEvidence
+		}
 		f := d.Formats[r.Profile]
 		if m.Scope != r.Scope && (r.Witness.value == "" || d.Roles[r.Witness.value].Scope != m.Scope) || (m.Owner == nil) != (m.Scope == "run") {
 			return nil, errEvidence
@@ -332,11 +342,12 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		f := d.Formats[r.Profile]
 		k := source{a.Role, a.Scope.ID}
 		name, ok := strings.CutPrefix(a.Path, "results/")
-		if !ok || !validOriginal(name) || paths[a.Path] || !artifactID.MatchString(a.ID) || seen[a.ID] || ids[k] != "" {
+		many := d.Version == "1.3" && r.Cardinality == "many"
+		if !ok || !validOriginal(name) || paths[a.Path] || !artifactID.MatchString(a.ID) || seen[a.ID] || ids[k] != "" && !many {
 			return nil, ErrInventory
 		}
-		if d.Version == "1.2" {
-			m := plan.Members[i]
+		if d.named() {
+			m := selected[i]
 			if m.ID != a.ID || m.Path != name || m.Role != a.Role || a.Scope != (Scope{m.Kind, m.Owner}) {
 				return nil, ErrInventory
 			}
@@ -348,7 +359,7 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 			return nil, ErrInventory
 		}
 		seen[a.ID], paths[a.Path], ids[k] = true, true, a.ID
-		if f.Reader == "bytes" && d.Version == "1.2" && f.Media == "application/octet-stream" && f.Columns != nil && len(f.Columns) == 0 {
+		if f.Reader == "bytes" && d.named() && f.Media == "application/octet-stream" && f.Columns != nil && len(f.Columns) == 0 {
 			continue
 		}
 		if f.Reader != "tsv" {
@@ -361,22 +372,26 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 			name = path.Join(dir, a.Path)
 		}
 		b := bindings[a.Role]
-		if err := f.table(root, name, a, b, plan.byScope[b.scope], rows); err != nil {
+		destination := rows
+		if many {
+			destination = map[source]observation{}
+		}
+		if err := f.table(root, name, a, b, plan.byScope[b.scope], destination); err != nil {
 			return nil, err
 		}
 	}
 	for role, r := range d.Roles {
-		if len(owners[r.Scope]) == 0 || string(r.Class) != "null" || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) {
+		if !d.named() && len(owners[r.Scope]) == 0 || string(r.Class) != "null" || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) {
 			return nil, errEvidence
 		}
 		for _, id := range owners[r.Scope] {
-			if r.Cardinality == "one" && ids[source{role, id}] == "" {
+			if !d.named() && r.Cardinality == "one" && ids[source{role, id}] == "" {
 				return nil, ErrInventory
 			}
 		}
 		if r.Witness.present {
 			w := d.Roles[r.Witness.value]
-			if r.Scope != "run" || w.Scope == "run" || w.Scope != bindings[role].scope || r.Profile != w.Profile {
+			if r.Scope != "run" || w.Scope == "run" || w.Scope != bindings[role].scope || r.Profile != w.Profile || w.Cardinality != "one" || w.When.present || strings.Contains(w.Glob.value, "*") {
 				return nil, errEvidence
 			}
 			for _, id := range owners[w.Scope] {

@@ -57,6 +57,22 @@
       },
       "minItems": 0
     },
+    "members": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "required": ["role", "scope", "owner", "route_id", "relative_path"],
+        "properties": {
+          "role": {"type": "string", "minLength": 1},
+          "scope": {"enum": ["run", "sample", "experiment"]},
+          "owner": {"type": "string"},
+          "route_id": {"type": "string", "minLength": 1},
+          "relative_path": {"type": "string", "minLength": 1}
+        },
+        "additionalProperties": false
+      }
+    },
     "expected_outputs": {
       "type": "array",
       "items": {

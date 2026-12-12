@@ -23,27 +23,29 @@ type ExecutionStore interface {
 
 // Executor is polled by the single controller that owns the DB volume lock.
 type Executor struct {
-	planning  sync.Map // run IDs currently owned by a preflight or recovery pass
-	Sources   pack.InputSources
-	Service   Service
-	Store     ExecutionStore
-	Disk      Disk
-	Local     *runner.Local
-	Workflow  *pack.AST
-	Hooks     hook.Site
-	PlanFiles pack.PlanFiles
-	Outputs   []runner.TraceOutput
+	planning     sync.Map // run IDs currently owned by a preflight or recovery pass
+	Sources      pack.InputSources
+	Service      Service
+	Store        ExecutionStore
+	Disk         Disk
+	Local        *runner.Local
+	Workflow     *pack.AST
+	Hooks        hook.Site
+	EngineParams map[string]any
+	Outputs      []runner.TraceOutput
 }
 
 func (x *Executor) planCall() hook.Call {
-	site, layout := x.Local.Site, x.PlanFiles
-	if layout == (pack.PlanFiles{}) {
-		layout.SampleSheet = "plan/samples.tsv"
-		if site.Engine != "custom" {
-			layout.Parameters = "plan/params.json"
-		}
-	}
-	return hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout}
+	site := x.Local.Site
+	layout := x.Local.PlanFiles.ForDriver(site.Engine)
+	return hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout, Engine: x.EngineParams}
+}
+
+// Bind the private launch details too. Two programs may share a basename,
+// even when both sites provide an identical public command.
+func (x *Executor) siteDigest() (string, error) {
+	b, err := json.Marshal([]any{x.Local.Site, x.Local.PlanFiles.ForDriver(x.Local.Site.Engine), x.EngineParams})
+	return pack.Digest(b), err
 }
 
 func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
@@ -61,8 +63,19 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 		if e := x.Disk.Control.EnsureDir(dir); e != nil {
 			return e
 		}
+		site, e := x.siteDigest()
+		if e != nil {
+			return e
+		}
+		plan.SiteSHA = site
 		raw, e := json.Marshal(plan)
 		if e != nil {
+			return e
+		}
+		if len(raw) > 16<<20 {
+			return ErrConflict
+		}
+		if e = writeOnce(x.Disk.Control, dir+"/plan.sha256", []byte(pack.Digest(raw))); e != nil {
 			return e
 		}
 		return writeOnce(x.Disk.Control, dir+"/plan.json", raw)
@@ -74,13 +87,18 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 	if e != nil {
 		return plan, e
 	}
+	seal, e := bytesAt(x.Disk.Control, "locks/"+id+"/plan.sha256", 64)
+	if e != nil || string(seal) != pack.Digest(raw) {
+		return plan, ErrStale
+	}
 	err = jsonv2.Unmarshal(raw, &plan, jsonv2.RejectUnknownMembers(true))
 	// Plan serialization can HTML-escape strings in the canonical reference
 	// array. Undo JSON escaping without rounding numbers or changing key order.
 	if err == nil {
 		err = (*jsontext.Value)(&plan.References).Format()
 	}
-	if err == nil && plan.PackLock != pack.Digest(x.Workflow.Lock()) {
+	site, e := x.siteDigest()
+	if err == nil && (e != nil || site != plan.SiteSHA || plan.PackLock != pack.Digest(x.Workflow.Lock())) {
 		err = ErrStale
 	}
 	return
@@ -99,6 +117,9 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	}
 	plan, e := x.plan(id)
 	if e != nil {
+		if errors.Is(e, ErrStale) {
+			return Intent{}, ErrStale
+		}
 		return Intent{}, ErrConflict
 	}
 	snap, err := x.Store.SnapshotForRun(ctx, p, id)

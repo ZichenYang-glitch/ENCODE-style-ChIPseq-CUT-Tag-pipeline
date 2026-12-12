@@ -336,3 +336,33 @@ func (d *Local) nextflowSession(i LaunchIntent) string {
 	}
 	return found
 }
+
+func (d *Local) stagePlan(i LaunchIntent) error {
+	// Expose only approved inputs at the same relative names as the
+	// isolated fixture. Never link a writable launch tree to the cache.
+	view := "runs/" + i.Run + "/cache/launch"
+	if d.FileOutputs {
+		view += "/" + i.Attempt
+	}
+	if err := d.Work.Mkdir(view + "/plan"); err != nil {
+		return err
+	}
+	layout := d.PlanFiles.ForDriver(i.Engine)
+	for _, name := range []string{layout.SampleSheet, layout.Parameters} {
+		if name == "" {
+			continue
+		}
+		member, ok := strings.CutPrefix(name, "plan/")
+		if !ok || !pack.ValidPlanMember(member) {
+			return fs.ErrInvalid
+		}
+		data, err := pack.Read(d.Work, "runs/"+i.Run+"/cache/config/"+member, 2<<20)
+		if err != nil {
+			return err
+		}
+		if err = d.Work.Write(view+"/"+name, bytes.NewReader(data), false); err != nil {
+			return err
+		}
+	}
+	return nil
+}

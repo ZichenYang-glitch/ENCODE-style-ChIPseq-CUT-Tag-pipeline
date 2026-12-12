@@ -116,6 +116,10 @@ hooks: {}
 
 工作台和 `validate --issue-snapshot` 共用确认。受控输入的私有快照 v2 另存读端凭证及绑定、确认摘要，摘要覆盖 Pack 锁、原生表字节摘要和参考成员文件身份，快照摘要覆盖整份记录。草稿保存与重读保留纳秒时间和 inode 精度。预检及预约前从快照重新打开文件，核对成员清单、文件身份和渲染结果。读端重算 SHA-256。只读参考在每次登记时全量核摘要，之后重开文件比对设备、inode、大小、mtime、ctime 和已登记摘要。读取私有计划时先还原参考清单的 JSON 字符串转义，再按快照规范字节核对，保留成员顺序和数字精度。旧版快照缺少受控绑定时须重新确认，公开结果词典版本不变。离线 `pack conformance --inputs-only` 以夹具目录为授权根，正例可用 `samplesheet_sha256` 核对两次渲染。
 
+**S1d 原生计划。** 站点的 `PlanFiles` 决定两个单段文件名。`EngineParams`（夹具中为 `engine_params`）仅能提供原生 schema 中的 `input` 和 `outdir`。前者须等于获准的样本表路径，具名 custom 的后者固定为 `results`。custom 在标准输入接收同一份样本表，在启动目录的 `plan/` 读取获准文件，固定 argv 不接受 Hook 追加参数。完整 conformance 和预检都独立生成两份计划，比较规范响应和写入字节。预约、重启和启动时校验控制卷冻结的计划摘要。旧的未封存计划须重新预检。
+
+参考槽按 `bind_params` 目标的原生类型交付。字符串表示全表单个绑定，字符串数组按确认行序逐行提供路径，重复 lane 也占一行。数组要求行级 `reference_id` 和具名输出。Hook 的 `reference` 以槽名为键，提供相同的标量或数组，不提供注册根或未选择的版本。宿主按确认行重建每项，核原生 schema、已暴露值、默认值、锁定值、路径及逐字节样本表。多版本遇到标量槽仍须拒绝预检。
+
 **声明的上限。** 禁止通用条件或循环 DSL、表达式求值、模板、任意命令和递归脚本。新增科学语义须先修订并复审词典。仅标准路线可使用 `when_config: {with_umi: false}` 这类非空平铺映射。每项只能将已暴露或锁定的标量键与同类型常量比较，全部相等才适用。以确认后的有效配置判定，缺值或类型不明拒绝。禁止 `when`、`all/any/not`、派生组学谓词、`inject_genome_resources` 和 `{analysis_root}`。同一路径的规则须在编译时能证明互斥，例如某一共同键取不同常量，否则合并角色或收窄路径。ENCODE 仅声明互不重叠的静态 glob 和 `optional/many`，由 `extract` 根据已冻结的路线与原生清单检查条件必需件。
 
 glob 只允许字面段、段内 `*` 和 `{sample}`、`{experiment}`。占位符从对应 scope 的冻结映射展开，结果根前缀不写入 glob。运行时只匹配本 Attempt 认证的成员，限制深度、文件数和字节数。按精确后缀、有效 layout 和任务 owner 排除前缀误认，例如 `S` 不得认领 `S1_raw_fastqc.zip`。仍有歧义或重复认领则拒绝。`required_anchors: []` 只表示没有无条件锚点，不能跳过结果核验。
@@ -188,6 +192,10 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 **公开验证词典。** 编译器把本包公开结果规则生成到 `result-contract.json`，对 RFC 8785 原字节计算 SHA-256 并写入 Pack 准入锁。封存者按准入锁核对该文件后原样复制到代根，把字节数和摘要同时写入 `bundle.documents["result-contract.json"]` 与 manifest 的同路径成员。该摘要与工作台 schema 的 `contract_sha256` 各自绑定一个文件。
 
 1.1 公开词典区分扩展记录，1.2 在其上增加必填的 `required_anchors`、各角色的 `glob` 及共享表使用的 `owner_evidence_role`，`bundle.json` 仍为 BundleHandoff 1.0。核实 manifest 和词典摘要后按词典版本选用一组读法。1.0 和 1.1 均禁止在词典中出现 `required_anchors`、在角色中出现 `glob` 或 `owner_evidence_role`、在 `samples.json` 中出现 `owners`。显式 `null`、空字符串或空数组仍视为字段存在。原词典 1.0 仍为封闭的 `{schema_version,roles,formats,metrics}`，每个 role 只含 `format_profile,scope,cardinality`。新词典的 `roles[role]` 为 `{format_profile,scope,cardinality,artifact_role}`，未分类时 `artifact_role` 为 null，`formats` 和 `metrics` 沿用第 1 节的公开定义，另投影 `handoffs` 的具体角色要求和 `tracks` 的来源、格式、转换器。保留所有公开可选项。私有源先转为独立的公开脱敏证据，公开指标只引用该证据的角色、表和列。编译时核引用闭包，词典中不含 Hook 或私有路径。
+
+**1.3 具名输出选择。** 具名 custom 使用条件、可选、多件、段内通配符或参考时生成 1.3 词典。原有静态 1.2 及更早代按原版本读取。1.3 在角色中保留可选的 `when_config`，在 `samples.json` 增加 `selection`，只含参与比较的有效标量、已选参考版本到闭包摘要的映射及 plan 补充成员。旧版拒绝这些字段，即使为空。离线从词典、样本与 selection 重建计划，和 `lock.json` 中的计划、来源、各件身份及摘要逐项比对。
+
+每个未分支的固定角色使用 `default` 路线。条件、可选和多件角色以具体 role 作路线 ID，run 的 owner 用空串。固定 one 和锚点自动必需，plan 的 `members` 只能追加已授权的具体成员。按角色、执行 token 或实验 ID、相对路径升序对账。many 的 ID 再附路径摘要前缀，冲突即拒绝。具名 QC 和独立归属证据仍须有唯一固定来源。先冻结必需集合，再从本次已排空的私有结果目录核对全部普通文件。可选和多件允许零件，已冻结成员不可缺少。禁止一件命中多个角色或 owner、文件与父目录同名、逃逸和未登记件。每次最多 4096 件，深度最多 32 段。S1d 只用合成 custom 入口验证，其他引擎的任务证据另行验收。
 
 **角色、交接与回收。**
 

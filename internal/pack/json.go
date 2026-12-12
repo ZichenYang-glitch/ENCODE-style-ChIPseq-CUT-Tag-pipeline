@@ -134,6 +134,21 @@ func canonical(v any) ([]byte, error) {
 	return jcs.Transform(b)
 }
 
+// A selector and the snapshot that supplies its value must survive the
+// canonical wire format without rounding two different numbers together.
+func canonicalObject(v any) (object, error) {
+	b, e := canonical(v)
+	if e != nil {
+		return nil, e
+	}
+	value, e := JSON(b)
+	obj, ok := value.(object)
+	if e != nil || !ok || !EqualJSON(v, obj) {
+		return nil, errors.New("input cannot round-trip through canonical JSON")
+	}
+	return obj, nil
+}
+
 // EqualJSON compares valid JSON values structurally, using exact decimal
 // equality for numbers and preserving array order and object membership.
 func EqualJSON(left, right any) bool {

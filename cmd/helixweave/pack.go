@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
@@ -78,6 +79,7 @@ type fixtureCase struct {
 	References   []*pack.Reference `json:"references"`
 	SheetSHA     string            `json:"samplesheet_sha256"`
 	PlanFiles    pack.PlanFiles    `json:"plan_files"`
+	EngineParams map[string]any    `json:"engine_params"`
 	Expected     string            `json:"expected"`
 	ExpectedCode string            `json:"issue_code"`
 	Engine       *struct {
@@ -242,17 +244,18 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		return e
 	}
 	defer func() { _ = work.Close() }()
-	call := hook.Call{Inputs: confirmed.Inputs, Reference: slots, PlanFiles: c.PlanFiles, Argv: []string{"python3", a.Entrypoint()}, Root: work}
+	if c.Engine != nil {
+		c.PlanFiles = c.PlanFiles.ForDriver(a.Driver())
+	}
+	call := hook.Call{Inputs: confirmed.Inputs, Reference: slots, PlanFiles: c.PlanFiles, Engine: c.EngineParams, Argv: []string{"python3", a.Entrypoint()}, Root: work}
 	ctx := context.Background()
-	for _, v := range []string{"validate", "plan"} {
-		if _, _, ok := a.Hook(v); !ok {
-			continue
-		}
+	if _, _, ok := a.Hook("validate"); ok {
+		const v = "validate"
 		call.Verb = v
 		call.FileRequest = false
 		call.FileResponse = false
 		first, e := site.Run(ctx, a, call)
-		if v == "validate" && c.Expected == "hook-reject" {
+		if c.Expected == "hook-reject" {
 			for _, i := range first.Issues {
 				if e != nil && e.Error() == "HOOK_REJECTED" && i.Code == c.ExpectedCode && i.Severity == "error" {
 					return nil
@@ -275,25 +278,47 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		if !maps.EqualFunc(first.Files, second.Files, bytes.Equal) || !pack.EqualJSON(first.Object, second.Object) {
 			return fmt.Errorf("%s replay differs", v)
 		}
-		if v == "validate" {
+		if c.Engine == nil {
 			if norm, ok := first.Object["normalized_inputs"]; ok {
-				if _, e = a.Parameters(norm, slots, nil); e != nil {
+				if _, e = a.Parameters(norm, slots, c.EngineParams); e != nil {
 					return e
 				}
-				sheet, e = a.SampleSheet(norm)
+				_, e = a.SampleSheet(norm)
 				if e != nil {
 					return e
 				}
 				call.Inputs = norm
 			}
 		}
-		if v == "plan" && c.PlanFiles.SampleSheet != "" {
-			sheet = first.Files[c.PlanFiles.SampleSheet]
-		}
 		verified[v] = true
 	}
 	if c.Expected != "pass" {
 		return errors.New("expected rejection was absent")
+	}
+	var prepared hook.Result
+	_, _, hasPlan := a.Hook("plan")
+	if hasPlan || c.Engine != nil {
+		prepared, e = site.Plan(ctx, a, call)
+		if e != nil {
+			return e
+		}
+	}
+	var plan bundle.OutputPlan
+	if c.Engine != nil || hasPlan {
+		samples, e := a.PlanDocument(call.Inputs, confirmed.References, prepared.Object["members"])
+		if e != nil {
+			return e
+		}
+		plan, e = bundle.Plan(a.ResultContract(), samples)
+		if e != nil {
+			return e
+		}
+		if hasPlan {
+			if !pack.EqualJSON(prepared.Object, c.Results["plan"]) {
+				return errors.New("plan result differs from golden")
+			}
+			verified["plan"] = true
+		}
 	}
 	if c.Engine == nil {
 		if c.Results["qc"] != nil || c.Results["extract"] != nil {
@@ -308,17 +333,28 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	if e != nil {
 		return e
 	}
-	samples, e := a.SampleDocument(call.Inputs)
-	if e != nil {
-		return e
+	sheet, ok := prepared.Files[c.PlanFiles.SampleSheet]
+	if !ok {
+		return errors.New("missing engine sample sheet")
 	}
-	plan, e := bundle.Plan(a.ResultContract(), samples)
+	files, e := site.Fixture(ctx, script, a.Revision(), sheet, prepared.Files, a.FileOutputs())
 	if e != nil {
 		return e
 	}
 	outputs := c.Engine.Outputs
-	call.Sources = lifecycle.ExpectedSources(plan)
 	if a.FileOutputs() {
+		var names []string
+		for filename := range files {
+			name, ok := strings.CutPrefix(filename, "results/")
+			if !ok {
+				return bundle.ErrInventory
+			}
+			names = append(names, name)
+		}
+		call.Sources, e = lifecycle.ExpectedSources(plan, names)
+		if e != nil {
+			return e
+		}
 		if c.Engine.fixtureOutput != (fixtureOutput{}) || len(outputs) != len(call.Sources) {
 			return errors.New("incomplete fixture inventory")
 		}
@@ -329,10 +365,6 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		}
 		outputs = []fixtureOutput{c.Engine.fixtureOutput}
 		call.Sources = []hook.Source{source}
-	}
-	files, e := site.Fixture(ctx, script, a.Revision(), sheet, a.FileOutputs())
-	if e != nil {
-		return e
 	}
 	call.Receipt = pack.Digest(append([]byte(a.Revision()), sheet...))
 	for i, output := range outputs {

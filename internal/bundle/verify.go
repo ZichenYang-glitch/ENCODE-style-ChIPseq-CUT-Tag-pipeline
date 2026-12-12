@@ -45,6 +45,7 @@ type header struct {
 	Attempt    string          `json:"attempt_id"`
 	Generation string          `json:"generation_id"`
 	Documents  map[string]File `json:"documents"`
+	Reference  json.RawMessage `json:"reference"`
 }
 type Verification struct {
 	OK         bool              `json:"ok"`
@@ -284,7 +285,7 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 		return false
 	}
 	var s samples
-	if !decodeDocument(docs["samples.json"], &s) || (d.Version == "1.2") != (lock.Evidence != nil) {
+	if !decodeDocument(docs["samples.json"], &s) || d.named() != (lock.Evidence != nil) {
 		return false
 	}
 	plan, e := d.plan(s)
@@ -310,7 +311,7 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	if !decodeDocument(docs["artifacts.json"], &cat) || !decodeDocument(docs["qc.json"], &qc) {
 		return false
 	}
-	if d.Version == "1.2" && !verifyProofs(lock.Evidence, h, plan, cat.Artifacts) {
+	if d.named() && !verifyProofs(lock.Evidence, h, plan, cat.Artifacts) {
 		return false
 	}
 	omitted := map[string]bool{}

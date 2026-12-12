@@ -77,6 +77,7 @@ type Local struct {
 	DB, Work         *safefs.Root
 	Site             Site
 	FileOutputs      bool // admitted custom Pack uses an attempt-private working directory
+	PlanFiles        pack.PlanFiles
 	CheckMaterialize func(context.Context, LaunchIntent) error
 	Permit           func(context.Context, LaunchIntent) error
 }
@@ -147,7 +148,11 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 	}
 	var input *os.File
 	if i.Engine == "custom" {
-		input, err = d.Work.Read("runs/" + i.Run + "/cache/config/samples.tsv")
+		if err := d.stagePlan(i); err != nil {
+			return Handle{}, err
+		}
+		sheet := path.Base(d.PlanFiles.ForDriver(i.Engine).SampleSheet)
+		input, err = d.Work.Read("runs/" + i.Run + "/cache/config/" + sheet)
 	} else {
 		input, err = os.Open(os.DevNull)
 	}

@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-type fileFormat struct{ kind, mime string }
+type fileFormat struct {
+	kind, mime string
+	perRow     bool
+}
 
 // Non-standard file assertions have no meaning to the JSON Schema library.
 // Only admit constraints that the owning input channel can enforce.
@@ -77,7 +80,8 @@ func (a *AST) compileFiles(f fields, sheetID string) error {
 				return errors.New("incompatible output directory")
 			}
 		case bound[k] != "":
-			if p["type"] != "string" || file.mime == "text/csv" {
+			file.perRow = a.FileOutputs() && p["type"] == "array" && asObject(p["items"])["type"] == "string"
+			if !file.perRow && p["type"] != "string" || file.mime == "text/csv" {
 				return fmt.Errorf("unsupported reference binding %s", k)
 			}
 			a.formats[bound[k]] = file

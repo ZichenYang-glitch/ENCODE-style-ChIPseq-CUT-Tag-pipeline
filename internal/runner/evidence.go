@@ -9,11 +9,57 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
+
+// Enumerate only the drained custom invocation's private result directory.
+// Close the directory before descending, and bound both depth and fan-out.
+func (d *Local) OutputNames(i LaunchIntent) ([]string, error) {
+	if !d.admissible(i) || i.Engine != "custom" || !d.FileOutputs {
+		return nil, fs.ErrInvalid
+	}
+	receipt, err := d.proof(handle(i))
+	if err != nil || !receipt.Drained || receipt.Exit == nil || *receipt.Exit != 0 {
+		return nil, ErrUnknown
+	}
+	base := "runs/" + i.Run + "/cache/launch/" + i.Attempt + "/results/"
+	var names []string
+	dirs := []string{""}
+	budget := 4096 * 32
+	for len(dirs) > 0 {
+		prefix := dirs[len(dirs)-1]
+		dirs = dirs[:len(dirs)-1]
+		f, err := d.Work.Directory(strings.TrimSuffix(base+prefix, "/"))
+		if err != nil {
+			return nil, err
+		}
+		entries, err := f.ReadDir(4097)
+		_ = f.Close()
+		budget -= len(entries)
+		if err != nil && !errors.Is(err, io.EOF) || budget < 0 || len(entries) > 4096 {
+			return nil, fs.ErrInvalid
+		}
+		for _, entry := range entries {
+			name := prefix + entry.Name()
+			if !pack.ReferencePath(name) || strings.Count(name, "/") >= 32 || len(name) > 4095 {
+				return nil, fs.ErrInvalid
+			}
+			switch {
+			case entry.IsDir() && len(dirs) < 4096:
+				dirs = append(dirs, name+"/")
+			case entry.Type().IsRegular() && len(names) < 4096:
+				names = append(names, name)
+			default:
+				return nil, fs.ErrInvalid
+			}
+		}
+	}
+	return names, nil
+}
 
 // Evidence copies the exact sources selected by this invocation into a private
 // frozen inventory. Nextflow reads task workdirs from this attempt's trace.

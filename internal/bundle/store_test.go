@@ -70,7 +70,7 @@ func sources(t *testing.T, g string) map[string]Source {
 	}
 	docs["result-contract.json"] = add("result-contract.json", `{"schema_version":"1.0","roles":{},"formats":{},"metrics":{}}`)
 	add("lock.json", "{}")
-	h, err := json.Marshal(header{"BundleHandoff", "1.0", "run1", "a1", g, docs})
+	h, err := json.Marshal(header{Kind: "BundleHandoff", Version: "1.0", Run: "run1", Attempt: "a1", Generation: g, Documents: docs})
 	if err != nil {
 		t.Fatal(err)
 	}

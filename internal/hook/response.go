@@ -2,6 +2,7 @@ package hook
 
 import (
 	"embed"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
@@ -103,6 +104,11 @@ func checkResponse(a *pack.AST, c Call, b []byte, files map[string][]byte, res R
 		}
 	case "plan":
 		e = checkPlan(a, c, o, files)
+		if e == nil {
+			var canonical []byte
+			canonical, e = json.Marshal(v)
+			res.response = pack.Digest(canonical)
+		}
 	case "extract", "qc":
 		e = a.CheckEvidence(c.Verb, c.Sources, o)
 	}

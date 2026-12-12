@@ -114,10 +114,56 @@ func (a *AST) tokens(rows []any) (map[string]string, []object) {
 }
 
 func (a *AST) SampleDocument(inputs any) ([]byte, error) {
+	return a.PlanDocument(inputs, nil, nil)
+}
+
+// PlanDocument includes only the selectors needed by an offline verifier.
+// Registration paths and unreferenced parameters stay on the control volume.
+func (a *AST) PlanDocument(inputs any, references []byte, members any) ([]byte, error) {
 	doc := object{"samples": SampleIDs(inputs)}
-	if _, owners := a.tokens(asArray(asObject(inputs)["samples"])); owners != nil {
+	_, owners := a.tokens(asArray(asObject(inputs)["samples"]))
+	if owners != nil {
 		doc["owners"] = owners
 	}
+	if !a.selection {
+		if members != nil {
+			return nil, errors.New("members require a named output plan")
+		}
+		return json.Marshal(doc)
+	}
+	config := object{}
+	values := a.effective(inputs)
+	for _, rule := range a.decl.Outputs.Artifacts {
+		for key := range rule.When {
+			if values[key] == nil {
+				return nil, errors.New("missing output selector")
+			}
+			config[key] = values[key]
+		}
+	}
+	closures := map[string]string{}
+	if a.decl.Reference != nil {
+		var refs []Reference
+		if json.Unmarshal(references, &refs) != nil || len(refs) == 0 {
+			return nil, errClosure
+		}
+		for _, ref := range refs {
+			closures[ref.Version] = ref.ClosureSHA256
+		}
+		if a.cells["reference_id"] == nil {
+			for _, o := range owners {
+				o["reference_id"] = refs[0].Version
+			}
+		}
+	}
+	if members == nil {
+		members = []any{}
+	}
+	config, err := canonicalObject(config)
+	if err != nil {
+		return nil, err
+	}
+	doc["selection"] = object{"config": config, "references": closures, "members": members}
 	return json.Marshal(doc)
 }
 

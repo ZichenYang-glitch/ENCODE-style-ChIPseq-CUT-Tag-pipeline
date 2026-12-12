@@ -51,10 +51,9 @@ func (a *AST) Register(root *safefs.Root, single *Reference, refs []*Reference) 
 type Confirmation struct {
 	Inputs     object
 	Sheet      []byte
-	Slots      map[string]string
+	Slots      map[string]any
 	References json.RawMessage
 	Digest     string
-	Multiple   bool
 }
 
 // Admit resolves subject-scoped handles before applying any native
@@ -64,15 +63,11 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 	if a.Controlled() {
 		// Resolve on a copy with the numbers that survive snapshot storage.
 		// Legacy hook fixtures preserve their original decimal spellings.
-		b, e := canonical(wire)
+		v, e := canonicalObject(wire)
 		if e != nil {
 			return c, e
 		}
-		v, e := JSON(b)
-		if e != nil || !EqualJSON(wire, v) {
-			return c, errors.New("input cannot round-trip through canonical JSON")
-		}
-		inputs = a.inputValues(asObject(v))
+		inputs = a.inputValues(v)
 	}
 	rows := asArray(inputs["samples"])
 	if len(rows) == 0 || len(rows) > 2000 {
@@ -124,30 +119,51 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 	if len(files) != len(bindings) {
 		return c, errors.New("unused read binding")
 	}
-	c.Multiple = len(selected) > 1
 	c.Inputs = inputs
 	c.Sheet, err = a.SampleSheet(inputs)
 	if err != nil {
 		return c, err
 	}
 	var stamps []string
-	if len(selected) == 0 {
-		if _, err = a.parameters(inputs, nil, a.preview); err != nil {
-			return c, err
-		}
-	}
+	byVersion := map[string]map[string]string{}
 	for _, ref := range selected {
 		slots, ids, e := a.bindReference(s.root, ref, s.stamps[ref.Version])
 		if e != nil {
 			return c, e
 		}
-		if _, err = a.parameters(inputs, slots, a.preview); err != nil {
+		byVersion[ref.Version] = slots
+		stamps = append(stamps, ids...)
+	}
+	// Keep row order (including lanes) rather than registry or map order.
+	// Scalar slots validate each selected version during confirmation, but
+	// there is no single executable value for a mixed table.
+	c.Slots = object{}
+	var scalar []string
+	for slot, f := range a.formats {
+		if !f.perRow {
+			scalar = append(scalar, slot)
+			continue
+		}
+		values := make([]string, len(rows))
+		for i, row := range rows {
+			version, _ := asObject(row)["reference_id"].(string)
+			values[i] = byVersion[version][slot]
+		}
+		c.Slots[slot] = values
+	}
+	for i := range max(1, len(selected)) {
+		for _, slot := range scalar {
+			c.Slots[slot] = byVersion[selected[i].Version][slot]
+		}
+		if _, err = a.parameters(inputs, c.Slots, a.preview); err != nil {
 			return c, err
 		}
-		stamps = append(stamps, ids...)
-		if len(selected) == 1 {
-			c.Slots = slots
+		if len(scalar) == 0 {
+			break
 		}
+	}
+	if len(selected) > 1 && len(scalar) > 0 {
+		c.Slots = nil
 	}
 	c.References, err = canonical(selected)
 	if err != nil {

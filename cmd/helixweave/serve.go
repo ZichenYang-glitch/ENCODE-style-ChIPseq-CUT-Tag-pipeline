@@ -43,6 +43,7 @@ type deployment struct {
 	References                                                               []*pack.Reference
 	ScanRoots                                                                map[string]string
 	PlanFiles                                                                pack.PlanFiles
+	EngineParams                                                             map[string]any
 	Outputs                                                                  []runner.TraceOutput
 	Hooks                                                                    hook.Site
 	Volumes                                                                  map[safefs.Role]string
@@ -107,6 +108,7 @@ func serve(args []string) error {
 	if e != nil || !os.SameFile(admitted, configured) || !filepath.IsAbs(driver.Site.Entry) {
 		return errors.New("engine entry differs from installed Pack")
 	}
+	driver.PlanFiles = d.PlanFiles
 	if ast.Driver() == "custom" {
 		driver.FileOutputs = ast.FileOutputs()
 		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
@@ -115,7 +117,7 @@ func serve(args []string) error {
 		}
 	}
 	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
-	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt}, Workflow: ast, Local: driver, Hooks: d.Hooks, PlanFiles: d.PlanFiles, Outputs: d.Outputs}
+	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt}, Workflow: ast, Local: driver, Hooks: d.Hooks, EngineParams: d.EngineParams, Outputs: d.Outputs}
 	c.InputSources, e = ast.Register(roots[safefs.Reference], d.Reference, d.References)
 	if e != nil {
 		return e

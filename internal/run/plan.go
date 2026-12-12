@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 
 type Plan struct {
 	PackLock   string
+	Argv       []string
+	SiteSHA    string
 	Inputs     map[string][]byte
 	Anchors    []string
 	Digest     string
@@ -53,7 +56,7 @@ func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *h
 	if e != nil || c.Digest != env.Admission || !bytes.Equal(c.References, env.References) {
 		return ErrStale
 	}
-	if c.Multiple || a.CheckPlanLayout(call.PlanFiles, call.Engine) != nil {
+	if c.Slots == nil || a.CheckPlanLayout(call.PlanFiles, call.Engine) != nil {
 		return ErrConflict
 	}
 	call.Inputs, call.Reference = c.Inputs, c.Slots
@@ -67,7 +70,7 @@ func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call, sources pack.I
 	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || !bytes.Equal(p.References, env.References) {
 		return false
 	}
-	if a.Controlled() && !bytes.Equal(p.Bound, snap.Payload) || !a.Controlled() && p.Bound != nil || env.replay(a, sources, &call) != nil {
+	if !slices.Equal(p.Argv, call.Argv) || a.Controlled() && !bytes.Equal(p.Bound, snap.Payload) || !a.Controlled() && p.Bound != nil || env.replay(a, sources, &call) != nil {
 		return false
 	}
 	files := make(map[string][]byte, len(p.Inputs))
@@ -77,18 +80,19 @@ func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call, sources pack.I
 		}
 		files["plan/"+name] = b
 	}
-	if a.CheckPlanFiles(call.PlanFiles, call.Inputs, call.Reference, call.Engine, files) != nil || !a.AllAnchors(len(p.Anchors)) {
+	if a.CheckPlanFiles(call.PlanFiles, call.Inputs, call.Reference, call.Engine, files) != nil || !slices.Equal(a.Anchors(), p.Anchors) {
 		return false
 	}
-	seen := map[string]bool{}
-	for _, name := range p.Anchors {
-		if seen[name] || !a.Anchored(name) {
-			return false
-		}
-		seen[name] = true
+	var saved struct{ Selection struct{ Members any } }
+	if json.Unmarshal(p.Samples, &saved) != nil {
+		return false
 	}
-	doc, err := a.SampleDocument(call.Inputs)
-	return err == nil && bytes.Equal(doc, p.Samples)
+	doc, err := a.PlanDocument(call.Inputs, env.References, saved.Selection.Members)
+	if err != nil || !bytes.Equal(doc, p.Samples) {
+		return false
+	}
+	_, err = bundle.Plan(a.ResultContract(), doc)
+	return err == nil
 }
 
 // PlanSnapshot binds the hook input to the consumed revision. The caller
@@ -131,25 +135,16 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 			return fail(e)
 		}
 	}
-	var files map[string][]byte
-	if _, _, ok := ast.Hook("plan"); ok {
-		call.Verb = "plan"
-		result, err := site.Run(ctx, ast, call)
-		if err != nil {
-			return fail(err)
-		}
-		files = result.Files
-		for _, name := range result.Object["expected_outputs"].([]any) {
-			out.Anchors = append(out.Anchors, name.(string))
-		}
-	} else {
-		files, out.Anchors, e = ast.RenderPlan(call.PlanFiles, call.Inputs, call.Reference, call.Engine)
-		if e != nil {
-			return fail(e)
-		}
+	if ast.Driver() == "custom" && call.PlanFiles.SampleSheet == "" {
+		return fail(ErrConflict)
 	}
+	result, e := site.Plan(ctx, ast, call)
+	if e != nil {
+		return fail(errors.Join(ErrConflict, e))
+	}
+	out.Argv, out.Anchors = call.Argv, ast.Anchors()
 	out.Inputs = map[string][]byte{}
-	for name, b := range files {
+	for name, b := range result.Files {
 		member, ok := strings.CutPrefix(name, "plan/")
 		if !ok || strings.Contains(member, "/") {
 			return fail(fs.ErrInvalid)
@@ -159,12 +154,12 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	out.PackLock = pack.Digest(ast.Lock())
 	out.Digest = snap.Digest
 	out.References = envelope.References
-	out.Samples, e = ast.SampleDocument(call.Inputs)
+	out.Samples, e = ast.PlanDocument(call.Inputs, out.References, result.Object["members"])
 	if e != nil {
-		return fail(e)
+		return fail(errors.Join(ErrConflict, e))
 	}
 	if _, e = bundle.Plan(ast.ResultContract(), out.Samples); e != nil {
-		return fail(e)
+		return fail(errors.Join(ErrConflict, e))
 	}
 	if save != nil {
 		if e = save(out); e != nil {

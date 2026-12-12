@@ -1,0 +1,375 @@
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+const planCSV = "sample,experiment,fastq_1,fastq_2\ns000001,E,S_R1.fq,S_R2.fq\ns000002,,S1_R1.fq,\n"
+const planParams = `{"enabled":true,"input":"plan/lanes.csv","outdir":"results","resources":["v2.fa","v1.fa"],"unit":"fragments"}`
+
+var nativeLayout = pack.PlanFiles{Parameters: "plan/options.json", SampleSheet: "plan/lanes.csv"}
+
+func planFixture(t *testing.T, mode string) (string, record) {
+	t.Helper()
+	dir, c, _ := observationPack(t, "zero")
+	f := filepath.Join(dir, "fixtures")
+	inputFiles(t, f)
+	c["references"] = []*pack.Reference{sequenceRef(t, f, "v1"), sequenceRef(t, f, "v2")}
+	c["inputs"] = record{"config": record{"enabled": true}, "options": record{}, "samples": []record{
+		{"sample_id": "S", "experiment_id": "E", "layout": "PE", "fastq_1": "S_R1.fq", "fastq_2": "S_R2.fq", "reference_id": "v2"},
+		{"sample_id": "S1", "layout": "SE", "fastq_1": "S1_R1.fq", "fastq_2": "", "reference_id": "v1"},
+	}}
+	c["samplesheet_sha256"] = pack.Digest([]byte(planCSV))
+	c["plan_files"] = nativeLayout
+	c["engine_params"] = record{"input": nativeLayout.SampleSheet, "outdir": "results"}
+	header, _, _ := strings.Cut(readFixture(t, dir, "workflow.yaml"), "  samplesheet:")
+	decl := header + `  output_mode: files
+  samplesheet:
+    format: csv
+    upstream_schema: upstream/sample.json
+    expose_columns: [sample, experiment, fastq_1, fastq_2]
+    column_map: {sample_id: sample, experiment_id: experiment}
+    internal_columns: [layout, reference_id]
+    path_columns: [fastq_1, fastq_2]
+schema:
+  upstream_params: upstream/params.json
+  sections: [{id: switches, title: Switches, expose: [enabled]}]
+  locked_params: {unit: fragments}
+reference: {contract: ref-v1, bind_params: {sequence: resources}}
+outputs:
+  required_anchors: []
+  artifacts:
+    - {role: counts, glob: counts.tsv, scope: run, cardinality: one, format_profile: counts-v1}
+    - {role: experiment, glob: 'exp/{experiment}.bin', scope: experiment, cardinality: one, format_profile: opaque}
+    - {role: item, glob: '{sample}/item.bin', scope: sample, cardinality: one, format_profile: opaque}
+    - {role: lanes, glob: '{sample}/lane-*.bin', scope: sample, cardinality: many, format_profile: opaque}
+    - {role: note, glob: '{sample}/note-*.bin', scope: sample, cardinality: optional, format_profile: opaque}
+`
+	standard := mode == "declarative" || mode == "wrong-branch"
+	if standard {
+		decl += `    - {role: selected, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: true, unit: fragments}}
+    - {role: alternate, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: false}}
+    - {role: disabled, glob: other.bin, scope: run, cardinality: optional, format_profile: opaque, when_config: {enabled: false}}
+`
+	}
+	decl += `qc:
+  dictionary: dictionary.json
+  sources: [{role: counts, reader: tsv, selector: counts}]
+`
+	writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["enabled","input","outdir","resources","unit"],"properties":{
+	"input":{"type":"string","format":"file-path","exists":true},"outdir":{"type":"string","format":"directory-path"},
+	"resources":{"type":"array","items":{"type":"string"}},"enabled":{"type":"boolean"},"unit":{"type":"string"}}}`)
+	writeFixture(t, dir, "upstream/sample.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["sample","fastq_1"],"additionalProperties":false,"properties":{
+	"sample":{"type":"string","pattern":"^s[0-9]{6}$"},"experiment":{"type":"string","minLength":1},
+	"fastq_1":{"type":"string","format":"file-path","exists":true},"fastq_2":{"type":"string","format":"file-path","exists":true}}}`)
+	var dict record
+	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "dictionary.json")), &dict))
+	dict["formats"].(record)["opaque"] = record{"media_type": "application/octet-stream", "encoding": "identity", "entity_level": "owner", "unit": "bytes", "scaling": "none", "reader": "bytes", "visibility": "public", "columns": []string{}}
+	writeFixture(t, dir, "dictionary.json", dict)
+
+	engine := `import sys, json
+from pathlib import Path
+params = json.loads(Path("plan/options.json").read_bytes())
+assert params == json.loads('` + planParams + `')
+sheet = sys.stdin.buffer.read()
+assert set(Path("plan").iterdir()) == {Path("plan/options.json"), Path(params["input"])}
+assert sheet == Path(params["input"]).read_bytes() == ` + fmt.Sprintf("b%q", planCSV) + `
+root = Path(params["outdir"])
+(root / "empty").mkdir(parents=True)
+def emit(name, data):
+    dst = root / name
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    dst.write_text(data)
+`
+	var outputs, artifacts []record
+	add := func(role, token, path, body string) {
+		id := role
+		if token != "" {
+			id += "." + token
+		}
+		if role == "lanes" {
+			id += "." + pack.Digest([]byte(path))[:16]
+		}
+		mime := "application/octet-stream"
+		if role == "counts" {
+			mime = "text/tab-separated-values"
+		}
+		writeFixture(t, f, id+".out", body)
+		outputs = append(outputs, record{"output": path, "role": role, "artifact_id": id, "golden": id + ".out"})
+		artifacts = append(artifacts, record{"output_type": role, "relative_path": "results/" + path, "mime_type": mime})
+		if body == "lane2" && mode == "wrong-owner" {
+			path = "s000001/lane-2.bin"
+		}
+		engine += fmt.Sprintf("emit(%q,%q)\n", path, body)
+	}
+	add("counts", "", "counts.tsv", "fragments\n17\n")
+	add("experiment", "E", "exp/E.bin", "E")
+	add("item", "s000001", "s000001/item.bin", "one")
+	add("item", "s000002", "s000002/item.bin", "two")
+	add("lanes", "s000002", "s000002/lane-1.bin", "lane1")
+	add("lanes", "s000002", "s000002/lane-2.bin", "lane2")
+	add("note", "s000001", "s000001/note-a.bin", "note")
+	if standard {
+		add("selected", "", "route.bin", "selected")
+	}
+	engine += map[string]string{
+		"extra-output": `emit("foreign","extra")`,
+		"wrong-branch": `emit("other.bin","disabled")`,
+		"missing":      `(root/"s000002/lane-2.bin").unlink()`,
+		"two-optional": `emit("s000001/note-b.bin","twice")`,
+	}[mode]
+	c["engine"] = record{"outputs": outputs}
+	results := c["results"].(record)
+	results["extract"] = record{"artifacts": artifacts}
+	delete(results, "validate")
+	delete(results, "plan")
+	if !standard {
+		decl = strings.Replace(decl, "qualification_tier: standard", "qualification_tier: qualified", 1) + `hooks:
+  plan: {interpreter: python, entry: hooks/oneshot.py}
+  extract: {interpreter: python, entry: hooks/oneshot.py}
+`
+		member := record{"role": "lanes", "scope": "sample", "owner": "S1", "route_id": "lanes", "relative_path": "s000002/lane-2.bin"}
+		raw, e := json.Marshal(member)
+		requireOK(t, e)
+		script := readFixture(t, dir, "hooks/oneshot.py")
+		before, _, _ := strings.Cut(script, `if verb == "validate":`)
+		_, after, _ := strings.Cut(script, "response = dict(")
+		script = before + `if verb == "plan":
+    rows = payload["inputs"]["samples"]
+    assert "experiment_id" not in rows[1] and "fastq_2" not in rows[1]
+    assert [r["reference_id"] for r in rows] == ["v2","v1"]
+    assert payload["reference"] == {"sequence":["v2.fa","v1.fa"]}
+    assert payload["engine_params"] == {"input":"plan/lanes.csv","outdir":"results"}
+    files = payload["plan_files"]
+    params = dict(payload["engine_params"],unit="fragments",enabled=payload["inputs"]["config"]["enabled"],resources=payload["reference"]["sequence"])
+    table = io.StringIO()
+    writer = csv.writer(table,lineterminator="\n")
+    writer.writerow(["sample","experiment","fastq_1","fastq_2"])
+    for i,row in enumerate(rows,1):
+        writer.writerow(["s%06d"%i,row.get("experiment_id"),row["fastq_1"],row.get("fastq_2")])
+    content = {files["parameters"]:json.dumps(params,sort_keys=True,separators=(",",":")), files["samplesheet"]:table.getvalue()}
+    argv = ["python3","upstream/count.py"]
+    members = [` + string(raw) + `]
+` + map[string]string{
+			"nondeterministic": `    if args.request: content[files["parameters"]] += " "`,
+			"unstable-route":   `    if args.request: members.clear()`,
+			"extra-plan":       `    content["plan/other.json"] = "{}"`,
+			"swapped":          `    content[files["parameters"]] = json.dumps(dict(params,resources=list(reversed(params["resources"]))))`,
+			"read-drift":       `    content[files["samplesheet"]] = table.getvalue().replace("S_R1","S1_R1")`,
+			"locked-drift":     `    content[files["parameters"]] = json.dumps(dict(params,unit="other"))`,
+			"exposed-drift":    `    content[files["parameters"]] = json.dumps(dict(params,enabled=False))`,
+			"reserved":         `    content[files["parameters"]] = json.dumps(dict(params,resume=True))`,
+			"argv":             `    argv.append("--extra")`,
+			"route":            `    members[0]["route_id"] = "unknown"`,
+			"claim":            `    members[0]["owner"] = "S"`,
+		}[mode] + `
+    writes = []
+    for name,body in content.items():
+        Path(name).write_text(body)
+        writes.append(dict(path=name,sha256=hashlib.sha256(body.encode()).hexdigest()))
+    result = dict(command=dict(argv=argv,cwd="work",env={}),writes=writes,expected_outputs=[],members=members)
+else:
+    plan = payload["plan"]
+    assert len(plan["owners"]) == 2 and plan["owners"][1]["experiment_id"] is None
+    assert len(plan["expected_members"]) == 5 and len(payload["proofs"]) == 7
+    assert any(m["route_id"] == "lanes" and m["owner"] == "S1" for m in plan["expected_members"])
+    result = dict(artifacts=[dict(output_type=s["output_type"],relative_path=s["relative_path"],mime_type="text/tab-separated-values" if s["output_type"]=="counts" else "application/octet-stream") for s in payload["artifacts"]])
+response = dict(` + after
+		writeFixture(t, dir, "hooks/oneshot.py", script)
+		results["plan"] = record{"command": record{"argv": []string{"python3", "upstream/count.py"}, "cwd": "work", "env": record{}}, "writes": []record{
+			{"path": nativeLayout.Parameters, "sha256": pack.Digest([]byte(planParams))}, {"path": nativeLayout.SampleSheet, "sha256": pack.Digest([]byte(planCSV))}},
+			"expected_outputs": []string{}, "members": []record{member}}
+	}
+	decl = strings.Replace(decl, pack.Digest([]byte(readFixture(t, dir, "upstream/count.py"))), pack.Digest([]byte(engine)), 1)
+	writeFixture(t, dir, "upstream/count.py", engine)
+	writeFixture(t, dir, "workflow.yaml", decl)
+	writeFixture(t, f, "conformance.json", []record{c})
+	lockInputPack(t, dir)
+	return dir, c
+}
+
+func TestNativePlanDelivery(t *testing.T) {
+	bin := buildService(t)
+	for _, mode := range []string{"declarative", "qualified", "extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch",
+		"nondeterministic", "unstable-route", "extra-plan", "swapped", "read-drift", "locked-drift", "exposed-drift", "reserved", "argv", "route", "claim"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, c := planFixture(t, mode)
+			pass := mode == "declarative" || mode == "qualified"
+			verifyFail := slices.Contains([]string{"extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch"}, mode)
+			out, e := exec.CommandContext(t.Context(), bin, "pack", "conformance", dir, "--json").CombinedOutput()
+			var report suiteReport
+			if json.Unmarshal(out, &report) != nil || (e == nil) != pass || report.OK != pass || len(report.Cases) < 2 || report.Cases[0].Status != "pass" {
+				t.Fatalf("conformance %v %s", e, out)
+			}
+			t.Logf("conformance %s", out)
+			if (mode == "nondeterministic" || mode == "unstable-route") && !slices.Contains(report.Cases[1].Issues, "plan replay differs") {
+				t.Fatal("expected independent replay rejection", report)
+			}
+			if (verifyFail || mode == "route" || mode == "claim") && !slices.Contains(report.Cases[1].Issues, bundle.ErrInventory.Error()) {
+				t.Fatal("expected rejection by output selection", report)
+			}
+			want := 0
+			if verifyFail {
+				want = 4
+			}
+			reads := t.TempDir()
+			inputFiles(t, reads)
+			s := startService(t, t.Context(), bin, dir, want, func(d *deployment) {
+				d.PlanFiles = nativeLayout
+				d.EngineParams = c["engine_params"].(record)
+				d.ScanRoots["intake"] = reads
+				d.References = []*pack.Reference{sequenceRef(t, d.Volumes[safefs.Reference], "v1"), sequenceRef(t, d.Volumes[safefs.Reference], "v2")}
+			})
+			defer s.stop()
+			s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+			start := time.Now()
+			draft := countAPI + "intake-draft"
+			d := s.request("GET", draft, nil, true, 200)
+			proposal := s.request("POST", "intake-scans", record{"root_id": "intake"}, true, 200)["pairing_proposal"].(record)
+			put := editing(d)
+			put["sample_rows"] = d["sample_rows"]
+			put["config"] = record{"enabled": true}
+			put["commands"] = []record{{"type": "apply_pairing", "pairing_proposal_id": proposal["proposal_id"], "proposal_digest": proposal["proposal_digest"]}}
+			d = s.request("PUT", draft, put, true, 200)
+			rows := d["sample_rows"].([]any)
+			var samples []record
+			for i, v := range rows {
+				cells := v.(record)["cells"].(record)
+				cells["reference_id"], cells["experiment_id"] = []string{"v2", "v1"}[i], []string{"E", ""}[i]
+				samples = append(samples, maps.Clone(cells))
+			}
+			put = editing(d)
+			put["config"], put["sample_rows"] = record{"enabled": true}, rows
+			d = s.request("PUT", draft, put, true, 200)
+			req := editing(d)
+			req["config"], req["samples"], req["mode"] = put["config"], samples, "issue_snapshot"
+			web := s.request("POST", countAPI+"validate", req, true, 200)
+			delete(samples[1], "experiment_id")
+			snap := s.cli("", "validate", "sample-count", "--file", s.write(req), "--issue-snapshot", "--if-revision", "2", "--contract-sha256", d["contract_sha256"].(string))
+			if web["valid"] != true || web["snapshot_sha256"] != snap["snapshot_sha256"] || snap["samplesheet_sha256"] != c["samplesheet_sha256"] {
+				t.Fatal(web, snap)
+			}
+			db, err := sql.Open("sqlite", filepath.Join(s.volumes[safefs.Database], "control.sqlite"))
+			requireOK(t, err)
+			defer func() { _ = db.Close() }()
+			db.SetMaxIdleConns(0)
+			ctrl := controlSQL{db, t}
+			if !pass && !verifyFail {
+				id := s.request("POST", countAPI+"runs", record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "submit"}, false, 200)["run"].(record)["run_id"].(string)
+				s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, 409)
+				for _, name := range []string{"plan.json", "plan.sha256"} {
+					if _, e := os.Stat(filepath.Join(s.volumes[safefs.Database], "locks", id, name)); !os.IsNotExist(e) {
+						t.Fatal("unsafe preflight", name, e)
+					}
+				}
+				for _, table := range []string{"run_attempts", "run_generations", "run_artifacts", "run_qc_metrics"} {
+					if ctrl.count("SELECT count(*) FROM "+table) != 0 {
+						t.Fatal("unexpected reservation", table)
+					}
+				}
+				return
+			}
+			s.restart()
+			st := s.cli("", "run", "submit", "sample-count", "--operation-key", "submit", "--snapshot-id", snap["snapshot_id"].(string), "--confirm-snapshot", snap["snapshot_sha256"].(string), "--wait")["run"].(record)
+			id := st["run_id"].(string)
+			dirDB := filepath.Join(s.volumes[safefs.Database], "locks", id)
+			base := filepath.Join(s.volumes[safefs.Bundle], "runs", id)
+			var p lifecycle.Plan
+			raw := readFixture(t, dirDB, "plan.json")
+			requireOK(t, json.Unmarshal([]byte(raw), &p))
+			if pack.Digest([]byte(raw)) != readFixture(t, dirDB, "plan.sha256") || len(p.Inputs) != 2 || string(p.Inputs["options.json"]) != planParams || string(p.Inputs["lanes.csv"]) != planCSV || !slices.Equal(p.Argv, []string{"python3", "upstream/count.py"}) || len(p.Anchors) != 0 {
+				t.Fatal("wrong native plan", raw)
+			}
+			if !pass {
+				if st["state"] != "verification_failed" || st["current_generation_id"] != nil || ctrl.count("SELECT count(*) FROM run_attempts WHERE failure_phase='extract'") != 1 {
+					t.Fatal(st)
+				}
+				for _, table := range []string{"run_generations", "run_artifacts", "run_qc_metrics"} {
+					if ctrl.count("SELECT count(*) FROM "+table) != 0 {
+						t.Fatal("published", table)
+					}
+				}
+				if _, e := os.Stat(filepath.Join(base, "CURRENT")); !os.IsNotExist(e) {
+					t.Fatal("unexpected CURRENT", e)
+				}
+				return
+			}
+			if st["state"] != "succeeded" {
+				t.Fatal(st)
+			}
+			gen := st["current_generation_id"].(string)
+			src := filepath.Join(base, "generations", gen)
+			n := len(c["engine"].(record)["outputs"].([]record))
+			if readFixture(t, base, "CURRENT") != gen+"\n" || readFixture(t, src, "results/counts.tsv") != "fragments\n17\n" || ctrl.count("SELECT count(*) FROM run_artifacts") != n || ctrl.count("SELECT count(*) FROM run_qc_metrics WHERE value_text='17'") != 1 {
+				t.Fatal("projection differs")
+			}
+			t.Logf("first delivery %s, %d files, sheet %s, parameters %s", time.Since(start), n, pack.Digest(p.Inputs["lanes.csv"]), pack.Digest(p.Inputs["options.json"]))
+			var handoff record
+			requireOK(t, json.Unmarshal([]byte(readFixture(t, src, "bundle.json")), &handoff))
+			lock := readFixture(t, src, "lock.json")
+			if handoff["reference"] != nil || !strings.Contains(lock, `"frozen_plan"`) || strings.Contains(lock, "v1.fa") || strings.Contains(lock, "S_R1.fq") || !bytes.Equal(p.Samples, []byte(readFixture(t, src, "samples.json"))) {
+				t.Fatal("public reference binding", lock)
+			}
+			for _, r := range c["references"].([]*pack.Reference) {
+				if !strings.Contains(lock, r.ClosureSHA256) {
+					t.Fatal("missing reference closure")
+				}
+			}
+			s.restart()
+			if got := s.cli("", "run", "get", id)["run"].(record); got["current_generation_id"] != gen || got["state"] != "succeeded" {
+				t.Fatal(got)
+			}
+			s.stop()
+			verifyShared(t, bin, src, "native")
+			checkSelectionCopies(t, bin, src, mode)
+		})
+	}
+}
+
+func checkSelectionCopies(t *testing.T, bin, src, mode string) {
+	t.Helper()
+	edits := [][3]string{
+		{"samples.json", `"reference_id":"v2"`, `"reference_id":"v1"`},
+		{"lock.json", `"route_id":"default"`, `"route_id":"bad"`},
+		{"artifacts.json", `"id":"S1"`, `"id":"S"`},
+	}
+	if mode == "declarative" {
+		edits = append(edits, [3]string{"samples.json", `"enabled":true`, `"enabled":false`})
+	} else {
+		edits = append(edits, [3]string{"samples.json", `"route_id":"lanes"`, `"route_id":"other"`})
+	}
+	for _, edit := range edits {
+		dst := t.TempDir()
+		requireOK(t, os.CopyFS(dst, os.DirFS(src)))
+		b := readFixture(t, dst, edit[0])
+		if !strings.Contains(b, edit[1]) {
+			t.Fatal("no target", edit, b)
+		}
+		writeFixture(t, dst, edit[0], strings.Replace(b, edit[1], edit[2], 1))
+		resealCopy(t, dst, readManifest(t, dst))
+		cmd := exec.CommandContext(t.Context(), "unshare", "-Urn", bin, "bundle", "verify", dst, "--json")
+		cmd.Dir = t.TempDir()
+		cmd.Env = []string{"HOME=" + cmd.Dir, "PATH=/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		var check bundle.Verification
+		if err == nil || json.Unmarshal(out, &check) != nil || check.OK || !slices.Contains(check.Issues, "invalid result evidence") {
+			t.Fatal(edit, err, string(out))
+		}
+	}
+}

@@ -465,6 +465,18 @@ func (a *AST) compileInputs(r *resources) error {
 			return e
 		}
 	}
+	for _, rule := range d.Outputs.Artifacts {
+		for key, literal := range rule.When {
+			projection := asObject(cfg[key])
+			if _, locked := d.Schema.Locked[key]; locked {
+				projection = asObject(f.props[key])
+			}
+			kind, _ := asObject(f.props[key])["type"].(string)
+			if d.Tier != "standard" || projection == nil || !slices.Contains([]string{"string", "boolean", "integer", "number"}, kind) || propertyValue(projection, literal) != nil {
+				return fmt.Errorf("invalid when_config field %s", key)
+			}
+		}
+	}
 	if d.Reference != nil {
 		for _, k := range d.Reference.Bind {
 			if e = claim(seen, f, k); e != nil {
@@ -483,6 +495,12 @@ func (a *AST) compileInputs(r *resources) error {
 	samples, e := a.compileColumns(&s, raw)
 	if e != nil {
 		return e
+	}
+	a.engineKeys = map[string]bool{"input": f.props["input"] != nil, "outdir": f.props["outdir"] != nil}
+	for _, format := range a.formats {
+		if format.perRow && a.cells["reference_id"] == nil {
+			return errors.New("row references require reference_id")
+		}
 	}
 	proj := closed(object{"config": closed(cfg, required), "samples": samples, "options": closed(object{}, nil)}, []string{"config", "samples", "options"})
 	proj["$schema"] = draft

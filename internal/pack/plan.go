@@ -15,6 +15,16 @@ type PlanFiles struct {
 	SampleSheet string `json:"samplesheet"`
 }
 
+func (layout PlanFiles) ForDriver(driver string) PlanFiles {
+	if layout == (PlanFiles{}) {
+		layout.SampleSheet = "plan/samples.tsv"
+		if driver != "custom" {
+			layout.Parameters = "plan/params.json"
+		}
+	}
+	return layout
+}
+
 // ValidPlanMember is shared by preflight and the local materializer.
 // The runner owns the envelope and its generated Nextflow configuration.
 func ValidPlanMember(name string) bool {
@@ -33,7 +43,7 @@ func (a *AST) CheckPlanLayout(layout PlanFiles, engine map[string]any) error {
 			return errors.New("invalid site plan file")
 		}
 	}
-	if a.decl.Reference != nil && layout.Parameters == "" {
+	if (a.decl.Reference != nil || len(engine) > 0) && layout.Parameters == "" {
 		return errors.New("reference parameters require an approved parameter file")
 	}
 	for key := range a.preview {
@@ -47,11 +57,14 @@ func (a *AST) CheckPlanLayout(layout PlanFiles, engine map[string]any) error {
 	if input, ok := engine["input"]; ok && (layout.SampleSheet == "" || input != layout.SampleSheet) {
 		return errors.New("unbound engine sample sheet")
 	}
+	if out, ok := engine["outdir"]; ok && a.FileOutputs() && out != "results" {
+		return errors.New("unbound engine output directory")
+	}
 	return nil
 }
 
 // RenderPlan supplies the declared engine inputs when a Pack has no plan hook.
-func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]string, engine map[string]any) (map[string][]byte, []string, error) {
+func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]any, engine map[string]any) (map[string][]byte, []string, error) {
 	files := map[string][]byte{}
 	params, err := a.Parameters(inputs, reference, engine)
 	if err != nil {
@@ -75,7 +88,7 @@ func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]stri
 	return files, slices.Clone(a.decl.Outputs.Anchors), nil
 }
 
-func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]string, engine map[string]any, files map[string][]byte) error {
+func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]any, engine map[string]any, files map[string][]byte) error {
 	if err := a.CheckPlanLayout(layout, engine); err != nil {
 		return err
 	}
@@ -89,7 +102,7 @@ func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]
 			continue
 		}
 		expected++
-		if _, ok := files[name]; !ok {
+		if data, ok := files[name]; !ok || len(data) > 2<<20 {
 			return errors.New("missing approved engine input")
 		}
 	}

@@ -42,9 +42,13 @@ type Observation struct {
 }
 
 // ExpectedSources is shared by conformance and the live runner.
-func ExpectedSources(plan bundle.OutputPlan) []pack.EvidenceSource {
+func ExpectedSources(plan bundle.OutputPlan, names []string) ([]pack.EvidenceSource, error) {
+	members, err := plan.Select(names)
+	if err != nil || len(members) == 0 {
+		return nil, bundle.ErrInventory
+	}
 	var out []pack.EvidenceSource
-	for _, m := range plan.Members {
+	for _, m := range members {
 		s := pack.EvidenceSource{Role: m.Role, Path: m.Path, ID: m.ID}
 		switch m.Kind {
 		case "sample":
@@ -54,7 +58,7 @@ func ExpectedSources(plan bundle.OutputPlan) []pack.EvidenceSource {
 		}
 		out = append(out, s)
 	}
-	return out
+	return out, nil
 }
 
 var validatorDigest = sync.OnceValues(func() (string, error) {
@@ -213,8 +217,16 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		return p, e
 	}
 	if v.Pack.FileOutputs() {
+		names, err := driver.OutputNames(r.Attempt.Intent)
+		if err != nil {
+			return p, err
+		}
+		sources, err := ExpectedSources(plan, names)
+		if err != nil {
+			return p, err
+		}
 		var outputs []runner.TraceOutput
-		for _, s := range ExpectedSources(plan) {
+		for _, s := range sources {
 			outputs = append(outputs, runner.TraceOutput{Evidence: s})
 		}
 		if len(v.Outputs) != 0 && !slices.Equal(outputs, v.Outputs) {
