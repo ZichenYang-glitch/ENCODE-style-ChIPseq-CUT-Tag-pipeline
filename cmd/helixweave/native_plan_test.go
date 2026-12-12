@@ -292,7 +292,24 @@ func TestNativePlanDelivery(t *testing.T) {
 				checkNoPlan(t, s, snap, ctrl)
 				return
 			}
+			var interrupted string
+			if mode == "site-names" {
+				// Reproduce a stop after sealing the plan but before committing
+				// the final preflight transition. Leave both seals intact.
+				interrupted = createNativeRun(s, snap)
+				s.request("POST", "runs/"+interrupted+"/preflight", record{"expected_run_revision": 1}, false, 200)
+				s.stop()
+				ctrl.exec("UPDATE runs SET state='validating' WHERE run_id=? AND state='planned'", interrupted)
+				if ctrl.count("SELECT count(*) FROM runs WHERE state='validating'") != 1 {
+					t.Fatal("missing interrupted plan")
+				}
+			}
 			s.restart()
+			if interrupted != "" {
+				if got := s.cli("", "run", "get", interrupted)["run"].(record); got["state"] != "planned" {
+					t.Fatal("failed to recover approved native inputs", got)
+				}
+			}
 			st := s.cli("", "run", "submit", "sample-count", "--operation-key", "submit", "--snapshot-id", snap["snapshot_id"].(string), "--confirm-snapshot", snap["snapshot_sha256"].(string), "--wait")["run"].(record)
 			id := st["run_id"].(string)
 			dirDB := filepath.Join(s.volumes[safefs.Database], "locks", id)
@@ -394,9 +411,14 @@ func checkSelectionCopies(t *testing.T, bin, src, mode string) {
 	}
 }
 
+func createNativeRun(s serviceTest, snap record) string {
+	req := record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "submit"}
+	return s.request("POST", countAPI+"runs", req, false, 200)["run"].(record)["run_id"].(string)
+}
+
 func checkNoPlan(t *testing.T, s serviceTest, snap record, ctrl controlSQL) {
 	t.Helper()
-	id := s.request("POST", countAPI+"runs", record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "submit"}, false, 200)["run"].(record)["run_id"].(string)
+	id := createNativeRun(s, snap)
 	s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, 409)
 	for _, name := range []string{"plan.json", "plan.sha256"} {
 		if _, e := os.Stat(filepath.Join(s.volumes[safefs.Database], "locks", id, name)); !os.IsNotExist(e) {

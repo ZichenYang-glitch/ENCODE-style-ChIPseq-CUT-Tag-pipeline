@@ -133,14 +133,6 @@ func serve(args []string) error {
 		}
 	}
 	c.Environment = environment(ctx, driver.Site, ast, d.Hooks)
-	interrupted, e := db.InterruptedPlans(ctx)
-	if e != nil {
-		return e
-	}
-	if e = worker.RestorePlans(ctx, interrupted); e != nil {
-		return e
-	}
-	c.Executor = worker
 	scanner := &pack.Scanner{Roots: map[string]*safefs.Root{}}
 	for id, name := range d.ScanRoots {
 		if !runner.ID.MatchString(id) {
@@ -159,7 +151,16 @@ func serve(args []string) error {
 		scanner.Roots[id] = root
 	}
 	c.Scanner = scanner
+	// Recovery checks the sealed site's digest, including the engine inputs.
 	worker.Sources = c.InputSources
+	interrupted, e := db.InterruptedPlans(ctx)
+	if e != nil {
+		return e
+	}
+	if e = worker.RestorePlans(ctx, interrupted); e != nil {
+		return e
+	}
+	c.Executor = worker
 	c.Bundle = func(id string) (*bundle.Store, error) { return bundle.New(driver.DB, roots[safefs.Bundle], id) }
 	trackCache := &track.Cache{}
 	c.Tracks = func(id string) (*track.Server, error) {
