@@ -30,6 +30,12 @@ func (f *fixture) observe(t *testing.T, sheet string, source pack.EvidenceSource
 		if st.Phase == "verifying" {
 			p := run.Publication{Run: i.Run, Attempt: i.Attempt, ID: "g1", Previous: st.Generation, Revision: st.Revision, Epoch: i.Epoch}
 			v := run.VerificationInput{Pack: f.ast, Hooks: f.worker.Hooks, Tier: f.ast.Tier(), Anchors: []string{source.Path}, Outputs: []runner.TraceOutput{{Evidence: source}}, Samples: []byte(`{"samples":["A"]}`)}
+			if f.ast.FileOutputs() {
+				v.Anchors, v.Outputs = nil, nil
+				samples, err := f.ast.SampleDocument(object{"samples": []any{object{"sample": "A"}}})
+				must(t, err)
+				v.Samples = samples
+			}
 			return f.svc.VerifyAndFreeze(ctx, f.disk, f.local, p, v)
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -71,6 +77,7 @@ func (f *fixture) changePack(t *testing.T, edits map[string][][2]string) {
 	f.ast, err = pack.Compile(root)
 	must(t, err)
 	f.local.Site.Entry = filepath.Join(dir, f.ast.Entrypoint())
+	f.local.FileOutputs = f.ast.FileOutputs()
 }
 
 func TestC3RejectedEvidencePreservesCurrent(t *testing.T) {

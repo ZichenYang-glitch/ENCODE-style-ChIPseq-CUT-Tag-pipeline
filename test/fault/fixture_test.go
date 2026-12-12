@@ -200,8 +200,12 @@ func (f *fixture) planCount(t *testing.T, count int) {
 	must(t, err)
 	rec, err := f.db.CreateRun(ctx, f.user, run.CreateRequest{Key: "create", SnapshotID: snap.SnapshotID, Workflow: input.Workflow, Contract: snap.Contract, Digest: snap.Digest})
 	must(t, err)
-	must(t, f.svc.Preflight(ctx, f.user, rec.RunID, rec.Revision, "validating"))
-	must(t, f.svc.Preflight(ctx, f.user, rec.RunID, rec.Revision+1, "planned"))
+	if f.ast.FileOutputs() {
+		must(t, f.worker.Preflight(ctx, f.user, rec.RunID, rec.Revision))
+	} else {
+		must(t, f.svc.Preflight(ctx, f.user, rec.RunID, rec.Revision, "validating"))
+		must(t, f.svc.Preflight(ctx, f.user, rec.RunID, rec.Revision+1, "planned"))
+	}
 	f.start = run.Start{Run: rec.RunID, Key: "start", Revision: rec.Revision + 2, Mode: "local", Engine: f.local.Site.Engine,
 		Isolation: "subreaper_pgid", Version: "1", Endpoint: "fixture", Profile: f.local.Site.Profile, Envelope: snap.Digest}
 }
