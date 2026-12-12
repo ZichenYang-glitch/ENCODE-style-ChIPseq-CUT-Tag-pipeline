@@ -53,6 +53,7 @@ type TaskEvidence struct {
 }
 
 type TraceReport struct {
+	exit                                    int    // from the separate drain receipt
 	Database                                string `json:",omitempty"`
 	Seal                                    string
 	Intent                                  LaunchIntent
@@ -84,7 +85,7 @@ func (d *Local) traceBytes(i LaunchIntent, session string) ([]byte, []byte, erro
 // bijection, independent of the order in which tasks finished.
 func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, error) {
 	trace, index, e := d.traceBytes(i, r.Session)
-	if e != nil || r.Session != d.nextflowSession(i) || i.Parent != "" && i.Session != r.Session ||
+	if e != nil || i.Parent != "" && i.Session != r.Session ||
 		pack.Digest(trace) != r.TraceSHA || pack.Digest(index) != r.IndexSHA || len(index) == 0 || len(index)%17 != 0 ||
 		!bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
 		return nil, fs.ErrInvalid
@@ -280,7 +281,7 @@ func (d *Local) taskPlan(run string) (TracePlan, error) {
 }
 
 func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
-	if !r.Drained || !r.InventoryComplete || r.Scope != i.CleanupScope || r.Exit == nil || d.checkPlan(i, false) != nil {
+	if !r.Drained || !r.InventoryComplete || r.Scope != i.CleanupScope || r.Exit == nil || d.checkPlan(i, false) != nil || r.Session != d.nextflowSession(i) {
 		return ErrUnknown
 	}
 	plan, e := d.taskPlan(i.Run)
@@ -295,26 +296,47 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 		return e
 	}
 	raw, _ := json.Marshal(r)
-	report := TraceReport{Intent: i, Session: r.Session, SHA: r.TraceSHA, Index: r.IndexSHA, Receipt: pack.Digest(raw), Tasks: rows}
+	report := TraceReport{exit: *r.Exit, Intent: i, Session: r.Session, SHA: r.TraceSHA, Index: r.IndexSHA, Receipt: pack.Digest(raw), Tasks: rows}
 	if *r.Exit != 0 {
 		report.Database, e = d.sessionDB(i.Run, r.Session)
 		if e != nil {
 			return e
 		}
 	}
-	prior := map[[2]string]TaskEvidence{}
+	var parent TraceReport
 	if i.Parent != "" {
-		parent, err := d.parent(i)
-		if err != nil || parent.SHA == r.TraceSHA {
+		parent, e = d.parent(i)
+		if e != nil || parent.SHA == r.TraceSHA {
 			return fs.ErrInvalid
 		}
-		report.ParentSHA = parent.SHA
-		for _, t := range parent.Tasks {
-			if t.Exit == 0 {
-				prior[t.key()] = t
-			}
-		}
 	}
+	if e = d.bindOutputs(&report, plan, nil); e != nil {
+		return e
+	}
+	if e = report.bindProducers(parent); e != nil {
+		return e
+	}
+	report.Seal = report.digest()
+	raw, e = json.Marshal(report)
+	if e != nil || len(raw) > 32<<20 {
+		return fs.ErrInvalid
+	}
+	name := area(handle(i)) + "/tasks.json"
+	if e = d.DB.Write(name, bytes.NewReader(raw), false); errors.Is(e, fs.ErrExist) {
+		old, err := pack.Read(d.DB, name, int64(len(raw)))
+		if err != nil || !bytes.Equal(old, raw) {
+			return fs.ErrInvalid
+		}
+		return d.DB.SyncDirectory(path.Dir(name))
+	}
+	return e
+}
+
+// Rebuild the same inventory from the raw rows when replaying a receipt.
+// Reuse recorded byte digests here. The locked launch rehashes each live
+// output once, regardless of the number of intervening cache hits.
+func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence) error {
+	i := v.Intent
 	expected := map[[2]string][]TraceRule{}
 	for _, rule := range plan.Rules {
 		key := [2]string{rule.Process, rule.Tag}
@@ -322,8 +344,8 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 	}
 	seen := map[string]bool{}
 	budget := 4096 * 32
-	for n := range rows {
-		t := &rows[n]
+	for n := range v.Tasks {
+		t := &v.Tasks[n]
 		rules := expected[t.key()]
 		if len(rules) == 0 {
 			return fs.ErrInvalid
@@ -335,7 +357,11 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 		if t.Exit != 0 {
 			continue
 		}
-		t.Origin = i.Attempt
+		if saved != nil {
+			// A child can refer to this claim only if bindProducers
+			// reconstructs the same value at this hop as well.
+			t.Origin = saved[n].Origin
+		}
 		base := t.dir(i.Run)
 		prefix := fmt.Sprintf("runs/%s/attempts/%s/outputs/%s/%x", i.Run, i.Attempt, t.Process, t.Tag)
 		for _, rule := range rules {
@@ -357,9 +383,17 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 					}
 					return err
 				}
-				m, err := d.measureOutput(base+"/"+name, rule.Role)
-				if err != nil {
-					return err
+				var m Member
+				if saved == nil {
+					m, err = d.measureOutput(base+"/"+name, rule.Role)
+					if err != nil {
+						return err
+					}
+				} else {
+					m = saved[n].Files[name]
+					if m.Role != rule.Role || !SHA.MatchString(m.SHA) || m.Size < 0 {
+						return fs.ErrInvalid
+					}
 				}
 				t.Files[name], seen[name] = m, true
 				hits++
@@ -368,36 +402,47 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 				return fs.ErrInvalid
 			}
 		}
+	}
+	if v.exit == 0 && len(expected) != 0 {
+		return fs.ErrInvalid
+	}
+	return nil
+}
+
+// Derive origins from the direct parent's successes. Replaying this at
+// every edge forces a hit to end at a COMPLETED row in the same chain.
+func (v *TraceReport) bindProducers(parent TraceReport) error {
+	prior := map[[2]string]TaskEvidence{}
+	for _, t := range parent.Tasks {
+		if t.Exit == 0 {
+			prior[t.key()] = t
+		}
+	}
+	v.ParentSHA, v.Reused = parent.SHA, nil
+	for n := range v.Tasks {
+		t := &v.Tasks[n]
+		t.Origin = ""
+		if t.Exit != 0 {
+			continue
+		}
+		t.Origin = v.Intent.Attempt
 		old, hit := prior[t.key()]
-		if (t.Status == "CACHED") != hit {
+		if hit && t.Status != "CACHED" || !hit && t.Status != "COMPLETED" {
 			return fs.ErrInvalid
 		}
 		if hit {
-			if old.Hash != t.Hash || old.Attempt != t.Attempt || old.Image != t.Image || !maps.Equal(old.Files, t.Files) {
+			if old.Sample != t.Sample || old.Hash != t.Hash || old.Attempt != t.Attempt || old.Image != t.Image || !maps.Equal(old.Files, t.Files) {
 				return fs.ErrInvalid
 			}
 			t.Origin = old.Origin
-			report.Reused = append(report.Reused, old)
+			v.Reused = append(v.Reused, old)
 			delete(prior, t.key())
 		}
 	}
-	if len(prior) > 0 || *r.Exit == 0 && len(expected) != 0 {
+	if len(prior) > 0 {
 		return fs.ErrInvalid
 	}
-	report.Seal = report.digest()
-	raw, e = json.Marshal(report)
-	if e != nil || len(raw) > 32<<20 {
-		return fs.ErrInvalid
-	}
-	name := area(handle(i)) + "/tasks.json"
-	if e = d.DB.Write(name, bytes.NewReader(raw), false); errors.Is(e, fs.ErrExist) {
-		old, err := pack.Read(d.DB, name, int64(len(raw)))
-		if err != nil || !bytes.Equal(old, raw) {
-			return fs.ErrInvalid
-		}
-		return d.DB.SyncDirectory(path.Dir(name))
-	}
-	return e
+	return nil
 }
 
 func (v TraceReport) digest() string {
@@ -406,7 +451,7 @@ func (v TraceReport) digest() string {
 	return pack.Digest(raw)
 }
 
-func (d *Local) report(run, attempt string) (TraceReport, error) {
+func (d *Local) readReport(run, attempt string, plan *TracePlan, sessions map[string]string) (TraceReport, error) {
 	var v TraceReport
 	if !ID.MatchString(run) || !ID.MatchString(attempt) {
 		return v, fs.ErrInvalid
@@ -425,7 +470,60 @@ func (d *Local) report(run, attempt string) (TraceReport, error) {
 	if e != nil || r.Exit == nil || !r.Drained || !r.InventoryComplete || v.Receipt != pack.Digest(rec) || r.Session != v.Session || r.TraceSHA != v.SHA || r.IndexSHA != v.Index {
 		return v, ErrUnknown
 	}
+	v.exit = *r.Exit
+	if plan != nil {
+		rows, err := d.taskRows(v.Intent, r)
+		if err != nil || sessions[runName(v.Intent)] != v.Session || len(rows) != len(v.Tasks) {
+			return v, ErrUnknown
+		}
+		saved := v.Tasks
+		v.Tasks = rows
+		if d.bindOutputs(&v, *plan, saved) != nil {
+			return v, ErrUnknown
+		}
+	}
 	return v, nil
+}
+
+// Validate the full chain iteratively. Attempt numbers strictly decrease.
+// Public history still works after work GC. Admission and publication also
+// require the original traces, indexes, container observations and links.
+func (d *Local) report(run, attempt string, live bool) (TraceReport, error) {
+	var plan *TracePlan
+	var sessions map[string]string
+	if live {
+		p, e := d.taskPlan(run)
+		if e != nil {
+			return TraceReport{}, e
+		}
+		plan, sessions = &p, d.sessions(run)
+	}
+	head, e := d.readReport(run, attempt, plan, sessions)
+	if e != nil {
+		return TraceReport{}, e
+	}
+	for v := head; ; {
+		i := v.Intent
+		var parent TraceReport
+		if i.Parent == "" {
+			if i.Number != 1 || i.Session != "" {
+				return TraceReport{}, ErrUnknown
+			}
+		} else {
+			parent, e = d.readReport(run, i.Parent, plan, sessions)
+			if e != nil || parent.exit == 0 || parent.Intent.Number+1 != i.Number || parent.Intent.Envelope != i.Envelope ||
+				i.Session != v.Session || parent.Session != v.Session || parent.SHA == v.SHA {
+				return TraceReport{}, ErrUnknown
+			}
+		}
+		if v.bindProducers(parent) != nil || v.Seal != v.digest() {
+			return TraceReport{}, ErrUnknown
+		}
+		if i.Parent == "" {
+			return head, nil
+		}
+		v = parent
+	}
 }
 
 // Reject stale cache requests before reserving a new Attempt. This check
@@ -478,23 +576,15 @@ func (d *Local) resumeParent(i LaunchIntent, rehash bool) (TraceReport, error) {
 }
 
 func (d *Local) parent(i LaunchIntent) (TraceReport, error) {
-	v, e := d.report(i.Run, i.Parent)
-	if e != nil || v.Intent.Number+1 != i.Number || v.Intent.Envelope != i.Envelope || v.Session != i.Session || !d.historyHas(i, i.Session) {
-		return v, fs.ErrInvalid
-	}
-	r, e := d.proof(handle(v.Intent))
-	if e != nil || r.Exit == nil || *r.Exit == 0 {
-		return v, fs.ErrInvalid
-	}
-	trace, index, e := d.traceBytes(v.Intent, i.Session)
-	if e != nil || pack.Digest(trace) != v.SHA || pack.Digest(index) != v.Index {
+	v, e := d.report(i.Run, i.Parent, true)
+	if e != nil || v.exit == 0 || v.Intent.Number+1 != i.Number || v.Intent.Envelope != i.Envelope || v.Session != i.Session {
 		return v, fs.ErrInvalid
 	}
 	return v, nil
 }
 
 func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
-	v, err := d.report(i.Run, i.Attempt)
+	v, err := d.report(i.Run, i.Attempt, false)
 	if err != nil || v.Intent != i || i.Engine != "nextflow" {
 		return nil, ErrUnknown
 	}
@@ -504,21 +594,9 @@ func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
 // Re-read this Attempt's raw evidence, never a previous publish directory.
 // Reuse checkpoint digests here. snapshot compares every byte during copying.
 func (d *Local) Trace(i LaunchIntent) (TraceReport, error) {
-	v, e := d.report(i.Run, i.Attempt)
-	if e != nil || v.Intent != i || i.Engine != "nextflow" || d.checkPlan(i, false) != nil {
+	v, e := d.report(i.Run, i.Attempt, true)
+	if e != nil || v.Intent != i || v.exit != 0 || i.Engine != "nextflow" || d.checkPlan(i, false) != nil {
 		return v, ErrUnknown
-	}
-	r, e := d.proof(handle(i))
-	if e != nil || r.Exit == nil || *r.Exit != 0 {
-		return v, ErrUnknown
-	}
-	if _, e = d.taskRows(i, r); e != nil {
-		return v, e
-	}
-	if i.Parent != "" {
-		if _, e := d.parent(i); e != nil {
-			return v, e
-		}
 	}
 	return v, nil
 }

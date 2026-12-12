@@ -395,3 +395,104 @@ func TestResumeRequiresDrainedDatabase(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeFollowsProducerChain(t *testing.T) {
+	d, i, root := traceSetup(t)
+	for n, id := range []string{"a1", "a2", "a3"} {
+		status := "COMPLETED"
+		if n != 0 {
+			i.Parent, i.Attempt, i.Session = i.Attempt, id, session
+			i.Number++
+			i.Epoch++
+			status = "CACHED"
+		}
+		r := traceFixture(t, d, i, root, 42, status, func(row []string) { row[0] = id[1:] })
+		traceOK(t, d.checkpoint(i, r))
+	}
+	traceOK(t, d.CheckResume(i, session))
+	next := i
+	next.Parent, next.Attempt, next.Number, next.Epoch = "a3", "a4", 4, 4
+	_, err := d.resumeParent(next, true)
+	traceOK(t, err)
+
+	// Exercise drift beyond the immediate parent. The oldest report, the
+	// intermediate hit and its embedded copy must agree independently.
+	for _, mode := range []string{"producer", "copied-claim", "cycle", "session", "inputs", "task", "hash", "image", "file", "missing-row", "all-claims"} {
+		t.Run(mode, func(t *testing.T) {
+			alter := func(id string, edit func(*TraceReport)) {
+				name := "locks/run/executions/" + id + "/tasks.json"
+				raw, e := pack.Read(d.DB, name, 32<<20)
+				traceOK(t, e)
+				t.Cleanup(func() { putTrace(t, d.DB, name, raw) })
+				var v TraceReport
+				traceOK(t, json.Unmarshal(raw, &v))
+				edit(&v)
+				v.Seal = v.digest()
+				putTrace(t, d.DB, name, v)
+			}
+			switch mode {
+			case "producer":
+				alter("a1", func(v *TraceReport) { v.Tasks[0].Origin = "elsewhere" })
+			case "copied-claim":
+				alter("a2", func(v *TraceReport) { v.Reused[0].Origin = "a2" })
+			case "cycle":
+				alter("a2", func(v *TraceReport) { v.Intent.Parent = "a3" })
+			case "session":
+				alter("a2", func(v *TraceReport) { v.Intent.Session = "12345678-1234-4321-abcd-123456789abc" })
+			case "inputs":
+				alter("a1", func(v *TraceReport) { v.Intent.Envelope = strings.Repeat("e", 64) })
+			case "task":
+				alter("a1", func(v *TraceReport) { v.Tasks[0].Tag = "s000002" })
+			case "hash":
+				alter("a1", func(v *TraceReport) { v.Tasks[0].Hash = strings.Repeat("a", 32) })
+			case "image":
+				alter("a1", func(v *TraceReport) { v.Tasks[0].Image = strings.Repeat("f", 64) })
+			case "file":
+				alter("a1", func(v *TraceReport) { delete(v.Tasks[0].Files, "s000001.txt") })
+			case "missing-row":
+				alter("a2", func(v *TraceReport) { v.Tasks = nil })
+			case "all-claims":
+				for _, id := range []string{"a1", "a2", "a3"} {
+					alter(id, func(v *TraceReport) {
+						v.Tasks[0].Origin = "foreign"
+						for k := range v.Reused {
+							v.Reused[k].Origin = "foreign"
+						}
+					})
+				}
+			}
+			if d.CheckResume(i, session) == nil {
+				t.Fatal("inconsistent ancestor admitted")
+			}
+			if _, err := d.resumeParent(next, true); err == nil {
+				t.Fatal("inconsistent ancestor reached launch")
+			}
+			if _, err := d.Tasks(i); err == nil {
+				t.Fatal("contradictory producer visible")
+			}
+		})
+	}
+	traceOK(t, d.CheckResume(i, session))
+	rows, err := d.Tasks(i)
+	traceOK(t, err)
+	if len(rows) != 1 || rows[0].Origin != "a1" {
+		t.Fatal("lost original producer")
+	}
+}
+
+func TestProducerCanFirstCompleteOnRetry(t *testing.T) {
+	var parent TraceReport
+	for n, status := range []string{"FAILED", "COMPLETED", "CACHED", "CACHED"} {
+		row := TaskEvidence{Process: "COUNT", Tag: "s000001", Status: status}
+		if n == 0 {
+			row.Exit = 42
+		}
+		v := TraceReport{Tasks: []TaskEvidence{row}}
+		v.Intent.Attempt = []string{"a1", "a2", "a3", "a4"}[n]
+		traceOK(t, v.bindProducers(parent))
+		if n != 0 && v.Tasks[0].Origin != "a2" {
+			t.Fatal("producer must be the Attempt that completed the task")
+		}
+		parent = v
+	}
+}

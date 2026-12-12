@@ -314,39 +314,32 @@ func stopContainer(ctx context.Context, id string) error {
 	_, err := docker(ctx, "stop", "--time", "5", id)
 	return err
 }
-func (d *Local) history(i LaunchIntent) [][]string {
-	// history records the run name and session UUID as separate tab fields.
-	b, e := pack.Read(d.Work, "runs/"+i.Run+"/cache/nfmeta/history", 8<<20)
+
+// Load history once for the whole chain. Duplicate names have no usable session.
+func (d *Local) sessions(run string) map[string]string {
+	b, e := pack.Read(d.Work, "runs/"+run+"/cache/nfmeta/history", 8<<20)
 	if e != nil {
 		return nil
 	}
-	var rows [][]string
-	for _, line := range strings.Split(string(b), "\n") {
-		rows = append(rows, strings.Split(line, "\t"))
+	out := map[string]string{}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		row := strings.Split(line, "\t")
+		if len(row) != 7 {
+			continue
+		}
+		if _, exists := out[row[2]]; exists || !sessionID.MatchString(row[5]) {
+			out[row[2]] = ""
+			continue
+		}
+		out[row[2]] = row[5]
 	}
-	return rows
-}
-func (d *Local) historyHas(i LaunchIntent, session string) bool {
-	prior := i
-	prior.Number--
-	return d.nextflowSession(prior) == session
+	return out
 }
 func runName(i LaunchIntent) string {
 	return "hw-" + pack.Digest([]byte(i.Run))[:20] + "-a" + strconv.FormatInt(i.Number, 10)
 }
 func (d *Local) nextflowSession(i LaunchIntent) string {
-	name := runName(i)
-	var found string
-	for _, row := range d.history(i) {
-		if len(row) != 7 || row[2] != name {
-			continue
-		}
-		if found != "" || !sessionID.MatchString(row[5]) {
-			return ""
-		}
-		found = row[5]
-	}
-	return found
+	return d.sessions(i.Run)[runName(i)]
 }
 
 func (d *Local) planDir(i LaunchIntent) string {

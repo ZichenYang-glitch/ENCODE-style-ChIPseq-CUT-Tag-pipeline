@@ -169,7 +169,11 @@ func TestNextflowSessionRecovery(t *testing.T) {
 	bin := buildService(t)
 	s, inputs := traceService(t, bin)
 	defer s.stop()
+	other, cold := startTrace(t, s, inputs, "independent", "", "succeeded")
 	id, st := startTrace(t, s, inputs, "multi-retry", "interrupt", "retryable")
+	if other == id || cold["last_attempt_id"] == st["last_attempt_id"] {
+		t.Fatal("missing independent Run")
+	}
 	path := "runs/" + id + "/"
 	w := filepath.Join(s.volumes[safefs.Work], path)
 	session := strings.Split(readFixture(t, w, "cache/nfmeta/history"), "\t")[5]
@@ -179,24 +183,8 @@ func TestNextflowSessionRecovery(t *testing.T) {
 	db := filepath.Join(w, "cache/nfmeta/cache", session, "db")
 	initial := st["last_attempt_id"].(string)
 	ids := []string{initial}
-	for n, want := range []string{"retryable", "succeeded"} {
-		requireOK(t, os.Rename(db, db+".saved"))
-		requireOK(t, os.Mkdir(db, 0700))
-		s.restart()
-		req := record{"schema_version": "run-start-v1", "mode": "resume", "expected_run_revision": st["revision"], "operation_key": fmt.Sprintf("retry-%d", n), "parent_attempt_id": st["last_attempt_id"], "cache_envelope_sha256": st["cache_envelope_sha256"]}
-		s.request("POST", path+"start", req, false, 409)
-		now := s.request("GET", "runs/"+id, nil, false, 200)["run"].(record)
-		if now["revision"] != st["revision"] || now["last_attempt_id"] != st["last_attempt_id"] || now["current_generation_id"] != nil {
-			t.Fatal("empty db consumed revision")
-		}
-		requireOK(t, os.Remove(db))
-		requireOK(t, os.Rename(db+".saved", db))
-		if n == 1 {
-			requireOK(t, os.Remove(filepath.Join(w, "cache/launch/interrupt")))
-		}
-		s.request("POST", path+"start", req, false, 200)
-		st = waitTrace(t, s, id, want)
-		ids = append(ids, st["last_attempt_id"].(string))
+	checkOrigins := func() {
+		t.Helper()
 		hits := 0
 		for _, v := range s.request("GET", path+"task-evidence", nil, false, 200)["items"].([]any) {
 			row := v.(record)
@@ -208,7 +196,61 @@ func TestNextflowSessionRecovery(t *testing.T) {
 			t.Fatal("lost prior producers")
 		}
 	}
+	for n, want := range []string{"retryable", "succeeded"} {
+		requireOK(t, os.Rename(db, db+".saved"))
+		requireOK(t, os.Mkdir(db, 0700))
+		s.restart()
+		req := record{"schema_version": "run-start-v1", "mode": "resume", "expected_run_revision": st["revision"], "operation_key": fmt.Sprintf("retry-%d", n), "parent_attempt_id": st["last_attempt_id"], "cache_envelope_sha256": st["cache_envelope_sha256"]}
+		reject := func() {
+			t.Helper()
+			s.request("POST", path+"start", req, false, 409)
+			now := s.request("GET", "runs/"+id, nil, false, 200)["run"].(record)
+			if now["revision"] != st["revision"] || now["last_attempt_id"] != st["last_attempt_id"] || now["current_generation_id"] != nil ||
+				now["state"] != "retryable" || now["resume_eligible"] != true {
+				t.Fatal("stale evidence consumed revision or disabled retry")
+			}
+		}
+		reject()
+		requireOK(t, os.Remove(db))
+		requireOK(t, os.Rename(db+".saved", db))
+		// Reseal only the parent report. First point to an actual producer
+		// from a different Run, then to an intermediate cache hit.
+		s.stop()
+		dir := filepath.Join(s.volumes[safefs.Database], "locks", id, "executions", ids[n])
+		original := readFixture(t, dir, "tasks.json")
+		var report runner.TraceReport
+		requireOK(t, json.Unmarshal([]byte(original), &report))
+		k := slices.IndexFunc(report.Tasks, func(task runner.TaskEvidence) bool {
+			return task.Process == "COUNT" && task.Tag == "s000001"
+		})
+		if k < 0 || report.Tasks[k].Origin != initial || report.Tasks[k].Status != []string{"COMPLETED", "CACHED"}[n] {
+			t.Fatal("unexpected parent evidence")
+		}
+		report.Tasks[k].Origin = []string{cold["last_attempt_id"].(string), ids[n]}[n]
+		report.Seal = ""
+		data, err := json.Marshal(report)
+		requireOK(t, err)
+		report.Seal = pack.Digest(data)
+		writeFixture(t, dir, "tasks.json", report)
+		s.restart()
+		reject()
+		bad := s.request("GET", path+"task-evidence", nil, false, 200)
+		if bad["complete"] != false || len(bad["items"].([]any)) != 0 || !strings.Contains(fmt.Sprint(bad["issues"]), "TRACE_UNAVAILABLE") {
+			t.Fatal("inconsistent producer visible")
+		}
+		s.stop()
+		writeFixture(t, dir, "tasks.json", original)
+		s.restart()
+		if n == 1 {
+			requireOK(t, os.Remove(filepath.Join(w, "cache/launch/interrupt")))
+		}
+		s.request("POST", path+"start", req, false, 200)
+		st = waitTrace(t, s, id, want)
+		ids = append(ids, st["last_attempt_id"].(string))
+		checkOrigins()
+	}
 	s.restart()
+	checkOrigins()
 	for _, a := range ids {
 		if !strings.Contains(readFixture(t, w, "attempts/"+a+"/engine.log"), session) {
 			t.Fatal("private log missing session")
@@ -231,6 +273,15 @@ func TestNextflowSessionRecovery(t *testing.T) {
 	src := filepath.Join(s.volumes[safefs.Bundle], path, "generations", st["current_generation_id"].(string))
 	var lock bundle.TraceLock
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, src, "lock.json")), &lock))
+	hits := 0
+	for _, task := range lock.Trace.Tasks {
+		if task.Process == "COUNT" && task.Status == "CACHED" && task.Origin == initial {
+			hits++
+		}
+	}
+	if hits != 2 || lock.Execution.Cache.Parent != ids[1] {
+		t.Fatal("incorrect published producers")
+	}
 	if lock.Execution.Session != pack.Digest([]byte(session)) || readFixture(t, src, "results/counts.tsv") != "fragments\n17\n" {
 		t.Fatal("session or result drift")
 	}
