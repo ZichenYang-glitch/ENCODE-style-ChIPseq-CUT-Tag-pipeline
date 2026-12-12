@@ -107,6 +107,7 @@ func serve(args []string) error {
 		return errors.New("engine entry differs from installed Pack")
 	}
 	if ast.Driver() == "custom" {
+		driver.FileOutputs = ast.FileOutputs()
 		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
 		if e != nil || pack.Digest(raw) != ast.Revision() {
 			return errors.New("custom engine entry digest mismatch")

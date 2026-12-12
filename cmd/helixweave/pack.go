@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
@@ -64,6 +65,12 @@ func packCommand(args []string) (any, error) {
 	return conformance(root, fr, a, *site, *inputsOnly)
 }
 
+type fixtureOutput struct {
+	Output     string `json:"output"`
+	Role       string `json:"role"`
+	ArtifactID string `json:"artifact_id"`
+	Golden     string `json:"golden"`
+}
 type fixtureCase struct {
 	ID           string          `json:"case_id"`
 	Inputs       any             `json:"inputs"`
@@ -72,10 +79,8 @@ type fixtureCase struct {
 	Expected     string          `json:"expected"`
 	ExpectedCode string          `json:"issue_code"`
 	Engine       *struct {
-		Output     string `json:"output"`
-		Role       string `json:"role"`
-		ArtifactID string `json:"artifact_id"`
-		Golden     string `json:"golden"`
+		fixtureOutput
+		Outputs []fixtureOutput `json:"outputs"`
 	} `json:"engine"`
 	Results    map[string]any `json:"results"`
 	Inventory  string         `json:"inventory"`
@@ -303,33 +308,60 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	if e != nil {
 		return e
 	}
-	out, e := site.Fixture(ctx, script, a.Revision(), sheet)
+	samples, e := a.SampleDocument(call.Inputs)
 	if e != nil {
 		return e
 	}
-	gold, e := pack.Read(fr, c.Engine.Golden, 1<<20)
-	if e != nil || !bytes.Equal(out, gold) {
-		return errors.New("engine bytes differ from golden")
-	}
-	p := c.Engine.Output
-	source, ok := a.DefaultSource(p)
-	if !ok || source.Role != c.Engine.Role || source.ID != c.Engine.ArtifactID {
-		return errors.New("fixture differs from default engine output")
-	}
-	if base := filepath.Dir(p); base != "." {
-		if e = work.EnsureDir(base); e != nil {
-			return e
-		}
-	}
-	if e = work.Write(p, bytes.NewReader(out), false); e != nil {
+	plan, e := bundle.Plan(a.ResultContract(), samples)
+	if e != nil {
 		return e
 	}
-	source.Size, source.SHA = int64(len(out)), pack.Digest(out)
-	call.Sources = []hook.Source{source}
-	samples := pack.SampleIDs(call.Inputs)
+	outputs := c.Engine.Outputs
+	call.Sources = lifecycle.ExpectedSources(plan)
+	if a.FileOutputs() {
+		if c.Engine.fixtureOutput != (fixtureOutput{}) || len(outputs) != len(call.Sources) {
+			return errors.New("incomplete fixture inventory")
+		}
+	} else {
+		source, ok := a.DefaultSource(c.Engine.Output)
+		if !ok || outputs != nil {
+			return errors.New("invalid default source")
+		}
+		outputs = []fixtureOutput{c.Engine.fixtureOutput}
+		call.Sources = []hook.Source{source}
+	}
+	files, e := site.Fixture(ctx, script, a.Revision(), sheet, a.FileOutputs())
+	if e != nil {
+		return e
+	}
+	call.Receipt = pack.Digest(append([]byte(a.Revision()), sheet...))
+	for i, output := range outputs {
+		s := &call.Sources[i]
+		if output.Output != s.Path || output.Role != s.Role || output.ArtifactID != s.ID {
+			return errors.New("fixture differs from admitted engine output")
+		}
+		name := "stdout"
+		if a.FileOutputs() {
+			name = "results/" + s.Path
+		}
+		out, ok := files[name]
+		gold, e := pack.Read(fr, output.Golden, 16<<20)
+		if !ok || e != nil || !bytes.Equal(out, gold) {
+			return errors.New("engine bytes differ from golden")
+		}
+		if base := filepath.Dir(s.Path); base != "." {
+			if e = work.EnsureDir(base); e != nil {
+				return e
+			}
+		}
+		if e = work.Write(s.Path, bytes.NewReader(out), false); e != nil {
+			return e
+		}
+		s.Size, s.SHA = int64(len(out)), pack.Digest(out)
+	}
 	for _, transport := range []bool{false, true} {
 		call.FileRequest, call.FileResponse = transport, transport
-		obs, err := lifecycle.Observe(ctx, a, site, call, samples)
+		obs, err := lifecycle.Observe(ctx, a, site, call, plan, lifecycle.Publication{Run: "fixture", Attempt: "attempt"}, nil)
 		if err != nil {
 			return fmt.Errorf("%s: %w", obs.Phase, err)
 		}

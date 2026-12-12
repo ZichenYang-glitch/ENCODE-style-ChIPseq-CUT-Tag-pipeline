@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -13,8 +14,8 @@ import (
 )
 
 // Fixture runs the conformance site's content-addressed Python engine on a
-// rendered sample sheet. This profile has only stdin and stdout for data.
-func (site Site) Fixture(ctx context.Context, script []byte, revision string, sheet []byte) ([]byte, error) {
+// rendered sample sheet. Named fixtures use a private, size-limited tmpfs.
+func (site Site) Fixture(ctx context.Context, script []byte, revision string, sheet []byte, named bool) (map[string][]byte, error) {
 	if pack.Digest(script) != revision {
 		return nil, errors.New("fixture upstream revision mismatch")
 	}
@@ -32,16 +33,29 @@ func (site Site) Fixture(ctx context.Context, script []byte, revision string, sh
 	if e != nil {
 		return nil, e
 	}
-	argv, e := sandbox(dir, "python", rt, nil, nil)
+	var writes []string
+	limit := 1 << 20
+	if named {
+		writes = []string{"results"}
+		limit = 24 << 20
+	}
+	argv, e := sandbox(dir, "python", rt, writes, nil)
 	if e != nil {
 		return nil, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, logs := &capped{max: 1 << 20, cancel: cancel}, &capped{max: 64 << 10, cancel: cancel}
+	out, logs := &capped{max: limit, cancel: cancel}, &capped{max: 64 << 10, cancel: cancel}
 	_, e = proctree.Run(ctx, site.Processes, argv, bytes.NewReader(sheet), out, logs)
 	if e != nil || out.exceeded || logs.exceeded {
 		return nil, errors.New("fixture engine failed")
 	}
-	return out.buf.Bytes(), nil
+	if !named {
+		return map[string][]byte{"stdout": out.buf.Bytes()}, nil
+	}
+	var files snapshot
+	if json.Unmarshal(out.buf.Bytes(), &files) != nil {
+		return nil, errors.New("invalid fixture outputs")
+	}
+	return files.Files, nil
 }

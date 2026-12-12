@@ -3,6 +3,8 @@ package hook
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,6 +28,8 @@ type Call struct {
 	Engine                    map[string]any
 	Sources                   []Source
 	Root                      *safefs.Root
+	Receipt                   string
+	Plan, Proofs              json.RawMessage
 	FileRequest, FileResponse bool
 	identities                map[string]os.FileInfo
 }
@@ -59,51 +63,74 @@ func (w *capped) Write(b []byte) (int, error) {
 	_, _ = w.buf.Write(b)
 	return n, nil
 }
-func readEvidence(root *safefs.Root, s Source) ([]byte, os.FileInfo, error) {
+func readEvidence(root *safefs.Root, s Source, temp *safefs.Root, name string) (os.FileInfo, error) {
 	f, e := root.Read(s.Path)
 	if e != nil {
-		return nil, nil, errors.New("evidence unavailable")
+		return nil, errors.New("evidence unavailable")
 	}
 	defer func() { _ = f.Close() }()
 	stat, e := f.Stat()
 	if e != nil || stat.Size() != s.Size {
-		return nil, nil, errors.New("evidence size mismatch")
+		return nil, errors.New("evidence size mismatch")
 	}
-	b, e := io.ReadAll(io.LimitReader(f, s.Size+1))
-	if e != nil || int64(len(b)) != s.Size || pack.Digest(b) != s.SHA {
-		return nil, nil, errors.New("evidence digest mismatch")
+	h := sha256.New()
+	src := &io.LimitedReader{R: f, N: s.Size + 1}
+	if temp != nil {
+		if e = temp.EnsureDir(path.Dir(name)); e == nil {
+			e = temp.Write(name, io.TeeReader(src, h), false)
+		}
+	} else {
+		_, e = io.Copy(h, src)
 	}
-	return b, stat, nil
+	if e != nil || src.N != 1 || hex.EncodeToString(h.Sum(nil)) != s.SHA {
+		return nil, errors.New("evidence digest mismatch")
+	}
+	return stat, nil
 }
+
+// Check the entire budget before copying the first source. Descriptors never
+// grant access to opaque originals, regardless of how small the file is.
 func sourceView(a *pack.AST, c Call, temp *safefs.Root) ([]Source, error) {
 	prefix := "sources"
 	if c.Verb == "extract" {
 		prefix = "results"
 	}
-	var total int64
+	total := int64(len(c.Proofs))
+	if total > 16<<20 {
+		return nil, errors.New("HOOK_RESOURCE_LIMIT")
+	}
 	out := make([]Source, 0, len(c.Sources))
 	ids := map[string]bool{}
 	paths := map[string]bool{}
 	for _, s := range c.Sources {
-		total += s.Size
-		if !pack.ValidArtifactID(s.ID) || ids[s.ID] || paths[s.Path] || !a.Matches(s.Role, s.Path, s.Sample) || s.Size < 0 || s.Size > 16<<20 || total > 256<<20 || c.Root == nil {
+		if !pack.ValidArtifactID(s.ID) || ids[s.ID] || paths[s.Path] || !a.Matches(s.Role, s.Path, s.PathOwner()) || s.Size < 0 || c.Root == nil {
 			return nil, errors.New("invalid evidence source")
 		}
+		r, _ := a.Rule(s.Role)
 		ids[s.ID] = true
 		paths[s.Path] = true
-		b, stat, e := readEvidence(c.Root, s)
-		if e != nil {
-			return nil, e
+		if a.Format(r.Profile).Reader == "bytes" {
+			if len(c.Proofs) == 0 {
+				return nil, errors.New("missing original proof")
+			}
+		} else {
+			if s.Size > 16<<20 || s.Size > 256<<20-total {
+				return nil, errors.New("HOOK_RESOURCE_LIMIT")
+			}
+			total += s.Size
+			c.identities[s.ID] = nil
 		}
-		c.identities[s.ID] = stat
 		s.Path = prefix + "/" + s.Path
-		if e = temp.EnsureDir(path.Dir(s.Path)); e != nil {
-			return nil, e
-		}
-		if e = temp.Write(s.Path, bytes.NewReader(b), false); e != nil {
-			return nil, e
-		}
 		out = append(out, s)
+	}
+	for i, s := range c.Sources {
+		if _, ok := c.identities[s.ID]; ok {
+			stat, e := readEvidence(c.Root, s, temp, out[i].Path)
+			if e != nil {
+				return nil, e
+			}
+			c.identities[s.ID] = stat
+		}
 	}
 	return out, nil
 }
@@ -154,6 +181,9 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 			payload = map[string]any{"sources": sources, "limits": limits}
 		} else {
 			payload = map[string]any{"results_root": "results", "artifacts": sources}
+		}
+		if len(c.Proofs) > 0 {
+			payload["proofs"], payload["plan"] = c.Proofs, c.Plan
 		}
 	}
 	req, e := json.Marshal(map[string]any{"schema_version": "helixweave-hook-v1", "verb": c.Verb, "limits": limits, "payload": payload, "pack": map[string]string{"id": a.ID(), "version": a.Version(), "digest": "sha256:" + pack.Digest(a.Lock())}})
@@ -206,7 +236,10 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 	}
 	if c.identities != nil {
 		for _, s := range c.Sources {
-			_, now, e := readEvidence(c.Root, s)
+			if c.identities[s.ID] == nil {
+				continue
+			}
+			now, e := readEvidence(c.Root, s, nil, "")
 			if e != nil || !os.SameFile(c.identities[s.ID], now) {
 				return res, errors.New("evidence changed during hook")
 			}

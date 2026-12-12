@@ -49,17 +49,24 @@ func Collect(args []string) int {
 			return 3
 		}
 	}
-	if slices.Contains(views, "plan") {
+	for _, area := range []string{"plan", "results"} {
+		if !slices.Contains(views, area) {
+			continue
+		}
+		limit := int64(2 << 20)
+		if area == "results" {
+			limit = 16 << 20
+		}
 		export.Files = map[string][]byte{}
 		remaining := int64(16 << 20)
-		err = fs.WalkDir(os.DirFS("."), "plan", func(name string, d fs.DirEntry, err error) error {
+		err = fs.WalkDir(os.DirFS("."), area, func(name string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
 			if len(export.Files) >= 256 || !pack.ReferencePath(name) {
 				return fs.ErrInvalid
 			}
-			b, err := regularBytes(name, min(remaining, 2<<20))
+			b, err := regularBytes(name, min(remaining, limit))
 			if err == nil {
 				export.Files[name] = b
 				remaining -= int64(len(b))

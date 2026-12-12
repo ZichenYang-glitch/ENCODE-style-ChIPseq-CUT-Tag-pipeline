@@ -76,6 +76,7 @@ type Site struct {
 type Local struct {
 	DB, Work         *safefs.Root
 	Site             Site
+	FileOutputs      bool // admitted custom Pack uses an attempt-private working directory
 	CheckMaterialize func(context.Context, LaunchIntent) error
 	Permit           func(context.Context, LaunchIntent) error
 }

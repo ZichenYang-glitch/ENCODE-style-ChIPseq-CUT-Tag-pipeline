@@ -37,6 +37,11 @@ func FilterExec(args []string) int {
 		return 3
 	}
 	for resource, limit := range map[int]uint64{unix.RLIMIT_FSIZE: 16 << 20, unix.RLIMIT_NOFILE: 1024, unix.RLIMIT_CORE: 0} {
+		var inherited unix.Rlimit
+		if unix.Getrlimit(resource, &inherited) != nil {
+			return 3
+		}
+		limit = min(limit, inherited.Cur)
 		if unix.Setrlimit(resource, &unix.Rlimit{Cur: limit, Max: limit}) != nil {
 			return 3
 		}

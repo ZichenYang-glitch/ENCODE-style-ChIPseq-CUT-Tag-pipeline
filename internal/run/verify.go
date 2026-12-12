@@ -3,11 +3,16 @@ package run
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
@@ -33,15 +38,88 @@ type Observation struct {
 	Artifacts   []bundle.Artifact
 	Metrics     []bundle.Measurement
 	Phase       string
+	Proofs      bundle.Evidence
 }
+
+// ExpectedSources is shared by conformance and the live runner.
+func ExpectedSources(plan bundle.OutputPlan) []pack.EvidenceSource {
+	var out []pack.EvidenceSource
+	for _, m := range plan.Members {
+		s := pack.EvidenceSource{Role: m.Role, Path: m.Path, ID: m.ID}
+		switch m.Kind {
+		case "sample":
+			s.Sample, s.Token = m.Owner, m.Token
+		case "experiment":
+			s.Experiment = m.Owner
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+var validatorDigest = sync.OnceValues(func() (string, error) {
+	f, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return fmt.Sprintf("%x", h.Sum(nil)), err
+})
 
 // Observe binds both verbs to the same admitted files, independently of any
 // fixture expectations. A declared Hook can reject but cannot replace a cell.
-func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, samples []string) (o Observation, err error) {
+func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, plan bundle.OutputPlan, p Publication, control Volume) (o Observation, err error) {
 	o.Phase = "extract"
 	o.Extract, err = a.Extract(call.Sources)
 	if err != nil {
 		return o, err
+	}
+	for _, s := range call.Sources {
+		r, _ := a.Rule(s.Role)
+		f := a.Format(r.Profile)
+		id := s.Sample
+		if s.Experiment != "" {
+			if s.Sample != "" || r.Scope != "experiment" {
+				return o, fs.ErrInvalid
+			}
+			id = s.Experiment
+		}
+		target := bundle.PruneTarget{ID: s.ID, Role: s.Role, Path: "results/" + s.Path, File: bundle.File{Size: s.Size, SHA256: s.SHA}}
+		o.Artifacts = append(o.Artifacts, bundle.Artifact{PruneTarget: target, Scope: bundle.Scope{Kind: r.Scope, ID: id}, Profile: r.Profile, Entity: f.Entity, Unit: f.Unit, Scaling: f.Scaling, Media: f.Media, Encoding: f.Encoding})
+	}
+	if a.FileOutputs() {
+		validator, e := validatorDigest()
+		if e != nil {
+			return o, e
+		}
+		o.Proofs, e = bundle.BindEvidence(p.Run, p.Attempt, call.Receipt, validator, plan, o.Artifacts)
+		if e != nil {
+			return o, e
+		}
+		// A real Attempt must see the same source receipt, checker and
+		// members after a failed Hook or a restart. Fixtures have no DB.
+		if control != nil {
+			raw, err := json.Marshal(o.Proofs)
+			if err != nil {
+				return o, err
+			}
+			if len(raw) > 16<<20 {
+				return o, errors.New("proof set exceeds budget")
+			}
+			if err := writeOnce(control, "locks/"+p.Run+"/evidence-"+p.Attempt, []byte(pack.Digest(raw))); err != nil {
+				return o, err
+			}
+		}
+		call.Plan, e = json.Marshal(plan)
+		if e != nil {
+			return o, e
+		}
+		call.Proofs, e = json.Marshal(o.Proofs.Proofs)
+		if e != nil {
+			return o, e
+		}
 	}
 	if _, _, ok := a.Hook("extract"); ok {
 		call.Verb = "extract"
@@ -51,16 +129,7 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, s
 		}
 		o.Extract = res.Object
 	}
-	for _, s := range call.Sources {
-		r, _ := a.Rule(s.Role)
-		f := a.Format(r.Profile)
-		if s.Experiment != "" {
-			return o, fs.ErrInvalid
-		}
-		target := bundle.PruneTarget{ID: s.ID, Role: s.Role, Path: "results/" + s.Path, File: bundle.File{Size: s.Size, SHA256: s.SHA}}
-		o.Artifacts = append(o.Artifacts, bundle.Artifact{PruneTarget: target, Scope: bundle.Scope{Kind: r.Scope, ID: s.Sample}, Profile: r.Profile, Entity: f.Entity, Unit: f.Unit, Scaling: f.Scaling, Media: f.Media, Encoding: f.Encoding})
-	}
-	o.Metrics, err = bundle.Measure(call.Root, a.ResultContract(), o.Artifacts, samples)
+	o.Metrics, err = bundle.Measure(call.Root, a.ResultContract(), o.Artifacts, plan)
 	if errors.Is(err, bundle.ErrInventory) {
 		return o, err
 	}
@@ -69,15 +138,15 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, s
 		return o, err
 	}
 	values := []any{}
-	expected := map[[2]string]*bundle.Measurement{}
+	expected := map[[3]string]*bundle.Measurement{}
 	for i, m := range o.Metrics {
 		if m.Status != "measured" {
 			continue
 		}
-		expected[[2]string{m.Key, m.Sources[0]}] = &o.Metrics[i]
+		expected[[3]string{m.Key, m.Sources[0], m.Scope.ID}] = &o.Metrics[i]
 		v := map[string]any{"name": m.Key, "display_name": strings.ToUpper(m.Key[:1]) + m.Key[1:], "scope": m.Scope.Kind, "unit": m.Unit, "source_artifact_id": m.Sources[0], "value": m.Value}
 		if m.Scope.ID != "" {
-			v["sample_id"] = m.Scope.ID
+			v[m.Scope.Kind+"_id"] = m.Scope.ID
 		}
 		values = append(values, v)
 	}
@@ -91,7 +160,8 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, s
 		o.QC = res.Object
 		for _, raw := range o.QC["metrics"].([]any) {
 			v := raw.(map[string]any)
-			k := [2]string{v["name"].(string), v["source_artifact_id"].(string)}
+			id, _ := v[v["scope"].(string)+"_id"].(string)
+			k := [3]string{v["name"].(string), v["source_artifact_id"].(string), id}
 			m := expected[k]
 			if m == nil || v["value"] != m.Value {
 				return o, errors.New("metric differs from source")
@@ -122,16 +192,26 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	fail := func(phase string, e error) (Publication, error) {
 		return p, errors.Join(e, s.Verification(ctx, r.Attempt.Intent, p.Revision, phase))
 	}
-	call, e := driver.Evidence(r.Attempt.Intent, v.Pack, v.Outputs, v.Anchors)
+	plan, e := bundle.Plan(v.Pack.ResultContract(), v.Samples)
+	if e != nil {
+		return fail("extract", e)
+	}
+	if v.Pack.FileOutputs() {
+		var outputs []runner.TraceOutput
+		for _, s := range ExpectedSources(plan) {
+			outputs = append(outputs, runner.TraceOutput{Evidence: s})
+		}
+		if len(v.Outputs) != 0 && !slices.Equal(outputs, v.Outputs) {
+			return fail("extract", fs.ErrInvalid)
+		}
+		v.Outputs = outputs
+	}
+	call, e := driver.Evidence(r.Attempt.Intent, v.Pack, v.Outputs, v.Anchors, p.ID)
 	if e != nil {
 		return fail("extract", e)
 	}
 	defer func() { _ = call.Root.Close() }()
-	var samples struct{ Samples []string }
-	if json.Unmarshal(v.Samples, &samples) != nil {
-		return fail("extract", fs.ErrInvalid)
-	}
-	obs, e := Observe(ctx, v.Pack, v.Hooks, call, samples.Samples)
+	obs, e := Observe(ctx, v.Pack, v.Hooks, call, plan, p, disk.Control)
 	if e != nil {
 		return fail(obs.Phase, e)
 	}
@@ -143,20 +223,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	}
 	docs := map[string]pack.FileDigest{}
 	ids := map[string]bool{}
-	var opened []io.Closer
-	defer func() {
-		for _, f := range opened {
-			_ = f.Close()
-		}
-	}()
-	for i, proof := range call.Sources {
-		name := obs.Artifacts[i].Path
-		f, e := call.Root.Read(proof.Path)
-		if e != nil {
-			return fail("extract", e)
-		}
-		opened = append(opened, f)
-		sources[name] = bundle.Source{Content: f, Expected: bundle.File{Size: proof.Size, SHA256: proof.SHA}}
+	for _, proof := range call.Sources {
 		ids[proof.ID] = true
 	}
 	for name, doc := range map[string]any{
@@ -194,10 +261,14 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	}
 	add("bundle.json", raw)
 	i := r.Attempt.Intent
-	raw, e = json.Marshal(map[string]any{"schema_version": 1, "run_id": p.Run, "attempt_id": p.Attempt, "generation": p.ID, "result_contract_sha256": lock.Dictionary, "execution": map[string]any{"engine_kind": i.Engine, "engine_version": i.Version, "engine_session_id": r.Attempt.ResumeSession, "executor_mode": i.Mode, "engine_executor": "local", "site_id": i.Endpoint, "site_profile_sha256": i.Profile, "isolation_level": r.Attempt.Isolation, "cleanup_scope": "local_controller", "cleanup_state": r.Attempt.Cleanup, "jobs_inventory_complete": true, "external_jobs": []any{}, "cache": map[string]any{"envelope_sha256": i.Envelope, "resumed_from_attempt_id": i.Parent}}})
+	execution := map[string]any{"schema_version": 1, "run_id": p.Run, "attempt_id": p.Attempt, "generation": p.ID, "result_contract_sha256": lock.Dictionary, "execution": map[string]any{"engine_kind": i.Engine, "engine_version": i.Version, "engine_session_id": r.Attempt.ResumeSession, "executor_mode": i.Mode, "engine_executor": "local", "site_id": i.Endpoint, "site_profile_sha256": i.Profile, "isolation_level": r.Attempt.Isolation, "cleanup_scope": "local_controller", "cleanup_state": r.Attempt.Cleanup, "jobs_inventory_complete": true, "external_jobs": []any{}, "cache": map[string]any{"envelope_sha256": i.Envelope, "resumed_from_attempt_id": i.Parent}}}
+	if v.Pack.FileOutputs() {
+		execution["evidence"] = obs.Proofs
+	}
+	raw, e = json.Marshal(execution)
 	if e != nil {
 		return p, e
 	}
 	add("lock.json", raw)
-	return disk.Freeze(p, sources, json.RawMessage("[]"))
+	return disk.freeze(p, sources, json.RawMessage("[]"), obs.Artifacts)
 }

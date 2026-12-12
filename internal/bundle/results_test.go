@@ -32,7 +32,10 @@ func TestMeasurePerSample(t *testing.T) {
 			Encoding: "identity", Entity: "sample", Unit: "count", Scaling: "none"}
 	}
 	a, b := table("first", "A", "8"), table("second", "B", "9")
-	samples := []string{"B", "A", "B"}
+	samples, err := Plan(raw, []byte(`{"samples":["B","A","B"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := Measure(root, raw, []Artifact{b, a}, samples)
 	if err != nil || len(got) != 2 {
 		t.Fatal(got, err)
@@ -50,6 +53,29 @@ func TestMeasurePerSample(t *testing.T) {
 	} {
 		if _, err := Measure(root, raw, set, samples); err == nil {
 			t.Fatalf("accepted %s", name)
+		}
+	}
+}
+
+func TestPlanMemberConflicts(t *testing.T) {
+	const template = `{"schema_version":"1.2","required_anchors":["report.tsv"],"roles":{
+		"detail":{"scope":"sample","glob":"stats/{sample}.tsv","cardinality":"one"},
+		"summary":{"scope":"run","glob":"report.tsv","cardinality":"one"}}}`
+	const samples = `{"samples":["B","A","B"],"owners":[
+		{"sample_id":"B","execution_token":"s000001","experiment_id":"E1","reference_id":null},
+		{"sample_id":"A","execution_token":"s000002","experiment_id":null,"reference_id":null}]}`
+	p, err := Plan([]byte(template), []byte(samples))
+	if err != nil || len(p.Members) != 3 || p.Members[0].Path != "stats/s000001.tsv" || p.Members[0].Owner != "B" {
+		t.Fatal(p, err)
+	}
+	for _, edit := range [][2]string{
+		{"report.tsv", "stats/s000002.tsv"}, {"report.tsv", "stats"},
+		{"report.tsv", "results/x.tsv"}, {"report.tsv", "../other.tsv"},
+		{"report.tsv", "*.tsv"}, {"report.tsv", strings.Repeat("d/", 32) + "x"},
+		{"summary", "detail.s000001"}, {"sample", "experiment"},
+	} {
+		if _, err := Plan([]byte(strings.ReplaceAll(template, edit[0], edit[1])), []byte(samples)); err == nil {
+			t.Fatal("accepted", edit)
 		}
 	}
 }

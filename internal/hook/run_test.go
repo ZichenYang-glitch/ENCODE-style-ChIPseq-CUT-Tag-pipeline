@@ -288,7 +288,7 @@ else:
     raise AssertionError("inode quota missing")
 for member in held:
     member.unlink()
-result = dict(command=dict(argv=["engine"],cwd="work",env={}),writes=[],expected_outputs=[])
+result = dict(command=dict(argv=["engine"],cwd="work",env={}),writes=[],expected_outputs=["counts.tsv"])
 Path("response/result.json").write_text(json.dumps(dict(schema_version="helixweave-hook-v1",verb="plan",ok=True,issues=[],result=result)))
 `
 	if err := os.WriteFile(filepath.Join(dir, "hooks/oneshot.py"), []byte(script), 0600); err != nil {

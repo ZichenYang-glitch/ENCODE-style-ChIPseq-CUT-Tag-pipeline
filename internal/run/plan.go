@@ -1,6 +1,7 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 )
@@ -21,6 +23,30 @@ type Plan struct {
 	References json.RawMessage
 }
 
+type snapshotInputs struct {
+	Inputs     json.RawMessage `json:"inputs"`
+	References json.RawMessage `json:"references"`
+}
+
+// Reconstruct the named-output owner mapping from the consumed snapshot
+// before binding it into the durable attempt envelope.
+func (p Plan) matches(a *pack.AST, snap Snapshot) bool {
+	var env snapshotInputs
+	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || !bytes.Equal(p.References, env.References) {
+		return false
+	}
+	inputs, err := pack.JSON(env.Inputs)
+	if err != nil {
+		return false
+	}
+	sheet, err := a.SampleSheet(inputs)
+	if err != nil || !bytes.Equal(sheet, p.Inputs["samples.tsv"]) {
+		return false
+	}
+	doc, err := a.SampleDocument(inputs)
+	return err == nil && bytes.Equal(doc, p.Samples)
+}
+
 // PlanSnapshot binds the hook input to the consumed revision. The caller
 // supplies only the site's plan-file layout, admitted engine argv and reference
 // slots. Both hooks run after committing validating and before committing planned.
@@ -32,10 +58,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	if e != nil {
 		return out, e
 	}
-	var envelope struct {
-		Inputs     json.RawMessage `json:"inputs"`
-		References json.RawMessage `json:"references"`
-	}
+	var envelope snapshotInputs
 	var lock struct {
 		Contract string `json:"contract_sha256"`
 	}
@@ -93,8 +116,11 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	out.PackLock = pack.Digest(ast.Lock())
 	out.Digest = snap.Digest
 	out.References = envelope.References
-	out.Samples, e = json.Marshal(map[string]any{"samples": pack.SampleIDs(call.Inputs)})
+	out.Samples, e = ast.SampleDocument(call.Inputs)
 	if e != nil {
+		return fail(e)
+	}
+	if _, e = bundle.Plan(ast.ResultContract(), out.Samples); e != nil {
 		return fail(e)
 	}
 	if save != nil {

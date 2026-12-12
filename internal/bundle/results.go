@@ -1,10 +1,13 @@
 package bundle
 
 import (
-	"bytes"
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"maps"
 	"path"
 	"regexp"
@@ -65,7 +68,7 @@ func (d dictionary) legacyRecords(docs map[string][]byte) bool {
 		return false
 	}
 	for _, role := range d.Roles {
-		if role.Class != nil {
+		if role.Class != nil || role.Glob != "" || role.Witness != "" {
 			return false
 		}
 	}
@@ -115,11 +118,14 @@ type format struct {
 	Columns    []column `json:"columns"`
 }
 type dictionary struct {
-	Version string `json:"schema_version"`
+	Version string   `json:"schema_version"`
+	Anchors []string `json:"required_anchors,omitempty"`
 	Roles   map[string]struct {
 		Scope       string          `json:"scope"`
 		Cardinality string          `json:"cardinality"`
 		Profile     string          `json:"format_profile"`
+		Glob        string          `json:"glob,omitempty"`
+		Witness     string          `json:"owner_evidence_role,omitempty"`
 		Class       json.RawMessage `json:"artifact_role"`
 	} `json:"roles"`
 	Formats map[string]format `json:"formats"`
@@ -148,11 +154,9 @@ var artifactID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
 var ErrInventory = errors.New("invalid artifact inventory")
 var errEvidence = errors.New("invalid result evidence")
 
-// One exact header and one record per owner. Blank records, extra fields
-// and spreadsheet quoting must not change which cell supplies a metric.
-func (f format) row(b []byte) (map[string]string, error) {
-	header, line, ok := strings.Cut(strings.TrimSuffix(string(b), "\n"), "\n")
-	if !ok || !utf8.Valid(b) || strings.ContainsAny(line, "\n\r\x00") || len(f.Columns) == 0 {
+// The TSV dialect has no quoting, hidden CR trimming or implicit blank lines.
+func (f format) row(header, line string) (map[string]string, error) {
+	if !utf8.ValidString(line) || strings.ContainsAny(line, "\n\r\x00") || len(f.Columns) == 0 {
 		return nil, errEvidence
 	}
 	names, values := strings.SplitN(header, "\t", len(f.Columns)+1), strings.SplitN(line, "\t", len(f.Columns)+1)
@@ -179,70 +183,156 @@ func decodeDocument(b []byte, dst any) bool {
 }
 
 // Measure derives the public QC records from the attempt-private view.
-func Measure(root *safefs.Root, raw []byte, artifacts []Artifact, samples []string) ([]Measurement, error) {
+func Measure(root *safefs.Root, raw []byte, artifacts []Artifact, plan OutputPlan) ([]Measurement, error) {
 	var d dictionary
 	if !decodeDocument(raw, &d) {
 		return nil, errEvidence
 	}
-	return d.measure(root, "", artifacts, samples, nil)
+	return d.measure(root, "", artifacts, plan, nil)
 }
 
-// The dictionary binds each role and owner to a single TSV. Only a retained
-// projection under a pin can omit a table with an authenticated tombstone.
-func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, samples []string, pruned map[string]bool) ([]Measurement, error) {
-	if d.Version != "1.1" || d.Metrics == nil || len(artifacts) == 0 || !emptyList(d.Tracks) || !emptyList(d.Handoffs) {
+type source struct{ role, owner string }
+type binding struct{ scope, column, selector string }
+type observation struct {
+	digest [sha256.Size]byte
+	values map[string]string
+}
+
+// Consume each table once, keeping only rows indexed by a confirmed owner.
+// ReadString has a hard aggregate bound even for an unterminated last line.
+func (f format) table(root *safefs.Root, name string, a Artifact, b binding, tokens map[string]string, rows map[source]observation) error {
+	if a.Size < 0 || a.Size > 16<<20 {
+		return errEvidence
+	}
+	file, err := root.Read(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	h := sha256.New()
+	src := &io.LimitedReader{R: file, N: a.Size + 1}
+	reader := bufio.NewReader(io.TeeReader(src, h))
+	header, err := reader.ReadString('\n')
+	if err != nil || !utf8.ValidString(header) || strings.ContainsAny(header, "\r\x00") {
+		return errEvidence
+	}
+	count := 0
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if line == "" {
+			break
+		}
+		line = strings.TrimSuffix(line, "\n")
+		row, e := f.row(strings.TrimSuffix(header, "\n"), line)
+		if e != nil {
+			return e
+		}
+		id := a.Scope.ID
+		if b.column != "" {
+			owner, ok := tokens[row[b.column]]
+			if !ok || id != "" && id != owner {
+				return errEvidence
+			}
+			id = owner
+		}
+		k := source{a.Role, id}
+		if rows[k].values != nil {
+			return errEvidence
+		}
+		// A small cell can otherwise retain an entire multi-megabyte row.
+		for _, col := range f.Columns {
+			if col.Type == "string" {
+				delete(row, col.Name)
+			} else {
+				row[col.Name] = strings.Clone(row[col.Name])
+			}
+		}
+		rows[k] = observation{sha256.Sum256([]byte(line)), row}
+		count++
+	}
+	want := 1
+	if a.Scope.Kind == "run" && b.column != "" {
+		want = len(tokens)
+	}
+	if count != want || count == 0 || src.N != 1 || hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
+		return errEvidence
+	}
+	return nil
+}
+
+func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, pruned map[string]bool) ([]Measurement, error) {
+	if d.Version != "1.1" && d.Version != "1.2" || d.Metrics == nil || len(artifacts) == 0 || !emptyList(d.Tracks) || !emptyList(d.Handoffs) {
 		return nil, errEvidence
 	}
-	type source struct{ role, owner string }
-	// A sample may be present on several lanes. A metric belongs to the
-	// sample once, irrespective of the number or order of its input rows.
-	known := map[string]bool{}
-	for _, id := range samples {
-		if !identifier.MatchString(id) {
-			return nil, ErrInventory
-		}
-		known[id] = true
+	if d.Version == "1.2" && len(plan.Members) != len(artifacts) {
+		return nil, ErrInventory
 	}
-	rows := map[source]map[string]string{}
+	owners := map[string][]string{}
+	for kind, ids := range plan.byScope {
+		owners[kind] = slices.Sorted(maps.Values(ids))
+	}
+	bindings := map[string]binding{}
+	for _, m := range d.Metrics {
+		r := d.Roles[m.Role]
+		f := d.Formats[r.Profile]
+		if m.Scope != r.Scope && (r.Witness == "" || d.Roles[r.Witness].Scope != m.Scope) || (m.Owner == nil) != (m.Scope == "run") {
+			return nil, errEvidence
+		}
+		if m.Owner != nil {
+			if *m.Owner == "" || !slices.ContainsFunc(f.Columns, func(c column) bool { return c.Name == *m.Owner && c.Type == "string" }) {
+				return nil, errEvidence
+			}
+			b := binding{m.Scope, *m.Owner, m.Selector}
+			if old, ok := bindings[m.Role]; ok && b != old {
+				return nil, errEvidence
+			}
+			bindings[m.Role] = b
+		}
+	}
+	rows := map[source]observation{}
 	ids := map[source]string{}
 	seen, paths := map[string]bool{}, map[string]bool{}
-	for _, a := range artifacts {
+	for i, a := range artifacts {
 		r := d.Roles[a.Role]
 		f := d.Formats[r.Profile]
 		k := source{a.Role, a.Scope.ID}
 		name, ok := strings.CutPrefix(a.Path, "results/")
-		prefix, _, nested := strings.Cut(name, "/")
-		if !ok || !validPath(name) || strings.ContainsAny(name, ":?#\r\n\t") || nested && slices.Contains([]string{"results", "data", "tracks", "sources"}, prefix) {
+		if !ok || !validOriginal(name) || paths[a.Path] || !artifactID.MatchString(a.ID) || seen[a.ID] || ids[k] != "" {
 			return nil, ErrInventory
 		}
-		if paths[a.Path] || !artifactID.MatchString(a.ID) || seen[a.ID] || ids[k] != "" {
+		if d.Version == "1.2" {
+			m := plan.Members[i]
+			if m.ID != a.ID || m.Path != name || m.Role != a.Role || a.Scope != (Scope{m.Kind, m.Owner}) {
+				return nil, ErrInventory
+			}
+		} else if a.Scope.Kind != r.Scope || !slices.Contains(owners[r.Scope], k.owner) {
 			return nil, ErrInventory
 		}
-		if a.Scope.Kind != r.Scope || (r.Scope == "run") != (k.owner == "") || k.owner != "" && !known[k.owner] {
-			return nil, ErrInventory
-		}
-		if a.Profile != r.Profile || f.Reader != "tsv" || f.Visibility != "public" || f.Encoding != "identity" ||
+		if a.Profile != r.Profile || f.Visibility != "public" || f.Encoding != "identity" ||
 			a.Encoding != f.Encoding || a.Media != f.Media || a.Entity != f.Entity || a.Unit != f.Unit || a.Scaling != f.Scaling {
 			return nil, ErrInventory
 		}
 		seen[a.ID], paths[a.Path], ids[k] = true, true, a.ID
+		if f.Reader == "bytes" && d.Version == "1.2" && f.Media == "application/octet-stream" && f.Columns != nil && len(f.Columns) == 0 {
+			continue
+		}
+		if f.Reader != "tsv" {
+			return nil, ErrInventory
+		}
 		if pruned[a.ID] {
 			continue
 		}
 		if dir != "" {
 			name = path.Join(dir, a.Path)
 		}
-		b, err := read(root, name, 16<<20)
-		file, e := digest(bytes.NewReader(b))
-		if err != nil || e != nil || file != a.File {
-			return nil, errEvidence
-		}
-		rows[k], err = f.row(b)
-		if err != nil {
+		b := bindings[a.Role]
+		if err := f.table(root, name, a, b, plan.byScope[b.scope], rows); err != nil {
 			return nil, err
 		}
 	}
-	owners := map[string][]string{"run": {""}, "sample": slices.Sorted(maps.Keys(known))}
 	for role, r := range d.Roles {
 		if len(owners[r.Scope]) == 0 || string(r.Class) != "null" || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) {
 			return nil, errEvidence
@@ -250,6 +340,18 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		for _, id := range owners[r.Scope] {
 			if r.Cardinality == "one" && ids[source{role, id}] == "" {
 				return nil, ErrInventory
+			}
+		}
+		if r.Witness != "" {
+			w := d.Roles[r.Witness]
+			if r.Scope != "run" || w.Scope == "run" || w.Scope != bindings[role].scope || r.Profile != w.Profile {
+				return nil, errEvidence
+			}
+			for _, id := range owners[w.Scope] {
+				row := rows[source{role, id}]
+				if row.values == nil || row.digest != rows[source{r.Witness, id}].digest {
+					return nil, errEvidence
+				}
 			}
 		}
 	}
@@ -260,22 +362,23 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		f := d.Formats[r.Profile]
 		col := slices.IndexFunc(f.Columns, func(c column) bool { return c.Name == m.Column })
 		if col < 0 || f.Columns[col].Type == "string" || f.Columns[col].Unit != m.Unit || m.Selector == "" || m.Denominator != nil ||
-			!identifier.MatchString(key) || !identifier.MatchString(m.Quantity) || m.Scope != r.Scope || (m.Owner == nil) != (m.Scope == "run") ||
+			!identifier.MatchString(key) || !identifier.MatchString(m.Quantity) || f.Reader != "tsv" ||
 			!slices.Contains([]string{"required", "missing", "not_applicable"}, m.Policy) || !slices.Contains([]string{"count", "fraction", "ratio", "score"}, m.Unit) {
 			return nil, errEvidence
 		}
 		for _, id := range owners[m.Scope] {
 			k := source{m.Role, id}
-			if pruned[ids[k]] {
+			src := k
+			if r.Scope == "run" {
+				src.owner = ""
+			}
+			if pruned[ids[src]] {
 				continue
 			}
-			row := rows[k]
-			if row != nil && m.Owner != nil && row[*m.Owner] != id {
-				return nil, errEvidence
-			}
+			row := rows[k].values
 			item := Measurement{Key: key, Scope: Scope{m.Scope, id}, Quantity: m.Quantity, Unit: m.Unit, Value: row[m.Column], Sources: []string{}}
 			if row != nil {
-				item.Sources = append(item.Sources, ids[k])
+				item.Sources = append(item.Sources, ids[src])
 			}
 			v := item.Value
 			if v == "" {

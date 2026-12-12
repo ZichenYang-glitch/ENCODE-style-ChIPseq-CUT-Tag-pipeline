@@ -28,7 +28,7 @@ type serviceTest struct {
 	write              func(any) string
 	cli                func(string, ...string) map[string]any
 	request            func(string, string, any, bool, int) map[string]any
-	stop               func()
+	stop, restart      func()
 }
 
 func buildService(t *testing.T) string {
@@ -90,29 +90,38 @@ func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit i
 	}
 	cli("fixture-password", "auth", "bootstrap", "--username", "tester", "--config", cfg)
 	token = cli("", "auth", "token", "--username", "tester", "--scopes", "read,draft,execute", "--config", cfg)["token"].(string)
-	server := exec.CommandContext(ctx, bin, "serve", "--config", cfg)
-	var diag bytes.Buffer
-	server.Stderr = &diag
-	requireOK(t, server.Start())
-	stop := sync.OnceFunc(func() {
-		_ = server.Process.Signal(os.Interrupt)
-		_ = server.Wait()
-		if t.Failed() {
-			t.Log(diag.String())
-		}
-	})
-	t.Cleanup(stop)
 	cl := http.Client{Timeout: 15 * time.Second}
-	for end := time.Now().Add(10 * time.Second); ; {
-		res, e := cl.Get(origin + "/api/v1/auth/session")
-		if e == nil {
-			_ = res.Body.Close()
-			break
+	start := func() func() {
+		server := exec.CommandContext(ctx, bin, "serve", "--config", cfg)
+		var diag bytes.Buffer
+		server.Stderr = &diag
+		requireOK(t, server.Start())
+		stop := sync.OnceFunc(func() {
+			_ = server.Process.Signal(os.Interrupt)
+			_ = server.Wait()
+			if t.Failed() {
+				t.Log(diag.String())
+			}
+		})
+		t.Cleanup(stop)
+		for end := time.Now().Add(10 * time.Second); ; {
+			res, e := cl.Get(origin + "/api/v1/auth/session")
+			if e == nil {
+				_ = res.Body.Close()
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("server failed to start")
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		if time.Now().After(end) {
-			t.Fatal("server failed to start")
-		}
-		time.Sleep(20 * time.Millisecond)
+		return stop
+	}
+	stop := start()
+	restart := func() {
+		stop()
+		cl.CloseIdleConnections()
+		stop = start()
 	}
 	var cookies []*http.Cookie
 	type obj = map[string]any
@@ -156,7 +165,7 @@ func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit i
 		}
 		return v
 	}
-	return serviceTest{origin, token, cfg, volumes, write, cli, request, stop}
+	return serviceTest{origin, token, cfg, volumes, write, cli, request, func() { stop() }, restart}
 }
 
 func TestServeSubmitAndHandoff(t *testing.T) {

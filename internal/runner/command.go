@@ -154,6 +154,14 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		if i.Parent != "" {
 			return nil, "", errors.New("engine has no resume capability")
 		}
+		if d.FileOutputs {
+			// Keep legacy stdout engines in launch/. Raw named files are
+			// attempt-private and follow the ordinary work-cache lifecycle.
+			if err := d.Work.Mkdir(base + "/cache/launch/" + i.Attempt); err != nil {
+				return nil, "", err
+			}
+			launch += "/" + i.Attempt
+		}
 		engine = append(engine, site.Entry)
 	default:
 		return nil, "", fs.ErrInvalid

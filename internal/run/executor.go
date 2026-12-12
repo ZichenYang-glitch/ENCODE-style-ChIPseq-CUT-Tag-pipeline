@@ -98,12 +98,14 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	if e != nil {
 		return Intent{}, ErrConflict
 	}
-	site := x.Local.Site
-	frozen, e := json.Marshal(plan.Inputs)
-	if e != nil {
-		return Intent{}, e
+	if x.Workflow.FileOutputs() {
+		snap, err := x.Store.SnapshotForRun(ctx, p, id)
+		if err != nil || !plan.matches(x.Workflow, snap) {
+			return Intent{}, ErrStale
+		}
 	}
-	envelope, e := (runner.Envelope{Version: 1, Pack: pack.Digest(x.Workflow.Lock()), Upstream: x.Workflow.Revision(), Inputs: plan.Digest, Engine: site.Engine + "/" + site.Version, Site: site.Profile, References: pack.Digest(plan.References), Configuration: pack.Digest(frozen)}).Digest()
+	site := x.Local.Site
+	envelope, e := x.envelope(plan)
 	if e != nil {
 		return Intent{}, e
 	}
@@ -115,6 +117,29 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	request.Mode, request.Isolation, request.Engine, request.Version = "local", isolation, site.Engine, site.Version
 	return x.Service.Reserve(ctx, p, request)
 }
+func (x *Executor) envelope(plan Plan) (string, error) {
+	site := x.Local.Site
+	var data any = plan.Inputs
+	if x.Workflow.FileOutputs() {
+		data = plan
+	}
+	frozen, e := json.Marshal(data)
+	if e != nil {
+		return "", e
+	}
+	return (runner.Envelope{Version: 1, Pack: pack.Digest(x.Workflow.Lock()), Upstream: x.Workflow.Revision(), Inputs: plan.Digest, Engine: site.Engine + "/" + site.Version, Site: site.Profile, References: pack.Digest(plan.References), Configuration: pack.Digest(frozen)}).Digest()
+}
+
+func (x *Executor) boundPlan(i Intent) (Plan, error) {
+	p, e := x.plan(i.Run)
+	if e == nil && x.Workflow.FileOutputs() {
+		if digest, err := x.envelope(p); err != nil || digest != i.Envelope {
+			return p, ErrStale
+		}
+	}
+	return p, e
+}
+
 func (x *Executor) Step(ctx context.Context, id string) error {
 	var st State
 	if e := x.Store.Edit(ctx, id, nil, func(_ Tx, r State) error { st = r; return nil }); e != nil {
@@ -126,7 +151,7 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 	}
 	switch st.Attempt.Phase {
 	case "reserved":
-		plan, e := x.plan(id)
+		plan, e := x.boundPlan(i)
 		if e == nil {
 			e = x.Local.Materialize(i, plan.Inputs)
 		}
@@ -147,12 +172,12 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 		}
 		return x.Service.Launch(ctx, i, "controller")
 	case "verifying":
-		plan, e := x.plan(id)
+		plan, e := x.boundPlan(i)
 		if e != nil {
-			return e
+			return errors.Join(e, x.Service.Verification(ctx, i, st.Revision, "extract"))
 		}
 		outputs := x.Outputs
-		if len(outputs) == 0 {
+		if len(outputs) == 0 && !x.Workflow.FileOutputs() {
 			for _, anchor := range plan.Anchors {
 				if source, ok := x.Workflow.DefaultSource(anchor); ok {
 					outputs = append(outputs, runner.TraceOutput{Evidence: source})

@@ -89,7 +89,15 @@ func frozen(p Publication) string { return "runs/" + p.Run + "/frozen/" + p.Atte
 // Freeze copies admitted sources before arbitration. Only the controller can
 // write frozen/, which is outside every engine mount. A manifest seals the set.
 func (d Disk) Freeze(p Publication, sources map[string]bundle.Source, tracks json.RawMessage) (Publication, error) {
+	return d.freeze(p, sources, tracks, nil)
+}
+
+func (d Disk) freeze(p Publication, sources map[string]bundle.Source, tracks json.RawMessage, originals []bundle.Artifact) (Publication, error) {
 	m := bundle.Manifest{Version: "1.0", Files: map[string]bundle.File{}, Tracks: tracks}
+	// The runner has already installed each private original under results/.
+	for _, a := range originals {
+		m.Files[a.Path] = a.File
+	}
 	for name, src := range sources {
 		if !pack.ReferencePath(name) || name == "manifest.json" || src.Content == nil || !runner.SHA.MatchString(src.Expected.SHA256) || src.Expected.Size < 0 {
 			return p, fs.ErrInvalid
@@ -178,7 +186,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	if e = read("result-contract.json", &contract); e != nil {
 		return g, e
 	}
-	if contract.Version == "1.1" {
+	if contract.Version == "1.1" || contract.Version == "1.2" {
 		var qc struct{ Metrics []bundle.Measurement }
 		if e = read("qc.json", &qc); e != nil {
 			return g, e

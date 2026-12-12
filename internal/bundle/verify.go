@@ -269,6 +269,7 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 		Run        string          `json:"run_id"`
 		Attempt    string          `json:"attempt_id"`
 		Generation string          `json:"generation"`
+		Evidence   json.RawMessage `json:"evidence"`
 		Dictionary json.RawMessage `json:"result_contract_sha256"`
 	}
 	files := manifest.Files
@@ -282,17 +283,19 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	if !decodeDocument(raw, &d) || json.Unmarshal(docs["lock.json"], &lock) != nil {
 		return false
 	}
-	var samples struct {
-		Samples []string `json:"samples"`
+	var s samples
+	if !decodeDocument(docs["samples.json"], &s) || (d.Version == "1.2") != (lock.Evidence != nil) {
+		return false
 	}
-	if !decodeDocument(docs["samples.json"], &samples) {
+	plan, e := d.plan(s)
+	if e != nil {
 		return false
 	}
 	if d.Version == "1.0" {
 		return lock.Dictionary == nil && d.legacyRecords(docs)
 	}
 	var sha string
-	if d.Version != "1.1" || inline == nil || json.Unmarshal(lock.Dictionary, &sha) != nil || sha != files["result-contract.json"].SHA256 ||
+	if d.Version != "1.1" && d.Version != "1.2" || inline == nil || json.Unmarshal(lock.Dictionary, &sha) != nil || sha != files["result-contract.json"].SHA256 ||
 		lock.Run != h.Run || lock.Attempt != h.Attempt || lock.Generation != h.Generation {
 		return false
 	}
@@ -305,6 +308,9 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 		Metrics []Measurement `json:"metrics"`
 	}
 	if !decodeDocument(docs["artifacts.json"], &cat) || !decodeDocument(docs["qc.json"], &qc) {
+		return false
+	}
+	if d.Version == "1.2" && !verifyProofs(lock.Evidence, h, plan, cat.Artifacts) {
 		return false
 	}
 	omitted := map[string]bool{}
@@ -324,7 +330,7 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	qc.Metrics = slices.DeleteFunc(qc.Metrics, func(m Measurement) bool {
 		return len(m.Sources) == 1 && omitted[m.Sources[0]]
 	})
-	measured, err := d.measure(root, dir, cat.Artifacts, samples.Samples, omitted)
+	measured, err := d.measure(root, dir, cat.Artifacts, plan, omitted)
 	if err != nil || qc.Kind != "QC" || qc.Version != "1.0" || len(qc.Metrics) != len(measured) {
 		return false
 	}

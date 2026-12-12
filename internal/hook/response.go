@@ -123,6 +123,9 @@ func checkPlan(a *pack.AST, c Call, o map[string]any, files map[string][]byte) e
 			return errors.New("unapproved argument")
 		}
 	}
+	if !a.AllAnchors(len(o["expected_outputs"].([]any))) {
+		return errors.New("incomplete expected outputs")
+	}
 	for _, p := range o["expected_outputs"].([]any) {
 		if !a.Anchored(p.(string)) {
 			return errors.New("unknown expected output")
