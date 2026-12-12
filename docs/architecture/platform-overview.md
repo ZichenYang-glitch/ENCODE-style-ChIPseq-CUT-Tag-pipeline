@@ -22,7 +22,7 @@ reviewed IntakeDraft
 
 ## Go 单二进制控制面
 
-目标手写生产代码为 **14,425 / 15,000 LOC**，硬上限 15,000 物理行。`cmd/helixweave` 与 11 个领域短名 `internal/` 包组成单向 DAG；未登记包和依赖边 fail-closed。完整允许矩阵由 [S2 §1](go-core-storage-lifecycle-v1-spec.md) 唯一维护，CI 以 `go list -deps -json` 与同源 `depguard` 规则阻断环依赖和越界导入。
+[分包目标](../../ci/go-loc-budget.yaml)合计 **14,425 LOC**。[G1 出口](../development/g1-exit-verification.md) `14669dad` 实测手写生产 Go **14,596 / 15,000** 物理行，距硬顶仅 **404** 行。G2 先按 [Pack 规范 §7](workflow-pack-and-hook-v1-spec.md#手写-go-预算)复测净增量，调整分包预算须先经 Tibo 裁决。`cmd/helixweave` 与 11 个 `internal/` 包保持 **12 节点、35 条允许边**。[存储规范 §1](go-core-storage-lifecycle-v1-spec.md)维护允许矩阵，CI 以 `go list -deps -json` 与同源 `depguard` 阻断未知包、环依赖和越界导入。
 
 - `CGO_ENABLED=0` 构建静态二进制，`//go:embed` 内嵌精简 SPA；隐藏 shim 负责进程隔离与清场，竞态检测在独立 cgo 作业运行。
 - HTTP、JSON CLI 和 MCP 复用同一鉴权业务操作，不能绕过服务层直开数据库或受控文件根。
@@ -45,7 +45,7 @@ reviewed IntakeDraft
 
 | 插件 | 标准接入契约 | 典型实现 | 核心边界 |
 | --- | --- | --- | --- |
-| **Workflow Pack** | `workflow.yaml`、静态编译的 Draft 2020-12 Workbench Schema、结果词典，以及可选 `validate/plan/extract/qc` 四动词无状态 Hook | Bulk RNA-seq Tier 1；ENCODE 薄 validate；Hi-TrAC Qualified | 禁止 YAML 条件/循环 DSL；执行权只属于 runner；核心不含组学私有分支 |
+| **Workflow Pack** | `workflow.yaml`、静态编译的 Draft 2020-12 Workbench Schema、结果词典和无状态 Hook | G2 目标为 `bulk-rnaseq` 标准零 Hook，`hitrac-preprocess` 与 `encode-chipseq` 均为 `qualified` Python 四动词 | Go 按编译能力逐动词分派，runner 独占执行，拒绝通用条件或循环 DSL |
 | **Intake** | `IntakeDraftV1`、opaque `file_ref`、受控扫描和人工配对对账 | 修订后的 omics-intake、测序中心模板导入器 | 历史 0.2/0.3 格式由外部插件转换；核心不硬编码版本哈希，人工确认前不得运行 |
 | **Agent 适配三通道** | JSON CLI + Agent Skills；内置 MCP；可选 AG-UI SSE AgentDock 与人工 Diff 审批 | 终端/IDE Agent、网页 Sidecar | 核心无模型 SDK、密钥托管和 Agent 私有表；未授权工具不注册，AI 不自动启动 Run |
 | **Viewer / Track** | 同代 Range、External Viewer Link、隔离查看器页面；未来只读外挂轨道工具 | 桌面查看器、后续离线 igv.js | 查看器固定 Generation；大型解析故障域与主二进制隔离，不外发私有路径或凭据 |
@@ -69,9 +69,13 @@ G1/G2 聚焦内核 ≥5.6 的现代 Linux；老旧内核与老旧高校 HPC 的�
 
 ## 科学不变量与交接
 
-通用核心只校验跨 Pack 可复用的规则：样本和读端完整性、矩阵真实表头与四分区成员、MultiQC 身份/缺测、参考闭包，以及产物 `role/entity_level/unit/scaling`。引擎退出零不代表可发布；`unknown > 0`、来源断裂、跨样本冲突或摘要漂移必须失败关闭。
+G2 的发布条件由 [Pack 规范 §1–4](workflow-pack-and-hook-v1-spec.md)规定。`validate / plan / extract / qc` 各自按编译锁选择 Hook 或声明式路径。`pack conformance` 和实际发布共用声明式抽取、QC 读表与来源校验。已声明的 Hook 失败即停止。Bulk 由通用核对账，Hi-TrAC 限预处理且禁止续跑，ENCODE 的对照拓扑、原生参数组装、条件产物和专有 QC 由 Pack 负责。四动词资格不增加 Hook 的数据访问、执行或发布权限。
 
-[Workflow Pack 与 Hook v1](workflow-pack-and-hook-v1-spec.md) 定义声明式编译、四动词线协议、BundleHandoff 和轨道契约。[前端与 Agent 插件 v1](frontend-and-agent-plugin-v1-spec.md) 定义五个核心界面、36 paths / 41 operations 的 SPA OpenAPI，以及 CLI/MCP/AG-UI 三通道。特权运维删除复用既有 Run/Generation 路径，不新增 REST 资源，也不计入 SPA 的 41 个操作。
+计划冻结样本与执行 token、实验、参考、路线和预期成员。两条路径都由核心校验样本和读端、矩阵四分区、MultiQC 身份与缺测、参考闭包、产物及计量。发布前按本次 Attempt 的来源逐件对账，共享表按行核 owner。大原件由 runner 流式核验，Hook 仅读有界描述符、小表及证明。必需件缺失、归属冲突、矩阵 `unknown` 非空或摘要漂移均不得切换 CURRENT。
+
+新代科学原件统一写入 `results/`，展示衍生物在 `tracks/<artifact_id>/`。旧代沿用原 manifest 及其精确路径（含 `data/`）。代内公开词典和脱敏执行证据支持无 Pack 缓存的离线验读。具体 `role` 决定成员身份，`artifact_role` 仅供策略分类。只有映射到站点允许的具体重型角色，才可进入人工瘦身选择。
+
+[前端与 Agent 插件 v1](frontend-and-agent-plugin-v1-spec.md) 定义五个核心界面、36 paths / 41 operations 的 SPA OpenAPI，以及 CLI/MCP/AG-UI 三通道。特权运维删除复用既有 Run/Generation 路径，不新增 REST 资源，也不计入 SPA 的 41 个操作。
 
 ## 归档、删除与保留
 

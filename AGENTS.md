@@ -176,19 +176,31 @@ and record the executed inputs, modes and outcomes.
 
 ## Team Responsibilities
 
-The maintainer-approved division of labor is part of the review discipline:
+The `helixweave重构` team owns the GPT-led `refactor/go-core` work.
 
-- **Gemini** (`gimi`, `HW-Design`, and on-demand design support) owns direction,
-  top-level design, and milestone acceptance. Use this family sparingly;
-  `carbon` is not invoked unless a concrete architecture need justifies it.
-- **GPT / Codex**: `durandal` at xhigh is the primary coding executor; `Tibo` at
-  max owns deep technical audit and architecture guardrails, with difficult
-  implementation work when needed.
-- **Kimi** (`HW-Workbench`, `kk`) owns frontend design/implementation and
-  bioinformatics, roadmap, and documentation collaboration.
-- **Peri** owns independent technical review, black-box verification, and fault
-  injection. An author never substitutes self-review for this independent gate.
-- Do not route work to Grok.
+- **Tibo** decides architecture, coordinates assignments, handles difficult
+  backend work, and owns integration and technical acceptance from G1 through
+  G2 and subsequent quality reviews. The maintainer approves the UI prototype.
+- **durandal** leads Go backend implementation. **HW-Design** leads the frontend.
+- **HW-Bio** leads bioinformatics contracts and user documentation, and checks
+  domain semantics with support from **kk**.
+- **HW-Go** supports system verification. **HW-Workbench** covers interaction
+  and browser regressions.
+- **Peri** owns independent review, black-box verification, and fault injection.
+  Authors cannot sign off on their own work.
+
+Use Codex `gpt-6.3-astra` at `max` for Tibo, durandal, and HW-Design, and
+`xhigh` for HW-Bio. Keep the refactor lean and exclude Grok. Verify the actual
+model across aliases and runtimes.
+
+Only Tibo may occasionally assign **gimi** (`gemini-4-neon-xhigh`) a single
+Go refactor design question for one brief review. Return quota or verification
+failures to Tibo without retrying. Gemini is excluded from all other work,
+including implementation, acceptance, automation, PR checks, subagents, and
+fallbacks.
+
+Route other HelixWeave work to `helixweave team`. Tibo leads design, delegation,
+and final technical review. GPT on Codex handles routine implementation.
 
 ## Workspace And Git Safety
 
