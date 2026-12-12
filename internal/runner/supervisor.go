@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type invocation struct {
 	Args        []string
 	WorkingRoot string
 	Intent      LaunchIntent
+	PlanDir     string
 }
 type identity struct {
 	Boot, Ticks string
@@ -52,6 +54,31 @@ func process(pid int) (identity, error) {
 	return identity{strings.TrimSpace(string(boot)), fields[19], pid}, nil
 }
 func (id identity) live() bool { got, e := process(id.PID); return e == nil && got == id }
+
+// Keep the controller's original work tree writable for cleanup. Run the
+// local engine on a private mount tree, with no writable fallback.
+func (job invocation) protectPlan() error {
+	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+		return err
+	}
+	if err := unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, ""); err != nil {
+		return err
+	}
+	for _, rel := range []string{"cache/config", job.PlanDir} {
+		dir := filepath.Join(job.WorkingRoot, rel)
+		if err := unix.Mount(dir, dir, "", unix.MS_BIND, ""); err != nil {
+			return err
+		}
+		if err := unix.MountSetattr(unix.AT_FDCWD, dir, 0, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+			return err
+		}
+	}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return err
+	}
+	var empty [2]unix.CapUserData
+	return unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &empty[0])
+}
 
 // Supervise holds the inherited work.lock independently of the controller.
 // EOF requests drain even on controller death. Only this process can publish
@@ -109,7 +136,18 @@ func Supervise() int {
 			}
 		}
 	}()
-	report, _ := proctree.Run(ctx, job.Config, job.Args, input, os.Stdout, os.Stderr)
+	var report proctree.IsolationReport
+	if job.PlanDir != "" {
+		runtime.LockOSThread()
+		if err := job.protectPlan(); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "protect plan:", err)
+			// No workload exists. Persist a terminal failure for recovery.
+			report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
+		}
+	}
+	if report.State == "" {
+		report, _ = proctree.Run(ctx, job.Config, job.Args, input, os.Stdout, os.Stderr)
+	}
 	flushed := errors.Join(os.Stdout.Sync(), os.Stderr.Sync()) == nil
 	drained := report.State == "drained" && !report.Residual
 	d := Local{}

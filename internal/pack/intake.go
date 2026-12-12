@@ -145,7 +145,7 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 	key = identity{uint64(stat.Dev), stat.Ino}
 	// Registration checked all bytes on this read-only volume. Reopening
 	// must still identify the same inode, times, size and admitted digest.
-	stamp := fileStamp(st)
+	stamp := FileStamp(st)
 	if registered != "" {
 		if registered != stamp+":"+f.SHA256 {
 			return key, "", errClosure
@@ -191,10 +191,10 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 		}
 	}
 	after, e := fd.Stat()
-	if e != nil || fileStamp(after) != fileStamp(st) {
+	if e != nil || FileStamp(after) != FileStamp(st) {
 		return key, "", errors.New("file changed during admission")
 	}
-	return key, fileStamp(st), nil
+	return key, FileStamp(st), nil
 }
 func str(p *string) string {
 	if p == nil {

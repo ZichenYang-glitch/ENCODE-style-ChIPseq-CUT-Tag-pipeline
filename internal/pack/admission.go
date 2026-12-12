@@ -11,6 +11,7 @@ import (
 // and snapshots select IDs and cannot provide their own registry.
 type InputSources struct {
 	Scanner    *Scanner
+	Engine     map[string]any
 	root       *safefs.Root
 	Reference  *Reference
 	References map[string]*Reference
@@ -151,11 +152,17 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 		}
 		c.Slots[slot] = values
 	}
+	engine := s.Engine
+	if engine == nil {
+		// Input-only validation may lack a deployment. Never mix these
+		// placeholders into an approved set of native engine arguments.
+		engine = a.preview
+	}
 	for i := range max(1, len(selected)) {
 		for _, slot := range scalar {
 			c.Slots[slot] = byVersion[selected[i].Version][slot]
 		}
-		if _, err = a.parameters(inputs, c.Slots, a.preview); err != nil {
+		if _, err = a.parameters(inputs, c.Slots, engine); err != nil {
 			return c, err
 		}
 		if len(scalar) == 0 {
@@ -170,7 +177,11 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 		return c, err
 	}
 	if a.Controlled() {
-		b, e := canonical(object{"pack": Digest(a.lock), "sheet": Digest(c.Sheet), "references": Digest(c.References), "members": stamps})
+		bound := object{"pack": Digest(a.lock), "sheet": Digest(c.Sheet), "references": Digest(c.References), "members": stamps}
+		if len(s.Engine) > 0 {
+			bound["engine"] = s.Engine
+		}
+		b, e := canonical(bound)
 		if e != nil {
 			return c, e
 		}
@@ -186,11 +197,12 @@ func (a *AST) Controlled() bool {
 
 // Only the local conformance command accepts paths in place of file handles.
 // They are confined to the fixture root and go through the same admission.
-func (a *AST) AdmitFixture(root *safefs.Root, single *Reference, refs []*Reference, inputs any) (Confirmation, error) {
+func (a *AST) AdmitFixture(root *safefs.Root, single *Reference, refs []*Reference, inputs any, engine map[string]any) (Confirmation, error) {
 	s, e := a.Register(root, single, refs)
 	if e != nil {
 		return Confirmation{}, e
 	}
+	s.Engine = engine
 	s.Scanner = &Scanner{Roots: map[string]*safefs.Root{"fixture": root}}
 	bindings := map[string]ScanBinding{}
 	for _, v := range asArray(asObject(inputs)["samples"]) {

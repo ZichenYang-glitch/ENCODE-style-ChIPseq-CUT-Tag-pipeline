@@ -58,6 +58,7 @@ type pattern struct {
 // the directory entries or the order of observations returned by the engine.
 type OutputPlan struct {
 	Owners    []owner                      `json:"owners"`
+	Rows      []string                     `json:"sample_rows,omitempty"`
 	Routes    []route                      `json:"routes"`
 	Members   []Member                     `json:"expected_members"`
 	byScope   map[string]map[string]string // token -> display ID
@@ -84,6 +85,10 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 	p := OutputPlan{Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
 	if (d.Version == "1.3") != s.Selection.present || s.Selection.present && p.selection == nil {
 		return p, ErrInventory
+	}
+	if p.selection != nil {
+		// Seal every lane before constructing the distinct owner table.
+		p.Rows = s.Samples
 	}
 	if !d.named() {
 		if s.Owners.present {

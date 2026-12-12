@@ -23,28 +23,27 @@ type ExecutionStore interface {
 
 // Executor is polled by the single controller that owns the DB volume lock.
 type Executor struct {
-	planning     sync.Map // run IDs currently owned by a preflight or recovery pass
-	Sources      pack.InputSources
-	Service      Service
-	Store        ExecutionStore
-	Disk         Disk
-	Local        *runner.Local
-	Workflow     *pack.AST
-	Hooks        hook.Site
-	EngineParams map[string]any
-	Outputs      []runner.TraceOutput
+	planning sync.Map // run IDs currently owned by a preflight or recovery pass
+	Sources  pack.InputSources
+	Service  Service
+	Store    ExecutionStore
+	Disk     Disk
+	Local    *runner.Local
+	Workflow *pack.AST
+	Hooks    hook.Site
+	Outputs  []runner.TraceOutput
 }
 
 func (x *Executor) planCall() hook.Call {
 	site := x.Local.Site
 	layout := x.Local.PlanFiles.ForDriver(site.Engine)
-	return hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout, Engine: x.EngineParams}
+	return hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout, Engine: x.Sources.Engine}
 }
 
 // Bind the private launch details too. Two programs may share a basename,
 // even when both sites provide an identical public command.
 func (x *Executor) siteDigest() (string, error) {
-	b, err := json.Marshal([]any{x.Local.Site, x.Local.PlanFiles.ForDriver(x.Local.Site.Engine), x.EngineParams})
+	b, err := json.Marshal([]any{x.Local.Site, x.Local.PlanFiles.ForDriver(x.Local.Site.Engine), x.Sources.Engine})
 	return pack.Digest(b), err
 }
 

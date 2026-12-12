@@ -63,22 +63,31 @@ func (d *Local) createCache(i LaunchIntent, base string) error {
 type fileStamp struct {
 	Size, Modified int64
 	SHA            string
+	Identity       string `json:",omitempty"`
 }
 type cacheSeal struct {
 	Version                                                                              int
 	Run, Envelope, Site, Engine, EngineVersion, Program, Entry, Image, ImageSHA, Runtime string
 	Files                                                                                map[string]fileStamp
+	Directory                                                                            string `json:",omitempty"`
 }
 
-func (d *Local) measure(i LaunchIntent) (cacheSeal, error) {
+func (d *Local) measure(i LaunchIntent, rel string) (cacheSeal, error) {
 	s := d.Site
-	result := cacheSeal{1, i.Run, i.Envelope, i.Profile, i.Engine, i.Version, s.Program, s.Entry, s.Image, s.ImageSHA, s.Runtime, map[string]fileStamp{}}
-	base := "runs/" + i.Run + "/cache/config"
+	result := cacheSeal{1, i.Run, i.Envelope, i.Profile, i.Engine, i.Version, s.Program, s.Entry, s.Image, s.ImageSHA, s.Runtime, map[string]fileStamp{}, ""}
+	base := "runs/" + i.Run + "/" + rel
 	dir, e := d.Work.Directory(base)
 	if e != nil {
 		return result, e
 	}
 	defer func() { _ = dir.Close() }()
+	if i.Engine == "custom" {
+		st, err := dir.Stat()
+		if err != nil {
+			return result, err
+		}
+		result.Directory = pack.FileStamp(st)
+	}
 	entries, e := dir.ReadDir(1025)
 	if e != nil && !errors.Is(e, io.EOF) {
 		return result, e
@@ -101,16 +110,21 @@ func (d *Local) measure(i LaunchIntent) (cacheSeal, error) {
 		}
 		h := sha256.New()
 		n, e := io.Copy(h, io.LimitReader(f, st.Size()+1))
+		after, statErr := f.Stat()
 		_ = f.Close()
-		if e != nil || n != st.Size() {
+		if e != nil || n != st.Size() || statErr != nil || pack.FileStamp(st) != pack.FileStamp(after) {
 			return result, fs.ErrInvalid
 		}
-		result.Files[entry.Name()] = fileStamp{n, st.ModTime().UnixNano(), fmt.Sprintf("%x", h.Sum(nil))}
+		stamp := fileStamp{Size: n, Modified: st.ModTime().UnixNano(), SHA: fmt.Sprintf("%x", h.Sum(nil))}
+		if i.Engine == "custom" {
+			stamp.Identity = pack.FileStamp(st)
+		}
+		result.Files[entry.Name()] = stamp
 	}
 	return result, nil
 }
 func (d *Local) sealInputs(i LaunchIntent, files map[string][]byte) error {
-	result, e := d.measure(i)
+	result, e := d.measure(i, "cache/config")
 	if e != nil {
 		return e
 	}
@@ -151,16 +165,50 @@ func (d *Local) matchSeal(i LaunchIntent, data []byte) error {
 	}
 	return nil
 }
-func (d *Local) checkInputs(i LaunchIntent) error {
-	result, e := d.measure(i)
+func (d *Local) checkInputs(i LaunchIntent) (cacheSeal, error) {
+	result, e := d.measure(i, "cache/config")
 	if e != nil {
-		return e
+		return result, e
 	}
 	data, e := json.Marshal(result)
 	if e != nil {
-		return e
+		return result, e
 	}
-	return d.matchSeal(i, data)
+	return result, d.matchSeal(i, data)
+}
+
+// The launch view contains the exact sealed inputs except the private
+// envelope. Pin its own identities too, even for a byte-identical replacement.
+func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
+	cache, err := d.checkInputs(i)
+	if err != nil {
+		return err
+	}
+	view, err := d.measure(i, d.planDir(i))
+	if err != nil {
+		return err
+	}
+	delete(cache.Files, "envelope")
+	if len(view.Files) != len(cache.Files) {
+		return errors.New("launch plan inventory changed")
+	}
+	for name, file := range cache.Files {
+		if view.Files[name].SHA != file.SHA {
+			return errors.New("launch plan differs from cache")
+		}
+	}
+	raw, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	name, digest := area(handle(i))+"/plan.sha256", pack.Digest(raw)
+	if initial {
+		return d.DB.Write(name, strings.NewReader(digest), false)
+	}
+	if b, err := pack.Read(d.DB, name, 64); err != nil || string(b) != digest {
+		return errors.New("launch plan provenance changed")
+	}
+	return nil
 }
 
 // Envelope binds the admitted Pack, immutable input/reference revisions, site

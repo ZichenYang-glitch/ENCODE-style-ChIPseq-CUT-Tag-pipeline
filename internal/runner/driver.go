@@ -13,6 +13,7 @@ import (
 	"path"
 	"regexp"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
@@ -184,11 +185,21 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 	if i.Isolation == "cgroup_v2" {
 		cfg.AllowSubreaper = false
 	}
-	spec, err := json.Marshal(invocation{h, cfg, d.Site.Runtime, argv, cwd, i})
+	job := invocation{Handle: h, Config: cfg, Runtime: d.Site.Runtime, Args: argv, WorkingRoot: cwd, Intent: i}
+	cmd := exec.Command(exe, "__engine")
+	if i.Engine == "custom" && d.Site.Runtime == "local" {
+		// Mount privileges exist only inside a new unprivileged user
+		// namespace and are dropped before starting the engine.
+		job.PlanDir = d.planDir(i)
+		same := func(id int) []syscall.SysProcIDMap {
+			return []syscall.SysProcIDMap{{ContainerID: id, HostID: id, Size: 1}}
+		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWUSER, UidMappings: same(os.Getuid()), GidMappings: same(os.Getgid()), AmbientCaps: []uintptr{unix.CAP_SYS_ADMIN}}
+	}
+	spec, err := json.Marshal(job)
 	if err != nil {
 		return Handle{}, err
 	}
-	cmd := exec.Command(exe, "__engine")
 	cmd.Stdin = bytes.NewReader(spec)
 	cmd.Stdout = out
 	cmd.Stderr = log

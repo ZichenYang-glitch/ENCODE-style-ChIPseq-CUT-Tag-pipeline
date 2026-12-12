@@ -86,7 +86,7 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	return d.sealInputs(i, files)
 }
 func (d *Local) command(i LaunchIntent) ([]string, string, error) {
-	if err := d.checkInputs(i); err != nil {
+	if _, err := d.checkInputs(i); err != nil {
 		return nil, "", err
 	}
 	base := "runs/" + i.Run
@@ -177,7 +177,11 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 			return nil, "", fs.ErrPermission
 		}
 		h := handle(i)
-		args := dockerArgs("run", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--name", h.containerName(), "--label", "helixweave.scope="+h.containerName(), "--mount", "type=bind,src="+cache+",dst="+cache, "--mount", "type=bind,src="+cache+"/config,dst="+cache+"/config,readonly", "--mount", "type=bind,src="+diag+",dst="+diag, "--mount", "type=bind,src="+site.Entry+",dst="+site.Entry+",readonly", "--entrypoint", inner[0], "-i", site.Image)
+		args := dockerArgs("run", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--name", h.containerName(), "--label", "helixweave.scope="+h.containerName(), "--mount", "type=bind,src="+cache+",dst="+cache, "--mount", "type=bind,src="+cache+"/config,dst="+cache+"/config,readonly", "--mount", "type=bind,src="+diag+",dst="+diag, "--mount", "type=bind,src="+site.Entry+",dst="+site.Entry+",readonly", "--entrypoint", inner[0], "-i")
+		if i.Engine == "custom" {
+			args = append(args, "--mount", "type=bind,src="+launch+"/plan,dst="+launch+"/plan,readonly")
+		}
+		args = append(args, site.Image)
 		return append(args, inner[1:]...), root, nil
 	case "apptainer":
 		if !filepath.IsAbs(site.Image) || !SHA.MatchString(site.ImageSHA) {
@@ -193,7 +197,11 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		if e != nil || fmt.Sprintf("%x", h.Sum(nil)) != site.ImageSHA {
 			return nil, "", errors.New("SIF digest mismatch")
 		}
-		args := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "/usr/bin/apptainer", "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", cache + "," + cache + "/config:" + cache + "/config:ro," + diag + "," + site.Entry + ":" + site.Entry + ":ro", site.Image}
+		binds := cache + "," + cache + "/config:" + cache + "/config:ro," + diag + "," + site.Entry + ":" + site.Entry + ":ro"
+		if i.Engine == "custom" {
+			binds += "," + launch + "/plan:" + launch + "/plan:ro"
+		}
+		args := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "/usr/bin/apptainer", "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", binds, site.Image}
 		return append(args, inner...), root, nil
 	default:
 		return nil, "", fs.ErrPermission
@@ -337,14 +345,18 @@ func (d *Local) nextflowSession(i LaunchIntent) string {
 	return found
 }
 
-func (d *Local) stagePlan(i LaunchIntent) error {
-	// Expose only approved inputs at the same relative names as the
-	// isolated fixture. Never link a writable launch tree to the cache.
-	view := "runs/" + i.Run + "/cache/launch"
+func (d *Local) planDir(i LaunchIntent) string {
+	view := "cache/launch"
 	if d.FileOutputs {
 		view += "/" + i.Attempt
 	}
-	if err := d.Work.Mkdir(view + "/plan"); err != nil {
+	return view + "/plan"
+}
+
+func (d *Local) stagePlan(i LaunchIntent) error {
+	// Never give the engine a link to the cache or its private envelope.
+	view := "runs/" + i.Run + "/" + d.planDir(i)
+	if err := d.Work.Mkdir(view); err != nil {
 		return err
 	}
 	layout := d.PlanFiles.ForDriver(i.Engine)
@@ -360,9 +372,9 @@ func (d *Local) stagePlan(i LaunchIntent) error {
 		if err != nil {
 			return err
 		}
-		if err = d.Work.Write(view+"/"+name, bytes.NewReader(data), false); err != nil {
+		if err = d.Work.Write(view+"/"+member, bytes.NewReader(data), false); err != nil {
 			return err
 		}
 	}
-	return nil
+	return d.checkPlan(i, true)
 }

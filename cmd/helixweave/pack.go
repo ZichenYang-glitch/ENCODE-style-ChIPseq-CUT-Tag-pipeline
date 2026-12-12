@@ -219,7 +219,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	if !slices.Contains([]string{"pass", "schema-reject", "hook-reject"}, c.Expected) {
 		return errors.New("invalid expected outcome")
 	}
-	confirmed, e := a.AdmitFixture(fr, c.Reference, c.References, c.Inputs)
+	confirmed, e := a.AdmitFixture(fr, c.Reference, c.References, c.Inputs, c.EngineParams)
 	if c.Expected == "schema-reject" {
 		if e == nil {
 			return errors.New("invalid inputs accepted")

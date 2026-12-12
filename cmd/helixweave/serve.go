@@ -117,11 +117,12 @@ func serve(args []string) error {
 		}
 	}
 	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
-	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt}, Workflow: ast, Local: driver, Hooks: d.Hooks, EngineParams: d.EngineParams, Outputs: d.Outputs}
+	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt}, Workflow: ast, Local: driver, Hooks: d.Hooks, Outputs: d.Outputs}
 	c.InputSources, e = ast.Register(roots[safefs.Reference], d.Reference, d.References)
 	if e != nil {
 		return e
 	}
+	c.Engine = d.EngineParams
 	registered := d.References
 	if d.Reference != nil {
 		registered = []*pack.Reference{d.Reference}

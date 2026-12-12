@@ -278,7 +278,7 @@ func TestReadPresenceWithoutPattern(t *testing.T) {
 				row["layout"] = "SE"
 			}
 			in := record{"config": record{}, "samples": []any{row}, "options": record{}}
-			c, err := a.AdmitFixture(root, ref, nil, in)
+			c, err := a.AdmitFixture(root, ref, nil, in, nil)
 			want := name == "S_R2.fq" || !required && name == ""
 			if (err == nil) != want || !want && len(c.Sheet) != 0 {
 				t.Fatalf("required=%t R2=%q err=%v sheet=%q", required, name, err, c.Sheet)

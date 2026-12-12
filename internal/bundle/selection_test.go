@@ -140,3 +140,31 @@ func TestSelectionVersionIsolation(t *testing.T) {
 		t.Fatal("duplicate supplement")
 	}
 }
+
+func TestSelectionLaneProof(t *testing.T) {
+	// All variants have exactly the same ordered distinct owners.
+	const original = `["S","S","S1"]`
+	plan := func(rows string) OutputPlan {
+		t.Helper()
+		p, err := Plan([]byte(selectedRules), []byte(strings.Replace(selectedRows, original, rows, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	h := header{Run: "run", Attempt: "attempt", Reference: json.RawMessage("null")}
+	id := strings.Repeat("a", 64)
+	e, err := BindEvidence(h.Run, h.Attempt, id, id, plan(original), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(e)
+	if err != nil || !verifyProofs(b, h, plan(original), nil) {
+		t.Fatal("legitimate repeated lane rejected", err)
+	}
+	for _, rows := range []string{`["S","S1"]`, `["S","S1","S"]`, `["S","S","S1","S"]`} {
+		if verifyProofs(b, h, plan(rows), nil) {
+			t.Fatal("unbound sample row sequence", rows)
+		}
+	}
+}

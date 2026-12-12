@@ -72,6 +72,11 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 	if e != nil || !r.Drained || r.Exit == nil || *r.Exit != 0 {
 		return call, ErrUnknown
 	}
+	if i.Engine == "custom" {
+		if e := d.checkPlan(i, false); e != nil {
+			return call, e
+		}
+	}
 	receipt, e := json.Marshal(r)
 	if e != nil {
 		return call, e

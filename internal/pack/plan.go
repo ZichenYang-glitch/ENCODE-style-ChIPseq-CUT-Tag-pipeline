@@ -114,6 +114,14 @@ func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]
 		if err != nil || !EqualJSON(value, params) {
 			return errors.New("plan parameters differ from admitted inputs")
 		}
+	} else {
+		// The legacy sheet-only command can rely on Pack constants, but
+		// cannot convey any choice made by the user (including defaults).
+		for key := range params {
+			if _, fixed := a.decl.Schema.Locked[key]; !fixed {
+				return errors.New("configurable inputs require an approved parameter file")
+			}
+		}
 	}
 	if layout.SampleSheet != "" {
 		sheet, err := a.SampleSheet(inputs)

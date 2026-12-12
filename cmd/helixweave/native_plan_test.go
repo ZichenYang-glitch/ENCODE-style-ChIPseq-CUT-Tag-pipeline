@@ -61,7 +61,7 @@ outputs:
     - {role: lanes, glob: '{sample}/lane-*.bin', scope: sample, cardinality: many, format_profile: opaque}
     - {role: note, glob: '{sample}/note-*.bin', scope: sample, cardinality: optional, format_profile: opaque}
 `
-	standard := mode == "declarative" || mode == "wrong-branch"
+	standard := mode == "declarative" || mode == "wrong-branch" || mode == "site-names" || strings.HasPrefix(mode, "mutate-")
 	if standard {
 		decl += `    - {role: selected, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: true, unit: fragments}}
     - {role: alternate, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: false}}
@@ -75,6 +75,15 @@ outputs:
 	writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["enabled","input","outdir","resources","unit"],"properties":{
 	"input":{"type":"string","format":"file-path","exists":true},"outdir":{"type":"string","format":"directory-path"},
 	"resources":{"type":"array","items":{"type":"string"}},"enabled":{"type":"boolean"},"unit":{"type":"string"}}}`)
+	if mode == "site-names" {
+		const file = "upstream/params.json"
+		var schema record
+		requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, file)), &schema))
+		for name, value := range c["engine_params"].(record) {
+			schema["properties"].(record)[name].(record)["const"] = value
+		}
+		writeFixture(t, dir, file, schema)
+	}
 	writeFixture(t, dir, "upstream/sample.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["sample","fastq_1"],"additionalProperties":false,"properties":{
 	"sample":{"type":"string","pattern":"^s[0-9]{6}$"},"experiment":{"type":"string","minLength":1},
 	"fastq_1":{"type":"string","format":"file-path","exists":true},"fastq_2":{"type":"string","format":"file-path","exists":true}}}`)
@@ -129,10 +138,14 @@ def emit(name, data):
 		add("selected", "", "route.bin", "selected")
 	}
 	engine += map[string]string{
-		"extra-output": `emit("foreign","extra")`,
-		"wrong-branch": `emit("other.bin","disabled")`,
-		"missing":      `(root/"s000002/lane-2.bin").unlink()`,
-		"two-optional": `emit("s000001/note-b.bin","twice")`,
+		"extra-output":   `emit("foreign","extra")`,
+		"wrong-branch":   `emit("other.bin","disabled")`,
+		"missing":        `(root/"s000002/lane-2.bin").unlink()`,
+		"two-optional":   `emit("s000001/note-b.bin","twice")`,
+		"mutate-add":     `Path("plan/extra.json").write_text("{}")`,
+		"mutate-write":   `Path("plan/options.json").write_text("{}")`,
+		"mutate-remove":  `Path("plan/lanes.csv").unlink()`,
+		"mutate-replace": `Path("plan/lanes.csv").replace("plan/options.json")`,
 	}[mode]
 	c["engine"] = record{"outputs": outputs}
 	results := c["results"].(record)
@@ -207,10 +220,12 @@ response = dict(` + after
 func TestNativePlanDelivery(t *testing.T) {
 	bin := buildService(t)
 	for _, mode := range []string{"declarative", "qualified", "extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch",
+		"site-names", "mutate-add", "mutate-write", "mutate-remove", "mutate-replace",
 		"nondeterministic", "unstable-route", "extra-plan", "swapped", "read-drift", "locked-drift", "exposed-drift", "reserved", "argv", "route", "claim"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, c := planFixture(t, mode)
-			pass := mode == "declarative" || mode == "qualified"
+			pass := mode == "declarative" || mode == "qualified" || mode == "site-names"
+			engineFail := strings.HasPrefix(mode, "mutate-")
 			verifyFail := slices.Contains([]string{"extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch"}, mode)
 			out, e := exec.CommandContext(t.Context(), bin, "pack", "conformance", dir, "--json").CombinedOutput()
 			var report suiteReport
@@ -218,6 +233,9 @@ func TestNativePlanDelivery(t *testing.T) {
 				t.Fatalf("conformance %v %s", e, out)
 			}
 			t.Logf("conformance %s", out)
+			if engineFail && !slices.Contains(report.Cases[1].Issues, "fixture engine failed") {
+				t.Fatal("expected read-only fixture plan", report)
+			}
 			if (mode == "nondeterministic" || mode == "unstable-route") && !slices.Contains(report.Cases[1].Issues, "plan replay differs") {
 				t.Fatal("expected independent replay rejection", report)
 			}
@@ -225,7 +243,7 @@ func TestNativePlanDelivery(t *testing.T) {
 				t.Fatal("expected rejection by output selection", report)
 			}
 			want := 0
-			if verifyFail {
+			if verifyFail || engineFail {
 				want = 4
 			}
 			reads := t.TempDir()
@@ -270,19 +288,8 @@ func TestNativePlanDelivery(t *testing.T) {
 			defer func() { _ = db.Close() }()
 			db.SetMaxIdleConns(0)
 			ctrl := controlSQL{db, t}
-			if !pass && !verifyFail {
-				id := s.request("POST", countAPI+"runs", record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "submit"}, false, 200)["run"].(record)["run_id"].(string)
-				s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, 409)
-				for _, name := range []string{"plan.json", "plan.sha256"} {
-					if _, e := os.Stat(filepath.Join(s.volumes[safefs.Database], "locks", id, name)); !os.IsNotExist(e) {
-						t.Fatal("unsafe preflight", name, e)
-					}
-				}
-				for _, table := range []string{"run_attempts", "run_generations", "run_artifacts", "run_qc_metrics"} {
-					if ctrl.count("SELECT count(*) FROM "+table) != 0 {
-						t.Fatal("unexpected reservation", table)
-					}
-				}
+			if !pass && !verifyFail && !engineFail {
+				checkNoPlan(t, s, snap, ctrl)
 				return
 			}
 			s.restart()
@@ -297,7 +304,16 @@ func TestNativePlanDelivery(t *testing.T) {
 				t.Fatal("wrong native plan", raw)
 			}
 			if !pass {
-				if st["state"] != "verification_failed" || st["current_generation_id"] != nil || ctrl.count("SELECT count(*) FROM run_attempts WHERE failure_phase='extract'") != 1 {
+				if engineFail {
+					s.restart()
+					st = s.cli("", "run", "get", id)["run"].(record)
+					if st["state"] != "failed" || ctrl.count("SELECT count(*) FROM run_attempts") != 1 {
+						t.Fatal("engine wrote a read-only plan", st)
+					}
+				} else if st["state"] != "verification_failed" || ctrl.count("SELECT count(*) FROM run_attempts WHERE failure_phase='extract'") != 1 {
+					t.Fatal(st)
+				}
+				if st["current_generation_id"] != nil {
 					t.Fatal(st)
 				}
 				for _, table := range []string{"run_generations", "run_artifacts", "run_qc_metrics"} {
@@ -345,11 +361,12 @@ func TestNativePlanDelivery(t *testing.T) {
 func checkSelectionCopies(t *testing.T, bin, src, mode string) {
 	t.Helper()
 	edits := [][3]string{
+		{"samples.json", `"samples":["S","S1"]`, `"samples":["S","S1","S"]`},
 		{"samples.json", `"reference_id":"v2"`, `"reference_id":"v1"`},
 		{"lock.json", `"route_id":"default"`, `"route_id":"bad"`},
 		{"artifacts.json", `"id":"S1"`, `"id":"S"`},
 	}
-	if mode == "declarative" {
+	if mode != "qualified" {
 		edits = append(edits, [3]string{"samples.json", `"enabled":true`, `"enabled":false`})
 	} else {
 		edits = append(edits, [3]string{"samples.json", `"route_id":"lanes"`, `"route_id":"other"`})
@@ -363,6 +380,9 @@ func checkSelectionCopies(t *testing.T, bin, src, mode string) {
 		}
 		writeFixture(t, dst, edit[0], strings.Replace(b, edit[1], edit[2], 1))
 		resealCopy(t, dst, readManifest(t, dst))
+		if edit[0] != "lock.json" && readFixture(t, src, "lock.json") != readFixture(t, dst, "lock.json") {
+			t.Fatal("unexpected change to the frozen evidence")
+		}
 		cmd := exec.CommandContext(t.Context(), "unshare", "-Urn", bin, "bundle", "verify", dst, "--json")
 		cmd.Dir = t.TempDir()
 		cmd.Env = []string{"HOME=" + cmd.Dir, "PATH=/usr/bin:/bin"}
@@ -371,5 +391,151 @@ func checkSelectionCopies(t *testing.T, bin, src, mode string) {
 		if err == nil || json.Unmarshal(out, &check) != nil || check.OK || !slices.Contains(check.Issues, "invalid result evidence") {
 			t.Fatal(edit, err, string(out))
 		}
+	}
+}
+
+func checkNoPlan(t *testing.T, s serviceTest, snap record, ctrl controlSQL) {
+	t.Helper()
+	id := s.request("POST", countAPI+"runs", record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "submit"}, false, 200)["run"].(record)["run_id"].(string)
+	s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, 409)
+	for _, name := range []string{"plan.json", "plan.sha256"} {
+		if _, e := os.Stat(filepath.Join(s.volumes[safefs.Database], "locks", id, name)); !os.IsNotExist(e) {
+			t.Fatal("unsafe preflight", name, e)
+		}
+	}
+	for _, table := range []string{"run_attempts", "run_generations", "run_artifacts", "run_qc_metrics"} {
+		if ctrl.count("SELECT count(*) FROM "+table) != 0 {
+			t.Fatal("unexpected reservation", table)
+		}
+	}
+}
+
+// Both switch values must reach the engine, even when the selected
+// roles share the same output path and cannot be told apart by filename.
+func TestSwitchDelivery(t *testing.T) {
+	bin := buildService(t)
+	for _, enabled := range []bool{false, true} {
+		for _, deliver := range []bool{false, true} {
+			t.Run(fmt.Sprintf("enabled-%t/parameters-%t", enabled, deliver), func(t *testing.T) {
+				dir, c, _ := observationPack(t, "zero")
+				layout := pack.PlanFiles{SampleSheet: "plan/samples.tsv"}
+				if deliver {
+					layout.Parameters = "plan/options.json"
+				}
+				role := map[bool]string{true: "on", false: "off"}[enabled]
+				c["plan_files"] = layout
+				inputs := c["inputs"].(record)
+				inputs["config"] = record{"enabled": enabled}
+				want := "fragments\n" + map[bool]string{true: "1", false: "0"}[enabled] + "\n"
+				writeFixture(t, dir, "fixtures/mode.tsv", want)
+				var outputs, artifacts []record
+				for _, item := range [][2]string{{"counts", "counts.tsv"}, {role, "mode.tsv"}} {
+					outputs = append(outputs, record{"role": item[0], "output": item[1], "artifact_id": item[0], "golden": item[1]})
+					artifacts = append(artifacts, record{"output_type": item[0], "relative_path": "results/" + item[1], "mime_type": "text/tab-separated-values"})
+				}
+				c["engine"] = record{"outputs": outputs}
+				c["results"].(record)["extract"] = record{"artifacts": artifacts}
+				writeFixture(t, dir, "fixtures/conformance.json", []record{c})
+				writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["enabled","unit"],"properties":{"enabled":{"type":"boolean"},"unit":{"type":"string","const":"fragments"}}}`)
+				script := `from pathlib import Path
+import json
+switch=json.loads(Path("plan/options.json").read_text())["enabled"]
+root=Path("results")
+root.mkdir(exist_ok=True)
+(root/"counts.tsv").write_text("fragments\n17\n")
+assert type(switch) is bool
+(root/"mode.tsv").write_text("fragments\n%d\n" % int(switch))
+`
+				base := readFixture(t, dir, "upstream/count.py")
+				decl := strings.NewReplacer("driver: custom", "driver: custom\n  output_mode: files",
+					"sections: []", "sections: [{id: switches, title: Switches, expose: [enabled]}]",
+					pack.Digest([]byte(base)), pack.Digest([]byte(script)),
+					"\nqc:", `
+    - {role: on, glob: mode.tsv, scope: run, cardinality: one, format_profile: counts-v1, when_config: {enabled: true}}
+    - {role: off, glob: mode.tsv, scope: run, cardinality: one, format_profile: counts-v1, when_config: {enabled: false}}
+qc:`).Replace(readFixture(t, dir, "workflow.yaml"))
+				writeFixture(t, dir, "workflow.yaml", decl)
+				writeFixture(t, dir, "upstream/count.py", script)
+				lockInputPack(t, dir)
+				out, err := exec.CommandContext(t.Context(), bin, "pack", "conformance", dir, "--json").CombinedOutput()
+				var report suiteReport
+				if json.Unmarshal(out, &report) != nil || report.OK != deliver || (err == nil) != deliver || len(report.Cases) < 2 || report.Cases[0].Status != "pass" || !deliver && !slices.Contains(report.Cases[1].Issues, "configurable inputs require an approved parameter file") {
+					t.Fatalf("conformance %v %s", err, out)
+				}
+				s := startService(t, t.Context(), bin, dir, 0, func(d *deployment) { d.PlanFiles = layout })
+				defer s.stop()
+				s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+				draft := countAPI + "intake-draft"
+				put := editing(s.request("GET", draft, nil, true, 200))
+				put["config"] = inputs["config"]
+				put["sample_rows"] = []record{{"row_id": "r1", "cells": record{"sample": "A", "fragments": "8"}}, {"row_id": "r2", "cells": record{"sample": "B", "fragments": "9"}}}
+				d := s.request("PUT", draft, put, true, 200)
+				inputs["draft_id"], inputs["base_revision"], inputs["contract_sha256"], inputs["mode"] = d["draft_id"], d["revision"], d["contract_sha256"], "issue_snapshot"
+				snap := s.request("POST", countAPI+"validate", inputs, true, 200)
+				if snap["valid"] != true {
+					t.Fatal(snap)
+				}
+				if !deliver {
+					db, e := sql.Open("sqlite", filepath.Join(s.volumes[safefs.Database], "control.sqlite"))
+					requireOK(t, e)
+					defer func() { _ = db.Close() }()
+					checkNoPlan(t, s, snap, controlSQL{db, t})
+					return
+				}
+				st := s.cli("", "run", "submit", "sample-count", "--operation-key", "submit", "--snapshot-id", snap["snapshot_id"].(string), "--confirm-snapshot", snap["snapshot_sha256"].(string), "--wait")["run"].(record)
+				base = filepath.Join("runs", st["run_id"].(string))
+				config := readFixture(t, s.volumes[safefs.Work], filepath.Join(base, "cache/launch", st["last_attempt_id"].(string), layout.Parameters))
+				generation := filepath.Join(s.volumes[safefs.Bundle], base, "generations", st["current_generation_id"].(string))
+				files := readFixture(t, generation, "artifacts.json")
+				if got := readFixture(t, generation, "results/mode.tsv"); got != want {
+					t.Fatal("engine used the wrong switch", got)
+				}
+				if st["state"] != "succeeded" || config != fmt.Sprintf(`{"enabled":%t,"unit":"fragments"}`, enabled) || !strings.Contains(files, `"role":"`+role+`"`) {
+					t.Fatal(config, files)
+				}
+			})
+		}
+	}
+}
+
+// Adapt Tibo's interleaved-lane control. The site registers v1 then v2,
+// while rows select v2, v1, v2 with the first execution token reused.
+func TestNativeLaneReplay(t *testing.T) {
+	bin := buildService(t)
+	for _, mode := range []string{"declarative", "qualified"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, c := planFixture(t, mode)
+			rows := c["inputs"].(record)["samples"].([]record)
+			for _, row := range rows {
+				row["library_id"], row["lane_id"] = "library", "1"
+			}
+			last := maps.Clone(rows[0])
+			last["lane_id"] = "2"
+			for _, col := range []string{"fastq_1", "fastq_2"} {
+				name := strings.Replace(last[col].(string), "S_", "S_L2_", 1)
+				last[col] = name
+				writeFixture(t, dir, "fixtures/"+name, "lane 2\n")
+			}
+			c["inputs"].(record)["samples"] = append(rows, last)
+			sheet := planCSV + "s000001,E,S_L2_R1.fq,S_L2_R2.fq\n"
+			params := strings.Replace(planParams, `"v1.fa"]`, `"v1.fa","v2.fa"]`, 1)
+			c["samplesheet_sha256"] = pack.Digest([]byte(sheet))
+			if mode == "qualified" {
+				hook := strings.NewReplacer(`["v2","v1"]`, `["v2","v1","v2"]`, `["v2.fa","v1.fa"]`, `["v2.fa","v1.fa","v2.fa"]`, `"s%06d"%i`, `"s%06d"%[1,2,1][i-1]`).Replace(readFixture(t, dir, "hooks/oneshot.py"))
+				writeFixture(t, dir, "hooks/oneshot.py", hook)
+				writes := c["results"].(record)["plan"].(record)["writes"].([]record)
+				writes[0]["sha256"], writes[1]["sha256"] = pack.Digest([]byte(params)), c["samplesheet_sha256"]
+			}
+			base := readFixture(t, dir, "upstream/count.py")
+			script := strings.NewReplacer(planParams, params, fmt.Sprintf("%q", planCSV), fmt.Sprintf("%q", sheet)).Replace(base)
+			decl := strings.NewReplacer("internal_columns: [layout, reference_id]", "internal_columns: [layout, reference_id, library_id, lane_id]", pack.Digest([]byte(base)), pack.Digest([]byte(script))).Replace(readFixture(t, dir, "workflow.yaml"))
+			writeFixture(t, dir, "workflow.yaml", decl)
+			writeFixture(t, dir, "upstream/count.py", script)
+			writeFixture(t, dir, "fixtures/conformance.json", []record{c})
+			lockInputPack(t, dir)
+			if out, err := exec.CommandContext(t.Context(), bin, "pack", "conformance", dir, "--json").CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+		})
 	}
 }

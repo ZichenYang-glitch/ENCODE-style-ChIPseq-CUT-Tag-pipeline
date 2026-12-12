@@ -67,9 +67,11 @@ func (s *Scanner) stat(root, name string) (ScanBinding, error) {
 	if e != nil {
 		return ScanBinding{}, e
 	}
-	return ScanBinding{Root: root, Path: name, Size: info.Size(), Stamp: fileStamp(info), Modified: info.ModTime().UnixNano()}, nil
+	return ScanBinding{Root: root, Path: name, Size: info.Size(), Stamp: FileStamp(info), Modified: info.ModTime().UnixNano()}, nil
 }
-func fileStamp(info fs.FileInfo) string {
+
+// FileStamp identifies the same object and revision across a reopen.
+func FileStamp(info fs.FileInfo) string {
 	st := info.Sys().(*syscall.Stat_t)
 	// JCS numbers cannot represent nanoseconds or all inode numbers exactly.
 	return fmt.Sprintf("%d:%d:%d:%d:%d", st.Dev, st.Ino, info.ModTime().UnixNano(), st.Ctim.Sec, st.Ctim.Nsec)
