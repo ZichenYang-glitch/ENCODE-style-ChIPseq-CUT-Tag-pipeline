@@ -89,13 +89,12 @@ func programSHA(name string) (string, error) {
 func (s Site) LauncherSHA() (string, error) { return programSHA(s.Program) }
 
 func (d *Local) CheckLaunch(run, digest string) error {
-	p, err := d.taskPlan(run)
+	if !SHA.MatchString(digest) {
+		return fs.ErrInvalid
+	}
+	p, err := d.taskPlan(run, digest)
 	if err != nil {
 		return err
-	}
-	raw, err := json.Marshal(p)
-	if err != nil || digest != pack.Digest(raw) {
-		return fs.ErrInvalid
 	}
 	if err = d.checkPrograms(p); err != nil {
 		return err

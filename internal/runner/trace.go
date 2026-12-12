@@ -22,6 +22,8 @@ import (
 
 const traceFields = "task_id,hash,native_id,process,tag,name,status,exit,submit,start,complete,duration,realtime,%cpu,peak_rss,peak_vmem,rchar,wchar,read_bytes,write_bytes,container,attempt,workdir"
 
+const maxTaskRows = 4096
+
 var taskDir = regexp.MustCompile(`^[0-9a-f]{2}/[0-9a-f]{30}$`)
 var positive = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 
@@ -67,16 +69,20 @@ func (t TaskEvidence) dir(run string) string {
 	return "runs/" + run + "/cache/work/" + t.Hash[:2] + "/" + t.Hash[2:]
 }
 
+func (d *Local) attemptTrace(i LaunchIntent) ([]byte, error) {
+	return pack.Read(d.Work, "runs/"+i.Run+"/attempts/"+i.Attempt+"/trace.tsv", 64<<20)
+}
+
 func (d *Local) traceBytes(i LaunchIntent, session string) ([]byte, []byte, error) {
 	if !sessionID.MatchString(session) {
 		return nil, nil, fs.ErrInvalid
 	}
 	base := "runs/" + i.Run
-	trace, e := pack.Read(d.Work, base+"/attempts/"+i.Attempt+"/trace.tsv", 64<<20)
+	trace, e := d.attemptTrace(i)
 	if e != nil {
 		return nil, nil, e
 	}
-	index, e := pack.Read(d.Work, base+"/cache/nfmeta/cache/"+session+"/index."+runName(i), 4096*17)
+	index, e := pack.Read(d.Work, base+"/cache/nfmeta/cache/"+session+"/index."+runName(i), maxTaskRows*17)
 	return trace, index, e
 }
 
@@ -85,9 +91,8 @@ func (d *Local) traceBytes(i LaunchIntent, session string) ([]byte, []byte, erro
 // bijection, independent of the order in which tasks finished.
 func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, error) {
 	trace, index, e := d.traceBytes(i, r.Session)
-	if e != nil || i.Parent != "" && i.Session != r.Session ||
-		pack.Digest(trace) != r.TraceSHA || pack.Digest(index) != r.IndexSHA || len(index) == 0 || len(index)%17 != 0 ||
-		!bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
+	if e != nil || r.Exit == nil || i.Parent != "" && i.Session != r.Session ||
+		pack.Digest(index) != r.IndexSHA || len(index) == 0 || len(index)%17 != 0 {
 		return nil, fs.ErrInvalid
 	}
 	keys := map[string]bool{}
@@ -99,12 +104,7 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 		keys[key] = index[16] == 1
 		index = index[17:]
 	}
-	dir, e := d.Work.Directory("runs/" + i.Run + "/cache/work")
-	if e != nil {
-		return nil, e
-	}
-	work, e := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", dir.Fd()))
-	_ = dir.Close()
+	tasks, e := d.parseRows(i, trace, r.TraceSHA, *r.Exit == 0)
 	if e != nil {
 		return nil, e
 	}
@@ -115,6 +115,45 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 		}
 		actual[f.Workdir] = f
 	}
+	for _, t := range tasks {
+		cached := t.Status == "CACHED"
+		if hit, ok := keys[t.Hash]; !ok || hit != cached {
+			return nil, fs.ErrInvalid
+		}
+		delete(keys, t.Hash)
+		if !cached && d.Site.Runtime == "docker" {
+			f, ok := actual[t.workdir]
+			if !ok || f.Image != d.Site.TaskImages[t.Process].Image || f.Exit != t.Exit || f.ImageID != f.ExpectedID || !SHA.MatchString(strings.TrimPrefix(f.ImageID, "sha256:")) {
+				return nil, fs.ErrInvalid
+			}
+			delete(actual, t.workdir)
+		}
+		exit, e := pack.Read(d.Work, t.dir(i.Run)+"/.exitcode", 32)
+		if e != nil || strings.TrimSpace(string(exit)) != strconv.Itoa(t.Exit) {
+			return nil, fs.ErrInvalid
+		}
+	}
+	if len(keys)+len(actual) != 0 {
+		return nil, fs.ErrInvalid
+	}
+	return tasks, nil
+}
+
+// The trace and Run directory survive cache retirement. Reconstruct the
+// row identities from the drained trace without opening any task files.
+func (d *Local) parseRows(i LaunchIntent, trace []byte, digest string, success bool) ([]TaskEvidence, error) {
+	if pack.Digest(trace) != digest || !bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
+		return nil, fs.ErrInvalid
+	}
+	dir, e := d.Work.Directory("runs/" + i.Run)
+	if e != nil {
+		return nil, e
+	}
+	work, e := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", dir.Fd()))
+	_ = dir.Close()
+	if e != nil {
+		return nil, e
+	}
 	header, body, _ := bytes.Cut(trace, []byte("\n"))
 	if string(header) != strings.ReplaceAll(traceFields, ",", "\t") {
 		return nil, fs.ErrInvalid
@@ -123,7 +162,7 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 	var tasks []TaskEvidence
 	for line := range strings.Lines(string(body)) {
 		fields := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
-		if len(fields) != 23 {
+		if len(fields) != 23 || len(tasks) >= maxTaskRows {
 			return nil, fs.ErrInvalid
 		}
 		t := TaskEvidence{ID: fields[0], Process: fields[3], Tag: fields[4], Status: fields[6], Files: map[string]Member{}}
@@ -137,33 +176,18 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 		cached := t.Status == "CACHED"
 		failed := t.Status == "FAILED" || t.Status == "ABORTED"
 		if e != nil || t.Exit < 0 || failed != (t.Exit != 0) || !failed && !cached && t.Status != "COMPLETED" ||
-			failed && *r.Exit == 0 || !validResources(fields[8:20], failed) {
+			failed && success || !validResources(fields[8:20], failed) {
 			return nil, fs.ErrInvalid
 		}
-		rel, ok := strings.CutPrefix(fields[22], work+"/")
+		rel, ok := strings.CutPrefix(fields[22], work+"/cache/work/")
 		if !ok || !taskDir.MatchString(rel) || rel[:9] != fields[1] {
 			return nil, fs.ErrInvalid
 		}
 		t.Hash = rel[:2] + rel[3:]
 		t.workdir = fields[22]
-		if hit, ok := keys[t.Hash]; !ok || hit != cached {
-			return nil, fs.ErrInvalid
-		}
-		delete(keys, t.Hash)
-		if !cached && d.Site.Runtime == "docker" {
-			f, ok := actual[fields[22]]
-			if !ok || f.Image != ref.Image || f.Exit != t.Exit || f.ImageID != f.ExpectedID || !SHA.MatchString(strings.TrimPrefix(f.ImageID, "sha256:")) {
-				return nil, fs.ErrInvalid
-			}
-			delete(actual, fields[22])
-		}
-		exit, e := pack.Read(d.Work, t.dir(i.Run)+"/.exitcode", 32)
-		if e != nil || strings.TrimSpace(string(exit)) != strconv.Itoa(t.Exit) {
-			return nil, fs.ErrInvalid
-		}
 		tasks = append(tasks, t)
 	}
-	if len(keys)+len(actual) != 0 {
+	if len(tasks) == 0 {
 		return nil, fs.ErrInvalid
 	}
 	return tasks, nil
@@ -270,11 +294,12 @@ func (d *Local) measureOutput(name, role string) (Member, error) {
 	return Member{role, fmt.Sprintf("%x", h.Sum(nil)), pack.FileStamp(before), n}, nil
 }
 
-func (d *Local) taskPlan(run string) (TracePlan, error) {
+func (d *Local) taskPlan(run, digest string) (TracePlan, error) {
 	var p TracePlan
 	raw, e := pack.Read(d.DB, "locks/"+run+"/trace-plan.json", 16<<20)
 	site, err := json.Marshal(d.Site)
-	if e != nil || err != nil || json.Unmarshal(raw, &p) != nil || p.Site != pack.Digest(site) || len(p.Rules) == 0 {
+	if e != nil || err != nil || digest != "" && pack.Digest(raw) != digest ||
+		json.Unmarshal(raw, &p) != nil || p.Site != pack.Digest(site) || len(p.Rules) == 0 {
 		return p, fs.ErrInvalid
 	}
 	return p, nil
@@ -284,7 +309,7 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 	if !r.Drained || !r.InventoryComplete || r.Scope != i.CleanupScope || r.Exit == nil || d.checkPlan(i, false) != nil || r.Session != d.nextflowSession(i) {
 		return ErrUnknown
 	}
-	plan, e := d.taskPlan(i.Run)
+	plan, e := d.taskPlan(i.Run, "")
 	if e != nil {
 		return e
 	}
@@ -332,28 +357,51 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 	return e
 }
 
-// Rebuild the same inventory from the raw rows when replaying a receipt.
-// Reuse recorded byte digests here. The locked launch rehashes each live
-// output once, regardless of the number of intervening cache hits.
-func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence) error {
-	i := v.Intent
+// A failed Attempt may have reached only part of the plan. Its observed
+// rows must still match the frozen rules exactly, including sample owners.
+func (plan TracePlan) assign(rows []TaskEvidence, complete bool) ([][]TraceRule, error) {
 	expected := map[[2]string][]TraceRule{}
 	for _, rule := range plan.Rules {
 		key := [2]string{rule.Process, rule.Tag}
 		expected[key] = append(expected[key], rule)
 	}
-	seen := map[string]bool{}
-	budget := 4096 * 32
-	for n := range v.Tasks {
-		t := &v.Tasks[n]
+	matched := make([][]TraceRule, len(rows))
+	for n := range rows {
+		t := &rows[n]
 		rules := expected[t.key()]
 		if len(rules) == 0 {
-			return fs.ErrInvalid
+			return nil, fs.ErrInvalid
 		}
 		delete(expected, t.key())
+		for _, rule := range rules[1:] {
+			if rule.Kind != rules[0].Kind || rule.Owner != rules[0].Owner {
+				return nil, fs.ErrInvalid
+			}
+		}
 		if rules[0].Kind == "sample" {
 			t.Sample = rules[0].Owner
 		}
+		matched[n] = rules
+	}
+	if complete && len(expected) != 0 {
+		return nil, fs.ErrInvalid
+	}
+	return matched, nil
+}
+
+// Rebuild the same inventory from the raw rows when replaying a receipt.
+// Reuse recorded byte digests here. The locked launch rehashes each live
+// output once, regardless of the number of intervening cache hits.
+func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence) error {
+	i := v.Intent
+	matched, err := plan.assign(v.Tasks, v.exit == 0)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	budget := 4096 * 32
+	for n, rules := range matched {
+		t := &v.Tasks[n]
 		if t.Exit != 0 {
 			continue
 		}
@@ -365,9 +413,6 @@ func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence
 		base := t.dir(i.Run)
 		prefix := fmt.Sprintf("runs/%s/attempts/%s/outputs/%s/%x", i.Run, i.Attempt, t.Process, t.Tag)
 		for _, rule := range rules {
-			if rule.Kind != rules[0].Kind || rule.Owner != rules[0].Owner {
-				return fs.ErrInvalid
-			}
 			names, err := d.members(prefix, rule.Pattern, &budget)
 			if err != nil {
 				return err
@@ -402,9 +447,6 @@ func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence
 				return fs.ErrInvalid
 			}
 		}
-	}
-	if v.exit == 0 && len(expected) != 0 {
-		return fs.ErrInvalid
 	}
 	return nil
 }
@@ -492,7 +534,7 @@ func (d *Local) report(run, attempt string, live bool) (TraceReport, error) {
 	var plan *TracePlan
 	var sessions map[string]string
 	if live {
-		p, e := d.taskPlan(run)
+		p, e := d.taskPlan(run, "")
 		if e != nil {
 			return TraceReport{}, e
 		}
@@ -587,6 +629,36 @@ func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
 	v, err := d.report(i.Run, i.Attempt, false)
 	if err != nil || v.Intent != i || i.Engine != "nextflow" {
 		return nil, ErrUnknown
+	}
+	// tasks.json is a derived report. Bind the entire projection to the
+	// plan sealed at materialization and the trace in the drain receipt
+	// before the caller applies filters or pagination.
+	raw, err := pack.Read(d.DB, "locks/"+i.Run+"/cache.json", 4<<20)
+	var seal cacheSeal
+	if err != nil || json.Unmarshal(raw, &seal) != nil || seal.Run != i.Run || seal.Envelope != i.Envelope || !SHA.MatchString(seal.TraceSHA) {
+		return nil, ErrUnknown
+	}
+	plan, err := d.taskPlan(i.Run, seal.TraceSHA)
+	if err != nil {
+		return nil, ErrUnknown
+	}
+	trace, err := d.attemptTrace(i)
+	if err != nil {
+		return nil, ErrUnknown
+	}
+	rows, err := d.parseRows(i, trace, v.SHA, v.exit == 0)
+	if err != nil || len(rows) != len(v.Tasks) {
+		return nil, ErrUnknown
+	}
+	if _, err = plan.assign(rows, v.exit == 0); err != nil {
+		return nil, ErrUnknown
+	}
+	for n, t := range rows {
+		got := v.Tasks[n]
+		if t.ID != got.ID || t.key() != got.key() || t.Sample != got.Sample || t.Image != got.Image ||
+			t.Hash != got.Hash || t.Status != got.Status || t.Attempt != got.Attempt || t.Exit != got.Exit {
+			return nil, ErrUnknown
+		}
 	}
 	return v.Tasks, nil
 }

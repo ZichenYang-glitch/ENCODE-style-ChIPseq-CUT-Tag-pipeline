@@ -70,8 +70,8 @@ db.mkdir(parents=True,exist_ok=True)
 (db/'MANIFEST-000002').write_text('fixture')
 (db/'000003.log').write_text(name)
 (db/'LOCK').touch()
-failed=Path('interrupt').exists()
 fault=Path('fault').read_text() if Path('fault').exists() else ""
+failed=Path('interrupt').exists() or fault=="partial"
 with (meta/'history').open('a') as f:
  print('date','1s',name,'ERR' if failed else 'OK','-',session,'cmd',sep='\t',file=f)
 with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as index:
@@ -106,8 +106,9 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
  for i,row in enumerate(Path('plan/samples.tsv').read_text().splitlines()[1:],1):
   token,val=row.split('\t')
   total+=int(val)
-  task(i,'COUNT',token,token+'.txt',val+'\n')
- task(i+1,'JOIN','-','counts.tsv',f'fragments\n{total}\n',failed)
+  task(i,'COUNT',token,token+'.txt',val+'\n',fault=="partial" and i==2)
+ if fault!="partial":
+  task(i+1,'JOIN','-','counts.tsv',f'fragments\n{total}\n',failed)
 sys.exit(42 if failed else 0)
 `
 

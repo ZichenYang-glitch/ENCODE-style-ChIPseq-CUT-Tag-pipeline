@@ -496,3 +496,47 @@ func TestProducerCanFirstCompleteOnRetry(t *testing.T) {
 		parent = v
 	}
 }
+
+// Resealing a report, even together with an altered trace or owner rule,
+// must not replace the independent record of what was run.
+func TestTaskProjectionUsesDrainEvidence(t *testing.T) {
+	for _, mode := range []string{"raw-and-report", "plan-and-report", "no-plan-receipt", "changed-hash", "changed-attempt", "extra-row"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			r := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
+			traceOK(t, d.checkpoint(i, r))
+			v, e := d.Trace(i)
+			traceOK(t, e)
+			traceOK(t, d.Work.Rename("runs/run/cache", "runs/run/retired"))
+			if rows, e := d.Tasks(i); e != nil || len(rows) != 1 || rows[0].Sample != "S" {
+				t.Fatal("lost retained task", e)
+			}
+			switch mode {
+			case "raw-and-report":
+				raw, err := pack.Read(d.Work, "runs/run/attempts/a1/trace.tsv", 64<<20)
+				traceOK(t, err)
+				v.Tasks[0].ID = "2"
+				putTrace(t, d.Work, "runs/run/attempts/a1/trace.tsv", strings.Replace(string(raw), "\n1\t", "\n2\t", 1))
+			case "plan-and-report":
+				plan, err := d.taskPlan(i.Run, "")
+				traceOK(t, err)
+				plan.Rules[0].Owner = "another"
+				v.Tasks[0].Sample = "another"
+				putTrace(t, d.DB, "locks/run/trace-plan.json", plan)
+			case "no-plan-receipt":
+				traceOK(t, d.DB.Remove("locks/run/cache.json", false))
+			case "changed-hash":
+				v.Tasks[0].Hash = strings.Repeat("b", 32)
+			case "changed-attempt":
+				v.Tasks[0].Attempt++
+			case "extra-row":
+				v.Tasks = append(v.Tasks, v.Tasks[0])
+			}
+			v.Seal = v.digest()
+			putTrace(t, d.DB, area(handle(i))+"/tasks.json", v)
+			if rows, err := d.Tasks(i); err == nil || len(rows) != 0 {
+				t.Fatal("unverified task projection")
+			}
+		})
+	}
+}

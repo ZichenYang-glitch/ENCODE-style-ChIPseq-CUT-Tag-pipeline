@@ -227,11 +227,7 @@ func TestNextflowSessionRecovery(t *testing.T) {
 			t.Fatal("unexpected parent evidence")
 		}
 		report.Tasks[k].Origin = []string{cold["last_attempt_id"].(string), ids[n]}[n]
-		report.Seal = ""
-		data, err := json.Marshal(report)
-		requireOK(t, err)
-		report.Seal = pack.Digest(data)
-		writeFixture(t, dir, "tasks.json", report)
+		resealTasks(t, dir, report)
 		s.restart()
 		reject()
 		bad := s.request("GET", path+"task-evidence", nil, false, 200)
@@ -286,4 +282,127 @@ func TestNextflowSessionRecovery(t *testing.T) {
 		t.Fatal("session or result drift")
 	}
 	checkTraceCopy(t, bin, src, nil)
+}
+
+func resealTasks(t *testing.T, dir string, report runner.TraceReport) {
+	t.Helper()
+	report.Seal = ""
+	data, err := json.Marshal(report)
+	requireOK(t, err)
+	report.Seal = pack.Digest(data)
+	writeFixture(t, dir, "tasks.json", report)
+}
+
+func unavailableTasks(t *testing.T, s serviceTest, id string) {
+	t.Helper()
+	// The bad row may be hidden by the requested sample, status or page.
+	for _, query := range []string{"", "?sample_id=B", "?execution=FAILED", "?limit=1", "?cursor=2&limit=1"} {
+		got := s.request("GET", "runs/"+id+"/task-evidence"+query, nil, false, 200)
+		if got["complete"] != false || got["next_cursor"] != nil || len(got["items"].([]any)) != 0 || !strings.Contains(fmt.Sprint(got["issues"]), "TRACE_UNAVAILABLE") {
+			t.Fatalf("inconsistent task projection on %q: %v", query, got)
+		}
+	}
+}
+
+func TestNextflowTaskProjection(t *testing.T) {
+	bin := buildService(t)
+	s, inputs := traceService(t, bin)
+	defer s.stop()
+	id, st := startTrace(t, s, inputs, "projection", "", "succeeded")
+	path := "runs/" + id
+	attempt := st["last_attempt_id"].(string)
+	dir := filepath.Join(s.volumes[safefs.Database], "locks", id, "executions", attempt)
+	original := readFixture(t, dir, "tasks.json")
+	gen := filepath.Join(s.volumes[safefs.Bundle], path, "generations", st["current_generation_id"].(string))
+	var lock bundle.TraceLock
+	requireOK(t, json.Unmarshal([]byte(readFixture(t, gen, "lock.json")), &lock))
+	images := map[string]string{}
+	for _, task := range lock.Trace.Tasks {
+		images[task.Process] = task.Image
+	}
+	if len(lock.Trace.Tasks) != 3 || images["COUNT"] == "" || images["JOIN"] == "" || images["COUNT"] == images["JOIN"] {
+		t.Fatal("missing control tasks")
+	}
+	check := func() {
+		t.Helper()
+		route := path + "/task-evidence?attempt_id=" + attempt
+		got := s.request("GET", route, nil, false, 200)
+		rows := got["items"].([]any)
+		if got["complete"] != true || len(rows) != 3 || len(got["issues"].([]any)) != 0 {
+			t.Fatal("lost unmodified history")
+		}
+		for _, sample := range []string{"A", "B"} {
+			one := s.request("GET", route+"&execution=SUCCEEDED&sample_id="+sample, nil, false, 200)
+			items := one["items"].([]any)
+			if one["complete"] != true || len(items) != 1 || items[0].(record)["sample_id"] != sample || items[0].(record)["image_sha256"] != images["COUNT"] {
+				t.Fatal("incorrect filtered projection", sample)
+			}
+		}
+		first := s.request("GET", route+"&limit=1", nil, false, 200)
+		last := s.request("GET", route+"&cursor=1&limit=2", nil, false, 200)
+		if first["complete"] != false || first["next_cursor"] != "1" || last["complete"] != true || last["next_cursor"] != nil || len(last["items"].([]any)) != 2 {
+			t.Fatal("incorrect task pagination")
+		}
+	}
+	check()
+	for _, kind := range []string{"owner", "image", "missing"} {
+		t.Run(kind, func(t *testing.T) {
+			s.stop()
+			var v runner.TraceReport
+			requireOK(t, json.Unmarshal([]byte(original), &v))
+			k := slices.IndexFunc(v.Tasks, func(row runner.TaskEvidence) bool { return row.Process == "COUNT" && row.Tag == "s000001" })
+			if k < 0 || v.Tasks[k].Sample != "A" || v.Tasks[k].Image != images["COUNT"] {
+				t.Fatal("wrong fixture")
+			}
+			switch kind {
+			case "owner":
+				v.Tasks[k].Sample = "B"
+			case "image":
+				v.Tasks[k].Image = images["JOIN"]
+			case "missing":
+				v.Tasks = slices.Delete(v.Tasks, k, k+1)
+			}
+			resealTasks(t, dir, v)
+			s.restart()
+			unavailableTasks(t, s, id)
+		})
+	}
+	s.stop()
+	writeFixture(t, dir, "tasks.json", original)
+	// Expire only the fixture's TTL. Exercise the actual work purge, then
+	// query the retained evidence after another restart.
+	db, err := sql.Open("sqlite", filepath.Join(s.volumes[safefs.Database], "control.sqlite"))
+	requireOK(t, err)
+	controlSQL{db, t}.exec("UPDATE runs SET cache_expires_at='2000-01-01T00:00:00.000000Z' WHERE run_id=?", id)
+	requireOK(t, db.Close())
+	s.restart()
+	check()
+	s.request("DELETE", path, record{"mode": "work", "operation_key": "evict", "expected_revision": st["revision"]}, false, 202)
+	s.restart()
+	if _, err = os.Stat(filepath.Join(s.volumes[safefs.Work], path, "cache")); !os.IsNotExist(err) || s.request("GET", path, nil, false, 200)["run"].(record)["cache_state"] != "purged" {
+		t.Fatal("work cache not purged")
+	}
+	check()
+	checkTraceCopy(t, bin, gen, nil)
+}
+
+func TestNextflowPartialTaskProjection(t *testing.T) {
+	t.Setenv("HELIXWEAVE_TEST_NEXTFLOW", "")
+	s, inputs := traceService(t, buildService(t))
+	defer s.stop()
+	id, st := startTrace(t, s, inputs, "partial", "partial", "retryable")
+	s.restart()
+	got := s.request("GET", "runs/"+id+"/task-evidence", nil, false, 200)
+	items := got["items"].([]any)
+	if got["complete"] != true || len(items) != 2 || items[0].(record)["execution"] != "SUCCEEDED" || items[1].(record)["execution"] != "FAILED" || items[1].(record)["sample_id"] != "B" {
+		t.Fatal("the two observed tasks must remain visible without JOIN")
+	}
+	s.stop()
+	dir := filepath.Join(s.volumes[safefs.Database], "locks", id, "executions", st["last_attempt_id"].(string))
+	var v runner.TraceReport
+	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "tasks.json")), &v))
+	v.Tasks = v.Tasks[:1]
+	resealTasks(t, dir, v)
+	s.restart()
+	unavailableTasks(t, s, id)
 }
