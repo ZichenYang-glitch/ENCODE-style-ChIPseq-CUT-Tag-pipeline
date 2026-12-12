@@ -127,8 +127,11 @@ func (s *server) inputs(d draft) (object, error) {
 func issue(code, path string) object {
 	return object{"code": code, "message": code, "severity": "error", "path": path}
 }
-func (s *server) check(ctx context.Context, inputs object, bindings map[string]pack.ScanBinding) (pack.Confirmation, []object, error) {
-	c, e := s.Workflow.Admit(s.InputSources, inputs, bindings)
+func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confirmation, []object, error) {
+	if len(d.bindings) > 0 && !d.paired(inputs) {
+		return pack.Confirmation{}, []object{issue("PAIRING_CONFIRMATION_REQUIRED", "samples")}, nil
+	}
+	c, e := s.Workflow.Admit(s.InputSources, inputs, d.bindings)
 	if e != nil {
 		return c, []object{issue("INVALID_INPUTS", "inputs")}, nil
 	}
@@ -179,7 +182,10 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 		}
 	}
 	inputs := object{"config": m["config"], "options": m["options"], "samples": m["samples"]}
-	confirmed, issues, e := s.check(ctx, inputs, d.bindings)
+	if m["mode"] == "issue_snapshot" && len(d.bindings) > 0 && d.Pairing == nil {
+		return nil, problem{409, "PAIRING_CONFIRMATION_REQUIRED"}
+	}
+	confirmed, issues, e := s.check(ctx, inputs, d)
 	if e != nil {
 		return nil, e
 	}
@@ -190,11 +196,8 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 	if m["mode"] == "shadow" || len(issues) > 0 {
 		return res, nil
 	}
-	if len(d.bindings) > 0 && d.Pairing == nil {
-		return nil, problem{409, "PAIRING_CONFIRMATION_REQUIRED"}
-	}
 	expected, e := s.inputs(d)
-	if e != nil || !pack.EqualJSON(inputs, expected) {
+	if e != nil || !s.Workflow.SameInputs(inputs, expected) {
 		return nil, run.ErrStale
 	}
 	raw, e := json.Marshal(expected)
@@ -221,15 +224,26 @@ func cellValue(v any) (string, bool) {
 
 // A metadata edit may complete a scan row. File handles and previously
 // assigned sample/lane identities remain attached to the original row ID.
-func samePairing(before, after []row) bool {
-	for i, r := range before {
-		if i >= len(after) || r.ID != after[i].ID {
+func samePair[V any](before map[string]string, after map[string]V) bool {
+	for _, k := range []string{"sample", "sample_id", "library_id", "lane_id", "layout", "fastq_1", "fastq_2"} {
+		if (before[k] != "" || k == "fastq_1" || k == "fastq_2") && before[k] != str(after[k]) {
 			return false
 		}
-		for _, k := range []string{"sample", "sample_id", "library_id", "lane_id", "layout", "fastq_1", "fastq_2"} {
-			if (r.Cells[k] != "" || k == "fastq_1" || k == "fastq_2") && r.Cells[k] != after[i].Cells[k] {
-				return false
-			}
+	}
+	return true
+}
+
+// Validation carries ordered cells without row IDs. Compare them with the
+// saved revision before resolving any file, including for shadow requests.
+func (d draft) paired(inputs object) bool {
+	samples, _ := inputs["samples"].([]any)
+	if d.Pairing == nil || len(samples) != len(d.Rows) {
+		return false
+	}
+	for i, r := range d.Rows {
+		cells, _ := samples[i].(object)
+		if !samePair(r.Cells, cells) {
+			return false
 		}
 	}
 	return true
@@ -287,8 +301,11 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		if e = appendRows(&d, rows); e != nil {
 			return nil, e
 		}
-		if !samePairing(oldRows, d.Rows) {
-			d.Pairing = nil
+		for i, r := range oldRows {
+			if i >= len(d.Rows) || r.ID != d.Rows[i].ID || !samePair(r.Cells, d.Rows[i].Cells) {
+				d.Pairing = nil
+				break
+			}
 		}
 	}
 	if patch || present {
@@ -355,7 +372,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		return nil, e
 	}
 	if patch {
-		_, issues, e := s.check(ctx, inputs, d.bindings)
+		_, issues, e := s.check(ctx, inputs, d)
 		if e != nil {
 			return nil, e
 		}
@@ -494,24 +511,7 @@ func (d *draft) project() {
 		i.Bindings = append(i.Bindings, pack.Binding{ID: id, Kind: "local", Scope: "project", SourceFile: &id, Root: &b.Root, Path: &b.Path, Size: &b.Size, SHA: &b.SHA, Checksum: pack.Checksum{Status: "unavailable"}})
 	}
 	for _, r := range d.Rows {
-		values := object{}
-		for k, v := range r.Cells {
-			values[k] = v
-		}
-		row := pack.Row{ID: r.ID, Fields: values}
-		for k, p := range map[string]**int{"biological_replicate": &row.Biological, "technical_replicate": &row.Technical} {
-			if v, err := strconv.ParseFloat(r.Cells[k], 64); err == nil && v >= 0 && v <= 9007199254740991 && float64(int(v)) == v {
-				*p = new(int(v))
-				delete(values, k)
-			}
-		}
-		for k, p := range map[string]**string{"sample": &row.Sample, "sample_id": &row.Sample, "library_id": &row.Library, "lane_id": &row.Lane, "assay": &row.Assay, "layout": &row.Layout, "role": &row.Role, "experiment_id": &row.Experiment, "reference_id": &row.Reference, "control_sample_id": &row.Control, "fastq_1": &row.R1, "fastq_2": &row.R2} {
-			if v := r.Cells[k]; v != "" {
-				*p = &v
-			}
-			delete(values, k)
-		}
-		i.Rows = append(i.Rows, row)
+		i.Rows = append(i.Rows, r.IntakeRow())
 	}
 	d.Intake = i
 }

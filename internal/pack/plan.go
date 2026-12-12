@@ -15,9 +15,40 @@ type PlanFiles struct {
 	SampleSheet string `json:"samplesheet"`
 }
 
-// NeedsNativePlan distinguishes confirmation-only validation paths from
-// engine inputs that the current site can actually materialize.
-func (a *AST) NeedsNativePlan() bool { return len(a.preview) > 0 }
+// ValidPlanMember is shared by preflight and the local materializer.
+// The runner owns the envelope and its generated Nextflow configuration.
+func ValidPlanMember(name string) bool {
+	return len(name) <= 96 && ident.MatchString(name) && name != "envelope" && name != "nextflow.config"
+}
+
+// CheckPlanLayout rejects missing delivery channels before a hook can run.
+// Confirmation placeholders never stand in for real engine inputs.
+func (a *AST) CheckPlanLayout(layout PlanFiles, engine map[string]any) error {
+	for _, name := range []string{layout.Parameters, layout.SampleSheet} {
+		if name == "" {
+			continue
+		}
+		member, ok := strings.CutPrefix(name, "plan/")
+		if !ok || !ValidPlanMember(member) || layout.Parameters == layout.SampleSheet {
+			return errors.New("invalid site plan file")
+		}
+	}
+	if a.decl.Reference != nil && layout.Parameters == "" {
+		return errors.New("reference parameters require an approved parameter file")
+	}
+	for key := range a.preview {
+		if engine[key] == nil {
+			return errors.New("missing native engine input")
+		}
+	}
+	if len(a.decl.Engine.Sheet.Paths) > 0 && layout.SampleSheet == "" {
+		return errors.New("missing sample sheet for read bindings")
+	}
+	if input, ok := engine["input"]; ok && (layout.SampleSheet == "" || input != layout.SampleSheet) {
+		return errors.New("unbound engine sample sheet")
+	}
+	return nil
+}
 
 // RenderPlan supplies the declared engine inputs when a Pack has no plan hook.
 func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]string, engine map[string]any) (map[string][]byte, []string, error) {
@@ -45,28 +76,24 @@ func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]stri
 }
 
 func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]string, engine map[string]any, files map[string][]byte) error {
+	if err := a.CheckPlanLayout(layout, engine); err != nil {
+		return err
+	}
 	params, err := a.Parameters(inputs, reference, engine)
 	if err != nil {
 		return err
 	}
-	if input, ok := engine["input"]; ok && (layout.SampleSheet == "" || input != layout.SampleSheet) || len(a.decl.Engine.Sheet.Paths) > 0 && layout.SampleSheet == "" {
-		return errors.New("unbound engine sample sheet")
-	}
-	names := map[string]bool{}
+	expected := 0
 	for _, name := range []string{layout.Parameters, layout.SampleSheet} {
 		if name == "" {
 			continue
 		}
-		member, ok := strings.CutPrefix(name, "plan/")
-		if !ok || !ReferencePath(member) || names[name] {
-			return errors.New("invalid site plan file")
-		}
-		names[name] = true
+		expected++
 		if _, ok := files[name]; !ok {
 			return errors.New("missing approved engine input")
 		}
 	}
-	if len(files) != len(names) {
+	if len(files) != expected {
 		return errors.New("unapproved engine input")
 	}
 	if layout.Parameters != "" {

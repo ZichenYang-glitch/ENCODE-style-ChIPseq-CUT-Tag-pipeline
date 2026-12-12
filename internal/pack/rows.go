@@ -19,11 +19,11 @@ func (a *AST) renderRows(rows []any) ([]byte, error) {
 	native := make([]any, 0, len(rows))
 	tokens, _ := a.tokens(rows)
 	for _, v := range rows {
-		row := asObject(v)
+		row := a.rowValues(v)
 		r := object{}
 		for i, k := range a.columns {
 			val, present := row[k]
-			if !present || val == "" && asObject(a.cells[k])["anyOf"] != nil {
+			if !present {
 				continue
 			}
 			if a.FileOutputs() && (k == "sample" || k == "sample_id" || k == "control_sample_id") && val != "" {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
@@ -57,12 +59,50 @@ func (a *AST) validSample(id string) bool {
 	return displayName.MatchString(id) && strings.TrimSpace(id) != "" && id != "." && id != ".."
 }
 
+// Optional string cells use "" on the wire. Keep the editing row intact,
+// but use the same missing value for validation, hooks, CSV and ownership.
+func (a *AST) rowValues(raw any) object {
+	row := asObject(raw)
+	var values object
+	for _, k := range a.optional {
+		if row[k] == "" {
+			if values == nil {
+				values = maps.Clone(row)
+			}
+			delete(values, k)
+		}
+	}
+	if values != nil {
+		return values
+	}
+	return row
+}
+
+func (a *AST) inputValues(input object) object {
+	rows := asArray(input["samples"])
+	if len(rows) == 0 || len(a.optional) == 0 {
+		return input
+	}
+	values := slices.Clone(rows)
+	for i, row := range rows {
+		values[i] = a.rowValues(row)
+	}
+	out := maps.Clone(input)
+	out["samples"] = values
+	return out
+}
+
+// SameInputs compares unresolved handles and all non-empty values exactly.
+func (a *AST) SameInputs(left, right object) bool {
+	return EqualJSON(a.inputValues(left), a.inputValues(right))
+}
+
 func (a *AST) tokens(rows []any) (map[string]string, []object) {
 	tokens := map[string]string{}
 	var owners []object
 	if a.FileOutputs() {
 		for _, v := range rows {
-			r := asObject(v)
+			r := a.rowValues(v)
 			id, _ := sampleOwner(r).(string)
 			if tokens[id] == "" {
 				tokens[id] = fmt.Sprintf("s%06d", len(tokens)+1)
@@ -91,21 +131,16 @@ func (a *AST) ValidateInputs(v any) error {
 	owners := map[string]object{}
 	lanes := map[[3]string]bool{}
 	for _, raw := range asArray(asObject(v)["samples"]) {
-		row := asObject(raw)
+		row := a.rowValues(raw)
 		if a.FileOutputs() || a.cells["sample"] != nil || a.cells["sample_id"] != nil {
 			if sampleOwner(row) == nil || row["sample"] != nil && row["sample_id"] != nil {
 				return errors.New("ambiguous sample column")
 			}
 		}
-		for _, key := range []string{"experiment_id", "reference_id", "library_id", "lane_id"} {
-			if v, exists := row[key]; exists {
-				if id, ok := v.(string); !ok || !ident.MatchString(id) {
-					return fmt.Errorf("invalid %s", key)
-				}
+		for _, key := range []string{"experiment_id", "reference_id", "library_id", "lane_id", "assay", "role", "layout", "biological_replicate", "technical_replicate"} {
+			if value, exists := row[key]; exists && !validIdentity(key, value) {
+				return fmt.Errorf("invalid %s", key)
 			}
-		}
-		if role, ok := row["role"]; ok && role != "treatment" && role != "control" {
-			return errors.New("invalid role")
 		}
 		if owner := sampleOwner(row); owner != nil {
 			sample, ok := owner.(string)
@@ -143,9 +178,6 @@ func (a *AST) ValidateInputs(v any) error {
 				return fmt.Errorf("invalid or reused read at %s", col)
 			}
 			reads[p] = true
-		}
-		if layout, ok := row["layout"]; ok && layout != "PE" && layout != "SE" {
-			return errors.New("invalid layout")
 		}
 		if len(a.decl.Engine.Sheet.Paths) > 0 {
 			r1, _ := row["fastq_1"].(string)

@@ -53,7 +53,7 @@ func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *h
 	if e != nil || c.Digest != env.Admission || !bytes.Equal(c.References, env.References) {
 		return ErrStale
 	}
-	if c.Multiple || a.NeedsNativePlan() && len(call.Engine) == 0 {
+	if c.Multiple || a.CheckPlanLayout(call.PlanFiles, call.Engine) != nil {
 		return ErrConflict
 	}
 	call.Inputs, call.Reference = c.Inputs, c.Slots

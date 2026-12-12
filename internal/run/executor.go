@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"path/filepath"
@@ -74,6 +75,11 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 		return plan, e
 	}
 	err = jsonv2.Unmarshal(raw, &plan, jsonv2.RejectUnknownMembers(true))
+	// Plan serialization can HTML-escape strings in the canonical reference
+	// array. Undo JSON escaping without rounding numbers or changing key order.
+	if err == nil {
+		err = (*jsontext.Value)(&plan.References).Format()
+	}
 	if err == nil && plan.PackLock != pack.Digest(x.Workflow.Lock()) {
 		err = ErrStale
 	}

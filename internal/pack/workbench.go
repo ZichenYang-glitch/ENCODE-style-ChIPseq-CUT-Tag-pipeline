@@ -5,12 +5,59 @@ import (
 	"encoding/json"
 	"io/fs"
 	"math"
+	"slices"
 	"strconv"
 )
 
 type WorkbenchRow struct {
 	ID    string            `json:"row_id"`
 	Cells map[string]string `json:"cells"`
+}
+
+// Use the same canonical field constraints for partial draft projection and
+// confirmation. The native schema can narrow them but cannot relax them.
+func validIdentity(key string, value any) bool {
+	field := intakeSchema.Properties["rows"].Items2020.Properties[key]
+	return field != nil && field.Validate(value) == nil
+}
+
+// IntakeRow keeps malformed edits in the editing cells only. A reserved
+// identity never falls through into pack_fields, even when it is incomplete.
+func (r WorkbenchRow) IntakeRow() Row {
+	text := func(key, value string) *string {
+		if value == "" || !validIdentity(key, value) {
+			return nil
+		}
+		return &value
+	}
+	replicate := func(key string) *int {
+		value := r.Cells[key]
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil || !EqualJSON(json.Number(value), n) || !validIdentity(key, n) {
+			return nil
+		}
+		return new(int(n))
+	}
+	cells := r.Cells
+	sample := cells["sample_id"]
+	if sample == "" {
+		sample = cells["sample"]
+	}
+	row := Row{
+		ID: r.ID, Sample: text("sample_id", sample), Fields: object{},
+		R1: text("r1_binding_id", cells["fastq_1"]), R2: text("r2_binding_id", cells["fastq_2"]),
+		Library: text("library_id", cells["library_id"]), Lane: text("lane_id", cells["lane_id"]),
+		Assay: text("assay", cells["assay"]), Layout: text("layout", cells["layout"]), Role: text("role", cells["role"]),
+		Experiment: text("experiment_id", cells["experiment_id"]), Control: text("control_sample_id", cells["control_sample_id"]),
+		Reference:  text("reference_id", cells["reference_id"]),
+		Biological: replicate("biological_replicate"), Technical: replicate("technical_replicate"),
+	}
+	for k, v := range cells {
+		if k != "sample" && !slices.Contains(intakeKeys, k) {
+			row.Fields[k] = v
+		}
+	}
+	return row
 }
 
 func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (object, error) {

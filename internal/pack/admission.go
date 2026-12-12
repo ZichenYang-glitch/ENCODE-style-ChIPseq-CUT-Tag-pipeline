@@ -72,7 +72,7 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 		if e != nil || !EqualJSON(wire, v) {
 			return c, errors.New("input cannot round-trip through canonical JSON")
 		}
-		inputs = asObject(v)
+		inputs = a.inputValues(asObject(v))
 	}
 	rows := asArray(inputs["samples"])
 	if len(rows) == 0 || len(rows) > 2000 {

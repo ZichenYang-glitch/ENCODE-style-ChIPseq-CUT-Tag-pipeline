@@ -176,7 +176,10 @@ func (a *AST) compileColumns(s *schemas, raw object) (object, error) {
 				// Native patterns apply to tokens, never to display labels.
 				p = object{"type": "string", "pattern": displayName.String()}
 			}
-			if a.Controlled() && !required && p["type"] == "string" {
+		}
+		if a.Controlled() && !required && p["type"] == "string" {
+			a.optional = append(a.optional, key)
+			if !internal {
 				p = object{"type": "string", "anyOf": []any{p, object{"const": ""}}}
 			}
 		}
@@ -217,6 +220,11 @@ func (a *AST) column(col, key string, p object) error {
 	}
 	if read {
 		paths[i] = key
+		// A present read must name a file even without a native pattern.
+		// Only optional reads get the separate empty transport value above.
+		if p["minLength"] == nil || EqualJSON(p["minLength"], 0) {
+			p["minLength"] = 1
+		}
 		for _, k := range []string{"format", "exists"} {
 			delete(p, k)
 		}

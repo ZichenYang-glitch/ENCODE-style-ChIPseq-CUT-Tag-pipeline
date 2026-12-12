@@ -35,6 +35,11 @@ func inputPack(t *testing.T, native bool) (string, *pack.AST) {
 		writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"unit":{"type":"string"},"fasta":{"type":"string","format":"file-path","exists":true}},"required":["unit","fasta"]}`)
 	}
 	writeFixture(t, dir, "workflow.yaml", decl)
+	return dir, lockInputPack(t, dir)
+}
+
+func lockInputPack(t *testing.T, dir string) *pack.AST {
+	t.Helper()
 	root, e := openReference(dir)
 	requireOK(t, e)
 	defer func() { _ = root.Close() }()
@@ -47,11 +52,15 @@ func inputPack(t *testing.T, native bool) (string, *pack.AST) {
 	}
 	writeFixture(t, dir, "pack.lock.json", string(a.Lock()))
 	writeFixture(t, dir, "workbench.schema.json", string(a.Projection()))
-	return dir, a
+	return a
 }
 
 func sequenceRef(t *testing.T, dir, version string) *pack.Reference {
-	name := version + ".fa"
+	return namedSequenceRef(t, dir, version, version+".fa")
+}
+
+func namedSequenceRef(t *testing.T, dir, version, name string) *pack.Reference {
+	t.Helper()
 	data := "fixture " + version + "\n"
 	writeFixture(t, dir, name, data)
 	members := []pack.ReferenceMember{{Slot: "sequence", Path: name, Size: int64(len(data)), SHA: pack.Digest([]byte(data))}}
@@ -141,12 +150,9 @@ func TestControlledSnapshot(t *testing.T) {
 			}
 			s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 			d := s.request("GET", draft, nil, true, 200)
-			body := func() record {
-				return record{"draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"], "config": record{}, "options": record{}}
-			}
 			scan := s.request("POST", "intake-scans", record{"root_id": "intake"}, true, 200)
 			proposal := scan["pairing_proposal"].(record)
-			put := body()
+			put := editing(d)
 			put["sample_rows"] = d["sample_rows"]
 			put["commands"] = []record{{"type": "apply_pairing", "pairing_proposal_id": proposal["proposal_id"], "proposal_digest": proposal["proposal_digest"]}}
 			d = s.request("PUT", draft, put, true, 200)
@@ -165,7 +171,7 @@ func TestControlledSnapshot(t *testing.T) {
 				row["percent_mapped"] = 25
 				samples = append(samples, row)
 			}
-			put = body()
+			put = editing(d)
 			put["sample_rows"] = rows
 			d = s.request("PUT", draft, put, true, 200)
 			intake, e := json.Marshal(d["intake"])
@@ -178,7 +184,7 @@ func TestControlledSnapshot(t *testing.T) {
 			if d["pairing_confirmation"] == nil {
 				t.Fatal("lost pairing")
 			}
-			req := body()
+			req := editing(d)
 			req["mode"], req["samples"] = "issue_snapshot", samples
 			start := time.Now()
 			web := s.request("POST", base+"validate", req, true, 200)
@@ -238,7 +244,7 @@ func TestControlledSnapshot(t *testing.T) {
 				if res := s.request("POST", base+"validate", swap, true, 200); res["valid"] != false {
 					t.Fatal("swapped file handles accepted", res)
 				}
-				for _, bad := range []record{{"fastq_1": "S_R1.fq"}, {"fastq_1": samples[1]["fastq_1"]}, {"reference_id": "not-registered"}, {"strandedness": "other"}} {
+				for _, bad := range []record{{"fastq_1": "S_R1.fq"}, {"fastq_1": samples[1]["fastq_1"]}, {"reference_id": "not-registered"}, {"reference_id": ""}, {"strandedness": "other"}} {
 					invalid := maps.Clone(req)
 					row := maps.Clone(samples[0])
 					maps.Copy(row, bad)

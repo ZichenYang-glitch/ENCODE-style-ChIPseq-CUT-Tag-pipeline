@@ -73,6 +73,63 @@ func TestUnboundOutputContract(t *testing.T) {
 	}
 }
 
+func TestOptionalIdentity(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{
+		{"experiment_id", "E1"}, {"library_id", "Lib1"}, {"lane_id", "1"}, {"role", "treatment"}, {"layout", "SE"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			dir, r := fixture(t)
+			decl := strings.NewReplacer(
+				"driver: custom", "driver: custom\n  output_mode: files",
+				"format: tsv", "format: csv",
+				"expose_columns: [sample, fragments]", "expose_columns: [sample, label, fragments]\n    column_map: {sample_id: sample, "+tc.key+": label}",
+			).Replace(fixtureText(t, dir, "workflow.yaml"))
+			put(t, dir, "workflow.yaml", []byte(decl))
+			schema := `{"$schema":"` + draft + `","type":"object","additionalProperties":false,"required":["sample","fragments"],
+		"properties":{"sample":{"type":"string"},"label":{"type":"string","minLength":1,"pattern":"^(` + tc.value + `)$"},"fragments":{"type":"integer"}}}`
+			put(t, dir, "upstream/sample.json", []byte(schema))
+			a, e := Compile(r)
+			if e != nil {
+				t.Fatal(e)
+			}
+			cells := map[string]string{"sample_id": "S", "fragments": "1"}
+			blank, e := a.WorkbenchInputs(object{}, object{}, []WorkbenchRow{{ID: "r", Cells: cells}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			absent := object{"config": object{}, "options": object{}, "samples": []any{object{"sample_id": "S", "fragments": 1}}}
+			var digest string
+			for _, inputs := range []object{absent, blank} {
+				c, e := a.Admit(InputSources{}, inputs, nil)
+				if e != nil || string(c.Sheet) != "sample,label,fragments\ns000001,,1\n" || c.Digest == "" || digest != "" && c.Digest != digest || !EqualJSON(c.Inputs, absent) {
+					t.Fatalf("admission: %+v %v", c, e)
+				}
+				digest = c.Digest
+				b, e := a.SampleSheet(inputs)
+				if e != nil || !bytes.Equal(b, c.Sheet) {
+					t.Fatalf("sheet %q: %v", b, e)
+				}
+				doc, e := a.SampleDocument(inputs)
+				if e != nil || string(doc) != `{"owners":[{"execution_token":"s000001","experiment_id":null,"reference_id":null,"sample_id":"S"}],"samples":["S"]}` {
+					t.Fatalf("owners %s: %v", doc, e)
+				}
+			}
+			row := asObject(asArray(blank["samples"])[0])
+			if row[tc.key] != "" || !a.SameInputs(blank, absent) {
+				t.Fatal("editing cell lost or mismatched", blank)
+			}
+			row[tc.key] = tc.value
+			if c, e := a.Admit(InputSources{}, blank, nil); e != nil || c.Digest == digest || a.SameInputs(blank, absent) || string(c.Sheet) != "sample,label,fragments\ns000001,"+tc.value+",1\n" {
+				t.Fatal("nonempty identity ignored", c, e)
+			}
+			row[tc.key] = "other"
+			if _, e := a.Admit(InputSources{}, blank, nil); e == nil {
+				t.Fatal("native pattern bypassed")
+			}
+		})
+	}
+}
+
 func TestMappedIdentity(t *testing.T) {
 	dir, r := fixture(t)
 	decl := strings.NewReplacer(
@@ -116,6 +173,46 @@ func TestMappedIdentity(t *testing.T) {
 			t.Fatal("accepted", bad)
 		}
 	}
+	// A control link requires an explicit shared experiment even when
+	// the native column is optional for unrelated rows.
+	empty := maps.Clone(treatment)
+	empty["experiment_id"] = ""
+	delete(empty, "control_sample_id")
+	inputs["samples"] = []any{empty}
+	if _, e := a.SampleSheet(inputs); e == nil {
+		t.Fatal("required experiment empty")
+	}
+	optional := strings.Replace(schema, `["sample","experiment","fragments"]`, `["sample","fragments"]`, 1)
+	put(t, dir, "upstream/sample.json", []byte(optional))
+	opt, e := Compile(r)
+	if e != nil {
+		t.Fatal(e)
+	}
+	empty["control_sample_id"] = treatment["control_sample_id"]
+	noExperiment := maps.Clone(control)
+	noExperiment["experiment_id"] = ""
+	for _, pair := range [][]any{{empty, noExperiment}, {empty, control}, {treatment, noExperiment}} {
+		inputs["samples"] = pair
+		if _, e := opt.SampleSheet(inputs); e == nil {
+			t.Fatal("control without shared experiment accepted", pair)
+		}
+	}
+	delete(empty, "control_sample_id")
+	second := maps.Clone(empty)
+	second["lane_id"] = "2"
+	delete(second, "experiment_id")
+	second["control_sample_id"] = ""
+	for _, order := range [][]any{{empty, second}, {second, empty}} {
+		inputs["samples"] = order
+		if _, e := opt.SampleSheet(inputs); e != nil {
+			t.Fatal("blank and absent lane metadata differ", e)
+		}
+	}
+	second["experiment_id"] = "E1"
+	if _, e := opt.SampleSheet(inputs); e == nil {
+		t.Fatal("cross-lane experiment change ignored")
+	}
+	put(t, dir, "upstream/sample.json", []byte(schema))
 	more := maps.Clone(lane)
 	more["lane_id"] = "3"
 	inputs["samples"] = []any{treatment, lane, control, more}

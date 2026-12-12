@@ -78,6 +78,7 @@ type AST struct {
 	native, row, workbench           *js.Schema
 	defaults                         object
 	columns                          []string // Canonical keys parallel to the native sheet header.
+	optional                         []string // String cells whose empty editing value means absent.
 	cells                            object
 	preview                          object
 	formats                          map[string]fileFormat

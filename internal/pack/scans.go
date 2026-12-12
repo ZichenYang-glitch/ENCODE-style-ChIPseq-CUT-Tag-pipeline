@@ -195,7 +195,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		cols := a.PathColumns()
 		for _, sample := range slices.Sorted(maps.Keys(pairs)) {
 			reads := pairs[sample]
-			if len(cols) == 0 || reads["1"] == "" || len(cols) == 1 && reads["2"] != "" || len(cols) > 1 && reads["2"] == "" && asObject(a.cells["fastq_2"])["anyOf"] == nil {
+			if len(cols) == 0 || reads["1"] == "" || len(cols) == 1 && reads["2"] != "" || len(cols) > 1 && reads["2"] == "" && !slices.Contains(a.optional, "fastq_2") {
 				addIssue("INCOMPLETE_READ_PAIR", sample)
 				continue
 			}

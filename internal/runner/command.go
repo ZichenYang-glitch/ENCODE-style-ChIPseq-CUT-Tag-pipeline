@@ -54,7 +54,7 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	}
 	files := make(map[string][]byte, len(inputs)+1)
 	for key, b := range inputs {
-		if !ID.MatchString(key) || key == "envelope" || key == "nextflow.config" {
+		if !pack.ValidPlanMember(key) {
 			return fs.ErrInvalid
 		}
 		files[key] = b
