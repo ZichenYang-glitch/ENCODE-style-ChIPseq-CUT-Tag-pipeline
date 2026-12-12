@@ -21,22 +21,53 @@ type Plan struct {
 	Digest     string
 	Samples    json.RawMessage
 	References json.RawMessage
+	Bound      []byte `json:",omitempty"`
 }
 
 type snapshotInputs struct {
-	Inputs     json.RawMessage `json:"inputs"`
-	References json.RawMessage `json:"references"`
+	Version    int                         `json:"schema_version"`
+	Admission  string                      `json:"admission_sha256"`
+	Bindings   map[string]pack.ScanBinding `json:"bindings"`
+	Inputs     json.RawMessage             `json:"inputs"`
+	References json.RawMessage             `json:"references"`
+}
+
+// Resolve exclusively from the immutable snapshot, never the user's
+// current draft. A changed registry or a legacy unbound record fails closed.
+func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *hook.Call) error {
+	inputs, e := pack.JSON(env.Inputs)
+	if e != nil {
+		return ErrStale
+	}
+	if !a.Controlled() {
+		if env.Version != 1 || env.Admission != "" || len(env.Bindings) > 0 || string(env.References) != "[]" {
+			return ErrStale
+		}
+		call.Inputs = inputs
+		return a.ValidateInputs(inputs)
+	}
+	if env.Version != 2 || env.Admission == "" {
+		return ErrStale
+	}
+	c, e := a.Admit(sources, inputs, env.Bindings)
+	if e != nil || c.Digest != env.Admission || !bytes.Equal(c.References, env.References) {
+		return ErrStale
+	}
+	if c.Multiple || a.NeedsNativePlan() && len(call.Engine) == 0 {
+		return ErrConflict
+	}
+	call.Inputs, call.Reference = c.Inputs, c.Slots
+	return nil
 }
 
 // Recheck the persisted plan under the same site permissions as preflight.
 // Never sign a new file into the Attempt just because the snapshot still matches.
-func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call) bool {
+func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call, sources pack.InputSources) bool {
 	var env snapshotInputs
 	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || !bytes.Equal(p.References, env.References) {
 		return false
 	}
-	inputs, err := pack.JSON(env.Inputs)
-	if err != nil {
+	if a.Controlled() && !bytes.Equal(p.Bound, snap.Payload) || !a.Controlled() && p.Bound != nil || env.replay(a, sources, &call) != nil {
 		return false
 	}
 	files := make(map[string][]byte, len(p.Inputs))
@@ -46,7 +77,7 @@ func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call) bool {
 		}
 		files["plan/"+name] = b
 	}
-	if a.CheckPlanFiles(call.PlanFiles, inputs, call.Reference, call.Engine, files) != nil || !a.AllAnchors(len(p.Anchors)) {
+	if a.CheckPlanFiles(call.PlanFiles, call.Inputs, call.Reference, call.Engine, files) != nil || !a.AllAnchors(len(p.Anchors)) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -56,7 +87,7 @@ func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call) bool {
 		}
 		seen[name] = true
 	}
-	doc, err := a.SampleDocument(inputs)
+	doc, err := a.SampleDocument(call.Inputs)
 	return err == nil && bytes.Equal(doc, p.Samples)
 }
 
@@ -64,9 +95,9 @@ func (p Plan) matches(a *pack.AST, snap Snapshot, call hook.Call) bool {
 // supplies only the site's plan-file layout, admitted engine argv and reference
 // slots. Both hooks run after committing validating and before committing planned.
 func (s Service) PlanSnapshot(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call) (out Plan, err error) {
-	return s.plan(ctx, db, p, id, rev, ast, site, call, nil)
+	return s.plan(ctx, db, p, id, rev, ast, site, call, pack.InputSources{}, nil)
 }
-func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call, save func(Plan) error) (out Plan, err error) {
+func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call, sources pack.InputSources, save func(Plan) error) (out Plan, err error) {
 	snap, e := db.SnapshotForRun(ctx, p, id)
 	if e != nil {
 		return out, e
@@ -78,10 +109,6 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	if ast == nil || json.Unmarshal(ast.Lock(), &lock) != nil || lock.Contract != snap.Contract || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &envelope) != nil {
 		return out, ErrStale
 	}
-	call.Inputs, e = pack.JSON(envelope.Inputs)
-	if e != nil {
-		return out, e
-	}
 	if e = s.Preflight(ctx, p, id, rev, "validating"); e != nil {
 		return out, e
 	}
@@ -92,8 +119,11 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 		defer cancel()
 		return out, errors.Join(e, s.Preflight(cleanup, p, id, rev+1, "failed"))
 	}
-	if e = ast.ValidateInputs(call.Inputs); e != nil {
+	if e = envelope.replay(ast, sources, &call); e != nil {
 		return fail(e)
+	}
+	if ast.Controlled() {
+		out.Bound = snap.Payload
 	}
 	if _, _, ok := ast.Hook("validate"); ok {
 		call.Verb = "validate"

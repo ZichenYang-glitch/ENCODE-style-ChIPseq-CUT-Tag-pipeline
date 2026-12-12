@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -44,6 +45,7 @@ type schemas struct {
 	docs     map[string]object
 	compiler *js.Compiler
 	expanded int
+	ids      map[string]string
 }
 
 func (s *schemas) Load(loc string) (any, error) {
@@ -66,33 +68,44 @@ func (s *schemas) Load(loc string) (any, error) {
 	if !ok {
 		return nil, errors.New("expected schema object")
 	}
-	if id, ok := doc["$id"].(string); ok {
+	id, named := doc["$id"].(string)
+	if named {
 		// A native identifier names this local file. It never authorizes a fetch.
+		s.ids[loc] = id
 		doc["$id"] = loc
-		if e := localRefs(doc, id, loc, true); e != nil {
-			return nil, e
-		}
+	}
+	if e := localRefs(doc, id, loc, true); e != nil {
+		return nil, e
 	}
 	s.docs[loc] = doc
 	return doc, nil
 }
 
+// Check even unselected native properties for unknown keywords, without
+// requiring that every optional upstream field be an editable value.
+var keywords = strings.Fields("$schema $id $ref definitions $defs title description properties additionalProperties required allOf type items const enum default examples minimum maximum exclusiveMinimum exclusiveMaximum multipleOf minLength maxLength pattern minItems maxItems uniqueItems format exists mimetype schema")
+
 // Rewrite self-qualified references before registering the local resource.
 func localRefs(m object, id, loc string, root bool) error {
+	for k, v := range m {
+		if !annotation(k, v) && !slices.Contains(keywords, k) {
+			return fmt.Errorf("unsupported schema assertion %s", k)
+		}
+	}
 	if _, ok := m["$id"]; ok && !root {
 		return errors.New("nested schema resources unsupported")
 	}
-	if ref, ok := m["$ref"].(string); ok && (ref == id || strings.HasPrefix(ref, id+"#")) {
+	if ref, ok := m["$ref"].(string); ok && id != "" && (ref == id || strings.HasPrefix(ref, id+"#")) {
 		m["$ref"] = loc + strings.TrimPrefix(ref, id)
 	}
-	for _, key := range []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"} {
+	for _, key := range []string{"properties", "$defs", "definitions"} {
 		for _, child := range asObject(m[key]) {
 			if e := localRefs(asObject(child), id, loc, false); e != nil {
 				return e
 			}
 		}
 	}
-	for _, key := range []string{"additionalProperties", "items", "contains", "not", "if", "then", "else", "propertyNames", "allOf", "anyOf", "oneOf", "prefixItems"} {
+	for _, key := range []string{"additionalProperties", "items", "allOf"} {
 		if child := asObject(m[key]); child != nil {
 			if e := localRefs(child, id, loc, false); e != nil {
 				return e
@@ -183,7 +196,7 @@ func (s *schemas) fields(node object, loc string, depth int, selected map[string
 		return s.fields(n, l, depth+1, selected)
 	}
 	for k := range node {
-		if !slices.Contains(strings.Fields("$schema $id title description type properties additionalProperties definitions $defs required allOf"), k) {
+		if !annotation(k, node[k]) && !slices.Contains(strings.Fields("$schema $id title description type properties additionalProperties definitions $defs required allOf default"), k) {
 			return f, fmt.Errorf("unsupported group assertion %s", k)
 		}
 	}
@@ -194,7 +207,7 @@ func (s *schemas) fields(node object, loc string, depth int, selected map[string
 		if !selected[k] {
 			continue
 		}
-		p, e := s.project(asObject(v), loc, depth+1)
+		p, e := s.project(asObject(v), loc, depth+1, true)
 		if e != nil {
 			return f, fmt.Errorf("%s: %w", k, e)
 		}
@@ -220,7 +233,61 @@ func (s *schemas) fields(node object, loc string, depth int, selected map[string
 }
 func asObject(v any) object { m, _ := v.(object); return m }
 func asArray(v any) []any   { a, _ := v.([]any); return a }
-func (s *schemas) project(node object, loc string, depth int) (object, error) {
+func annotation(key string, value any) bool {
+	switch key {
+	case "fa_icon", "help_text", "errorMessage":
+		_, ok := value.(string)
+		return ok
+	case "hidden":
+		_, ok := value.(bool)
+		return ok
+	case "meta":
+		if a, ok := value.([]any); ok {
+			for _, x := range a {
+				if _, ok := x.(string); !ok {
+					return false
+				}
+			}
+			return true
+		}
+		_, ok := value.(string)
+		return ok
+	}
+	return false
+}
+
+var parameterName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]{0,127}$")
+
+func checkKey(seen map[string]bool, k string) error {
+	key := spelling(k)
+	if !parameterName.MatchString(k) || reserved(k) || key == "bowtie2index" || seen[key] {
+		return fmt.Errorf("UPSTREAM_PARAMETER_CONFLICT: %s", k)
+	}
+	seen[key] = true
+	return nil
+}
+
+// Constants, enums and defaults may contain entire objects without a
+// properties schema. They have the same ownership rules as declared fields.
+func checkKeys(v any) error {
+	seen := map[string]bool{}
+	for k, child := range asObject(v) {
+		if e := checkKey(seen, k); e != nil {
+			return e
+		}
+		if e := checkKeys(child); e != nil {
+			return fmt.Errorf("%s: %w", k, e)
+		}
+	}
+	for _, child := range asArray(v) {
+		if e := checkKeys(child); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (s *schemas) project(node object, loc string, depth int, top bool) (object, error) {
 	if e := s.budget(depth); e != nil {
 		return nil, e
 	}
@@ -232,7 +299,7 @@ func (s *schemas) project(node object, loc string, depth int) (object, error) {
 		if e != nil {
 			return nil, e
 		}
-		return s.project(n, l, depth+1)
+		return s.project(n, l, depth+1, top)
 	}
 	// Type unions are closed if each container branch is closed. A const
 	// or finite enum also fixes the entire value, including nested keys.
@@ -250,19 +317,31 @@ func (s *schemas) project(node object, loc string, depth int) (object, error) {
 	out := maps.Clone(node)
 	for k, v := range node {
 		switch k {
-		case "type", "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "maxLength", "minLength", "pattern", "description", "title", "default", "examples", "required", "minItems", "maxItems", "uniqueItems":
+		case "enum", "const", "default":
+			if e := checkKeys(v); e != nil {
+				return nil, e
+			}
+		case "format", "exists", "mimetype", "schema":
+			if !top {
+				return nil, errors.New("nested file constraint")
+			}
+		case "type", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "maxLength", "minLength", "pattern", "description", "title", "examples", "required", "minItems", "maxItems", "uniqueItems":
 		case "items":
-			sub, e := s.project(asObject(v), loc, depth+1)
+			sub, e := s.project(asObject(v), loc, depth+1, false)
 			if e != nil {
 				return nil, e
 			}
 			out[k] = sub
 		case "properties":
 			props := object{}
+			seen := map[string]bool{}
 			for field, raw := range asObject(v) {
-				sub, e := s.project(asObject(raw), loc, depth+1)
-				if e != nil {
+				if e := checkKey(seen, field); e != nil {
 					return nil, e
+				}
+				sub, e := s.project(asObject(raw), loc, depth+1, false)
+				if e != nil {
+					return nil, fmt.Errorf("%s: %w", field, e)
 				}
 				props[field] = sub
 			}
@@ -272,7 +351,10 @@ func (s *schemas) project(node object, loc string, depth int) (object, error) {
 				return nil, errors.New("open nested parameters unsupported")
 			}
 		default:
-			return nil, fmt.Errorf("unsupported projected assertion %s", k)
+			if !annotation(k, v) {
+				return nil, fmt.Errorf("unsupported projected assertion %s", k)
+			}
+			delete(out, k)
 		}
 	}
 	if slices.Contains(types, any("object")) {
@@ -281,7 +363,7 @@ func (s *schemas) project(node object, loc string, depth int) (object, error) {
 	return out, nil
 }
 func claim(seen map[string]bool, f fields, k string) error {
-	normalized := strings.ToLower(strings.ReplaceAll(k, "_", ""))
+	normalized := spelling(k)
 	if _, ok := f.props[k]; !ok || seen[normalized] || reserved(k) {
 		return fmt.Errorf("UPSTREAM_PARAMETER_CONFLICT: %s", k)
 	}
@@ -296,7 +378,7 @@ func propertyValue(p object, v any) error {
 	return validate(s, v)
 }
 func (a *AST) compileInputs(r *resources) error {
-	s := schemas{r: r, docs: map[string]object{}, compiler: js.NewCompiler()}
+	s := schemas{r: r, ids: map[string]string{}, docs: map[string]object{}, compiler: js.NewCompiler()}
 	s.compiler.UseLoader(&s)
 	d := a.decl
 	var raw object
@@ -305,7 +387,7 @@ func (a *AST) compileInputs(r *resources) error {
 	if e != nil {
 		return e
 	}
-	paramKeys := make(map[string]bool)
+	paramKeys := map[string]bool{"input": true, "outdir": true}
 	for _, section := range d.Schema.Sections {
 		for _, k := range section.Expose {
 			paramKeys[k] = true
@@ -323,6 +405,7 @@ func (a *AST) compileInputs(r *resources) error {
 	if e != nil {
 		return e
 	}
+
 	seen := map[string]bool{}
 	cfg := object{}
 	required := []string{}
@@ -349,6 +432,9 @@ func (a *AST) compileInputs(r *resources) error {
 			p := maps.Clone(asObject(f.props[k]))
 			if v, ok := section.Overrides[k]; ok {
 				o := asObject(v)
+				if e = checkKeys(o["enum"]); e != nil {
+					return e
+				}
 				if len(o) == 0 {
 					return errors.New("invalid override")
 				}
@@ -391,36 +477,13 @@ func (a *AST) compileInputs(r *resources) error {
 	if e != nil {
 		return e
 	}
-	loc := prefix + sheet.Schema
-	if raw["type"] == "array" {
-		raw = asObject(raw["items"])
+	if e = a.compileFiles(f, s.ids[prefix+sheet.Schema]); e != nil {
+		return e
 	}
-	columns := make(map[string]bool, len(sheet.Columns))
-	for _, k := range sheet.Columns {
-		columns[k] = true
-	}
-	rows, e := s.fields(raw, loc, 0, columns)
+	samples, e := a.compileColumns(&s, raw)
 	if e != nil {
 		return e
 	}
-	props := object{}
-	req := []string{}
-	for _, k := range sheet.Columns {
-		p, ok := rows.props[k]
-		if !ok {
-			return fmt.Errorf("unknown sample column %s", k)
-		}
-		if !slices.Contains([]any{"string", "integer", "number"}, asObject(p)["type"]) {
-			return errors.New("invalid column type")
-		}
-		if slices.Contains(rows.required, k) {
-			req = append(req, k)
-		} else if k == "fastq_2" {
-			p = object{"anyOf": []any{p, object{"const": ""}}}
-		}
-		props[k] = p
-	}
-	samples := object{"type": "array", "minItems": 1, "items": closed(props, req)}
 	proj := closed(object{"config": closed(cfg, required), "samples": samples, "options": closed(object{}, nil)}, []string{"config", "samples", "options"})
 	proj["$schema"] = draft
 	canonicalSchema, e := canonical(proj)

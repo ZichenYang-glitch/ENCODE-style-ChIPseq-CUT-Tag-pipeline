@@ -130,7 +130,16 @@ func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v run.Snapsh
 		if !bytes.Equal(projected, data) {
 			return run.ErrStale
 		}
-		payload, e := json.Marshal(map[string]any{"schema_version": 1, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "source_draft_sha256": d.PayloadSha256, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)})
+		envelope := map[string]any{"schema_version": 1, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "source_draft_sha256": d.PayloadSha256, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)}
+		if v.Admission != "" {
+			if !validDigest(v.Admission) || shape["sample_rows"] == nil {
+				return run.ErrStale
+			}
+			envelope["schema_version"] = 2
+			envelope["admission_sha256"] = v.Admission
+			envelope["bindings"] = shape["bindings"]
+		}
+		payload, e := json.Marshal(envelope)
 		if e != nil {
 			return e
 		}

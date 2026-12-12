@@ -1,16 +1,17 @@
 package pack
 
 import (
+	"compress/gzip"
 	"crypto/md5" // Legacy source checksums are evidence alongside the mandatory SHA-256.
 	"crypto/sha256"
 	"encoding/hex"
-
 	"errors"
 	"fmt"
 	"io"
-	"maps"
+	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
@@ -43,6 +44,7 @@ type Row struct {
 	Role       *string `json:"role"`
 	Control    *string `json:"control_sample_id"`
 	Experiment *string `json:"experiment_id"`
+	Reference  *string `json:"reference_id,omitempty"`
 	Biological *int    `json:"biological_replicate"`
 	Technical  *int    `json:"technical_replicate"`
 	R1         *string `json:"r1_binding_id"`
@@ -125,22 +127,49 @@ type AdmittedFile struct {
 }
 type identity struct{ dev, ino uint64 }
 
-func verifyFile(f AdmittedFile, checksum Checksum) (identity, error) {
+func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string) (identity, string, error) {
 	var key identity
 	if f.Root == nil || !ReferencePath(f.Path) || !hash.MatchString(f.SHA256) {
-		return key, errors.New("invalid file admission")
+		return key, "", errors.New("invalid file admission")
 	}
 	fd, e := f.Root.Read(f.Path)
 	if e != nil {
-		return key, errors.New("input unavailable")
+		return key, "", errors.New("input unavailable")
 	}
 	defer func() { _ = fd.Close() }()
 	st, e := fd.Stat()
 	if e != nil || st.Size() != f.Size {
-		return key, errors.New("input size mismatch")
+		return key, "", errors.New("input size mismatch")
 	}
 	stat := st.Sys().(*syscall.Stat_t)
 	key = identity{uint64(stat.Dev), stat.Ino}
+	// Registration checked all bytes on this read-only volume. Reopening
+	// must still identify the same inode, times, size and admitted digest.
+	stamp := fileStamp(st)
+	if registered != "" {
+		if registered != stamp+":"+f.SHA256 {
+			return key, "", errClosure
+		}
+		return key, stamp, nil
+	}
+	if plain {
+		var reader io.Reader = fd
+		if strings.HasSuffix(f.Path, ".gz") {
+			gz, err := gzip.NewReader(fd)
+			if err != nil {
+				return key, "", errors.New("invalid compressed reference")
+			}
+			defer func() { _ = gz.Close() }()
+			reader = gz
+		}
+		head, err := io.ReadAll(io.LimitReader(reader, 512))
+		if err != nil || len(head) == 0 || !strings.HasPrefix(http.DetectContentType(head), "text/plain") {
+			return key, "", errors.New("invalid reference MIME")
+		}
+		if _, err = fd.Seek(0, io.SeekStart); err != nil {
+			return key, "", err
+		}
+	}
 	h := sha256.New()
 	w := io.Writer(h)
 	var sourceMD5 = md5.New()
@@ -150,7 +179,7 @@ func verifyFile(f AdmittedFile, checksum Checksum) (identity, error) {
 	n, e := io.Copy(w, io.LimitReader(fd, f.Size+1))
 	sha := hex.EncodeToString(h.Sum(nil))
 	if e != nil || n != f.Size || sha != f.SHA256 {
-		return key, errors.New("input digest mismatch")
+		return key, "", errors.New("input digest mismatch")
 	}
 	if checksum.Status != "unavailable" {
 		src := sha
@@ -158,10 +187,14 @@ func verifyFile(f AdmittedFile, checksum Checksum) (identity, error) {
 			src = hex.EncodeToString(sourceMD5.Sum(nil))
 		}
 		if src != checksum.Digest {
-			return key, errors.New("source checksum mismatch")
+			return key, "", errors.New("source checksum mismatch")
 		}
 	}
-	return key, nil
+	after, e := fd.Stat()
+	if e != nil || fileStamp(after) != fileStamp(st) {
+		return key, "", errors.New("file changed during admission")
+	}
+	return key, fileStamp(st), nil
 }
 func str(p *string) string {
 	if p == nil {
@@ -192,6 +225,14 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 	owners := map[string]Row{}
 	files := map[identity]string{}
 	for _, row := range d.Rows {
+		if (row.Reference != nil) != (a.cells["reference_id"] != nil) {
+			return errors.New("reference column mismatch")
+		}
+		for field := range row.Fields {
+			if a.cells[field] == nil || field == "sample" || slices.Contains(intakeKeys, field) {
+				return errors.New("invalid intake extension")
+			}
+		}
 		sample := str(row.Sample)
 		if !a.validSample(sample) || row.Library == nil || row.Lane == nil || row.Assay == nil || row.Layout == nil || row.R1 == nil || (*row.Layout == "PE") != (row.R2 != nil) {
 			return fmt.Errorf("incomplete sample at %s", row.ID)
@@ -202,7 +243,7 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 		}
 		lanes[lane] = true
 		if prev, ok := owners[sample]; ok {
-			if str(prev.Layout) != str(row.Layout) || str(prev.Assay) != str(row.Assay) || str(prev.Role) != str(row.Role) || str(prev.Control) != str(row.Control) || str(prev.Experiment) != str(row.Experiment) || !reflect.DeepEqual(prev.Biological, row.Biological) || !reflect.DeepEqual(prev.Fields["strandedness"], row.Fields["strandedness"]) {
+			if str(prev.Reference) != str(row.Reference) || str(prev.Layout) != str(row.Layout) || str(prev.Assay) != str(row.Assay) || str(prev.Role) != str(row.Role) || str(prev.Control) != str(row.Control) || str(prev.Experiment) != str(row.Experiment) || !reflect.DeepEqual(prev.Biological, row.Biological) || !reflect.DeepEqual(prev.Fields["strandedness"], row.Fields["strandedness"]) {
 				return errors.New("sample identity conflict")
 			}
 		}
@@ -216,7 +257,7 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 			if !ok || binding.Kind != "local" || f.Path != *binding.Path || f.RootID != *binding.Root || f.SHA256 != *binding.SHA || f.Size != *binding.Size {
 				return errors.New("unconfirmed read binding")
 			}
-			key, e := verifyFile(f, binding.Checksum)
+			key, _, e := verifyFile(f, binding.Checksum, false, "")
 			if e != nil {
 				return e
 			}
@@ -229,57 +270,12 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 	for sample, row := range owners {
 		if row.Control != nil {
 			ctrl, ok := owners[*row.Control]
-			if !ok || sample == *row.Control || str(ctrl.Role) != "control" || str(row.Role) != "treatment" || row.Experiment == nil || str(ctrl.Experiment) != *row.Experiment {
+			if !ok || sample == *row.Control || str(ctrl.Role) != "control" || str(row.Role) != "treatment" || row.Experiment == nil || str(ctrl.Experiment) != *row.Experiment || str(ctrl.Reference) != str(row.Reference) || str(ctrl.Layout) != str(row.Layout) {
 				return errors.New("invalid control relationship")
 			}
 		}
 	}
 	return nil
-}
-
-type ReferenceMember struct {
-	Slot string `json:"slot"`
-	Path string `json:"relative_path"`
-	Size int64  `json:"size_bytes"`
-	SHA  string `json:"sha256"`
-}
-type Reference struct {
-	Name, Version, Assembly, Contract string
-	ClosureSHA256                     string `json:"closure_sha256"`
-	Members                           []ReferenceMember
-}
-
-func (a *AST) BindReference(root *safefs.Root, ref *Reference) (map[string]string, error) {
-	contract := a.decl.Reference
-	if contract == nil && ref == nil {
-		return nil, nil
-	}
-	if contract == nil || ref == nil || root == nil || root.Role() != safefs.Reference || contract.Contract != ref.Contract || ref.Assembly == "" || ref.Version == "" || !ident.MatchString(ref.Name) {
-		return nil, errors.New("reference declaration mismatch")
-	}
-	slots := map[string]string{}
-	seen := map[identity]bool{}
-	var members []object
-	for _, m := range ref.Members {
-		if !ident.MatchString(m.Slot) || slots[m.Slot] != "" {
-			return nil, errors.New("invalid reference slot")
-		}
-		id, e := verifyFile(AdmittedFile{Root: root, Path: m.Path, Size: m.Size, SHA256: m.SHA}, Checksum{Status: "unavailable"})
-		if e != nil {
-			return nil, e
-		}
-		if seen[id] {
-			return nil, errors.New("aliased reference members")
-		}
-		seen[id] = true
-		slots[m.Slot] = m.Path
-		members = append(members, object{"slot": m.Slot, "relative_path": m.Path, "size_bytes": m.Size, "sha256": m.SHA})
-	}
-	b, e := canonical(members)
-	if e != nil || Digest(b) != ref.ClosureSHA256 || !slices.Equal(slices.Sorted(maps.Keys(slots)), slices.Sorted(maps.Keys(contract.Bind))) {
-		return nil, errors.New("reference closure mismatch")
-	}
-	return slots, nil
 }
 
 type HandoffPack struct {

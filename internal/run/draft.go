@@ -16,7 +16,7 @@ type DraftInput struct {
 
 type SnapshotRequest struct {
 	DraftInput
-	DraftID, DraftDigest string
+	DraftID, DraftDigest, Admission string
 }
 
 type CreateRequest struct{ Key, SnapshotID, Workflow, Contract, Digest string }

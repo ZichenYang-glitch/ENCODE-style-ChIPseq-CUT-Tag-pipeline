@@ -40,6 +40,7 @@ var workbench embed.FS
 
 type deployment struct {
 	Reference                                                                *pack.Reference
+	References                                                               []*pack.Reference
 	ScanRoots                                                                map[string]string
 	PlanFiles                                                                pack.PlanFiles
 	Outputs                                                                  []runner.TraceOutput
@@ -115,18 +116,20 @@ func serve(args []string) error {
 	}
 	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
 	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt}, Workflow: ast, Local: driver, Hooks: d.Hooks, PlanFiles: d.PlanFiles, Outputs: d.Outputs}
-	c.Reference = d.Reference
-	c.ReferenceSlots, e = ast.BindReference(roots[safefs.Reference], d.Reference)
+	c.InputSources, e = ast.Register(roots[safefs.Reference], d.Reference, d.References)
 	if e != nil {
 		return e
 	}
+	registered := d.References
 	if d.Reference != nil {
-		if e = db.InstallReference(ctx, d.Reference.Name, d.Reference.Version, d.Reference.ClosureSHA256); e != nil {
+		registered = []*pack.Reference{d.Reference}
+	}
+	for _, ref := range registered {
+		if e = db.InstallReference(ctx, ref.Name, ref.Version, ref.ClosureSHA256); e != nil {
 			return e
 		}
 	}
 	c.Environment = environment(ctx, driver.Site, ast, d.Hooks)
-	worker.Reference, worker.ReferenceSlots = d.Reference, c.ReferenceSlots
 	interrupted, e := db.InterruptedPlans(ctx)
 	if e != nil {
 		return e
@@ -153,6 +156,7 @@ func serve(args []string) error {
 		scanner.Roots[id] = root
 	}
 	c.Scanner = scanner
+	worker.Sources = c.InputSources
 	c.Bundle = func(id string) (*bundle.Store, error) { return bundle.New(driver.DB, roots[safefs.Bundle], id) }
 	trackCache := &track.Cache{}
 	c.Tracks = func(id string) (*track.Server, error) {

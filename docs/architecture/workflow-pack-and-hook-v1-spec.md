@@ -62,6 +62,7 @@ engine:
     expose_columns: [sample, fastq_1, fastq_2, strandedness]
     path_columns: [fastq_1, fastq_2]
     column_map: {sample_id: sample}
+    internal_columns: [library_id, lane_id, layout, reference_id]
 schema:
   upstream_params: upstream/nextflow_schema.json
   sections:
@@ -106,6 +107,14 @@ hooks: {}
 对 nf-core 的 `fa_icon, help_text, hidden, errorMessage, meta` 和分组 `default` 逐项允许已知的注解语义，投影或去掉展示信息。`format, exists, mimetype` 若约束输入，须由原生验证或受控文件准入等价执行。未知断言、开放嵌套透传或无法等价投影的组合仍阻断编译。
 
 输出供签入的 `workbench.schema.json` 是单个 Draft 2020-12 schema，顶层必有 `config, samples, options` 三属性，config/options 和样本行封闭。样本列支持 string、integer、number，枚举/界限随列保留；SE 的 `fastq_2: ""` 在工作台往返保留，CSV 渲染为空单元，原生 schema 对未提供的可选 R2 按缺省列校验。配置分组/显示条件为 UI 注解，加载已有草稿不得删除隐藏值。固定生成器版本、按 RFC 8785 的对象键序、缩进（2 空格）、UTF-8/LF 和一个末尾 LF，数组保序。`contract_sha256` 是输出文件原字节 SHA-256（小写 hex，独立写入 Pack 锁，避免自引用）；锁另绑定 Pack 声明、词典、hook、两份原生 schema 及其引用的身份。编译器以临时文件完成整组输出后再安装；语法或契约失败须非零退出，旧锁与 schema 仍可用。两次编译须字节相等，上游升级重编后通过 `git diff` 审查，启动时核锁，漂移拒载。
+
+**S1c 输入确认。** `expose_columns` 和 `path_columns` 写原生名，表单、扫描、CLI 和快照使用规范名。未映射的列同名。更名仅从规范身份列或读端列映射到原生列，普通扩展列同名。每份表的读端来自同一受控根，避免不同根下同名相对路径产生歧义。内部列可省略映射或显式映射到 null，限 Intake 身份字段及 `reference_id`，不得同时映射为原生列。读端列只绑定到 `fastq_1` 和可选的 `fastq_2`，不依赖声明次序。填写元数据保留配对，禁止把已确认的文件凭证移给另一行或读端。可选空字符串在编辑中保留，校验原生行时按未提供处理，仍写空单元。新登记的受控输入在具名输出模式下按显示名投影，替换样本和对照 token 后核原生约束。未登记受控输入的旧 Pack 保留原有输入投影，切换输出模式不会改变输入契约摘要。
+
+`file-path`、`directory-path`、`path` 和 `exists` 只可用于受控位置。参考的 `text/plain` 检测前 512 字节的 MIME（gzip 先解压取样），平台的 `text/csv` 要求实际生成并验证 CSV。原生 `input` 的 `schema` 指声明绑定的本地样本契约，禁止外部读取。校验阶段用平台拥有的相对文件名对必填 `input`、`outdir` 做原生检查。它们只用于确认，执行计划必须另行提供完整真实参数。不能表示的多参考计划也在预检拒绝。
+
+部署用单个 `Reference` 或逐行选择的 `References` 数组，二者互斥。版本 ID 在登记集合内唯一。复合登记增加 `slots` 对象，以槽名为键，值为 `{kind,relative_path}`。成员按槽名和相对路径升序排列，目录精确覆盖所有普通文件，前缀取同一前缀下 1–4、rev.1–2 六件同族 bt2 或 bt2l。旧登记无 `slots` 时每槽只允许一个文件。快照按样本首次使用顺序收录所选版本和完整成员，行内 ID 仍保留。实验和对照不得错绑参考。
+
+工作台和 `validate --issue-snapshot` 共用确认。受控输入的私有快照 v2 另存读端凭证及绑定、确认摘要，摘要覆盖 Pack 锁、原生表字节摘要和参考成员文件身份，快照摘要覆盖整份记录。草稿保存与重读保留纳秒时间和 inode 精度。预检及预约前从快照重新打开文件，核对成员清单、文件身份和渲染结果。读端重算 SHA-256。只读参考在每次登记时全量核摘要，之后重开文件比对设备、inode、大小、mtime、ctime 和已登记摘要。旧版快照缺少受控绑定时须重新确认，公开结果词典版本不变。离线 `pack conformance --inputs-only` 以夹具目录为授权根，正例可用 `samplesheet_sha256` 核对两次渲染。
 
 **声明的上限。** 禁止通用条件或循环 DSL、表达式求值、模板、任意命令和递归脚本。新增科学语义须先修订并复审词典。仅标准路线可使用 `when_config: {with_umi: false}` 这类非空平铺映射。每项只能将已暴露或锁定的标量键与同类型常量比较，全部相等才适用。以确认后的有效配置判定，缺值或类型不明拒绝。禁止 `when`、`all/any/not`、派生组学谓词、`inject_genome_resources` 和 `{analysis_root}`。同一路径的规则须在编译时能证明互斥，例如某一共同键取不同常量，否则合并角色或收窄路径。ENCODE 仅声明互不重叠的静态 glob 和 `optional/many`，由 `extract` 根据已冻结的路线与原生清单检查条件必需件。
 

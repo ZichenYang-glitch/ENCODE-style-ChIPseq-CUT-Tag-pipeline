@@ -72,12 +72,14 @@ type fixtureOutput struct {
 	Golden     string `json:"golden"`
 }
 type fixtureCase struct {
-	ID           string          `json:"case_id"`
-	Inputs       any             `json:"inputs"`
-	Reference    *pack.Reference `json:"reference"`
-	PlanFiles    pack.PlanFiles  `json:"plan_files"`
-	Expected     string          `json:"expected"`
-	ExpectedCode string          `json:"issue_code"`
+	ID           string            `json:"case_id"`
+	Inputs       any               `json:"inputs"`
+	Reference    *pack.Reference   `json:"reference"`
+	References   []*pack.Reference `json:"references"`
+	SheetSHA     string            `json:"samplesheet_sha256"`
+	PlanFiles    pack.PlanFiles    `json:"plan_files"`
+	Expected     string            `json:"expected"`
+	ExpectedCode string            `json:"issue_code"`
 	Engine       *struct {
 		fixtureOutput
 		Outputs []fixtureOutput `json:"outputs"`
@@ -215,14 +217,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	if !slices.Contains([]string{"pass", "schema-reject", "hook-reject"}, c.Expected) {
 		return errors.New("invalid expected outcome")
 	}
-	slots, e := a.BindReference(fr, c.Reference)
-	if e != nil {
-		return e
-	}
-	sheet, e := a.SampleSheet(c.Inputs)
-	if e == nil {
-		_, e = a.Parameters(c.Inputs, slots, nil)
-	}
+	confirmed, e := a.AdmitFixture(fr, c.Reference, c.References, c.Inputs)
 	if c.Expected == "schema-reject" {
 		if e == nil {
 			return errors.New("invalid inputs accepted")
@@ -231,6 +226,11 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	}
 	if e != nil {
 		return e
+	}
+	sheet, slots := confirmed.Sheet, confirmed.Slots
+	again, e := a.SampleSheet(confirmed.Inputs)
+	if e != nil || !bytes.Equal(sheet, again) || c.SheetSHA != "" && c.SheetSHA != pack.Digest(sheet) {
+		return errors.New("sample sheet differs")
 	}
 	dir, e := os.MkdirTemp("", "conformance-")
 	if e != nil {
@@ -242,7 +242,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		return e
 	}
 	defer func() { _ = work.Close() }()
-	call := hook.Call{Inputs: c.Inputs, Reference: slots, PlanFiles: c.PlanFiles, Argv: []string{"python3", a.Entrypoint()}, Root: work}
+	call := hook.Call{Inputs: confirmed.Inputs, Reference: slots, PlanFiles: c.PlanFiles, Argv: []string{"python3", a.Entrypoint()}, Root: work}
 	ctx := context.Background()
 	for _, v := range []string{"validate", "plan"} {
 		if _, _, ok := a.Hook(v); !ok {

@@ -13,4 +13,6 @@ export interface ValidationResponseV1 {
   snapshot_id: string | null;
   /** @nullable */
   snapshot_sha256: string | null;
+  /** @pattern ^[a-f0-9]{64}$ */
+  samplesheet_sha256?: string;
 }

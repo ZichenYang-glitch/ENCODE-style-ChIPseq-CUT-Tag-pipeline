@@ -199,7 +199,7 @@ PairingProposal = {
 
 `proposal_digest` 是上述完整对象（不含 detached digest 自身）的 RFC 8785 canonical JSON 原字节 SHA-256，数组保持服务端生成顺序。`PairingProposal` 自身的主键仍名 `proposal_id`；`IntakeCommand`、`AgentIntakeCommand` 和 `pairing_confirmation` 对它的引用统一命名为 `pairing_proposal_id`，而 `IntakePatchV1.proposal_id` 只标识 Agent Patch，两者不得互相赋值。服务端 `proposal_id` 为不透明 ID，与扫描快照、proposal 密封字节一起保存在有界短期服务端状态，不信任浏览器回传科学内容。PUT 收到 `apply_pairing` 时，服务端按当前主体、draft、scan、pairing_proposal_id 查找密封记录，核对 base revision、contract、TTL，并从密封字节重算 digest；随后按当前准入根、opaque `file_ref`、regular file 与 stat 身份重验，存在阻断 issue 即拒绝。只有全部通过才原子应用**服务端 entries** 并写入 `pairing_confirmation`。未知/伪造 ID、digest、跨 Draft/Scan 重放、过期或文件漂移均失败关闭，客户端 digest 不是事实源。
 
-排序、筛选和虚拟化不改变 `row_id`。身份单元格变化令 `pairing_confirmation` 失效。保存使用 500–800 ms debounce、`base_revision + contract_sha256` 条件 PUT；409 冻结自动保存/提交，不得 last-write-wins。“另存副本”明确指**导出本地 JSON/YAML 备份文件**，不创建第二份服务端草稿、不增加 API；随后加载服务端最新稿并人工重放所需编辑，导入时重新校验 file_ref。标签页休眠、断网和 visibility change 后先重查 revision。
+排序、筛选和虚拟化不改变 `row_id`。更改已确定的行、样本、文库、lane、layout 或读端身份令 `pairing_confirmation` 失效。首次补齐空的元数据保留原配对，任何已确认的读端不得换行或换端。保存使用 500–800 ms debounce、`base_revision + contract_sha256` 条件 PUT；409 冻结自动保存/提交，不得 last-write-wins。“另存副本”明确指**导出本地 JSON/YAML 备份文件**，不创建第二份服务端草稿、不增加 API；随后加载服务端最新稿并人工重放所需编辑，导入时重新校验 file_ref。标签页休眠、断网和 visibility change 后先重查 revision。
 
 ### 3.5 IntakePatchV1 隔离池
 
@@ -297,7 +297,7 @@ Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexa
 
 保留路径可按新控制面重实现 DTO，但不得在 UI 中恢复 Project/Catalog/Experiment 字段。旧 `agent/*`、`projects*`、`artifact-publications*`、`catalog/*` 和 result-context 路径全部移除。
 
-**`validateWorkflow` 的两种显式模式。** `ValidationRequestV1` 在既有 `{config,options,samples}` 上增加 `mode:"shadow"|"issue_snapshot"` 及 `draft_id/base_revision/contract_sha256`。`mode` 为**显式必填**；缺失、null 或未知值必须在权限判定、Hook 调用和科学校验前以 400/422 失败关闭，服务端不得默认 `issue_snapshot`，也不得根据 Token scope 推断模式。CLI 的“默认 shadow”仅指客户端显式发送 `mode:"shadow"`。`shadow` 只做无副作用校验，Bearer 只需 `read`，响应 `snapshot_id=null,snapshot_sha256=null`，不得增加 `input_snapshots` 行或改草稿；MCP `validate_inputs` 固定使用此模式。`issue_snapshot` 需要浏览器写权限或 Bearer `draft`，在同一事务重查当前 Draft revision/contract，成功才签发快照。S2 `input_snapshots.canonical_payload` 的版本化信封必须包含并绑定 `source_draft_id/source_draft_revision/contract_sha256`，无需新增表或列。两种模式都返回相同 `valid/issues[]` 科学结果，只有签发模式的快照字段非空。
+**`validateWorkflow` 的两种显式模式。** `ValidationRequestV1` 在既有 `{config,options,samples}` 上增加 `mode:"shadow"|"issue_snapshot"` 及 `draft_id/base_revision/contract_sha256`。`mode` 为**显式必填**；缺失、null 或未知值必须在权限判定、Hook 调用和科学校验前以 400/422 失败关闭，服务端不得默认 `issue_snapshot`，也不得根据 Token scope 推断模式。CLI 的“默认 shadow”仅指客户端显式发送 `mode:"shadow"`。`shadow` 只做无副作用校验，Bearer 只需 `read`，响应 `snapshot_id=null,snapshot_sha256=null`，不得增加 `input_snapshots` 行或改草稿；MCP `validate_inputs` 固定使用此模式。`issue_snapshot` 需要浏览器写权限或 Bearer `draft`，在同一事务重查当前 Draft revision/contract，成功才签发快照。S2 `input_snapshots.canonical_payload` 的版本化信封必须包含并绑定 `source_draft_id/source_draft_revision/contract_sha256`，无需新增表或列。两种模式都返回相同 `valid/issues[]` 科学结果，只有签发模式的快照字段非空。受控样本输入校验成功时，两种模式均附 `samplesheet_sha256`，值为按 Pack 原生列序输出的 UTF-8 样本表原字节摘要。该字段不公开原生路径。
 
 `createRun` 消费快照时在**同一写事务**重读快照和当前 Draft；对尚未创建 Run 的新请求，只有 `source_draft_id/source_draft_revision/contract_sha256` 与当前草稿一致、快照未过期且 ACL/参数防火墙通过才可创建。任一项失配返回 `409 SNAPSHOT_STALE`，Run 和 Attempt 增量均为零。已消费快照的同 create_key/同快照幂等重放只返回原 Run，即使草稿后来前进也不创建第二个 Run；草稿在 Run 创建后继续修订不影响已锁定的 Run。既有 `create_key` 仍提供同请求幂等；Agent 采纳或人工编辑使 revision 前进后，旧 snapshot 不能用新 create_key 绕过新鲜度检查。
 

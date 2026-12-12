@@ -15,6 +15,10 @@ type PlanFiles struct {
 	SampleSheet string `json:"samplesheet"`
 }
 
+// NeedsNativePlan distinguishes confirmation-only validation paths from
+// engine inputs that the current site can actually materialize.
+func (a *AST) NeedsNativePlan() bool { return len(a.preview) > 0 }
+
 // RenderPlan supplies the declared engine inputs when a Pack has no plan hook.
 func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]string, engine map[string]any) (map[string][]byte, []string, error) {
 	files := map[string][]byte{}
@@ -44,6 +48,9 @@ func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]
 	params, err := a.Parameters(inputs, reference, engine)
 	if err != nil {
 		return err
+	}
+	if input, ok := engine["input"]; ok && (layout.SampleSheet == "" || input != layout.SampleSheet) || len(a.decl.Engine.Sheet.Paths) > 0 && layout.SampleSheet == "" {
+		return errors.New("unbound engine sample sheet")
 	}
 	names := map[string]bool{}
 	for _, name := range []string{layout.Parameters, layout.SampleSheet} {

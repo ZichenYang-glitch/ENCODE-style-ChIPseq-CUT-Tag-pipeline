@@ -9,7 +9,6 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
 	"maps"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,30 +127,28 @@ func (s *server) inputs(d draft) (object, error) {
 func issue(code, path string) object {
 	return object{"code": code, "message": code, "severity": "error", "path": path}
 }
-func (s *server) check(ctx context.Context, inputs object) ([]object, error) {
-	if _, e := s.Workflow.Parameters(inputs, s.ReferenceSlots, nil); e != nil {
-		return []object{issue("INVALID_INPUTS", "inputs")}, nil
-	}
-	if _, e := s.Workflow.SampleSheet(inputs); e != nil {
-		return []object{issue("INVALID_SAMPLE", "samples")}, nil
+func (s *server) check(ctx context.Context, inputs object, bindings map[string]pack.ScanBinding) (pack.Confirmation, []object, error) {
+	c, e := s.Workflow.Admit(s.InputSources, inputs, bindings)
+	if e != nil {
+		return c, []object{issue("INVALID_INPUTS", "inputs")}, nil
 	}
 	if _, _, ok := s.Workflow.Hook("validate"); ok {
-		result, e := s.Hooks.Run(ctx, s.Workflow, hook.Call{Verb: "validate", Inputs: inputs, Reference: s.ReferenceSlots})
+		result, e := s.Hooks.Run(ctx, s.Workflow, hook.Call{Verb: "validate", Inputs: c.Inputs, Reference: c.Slots})
 		if e != nil {
 			if e.Error() != "HOOK_REJECTED" {
-				return nil, unavailable
+				return c, nil, unavailable
 			}
 			issues := []object{}
 			for _, v := range result.Issues {
 				issues = append(issues, issue(v.Code, v.Path))
 			}
 			if len(issues) == 0 {
-				return nil, unavailable
+				return c, nil, unavailable
 			}
-			return issues, nil
+			return c, issues, nil
 		}
 	}
-	return []object{}, nil
+	return c, []object{}, nil
 }
 func (s *server) match(d draft, m object) error {
 	if d.Contract != s.contract || m["contract_sha256"] != d.Contract {
@@ -182,11 +179,14 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 		}
 	}
 	inputs := object{"config": m["config"], "options": m["options"], "samples": m["samples"]}
-	issues, e := s.check(ctx, inputs)
+	confirmed, issues, e := s.check(ctx, inputs, d.bindings)
 	if e != nil {
 		return nil, e
 	}
 	res := object{"valid": len(issues) == 0, "issues": issues, "snapshot_id": nil, "snapshot_sha256": nil}
+	if confirmed.Digest != "" && len(issues) == 0 {
+		res["samplesheet_sha256"] = pack.Digest(confirmed.Sheet)
+	}
 	if m["mode"] == "shadow" || len(issues) > 0 {
 		return res, nil
 	}
@@ -201,17 +201,10 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 	if e != nil {
 		return nil, e
 	}
-	references := json.RawMessage("[]")
-	if s.Reference != nil {
-		if d.ReferenceID == nil || *d.ReferenceID != s.Reference.Version {
-			return nil, run.ErrStale
-		}
-		references, e = json.Marshal([]*pack.Reference{s.Reference})
-		if e != nil {
-			return nil, e
-		}
+	if s.Reference != nil && (d.ReferenceID == nil || *d.ReferenceID != s.Reference.Version) || s.Reference == nil && d.ReferenceID != nil {
+		return nil, run.ErrStale
 	}
-	snap, e := s.Store.IssueSnapshot(ctx, p, run.SnapshotRequest{DraftID: d.ID, DraftDigest: d.digest, DraftInput: run.DraftInput{Workflow: d.Pack, Contract: d.Contract, Revision: d.Revision, Payload: raw}}, references, time.Now().Add(15*time.Minute))
+	snap, e := s.Store.IssueSnapshot(ctx, p, run.SnapshotRequest{Admission: confirmed.Digest, DraftID: d.ID, DraftDigest: d.digest, DraftInput: run.DraftInput{Workflow: d.Pack, Contract: d.Contract, Revision: d.Revision, Payload: raw}}, confirmed.References, time.Now().Add(15*time.Minute))
 	if e != nil {
 		return nil, e
 	}
@@ -225,6 +218,23 @@ func cellValue(v any) (string, bool) {
 	s, ok := v.(string)
 	return s, ok && len(s) <= 4096 && !strings.ContainsAny(s, "/\\\x00\r\n")
 }
+
+// A metadata edit may complete a scan row. File handles and previously
+// assigned sample/lane identities remain attached to the original row ID.
+func samePairing(before, after []row) bool {
+	for i, r := range before {
+		if i >= len(after) || r.ID != after[i].ID {
+			return false
+		}
+		for _, k := range []string{"sample", "sample_id", "library_id", "lane_id", "layout", "fastq_1", "fastq_2"} {
+			if (r.Cells[k] != "" || k == "fastq_1" || k == "fastq_2") && r.Cells[k] != after[i].Cells[k] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer bool) (any, error) {
 	d, e := s.draft(ctx, p, run.Draft)
 	if e != nil {
@@ -277,7 +287,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		if e = appendRows(&d, rows); e != nil {
 			return nil, e
 		}
-		if !reflect.DeepEqual(oldRows, d.Rows) {
+		if !samePairing(oldRows, d.Rows) {
 			d.Pairing = nil
 		}
 	}
@@ -308,6 +318,9 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 				continue
 			}
 			if cmd["type"] == "apply_pairing" {
+				if d.Pairing == nil && len(d.bindings) > 0 {
+					return nil, invalid
+				}
 				if !exact(cmd, "type", "pairing_proposal_id", "proposal_digest") {
 					return nil, invalid
 				}
@@ -329,7 +342,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 				d.Pairing = object{"scan_id": pair.Scan, "pairing_proposal_id": id, "confirmed_at": time.Now().UTC(), "proposal_digest": sha}
 				continue
 			}
-			if cmd["type"] != "set_config" {
+			if cmd["type"] != "set_config" && (cmd["type"] != "set_cell" || slices.Contains(strings.Fields("sample sample_id library_id lane_id layout fastq_1 fastq_2"), str(cmd["column"]))) {
 				d.Pairing = nil
 			}
 			if e = apply(&d, cmd); e != nil {
@@ -341,12 +354,12 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	if e != nil {
 		return nil, e
 	}
-	if len(d.Rows) > 0 || patch || len(d.Config) > 0 || len(d.Options) > 0 {
-		issues, e := s.check(ctx, inputs)
+	if patch {
+		_, issues, e := s.check(ctx, inputs, d.bindings)
 		if e != nil {
 			return nil, e
 		}
-		if patch && len(issues) > 0 {
+		if len(issues) > 0 {
 			return nil, invalid
 		}
 	}
@@ -486,11 +499,17 @@ func (d *draft) project() {
 			values[k] = v
 		}
 		row := pack.Row{ID: r.ID, Fields: values}
-		for k, p := range map[string]**string{"sample": &row.Sample, "sample_id": &row.Sample, "library_id": &row.Library, "lane_id": &row.Lane, "assay": &row.Assay, "layout": &row.Layout, "role": &row.Role, "experiment_id": &row.Experiment, "control_sample_id": &row.Control, "fastq_1": &row.R1, "fastq_2": &row.R2} {
-			if v := r.Cells[k]; v != "" {
-				*p = &v
+		for k, p := range map[string]**int{"biological_replicate": &row.Biological, "technical_replicate": &row.Technical} {
+			if v, err := strconv.ParseFloat(r.Cells[k], 64); err == nil && v >= 0 && v <= 9007199254740991 && float64(int(v)) == v {
+				*p = new(int(v))
 				delete(values, k)
 			}
+		}
+		for k, p := range map[string]**string{"sample": &row.Sample, "sample_id": &row.Sample, "library_id": &row.Library, "lane_id": &row.Lane, "assay": &row.Assay, "layout": &row.Layout, "role": &row.Role, "experiment_id": &row.Experiment, "reference_id": &row.Reference, "control_sample_id": &row.Control, "fastq_1": &row.R1, "fastq_2": &row.R2} {
+			if v := r.Cells[k]; v != "" {
+				*p = &v
+			}
+			delete(values, k)
 		}
 		i.Rows = append(i.Rows, row)
 	}

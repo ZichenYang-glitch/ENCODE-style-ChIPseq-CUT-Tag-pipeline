@@ -1,0 +1,178 @@
+package pack
+
+import (
+	"errors"
+	"io"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+type ReferenceMember struct {
+	Slot string `json:"slot"`
+	Path string `json:"relative_path"`
+	Size int64  `json:"size_bytes"`
+	SHA  string `json:"sha256"`
+}
+type ReferenceSlot struct {
+	Kind string `json:"kind"`
+	Path string `json:"relative_path"`
+}
+type Reference struct {
+	Name, Version, Assembly, Contract string
+	ClosureSHA256                     string `json:"closure_sha256"`
+	Members                           []ReferenceMember
+	Slots                             map[string]ReferenceSlot `json:"slots,omitempty"`
+}
+
+var errClosure = errors.New("reference closure mismatch")
+
+func (a *AST) BindReference(root *safefs.Root, ref *Reference) (map[string]string, error) {
+	slots, _, err := a.bindReference(root, ref, nil)
+	return slots, err
+}
+
+func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []string) (map[string]string, []string, error) {
+	contract := a.decl.Reference
+	if contract == nil && ref == nil {
+		return nil, nil, nil
+	}
+	if contract == nil || ref == nil || root == nil || root.Role() != safefs.Reference || contract.Contract != ref.Contract || ref.Assembly == "" || !ident.MatchString(ref.Version) || !ident.MatchString(ref.Name) {
+		return nil, nil, errors.New("reference declaration mismatch")
+	}
+	members := ref.Members
+	b, e := canonical(members)
+	if e != nil || len(members) == 0 || Digest(b) != ref.ClosureSHA256 || registered != nil && len(registered) != len(members) {
+		return nil, nil, errClosure
+	}
+	specs := ref.Slots
+	if specs == nil {
+		// Legacy registries bind one regular file per slot in registry order.
+		specs = map[string]ReferenceSlot{}
+		for _, m := range members {
+			specs[m.Slot] = ReferenceSlot{"file", m.Path}
+		}
+		if len(specs) != len(members) {
+			return nil, nil, errClosure
+		}
+	}
+	if len(specs) != len(contract.Bind) {
+		return nil, nil, errClosure
+	}
+	slots := map[string]string{}
+	paths := map[string][]string{}
+	for i, m := range members {
+		if i > 0 && ref.Slots != nil {
+			prev := members[i-1]
+			if prev.Slot > m.Slot || prev.Slot == m.Slot && prev.Path >= m.Path {
+				return nil, nil, errClosure
+			}
+		}
+		if !ReferencePath(m.Path) || contract.Bind[m.Slot] == "" || m.Size < 0 || m.Size > 9007199254740991 {
+			return nil, nil, errClosure
+		}
+		paths[m.Slot] = append(paths[m.Slot], m.Path)
+	}
+	for name, spec := range specs {
+		f := a.formats[name]
+		if !ReferencePath(spec.Path) || len(paths[name]) == 0 || spelling(contract.Bind[name]) == "bowtie2index" && spec.Kind != "prefix" || f.kind == "file-path" && spec.Kind != "file" || f.kind == "directory-path" && spec.Kind != "directory" {
+			return nil, nil, errClosure
+		}
+		if err := spec.check(root, paths[name]); err != nil {
+			return nil, nil, err
+		}
+		slots[name] = spec.Path
+	}
+	var stamps []string
+	seen := map[identity]bool{}
+	for i, m := range members {
+		var prior string
+		if registered != nil {
+			prior = registered[i]
+		}
+		id, stamp, e := verifyFile(AdmittedFile{Root: root, Path: m.Path, Size: m.Size, SHA256: m.SHA}, Checksum{Status: "unavailable"}, a.formats[m.Slot].mime == "text/plain", prior)
+		if e != nil {
+			return nil, nil, e
+		}
+		if seen[id] {
+			return nil, nil, errors.New("aliased reference members")
+		}
+		seen[id] = true
+		stamps = append(stamps, stamp+":"+m.SHA)
+	}
+	return slots, stamps, nil
+}
+
+// Verify the actual namespace as well as every listed byte. Never follow
+// directory links, and retain only a bounded batch of directory entries.
+func (s ReferenceSlot) check(root *safefs.Root, declared []string) error {
+	if s.Kind == "file" {
+		if len(declared) != 1 || declared[0] != s.Path {
+			return errClosure
+		}
+		return nil
+	}
+	pending := []string{s.Path}
+	if s.Kind == "prefix" {
+		ext := path.Ext(declared[0])
+		if len(declared) != 6 || ext != ".bt2" && ext != ".bt2l" {
+			return errClosure
+		}
+		for i, suffix := range []string{".1", ".2", ".3", ".4", ".rev.1", ".rev.2"} {
+			if declared[i] != s.Path+suffix+ext {
+				return errClosure
+			}
+		}
+		pending[0] = path.Dir(s.Path)
+	} else if s.Kind != "directory" {
+		return errClosure
+	}
+	found := map[string]bool{}
+	for len(pending) > 0 {
+		dir := pending[0]
+		pending = pending[1:]
+		fd, e := root.Directory(dir)
+		if e != nil {
+			return errClosure
+		}
+		for {
+			entries, err := fd.ReadDir(128)
+			for _, entry := range entries {
+				name := path.Join(dir, entry.Name())
+				if s.Kind == "prefix" && (!strings.HasPrefix(name, s.Path+".") || path.Ext(name) != ".bt2" && path.Ext(name) != ".bt2l") {
+					continue
+				}
+				switch {
+				case !ReferencePath(name):
+					err = errClosure
+				case entry.IsDir() && s.Kind == "directory":
+					pending = append(pending, name)
+				case entry.Type().IsRegular():
+					found[name] = true
+				default:
+					err = errClosure
+				}
+				if len(found) > len(declared) || len(pending) > 16384 {
+					err = errClosure
+				}
+				if err != nil {
+					break
+				}
+			}
+			if err != nil {
+				_ = fd.Close()
+				if err != io.EOF {
+					return errClosure
+				}
+				break
+			}
+		}
+	}
+	if !slices.Equal(slices.Sorted(maps.Keys(found)), declared) {
+		return errClosure
+	}
+	return nil
+}

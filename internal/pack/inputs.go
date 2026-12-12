@@ -81,6 +81,8 @@ func (a *AST) SampleDocument(inputs any) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
+func paired(row object) bool { return row["fastq_2"] != nil && row["fastq_2"] != "" }
+
 func (a *AST) ValidateInputs(v any) error {
 	if e := validate(a.workbench, v); e != nil {
 		return e
@@ -90,15 +92,20 @@ func (a *AST) ValidateInputs(v any) error {
 	lanes := map[[3]string]bool{}
 	for _, raw := range asArray(asObject(v)["samples"]) {
 		row := asObject(raw)
-		if a.FileOutputs() {
+		if a.FileOutputs() || a.cells["sample"] != nil || a.cells["sample_id"] != nil {
 			if sampleOwner(row) == nil || row["sample"] != nil && row["sample_id"] != nil {
 				return errors.New("ambiguous sample column")
 			}
-			if v, exists := row["experiment_id"]; exists {
+		}
+		for _, key := range []string{"experiment_id", "reference_id", "library_id", "lane_id"} {
+			if v, exists := row[key]; exists {
 				if id, ok := v.(string); !ok || !ident.MatchString(id) {
-					return errors.New("invalid experiment identity")
+					return fmt.Errorf("invalid %s", key)
 				}
 			}
+		}
+		if role, ok := row["role"]; ok && role != "treatment" && role != "control" {
+			return errors.New("invalid role")
 		}
 		if owner := sampleOwner(row); owner != nil {
 			sample, ok := owner.(string)
@@ -113,6 +120,9 @@ func (a *AST) ValidateInputs(v any) error {
 			}
 			lanes[key] = true
 			if old, ok := owners[sample]; ok {
+				if paired(row) != paired(old) {
+					return errors.New("inconsistent read layout")
+				}
 				if lib == "" || lane == "" || old["library_id"] == nil || old["lane_id"] == nil || old["library_id"] == "" || old["lane_id"] == "" {
 					return errors.New("ambiguous sample identity")
 				}
@@ -134,10 +144,13 @@ func (a *AST) ValidateInputs(v any) error {
 			}
 			reads[p] = true
 		}
-		if layout := row["layout"]; layout == "PE" || layout == "SE" {
+		if layout, ok := row["layout"]; ok && layout != "PE" && layout != "SE" {
+			return errors.New("invalid layout")
+		}
+		if len(a.decl.Engine.Sheet.Paths) > 0 {
 			r1, _ := row["fastq_1"].(string)
 			r2, _ := row["fastq_2"].(string)
-			if r1 == "" || (layout == "PE") != (r2 != "") {
+			if r1 == "" || row["layout"] != nil && (row["layout"] == "PE") != (r2 != "") {
 				return errors.New("read layout mismatch")
 			}
 		}
@@ -145,7 +158,7 @@ func (a *AST) ValidateInputs(v any) error {
 	for sample, row := range owners {
 		if id, ok := row["control_sample_id"].(string); ok && id != "" {
 			other := owners[id]
-			if sample == id || row["role"] != "treatment" || other["role"] != "control" || row["experiment_id"] == nil || other["experiment_id"] != row["experiment_id"] {
+			if sample == id || row["role"] != "treatment" || other["role"] != "control" || row["experiment_id"] == nil || other["experiment_id"] != row["experiment_id"] || other["reference_id"] != row["reference_id"] || other["layout"] != row["layout"] || paired(other) != paired(row) {
 				return errors.New("invalid control relationship")
 			}
 		}

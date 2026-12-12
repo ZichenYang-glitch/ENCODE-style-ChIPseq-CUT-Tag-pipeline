@@ -22,17 +22,16 @@ type ExecutionStore interface {
 
 // Executor is polled by the single controller that owns the DB volume lock.
 type Executor struct {
-	planning       sync.Map // run IDs currently owned by a preflight or recovery pass
-	Reference      *pack.Reference
-	ReferenceSlots map[string]string
-	Service        Service
-	Store          ExecutionStore
-	Disk           Disk
-	Local          *runner.Local
-	Workflow       *pack.AST
-	Hooks          hook.Site
-	PlanFiles      pack.PlanFiles
-	Outputs        []runner.TraceOutput
+	planning  sync.Map // run IDs currently owned by a preflight or recovery pass
+	Sources   pack.InputSources
+	Service   Service
+	Store     ExecutionStore
+	Disk      Disk
+	Local     *runner.Local
+	Workflow  *pack.AST
+	Hooks     hook.Site
+	PlanFiles pack.PlanFiles
+	Outputs   []runner.TraceOutput
 }
 
 func (x *Executor) planCall() hook.Call {
@@ -43,7 +42,7 @@ func (x *Executor) planCall() hook.Call {
 			layout.Parameters = "plan/params.json"
 		}
 	}
-	return hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout, Reference: x.ReferenceSlots}
+	return hook.Call{Argv: []string{filepath.Base(site.Program), x.Workflow.Entrypoint()}, PlanFiles: layout}
 }
 
 func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
@@ -56,14 +55,7 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 		return ErrDenied
 	}
 	call := x.planCall()
-	_, e := x.Service.plan(ctx, x.Store, p, id, rev, x.Workflow, x.Hooks, call, func(plan Plan) error {
-		var refs []*pack.Reference
-		if e := json.Unmarshal(plan.References, &refs); e != nil {
-			return ErrStale
-		}
-		if x.Reference == nil && len(refs) != 0 || x.Reference != nil && (len(refs) != 1 || refs[0] == nil || refs[0].ClosureSHA256 != x.Reference.ClosureSHA256) {
-			return ErrStale
-		}
+	_, e := x.Service.plan(ctx, x.Store, p, id, rev, x.Workflow, x.Hooks, call, x.Sources, func(plan Plan) error {
 		dir := "locks/" + id
 		if e := x.Disk.Control.EnsureDir(dir); e != nil {
 			return e
@@ -104,7 +96,7 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 		return Intent{}, ErrConflict
 	}
 	snap, err := x.Store.SnapshotForRun(ctx, p, id)
-	if err != nil || !plan.matches(x.Workflow, snap, x.planCall()) {
+	if err != nil || !plan.matches(x.Workflow, snap, x.planCall(), x.Sources) {
 		return Intent{}, ErrStale
 	}
 	site := x.Local.Site
@@ -123,7 +115,7 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 func (x *Executor) envelope(plan Plan) (string, error) {
 	site := x.Local.Site
 	var data any = plan.Inputs
-	if x.Workflow.FileOutputs() {
+	if x.Workflow.FileOutputs() || x.Workflow.Controlled() {
 		data = plan
 	}
 	frozen, e := json.Marshal(data)
@@ -155,6 +147,9 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 	switch st.Attempt.Phase {
 	case "reserved":
 		plan, e := x.boundPlan(i)
+		if e == nil && x.Workflow.Controlled() && !plan.matches(x.Workflow, Snapshot{Digest: plan.Digest, Payload: plan.Bound}, x.planCall(), x.Sources) {
+			e = ErrStale
+		}
 		if e == nil {
 			e = x.Local.Materialize(i, plan.Inputs)
 		}

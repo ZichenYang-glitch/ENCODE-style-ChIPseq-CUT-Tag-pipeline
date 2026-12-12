@@ -23,10 +23,12 @@ import (
 )
 
 type ScanBinding struct {
-	SHA            string
-	Root, Path     string
-	Size, Modified int64
-	Device, Inode  uint64
+	Owner, Column string
+	SHA           string
+	Root, Path    string
+	Size          int64
+	Stamp         string
+	Modified      int64 `json:"-"`
 }
 type scanRecord struct {
 	user, draft, contract, root, prefix string
@@ -65,12 +67,17 @@ func (s *Scanner) stat(root, name string) (ScanBinding, error) {
 	if e != nil {
 		return ScanBinding{}, e
 	}
+	return ScanBinding{Root: root, Path: name, Size: info.Size(), Stamp: fileStamp(info), Modified: info.ModTime().UnixNano()}, nil
+}
+func fileStamp(info fs.FileInfo) string {
 	st := info.Sys().(*syscall.Stat_t)
-	return ScanBinding{"", root, name, info.Size(), info.ModTime().UnixNano(), uint64(st.Dev), st.Ino}, nil
+	// JCS numbers cannot represent nanoseconds or all inode numbers exactly.
+	return fmt.Sprintf("%d:%d:%d:%d:%d", st.Dev, st.Ino, info.ModTime().UnixNano(), st.Ctim.Sec, st.Ctim.Nsec)
 }
 func (s *Scanner) Check(b ScanBinding) error {
 	got, e := s.stat(b.Root, b.Path)
-	b.SHA = ""
+	b.SHA, b.Owner, b.Column = "", "", ""
+	got.Modified, b.Modified = 0, 0
 	if e != nil || got != b {
 		return fs.ErrInvalid
 	}
@@ -163,14 +170,13 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 					return nil, e
 				}
 				ref := "file-" + rand.Text()
-				v.bindings[ref] = b
 				v.files = append(v.files, object{"file_ref": ref, "display_path": name, "size_bytes": b.Size, "mtime": time.Unix(0, b.Modified).UTC()})
 				m := mate.FindStringSubmatch(f.Name())
 				if m == nil {
 					continue
 				}
 				sample := m[1]
-				if !ident.MatchString(sample) {
+				if !a.validSample(sample) {
 					addIssue("INVALID_SAMPLE_ID", name)
 					continue
 				}
@@ -180,6 +186,8 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 				if pairs[sample][m[2]] != "" {
 					addIssue("AMBIGUOUS_READ_PAIR", name)
 				}
+				b.Owner, b.Column = sample, "fastq_"+m[2]
+				v.bindings[ref] = b
 				pairs[sample][m[2]] = ref
 			}
 		}
@@ -187,17 +195,23 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		cols := a.PathColumns()
 		for _, sample := range slices.Sorted(maps.Keys(pairs)) {
 			reads := pairs[sample]
-			if len(cols) == 0 || reads["1"] == "" || len(cols) > 1 && reads["2"] == "" {
+			if len(cols) == 0 || reads["1"] == "" || len(cols) == 1 && reads["2"] != "" || len(cols) > 1 && reads["2"] == "" && asObject(a.cells["fastq_2"])["anyOf"] == nil {
 				addIssue("INCOMPLETE_READ_PAIR", sample)
 				continue
 			}
 			sampleCol := "sample"
-			if slices.Contains(a.decl.Engine.Sheet.Columns, "sample_id") {
+			if a.cells["sample_id"] != nil {
 				sampleCol = "sample_id"
 			}
-			cells := map[string]string{sampleCol: sample, cols[0]: reads["1"]}
+			cells := map[string]string{sampleCol: sample, "fastq_1": reads["1"]}
 			if len(cols) > 1 {
-				cells[cols[1]] = reads["2"]
+				cells["fastq_2"] = reads["2"]
+			}
+			if a.cells["layout"] != nil {
+				cells["layout"] = "SE"
+				if reads["2"] != "" {
+					cells["layout"] = "PE"
+				}
 			}
 			entries = append(entries, object{"operation": "add", "row_id": nil, "cells": cells})
 		}
@@ -252,25 +266,16 @@ func (s *Scanner) Confirm(ctx context.Context, user, draft, contract, id, digest
 	}
 	bindings = map[string]ScanBinding{}
 	for _, entry := range out.Entries {
-		for _, ref := range entry.Cells {
+		for _, col := range []string{"fastq_1", "fastq_2"} {
+			ref := entry.Cells[col]
 			if b, ok := v.bindings[ref]; ok {
 				if e := ctx.Err(); e != nil {
 					return out, nil, e
 				}
-				if e := s.Check(b); e != nil {
-					return out, nil, e
-				}
-				fd, e := s.Roots[b.Root].Read(b.Path)
+				b, e := s.pin(b)
 				if e != nil {
 					return out, nil, e
 				}
-				h := sha256.New()
-				n, e := io.Copy(h, io.LimitReader(fd, b.Size+1))
-				_ = fd.Close()
-				if e != nil || n != b.Size || s.Check(b) != nil {
-					return out, nil, fs.ErrInvalid
-				}
-				b.SHA = fmt.Sprintf("%x", h.Sum(nil))
 				bindings[ref] = b
 			}
 		}
@@ -279,4 +284,22 @@ func (s *Scanner) Confirm(ctx context.Context, user, draft, contract, id, digest
 		return out, nil, fs.ErrInvalid
 	}
 	return
+}
+
+func (s *Scanner) pin(b ScanBinding) (ScanBinding, error) {
+	if e := s.Check(b); e != nil {
+		return b, e
+	}
+	fd, e := s.Roots[b.Root].Read(b.Path)
+	if e != nil {
+		return b, e
+	}
+	h := sha256.New()
+	n, e := io.Copy(h, io.LimitReader(fd, b.Size+1))
+	_ = fd.Close()
+	if e != nil || n != b.Size || s.Check(b) != nil {
+		return b, fs.ErrInvalid
+	}
+	b.SHA = fmt.Sprintf("%x", h.Sum(nil))
+	return b, nil
 }

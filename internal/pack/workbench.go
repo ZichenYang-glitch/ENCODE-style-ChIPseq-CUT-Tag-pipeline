@@ -14,12 +14,6 @@ type WorkbenchRow struct {
 }
 
 func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (object, error) {
-	var schema object
-	if json.Unmarshal(a.projection, &schema) != nil {
-		return nil, fs.ErrInvalid
-	}
-	child := func(m object, k string) object { next, _ := m[k].(object); return next }
-	cols := child(child(child(child(schema, "properties"), "samples"), "items"), "properties")
 	rows := make([]any, 0, len(editing))
 	seen := map[string]bool{}
 	if len(editing) > 2000 {
@@ -32,7 +26,7 @@ func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (o
 		seen[r.ID] = true
 		sample := object{}
 		for k, v := range r.Cells {
-			def := child(cols, k)
+			def := asObject(a.cells[k])
 			if def == nil || len(v) > 4096 {
 				return nil, fs.ErrInvalid
 			}
@@ -42,7 +36,7 @@ func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (o
 					continue
 				}
 				n, e := strconv.ParseFloat(v, 64)
-				if e != nil || !json.Valid([]byte(v)) || math.IsInf(n, 0) || math.IsNaN(n) || def["type"] == "integer" && (math.Trunc(n) != n || math.Abs(n) > 9007199254740991) {
+				if e != nil || !json.Valid([]byte(v)) || math.IsInf(n, 0) || math.IsNaN(n) || def["type"] == "integer" && math.Trunc(n) != n || math.Abs(n) > 9007199254740991 {
 					return nil, fs.ErrInvalid
 				}
 				sample[k] = json.Number(v)
@@ -50,6 +44,12 @@ func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (o
 				sample[k] = v
 			default:
 				return nil, fs.ErrInvalid
+			}
+		}
+		// The workbench transports every string column, including empty R2.
+		for k, v := range a.cells {
+			if _, ok := sample[k]; !ok && asObject(v)["type"] == "string" {
+				sample[k] = ""
 			}
 		}
 		rows = append(rows, sample)

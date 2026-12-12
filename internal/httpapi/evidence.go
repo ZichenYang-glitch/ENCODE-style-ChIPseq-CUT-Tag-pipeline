@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
@@ -39,8 +40,18 @@ func (s *server) page(r *http.Request, p run.Principal, kind string) (object, er
 		return nil, e
 	}
 	id := r.PathValue("run_id")
-	if kind == "profiles" && s.Reference != nil {
-		id = s.Reference.Name
+	if kind == "profiles" {
+		// Only advertise revisions admitted by this deployment. The database
+		// also retains revisions belonging to older deployment manifests.
+		active := map[string]string{}
+		for version, ref := range s.References {
+			active[version] = ref.Name
+		}
+		raw, err := json.Marshal(active)
+		if err != nil {
+			return nil, err
+		}
+		id = string(raw)
 	}
 	return s.Store.Page(r.Context(), p, kind, id, cursor, limit)
 }

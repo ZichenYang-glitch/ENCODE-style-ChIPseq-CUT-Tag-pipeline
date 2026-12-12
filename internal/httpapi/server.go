@@ -43,22 +43,20 @@ type Store interface {
 	ReleasePin(context.Context, string, string) error
 }
 type Config struct {
-	Environment    Environment
-	Reference      *pack.Reference
-	ReferenceSlots map[string]string
-	Scanner        *pack.Scanner
-	Executor       *run.Executor
-	Cleanup        func(context.Context, *run.Principal, run.Cleanup) error
-	Origin         string
-	Static         fs.FS
-	Store          Store
-	Workflow       *pack.AST
-	Hooks          hook.Site
-	Runs           run.Service
-	Bundle         func(string) (*bundle.Store, error)
-	Manifest       func(string, string) (bundle.Manifest, string, error)
-	Tracks         func(string) (*track.Server, error)
-	Slot           *Relay
+	Environment Environment
+	pack.InputSources
+	Executor *run.Executor
+	Cleanup  func(context.Context, *run.Principal, run.Cleanup) error
+	Origin   string
+	Static   fs.FS
+	Store    Store
+	Workflow *pack.AST
+	Hooks    hook.Site
+	Runs     run.Service
+	Bundle   func(string) (*bundle.Store, error)
+	Manifest func(string, string) (bundle.Manifest, string, error)
+	Tracks   func(string) (*track.Server, error)
+	Slot     *Relay
 }
 type object = map[string]any
 type problem struct {

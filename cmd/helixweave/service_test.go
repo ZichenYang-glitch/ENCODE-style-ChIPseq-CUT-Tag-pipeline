@@ -42,7 +42,7 @@ func buildService(t *testing.T) string {
 	return bin
 }
 
-func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit int) serviceTest {
+func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit int, configure ...func(*deployment)) serviceTest {
 	t.Helper()
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	requireOK(t, e)
@@ -70,7 +70,11 @@ func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit i
 	}
 	scanDir := t.TempDir()
 	requireOK(t, os.WriteFile(filepath.Join(scanDir, "pair_R1.fq"), []byte("fixture"), 0600))
-	cfg := write(deployment{Hooks: hooks, Volumes: volumes, PackDir: dir, PackLockSHA256: pack.Digest(ast.Lock()), Listen: addr, Origin: origin, SiteProfile: write(site), TemporaryCI: true, ScanRoots: map[string]string{"intake": scanDir}})
+	config := deployment{Hooks: hooks, Volumes: volumes, PackDir: dir, PackLockSHA256: pack.Digest(ast.Lock()), Listen: addr, Origin: origin, SiteProfile: write(site), TemporaryCI: true, ScanRoots: map[string]string{"intake": scanDir}}
+	for _, edit := range configure {
+		edit(&config)
+	}
+	cfg := write(config)
 	token := ""
 	cli := func(stdin string, args ...string) map[string]any {
 		cmd := exec.CommandContext(ctx, bin, append(args, "--json")...)

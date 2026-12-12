@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
-	"maps"
 )
 
 func (a *AST) renderRows(rows []any) ([]byte, error) {
@@ -20,16 +19,17 @@ func (a *AST) renderRows(rows []any) ([]byte, error) {
 	native := make([]any, 0, len(rows))
 	tokens, _ := a.tokens(rows)
 	for _, v := range rows {
-		r := maps.Clone(asObject(v))
-		if r["fastq_2"] == "" {
-			delete(r, "fastq_2")
-		}
-		if a.FileOutputs() {
-			for _, key := range []string{"sample", "sample_id", "control_sample_id"} {
-				if id, ok := r[key].(string); ok && id != "" {
-					r[key] = tokens[id]
-				}
+		row := asObject(v)
+		r := object{}
+		for i, k := range a.columns {
+			val, present := row[k]
+			if !present || val == "" && asObject(a.cells[k])["anyOf"] != nil {
+				continue
 			}
+			if a.FileOutputs() && (k == "sample" || k == "sample_id" || k == "control_sample_id") && val != "" {
+				val = tokens[val.(string)]
+			}
+			r[s.Columns[i]] = val
 		}
 		native = append(native, r)
 		if a.row.Items2020 == nil && a.row.Items == nil {

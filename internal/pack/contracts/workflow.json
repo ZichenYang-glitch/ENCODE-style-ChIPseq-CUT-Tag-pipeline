@@ -125,6 +125,16 @@
               "minItems": 1,
               "uniqueItems": true
             },
+            "column_map": {
+              "type": "object",
+              "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+              "additionalProperties": {"type": ["string", "null"], "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"}
+            },
+            "internal_columns": {
+              "type": "array",
+              "items": {"enum": ["sample_id", "library_id", "lane_id", "layout", "assay", "role", "experiment_id", "control_sample_id", "biological_replicate", "technical_replicate", "reference_id"]},
+              "uniqueItems": true
+            },
             "path_columns": {
               "type": "array",
               "items": {

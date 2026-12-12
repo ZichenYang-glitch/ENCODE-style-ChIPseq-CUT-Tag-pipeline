@@ -34,10 +34,12 @@ type section struct {
 	Defaults, Overrides object
 }
 type sheet struct {
-	Format  string
-	Schema  string   `json:"upstream_schema"`
-	Columns []string `json:"expose_columns"`
-	Paths   []string `json:"path_columns"`
+	Format    string
+	Schema    string             `json:"upstream_schema"`
+	Columns   []string           `json:"expose_columns"`
+	Paths     []string           `json:"path_columns"`
+	ColumnMap map[string]*string `json:"column_map"`
+	Internal  []string           `json:"internal_columns"`
 }
 type declaration struct {
 	API               string `json:"api_version"`
@@ -75,6 +77,10 @@ type AST struct {
 	scripts                          map[string][]byte
 	native, row, workbench           *js.Schema
 	defaults                         object
+	columns                          []string // Canonical keys parallel to the native sheet header.
+	cells                            object
+	preview                          object
+	formats                          map[string]fileFormat
 	lock, projection, resultContract []byte
 	dictionary                       Dictionary
 }
@@ -373,9 +379,14 @@ func (a *AST) Matches(role, name, sample string) bool {
 	ok, _ = path.Match(strings.ReplaceAll(rule.Glob, "{sample}", sample), name)
 	return ok
 }
+
+var separators = strings.NewReplacer("-", "", "_", "")
+
+func spelling(key string) string { return strings.ToLower(separators.Replace(key)) }
+
 func reserved(key string) bool {
-	k := strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(key))
-	return slices.Contains(strings.Fields("input outdir profile c config workdir resume customconfigbase publishdirmode executor plugins plugin container withdocker withapptainer withsingularity rerunincomplete snakefile directory cores jobs configfile configfiles workdirectory outputdirectory"), k) || strings.HasPrefix(k, "extra") && strings.HasSuffix(k, "args")
+	k := spelling(key)
+	return slices.Contains(strings.Fields("input outdir profile c config workdir resume customconfigbase publishdirmode executor plugins plugin container withdocker withapptainer withsingularity rerunincomplete snakefile directory cores jobs configfile configfiles workdirectory outputdirectory samples genomeresources controlbam"), k) || strings.HasPrefix(k, "extra") && strings.HasSuffix(k, "args")
 }
 func closed(props object, required []string) object {
 	m := object{"type": "object", "properties": props, "additionalProperties": false}
@@ -398,6 +409,10 @@ func (a *AST) Parameters(inputs any, reference map[string]string, engine map[str
 	if err := a.ValidateInputs(inputs); err != nil {
 		return nil, err
 	}
+	return a.parameters(inputs, reference, engine)
+}
+
+func (a *AST) parameters(inputs any, reference map[string]string, engine map[string]any) (map[string]any, error) {
 	obj, ok := inputs.(object)
 	if !ok {
 		return nil, errors.New("expected JSON object")
@@ -414,7 +429,7 @@ func (a *AST) Parameters(inputs any, reference map[string]string, engine map[str
 			return nil, errors.New("reference slots differ")
 		}
 		for slot, key := range a.decl.Reference.Bind {
-			if reference[slot] == "" {
+			if !ReferencePath(reference[slot]) {
 				return nil, errors.New("missing reference slot")
 			}
 			result[key] = reference[slot]
@@ -423,7 +438,7 @@ func (a *AST) Parameters(inputs any, reference map[string]string, engine map[str
 		return nil, errors.New("unexpected reference")
 	}
 	for key, val := range engine {
-		if !reserved(key) {
+		if p, ok := val.(string); !ok || !ReferencePath(p) || !slices.Contains([]string{"input", "outdir"}, key) {
 			return nil, errors.New("unexpected engine key")
 		}
 		result[key] = val
