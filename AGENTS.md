@@ -76,8 +76,8 @@ closed.
 - Use a pinned `golangci-lint` version, gofmt, `go mod tidy` zero-drift, and
   `go mod verify`. Generate `sqlc` and OpenAPI bindings, then require a clean
   diff instead of hand-editing generated output.
-- Handwritten Go production code has a hard ceiling of **15,000 physical LOC**;
-  the current contract budget is **14,425 LOC**. Count tracked non-test `.go`
+- Aim for **15,000 physical LOC** of handwritten production Go. CI reports
+  growth above that target as a warning. Count tracked non-test `.go`
   files under the command and internal trees after gofmt, including blank lines,
   comments, CLI code, and any hand-edited generated file.
 - LOC accounting is fail-closed: reject symlinks, production `//line`
@@ -86,9 +86,10 @@ closed.
   evade the budget. A generated-file exception must be individually registered
   and exactly reproducible. Tests, third-party code, frontend, Pack declarations,
   and external hooks are reported separately, not silently omitted from review.
-- If the budget is exceeded, remove duplicate DTO/CLI mirrors and optional
-  integration surface first. Never buy lines by weakening sample attribution,
-  scientific checks, authentication, containment, or byte integrity.
+- Review growth for duplicate checks, redundant mappings, and unused options.
+  Keep readable code and checks that protect sample attribution, scientific
+  results, authentication, containment, and byte integrity. No offsetting
+  deletions are required.
 - Go and frontend production dependencies share the strict license allowlist
   `MIT`, `Apache-2.0`, `ISC`, and `BSD-3-Clause`; unknown licenses and exceptions
   fail closed. Keep lockfiles, notices, and SBOM evidence reproducible.

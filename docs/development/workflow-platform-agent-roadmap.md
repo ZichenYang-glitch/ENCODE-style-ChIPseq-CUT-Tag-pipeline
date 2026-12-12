@@ -15,7 +15,7 @@ Python 阶段的最终内部里程碑永久封存为 `refactor/public-core` 提�
 | G0-S3 / IRENE-132 | [Workflow Pack、科学交接与 Hook v1](../architecture/workflow-pack-and-hook-v1-spec.md)：声明式 Pack、五类核心科学不变量、四动词、双容器后端与轨道 | [PR #289](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/289)，merge `bf03bb81a616ca02c1bca6c24f0d88563d0b14ef` |
 | G0-S4 / IRENE-133 | [前端与开放 Agent 插件 v1](../architecture/frontend-and-agent-plugin-v1-spec.md) 及 [视觉与交互蓝图](frontend-visual-direction.md)：五页工作台、36 paths / 41 operations、三通道适配 | [PR #291](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/291)，merge `52f3666ccc6c7e540708c4365509cb39a74de8db` |
 
-G0 完成判据是四份架构契约与共享 Roadmap 相互一致，11 个 `internal/` 包和 `cmd/helixweave` 的依赖允许矩阵可机械执行，手写 Go 生产代码预算为 **14,425 / 15,000 LOC**，并经独立复审、CI 和维护者 `Accepted`。草案合入不自动等于科学结果已验收。
+G0 完成判据是四份架构契约与共享 Roadmap 相互一致，11 个 `internal/` 包和 `cmd/helixweave` 的依赖允许矩阵可机械执行，手写 Go 生产代码的分包目标合计 **14,425 行**，全局精简目标为 **15,000 行**（超过仅提示），并经独立复审、CI 和维护者 `Accepted`。草案合入不自动等于科学结果已验收。
 
 ### Pre-G1：先换 CI，再一次性清创
 

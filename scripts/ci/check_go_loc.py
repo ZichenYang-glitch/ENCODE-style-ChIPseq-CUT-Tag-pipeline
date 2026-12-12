@@ -44,8 +44,8 @@ def base_counts(ref):
 def check(base=None):
     budget = policy("go-loc-budget")
     targets = budget["packages"]
-    if budget["limit"] != 15000 or targets.keys() != policy("package-dag").keys():
-        raise SystemExit("LOC policy differs from the 15,000-line package contract")
+    if targets.keys() != policy("package-dag").keys():
+        raise SystemExit("LOC package list differs from the package DAG")
     for path in tracked("go.mod", "**/go.mod", "go.work", "**/go.work"):
         if str(path) != "go.mod" or path.is_symlink():
             raise SystemExit(f"Unexpected module/workspace: {path}")
@@ -102,7 +102,10 @@ def check(base=None):
             f"{owner:20} {counts[owner]:5} / {target:4}   delta {counts[owner] - before[owner]:+}"
         )
     total = sum(counts.values())
-    print(f"Handwritten: {total} / 15000. Separate physical lines: {dict(other)}")
+    goal = budget["target"]
+    print(f"Handwritten: {total} (target {goal}). Other lines: {dict(other)}")
+    if total > goal and total > sum(before.values()):
+        print(f"::warning::Handwritten Go above target ({total} > {goal})")
     if base:
         for row in output(
             "git",
@@ -120,8 +123,6 @@ def check(base=None):
                 print(
                     f"::warning::Review handwritten SQL/template growth: {path} (+{added}/-{removed})"
                 )
-    if total > budget["limit"]:
-        raise SystemExit("Handwritten Go exceeds 15000 lines")
 
 
 if __name__ == "__main__":

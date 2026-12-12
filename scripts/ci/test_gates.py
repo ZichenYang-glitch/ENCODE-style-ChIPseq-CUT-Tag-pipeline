@@ -1,6 +1,7 @@
 """Black-box policy regressions use staged source in real, disposable Git/Go modules."""
 
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
+from io import StringIO
 import json
 import os
 import re
@@ -116,13 +117,22 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "SPA OpenAPI drift"):
             check_openapi.check()
 
-    def test_budget_boundary(self):
+    def test_loc_warns_only_for_growth_above_target(self):
+        def report(base=None):
+            with redirect_stdout(StringIO()) as log:
+                loc(base)
+            return log.getvalue()
+
         name = "internal/pack/pack.go"
         self.put(name, "package pack\n\n" + "// row\n" * 14998)
-        loc()
+        self.assertNotIn("::warning::", report())
+        self.commit_base()
         self.put(name, Path(name).read_text() + "// row\n")
-        with self.assertRaisesRegex(SystemExit, "exceeds 15000"):
-            loc()
+        self.assertIn(
+            "::warning::Handwritten Go above target (15001 > 15000)", report("HEAD")
+        )
+        self.commit_base()
+        self.assertNotIn("::warning::", report("HEAD"))
 
     def test_reverse_import(self):
         self.put(

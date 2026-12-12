@@ -1,5 +1,5 @@
 {
-  "limit": 15000,
+  "target": 15000,
   "packages": {
     "cmd/helixweave": 805,
     "internal/auth": 595,

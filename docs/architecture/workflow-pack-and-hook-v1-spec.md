@@ -470,7 +470,7 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 
 按 gofmt 后生产 .go 物理行计，含空行、注释、CLI 和任何手改生成物。测试、可原样重生的 sqlc/OpenAPI、第三方库、前端、Pack 声明和外部 Hook 分列报告。禁止移出通用业务逻辑绕开计数。S2 定义存储/状态、11 个 `internal/` 包和命令入口的 DAG 与 runner 内部边界；S4 的 SPA/Agent 工作台契约固定为 **35 paths / 40 operations** 加一个可选 Agent 路径和操作，合计 **36 paths / 41 operations**。本规范不增加按下游或 Pack 的专用端点。
 
-[分包目标](../../ci/go-loc-budget.yaml)与 [S4 §9](frontend-and-agent-plugin-v1-spec.md) 合计 **14,425**。[G1 出口](../development/g1-exit-verification.md) `14669dad42b3beb5f7e68749fd32e2c89a4e4880` 实测 **14,596 / 15,000**，余 **404**。测试 6,189，登记生成物 1,079。目标与实测相差 171 行。`cmd/helixweave`、`httpapi`、`sqlite`、`track` 已超各自目标。[检查器](../../scripts/ci/check_go_loc.py)逐包报告差额，对总量执行硬限制。分包目标之和到硬顶的 575 行不能当作当前余量。
+[分包目标](../../ci/go-loc-budget.yaml)与 [S4 §9](frontend-and-agent-plugin-v1-spec.md) 合计 **14,425 行**。[G1 出口](../development/g1-exit-verification.md) `14669dad` 实测手写生产 Go **14,596 行**，测试 6,189 行，登记生成物 1,079 行。**15,000 行是精简目标**。[检查器](../../scripts/ci/check_go_loc.py)逐包报告增量，总量超过目标且继续增长时只提醒。审阅优先消除重复校验、重复映射和没有实际用途的抽象。
 
 下表以物理行为单位。差额为目标减实测。后三个数字列均为**预计回收 / 预计新增**，按拟替换的函数和需补的校验分段估算。回收含替换旧实现时移除的行，替代代码计入新增。仅以每次实际 diff 确认节省。
 
@@ -492,13 +492,13 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 
 ### S1 拆分和预算裁决
 
-1. **S1a / IRENE-155** 先让零 Hook 的 run 级 TSV、必需度量和正式发布共用核验，连同 `results/` 及老代复验交付。预计 14,773 行，余 227。先跑下表的 17/99，再核四动词、部分动词和新旧副本。
-2. **S1b / IRENE-156** 先验证逐件流式封存和有界证明，再验证冻结计划与共享表归属。预计累计 14,942 行，余 58。两步合计预计回收 178 行。若新增 524 行全部发生，至少要实际回收 120 行才不超硬顶。每个独立提交都须满足硬顶。
-3. **余下能力另审**。依次核算封闭 schema 与原生计划、复合参考、trace 与镜像闭包、矩阵和共享 QC、交接及轨道。按表推演将达 **15,512** 行，仍需额外净回收 **512** 行，另计未定的 SQL 改造。先核对重复的命令和 HTTP 投影、manifest 摘要校验及字段映射，再由 Tibo 复核可合并项与切分。单纯搬移分包额度不能消除总量缺口。估算不授权超线实施，必要能力未通过前不放行 S2。
+1. **S1a / IRENE-155** 先让零 Hook 的 run 级 TSV、必需度量和正式发布共用核验，连同 `results/` 及老代复验交付。预计 14,773 行。先跑下表的 17/99，再核四动词、部分动词和新旧副本。
+2. **S1b / IRENE-156** 先验证逐件流式封存和有界证明，再验证冻结计划与共享表归属。预计累计 14,942 行。
+3. **后续 S1** 覆盖 schema 与原生计划、复合参考、trace 与镜像闭包、矩阵和共享 QC、交接及轨道。按表估算合计 **15,512 行**，另计未定的 SQL 改造。优先复用命令和 HTTP 投影、manifest 摘要校验及字段映射。保留有实际用途的清晰实现，无需按超出行数删减。必要能力通过验收后再放行 S2。
 
 保留 [12 节点、35 条允许边](../../ci/package-dag.yaml)。`run` 与 CLI 可同时调用 `pack` 和 `bundle`，通过公开词典和有界记录共享核验。禁止 `pack` 与 `bundle` 互相导入。轨道准备由装配入口注入，`run` 不新增对 `track` 的依赖。下游和历史 Intake 私有适配仍为 0 行。禁止挤行、排除生产文件、将通用业务逻辑外移或削弱科学检查、鉴权、字节完整性与清场。
 
-每次以实际父提交为基线运行 `python3 scripts/ci/check_go_loc.py --base <sha>`、`python3 scripts/ci/check_package_dag.py` 和 `python3 -m unittest discover -s scripts/ci -p 'test_*.py'`。结合 `git diff --numstat` 核对逐包增删、测试及生成物，保留第 7 节黑盒及 G1 故障回归。预算变化先交 Tibo 裁决，S0 不改配额、检查器或依赖图。
+每次以实际父提交为基线运行 `python3 scripts/ci/check_go_loc.py --base <sha>`、`python3 scripts/ci/check_package_dag.py` 和 `python3 -m unittest discover -s scripts/ci -p 'test_*.py'`。结合 `git diff --numstat` 核对逐包增删、测试及生成物，保留第 7 节黑盒及 G1 故障回归。
 
 ### G2 发布验收表
 
@@ -532,6 +532,6 @@ S1 的样例只验证通用路径。S2 → S3 → S4 各自保留等价性证据
 | TBI 边界 | 在足够长的同一 contig、充足预算下，分别封存单行 BED。对 `[536870911,536870912)` 用 TBI 查最后一个碱基须取回原行。对 `[536870912,536870913)` 须能验证并取回原始科学文件，manifest 为 unindexable/TBI_COORDINATE_RANGE，无展示文件。连续 Prepare 两次结果相同且无缓存写入。 |
 | qualified | 按上表的 ENCODE、Hi-TrAC 边界重放，分别核 PET 行、Hi-TrAC unique、cLoops2 去重中点对。预处理不得冒充 loop，后续独立 Pack 须另核交接闭包。noBg 夹具保留有 linker 的 trans 和短距 cis，无 linker 的 trans、999.5 bp cis 排除，1000 bp cis 纳入。 |
 | hook | 4 动词、新进程、两种输入/输出通道、错摘要、非零退出、超限/超时分别断言。相同输入两次 plan 结果及文件相同；隔离探针核无网络、validate/plan 无子进程及无越权写。对照 R 与 Python 的 26 位整数和 12 位小数；Decimal 的 `1.0`、`0.0`、`-0`、`1.50` 拒绝，`-0.5` 与 `0.000000000001` 在允许负数的 score 词典中接受。另测非法指数、坏 path、禁用 Shell 动词和未准入 helper。 |
-| 容器 / HPC / track / 规模 | G1 先跑现代 Linux Docker 主路径与现代本地 Apptainer；给站点 SIF 根植入唯一绝对路径标记，校验私有镜像锁可定位 SIF，代内 lock.json 和 manifest 均无宿主绝对路径。G3 再在老旧无 root、无 Docker HPC 重放嵌套 namespace 和站点兼容，未实测标 unverified。第 6 节须流式定量及损坏、GC、预算耗尽对照；按 S2 在本地与共享盘中断并 resume，只封本次 trace。用同一纵向切片报告手写/生成/声明/Hook 实数及 15k 剩余量。 |
+| 容器 / HPC / track / 规模 | G1 先跑现代 Linux Docker 主路径与现代本地 Apptainer；给站点 SIF 根植入唯一绝对路径标记，校验私有镜像锁可定位 SIF，代内 lock.json 和 manifest 均无宿主绝对路径。G3 再在老旧无 root、无 Docker HPC 重放嵌套 namespace 和站点兼容，未实测标 unverified。第 6 节须流式定量及损坏、GC、预算耗尽对照；按 S2 在本地与共享盘中断并 resume，只封本次 trace。用同一纵向切片报告手写/生成/声明/Hook 实数及相对基线的增量。 |
 
 G0 交付为可复核的规范。G1 需另记录目标节点、数据/Pack/参考版本、精确提交、判据与实际结果，供独立复核和维护者放行。

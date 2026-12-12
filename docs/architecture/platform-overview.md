@@ -22,7 +22,7 @@ reviewed IntakeDraft
 
 ## Go 单二进制控制面
 
-[分包目标](../../ci/go-loc-budget.yaml)合计 **14,425 LOC**。[G1 出口](../development/g1-exit-verification.md) `14669dad` 实测手写生产 Go **14,596 / 15,000** 物理行，距硬顶仅 **404** 行。G2 先按 [Pack 规范 §7](workflow-pack-and-hook-v1-spec.md#手写-go-预算)复测净增量，调整分包预算须先经 Tibo 裁决。`cmd/helixweave` 与 11 个 `internal/` 包保持 **12 节点、35 条允许边**。[存储规范 §1](go-core-storage-lifecycle-v1-spec.md)维护允许矩阵，CI 以 `go list -deps -json` 与同源 `depguard` 阻断未知包、环依赖和越界导入。
+手写生产 Go 以 **15,000 行**为精简目标。[分包目标](../../ci/go-loc-budget.yaml)合计 **14,425 行**，[G1 出口](../development/g1-exit-verification.md)实测 **14,596 行**。CI 按 [Pack 规范 §7](workflow-pack-and-hook-v1-spec.md#手写-go-预算)报告增量，超过目标仅提醒。`cmd/helixweave` 与 11 个 `internal/` 包保持 **12 节点、35 条允许边**。[存储规范 §1](go-core-storage-lifecycle-v1-spec.md)维护允许矩阵，CI 以 `go list -deps -json` 与同源 `depguard` 阻断未知包、环依赖和越界导入。
 
 - `CGO_ENABLED=0` 构建静态二进制，`//go:embed` 内嵌精简 SPA；隐藏 shim 负责进程隔离与清场，竞态检测在独立 cgo 作业运行。
 - HTTP、JSON CLI 和 MCP 复用同一鉴权业务操作，不能绕过服务层直开数据库或受控文件根。
