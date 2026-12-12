@@ -180,21 +180,37 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, p
 
 // VerifyAndFreeze verifies the attempt-private view before arbitration.
 // Retrying verification keeps the same attempt, even after a hook failure.
-func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.Local, p Publication, v VerificationInput) (Publication, error) {
+func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.Local, p Publication, v VerificationInput) (out Publication, err error) {
+	if !runner.ID.MatchString(p.Run) {
+		return p, fs.ErrInvalid
+	}
+	// Exclude work cleanup and other materializers while checking ownership
+	// and writing the private frozen inventory. No SQL transaction spans I/O.
+	lockFile, e := disk.Control.Lock("locks/"+p.Run+"/work.lock", false, false)
+	if e != nil {
+		return p, e
+	}
+	defer func() { _ = lockFile.Close() }()
 	var r State
-	e := s.Store.Edit(ctx, p.Run, nil, func(_ Tx, state State) error { r = state; return nil })
+	e = s.Store.Edit(ctx, p.Run, nil, func(_ Tx, state State) error { r = state; return nil })
 	if e != nil {
 		return p, e
 	}
 	if r.Active != p.Attempt || r.Epoch != p.Epoch || r.Phase != "verifying" || r.Revision != p.Revision || !r.Attempt.Drained {
 		return p, ErrConflict
 	}
-	fail := func(phase string, e error) (Publication, error) {
-		return p, errors.Join(e, s.Verification(ctx, r.Attempt.Intent, p.Revision, phase))
-	}
+	// Leave all evidence in place on failure, including any unlisted files
+	// left by an interrupted writer. Only an explicit retry may re-enter.
+	phase := "extract"
+	defer func() {
+		if err != nil {
+			out.Digest = ""
+			err = errors.Join(err, s.Verification(ctx, r.Attempt.Intent, p.Revision, phase))
+		}
+	}()
 	plan, e := bundle.Plan(v.Pack.ResultContract(), v.Samples)
 	if e != nil {
-		return fail("extract", e)
+		return p, e
 	}
 	if v.Pack.FileOutputs() {
 		var outputs []runner.TraceOutput
@@ -202,19 +218,21 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 			outputs = append(outputs, runner.TraceOutput{Evidence: s})
 		}
 		if len(v.Outputs) != 0 && !slices.Equal(outputs, v.Outputs) {
-			return fail("extract", fs.ErrInvalid)
+			return p, fs.ErrInvalid
 		}
 		v.Outputs = outputs
 	}
 	call, e := driver.Evidence(r.Attempt.Intent, v.Pack, v.Outputs, v.Anchors, p.ID)
 	if e != nil {
-		return fail("extract", e)
+		return p, e
 	}
 	defer func() { _ = call.Root.Close() }()
 	obs, e := Observe(ctx, v.Pack, v.Hooks, call, plan, p, disk.Control)
 	if e != nil {
-		return fail(obs.Phase, e)
+		phase = obs.Phase
+		return p, e
 	}
+	phase = "freeze"
 	sources := map[string]bundle.Source{}
 	add := func(name string, data []byte) pack.FileDigest {
 		size, sha := int64(len(data)), pack.Digest(data)

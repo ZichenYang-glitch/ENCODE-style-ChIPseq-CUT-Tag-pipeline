@@ -195,6 +195,7 @@ CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operat
 | 入队、领取、授予启动许可 | `planned → queued`，预约 A `reserved` 并占用缓存。领取只登记一次 `claimed_at`、租约和绑定。启动前在写者锁内由控制面持久化 `operation_key`、清场范围与许可，A `reserved → launching` | 未领取可按原键重投。已领取的 `queued` 有主。同一投递可用持久 claim 或匹配的投递证明补记确认，科学启动增量为零 |
 | 外部启动、心跳、失联 | 身份匹配的回执令 R/A 进入 `running`。已发许可而回执缺失、心跳过期或端点不明时转 `reconciling`，继续占用缓存 | 查同一许可及原端点。仍活则继续观察。已封闭启动并排空、缺退出收据且无取消意图，A 到 `interrupted`，可续的 R 到 `retryable`，否则 R 到 `failed`。证据不足保持 `reconciling` |
 | 引擎退出 | 记录真实 `exit_code` 或 `exit_signal`。非零或意外停止经排空落 A `failed`。已排空且可续的 R 到 `retryable`，永久失败到 `failed`。零退出且写者全退进入 R/A `verifying` | 没有用户取消意图的停止不能记 `cancelled`。只有冻结证据、锚点、提取和 QC 均通过才可进入发布 |
+| 冻结写入中断或清单不完整 | 持 `work.lock` 核对本 A 的排空、版本和所有权。冻结目录须整体验读，未列成员（包括崩溃残留）原位保留并阻止发布。失败转 `verification_failed`，记录 `failure_phase=freeze` 和 `freeze_quarantined` | 后续轮询不再复制。完整原件与证明一致时允许同一 A 重验。未列文件不能按前缀放行或自动删除，可显式取消 |
 | 提取或 QC 出错 | 区分 `failure_phase=extract/qc` 和引擎退出。保有冻结证据时 R/A `verification_failed`，显式重验仅回 `verifying`。永久拒绝落 R/A `failed`，用户放弃按取消裁决 | 重验使用同一 A，启动新引擎次数为零。无冻结证据或证据漂移，停止签发 |
 | 取消先于启动许可 | `created/validating/planned/retryable` 或仅预约/领取的 `queued` 记录首个取消原因并关闭 R `cancelled`。若有 A，同事务撤销许可、置 A `cancelled` 并释放占用 | 迟到的授权/领取 CAS 失败。`retryable` 上取消先赢，不能再建 A。续跑先赢，原版本取消返回 `409` |
 | 取消已可能启动的 A | 先提交首个取消意图和事件，再用原范围 stop。R/A 进入 `cancelling`，证据不全转 `reconciling` 并保留意图。已验证排空才确认 `cancel_ack_at`、转 `cancelled` | 撤销新提交并核对真实退出。同一意图重复不改原因。即使自然退出也独立记录事实。任一迟到 ACK 不重开终态。已证实排空的 `verifying/verification_failed` 可直接确认取消 |

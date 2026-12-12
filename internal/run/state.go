@@ -343,7 +343,7 @@ func (s Service) Verification(ctx context.Context, i runner.LaunchIntent, rev in
 			return ErrConflict
 		}
 		switch {
-		case r.Phase == "verifying" && (phase == "extract" || phase == "qc"):
+		case r.Phase == "verifying" && (phase == "extract" || phase == "qc" || phase == "freeze"):
 			r.Phase = "verification_failed"
 			r.Attempt.Failure = phase
 		case r.Phase == "verification_failed" && phase == "retry":
@@ -353,6 +353,9 @@ func (s Service) Verification(ctx context.Context, i runner.LaunchIntent, rev in
 			return ErrConflict
 		}
 		r.Attempt.Phase = r.Phase
+		if phase == "freeze" {
+			return tx.Save(Change{State: r}, "freeze_quarantined")
+		}
 		return tx.Save(Change{State: r}, r.Phase)
 	})
 }
