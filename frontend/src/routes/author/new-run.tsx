@@ -77,7 +77,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     ...changedSettings('options', schema.optionSchema, state.options, invalidInputs),
   ] : [], [schema, state.config, state.options, invalidInputs]);
   const localIssues = useMemo(() => schema && review ? draftFeedback(schema, state, review) : [], [schema, state, review]);
-  const intakeIssues = useMemo(() => draft ? intakeFeedback(draft) : [], [draft]);
+  const projected = draft && state.rows === draft.sample_rows ? draft : null;
+  const intakeIssues = useMemo(() => projected ? intakeFeedback(projected) : [], [projected]);
   const issues = useMemo(() => [...intakeIssues, ...localIssues, ...workbench.issues], [intakeIssues, localIssues, workbench.issues]);
   const cellIssues = useMemo(() => {
     const map = new Map<string, SampleCellIssue>();
@@ -108,14 +109,13 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
 
   const identity = sampleIdentity(columns);
   const invalidIdentity = identity && issues.some((item) => item.severity === 'error' && item.path?.endsWith(`].${identity}`));
-  const summary = recordSummary(state.rows, invalidIdentity ? null : identity,
-    state.rows === draft.sample_rows ? draft.intake.rows : undefined);
+  const summary = recordSummary(state.rows, invalidIdentity ? null : identity, projected?.intake.rows);
   const maxRows = Math.min(schema.limits.max_sample_rows, schema.sampleSchema.maxItems ?? Infinity);
   const hasConfig = Boolean(Object.keys(schema.configSchema.properties ?? {}).length || Object.keys(state.config).length ||
     readParameterCatalog(schema.configSchema));
   const hasOptions = Boolean(Object.keys(schema.optionSchema.properties ?? {}).length || Object.keys(state.options).length);
   const needsPairing = issues.some((issue) => issue.code === 'PAIRING_CONFIRMATION_REQUIRED');
-  const hasPairing = columns.some((column) => column.key === 'fastq_1') || needsPairing || Boolean(draft.pairing_confirmation);
+  const hasPairing = columns.some((column) => column.key === 'fastq_1') || needsPairing || Boolean(state.pairing_confirmation);
   const pairingPending = proposedRevision === draft.revision;
   const showPairing = () => {
     setStep('Inputs');
@@ -254,17 +254,30 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
             workbench.updateMany(rowIds.map((row_id) => ({ type: 'set_cell' as const, row_id, column, value })))
           }
         />
-        <ImportRecords open={importOpen} setOpen={setImportOpen} schema={schema} remaining={maxRows - state.rows.length}
-          disabled={locked} onAppend={(rows) => {
-            workbench.update({ type: 'add_rows', rows });
-            focusCell(rows[0].row_id, columns[0].key);
-          }} />
+        {importOpen && (
+          <ImportRecords key={draft.contract_sha256} schema={schema} state={state} bindings={draft.intake.bindings} maxRows={maxRows}
+            disabled={locked || saveState === 'saving'} onClose={() => setImportOpen(false)}
+            onImport={(rows, replace) => {
+              if (replace) {
+                workbench.updateMany([
+                  { type: 'remove_rows', row_ids: state.rows.map(row => row.row_id) },
+                  { type: 'add_rows', rows },
+                ]);
+                setPairingOpen(false);
+                setProposedRevision(null);
+              } else {
+                workbench.update({ type: 'add_rows', rows });
+              }
+              setImportOpen(false);
+              focusCell(rows[0].row_id, columns[0].key);
+            }} />
+        )}
         {hasPairing && (
           <div ref={pairingRef} className="space-y-2">
             <Button size="sm" aria-expanded={pairingOpen} onClick={() => setPairingOpen(!pairingOpen)}>
               <ScanSearch aria-hidden="true" size={14} /> Scan files &amp; confirm pairs
             </Button>
-            {draft.pairing_confirmation && <span className="ml-2 text-xs text-ink-muted">Pairing confirmed · {draft.pairing_confirmation.confirmed_at}</span>}
+            {state.pairing_confirmation && <span className="ml-2 text-xs text-ink-muted">Pairing confirmed · {state.pairing_confirmation.confirmed_at}</span>}
             {(pairingOpen || pairingPending) && (
               <div hidden={!pairingOpen}>
                 <PairingReconciliation key={draft.revision} workflowId={workflowId} draftId={draft.draft_id}

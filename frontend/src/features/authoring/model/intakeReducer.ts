@@ -99,6 +99,12 @@ function transportString(value: unknown): value is string {
   return typeof value === 'string' && !/[/\\\0\r\n]/.test(value) && utf8.encode(value).byteLength <= 4096;
 }
 
+export function areDraftRowsSafe(rows: unknown, maxCellLength: number): boolean {
+  return Array.isArray(rows) && rows.every((row) => isPlainObject(row) &&
+    hasOnlyKeys(row, ['row_id', 'cells']) && typeof row.row_id === 'string' && isPlainObject(row.cells) &&
+    Object.entries(row.cells).every(([key, cell]) => writableField(key) && transportString(cell) && isSampleCellSafe(cell, maxCellLength)));
+}
+
 export function isAgentCommandSafe(value: unknown, maxCellLength = 4096): value is Exclude<IntakeCommand, { type: 'clear_conditional' }> {
   if (!isPlainObject(value) || typeof value.type !== 'string') return false;
   if (value.type === 'clear_conditional' || 'confirmed' in value) return false;
@@ -113,9 +119,7 @@ export function isAgentCommandSafe(value: unknown, maxCellLength = 4096): value 
       transportString(value.value) && isSampleCellSafe(value.value, maxCellLength);
   }
   if (value.type === 'add_rows') {
-    return hasOnlyKeys(value, ['type', 'rows']) && Array.isArray(value.rows) && value.rows.every((row) => isPlainObject(row) &&
-      hasOnlyKeys(row, ['row_id', 'cells']) && typeof row.row_id === 'string' && isPlainObject(row.cells) &&
-      Object.entries(row.cells).every(([key, cell]) => writableField(key) && transportString(cell) && isSampleCellSafe(cell, maxCellLength)));
+    return hasOnlyKeys(value, ['type', 'rows']) && areDraftRowsSafe(value.rows, maxCellLength);
   }
   if (value.type === 'remove_rows') {
     return hasOnlyKeys(value, ['type', 'row_ids']) && Array.isArray(value.row_ids) && value.row_ids.every(isPatchIdentifier);

@@ -6,9 +6,9 @@ import { isPlainObject } from '../../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../../contracts/parameterCatalog';
 import { createDefaultObject, parameterDetails, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
-import type { JsonObject, JsonValue } from '../../../contracts/types';
+import type { DraftSampleRow, JsonObject, JsonValue } from '../../../contracts/types';
 import { buildPatchReview, validateIntakePatch, type PatchValidation } from './intakePatch';
-import { applyIntakeCommand, type IntakeState } from './intakeReducer';
+import { applyIntakeCommand, areDraftRowsSafe, type IntakeState } from './intakeReducer';
 
 function schemaIssues(scope: 'config' | 'options' | 'samples', schema: RJSFSchema, value: unknown): Issue[] {
   const result = rjsfValidator.rawValidation<RawValidationError>(schema, value);
@@ -40,6 +40,25 @@ export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, revie
     issues.push({ severity: 'error', code: review.code, message: review.message });
   }
   return issues;
+}
+
+export function recordImportIssue(
+  schema: WorkbenchSchema, state: IntakeState, rows: DraftSampleRow[], replace: boolean, bindings: unknown,
+) {
+  const { max_request_bytes, max_sample_cell_length } = schema.limits;
+  if (!areDraftRowsSafe(rows, max_sample_cell_length)) {
+    return 'Check the table for file paths, reserved columns or oversized values.';
+  }
+  // The server retains bindings by file handle, even when the row IDs are new.
+  if (Array.isArray(bindings) && bindings.length) {
+    const handles = new Set(bindings.filter(isPlainObject).map(binding => binding.id));
+    if (rows.some(row => Object.values(row.cells).some(value => handles.has(value)))) {
+      return 'This table reuses a file from the current draft. Scan and confirm files for the new records instead.';
+    }
+  }
+  const finalRows = replace ? rows : [...state.rows, ...rows];
+  const review = buildDraftReview(state.config, finalRows, state.options, schema.sampleColumns, max_request_bytes, max_sample_cell_length);
+  return review.ok ? schemaIssues('samples', schema.sampleSchema, review.payload.samples)[0]?.message : review.message;
 }
 
 export type PatchReview = PatchValidation & { diff?: Omit<ReturnType<typeof buildPatchReview>, 'next'> };

@@ -68,10 +68,11 @@ test('author validates the full 96-row draft and issues a snapshot', { tag: '@au
   await expect(page.getByRole('heading', { name: '0 records' })).toBeVisible();
   await page.getByRole('button', { name: 'Import TSV' }).click();
   const table = page.getByLabel('Table with header');
-  const append = page.getByRole('button', { name: 'Validate & append TSV' });
+  const append = page.getByRole('button', { name: 'Append records' });
   await table.fill('sample\nS001');
-  await append.click();
+  await expect(append).toBeDisabled();
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('fragments');
+  await expect(page.getByRole('radio', { name: 'Replace all' })).toHaveCount(0);
   await table.fill(['fragments\tsample', ...rows.map(({ cells }) => cells.fragments + '\t' + cells.sample)].join('\n'));
   await append.click();
   await expect(page.getByRole('heading', { name: '96 distinct samples · 96 records' })).toBeVisible();
@@ -94,6 +95,76 @@ test('author validates the full 96-row draft and issues a snapshot', { tag: '@au
   await page.getByRole('button', { name: 'Issue Snapshot' }).click();
   await expect(page.getByRole('button', { name: 'Create Run (does not start)' })).toBeEnabled();
   expect((await (await page.request.get(site.origin + '/api/v1/runs')).json()).runs).toEqual([]);
+});
+
+test('author can append, cancel and replace the whole draft without submitting it', { tag: '@author' }, async ({ page, site }) => {
+  const revision = await openDraft(page, site, rows.slice(0, 2));
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.method() !== 'GET') writes.push(request.method() + ' ' + request.url());
+  });
+  const open = page.getByRole('button', { name: 'Import TSV' });
+  const dialog = page.getByRole('dialog', { name: 'Import TSV' });
+  const table = dialog.getByLabel('Table with header');
+  const replace = dialog.getByRole('radio', { name: 'Replace all' });
+  await open.click();
+  await table.fill('sample\tfragments\nS003\t3');
+  await expect(dialog.getByRole('status')).toContainText('Keep 2 records · Add 1 new record');
+  await dialog.getByRole('button', { name: 'Append records' }).click();
+  await expect(page.getByText(`Draft saved · revision ${revision + 1}`)).toBeVisible();
+  const previous = await (await page.request.get(draftURL(site))).json();
+  expect(previous.sample_rows).toEqual([...rows.slice(0, 2), { row_id: expect.any(String), cells: rows[2].cells }]);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const text = 'sample\tfragments\nS001\t0\nNew\t7';
+  await open.click();
+  await replace.check();
+  await table.fill(text);
+  await expect(dialog.getByRole('status')).toContainText('Replace 3 records · Add 2 new records');
+  await expectNoPageOverflow(page);
+  await table.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect((await (await page.request.get(draftURL(site))).json()).revision).toBe(revision + 1);
+  await open.click();
+  await expect(dialog.getByRole('radio', { name: 'Append' })).toBeChecked();
+  await table.fill(text);
+  await replace.check();
+  await dialog.getByRole('button', { name: 'Replace records' }).click();
+  await expect(page.getByText(`Draft saved · revision ${revision + 2}`)).toBeVisible();
+  const saved = await (await page.request.get(draftURL(site))).json();
+  expect(saved.sample_rows.map((row: typeof rows[number]) => row.cells)).toEqual([
+    { sample: 'S001', fragments: '0' }, { sample: 'New', fragments: '7' },
+  ]);
+  expect(saved.sample_rows[0].row_id).not.toBe(previous.sample_rows[0].row_id);
+  expect(writes).toEqual(Array(2).fill('PUT ' + draftURL(site)));
+});
+
+test('a replacement fits a full draft but cannot overwrite a newer tab', { tag: '@author' }, async ({ page, site }) => {
+  const full = Array.from({ length: 2_000 }, (_, i) => ({
+    row_id: 'r-' + i, cells: { sample: 'S' + i, fragments: String(i) },
+  }));
+  const revision = await openDraft(page, site, full);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await expect(other.getByRole('button', { name: 'Add row' })).toBeDisabled();
+  await other.getByRole('button', { name: 'Import TSV' }).click();
+  await other.getByLabel('Table with header').fill('sample\tfragments\nNew\t5');
+  await expect(other.getByRole('button', { name: 'Append records' })).toBeDisabled();
+  await other.getByRole('radio', { name: 'Replace all' }).check();
+  await expect(other.getByRole('dialog')).toContainText('Replace 2000 records · Add 1 new record');
+
+  await page.getByLabel('Sample S0 fragments').fill('42');
+  await expect(page.getByText(`Draft saved · revision ${revision + 1}`)).toBeVisible();
+  const response = other.waitForResponse(r => r.url() === draftURL(site) && r.request().method() === 'PUT');
+  await other.getByRole('button', { name: 'Replace records' }).click();
+  expect((await response).status()).toBe(409);
+  await expect(other.getByText(/409 REVISION\/CONTRACT CONFLICT/)).toBeVisible();
+  await expect(other.getByLabel('Sample New fragments')).toHaveValue('5');
+  await expect(other.getByRole('button', { name: 'Import TSV' })).toBeDisabled();
+  await other.getByRole('button', { name: 'Load server draft' }).click();
+  await expect(other.getByText(`Draft saved · revision ${revision + 1}`)).toBeVisible();
+  await expect(other.getByLabel('Sample S0 fragments')).toHaveValue('42');
+  await other.close();
 });
 
 test('evidence reads each log stream for the selected Attempt', { tag: '@evidence' }, async ({ page, site }) => {

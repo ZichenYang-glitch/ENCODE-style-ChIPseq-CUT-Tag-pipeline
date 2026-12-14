@@ -46,6 +46,8 @@ const draft = {
   sample_rows: rows, intake: {}, pairing_confirmation: null,
 };
 const button = (name: string) => screen.getByRole('button', { name });
+const tsv = 'sample_id\tlane_id\tmode\nS4\tL4\tbasic';
+const pasteTable = (value: string) => fireEvent.change(screen.getByLabelText('Table with header'), { target: { value } });
 function GrantProbe() {
   const { grant } = useAgentContext();
   if (grant?.kind !== 'draft') return null;
@@ -235,16 +237,101 @@ describe('workflow-driven draft', () => {
     expect(screen.getByLabelText('Sample S002 lane_id')).toHaveValue('L3');
   });
 
-  it('keeps a TSV import atomic when adding records would exceed the workflow limit', async () => {
+  it('replaces a full table in one draft edit, preserving settings and dropping old input associations', async () => {
     const user = userEvent.setup();
     api.getWorkflowSchema.mockResolvedValue({ ...schema, limits: { ...schema.limits, max_sample_rows: 3 } });
+    const config = { threads: 0 };
+    const options = { audited: false };
+    api.getIntakeDraft.mockResolvedValue({
+      ...draft, config, options, reference_profile_revision_id: 'ref-1',
+      intake: { bindings: [{ id: 'file-old' }], issues: [{ path: 'rows[0].lane_id', code: 'OLD_INPUT' }] },
+      pairing_confirmation: { confirmed_at: 'yesterday' },
+    });
+    api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    mount();
+    expect(await screen.findByText('Pairing confirmed · yesterday')).toBeVisible();
+    await user.type(screen.getByRole('searchbox'), 'L1');
+    expect(button('Add row')).toBeDisabled();
+    await user.click(button('Import TSV'));
+    expect(screen.getByRole('radio', { name: 'Append' })).toBeChecked();
+    pasteTable(tsv);
+    expect(button('Append records')).toBeDisabled();
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('No records were added');
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Replace 3 records · Add 1 new record');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Existing file pairings will be cleared');
+    expect(screen.getByText('Pairing confirmed · yesterday')).toBeVisible();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    await user.click(button('Replace records'));
+    expect(screen.queryByText(/Pairing confirmed|OLD_INPUT/)).toBeNull();
+    expect(await screen.findByLabelText('Sample S4 lane_id')).toHaveValue('L4');
+    await screen.findByText('Draft saved · revision 3', {}, { timeout: 2000 });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledWith('one', {
+      draft_id: 'd1', base_revision: 2, contract_sha256: draft.contract_sha256, config, options, yaml_text: 'threads: 0\n',
+      reference_profile_revision_id: 'ref-1',
+      sample_rows: [{ row_id: expect.any(String), cells: { sample_id: 'S4', lane_id: 'L4', mode: 'basic', score: '' } }],
+    });
+    expect(rows.map(row => row.row_id)).not.toContain(api.putIntakeDraft.mock.calls[0][1].sample_rows[0].row_id);
+    expect(api.validateWorkflow).not.toHaveBeenCalled();
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid tables and copied bindings, and discards the replacement on cancel', async () => {
+    const user = userEvent.setup();
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, sample_schema: { ...schema.sample_schema, maxItems: 3 } });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, intake: { bindings: [{ id: 'file-old' }] } });
     mount();
     await user.click(await screen.findByRole('button', { name: 'Import TSV' }));
-    fireEvent.change(screen.getByLabelText('Table with header'), { target: { value: 'sample_id\tlane_id\tmode\nS4\tL4\tbasic' } });
-    await user.click(button('Validate & append TSV'));
-    expect(screen.getByRole('alert')).toHaveTextContent('No records were added');
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    const dialog = within(screen.getByRole('dialog'));
+    for (const [text, error] of [
+      ['sample_id\nS4', 'missing a required'],
+      [tsv.replace('basic', 'unknown'), 'mode'],
+      [tsv.replace('basic', 'extended'), 'score'],
+      ['sample_id\tlane_id\tmode\tscore\nS4\tL4\tbasic\t2.5', 'integer'],
+      [tsv.replace('L4', 'file-old'), 'reuses a file'],
+      [tsv.replace('L4', '/local/file'), 'file paths'],
+      [tsv + '\nS5\tL5\tbasic'.repeat(3), 'up to 3 records'],
+    ]) {
+      pasteTable(text);
+      expect(dialog.getByRole('alert')).toHaveTextContent(error);
+      expect(button('Replace records')).toBeDisabled();
+    }
+    pasteTable(tsv);
+    expect(button('Replace records')).toBeEnabled();
+    await user.click(button('Cancel'));
+    expect(screen.getByLabelText('Sample 1 lane_id')).toHaveValue('L3');
+    expect(screen.getByText('Draft saved · revision 2')).toBeVisible();
+    await user.click(button('Import TSV'));
+    expect(screen.getByRole('radio', { name: 'Append' })).toBeChecked();
+    expect(screen.getByLabelText('Table with header')).toHaveValue('');
+    expect(button('Append records')).toBeDisabled();
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
-    expect(button('Add row')).toBeDisabled();
+  });
+
+  it('requires review after a pending save and drops the table on workflow change', async () => {
+    const user = userEvent.setup();
+    let finish!: (value: unknown) => void;
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const router = mount();
+    fireEvent.change(await screen.findByLabelText('Sample 1 score'), { target: { value: '7' } });
+    await screen.findByText('Draft saving · revision 2', {}, { timeout: 2000 });
+    await user.click(button('Import TSV'));
+    pasteTable(tsv);
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    expect(button('Replace records')).toBeDisabled();
+    await act(async () => finish({ ...draft, revision: 3, sample_rows: [rows[0]] }));
+    expect(screen.getByRole('alert')).toHaveTextContent('draft changed');
+    await user.click(button('Review again'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Keep 1 record · Add 1 new record');
+    api.getIntakeDraft.mockResolvedValueOnce({ ...draft, workflow_id: 'two', pack_id: 'two', draft_id: 'd2' });
+    await act(() => router.navigate('/workflows/two/new-run'));
+    await screen.findByRole('button', { name: 'Locate in d2' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(button('Import TSV'));
+    expect(screen.getByLabelText('Table with header')).toHaveValue('');
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
   });
 
   it('does not navigate to an old workflow run when creation resolves after switching', async () => {
