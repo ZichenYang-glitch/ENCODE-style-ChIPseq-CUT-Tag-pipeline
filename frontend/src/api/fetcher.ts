@@ -104,19 +104,23 @@ function normalizeError(
   };
 }
 
+export function fetchApiResponse(url: string, init: RequestInit): Promise<Response> {
+  const baseUrl = getApiBaseUrl();
+  const fullUrl = baseUrl ? `${baseUrl}${url}` : url;
+
+  return fetch(fullUrl, {
+    ...init,
+    headers: { ...csrfHeader(), ...(init.headers ?? {}) },
+    credentials: 'same-origin',
+  });
+}
+
 async function request<T>(
   url: string,
   init: RequestInit,
   decode: (response: Response) => Promise<T>,
 ): Promise<T> {
-  const baseUrl = getApiBaseUrl();
-  const fullUrl = baseUrl ? `${baseUrl}${url}` : url;
-
-  const response = await fetch(fullUrl, {
-    ...init,
-    headers: { ...csrfHeader(), ...(init.headers ?? {}) },
-    credentials: 'same-origin',
-  });
+  const response = await fetchApiResponse(url, init);
 
   if (!response.ok) {
     let body: unknown;

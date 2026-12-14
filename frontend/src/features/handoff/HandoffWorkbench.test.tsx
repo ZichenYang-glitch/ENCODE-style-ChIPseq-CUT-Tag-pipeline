@@ -6,6 +6,7 @@ import type { RunArtifact, RunRecord } from '../../api/generated/models';
 import { renderWithProviders } from '../../test/test-utils';
 import { HandoffWorkbench } from './HandoffWorkbench';
 import * as artifactDownload from '../../domain/handoff/artifactDownload';
+import * as resultZip from '../../domain/handoff/resultZip';
 import * as canonicalVerify from '../../domain/handoff/canonicalVerify';
 
 const runs = vi.hoisted(() => ({
@@ -170,6 +171,8 @@ describe('Pinned result downloads', () => {
     const current = screen.getByLabelText('Current handoff');
     expect(current).toHaveTextContent('Current handoff · Ready');
     expect(current).toHaveTextContent('delivery · Ready');
+    expect(screen.getByText('Ready for handoff')).toBeVisible();
+    expect(screen.queryByText('Handoff not ready')).not.toBeInTheDocument();
     expect(current).toHaveTextContent('downstream · Blocked · MISSING_ROLE.absent');
     expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
     expect(screen.getByText(/counts · Published 2/)).toHaveTextContent('Unknown 0');
@@ -201,6 +204,7 @@ describe('Pinned result downloads', () => {
     runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, ...overrides });
     await load();
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+    expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
     expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
   });
 
@@ -215,6 +219,7 @@ describe('Pinned result downloads', () => {
     await load();
     expect(screen.getByText('Unknown membership blocks handoff.')).toBeVisible();
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+    expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
   });
 
   it.each([
@@ -229,6 +234,7 @@ describe('Pinned result downloads', () => {
     runs.listRunQcMetrics.mockResolvedValue({ ...qc, ...overrides });
     await load();
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+    expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
   });
 
   it.each([
@@ -241,6 +247,7 @@ describe('Pinned result downloads', () => {
     runs.listRunQcMetrics.mockResolvedValue(qc);
     await load();
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+    expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
     expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
   });
 
@@ -285,7 +292,8 @@ describe('Pinned result downloads', () => {
     expect(screen.queryByRole('link', { name: 'Open pinned track' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Current handoff')).toHaveTextContent('delivery · Blocked · ARTIFACT_PRUNED');
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
-    expect(screen.getByText('SHA-256 Verified')).toBeVisible();
+    expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
+    expect(screen.getByText('bundle.json SHA-256 Verified')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Download bundle.json' }));
     expect(canonicalVerify.downloadCanonicalBytes).toHaveBeenCalledWith(original, 'gen-current');
     expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
@@ -381,7 +389,13 @@ describe('Pinned result downloads', () => {
   });
 
   it('requests the exact file by run, artifact and generation, separately from the original JSON', async () => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery] });
+    vi.spyOn(canonicalVerify, 'verifyCanonicalBytes').mockResolvedValue({ status: 'verified', digest: pinned.bundle_json_sha256 });
     const { user, download } = await load();
+    const manifest = screen.getByRole('region', { name: 'Bundle manifest' });
+    expect(await within(manifest).findByText('bundle.json SHA-256 Verified')).toBeVisible();
+    expect(canonicalVerify.verifyCanonicalBytes).toHaveBeenCalledWith(json, pinned.bundle_json_sha256);
+    expect(screen.getByText('Ready for handoff')).toBeVisible();
     await user.click(download);
     expect(runs.downloadRunArtifact).toHaveBeenCalledTimes(1);
     expect(runs.downloadRunArtifact).toHaveBeenCalledWith('run-1', 'counts', { generation_id: 'gen-current' }, expect.anything());
@@ -410,6 +424,145 @@ describe('Pinned result downloads', () => {
     expect(screen.getByLabelText('Current handoff')).toHaveTextContent('delivery · Ready');
     expect(runs.downloadRunArtifact).toHaveBeenCalledWith('run-1', 'other', { generation_id: 'gen-current' }, expect.anything());
     expect(screen.queryByRole('button', { name: 'Load more files' })).not.toBeInTheDocument();
+  });
+
+  const signalFile = {
+    ...file, artifact_id: 'bw', filename: 'signal.bw', scope: { kind: 'sample', id: 'S1' }, format_profile: 'bigwig',
+  };
+
+  it('stops an in-flight file and the all-BigWig ZIP if a later page reports a reclaimed member', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('sent');
+    let resolve!: (blob: Blob) => void;
+    runs.downloadRunArtifact.mockReturnValueOnce(new Promise<Blob>((done) => { resolve = done; }));
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [{ ...delivery, member_artifact_ids: ['bw'] }] });
+    runs.listRunArtifacts
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: 'page2' })
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: null, pruned_artifact_ids: ['bw'] });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Download signal.bw (bw)' }));
+    const signal = runs.downloadRunArtifact.mock.calls[0][3].signal;
+    expect(screen.getByText('Ready for handoff')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Download all BigWig' }));
+    expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
+    expect(signal.aborted).toBe(true);
+    await act(async () => { resolve(data); });
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+    expect(zip).not.toHaveBeenCalled();
+    expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Download all BigWig/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Select file bw' })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: 'Select matching files' }));
+    await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
+    expect(zip).toHaveBeenCalledTimes(1);
+    expect(zip.mock.calls[0][0].files.map((item) => item.artifact.artifact_id)).toEqual(['counts']);
+  });
+
+  it('pauses a paged all-BigWig request on a transient error, then resumes once without losing an individual request', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('sent');
+    let resolve!: (blob: Blob) => void;
+    runs.downloadRunArtifact.mockReturnValueOnce(new Promise<Blob>((done) => { resolve = done; }));
+    runs.listRunArtifacts
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: 'page2' })
+      .mockRejectedValueOnce(new ApiError(500, 'SERVER_ERROR', 'internal'))
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Download counts.tsv (counts)' }));
+    const signal = runs.downloadRunArtifact.mock.calls[0][3].signal;
+    await user.click(screen.getByRole('button', { name: 'Download all BigWig' }));
+    const retry = await screen.findByRole('button', { name: 'Retry file list' });
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+    expect(zip).not.toHaveBeenCalled();
+    expect(signal.aborted).toBe(false);
+    await user.click(retry);
+    expect(await screen.findByText(/ZIP sent to browser/)).toBeVisible();
+    expect(zip).toHaveBeenCalledTimes(1);
+    expect(zip.mock.calls[0][0].files.map((item) => item.artifact.artifact_id)).toEqual(['bw']);
+    await user.type(screen.getByLabelText('Search result files'), 'S1');
+    expect(screen.queryByText('counts.tsv')).not.toBeInTheDocument();
+    expect(signal.aborted).toBe(false);
+    await act(async () => { resolve(data); });
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'counts.tsv');
+    await user.click(screen.getByRole('button', { name: 'Reset filters' }));
+    expect(screen.getByText('Sent to browser')).toBeVisible();
+  });
+
+  it.each([
+    { generation_id: 'gen-old' }, { artifacts: [signalFile] }, { next_cursor: 'page2' },
+  ])('stops a requested ZIP before reading any bytes on an inconsistent continuation (%#)', async (overrides) => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('sent');
+    runs.listRunArtifacts
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: 'page2' })
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: null, ...overrides });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Download all BigWig' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(zip).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Retry file list' })).not.toBeInTheDocument();
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels, retries the original list after edits, and aborts the retry on generation change', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementation(({ signal, onProgress }) => {
+      onProgress({ filesDone: 0, bytesDone: 5 });
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    });
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [file, signalFile], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select file bw' }));
+    await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
+    expect(screen.getByRole('progressbar', { name: 'ZIP progress' })).toHaveProperty('value', 5);
+    expect(screen.getByRole('button', { name: /Download all BigWig/ })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Cancel ZIP' }));
+    expect(zip.mock.calls[0][0].signal.aborted).toBe(true);
+    await user.click(screen.getByRole('checkbox', { name: 'Select matching files' }));
+    await user.click(screen.getByRole('button', { name: 'Retry same ZIP' }));
+    expect(zip.mock.calls[1][0].manifest).toBe(zip.mock.calls[0][0].manifest);
+    expect(zip.mock.calls[1][0].files.map((item) => item.artifact.artifact_id)).toEqual(['bw']);
+    runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
+    await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+    expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
+    expect(zip.mock.calls[1][0].signal.aborted).toBe(true);
+    expect(screen.queryByText(/ZIP sent/)).not.toBeInTheDocument();
+  });
+
+  it('names an unavailable hidden file and keeps the other selection usable without silently skipping it', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip')
+      .mockRejectedValueOnce(new resultZip.ResultZipError('Unavailable', 'bw'))
+      .mockResolvedValue('sent');
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [file, signalFile], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select matching files' }));
+    await user.type(screen.getByLabelText('Search result files'), 'counts');
+    await user.click(screen.getByRole('button', { name: /Download all BigWig/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('samples/S1/signal.bw');
+    const send = screen.getByRole('button', { name: 'Download selected ZIP' });
+    expect(send).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Download all BigWig/ })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Remove unavailable' }));
+    await user.click(send);
+    expect(zip.mock.calls[1][0].files.map((item) => item.artifact.artifact_id)).toEqual(['counts']);
+  });
+
+  it('selects the full inventory beyond the visible groups without mounting collapsed rows', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('sent');
+    const artifacts = Array.from({ length: 96 }, (_, i) => ({
+      ...signalFile, scope: { kind: 'sample', id: 'S' + i }, artifact_id: 'signal-' + i,
+    }));
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts, next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select matching files' }));
+    expect(screen.queryByText('File details')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sample · S95')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
+    expect(zip.mock.calls[0][0].files).toHaveLength(96);
+    await user.type(screen.getByLabelText('Search result files'), 'S95');
+    expect(screen.getByRole('checkbox', { name: 'Select Sample · S95' })).toBeChecked();
   });
 
   it.each(['../priv.tsv', '', '    ', 'priv\u202E.tsv', undefined])('uses a safe fallback name for %j in the action and the browser', async (filename) => {
@@ -448,6 +601,7 @@ describe('Pinned result downloads', () => {
     await user.click(download);
     expect(await screen.findByRole('alert')).toHaveTextContent('Unavailable');
     expect(download).toBeDisabled();
+    expect(screen.queryByText('Files available for download')).not.toBeInTheDocument();
     expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
     expect(screen.queryByText('Sent to browser')).not.toBeInTheDocument();
     expect(screen.queryByText('Internal details')).not.toBeInTheDocument();
@@ -502,10 +656,92 @@ describe('Pinned result downloads', () => {
       ],
     });
     await load();
-    expect(screen.getByText('Unknown membership blocks handoff.')).toBeVisible();
+    expect(screen.getByText('Handoff not ready')).toBeVisible();
+    expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
+    expect(screen.getByText('1 measurement has unknown membership.')).toBeVisible();
+    expect(screen.getByText('Quality checks · 2 measurements')).toBeVisible();
+    expect(screen.getByText('Excluded at trim 1')).toBeVisible();
+    expect(screen.getByText('Unknown 1')).toBeVisible();
     expect(screen.getByText('Missing')).toBeVisible();
     expect(screen.getByText('NOT_MEASURED')).toBeVisible();
     expect(screen.getByText('0')).toBeVisible();
     expect(screen.getByText('excluded_trim')).toBeVisible();
+  });
+
+  it('keeps a run-level result downloadable and moves focus to the reopened quality checks', async () => {
+    runs.listRunQcMetrics.mockResolvedValue({
+      generation_id: 'gen-current', matrix_columns: [], ready_handoff: false,
+      metrics: [{ scope: { kind: 'run' }, sample_id: '', membership: 'unknown', metric: 'fragments', value: '4656', unit: 'count', reason_code: null }],
+    });
+    const { user, download } = await load();
+    const status = within(screen.getByRole('region', { name: 'Result status' }));
+    expect(status.getByText('Run succeeded')).toBeVisible();
+    expect(status.getByText('Files available for download')).toBeVisible();
+    expect(status.getByText('Handoff not ready')).toBeVisible();
+    const summary = screen.getByText('Quality checks · 1 measurement');
+    await user.click(summary);
+    expect(summary.parentElement).not.toHaveAttribute('open');
+    await user.click(status.getByRole('button', { name: 'Review quality checks' }));
+    expect(summary).toHaveFocus();
+    expect(summary.parentElement).toHaveAttribute('open');
+    const table = within(screen.getByRole('table', { name: 'QC measurements' }));
+    for (const text of ['Run-level', 'fragments', '4656', 'count', 'unknown', 'Not reported']) {
+      expect(table.getByText(text)).toBeVisible();
+    }
+    await user.click(download);
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'counts.tsv');
+  });
+
+  it('counts measurements even for repeated sample IDs and preserves scope, ID whitespace and exact decimals', async () => {
+    const precise = '12345678901234567890123456.123456789012';
+    const base = { sample_id: ' S01 ', membership: 'unknown', value: precise, reason_code: null };
+    runs.listRunQcMetrics.mockResolvedValue({
+      generation_id: 'gen-current', matrix_columns: [], ready_handoff: false,
+      metrics: [
+        { ...base, metric: 'a' }, { ...base, metric: 'b', value: '0' },
+        { ...base, metric: 'c', sample_id: '', scope: { kind: 'experiment', id: 'E1' }, membership: 'published', value: '3' },
+        { ...base, metric: 'd', sample_id: '', membership: 'excluded_mapping', value: '8' },
+      ],
+    });
+    await load();
+    expect(screen.getByText('2 measurements have unknown membership.')).toBeVisible();
+    expect(screen.getByText('Counts are per measurement. A sample can appear more than once.')).toBeVisible();
+    expect(screen.getByText('Unknown 2')).toBeVisible();
+    const table = screen.getByRole('table', { name: 'QC measurements' });
+    expect(within(table).getByText(precise)).toBeVisible();
+    expect(within(table).getAllByText('" S01 "')).toHaveLength(2);
+    expect(table).toHaveTextContent('experiment "E1"');
+    expect(table).not.toHaveTextContent('Run-level');
+  });
+
+  it('preserves legacy run scope and distinguishes unavailable measurements with the same reason', async () => {
+    const common = { sample_id: '', membership: 'unknown', value: null, reason_code: 'NOT_MEASURED' };
+    runs.listRunQcMetrics.mockResolvedValue({
+      generation_id: 'gen-current', matrix_columns: [], ready_handoff: false,
+      metrics: [
+        { ...common, metric: 'legacy', scope: 'run', value: '17', reason_code: null },
+        { ...common, metric: 'pooled', scope: 'experiment', experiment_id: 'E1', value: '8', reason_code: null },
+        { ...common, metric: 'first', status: 'not_applicable' },
+        { ...common, metric: 'second', status: 'missing' },
+      ],
+    });
+    await load();
+    const table = screen.getByRole('table', { name: 'QC measurements' });
+    expect(within(table).getByRole('row', { name: /legacy/ })).toHaveTextContent('Run-level');
+    expect(within(table).getByRole('row', { name: /pooled/ })).toHaveTextContent('experiment "E1"');
+    expect(within(table).getByRole('row', { name: /first/ })).toHaveTextContent('Not applicable');
+    expect(within(table).getByRole('row', { name: /second/ })).toHaveTextContent('Missing');
+  });
+
+  it('respects a server block with no measurements and never infers run success from a bundle', async () => {
+    runs.listRunQcMetrics.mockResolvedValue({ generation_id: 'gen-current', metrics: [], matrix_columns: [], ready_handoff: false });
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [{ ...file, size_bytes: -1 }], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={{ ...run, state: 'failed' }} />);
+    const status = await screen.findByRole('region', { name: 'Result status' });
+    expect(status).toHaveTextContent('Run failed');
+    expect(status).toHaveTextContent('Handoff not ready');
+    expect(status).not.toHaveTextContent(/Run succeeded|Files available for download|unknown membership/);
+    expect(screen.queryByRole('button', { name: 'Review quality checks' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download bundle.json' })).toBeEnabled();
   });
 });

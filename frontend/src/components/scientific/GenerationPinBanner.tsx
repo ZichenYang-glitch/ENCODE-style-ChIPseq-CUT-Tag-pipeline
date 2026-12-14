@@ -11,10 +11,7 @@ export function GenerationPinBanner({ generation }: { generation: GenerationSumm
       <span className="inline-flex items-center gap-1.5 rounded border border-status-published/40 bg-[var(--hw-tint-published)] px-2 py-0.5">
         <StatusPill status="PUBLISHED" label={generation.current ? 'CURRENT · Immutable' : 'Historical · Immutable'} />
       </span>
-      <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-        <span>Generation</span>
-        <code className="metric-chip">{generation.generation_id}</code>
-      </span>
+      <DigestCopy value={generation.generation_id} label="Generation" full showLabel />
       <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
         <span>Attempt</span>
         <code className="metric-chip">{generation.attempt_id}</code>

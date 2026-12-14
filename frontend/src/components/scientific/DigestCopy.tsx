@@ -16,7 +16,12 @@ export function DigestCopy({
 }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    await navigator.clipboard.writeText(value);
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      toast.error('Clipboard unavailable. Could not copy the value.');
+      return;
+    }
     setCopied(true);
     toast.success(`${label} copied`);
     window.setTimeout(() => setCopied(false), 1_500);
@@ -28,10 +33,10 @@ export function DigestCopy({
       ) : (
         <span className="sr-only">{label}: </span>
       )}
-      <code className="metric-chip max-w-full truncate" title={value}>
+      <code className={`metric-chip ${full ? 'min-w-0 [overflow-wrap:anywhere]' : 'truncate'}`} title={value}>
         {full ? value : `${value.slice(0, 12)}…`}
       </code>
-      <Button variant="ghost" size="icon" className="size-6 min-h-6" onClick={() => void copy()} aria-label={`Copy ${label}`}>
+      <Button variant="ghost" size="icon" className="size-6 min-h-6 shrink-0" onClick={() => void copy()} aria-label={`Copy ${label}`}>
         {copied ? <Check aria-hidden="true" size={13} className="text-status-published" /> : <Copy aria-hidden="true" size={13} />}
       </Button>
     </span>

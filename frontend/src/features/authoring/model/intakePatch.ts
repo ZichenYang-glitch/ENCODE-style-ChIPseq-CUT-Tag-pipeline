@@ -93,28 +93,37 @@ function describeCells(row: DraftSampleRow) {
   return Object.entries(row.cells).map(([name, value]) => `${name}  ${JSON.stringify(value)}`).join('\n');
 }
 
-export function buildPatchDiff(commands: AgentIntakeCommand[], state: IntakeState): PatchDiffRow[] {
+function configValue(config: JsonObject, path: string[]) {
+  let value: unknown = config;
+  for (const segment of path) value = isPlainObject(value) ? value[segment] : undefined;
+  return value === undefined ? undefined : JSON.stringify(value);
+}
+
+export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeState) {
   // A command can affect multiple rows. Later edits see the preceding edits,
   // while navigation can only target cells already in the live draft.
-  const live = new Set(state.rows.map((row) => row.row_id));
+  const live = new Map(state.rows.map(row => [row.row_id, row]));
+  const touched = new Map<string, Set<string>>();
+  const settings = new Map<string, string[]>();
+  const other: PatchDiffRow[] = [];
+  let added = 0, removed = 0;
   let preview = state;
-  return commands.flatMap<PatchDiffRow>((command, index) => {
+  const changes = commands.flatMap<PatchDiffRow>((command, index) => {
     const prior = preview;
     preview = applyIntakeCommand(prior, command);
     if (command.type === 'set_config') {
-      let before: unknown = prior.config;
-      for (const segment of command.path) {
-        before = isPlainObject(before) ? before[segment] : undefined;
-      }
+      settings.set(JSON.stringify(command.path), command.path);
       return {
         id: `${index}`,
         target: `config.${command.path.join('.')}`,
-        before: before === undefined ? undefined : JSON.stringify(before),
+        before: configValue(prior.config, command.path),
         after: JSON.stringify(command.value),
       };
     }
     if (command.type === 'set_cell') {
       const { row_id, column } = command;
+      if (!touched.has(row_id)) touched.set(row_id, new Set());
+      touched.get(row_id)!.add(column);
       return {
         id: `${index}`,
         target: `${row_id}.${column}`,
@@ -124,22 +133,46 @@ export function buildPatchDiff(commands: AgentIntakeCommand[], state: IntakeStat
       };
     }
     if (command.type === 'add_rows') {
+      added += command.rows.length;
+      for (const row of command.rows) touched.set(row.row_id, new Set());
       return command.rows.map(row => ({
         id: `${index}:${row.row_id}`, target: `Add record · ${row.row_id}`, after: describeCells(row),
       }));
     }
     if (command.type === 'remove_rows') {
+      removed += command.row_ids.length;
+      for (const id of command.row_ids) touched.set(id, new Set());
       const rows = new Map(prior.rows.map(row => [row.row_id, row]));
       return command.row_ids.map(id => ({
         id: `${index}:${id}`, target: `Remove record · ${id}`, before: describeCells(rows.get(id)!),
       }));
     }
-    return {
-      id: `${index}`,
-      target: command.type,
-      after: command.pairing_proposal_id,
-    };
+    const pairing = { id: `${index}`, target: command.type, after: command.pairing_proposal_id };
+    other.push(pairing);
+    return pairing;
   });
+
+  // Read final values from the same reducer pass as the ordered diff. A new
+  // record can be edited or removed before the proposal is complete.
+  const final = new Map(preview.rows.map(row => [row.row_id, row]));
+  const records = Array.from(touched, ([id, columns]) => {
+    const before = live.get(id);
+    const after = final.get(id);
+    if (!after) return { id, status: before ? 'Removed' : 'Not retained', fields: [] };
+    const fields = Array.from(before ? columns : Object.keys(after.cells), column => ({
+      id: column, target: column,
+      before: before?.cells[column], after: after.cells[column],
+      cell: before ? { row_id: id, column } : undefined,
+    }));
+    const status = !before ? 'Added' : fields.every(field => field.before === field.after) ? 'Unchanged' : 'Edited';
+    return { id, status, fields };
+  });
+  for (const [id, path] of settings) {
+    other.push({ id, target: `config.${path.join('.')}`, before: configValue(state.config, path), after: configValue(preview.config, path) });
+  }
+  // Only the server can expand a pairing proposal into its confirmed records.
+  const total = commands.some(command => command.type === 'apply_pairing') ? null : preview.rows.length;
+  return { changes, records, other, added, removed, edits: changes.length - added - removed, total };
 }
 
 export function emptyIntakeState(config: JsonObject = {}, options: JsonObject = {}): IntakeState {

@@ -73,7 +73,7 @@ function SampleDataCell({ row, column, table }: CellContext<DraftSampleRow, unkn
   return (
     <div className="relative flex h-full w-full items-center">
       <input
-        className={`h-full w-full min-w-36 border-0 px-2 font-mono text-xs text-ink outline-none transition-colors placeholder:italic placeholder:text-ink-muted/80 focus:bg-surface-selected focus:ring-2 focus:ring-inset focus:ring-focus-ring ${
+        className={`h-full w-full min-w-0 border-0 px-2 font-mono text-xs text-ink outline-none transition-colors placeholder:italic placeholder:text-ink-muted/80 focus:bg-surface-selected focus:ring-2 focus:ring-inset focus:ring-focus-ring ${
           isNumeric ? 'tnum' : ''
         } ${
           issue?.severity === 'error'
@@ -301,12 +301,13 @@ export function SampleTable({
     return () => cancelAnimationFrame(request);
   }, [focusTarget, filter, visibleRows, virtualizer, focusCell, onFocusHandled]);
 
-  const cellLayoutClass = (index: number, total: number, stickyBg: string) =>
-    index === 0
-      ? `sticky left-0 w-12 flex-none justify-center ${stickyBg}`
-      : index === total - 1
-        ? 'w-10 min-w-10 max-w-10 flex-none justify-center px-1'
-        : 'min-w-40 flex-1 !p-0';
+  const minColumnRem = columns.length <= 2 ? 6 : 10;
+  const cellLayout = (index: number, header = false) => {
+    const edge = header ? 'bg-surface-inset' : 'bg-surface';
+    if (index === 0) return `sticky left-0 z-10 w-12 flex-none justify-center ${edge}`;
+    if (index === columns.length + 1) return `sticky right-0 z-10 w-10 flex-none justify-center !px-1 ${edge}`;
+    return `min-w-0 flex-1 ${header ? '!px-2' : '!p-0'}`;
+  };
 
   return (
     <section className="min-w-0">
@@ -324,7 +325,7 @@ export function SampleTable({
         </div>
       </div>
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-40 max-w-xs flex-1">
+        <div className="relative min-w-32 max-w-xs flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-muted" aria-hidden="true" size={14} />
           <input
             type="search"
@@ -340,21 +341,15 @@ export function SampleTable({
         <Button className="ml-auto" size="sm" variant="ghost" disabled={!canFillDown} onClick={() => setFillOpen(true)}><ArrowDown aria-hidden="true" size={14} /> Fill down</Button>
       </div>
 
-      <div ref={scrollRef} className="max-h-[clamp(16rem,53dvh,38rem)] overflow-auto rounded-xl border border-border-hairline bg-surface" role="region" aria-label="Virtual sample sheet" tabIndex={0}>
-        <table className="data-table relative block w-full" style={{ minWidth: `${5.5 + 10 * columns.length}rem` }}>
+      <div ref={scrollRef} className="max-h-[clamp(16rem,53dvh,38rem)] overflow-auto scroll-pl-12 scroll-pr-10 rounded-xl border border-border-hairline bg-surface" role="region" aria-label="Virtual sample sheet" tabIndex={0}>
+        <table className="data-table relative block w-full" style={{ minWidth: `${5.5 + minColumnRem * columns.length}rem` }}>
           <thead className="sticky top-0 z-20 block shadow-[0_1px_0_0_var(--hw-border)]">
             {table.getHeaderGroups().map((group) => (
               <tr key={group.id} className="flex w-full bg-surface-inset">
                 {group.headers.map((header, index) => (
                   <th
                     key={header.id}
-                    className={`flex h-auto min-h-10 items-center py-1.5 ${
-                      index === 0
-                        ? 'sticky left-0 z-30 w-12 flex-none justify-center bg-surface-inset'
-                        : index === group.headers.length - 1
-                          ? 'w-10 min-w-10 max-w-10 flex-none justify-center px-1'
-                          : 'min-w-40 flex-1 !px-2'
-                    }`}
+                    className={`flex h-auto min-h-10 items-center py-1.5 ${cellLayout(index, true)}`}
                   >
                     {flexRender(header.column.columnDef.header, header.getContext())}
                   </th>
@@ -376,7 +371,7 @@ export function SampleTable({
                   {cells.map((cell, index) => (
                     <td
                       key={cell.id}
-                      className={`!h-full !border-b-0 flex items-center ${cellLayoutClass(index, cells.length, 'z-[5] bg-surface')}`}
+                      className={`!h-full !border-b-0 flex items-center ${cellLayout(index)}`}
                     >
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>

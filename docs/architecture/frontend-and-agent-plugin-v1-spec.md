@@ -254,6 +254,10 @@ QC、Artifacts、Handoff、Tracks 共用 `(run_id,attempt_id,generation_id,manif
 
 `BundleHandoffViewV1` 至少含 `run_id,attempt_id,generation_id,manifest_sha256,bundle_json:string,bundle_json_sha256,consumers[{consumer_id,display_name,argv:string[]}],issues[]`。`consumers` 是 `internal/bundle` 在读取已封存 S3 `bundle.handoffs[]` 和成员 ArtifactID 后，按**版本化、通用的标准 Bundle inspect/verify 模板**生成的展示投影；它不是 `bundle.json` 字段，不复用 Hook `plan.argv`（那是引擎执行计划），也不含下游私有特判。argv 中本地目录使用明确 `<generation-dir>` 占位符，前端不替换为宿主路径、不 `join(' ')` 构造 shell。复制与下载只消费服务端 canonical `bundle_json` 原文本，禁止 parse/stringify。WebCrypto 对 UTF-8 原字节计算 SHA-256；非安全上下文显示未核验而非假绿。`artifacts.json/samples.json/qc.json/result-contract.json` 的科学结构完全沿用 S3，前端不另造副本。QC 展示 `published/excluded_trim/excluded_mapping/unknown`，真实矩阵表头为成员真相，`unknown>0` 不得有 Ready handoff。
 
+结果下载沿用当前代的 `listRunArtifacts` 和 `downloadRunArtifact`。批量选择按封存清单中的样本、实验、运行归属分组，未知归属单列。筛选改变可见范围，保留已有勾选。“全部 BigWig”遍历完整分页，依据清单中的格式或同代同产物的原生轨道识别文件，包含实验和运行级产物。缺少明确格式时保留单文件下载和手选入口。切换代会取消进行中的读取并清空勾选。
+
+浏览器顺序读取原件并生成 ZIP，逐项核对长度。中途缺件或长度不符时停止打包。小包交给浏览器下载，估算超过 128 MiB 时需浏览器支持直接流式写盘。ZIP 内的 `download-manifest.json` 记录本次导出的运行、代、产物 ID、相对路径、字节数及已提供的归属和摘要。原始封存清单 `manifest.json` 与 canonical `bundle.json` 保持独立。导出成功只说明文件已交给浏览器或存盘，交接就绪状态仍由 QC 与 Handoff 决定。
+
 Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexable`。Ready 的 data/index/provenance 在 `generations/<g>/tracks/<artifact_id>/` 同代不可变；Deferred 仅可写易失 `track_cache_root` 且非权威；`unindexable/TBI_COORDINATE_RANGE` 不影响原始科学文件。BigWig/bigBed/hic 不预生成，BAM/BAI 等 Range 对象固定同代。
 
 ## 4. 精简 OpenAPI 3.1：36 paths / 41 operations

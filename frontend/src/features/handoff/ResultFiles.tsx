@@ -1,169 +1,294 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Download, FileText } from 'lucide-react';
-import { ApiError } from '../../api/fetcher';
-import type { RunArtifact } from '../../api/generated/models';
-import { downloadRunArtifact } from '../../api/generated/runs/runs';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import type { RunArtifact, TrackInventoryItem } from '../../api/generated/models';
 import { Button } from '../../components/ui/button';
-import { safeArtifactDownloadFilename, saveArtifactBlob } from '../../domain/handoff/artifactDownload';
+import { resultInventory, type ResultEntry } from '../../domain/handoff/resultInventory';
+import { downloadManifestName } from '../../domain/handoff/resultZip';
+import { ArchiveActions, totalBytes } from './ArchiveActions';
+import { formatBytes, hasValidSize, ResultFile, useFileDownloads } from './ResultFile';
 
-export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isSafeInteger(bytes) || bytes < 0) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ['KiB', 'MiB', 'GiB', 'TiB'];
-  let val = bytes / 1024;
-  let idx = 0;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx += 1;
-  }
-  return `${val.toFixed(1)} ${units[idx]}`;
-}
-
-const unavailable: Record<number, string> = {
-  401: 'Sign in to access this file.',
-  403: 'Access denied.',
-  404: 'File not found.',
-  410: 'File reclaimed.',
-};
-
-interface DownloadProps {
-  filename: string;
-  load: (signal: AbortSignal) => Promise<Blob>;
-  expectedBytes?: number;
-  label?: string;
-  qualifier?: string;
-  primary?: boolean;
-}
-
-export function FileDownload({ filename, load, expectedBytes, label, qualifier, primary }: DownloadProps) {
-  const active = useRef<AbortController | null>(null);
-  const [state, setState] = useState<'idle' | 'pending' | 'sent' | { message: string; permanent: boolean }>('idle');
-  const disabled = state === 'pending' || (typeof state === 'object' && state.permanent);
-
-  // Each action is scoped to a keyed generation. A late response must never
-  // start a download after the user leaves that version, even if fetch resolves.
-  useLayoutEffect(() => () => active.current?.abort(), []);
-
-  const download = async () => {
-    if (active.current || disabled) return;
-    const controller = new AbortController();
-    active.current = controller;
-    setState('pending');
-    try {
-      const bytes = await load(controller.signal);
-      if (controller.signal.aborted) return;
-      if (expectedBytes !== undefined && bytes.size !== expectedBytes) {
-        setState({ message: 'File size differs from the inventory. Download stopped.', permanent: false });
-        return;
-      }
-      saveArtifactBlob(bytes, filename);
-      setState('sent');
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      const reason = error instanceof ApiError ? unavailable[error.status] : undefined;
-      setState(reason
-        ? { message: `Unavailable · ${reason}`, permanent: true }
-        : { message: 'Download failed. Try again.', permanent: false });
-    } finally {
-      active.current = null;
-    }
-  };
-
-  return (
-    <div className="min-w-0 max-w-full space-y-1.5 text-xs">
-      <Button
-        variant={primary ? 'primary' : 'secondary'}
-        size={primary ? 'default' : 'sm'}
-        className="max-w-full whitespace-normal"
-        disabled={disabled}
-        onClick={() => void download()}
-      >
-        <Download aria-hidden="true" size={15} className="shrink-0" />
-        <span className="min-w-0 [overflow-wrap:anywhere]">
-          {state === 'pending' ? 'Requesting…' : label ?? `Download ${filename}`}
-          {qualifier && <span className="sr-only"> ({qualifier})</span>}
-        </span>
-      </Button>
-      {state === 'sent' && <p role="status" className="text-ink-muted">Sent to browser</p>}
-      {typeof state === 'object' && <p role="alert" className="text-status-failed">{state.message}</p>}
-    </div>
-  );
-}
-
-interface ResultsProps {
+interface Pin {
   runId: string;
   generationId: string;
-  artifacts: RunArtifact[];
   pruned: ReadonlySet<string>;
+  unavailable: ReadonlySet<string>;
+  onUnavailable: (id: string) => void;
+}
+
+interface BrowserProps extends Pin {
+  downloads: ReturnType<typeof useFileDownloads>;
+}
+
+interface ResultsProps extends Pin {
+  artifacts: RunArtifact[];
+  tracks: TrackInventoryItem[];
   more: boolean;
   loadingMore: boolean;
+  pageFailed: boolean;
   onLoadMore: () => void;
 }
 
-export function ResultFiles({ runId, generationId, artifacts, pruned, more, loadingMore, onLoadMore }: ResultsProps) {
-  const single = artifacts.length === 1 && !more;
+export function ResultFiles({ artifacts, tracks, more, loadingMore, pageFailed, onLoadMore, ...pin }: ResultsProps) {
+  const [loadAll, setLoadAll] = useState(false);
+  const downloads = useFileDownloads(pin.pruned);
+  const collecting = more && loadAll && !pageFailed;
+  const entries = useMemo(() => collecting ? [] : resultInventory(artifacts, tracks), [collecting, artifacts, tracks]);
+  useEffect(() => {
+    if (collecting && !loadingMore) onLoadMore();
+  }, [collecting, loadingMore, onLoadMore]);
+
+  const batch = more || entries.length > 1 || entries[0]?.bigWig || loadAll;
+  const paging = more ? {
+    loaded: artifacts.length, busy: collecting || loadingMore, failed: pageFailed,
+    load: () => setLoadAll(true), retry: onLoadMore,
+  } : undefined;
+
   return (
-    <section aria-label="Result files" className="space-y-3">
-      {artifacts.length > 0 ? (
+    <section aria-label="Result files" className="min-w-0 scroll-mt-16 space-y-3">
+      {batch && <BatchFiles {...pin} downloads={downloads} entries={entries} paging={paging} />}
+      {!more && !entries.length && !batch && <p className="notice">No result files are listed for this generation.</p>}
+      {(!batch || more) && entries.length > 0 && (
         <>
           <ul className="divide-y divide-border-hairline rounded-xl bg-surface-inset/60">
-            {artifacts.map((artifact) => {
-              const id = artifact.artifact_id;
-              const name = artifact.filename;
-              const candidate = typeof name === 'string' && name === name.trim() && !/[\u202A-\u202E\u2066-\u2069]/.test(name) ? name : '';
-              const filename = safeArtifactDownloadFilename(candidate, id);
-              const isManifestName = filename.toLowerCase() === 'bundle.json';
-              const primary = single && filename === candidate && !isManifestName;
-              const valid = Number.isSafeInteger(artifact.size_bytes) && artifact.size_bytes >= 0;
-              return (
-                <li key={id} className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
-                  <div className="flex min-w-0 max-w-full items-start gap-3">
-                    <span className="hidden rounded-lg bg-surface-selected p-2.5 text-status-running sm:block">
-                      <FileText aria-hidden="true" size={20} />
-                    </span>
-                    <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-                      <h3 className="text-sm font-semibold text-ink">{filename}</h3>
-                      <p className="text-xs text-ink-muted">
-                        {artifact.role}
-                        {valid && <span className="metric" title={`${artifact.size_bytes} bytes`}> · {formatBytes(artifact.size_bytes)}</span>}
-                        {!primary && <code className="metric"> · {id}</code>}
-                      </p>
-                      <details className="text-xs text-ink-muted">
-                        <summary className="w-fit cursor-pointer hover:text-ink">File details</summary>
-                        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                          <dt>Artifact ID</dt><dd className="metric">{id}</dd>
-                          <dt>Entity</dt><dd>{artifact.entity_level}</dd>
-                          <dt>Unit</dt><dd>{artifact.unit}</dd>
-                          <dt>Scaling</dt><dd>{artifact.scaling}</dd>
-                          <dt>Protocol</dt><dd>{artifact.protocol}</dd>
-                          <dt>Bytes</dt><dd className="metric">{valid ? artifact.size_bytes : 'Unknown'}</dd>
-                        </dl>
-                      </details>
-                    </div>
-                  </div>
-                  {pruned.has(id) ? (
-                    <span className="text-sm text-status-filtered">Unavailable · File reclaimed.</span>
-                  ) : valid ? (
-                    <FileDownload
-                      key={`${filename}/${artifact.size_bytes}`}
-                      filename={filename}
-                      label={isManifestName ? `Download result file ${filename}` : undefined}
-                      qualifier={primary ? undefined : id}
-                      expectedBytes={artifact.size_bytes}
-                      primary={primary}
-                      load={(signal) => downloadRunArtifact(runId, id, { generation_id: generationId }, { signal })}
-                    />
-                  ) : <span className="text-sm text-status-filtered">Unavailable · invalid file size</span>}
-                </li>
-              );
-            })}
+            {entries.map(({ artifact }) => (
+              <li key={artifact.artifact_id}>
+                <ResultFile {...pin} downloads={downloads} artifact={artifact} single={!more}>
+                  {!more && !pin.pruned.has(artifact.artifact_id) && hasValidSize(artifact) && <ArchiveActions {...pin} selected={entries} />}
+                </ResultFile>
+              </li>
+            ))}
           </ul>
-          <p className="text-xs text-ink-muted">
-            Your browser handles each file separately. The server keeps its copy.
-          </p>
+          <p className="text-xs text-ink-muted">Your browser handles each file separately. The server keeps its copy.</p>
         </>
-      ) : !more && <p className="notice">No result files are listed for this generation.</p>}
-      {more && <Button disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading files…' : 'Load more files'}</Button>}
+      )}
+      {more && !loadAll && !pageFailed && <Button disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading files…' : 'Load more files'}</Button>}
     </section>
+  );
+}
+
+const scopeNames = { sample: 'Sample', experiment: 'Experiment', run: 'Run-level', other: 'Unassigned' };
+const id = (entry: ResultEntry) => entry.artifact.artifact_id;
+
+function groupFiles(files: ResultEntry[]) {
+  const groups = new Map<string, ResultEntry[]>();
+  for (const entry of files) {
+    const key = `${entry.kind}/${entry.owner ?? ''}`;
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  return groups;
+}
+
+interface Selection {
+  picked: ReadonlySet<string>;
+  toggle: (files: ResultEntry[], checked: boolean) => void;
+  available: (entry: ResultEntry) => boolean;
+}
+
+function Pick({ files, selection, label }: { files: ResultEntry[]; selection: Selection; label: string }) {
+  const selectable = files.filter(selection.available);
+  const checked = selectable.filter((entry) => selection.picked.has(id(entry))).length;
+  return (
+    <input
+      type="checkbox" className="size-4 shrink-0 appearance-auto p-0 accent-accent before:hidden max-sm:size-5"
+      aria-label={label} disabled={!selectable.length}
+      checked={checked > 0 && checked === selectable.length}
+      ref={(node) => { if (node) node.indeterminate = checked > 0 && checked < selectable.length; }}
+      onChange={(event) => selection.toggle(selectable, event.target.checked)}
+    />
+  );
+}
+
+function FileGroup({ files, selection, expanded, ...pin }: BrowserProps & {
+  files: ResultEntry[]; selection: Selection; expanded: boolean;
+}) {
+  const { kind, owner } = files[0];
+  const label = scopeNames[kind] + (owner ? ` · ${owner.trim() === owner ? owner : JSON.stringify(owner)}` : '');
+  const [open, setOpen] = useState(expanded);
+  const [visible, showFiles] = useState(30);
+  const Arrow = open ? ChevronDown : ChevronRight;
+  const selected = files.filter((entry) => selection.picked.has(id(entry))).length;
+  return (
+    <li>
+      <div className="flex items-center gap-3 bg-surface-inset/70 px-3">
+        <Pick files={files} selection={selection} label={`Select ${label}`} />
+        <button
+          className="flex min-h-11 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-left text-[13px] font-medium"
+          aria-expanded={open} onClick={() => setOpen(!open)}
+        >
+          <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{label}</span>
+          <span className="text-xs font-normal text-ink-muted">
+            {selected > 0 && `${selected}/`}{files.length} {files.length === 1 ? 'file' : 'files'}
+          </span>
+          <Arrow aria-hidden size={15} className="text-ink-muted" />
+        </button>
+      </div>
+      {open && <ul className="divide-y divide-border-hairline">
+        {files.slice(0, visible).map((entry) => (
+          <li key={id(entry)} className="flex items-start gap-3 px-3 py-3 sm:pl-8">
+            <Pick files={[entry]} selection={selection} label={`Select file ${id(entry)}`} />
+            <ResultFile {...pin} compact bigWig={entry.bigWig} artifact={entry.artifact}>
+              <p className="mt-1">ZIP path · <code>{entry.path}</code></p>
+            </ResultFile>
+          </li>
+        ))}
+        {files.length > visible && (
+          <li className="p-2"><Button size="sm" onClick={() => showFiles((count) => count + 30)}>Show more files · {visible} of {files.length}</Button></li>
+        )}
+      </ul>}
+    </li>
+  );
+}
+
+function ZipPreview({ files, remove }: { files: ResultEntry[]; remove: (file: ResultEntry) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="text-xs" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="w-fit cursor-pointer py-1 font-medium">Review selected ZIP contents</summary>
+      {open && (
+        <ul className="mt-1 max-h-48 divide-y divide-border-hairline overflow-y-auto rounded-lg bg-surface-inset/60 px-3">
+          {files.map((entry) => (
+            <li key={id(entry)} className="flex items-center gap-2 py-1">
+              <code className="min-w-0 flex-1">{entry.path}</code>
+              <span className="text-ink-muted">{hasValidSize(entry.artifact) ? formatBytes(entry.artifact.size_bytes) : '—'}</span>
+              <Button size="icon" variant="ghost" aria-label={`Remove ${entry.path}`} onClick={() => remove(entry)}>
+                <X size={14} aria-hidden />
+              </Button>
+            </li>
+          ))}
+          <li className="py-2"><code>{downloadManifestName}</code> · File list and generation ID</li>
+        </ul>
+      )}
+    </details>
+  );
+}
+
+interface Paging {
+  loaded: number;
+  busy: boolean;
+  failed: boolean;
+  load: () => void;
+  retry: () => void;
+}
+
+function BatchFiles({ entries, paging, ...pin }: BrowserProps & { entries: ResultEntry[]; paging?: Paging }) {
+  const [search, setSearch] = useState('');
+  const [scope, setScope] = useState('');
+  const [format, setFormat] = useState('');
+  const [visibleGroups, showGroups] = useState(40);
+  const [picked, setPicked] = useState(new Set<string>());
+  const available = (entry: ResultEntry) => hasValidSize(entry.artifact) && !pin.unavailable.has(id(entry));
+  const toggle = (files: ResultEntry[], checked: boolean) => {
+    setPicked((previous) => {
+      const next = new Set(previous);
+      for (const entry of files) {
+        if (checked) next.add(id(entry));
+        else next.delete(id(entry));
+      }
+      return next;
+    });
+  };
+  const selection = { picked, available, toggle };
+  const needle = search.trim().toLowerCase();
+  const matches = entries.filter(({ owner, artifact, kind, bigWig }) =>
+    (!scope || scope === kind) && (!format || (format === 'bigwig') === bigWig) &&
+    (!needle || [owner, artifact.filename, artifact.artifact_id, artifact.role].some((v) => typeof v === 'string' && v.toLowerCase().includes(needle))));
+  const groups = groupFiles(matches);
+  const selected = entries.filter((entry) => picked.has(id(entry)));
+  const samples = new Set(selected.filter((item) => item.kind === 'sample').map((item) => item.owner)).size;
+  const shown = new Set(matches.map(id));
+  const hidden = selected.filter((entry) => !shown.has(id(entry)));
+  const bigWigs = entries.filter((entry) => entry.bigWig);
+  const reset = () => { setSearch(''); setScope(''); setFormat(''); };
+  return (
+    <>
+      {!paging && <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-[2_1_10rem] max-sm:order-first sm:basis-56">
+          <Search aria-hidden size={15} className="absolute left-3 top-2.5 text-ink-muted" />
+          <input
+            className="input pl-9" type="search" aria-label="Search result files"
+            placeholder="Search samples or files" value={search} onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <select className="input order-last flex-1 basis-32 sm:order-none" aria-label="File scope" value={scope} onChange={(event) => setScope(event.target.value)}>
+          <option value="">All scopes</option>
+          {Object.entries(scopeNames).map(([key, name]) => entries.some((e) => e.kind === key) &&
+            <option key={key} value={key}>{name}</option>)}
+        </select>
+        {bigWigs.length > 0 && (
+          <select className="input order-last flex-1 basis-32 sm:order-none" aria-label="File format" value={format} onChange={(event) => setFormat(event.target.value)}>
+            <option value="">All formats</option>
+            <option value="bigwig">BigWig</option>
+            <option value="other">Other files</option>
+          </select>
+        )}
+        {(scope || format || search) && <Button size="sm" variant="ghost" onClick={reset}>Reset filters</Button>}
+      </div>}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        {paging ? (
+          <div className="flex flex-wrap items-center gap-3">
+            {paging.failed ? (
+              <>
+                <span role="alert" className="text-xs text-status-filtered">Could not load the next page. Batch download paused.</span>
+                <Button size="sm" disabled={paging.busy} onClick={paging.retry}>Retry file list</Button>
+              </>
+            ) : (
+              <Button size="sm" disabled={paging.busy} onClick={paging.load}>
+                {paging.busy ? 'Loading file list…' : 'Load all for batch download'}
+              </Button>
+            )}
+            <span role="status" className="text-xs text-ink-muted">{paging.loaded} {paging.loaded === 1 ? 'file' : 'files'} listed so far</span>
+          </div>
+        ) : <div className="space-y-1 text-xs">
+          <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0">
+            <label className="flex cursor-pointer items-center gap-2">
+              <Pick files={matches} selection={selection} label="Select matching files" />
+              Select matching ({matches.length})
+            </label>
+            {selected.length > 0 && (
+              <>
+                <span className="text-ink-muted max-sm:order-last max-sm:basis-full" role="status">
+                  {selected.length} selected · {formatBytes(totalBytes(selected))}
+                  {samples > 0 && ` · ${samples} ${samples === 1 ? 'sample' : 'samples'}`}
+                </span>
+                <Button size="sm" variant="ghost" aria-label="Clear selection" onClick={() => setPicked(new Set())}>Clear</Button>
+              </>
+            )}
+          </div>
+          {hidden.length > 0 && (
+            <p className="text-status-filtered">
+              {hidden.length} selected outside filters.{' '}
+              <button className="underline" onClick={() => toggle(hidden, false)}>Remove hidden</button>
+            </p>
+          )}
+          {selected.some((entry) => !available(entry)) && (
+            <p className="text-status-filtered">Selection includes unavailable files.{' '}
+              <button className="underline" onClick={() => toggle(selected.filter((e) => !available(e)), false)}>Remove unavailable</button>
+            </p>
+          )}
+        </div>}
+        <ArchiveActions {...pin} selected={selected} bigWigs={bigWigs} paging={paging} />
+      </div>
+      {!paging && (
+        <>
+          <p className="text-xs text-ink-muted">
+            {bigWigs.length ? 'All BigWig covers this generation, including files hidden by filters.' : 'No BigWig files identified in this generation.'}
+            {' '}Each ZIP includes a file list.
+          </p>
+          {selected.length > 0 && <ZipPreview files={selected} remove={(entry) => toggle([entry], false)} />}
+          {matches.length ? (
+            <ul className="max-h-[min(54vh,35rem)] divide-y divide-border-hairline overflow-y-auto rounded-xl border border-border-hairline">
+              {Array.from(groups).slice(0, visibleGroups).map(([key, files]) => (
+                <FileGroup key={key} {...pin} files={files} selection={selection} expanded={groups.size <= 6 && matches.length <= 24} />
+              ))}
+              {groups.size > visibleGroups && (
+                <li className="p-2"><Button size="sm" onClick={() => showGroups((count) => count + 40)}>Show more groups · {visibleGroups} of {groups.size}</Button></li>
+              )}
+            </ul>
+          ) : <p role="status" className="notice">No matching files. Reset filters to see all results.</p>}
+        </>
+      )}
+    </>
   );
 }

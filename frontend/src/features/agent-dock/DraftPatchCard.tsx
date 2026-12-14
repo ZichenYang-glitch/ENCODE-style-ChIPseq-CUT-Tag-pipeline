@@ -1,93 +1,169 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Check, FileDiff, ShieldCheck } from 'lucide-react';
 import type { DraftAgentContext } from '../../app/agent-context';
 import { Button } from '../../components/ui/button';
-import { buildPatchDiff, type PatchValidation } from '../authoring/model/intakePatch';
+import { buildPatchReview, type PatchDiffRow, type PatchValidation } from '../authoring/model/intakePatch';
 
-export function DraftPatchCard({ input, grant, onReject, onLocate }: {
-  input: unknown; grant: DraftAgentContext | null; onReject: () => void; onLocate: () => void;
+function FieldChange({ field, locate }: { field: PatchDiffRow; locate?: DraftAgentContext['focusCell'] }) {
+  const cell = field.cell;
+  return (
+    <span className="whitespace-pre-wrap">
+      {locate && cell ? (
+        <button className="min-h-6 rounded text-left text-ink-muted hover:bg-surface-inset hover:text-ink"
+          aria-label={`Locate ${cell.row_id}.${cell.column}`} onClick={() => locate(cell.row_id, cell.column)}>
+          {field.target} <ArrowUpRight size={13} aria-hidden className="inline" />
+        </button>
+      ) : <span className="text-ink-muted">{field.target}</span>}{' '}
+      {field.before !== undefined && <span className="text-ink-muted">{field.before || '""'} → </span>}
+      {field.after === undefined ? 'Absent' : field.after || '""'}
+    </span>
+  );
+}
+
+function OrderedChanges({ changes, locate }: { changes: PatchDiffRow[]; locate?: DraftAgentContext['focusCell'] }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details className="border-t border-border-hairline" onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary className="py-2 font-medium">{changes.length} {changes.length === 1 ? 'change' : 'changes'} in order</summary>
+      {expanded && (
+        <table className="block w-full text-left font-mono text-xs" aria-label="Changes in order">
+          <thead className="sr-only"><tr><th>Target</th><th>Before</th><th>After</th></tr></thead>
+          <tbody className="block">
+            {changes.map((row) => {
+              const cell = row.cell;
+              return (
+                <tr key={row.id} className="mb-3 grid min-w-0 grid-cols-[minmax(0,1fr)]">
+                  <td className="mb-1.5 text-ink">
+                    {locate && cell ? (
+                      <button className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-surface-inset"
+                        onClick={() => locate(cell.row_id, cell.column)}>
+                        <span>{row.target}</span><ArrowUpRight size={14} aria-hidden className="shrink-0 text-ink-muted" />
+                      </button>
+                    ) : row.target}
+                  </td>
+                  {row.before === undefined ? <td className="sr-only">Absent</td> : (
+                    <td className={`bg-[var(--hw-tint-failed)] px-2.5 py-2 whitespace-pre-wrap text-status-failed ${row.after === undefined ? 'rounded-md' : 'rounded-t-md'}`}>
+                      <span aria-hidden className="mr-2 select-none">−</span>{row.before || '""'}
+                    </td>
+                  )}
+                  {row.after === undefined ? <td className="sr-only">Absent</td> : (
+                    <td className={`bg-[var(--hw-tint-published)] px-2.5 py-2 whitespace-pre-wrap text-status-published ${row.before === undefined ? 'rounded-md' : 'rounded-b-md'}`}>
+                      <span aria-hidden className="mr-2 select-none">+</span>{row.after || '""'}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </details>
+  );
+}
+
+export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: {
+  input: unknown; grant: DraftAgentContext | null; onReject: () => void; onLocate: () => void; onApplied: () => void;
 }) {
-  const [state, setState] = useState<'previewed' | 'applying' | 'applied' | 'invalid'>('previewed');
+  const [state, setState] = useState<'previewed' | 'applying' | 'invalid'>('previewed');
+  const card = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { body.current?.focus({ preventScroll: true }); }, [state]);
   const checked = useMemo<PatchValidation>(
     () => grant && !grant.frozen
       ? grant.previewPatch(input)
       : { ok: false, code: 'PATCH_CONTEXT_FORBIDDEN', message: 'This surface is read-only.' },
     [input, grant],
   );
-  const diff = useMemo(
+  const review = useMemo(
     () =>
       checked.ok && grant
-        ? buildPatchDiff(checked.value.commands, { config: grant.config, options: {}, rows: grant.rows, pairing_confirmation: null })
-        : [],
+        ? buildPatchReview(checked.value.commands, { config: grant.config, options: {}, rows: grant.rows, pairing_confirmation: null })
+        : null,
     [checked, grant],
   );
 
+  const locate = state === 'previewed' && grant?.focusCell ? (id: string, column: string) => {
+    onLocate();
+    grant.focusCell?.(id, column);
+  } : undefined;
+
   const apply = async () => {
-    if (!checked.ok || !grant || grant.frozen) return;
+    if (state !== 'previewed' || !checked.ok || !grant || grant.frozen) return;
     setState('applying');
     try {
       await grant.applyPatch(checked.value);
-      setState('applied');
+      // Switching agent slots can dismiss this proposal while the write is pending.
+      if (card.current) onApplied();
     } catch {
       setState('invalid');
     }
   };
 
   return (
-    <article className="rounded-xl border border-border-hairline" aria-label="Draft Patch Card">
-      <header className="flex items-center gap-2 rounded-t-xl bg-surface-inset/70 px-3.5 py-3">
-        <FileDiff size={16} aria-hidden /><h3 className="flex-1 font-semibold">Draft patch</h3>
-        {state === 'previewed' && checked.ok && <span className="text-xs text-ink-muted">{diff.length} {diff.length === 1 ? 'change' : 'changes'}</span>}
+    <article ref={card} className="m-4 flex min-h-0 flex-1 flex-col text-[13px] [overflow-wrap:anywhere]"
+      aria-label="Draft Patch Card">
+      <header className="flex shrink-0 items-center gap-2 rounded-t-xl border border-b-0 border-border-hairline bg-surface-inset/70 px-3 py-2.5">
+        <FileDiff size={16} aria-hidden /><h3 className="flex-1 font-semibold">Draft changes</h3>
+        {review?.total != null && <span className="text-xs text-ink-muted">{review.total} {review.total === 1 ? 'record' : 'records'} after applying</span>}
       </header>
-      {state === 'applied' ? (
-        <p role="status" className="notice notice-success m-3">One conditional draft PUT completed. Any old snapshot is stale; no run action was started.</p>
-      ) : state === 'applying' ? (
-        <p role="status" className="p-3">Applying the whole patch…</p>
+      {state === 'applying' ? (
+        <div ref={body} tabIndex={-1} role="status" className="rounded-b-xl border border-border-hairline p-3">Applying all changes to the draft…</div>
       ) : (
-        <div className="p-3">
-          {!checked.ok && <p role="alert" className="notice notice-error">{checked.code} · {checked.message}</p>}
-          {state === 'invalid' && <p role="alert" className="notice notice-error">Could not apply this patch. Check the draft revision and request a new proposal.</p>}
-          {checked.ok && (
-            <table className="block w-full text-left font-mono text-xs">
-              <thead className="sr-only"><tr><th>Target</th><th>Before</th><th>After</th></tr></thead>
-              <tbody className="block">
-                {diff.map((row) => {
-                  const cell = row.cell;
-                  return (
-                    <tr key={row.id} className="mb-3 grid min-w-0 grid-cols-[minmax(0,1fr)]">
-                      <td className="mb-1.5 text-ink">
-                        {grant?.focusCell && cell ? (
-                          <button className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-surface-inset"
-                            onClick={() => { onLocate(); grant.focusCell?.(cell.row_id, cell.column); }}>
-                            <span>{row.target}</span><ArrowUpRight size={14} aria-hidden className="shrink-0 text-ink-muted" />
-                          </button>
-                        ) : row.target}
-                      </td>
-                      {row.before === undefined ? <td className="sr-only">Absent</td> : (
-                        <td className={`bg-[var(--hw-tint-failed)] px-2.5 py-2 whitespace-pre-wrap text-status-failed ${row.after === undefined ? 'rounded-md' : 'rounded-t-md'}`}>
-                          <span aria-hidden className="mr-2 select-none">−</span>{row.before || '""'}
-                        </td>
-                      )}
-                      {row.after === undefined ? <td className="sr-only">Absent</td> : (
-                        <td className={`bg-[var(--hw-tint-published)] px-2.5 py-2 whitespace-pre-wrap text-status-published ${row.before === undefined ? 'rounded-md' : 'rounded-b-md'}`}>
-                          <span aria-hidden className="mr-2 select-none">+</span>{row.after || '""'}
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-          {checked.ok && <p className="flex items-center gap-1.5 text-xs text-ink-muted"><ShieldCheck size={14} aria-hidden /> One update to draft rev {checked.value.base_revision} only.</p>}
-          <div className="mt-3 flex gap-2">
-            <Button className="flex-1" onClick={onReject}>Reject all</Button>
-            <Button className="flex-1" variant="primary" aria-label="Apply whole patch via CAS" disabled={!checked.ok || state !== 'previewed' || grant?.frozen}
-              onClick={() => void apply()}>
-              <Check aria-hidden size={15} /> Apply all
-            </Button>
+        <>
+          <div ref={body} tabIndex={0} role="region" aria-label="Proposed changes"
+            className="min-h-0 overflow-auto overscroll-contain rounded-b-xl border border-border-hairline px-3 py-2 focus-visible:-outline-offset-2">
+            {!checked.ok && <p role="alert" className="notice notice-error">{checked.code} · {checked.message}</p>}
+            {state === 'invalid' && <p role="alert" className="notice notice-error">Could not apply this patch. Check the draft revision and request a new proposal.</p>}
+            {review && (
+              <>
+                {review.total === null ? (
+                  <p className="py-1 text-xs text-ink-muted">The server determines the final record count when it confirms the pairing.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-x-3 py-1 text-xs font-medium">
+                    <span className="text-ink-muted">Operations</span>
+                    {review.removed > 0 && <span className="text-status-failed">{review.removed} removed</span>}
+                    {review.added > 0 && <span className="text-status-published">{review.added} added</span>}
+                    {review.edits > 0 && <span>{review.edits} {review.edits === 1 ? 'edit' : 'edits'}</span>}
+                  </div>
+                )}
+                {review.records.length > 0 && (
+                  <ul aria-label="Final records" className="divide-y divide-border-hairline">
+                    {review.records.map(record => (
+                      <li key={record.id} className="py-2">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <code className="font-medium">{record.id}</code>
+                          <span className={`shrink-0 text-xs ${record.status === 'Removed' ? 'text-status-failed' :
+                            record.status === 'Added' ? 'text-status-published' : 'text-ink-muted'}`}>{record.status}</span>
+                        </div>
+                        {record.fields.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
+                            {record.fields.map(field => <FieldChange key={field.id} field={field} locate={locate} />)}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {review.other.map(field => (
+                  <div key={field.id} className="border-t border-border-hairline py-2 font-mono text-xs">
+                    <FieldChange field={field} />
+                  </div>
+                ))}
+                <OrderedChanges changes={review.changes} locate={locate} />
+              </>
+            )}
           </div>
-        </div>
+          <footer className="mt-auto shrink-0 pt-3">
+            {checked.ok && <p className="mb-2 flex items-center gap-1.5 text-xs text-ink-muted"><ShieldCheck size={14} aria-hidden /> Draft rev {checked.value.base_revision} only. No run will start.</p>}
+            <div className="flex gap-2">
+              <Button className="flex-1" onClick={onReject}>Reject all</Button>
+              <Button className="flex-1 px-2" variant="primary" disabled={!checked.ok || state !== 'previewed' || grant?.frozen}
+                onClick={() => void apply()}>
+                <Check aria-hidden size={15} /> Apply all to draft
+              </Button>
+            </div>
+          </footer>
+        </>
       )}
     </article>
   );

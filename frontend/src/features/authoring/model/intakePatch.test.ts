@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPatchDiff, validateIntakePatch, type PatchContext } from './intakePatch';
+import { buildPatchReview, validateIntakePatch, type PatchContext } from './intakePatch';
 
 const context: PatchContext = {
   draft_id: 'draft-1', revision: 4, contract_sha256: 'abc', columns: ['sample', 'fastq_2'],
@@ -16,14 +16,14 @@ describe('IntakePatchV1 isolation', () => {
     const result = validateIntakePatch(patch([{ type: 'set_cell', row_id: 'row-1', column: 'sample', value: '002' }]), context);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(buildPatchDiff(result.value.commands, { config: {}, options: {}, rows: context.rows, pairing_confirmation: null })).toEqual([
+    expect(buildPatchReview(result.value.commands, { config: {}, options: {}, rows: context.rows, pairing_confirmation: null }).changes).toEqual([
       { id: '0', target: 'row-1.sample', before: '001', after: '002', cell: { row_id: 'row-1', column: 'sample' } },
     ]);
   });
 
   it('reviews changes in execution order without editing the live draft', () => {
     const state = { config: { threads: 2 }, options: {}, rows: context.rows, pairing_confirmation: null };
-    const diff = buildPatchDiff([
+    const review = buildPatchReview([
       { type: 'set_config', path: ['threads'], value: 3 },
       { type: 'set_config', path: ['threads'], value: 4 },
       { type: 'set_cell', row_id: 'row-1', column: 'sample', value: '002' },
@@ -31,6 +31,15 @@ describe('IntakePatchV1 isolation', () => {
       { type: 'add_rows', rows: [{ row_id: 'new', cells: { sample: '003' } }] },
       { type: 'set_cell', row_id: 'new', column: 'sample', value: '004' },
     ], state);
+    const diff = review.changes;
+    expect(review).toMatchObject({
+      added: 1, removed: 1, edits: 4, total: 1,
+      records: [
+        { id: 'row-1', status: 'Removed', fields: [] },
+        { id: 'new', status: 'Added', fields: [{ target: 'sample', after: '004', cell: undefined }] },
+      ],
+      other: [{ target: 'config.threads', before: '2', after: '4' }],
+    });
     expect(diff[1]).toMatchObject({ before: '3', after: '4' });
     expect(diff[3].before).toContain('"002"');
     expect(diff[3].after).toBeUndefined();
@@ -39,6 +48,29 @@ describe('IntakePatchV1 isolation', () => {
     expect(diff[5].cell).toBeUndefined();
     expect(state.config.threads).toBe(2);
     expect(state.rows[0].cells.sample).toBe('001');
+  });
+
+  it('groups repeated edits by original record and column without inventing navigation for temporary IDs', () => {
+    const review = buildPatchReview([
+      { type: 'set_cell', row_id: 'row-1', column: 'sample', value: 'intermediate' },
+      { type: 'add_rows', rows: [{ row_id: 'temp', cells: {} }] },
+      { type: 'set_cell', row_id: 'temp', column: 'sample', value: 'new' },
+      { type: 'set_cell', row_id: 'row-1', column: 'fastq_2', value: 'other' },
+      { type: 'set_cell', row_id: 'row-1', column: 'sample', value: 'final' },
+      { type: 'remove_rows', row_ids: ['temp'] },
+      { type: 'apply_pairing', pairing_proposal_id: 'proposal', proposal_digest: 'a'.repeat(64) },
+    ], { config: {}, options: {}, rows: context.rows, pairing_confirmation: null });
+    expect(review.total).toBeNull();
+    expect(review.records).toMatchObject([
+      { id: 'row-1', status: 'Edited', fields: [
+        { target: 'sample', before: '001', after: 'final', cell: { row_id: 'row-1', column: 'sample' } },
+        { target: 'fastq_2', before: '', after: 'other', cell: { row_id: 'row-1', column: 'fastq_2' } },
+      ] },
+      { id: 'temp', status: 'Not retained', fields: [] },
+    ]);
+    expect(review.changes[2].cell).toBeUndefined();
+    expect(review.changes[4].before).toBe('intermediate');
+    expect(review.other).toMatchObject([{ target: 'apply_pairing', after: 'proposal' }]);
   });
 
   it('tracks live IDs and the record limit across commands', () => {

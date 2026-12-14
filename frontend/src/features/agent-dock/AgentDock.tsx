@@ -33,10 +33,11 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
   const [patch, setPatch] = useState<unknown>(null);
   const [diagnosisCard, setDiagnosisCard] = useState<Diagnosis | null>(null);
   const [guideCard, setGuideCard] = useState<Guide | null>(null);
-  const [status, setStatus] = useState<'idle' | 'streaming' | 'error' | 'done'>('idle');
+  const [status, setStatus] = useState<'idle' | 'streaming' | 'error' | 'done' | 'applied'>('idle');
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const requestRef = useRef<HTMLTextAreaElement>(null);
   const dockRef = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(384);
   const slot = slots.find((item) => item.slot_id === slotId) ?? slots[0];
@@ -146,6 +147,12 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
   );
 
   const busy = status === 'streaming';
+  const reviewing = status === 'done' && patch !== null;
+  const finishReview = (result: 'applied' | 'idle') => {
+    setPatch(null);
+    setStatus(result);
+    requestAnimationFrame(() => requestRef.current?.focus({ preventScroll: true }));
+  };
   const placeholder = grant?.kind === 'draft' ? 'Ask about these inputs…' :
     grant?.kind === 'bundle' ? 'Ask about these files…' : grant?.kind === 'evidence' ? 'Ask about this attempt…' : 'Ask the agent…';
   return (
@@ -201,15 +208,11 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
         </Button>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-auto overscroll-contain p-4 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+      <div className={`min-h-0 overflow-auto overscroll-contain px-4 text-[13px] leading-relaxed [overflow-wrap:anywhere] ${reviewing
+        ? 'max-h-[22%] shrink-0 space-y-2 pt-3' : 'flex-1 space-y-4 py-4'}`}>
         {question && <p className="ml-auto w-fit max-w-[92%] rounded-2xl rounded-br-sm bg-surface-inset px-4 py-2.5 whitespace-pre-wrap">{question}</p>}
         {busy && <p role="status" className="text-ink-muted">Receiving response…</p>}
         {text && <p className="whitespace-pre-wrap">{text}</p>}
-        {status === 'done' && patch !== null && (
-          <DraftPatchCard input={patch} grant={grant?.kind === 'draft' ? grant : null}
-            onLocate={() => { if (window.matchMedia('(max-width: 1119px)').matches) setInspecting(true); }}
-            onReject={() => setPatch(null)} />
-        )}
         {diagnosisCard && (
           <section aria-label="Failure Diagnosis Card" className="space-y-2">
             <h3 className="font-semibold">Evidence · {diagnosisCard.task_key || 'Unassigned'}</h3>
@@ -233,9 +236,19 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
         )}
       </div>
 
-      <footer className="p-4 pt-1">
+      {reviewing && (
+        <DraftPatchCard input={patch} grant={grant?.kind === 'draft' ? grant : null}
+          onLocate={() => { if (window.matchMedia('(max-width: 1119px)').matches) setInspecting(true); }}
+          onApplied={() => finishReview('applied')}
+          onReject={() => finishReview('idle')} />
+      )}
+
+      <footer hidden={reviewing} className="p-4 pt-1">
+        {status === 'applied' && (
+          <p role="status" className="notice notice-success mb-3">Draft updated. Previous snapshots are now stale. No run started.</p>
+        )}
         <div className="composer rounded-[22px] border border-border-hairline bg-surface-elevated p-3">
-          <textarea id="agent-prompt" aria-label="Request" rows={2} className="block max-h-36 min-h-12 w-full resize-y bg-transparent px-1 text-sm placeholder:text-ink-muted focus:outline-none"
+          <textarea ref={requestRef} id="agent-prompt" aria-label="Request" rows={2} className="block max-h-36 min-h-12 w-full resize-y bg-transparent px-1 text-sm placeholder:text-ink-muted focus:outline-none"
             value={prompt} onChange={event => setPrompt(event.target.value)}
             onKeyDown={event => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {

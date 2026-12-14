@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { cp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
+import { readResultZip } from '../e2e/readResultZip';
 import { test, rows, sha, type Site } from './site';
 
 function draftURL(site: Site) {
@@ -81,6 +82,11 @@ test('author validates the full 96-row draft and issues a snapshot', { tag: '@au
   await expect(page.getByTestId('pack-catalog')).toContainText('96 records');
   await page.getByRole('link', { name: 'Resume Draft' }).click();
   await expect(page.getByRole('heading', { name: '96 distinct samples · 96 records' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sheet = page.getByLabel('Virtual sample sheet');
+  expect(await sheet.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await expect(sheet.getByRole('button', { name: 'Remove record 1', exact: true })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: /Review/ }).click();
   await page.getByRole('button', { name: 'Shadow Validate' }).click();
   await expect(page.getByText('Scientific Validation Passed')).toBeVisible();
@@ -119,17 +125,49 @@ test('evidence reads each log stream for the selected Attempt', { tag: '@evidenc
 test('handoff download equals the verified standalone generation', { tag: '@handoff' }, async ({ page, site }, info) => {
   const { run, attempt, generation } = await publish(page, site);
   await page.getByRole('link', { name: 'Results' }).click();
-  await expect(page.getByText('SHA-256 Verified')).toBeVisible();
+  const status = page.getByRole('region', { name: 'Result status' });
+  await expect(status.getByText('Run succeeded', { exact: true })).toBeVisible();
+  await expect(status.getByText('Files available for download')).toBeVisible();
+  await expect(status.getByText('Handoff not ready')).toBeVisible();
+  await expect(status.getByText('1 measurement has unknown membership.')).toBeVisible();
+  await expect(page.getByText('bundle.json SHA-256 Verified', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Generation pin · never auto-fallback')).toHaveValue(generation);
   await expect(page.getByRole('link', { name: `${site.workflow} · ${run} · succeeded` })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoPageOverflow(page);
+  const qc = page.locator('#quality-checks');
+  const summary = qc.locator('summary');
+  await summary.click();
+  await expect(qc).toHaveJSProperty('open', false);
+  await status.getByRole('button', { name: 'Review quality checks' }).click();
+  await expect(summary).toBeFocused();
+  await expect(summary).toBeInViewport();
+  const measurements = qc.getByRole('table', { name: 'QC measurements' });
+  await expect(measurements.getByText('Run-level', { exact: true })).toBeVisible();
+  await expect(measurements.getByText('4656', { exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await measurements.evaluate(el => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBe(0);
+  const details = page.getByText('Generation details and original JSON', { exact: true });
+  await details.click();
+  await expect(page.getByLabel('Pinned generation').getByText(generation, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy Generation', exact: true })).toBeVisible();
+  await expectNoPageOverflow(page);
+  await details.click();
   const file = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download counts.tsv', exact: true }).click();
   const result = await file;
   expect(result.suggestedFilename()).toBe('counts.tsv');
   const data = await readFile((await result.path())!);
   await expect(page.getByText('Sent to browser', { exact: true })).toBeVisible();
+  await page.getByText('File details', { exact: true }).click();
+  const batch = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download ZIP with manifest' }).click();
+  const archive = await readResultZip(await batch);
+  expect(archive.manifest).toMatchObject({
+    run_id: run, generation_id: generation,
+    files: [{ artifact_id: 'counts', size_bytes: data.length, sha256: sha(data) }],
+  });
+  expect([...archive.files.keys()]).toEqual([archive.manifest.files[0].path]);
+  expect(archive.files.get(archive.manifest.files[0].path)).toEqual(data);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download bundle.json' }).click();
   const manifest = await download;
@@ -168,6 +206,7 @@ test('AgentDock rejects or applies both reviewed rows in one CAS', { tag: '@agen
     await page.getByLabel('Request', { exact: true }).fill('Review two sample labels');
     await page.getByRole('button', { name: 'Send metadata-only request' }).click();
     const diff = page.getByLabel('Draft Patch Card');
+    await diff.getByText('2 changes in order').click();
     for (const [i, original] of ['S001', 'S002'].entries()) {
       const row = diff.getByRole('row').filter({ hasText: 'row-' + original + '.sample' });
       await expect(row.getByRole('cell').nth(1)).toContainText(original);
@@ -176,7 +215,7 @@ test('AgentDock rejects or applies both reviewed rows in one CAS', { tag: '@agen
   };
   await propose();
   await expectNoPageOverflow(page);
-  await page.getByRole('button', { name: 'row-S002.sample' }).click();
+  await page.getByRole('button', { name: 'row-S002.sample', exact: true }).click();
   await expect(page.locator('[data-cell="row-S002:sample"]')).toBeFocused();
   await page.getByRole('button', { name: 'Back to review' }).click();
   await page.getByRole('button', { name: 'Reject all' }).click();
@@ -184,8 +223,8 @@ test('AgentDock rejects or applies both reviewed rows in one CAS', { tag: '@agen
   expect((await (await page.request.get(url)).json()).revision).toBe(revision);
   expect(writes).toHaveLength(0);
   await propose();
-  await page.getByRole('button', { name: 'Apply whole patch via CAS' }).click();
-  await expect(page.getByText(/One conditional draft PUT completed/)).toBeVisible();
+  await page.getByRole('button', { name: 'Apply all to draft' }).click();
+  await expect(page.getByText(/Draft updated/)).toBeVisible();
   const saved = await (await page.request.get(url)).json();
   expect(saved.revision).toBe(revision + 1);
   expect(saved.sample_rows.slice(0, 2).map((r: typeof rows[number]) => r.cells.sample)).toEqual(['Revised0', 'Revised1']);
@@ -212,6 +251,17 @@ test('AgentDock shows each added and removed record before one conditional write
   const edit = (row_id: string) => ({ type: 'set_cell', row_id, column: 'fragments', value: '27' });
   const commands = [remove, { type: 'add_rows', rows: rows.slice(3, 5) }, edit('row-S004'), edit('row-S003')];
   await propose(commands);
+  await expect(card.getByText('3 records after applying')).toBeVisible();
+  for (const text of ['2 removed', '2 added', '2 edits']) await expect(card.getByText(text)).toBeVisible();
+  const outcomes = card.getByLabel('Final records');
+  const added = outcomes.getByRole('listitem').filter({ hasText: 'row-S004' });
+  await expect(added).toContainText('fragments 27');
+  await expect(added.getByRole('button')).toHaveCount(0);
+  await expect(outcomes.getByRole('button', { name: 'Locate row-S003.fragments' })).toBeVisible();
+  const actions = [button('Reject all'), button('Apply all to draft')];
+  for (const action of actions) await expect(action).toBeInViewport({ ratio: 1 });
+  const footerTop = await actions[1].evaluate(el => el.getBoundingClientRect().top);
+  await card.getByText('6 changes in order').click();
   const changes = card.locator('tbody tr');
   await expect(changes).toHaveCount(6);
   for (const [index, sample] of ['S001', 'S002', 'S004', 'S005'].entries()) {
@@ -222,17 +272,22 @@ test('AgentDock shows each added and removed record before one conditional write
   await expect(changes.nth(4).getByRole('cell').nth(1)).toContainText('4');
   await expect(changes.nth(4).getByRole('button')).toHaveCount(0);
   await expect(changes.nth(5).getByRole('button', { name: 'row-S003.fragments' })).toBeVisible();
+  await changes.last().scrollIntoViewIfNeeded();
+  for (const action of actions) await expect(action).toBeInViewport({ ratio: 1 });
+  expect(await actions[1].evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(footerTop, 0);
   await expectNoPageOverflow(page);
   await button('Reject all').click();
   await propose([remove, edit('row-S001')]);
   await expect(card.getByRole('alert')).toContainText('UNKNOWN_SAMPLE_TARGET');
   await expect(changes).toHaveCount(0);
-  await expect(button('Apply whole patch via CAS')).toBeDisabled();
+  await expect(button('Apply all to draft')).toBeDisabled();
   await button('Reject all').click();
   expect(writes).toBe(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await propose(commands);
-  await button('Apply whole patch via CAS').click();
-  await expect(page.getByText(/One conditional draft PUT completed/)).toBeVisible();
+  for (const action of actions) await expect(action).toBeInViewport({ ratio: 1 });
+  await button('Apply all to draft').click();
+  await expect(page.getByText(/Draft updated/)).toBeVisible();
   const saved = await (await page.request.get(url)).json();
   expect(saved.revision).toBe(revision + 1);
   expect(saved.sample_rows.map((r: typeof rows[number]) => r.cells)).toEqual([
@@ -259,7 +314,7 @@ test('AgentDock checks identifiers and every intermediate value before preview',
     await page.getByLabel('Request', { exact: true }).fill('Review these changes');
     await button('Send metadata-only request').click();
     await expect(button('Reject all')).toBeVisible();
-    await expect(button('Apply whole patch via CAS')).toBeDisabled();
+    await expect(button('Apply all to draft')).toBeDisabled();
     await expect(card.getByRole('alert')).toBeVisible();
     await expect(card.getByRole('row')).toHaveCount(0);
     await button('Reject all').click();

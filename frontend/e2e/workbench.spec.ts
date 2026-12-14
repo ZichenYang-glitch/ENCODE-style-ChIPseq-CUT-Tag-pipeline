@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readResultZip } from './readResultZip';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
@@ -163,6 +164,15 @@ test('@author loads 96 stable samples and sends explicit validation modes', asyn
   await expect(page.getByText('96 distinct samples · 96 records')).toBeVisible();
   await expect(page.getByLabel('Sample 001 Sample')).toHaveValue('001');
   await expect(page.getByLabel('Sample 001 fastq_2')).toHaveAttribute('placeholder', '<"">');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sheet = page.getByLabel('Virtual sample sheet');
+  const action = sheet.getByRole('button', { name: 'Remove record 41', exact: true });
+  await expect(action).toBeInViewport({ ratio: 1 });
+  await sheet.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  expect(await sheet.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await expect(action).toBeInViewport({ ratio: 1 });
+  await expect(page.getByLabel('Sample 001 fastq_2')).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: /Review/ }).click();
   await page.getByRole('button', { name: 'Shadow Validate' }).click();
   await expect(page.getByText('Scientific Validation Passed')).toBeVisible();
@@ -246,7 +256,7 @@ test('one invalid record blocks the entire proposal before showing a diff', asyn
   const card = page.getByLabel('Draft Patch Card');
   await expect(card.getByRole('alert')).toContainText('Record 42 · layout');
   await expect(card.getByRole('row')).toHaveCount(0);
-  await expect(card.getByRole('button', { name: 'Apply whole patch via CAS' })).toBeDisabled();
+  await expect(card.getByRole('button', { name: 'Apply all to draft' })).toBeDisabled();
   expect(state.putCount).toBe(0);
 });
 
@@ -269,7 +279,7 @@ test('an old proposal stays disabled when a local edit changes the draft revisio
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await page.getByLabel('Request', { exact: true }).fill('Check the draft.');
   await page.getByRole('button', { name: 'Send metadata-only request' }).click();
-  const apply = page.getByRole('button', { name: 'Apply whole patch via CAS' });
+  const apply = page.getByRole('button', { name: 'Apply all to draft' });
   await expect(apply).toBeEnabled();
   await page.locator('[data-cell="row-40:sample"]').fill('004');
   await expect(apply).toBeDisabled();
@@ -293,11 +303,170 @@ test('@handoff verifies canonical bytes and retains a 410 historical tombstone',
   await mockControlPlane(page);
   await page.goto('/runs/run-1?view=handoff');
   await expect(page.getByText('SHA-256 Verified')).toBeVisible();
-  await expect(page.getByText('Unknown membership blocks handoff.')).toBeVisible();
+  const status = page.getByRole('region', { name: 'Result status' });
+  await expect(status.getByText('Run failed')).toBeVisible();
+  await expect(status.getByText('Files available for download')).toHaveCount(0);
+  await expect(status.getByText('Handoff not ready')).toBeVisible();
+  await expect(status.getByText('1 measurement has unknown membership.')).toBeVisible();
   await page.getByLabel('Generation pin · never auto-fallback').selectOption('gen-old');
   await expect(page.getByText('Tombstone for gen-old')).toBeVisible();
+  await expect(status).toHaveCount(0);
   await expect(page.getByText('410 GONE — Generation Reclaimed')).toBeVisible();
   await expect(page.getByText('Tombstone for gen-old')).toBeVisible();
+});
+
+test('batch download spans every page and keeps manual picks separate from all BigWig', async ({ page }) => {
+  await mockControlPlane(page);
+  const gen = 'gen-current';
+  function file(artifact_id: string, filename: string, kind: string, id: string, format_profile: string) {
+    return {
+      artifact_id, filename, generation_id: gen, scope: { kind, id }, format_profile,
+      role: format_profile === 'bigwig' ? 'signal' : 'summary', entity_level: kind,
+      unit: 'unknown', scaling: 'none', protocol: 'unknown', size_bytes: Buffer.byteLength(artifact_id),
+      sha256: createHash('sha256').update(artifact_id).digest('hex'),
+    };
+  }
+  const results = [
+    file('ctrl-signal', 'coverage.bw', 'sample', 'Control-01', 'bigwig'),
+    file('ctrl-summary', 'summary.tsv', 'sample', 'Control-01', 'tsv'),
+    file('test-signal', 'coverage.bw', 'sample', 'Treated-01', 'bigwig'),
+    file('test-summary', 'summary.tsv', 'sample', 'Treated-01', 'tsv'),
+    file('merged', 'combined.bigWig', 'experiment', 'Combined', 'bigwig'),
+  ];
+  const requests: string[] = [];
+  await page.route('**/runs/run-1/artifacts**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('generation_id') === 'gen-old' && url.pathname.endsWith('/artifacts')) return route.fallback();
+    expect(url.searchParams.get('generation_id')).toBe(gen);
+    if (url.pathname.endsWith('/download')) {
+      const id = url.pathname.split('/').at(-2)!;
+      requests.push(id);
+      return route.fulfill({ body: id, contentType: 'application/octet-stream' });
+    }
+    const offset = Number(url.searchParams.get('cursor'));
+    return route.fulfill({ json: {
+      generation_id: gen, artifacts: results.slice(offset, offset + 2),
+      next_cursor: offset + 2 < results.length ? String(offset + 2) : null,
+    } });
+  });
+
+  await page.goto('/runs/run-1?view=handoff');
+  const files = page.getByRole('region', { name: 'Result files' });
+  await files.getByRole('button', { name: 'Load all for batch download' }).click();
+  const all = files.getByRole('button', { name: /Download all BigWig · 3/ });
+  await expect(all).toBeEnabled();
+  expect(requests).toEqual([]);
+  await files.getByRole('checkbox', { name: 'Select Sample · Control-01' }).check();
+  await files.getByLabel('File format').selectOption('bigwig');
+  await expect(files.getByText(/1 selected outside filters/)).toBeVisible();
+  await files.getByText('Review selected ZIP contents').click();
+  await expect(files.getByText('download-manifest.json', { exact: true })).toBeVisible();
+  await files.getByRole('button', { name: 'Remove samples/Control-01/summary.tsv' }).click();
+  await expect(files.getByText(/selected outside filters/)).toHaveCount(0);
+  await files.getByText('Review selected ZIP contents').click();
+  await files.getByLabel('Search result files').fill('Treated');
+  await expect(files.getByText(/1 selected outside filters/)).toBeVisible();
+
+  const whole = page.waitForEvent('download');
+  await all.click();
+  const archive = await readResultZip(await whole);
+  expect(requests).toEqual(['ctrl-signal', 'test-signal', 'merged']);
+  expect(archive.manifest).toMatchObject({ run_id: 'run-1', generation_id: gen });
+  expect(archive.files).toEqual(new Map([
+    ['samples/Control-01/coverage.bw', Buffer.from('ctrl-signal')],
+    ['samples/Treated-01/coverage.bw', Buffer.from('test-signal')],
+    ['experiments/Combined/combined.bigWig', Buffer.from('merged')],
+  ]));
+  await expect(files.getByText(/ZIP sent to browser/)).toBeVisible();
+  await expect(files.getByText(/1 selected outside filters/)).toBeVisible();
+  await files.getByRole('checkbox', { name: 'Select matching files' }).check();
+  await files.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(files.getByRole('checkbox', { name: 'Select Sample · Control-01' })).toHaveJSProperty('indeterminate', true);
+  const manual = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Download selected ZIP' }).click();
+  const selected = await readResultZip(await manual);
+  expect([...selected.files.keys()]).toEqual(['samples/Control-01/coverage.bw', 'samples/Treated-01/coverage.bw']);
+  expect(selected.manifest.files).toHaveLength(2);
+  expect(selected.manifest.files[0]).toMatchObject({ sample_id: 'Control-01', sha256: results[0].sha256 });
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  }
+  await page.getByLabel('Generation pin · never auto-fallback').selectOption('gen-old');
+  await expect(page.getByText('Tombstone for gen-old')).toBeVisible();
+  await expect(files).toHaveCount(0);
+});
+
+test('one-click BigWig waits for the last page, aborts a partial ZIP and retries a frozen inventory', async ({ page }) => {
+  await mockControlPlane(page);
+  const gen = 'gen-current';
+  const downloads: string[] = [];
+  page.on('download', (download) => downloads.push(download.suggestedFilename()));
+  const fetched: string[] = [];
+  let release!: () => void;
+  const stalled = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/runs/run-1/artifacts**', async (route) => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('generation_id')).toBe(gen);
+    const cursor = url.searchParams.get('cursor');
+    if (!url.pathname.endsWith('/download')) {
+      return route.fulfill({ json: {
+        generation_id: gen, next_cursor: cursor ? null : 'next',
+        artifacts: [{
+          artifact_id: cursor ? 'b' : 'a', generation_id: gen, filename: 'coverage.bw', role: 'signal',
+          scope: { kind: 'sample', id: cursor ? '样本二' : '样本一' }, format_profile: 'bigwig', size_bytes: 1,
+          unit: 'unknown', protocol: 'unknown', entity_level: 'sample', scaling: 'none',
+        }],
+      } });
+    }
+    const id = url.pathname.split('/').at(-2)!;
+    fetched.push(id);
+    if (fetched.length === 2) await stalled;
+    await route.fulfill({ body: id, contentType: 'application/octet-stream' });
+  });
+  await page.goto('/runs/run-1?view=handoff');
+  const files = page.getByRole('region', { name: 'Result files' });
+  await files.getByRole('button', { name: 'Download all BigWig', exact: true }).click();
+  try {
+    await expect(files.getByText(/Packing ZIP · 1\/2/)).toBeVisible();
+    await files.getByRole('button', { name: 'Cancel ZIP' }).click();
+    await expect(files.getByText('ZIP cancelled.')).toBeVisible();
+    expect(downloads).toEqual([]);
+  } finally {
+    release();
+  }
+  await files.getByRole('checkbox', { name: 'Select file a' }).check();
+  const done = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Retry same ZIP' }).click();
+  const zip = await readResultZip(await done);
+  expect(fetched).toEqual(['a', 'b', 'a', 'b']);
+  expect(downloads).toEqual(['helixweave-gen-current-bigwig.zip']);
+  expect(zip.files).toEqual(new Map([
+    ['samples/样本一/coverage.bw', Buffer.from('a')],
+    ['samples/样本二/coverage.bw', Buffer.from('b')],
+  ]));
+});
+
+test('reviewing a handoff warning reveals the first unknown measurement in a long list', async ({ page }) => {
+  await mockControlPlane(page);
+  const metrics = Array.from({ length: 60 }, (_, i) => ({
+    sample_id: 'sample-' + i, membership: i === 45 ? 'unknown' : 'published',
+    metric: 'metric-' + i, value: String(i), reason_code: null,
+  }));
+  await page.route('**/runs/run-1/qc-metrics*', route => route.fulfill({ json: {
+    generation_id: 'gen-current', metrics, matrix_columns: [], ready_handoff: false,
+  } }));
+  await page.goto('/runs/run-1?view=handoff');
+  const target = page.getByText('metric-45', { exact: true });
+  await expect(target).toBeAttached();
+  await expect(target).not.toBeInViewport();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.getByText('Quality checks · 60 measurements').click();
+    await page.getByRole('button', { name: 'Review quality checks' }).click();
+    await expect(target).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('Quality checks · 60 measurements')).toBeFocused();
+  }
 });
 
 test('@agent-dock is lazy and a legal patch causes exactly one CAS PUT and no run action', async ({ page }) => {
@@ -311,12 +480,12 @@ test('@agent-dock is lazy and a legal patch causes exactly one CAS PUT and no ru
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'AgentDock' })).toBeVisible();
   expect(state.agentCount).toBe(0);
-  await page.getByLabel('Request', { exact: true }).fill('Propose a stable sample ID correction.');
+  await page.getByLabel('Request', { exact: true }).fill('Propose a stable sample ID correction. ' + 'Review the changes. '.repeat(120));
   await page.getByRole('button', { name: 'Send metadata-only request' }).click();
   await expect(page.getByLabel('Draft Patch Card')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Apply whole patch via CAS' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Apply whole patch via CAS' }).click();
-  await expect(page.getByText('One conditional draft PUT completed. Any old snapshot is stale; no run action was started.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Apply all to draft' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Apply all to draft' }).click();
+  await expect(page.getByText('Draft updated. Previous snapshots are now stale. No run started.')).toBeInViewport({ ratio: 1 });
   await expect.poll(() => state.putCount).toBe(1);
   expect(state.putBodies[0]).toMatchObject({ schema_version: 'intake-patch-v1', proposal_id: 'proposal-1' });
   expect(state.agentContexts[0]).toEqual([expect.objectContaining({ description: 'draft' })]);
@@ -520,12 +689,13 @@ test('a subsequent manual edit survives an in-flight approved draft update', asy
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await page.getByLabel('Request', { exact: true }).fill('Correct the selected sample label.');
   await page.getByRole('button', { name: 'Send metadata-only request' }).click();
-  await page.getByRole('button', { name: 'Apply whole patch via CAS' }).click();
+  await page.getByRole('button', { name: 'Apply all to draft' }).click();
   await requestStarted;
+  await expect(page.getByText('Applying all changes to the draft…')).toBeFocused();
   await threads.fill('16');
   await expect(threads).toHaveValue('16');
   release();
-  await expect(page.getByText(/One conditional draft PUT completed/)).toBeVisible();
+  await expect(page.getByText(/Draft updated/)).toBeInViewport({ ratio: 1 });
   await expect(threads).toHaveValue('16', { timeout: 2000 });
   await expect.poll(() => state.putCount).toBe(2);
 });

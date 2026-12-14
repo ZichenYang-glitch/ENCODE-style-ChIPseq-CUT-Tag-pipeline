@@ -1,23 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Copy, Download, ExternalLink } from 'lucide-react';
+import { ArrowDown, Copy, Download, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { getRunGenerationHandoff, listRunArtifacts, listRunGenerations, listRunQcMetrics } from '../../api/generated/runs/runs';
 import { getRunBrowserSession, readRunBrowserTrackBytes } from '../../api/generated/viewer/viewer';
 import type {
-  BrowserSessionResponse, GenerationSummary, HandoffResponse, MatrixMembership, RunGenerationsResponse, RunQcMetricsResponse,
-  RunRecord, TrackInventoryItem,
+  BrowserSessionResponse, GenerationSummary, HandoffResponse, RunGenerationsResponse, RunRecord, TrackInventoryItem,
 } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
 import { downloadCanonicalBytes, verifyCanonicalBytes, type CanonicalVerification } from '../../domain/handoff/canonicalVerify';
 import { currentHandoff, prunedArtifacts } from '../../domain/handoff/current';
 import { DigestCopy } from '../../components/scientific/DigestCopy';
 import { GenerationPinBanner } from '../../components/scientific/GenerationPinBanner';
-import { StatusPill } from '../../components/scientific/StatusPill';
+import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
 import { useAgentContext } from '../../app/agent-context';
 import { GenerationActions } from './GenerationActions';
-import { FileDownload, formatBytes, ResultFiles } from './ResultFiles';
+import { countMembership, QualityChecks } from './QualityChecks';
+import { FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
+import { ResultFiles } from './ResultFiles';
 
 const identityError = 'A response pinned to the wrong generation was rejected.';
 const summaryStyle = 'w-fit cursor-pointer rounded-md py-1 text-sm font-medium text-ink-muted hover:text-ink';
@@ -55,15 +56,20 @@ function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGe
             <select
               id="generation-select"
               className="input min-w-0 max-w-full flex-1 font-mono text-xs"
+              title={generationId}
               value={generationId}
               onChange={(event) => select(event.target.value)}
             >
               {!generation && <option value={generationId} disabled>{generationId || 'Select generation…'}</option>}
-              {inventory.generations.map((item) => (
-                <option key={item.generation_id} value={item.generation_id}>
-                  {item.current ? 'CURRENT · ' : ''}{item.generation_id} · {item.state}
-                </option>
-              ))}
+              {inventory.generations.map(({ generation_id: id, current, state }) => {
+                // Keep every ID intact when there is a choice between versions.
+                const short = inventory.generations.length === 1 && current && id.length > 15;
+                return (
+                  <option key={id} value={id}>
+                    {current ? 'Current · ' : ''}{short ? `${id.slice(0, 6)}…${id.slice(-5)}` : id} · {state}
+                  </option>
+                );
+              })}
             </select>
           </div>
         )}
@@ -93,6 +99,8 @@ interface PinProps {
 }
 
 function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
+  const checks = useRef<HTMLDetailsElement>(null);
+  const [failedDownloads, setFailedDownloads] = useState<Set<string>>(() => new Set());
   const { run_id: runId } = run;
   const { generation_id: generationId, attempt_id: attemptId, manifest_sha256: digest } = generation;
   const pin = [runId, generationId, attemptId, digest];
@@ -138,7 +146,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   });
 
   const { setGrant } = useAgentContext();
-  const artifacts = files.data?.pages.flatMap((page) => page.artifacts) ?? [];
+  const artifacts = useMemo(() => files.data?.pages.flatMap((page) => page.artifacts) ?? [], [files.data]);
   const artifactIds = new Set(artifacts.map((file) => file.artifact_id));
   const next = files.data?.pages[files.data.pages.length - 1]?.next_cursor;
   const invalidFiles =
@@ -149,7 +157,11 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   // Do not expose cached actions while refreshing either side of this pin.
   const loaded = bundle.isFetchedAfterMount && files.isFetchedAfterMount;
   const refreshing = !loaded || bundle.isRefetching || files.isRefetching;
-  const available = bundle.isSuccess && files.isSuccess && !refreshing && !invalidFiles && generation.state === 'retained';
+  // A failed continuation leaves verified earlier pages intact. Identity and
+  // access errors still invalidate the entire view.
+  const retryPage = files.isFetchNextPageError && files.error?.message !== identityError &&
+    (!(files.error instanceof ApiError) || files.error.status >= 500);
+  const available = bundle.isSuccess && (files.isSuccess || retryPage) && !refreshing && !invalidFiles && generation.state === 'retained';
   useEffect(() => {
     if (!available) return;
     setGrant({ kind: 'bundle', run_id: runId, generation_id: generationId, manifest_sha256: digest });
@@ -171,7 +183,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
       </section>
     );
   }
-  if (bundle.isError || files.isError || invalidFiles) {
+  if (bundle.isError || (files.isError && !retryPage) || invalidFiles) {
     return (
       <p role="alert" className="notice notice-error">
         {[bundle.error, files.error].some((error) => error?.message === identityError)
@@ -184,37 +196,75 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   if (bundle.isPending || files.isPending || refreshing) {
     return <><p role="status" className="text-sm text-ink-muted">Loading result files…</p>{actions}</>;
   }
-  if (!available) return <p role="alert" className="notice notice-warning">Results unavailable · Generation {generationId} is {generation.state}.</p>;
+  if (!available || !files.data) return <p role="alert" className="notice notice-warning">Results unavailable · Generation {generationId} is {generation.state}.</p>;
 
   const { handoff, qc, session } = bundle.data;
   const pruned = prunedArtifacts(artifacts, handoff, qc, session, ...files.data.pages);
-  const current = currentHandoff(handoff, qc, pruned, files.hasNextPage ? undefined : artifactIds);
+  const unavailable = new Set([...pruned, ...failedDownloads]);
+  const current = currentHandoff(handoff, qc, unavailable, files.hasNextPage ? undefined : artifactIds);
+  const groups = countMembership(qc.metrics);
+  const ready = current.status === 'Ready';
+  const hasChecks = qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
+  const downloadable = artifacts.some((file) => hasValidSize(file) && !unavailable.has(file.artifact_id));
+  const reviewChecks = () => {
+    const details = checks.current;
+    if (!details) return;
+    details.open = true;
+    details.querySelector('summary')?.focus({ preventScroll: true });
+    // Reveal the affected measurement inside the scrolling list without reordering it.
+    details.querySelector('[data-membership="unknown"]')?.scrollIntoView?.({ block: 'center' });
+    details.scrollIntoView?.({ block: 'start' });
+  };
   return (
     <>
+      <section aria-label="Result status" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
+          <StatusPill status={runStateToStatus(run.state)} label={`Run ${run.state.replace(/_/g, ' ')}`} />
+          {downloadable && <span>Files available for download</span>}
+          {ready && <StatusPill status="READY" label="Ready for handoff" />}
+          {current.status === 'Blocked' && <StatusPill status="FILTERED" label="Handoff not ready" />}
+        </div>
+        <section role="status" aria-label="Current handoff" className={ready ? 'notice' : 'notice notice-warning'}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-1">
+              <strong>Current handoff · {current.status}</strong>
+              {current.unknown && <p>Unknown membership blocks handoff.</p>}
+              {current.status === 'Unconfirmed' && <p>Insufficient evidence to confirm handoff.</p>}
+              {current.ready.map((profile) => <p key={profile}>{profile} · Ready</p>)}
+              {current.blocked.map(({ profile, reasons }) => <p key={profile}>{[profile, 'Blocked', ...reasons].join(' · ')}</p>)}
+              {groups.unknown > 0 && (
+                <p>{groups.unknown === 1 ? '1 measurement has' : `${groups.unknown} measurements have`} unknown membership.</p>
+              )}
+            </div>
+            {hasChecks && (!ready || groups.unknown > 0) && (
+              <Button variant="ghost" size="sm" className="text-status-filtered hover:bg-surface" aria-controls="quality-checks" onClick={reviewChecks}>
+                Review quality checks <ArrowDown aria-hidden="true" size={14} />
+              </Button>
+            )}
+          </div>
+        </section>
+      </section>
       {handoff.issues.map((issue, index) => (
         <p className={`notice ${issue.severity === 'error' ? 'notice-error' : 'notice-warning'}`} key={index}>
           <strong>{issue.code}</strong> · {issue.message} {issue.hint}
         </p>
       ))}
-      <section role="status" aria-label="Current handoff" className={current.ready.length ? 'notice' : 'notice notice-warning'}>
-        <strong>Current handoff · {current.status}</strong>
-        {current.unknown && <p>Unknown membership blocks handoff.</p>}
-        {current.status === 'Unconfirmed' && <p>Insufficient evidence to confirm handoff.</p>}
-        {current.ready.map((profile) => <p key={profile}>{profile} · Ready</p>)}
-        {current.blocked.map(({ profile, reasons }) => <p key={profile}>{[profile, 'Blocked', ...reasons].join(' · ')}</p>)}
-      </section>
       <ResultFiles
         runId={runId}
         generationId={generationId}
         artifacts={artifacts}
         pruned={pruned}
+        tracks={session.tracks}
+        unavailable={unavailable}
         more={files.hasNextPage}
-        loadingMore={files.isFetchingNextPage}
-        onLoadMore={() => void files.fetchNextPage()}
+        loadingMore={files.isFetching}
+        pageFailed={retryPage}
+        onLoadMore={() => void files.fetchNextPage({ cancelRefetch: false })}
+        onUnavailable={(id) => setFailedDownloads((ids) => new Set(ids).add(id))}
       />
       <BundleManifest handoff={handoff} generation={generation} />
-      <QualityChecks qc={qc} matrices={current.matrices} />
-      <Tracks session={session} pruned={pruned} />
+      {hasChecks && <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks} />}
+      <Tracks session={session} unavailable={unavailable} />
       {actions}
     </>
   );
@@ -258,9 +308,9 @@ function BundleManifest({ handoff, generation }: { handoff: HandoffResponse; gen
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-semibold text-ink">Bundle manifest</h3>
             {!verification && <span className="text-xs text-ink-muted">Verifying bundle.json…</span>}
-            {verification?.status === 'verified' && <StatusPill status="SUCCEEDED" label="SHA-256 Verified" />}
-            {verification?.status === 'mismatch' && <StatusPill status="FAILED" label="SHA-256 Mismatch" />}
-            {verification?.status === 'unavailable' && <StatusPill status="UNKNOWN" label="Not verified in this browser" />}
+            {verification?.status === 'verified' && <StatusPill status="SUCCEEDED" label="bundle.json SHA-256 Verified" />}
+            {verification?.status === 'mismatch' && <StatusPill status="FAILED" label="bundle.json SHA-256 Mismatch" />}
+            {verification?.status === 'unavailable' && <StatusPill status="UNKNOWN" label="bundle.json not verified in this browser" />}
           </div>
           <p className="text-xs text-ink-muted">SHA-256 checks the original bundle.json only. See Current handoff for availability.</p>
         </div>
@@ -294,60 +344,11 @@ function BundleManifest({ handoff, generation }: { handoff: HandoffResponse; gen
   );
 }
 
-function QualityChecks({ qc, matrices }: { qc: RunQcMetricsResponse; matrices: MatrixMembership[] | null }) {
-  const groups = { published: 0, excluded_trim: 0, excluded_mapping: 0, unknown: 0 };
-  for (const metric of qc.metrics) groups[metric.membership] += 1;
-  const needsReview = !matrices || matrices.some((matrix) => matrix.unknown.length > 0) ||
-    qc.metrics.some((metric) => metric.membership !== 'published' || metric.value == null || metric.reason_code);
-  if (!qc.metrics.length && !qc.matrix_columns.length && matrices?.length === 0) return null;
-  return (
-    <details className="space-y-3" open={needsReview}>
-      <summary className={summaryStyle}>
-        Quality checks · {qc.metrics.length} {qc.metrics.length === 1 ? 'measurement' : 'measurements'}
-      </summary>
-      {matrices === null && <p className="text-xs text-status-filtered">Matrix membership evidence is incomplete.</p>}
-      {matrices?.map((matrix) => (
-        <p className="text-xs text-ink-muted" key={matrix.role}>
-          {matrix.role} · Published {matrix.published.length} · Excluded at trim {matrix.excluded_trim.length} · Excluded at mapping {matrix.excluded_mapping.length} · Unknown {matrix.unknown.length}
-        </p>
-      ))}
-      {qc.metrics.length > 0 && (
-        <>
-          <p className="text-xs text-ink-muted">
-            Measurement summary · Published {groups.published} · Excluded at trim {groups.excluded_trim} · Excluded at mapping {groups.excluded_mapping} · Unknown {groups.unknown}
-          </p>
-          <div className="max-h-72 overflow-auto rounded-lg border border-border-hairline" tabIndex={0}>
-            <table className="data-table min-w-[30rem]" aria-label="QC measurements">
-              <thead className="sticky top-0">
-                <tr><th>Sample ID</th><th>Membership</th><th>Metric</th><th>Value</th><th>Reason</th></tr>
-              </thead>
-              <tbody>
-                {qc.metrics.map((metric, i) => (
-                  <tr key={i}>
-                    <td className="metric whitespace-pre">{metric.sample_id ? JSON.stringify(metric.sample_id) : '—'}</td>
-                    <td className={metric.membership === 'published' ? '' : 'text-status-filtered'}>{metric.membership}</td>
-                    <td>{metric.metric}</td>
-                    <td className="metric">{metric.value ?? 'Missing'}</td>
-                    <td className="metric">{metric.reason_code ?? '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-      <p className="text-xs text-ink-muted">
-        Matrix columns · <code className="metric">{qc.matrix_columns.map((column) => JSON.stringify(column)).join(', ') || 'None reported'}</code>
-      </p>
-    </details>
-  );
-}
-
-function Tracks({ session, pruned }: { session: BrowserSessionResponse; pruned: ReadonlySet<string> }) {
+function Tracks({ session, unavailable }: { session: BrowserSessionResponse; unavailable: ReadonlySet<string> }) {
   // An unavailable pair can still have a downloadable data file.
-  const unavailable = new Set('unavailable' in session && Array.isArray(session.unavailable)
+  const missingTracks = new Set('unavailable' in session && Array.isArray(session.unavailable)
     ? session.unavailable.map((item) => item?.artifact_id) : []);
-  const tracks = session.tracks.filter((track) => !pruned.has(track.artifact_id) && !unavailable.has(track.artifact_id));
+  const tracks = session.tracks.filter((track) => !unavailable.has(track.artifact_id) && !missingTracks.has(track.artifact_id));
   if (!tracks.length) return null;
   return (
     <section className="space-y-3">
@@ -392,12 +393,14 @@ function Tracks({ session, pruned }: { session: BrowserSessionResponse; pruned: 
 }
 
 function TrackRange({ session, track }: { session: BrowserSessionResponse; track: TrackInventoryItem }) {
+  const downloads = useFileDownloads();
   if (!Number.isSafeInteger(track.data_size) || track.data_size <= 0) {
     return <span className="text-xs text-ink-muted">{track.data_size === 0 ? 'Empty file' : 'Size unavailable'}</span>;
   }
   const count = Math.min(track.data_size, 1024);
   return (
     <FileDownload
+      downloads={downloads} fileKey={track.artifact_id}
       filename={`${track.artifact_id}.range.bin`}
       label={`Range 0–${count - 1}`}
       expectedBytes={count}
