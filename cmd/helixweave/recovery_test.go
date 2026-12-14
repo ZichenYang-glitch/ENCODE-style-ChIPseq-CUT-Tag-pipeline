@@ -227,6 +227,21 @@ func TestPreflightCompletionAfterDisconnect(t *testing.T) {
 		})
 	}
 }
+
+// Simulate a broken foreign key in an isolated fixture. State transitions
+// require the original snapshot, so this run must stay out of recovery.
+func TestMissingSnapshotDoesNotBlockRecovery(t *testing.T) {
+	f := setupControl(t)
+	db := fixtureSQL(t, f)
+	db.exec("UPDATE runs SET state='validating' WHERE run_id=?", f.runID)
+	db.exec("PRAGMA foreign_keys=OFF; DELETE FROM input_snapshots WHERE kind='snapshot'; PRAGMA foreign_keys=ON")
+	plans, err := f.db.InterruptedPlans(t.Context())
+	requireOK(t, err)
+	if len(plans) != 0 || db.count("SELECT count(*) FROM runs WHERE state='validating'") != 1 {
+		t.Fatal("orphaned run entered recovery")
+	}
+}
+
 func TestPruneIDLength(t *testing.T) {
 	c := lifecycle.Cleanup{Run: "r", Operation: "op", Revision: 1, Mode: "artifacts", Manual: true, Generation: "g", Digest: strings.Repeat("a", 64)}
 	for _, n := range []int{97, 128, 129} {

@@ -174,8 +174,8 @@ func (s *Store) InterruptedPlans(ctx context.Context) (map[string]run.Snapshot, 
 	}
 	out := make(map[string]run.Snapshot, len(rows))
 	for _, r := range rows {
-		// A missing or foreign snapshot must leave validating as failed too.
-		out[r.RunID] = run.Snapshot{Workflow: r.WorkflowID.String, Digest: r.PayloadSha256.String, Payload: []byte(r.CanonicalPayload.String)}
+		// A draft or a foreign snapshot supplies no payload, so replay fails.
+		out[r.RunID] = run.Snapshot{Workflow: r.WorkflowID, Digest: r.PayloadSha256, Payload: []byte(r.CanonicalPayload)}
 	}
 	return out, nil
 }

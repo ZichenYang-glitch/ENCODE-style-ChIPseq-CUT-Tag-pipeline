@@ -78,6 +78,7 @@ SELECT role,ownership,scheduler,cluster_or_server,native_id,scheduler_submit_tim
 raw_state,terminal_at,exit_code,exit_signal FROM attempt_jobs WHERE attempt_id=? ORDER BY ref_id;
 
 -- name: InterruptedValidations :many
-SELECT r.run_id, i.workflow_id, i.canonical_payload, i.payload_sha256 FROM runs AS r
-LEFT JOIN input_snapshots AS i ON r.snapshot_id = i.snapshot_id AND r.owner_id = i.owner_id AND i.kind = 'snapshot'
+SELECT r.run_id, i.workflow_id, i.payload_sha256,
+       CASE WHEN r.owner_id = i.owner_id AND i.kind = 'snapshot' THEN i.canonical_payload ELSE '' END AS canonical_payload
+FROM runs AS r JOIN input_snapshots AS i ON r.snapshot_id = i.snapshot_id
 WHERE r.state = 'validating';
