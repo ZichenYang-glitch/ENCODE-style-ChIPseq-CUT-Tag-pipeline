@@ -8,12 +8,13 @@ import {
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, Plus, Search, Trash2, Upload } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react';
 import type { SampleColumn } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import { StatusGlyph } from '../../../components/scientific/StatusPill';
+import { ReferenceList, type ReferenceSource } from '../../packs/CompatibleReferences';
 import { recordSummary, sampleIdentity } from './recordSummary';
 
 export interface SampleCellEdit { row_id: string; column: string; value: string }
@@ -125,9 +126,45 @@ function SampleActionsCell({ row, table }: CellContext<DraftSampleRow, unknown>)
   );
 }
 
+function ReferencePicker({ source, record, trigger, onChoose }: {
+  source: ReferenceSource;
+  record: number;
+  trigger: RefObject<HTMLButtonElement>;
+  onChoose: (revision: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+  function dismiss(event: KeyboardEvent) {
+    if (open && event.key === 'Escape') { event.preventDefault(); close(); }
+  }
+  return (
+    <>
+      <Button ref={trigger} type="button" size="sm" aria-expanded={open} aria-controls={open ? id : undefined}
+        aria-keyshortcuts="Alt+ArrowDown" title="Choose reference (Alt + ↓)" onClick={() => setOpen(!open)} onKeyDown={dismiss}>
+        Choose reference
+      </Button>
+      {open && (
+        <section id={id} aria-label={`Reference for record ${record}`} onKeyDown={dismiss}
+          className="min-w-0 basis-full rounded-xl border border-border-hairline p-3 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="m-0 text-sm font-medium">Reference for record {record}</h3>
+            <Button type="button" size="sm" variant="ghost" onClick={close}>Cancel</Button>
+          </div>
+          <ReferenceList workflow={source} onChoose={revision => { close(); onChoose(revision); }} />
+        </section>
+      )}
+    </>
+  );
+}
+
 export function SampleTable({
   rows,
   columns,
+  referenceSource,
   description,
   summary,
   maxRows,
@@ -142,6 +179,7 @@ export function SampleTable({
 }: {
   rows: DraftSampleRow[];
   columns: SampleColumn[];
+  referenceSource?: ReferenceSource;
   description?: string;
   summary?: string;
   maxRows?: number;
@@ -159,6 +197,7 @@ export function SampleTable({
   const [activeCell, setActiveCell] = useState<ActiveSampleCell | null>(null);
   const [fillOpen, setFillOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const referenceTrigger = useRef<HTMLButtonElement>(null);
 
   const identity = sampleIdentity(columns);
   const recordNumbers = useMemo(() => new Map(rows.map((row, index) => [row.row_id, index + 1])), [rows]);
@@ -186,7 +225,8 @@ export function SampleTable({
     [activeCell, columns],
   );
   const activeValue = activeRow && activeColumn ? (activeRow.cells[activeColumn.key] ?? '') : '';
-  const canFillDown = Boolean(activeRow && activeColumn && !activeColumn.readOnly && visibleRows.includes(activeRow));
+  const canEdit = Boolean(activeRow && activeColumn && !activeColumn.readOnly && visibleRows.includes(activeRow));
+  const changingCell = focusTarget && (focusTarget.row_id !== activeRow?.row_id || focusTarget.column !== activeColumn?.key);
 
   const issueCount = cellIssues?.size ?? 0;
 
@@ -207,6 +247,12 @@ export function SampleTable({
   });
 
   const handleKey = useCallback((event: KeyboardEvent<HTMLInputElement>, rowId: string, column: string) => {
+    if (event.altKey && event.key === 'ArrowDown' && referenceTrigger.current) {
+      event.preventDefault();
+      referenceTrigger.current.focus();
+      if (!event.repeat) referenceTrigger.current.click();
+      return;
+    }
     if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     if (event.key === 'ArrowLeft') {
       const { selectionStart, selectionEnd } = event.currentTarget;
@@ -338,7 +384,14 @@ export function SampleTable({
         </div>
         {identity && <Button size="sm" variant="ghost" onClick={() => { setActiveCell(null); setDescending(!descending); }}>Sort sample {descending ? '↓' : '↑'}</Button>}
         {filter && <span className="text-xs text-ink-muted">{visibleRows.length} visible</span>}
-        <Button className="ml-auto" size="sm" variant="ghost" disabled={!canFillDown} onClick={() => setFillOpen(true)}><ArrowDown aria-hidden="true" size={14} /> Fill down</Button>
+        <Button className="ml-auto" size="sm" variant="ghost" disabled={!canEdit} onClick={() => setFillOpen(true)}><ArrowDown aria-hidden="true" size={14} /> Fill down</Button>
+        {referenceSource && !changingCell && canEdit && activeRow && activeColumn?.key === 'reference_id' && (
+          <ReferencePicker
+            key={JSON.stringify([referenceSource.workflow_id, referenceSource.version, activeRow.row_id])}
+            source={referenceSource} record={recordNumbers.get(activeRow.row_id)!} trigger={referenceTrigger}
+            onChoose={value => onEdit({ row_id: activeRow.row_id, column: activeColumn.key, value })}
+          />
+        )}
       </div>
 
       <div ref={scrollRef} className="max-h-[clamp(16rem,53dvh,38rem)] overflow-auto scroll-pl-12 scroll-pr-10 rounded-xl border border-border-hairline bg-surface" role="region" aria-label="Virtual sample sheet" tabIndex={0}>
@@ -400,7 +453,7 @@ export function SampleTable({
             <Button onClick={() => setFillOpen(false)}>Cancel</Button>
             <Button
               variant="primary"
-              disabled={!canFillDown}
+              disabled={!canEdit}
               onClick={() => {
                 if (activeRow && activeColumn && !activeColumn.readOnly) {
                   const liveValue = activeRow.cells[activeColumn.key] ?? '';

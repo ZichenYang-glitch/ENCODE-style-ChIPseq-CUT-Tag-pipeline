@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SampleTable, type SampleCellIssue } from './SampleTable';
 import type { SampleColumn } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
+import { renderWithProviders } from '../../../test/test-utils';
 
 const columns: SampleColumn[] = [
   { key: 'sample', label: 'Sample', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
@@ -28,6 +29,111 @@ beforeEach(() => {
   };
 });
 afterEach(() => { vi.restoreAllMocks(); });
+
+describe('draft reference selection', () => {
+  const reference = { ...columns[0], key: 'reference_id', label: 'Reference' };
+  const source = { workflow_id: 'alpha', version: 'contract-1' };
+  const choose = { name: 'Choose reference' };
+  const available = { name: 'Shared', reference_profile_revision_id: 'Rev-B.02', ready: true };
+  const useRevision = { name: 'Use revision Rev-B.02' };
+
+  function setup() {
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    const props = {
+      rows: rows.slice(0, 2).map(row => ({ ...row, cells: { ...row.cells, reference_id: 'old' } })),
+      columns: [columns[0], reference], referenceSource: source,
+      onEdit: vi.fn(), onAdd: vi.fn(), onRemove: vi.fn(), onFillDown: vi.fn(),
+    };
+    const { rerender } = renderWithProviders(<SampleTable {...props} />);
+    return { user: userEvent.setup(), props, request, rerender };
+  }
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('selects one exact revision across pages by keyboard and edits only the sorted target', async () => {
+    const { user, props, request } = setup();
+    request.mockResolvedValueOnce(Response.json({
+      profiles: [
+        { ...available, reference_profile_revision_id: 'rev-a', ready: false },
+        { ...available, reference_profile_revision_id: 'Rev-B.01' },
+      ],
+      next_cursor: '4', complete: false,
+    })).mockResolvedValueOnce(Response.json({ profiles: [available], complete: true }));
+    await user.click(screen.getByRole('button', { name: 'Sort sample ↑' }));
+    await user.click(screen.getByLabelText('Sample S1 Sample'));
+    expect(screen.queryByRole('button', choose)).toBeNull();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByLabelText('Sample S1 Reference')).toHaveFocus();
+    expect(screen.getByRole('button', choose)).toHaveAttribute('aria-expanded', 'false');
+    expect(request).not.toHaveBeenCalled();
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(await screen.findByText('Unavailable')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Use revision rev-a' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Use revision Rev-B.01' })).toBeVisible();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('searchbox', { name: 'Filter loaded references' })).toHaveFocus();
+    await user.keyboard('b.02');
+    expect(request).toHaveBeenCalledTimes(1);
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Load more' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    const select = await screen.findByRole('button', useRevision);
+    expect(screen.queryByRole('button', { name: /Copy revision/ })).toBeNull();
+    expect(props.onEdit).not.toHaveBeenCalled();
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(select).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(props.onEdit).toHaveBeenCalledTimes(1);
+    expect(props.onEdit).toHaveBeenCalledWith({ row_id: 'row-1', column: 'reference_id', value: 'Rev-B.02' });
+    expect(screen.getByLabelText('Sample S0 Reference')).toHaveValue('old');
+    expect(screen.getByRole('button', choose)).toHaveFocus();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/api/v1/workflows/alpha/reference-profiles', '/api/v1/workflows/alpha/reference-profiles?cursor=4',
+    ]);
+  });
+
+  it('closes without editing on cancel, Escape, row change or a different source', async () => {
+    const { user, props, request, rerender } = setup();
+    request.mockImplementation(() => Promise.resolve(Response.json({ profiles: [available] })));
+    await user.click(screen.getByLabelText('Sample S0 Reference'));
+    async function open() {
+      await user.click(screen.getByRole('button', choose));
+      return screen.findByRole('button', useRevision);
+    }
+    await open();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', choose)).toHaveFocus();
+    await open();
+    await user.click(screen.getByRole('searchbox', { name: 'Filter loaded references' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', useRevision)).toBeNull();
+    const previous = await open();
+    await user.click(screen.getByLabelText('Sample S1 Reference'));
+    expect(previous).not.toBeInTheDocument();
+    fireEvent.click(previous);
+    for (const referenceSource of [{ ...source, version: 'contract-2' }, { workflow_id: 'beta', version: 'contract-2' }]) {
+      await open();
+      rerender(<SampleTable {...props} referenceSource={referenceSource} />);
+      expect(screen.queryByRole('button', useRevision)).toBeNull();
+    }
+    expect(props.onEdit).not.toHaveBeenCalled();
+  });
+
+  it('offers no chooser for a fixed column or a table without a reference source', async () => {
+    const { user, props, request, rerender } = setup();
+    rerender(<SampleTable {...props} columns={[columns[0], { ...reference, readOnly: true }]} />);
+    await user.click(screen.getByLabelText('Sample S0 Reference'));
+    expect(screen.queryByRole('button', choose)).toBeNull();
+    rerender(<SampleTable {...props} referenceSource={undefined} />);
+    await user.click(screen.getByLabelText('Sample S1 Reference'));
+    expect(screen.queryByRole('button', choose)).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+});
 
 describe('virtual sample sheet', () => {
   it('virtualizes 96 rows and retains leading zeros and explicit empty R2', () => {

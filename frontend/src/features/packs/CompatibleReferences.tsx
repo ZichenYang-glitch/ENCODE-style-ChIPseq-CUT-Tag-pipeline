@@ -22,7 +22,12 @@ async function loadPage(workflowId: string, cursor: string | undefined, signal: 
   return page;
 }
 
-function ReferenceList({ workflow }: { workflow: WorkflowListItem }) {
+export type ReferenceSource = Pick<WorkflowListItem, 'workflow_id' | 'version'>;
+
+export function ReferenceList({ workflow, onChoose }: {
+  workflow: ReferenceSource;
+  onChoose?: (revision: string) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState('');
   const [copy, setCopy] = useState<{ revision: string; state: 'pending' | 'copied' | 'manual' } | null>(null);
@@ -45,7 +50,7 @@ function ReferenceList({ workflow }: { workflow: WorkflowListItem }) {
     return (
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span role="alert" className="text-status-failed">Could not load compatible references.</span>
-        <Button size="sm" onClick={() => void query.refetch()}>Retry</Button>
+        <Button type="button" size="sm" onClick={() => void query.refetch()}>Retry</Button>
       </div>
     );
   }
@@ -98,7 +103,12 @@ function ReferenceList({ workflow }: { workflow: WorkflowListItem }) {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusPill status={ready ? 'READY' : 'FAILED'} label={ready ? 'Available' : 'Unavailable'} />
-                {ready && (
+                {ready && (onChoose ? (
+                  <Button type="button" size="sm" aria-label={`Use revision ${revision}`}
+                    onClick={() => onChoose(revision)}>
+                    Use
+                  </Button>
+                ) : (
                   <Button type="button" size="sm" variant="ghost" aria-label={`Copy revision ${revision}`}
                     onClick={() => void copyRevision(revision)}>
                     {copy?.revision === revision && copy.state === 'copied'
@@ -106,7 +116,7 @@ function ReferenceList({ workflow }: { workflow: WorkflowListItem }) {
                       : <Copy aria-hidden size={13} />}
                     Copy
                   </Button>
-                )}
+                ))}
               </div>
               {ready && copy?.revision === revision && (
                 <div role="status" className="min-w-0 basis-full text-xs text-ink-muted">
@@ -133,7 +143,11 @@ function ReferenceList({ workflow }: { workflow: WorkflowListItem }) {
         </span>
         {retryNext && <span role="alert" className="text-status-failed">Could not load more references.</span>}
         {query.hasNextPage && (
-          <Button size="sm" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          <Button type="button" size="sm" disabled={query.isFetchingNextPage} onClick={event => {
+            // The last page removes this button. Keep keyboard users in the list controls.
+            if (event.detail === 0) input.current?.focus();
+            void query.fetchNextPage();
+          }}>
             {query.isFetchingNextPage ? 'Loading…' : retryNext ? 'Retry' : 'Load more'}
           </Button>
         )}
