@@ -46,27 +46,24 @@ type Result struct {
 	response string
 }
 
-// Plan repeats generation in independent workspaces. Both transports must
-// describe the same invocation and export byte-identical approved files.
+// Plan renders built-in files once. Only external plans must agree across
+// two independent executions and both transports before use.
 func (site Site) Plan(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 	if len(c.Argv) == 0 {
 		return Result{}, errors.New("missing site command")
 	}
 	c.Verb = "plan"
-	_, _, declared := a.Hook(c.Verb)
-	generate := func(file bool) (Result, error) {
-		if declared {
-			c.FileRequest, c.FileResponse = file, file
-			return site.Run(ctx, a, c)
-		}
+	if _, _, declared := a.Hook(c.Verb); !declared {
 		files, _, err := a.RenderPlan(c.PlanFiles, c.Inputs, c.Reference, c.Engine)
 		return Result{Files: files}, err
 	}
-	first, err := generate(false)
+	c.FileRequest, c.FileResponse = false, false
+	first, err := site.Run(ctx, a, c)
 	if err != nil {
 		return Result{}, err
 	}
-	second, err := generate(true)
+	c.FileRequest, c.FileResponse = true, true
+	second, err := site.Run(ctx, a, c)
 	if err != nil {
 		return Result{}, err
 	}

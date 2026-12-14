@@ -409,7 +409,7 @@ Binding.id、row_id 唯一，源 file_id 可在 planned/local 各出现一次。
 | extract / 120 s | `{results_root:"results",artifacts:[SourceFile],plan,proofs}` → `{artifacts:[{output_type,relative_path,mime_type,metadata?}]}`。artifacts 是候选描述符，output_type 对应具体 role。 | 仅读受限视图、冻结计划投影与证明，不可遍历真实结果根。 |
 | qc / 300 s | `{sources:[SourceFile],limits,plan,proofs}` → `{metrics:[{name,display_name,value,unit,scope,source_artifact_id,sample_id?,experiment_id?,flag?}]}`。limits 与信封一致。 | 仅读有界来源和证明，value 为 Decimal。宿主核对请求内的来源 ID，再投影到 qc.json。 |
 
-**计划重放。** 标准渲染仍要求等价参数和完全相同的表。`qualified` 的 plan 可提议原生形状，必须在隔离目录用同一输入独立跑两次，规范响应和每件计划文件摘要相同。Go 按授权 argv、空环境、路径和文件清单逐项核验，反向对照原生字段与已暴露及锁定值、行身份、读端和参考。路径只来自已准入的 binding、参考槽或站点指定的计划文件。保留键仅由 runner 注入。`expected_outputs` 按相对路径覆盖完整锚点集合。`members` 只能补充可逐项核对的路线及必需成员，不能删减锚点或改写输入。通过后将 `{owners,routes,expected_members}` 的有界只读投影作为 extract/qc 的 `plan`。
+**计划重放。** 未声明 `plan` 时，内置渲染在每次计划调用中校验输入并生成一份参数和样本表，保留文件布局、可配置参数、上限及原生表约束。带引擎的 `pack conformance` 夹具另行生成第二份并逐字节比较。核验外部文件或恢复冻结计划时仍要求参数等价、样本表完全相同。`qualified` 的 plan 可提议原生形状，必须在隔离目录用同一输入独立跑两次，规范响应和每件计划文件摘要相同。Go 按授权 argv、空环境、路径和文件清单逐项核验，反向对照原生字段与已暴露及锁定值、行身份、读端和参考。路径只来自已准入的 binding、参考槽或站点指定的计划文件。保留键仅由 runner 注入。`expected_outputs` 按相对路径覆盖完整锚点集合。`members` 只能补充可逐项核对的路线及必需成员，不能删减锚点或改写输入。通过后将 `{owners,routes,expected_members}` 的有界只读投影作为 extract/qc 的 `plan`。
 
 三个数组按确认计划稳定排序。`owners` 每个样本一项 `{sample_id,execution_token,experiment_id,reference_id}`，无实验或参考时相应值为 null。`routes` 每项 `{scope,owner,route_id}`。`expected_members` 每项 `{route_id,role,scope,owner,relative_path}`，引用同一 scope、owner 的路线。`plan` 返回的 `members` 沿用此项结构。宿主逐项核授权、唯一性与覆盖，动态成员只按第 2 节证据细化。
 

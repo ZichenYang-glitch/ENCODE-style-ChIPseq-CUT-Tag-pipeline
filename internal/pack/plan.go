@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 )
 
@@ -66,39 +65,33 @@ func (a *AST) CheckPlanLayout(layout PlanFiles, engine map[string]any) error {
 	return nil
 }
 
-// RenderPlan supplies the declared engine inputs when a Pack has no plan hook.
-func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference map[string]any, engine map[string]any) (map[string][]byte, []string, error) {
-	files := map[string][]byte{}
+// planInputs derives the native values once for both rendering and verification.
+// Parameters validates the submitted rows before renderRows checks the native schema.
+func (a *AST) planInputs(layout PlanFiles, inputs any, reference, engine map[string]any) (object, []byte, error) {
+	if err := a.CheckPlanLayout(layout, engine); err != nil {
+		return nil, nil, err
+	}
 	params, err := a.Parameters(inputs, reference, engine)
 	if err != nil {
 		return nil, nil, err
 	}
-	if layout.Parameters != "" {
-		files[layout.Parameters], err = json.Marshal(params)
-		if err != nil {
-			return nil, nil, err
+	if layout.Parameters == "" {
+		// The legacy sheet-only command can rely on Pack constants, but
+		// cannot convey any choice made by the user (including defaults).
+		for key := range params {
+			if _, fixed := a.decl.Schema.Locked[key]; !fixed {
+				return nil, nil, errors.New("configurable inputs require an approved parameter file")
+			}
 		}
 	}
+	var sheet []byte
 	if layout.SampleSheet != "" {
-		files[layout.SampleSheet], err = a.SampleSheet(inputs)
-		if err != nil {
-			return nil, nil, err
-		}
+		sheet, err = a.renderRows(asArray(asObject(inputs)["samples"]))
 	}
-	if err := a.CheckPlanFiles(layout, inputs, reference, engine, files); err != nil {
-		return nil, nil, err
-	}
-	return files, slices.Clone(a.decl.Outputs.Anchors), nil
+	return params, sheet, err
 }
 
-func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]any, engine map[string]any, files map[string][]byte) error {
-	if err := a.CheckPlanLayout(layout, engine); err != nil {
-		return err
-	}
-	params, err := a.Parameters(inputs, reference, engine)
-	if err != nil {
-		return err
-	}
+func (layout PlanFiles) checkFiles(files map[string][]byte) error {
 	expected := 0
 	for _, name := range []string{layout.Parameters, layout.SampleSheet} {
 		if name == "" {
@@ -112,25 +105,48 @@ func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference map[string]
 	if len(files) != expected {
 		return errors.New("unapproved engine input")
 	}
+	return nil
+}
+
+// RenderPlan supplies the declared engine inputs when a Pack has no plan hook.
+func (a *AST) RenderPlan(layout PlanFiles, inputs any, reference, engine map[string]any) (map[string][]byte, []string, error) {
+	params, sheet, err := a.planInputs(layout, inputs, reference, engine)
+	if err != nil {
+		return nil, nil, err
+	}
+	files := map[string][]byte{}
+	if layout.Parameters != "" {
+		files[layout.Parameters], err = json.Marshal(params)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if layout.SampleSheet != "" {
+		files[layout.SampleSheet] = sheet
+	}
+	if err := layout.checkFiles(files); err != nil {
+		return nil, nil, err
+	}
+	return files, a.Anchors(), nil
+}
+
+// CheckPlanFiles checks Hook output and persisted plans against admitted values.
+func (a *AST) CheckPlanFiles(layout PlanFiles, inputs any, reference, engine map[string]any, files map[string][]byte) error {
+	if err := layout.checkFiles(files); err != nil {
+		return err
+	}
+	params, sheet, err := a.planInputs(layout, inputs, reference, engine)
+	if err != nil {
+		return err
+	}
 	if layout.Parameters != "" {
 		value, err := JSON(files[layout.Parameters])
 		if err != nil || !EqualJSON(value, params) {
 			return errors.New("plan parameters differ from admitted inputs")
 		}
-	} else {
-		// The legacy sheet-only command can rely on Pack constants, but
-		// cannot convey any choice made by the user (including defaults).
-		for key := range params {
-			if _, fixed := a.decl.Schema.Locked[key]; !fixed {
-				return errors.New("configurable inputs require an approved parameter file")
-			}
-		}
 	}
-	if layout.SampleSheet != "" {
-		sheet, err := a.SampleSheet(inputs)
-		if err != nil || !bytes.Equal(sheet, files[layout.SampleSheet]) {
-			return errors.New("planned sample sheet differs from admitted rows")
-		}
+	if layout.SampleSheet != "" && !bytes.Equal(sheet, files[layout.SampleSheet]) {
+		return errors.New("planned sample sheet differs from admitted rows")
 	}
 	return nil
 }

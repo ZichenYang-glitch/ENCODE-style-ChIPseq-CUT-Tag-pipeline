@@ -365,15 +365,20 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		return errors.New("expected rejection was absent")
 	}
 	var prepared hook.Result
+	var plan bundle.OutputPlan
 	_, _, hasPlan := a.Hook("plan")
 	if hasPlan || c.Engine != nil {
 		prepared, e = site.Plan(ctx, a, call)
 		if e != nil {
 			return e
 		}
-	}
-	var plan bundle.OutputPlan
-	if c.Engine != nil || hasPlan {
+		// Exercise built-in determinism here. Site.Plan already replays external plans.
+		if !hasPlan {
+			again, err := site.Plan(ctx, a, call)
+			if err != nil || !maps.EqualFunc(prepared.Files, again.Files, bytes.Equal) {
+				return errors.New("plan replay differs")
+			}
+		}
 		samples, e := a.PlanDocument(call.Inputs, confirmed.References, prepared.Object["members"])
 		if e != nil {
 			return e

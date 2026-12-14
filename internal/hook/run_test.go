@@ -188,6 +188,50 @@ func TestShellObservations(t *testing.T) {
 	}
 }
 
+// A qualified Pack that only declares validate still uses the built-in planner.
+func TestBuiltInPlan(t *testing.T) {
+	dir, root, _, inputs := validateFixture(t)
+	path := filepath.Join(dir, "workflow.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl, _, _ := strings.Cut(string(raw), "\n  plan:")
+	decl = strings.Replace(decl, "sections: []", "sections: [{id: settings, title: Settings, expose: [note]}]", 1)
+	if err := os.WriteFile(path, []byte(decl), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const schema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"unit":{"type":"string"},"note":{"type":"string"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "upstream/params.json"), []byte(schema), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := pack.Compile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var site Site
+	call := Call{Argv: []string{"engine"}, Inputs: inputs, PlanFiles: pack.PlanFiles{SampleSheet: "plan/sheet.tsv"}}
+	got, err := site.Plan(t.Context(), a, call)
+	if err != nil || string(got.Files[call.PlanFiles.SampleSheet]) != "sample\tfragments\nS\t1\n" {
+		t.Fatal(got, err)
+	}
+	config := inputs.(map[string]any)["config"].(map[string]any)
+	config["note"] = "text"
+	if _, err := site.Plan(t.Context(), a, call); err == nil {
+		t.Fatal("accepted a user setting with no parameter file")
+	}
+	call.PlanFiles.Parameters = "plan/params.json"
+	got, err = site.Plan(t.Context(), a, call)
+	if err != nil || string(got.Files[call.PlanFiles.Parameters]) != `{"note":"text","unit":"fragments"}` {
+		t.Fatal(got, err)
+	}
+	// Apply the cap to the rendered JSON, including escape sequences.
+	config["note"] = strings.Repeat("&", 350000)
+	if _, err := site.Plan(t.Context(), a, call); err == nil {
+		t.Fatal("accepted an oversized rendered parameter file")
+	}
+}
+
 // Exercise the same response validation used after both transports. Even a
 // matching Hook digest cannot authorize different engine inputs.
 func TestPlanConsumesAdmittedFiles(t *testing.T) {
