@@ -98,14 +98,14 @@ export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | '
     const binary = await realpath(process.env.HELIXWEAVE_BINARY);
     const root = await mkdtemp(join(tmpdir(), 'hw-browser-'));
     const slot = suggestionSlot();
+    const reservation = createServer();
     try {
       slot.server.listen(0, '127.0.0.1');
       await once(slot.server, 'listening');
       const slotPort = (slot.server.address() as AddressInfo).port;
-      const reservation = createServer().listen(0, '127.0.0.1');
+      reservation.listen(0, '127.0.0.1');
       await once(reservation, 'listening');
       const listen = '127.0.0.1:' + (reservation.address() as AddressInfo).port;
-      await new Promise<void>(resolve => reservation.close(() => resolve()));
       const origin = 'http://' + listen;
       const image = packSet === 'pair' ? undefined : process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
       const pack = image && !signals ? original : await browserPack(root, binary, signals);
@@ -140,6 +140,8 @@ export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | '
       execFileSync(binary, ['auth', 'bootstrap', ...operator], { input: password });
       const { token } = JSON.parse(execFileSync(binary,
         ['auth', 'token', '--scopes', 'read', ...operator], { encoding: 'utf8' }));
+      // Keep the port until the fixture has finished creating its account.
+      await new Promise<void>(resolve => reservation.close(() => resolve()));
       const child = spawn(binary, ['serve', '--config', config], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
       const exited = once(child, 'exit');
       let diagnostic = '';
@@ -148,8 +150,18 @@ export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | '
       try {
         await expect.poll(async () => {
           if (child.exitCode !== null) throw new Error(diagnostic);
-          return (await fetch(origin + '/api/v1/auth/session').catch(() => null))?.status;
-        }).toBe(200);
+          // An unrelated local service can also return an anonymous 200.
+          const session = await fetch(origin + '/api/v1/auth/session', {
+            headers: { Authorization: 'Bearer ' + token }, redirect: 'error',
+          }).catch((err) => {
+            if (err.cause?.code !== 'ECONNREFUSED') throw err;
+            return null;
+          });
+          if (!session) return false;
+          if (session.status !== 200) throw new Error('Fixture session returned HTTP ' + session.status);
+          if ((await session.json()).authenticated !== true) throw new Error('Fixture session did not authenticate');
+          return true;
+        }).toBe(true);
         await use({ binary, origin, workflow: pack === original ? 'sample-count' : 'browser-count', password,
           bundleRoot: volumes.bundle_root, token, calls: slot.calls, proposal: slot.proposal });
       } finally {
@@ -158,6 +170,7 @@ export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | '
         try { await exited; } finally { clearTimeout(force); }
       }
     } finally {
+      if (reservation.listening) reservation.close();
       await new Promise<void>(resolve => slot.server.close(() => resolve()));
       await rm(root, { recursive: true, force: true });
     }
@@ -174,7 +187,9 @@ export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | '
     expect(response?.headers()['content-security-policy']?.split(';').map(s => s.trim())).toContain("script-src 'self'");
     await page.getByLabel('Username').fill('scientist');
     await page.getByLabel('Password').fill(site.password);
+    const login = page.waitForResponse(site.origin + '/api/v1/auth/login');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    expect((await login).status(), 'Fixture browser login').toBe(200);
     await expect(page.getByTestId('pack-catalog')).toBeVisible();
     await use(page);
     expect(errors).toEqual([]);
