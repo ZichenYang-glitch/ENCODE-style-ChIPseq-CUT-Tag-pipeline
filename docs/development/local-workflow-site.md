@@ -1,15 +1,15 @@
 # Manage local Workflow Pack versions
 
-Keep the default Pack at the top level of the JSON passed to
-`helixweave serve --config site.json`. Single-Pack sites can omit `ExecutionPacks`.
+Keep the default Pack at the top level of `site.json` and add other Packs or versions
+under `ExecutionPacks`. Single-Pack sites can omit the array.
 **Restart `serve` after changing execution settings or references.**
 
 ## Switch the active version
 
-Keep one active version per workflow ID. Move the old settings to a
-`RecoveryOnly` entry for existing Runs. This fragment activates two
-[test counters](../../cmd/helixweave/execution_packs_test.go) without Hooks
-and retains `sample-count` 1.0.0. Replace the placeholders in your site JSON.
+Only one version per workflow ID can accept new Runs. This example switches
+`sample-count` to 2.0.0, keeps 1.0.0 for recovery and adds `extra-count`.
+Both [test counters](../../cmd/helixweave/execution_packs_test.go) run without
+Hooks. Replace the placeholders and keep the rest of your site settings.
 
 ```json
 {
@@ -37,8 +37,9 @@ version. Additional Packs inherit none of these settings.
 
 ## Share reference revisions
 
-Declare one `Reference` or a `References` array at site level. Select by unique
-`Version`. **List revisions explicitly when moving the default to `RecoveryOnly`.**
+Define site revisions in `Reference` (one) or `References` (an array).
+Select by unique `Version`. **List the original revisions explicitly when
+moving the default Pack to `RecoveryOnly`.**
 
 | `ReferenceRevisions` | Default | Each `ExecutionPacks` entry |
 | --- | --- | --- |
@@ -46,20 +47,24 @@ Declare one `Reference` or a `References` array at site level. Select by unique
 | `[]` | None | None |
 | `["v1"]` | Only `v1` | Only `v1` |
 
-The counters above accept no references. A Pack declaring a reference needs
-at least one revision. Multiple revisions require per-row `reference_id`.
+The counters above accept no references. If the site declares any, set
+`"ReferenceRevisions": []` on the default counter. A Pack declaring a reference
+needs at least one revision. Multiple revisions require per-row `reference_id`.
+
 In `TestExecutionPacksReferences`, modified counters select `["v1"]` for
 `sample-count` and `["v1", "v2"]` for `extra-count`. Each startup reads compatible
 `v1` files in full once. Each Pack still checks contract, slots, formats and file identity.
 
 ## Apply and verify
 
-- Restart and run `helixweave pack list --json` with an authenticated CLI.
-  Expect both IDs and only 2.0.0 for `sample-count`. Check selections with
+- Restart with `helixweave serve --config site.json`. From an authenticated CLI,
+  run `helixweave pack list --json`. Expect both IDs and only 2.0.0 for
+  `sample-count`. Check reference selections with
   `helixweave ref list sample-count --json` and `helixweave ref list extra-count --json`.
-- If startup fails, check for duplicate locks, conflicting IDs, wrong locks or
-  entrypoints, and unknown, repeated or incompatible revisions. Correct the
-  entry or restore the last working configuration and restart.
+- Every configured Pack must load, including `RecoveryOnly` entries. Check
+  directories, entrypoints, lock digests and reference compatibility. Duplicate
+  locks, conflicting active IDs and unknown or repeated revisions block startup.
+  Correct the entry or restore the last working configuration and restart.
 - `SIGHUP` refreshes only `ReadOnlyPacks`, which cannot execute or recover Runs.
   Mixed edits or active ID conflicts preserve the previous catalog. Fix the file before retrying.
 - After a lock change, draft owners can choose **Use current pack**, review inputs
@@ -68,15 +73,20 @@ In `TestExecutionPacksReferences`, modified counters select `["v1"]` for
 ## Recover an existing Run
 
 Runs follow the snapshot's workflow ID and lock. Legacy snapshots without a
-lock require a sealed plan matching the snapshot digest.
+lock require a sealed plan matching the snapshot digest. If an old version is
+unregistered, other workflows can still proceed.
 
-1. For `409 SNAPSHOT_STALE` on preflight or start, check `issues` for
-   `PACK_VERSION_UNAVAILABLE`. If present, restore the original Pack, profile
-   and settings under `ExecutionPacks` with `RecoveryOnly` set to `true`.
-2. Restart and recheck the Run. Interrupted preflight waits in `validating`
-   while the version is absent. Other workflows can proceed. After restoration,
-   a matching sealed plan returns the Run to `planned`. Start it using the current
-   Run revision. A missing or mismatched plan yields `failed`.
+If preflight or start returns `409 SNAPSHOT_STALE`, check the HTTP response's
+`issues` for `PACK_VERSION_UNAVAILABLE`. The CLI reports only the top-level
+code. Restore the missing Pack with its original profile and settings under
+`ExecutionPacks` with `"RecoveryOnly": true`. Restart and check
+`helixweave run get <run-id> --json`.
+
+| State before restart | After restoring the original version |
+| --- | --- |
+| `created` | Retry preflight on the same Run. |
+| `validating` | Interrupted preflight waits for the version. A matching sealed plan restores `planned`. A missing or mismatched plan yields `failed`. |
+| `planned` | Start the Run using its current revision. |
 
 Authorized retries of the original create or start request return existing
 receipts. Historical downloads remain tied to the Run and generation.
