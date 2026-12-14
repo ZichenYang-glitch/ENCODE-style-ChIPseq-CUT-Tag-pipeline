@@ -1,6 +1,6 @@
 import type { SampleColumn } from './schemaContract';
 import { compareJsonKeys, isJsonObject, isJsonValue } from './jsonSafety';
-import { normalizeSampleRows } from '../domain/samples/sampleValidation';
+import { normalizeSampleRows, type SampleTransportIssue } from '../domain/samples/sampleValidation';
 import type { DraftSampleRow, JsonObject, JsonValue, ValidationRequest } from './types';
 
 // Incomplete editor text is local only. It never enters the typed draft.
@@ -12,7 +12,8 @@ export interface InvalidInput {
 
 export type DraftReviewResult =
   | { ok: true; payload: ValidationRequest; serialized: string; byteSize: number }
-  | { ok: false; code: 'DRAFT_NOT_JSON_SAFE' | 'DRAFT_SAMPLE_INVALID' | 'DRAFT_TOO_LARGE'; message: string };
+  | { ok: false; code: 'DRAFT_SAMPLE_INVALID'; message: string; issue: SampleTransportIssue }
+  | { ok: false; code: 'DRAFT_NOT_JSON_SAFE' | 'DRAFT_TOO_LARGE'; message: string };
 
 function stableJsonValue(value: JsonValue): JsonValue {
   if (Array.isArray(value)) return value.map(stableJsonValue);
@@ -40,7 +41,7 @@ export function buildDraftReview(
   const normalized = normalizeSampleRows(rows, sampleColumns, maxSampleCellLength);
   if (!normalized.ok) {
     const { row, message } = normalized.issue;
-    return { ok: false, code: 'DRAFT_SAMPLE_INVALID', message: `Record ${row} · ${message}` };
+    return { ok: false, code: 'DRAFT_SAMPLE_INVALID', issue: normalized.issue, message: `Record ${row} · ${message}` };
   }
   const payload: ValidationRequest = {
     mode,

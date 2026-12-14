@@ -7,8 +7,7 @@ import { parameterDetails, readParameterCatalog } from '../../../contracts/param
 import { createDefaultObject, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
-import { normalizeSampleRows } from '../../../domain/samples/sampleValidation';
-import { validateIntakePatch, type PatchValidation } from './intakePatch';
+import { buildPatchReview, validateIntakePatch, type PatchValidation } from './intakePatch';
 import { applyIntakeCommand, type IntakeState } from './intakeReducer';
 
 function schemaIssues(scope: 'config' | 'options' | 'samples', schema: RJSFSchema, value: unknown): Issue[] {
@@ -35,23 +34,23 @@ export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, revie
   if (review.ok) {
     if (state.rows.length > 0) issues.push(...schemaIssues('samples', schema.sampleSchema, review.payload.samples));
   } else if (review.code === 'DRAFT_SAMPLE_INVALID') {
-    const normalized = normalizeSampleRows(state.rows, schema.sampleColumns, schema.limits.max_sample_cell_length);
-    if (!normalized.ok) {
-      const { row, column, message, code } = normalized.issue;
-      issues.push({ severity: 'error', code, path: `samples[${row - 1}].${column}`, message: `Record ${row} · ${message}` });
-    }
+    const { row, column, code } = review.issue;
+    issues.push({ severity: 'error', code, path: `samples[${row - 1}].${column}`, message: review.message });
   } else {
     issues.push({ severity: 'error', code: review.code, message: review.message });
   }
   return issues;
 }
 
+export type PatchReview = PatchValidation & { diff?: Omit<ReturnType<typeof buildPatchReview>, 'next'> };
+
 // Validate the final draft, not each intermediate edit. A later command can
 // supply a field required by an earlier one. Removing the last row must also
 // respect minItems, even though the empty manual editor starts without errors.
 export function reviewAgentPatch(
   input: unknown, draft: IntakeDraftWorkbenchV1, state: IntakeState, schema: WorkbenchSchema,
-): PatchValidation {
+  mode: 'preview' | 'apply' = 'preview',
+): PatchReview {
   const checked = validateIntakePatch(input, {
     draft_id: draft.draft_id, revision: draft.revision, contract_sha256: draft.contract_sha256,
     rows: state.rows, columns: schema.sampleColumns.map((column) => column.key),
@@ -60,7 +59,8 @@ export function reviewAgentPatch(
     allow_patch: true,
   });
   if (!checked.ok) return checked;
-  const next = checked.value.commands.reduce(applyIntakeCommand, state);
+  const preview = mode === 'preview' ? buildPatchReview(checked.value.commands, state) : null;
+  const next = preview?.next ?? checked.value.commands.reduce(applyIntakeCommand, state);
   const { max_sample_rows, max_request_bytes, max_sample_cell_length } = schema.limits;
   if (next.rows.length > max_sample_rows) {
     return { ok: false, code: 'PATCH_LIMIT_EXCEEDED', message: 'The proposal exceeds the workflow record limit.' };
@@ -70,7 +70,10 @@ export function reviewAgentPatch(
   const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
     schemaIssues('options', schema.optionSchema, next.options)[0] ??
     schemaIssues('samples', schema.sampleSchema, review.payload.samples)[0];
-  return issue ? { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message } : checked;
+  if (issue) return { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message };
+  if (!preview) return checked;
+  const { next: _, ...diff } = preview;
+  return { ...checked, diff };
 }
 
 export function intakeFeedback(draft: IntakeDraftWorkbenchV1): Issue[] {

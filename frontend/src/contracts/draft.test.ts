@@ -32,7 +32,9 @@ describe('buildDraftReview', () => {
   it('rejects invalid numeric cells before serialization', () => {
     expect(buildDraftReview({}, [
       { row_id: 'row', cells: { sample: 'S1', score: 'NaN', fastq_2: '' } },
-    ], {}, columns, 2_097_152, 4_096)).toMatchObject({ ok: false, code: 'DRAFT_SAMPLE_INVALID' });
+    ], {}, columns, 2_097_152, 4_096)).toMatchObject({
+      ok: false, code: 'DRAFT_SAMPLE_INVALID', issue: { row: 1, column: 'score', code: 'SAMPLE_CELL_INVALID' },
+    });
   });
 
   it('identifies the record and distinguishes fractional integers from out-of-range numbers', () => {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Check, FileDiff, ShieldCheck } from 'lucide-react';
 import type { DraftAgentContext } from '../../app/agent-context';
 import { Button } from '../../components/ui/button';
-import { buildPatchReview, type PatchDiffRow, type PatchValidation } from '../authoring/model/intakePatch';
+import type { PatchDiffRow } from '../authoring/model/intakePatch';
 
 function FieldChange({ field, locate }: { field: PatchDiffRow; locate?: DraftAgentContext['focusCell'] }) {
   const cell = field.cell;
@@ -68,19 +68,13 @@ export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: 
   const card = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { body.current?.focus({ preventScroll: true }); }, [state]);
-  const checked = useMemo<PatchValidation>(
+  const checked = useMemo<ReturnType<DraftAgentContext['previewPatch']>>(
     () => grant && !grant.frozen
       ? grant.previewPatch(input)
       : { ok: false, code: 'PATCH_CONTEXT_FORBIDDEN', message: 'This surface is read-only.' },
     [input, grant],
   );
-  const review = useMemo(
-    () =>
-      checked.ok && grant
-        ? buildPatchReview(checked.value.commands, { config: grant.config, options: {}, rows: grant.rows, pairing_confirmation: null })
-        : null,
-    [checked, grant],
-  );
+  const review = checked.ok ? checked.diff : null;
 
   const locate = state === 'previewed' && grant?.focusCell ? (id: string, column: string) => {
     onLocate();
@@ -88,7 +82,7 @@ export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: 
   } : undefined;
 
   const apply = async () => {
-    if (state !== 'previewed' || !checked.ok || !grant || grant.frozen) return;
+    if (state !== 'previewed' || !review || !checked.ok || !grant || grant.frozen) return;
     setState('applying');
     try {
       await grant.applyPatch(checked.value);
@@ -157,7 +151,7 @@ export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: 
             {checked.ok && <p className="mb-2 flex items-center gap-1.5 text-xs text-ink-muted"><ShieldCheck size={14} aria-hidden /> Draft rev {checked.value.base_revision} only. No run will start.</p>}
             <div className="flex gap-2">
               <Button className="flex-1" onClick={onReject}>Reject all</Button>
-              <Button className="flex-1 px-2" variant="primary" disabled={!checked.ok || state !== 'previewed' || grant?.frozen}
+              <Button className="flex-1 px-2" variant="primary" disabled={!review || state !== 'previewed' || grant?.frozen}
                 onClick={() => void apply()}>
                 <Check aria-hidden size={15} /> Apply all to draft
               </Button>

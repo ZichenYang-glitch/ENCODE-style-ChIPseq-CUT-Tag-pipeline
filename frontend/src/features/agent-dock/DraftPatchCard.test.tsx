@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { DraftAgentContext } from '../../app/agent-context';
-import type { IntakePatchV1 } from '../authoring/model/intakePatch';
+import { buildPatchReview, emptyIntakeState, type IntakePatchV1 } from '../authoring/model/intakePatch';
 import { DraftPatchCard } from './DraftPatchCard';
 
 it('shows final values first and keeps a failed whole-proposal write disabled', async () => {
@@ -17,9 +17,12 @@ it('shows final values first and keeps a failed whole-proposal write disabled', 
     ],
   };
   const grant: DraftAgentContext = {
-    kind: 'draft', draft_id: 'draft', revision: 2, contract_sha256: 'abc', config: {},
+    kind: 'draft', draft_id: 'draft', revision: 2, contract_sha256: 'abc',
     rows: [{ row_id: 'original', cells: { code: 'initial' } }],
-    previewPatch: () => ({ ok: true, value: input }), focusCell: vi.fn(),
+    previewPatch: () => ({
+      ok: true, value: input, diff: buildPatchReview(input.commands, { ...emptyIntakeState(), rows: grant.rows }),
+    }),
+    focusCell: vi.fn(),
     applyPatch: vi.fn().mockRejectedValue(new Error('conflict')),
   };
   const onReject = vi.fn();

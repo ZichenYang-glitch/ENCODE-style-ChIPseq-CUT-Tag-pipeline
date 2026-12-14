@@ -365,7 +365,7 @@ export function useIntakeWorkbench(workflowId: string) {
     if (saveStateRef.current !== 'saved') throw new Error('Save the current draft before applying a patch.');
     const currentDraft = draftRef.current;
     if (!currentDraft || !schema) throw new Error('Draft is not loaded.');
-    const checked = reviewAgentPatch(patch, currentDraft, stateRef.current, schema);
+    const checked = reviewAgentPatch(patch, currentDraft, stateRef.current, schema, 'apply');
     if (!checked.ok) throw new Error(checked.message);
     const requestVersion = ++editVersion.current;
     stateVersion.current = requestVersion;

@@ -1,4 +1,5 @@
 import { isPlainObject } from '../../../contracts/jsonSafety';
+import { PLATFORM_AUTHORING_LIMITS } from '../../../contracts/schemaContract';
 import type { DraftSampleRow, JsonObject } from '../../../contracts/types';
 import { applyIntakeCommand, isAgentCommandSafe, isPatchIdentifier, type IntakeCommand, type IntakeState } from './intakeReducer';
 
@@ -68,7 +69,7 @@ export function validateIntakePatch(input: unknown, context: PatchContext): Patc
     }
     if (command.type === 'add_rows') {
       if (!command.rows.length) return reject('UNKNOWN_SAMPLE_TARGET', 'No records were supplied.');
-      if (rowIds.size + command.rows.length > 2_000) return reject('PATCH_LIMIT_EXCEEDED', 'The sample row ceiling would be exceeded.');
+      if (rowIds.size + command.rows.length > PLATFORM_AUTHORING_LIMITS.max_sample_rows) return reject('PATCH_LIMIT_EXCEEDED', 'The sample row ceiling would be exceeded.');
       for (const row of command.rows) {
         if (!isPatchIdentifier(row.row_id) || rowIds.has(row.row_id) || removed.has(row.row_id) ||
             Object.keys(row.cells).some((column) => !columns.has(column))) {
@@ -172,7 +173,7 @@ export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeSt
   }
   // Only the server can expand a pairing proposal into its confirmed records.
   const total = commands.some(command => command.type === 'apply_pairing') ? null : preview.rows.length;
-  return { changes, records, other, added, removed, edits: changes.length - added - removed, total };
+  return { next: preview, changes, records, other, added, removed, edits: changes.length - added - removed, total };
 }
 
 export function emptyIntakeState(config: JsonObject = {}, options: JsonObject = {}): IntakeState {

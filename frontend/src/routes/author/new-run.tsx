@@ -54,7 +54,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     setGrant({
       kind: 'draft', draft_id: draft.draft_id, revision: draft.revision,
       contract_sha256: draft.contract_sha256, frozen: pendingChanges,
-      rows: state.rows, config: state.config,
+      rows: state.rows,
       previewPatch: (input) => reviewAgentPatch(input, draft, state, schema),
       applyPatch: workbench.applyAgentPatch, focusCell,
     });
