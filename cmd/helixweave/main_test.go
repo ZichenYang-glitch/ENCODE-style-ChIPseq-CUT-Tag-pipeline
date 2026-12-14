@@ -32,7 +32,13 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if serviceDir != "" {
+		if err := os.RemoveAll(serviceDir); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(code)
 }
 func TestCLI(t *testing.T) {
 	var out bytes.Buffer

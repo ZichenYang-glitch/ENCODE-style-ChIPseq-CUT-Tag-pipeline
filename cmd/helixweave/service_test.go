@@ -37,14 +37,28 @@ type serviceTest struct {
 	t                  *testing.T
 }
 
+// Only the executable is shared. Each test still starts its own server with
+// separate volumes, configuration, credentials and work directory.
+var serviceDir string
+var serviceBinary = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "helixweave-service-")
+	if err != nil {
+		return "", err
+	}
+	serviceDir = dir
+	bin := filepath.Join(dir, "helixweave")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build service: %w\n%s", err, out)
+	}
+	return bin, nil
+})
+
 func buildService(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "helixweave")
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	if out, e := exec.CommandContext(ctx, "go", "build", "-o", bin, ".").CombinedOutput(); e != nil {
-		t.Fatalf("build %v %s", e, out)
-	}
+	bin, err := serviceBinary()
+	requireOK(t, err)
 	return bin
 }
 
