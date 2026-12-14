@@ -128,6 +128,76 @@ describe('draft revision checks on recovery', () => {
     return result;
   }
 
+  describe('reachable draft with an offline browser hint', () => {
+    beforeEach(() => { vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false); });
+
+    it('waits for the first identity check before saving the latest edit once', async () => {
+      let release!: (value: typeof baseDraft) => void;
+      api.getIntakeDraft.mockResolvedValueOnce(baseDraft)
+        .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+      api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...baseDraft, ...body, revision: 3 }));
+      const result = await openDraft();
+      expect(result.current.revisionCheck).toBe('checking');
+      expect(api.getIntakeDraft.mock.calls[1][1].cache).toBe('no-store');
+      vi.useFakeTimers();
+      act(() => result.current.updateConfig({ threads: 17 }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(api.putIntakeDraft).not.toHaveBeenCalled();
+      act(() => result.current.updateConfig({ threads: 37 }));
+      await act(async () => release(baseDraft));
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(api.getIntakeDraft).toHaveBeenCalledTimes(2);
+      expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+      expect(api.putIntakeDraft).toHaveBeenCalledWith('pack-1', expect.objectContaining({ base_revision: 2, config: { threads: 37 } }));
+    });
+
+    it('keeps hidden edits local and retries a failed visible check without an online event', async () => {
+      const result = await openDraft();
+      const visibility = vi.spyOn(document, 'visibilityState', 'get');
+      api.getIntakeDraft.mockRejectedValueOnce(new Error('Unreachable')).mockResolvedValueOnce({ ...baseDraft, draft_id: 'other' });
+      vi.useFakeTimers();
+      await act(async () => {
+        visibility.mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+        result.current.updateConfig({ threads: 37 });
+        await result.current.checkRevision();
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(api.getIntakeDraft).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        visibility.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+        document.dispatchEvent(new Event('resume'));
+      });
+      expect(result.current.revisionCheck).toBe('failed');
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(api.getIntakeDraft).toHaveBeenCalledTimes(3);
+      await act(async () => result.current.checkRevision());
+      expect(result.current.saveState).toBe('conflict');
+      expect(result.current.state.config).toEqual({ threads: 37 });
+      expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    });
+
+    it('allows explicit reload after an offline event detects a newer local draft', async () => {
+      const result = await openDraft();
+      const newer = { ...baseDraft, revision: 3 };
+      api.getIntakeDraft.mockResolvedValue(newer);
+      try {
+        await act(async () => { window.dispatchEvent(new Event('offline')); });
+        expect(result.current.saveState).toBe('conflict');
+        await act(async () => { void result.current.loadServerDraft(); });
+        await waitFor(() => expect(result.current.draft?.revision).toBe(3));
+        expect(result.current.revisionCheck).toBeNull();
+        expect(api.getWorkflowSchema).toHaveBeenCalledTimes(2);
+        expect(api.getIntakeDraft).toHaveBeenCalledTimes(5);
+        expect(api.putIntakeDraft).not.toHaveBeenCalled();
+      } finally {
+        // Restore the query client's shared event listener for the remaining tests.
+        window.dispatchEvent(new Event('online'));
+      }
+    });
+  });
+
   it('checks the first load if it started before a tab switch and finished after returning', async () => {
     let deliver!: (value: typeof baseDraft) => void;
     api.getIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))

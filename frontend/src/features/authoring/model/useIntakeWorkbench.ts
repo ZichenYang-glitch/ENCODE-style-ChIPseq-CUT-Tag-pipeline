@@ -48,6 +48,8 @@ export function useIntakeWorkbench(workflowId: string) {
   // the schema underneath an edited draft or restore a previous session's grant.
   const queryOptions = {
     enabled: Boolean(workflowId), staleTime: 0, refetchOnMount: 'always' as const,
+    // An offline event must not queue the initial load or an explicit reload indefinitely.
+    networkMode: 'always' as const,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   };
   const schemaQuery = useQuery({
@@ -220,7 +222,7 @@ export function useIntakeWorkbench(workflowId: string) {
 
   const checkRevision = useCallback(async () => {
     if (!active.current || !revisionBlocked.current || revisionRequest.current ||
-        document.visibilityState === 'hidden' || !navigator.onLine) return;
+        document.visibilityState === 'hidden') return;
     const controller = new AbortController();
     revisionRequest.current = controller;
     setRevisionCheck('checking');
@@ -255,18 +257,20 @@ export function useIntakeWorkbench(workflowId: string) {
     // Observe pauses during the first load too. Wait for a draft to compare against.
     const resume = () => { if (initialized) void checkRevision(); };
     const visibility = () => document.visibilityState === 'hidden' ? pause() : resume();
-    if (document.visibilityState === 'hidden' || !navigator.onLine) pause();
-    else resume();
+    // A local server can still be reachable without an external network interface.
+    const offline = () => { pause(); resume(); };
+    if (!navigator.onLine) offline();
+    else visibility();
     document.addEventListener('visibilitychange', visibility);
     document.addEventListener('freeze', pause);
     document.addEventListener('resume', resume);
-    window.addEventListener('offline', pause);
+    window.addEventListener('offline', offline);
     window.addEventListener('online', resume);
     return () => {
       document.removeEventListener('visibilitychange', visibility);
       document.removeEventListener('freeze', pause);
       document.removeEventListener('resume', resume);
-      window.removeEventListener('offline', pause);
+      window.removeEventListener('offline', offline);
       window.removeEventListener('online', resume);
       revisionRequest.current?.abort();
     };
