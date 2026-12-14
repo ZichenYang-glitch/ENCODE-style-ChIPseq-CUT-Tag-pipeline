@@ -187,12 +187,15 @@ The `helixweave重构` team owns the GPT-led `refactor/go-core` work.
   domain semantics with support from **kk**.
 - **HW-Go** supports system verification. **HW-Workbench** covers interaction
   and browser regressions.
-- **Peri** owns independent review, black-box verification, and fault injection.
-  Authors cannot sign off on their own work.
+- **HW-Review** leads independent acceptance for the exact candidate, checks
+  critical findings and records the verdict, evidence and untested scope.
+  **Peri** assists with black-box tests, fault injection and reproduction.
+  Apply the same criteria to findings from either reviewer. Authors recuse
+  themselves. If needed, Tibo assigns another uninvolved Codex Max reviewer.
 
-Use Codex `gpt-6.3-astra` at `max` for Tibo, durandal, and HW-Design, and
-`xhigh` for HW-Bio. Keep the refactor lean and exclude Grok. Verify the actual
-model across aliases and runtimes.
+Use Codex `gpt-6.3-astra` at `max` for Tibo, durandal, HW-Design and HW-Review,
+and `xhigh` for HW-Bio. Keep the refactor lean and exclude Grok. Verify the
+actual model across aliases and runtimes.
 
 Give each deliverable one Codex owner and pair them with a different model
 when useful. **gimi** (Gemini `gemini-4-neon-xhigh`) can contribute to frontend
