@@ -55,12 +55,24 @@ In `TestExecutionPacksReferences`, modified counters select `["v1"]` for
 `sample-count` and `["v1", "v2"]` for `extra-count`. Each startup reads compatible
 `v1` files in full once. Each Pack still checks contract, slots, formats and file identity.
 
+## Share an offline image
+
+Keep installed Apptainer images immutable. Packs can point to the same
+approved SIF file. During one startup HelixWeave reads its contents once.
+Each Pack must still match the file's identity, expected digest and its own
+process mapping. Restarting or launching a task checks the image again.
+Docker image inspection remains separate for each Pack.
+
 ## Apply and verify
 
 - Restart with `helixweave serve --config site.json`. From an authenticated CLI,
   run `helixweave pack list --json`. Expect both IDs and only 2.0.0 for
   `sample-count`. Check reference selections with
   `helixweave ref list sample-count --json` and `helixweave ref list extra-count --json`.
+  For another page, pass `--cursor <next_cursor>` with the same workflow ID.
+  In the workbench open **Compatible references** in the Pack details.
+  MCP clients can pass the returned `listCompatibleReferenceProfiles.next_cursor`
+  as `cursor` to `get_pack_contract` for the same workflow.
 - Every configured Pack must load, including `RecoveryOnly` entries. Check
   directories, entrypoints, lock digests and reference compatibility. Duplicate
   locks, conflicting active IDs and unknown or repeated revisions block startup.
@@ -91,6 +103,6 @@ code. Restore the missing Pack with its original profile and settings under
 Authorized retries of the original create or start request return existing
 receipts. Historical downloads remain tied to the Run and generation.
 
-[Site behavior at de757ea0](../architecture/workflow-library-and-configuration-spec.md)
-was tested only with synthetic fixtures. Automatic installation, live executor
-switching and reuse of image checks across Packs are unavailable in this version.
+The [multi-workflow site](../architecture/workflow-library-and-configuration-spec.md)
+has been tested with synthetic fixtures. Automatic installation and live
+executor switching remain outside this release.
