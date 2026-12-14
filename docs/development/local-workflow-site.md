@@ -124,6 +124,19 @@ In `TestExecutionPacksReferences`, modified counters select `["v1"]` for
 
 ## Share an offline image
 
+For an Apptainer installation outside the system search path, set
+`ApptainerPath` in the local SiteProfile to the absolute path of the
+`apptainer` executable. Choose a dedicated directory controlled by the
+site operator with no group or other write access. Use the resolved directory
+path. Nextflow searches there first, so every executable
+in it must be trusted. A direct launch uses the exact file. Keep `Program`
+pointing at Nextflow for Nextflow sites. Leave `ApptainerPath` out for
+a system installation. The server does not inherit your shell's search path.
+
+Restart after changing the site configuration. Give a changed execution
+environment a new `Profile` and keep the previous one available for recovery.
+If the configured program disappears, restore it before retrying.
+
 Keep installed Apptainer images immutable. Packs can point to the same
 approved SIF file. During one startup HelixWeave reads its contents once.
 Each Pack must still match the file's identity, expected digest and its own
@@ -150,9 +163,11 @@ operator's import preview.
 
 ## Review a proposal from an external assistant
 
-Open **Input draft → Import proposal** on the workflow you used. Paste the JSON
-text from `propose_intake_draft` or just its `proposal` object, without Markdown
-fences. **Preview changes** recomputes the changes locally. No assistant
+Open **Input draft → Import proposal** on the workflow you used. Choose a
+UTF-8 JSON file or paste the text from `propose_intake_draft`. You can also
+use just its `proposal` object. Omit Markdown fences. Choosing a file fills
+the editable text box locally. It does not upload the file or save a draft.
+**Preview changes** recomputes the changes locally. No assistant
 connection is needed. Check the affected records and settings against your
 intent. **Reject all** discards the proposal. **Apply all to draft** saves it
 in one revision and leaves the run unstarted. If the draft changed, request
