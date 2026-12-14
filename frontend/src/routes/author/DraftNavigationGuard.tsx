@@ -23,12 +23,14 @@ export function DraftNavigationGuard({ saveState, invalidYaml, exportCopy }: {
   }, [saveState, invalidYaml]));
   if (blocker.state !== 'blocked') return null;
   const saving = !invalidYaml && (saveState === 'dirty' || saveState === 'saving');
+  const unconfirmed = saveState === 'unconfirmed';
   return (
     <Dialog open onOpenChange={(open) => { if (!open) blocker.reset(); }}>
       <DialogContent>
-        <DialogTitle>{saving ? 'Saving your draft…' : 'Leave without saving?'}</DialogTitle>
+        <DialogTitle>{saving ? 'Saving your draft…' : unconfirmed ? 'Leave this draft?' : 'Leave without saving?'}</DialogTitle>
         <DialogDescription className="my-3 text-sm text-ink-muted">
           {invalidYaml ? 'Correct the YAML before leaving to keep your changes.' :
+            unconfirmed ? 'We could not confirm whether your draft was saved. You can export a copy before leaving.' :
             saving ? 'The next page will open once your draft is saved. Leaving now may lose your changes.' : 'This draft has unsaved changes. You can export a copy before leaving.'}
         </DialogDescription>
         <div className="flex flex-wrap justify-end gap-2">

@@ -14,7 +14,7 @@ import { applyIntakeCommand, type IntakeCommand, type IntakeState } from './inta
 import type { IntakePatchV1 } from './intakePatch';
 import { localDraftCopy, reviewAgentPatch } from './draftFeedback';
 
-export type SaveState = 'saved' | 'dirty' | 'saving' | 'invalid' | 'error' | 'conflict';
+export type SaveState = 'saved' | 'dirty' | 'saving' | 'invalid' | 'error' | 'unconfirmed' | 'conflict';
 
 interface LoggedEdit {
   version: number;
@@ -114,9 +114,11 @@ export function useIntakeWorkbench(workflowId: string) {
   }, []);
 
   const setSaveStateSynced = useCallback((next: SaveState) => {
+    // Further edits stay local until the user retries the conditional PUT.
+    if (saveStateRef.current === 'unconfirmed' && next === 'dirty') return;
     // A late PUT still advances the server revision, but cannot acknowledge
     // text that never made it into its request. Conflicts always take priority.
-    if (next !== 'conflict' && invalidInputsRef.current.size) next = 'invalid';
+    if (next !== 'conflict' && next !== 'unconfirmed' && invalidInputsRef.current.size) next = 'invalid';
     if (next === 'conflict') resetRevisionCheck(null);
     saveStateRef.current = next;
     setSaveState(next);
@@ -345,6 +347,9 @@ export function useIntakeWorkbench(workflowId: string) {
             'sample_rows' in body && body.commands?.length === 1 && body.commands[0].type === 'apply_pairing') {
           // Pairing starts from a saved draft. Only the proposal was rejected.
           setSaveStateSynced('saved');
+        } else if ('sample_rows' in body && !body.commands?.length && !(error instanceof ApiError)) {
+          // A lost or unreadable response can follow a committed draft save.
+          setSaveStateSynced('unconfirmed');
         } else {
           setSaveStateSynced('error');
           setIssues(requestIssues(error, 'Could not save this draft.'));

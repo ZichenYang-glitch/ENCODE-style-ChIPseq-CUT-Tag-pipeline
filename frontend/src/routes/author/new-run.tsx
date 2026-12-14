@@ -46,6 +46,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const optionsRef = useRef<HTMLDivElement>(null);
   const { setGrant } = useAgentContext();
   const locked = saveState === 'conflict' || workbench.creating;
+  const unconfirmed = saveState === 'unconfirmed';
   const pendingChanges = saveState !== 'saved' || workbench.creating || Boolean(revisionCheck);
   // Manual edits can turn an in-flight save back to dirty. A replacement
   // can repair rejected rows once the previous save has actually failed.
@@ -166,7 +167,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
         <div className="min-w-0">
           <h1 className="m-0 break-words text-[28px] font-semibold tracking-tight">Input draft</h1>
           <p className="mb-0 mt-1 break-all text-sm text-ink-muted">
-            {workflowId} · <span role="status">Draft {saveState} · revision {draft.revision}
+            {workflowId} · <span role="status">Draft {unconfirmed ? 'save unconfirmed · last known revision' : `${saveState} · revision`} {draft.revision}
               {revisionCheck === 'paused' && ' · Saving paused'}
               {revisionCheck === 'checking' && ' · Checking revision…'}
             </span>
@@ -214,10 +215,12 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
         </section>
       )}
       {checkError}
-      {saveState === 'error' && !revisionCheck && (
+      {(saveState === 'error' || unconfirmed) && !revisionCheck && (
         <section role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-2">
-          <span>Draft not saved. Your edits are still available here.</span>
-          <Button size="sm" onClick={() => void workbench.saveNow().catch(() => undefined)}>Retry save</Button>
+          <span>{unconfirmed
+            ? 'We could not confirm whether your draft was saved. Export a local copy or retry the save.'
+            : 'Draft not saved. Your edits are still available here.'}</span>
+          <Button size="sm" disabled={invalidInputs.size > 0} onClick={() => void workbench.saveNow().catch(() => undefined)}>Retry save</Button>
         </section>
       )}
       {issues.length > 0 && (

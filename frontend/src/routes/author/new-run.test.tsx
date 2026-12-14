@@ -161,6 +161,8 @@ describe('workflow-driven draft', () => {
     mount();
     fireEvent.change(await screen.findByLabelText('Sample 1 score'), { target: { value: '37' } });
     await screen.findByText('Draft error · revision 2', {}, { timeout: 2000 });
+    expect(screen.getByText(/Draft not saved/)).toBeVisible();
+    expect(screen.getByText('Rejected')).toBeVisible();
     await user.click(button('Retry save'));
     await screen.findByText('Draft saved · revision 3');
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
@@ -290,7 +292,7 @@ describe('workflow-driven draft', () => {
     await waitFor(() => expect(screen.getByLabelText('Sample S2 R2')).toHaveFocus());
   });
 
-  it('keeps unsaved work through failed in-flight saves and allows explicit departure', async () => {
+  it('keeps an interrupted save unconfirmed when leaving and allows explicit departure', async () => {
     const user = userEvent.setup();
     let rejectSave!: (error: Error) => void;
     api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
@@ -302,7 +304,8 @@ describe('workflow-driven draft', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Saving your draft');
     expect(router.state.location.pathname).toBe('/workflows/one/new-run');
     await act(async () => rejectSave(new Error('offline')));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Leave without saving?');
+    expect(screen.getByRole('dialog')).toHaveTextContent(/could not confirm/i);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/without saving|unsaved changes/i);
     await user.click(button('Stay'));
     expect(score).toHaveValue('42');
     api.getIntakeDraft.mockResolvedValueOnce({ ...draft, workflow_id: 'two', pack_id: 'two', draft_id: 'd2' });
@@ -310,6 +313,45 @@ describe('workflow-driven draft', () => {
     await user.click(button('Leave anyway'));
     expect(await screen.findByRole('button', { name: 'Locate in d2' })).toBeVisible();
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { failure: new TypeError('Connection reset'), conflict: false },
+    { failure: new SyntaxError('Incomplete response'), conflict: true },
+  ])('keeps the latest input until explicit retry after $failure.message', async ({ failure, conflict }) => {
+    let rejectSave!: (error: Error) => void;
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
+    if (conflict) api.putIntakeDraft.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'Stale'));
+    else api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    mount();
+    const score = await screen.findByLabelText('Sample 1 score');
+    fireEvent.change(score, { target: { value: '23' } });
+    await screen.findByText('Draft saving · revision 2', {}, { timeout: 2000 });
+    fireEvent.change(score, { target: { value: '37' } });
+    await act(async () => rejectSave(failure));
+    expect(screen.getByText(/could not confirm whether/i)).toBeVisible();
+    expect(screen.queryByText(/Draft not saved|Could not save this draft|Draft saved/i)).toBeNull();
+    expect(button('Export local copy')).toBeEnabled();
+    expect(button('Import proposal')).toBeDisabled();
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(score, { target: { value: '47' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+      expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
+      await act(async () => { fireEvent.click(button('Retry save')); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
+    const sent = api.putIntakeDraft.mock.calls[1][1];
+    expect(sent).toMatchObject({ base_revision: 2, draft_id: draft.draft_id, contract_sha256: draft.contract_sha256 });
+    expect(sent.sample_rows).toContainEqual({ ...rows[2], cells: { ...rows[2].cells, score: '47' } });
+    expect(score).toHaveValue('47');
+    expect(screen.getByText(conflict ? 'Draft conflict · revision 2' : 'Draft saved · revision 3')).toBeVisible();
+    expect(screen.queryByText('Retry save')).toBeNull();
+    if (conflict) expect(button('Load server draft')).toBeEnabled();
   });
 
   it('uses only record totals if any identity is undecided and shows no sample-only controls for another workflow', async () => {
@@ -521,7 +563,7 @@ describe('workflow-driven draft', () => {
 
   it('can replace records that prevented the previous edit from saving', async () => {
     const user = userEvent.setup();
-    api.putIntakeDraft.mockRejectedValueOnce(new Error('Invalid cell'))
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(422, 'INVALID_REQUEST', 'Invalid cell'))
       .mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
     mount();
     fireEvent.change(await screen.findByLabelText('Sample 1 score'), { target: { value: 'bad' } });
