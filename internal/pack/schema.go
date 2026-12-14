@@ -400,6 +400,9 @@ func (a *AST) compileInputs(r *resources) error {
 		for _, k := range d.Reference.Bind {
 			paramKeys[k] = true
 		}
+		for _, flag := range d.Reference.Flags {
+			paramKeys[flag.Param] = true
+		}
 	}
 	f, e := s.fields(raw, prefix+d.Schema.Params, 0, paramKeys)
 	if e != nil {
@@ -466,7 +469,14 @@ func (a *AST) compileInputs(r *resources) error {
 		}
 	}
 	for _, rule := range d.Outputs.Artifacts {
-		for key, literal := range rule.When {
+		for _, key := range rule.thresholds() {
+			_, locked := d.Schema.Locked[key]
+			kind := asObject(f.props[key])["type"]
+			if !locked && cfg[key] == nil || kind != "integer" && kind != "number" {
+				return fmt.Errorf("invalid matrix threshold %s", key)
+			}
+		}
+		for key, literal := range rule.condition() {
 			projection := asObject(cfg[key])
 			if _, locked := d.Schema.Locked[key]; locked {
 				projection = asObject(f.props[key])
@@ -491,6 +501,22 @@ func (a *AST) compileInputs(r *resources) error {
 	}
 	if e = a.compileFiles(f, s.ids[prefix+sheet.Schema]); e != nil {
 		return e
+	}
+	if ref := d.Reference; ref != nil && len(ref.Flags) > 0 {
+		a.flagKeys = map[string]bool{}
+		for field, flag := range ref.Flags {
+			if e = claim(seen, f, flag.Param); e != nil {
+				return e
+			}
+			p := asObject(f.props[flag.Param])
+			if flag.True == flag.False || p["type"] != "boolean" || propertyValue(p, true) != nil || propertyValue(p, false) != nil {
+				return fmt.Errorf("invalid reference flag %s", flag.Param)
+			}
+			if checkKey(seen, field) != nil || ref.Bind[field] != "" || a.formats[flag.Slot].kind != "file-path" {
+				return fmt.Errorf("invalid reference flag source %s", field)
+			}
+			a.flagKeys[spelling(field)], a.flagKeys[spelling(flag.Param)] = true, true
+		}
 	}
 	samples, e := a.compileColumns(&s, raw)
 	if e != nil {

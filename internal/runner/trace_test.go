@@ -106,7 +106,21 @@ func traceFixture(t *testing.T, d *Local, i LaunchIntent, root string, code int,
 func traceSetup(t *testing.T) (*Local, LaunchIntent, string) {
 	t.Helper()
 	d, i, root := setup(t, "nextflow", "apptainer")
-	traceOK(t, d.Materialize(i, traceInputs(t, d)))
+	inputs := traceInputs(t, d)
+	trace, err := pack.Read(d.DB, "locks/run/trace-plan.json", 16<<20)
+	traceOK(t, err)
+	// Build the original digest-only envelope independently. The reference
+	// bytes differ from their HTML-escaped representation in plan.json.
+	p := Plan{PackLock: pack.Digest([]byte("lock")), Digest: pack.Digest([]byte("snapshot")), TraceSHA: pack.Digest(trace), Inputs: inputs,
+		References: json.RawMessage(`[{"name":"a&b","size":9007199254740993}]`)}
+	raw, err := json.Marshal(p)
+	traceOK(t, err)
+	putTrace(t, d.DB, "locks/run/plan.json", raw)
+	putTrace(t, d.DB, "locks/run/plan.sha256", pack.Digest(raw))
+	i.Envelope, err = (Envelope{Version: 1, Pack: p.PackLock, Upstream: pack.Digest([]byte("engine")), Inputs: p.Digest,
+		Engine: i.Engine + "/" + i.Version, Site: i.Profile, References: pack.Digest(p.References), Configuration: pack.Digest(raw)}).Digest()
+	traceOK(t, err)
+	traceOK(t, d.Materialize(i, inputs))
 	traceOK(t, d.stagePlan(i))
 	return d, i, root
 }
@@ -500,7 +514,7 @@ func TestProducerCanFirstCompleteOnRetry(t *testing.T) {
 // Resealing a report, even together with an altered trace or owner rule,
 // must not replace the independent record of what was run.
 func TestTaskProjectionUsesDrainEvidence(t *testing.T) {
-	for _, mode := range []string{"raw-and-report", "plan-and-report", "no-plan-receipt", "changed-hash", "changed-attempt", "extra-row"} {
+	for _, mode := range []string{"raw-and-report", "plan-and-report", "no-plan-receipt", "missing-plan", "missing-seal", "bad-seal", "resealed-plan", "changed-hash", "changed-attempt", "extra-row"} {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			r := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
@@ -525,6 +539,18 @@ func TestTaskProjectionUsesDrainEvidence(t *testing.T) {
 				putTrace(t, d.DB, "locks/run/trace-plan.json", plan)
 			case "no-plan-receipt":
 				traceOK(t, d.DB.Remove("locks/run/cache.json", false))
+			case "missing-plan":
+				traceOK(t, d.DB.Remove("locks/run/plan.json", false))
+			case "missing-seal":
+				traceOK(t, d.DB.Remove("locks/run/plan.sha256", false))
+			case "bad-seal":
+				putTrace(t, d.DB, "locks/run/plan.sha256", strings.Repeat("e", 64))
+			case "resealed-plan":
+				raw, err := pack.Read(d.DB, "locks/run/plan.json", 16<<20)
+				traceOK(t, err)
+				changed := bytes.Replace(raw, []byte("9007199254740993"), []byte("9007199254740992"), 1)
+				putTrace(t, d.DB, "locks/run/plan.json", changed)
+				putTrace(t, d.DB, "locks/run/plan.sha256", pack.Digest(changed))
 			case "changed-hash":
 				v.Tasks[0].Hash = strings.Repeat("b", 32)
 			case "changed-attempt":
@@ -538,5 +564,32 @@ func TestTaskProjectionUsesDrainEvidence(t *testing.T) {
 				t.Fatal("unverified task projection")
 			}
 		})
+	}
+}
+
+func TestTraceLaunchInventory(t *testing.T) {
+	d, i, _ := traceSetup(t)
+	const path = "locks/run/trace-plan.json"
+	raw, err := pack.Read(d.DB, path, 16<<20)
+	traceOK(t, err)
+	var p TracePlan
+	traceOK(t, json.Unmarshal(raw, &p))
+	// Supply a valid digest for each candidate. Local launch must compare
+	// the approved names with the pinned site, including unused processes.
+	for _, tc := range []struct {
+		names map[string]string
+		ok    bool
+	}{
+		{map[string]string{"COUNT": "output"}, true},
+		{map[string]string{"OTHER": "output"}, false},
+		{map[string]string{"COUNT": "output", "UNUSED": "auxiliary"}, false},
+	} {
+		p.Processes = tc.names
+		b, e := json.Marshal(p)
+		traceOK(t, e)
+		putTrace(t, d.DB, path, b)
+		if (d.CheckLaunch(i.Run, pack.Digest(b)) == nil) != tc.ok {
+			t.Errorf("launch inventory mismatch for %v", tc.names)
+		}
 	}
 }

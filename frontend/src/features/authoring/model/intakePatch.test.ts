@@ -17,8 +17,42 @@ describe('IntakePatchV1 isolation', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(buildPatchDiff(result.value.commands, { config: {}, options: {}, rows: context.rows, pairing_confirmation: null })).toEqual([
-      { id: '0', target: 'row-1.sample', before: '001', after: '002' },
+      { id: '0', target: 'row-1.sample', before: '001', after: '002', cell: { row_id: 'row-1', column: 'sample' } },
     ]);
+  });
+
+  it('reviews changes in execution order without editing the live draft', () => {
+    const state = { config: { threads: 2 }, options: {}, rows: context.rows, pairing_confirmation: null };
+    const diff = buildPatchDiff([
+      { type: 'set_config', path: ['threads'], value: 3 },
+      { type: 'set_config', path: ['threads'], value: 4 },
+      { type: 'set_cell', row_id: 'row-1', column: 'sample', value: '002' },
+      { type: 'remove_rows', row_ids: ['row-1'] },
+      { type: 'add_rows', rows: [{ row_id: 'new', cells: { sample: '003' } }] },
+      { type: 'set_cell', row_id: 'new', column: 'sample', value: '004' },
+    ], state);
+    expect(diff[1]).toMatchObject({ before: '3', after: '4' });
+    expect(diff[3].before).toContain('"002"');
+    expect(diff[3].after).toBeUndefined();
+    expect(diff[4].after).toContain('"003"');
+    expect(diff[5]).toMatchObject({ before: '003', after: '004' });
+    expect(diff[5].cell).toBeUndefined();
+    expect(state.config.threads).toBe(2);
+    expect(state.rows[0].cells.sample).toBe('001');
+  });
+
+  it('tracks live IDs and the record limit across commands', () => {
+    const remove = { type: 'remove_rows', row_ids: ['row-1'] };
+    const add = (id: string) => ({ type: 'add_rows', rows: [{ row_id: id, cells: { sample: '002' } }] });
+    for (const commands of [
+      [remove, remove], [remove, add('row-1')], [add('invalid id')],
+      [{ type: 'remove_rows', row_ids: ['row-1', 'row-1'] }], [{ type: 'remove_rows', row_ids: [] }],
+      [{ type: 'add_rows', rows: [] }], [remove, { type: 'set_cell', row_id: 'row-1', column: 'sample', value: 'now gone' }],
+    ]) expect(validateIntakePatch(patch(commands), context)).toMatchObject({ ok: false, code: 'UNKNOWN_SAMPLE_TARGET' });
+    const full = { ...context, rows: Array.from({ length: 2000 }, (_, i) => ({ row_id: 'row-' + i, cells: {} })) };
+    expect(validateIntakePatch(patch([remove, add('new')]), full).ok).toBe(true);
+    expect(validateIntakePatch(patch([remove, add('new'), add('another')]), full))
+      .toMatchObject({ ok: false, code: 'PATCH_LIMIT_EXCEEDED' });
   });
 
   it.each([
@@ -35,5 +69,36 @@ describe('IntakePatchV1 isolation', () => {
     expect(validateIntakePatch(patch([]), { ...context, revision: 5 }).ok).toBe(false);
     expect(validateIntakePatch(patch([{ type: 'remove_rows', row_ids: ['row-1'] }]), { ...context, allow_patch: false }))
       .toMatchObject({ ok: false, code: 'PATCH_CONTEXT_FORBIDDEN' });
+  });
+
+  it('checks each identifier and UTF-8 byte bound even when another command replaces the value', () => {
+    const edit = (value: string) => ({ type: 'set_cell', row_id: 'row-1', column: 'sample', value });
+    const limit = '界'.repeat(1365) + 'a';
+    const valid = patch([edit(limit), edit('Final')]);
+    expect(validateIntakePatch(valid, context).ok).toBe(true);
+    expect(validateIntakePatch(valid, { ...context, max_sample_cell_length: 12 }).ok).toBe(false);
+    for (const bad of ['', 'invalid id', '-prefix', 'a'.repeat(129)]) {
+      for (const key of ['proposal_id', 'agent_id']) {
+        expect(validateIntakePatch({ ...valid, [key]: bad }, context).ok).toBe(false);
+      }
+    }
+    for (const bad of [limit + 'b', 'a'.repeat(4097), 'a/b', 'a\\b', 'a\nb', 'a\rb', 'a\0b']) {
+      expect(validateIntakePatch(patch([edit(bad), edit('Final')]), context).ok).toBe(false);
+      expect(validateIntakePatch(patch([{ type: 'set_config', path: ['threads'], value: bad }]), context).ok).toBe(false);
+      const add = { type: 'add_rows', rows: [{ row_id: 'added', cells: { sample: bad } }] };
+      expect(validateIntakePatch(patch([add, { type: 'remove_rows', row_ids: ['added'] }]), context).ok).toBe(false);
+    }
+  });
+
+  it('keeps draft-only field names, invalid paths and non-scalar values out of agent commands', () => {
+    const config = (path: string[], value: unknown) => ({ type: 'set_config', path, value });
+    const unrestricted = { ...context, visible_config_paths: undefined, columns: ['file_ref'] };
+    for (const command of [
+      config(['threads'], {}), config(['threads'], null), config(['base_revision'], 1),
+      config(Array(9).fill('nested'), 2), config(['confirmed'], true),
+      { type: 'set_cell', row_id: 'row-1', column: 'file_ref', value: 'unverified' },
+      { type: 'apply_pairing', pairing_proposal_id: 'proposal', proposal_digest: 'invalid' },
+    ]) expect(validateIntakePatch(patch([command]), unrestricted).ok).toBe(false);
+    expect(validateIntakePatch(patch([config(Array(8).fill('nested'), true)]), unrestricted).ok).toBe(true);
   });
 });

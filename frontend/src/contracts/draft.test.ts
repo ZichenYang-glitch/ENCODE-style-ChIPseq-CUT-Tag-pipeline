@@ -34,4 +34,13 @@ describe('buildDraftReview', () => {
       { row_id: 'row', cells: { sample: 'S1', score: 'NaN', fastq_2: '' } },
     ], {}, columns, 2_097_152, 4_096)).toMatchObject({ ok: false, code: 'DRAFT_SAMPLE_INVALID' });
   });
+
+  it('identifies the record and distinguishes fractional integers from out-of-range numbers', () => {
+    const review = (score: string) => buildDraftReview({}, [
+      { row_id: 'a', cells: { score: '1' } }, { row_id: 'b', cells: { score } },
+    ], {}, [{ ...columns[1], kind: 'integer' }], 2_097_152, 4_096);
+    expect(review('0.5')).toMatchObject({ ok: false, message: 'Record 2 · Column score requires an integer.' });
+    expect(review('9007199254740992')).toMatchObject({ ok: false, message: 'Record 2 · Column score is outside the safe numeric range.' });
+    expect(review('0').ok).toBe(true);
+  });
 });

@@ -42,12 +42,12 @@ func verifyAt(v lifecycle.Volume, name string) error {
 	if e != nil || !os.SameFile(a, b) {
 		return errors.New("generation directory changed")
 	}
-	if !bundle.Verify(root).OK {
+	if !controlVerifier.Verify(root).OK {
 		return errors.New("generation verification failed")
 	}
 	return nil
 }
-func control(ctx context.Context, store *sqlite.Store, roots map[safefs.Role]*safefs.Root, profile string, report func(*lifecycle.PublicationQuarantined)) (*runner.Local, lifecycle.Service, error) {
+func control(store *sqlite.Store, roots map[safefs.Role]*safefs.Root, profile string) (*runner.Local, lifecycle.Service, error) {
 	if roots[safefs.Work] == nil || roots[safefs.Bundle] == nil {
 		return nil, lifecycle.Service{}, errors.New("recovery requires work and bundle volumes")
 	}
@@ -60,8 +60,7 @@ func control(ctx context.Context, store *sqlite.Store, roots map[safefs.Role]*sa
 	driver.Permit = svc.CheckPermit
 	driver.CheckMaterialize = svc.CheckMaterialize
 	store.CacheAbsent = driver.CacheAbsent
-	disk := lifecycle.Disk{Work: driver.Work, Control: driver.DB, Results: roots[safefs.Bundle], Verify: verifyAt}
-	return driver, svc, reconcile(ctx, store, driver, svc, disk, roots[safefs.Bundle], report)
+	return driver, svc, nil
 }
 func cleanupFiles(driver *runner.Local, b *bundle.Store) (lifecycle.WorkPurge, lifecycle.RunDelete) {
 	return func(id string, load bundle.LoadState) error { return b.PurgeWork(driver.Work, id, load) }, func(manual bool, load bundle.LoadState) error { return b.DeleteRun(driver.Work, manual, load) }
@@ -108,6 +107,11 @@ func loadConfig(path string, v any) error {
 	raw, e := os.ReadFile(path)
 	if e != nil {
 		return e
+	}
+	switch v.(type) {
+	case *deployment, *runner.Site:
+		// Never merge a second reference, process or image into the first.
+		return decodeManifest(raw, v)
 	}
 	return json.Unmarshal(raw, v)
 }

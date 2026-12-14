@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,7 +21,6 @@ import (
 	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/ZichenYang-glitch/helixweave/internal/sqlite"
-	"github.com/ZichenYang-glitch/helixweave/internal/track"
 )
 
 // Start a real competing write transaction after the response has been served.
@@ -69,15 +69,14 @@ func TestGenerationTransport(t *testing.T) {
 	requireOK(t, e)
 	requireOK(t, f.db.PutSession(ctx, token.Record))
 	c := httpapi.Config{Origin: "http://localhost", Store: f.db, Runs: f.svc, Workflow: ast}
-	c.Bundle = func(id string) (*bundle.Store, error) { return bundle.New(f.driver.DB, f.roots[safefs.Bundle], id) }
-	c.Tracks = func(id string) (*track.Server, error) { return track.New(f.driver.DB, f.roots[safefs.Bundle], id) }
-	c.Manifest = func(id, g string) (m bundle.Manifest, sha string, err error) {
-		data, e := pack.Read(f.roots[safefs.Bundle], "runs/"+id+"/generations/"+g+"/manifest.json", 1<<20)
-		if e != nil {
-			return m, "", e
+	verified := &bundle.VerifiedFiles{}
+	t.Cleanup(verified.Close)
+	c.Bundle = func(id string) (*bundle.Store, error) {
+		store, err := bundle.New(f.driver.DB, f.roots[safefs.Bundle], id)
+		if err == nil {
+			store.Verified = verified
 		}
-		e = json.Unmarshal(data, &m)
-		return m, pack.Digest(data), e
+		return store, err
 	}
 	c.Cleanup = func(ctx context.Context, p *lifecycle.Principal, op lifecycle.Cleanup) error {
 		b, e := c.Bundle(op.Run)
@@ -156,6 +155,47 @@ func TestGenerationTransport(t *testing.T) {
 		got := request("GET", download, "", "bytes=0-3", `"stale"`)
 		if got.Code != 200 || got.Body.String() != full.Body.String() || got.Header().Get("ETag") != etag {
 			t.Fatalf("stale validator %d %q", got.Code, got.Body.String())
+		}
+	})
+	t.Run("cached download still checks credentials", func(t *testing.T) {
+		other, err := auth.NewToken("u", auth.Read, time.Now(), time.Now().Add(time.Hour))
+		requireOK(t, err)
+		requireOK(t, f.db.PutSession(ctx, other.Record))
+		original := token
+		token = other
+		defer func() { token = original }()
+		if got := request("GET", download, "", "bytes=0-3"); got.Code != 206 || got.Body.String() != "frag" {
+			t.Fatal(got.Code, got.Body.String())
+		}
+		requireOK(t, f.db.Logout(ctx, lifecycle.Principal{User: "u", Session: other.Record.SessionID, Scopes: lifecycle.Read}))
+		if got := request("GET", download, "", "bytes=0-3"); got.Code != 401 || got.Header().Get("ETag") != "" {
+			t.Fatal(got.Code, got.Body.String())
+		}
+	})
+	t.Run("changed bytes never carry the sealed ETag", func(t *testing.T) {
+		data, err := f.roots[safefs.Bundle].Read("runs/" + f.runID + "/generations/g1/results/counts.tsv")
+		requireOK(t, err)
+		defer func() { _ = data.Close() }()
+		write := func(pair string) {
+			t.Helper()
+			w, err := os.OpenFile(fmt.Sprintf("/proc/self/fd/%d", data.Fd()), os.O_WRONLY, 0)
+			requireOK(t, err)
+			_, err = w.WriteAt([]byte(pair), 10)
+			requireOK(t, errors.Join(err, w.Close()))
+		}
+		tag := strconv.Quote(pack.Digest([]byte("fragments\n11\n")))
+		get := func() *httptest.ResponseRecorder { return request("GET", download, "", "bytes=10-11", tag) }
+		write("11")
+		if got := get(); got.Code != 206 || got.Body.String() != "11" || got.Header().Get("ETag") != tag {
+			t.Fatal(got.Code, got.Header(), got.Body.String())
+		}
+		defer write("11")
+		write("34")
+		for range 2 {
+			got := get()
+			if got.Code != 500 || got.Header().Get("ETag") != "" || got.Header().Get("Content-Range") != "" || got.Body.String() == "34" {
+				t.Fatal(got.Code, got.Header(), got.Body.String())
+			}
 		}
 	})
 	t.Run("head mismatch leaves no cleanup intent", func(t *testing.T) {

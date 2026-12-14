@@ -16,7 +16,7 @@ import (
 // Load checks the deployment's approved lock identity and the installed
 // generated contract before making a compiled snapshot available to callers.
 func Load(root *safefs.Root, approved string) (*AST, error) {
-	lock, e := Read(root, "pack.lock.json", 2<<20)
+	lock, e := Read(root, "pack.lock.json", MaxCompiledFile)
 	if e != nil || Digest(lock) != approved {
 		return nil, errors.New("unapproved pack lock")
 	}
@@ -24,7 +24,7 @@ func Load(root *safefs.Root, approved string) (*AST, error) {
 	if e != nil {
 		return nil, e
 	}
-	projection, e := Read(root, "workbench.schema.json", 2<<20)
+	projection, e := Read(root, "workbench.schema.json", MaxCompiledFile)
 	if e != nil || !bytes.Equal(a.projection, projection) || !bytes.Equal(a.lock, lock) {
 		return nil, errors.New("installed pack differs from lock")
 	}
@@ -97,6 +97,13 @@ func (a *AST) SameInputs(left, right object) bool {
 	return EqualJSON(a.inputValues(left), a.inputValues(right))
 }
 
+const (
+	maxSampleRows = 2000
+	sampleDigits  = 6
+)
+
+func sampleToken(n int) string { return fmt.Sprintf("s%0*d", sampleDigits, n) }
+
 func (a *AST) tokens(rows []any) (map[string]string, []object) {
 	tokens := map[string]string{}
 	var owners []object
@@ -105,8 +112,12 @@ func (a *AST) tokens(rows []any) (map[string]string, []object) {
 			r := a.rowValues(v)
 			id, _ := sampleOwner(r).(string)
 			if tokens[id] == "" {
-				tokens[id] = fmt.Sprintf("s%06d", len(tokens)+1)
-				owners = append(owners, object{"sample_id": id, "execution_token": tokens[id], "experiment_id": r["experiment_id"], "reference_id": r["reference_id"]})
+				tokens[id] = sampleToken(len(tokens) + 1)
+				owner := object{"sample_id": id, "execution_token": tokens[id], "experiment_id": r["experiment_id"], "reference_id": r["reference_id"]}
+				if a.tables {
+					owner["paired"] = paired(r) || r["layout"] == "PE"
+				}
+				owners = append(owners, owner)
 			}
 		}
 	}
@@ -134,7 +145,13 @@ func (a *AST) PlanDocument(inputs any, references []byte, members any) ([]byte, 
 	config := object{}
 	values := a.effective(inputs)
 	for _, rule := range a.decl.Outputs.Artifacts {
-		for key := range rule.When {
+		for _, key := range rule.thresholds() {
+			if values[key] == nil {
+				return nil, errors.New("missing matrix threshold")
+			}
+			config[key] = values[key]
+		}
+		for key := range rule.condition() {
 			if values[key] == nil {
 				return nil, errors.New("missing output selector")
 			}
@@ -142,6 +159,7 @@ func (a *AST) PlanDocument(inputs any, references []byte, members any) ([]byte, 
 		}
 	}
 	closures := map[string]string{}
+	labels := map[string]object{}
 	if a.decl.Reference != nil {
 		var refs []Reference
 		if json.Unmarshal(references, &refs) != nil || len(refs) == 0 {
@@ -149,6 +167,7 @@ func (a *AST) PlanDocument(inputs any, references []byte, members any) ([]byte, 
 		}
 		for _, ref := range refs {
 			closures[ref.Version] = ref.ClosureSHA256
+			labels[ref.Version] = object{"name": ref.Name, "assembly": ref.Assembly}
 		}
 		if a.cells["reference_id"] == nil {
 			for _, o := range owners {
@@ -164,6 +183,9 @@ func (a *AST) PlanDocument(inputs any, references []byte, members any) ([]byte, 
 		return nil, err
 	}
 	doc["selection"] = object{"config": config, "references": closures, "members": members}
+	if a.delivery {
+		doc["selection"].(object)["reference_labels"] = labels
+	}
 	return json.Marshal(doc)
 }
 
@@ -232,6 +254,9 @@ func (a *AST) ValidateInputs(v any) error {
 				return errors.New("read layout mismatch")
 			}
 		}
+	}
+	if a.multiQC && !a.validReportOwners(asArray(asObject(v)["samples"])) {
+		return errors.New("ambiguous MultiQC sample identity")
 	}
 	for sample, row := range owners {
 		if id, ok := row["control_sample_id"].(string); ok && id != "" {

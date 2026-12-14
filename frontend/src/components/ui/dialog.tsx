@@ -39,8 +39,8 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
   if (!context?.open) return null;
   const labelledBy = props['aria-label'] ? undefined : (props['aria-labelledby'] ?? context.titleId);
   return createPortal(
-    <div className="fixed inset-0 z-40 grid place-items-center p-4">
-      <div className="absolute inset-0 bg-canvas/75 backdrop-blur-[2px]" aria-hidden="true" onClick={() => context.onOpenChange(false)} />
+    <div className="fixed inset-0 z-40 grid place-items-center">
+      <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px]" aria-hidden="true" onClick={() => context.onOpenChange(false)} />
       <div
         ref={ref}
         role="dialog"

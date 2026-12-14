@@ -3,9 +3,12 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"time"
 )
+
+var ErrInvalidDraft = errors.New("invalid draft input")
 
 type DraftInput struct {
 	Deadline           time.Time

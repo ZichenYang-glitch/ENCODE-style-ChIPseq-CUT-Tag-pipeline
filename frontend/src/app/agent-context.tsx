@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { DraftSampleRow } from '../contracts/types';
-import type { IntakePatchV1 } from '../features/authoring/model/intakePatch';
+import type { IntakePatchV1, PatchValidation } from '../features/authoring/model/intakePatch';
 
 export interface DraftAgentContext {
   kind: 'draft';
@@ -10,8 +10,8 @@ export interface DraftAgentContext {
   frozen?: boolean;
   rows: DraftSampleRow[];
   config: import('../contracts/types').JsonObject;
-  columns: string[];
-  visible_config_paths: Set<string>;
+  previewPatch: (input: unknown) => PatchValidation;
+  focusCell?: (rowId: string, column: string) => void;
   applyPatch: (patch: IntakePatchV1) => Promise<void>;
 }
 

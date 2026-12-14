@@ -8,6 +8,47 @@ import (
 	"testing"
 )
 
+func TestOutputPathDisjoint(t *testing.T) {
+	const quant = "{sample}/quant.sf"
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{quant, "salmon.merged.tx2gene.tsv", true},
+		{quant, "xalmon.merged.tx2gene.tsv", true},
+		{quant, "s000000", true},
+		{quant, "s000001", false},
+		{quant, "s000001/quant.sf", false},
+		{quant, "s002000", false},
+		{quant, "s002000/quant.sf/child", false},
+		{quant, "s002001", true},
+		{quant, "s00001", true},
+		{quant, "s0000001", true},
+		{quant, "s000001.x", true},
+		{quant, "s00000x", true},
+		{quant, "s+00001", true},
+		{quant, "s000001/other.sf", true},
+		{quant, "s*/quant.sf", false},
+		{quant, "{experiment}/quant.sf", false},
+		{quant, "{sample}/*.txt", true},
+		{quant, "*{sample}*/quant.sf", false},
+		{"{sample}*.txt", "s000001-a.txt", false},
+		{"{sample}*.txt", "s002001-a.txt", true},
+		{"*{sample}.txt", "pre-s000001.txt", false},
+		{"*{sample}.txt", "pre-salmon.txt", false}, // variable prefix, no proof
+		{"pre-{sample}.txt", "pre-s001999.txt", false},
+		{"pre-{sample}.txt", "pre-s000001.x.txt", true},
+		{"{sample}-{sample}", "s000003-s000003", false},
+		{"{sample}-{sample}", "s000003-s000004", true},
+		{"{sample}/s000002", "s000001/{sample}", false},
+	} {
+		a, b := ArtifactRule{Glob: "out/" + tc.a}, ArtifactRule{Glob: "out/" + tc.b}
+		if ab, ba := disjoint(a, b), disjoint(b, a); ab != tc.want || ba != tc.want {
+			t.Errorf("disjoint(%q, %q) = %v, reverse = %v, want %v", a.Glob, b.Glob, ab, ba, tc.want)
+		}
+	}
+}
+
 func TestOutputConditions(t *testing.T) {
 	dir, root := fixture(t)
 	raw, err := os.ReadFile(filepath.Join(dir, "workflow.yaml"))

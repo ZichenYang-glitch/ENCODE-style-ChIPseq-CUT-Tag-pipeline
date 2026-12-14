@@ -259,14 +259,6 @@ func (f *fixture) handler(t *testing.T, slot *httpapi.Relay) http.Handler {
 	worker := &run.Executor{Store: f.db, Service: f.svc, Disk: f.disk, Local: f.local, Workflow: f.ast, Hooks: hooks}
 	f.worker = worker
 	config := httpapi.Config{Origin: "http://localhost", Store: f.db, Runs: f.svc, Workflow: f.ast, Executor: worker, Hooks: hooks, Bundle: f.bundles, Slot: slot}
-	config.Manifest = func(id, g string) (m bundle.Manifest, digest string, err error) {
-		raw, err := pack.Read(f.volumes[safefs.Bundle], "runs/"+id+"/generations/"+g+"/manifest.json", 1<<20)
-		if err != nil {
-			return m, "", err
-		}
-		err = json.Unmarshal(raw, &m)
-		return m, pack.Digest(raw), err
-	}
 	h, err := httpapi.New(config)
 	must(t, err)
 	return h

@@ -77,12 +77,12 @@ with (meta/'history').open('a') as f:
 with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as index:
  print(fields.replace(',','\t'),file=f)
  def task(i,process,tag,output,data,stop=False):
-  hit=process=='COUNT' and '-resume' in sys.argv
+  hit=process in ('COUNT','PREP') and '-resume' in sys.argv
   h=hashlib.sha256((session+process+tag+(name if stop else '')).encode()).hexdigest()[:32]
   d=work/h[:2]/h[2:]
   if not hit:
    d.mkdir(parents=True)
-   if not stop: (d/output).write_text(data)
+   if not stop and output: (d/output).write_text(data)
    (d/'.exitcode').write_text('42' if stop else '0')
   if i==1:
    if fault=="branch": process="INACTIVE"
@@ -90,7 +90,7 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
    if fault=="reused": hit=True
    if fault=="missing": return
    if fault=="owner": tag='s000003'
-  if not stop:
+  if not stop and output:
    publish=Path(os.environ['HW_OUTPUTS'])/process/tag.encode().hex()/output
    publish.parent.mkdir(parents=True,exist_ok=True)
    publish.symlink_to(d/output)
@@ -100,6 +100,7 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
     (d/"other.txt").write_text("8\n")
     if "path 'other.txt'" in script:
      (publish.parent/"other.txt").symlink_to(d/"other.txt")
+  if fault=='orphan' and process=='JOIN': return
   index.write(bytes.fromhex(h)+bytes([hit]))
   print(i,h[:2]+'/'+h[2:8],4091,process,tag,'private-name','FAILED' if stop else 'CACHED' if hit else 'COMPLETED',42 if stop else 0,100,103,120,20,12,0.2,0,0,1234,5678,123,400,images[process],1,d,sep='\t',file=f)
  total=0
@@ -107,6 +108,11 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
   token,val=row.split('\t')
   total+=int(val)
   task(i,'COUNT',token,token+'.txt',val+'\n',fault=="partial" and i==2)
+ if 'PREP' in images and fault!='no-prep':
+  i+=1
+  proc='UNKNOWN' if fault=='unknown' else 'PREP'
+  images[proc]=images['JOIN' if fault=='aux-image' else 'COUNT']
+  task(i,proc,'s000001' if fault=='aux-tag' else '-',None,None)
  if fault!="partial":
   task(i+1,'JOIN','-','counts.tsv',f'fragments\n{total}\n',failed)
 sys.exit(42 if failed else 0)
@@ -118,11 +124,24 @@ func traceService(t *testing.T, bin string) (serviceTest, record) {
 }
 func traceVariant(t *testing.T, bin, variant string) (serviceTest, record) {
 	t.Helper()
+	return tracePack(t, bin, variant, nil)
+}
+
+func tracePack(t *testing.T, bin, variant string, configure func(string)) (serviceTest, record) {
+	t.Helper()
 	dir, c, _ := observationPack(t, "zero")
 	decl := readFixture(t, dir, "workflow.yaml")
-	script := nfScript
+	script, simulator := nfScript, simulated
 	var extra string
 	switch variant {
+	case "inventory":
+		decl = strings.Replace(decl, "driver: custom", "driver: custom\n  processes: "+processInventory, 1)
+	case "matrix":
+		decl = strings.Replace(decl, "format_profile: counts-v1}", "format_profile: counts-v1, matrix: {}}", 1)
+		decl = strings.Replace(decl, "sources: [{role: counts, reader: tsv, selector: counts}]", "sources: []", 1)
+		script = strings.Replace(script, `echo fragments > counts.tsv
+ awk '{sum+=\$1} END {print sum}' *.txt >> counts.tsv`, `printf 'gene_id\\ts000002\\ts000001\\ng\\t%s\\t%s\\n' "\$(cat s000002.txt)" "\$(cat s000001.txt)" > counts.tsv`, 1)
+		simulator = strings.Replace(simulator, `f'fragments\n{total}\n'`, `'gene_id\ts000002\ts000001\ng\t9\t8\n'`, 1)
 	case "private":
 		extra = ".command.sh"
 	case "private-glob":
@@ -159,7 +178,14 @@ qc:`,
 	var dict record
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "dictionary.json")), &dict))
 	dict["formats"].(record)["opaque"] = record{"media_type": "application/octet-stream", "encoding": "identity", "entity_level": "owner", "unit": "bytes", "scaling": "none", "reader": "bytes", "visibility": "public", "columns": []string{}}
+	if variant == "matrix" {
+		dict["metrics"] = record{}
+		dict["formats"].(record)["counts-v1"] = record{"media_type": "text/tab-separated-values", "encoding": "identity", "entity_level": "gene", "unit": "integer_count", "scaling": "none", "reader": "matrix", "visibility": "public", "columns": []record{{"name": "gene_id", "type": "string", "unit": "id"}}}
+	}
 	writeFixture(t, dir, "dictionary.json", dict)
+	if configure != nil {
+		configure(dir)
+	}
 	lockInputPack(t, dir)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -171,7 +197,7 @@ qc:`,
 		prog := os.Getenv("HELIXWEAVE_TEST_NEXTFLOW")
 		if prog == "" {
 			site.Version, site.Runtime, site.Program = "fixture", "apptainer", filepath.Join(dir, "simulator")
-			writeFixture(t, dir, "simulator", simulated)
+			writeFixture(t, dir, "simulator", simulator)
 			requireOK(t, os.Chmod(site.Program, 0700))
 			for _, name := range []string{"COUNT", "JOIN"} {
 				writeFixture(t, dir, name+".sif", name)
@@ -186,7 +212,14 @@ qc:`,
 			}
 		}
 		site.TaskImages["INACTIVE"] = site.TaskImages["COUNT"]
+		if variant == "inventory" {
+			site.TaskImages["PREP"] = site.TaskImages["COUNT"]
+			site.TaskImages["UNUSED"] = site.TaskImages["JOIN"]
+		}
 		writeFixture(t, filepath.Dir(d.SiteProfile), filepath.Base(d.SiteProfile), site)
+		if variant == "matrix" {
+			tableSite(t, bin)(d)
+		}
 	})
 	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 	d := s.request("GET", countAPI+"intake-draft", nil, true, 200)

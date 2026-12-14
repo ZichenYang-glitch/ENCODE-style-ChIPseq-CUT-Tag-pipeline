@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,7 +32,9 @@ type serviceTest struct {
 	write              func(any) string
 	cli                func(string, ...string) map[string]any
 	request            func(string, string, any, bool, int) map[string]any
-	stop, restart      func()
+	stop               func()
+	start              func() error
+	t                  *testing.T
 }
 
 func buildService(t *testing.T) string {
@@ -44,11 +50,29 @@ func buildService(t *testing.T) string {
 
 func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit int, configure ...func(*deployment)) serviceTest {
 	t.Helper()
+	s := prepareService(t, ctx, bin, dir, wantExit, configure...)
+	s.restart()
+	return s
+}
+
+func (s serviceTest) restart() {
+	s.t.Helper()
+	requireOK(s.t, s.start())
+}
+
+func serviceDB(t *testing.T, dir string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "control.sqlite")+"?mode=ro")
+	requireOK(t, err)
+	return db
+}
+
+func prepareService(t *testing.T, ctx context.Context, bin, dir string, wantExit int, configure ...func(*deployment)) serviceTest {
+	t.Helper()
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	requireOK(t, e)
 	addr := l.Addr().String()
 	requireOK(t, l.Close())
-	origin := "http://" + addr
 	root, e := openReference(dir)
 	requireOK(t, e)
 	defer func() { _ = root.Close() }()
@@ -70,14 +94,31 @@ func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit i
 	}
 	scanDir := t.TempDir()
 	requireOK(t, os.WriteFile(filepath.Join(scanDir, "pair_R1.fq"), []byte("fixture"), 0600))
-	config := deployment{Hooks: hooks, Volumes: volumes, PackDir: dir, PackLockSHA256: pack.Digest(ast.Lock()), Listen: addr, Origin: origin, SiteProfile: write(site), TemporaryCI: true, ScanRoots: map[string]string{"intake": scanDir}}
+	config := deployment{Hooks: hooks, Volumes: volumes, PackDir: dir, PackLockSHA256: pack.Digest(ast.Lock()), Listen: addr, Origin: "http://" + addr, SiteProfile: write(site), TemporaryCI: true, ScanRoots: map[string]string{"intake": scanDir}}
 	for _, edit := range configure {
 		edit(&config)
 	}
+	host, _, err := net.SplitHostPort(config.Listen)
+	if err != nil || !net.ParseIP(host).IsLoopback() || config.Origin != "http://"+config.Listen {
+		t.Fatal("expected matching loopback listener and origin")
+	}
 	cfg := write(config)
+	origin := config.Origin
 	token := ""
+	var live context.Context
+	serviceContext := func() context.Context {
+		if live == nil {
+			t.Fatal("service has not started")
+		}
+		requireOK(t, context.Cause(live))
+		return live
+	}
 	cli := func(stdin string, args ...string) map[string]any {
-		cmd := exec.CommandContext(ctx, bin, append(args, "--json")...)
+		call := ctx
+		if args[0] != "auth" {
+			call = serviceContext()
+		}
+		cmd := exec.CommandContext(call, bin, append(args, "--json")...)
 		cmd.Stdin = strings.NewReader(stdin)
 		cmd.Env = append(os.Environ(), "HELIXWEAVE_URL="+origin, "HELIXWEAVE_TOKEN="+token)
 		out, e := cmd.CombinedOutput()
@@ -86,7 +127,7 @@ func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit i
 			want = wantExit
 		}
 		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want {
-			t.Fatalf("%s: %v %s (want exit %d)", args[0], e, out, want)
+			t.Fatalf("%s: %v (want exit %d)", args[0], e, want)
 		}
 		var m map[string]any
 		requireOK(t, json.Unmarshal(out, &m))
@@ -94,45 +135,27 @@ func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit i
 	}
 	cli("fixture-password", "auth", "bootstrap", "--username", "tester", "--config", cfg)
 	token = cli("", "auth", "token", "--username", "tester", "--scopes", "read,draft,execute", "--config", cfg)["token"].(string)
-	cl := http.Client{Timeout: 15 * time.Second}
-	start := func() func() {
-		server := exec.CommandContext(ctx, bin, "serve", "--config", cfg)
-		var diag bytes.Buffer
-		server.Stderr = &diag
-		requireOK(t, server.Start())
-		stop := sync.OnceFunc(func() {
-			_ = server.Process.Signal(os.Interrupt)
-			_ = server.Wait()
-			if t.Failed() {
-				t.Log(diag.String())
-			}
-		})
-		t.Cleanup(stop)
-		for end := time.Now().Add(10 * time.Second); ; {
-			res, e := cl.Get(origin + "/api/v1/auth/session")
-			if e == nil {
-				_ = res.Body.Close()
-				break
-			}
-			if time.Now().After(end) {
-				t.Fatal("server failed to start")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		return stop
-	}
-	stop := start()
-	restart := func() {
+	db := serviceDB(t, volumes[safefs.Database])
+	defer func() { _ = db.Close() }()
+	var owner string
+	requireOK(t, db.QueryRowContext(ctx, "SELECT user_id FROM users WHERE login_name='tester'").Scan(&owner))
+	cl := serviceClient()
+	stop := func() {}
+	start := func() error {
 		stop()
-		cl.CloseIdleConnections()
-		stop = start()
+		server := exec.CommandContext(ctx, bin, "serve", "--config", cfg)
+		var err error
+		live, stop, err = launchService(t, ctx, server, cl, origin, token, owner)
+		return err
 	}
+	t.Cleanup(func() { stop() })
 	var cookies []*http.Cookie
 	type obj = map[string]any
 	request := func(method, path string, body any, browser bool, want int) obj {
+		t.Helper()
 		raw, e := json.Marshal(body)
 		requireOK(t, e)
-		r, e := http.NewRequestWithContext(ctx, method, origin+"/api/v1/"+path, bytes.NewReader(raw))
+		r, e := http.NewRequestWithContext(serviceContext(), method, origin+"/api/v1/"+path, bytes.NewReader(raw))
 		requireOK(t, e)
 		r.Header.Set("Content-Type", "application/json")
 		if browser {
@@ -152,24 +175,132 @@ func startService(t *testing.T, ctx context.Context, bin, dir string, wantExit i
 		b, e := io.ReadAll(res.Body)
 		requireOK(t, e)
 		if want != res.StatusCode {
-			t.Fatalf("%s %s: %d %s", method, path, res.StatusCode, b)
-		}
-		if path == "auth/login" && want == 200 {
-			cookies = res.Cookies()
+			t.Fatalf("%s %s: got HTTP %d, want %d", method, path, res.StatusCode, want)
 		}
 		var v obj
 		if method != "HEAD" && len(b) > 0 {
 			requireOK(t, json.Unmarshal(b, &v))
 		}
+		if path == "auth/login" && want == 200 {
+			if !servicePrincipal(v, owner) {
+				t.Fatal("service login does not match local user")
+			}
+			cookies = res.Cookies()
+		}
 		if want >= 400 && method != "HEAD" {
 			issue := v["issues"].([]any)[0].(obj)
 			if v["ok"] != false || issue["code"] != v["code"] || issue["message"] != v["code"] || issue["severity"] != "error" {
-				t.Fatal(path, v)
+				t.Fatal(path, "invalid error envelope")
 			}
 		}
 		return v
 	}
-	return serviceTest{origin, token, cfg, volumes, write, cli, request, func() { stop() }, restart}
+	return serviceTest{
+		origin: origin, token: token, cfg: cfg, volumes: volumes, write: write,
+		cli: cli, request: request, stop: func() { stop() }, start: start, t: t,
+	}
+}
+
+func serviceClient() *http.Client {
+	return &http.Client{
+		Transport:     &http.Transport{},
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+func servicePrincipal(v record, owner string) bool {
+	p, _ := v["principal"].(record)
+	return owner != "" && v["ok"] == true && p["user_id"] == owner
+}
+
+// Only a refused connection can mean our child has not started listening yet.
+// A different service can return 200 even for an anonymous session.
+func waitService(ctx context.Context, cl *http.Client, origin, token, owner string) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", origin+"/api/v1/auth/session", nil)
+	if err != nil {
+		return errors.New("invalid service origin")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	for delay := time.Millisecond; ; delay = min(2*delay, 50*time.Millisecond) {
+		res, err := cl.Do(req)
+		if err == nil {
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != http.StatusOK {
+				return fmt.Errorf("session rejected (HTTP %d)", res.StatusCode)
+			}
+			raw, err := io.ReadAll(http.MaxBytesReader(nil, res.Body, 8192))
+			var v record
+			if err != nil || json.Unmarshal(raw, &v) != nil || v["authenticated"] != true || v["user_id"] != owner || !servicePrincipal(v, owner) {
+				return errors.New("session does not match local user (HTTP 200)")
+			}
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			return errors.New("session probe failed")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+func launchService(t *testing.T, ctx context.Context, server *exec.Cmd, cl *http.Client, origin, token, owner string) (context.Context, func(), error) {
+	var diag bytes.Buffer
+	server.Stdout, server.Stderr = &diag, &diag
+	if server.Start() != nil {
+		return nil, func() {}, errors.New("cannot start service child")
+	}
+	live, exited := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	// Wait owns both output streams. Publish only the exit status and known
+	// failure category, and cancel even an in-flight HTTP probe on exit.
+	go func() {
+		_ = server.Wait()
+		status := server.ProcessState.String()
+		if bytes.Contains(diag.Bytes(), []byte("address already in use")) {
+			status += ", address already in use"
+		}
+		exited(fmt.Errorf("service child: %s", status))
+		close(done)
+	}()
+	ready := false
+	stop := sync.OnceFunc(func() {
+		early := false
+		select {
+		case <-done:
+			early = true
+		default:
+			_ = server.Process.Signal(os.Interrupt)
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				_ = server.Process.Kill()
+				<-done
+			}
+		}
+		cl.CloseIdleConnections()
+		if ready && ctx.Err() == nil && (early || !server.ProcessState.Success()) {
+			t.Error(context.Cause(live))
+		}
+	})
+	probe, cancel := context.WithTimeout(live, 10*time.Second)
+	defer cancel()
+	err := waitService(probe, cl, origin, token, owner)
+	if err == nil {
+		err = probe.Err()
+	}
+	if err != nil {
+		stop()
+		return live, stop, fmt.Errorf("service startup failed: %w (%v)", err, context.Cause(live))
+	}
+	ready = true
+	return live, stop, nil
 }
 
 func TestServeSubmitAndHandoff(t *testing.T) {

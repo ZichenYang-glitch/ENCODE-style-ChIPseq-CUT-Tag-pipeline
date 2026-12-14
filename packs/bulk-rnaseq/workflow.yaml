@@ -1,0 +1,84 @@
+api_version: helixweave.io/v1
+id: bulk-rnaseq
+version: "1.0.0-alpha.1"
+name: Bulk RNA-seq
+qualification_tier: standard
+upstream:
+  name: nf-core/rnaseq
+  release: "3.26.0"
+  revision: e7ca46272c8f9d5ceee3f71759f4ba551d3217a4
+  license: MIT
+engine:
+  driver: nextflow
+  entrypoint: main.nf
+  runtime_profile: offline-rnaseq
+  resume_capability: nextflow
+  output_mode: files
+  samplesheet:
+    format: csv
+    upstream_schema: upstream/assets/schema_input.json
+    expose_columns: [sample, fastq_1, fastq_2, strandedness]
+    path_columns: [fastq_1, fastq_2]
+    column_map: {sample_id: sample}
+    internal_columns: [library_id, lane_id, layout, reference_id]
+schema:
+  upstream_params: upstream/nextflow_schema.json
+  sections:
+    - id: filtering
+      title: Read thresholds
+      expose: [min_trimmed_reads, min_mapped_reads]
+      defaults: {min_trimmed_reads: 10000, min_mapped_reads: 5}
+      overrides:
+        min_trimmed_reads: {minimum: 1}
+        min_mapped_reads: {minimum: 0, maximum: 100}
+  locked_params:
+    aligner: star_salmon
+    igenomes_ignore: true
+    skip_bbsplit: true
+    skip_alignment: false
+    skip_pseudo_alignment: true
+    skip_quantification_merge: false
+    skip_trimming: false
+    trimmer: trimgalore
+    with_umi: false
+    remove_ribo_rna: false
+    bam_csi_index: false
+    save_reference: false
+    skip_stringtie: true
+    skip_qc: false
+    skip_multiqc: false
+    skip_rseqc: false
+    rseqc_modules: bam_stat,inner_distance,infer_experiment,junction_annotation,junction_saturation,read_distribution,read_duplication,tin
+reference:
+  contract: rnaseq-reference-v1
+  bind_params: {fasta: fasta, gtf: gtf}
+  bind_flags:
+    annotation_style: {slot: gtf, param: gencode, true_value: gencode, false_value: ensembl}
+
+# Input preview only. These required roles exercise the result contract and
+# MultiQC owner checks. Full route coverage and deployment are still pending.
+outputs:
+  required_anchors: [star_salmon/salmon.merged.tx2gene.tsv]
+  artifacts:
+    - role: tx2gene
+      process: CUSTOM_TX2GENE
+      glob: star_salmon/salmon.merged.tx2gene.tsv
+      scope: run
+      cardinality: one
+      format_profile: mapping
+    - role: tin_summary
+      process: RSEQC_TIN
+      glob: "star_salmon/rseqc/tin/{sample}.summary.txt"
+      scope: sample
+      cardinality: one
+      format_profile: tin
+    - role: multiqc_tin
+      process: MULTIQC
+      glob: multiqc/star_salmon/multiqc_report_data/multiqc_rseqc_tin.txt
+      scope: run
+      cardinality: one
+      format_profile: tin_report
+      owner_evidence_role: tin_summary
+qc:
+  dictionary: dictionary.json
+  sources: [{role: multiqc_tin, reader: multiqc, selector: multiqc_rseqc_tin}]

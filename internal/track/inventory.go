@@ -24,34 +24,13 @@ type Object struct {
 	Path, SHA256 string
 	Size         int64
 }
-type Track struct {
-	ID             string          `json:"artifact_id"`
-	Generation     string          `json:"source_generation"`
-	Revision       string          `json:"source_revision"`
-	Converter      string          `json:"converter_id"`
-	Role           string          `json:"role"`
-	Kind           string          `json:"kind"`
-	Format         string          `json:"content_format"`
-	Coordinates    string          `json:"coordinate_convention"`
-	Status         string          `json:"status"`
-	Reason         string          `json:"reason_code"`
-	Data           string          `json:"data_path"`
-	DataHash       string          `json:"data_sha256"`
-	DataSize       *int64          `json:"data_size"`
-	Index          string          `json:"index_path"`
-	IndexHash      string          `json:"index_sha256"`
-	IndexSize      *int64          `json:"index_size"`
-	Provenance     string          `json:"provenance_path"`
-	ProvenanceHash string          `json:"provenance_sha256"`
-	ProvenanceSize *int64          `json:"provenance_size"`
-	Score          *string         `json:"score_meaning"`
-	Pairs          *int64          `json:"pair_count"`
-	Anchors        *int64          `json:"anchor_row_count"`
-	Region         json.RawMessage `json:"suggested_region"`
-}
+type Track = bundle.Track
+
 type Inventory struct {
-	rows    []byte
-	entries map[string]map[string]Object
+	artifacts []bundle.Artifact
+	rows      []byte
+	entries   map[string]map[string]Object
+	sources   map[string]Object
 }
 
 func Parse(r io.Reader, generation string) (*Inventory, error) {
@@ -74,7 +53,7 @@ func Parse(r io.Reader, generation string) (*Inventory, error) {
 	if doc.Version != "1.0" || doc.Tracks == nil || len(doc.Tracks) > 4096 {
 		return nil, errors.New("unsupported track inventory")
 	}
-	inv := &Inventory{b, map[string]map[string]Object{}}
+	inv := &Inventory{rows: b, entries: map[string]map[string]Object{}, sources: map[string]Object{}}
 	claimed := map[string]bool{}
 	for _, t := range doc.Tracks {
 		if !id.MatchString(t.ID) || !genID.MatchString(t.Role) || t.Generation != generation || t.Revision == "" || t.Format == "" || t.Kind == "" || t.Converter == "" || t.Coordinates == "" {

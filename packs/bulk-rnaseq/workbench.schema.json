@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "config": {
+      "additionalProperties": false,
+      "properties": {
+        "min_mapped_reads": {
+          "allOf": [
+            {
+              "default": 5,
+              "description": "Minimum percentage of uniquely mapped reads below which samples are removed from further processing.",
+              "type": "number"
+            },
+            {
+              "maximum": 100,
+              "minimum": 0
+            }
+          ],
+          "default": 5
+        },
+        "min_trimmed_reads": {
+          "allOf": [
+            {
+              "default": 10000,
+              "description": "Minimum number of trimmed reads below which samples are removed from further processing. Some downstream steps in the pipeline will fail if this threshold is too low.",
+              "type": "integer"
+            },
+            {
+              "minimum": 1
+            }
+          ],
+          "default": 10000
+        }
+      },
+      "type": "object"
+    },
+    "options": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "samples": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "fastq_1": {
+            "minLength": 1,
+            "pattern": "^([\\S\\s]*\\/)?[^\\s\\/]+\\.f(ast)?q(\\.gz)?$",
+            "type": "string"
+          },
+          "fastq_2": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "^([\\S\\s]*\\/)?[^\\s\\/]+\\.f(ast)?q(\\.gz)?$",
+                "type": "string"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "type": "string"
+          },
+          "lane_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "layout": {
+            "enum": [
+              "SE",
+              "PE"
+            ],
+            "type": "string"
+          },
+          "library_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "reference_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "sample_id": {
+            "pattern": "^[A-Za-z0-9_. -]{1,255}$",
+            "type": "string"
+          },
+          "strandedness": {
+            "enum": [
+              "forward",
+              "reverse",
+              "unstranded",
+              "auto"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "sample_id",
+          "fastq_1",
+          "strandedness",
+          "library_id",
+          "lane_id",
+          "layout",
+          "reference_id"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "config",
+    "samples",
+    "options"
+  ],
+  "type": "object"
+}

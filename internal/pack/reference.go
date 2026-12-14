@@ -12,11 +12,26 @@ import (
 )
 
 type ReferenceMember struct {
-	Slot string `json:"slot"`
-	Path string `json:"relative_path"`
-	Size int64  `json:"size_bytes"`
-	SHA  string `json:"sha256"`
+	Slot     string            `json:"slot"`
+	Path     string            `json:"relative_path"`
+	Size     int64             `json:"size_bytes"`
+	SHA      string            `json:"sha256"`
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
+
+type referenceFlag struct {
+	Slot, Param string
+	True        string `json:"true_value"`
+	False       string `json:"false_value"`
+}
+
+func (f referenceFlag) resolve(value any) (bool, error) {
+	if value != f.True && value != f.False {
+		return false, errors.New("unknown or missing reference metadata")
+	}
+	return value == f.True, nil
+}
+
 type ReferenceSlot struct {
 	Kind string `json:"kind"`
 	Path string `json:"relative_path"`
@@ -74,7 +89,20 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []stri
 		if !ReferencePath(m.Path) || contract.Bind[m.Slot] == "" || m.Size < 0 || m.Size > 9007199254740991 {
 			return nil, nil, errClosure
 		}
+		for field, value := range m.Metadata {
+			flag, ok := contract.Flags[field]
+			if !ok || flag.Slot != m.Slot || specs[m.Slot].Kind != "file" {
+				return nil, nil, errors.New("unexpected reference metadata")
+			}
+			if _, e := flag.resolve(value); e != nil {
+				return nil, nil, e
+			}
+			slots[field] = value
+		}
 		paths[m.Slot] = append(paths[m.Slot], m.Path)
+	}
+	if len(slots) != len(contract.Flags) {
+		return nil, nil, errors.New("missing reference metadata")
 	}
 	for name, spec := range specs {
 		f := a.formats[name]

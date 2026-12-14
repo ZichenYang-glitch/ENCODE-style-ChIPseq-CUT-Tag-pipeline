@@ -4,6 +4,7 @@
  * HelixWeave Workbench API
  * OpenAPI spec version: 1.0.0
  */
+import type { MatrixMembership } from './matrixMembership.ts';
 import type { QcMetric } from './qcMetric.ts';
 
 export interface RunQcMetricsResponse {
@@ -11,4 +12,5 @@ export interface RunQcMetricsResponse {
   metrics: QcMetric[];
   matrix_columns: string[];
   ready_handoff: boolean;
+  matrix_membership?: MatrixMembership[];
 }

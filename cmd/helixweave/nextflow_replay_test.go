@@ -345,7 +345,7 @@ func TestNextflowTaskProjection(t *testing.T) {
 		}
 	}
 	check()
-	for _, kind := range []string{"owner", "image", "missing"} {
+	for _, kind := range []string{"owner", "image", "missing", "file-owner", "missing-file", "file-role"} {
 		t.Run(kind, func(t *testing.T) {
 			s.stop()
 			var v runner.TraceReport
@@ -359,6 +359,15 @@ func TestNextflowTaskProjection(t *testing.T) {
 				v.Tasks[k].Sample = "B"
 			case "image":
 				v.Tasks[k].Image = images["JOIN"]
+			case "file-owner":
+				other := slices.IndexFunc(v.Tasks, func(row runner.TaskEvidence) bool { return row.Process == "COUNT" && row.Tag == "s000002" })
+				v.Tasks[k].Files, v.Tasks[other].Files = v.Tasks[other].Files, v.Tasks[k].Files
+			case "missing-file":
+				delete(v.Tasks[k].Files, "s000001.txt")
+			case "file-role":
+				m := v.Tasks[k].Files["s000001.txt"]
+				m.Role = "counts"
+				v.Tasks[k].Files["s000001.txt"] = m
 			case "missing":
 				v.Tasks = slices.Delete(v.Tasks, k, k+1)
 			}

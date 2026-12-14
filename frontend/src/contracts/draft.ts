@@ -3,6 +3,13 @@ import { compareJsonKeys, isJsonObject, isJsonValue } from './jsonSafety';
 import { normalizeSampleRows } from '../domain/samples/sampleValidation';
 import type { DraftSampleRow, JsonObject, JsonValue, ValidationRequest } from './types';
 
+// Incomplete editor text is local only. It never enters the typed draft.
+export interface InvalidInput {
+  text: string;
+  message: string;
+  editor?: 'text' | 'badInput';
+}
+
 export type DraftReviewResult =
   | { ok: true; payload: ValidationRequest; serialized: string; byteSize: number }
   | { ok: false; code: 'DRAFT_NOT_JSON_SAFE' | 'DRAFT_SAMPLE_INVALID' | 'DRAFT_TOO_LARGE'; message: string };
@@ -32,7 +39,8 @@ export function buildDraftReview(
   }
   const normalized = normalizeSampleRows(rows, sampleColumns, maxSampleCellLength);
   if (!normalized.ok) {
-    return { ok: false, code: 'DRAFT_SAMPLE_INVALID', message: normalized.issue.message };
+    const { row, message } = normalized.issue;
+    return { ok: false, code: 'DRAFT_SAMPLE_INVALID', message: `Record ${row} · ${message}` };
   }
   const payload: ValidationRequest = {
     mode,

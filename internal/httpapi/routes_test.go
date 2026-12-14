@@ -95,6 +95,42 @@ func TestWorkbenchContentSecurityPolicy(t *testing.T) {
 	}
 }
 
+func TestCLIEvidenceStatus(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"", ""}, {"failed", "FAILED"}, {"FaIlEd", "FAILED"}, {"FAILED", "FAILED"},
+		{"unknown", "UNKNOWN"}, {"faield", "INVALID_EXECUTION_STATUS"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			invalidStatus := tc.want == "INVALID_EXECUTION_STATUS"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if invalidStatus || r.URL.Path != "/api/v1/runs/r/task-evidence" || q.Get("attempt_id") != "a" ||
+					q.Has("execution") != (tc.want != "") || q.Get("execution") != tc.want {
+					t.Errorf("unexpected evidence request %s", r.URL)
+				}
+				_, _ = fmt.Fprint(w, `{"items":[]}`)
+			}))
+			defer server.Close()
+			client, err := NewClient(server.URL, "hw_pat_v1_test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"run", "evidence", "r", "--attempt", "a"}
+			if tc.input != "" {
+				args = append(args, "--status", tc.input)
+			}
+			_, err = client.Command(t.Context(), args)
+			if invalidStatus {
+				if ExitCode(err) != 2 || err.Error() != tc.want {
+					t.Fatalf("expected local status error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestPrivilegedCLIRequiresConfirmation(t *testing.T) {
 	var path string
 	var body object

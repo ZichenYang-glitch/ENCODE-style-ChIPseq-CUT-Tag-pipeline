@@ -35,7 +35,8 @@
               "count",
               "fraction",
               "score",
-              "ratio"
+              "ratio",
+              "estimated_count"
             ]
           },
           "scope": {

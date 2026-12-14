@@ -1,40 +1,64 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { createRun, getIntakeDraft, getWorkflowSchema, putIntakeDraft, validateWorkflow } from '../../../api/generated/workflows/workflows';
-import type { IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, IntakePatchV1 as ApiIntakePatchV1, Issue, PutIntakeDraftRequestV1, ValidationRequestV1, ValidationResponseV1 } from '../../../api/generated/models';
+import type { IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, IntakePatchV1 as ApiIntakePatchV1, Issue, PairingProposal, PutIntakeDraftRequestV1, ValidationRequestV1, ValidationResponseV1 } from '../../../api/generated/models';
 import { ApiError } from '../../../api/fetcher';
-import { buildDraftReview } from '../../../contracts/draft';
-import { createDefaultObject, readWorkbenchSchema, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
-import { normalizeSampleRows } from '../../../domain/samples/sampleValidation';
+import { buildDraftReview, type InvalidInput } from '../../../contracts/draft';
+import { isJsonObject } from '../../../contracts/jsonSafety';
+import { createDefaultObject, readWorkbenchSchema, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { stringifyConfigYaml } from '../../../contracts/yamlDraft';
-import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
 import type { JsonObject, ValidationRequest } from '../../../contracts/types';
 import { applyIntakeCommand, type IntakeCommand, type IntakeState } from './intakeReducer';
-import { validateIntakePatch, type IntakePatchV1 } from './intakePatch';
+import type { IntakePatchV1 } from './intakePatch';
+import { localDraftCopy, reviewAgentPatch } from './draftFeedback';
 
-export type SaveState = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
+export type SaveState = 'saved' | 'dirty' | 'saving' | 'invalid' | 'error' | 'conflict';
 
 interface LoggedEdit {
   version: number;
   apply: (state: IntakeState) => IntakeState;
 }
 
+function belongsToWorkflow(data: IntakeDraftWorkbenchV1, workflowId: string, contract: string) {
+  return data.workflow_id === workflowId && data.pack_id === workflowId && data.contract_sha256 === contract;
+}
+
+function requestIssues(error: unknown, fallback: string): Issue[] {
+  if (!(error instanceof ApiError)) return [{ severity: 'error', code: 'REQUEST_FAILED', message: fallback }];
+  return error.issues.length ? error.issues.map((item) => ({ ...item, severity: item.severity ?? 'error' })) :
+    [{ severity: 'error', code: error.code, message: error.message || fallback }];
+}
+
 export function useIntakeWorkbench(workflowId: string) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const schemaQuery = useQuery({ queryKey: ['workflow-schema', workflowId], queryFn: () => getWorkflowSchema(workflowId), enabled: Boolean(workflowId) });
-  const draftQuery = useQuery({ queryKey: ['intake-draft', workflowId], queryFn: () => getIntakeDraft(workflowId), enabled: Boolean(workflowId) });
+  // Initialize from a fresh, matched pair. A background refetch must never swap
+  // the schema underneath an edited draft or restore a previous session's grant.
+  const queryOptions = {
+    enabled: Boolean(workflowId), staleTime: 0, refetchOnMount: 'always' as const,
+    refetchOnWindowFocus: false, refetchOnReconnect: false,
+  };
+  const schemaQuery = useQuery({
+    ...queryOptions, queryKey: ['workflow-schema', workflowId],
+    queryFn: ({ signal }) => getWorkflowSchema(workflowId, { signal }),
+  });
+  const draftQuery = useQuery({
+    ...queryOptions, queryKey: ['intake-draft', workflowId],
+    queryFn: ({ signal }) => getIntakeDraft(workflowId, { signal }),
+  });
   const [schema, setSchema] = useState<WorkbenchSchema | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [draft, setDraft] = useState<IntakeDraftWorkbenchV1 | null>(null);
   const [state, setState] = useState<IntakeState>({ config: {}, options: {}, rows: [], pairing_confirmation: null });
   const [saveState, setSaveState] = useState<SaveState>('saved');
+  const [invalidInputs, setInvalidInputs] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
+  const invalidInputsRef = useRef(invalidInputs);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [validation, setValidation] = useState<ValidationResponseV1 | null>(null);
   const [validating, setValidating] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [initialized, setInitialized] = useState(false);
+  const initialized = draft?.workflow_id === workflowId;
   const stateRef = useRef(state);
   const draftRef = useRef(draft);
   const saveStateRef = useRef<SaveState>('saved');
@@ -43,23 +67,42 @@ export function useIntakeWorkbench(workflowId: string) {
   const editLogRef = useRef<LoggedEdit[]>([]);
   const inFlightPutRef = useRef<Promise<IntakeDraftWorkbenchV1> | null>(null);
   const validateSeqRef = useRef(0);
+  const creatingRef = useRef(false);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      validateSeqRef.current += 1;
+    };
+  }, []);
+
+  const clearValidation = useCallback(() => {
+    validateSeqRef.current += 1;
+    setValidation(null);
+    setIssues([]);
+    setValidating(false);
+  }, []);
 
   const setSaveStateSynced = useCallback((next: SaveState) => {
+    // A late PUT still advances the server revision, but cannot acknowledge
+    // text that never made it into its request. Conflicts always take priority.
+    if (next !== 'conflict' && invalidInputsRef.current.size) next = 'invalid';
     saveStateRef.current = next;
     setSaveState(next);
   }, []);
 
-  useEffect(() => {
-    if (!schemaQuery.data) return;
-    const parsed = readWorkbenchSchema(schemaQuery.data);
-    if (!parsed.ok) {
-      setSchemaError(parsed.message);
-      setSchema(null);
-    } else {
-      setSchema(parsed.value);
-      setSchemaError(null);
-    }
-  }, [schemaQuery.data]);
+  const setInvalidInput = useCallback((id: string, input?: InvalidInput) => {
+    if (!active.current || creatingRef.current || saveStateRef.current === 'conflict') return;
+    if (!input && !invalidInputsRef.current.has(id)) return;
+    const next = new Map(invalidInputsRef.current);
+    if (input) next.set(id, input);
+    else next.delete(id);
+    invalidInputsRef.current = next;
+    setInvalidInputs(next);
+    clearValidation();
+    setSaveStateSynced('dirty');
+  }, [clearValidation, setSaveStateSynced]);
 
   const installDraft = useCallback((serverDraft: IntakeDraftWorkbenchV1, parsedSchema: WorkbenchSchema) => {
     const next: IntakeState = {
@@ -69,33 +112,41 @@ export function useIntakeWorkbench(workflowId: string) {
       pairing_confirmation: serverDraft.pairing_confirmation,
     };
     editLogRef.current = [];
-    validateSeqRef.current += 1;
+    invalidInputsRef.current = new Map();
+    setInvalidInputs(invalidInputsRef.current);
+    clearValidation();
     stateRef.current = next;
     draftRef.current = serverDraft;
     setState(next);
     setDraft(serverDraft);
-    setValidation(null);
-    setValidating(false);
-    setInitialized(true);
-  }, []);
+    setSchema(parsedSchema);
+    setSchemaError(null);
+    setSaveStateSynced('saved');
+  }, [clearValidation, setSaveStateSynced]);
 
   useEffect(() => {
-    if (schema && draftQuery.data && !initialized) installDraft(draftQuery.data, schema);
-  }, [schema, draftQuery.data, initialized, installDraft]);
+    if (initialized || schemaQuery.isFetching || draftQuery.isFetching ||
+        !schemaQuery.isSuccess || !draftQuery.isSuccess) return;
+    const parsed = readWorkbenchSchema(schemaQuery.data);
+    if (!parsed.ok) return setSchemaError(parsed.message);
+    if (!belongsToWorkflow(draftQuery.data, workflowId, schemaQuery.data.contract_sha256)) {
+      return setSchemaError('The draft and workflow schema do not match. Reload this workflow before editing.');
+    }
+    installDraft(draftQuery.data, parsed.value);
+  }, [initialized, workflowId, schemaQuery.data, schemaQuery.isSuccess, schemaQuery.isFetching,
+    draftQuery.data, draftQuery.isSuccess, draftQuery.isFetching, installDraft]);
 
   const applyLocalMutation = useCallback((apply: (prev: IntakeState) => IntakeState) => {
-    if (saveStateRef.current === 'conflict') return;
+    if (!active.current || creatingRef.current || saveStateRef.current === 'conflict') return;
     const next = apply(stateRef.current);
     const version = ++editVersion.current;
     stateVersion.current = version;
     editLogRef.current.push({ version, apply });
-    validateSeqRef.current += 1;
+    clearValidation();
     stateRef.current = next;
     setState(next);
     setSaveStateSynced('dirty');
-    setValidation(null);
-    setValidating(false);
-  }, [setSaveStateSynced]);
+  }, [clearValidation, setSaveStateSynced]);
 
   const update = useCallback((command: IntakeCommand) => {
     applyLocalMutation((prev) => applyIntakeCommand(prev, command));
@@ -145,11 +196,20 @@ export function useIntakeWorkbench(workflowId: string) {
     if (saveStateRef.current === 'conflict') {
       throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
     }
+    if (!active.current || creatingRef.current || inFlightPutRef.current || draftRef.current?.workflow_id !== workflowId) {
+      throw new Error('This draft is no longer available for writing.');
+    }
+    clearValidation();
     setSaveStateSynced('saving');
     const requestPromise = putIntakeDraft(workflowId, body);
     inFlightPutRef.current = requestPromise;
     try {
       const response = await requestPromise;
+      if (!active.current) return response;
+      if (!belongsToWorkflow(response, workflowId, body.contract_sha256) || response.draft_id !== body.draft_id ||
+          response.revision <= body.base_revision) {
+        throw new ApiError(409, 'REVISION_CONFLICT', 'The server returned a different draft or revision.');
+      }
       draftRef.current = response;
       setDraft(response);
       const baseFromServer: IntakeState = {
@@ -160,43 +220,51 @@ export function useIntakeWorkbench(workflowId: string) {
       };
       if (stateVersion.current === requestVersion) {
         editLogRef.current = [];
-        validateSeqRef.current += 1;
         stateRef.current = baseFromServer;
         setState(baseFromServer);
         stateVersion.current = editVersion.current;
-        setValidation(null);
-        setValidating(false);
         setSaveStateSynced('saved');
       } else {
         const pendingEdits = editLogRef.current.filter((entry) => entry.version > requestVersion);
         editLogRef.current = pendingEdits;
         const merged = pendingEdits.reduce((acc, entry) => entry.apply(acc), baseFromServer);
-        validateSeqRef.current += 1;
         stateRef.current = merged;
         setState(merged);
-        setValidation(null);
-        setValidating(false);
         setSaveStateSynced('dirty');
       }
-      await queryClient.invalidateQueries({ queryKey: ['intake-draft', workflowId] });
+      queryClient.setQueryData(['intake-draft', workflowId], response);
       return response;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) setSaveStateSynced('conflict');
-      else setSaveStateSynced('error');
+      if (active.current) {
+        if (error instanceof ApiError && error.status === 409) setSaveStateSynced('conflict');
+        else {
+          setSaveStateSynced('error');
+          setIssues(requestIssues(error, 'Could not save this draft.'));
+        }
+      }
       throw error;
     } finally {
       if (inFlightPutRef.current === requestPromise) inFlightPutRef.current = null;
     }
-  }, [workflowId, queryClient, setSaveStateSynced]);
+  }, [workflowId, queryClient, clearValidation, setSaveStateSynced]);
 
   const saveNow = useCallback(async (requested?: IntakeState, commands: IntakeCommand[] = []) => {
     await awaitInFlightPut();
+    if (!active.current) throw new Error('The draft has been closed.');
     if (saveStateRef.current === 'conflict') {
       throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
+    }
+    if (commands.length && (saveStateRef.current !== 'saved' || requested !== stateRef.current)) {
+      throw new Error('The draft changed. Review a new proposal before confirming.');
     }
     const currentDraft = draftRef.current;
     const next = requested ?? stateRef.current;
     if (!currentDraft) throw new Error('Draft is not loaded.');
+    // Recheck after awaiting a previous write, including manual retries.
+    if (invalidInputsRef.current.size || !isJsonObject(next.config) || !isJsonObject(next.options)) {
+      setSaveStateSynced('invalid');
+      throw new Error('Correct the workflow settings before saving.');
+    }
     let requestVersion = editVersion.current;
     if (requested) {
       requestVersion = ++editVersion.current;
@@ -213,10 +281,10 @@ export function useIntakeWorkbench(workflowId: string) {
       reference_profile_revision_id: currentDraft.reference_profile_revision_id,
       ...(commands.length > 0 ? { commands: commands as unknown as ApiIntakeCommand[] } : {}),
     }, requestVersion);
-  }, [awaitInFlightPut, submitDraftPut]);
+  }, [awaitInFlightPut, submitDraftPut, setSaveStateSynced]);
 
   useEffect(() => {
-    if (!initialized || saveState !== 'dirty') return;
+    if (!initialized || saveState !== 'dirty' || inFlightPutRef.current) return;
     const timer = window.setTimeout(() => { void saveNow().catch(() => undefined); }, 650);
     return () => window.clearTimeout(timer);
   }, [state, initialized, saveState, saveNow]);
@@ -231,7 +299,10 @@ export function useIntakeWorkbench(workflowId: string) {
   ) : null, [schema, state]);
 
   const validate = useCallback(async (mode: ValidationRequest['mode']) => {
-    if (!schema || !draftRef.current || !review?.ok || saveStateRef.current === 'conflict') return;
+    if (!active.current || !schema || !draftRef.current || !review?.ok || saveStateRef.current !== 'saved' ||
+        stateRef.current !== state || creatingRef.current) return;
+    setValidation(null);
+    setIssues([]);
     const seq = ++validateSeqRef.current;
     setValidating(true);
     try {
@@ -244,15 +315,25 @@ export function useIntakeWorkbench(workflowId: string) {
       };
       const response = await validateWorkflow(workflowId, identity as ValidationRequestV1);
       if (seq !== validateSeqRef.current) return;
-      setValidation(response);
+      // Only an explicit snapshot request is allowed to grant run creation.
+      setValidation(mode === 'shadow' ? { ...response, snapshot_id: null, snapshot_sha256: null } : response);
       setIssues(response.issues);
+    } catch (error) {
+      if (seq !== validateSeqRef.current) return;
+      if (error instanceof ApiError && error.status === 409 && error.code !== 'PAIRING_CONFIRMATION_REQUIRED') {
+        setSaveStateSynced('conflict');
+      }
+      setIssues(requestIssues(error, 'Validation failed. Try again.'));
     } finally {
       if (seq === validateSeqRef.current) setValidating(false);
     }
-  }, [workflowId, schema, review]);
+  }, [workflowId, schema, state, review, setSaveStateSynced]);
 
   const create = useCallback(async () => {
-    if (!validation?.snapshot_id || !validation.snapshot_sha256 || saveStateRef.current === 'conflict') return;
+    if (!active.current || !validation?.valid || !validation.snapshot_id || !validation.snapshot_sha256 ||
+        saveStateRef.current !== 'saved' || creatingRef.current || validating || stateRef.current !== state) return;
+    const seq = validateSeqRef.current;
+    creatingRef.current = true;
     setCreating(true);
     try {
       const response = await createRun(workflowId, {
@@ -260,57 +341,62 @@ export function useIntakeWorkbench(workflowId: string) {
         snapshot_sha256: validation.snapshot_sha256,
         create_key: crypto.randomUUID(),
       });
+      if (!active.current || seq !== validateSeqRef.current) return;
+      if (response.run.workflow_id !== workflowId) throw new Error('The returned run belongs to a different workflow.');
       await navigate(`/runs/${encodeURIComponent(response.run.run_id)}?view=evidence`);
+    } catch (error) {
+      if (!active.current || seq !== validateSeqRef.current) return;
+      setValidation(null);
+      setIssues(requestIssues(error, 'Unable to confirm run creation. Check Runs before retrying.'));
     } finally {
-      setCreating(false);
+      creatingRef.current = false;
+      if (active.current) setCreating(false);
     }
-  }, [workflowId, validation, navigate]);
+  }, [workflowId, state, validation, validating, navigate]);
 
   const applyAgentPatch = useCallback(async (patch: IntakePatchV1) => {
     await awaitInFlightPut();
+    if (!active.current) throw new Error('The draft has been closed.');
     if (saveStateRef.current === 'conflict') {
       throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
     }
+    if (saveStateRef.current !== 'saved') throw new Error('Save the current draft before applying a patch.');
     const currentDraft = draftRef.current;
-    if (!currentDraft) throw new Error('Draft is not loaded.');
-    const checked = validateIntakePatch(patch, {
-      draft_id: currentDraft.draft_id,
-      revision: currentDraft.revision,
-      contract_sha256: currentDraft.contract_sha256,
-      rows: stateRef.current.rows,
-      columns: schema?.sampleColumns.map((column) => column.key) ?? [],
-      visible_config_paths: schema ? collectVisibleConfigPaths(schema.configSchema, stateRef.current.config) : new Set<string>(),
-      allow_patch: true,
-    });
+    if (!currentDraft || !schema) throw new Error('Draft is not loaded.');
+    const checked = reviewAgentPatch(patch, currentDraft, stateRef.current, schema);
     if (!checked.ok) throw new Error(checked.message);
-    const next = checked.value.commands.reduce(applyIntakeCommand, stateRef.current);
-    if (!schema || !rjsfValidator.isValid(schema.configSchema, next.config, schema.configSchema) ||
-        !rjsfValidator.isValid(schema.optionSchema, next.options, schema.optionSchema) ||
-        !normalizeSampleRows(next.rows, schema.sampleColumns, schema.limits.max_sample_cell_length).ok) {
-      throw new Error('Agent patch failed the Draft 2020-12 shadow validation; zero draft writes were made.');
-    }
     const requestVersion = ++editVersion.current;
     stateVersion.current = requestVersion;
     await submitDraftPut(checked.value as unknown as ApiIntakePatchV1, requestVersion);
   }, [awaitInFlightPut, schema, submitDraftPut]);
 
-  const applyPairing = useCallback(async (proposal: { proposal_id: string; proposal_digest: string }) => {
-    if (saveStateRef.current === 'conflict') {
-      throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
+  const applyPairing = useCallback(async (proposal: Pick<PairingProposal, 'proposal_id' | 'proposal_digest'> &
+    Partial<Pick<PairingProposal, 'draft_id' | 'contract_sha256' | 'base_revision'>>) => {
+    const current = draftRef.current;
+    if (!active.current || saveStateRef.current !== 'saved' || !current ||
+        proposal.draft_id !== current.draft_id || proposal.contract_sha256 !== current.contract_sha256 ||
+        proposal.base_revision !== current.revision) {
+      throw new ApiError(409, 'REVISION_CONFLICT', 'Review a new proposal for the saved draft.');
     }
     await saveNow(stateRef.current, [{ type: 'apply_pairing', pairing_proposal_id: proposal.proposal_id, proposal_digest: proposal.proposal_digest }]);
   }, [saveNow]);
 
   const loadServerDraft = useCallback(async () => {
-    const result = await draftQuery.refetch();
-    if (result.data && schema) {
-      installDraft(result.data, schema);
-      setSaveStateSynced('saved');
+    const [contract, result] = await Promise.all([schemaQuery.refetch(), draftQuery.refetch()]);
+    if (!active.current || saveStateRef.current !== 'conflict') return;
+    const parsed = contract.isSuccess && readWorkbenchSchema(contract.data);
+    if (!contract.isSuccess || !parsed || !parsed.ok || !result.isSuccess ||
+        !belongsToWorkflow(result.data, workflowId, contract.data.contract_sha256) ||
+        result.data.draft_id !== draftRef.current?.draft_id || result.data.revision < draftRef.current.revision) {
+      setIssues([{ severity: 'error', code: 'RELOAD_FAILED', message: 'The current server draft could not be verified. Your local copy is still available.' }]);
+      return;
     }
-  }, [draftQuery, schema, installDraft, setSaveStateSynced]);
+    installDraft(result.data, parsed.value);
+  }, [workflowId, schemaQuery, draftQuery, installDraft]);
 
   const exportLocalCopy = useCallback(() => {
-    const blob = new Blob([JSON.stringify({ identity: draftRef.current, workbench: stateRef.current }, null, 2)], { type: 'application/json' });
+    const backup = localDraftCopy(draftRef.current, stateRef.current, invalidInputsRef.current);
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -321,9 +407,9 @@ export function useIntakeWorkbench(workflowId: string) {
 
   return {
     schema, schemaError, draft, state, ready: initialized && Boolean(schema),
-    loading: schemaQuery.isPending || draftQuery.isPending,
-    loadError: schemaQuery.isError || draftQuery.isError ? 'Schema or server draft could not be loaded.' : schemaError,
-    saveState, issues, validation, validating, creating, review,
+    loading: !initialized && !schemaError && !schemaQuery.isError && !draftQuery.isError,
+    loadError: !initialized && (schemaQuery.isError || draftQuery.isError) ? 'Schema or server draft could not be loaded.' : schemaError,
+    saveState, invalidInputs, setInvalidInput, issues, validation, validating, creating, review,
     update, updateMany, updateConfig, updateOptions, replaceState, saveNow, validate, create, applyAgentPatch, applyPairing,
     loadServerDraft, exportLocalCopy,
   };

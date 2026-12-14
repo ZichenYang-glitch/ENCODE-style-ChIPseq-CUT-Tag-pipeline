@@ -52,6 +52,7 @@ func reindex(args []string) (any, error) {
 		if err != nil {
 			return lifecycle.Generation{}, err
 		}
+		b.Verifier = controlVerifier
 		pin, err := b.Pin(p.ID)
 		if err != nil {
 			return lifecycle.Generation{}, err

@@ -51,7 +51,13 @@ func validDigest(s string) bool {
 }
 func (s *Store) SaveDraft(ctx context.Context, p run.Principal, v DraftInput) (out run.Snapshot, err error) {
 	raw, e := jcs.Transform(v.Payload)
-	if e != nil || len(raw) == 0 || raw[0] != '{' || !validDigest(v.Contract) || v.Workflow == "" {
+	if e != nil {
+		return out, fmt.Errorf("%w: %w", run.ErrInvalidDraft, e)
+	}
+	if len(raw) == 0 || raw[0] != '{' || v.Revision < 0 {
+		return out, run.ErrInvalidDraft
+	}
+	if !validDigest(v.Contract) || v.Workflow == "" {
 		return out, run.ErrConflict
 	}
 	err = s.write(ctx, func(q *Queries) error {

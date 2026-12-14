@@ -295,6 +295,8 @@ Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexa
 | 29 | GET、HEAD `/api/v1/runs/{run_id}/browser-tracks/{artifact_id}/bytes/{generation}/{file_token}` | `readRunBrowserTrackBytes`、`headRunBrowserTrackBytes` |
 | 30 | GET `/api/v1/runs/{run_id}/qc-metrics` | `listRunQcMetrics` |
 
+1.5 结果的 `listRunQcMetrics` 返回同代 `matrix_membership`。按 role 和可空 artifact_id 逐表读取，published 保留实际列序，excluded_trim 和 excluded_mapping 各附样本和 evidence_ids。跨矩阵状态不一致时，旧版逐项 membership 汇总为 unknown，逐表结果仍以该数组为准。度量的 value 为十进制字符串或 null。status 区分 measured、missing 与 not_applicable，缺值原因由 reason_code 给出。每项最多一个 source_artifact_id，多来源拒绝投影。
+
 保留路径可按新控制面重实现 DTO，但不得在 UI 中恢复 Project/Catalog/Experiment 字段。旧 `agent/*`、`projects*`、`artifact-publications*`、`catalog/*` 和 result-context 路径全部移除。
 
 **`validateWorkflow` 的两种显式模式。** `ValidationRequestV1` 在既有 `{config,options,samples}` 上增加 `mode:"shadow"|"issue_snapshot"` 及 `draft_id/base_revision/contract_sha256`。`mode` 为**显式必填**；缺失、null 或未知值必须在权限判定、Hook 调用和科学校验前以 400/422 失败关闭，服务端不得默认 `issue_snapshot`，也不得根据 Token scope 推断模式。CLI 的“默认 shadow”仅指客户端显式发送 `mode:"shadow"`。`shadow` 只做无副作用校验，Bearer 只需 `read`，响应 `snapshot_id=null,snapshot_sha256=null`，不得增加 `input_snapshots` 行或改草稿；MCP `validate_inputs` 固定使用此模式。`issue_snapshot` 需要浏览器写权限或 Bearer `draft`，在同一事务重查当前 Draft revision/contract，成功才签发快照。S2 `input_snapshots.canonical_payload` 的版本化信封必须包含并绑定 `source_draft_id/source_draft_revision/contract_sha256`，无需新增表或列。两种模式都返回相同 `valid/issues[]` 科学结果，只有签发模式的快照字段非空。受控样本输入校验成功时，两种模式均附 `samplesheet_sha256`，值为按 Pack 原生列序输出的 UTF-8 样本表原字节摘要。该字段不公开原生路径。两种模式均按草稿修订的原始行序核对每行已确认的样本、文库、lane、layout 和两个读端。即使样本名相同，跨 lane 交换单端或整对也返回 `valid=false`，不附样本表摘要，不签发快照。
@@ -356,6 +358,8 @@ interface AgentSlotDescriptor {
 | 证据 | `run list/get --json`、`run evidence <run_id> [--attempt <a>] [--status FAILED] --json`、`run logs <run_id> --artifact <log_id> [--tail 200] --json` |
 | 交接 | `bundle list <run_id> --json`、`bundle handoff <run_id> [--generation <g>] --raw-canonical` |
 | 显式执行 | `run submit <pack_id> --snapshot-id <id> --confirm-snapshot <sha256> --json`、`run cancel <run_id> --json` |
+
+`run evidence` 的 `--status` 忽略大小写。CLI 将有效值转换为 `TaskExecution` 枚举的大写形式后传给 `execution`，省略时不筛选。枚举外的值在发出请求前返回 `INVALID_EXECUTION_STATUS`，退出码为 2。
 
 CLI 只是 HTTP DTO 的薄映射，不实现第二套科学逻辑。`--raw-canonical` 原样输出服务端字节，禁止重序列化。执行命令要求 execute scope 和精确 snapshot 确认；不设计成交互挂起后门。
 

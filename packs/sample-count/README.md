@@ -10,7 +10,9 @@ go build -o /tmp/helixweave ./cmd/helixweave
 /tmp/helixweave pack conformance packs/sample-count --json
 ```
 
-Compile prints the Pack lock, form schema and public result dictionary. Conformance checks the installed lock and form schema against those bytes. The positive case declares the engine sample sheet in `plan_files.samplesheet`. Conformance compares its bytes with the native rows rendered by the host, checks the exit status and exact output bytes of the content-addressed Python engine, and compares the results of all four Hooks to the fixture. Each Hook runs twice, once over standard streams and once using private request and response files.
+Compile prints the Pack lock, form schema and public result dictionary. In a writable local copy, append `--write` to the compile command to create or replace `pack.lock.json` and `workbench.schema.json` together. Review both files before deployment. The [first Pack guide](../../docs/development/first-standard-pack.md) demonstrates this in a temporary directory.
+
+Conformance checks the installed lock and form schema against the compiler's bytes. The positive case declares the engine sample sheet in `plan_files.samplesheet`. Conformance compares its bytes with the native rows rendered by the host, checks the exit status and exact output bytes of the content-addressed Python engine, and compares the results of all four Hooks to the fixture. Each Hook runs twice, once over standard streams and once using private request and response files.
 
 Full conformance requires at least one passing engine case with extraction and QC evidence. Use `--inputs-only` with a separate directory of input fixtures to check intake and planning alone. That mode cannot qualify publication.
 

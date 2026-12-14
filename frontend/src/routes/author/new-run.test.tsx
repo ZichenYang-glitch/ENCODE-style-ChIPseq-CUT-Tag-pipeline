@@ -1,0 +1,238 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentProvider, useAgentContext } from '../../app/agent-context';
+import { ThemeProvider } from '../../app/theme';
+import { PLATFORM_AUTHORING_LIMITS, SUPPORTED_SCHEMA_DIALECT } from '../../contracts/schemaContract';
+import { createTestQueryClient } from '../../test/test-utils';
+import { NewRunPage } from './new-run';
+
+const api = vi.hoisted(() => ({
+  getWorkflowSchema: vi.fn(), getIntakeDraft: vi.fn(), putIntakeDraft: vi.fn(),
+  validateWorkflow: vi.fn(), createRun: vi.fn(),
+}));
+vi.mock('../../api/generated/workflows/workflows', () => api);
+
+const rows = [
+  { row_id: 'r1', cells: { sample_id: '001', lane_id: 'L1', mode: 'basic' } },
+  { row_id: 'r2', cells: { sample_id: '001', lane_id: 'L2', mode: 'extended', score: '0' } },
+  { row_id: 'r3', cells: { sample_id: '1', lane_id: 'L3', mode: 'basic' } },
+];
+const schema = {
+  schema_version: '1.0.0', schema_dialect: SUPPORTED_SCHEMA_DIALECT, contract_sha256: 'a'.repeat(64),
+  coverage: { config: 'complete', samples: 'complete', options: 'complete' },
+  authoring_modes: { config: ['schema_form', 'yaml'], samples: ['tsv_upload', 'inline_table'], options: ['schema_form'] },
+  input_modes: { config: ['object'], samples: ['inline_rows'], options: ['object'] },
+  limits: PLATFORM_AUTHORING_LIMITS,
+  config_schema: { $schema: SUPPORTED_SCHEMA_DIALECT, type: 'object', properties: { threads: { type: 'integer', default: 8 } } },
+  option_schema: { $schema: SUPPORTED_SCHEMA_DIALECT, type: 'object', properties: { audited: { type: 'boolean', default: false } } },
+  sample_schema: {
+    $schema: SUPPORTED_SCHEMA_DIALECT, type: 'array', minItems: 1,
+    items: {
+      type: 'object', title: 'lane', required: ['sample_id', 'lane_id', 'mode'], additionalProperties: false,
+      properties: {
+        sample_id: { type: 'string', minLength: 1 }, lane_id: { type: 'string' },
+        mode: { type: 'string', enum: ['basic', 'extended'] }, score: { type: 'integer' },
+      },
+      if: { properties: { mode: { const: 'extended' } } }, then: { required: ['score'] },
+    },
+  },
+};
+const draft = {
+  schema_version: 'intake-draft-workbench-v1', draft_id: 'd1', workflow_id: 'one', pack_id: 'one',
+  revision: 2, contract_sha256: schema.contract_sha256, config: { threads: 16 }, options: { audited: false },
+  sample_rows: rows, intake: {}, pairing_confirmation: null,
+};
+const button = (name: string) => screen.getByRole('button', { name });
+function GrantProbe() {
+  const { grant } = useAgentContext();
+  if (grant?.kind !== 'draft') return null;
+  return <button onClick={() => grant.focusCell?.('r2', 'score')}>Locate in {grant.draft_id}</button>;
+}
+function mount() {
+  const router = createMemoryRouter([
+    { path: '/workflows/:workflowId/new-run', element: <NewRunPage /> },
+    { path: '/runs/:runId', element: <p>Run opened</p> },
+  ], { initialEntries: ['/workflows/one/new-run'] });
+  render(
+    <QueryClientProvider client={createTestQueryClient()}>
+      <ThemeProvider>
+        <AgentProvider><RouterProvider router={router} /><GrantProbe /></AgentProvider>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.getWorkflowSchema.mockResolvedValue(schema);
+  api.getIntakeDraft.mockResolvedValue(draft);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(416);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1280);
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe('workflow-driven draft', () => {
+  it('counts exact IDs separately from records and previews a schema column absent from the first row', async () => {
+    const user = userEvent.setup();
+    mount();
+    expect(await screen.findByRole('heading', { name: '2 distinct samples · 3 records' })).toBeVisible();
+    expect(screen.getByText('One row per lane.')).toBeVisible();
+    expect(button('Workflow settings')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('spinbutton')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Scan files/ })).toBeNull();
+    await user.click(button('threads = 16'));
+    expect(await screen.findByRole('spinbutton')).toHaveFocus();
+    await user.click(button('Review'));
+    const preview = within(screen.getByRole('region', { name: 'Submission preview' }));
+    expect(preview.getByRole('columnheader', { name: 'score' })).toBeVisible();
+    expect(preview.getAllByText('—')).toHaveLength(2);
+    expect(preview.getByText('0')).toBeVisible();
+    expect(button('Issue Snapshot')).toBeEnabled();
+    await user.click(button('Locate in d1'));
+    await waitFor(() => expect(document.activeElement).toHaveAttribute('data-cell', 'r2:score'));
+  });
+
+  it('reveals a conditional error through a filter and a pending confirmation before submission', async () => {
+    const user = userEvent.setup();
+    api.getIntakeDraft.mockResolvedValue({
+      ...draft,
+      sample_rows: [rows[0], { ...rows[1], cells: { ...rows[1].cells, score: '' } }, rows[2]],
+      intake: { issues: [{ path: 'rows[2].lane_id', severity: 'needs_review', code: 'VERIFY' }] },
+    });
+    mount();
+    expect(await screen.findByText('Confirmation required · VERIFY')).toBeVisible();
+    expect(screen.getByText(/Record 2 · score must have required property/)).toBeVisible();
+    await user.type(screen.getByRole('searchbox'), 'L3');
+    await user.click(button('Review'));
+    expect(button('Issue Snapshot')).toBeDisabled();
+    await user.click(button('Focus samples[1].score'));
+    await waitFor(() => expect(document.activeElement).toHaveAttribute('data-cell', 'r2:score'));
+    expect(document.activeElement).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  it('points to missing R2 only on records whose workflow condition requires it', async () => {
+    const user = userEvent.setup();
+    const properties = {
+      sample: { type: 'string' }, layout: { type: 'string', enum: ['SE', 'PE'] },
+      fastq_1: { type: 'string' }, fastq_2: { type: 'string', title: 'R2' },
+    };
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema, sample_schema: { ...schema.sample_schema, items: {
+        type: 'object', additionalProperties: false, properties, required: ['sample', 'layout', 'fastq_1'],
+        if: { properties: { layout: { const: 'PE' } } },
+        then: { required: ['fastq_2'], properties: { fastq_2: { minLength: 1 } } },
+      } },
+    });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, sample_rows: [
+      { row_id: 'single', cells: { sample: 'S1', layout: 'SE', fastq_1: 'a', fastq_2: '' } },
+      { row_id: 'paired', cells: { sample: 'S2', layout: 'PE', fastq_1: 'b' } },
+    ] });
+    mount();
+    expect(await screen.findByLabelText('Sample S1 R2')).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByLabelText('Sample S2 R2')).toHaveAttribute('aria-invalid', 'true');
+    await user.click(button('Review'));
+    expect(button('Issue Snapshot')).toBeDisabled();
+    await user.click(button('Focus samples[1].fastq_2'));
+    await waitFor(() => expect(screen.getByLabelText('Sample S2 R2')).toHaveFocus());
+  });
+
+  it('keeps unsaved work through failed in-flight saves and allows explicit departure', async () => {
+    const user = userEvent.setup();
+    let rejectSave!: (error: Error) => void;
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
+    const router = mount();
+    const score = await screen.findByLabelText('Sample 1 score');
+    fireEvent.change(score, { target: { value: '42' } });
+    await screen.findByText('Draft saving · revision 2', {}, { timeout: 2000 });
+    await act(() => router.navigate('/workflows/two/new-run'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Saving your draft');
+    expect(router.state.location.pathname).toBe('/workflows/one/new-run');
+    await act(async () => rejectSave(new Error('offline')));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Leave without saving?');
+    await user.click(button('Stay'));
+    expect(score).toHaveValue('42');
+    api.getIntakeDraft.mockResolvedValueOnce({ ...draft, workflow_id: 'two', pack_id: 'two', draft_id: 'd2' });
+    await act(() => router.navigate('/workflows/two/new-run'));
+    await user.click(button('Leave anyway'));
+    expect(await screen.findByRole('button', { name: 'Locate in d2' })).toBeVisible();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses only record totals if any identity is undecided and shows no sample-only controls for another workflow', async () => {
+    api.getIntakeDraft.mockResolvedValueOnce({ ...draft, sample_rows: [rows[0], { row_id: 'r2', cells: { lane_id: 'L2', mode: 'basic' } }] });
+    const router = mount();
+    expect(await screen.findByRole('heading', { name: '2 records' })).toBeVisible();
+    api.getWorkflowSchema.mockResolvedValueOnce({
+      ...schema, contract_sha256: 'b'.repeat(64), config_schema: { ...schema.config_schema, properties: {} },
+      option_schema: { ...schema.option_schema, properties: {} },
+      sample_schema: { ...schema.sample_schema, items: {
+        type: 'object', additionalProperties: false, required: ['batch'], properties: { batch: { type: 'string', title: 'Batch' } },
+      } },
+    });
+    api.getIntakeDraft.mockResolvedValueOnce({
+      ...draft, workflow_id: 'two', pack_id: 'two', draft_id: 'd2', contract_sha256: 'b'.repeat(64), config: {}, options: {},
+      sample_rows: [{ row_id: 'other', cells: { batch: '001' } }],
+    });
+    await act(() => router.navigate('/workflows/two/new-run'));
+    expect(await screen.findByRole('heading', { name: '1 record' })).toBeVisible();
+    expect(screen.getByLabelText('Record 1 Batch')).toHaveValue('001');
+    expect(screen.queryByRole('button', { name: /Sort sample|Workflow settings|Locate in d1/ })).toBeNull();
+    expect(button('Locate in d2')).toBeVisible();
+  });
+
+  it('maps pasted cells by the displayed identity-first order without changing the workflow schema', async () => {
+    const props = schema.sample_schema.items.properties;
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema, sample_schema: { ...schema.sample_schema, items: {
+        ...schema.sample_schema.items, properties: { score: props.score, sample_id: props.sample_id, lane_id: props.lane_id, mode: props.mode },
+      } },
+    });
+    mount();
+    const first = await screen.findByLabelText('Sample 1 sample_id');
+    const headers = screen.getAllByRole('columnheader');
+    expect(headers[1]).toHaveTextContent('sample_id');
+    expect(headers[2]).toHaveTextContent('score');
+    await act(async () => {
+      fireEvent.paste(first, { clipboardData: { getData: () => 'S002\t59' } });
+    });
+    expect(screen.getByLabelText('Sample S002 sample_id')).toHaveValue('S002');
+    expect(screen.getByLabelText('Sample S002 score')).toHaveValue('59');
+    expect(screen.getByLabelText('Sample S002 lane_id')).toHaveValue('L3');
+  });
+
+  it('keeps a TSV import atomic when adding records would exceed the workflow limit', async () => {
+    const user = userEvent.setup();
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, limits: { ...schema.limits, max_sample_rows: 3 } });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Import TSV' }));
+    fireEvent.change(screen.getByLabelText('Table with header'), { target: { value: 'sample_id\tlane_id\tmode\nS4\tL4\tbasic' } });
+    await user.click(button('Validate & append TSV'));
+    expect(screen.getByRole('alert')).toHaveTextContent('No records were added');
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    expect(button('Add row')).toBeDisabled();
+  });
+
+  it('does not navigate to an old workflow run when creation resolves after switching', async () => {
+    const user = userEvent.setup();
+    let resolveRun!: (response: unknown) => void;
+    api.createRun.mockImplementation(() => new Promise((resolve) => { resolveRun = resolve; }));
+    api.validateWorkflow.mockResolvedValue({ valid: true, issues: [], snapshot_id: 'id', snapshot_sha256: 'c'.repeat(64) });
+    const router = mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Issue Snapshot'));
+    await user.click(button('Create Run (does not start)'));
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    api.getIntakeDraft.mockResolvedValueOnce({ ...draft, workflow_id: 'two', pack_id: 'two', draft_id: 'd2' });
+    await act(() => router.navigate('/workflows/two/new-run'));
+    await screen.findByRole('button', { name: 'Locate in d2' });
+    await act(async () => resolveRun({ run: { run_id: 'old', workflow_id: 'one' } }));
+    expect(router.state.location.pathname).toBe('/workflows/two/new-run');
+    expect(button('Inputs')).toHaveAttribute('aria-current', 'page');
+  });
+});

@@ -253,8 +253,8 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		return nil, unavailable
 	}
 }
-func (s *server) pin(ctx context.Context, p run.Principal, id, g, artifact string) (func(), error) {
-	pin := run.Pin{Run: id, Generation: g, ID: rand.Text(), Holder: s.Store.ReaderHolder(), Kind: "reader", Artifact: artifact}
+func (s *server) pin(ctx context.Context, p run.Principal, id, g, artifact string, reconcilePruned bool) (func(), error) {
+	pin := run.Pin{Run: id, Generation: g, ID: rand.Text(), Holder: s.Store.ReaderHolder(), Kind: "reader", Artifact: artifact, ReconcilePruned: reconcilePruned}
 	if e := s.Store.PinGeneration(ctx, p, pin); e != nil {
 		return nil, e
 	}

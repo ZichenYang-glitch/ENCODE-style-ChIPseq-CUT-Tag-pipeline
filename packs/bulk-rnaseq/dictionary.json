@@ -1,0 +1,50 @@
+{
+  "version": "1.0.0-alpha.1",
+  "formats": {
+    "mapping": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "transcript", "unit": "id", "scaling": "none", "reader": "tx2gene",
+      "columns": [
+        {"name": "transcript_id", "type": "string", "unit": "id"},
+        {"name": "gene_id", "type": "string", "unit": "id"}
+      ]
+    },
+    "tin": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "sample", "unit": "mixed", "scaling": "none", "reader": "tsv",
+      "columns": [
+        {"name": "Bam_file", "type": "string", "unit": "id"},
+        {"name": "TIN(mean)", "type": "decimal", "unit": "score"},
+        {"name": "TIN(median)", "type": "decimal", "unit": "score"},
+        {"name": "TIN(stdev)", "type": "decimal", "unit": "score"}
+      ]
+    },
+    "tin_report": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "sample", "unit": "mixed", "scaling": "none", "reader": "multiqc",
+      "columns": [
+        {"name": "Sample", "type": "string", "unit": "id"},
+        {"name": "TIN(mean)", "type": "decimal", "unit": "score", "quantity": "tin_mean"},
+        {"name": "TIN(median)", "type": "decimal", "unit": "score", "quantity": "tin_median"},
+        {"name": "TIN(stdev)", "type": "decimal", "unit": "score", "quantity": "tin_stdev"}
+      ]
+    }
+  },
+  "metrics": {
+    "rseqc.tin.mean_score": {
+      "source_role": "multiqc_tin", "selector": "multiqc_rseqc_tin", "scope": "sample",
+      "owner_column": "Sample", "value_column": "TIN(mean)", "quantity": "tin_mean",
+      "unit": "score", "denominator": null, "missing_policy": "required"
+    },
+    "rseqc.tin.median_score": {
+      "source_role": "multiqc_tin", "selector": "multiqc_rseqc_tin", "scope": "sample",
+      "owner_column": "Sample", "value_column": "TIN(median)", "quantity": "tin_median",
+      "unit": "score", "denominator": null, "missing_policy": "required"
+    },
+    "rseqc.tin.standard_deviation": {
+      "source_role": "multiqc_tin", "selector": "multiqc_rseqc_tin", "scope": "sample",
+      "owner_column": "Sample", "value_column": "TIN(stdev)", "quantity": "tin_stdev",
+      "unit": "score", "denominator": null, "missing_policy": "required"
+    }
+  }
+}

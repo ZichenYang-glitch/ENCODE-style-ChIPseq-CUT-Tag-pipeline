@@ -8,34 +8,30 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
-	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
 type Server struct {
 	Cache  *Cache
 	store  *bundle.Store
-	volume *safefs.Root
 	run    string
+	claims bundle.ClaimReader
 }
 
-func New(db, volume *safefs.Root, run string) (*Server, error) {
-	store, e := bundle.New(db, volume, run)
-	if e != nil {
-		return nil, e
-	}
-	return &Server{store: store, volume: volume, run: run}, nil
+func New(store *bundle.Store, run string, cache *Cache, claims bundle.ClaimReader) *Server {
+	return &Server{store: store, run: run, Cache: cache, claims: claims}
 }
 
 // Stage 1 stores additional inventory documents as manifest members. Accept
 // both that encoding and inline S3 tracks, authenticated by the pinned manifest.
-func (s *Server) inventory(pin *bundle.Pin, g string) (*Inventory, error) {
-	m, _, e := s.store.PublishedManifest(g)
+func readInventory(pin *bundle.Pin, g string, m bundle.Manifest) (*Inventory, error) {
+	list, e := sourceList(pin, m.Files)
 	if e != nil {
-		return nil, e
+		return nil, bundle.ErrInventory
 	}
 	var b []byte
 	if expected, ok := m.Files["track-inventory.json"]; ok {
@@ -44,12 +40,49 @@ func (s *Server) inventory(pin *bundle.Pin, g string) (*Inventory, error) {
 			return nil, errors.New("track inventory integrity error")
 		}
 	} else if len(m.Tracks) == 0 {
-		b, e = historical(pin, g, m.Files)
+		b, e = historical(list, g, m.Files)
 	}
 	if e != nil {
 		return nil, e
 	}
-	return CheckInventory(m, g, b)
+	inv, e := CheckInventory(m, g, b)
+	if e != nil {
+		return nil, e
+	}
+	inv.artifacts = list
+	if len(m.Tracks) == 0 {
+		return inv, nil
+	}
+	tracks := inv.Tracks()
+	paired := slices.ContainsFunc(tracks, func(t Track) bool { return t.Converter == "native-bai" })
+	isDisplay := func(t Track) bool { return t.Converter == "bedpe-longrange-v1" || t.Converter == "bed-bgzip-tabix-v1" }
+	displays := slices.ContainsFunc(tracks, isDisplay)
+	if paired {
+		const name = "result-contract.json"
+		contract, err := sealed(pin, name, m.Files[name], 32<<20)
+		if err != nil || bundle.CheckTrackPairs(contract, list, tracks) != nil {
+			return nil, bundle.ErrInventory
+		}
+	}
+	if !displays {
+		return inv, nil
+	}
+	sources := map[string]bundle.PruneTarget{}
+	for _, a := range list {
+		sources[a.ID] = a.PruneTarget
+	}
+	for _, t := range tracks {
+		if !isDisplay(t) {
+			continue
+		}
+		a := sources[t.ID]
+		f, ok := m.Files[a.Path]
+		if !ok || a.Role != t.Role || a.SHA256 != t.Revision || f.SHA256 != a.SHA256 {
+			return nil, errors.New("track source mismatch")
+		}
+		inv.sources[t.ID] = Object{a.Path, f.SHA256, f.Size}
+	}
+	return inv, nil
 }
 
 // CheckInventory checks both inline and standalone inventories against one
@@ -87,6 +120,56 @@ func CheckInventory(m bundle.Manifest, g string, b []byte) (*Inventory, error) {
 	return inv, nil
 }
 
+func (s *Server) openVerified(pin *bundle.Pin, o Object) (*bundle.Reader, error) {
+	f, err := pin.Open(o.Path)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.Verified.Verify(f, bundle.File{SHA256: o.SHA256, Size: o.Size}); err != nil {
+		_ = f.Close()
+		return nil, bundle.ErrInventory
+	}
+	return f, nil
+}
+
+func (s *Server) verifyObject(pin *bundle.Pin, o Object) error {
+	f, err := s.openVerified(pin, o)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// The URL names only the source. Resolve all original paths in this track
+// against the sealed catalog, including an index owned by another artifact.
+func (i *Inventory) selected(t Track) ([]bundle.PruneTarget, error) {
+	paths := map[string]bool{}
+	for _, o := range i.entries[t.ID] {
+		if strings.HasPrefix(o.Path, "results/") {
+			paths[o.Path] = true
+		}
+	}
+	var selected []bundle.PruneTarget
+	found := false
+	for _, a := range i.artifacts {
+		if a.ID != t.ID && !paths[a.Path] {
+			continue
+		}
+		if a.ID == t.ID {
+			if found || a.Role != t.Role || strings.HasPrefix(t.Data, "results/") && t.Data != a.Path {
+				return nil, bundle.ErrInventory
+			}
+			found = true
+		}
+		selected = append(selected, a.PruneTarget)
+		delete(paths, a.Path)
+	}
+	if !found || len(paths) > 0 {
+		return nil, bundle.ErrInventory
+	}
+	return selected, nil
+}
+
 // Serve is called after authorization. Both metadata and selected bytes are
 // opened under one generation pin, held until the final response write returns.
 func (s *Server) Serve(w http.ResponseWriter, r *http.Request, generation, artifact, part string) {
@@ -101,40 +184,67 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, generation, artif
 		return
 	}
 	defer func() { _ = pin.Close() }()
-	inventory, e := s.inventory(pin, generation)
+	m, seal, e := s.store.PublishedManifest(generation)
 	if e != nil {
 		serveError(w, e)
 		return
 	}
-	for _, t := range inventory.Tracks() {
+	inv, e := readInventory(pin, generation, m)
+	if e != nil {
+		serveError(w, e)
+		return
+	}
+	var absent map[string]bool
+	for _, t := range inv.Tracks() {
 		if t.ID == artifact {
-			if cached := s.Cache.get(s.cacheKey(t)); cached != nil {
+			targets, err := inv.selected(t)
+			if err == nil {
+				absent, err = pin.CheckSelected(m, seal.Manifest, s.claims, targets...)
+			}
+			if err != nil {
+				serveError(w, err)
+				return
+			}
+			cached, err := s.cached(pin, t)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			if cached != nil {
 				cached.serve(w, r, part)
+				return
+			}
+			if source, ok := inv.sources[t.ID]; ok && s.verifyObject(pin, source) != nil {
+				w.WriteHeader(500)
 				return
 			}
 			break
 		}
 	}
-	obj, ok := inventory.Lookup(artifact, part)
+	obj, ok := inv.Lookup(artifact, part)
 	if !ok {
 		w.WriteHeader(404)
 		return
 	}
 	var f *bundle.Reader
-	for key, member := range inventory.entries[artifact] {
-		reader, err := pin.Open(member.Path)
+	for key, member := range inv.entries[artifact] {
+		if absent[member.Path] {
+			continue
+		}
+		reader, err := s.openVerified(pin, member)
 		if err != nil {
-			serveError(w, err)
+			serveError(w, bundle.ErrInventory)
 			return
 		}
 		defer func() { _ = reader.Close() }()
-		if err := s.verifyMember(reader, member); err != nil {
-			w.WriteHeader(500)
-			return
-		}
 		if key == part {
 			f = reader
 		}
+	}
+	// A missing or changed survivor overrides a valid peer tombstone.
+	if len(absent) != 0 {
+		serveError(w, &bundle.ErrArtifactGone{Code: "ARTIFACT_PRUNED", Generation: generation})
+		return
 	}
 	tag := strconv.Quote(obj.SHA256)
 	h := w.Header()
@@ -165,7 +275,9 @@ func serveError(w http.ResponseWriter, e error) {
 	var gone *bundle.ErrArtifactGone
 	switch {
 	case errors.As(e, &gone):
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(410)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "code": gone.Code, "issues": []map[string]string{{"code": gone.Code, "message": gone.Code, "severity": "error"}}})
 	case errors.Is(e, fs.ErrInvalid), errors.Is(e, fs.ErrNotExist):
 		w.WriteHeader(404)
 	default:

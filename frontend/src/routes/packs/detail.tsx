@@ -18,7 +18,7 @@ export function PackDetailPage() {
       </div>
     );
   }
-  if (query.isError || !query.data) return <p role="alert" className="notice notice-error">Pack metadata unavailable.</p>;
+  if (query.isError || !query.data || query.data.workflow.workflow_id !== workflowId) return <p role="alert" className="notice notice-error">Pack metadata unavailable.</p>;
   const { workflow, environment } = query.data;
   return (
     <div className="mx-auto max-w-6xl space-y-3">
@@ -29,11 +29,11 @@ export function PackDetailPage() {
           actions={
             workflow.ready ? (
               <Button asChild variant="primary">
-                <Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run`}>Author New Run</Link>
+                <Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run`}>{workflow.draft ? 'Resume Draft' : 'New Run'}</Link>
               </Button>
             ) : (
               <Button variant="primary" disabled title={workflow.readiness_reasons?.join(' · ') || 'Pack readiness checks failed'}>
-                Author New Run
+                New Run
               </Button>
             )
           }
@@ -50,10 +50,11 @@ export function PackDetailPage() {
             <p className="m-0 text-sm text-ink-muted">
               {query.data.description || 'Pack-declared inputs, validation hooks, execution and Run Bundle outputs.'}
             </p>
-            <p className="notice m-0">
-              Draft 2020-12 is the only browser schema dialect. Validation requires an explicit <code className="metric-chip">shadow</code> or{' '}
-              <code className="metric-chip">issue_snapshot</code> mode; no run starts from this metadata page.
-            </p>
+            {!workflow.ready && (
+              <p className="notice notice-error" role="alert">
+                {workflow.readiness_reasons?.join(' · ') || 'This workflow is unavailable.'}
+              </p>
+            )}
           </div>
           <dl className="m-0 space-y-2 rounded-md border border-border-hairline bg-surface-inset/35 p-3 text-xs">
             <div><dt className="text-ink-muted">Upstream</dt><dd className="mt-0.5 font-medium text-ink">{workflow.upstream}</dd></div>

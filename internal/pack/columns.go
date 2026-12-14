@@ -140,7 +140,7 @@ func (a *AST) compileColumns(s *schemas, raw object) (object, error) {
 			key = keys[col]
 		}
 		for _, name := range []string{col, key} {
-			if reserved(name) || spelling(name) == "bowtie2index" {
+			if reserved(name) || spelling(name) == "bowtie2index" || a.flagKeys[spelling(name)] {
 				return nil, fmt.Errorf("forbidden sample column %s", name)
 			}
 		}

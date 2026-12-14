@@ -38,6 +38,9 @@ type Observation struct {
 	Extract, QC map[string]any
 	Artifacts   []bundle.Artifact
 	Metrics     []bundle.Measurement
+	Membership  []bundle.Membership
+	Handoffs    []bundle.Handoff
+	Tracks      []bundle.TrackInput
 	Phase       string
 	Proofs      bundle.Evidence
 }
@@ -73,6 +76,19 @@ var validatorDigest = sync.OnceValues(func() (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), err
 })
 
+// AdmitValidator checks the operator's site pin. The executable is never
+// selected by an input, a Pack, the engine or a Hook.
+func AdmitValidator(a *pack.AST, site runner.Site) error {
+	if !a.Tables() {
+		return nil
+	}
+	digest, err := validatorDigest()
+	if err != nil || site.TableValidator == nil || *site.TableValidator != (runner.Validator{ID: bundle.TableValidator, Version: bundle.TableVersion, SHA256: digest}) {
+		return errors.New("table validator not admitted")
+	}
+	return bundle.CheckContract(a.ResultContract())
+}
+
 // Observe binds both verbs to the same admitted files, independently of any
 // fixture expectations. A declared Hook can reject but cannot replace a cell.
 func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, plan bundle.OutputPlan, p Publication, control Volume) (o Observation, err error) {
@@ -99,13 +115,23 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, p
 		if e != nil {
 			return o, e
 		}
-		o.Proofs, e = bundle.BindEvidence(p.Run, p.Attempt, call.Receipt, validator, plan, o.Artifacts)
+		var analysis bundle.Analysis
+		if a.Tables() {
+			analysis, e = bundle.Analyze(call.Root, a.ResultContract(), o.Artifacts, plan)
+			o.Metrics, o.Membership = analysis.Metrics, analysis.Membership
+			o.Handoffs, o.Tracks = analysis.Handoffs, analysis.Tracks
+			if e != nil {
+				o.Phase = "qc"
+				return o, e
+			}
+		}
+		o.Proofs, e = analysis.Bind(p.Run, p.Attempt, call.Receipt, validator, plan, o.Artifacts)
 		if e != nil {
 			return o, e
 		}
 		// A real Attempt must see the same source receipt, checker and
 		// members after a failed Hook or a restart. Fixtures have no DB.
-		if control != nil {
+		if control != nil || a.Tables() {
 			raw, err := json.Marshal(o.Proofs)
 			if err != nil {
 				return o, err
@@ -113,8 +139,10 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, p
 			if len(raw) > 16<<20 {
 				return o, errors.New("proof set exceeds budget")
 			}
-			if err := writeOnce(control, "locks/"+p.Run+"/evidence-"+p.Attempt, []byte(pack.Digest(raw))); err != nil {
-				return o, err
+			if control != nil {
+				if err := writeOnce(control, "locks/"+p.Run+"/evidence-"+p.Attempt, []byte(pack.Digest(raw))); err != nil {
+					return o, err
+				}
 			}
 		}
 		call.Plan, e = json.Marshal(plan)
@@ -134,7 +162,9 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, p
 		}
 		o.Extract = res.Object
 	}
-	o.Metrics, err = bundle.Measure(call.Root, a.ResultContract(), o.Artifacts, plan)
+	if !a.Tables() {
+		o.Metrics, err = bundle.Measure(call.Root, a.ResultContract(), o.Artifacts, plan)
+	}
 	if errors.Is(err, bundle.ErrInventory) {
 		return o, err
 	}
@@ -145,6 +175,9 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, p
 	values := []any{}
 	expected := map[[3]string]*bundle.Measurement{}
 	for i, m := range o.Metrics {
+		if len(m.Sources) > 1 || m.Status == "measured" && len(m.Sources) != 1 {
+			return o, errors.New("ambiguous metric source")
+		}
 		if m.Status != "measured" {
 			continue
 		}
@@ -213,6 +246,9 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 			err = errors.Join(err, s.Verification(ctx, r.Attempt.Intent, p.Revision, phase))
 		}
 	}()
+	if e := AdmitValidator(v.Pack, driver.Site); e != nil {
+		return p, e
+	}
 	plan, e := bundle.Plan(v.Pack.ResultContract(), v.Samples)
 	if e != nil {
 		return p, e
@@ -224,7 +260,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 			return p, fs.ErrInvalid
 		}
 		report, e = driver.Trace(r.Attempt.Intent)
-		if e != nil || report.Session != r.Attempt.ResumeSession {
+		if e != nil || report.Session != r.Attempt.ResumeSession || report.Source != v.Pack.GitSource() {
 			return p, runner.ErrUnknown
 		}
 		files := report.Sources()
@@ -264,7 +300,10 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	}
 	defer func() { _ = call.Root.Close() }()
 	var traced bundle.TraceLock
-	if r.Attempt.Intent.Engine == "nextflow" {
+	if r.Attempt.Intent.Engine == "nextflow" || v.Pack.Tables() {
+		if r.Attempt.Intent.Engine == "custom" {
+			report.Receipt = call.Receipt
+		}
 		traced = traceLock(p.ID, v.Pack, r.Attempt, driver.Site, call.Sources, report)
 		call.Receipt = traced.Receipt()
 	}
@@ -286,8 +325,12 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	for _, proof := range call.Sources {
 		ids[proof.ID] = true
 	}
+	catalog := map[string]any{"artifacts": obs.Artifacts}
+	if v.Pack.Tables() {
+		catalog["matrix_membership"] = obs.Membership
+	}
 	for name, doc := range map[string]any{
-		"artifacts.json": map[string]any{"artifacts": obs.Artifacts},
+		"artifacts.json": catalog,
 		"qc.json":        map[string]any{"kind": "QC", "schema_version": "1.0", "metrics": obs.Metrics},
 	} {
 		raw, e := json.Marshal(doc)
@@ -309,6 +352,14 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	}
 	docs["result-contract.json"] = add("result-contract.json", v.Pack.ResultContract())
 	h := pack.BundleHandoff{Kind: "BundleHandoff", Version: "1.0", Run: p.Run, Attempt: p.Attempt, Generation: p.ID, Pack: pack.HandoffPack{ID: v.Pack.ID(), Version: v.Pack.Version(), Tier: v.Tier, Contract: lock.Contract, Lock: pack.Digest(v.Pack.Lock())}, Reference: v.Reference, Documents: docs, Handoffs: v.Handoffs}
+	if v.Pack.Delivery() {
+		if len(v.Handoffs) != 0 {
+			return p, bundle.ErrInventory
+		}
+		for _, profile := range obs.Handoffs {
+			h.Handoffs = append(h.Handoffs, pack.Profile(profile))
+		}
+	}
 	if h.Handoffs == nil {
 		h.Handoffs = []pack.Profile{}
 	}
@@ -319,10 +370,30 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	if _, e = pack.ParseHandoff(raw, ids); e != nil {
 		return p, e
 	}
-	add("bundle.json", raw)
+	handoff := add("bundle.json", raw)
+	tracks := json.RawMessage("[]")
+	if len(obs.Tracks) > 0 {
+		if disk.PrepareTracks == nil {
+			return p, bundle.ErrInventory
+		}
+		var parts map[string]bundle.Source
+		tracks, parts, e = disk.PrepareTracks(ctx, p.ID, obs.Tracks, call.Root.Read)
+		if e != nil {
+			return p, e
+		}
+		maps.Copy(sources, parts)
+	}
+	if v.Pack.Delivery() {
+		traced.Delivery = traced.DeliveryDigest(handoff.SHA, tracks)
+	}
 	i := r.Attempt.Intent
-	if i.Engine == "nextflow" {
+	if i.Engine == "nextflow" || v.Pack.Tables() {
 		traced.Evidence = obs.Proofs
+		if v.Pack.Tables() {
+			if _, script, ok := v.Pack.Hook("qc"); ok {
+				traced.QCResult = traced.HookResult(pack.Digest(script), docs["qc.json"].SHA)
+			}
+		}
 		raw, e = json.Marshal(traced)
 	} else {
 		execution := map[string]any{"schema_version": 1, "run_id": p.Run, "attempt_id": p.Attempt, "generation": p.ID, "result_contract_sha256": lock.Dictionary, "execution": map[string]any{"engine_kind": i.Engine, "engine_version": i.Version, "engine_session_id": r.Attempt.ResumeSession, "executor_mode": i.Mode, "engine_executor": "local", "site_id": i.Endpoint, "site_profile_sha256": i.Profile, "isolation_level": r.Attempt.Isolation, "cleanup_scope": "local_controller", "cleanup_state": r.Attempt.Cleanup, "jobs_inventory_complete": true, "external_jobs": []any{}, "cache": map[string]any{"envelope_sha256": i.Envelope, "resumed_from_attempt_id": i.Parent}}}
@@ -335,7 +406,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		return p, e
 	}
 	add("lock.json", raw)
-	return disk.freeze(p, sources, json.RawMessage("[]"), obs.Artifacts)
+	return disk.freeze(p, sources, tracks, obs.Artifacts)
 }
 
 // This is the only conversion from private task facts to portable evidence.
@@ -349,6 +420,24 @@ func traceLock(generation string, ast *pack.AST, a Attempt, site runner.Site, so
 	e.Isolation, e.Scope, e.Cleanup, e.Complete, e.Jobs = a.Isolation, "local_controller", a.Cleanup, a.Drained, []string{}
 	e.Cache.Envelope, e.Cache.Parent, e.Cache.Trace, e.Cache.Keys = i.Envelope, i.Parent, report.ParentSHA, []string{}
 	l.Trace.SHA, l.Trace.Index, l.Trace.Runtime = report.SHA, report.Index, site.Runtime
+	if ast.Tables() {
+		l.Version = 3
+		if ast.Delivery() {
+			l.Version = 4
+		}
+		l.Validator, _ = json.Marshal(site.TableValidator.SHA256)
+		if i.Engine == "custom" {
+			e.Session = ""
+			return l
+		}
+	}
+	if src := report.Source; src.Commit != "" {
+		l.Version = 5
+		e.Source = &bundle.SourceIdentity{Commit: src.Commit, Entry: src.EntrySHA256}
+	}
+	if ast.HasProcessInventory() {
+		l.Version = 6
+	}
 	for _, name := range slices.Sorted(maps.Keys(site.TaskImages)) {
 		l.Trace.Images = append(l.Trace.Images, bundle.ProcessImage{Process: name, Image: site.TaskImages[name].SHA256})
 	}
@@ -369,6 +458,7 @@ func traceLock(generation string, ast *pack.AST, a Attempt, site runner.Site, so
 	}
 	for _, row := range report.Tasks {
 		t, _ := project(row)
+		t.Source = l.TaskSource(t)
 		l.Trace.Tasks = append(l.Trace.Tasks, t)
 	}
 	for _, old := range report.Reused {

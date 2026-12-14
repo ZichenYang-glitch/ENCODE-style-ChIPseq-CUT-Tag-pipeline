@@ -1,25 +1,83 @@
 import type { FieldErrorProps, FieldTemplateProps, ObjectFieldTemplateProps, WidgetProps } from '@rjsf/utils';
+import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
+import type { InvalidInput } from '../../contracts/draft';
+import { isExactJsonNumber } from '../../contracts/jsonSafety';
+import { badNumberText, guardNumberInput } from './numberInput';
+
+export const DraftInputContext = createContext<{
+  invalidInputs: ReadonlyMap<string, InvalidInput>;
+  setInvalidInput: (id: string, input?: InvalidInput) => void;
+}>({ invalidInputs: new Map(), setInvalidInput: () => undefined });
 
 function TextWidget({ id, value, required, disabled, readonly, autofocus, onChange, onBlur, onFocus, schema }: WidgetProps) {
   const numeric = schema.type === 'number' || schema.type === 'integer';
+  const { invalidInputs, setInvalidInput } = useContext(DraftInputContext);
+  const invalid = invalidInputs.get(id);
+  const control = useRef<HTMLInputElement>(null);
+  const caret = useRef<number | null>(null);
+  const [editingText, setEditingText] = useState(() => invalid?.editor ? invalid.text : undefined);
+  const textMode = editingText !== undefined || invalid?.editor === 'text';
+  const integer = schema.type === 'integer';
+  const message = integer
+    ? 'Enter a whole number within the safe integer range.'
+    : 'Enter a complete number that can be saved without rounding.';
+
+  function editNumber(text: string, editor?: InvalidInput['editor']) {
+    // Keep the caret and intermediate spellings (e.g. "0.") while correcting
+    // a rejected insertion. Return to the native number control on blur.
+    if (editor === 'text') setEditingText(text);
+    const number = text === '' ? undefined : Number(text);
+    if (editor === 'badInput' || (number !== undefined &&
+        (!isExactJsonNumber(text, number) || (integer && !Number.isInteger(number))))) {
+      setInvalidInput(id, { text, message, editor });
+      return;
+    }
+    setInvalidInput(id);
+    onChange(number);
+  }
+
+  useLayoutEffect(() => {
+    if (!numeric || !control.current) return;
+    if (caret.current !== null && textMode) {
+      control.current.setSelectionRange(caret.current, caret.current);
+      caret.current = null;
+    }
+    return guardNumberInput(control.current, (text, position) => {
+      caret.current = position;
+      editNumber(text, 'text');
+    });
+  });
+
   return (
-    <input
-      id={id}
-      className={numeric ? 'input font-mono tnum' : 'input'}
-      type={numeric ? 'number' : 'text'}
-      step={schema.type === 'integer' ? 1 : 'any'}
-      value={value ?? ''}
-      required={required}
-      disabled={disabled}
-      readOnly={readonly}
-      autoFocus={autofocus}
-      onChange={(event) => {
-        const text = event.target.value;
-        onChange(text === '' ? undefined : numeric ? Number(text) : text);
-      }}
-      onBlur={(event) => onBlur(id, event.target.value)}
-      onFocus={(event) => onFocus(id, event.target.value)}
-    />
+    <>
+      <input
+        ref={control}
+        id={id}
+        className={numeric ? 'input font-mono tnum' : 'input'}
+        type={numeric && !textMode ? 'number' : 'text'}
+        inputMode={numeric ? 'decimal' : undefined}
+        step={schema.type === 'integer' ? 1 : 'any'}
+        value={invalid?.editor === 'badInput' && !textMode ? '' : invalid?.text ?? editingText ?? value ?? ''}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={invalid ? `${id}__number` : undefined}
+        required={required}
+        disabled={disabled}
+        readOnly={readonly}
+        autoFocus={autofocus}
+        onChange={numeric ? undefined : (event) => onChange(event.target.value || undefined)}
+        onInput={numeric ? ({ currentTarget: input }) => {
+          // Both incomplete exponents and intentional clears expose value="".
+          if (input.validity.badInput) editNumber(badNumberText(input), 'badInput');
+          else editNumber(input.value, textMode ? 'text' : undefined);
+        } : undefined}
+        onBlur={(event) => {
+          setEditingText(undefined);
+          onBlur(id, event.target.value);
+        }}
+        onFocus={(event) => onFocus(id, event.target.value)}
+      />
+      {invalid && <p id={`${id}__number`} role="alert" className="mt-1 text-xs text-status-failed">{invalid.message}</p>}
+    </>
   );
 }
 
@@ -66,7 +124,7 @@ function CheckboxWidget({ id, value, required, disabled, onChange, onBlur, onFoc
   return (
     <input
       id={id}
-      className="size-4 shrink-0 accent-accent"
+      role="switch"
       type="checkbox"
       checked={Boolean(value)}
       required={required}

@@ -24,7 +24,15 @@ type Scope struct {
 	ID   string `json:"id,omitempty"`
 }
 
+type RoleMapping struct {
+	Inventory  json.RawMessage `json:"inventory_id,omitempty"`
+	OutputType json.RawMessage `json:"manifest_output_type,omitempty"`
+	Class      json.RawMessage `json:"artifact_role,omitempty"`
+}
+
 type Artifact struct {
+	RoleMapping
+	Details json.RawMessage `json:"details,omitempty"`
 	PruneTarget
 	Scope    Scope  `json:"scope"`
 	Profile  string `json:"format_profile"`
@@ -103,9 +111,12 @@ func (d dictionary) legacyRecords(docs map[string][]byte) bool {
 }
 
 type column struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
-	Unit string `json:"unit"`
+	Quantity    planField[string] `json:"quantity,omitempty"`
+	Numerator   planField[string] `json:"numerator,omitempty"`
+	Denominator planField[string] `json:"denominator,omitempty"`
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Unit        string            `json:"unit"`
 }
 
 type format struct {
@@ -131,18 +142,34 @@ func (f *planField[T]) UnmarshalJSONFrom(in *jsontext.Decoder) error {
 	return jsonv2.UnmarshalDecode(in, &f.value)
 }
 
+type SourceIdentity struct {
+	Commit string `json:"commit"`
+	Entry  string `json:"entry_sha256"`
+}
+
+var commitID = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
+
 type dictionary struct {
-	Version string              `json:"schema_version"`
-	Anchors planField[[]string] `json:"required_anchors,omitempty"`
-	Roles   map[string]struct {
-		Scope       string             `json:"scope"`
-		Cardinality string             `json:"cardinality"`
-		Profile     string             `json:"format_profile"`
-		Process     planField[string]  `json:"process,omitempty"`
-		Glob        planField[string]  `json:"glob,omitempty"`
-		When        planField[scalars] `json:"when_config,omitempty"`
-		Witness     planField[string]  `json:"owner_evidence_role,omitempty"`
-		Class       json.RawMessage    `json:"artifact_role"`
+	Processes  planField[map[string]string] `json:"processes,omitempty"`
+	Source     planField[*SourceIdentity]   `json:"source,omitempty"`
+	digest     string
+	profiles   []profileRule
+	trackRules []trackRule
+	Validation planField[*validation] `json:"validation,omitempty"`
+	Version    string                 `json:"schema_version"`
+	Anchors    planField[[]string]    `json:"required_anchors,omitempty"`
+	Roles      map[string]struct {
+		Scope       string                 `json:"scope"`
+		Cardinality string                 `json:"cardinality"`
+		Profile     string                 `json:"format_profile"`
+		Process     planField[string]      `json:"process,omitempty"`
+		Glob        planField[string]      `json:"glob,omitempty"`
+		When        planField[scalars]     `json:"when_config,omitempty"`
+		Matrix      planField[*matrixRule] `json:"matrix,omitempty"`
+		Mapping     planField[string]      `json:"tx2gene_role,omitempty"`
+		Witness     planField[string]      `json:"owner_evidence_role,omitempty"`
+		ReadGroups  planField[*readGroups] `json:"read_groups,omitempty"`
+		RoleMapping
 	} `json:"roles"`
 	Formats map[string]format `json:"formats"`
 	Metrics map[string]struct {
@@ -162,22 +189,51 @@ type dictionary struct {
 
 var processName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$`)
 
+// Even unused names become string values in trace.images, where the metadata
+// path guard rejects file URIs. Preserve the exact case of all accepted names.
+func validProcessName(name string) bool {
+	return len(name) <= 192 && processName.MatchString(name) && !strings.HasPrefix(strings.ToLower(name), "file:")
+}
+
 func (d *dictionary) decode(raw []byte) bool {
-	if !decodeDocument(raw, d) {
+	if !decodeDocument(raw, d) || !d.validTables() || !d.validDelivery() {
 		return false
+	}
+	if d.Processes.present != (d.Version == "1.8") || !d.Processes.present && d.Source.present != (d.Version == "1.7") {
+		return false
+	}
+	if s := d.Source.value; d.Source.present && (s == nil || !commitID.MatchString(s.Commit) || !sha256Hex.MatchString(s.Entry)) {
+		return false
+	}
+	if d.tables() {
+		sum := sha256.Sum256(raw)
+		d.digest = hex.EncodeToString(sum[:])
 	}
 	if !d.named() && (d.Version != "1.0" && d.Version != "1.1" || d.Anchors.present) {
 		return false
 	}
+	outputs := map[string]bool{}
 	for _, r := range d.Roles {
-		if (d.Version == "1.4") != r.Process.present || r.Process.present && (len(r.Process.value) > 192 || !processName.MatchString(r.Process.value)) {
+		if d.traced() != r.Process.present || r.Process.present && !validProcessName(r.Process.value) {
 			return false
+		}
+		if d.Processes.present {
+			outputs[r.Process.value] = true
 		}
 		if !d.named() && (r.Glob.present || r.Witness.present) || !d.selects() && r.When.present {
 			return false
 		}
 	}
-	return true
+	if d.Processes.present && (len(outputs) == 0 || len(d.Processes.value) > 4096) {
+		return false
+	}
+	for name, mode := range d.Processes.value {
+		if !validProcessName(name) || mode != "output" && mode != "auxiliary" || (mode == "output") != outputs[name] {
+			return false
+		}
+		delete(outputs, name)
+	}
+	return len(outputs) == 0
 }
 
 func emptyList(raw json.RawMessage) bool {
@@ -189,6 +245,11 @@ var decimal = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,25})(\.[0-9]{0,11}[1-9])?$`
 var artifactID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
 var ErrInventory = errors.New("invalid artifact inventory")
 var errEvidence = errors.New("invalid result evidence")
+
+// Both TSV measurements and normalized report cells use canonical decimals.
+func inUnitInterval(value string) bool {
+	return value == "0" || value == "1" || strings.HasPrefix(value, "0.")
+}
 
 // The TSV dialect has no quoting, hidden CR trimming or implicit blank lines.
 func (f format) row(header, line string) (map[string]string, error) {
@@ -220,11 +281,8 @@ func decodeDocument(b []byte, dst any) bool {
 
 // Measure derives the public QC records from the attempt-private view.
 func Measure(root *safefs.Root, raw []byte, artifacts []Artifact, plan OutputPlan) ([]Measurement, error) {
-	var d dictionary
-	if !d.decode(raw) {
-		return nil, errEvidence
-	}
-	return d.measure(root, "", artifacts, plan, nil)
+	out, err := Analyze(root, raw, artifacts, plan)
+	return out.Metrics, err
 }
 
 type source struct{ role, owner string }
@@ -299,8 +357,8 @@ func (f format) table(root *safefs.Root, name string, a Artifact, b binding, tok
 	return nil
 }
 
-func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, pruned map[string]bool) ([]Measurement, error) {
-	if d.Version != "1.1" && !d.named() || d.Metrics == nil || len(artifacts) == 0 || !emptyList(d.Tracks) || !emptyList(d.Handoffs) {
+func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, pruned map[string]bool, checks *Analysis) ([]Measurement, error) {
+	if d.Version != "1.1" && !d.named() || d.Metrics == nil || len(artifacts) == 0 || !d.delivery() && (!emptyList(d.Tracks) || !emptyList(d.Handoffs)) {
 		return nil, errEvidence
 	}
 	var selected []Member
@@ -320,8 +378,13 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		owners[kind] = slices.Sorted(maps.Values(ids))
 	}
 	bindings := map[string]binding{}
+	metricBudget := 65536
 	for _, m := range d.Metrics {
 		r := d.Roles[m.Role]
+		metricBudget -= len(owners[m.Scope])
+		if d.tables() && metricBudget < 0 {
+			return nil, errEvidence
+		}
 		if d.named() && (r.Cardinality != "one" || r.When.present || strings.Contains(r.Glob.value, "*")) {
 			return nil, errEvidence
 		}
@@ -368,6 +431,12 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		if f.Reader == "bytes" && d.named() && f.Media == "application/octet-stream" && f.Columns != nil && len(f.Columns) == 0 {
 			continue
 		}
+		if d.tables() && f.Reader != "tsv" && f.Reader != "bytes" {
+			if pruned[a.ID] {
+				return nil, errEvidence
+			}
+			continue
+		}
 		if f.Reader != "tsv" {
 			return nil, ErrInventory
 		}
@@ -386,8 +455,13 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 			return nil, err
 		}
 	}
+	if d.tables() {
+		if err := checks.readTables(d, root, dir, artifacts, plan, rows, bindings); err != nil {
+			return nil, err
+		}
+	}
 	for role, r := range d.Roles {
-		if !d.named() && len(owners[r.Scope]) == 0 || string(r.Class) != "null" || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) {
+		if !d.named() && len(owners[r.Scope]) == 0 || !d.delivery() && string(r.Class) != "null" || !slices.Contains([]string{"one", "optional", "many"}, r.Cardinality) {
 			return nil, errEvidence
 		}
 		for _, id := range owners[r.Scope] {
@@ -395,7 +469,7 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 				return nil, ErrInventory
 			}
 		}
-		if r.Witness.present {
+		if r.Witness.present && d.Formats[r.Profile].Reader != "multiqc" {
 			w := d.Roles[r.Witness.value]
 			if r.Scope != "run" || w.Scope == "run" || w.Scope != bindings[role].scope || r.Profile != w.Profile || w.Cardinality != "one" || w.When.present || strings.Contains(w.Glob.value, "*") {
 				return nil, errEvidence
@@ -414,9 +488,11 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		r := d.Roles[m.Role]
 		f := d.Formats[r.Profile]
 		col := slices.IndexFunc(f.Columns, func(c column) bool { return c.Name == m.Column })
-		if col < 0 || f.Columns[col].Type == "string" || f.Columns[col].Unit != m.Unit || m.Selector == "" || m.Denominator != nil ||
-			!identifier.MatchString(key) || !identifier.MatchString(m.Quantity) || f.Reader != "tsv" ||
-			!slices.Contains([]string{"required", "missing", "not_applicable"}, m.Policy) || !slices.Contains([]string{"count", "fraction", "ratio", "score"}, m.Unit) {
+		allowedUnit := slices.Contains([]string{"count", "fraction", "ratio", "score"}, m.Unit) || f.Reader == "multiqc" && m.Unit == "estimated_count"
+		if !allowedUnit || col < 0 || f.Columns[col].Type == "string" || m.Selector == "" ||
+			(f.Reader != "multiqc" && (f.Columns[col].Unit != m.Unit || m.Denominator != nil)) ||
+			!identifier.MatchString(key) || !identifier.MatchString(m.Quantity) || f.Reader != "tsv" && f.Reader != "multiqc" ||
+			!slices.Contains([]string{"required", "missing", "not_applicable"}, m.Policy) {
 			return nil, errEvidence
 		}
 		for _, id := range owners[m.Scope] {
@@ -430,7 +506,7 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 			}
 			row := rows[k].values
 			item := Measurement{Key: key, Scope: Scope{m.Scope, id}, Quantity: m.Quantity, Unit: m.Unit, Value: row[m.Column], Sources: []string{}}
-			if row != nil {
+			if row != nil || f.Reader == "multiqc" {
 				item.Sources = append(item.Sources, ids[src])
 			}
 			v := item.Value
@@ -439,9 +515,17 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 					return nil, errors.New("required measurement missing")
 				}
 				item.Status, item.Reason = m.Policy, "NOT_MEASURED"
+				if f.Reader == "multiqc" {
+					if m.Policy == "not_applicable" {
+						item.Reason = "NOT_APPLICABLE"
+					}
+					if m.Denominator != nil && rows[source{r.Witness.value, id}].values[*m.Denominator] == "0" {
+						item.Reason = "ZERO_DENOMINATOR"
+					}
+				}
 			} else {
 				if m.Unit == "count" && strings.ContainsAny(v, ".-") ||
-					m.Unit == "fraction" && v != "0" && v != "1" && !strings.HasPrefix(v, "0.") {
+					m.Unit == "fraction" && !inUnitInterval(v) {
 					return nil, errEvidence
 				}
 				item.Status, item.Flag = "measured", "unclassified"

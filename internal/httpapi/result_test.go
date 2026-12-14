@@ -61,3 +61,68 @@ func TestArtifactPages(t *testing.T) {
 		}
 	}
 }
+
+func TestQCRejectsAmbiguousSource(t *testing.T) {
+	for _, status := range []string{"measured", "missing", "not_applicable"} {
+		m := object{"metric_key": "count", "status": status, "source_artifact_ids": []any{"first", "second"}}
+		if _, err := projectQC(pack.BundleHandoff{}, object{}, object{"metrics": []any{m}}, object{}, object{}); err == nil {
+			t.Fatal(status)
+		}
+	}
+}
+
+func TestCrossMatrixReady(t *testing.T) {
+	meta := pack.BundleHandoff{Handoffs: []pack.Profile{{Status: "ready"}}}
+	samples := object{"samples": []any{object{"sample_id": "A"}, object{"sample_id": "B"}}}
+	counts := object{
+		"artifact_id": "counts", "role": "counts",
+		"published": []any{"B", "A"}, "excluded_trim": []any{}, "excluded_mapping": []any{}, "unknown": []any{},
+	}
+	tpm := object{
+		"artifact_id": "tpm", "role": "tpm",
+		"published": []any{"A"}, "excluded_trim": []any{},
+		"excluded_mapping": []any{object{"sample_id": "B", "evidence_ids": []any{"summary", "stats.B", "mapped"}}},
+		"unknown":          []any{},
+	}
+	catalog := object{
+		"matrix_membership": []any{counts, tpm},
+		"artifacts": []any{
+			object{"id": "counts", "details": object{"sample_columns": []any{
+				object{"column": "B", "sample_id": "B"}, object{"column": "A", "sample_id": "A"},
+			}}},
+			object{"id": "tpm", "details": object{"sample_columns": []any{
+				object{"column": "A", "sample_id": "A"},
+			}}},
+		},
+	}
+	qc := object{"metrics": []any{object{"sample_id": "B", "metric_key": "trim", "status": "measured", "value": "10001"}}}
+	out, err := projectQC(meta, samples, qc, catalog, object{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out["ready_handoff"].(bool) || out["metrics"].([]object)[0]["membership"] != "unknown" {
+		t.Fatal(out)
+	}
+	for _, mode := range []string{"unknown", "missing", "duplicate", "blocked"} {
+		t.Run(mode, func(t *testing.T) {
+			meta := pack.BundleHandoff{Handoffs: []pack.Profile{{Status: "ready"}}}
+			tpm["unknown"], tpm["excluded_trim"] = []any{}, []any{}
+			excluded := []any{object{"sample_id": "B", "evidence_ids": []any{"summary", "stats.B", "mapped"}}}
+			tpm["excluded_mapping"] = excluded
+			switch mode {
+			case "unknown":
+				tpm["excluded_mapping"], tpm["unknown"] = []any{}, []any{"B"}
+			case "missing":
+				tpm["excluded_mapping"] = []any{}
+			case "duplicate":
+				tpm["excluded_trim"] = []any{"B"}
+			case "blocked":
+				meta.Handoffs[0].Status = "blocked"
+			}
+			v, err := projectQC(meta, samples, qc, catalog, object{})
+			if err != nil || v["ready_handoff"] != false {
+				t.Fatal(v, err)
+			}
+		})
+	}
+}

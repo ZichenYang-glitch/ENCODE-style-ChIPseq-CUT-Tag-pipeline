@@ -5,6 +5,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ApiError } from '../../../api/fetcher';
 import { SampleTable } from '../samples/SampleTable';
 import { TestProviders } from '../../../test/test-utils';
+import { changedSettings, localDraftCopy } from './draftFeedback';
 import { useIntakeWorkbench } from './useIntakeWorkbench';
 
 const api = vi.hoisted(() => ({
@@ -68,6 +69,47 @@ const baseDraft = {
 function wrapper({ children }: { children: ReactNode }) {
   return <TestProviders>{children}</TestProviders>;
 }
+
+describe('unsaved number recovery', () => {
+  const saved = { ...baseDraft, config: { score_min: 42, threshold: 7.25 }, options: { levels: [3, 4] } };
+  const local = {
+    config: { score: 5, score_min: 900719925474099, new_field: 1 },
+    options: { levels: [9, 5] }, rows: baseDraft.sample_rows, pairing_confirmation: null,
+  };
+  const invalid = new Map([
+    ['root_score_min', { text: '9007199254740993', message: 'Unsafe integer' }],
+    ['root_threshold', { text: 'NaN', message: 'Invalid' }],
+    ['root_new_field', { text: '1e−2', message: 'Invalid' }],
+    ['options_levels_1', { text: '5,6', message: 'Invalid' }],
+  ]);
+
+  it('backs up raw text and saved fields without losing independent edits', () => {
+    expect(localDraftCopy(saved, local, invalid)).toEqual({
+      identity: saved,
+      workbench: { ...local, config: { score: 5, score_min: 42, threshold: 7.25 }, options: { levels: [9, 4] } },
+      invalid_inputs: { root_score_min: '9007199254740993', root_threshold: 'NaN', root_new_field: '1e−2', options_levels_1: '5,6' },
+    });
+    expect(localDraftCopy(saved, local, new Map())).toEqual({ identity: saved, workbench: local });
+    expect(local.config.score_min).toBe(900719925474099);
+  });
+
+  it('marks only the affected settings and keeps the YAML document intact', () => {
+    const schema = { type: 'object' as const, properties: { threshold: { type: 'number' as const } } };
+    const changes = changedSettings('config', schema, local.config, invalid);
+    expect(changes.map(x => [x.path, x.value])).toEqual([
+      ['config.score', '5'], ['config.score_min', 'Invalid input (not saved)'],
+      ['config.new_field', 'Invalid input (not saved)'], ['config.threshold', 'Invalid input (not saved)'],
+    ]);
+    const text = 'score: 5\nscore_min: 9007199254740993\n';
+    const yaml = new Map([['yaml', { text, message: 'Unsafe integer' }]]);
+    expect(localDraftCopy(saved, local, yaml)).toEqual({
+      identity: saved, workbench: { ...local, config: saved.config }, invalid_inputs: { yaml: text },
+    });
+    expect(changedSettings('config', schema, local.config, yaml)).toEqual([
+      { path: 'config', label: 'YAML', value: 'Invalid input (not saved)' },
+    ]);
+  });
+});
 
 describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
   beforeEach(() => {
@@ -148,6 +190,91 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     expect(result.current.saveState).toBe('saved');
   });
 
+  it('refuses an unmatched contract and protects the local copy if a conflict reload fails', async () => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValueOnce({ ...baseDraft, contract_sha256: 'b'.repeat(64) })
+      .mockResolvedValueOnce(baseDraft).mockRejectedValueOnce(new Error('Offline'));
+    const initial = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(initial.result.current.loadError).toMatch(/do not match/));
+    expect(initial.result.current.ready).toBe(false);
+    initial.unmount();
+
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    api.putIntakeDraft.mockResolvedValueOnce({ ...baseDraft, revision: 3, workflow_id: 'pack-2' });
+    act(() => result.current.updateConfig({ threads: 32 }));
+    await act(async () => { await expect(result.current.saveNow()).rejects.toBeInstanceOf(ApiError); });
+    expect(result.current.saveState).toBe('conflict');
+    await act(async () => { await result.current.loadServerDraft(); });
+    expect(result.current.saveState).toBe('conflict');
+    expect(result.current.state.config).toEqual({ threads: 32 });
+    expect(result.current.draft?.workflow_id).toBe('pack-1');
+    expect(result.current.issues[0].code).toBe('RELOAD_FAILED');
+  });
+
+  it('rejects dirty and detached Agent grants before they can write or validate the wrong revision', async () => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValue(baseDraft);
+    const { result, unmount } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const grant = result.current;
+    const patch = {
+      schema_version: 'intake-patch-v1' as const, proposal_id: 'patch', agent_id: 'local',
+      draft_id: baseDraft.draft_id, contract_sha256: baseDraft.contract_sha256, base_revision: baseDraft.revision,
+      commands: [{ type: 'set_cell' as const, row_id: 'row-1', column: 'sample', value: 'S2' }],
+    };
+    act(() => result.current.updateConfig({ threads: 32 }));
+    await expect(grant.applyAgentPatch(patch)).rejects.toThrow(/Save the current draft/);
+    await grant.validate('issue_snapshot');
+    unmount();
+    await expect(grant.applyAgentPatch(patch)).rejects.toThrow(/closed/);
+    await expect(grant.saveNow()).rejects.toThrow(/closed/);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    expect(api.validateWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('checks the merged records against the workflow before any patch PUT', async () => {
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schemaResponse,
+      sample_schema: {
+        ...schemaResponse.sample_schema, minItems: 1,
+        items: {
+          ...schemaResponse.sample_schema.items,
+          properties: {
+            ...schemaResponse.sample_schema.items.properties,
+            score: { type: 'integer', minimum: 0 },
+          },
+          if: { properties: { sample: { const: 'S2' } } },
+          then: { required: ['score'] },
+        },
+      },
+    });
+    api.getIntakeDraft.mockResolvedValue(baseDraft);
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const rename = { type: 'set_cell' as const, row_id: 'row-1', column: 'sample', value: 'S2' };
+    const score = { ...rename, column: 'score', value: '-1' };
+    const patch = {
+      schema_version: 'intake-patch-v1' as const, proposal_id: 'conditional', agent_id: 'offline-agent',
+      draft_id: baseDraft.draft_id, base_revision: baseDraft.revision, contract_sha256: baseDraft.contract_sha256,
+    };
+    const apply = result.current.applyAgentPatch;
+    await expect(apply({ ...patch, commands: [rename] })).rejects.toThrow(/required property 'score'/);
+    await expect(apply({ ...patch, commands: [rename, score] })).rejects.toThrow(/score must be >= 0/);
+    await expect(apply({ ...patch, commands: [{ type: 'remove_rows', row_ids: ['row-1'] }] }))
+      .rejects.toThrow(/fewer than 1 items/);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    expect(result.current.state.rows).toEqual(baseDraft.sample_rows);
+    expect(result.current.saveState).toBe('saved');
+
+    const fixed = { ...patch, commands: [rename, { ...score, value: '0' }] };
+    api.putIntakeDraft.mockResolvedValueOnce({ ...baseDraft, revision: 3,
+      sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2', score: '0' } }] });
+    await act(async () => { await result.current.applyAgentPatch(fixed); });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledWith('pack-1', fixed);
+  });
+
   it('preserves concurrent manual edits made while an approved patch PUT is in-flight', async () => {
     api.getWorkflowSchema.mockResolvedValue(schemaResponse);
     api.getIntakeDraft.mockResolvedValue(baseDraft);
@@ -201,6 +328,91 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
       config: { threads: 16 },
       sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2' } }],
     }));
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  it('blocks queued and manual saves while any editor has invalid text, even after a late success', async () => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValue(baseDraft);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    api.putIntakeDraft.mockImplementationOnce(async () => {
+      await gate;
+      return { ...baseDraft, revision: 3, config: { threads: 17 } };
+    }).mockResolvedValueOnce({ ...baseDraft, revision: 4, config: { threads: 42 } });
+
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.updateConfig({ threads: 17 }));
+    const save = result.current.saveNow;
+    let first!: Promise<unknown>;
+    await act(async () => { first = save(); });
+    expect(result.current.saveState).toBe('saving');
+    const queued = save();
+    act(() => {
+      result.current.updateConfig({ threads: 900719925474099 });
+      result.current.setInvalidInput('yaml', { text: 'threads: 9007199254740993', message: 'Unsafe' });
+      result.current.setInvalidInput('options_scale', { text: '1e-400', message: 'Unsafe' });
+    });
+    await act(async () => {
+      release();
+      await first;
+      await expect(queued).rejects.toThrow(/Correct/);
+    });
+    expect(result.current.draft?.revision).toBe(3);
+    expect(result.current.saveState).toBe('invalid');
+    expect(result.current.invalidInputs.get('yaml')?.text).toBe('threads: 9007199254740993');
+    act(() => {
+      result.current.setInvalidInput('yaml');
+      result.current.updateConfig({ threads: 42 });
+    });
+    await act(async () => {
+      await expect(save()).rejects.toThrow(/Correct/);
+      await result.current.validate('issue_snapshot');
+    });
+    expect(api.validateWorkflow).not.toHaveBeenCalled();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    act(() => result.current.setInvalidInput('options_scale'));
+    await act(async () => { await save(); });
+    expect(api.putIntakeDraft).toHaveBeenNthCalledWith(2, 'pack-1', expect.objectContaining({
+      base_revision: 3, config: { threads: 42 },
+    }));
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  it('rejects unsafe config and options even when a caller bypasses the input widgets', async () => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValue(baseDraft);
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    for (const change of [{ config: { threads: 2 ** 53 } }, { options: { nested: [Infinity] } }]) {
+      await act(async () => {
+        await expect(result.current.saveNow({ ...result.current.state, ...change })).rejects.toThrow(/Correct/);
+      });
+      expect(result.current.saveState).toBe('invalid');
+    }
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps conflict priority over invalid text and resets both only on explicit server reload', async () => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValueOnce(baseDraft).mockResolvedValueOnce({ ...baseDraft, revision: 3 });
+    let reject!: (error: Error) => void;
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    let first!: Promise<unknown>;
+    await act(async () => { first = result.current.saveNow(); });
+    act(() => result.current.setInvalidInput('root_threads', { text: '1e-400', message: 'Unsafe' }));
+    await act(async () => {
+      reject(new ApiError(409, 'REVISION_CONFLICT', 'Changed'));
+      await expect(first).rejects.toBeInstanceOf(ApiError);
+    });
+    expect(result.current.saveState).toBe('conflict');
+    await expect(result.current.saveNow()).rejects.toBeInstanceOf(ApiError);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    await act(async () => { await result.current.loadServerDraft(); });
+    expect(result.current.invalidInputs.size).toBe(0);
     expect(result.current.saveState).toBe('saved');
   });
 

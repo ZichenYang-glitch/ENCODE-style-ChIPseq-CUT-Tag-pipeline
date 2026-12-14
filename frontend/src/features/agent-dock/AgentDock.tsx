@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AGUIEvent, RunAgentInput } from '@ag-ui/core';
-import { Send, ShieldCheck, Square, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ShieldCheck, Sparkles, Square, X } from 'lucide-react';
 import type { AgentSlotDescriptor } from '../../api/generated/models';
 import type { AgentContextGrant } from '../../app/agent-context';
 import { isPlainObject } from '../../contracts/jsonSafety';
 import { Button } from '../../components/ui/button';
-import { StatusPill } from '../../components/scientific/StatusPill';
+import { Dialog, DialogContent, DialogTitle } from '../../components/ui/dialog';
 import { runAguiStream } from './aguiStreamClient';
 import { DraftPatchCard } from './DraftPatchCard';
 
@@ -26,6 +26,9 @@ function guide(value: unknown): Guide | null {
 export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotDescriptor[]; grant: AgentContextGrant | null; onClose: () => void }) {
   const [slotId, setSlotId] = useState(slots[0]?.slot_id ?? '');
   const [prompt, setPrompt] = useState('');
+  const [question, setQuestion] = useState('');
+  const [showContext, setShowContext] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [text, setText] = useState('');
   const [patch, setPatch] = useState<unknown>(null);
   const [diagnosisCard, setDiagnosisCard] = useState<Diagnosis | null>(null);
@@ -35,33 +38,47 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
   const abort = useRef<AbortController | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dockRef = useRef<HTMLElement>(null);
-  const [width, setWidth] = useState(396);
+  const [width, setWidth] = useState(384);
   const slot = slots.find((item) => item.slot_id === slotId) ?? slots[0];
 
+  // Desktop is a resizable pane. Smaller windows get a modal sheet.
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dock = dockRef.current;
-    closeRef.current?.focus();
-    const trap = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || !dock) return;
-      const selector = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
-      const focusable = Array.from(dock.querySelectorAll<HTMLElement>(selector));
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    if (!dock || inspecting) return;
+    const small = window.matchMedia('(max-width: 1119px)');
+    const background = Array.from(document.querySelectorAll<HTMLElement>('.work-rail, .work-header, .work-body > main'));
+    const sync = () => {
+      background.forEach(node => { node.inert = small.matches; });
+      dock.setAttribute('aria-modal', String(small.matches));
+      if (small.matches && !dock.contains(document.activeElement)) closeRef.current?.focus();
     };
-    dock?.addEventListener('keydown', trap);
-    return () => { dock?.removeEventListener('keydown', trap); previous?.focus(); };
-  }, []);
+    sync();
+    small.addEventListener('change', sync);
+    closeRef.current?.focus({ preventScroll: true });
+    return () => {
+      small.removeEventListener('change', sync);
+      background.forEach(node => { node.inert = false; });
+      previous?.focus({ preventScroll: true });
+    };
+  }, [inspecting]);
   useEffect(() => () => abort.current?.abort(), []);
 
   const onEvent = (event: AGUIEvent) => {
     const value = event as unknown as Record<string, unknown>;
+    if (event.type === 'RUN_ERROR') throw new Error('The agent could not complete this request.');
     if (event.type === 'TEXT_MESSAGE_CONTENT' && typeof value.delta === 'string') setText((current) => current + value.delta);
     if (event.type === 'CUSTOM' && value.name === 'helixweave.intake_patch') setPatch(value.value);
-    if (event.type === 'CUSTOM' && value.name === 'helixweave.failure_diagnosis') setDiagnosisCard(diagnosis(value.value));
-    if (event.type === 'CUSTOM' && value.name === 'helixweave.bundle_handoff_guide') setGuideCard(guide(value.value));
+    if (event.type === 'CUSTOM' && value.name === 'helixweave.failure_diagnosis') {
+      const card = diagnosis(value.value);
+      if (grant?.kind === 'evidence' && card && (!card.task_key || card.task_key === grant.task_key)) setDiagnosisCard(card);
+      else setError('Diagnosis does not match this task.');
+    }
+    if (event.type === 'CUSTOM' && value.name === 'helixweave.bundle_handoff_guide') {
+      const card = guide(value.value);
+      if (grant?.kind === 'bundle' && card && card.generation_id === grant.generation_id && card.manifest_sha256 === grant.manifest_sha256) setGuideCard(card);
+      else setError('Guide does not match this generation.');
+    }
     if (event.type === 'STATE_DELTA') {
       if (isPlainObject(value.delta) && 'intake_patch' in value.delta) setPatch(value.delta.intake_patch);
       else setError('STATE_DELTA stayed in the isolation pool and was not applied to live state.');
@@ -73,6 +90,8 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    setQuestion(prompt);
+    setPrompt('');
     setStatus('streaming');
     setError(null);
     setText('');
@@ -99,186 +118,171 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
       state: {},
     };
     try {
-      await runAguiStream({ slot, input, signal: controller.signal, onEvent });
-      setStatus('done');
+      await runAguiStream({ slot, input, signal: controller.signal, onEvent: event => {
+        if (!controller.signal.aborted) onEvent(event);
+      } });
+      if (!controller.signal.aborted) setStatus('done');
     } catch (cause) {
       if (!controller.signal.aborted) {
         setStatus('error');
         setError(cause instanceof Error ? cause.message : 'Agent stream failed; zero draft writes were made.');
-      } else setStatus('idle');
+      }
     }
   };
 
-  const resize = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const move = (next: PointerEvent) => setWidth(Math.max(320, Math.min(600, window.innerWidth - next.clientX)));
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up, { once: true });
-  };
-
   const grantSummary = grant?.kind === 'draft'
-    ? `draft · rev ${grant.revision} · ${grant.rows.length} rows`
+    ? `Draft · rev ${grant.revision}`
     : grant?.kind === 'evidence'
       ? `evidence · ${grant.attempt_id ?? 'no attempt'}`
       : grant?.kind === 'bundle'
         ? `bundle · ${grant.generation_id}`
         : 'No context granted';
 
+  // Let a reviewer check a cell behind a narrow sheet without discarding the patch.
+  if (inspecting) return (
+    <Button className="fixed right-4 bottom-4 z-20 shadow-lg" variant="primary" onClick={() => setInspecting(false)}>
+      <Sparkles aria-hidden size={16} /> Back to review
+    </Button>
+  );
+
+  const busy = status === 'streaming';
+  const placeholder = grant?.kind === 'draft' ? 'Ask about these inputs…' :
+    grant?.kind === 'bundle' ? 'Ask about these files…' : grant?.kind === 'evidence' ? 'Ask about this attempt…' : 'Ask the agent…';
   return (
     <aside
       ref={dockRef}
       role="dialog"
-      aria-modal="false"
       aria-label="AgentDock"
-      className="fixed bottom-0 right-0 top-14 z-30 flex flex-col border-l border-border-strong bg-surface text-ink shadow-xl xl:sticky xl:top-14 xl:h-[calc(100vh-3.5rem)] xl:shrink-0 xl:shadow-none"
-      style={{ width: `min(${width}px, 100vw)` }}
-      onKeyDown={(event) => { if (event.key === 'Escape') onClose(); }}
+      className="agent-pane"
+      style={{ width }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !showContext) onClose();
+        if (event.key === 'Tab' && event.currentTarget.getAttribute('aria-modal') === 'true' && !showContext) {
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            'button:enabled, textarea:enabled, select:enabled, summary, a[href]',
+          )).filter(element => element.getClientRects().length);
+          const first = controls[0], last = controls.at(-1);
+          if (event.shiftKey && first && last && document.activeElement === first) { event.preventDefault(); last.focus(); }
+          if (!event.shiftKey && first && last && document.activeElement === last) { event.preventDefault(); first.focus(); }
+        }
+      }}
     >
-      <div
-        role="separator"
-        aria-label="Resize AgentDock"
-        aria-orientation="vertical"
-        tabIndex={0}
-        className="absolute bottom-0 left-0 top-0 w-1.5 cursor-col-resize bg-transparent transition-colors hover:bg-accent/50 focus-visible:bg-focus-ring"
-        onPointerDown={resize}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowLeft') setWidth((value) => Math.min(600, value + 16));
-          if (event.key === 'ArrowRight') setWidth((value) => Math.max(320, value - 16));
+      <div role="separator" aria-label="Resize AgentDock" aria-orientation="vertical"
+        aria-valuemin={320} aria-valuemax={600} aria-valuenow={width} tabIndex={0}
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-accent/10 focus-visible:bg-focus-ring max-[1119px]:hidden"
+        onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) setWidth(Math.max(320, Math.min(600, window.innerWidth - event.clientX)));
+        }}
+        onKeyDown={event => {
+          if (event.key === 'ArrowLeft') setWidth(value => Math.min(600, value + 16));
+          if (event.key === 'ArrowRight') setWidth(value => Math.max(320, value - 16));
+          if (event.key === 'Home') setWidth(320);
+          if (event.key === 'End') setWidth(600);
         }}
       />
-
-      <header className="flex items-start justify-between gap-2 border-b border-border-hairline bg-surface-inset/50 px-3.5 py-2.5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="m-0 truncate text-sm font-semibold text-ink">AgentDock · {slot?.display_name}</h2>
-            {status === 'streaming' && <StatusPill status="RUNNING" label="Streaming" />}
-          </div>
-          <p className="m-0 mt-0.5 text-[11px] text-ink-muted">AG-UI v1.0 · Read + Draft Patch Only · memory-only</p>
-        </div>
-        <Button ref={closeRef} variant="ghost" size="icon" className="size-7 min-h-7" onClick={onClose} aria-label="Close AgentDock">
-          <X aria-hidden="true" size={16} />
+      <header className="flex items-center gap-2 border-b border-border-hairline py-2.5 pr-3 pl-5">
+        <Sparkles aria-hidden size={16} />
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          {slots.length === 1 ? slot?.display_name : 'Agent'}
+        </h2>
+        {slots.length > 1 && (
+          <select aria-label="Approved slot" className="input w-40 text-xs" value={slotId} disabled={busy}
+            onChange={event => {
+              setSlotId(event.target.value);
+              setText(''); setQuestion(''); setPatch(null); setDiagnosisCard(null); setGuideCard(null);
+              setStatus('idle'); setError(null);
+            }}>
+            {slots.map(item => <option value={item.slot_id} key={item.slot_id}>{item.display_name}</option>)}
+          </select>
+        )}
+        <Button ref={closeRef} variant="ghost" size="icon" aria-label="Close AgentDock" onClick={onClose}>
+          <X aria-hidden size={17} />
         </Button>
       </header>
 
-      <div className="space-y-2 border-b border-border-hairline bg-surface-inset/20 px-3.5 py-2.5">
-        <div>
-          <label className="label" htmlFor="agent-slot">Approved slot</label>
-          <select id="agent-slot" className="input text-xs" value={slotId} onChange={(event) => setSlotId(event.target.value)}>
-            {slots.map((item) => (
-              <option value={item.slot_id} key={item.slot_id}>{item.display_name} · {item.transport}</option>
-            ))}
-          </select>
-        </div>
-
-        <details className="rounded-md border border-border-hairline bg-surface px-2.5 py-1.5 text-xs">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-ink">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck aria-hidden="true" size={13} className="shrink-0 text-accent" />
-              <span>Explicit ContextGrant</span>
-            </span>
-            <span className="metric text-[11px] text-ink-muted">{grantSummary}</span>
-          </summary>
-          <div className="mt-2 space-y-1 border-t border-border-hairline pt-2 text-[11px] text-ink-muted">
-            <p className="m-0 font-mono text-ink">{grant ? `${grant.kind} · metadata only · 0 FASTQ bytes` : 'No context granted'}</p>
-            {grant?.kind === 'draft' && (
-              <p className="m-0 font-mono">Draft {grant.draft_id} · rev {grant.revision} · {grant.rows.length} stable rows</p>
-            )}
-            {grant?.kind === 'evidence' && (
-              <p className="m-0 font-mono">Run {grant.run_id} · Attempt {grant.attempt_id ?? '—'} · Task {grant.task_key ?? '—'}</p>
-            )}
-            {grant?.kind === 'bundle' && (
-              <p className="m-0 font-mono">Run {grant.run_id} · Generation {grant.generation_id}</p>
-            )}
-            <p className="m-0">No Cookie, Bearer, API key, private file content, or complete private logs.</p>
-          </div>
-        </details>
-      </div>
-
-      <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3.5">
-        {text && (
-          <article className="rounded-md border border-border-hairline bg-surface-inset/35 p-3">
-            <h3 className="mb-1 mt-0 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Agent response</h3>
-            <p className="m-0 whitespace-pre-wrap text-xs leading-5 text-ink">{text}</p>
-          </article>
+      <div className="min-h-0 flex-1 space-y-4 overflow-auto overscroll-contain p-4 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+        {question && <p className="ml-auto w-fit max-w-[92%] rounded-2xl rounded-br-sm bg-surface-inset px-4 py-2.5 whitespace-pre-wrap">{question}</p>}
+        {busy && <p role="status" className="text-ink-muted">Receiving response…</p>}
+        {text && <p className="whitespace-pre-wrap">{text}</p>}
+        {status === 'done' && patch !== null && (
+          <DraftPatchCard input={patch} grant={grant?.kind === 'draft' ? grant : null}
+            onLocate={() => { if (window.matchMedia('(max-width: 1119px)').matches) setInspecting(true); }}
+            onReject={() => setPatch(null)} />
         )}
-        {patch !== null && <DraftPatchCard input={patch} grant={grant?.kind === 'draft' ? grant : null} onReject={() => setPatch(null)} />}
         {diagnosisCard && (
-          <article className="panel overflow-hidden" aria-label="Failure Diagnosis Card">
-            <div className="panel-header">
-              <h3 className="panel-title">FailureDiagnosisCard</h3>
-              <code className="metric-chip">{diagnosisCard.task_key ?? 'unattributed'}</code>
-            </div>
-            <div className="space-y-2.5 p-3">
-              <div>
-                <h4 className="mb-1 mt-0 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">实证摘录 · server evidence</h4>
-                <ul className="code-box m-0 list-inside list-disc">
-                  {diagnosisCard.evidence.map((item, index) => <li key={index}>{item}</li>)}
-                </ul>
-              </div>
-              <div>
-                <h4 className="mb-1 mt-0 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">排查建议 · not log facts</h4>
-                <ul className="m-0 list-inside list-disc space-y-1 text-xs text-ink-muted">
-                  {diagnosisCard.suggestions.map((item, index) => <li key={index}>{item}</li>)}
-                </ul>
-              </div>
-            </div>
-          </article>
+          <section aria-label="Failure Diagnosis Card" className="space-y-2">
+            <h3 className="font-semibold">Evidence · {diagnosisCard.task_key || 'Unassigned'}</h3>
+            <ul className="code-box">{diagnosisCard.evidence.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            <h3 className="font-semibold">Suggestions</h3>
+            <ul className="list-disc pl-4">{diagnosisCard.suggestions.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </section>
         )}
         {guideCard && (
-          <article className="panel overflow-hidden" aria-label="Bundle Handoff Guide Card">
-            <div className="panel-header">
-              <h3 className="panel-title">BundleHandoffGuideCard · read only</h3>
-            </div>
-            <div className="space-y-2 p-3">
-              <p className="m-0 text-xs leading-5 text-ink">{guideCard.text}</p>
-              <p className="m-0 metric break-all text-[11px] text-ink-muted">
-                {guideCard.generation_id}<br />{guideCard.manifest_sha256}
-              </p>
-            </div>
-          </article>
+          <section aria-label="Bundle Handoff Guide Card" className="space-y-2">
+            <h3 className="font-semibold">Handoff guide</h3>
+            <p>{guideCard.text}</p><code className="metric text-ink-muted">{guideCard.generation_id}<br />{guideCard.manifest_sha256}</code>
+          </section>
         )}
-        {error && <p role="alert" className="notice notice-error m-0">{error}</p>}
-        {!text && !patch && !diagnosisCard && !guideCard && status === 'idle' && (
-          <div className="empty-state">
-            <p className="m-0 text-xs font-medium text-ink">Metadata-only assistant ready</p>
-            <p className="m-0 text-xs">Ask for an intake patch, failure explanation, or Bundle guide. Every mutation stays isolated until human approval.</p>
-          </div>
+        {error && <p role="alert" className="notice notice-error">{error}</p>}
+        {!question && (
+          <p className="px-2 text-ink-muted">
+            {grant?.kind === 'draft' ? 'Review proposed edits before applying them. Only the draft can change.' :
+              grant ? 'Ask for an explanation. This view is read-only.' : 'Open a draft, task or result to attach its context.'}
+          </p>
         )}
       </div>
 
-      <footer className="border-t border-border-hairline bg-surface-inset/35 p-3">
-        <label className="label" htmlFor="agent-prompt">Request</label>
-        <textarea
-          id="agent-prompt"
-          className="input min-h-20 text-xs"
-          value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
-          onKeyDown={(event) => {
-            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-              event.preventDefault();
-              void send();
-            }
-          }}
-          placeholder="Explain this task evidence without guessing sample identity…"
-        />
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] text-ink-muted">⌘/Ctrl+Enter</span>
-          <div className="flex gap-2">
-            {status === 'streaming' && (
-              <Button size="sm" variant="danger" onClick={() => { abort.current?.abort(); setStatus('idle'); }}>
-                <Square aria-hidden="true" size={12} /> Stop stream
+      <footer className="p-4 pt-1">
+        <div className="composer rounded-[22px] border border-border-hairline bg-surface-elevated p-3">
+          <textarea id="agent-prompt" aria-label="Request" rows={2} className="block max-h-36 min-h-12 w-full resize-y bg-transparent px-1 text-sm placeholder:text-ink-muted focus:outline-none"
+            value={prompt} onChange={event => setPrompt(event.target.value)}
+            onKeyDown={event => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+            placeholder={placeholder} />
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <Button size="sm" className="min-w-0 rounded-full text-xs" onClick={() => setShowContext(true)} title="Review shared context">
+              <ShieldCheck aria-hidden size={14} /><span className="truncate">{grantSummary}</span><ChevronDown aria-hidden size={13} />
+            </Button>
+            {busy ? (
+              <Button size="icon" className="shrink-0 rounded-full" aria-label="Stop stream" title="Stop stream"
+                onClick={() => { abort.current?.abort(); setPatch(null); setStatus('idle'); setError('Request stopped.'); }}>
+                <Square aria-hidden size={14} />
+              </Button>
+            ) : (
+              <Button size="icon" className="shrink-0 rounded-full" variant="primary" disabled={!prompt.trim() || !slot}
+                aria-label="Send metadata-only request" title="Send metadata-only request (Ctrl / ⌘ Enter)" onClick={() => void send()}>
+                <ArrowUp aria-hidden size={17} />
               </Button>
             )}
-            <Button size="sm" variant="primary" disabled={!prompt.trim() || status === 'streaming' || !slot} onClick={() => void send()}>
-              <Send aria-hidden="true" size={13} /> Send metadata-only request
-            </Button>
           </div>
         </div>
       </footer>
+
+      <Dialog open={showContext} onOpenChange={setShowContext}>
+        <DialogContent>
+          <DialogTitle>Shared context</DialogTitle>
+          <p className="my-3 text-[13px]">{slot?.display_name} · {slot?.transport} · {grant?.kind === 'draft' ? 'Read and propose edits' : 'Read only'}</p>
+          <p className="text-sm">Your message and the metadata below are sent. No raw files or private logs are attached.</p>
+          <div className="code-box mt-3">
+            {grantSummary}
+            {grant?.kind === 'draft' && <>
+              <br />Draft {grant.draft_id}<br />Schema {grant.contract_sha256}<br />
+              {Math.min(96, grant.rows.length)} of {grant.rows.length} row IDs<br />
+              {grant.rows.slice(0, 96).map(row => row.row_id).join(', ')}
+            </>}
+            {grant && grant.kind !== 'draft' && <>
+              <br />Run {grant.run_id}
+              {grant.task_key && <><br />Task {grant.task_key}</>}
+              {grant.manifest_sha256 && <><br />Manifest {grant.manifest_sha256}</>}
+            </>}
+          </div>
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 }

@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { QcMetricMembership } from './qcMetricMembership.ts';
+import type { QcMetricStatus } from './qcMetricStatus.ts';
 
 export interface QcMetric {
   sample_id: string;
@@ -14,4 +15,10 @@ export interface QcMetric {
   value: number | string | null;
   /** @nullable */
   reason_code: string | null;
+  quantity?: string;
+  unit?: string;
+  status?: QcMetricStatus;
+  source_artifact_id?: string;
+  /** @maxItems 1 */
+  source_artifact_ids?: string[];
 }

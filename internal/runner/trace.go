@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -37,7 +38,13 @@ type TraceRule struct {
 	Process, Tag, Role, Pattern, Kind, Owner, Cardinality string
 }
 
+func (r TraceRule) accepts(count int) bool {
+	return r.Cardinality == "many" || r.Cardinality == "optional" && count <= 1 || r.Cardinality == "one" && count == 1
+}
+
 type TracePlan struct {
+	Processes             pack.ProcessInventory `json:",omitempty"`
+	Source                pack.GitSource        `json:",omitzero"`
 	Entry, Site, Launcher string
 	Rules                 []TraceRule
 }
@@ -55,8 +62,9 @@ type TaskEvidence struct {
 }
 
 type TraceReport struct {
-	exit                                    int    // from the separate drain receipt
-	Database                                string `json:",omitempty"`
+	Source                                  pack.GitSource `json:",omitzero"`
+	exit                                    int            // from the separate drain receipt
+	Database                                string         `json:",omitempty"`
 	Seal                                    string
 	Intent                                  LaunchIntent
 	Session, SHA, Index, ParentSHA, Receipt string
@@ -89,23 +97,38 @@ func (d *Local) traceBytes(i LaunchIntent, session string) ([]byte, []byte, erro
 // Each Nextflow local index record is the full 16-byte work key and a
 // one-byte cache flag. The trace renders just eight hex digits. Require a
 // bijection, independent of the order in which tasks finished.
-func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, error) {
-	trace, index, e := d.traceBytes(i, r.Session)
-	if e != nil || r.Exit == nil || i.Parent != "" && i.Session != r.Session ||
-		pack.Digest(index) != r.IndexSHA || len(index) == 0 || len(index)%17 != 0 {
-		return nil, fs.ErrInvalid
+func checkIndex(index []byte, tasks []TaskEvidence) error {
+	if len(index) == 0 || len(index) != 17*len(tasks) {
+		return fs.ErrInvalid
 	}
 	keys := map[string]bool{}
 	for len(index) > 0 {
 		key := fmt.Sprintf("%x", index[:16])
 		if _, dup := keys[key]; dup || index[16] > 1 {
-			return nil, fs.ErrInvalid
+			return fs.ErrInvalid
 		}
 		keys[key] = index[16] == 1
 		index = index[17:]
 	}
+	for _, t := range tasks {
+		if hit, ok := keys[t.Hash]; !ok || hit != (t.Status == "CACHED") {
+			return fs.ErrInvalid
+		}
+		delete(keys, t.Hash)
+	}
+	return nil
+}
+
+func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, error) {
+	trace, index, e := d.traceBytes(i, r.Session)
+	if e != nil || r.Exit == nil || i.Parent != "" && i.Session != r.Session || pack.Digest(index) != r.IndexSHA {
+		return nil, fs.ErrInvalid
+	}
 	tasks, e := d.parseRows(i, trace, r.TraceSHA, *r.Exit == 0)
 	if e != nil {
+		return nil, e
+	}
+	if e = checkIndex(index, tasks); e != nil {
 		return nil, e
 	}
 	actual := map[string]containerFact{}
@@ -116,12 +139,7 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 		actual[f.Workdir] = f
 	}
 	for _, t := range tasks {
-		cached := t.Status == "CACHED"
-		if hit, ok := keys[t.Hash]; !ok || hit != cached {
-			return nil, fs.ErrInvalid
-		}
-		delete(keys, t.Hash)
-		if !cached && d.Site.Runtime == "docker" {
+		if t.Status != "CACHED" && d.Site.Runtime == "docker" {
 			f, ok := actual[t.workdir]
 			if !ok || f.Image != d.Site.TaskImages[t.Process].Image || f.Exit != t.Exit || f.ImageID != f.ExpectedID || !SHA.MatchString(strings.TrimPrefix(f.ImageID, "sha256:")) {
 				return nil, fs.ErrInvalid
@@ -133,7 +151,7 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 			return nil, fs.ErrInvalid
 		}
 	}
-	if len(keys)+len(actual) != 0 {
+	if len(actual) != 0 {
 		return nil, fs.ErrInvalid
 	}
 	return tasks, nil
@@ -142,9 +160,6 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 // The trace and Run directory survive cache retirement. Reconstruct the
 // row identities from the drained trace without opening any task files.
 func (d *Local) parseRows(i LaunchIntent, trace []byte, digest string, success bool) ([]TaskEvidence, error) {
-	if pack.Digest(trace) != digest || !bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
-		return nil, fs.ErrInvalid
-	}
 	dir, e := d.Work.Directory("runs/" + i.Run)
 	if e != nil {
 		return nil, e
@@ -153,6 +168,13 @@ func (d *Local) parseRows(i LaunchIntent, trace []byte, digest string, success b
 	_ = dir.Close()
 	if e != nil {
 		return nil, e
+	}
+	return parseTrace(work, d.Site.TaskImages, trace, digest, success)
+}
+
+func parseTrace(work string, images map[string]TaskImage, trace []byte, digest string, success bool) ([]TaskEvidence, error) {
+	if pack.Digest(trace) != digest || !bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
+		return nil, fs.ErrInvalid
 	}
 	header, body, _ := bytes.Cut(trace, []byte("\n"))
 	if string(header) != strings.ReplaceAll(traceFields, ",", "\t") {
@@ -166,12 +188,13 @@ func (d *Local) parseRows(i LaunchIntent, trace []byte, digest string, success b
 			return nil, fs.ErrInvalid
 		}
 		t := TaskEvidence{ID: fields[0], Process: fields[3], Tag: fields[4], Status: fields[6], Files: map[string]Member{}}
-		ref, ok := d.Site.TaskImages[t.Process]
+		ref, ok := images[t.Process]
 		if !ok || ref.Image != fields[20] || !positive.MatchString(t.ID) || ids[t.ID] || !positive.MatchString(fields[2]) || fields[5] == "" || !positive.MatchString(fields[21]) {
 			return nil, fs.ErrInvalid
 		}
 		t.Image, ids[t.ID] = ref.SHA256, true
 		t.Attempt, _ = strconv.Atoi(fields[21])
+		var e error
 		t.Exit, e = strconv.Atoi(fields[7])
 		cached := t.Status == "CACHED"
 		failed := t.Status == "FAILED" || t.Status == "ABORTED"
@@ -295,11 +318,22 @@ func (d *Local) measureOutput(name, role string) (Member, error) {
 }
 
 func (d *Local) taskPlan(run, digest string) (TracePlan, error) {
+	p, err := d.readTaskPlan(run, digest)
+	if d.Source != (pack.GitSource{}) && d.Source != p.Source {
+		return p, fs.ErrInvalid
+	}
+	return p, err
+}
+
+func (d *Local) readTaskPlan(run, digest string) (TracePlan, error) {
 	var p TracePlan
 	raw, e := pack.Read(d.DB, "locks/"+run+"/trace-plan.json", 16<<20)
 	site, err := json.Marshal(d.Site)
 	if e != nil || err != nil || digest != "" && pack.Digest(raw) != digest ||
-		json.Unmarshal(raw, &p) != nil || p.Site != pack.Digest(site) || len(p.Rules) == 0 {
+		jsonv2.Unmarshal(raw, &p, jsonv2.RejectUnknownMembers(true)) != nil || p.Site != pack.Digest(site) || len(p.Rules) == 0 {
+		return p, fs.ErrInvalid
+	}
+	if p.Source != (pack.GitSource{}) && p.Source.EntrySHA256 != p.Entry {
 		return p, fs.ErrInvalid
 	}
 	return p, nil
@@ -313,7 +347,7 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 	if e != nil {
 		return e
 	}
-	if d.checkPrograms(plan) != nil || d.Site.Runtime == "apptainer" && d.checkImages() != nil {
+	if plan.Source != r.Source || d.checkPrograms(plan) != nil || d.Site.Runtime == "apptainer" && d.checkImages(plan.Processes) != nil {
 		return fs.ErrInvalid
 	}
 	rows, e := d.taskRows(i, r)
@@ -321,7 +355,7 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 		return e
 	}
 	raw, _ := json.Marshal(r)
-	report := TraceReport{exit: *r.Exit, Intent: i, Session: r.Session, SHA: r.TraceSHA, Index: r.IndexSHA, Receipt: pack.Digest(raw), Tasks: rows}
+	report := TraceReport{Source: r.Source, exit: *r.Exit, Intent: i, Session: r.Session, SHA: r.TraceSHA, Index: r.IndexSHA, Receipt: pack.Digest(raw), Tasks: rows}
 	if *r.Exit != 0 {
 		report.Database, e = d.sessionDB(i.Run, r.Session)
 		if e != nil {
@@ -362,15 +396,25 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
 func (plan TracePlan) assign(rows []TaskEvidence, complete bool) ([][]TraceRule, error) {
 	expected := map[[2]string][]TraceRule{}
 	for _, rule := range plan.Rules {
+		if plan.Processes != nil && plan.Processes[rule.Process] != "output" {
+			return nil, fs.ErrInvalid
+		}
 		key := [2]string{rule.Process, rule.Tag}
 		expected[key] = append(expected[key], rule)
 	}
+	// Only explicitly admitted, untagged auxiliaries may have no active
+	// rule. They never satisfy an output or acquire a sample owner.
+	seenAux := map[string]bool{}
 	matched := make([][]TraceRule, len(rows))
 	for n := range rows {
 		t := &rows[n]
 		rules := expected[t.key()]
 		if len(rules) == 0 {
-			return nil, fs.ErrInvalid
+			if plan.Processes[t.Process] != "auxiliary" || t.Tag != "-" || seenAux[t.Process] {
+				return nil, fs.ErrInvalid
+			}
+			seenAux[t.Process] = true
+			continue
 		}
 		delete(expected, t.key())
 		for _, rule := range rules[1:] {
@@ -443,7 +487,7 @@ func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence
 				t.Files[name], seen[name] = m, true
 				hits++
 			}
-			if rule.Cardinality == "one" && hits != 1 || rule.Cardinality == "optional" && hits > 1 {
+			if !rule.accepts(hits) {
 				return fs.ErrInvalid
 			}
 		}
@@ -499,7 +543,7 @@ func (d *Local) readReport(run, attempt string, plan *TracePlan, sessions map[st
 		return v, fs.ErrInvalid
 	}
 	raw, e := pack.Read(d.DB, "locks/"+run+"/executions/"+attempt+"/tasks.json", 32<<20)
-	if e != nil || json.Unmarshal(raw, &v) != nil || v.Seal != v.digest() || v.Intent.Run != run || v.Intent.Attempt != attempt || !d.admissible(v.Intent) {
+	if e != nil || jsonv2.Unmarshal(raw, &v, jsonv2.RejectUnknownMembers(true)) != nil || v.Seal != v.digest() || v.Intent.Run != run || v.Intent.Attempt != attempt || !d.admissible(v.Intent) {
 		return v, ErrUnknown
 	}
 	for _, t := range v.Tasks {
@@ -509,11 +553,14 @@ func (d *Local) readReport(run, attempt string, plan *TracePlan, sessions map[st
 	}
 	r, e := d.proof(handle(v.Intent))
 	rec, _ := json.Marshal(r)
-	if e != nil || r.Exit == nil || !r.Drained || !r.InventoryComplete || v.Receipt != pack.Digest(rec) || r.Session != v.Session || r.TraceSHA != v.SHA || r.IndexSHA != v.Index {
+	if e != nil || r.Exit == nil || !r.Drained || !r.InventoryComplete || v.Source != r.Source || v.Receipt != pack.Digest(rec) || r.Session != v.Session || r.TraceSHA != v.SHA || r.IndexSHA != v.Index {
 		return v, ErrUnknown
 	}
 	v.exit = *r.Exit
 	if plan != nil {
+		if v.Source != plan.Source {
+			return v, ErrUnknown
+		}
 		rows, err := d.taskRows(v.Intent, r)
 		if err != nil || sessions[runName(v.Intent)] != v.Session || len(rows) != len(v.Tasks) {
 			return v, ErrUnknown
@@ -535,8 +582,8 @@ func (d *Local) report(run, attempt string, live bool) (TraceReport, error) {
 	var sessions map[string]string
 	if live {
 		p, e := d.taskPlan(run, "")
-		if e != nil {
-			return TraceReport{}, e
+		if e != nil || p.Source != (pack.GitSource{}) && d.checkPrograms(p) != nil {
+			return TraceReport{}, ErrUnknown
 		}
 		plan, sessions = &p, d.sessions(run)
 	}
@@ -553,7 +600,7 @@ func (d *Local) report(run, attempt string, live bool) (TraceReport, error) {
 			}
 		} else {
 			parent, e = d.readReport(run, i.Parent, plan, sessions)
-			if e != nil || parent.exit == 0 || parent.Intent.Number+1 != i.Number || parent.Intent.Envelope != i.Envelope ||
+			if e != nil || parent.exit == 0 || parent.Intent.Number+1 != i.Number || parent.Intent.Envelope != i.Envelope || parent.Source != v.Source ||
 				i.Session != v.Session || parent.Session != v.Session || parent.SHA == v.SHA {
 				return TraceReport{}, ErrUnknown
 			}
@@ -625,21 +672,80 @@ func (d *Local) parent(i LaunchIntent) (TraceReport, error) {
 	return v, nil
 }
 
+// A Pack upgrade may replace the active Source. Local seals alone cannot
+// identify the original checkout: replay the retained preflight against
+// the envelope from the database, without opening the retired work cache.
+func (d *Local) historicalPlan(i LaunchIntent) (TracePlan, error) {
+	base := "locks/" + i.Run + "/"
+	raw, err := pack.Read(d.DB, base+"cache.json", 4<<20)
+	var seal cacheSeal
+	if err != nil || jsonv2.Unmarshal(raw, &seal, jsonv2.RejectUnknownMembers(true)) != nil || seal.Version != 1 ||
+		seal.Run != i.Run || seal.Envelope != i.Envelope || seal.Site != i.Profile || seal.Engine != i.Engine || seal.EngineVersion != i.Version || !SHA.MatchString(seal.TraceSHA) {
+		return TracePlan{}, ErrUnknown
+	}
+	raw, err = pack.Read(d.DB, base+"plan.json", 16<<20)
+	if err != nil {
+		return TracePlan{}, ErrUnknown
+	}
+	sum, err := pack.Read(d.DB, base+"plan.sha256", 64)
+	if err != nil || string(sum) != pack.Digest(raw) {
+		return TracePlan{}, ErrUnknown
+	}
+	frozen, err := DecodePlan(raw)
+	if err != nil || frozen.TraceSHA != seal.TraceSHA {
+		return TracePlan{}, ErrUnknown
+	}
+	plan, err := d.readTaskPlan(i.Run, frozen.TraceSHA)
+	if err != nil {
+		return TracePlan{}, ErrUnknown
+	}
+	// Nextflow always uses named file outputs and seals the full plan.
+	digest, err := frozen.Envelope(i.Engine+"/"+i.Version, i.Profile, plan.Entry, plan.Source, true)
+	if err != nil || digest != i.Envelope {
+		return TracePlan{}, ErrUnknown
+	}
+	return plan, nil
+}
+
+// Recheck ownership after cache retirement without opening any retired files.
+// A task's locally resealed file map is not independent evidence of its role.
+func (t TaskEvidence) matchesFiles(rules []TraceRule, seen map[string]bool) bool {
+	if t.Files == nil {
+		return false
+	}
+	if t.Exit != 0 || len(rules) == 0 {
+		return len(t.Files) == 0
+	}
+	byRole := map[string]TraceRule{}
+	hits := map[string]int{}
+	for _, r := range rules {
+		byRole[r.Role] = r
+	}
+	for name, m := range t.Files {
+		r, ok := byRole[m.Role]
+		match, _ := path.Match(r.Pattern, name)
+		if !ok || !match || !pack.ReferencePath(name) || strings.Contains("/"+name, "/.") || seen[name] || len(seen) >= 4096 || m.Size < 0 || !SHA.MatchString(m.SHA) {
+			return false
+		}
+		seen[name] = true
+		hits[m.Role]++
+	}
+	for _, r := range rules {
+		if !r.accepts(hits[r.Role]) {
+			return false
+		}
+	}
+	return true
+}
+
 func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
 	v, err := d.report(i.Run, i.Attempt, false)
 	if err != nil || v.Intent != i || i.Engine != "nextflow" {
 		return nil, ErrUnknown
 	}
-	// tasks.json is a derived report. Bind the entire projection to the
-	// plan sealed at materialization and the trace in the drain receipt
-	// before the caller applies filters or pagination.
-	raw, err := pack.Read(d.DB, "locks/"+i.Run+"/cache.json", 4<<20)
-	var seal cacheSeal
-	if err != nil || json.Unmarshal(raw, &seal) != nil || seal.Run != i.Run || seal.Envelope != i.Envelope || !SHA.MatchString(seal.TraceSHA) {
-		return nil, ErrUnknown
-	}
-	plan, err := d.taskPlan(i.Run, seal.TraceSHA)
-	if err != nil {
+	// Verify all task evidence before the caller filters or paginates.
+	plan, err := d.historicalPlan(i)
+	if err != nil || plan.Source != v.Source {
 		return nil, ErrUnknown
 	}
 	trace, err := d.attemptTrace(i)
@@ -650,12 +756,14 @@ func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
 	if err != nil || len(rows) != len(v.Tasks) {
 		return nil, ErrUnknown
 	}
-	if _, err = plan.assign(rows, v.exit == 0); err != nil {
+	matched, err := plan.assign(rows, v.exit == 0)
+	if err != nil {
 		return nil, ErrUnknown
 	}
+	seen := map[string]bool{}
 	for n, t := range rows {
 		got := v.Tasks[n]
-		if t.ID != got.ID || t.key() != got.key() || t.Sample != got.Sample || t.Image != got.Image ||
+		if !got.matchesFiles(matched[n], seen) || t.ID != got.ID || t.key() != got.key() || t.Sample != got.Sample || t.Image != got.Image ||
 			t.Hash != got.Hash || t.Status != got.Status || t.Attempt != got.Attempt || t.Exit != got.Exit {
 			return nil, ErrUnknown
 		}

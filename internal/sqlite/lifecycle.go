@@ -325,7 +325,9 @@ func (s *Store) PinGeneration(ctx context.Context, p run.Principal, v run.Pin) e
 			if e != nil {
 				return e
 			}
-			if status != "present" {
+			// A reader must pin even a projected removal to reconcile the
+			// signed member, completed claim and tombstone before reporting 410.
+			if status != "present" && (v.Kind != "reader" || !v.ReconcilePruned) {
 				return run.ErrPruned
 			}
 		}

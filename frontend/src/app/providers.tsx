@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider } from './auth';
-import { AgentProvider } from './agent-context';
 import { ThemeProvider, useTheme } from './theme';
 import { createAppRouter } from './router';
 
@@ -22,10 +21,8 @@ export function Providers({ queryClient = defaultQueryClient }: { queryClient?: 
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <AuthProvider>
-          <AgentProvider>
-            <RouterProvider router={router} />
-            <ThemedToaster />
-          </AgentProvider>
+          <RouterProvider router={router} />
+          <ThemedToaster />
         </AuthProvider>
       </ThemeProvider>
     </QueryClientProvider>

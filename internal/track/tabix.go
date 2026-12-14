@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"errors"
 	"github.com/biogo/hts/bgzf"
 	"io"
 	"io/fs"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -65,6 +67,10 @@ func overlapsBin(k uint32, a, b int) bool {
 	return false
 }
 func encodeIntervals(rows []interval) ([]byte, []byte, error) {
+	return encodeBounded(context.Background(), rows, math.MaxInt64)
+}
+
+func encodeBounded(ctx context.Context, rows []interval, remaining int64) ([]byte, []byte, error) {
 	slices.SortStableFunc(rows, func(a, b interval) int {
 		return cmp.Or(strings.Compare(a.chrom, b.chrom), cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end))
 	})
@@ -77,9 +83,12 @@ func encodeIntervals(rows []interval) ([]byte, []byte, error) {
 	tileCount := 0
 	block, off := 0, 0
 	for _, r := range rows {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		line := []byte(r.text + "\n")
 		if len(line) > bgzf.BlockSize {
-			return nil, nil, fs.ErrInvalid
+			return nil, nil, errDisplay
 		}
 		if off+len(line) >= bgzf.BlockSize {
 			if e := w.Flush(); e != nil {
@@ -94,6 +103,9 @@ func encodeIntervals(rows []interval) ([]byte, []byte, error) {
 			return nil, nil, e
 		}
 		if index[r.chrom] == nil {
+			if len(names) >= 65536 {
+				return nil, nil, errDisplay
+			}
 			names = append(names, r.chrom)
 			index[r.chrom] = bins{}
 		}
@@ -106,10 +118,13 @@ func encodeIntervals(rows []interval) ([]byte, []byte, error) {
 		last := (r.end - 1) >> 14
 		first := max(r.start>>14, len(tiles))
 		if last >= len(tiles) {
+			remaining -= int64(last+1-len(tiles)) * 32
+			if remaining < 0 {
+				return nil, nil, errBudget
+			}
 			tileCount += last + 1 - len(tiles)
 			if tileCount > 2<<20 {
-				_ = w.Close()
-				return nil, nil, fs.ErrInvalid
+				return nil, nil, errDisplay
 			}
 			tiles = append(tiles, make([]uint64, last+1-len(tiles))...)
 		}
@@ -160,6 +175,9 @@ func encodeIntervals(rows []interval) ([]byte, []byte, error) {
 			}
 			buf.Write(binary.LittleEndian.AppendUint64(nil, start))
 		}
+	}
+	if buf.Len() > 16<<20 {
+		return nil, nil, errDisplay
 	}
 	z := bgzf.NewWriter(&idx, 1)
 	if _, e := z.Write(buf.Bytes()); e != nil {

@@ -29,7 +29,7 @@ export const appRoutes: RouteObject[] = [
         { index: true, element: <Navigate to="/workflows" replace /> },
         { path: 'workflows', element: <PacksPage /> },
         { path: 'workflows/:workflowId', element: <PackDetailPage /> },
-        { path: 'workflows/:workflowId/new-run', element: <Suspense fallback={<p role="status" className="panel p-4">Loading route-isolated Schema/YAML authoring…</p>}><NewRunPage /></Suspense> },
+        { path: 'workflows/:workflowId/new-run', element: <Suspense fallback={<p role="status" className="panel p-4">Opening inputs…</p>}><NewRunPage /></Suspense> },
         { path: 'runs', element: <RunsPage /> },
         { path: 'runs/:runId', element: <RunDetailPage /> },
         { path: 'system', element: <SystemPage /> },

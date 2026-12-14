@@ -93,18 +93,21 @@ func (d *Local) CheckLaunch(run, digest string) error {
 		return fs.ErrInvalid
 	}
 	p, err := d.taskPlan(run, digest)
-	if err != nil {
-		return err
+	if err != nil || p.Source != d.Source {
+		return fs.ErrInvalid
 	}
 	if err = d.checkPrograms(p); err != nil {
 		return err
 	}
-	return d.checkImages()
+	return d.checkImages(p.Processes)
 }
 
 func (d *Local) checkPrograms(p TracePlan) error {
-	entry, err := programSHA(d.Site.Entry)
-	if err != nil || entry != p.Entry {
+	if p.Source.Commit != "" {
+		if p.Source.Check(d.Site.Entry) != nil {
+			return fs.ErrInvalid
+		}
+	} else if entry, err := programSHA(d.Site.Entry); err != nil || entry != p.Entry {
 		return fs.ErrInvalid
 	}
 	launcher, err := d.Site.LauncherSHA()
@@ -114,10 +117,13 @@ func (d *Local) checkPrograms(p TracePlan) error {
 	return nil
 }
 
-func (d *Local) checkImages() error {
-	processes := map[string]bool{}
-	for name := range d.Site.TaskImages {
-		processes[name] = true
+func (d *Local) checkImages(approved pack.ProcessInventory) error {
+	processes := approved.Names()
+	if approved == nil {
+		// Older plans bind the exact preflight site by digest only.
+		for name := range d.Site.TaskImages {
+			processes[name] = true
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -141,7 +141,7 @@ func sourceView(a *pack.AST, c Call, temp *safefs.Root) ([]Source, error) {
 		r, _ := a.Rule(s.Role)
 		ids[s.ID] = true
 		paths[s.Path] = true
-		if a.Format(r.Profile).Reader == "bytes" {
+		if a.Format(r.Profile).Reader != "tsv" {
 			if len(c.Proofs) == 0 {
 				return nil, errors.New("missing original proof")
 			}

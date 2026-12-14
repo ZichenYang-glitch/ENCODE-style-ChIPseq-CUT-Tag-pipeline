@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 const canonical = '{ "schema_version": "bundle-v1", "items": [] }\n';
 const canonicalSha = createHash('sha256').update(canonical).digest('hex');
@@ -46,7 +47,7 @@ const failedTask = {
   started_at: null, completed_at: null, duration_seconds: null, log_artifact_id: 'log-1', filtered_upstream: false,
 };
 
-async function mockControlPlane(page: Page, agent = false) {
+async function mockControlPlane(page: Page, agent = false, options: { interrupt?: boolean; waitForAgent?: Promise<void>; invalidLayout?: boolean } = {}) {
   let draft = {
     schema_version: 'intake-draft-workbench-v1', draft_id: 'draft-1', workflow_id: 'pack-1', pack_id: 'pack-1',
     revision: 0, contract_sha256: 'a'.repeat(64), updated_at: '2026-12-11T00:00:00Z',
@@ -116,11 +117,13 @@ async function mockControlPlane(page: Page, agent = false) {
       state.agentCount += 1;
       state.agentContexts.push(request.postDataJSON()?.context ?? []);
       const patch = { schema_version: 'intake-patch-v1', proposal_id: 'proposal-1', agent_id: 'offline-agent', draft_id: 'draft-1', base_revision: draft.revision, contract_sha256: 'a'.repeat(64), commands: [{ type: 'set_cell', row_id: 'row-40', column: 'sample', value: '002' }] };
+      if (options.invalidLayout) patch.commands.push({ type: 'set_cell', row_id: 'row-41', column: 'layout', value: 'unknown' });
       const frames = [
         { type: 'RUN_STARTED' },
         { type: 'CUSTOM', name: 'helixweave.intake_patch', value: patch },
-        { type: 'RUN_FINISHED' },
+        ...(options.interrupt ? [] : [{ type: 'RUN_FINISHED' }]),
       ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+      await options.waitForAgent;
       return route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: frames });
     }
     return json({ ok: false, issues: [{ code: 'UNEXPECTED_E2E_REQUEST', message: `${method} ${path}`, severity: 'error', path: null, source: null, hint: null }] }, 404);
@@ -139,14 +142,25 @@ test('@packs catalog exposes readiness and both themes without legacy navigation
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark-room');
   await page.getByRole('button', { name: 'Switch to Lab Day' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'lab-day');
+  await expect(page.getByRole('button', { name: 'Agent', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Search workspace' }).click();
+  const search = page.getByRole('textbox', { name: 'Search destinations' });
+  await search.fill('pack-1');
+  await search.press('Enter');
+  await expect(page.getByTestId('author-workbench')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('dialog').getByRole('link', { name: 'Runs', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'Results' })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test('@author loads 96 stable samples and sends explicit validation modes', async ({ page }) => {
   const state = await mockControlPlane(page);
   await page.goto('/workflows/pack-1/new-run');
   await expect(page.getByTestId('author-workbench')).toBeVisible();
-  await page.getByRole('button', { name: /Samples/ }).click();
-  await expect(page.getByText('Sample Sheet · 96 rows')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Inputs', exact: true })).toBeVisible();
+  await expect(page.getByText('96 distinct samples · 96 records')).toBeVisible();
   await expect(page.getByLabel('Sample 001 Sample')).toHaveValue('001');
   await expect(page.getByLabel('Sample 001 fastq_2')).toHaveAttribute('placeholder', '<"">');
   await page.getByRole('button', { name: /Review/ }).click();
@@ -157,6 +171,112 @@ test('@author loads 96 stable samples and sends explicit validation modes', asyn
   expect(state.validationModes).toEqual(['shadow', 'issue_snapshot']);
   expect(state.createCount).toBe(0);
   expect(state.startCount).toBe(0);
+});
+
+test('record count, conditional column errors and changed settings follow the input schema', async ({ page }) => {
+  const state = await mockControlPlane(page);
+  await page.route('**/workflows/pack-1/schema', route => route.fulfill({ json: {
+    ...schema, sample_schema: { ...schema.sample_schema, items: {
+      ...schema.sample_schema.items,
+      if: { properties: { layout: { const: 'PE' } }, required: ['layout'] },
+      then: { properties: { fastq_2: { minLength: 1 } }, required: ['fastq_2'] },
+    } },
+  } }));
+  await page.route('**/workflows/pack-1/intake-draft', route => route.fulfill({ json: {
+    schema_version: 'intake-draft-workbench-v1', draft_id: 'draft-1', workflow_id: 'pack-1', pack_id: 'pack-1',
+    revision: 5, contract_sha256: schema.contract_sha256, updated_at: run.updated_at,
+    config: { threads: 16 }, options: { strict_inputs: false }, intake: {}, pairing_confirmation: null,
+    sample_rows: [rows[0], { row_id: 'lane-2', cells: { sample: 'S00', layout: 'PE', fastq_1: 'opaque-ref-2' } }],
+  } }));
+  await page.goto('/workflows/pack-1/new-run');
+  await expect(page.getByRole('heading', { name: '1 distinct sample · 2 records' })).toBeVisible();
+  await expect(page.getByLabel('Changed settings')).toContainText('16');
+  await expect(page.getByRole('spinbutton')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Focus samples[1].fastq_2' }).first().click();
+  await expect(page.locator('[data-cell="lane-2:fastq_2"]')).toBeFocused();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Issue Snapshot' })).toBeDisabled();
+  expect(state.putCount).toBe(0);
+});
+
+test('changing workflows drops late agent output and swaps both schema and draft', async ({ page }) => {
+  let release!: () => void;
+  const waitForAgent = new Promise<void>(resolve => { release = resolve; });
+  const state = await mockControlPlane(page, true, { waitForAgent });
+  const second = { ...workflow, workflow_id: 'pack-2', name: 'Record review' };
+  const contract = 'f'.repeat(64);
+  await page.route('**/api/v1/workflows/', route => route.fulfill({ json: { workflows: [workflow, second], environment } }));
+  await page.route('**/workflows/pack-2/schema', route => route.fulfill({ json: {
+    ...schema, contract_sha256: contract, sample_schema: { ...schema.sample_schema, items: {
+      type: 'object', required: ['entry'], properties: { entry: { type: 'string' } }, additionalProperties: false,
+    } },
+  } }));
+  await page.route('**/workflows/pack-2/intake-draft', route => route.fulfill({ json: {
+    schema_version: 'intake-draft-workbench-v1', draft_id: 'other', workflow_id: 'pack-2', pack_id: 'pack-2',
+    revision: 8, contract_sha256: contract, updated_at: run.updated_at,
+    config: {}, options: {}, intake: {}, pairing_confirmation: null,
+    sample_rows: [{ row_id: 'row-40', cells: { entry: 'other record' } }],
+  } }));
+  await page.goto('/workflows/pack-1/new-run');
+  await expect(page.getByLabel('Sample 001 Sample')).toHaveValue('001');
+  const agent = page.getByRole('button', { name: 'Agent', exact: true });
+  await agent.click();
+  await page.getByLabel('Request', { exact: true }).fill('Check this row.');
+  await page.getByRole('button', { name: 'Send metadata-only request' }).click();
+  await expect.poll(() => state.agentCount).toBe(1);
+  await page.getByRole('link', { name: second.name }).click();
+  await expect(page.getByRole('heading', { name: '1 record', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'AgentDock' })).toHaveCount(0);
+  await agent.click();
+  release();
+  await expect(page.getByText('Draft · rev 8')).toBeVisible();
+  await expect(page.locator('[data-cell="row-40:entry"]')).toHaveValue('other record');
+  await expect(page.locator('[data-cell="row-40:sample"]')).toHaveCount(0);
+  await expect(page.getByLabel('Draft Patch Card')).toHaveCount(0);
+  expect(state.putCount).toBe(0);
+});
+
+test('one invalid record blocks the entire proposal before showing a diff', async ({ page }) => {
+  const state = await mockControlPlane(page, true, { invalidLayout: true });
+  await page.goto('/workflows/pack-1/new-run');
+  await expect(page.getByTestId('author-workbench')).toBeVisible();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByLabel('Request', { exact: true }).fill('Review both edits.');
+  await page.getByRole('button', { name: 'Send metadata-only request' }).click();
+  const card = page.getByLabel('Draft Patch Card');
+  await expect(card.getByRole('alert')).toContainText('Record 42 · layout');
+  await expect(card.getByRole('row')).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Apply whole patch via CAS' })).toBeDisabled();
+  expect(state.putCount).toBe(0);
+});
+
+test('a patch received before a broken stream cannot be applied', async ({ page }) => {
+  const state = await mockControlPlane(page, true, { interrupt: true });
+  await page.goto('/workflows/pack-1/new-run');
+  await expect(page.getByTestId('author-workbench')).toBeVisible();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByLabel('Request', { exact: true }).fill('Check the draft.');
+  await page.getByRole('button', { name: 'Send metadata-only request' }).click();
+  await expect(page.getByText(/stream ended before a terminal event/)).toBeVisible();
+  await expect(page.getByLabel('Draft Patch Card')).toHaveCount(0);
+  expect(state.putCount).toBe(0);
+});
+
+test('an old proposal stays disabled when a local edit changes the draft revision', async ({ page }) => {
+  const state = await mockControlPlane(page, true);
+  await page.goto('/workflows/pack-1/new-run');
+  await expect(page.getByTestId('author-workbench')).toBeVisible();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByLabel('Request', { exact: true }).fill('Check the draft.');
+  await page.getByRole('button', { name: 'Send metadata-only request' }).click();
+  const apply = page.getByRole('button', { name: 'Apply whole patch via CAS' });
+  await expect(apply).toBeEnabled();
+  await page.locator('[data-cell="row-40:sample"]').fill('004');
+  await expect(apply).toBeDisabled();
+  await expect(page.getByText(/Draft saved · revision 1/)).toBeVisible();
+  await expect(apply).toBeDisabled();
+  expect(state.putCount).toBe(1);
+  expect(state.putBodies[0]).not.toHaveProperty('commands');
 });
 
 test('@evidence preserves FAILED + UNASSIGNED and reaches logs in two clicks', async ({ page }) => {
@@ -173,7 +293,7 @@ test('@handoff verifies canonical bytes and retains a 410 historical tombstone',
   await mockControlPlane(page);
   await page.goto('/runs/run-1?view=handoff');
   await expect(page.getByText('SHA-256 Verified')).toBeVisible();
-  await expect(page.getByText('unknown > 0 · Ready handoff is blocked regardless of presentation.')).toBeVisible();
+  await expect(page.getByText('Unknown membership blocks handoff.')).toBeVisible();
   await page.getByLabel('Generation pin · never auto-fallback').selectOption('gen-old');
   await expect(page.getByText('Tombstone for gen-old')).toBeVisible();
   await expect(page.getByText('410 GONE — Generation Reclaimed')).toBeVisible();
@@ -191,7 +311,7 @@ test('@agent-dock is lazy and a legal patch causes exactly one CAS PUT and no ru
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'AgentDock' })).toBeVisible();
   expect(state.agentCount).toBe(0);
-  await page.getByLabel('Request').fill('Propose a stable sample ID correction.');
+  await page.getByLabel('Request', { exact: true }).fill('Propose a stable sample ID correction.');
   await page.getByRole('button', { name: 'Send metadata-only request' }).click();
   await expect(page.getByLabel('Draft Patch Card')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Apply whole patch via CAS' })).toBeEnabled();
@@ -202,6 +322,181 @@ test('@agent-dock is lazy and a legal patch causes exactly one CAS PUT and no ru
   expect(state.agentContexts[0]).toEqual([expect.objectContaining({ description: 'draft' })]);
   expect(state.createCount).toBe(0);
   expect(state.startCount).toBe(0);
+});
+
+async function openNumberSettings(page: Page) {
+  const state = await mockControlPlane(page);
+  await page.route('**/workflows/pack-1/schema', route => route.fulfill({ json: {
+    ...schema,
+    config_schema: { ...schema.config_schema, properties: {
+      ...schema.config_schema.properties, threshold: { type: 'number' },
+    } },
+    option_schema: { ...schema.option_schema, properties: {
+      ...schema.option_schema.properties, scale: { type: 'number' },
+    } },
+  } }));
+  await page.goto('/workflows/pack-1/new-run');
+  const settings = page.getByRole('button', { name: 'Workflow settings' });
+  await settings.click();
+  const threshold = page.locator('#root_threshold');
+  await threshold.fill('7.25');
+  await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+  return { state, settings, threshold };
+}
+
+test('numeric edits survive native filtering, partial selection and correction', async ({ page }) => {
+  const { state, settings, threshold } = await openNumberSettings(page);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+  const keys = page.keyboard;
+  for (const literal of ['1e−2', '−0.25', '1,25', '1.2.3', 'NaN', 'Infinity']) {
+    await threshold.press('ControlOrMeta+a');
+    await page.evaluate(text => navigator.clipboard.writeText(text), literal);
+    await keys.press('ControlOrMeta+v');
+    await threshold.blur();
+    await expect(threshold).toHaveValue(literal);
+    await expect(threshold).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByText('Draft invalid · revision 1')).toBeVisible();
+    await page.waitForTimeout(800);
+    expect(state.putCount).toBe(1);
+    await threshold.press('ControlOrMeta+a');
+    await keys.insertText('7.25');
+    await threshold.blur();
+    await expect(threshold).toHaveAttribute('type', 'number');
+  }
+  await threshold.press('ControlOrMeta+a');
+  await keys.type('1e−2', { delay: 12 });
+  await expect(threshold).toHaveValue('1e−2');
+  await expect(page.getByText('Draft invalid · revision 1')).toBeVisible();
+  await threshold.press('ControlOrMeta+a');
+  await keys.type('1.25e-2', { delay: 12 });
+  await threshold.blur();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(state.putBodies[1]).toMatchObject({ config: { threshold: 0.0125 } });
+
+  await page.reload();
+  await settings.click();
+  await expect(threshold).toHaveValue('0.0125');
+  await threshold.focus();
+  await keys.press('Home');
+  await keys.press('ArrowRight');
+  await keys.press('Shift+ArrowRight');
+  await keys.insertText(',');
+  await expect(threshold).toHaveValue('0,0125');
+  await keys.type('8');
+  await expect(threshold).toHaveValue('0,80125');
+  await page.waitForTimeout(800);
+  expect(state.putCount).toBe(2);
+  await keys.press('ControlOrMeta+a');
+  await keys.press('Backspace');
+  await expect(page.getByText('Draft saved · revision 3')).toBeVisible();
+  expect(state.putBodies[2]).not.toHaveProperty('config.threshold');
+});
+
+for (const mode of ['Form', 'YAML']) {
+  test(mode + ' keeps invalid raw input separate from numbers in the local copy and summary', async ({ page }) => {
+    const state = await mockControlPlane(page);
+    await page.goto('/workflows/pack-1/new-run');
+    await page.getByRole('button', { name: 'Workflow settings' }).click();
+    if (mode === 'YAML') await page.getByRole('button', { name: 'YAML', exact: true }).click();
+    const field = page.locator(mode === 'YAML' ? '.hw-yaml-editor .cm-content' : '#root_threads');
+    const text = (mode === 'YAML' ? 'threads: ' : '') + '9007199254740993';
+    await field.press('ControlOrMeta+a');
+    await page.keyboard.type(text, { delay: 12 });
+    await expect(page.getByText('Draft invalid · revision 0')).toBeVisible();
+    await page.waitForTimeout(800);
+    const summary = page.getByLabel('Changed settings');
+    await expect(summary).toContainText('Invalid input (not saved)');
+    await expect(summary).not.toContainText('900719925474099');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), page.getByRole('button', { name: 'Export local copy' }).click(),
+    ]);
+    const copy = JSON.parse(await readFile(await download.path(), 'utf8'));
+    expect(copy.workbench.config).toEqual({ threads: 8 });
+    expect(copy.invalid_inputs).toEqual({ [mode === 'YAML' ? 'yaml' : 'root_threads']: text });
+    expect(state.putCount).toBe(0);
+  });
+}
+
+test('bad number input cannot clear a field or be saved by editing another field', async ({ page }) => {
+  const { state, settings, threshold } = await openNumberSettings(page);
+  const scale = page.locator('#options_scale');
+  const threads = page.locator('#root_threads');
+  await threshold.selectText();
+  await threshold.pressSequentially('1e400', { delay: 12 });
+  expect(await threshold.evaluate((el: HTMLInputElement) => el.validity.badInput)).toBe(true);
+  await expect(threshold).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText('Draft invalid · revision 1')).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(state.putCount).toBe(1);
+  await threads.fill('-9007199254740993');
+  await scale.fill('1e-400');
+  await threshold.fill('1.00000000000000001');
+  await settings.click();
+  await settings.click();
+  for (const input of [threshold, threads, scale]) await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(threshold).toHaveValue('1.00000000000000001');
+  await threads.fill('42');
+  await threshold.fill('1.25e-2');
+  await page.waitForTimeout(1000);
+  expect(state.putCount).toBe(1);
+  await scale.fill('5e-324');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(state.putBodies[1]).toMatchObject({ base_revision: 1, config: { threads: 42, threshold: 0.0125 }, options: { scale: 5e-324 } });
+  await threshold.fill('');
+  await expect(page.getByText('Draft saved · revision 3')).toBeVisible();
+  expect(state.putBodies[2]).not.toHaveProperty('config.threshold');
+  await page.reload();
+  await settings.click();
+  await expect(threshold).toHaveValue('');
+  await expect(threads).toHaveValue('42');
+  await expect(scale).toHaveValue('5e-324');
+  expect(state.putCount).toBe(3);
+});
+
+test('invalid YAML cancels a queued prefix and survives a late save until corrected', async ({ page }) => {
+  const state = await mockControlPlane(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/workflows/pack-1/intake-draft', async route => {
+    if (route.request().method() === 'PUT') await gate;
+    await route.fallback();
+  });
+  await page.goto('/workflows/pack-1/new-run');
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  await page.getByRole('button', { name: 'YAML', exact: true }).click();
+  const editor = page.locator('.hw-yaml-editor .cm-content');
+  const replace = async (text: string) => {
+    await editor.press('ControlOrMeta+a');
+    await page.keyboard.insertText(text);
+  };
+  const alert = page.getByText('Correct the YAML in Workflow settings before continuing.');
+  const firstPut = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/intake-draft'));
+  await replace('threads: 17');
+  await firstPut;
+  await replace('threads: 1.00000000000000001');
+  await expect(alert).toBeVisible();
+  release();
+  await expect(page.getByText('Draft invalid · revision 1')).toBeVisible();
+  await expect(editor).toHaveText('threads: 1.00000000000000001');
+  for (const literal of ['9007199254740993', '1e400', '1e-400', '0.10000000000000001', '1e-', '1.5', '12: bad']) {
+    await replace('threads: ');
+    await page.keyboard.type(literal, { delay: 12 });
+    await expect(alert).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(alert).toBeVisible();
+    await expect(editor).toHaveText('threads: ' + literal);
+    await expect(page.getByText('Draft invalid · revision 1')).toBeVisible();
+    expect(state.putCount).toBe(1);
+  }
+  await replace('threads: 42');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(state.putBodies).toMatchObject([
+    { base_revision: 0, config: { threads: 17 } },
+    { base_revision: 1, config: { threads: 42 }, yaml_text: 'threads: 42\n' },
+  ]);
+  await page.reload();
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  await expect(page.locator('#root_threads')).toHaveValue('42');
 });
 
 test('a subsequent manual edit survives an in-flight approved draft update', async ({ page }) => {
@@ -218,6 +513,8 @@ test('a subsequent manual edit survives an in-flight approved draft update', asy
     await route.fallback();
   });
   await page.goto('/workflows/pack-1/new-run');
+  await expect(page.getByRole('spinbutton')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
   const threads = page.getByRole('spinbutton').first();
   await expect(threads).toHaveValue('8');
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
@@ -298,6 +595,7 @@ test('a draft conflict freezes snapshot submission until the server draft is rel
     return route.fulfill({ status: 409, json: { ok: false, issues: [{ code: 'REVISION_CONFLICT', message: 'A newer draft was saved.' }] } });
   });
   await page.goto('/workflows/pack-1/new-run');
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
   await page.getByRole('spinbutton').first().fill('16');
   await expect(page.getByText(/409 REVISION\/CONTRACT CONFLICT/)).toBeVisible();
   await page.getByRole('button', { name: /Review/ }).click();

@@ -1,21 +1,22 @@
 import Form, { type IChangeEvent } from '@rjsf/core';
-import { workbenchRjsf } from '../../../components/rjsf';
-import CodeMirror from '@uiw/react-codemirror';
-import { yaml } from '@codemirror/lang-yaml';
+import { DraftInputContext, workbenchRjsf } from '../../../components/rjsf';
 import { GripVertical, RotateCcw, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Panel as ResizablePanel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { useTheme } from '../../../app/theme';
 import { Panel, PanelHeader } from '../../../components/ui/panel';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import { StatusGlyph } from '../../../components/scientific/StatusPill';
+import type { RawValidationError } from '../../../contracts/cspSafeValidator';
 import { isPlainObject } from '../../../contracts/jsonSafety';
 import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject } from '../../../contracts/types';
-import type { RJSFSchema } from '@rjsf/utils';
+import { deepEquals, type RJSFSchema } from '@rjsf/utils';
+import { focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
+
+const ConfigYamlEditor = lazy(() => import('./ConfigYamlEditor'));
 
 function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unknown, path: string[] = []): string[][] {
   const direct = conditionalFieldsToClear(schema, previous, next, path);
@@ -27,15 +28,45 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
   ];
 }
 
-export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; value: JsonObject; onChange: (value: JsonObject) => void }) {
-  const { theme } = useTheme();
-  const [mode, setMode] = useState<'form' | 'yaml' | 'split'>('split');
+export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }: {
+  schema: RJSFSchema;
+  value: JsonObject;
+  onChange: (value: JsonObject) => void;
+  focus?: ConfigFocusRequest | null;
+  onFocusHandled?: () => void;
+}) {
+  const [mode, setMode] = useState<'form' | 'yaml' | 'split'>('form');
   const [yamlText, setYamlText] = useState(() => stringifyConfigYaml(value));
-  const [yamlError, setYamlError] = useState<string | null>(null);
+  const { invalidInputs, setInvalidInput } = useContext(DraftInputContext);
+  const yamlError = invalidInputs.get('yaml');
+  const invalidForm = [...invalidInputs.keys()].some((id) => id.startsWith('root_'));
+  const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
   const [undo, setUndo] = useState<JsonObject | null>(null);
   const [coreOnly, setCoreOnly] = useState(false);
   const [search, setSearch] = useState('');
+
+  const container = useRef<HTMLDivElement>(null);
+  const committed = useRef(value);
+  useEffect(() => {
+    if (!deepEquals(committed.current, value)) {
+      committed.current = value;
+      setYamlText(stringifyConfigYaml(value));
+      setPending(null);
+      setUndo(null);
+    }
+  }, [value]);
+  useEffect(() => {
+    if (!focus || !container.current || yamlError) return;
+    if (search || coreOnly || mode === 'yaml') {
+      setSearch('');
+      setCoreOnly(false);
+      setMode('form');
+      return;
+    }
+    focusConfigIssue(container.current, schema, focus.path);
+    onFocusHandled?.();
+  }, [focus, onFocusHandled, schema, mode, search, coreOnly, yamlError]);
 
   const outlineEntries = useMemo(() => {
     const props = schema.properties ?? {};
@@ -70,15 +101,18 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
 
   const updateForm = (next: JsonObject, fromYaml = false) => {
     const paths = findConditionalChanges(schema, value, next);
-    if (paths.length > 0) setPending({ value: next, paths });
+    if (paths.length > 0) {
+      setPending({ value: next, paths });
+      if (fromYaml) setYamlText(stringifyConfigYaml(value));
+    }
     else commit(next, !fromYaml);
   };
 
   const commit = (next: JsonObject, syncYaml = true, rememberUndo = false) => {
     if (rememberUndo) setUndo(value);
+    committed.current = next;
     onChange(next);
     if (syncYaml) setYamlText(stringifyConfigYaml(next));
-    setYamlError(null);
   };
 
   const jumpToField = (key: string) => {
@@ -133,12 +167,19 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
             className="rjsf"
             schema={visible.schema}
             formData={value}
+            disabled={Boolean(yamlError)}
             validator={rjsfValidator}
             liveOmit={false}
             liveValidate="onBlur"
             noHtml5Validate
             showErrorList={false}
-            onChange={(event: IChangeEvent) => updateForm(event.formData as JsonObject)}
+            onChange={(event: IChangeEvent) => {
+              const next = event.formData as JsonObject;
+              if (!visible.hidden) return updateForm(next);
+              const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
+                !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));
+              updateForm({ ...next, ...retained });
+            }}
           >
             <span />
           </Form>
@@ -150,35 +191,41 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
   const editor = (
     <div className="flex min-w-0 flex-col pl-1">
       <div className="mb-1.5 flex items-center justify-between text-[11px] text-ink-muted">
-        <span className="font-mono uppercase tracking-wider">YAML · Single Source Document</span>
-        <span className="font-mono tnum">{yamlText.split('\n').length} lines</span>
+        <span className="font-mono uppercase tracking-wider">YAML</span>
+        <span className="font-mono tnum">{editorText.split('\n').length} lines</span>
       </div>
       <div className="hw-yaml-editor overflow-hidden rounded-md border border-border-strong bg-surface">
-        <CodeMirror
-          aria-label="Config YAML editor"
-          theme={theme === 'dark-room' ? 'dark' : 'light'}
-          value={yamlText}
-          extensions={[yaml()]}
-          height="28rem"
-          onChange={(text) => {
-            setYamlText(text);
-            const parsed = parseConfigYaml(text);
-            if (!parsed.ok) setYamlError(parsed.issue.message);
-            else {
-              setYamlError(null);
+        <Suspense fallback={<p role="status" className="p-4 text-sm">Loading YAML editor…</p>}>
+          <ConfigYamlEditor
+            value={editorText}
+            readOnly={invalidForm}
+            onChange={(text) => {
+              const parsed = parseConfigYaml(text);
+              if (!parsed.ok) return setInvalidInput('yaml', { text, message: parsed.issue.message });
+              // A partial exponent such as 1e- resolves to a YAML string.
+              // Only reject a type mismatch where the schema expects a number.
+              const numericError = rjsfValidator.rawValidation<RawValidationError>(schema, parsed.value).errors?.find(
+                ({ keyword, params }) => keyword === 'type' && (params.type === 'number' || params.type === 'integer'),
+              );
+              if (numericError) return setInvalidInput('yaml', {
+                text, message: `${numericError.instancePath} ${numericError.message}.`,
+              });
+              setInvalidInput('yaml');
+              setYamlText(text);
               updateForm(parsed.value, true);
-            }
-          }}
-        />
+            }}
+          />
+        </Suspense>
       </div>
-      {yamlError && <p role="alert" className="notice notice-error mt-2">{yamlError}</p>}
+      {yamlError && <p role="alert" className="notice notice-error mt-2">{yamlError.message}</p>}
     </div>
   );
 
   return (
+    <div ref={container}>
     <Panel>
       <PanelHeader
-        title="Config · Draft 2020-12"
+        title="Parameters"
         actions={
           <div className="flex rounded-md border border-border-strong bg-surface-inset p-0.5" role="group" aria-label="Config view mode">
             {(['form', 'yaml', 'split'] as const).map((item) => (
@@ -186,6 +233,7 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
                 key={item}
                 size="sm"
                 variant={mode === item ? 'primary' : 'ghost'}
+                disabled={(item === 'form' && Boolean(yamlError)) || (item === 'yaml' && invalidForm)}
                 onClick={() => setMode(item)}
                 aria-pressed={mode === item}
               >
@@ -196,7 +244,7 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
         }
       >
         <p className="m-0 text-xs text-ink-muted">
-          Form and YAML edit the same document. Hidden values remain retained until explicit conditional clearing.
+          Form and YAML share the same values.
         </p>
       </PanelHeader>
       <div className="flex flex-wrap items-end gap-2.5 border-b border-border-hairline bg-surface-inset/25 px-3.5 py-2.5">
@@ -206,7 +254,7 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
             <Search className="pointer-events-none absolute left-2.5 top-2 text-ink-muted" aria-hidden="true" size={14} />
             <input
               id="config-search"
-              className="input pl-8"
+              className="input !pl-8"
               placeholder="Filter parameter key or title…"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -215,7 +263,7 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
         </div>
         <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border-hairline bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-border-strong">
           <input
-            className="size-4 accent-accent"
+            className="accent-accent"
             type="checkbox"
             checked={coreOnly}
             onChange={(event) => setCoreOnly(event.target.checked)}
@@ -265,7 +313,7 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
         <DialogContent>
           <DialogTitle>Confirm conditional clear</DialogTitle>
           <DialogDescription className="mt-2 text-sm text-ink-muted">
-            Turning this section off will remove retained scientific values. This is one undoable command; Agent patches cannot perform it.
+            Turning this section off clears the values below. You can undo this change.
           </DialogDescription>
           <ul className="code-box mt-3 max-h-48 list-inside list-disc">
             {pending?.paths.map((path) => <li key={path.join('.')}>{path.join('.')}</li>)}
@@ -285,5 +333,6 @@ export function ConfigEditor({ schema, value, onChange }: { schema: RJSFSchema; 
         </DialogContent>
       </Dialog>
     </Panel>
+    </div>
   );
 }

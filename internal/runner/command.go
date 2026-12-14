@@ -40,6 +40,12 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	if err := d.CheckMaterialize(context.Background(), i); err != nil {
 		return err
 	}
+	if d.Source != (pack.GitSource{}) {
+		p, err := d.taskPlan(i.Run, "")
+		if err != nil || d.checkPrograms(p) != nil {
+			return fs.ErrInvalid
+		}
+	}
 	base := "runs/" + i.Run + "/cache"
 	if i.Parent == "" {
 		if err := d.createCache(i, base); err != nil {

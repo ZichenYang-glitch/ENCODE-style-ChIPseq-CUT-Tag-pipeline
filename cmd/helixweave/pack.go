@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,32 +21,44 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
 )
 
 func openReference(dir string) (*safefs.Root, error) {
+	return openRoot(dir, safefs.Reference)
+}
+func openRoot(dir string, role safefs.Role) (*safefs.Root, error) {
 	absolute, e := filepath.Abs(dir)
 	if e != nil {
 		return nil, e
 	}
-	return safefs.Open(safefs.Reference, absolute, safefs.Options{})
+	return safefs.Open(role, absolute, safefs.Options{})
 }
 func packCommand(args []string) (any, error) {
 	if len(args) < 2 {
 		return nil, errors.New("expected pack compile or conformance and a directory")
 	}
 	dir := args[1]
-	root, e := openReference(dir)
+	role := safefs.Reference
+	write := args[0] == "compile" && len(args) > 2
+	if write {
+		if len(args) != 3 || args[2] != "--write" {
+			return nil, errors.New("expected pack compile <pack-dir> [--write]")
+		}
+		role = safefs.Work
+	}
+	root, e := openRoot(dir, role)
 	if e != nil {
 		return nil, e
 	}
 	defer func() { _ = root.Close() }()
-	a, e := pack.Compile(root)
+	a, e := pack.CompileForAuthor(root, write, bundle.CheckContract)
 	if e != nil {
 		return nil, e
 	}
-	if args[0] == "compile" && len(args) == 2 {
+	if args[0] == "compile" {
 		return map[string]any{"ok": true, "pack_id": a.ID(), "lock": json.RawMessage(a.Lock()), "workbench_schema": json.RawMessage(a.Projection()), "result_contract": json.RawMessage(a.ResultContract())}, nil
 	}
 	if args[0] != "conformance" {
@@ -72,7 +86,17 @@ type fixtureOutput struct {
 	ArtifactID string `json:"artifact_id"`
 	Golden     string `json:"golden"`
 }
+type fixtureEngine struct {
+	fixtureOutput
+	Outputs  []fixtureOutput          `json:"outputs"`
+	Nextflow *runner.FixtureRecording `json:"nextflow"`
+}
+type fixturePublication struct {
+	Engine  *fixtureEngine `json:"engine"`
+	Results map[string]any `json:"results"`
+}
 type fixtureCase struct {
+	fixturePublication
 	ID           string            `json:"case_id"`
 	Inputs       any               `json:"inputs"`
 	Reference    *pack.Reference   `json:"reference"`
@@ -82,13 +106,9 @@ type fixtureCase struct {
 	EngineParams map[string]any    `json:"engine_params"`
 	Expected     string            `json:"expected"`
 	ExpectedCode string            `json:"issue_code"`
-	Engine       *struct {
-		fixtureOutput
-		Outputs []fixtureOutput `json:"outputs"`
-	} `json:"engine"`
-	Results    map[string]any `json:"results"`
-	Inventory  string         `json:"inventory"`
-	Generation string         `json:"generation"`
+	Publication  string            `json:"publication"`
+	Inventory    string            `json:"inventory"`
+	Generation   string            `json:"generation"`
 }
 type caseResult struct {
 	ID     string   `json:"case_id"`
@@ -102,6 +122,54 @@ type suiteReport struct {
 	Cases    []caseResult `json:"cases"`
 }
 
+// Preserve exact decimals in inputs, engine parameters and expected results.
+var manifestNumbers = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, v *any) error {
+	if d.PeekKind() == '0' {
+		*v = json.Number("")
+	}
+	return errors.ErrUnsupported // Continue decoding into the selected type.
+})
+
+func readFixtureJSON(root *safefs.Root, name string, dst any) error {
+	raw, err := pack.Read(root, name, 2<<20)
+	if err != nil {
+		return err
+	}
+	return decodeManifest(raw, dst)
+}
+
+func decodeManifest(raw []byte, dst any) error {
+	if _, err := pack.JSON(raw); err != nil {
+		return err
+	}
+	// Keep existing spellings (e.g. reference.name and reference.Name).
+	// v2 rejects a second match for the same struct field before merging
+	// values. Map keys retain their original, case-sensitive identities.
+	return jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true),
+		jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true),
+		json.FormatDurationAsNano(true), jsonv2.WithUnmarshalers(manifestNumbers))
+}
+
+// Keep the input cases usable on their own. An external result set extends
+// one positive Nextflow case, never overrides inline engine observations.
+func (c *fixtureCase) loadPublication(fr *safefs.Root, driver string, inputsOnly bool) error {
+	if inputsOnly && (c.Engine != nil || c.Inventory != "") {
+		return errors.New("expected only input fixtures")
+	}
+	if c.Publication == "" {
+		return nil
+	}
+	if driver != "nextflow" || c.Expected != "pass" || c.Inventory != "" || c.Engine != nil || c.Results != nil {
+		return errors.New("invalid publication fixture reference")
+	}
+	if !inputsOnly && (readFixtureJSON(fr, c.Publication, &c.fixturePublication) != nil || c.Engine == nil) {
+		return errors.New("missing or invalid publication fixture")
+	}
+	return nil
+}
+
+var fixtureVerbs = []string{"validate", "plan", "extract", "qc"}
+
 func fixtureSite(a *pack.AST) (hook.Site, error) {
 	site := hook.Site{Processes: proctree.Config{AllowSubreaper: true}, Interpreters: map[string]hook.Interpreter{}}
 	aliases := map[string]string{"python": "/usr/bin/python3", "r": "/usr/lib/R/bin/exec/R", "sh": "/usr/bin/dash"}
@@ -109,7 +177,7 @@ func fixtureSite(a *pack.AST) (hook.Site, error) {
 	if a.Driver() == "custom" {
 		langs["python"] = true
 	}
-	for _, verb := range []string{"validate", "plan", "extract", "qc"} {
+	for _, verb := range fixtureVerbs {
 		h, _, ok := a.Hook(verb)
 		if ok {
 			langs[h.Interpreter] = true
@@ -147,7 +215,7 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 		name     string
 		expected []byte
 	}{{"pack.lock.json", a.Lock()}, {"workbench.schema.json", a.Projection()}} {
-		data, e := pack.Read(root, file.name, 2<<20)
+		data, e := pack.Read(root, file.name, pack.MaxCompiledFile)
 		if e != nil || !bytes.Equal(data, file.expected) {
 			err := fmt.Errorf("%s differs", file.name)
 			add("locked-compile", "fail", err)
@@ -156,16 +224,7 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 	}
 	add("locked-compile", "pass", nil)
 	var cases []fixtureCase
-	b, e := pack.Read(fr, "conformance.json", 2<<20)
-	if e == nil {
-		_, e = pack.JSON(b)
-	}
-	if e == nil {
-		dec := json.NewDecoder(bytes.NewReader(b))
-		dec.UseNumber()
-		dec.DisallowUnknownFields()
-		e = dec.Decode(&cases)
-	}
+	e := readFixtureJSON(fr, "conformance.json", &cases)
 	if e != nil || len(cases) == 0 || len(cases) > 128 {
 		e = errors.New("invalid conformance fixtures")
 		add("fixtures", "fail", e)
@@ -180,11 +239,9 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 	seen := map[string]bool{}
 	verified := map[string]bool{}
 	for _, c := range cases {
-		if seen[c.ID] || c.ID == "" {
-			e = errors.New("duplicate or missing case identity")
-		} else if inputsOnly && (c.Engine != nil || c.Inventory != "") {
-			e = errors.New("expected only input fixtures")
-		} else {
+		if seen[c.ID] || c.ID == "" || a.Driver() == "nextflow" && c.ID == "publication" {
+			e = errors.New("duplicate, missing or reserved case identity")
+		} else if e = c.loadPublication(fr, a.Driver(), inputsOnly); e == nil {
 			e = runFixture(root, fr, a, site, c, verified)
 		}
 		seen[c.ID] = true
@@ -199,8 +256,12 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 			add(v, "fail", errors.New("declared verb lacks passing result fixture"))
 		}
 	}
-	if !inputsOnly && report.OK && !verified["qc"] {
-		add("publication", "unverified", errors.New("no passing engine result fixture"))
+	if !inputsOnly {
+		if !verified["qc"] && (report.OK || a.Driver() == "nextflow") {
+			add("publication", "unverified", errors.New("no passing engine result fixture"))
+		} else if report.OK && a.Driver() == "nextflow" {
+			add("publication", "pass", nil)
+		}
 	}
 	if !report.OK {
 		return report, errors.New("conformance failed")
@@ -208,6 +269,11 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 	return report, nil
 }
 func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCase, verified map[string]bool) error {
+	for verb := range c.Results {
+		if !slices.Contains(fixtureVerbs, verb) {
+			return errors.New("unknown fixture result verb")
+		}
+	}
 	if c.Inventory != "" {
 		b, e := pack.Read(fr, c.Inventory, track.MaxInventory)
 		if e != nil {
@@ -248,6 +314,9 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		c.PlanFiles = c.PlanFiles.ForDriver(a.Driver())
 	}
 	call := hook.Call{Inputs: confirmed.Inputs, Reference: slots, PlanFiles: c.PlanFiles, Engine: c.EngineParams, Argv: []string{"python3", a.Entrypoint()}, Root: work}
+	if a.Driver() == "nextflow" {
+		call.Argv[0] = "nextflow"
+	}
 	ctx := context.Background()
 	if _, _, ok := a.Hook("validate"); ok {
 		const v = "validate"
@@ -326,18 +395,36 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		}
 		return nil
 	}
-	if a.Driver() != "custom" {
-		return errors.New("fixture site requires custom driver")
-	}
-	script, e := pack.Read(root, a.Entrypoint(), 2<<20)
-	if e != nil {
-		return e
-	}
 	sheet, ok := prepared.Files[c.PlanFiles.SampleSheet]
 	if !ok {
 		return errors.New("missing engine sample sheet")
 	}
-	files, e := site.Fixture(ctx, script, a.Revision(), sheet, prepared.Files, a.FileOutputs())
+	p := lifecycle.Publication{Run: "fixture", Attempt: "attempt"}
+	var files map[string][]byte
+	switch recording := c.Engine.Nextflow; a.Driver() {
+	case "custom":
+		if recording != nil {
+			return errors.New("unexpected Nextflow recording")
+		}
+		script, err := pack.Read(root, a.Entrypoint(), 2<<20)
+		if err != nil {
+			return err
+		}
+		files, e = site.Fixture(ctx, script, a.Revision(), sheet, prepared.Files, a.FileOutputs())
+		call.Receipt = pack.Digest(append([]byte(a.Revision()), sheet...))
+	case "nextflow":
+		if recording == nil || !a.FileOutputs() {
+			return errors.New("missing Nextflow task evidence")
+		}
+		digest, err := confirmed.RecordingDigest(a, c.ID, prepared.Files, prepared.Object["members"])
+		if err != nil {
+			return err
+		}
+		files, e = recording.Replay(fr, digest, a.Processes(), lifecycle.TaskPlan(a.GitSource(), plan))
+		p.Attempt, call.Receipt = recording.Attempt, recording.Receipt
+	default:
+		return errors.New("unsupported fixture driver")
+	}
 	if e != nil {
 		return e
 	}
@@ -366,7 +453,6 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		outputs = []fixtureOutput{c.Engine.fixtureOutput}
 		call.Sources = []hook.Source{source}
 	}
-	call.Receipt = pack.Digest(append([]byte(a.Revision()), sheet...))
 	for i, output := range outputs {
 		s := &call.Sources[i]
 		if output.Output != s.Path || output.Role != s.Role || output.ArtifactID != s.ID {
@@ -377,7 +463,10 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 			name = "results/" + s.Path
 		}
 		out, ok := files[name]
-		gold, e := pack.Read(fr, output.Golden, 16<<20)
+		if c.Engine.Nextflow != nil && !strings.HasPrefix(output.Golden, "golden/") {
+			return errors.New("expected independent golden file")
+		}
+		gold, e := pack.Read(fr, output.Golden, min(16<<20, int64(len(out))))
 		if !ok || e != nil || !bytes.Equal(out, gold) {
 			return errors.New("engine bytes differ from golden")
 		}
@@ -393,16 +482,27 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	}
 	for _, transport := range []bool{false, true} {
 		call.FileRequest, call.FileResponse = transport, transport
-		obs, err := lifecycle.Observe(ctx, a, site, call, plan, lifecycle.Publication{Run: "fixture", Attempt: "attempt"}, nil)
+		obs, err := lifecycle.Observe(ctx, a, site, call, plan, p, nil)
 		if err != nil {
 			return fmt.Errorf("%s: %w", obs.Phase, err)
+		}
+		if len(obs.Tracks) > 0 {
+			budget := track.Budget{Tracks: 4096, Seconds: 30, Bytes: 256 << 20}
+			raw, _, err := budget.Freeze(ctx, "fixture", obs.Tracks, work.Read)
+			if err != nil {
+				return err
+			}
+			doc, _ := json.Marshal(map[string]any{"schema_version": "1.0", "tracks": raw})
+			if _, err = track.Parse(bytes.NewReader(doc), "fixture"); err != nil {
+				return err
+			}
 		}
 		for verb, actual := range map[string]any{"extract": obs.Extract, "qc": obs.QC} {
 			if !pack.EqualJSON(actual, c.Results[verb]) {
 				return fmt.Errorf("%s result differs from golden", verb)
 			}
-			verified[verb] = true
 		}
 	}
+	verified["extract"], verified["qc"] = true, true
 	return nil
 }

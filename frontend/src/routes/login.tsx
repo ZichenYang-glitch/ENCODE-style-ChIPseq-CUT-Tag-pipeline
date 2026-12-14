@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Dna, ShieldCheck } from 'lucide-react';
+import { Dna } from 'lucide-react';
 import { useAuth } from '../app/auth';
 import { Button } from '../components/ui/button';
 
@@ -46,10 +46,10 @@ export function LoginPage() {
         <div className="border-b border-border-hairline bg-surface-inset/50 px-5 py-4">
           <div className="flex items-center gap-2 text-accent">
             <Dna aria-hidden="true" size={20} />
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider">Precision Scientific Instrument</span>
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider">Sign in</span>
           </div>
           <h1 className="mb-0.5 mt-1.5 text-lg font-semibold tracking-tight text-ink">HelixWeave</h1>
-          <p className="m-0 text-xs text-ink-muted">Local scientific control plane · Lab Day / Dark Room available after sign-in.</p>
+          <p className="m-0 text-xs text-ink-muted">Use your workspace account.</p>
         </div>
         <div className="space-y-3 p-5">
           <div>
@@ -64,10 +64,6 @@ export function LoginPage() {
           <Button className="w-full" variant="primary" disabled={pending} type="submit">
             {pending ? 'Signing in…' : 'Sign in'}
           </Button>
-          <p className="mb-0 flex items-center gap-1.5 text-[11px] text-ink-muted">
-            <ShieldCheck aria-hidden="true" size={13} className="shrink-0 text-accent" />
-            <span>Same-origin HttpOnly Cookie + CSRF session · zero external auth requests</span>
-          </p>
         </div>
       </form>
     </main>

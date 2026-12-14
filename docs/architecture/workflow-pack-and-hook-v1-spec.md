@@ -27,12 +27,12 @@ v1 接受单个 UTF-8 YAML 文档，只用 JSON 数据模型。重复键、别�
 | 字段 | 类型与验收 |
 | --- | --- |
 | `api_version, id, version, name, qualification_tier` | 协议常量 `helixweave.io/v1`；小写短名 `^[a-z][a-z0-9-]{0,63}$`；SemVer；显示名；`standard\|qualified`。同一 id/version 只能对应一个锁。 |
-| `upstream` | 对象 `{name, release, revision, license}`，分别为来源、版本、固定提交和 SPDX 标识；部署注册表把该 revision 解析到已准入的本地上游树。 |
-| `engine` | `{driver, entrypoint, runtime_profile, resume_capability, samplesheet}`。driver 为 `nextflow\|snakemake\|custom`，profile 为部署别名，resume 为 `nextflow\|snakemake\|none` 且须与驱动相容。custom 只用准入的固定程序和参数形状。Nextflow 强制第 5 节的 trace，无 Pack 可选路径。 |
+| `upstream` | 对象 `{name, release, revision, license}`，分别为来源、版本、固定提交和 SPDX 标识。Nextflow 可用 `git_root` 指定包内只读源码目录，见下文 S2e。 |
+| `engine` | `{driver, entrypoint, runtime_profile, resume_capability, samplesheet}`。driver 为 `nextflow\|snakemake\|custom`，profile 为部署别名，resume 为 `nextflow\|snakemake\|none` 且须与驱动相容。custom 只用准入的固定程序和参数形状。Nextflow 强制第 5 节的 trace，可用 `processes` 声明完整进程清单，见 S2f。 |
 | `engine.samplesheet` | `{format: csv\|tsv, upstream_schema, expose_columns, path_columns, column_map?, internal_columns?}`。输出按暴露的原生列序。`column_map` 将规范键一对一映射到原生列名，缺省同名。`internal_columns` 仅用于归属、绑定和校验，映射为 null，不写入原生表。拒绝重名、未知列、内外列重叠和未绑定的路径列。 |
 | `schema` | `{upstream_params, sections, locked_params}`。每节 `{id, title, expose, defaults?, overrides?}`，expose 为原生参数名数组，defaults 只给暴露键，overrides 只缩窄枚举/范围。locked_params 是固定、型别正确的机器值。 |
-| `reference` | `{contract, bind_params}` 或 `null`。注册契约定义槽类型 `file\|directory\|prefix`，`bind_params` 从槽映射到原生参数名。行级 `reference_id` 只选择已准入版本。 |
-| `outputs` | `{required_anchors, artifacts}`。无条件必需的相对路径可列为空数组。每条规则含 `{role, glob, scope, cardinality, format_profile, artifact_role?, when_config?}`。具体 role 唯一，scope 为 run/sample/experiment。每个适用 owner 的 `one\|optional\|many` 分别为 1、0..1、0..n。format_profile 引用锁定的词典。 |
+| `reference` | `{contract, bind_params, bind_flags?}` 或 `null`。注册契约定义槽类型 `file\|directory\|prefix`，`bind_params` 从槽映射到原生参数名。行级 `reference_id` 只选择已准入版本。 |
+| `outputs` | `{required_anchors, artifacts}`。无条件必需的相对路径可列为空数组。每条规则含 `{role, glob, scope, cardinality, format_profile, artifact_role?, inventory_id?, manifest_output_type?, when_config?}`。具体 role 唯一，scope 为 run/sample/experiment。每个适用 owner 的 `one\|optional\|many` 分别为 1、0..1、0..n。format_profile 引用锁定的词典。 |
 | `qc` | `{dictionary, sources}`。dictionary 是包内版本化 JSON 词典的相对路径，sources 为 `{role, reader, selector}` 数组。reader 限 `tsv`（严格 TSV）或 `multiqc`（白名单表）；selector 为字面表/列名。词典声明样本键、列型、单位、量纲、分母、范围、缺测策略及所引用 format_profile。 |
 | `hooks` | 以第 4 节动词为键，每项 `{interpreter, entry, timeout_s?}`。入口相对 Pack，别名由部署授权。standard 要求空集。 |
 | `handoffs` | 每项 `{profile, required, include_roles}` 或 `{profile, required, include_artifact_roles}`。profile 唯一，选择器择一，后者编译成公开的具体角色集。第 3 节规定成员和缺件行为。 |
@@ -73,6 +73,8 @@ schema:
 reference:
   contract: rnaseq-reference-v1
   bind_params: {fasta: fasta, gtf: gtf}
+  bind_flags:
+    annotation_style: {slot: gtf, param: gencode, true_value: gencode, false_value: ensembl}
 outputs:
   required_anchors: []
   artifacts:
@@ -98,7 +100,7 @@ hooks: {}
 - 共享 TSV 的 run 角色用 `owner_evidence_role` 指定同格式、同列顺序的逐 owner 独立 TSV 角色。独立表的路径在启动前冻结，每件恰有一行。汇总表的所有度量须共用一个 selector、scope 和字符串 owner 列。每行按 token 或实验 ID 找到唯一 owner，再与其独立表逐列核对。此对照只验证归属，度量仍只从汇总表取值，保留该表唯一的来源 ID。禁止合并多来源度量。真实 PET 等格式的独立校验程序另行登记。
 - `samples.json` 在 1.2 保存有序样本与去重的 owners。按该文件和锁定词典重建 Hook 的 `plan`，交叉核对路径、角色、范围、owner 及 ID。只有声明的 TSV 可进入 Hook 临时只读视图。证明经请求传输，受同一请求上限和合计预算限制。大原件始终只传描述符及证明。
 
-**参数所有权。** 编译器检查 `expose`、`locked_params`、`reference.bind_params` 三组互斥、目标键确实存在。表单、CLI、导入、确认运行和 Hook 返回的计划均走同一检查。用户只可提交投影内的有型字段；runner 独占样本表、输出/缓存目录、profile、配置、resume、执行器、插件和容器。全局封锁 `input`、`outdir`、`-profile`、`-c/-C`、`workDir`、`resume`、`custom_config_base`、`publish_dir_mode`、`extra_*_args`、`executor`、`plugins` 及驱动等价拼写（包括前导横杠、大小写和连字符/下划线别名）。保留键连 locked_params 也不可占用。未知嵌套键、重复/别名歧义、用户路径占参考槽、参数串透传均拒绝；返回 `UPSTREAM_PARAMETER_CONFLICT` 和字段路径。填入平台接管值、从受控绑定解析路径后，再按原生方言验证完整引擎输入。调用一律为固定 argv 和数据文件。
+**参数所有权。** 编译器检查 `expose`、`locked_params`、`reference.bind_params` 和 `reference.bind_flags` 的目标互斥、目标键确实存在。表单、CLI、导入、确认运行和 Hook 返回的计划均走同一检查。用户只可提交投影内的有型字段；runner 独占样本表、输出/缓存目录、profile、配置、resume、执行器、插件和容器。全局封锁 `input`、`outdir`、`-profile`、`-c/-C`、`workDir`、`resume`、`custom_config_base`、`publish_dir_mode`、`extra_*_args`、`executor`、`plugins` 及驱动等价拼写（包括前导横杠、大小写和连字符/下划线别名）。保留键连 locked_params 也不可占用。未知嵌套键、重复/别名歧义、用户路径占参考槽、参数串透传均拒绝；返回 `UPSTREAM_PARAMETER_CONFLICT` 和字段路径。填入平台接管值、从受控绑定解析路径后，再按原生方言验证完整引擎输入。调用一律为固定 argv 和数据文件。
 
 检查递归覆盖对象、数组元素和引用展开后的属性。ENCODE 使用封闭的原生投影，连同 `tool_parameters` 下的 `extra_args`、`extra_*_args` 一并封锁任意参数串。拒绝外部 `control_bam`。`bowtie2_index` 只从样本获准的参考槽派生。后两者均不得出现在 `expose_columns`。例如 `column_map` 可把 `experiment_id`、`control_sample_id` 分别映到 `experiment`、`control_sample`，不改变其确认身份。
 
@@ -108,11 +110,19 @@ hooks: {}
 
 输出供签入的 `workbench.schema.json` 是单个 Draft 2020-12 schema，顶层必有 `config, samples, options` 三属性，config/options 和样本行封闭。样本列支持 string、integer、number，枚举/界限随列保留；SE 的 `fastq_2: ""` 在工作台往返保留，CSV 渲染为空单元，原生 schema 对未提供的可选 R2 按缺省列校验。配置分组/显示条件为 UI 注解，加载已有草稿不得删除隐藏值。固定生成器版本、按 RFC 8785 的对象键序、缩进（2 空格）、UTF-8/LF 和一个末尾 LF，数组保序。`contract_sha256` 是输出文件原字节 SHA-256（小写 hex，独立写入 Pack 锁，避免自引用）；锁另绑定 Pack 声明、词典、hook、两份原生 schema 及其引用的身份。编译器以临时文件完成整组输出后再安装；语法或契约失败须非零退出，旧锁与 schema 仍可用。两次编译须字节相等，上游升级重编后通过 `git diff` 审查，启动时核锁，漂移拒载。
 
+**作者写出。** 默认编译只向标准输出打印 JSON。作者在本地可写的工作副本上执行 `helixweave pack compile <pack-dir> --write`，得到相同的 JSON，并将编译器生成的原始字节写入包根。可与 `--json` 同用。两个目标不得是链接、目录、编译输入或引擎入口。编译和两份临时文件的准备都成功后，依次替换 `workbench.schema.json` 和 `pack.lock.json`，锁最后生效。重复编译相同输入得到相同字节。
+
+两次文件替换各自原子完成。进程中断留下的缺件或混合版本须由 `pack conformance` 和部署加载时的原字节比对拒绝。确认源文件后重跑 `--write` 即可恢复。写出不改变站点批准的锁摘要，也不直接更新运行中的服务。
+
 **S1c 输入确认。** `expose_columns` 和 `path_columns` 写原生名，表单、扫描、CLI 和快照使用规范名。未映射的列同名。映射后的值须同时满足 Intake 规范身份约束和原生列约束。两类重复号必须为 0 至 9007199254740991 的整数，assay 必须是合法标识符。更名仅从规范身份列或读端列映射到原生列，普通扩展列同名。每份表的读端来自同一受控根，避免不同根下同名相对路径产生歧义。内部列可省略映射或显式映射到 null，限 Intake 身份字段及 `reference_id`，不得同时映射为原生列。读端列绑定到 `fastq_1`、`fastq_2`，不依赖声明次序。R1 必填。原生 schema 要求 R2 时，即使没有文件名正则也要提交非空且可打开的第二端。仅可选 R2 允许 SE 空值。填写元数据保留配对，禁止把已确认的文件凭证移给另一行或读端。可选字符串列的空串在编辑中保留。准入、签发比对、Hook、原生行校验和样本归属均按未提供处理，仍写空单元。未填写的可选实验归属为 null。对照双方须填同一非空实验，跨 lane 归属须一致，声明了逐行参考的表仍须逐行绑定。新登记的受控输入在具名输出模式下按显示名投影，替换样本和对照 token 后核原生约束。未登记受控输入的旧 Pack 保留原有输入投影，切换输出模式不会改变输入契约摘要。
 
 `file-path`、`directory-path`、`path` 和 `exists` 只可用于受控位置。参考的 `text/plain` 检测前 512 字节的 MIME（gzip 先解压取样），平台的 `text/csv` 要求实际生成并验证 CSV。原生 `input` 的 `schema` 指声明绑定的本地样本契约，禁止外部读取。站点提供引擎参数时，确认、重放和 conformance 按同一组获准值核对原生 schema，受控快照的确认摘要绑定这组值。未提供引擎参数时，输入校验可用平台相对路径预览必填 `input`、`outdir`。占位值不能填入执行计划。绑定参考槽的计划必须通过站点批准的参数文件交付全部参考参数。计划成员遵循执行器的单段文件名规则，不得覆盖 `envelope` 或 `nextflow.config`。有参考槽、站点引擎参数或生效的可配置参数（含默认值）时，若只有样本表通道，完整 conformance 拒绝，预检返回 409，计划文件和 Attempt 均不创建。仅使用 Pack 锁定常量的旧入口可以只交样本表。预约前再次检查布局和参数文件。不能表示的多参考计划也在预检拒绝。
 
 部署用单个 `Reference` 或逐行选择的 `References` 数组，二者互斥。版本 ID 在登记集合内唯一。复合登记增加 `slots` 对象，以槽名为键，值为 `{kind,relative_path}`。成员按槽名和相对路径升序排列，目录精确覆盖所有普通文件，前缀取同一前缀下 1–4、rev.1–2 六件同族 bt2 或 bt2l。旧登记无 `slots` 时每槽只允许一个文件。快照按样本首次使用顺序收录所选版本和完整成员，行内 ID 仍保留。实验和对照不得错绑参考。
+
+**参考元数据与布尔参数（S2c）。** `reference.bind_flags` 以元数据字段名为键。每项指明原生格式为 `file-path` 的已绑定文件槽 `slot`、原生布尔参数 `param` 和两个不同的字符串 `true_value`、`false_value`。编译时两个结果都必须符合原生约束。声明的字段来自操作者登记的该槽唯一文件成员的 `metadata` 对象，按原拼写精确匹配。缺少、未知、多余、位置错误或相互矛盾的声明均拒绝。目录和前缀不能提供该值。字段名与路径槽名分开，最多 32 项。操作者的部署清单与夹具共用严格 JSON 解码，拒绝未知结构字段和同一字段的重复赋值，保留原有纳秒时长格式。参考闭包仍对整个有序成员数组做 JCS 和 SHA-256，包含这些元数据。变更应登记新修订。未使用时省略 `metadata`，既有成员清单和锁的字节保持不变。
+
+声明布尔参数时每次确认只可选择一个参考版本。草稿、输入参数、样本列和引擎选项都无权填写该字段或结果。确认从当前准入清单取值，将来源成员和 `derived_params` 中的实际布尔值一并存入私有快照的参考项。重放从登记版本重新派生，与整份快照参考项及确认摘要比对，再核对参数文件。换用另一版本须重新确认。旧快照不可自动补值或借用新版本的证据。Bulk 只接受 `gtf` 成员 `annotation_style` 的 `gencode` 和 `ensembl`，依次产生 `gencode=true` 和 `gencode=false`，没有缺省值。用相同文件、不同注释类型验证两种结果和旧记录隔离。
 
 工作台和 `validate --issue-snapshot` 共用确认。受控输入的私有快照 v2 另存读端凭证及绑定、确认摘要，摘要覆盖 Pack 锁、原生表字节摘要和参考成员文件身份，快照摘要覆盖整份记录。草稿保存与重读保留纳秒时间和 inode 精度。预检及预约前从快照重新打开文件，核对成员清单、文件身份和渲染结果。读端重算 SHA-256。只读参考在每次登记时全量核摘要，之后重开文件比对设备、inode、大小、mtime、ctime 和已登记摘要。读取私有计划时先还原参考清单的 JSON 字符串转义，再按快照规范字节核对，保留成员顺序和数字精度。旧版快照缺少受控绑定时须重新确认，公开结果词典版本不变。离线 `pack conformance --inputs-only` 以夹具目录为授权根，正例可用 `samplesheet_sha256` 核对两次渲染。
 
@@ -120,11 +130,13 @@ hooks: {}
 
 custom 引擎只读访问启动目录的 `plan/` 与 `cache/config/`。本地执行在独立用户和挂载命名空间内建立只读绑定，启动引擎前撤销挂载能力。要求站点允许非特权用户命名空间和 `mount_setattr`，建立失败则拒绝执行。Docker 和 Apptainer 分别使用只读挂载。启动前应用控制卷的缓存封存记录，逐一比对副本与缓存文件名和 SHA-256，副本排除私有 `envelope`。按 Attempt 另存启动目录和各文件的身份摘要。排空后、原件冻结前重开两处目录，核文件集合、设备、inode、mtime、ctime 和内容。任何漂移均停止发布，重启和显式重验也不能重建摘要。
 
-参考槽按 `bind_params` 目标的原生类型交付。字符串表示全表单个绑定，字符串数组按确认行序逐行提供路径，重复 lane 也占一行。数组要求行级 `reference_id` 和具名输出。Hook 的 `reference` 以槽名为键，提供相同的标量或数组，不提供注册根或未选择的版本。宿主按确认行重建每项，核原生 schema、已暴露值、默认值、锁定值、路径及逐字节样本表。多版本遇到标量槽仍须拒绝预检。
+参考槽按 `bind_params` 目标的原生类型交付。字符串表示全表单个绑定，字符串数组按确认行序逐行提供路径，重复 lane 也占一行。数组要求行级 `reference_id` 和具名输出。Hook 的 `reference` 以槽名为键，提供相同的标量或数组。声明 `bind_flags` 时还按字段名提供已选元数据字符串。注册根和未选择的版本不会进入请求。宿主按确认行重建每项，核原生 schema、已暴露值、默认值、锁定值、路径及逐字节样本表。多版本遇到标量槽仍须拒绝预检。
 
 **声明的上限。** 禁止通用条件或循环 DSL、表达式求值、模板、任意命令和递归脚本。新增科学语义须先修订并复审词典。仅标准路线可使用 `when_config: {with_umi: false}` 这类非空平铺映射。每项只能将已暴露或锁定的标量键与同类型常量比较，全部相等才适用。以确认后的有效配置判定，缺值或类型不明拒绝。禁止 `when`、`all/any/not`、派生组学谓词、`inject_genome_resources` 和 `{analysis_root}`。同一路径的规则须在编译时能证明互斥，例如某一共同键取不同常量，否则合并角色或收窄路径。ENCODE 仅声明互不重叠的静态 glob 和 `optional/many`，由 `extract` 根据已冻结的路线与原生清单检查条件必需件。
 
 glob 只允许字面段、段内 `*` 和 `{sample}`、`{experiment}`。占位符从对应 scope 的冻结映射展开，结果根前缀不写入 glob。运行时只匹配本 Attempt 认证的成员，限制深度、文件数和字节数。按精确后缀、有效 layout 和任务 owner 排除前缀误认，例如 `S` 不得认领 `S1_raw_fastqc.zip`。仍有歧义或重复认领则拒绝。`required_anchors: []` 只表示没有无条件锚点，不能跳过结果核验。
+
+`pack compile` 逐段比较具名输出路径。确认最多接收 2,000 行，按首次出现顺序为不同样本分配 `s000001` 至 `s002000`，重复 lane 复用执行名。固定文件 `salmon.merged.tx2gene.tsv` 可与 `{sample}/quant.sf` 并存。同一位置的 `s000001` 会占用样本目录，`s000001/quant.sf` 会重名，两者均拒绝。仅路径长短不同不能证明互斥。条件和路径都无法排除冲突时，编译失败，`--write` 也不创建或替换锁与表单。
 
 ## 2. 五类通用科学不变量与外部 Intake 边界
 
@@ -133,7 +145,7 @@ glob 只允许字面段、段内 `*` 和 `{sample}`、`{experiment}`。占位符
 1. **样本与读端。** 每个 read binding 全局唯一占用，检测同一路径、同一实际文件的别名及 R1/R2 互用。重复 sample_id 只允许为同一生物样本合并技术 lane；(library_id,lane_id) 在所属样本唯一，assay、实验、生物重复、角色/对照、layout、strandedness 与参考一致。PE 两端成对，SE 保留空 R2，UMI 丢端后另记有效 layout。冲突定位到两行。两 lane 同 owner 合法，两行复用同一 FASTQ 拒绝。
 2. **矩阵成员。** 对每个预期矩阵及路线单独取输入样本集合 S。先读真实 TSV 表头，严格核注释列、顺序、重复列和列宽，用锁定映射一对一解析样本列。其成员即 `published`。对 S 的剩余样本，只有该阶段的同定义观测与阈值能证明排除时，才记 `excluded_trim` 或 `excluded_mapping`；剪切先于比对。缺来源、阶段冲突或无法解释者记 `unknown`。四组互斥且并为 S，`unknown > 0`、表头出现外来成员或证据矛盾均阻断发布。剪切告警表以 `<=` 收录，实际淘汰用 `<`。比对告警表与该阶段的过滤均用 `<`；等于阈值者不得列入 fail_mapped_samples。两条路线中，有真实矩阵列的等号样本均为 published，低比对告警也可能保留 STAR/Salmon 列。全员剪切淘汰可合法无矩阵，必须逐人有证且发布空成员声明；有应存活样本却缺整张矩阵须拒绝。矩阵间成员可不同。[阈值证据](../../src/encode_pipeline/adapters/bulk_rnaseq/status_evidence.py)
 3. **MultiQC 身份与缺测。** 锁定 MultiQC 1.33、nf-core 配置和 159 个 literal 的顺序，依次运行 nf-core extra_fn_clean_exts（相应截断/移除动作）、默认 fn_clean_exts、fn_clean_trim、全局精确名替换。对 canonical、PE 的 `_1/_2`、UMI 后读端、FASTQ simpleName 建全 Run 的 (sample_id,mate) owner 表；规范名被改写、替换失效或撞 owner 均拒绝。分组表 `S Read 1/2` 单独按读端核验。只读有界、已登记列的 TSV/MultiQC 表，缺键/缺工具为 missing 或 not_applicable，实测 0 才写零。原始 MultiQC HTML、JSON、日志及来源路径默认私有；公共交接只含经白名单投影、可复核的证据。Tier 1 放弃 FastQC ZIP/STAR 日志的二次重算；无法得到同定义过滤证据时保留未知并按第 2 项阻断。[身份顺序与基线](bulk-rnaseq-adapter-decision.md) · [结果词典](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)
-4. **参考注册表。** 操作者在只读 reference_root 登记 `name,version,assembly,contract,closure_sha256` 和有序成员 `{slot,relative_path,size_bytes,sha256}`。closure 为该成员清单 canonical JSON 的 SHA-256。绑定只能选择登记版本；核按卷根打开并核同文件身份、成员值、索引家族与所选路线。FASTA 内容摘要、索引闭包和 assembly 各有其含义。替换同名同长度成员、混用版本、缺少消费者实际打开的 sidecar 均拒绝。重试绑定同一参考闭包。槽为文件时核单件，目录按有序递归成员清单，前缀按同族完整文件集核对。注册和 `doctor` 执行第 7 节的参考字节与派生关系核验，运行时复核 `closure_sha256` 和实际打开的文件身份。样本的 `reference_id` 在同一样本所有 lane 上一致。
+4. **参考注册表。** 操作者在只读 reference_root 登记 `name,version,assembly,contract,closure_sha256` 和有序成员 `{slot,relative_path,size_bytes,sha256,metadata?}`。closure 为该成员清单 canonical JSON 的 SHA-256。绑定只能选择登记版本；核按卷根打开并核同文件身份、成员值、索引家族与所选路线。FASTA 内容摘要、索引闭包和 assembly 各有其含义。替换同名同长度成员、混用版本、缺少消费者实际打开的 sidecar 均拒绝。重试绑定同一参考闭包。槽为文件时核单件，目录按有序递归成员清单，前缀按同族完整文件集核对。注册和 `doctor` 执行第 7 节的参考字节与派生关系核验，运行时复核 `closure_sha256` 和实际打开的文件身份。样本的 `reference_id` 在同一样本所有 lane 上一致。
 5. **产物与度量。** 每个 role 的词典锁定 scope、entity_level、unit、scaling、基数与源格式，按真实文件核类型、列、数值域及来源链。Salmon NumReads 是估计 counts（PE 按 fragments），gene TPM、scaledTPM/lengthScaledTPM、raw counts、长度表各有独立语义；featureCounts 的 biotype QC 不能充当 gene integer count 矩阵。STAR 百分数须核分母，转换为 Decimal fraction；有符号 RSC 和 ratio 保留各自值域。协议未知时保留 null，禁止从 SE/PE 推出 full_length 或 three_prime。
 6. **外部 Intake 插件契约（非 Go 核心通用不变量）。** `omics-intake` 的历史 0.2/0.3 格式、摘要和字段分派全部由仓外修订后的 Intake 插件识别并转换为标准 `IntakeDraftV1`；Go 核只验证统一草稿的封闭结构、opaque `file_ref`、样本身份和人工确认 revision，不内置历史版本哈希或条件分支。插件对未知输入版本 fail-closed，保留 `role: null` 证据缺口，禁止默补 treatment；需要角色的路线由用户补证后再确认。插件可交付只含来源 ID 的未绑定草稿。已选择的本地文件必须通过本站签发的 opaque `file_ref` 对账，必需读端完成受控绑定后方可确认。导出 ready、严格校验 runnable、本地文件准入仍是三项独立事实。这与 `rnaseq-downstream` 在仓外反向适配标准 Bundle 的解绑方式一致。[现有导入契约](omics-intake-bundle-consumption.md)
 
@@ -199,6 +211,77 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 
 每个未分支的固定角色使用 `default` 路线。条件、可选和多件角色以具体 role 作路线 ID，run 的 owner 用空串。固定 one 和锚点自动必需，plan 的 `members` 只能追加已授权的具体成员。按角色、执行 token 或实验 ID、相对路径升序对账。冻结计划、核对实际产物和离线验读时，按每条适用规则、scope 和 owner 独立统计匹配路径，通配符 one 也须恰好匹配一件。many 的 ID 再附路径摘要前缀。最终产物 ID 全局唯一，冲突即拒绝。产物 ID 与其他角色同名时，该角色仍须独立满足基数要求。具名 QC 和独立归属证据仍须有唯一固定来源。先冻结必需集合，再从本次已排空的私有结果目录核对全部普通文件。可选和多件允许零件，已冻结成员不可缺少。禁止一件命中多个角色或 owner、文件与父目录同名、逃逸和未登记件。每次最多 4096 件，深度最多 32 段。S1d 只用合成 custom 入口验证，其他引擎的任务证据另行验收。
 
+### S1f · 1.5 表格验证
+
+具名输出使用以下任一新 reader 时生成 1.5 词典。`validation` 固定 `driver`、`validator_id: helixweave-tables` 和 `validator_version: "1"`。仅接纳站点 `TableValidator` 登记的同 ID、同版本和运行程序 SHA-256。夹具由本机 conformance 程序担当校验器。Pack 不能提交程序、路径、验证结果或可执行表达式。1.5 使用执行锁 3，Nextflow 继续要求完整的 1.4 任务、镜像和恢复证据，custom 按排空回执核验。1.0–1.4 不接收新证明、词典字段或矩阵成员记录，包括显式 null。
+
+校验器对冻结的 UTF-8 TSV 一次读一行，同时核长度和 SHA-256。拒绝 CR、NUL、无表头、重复列、列宽不符、非法数值和超限。大表只向 Hook 提供描述符与受限的格式证明。每件新表证明绑定 Attempt、validator、回执、来源 ID、角色、scope、路径、字节数与 SHA-256。其 `format_result` 含 reader、profile、表头摘要、行数及该来源的度量。`tables_sha256` 同时绑定结果词典摘要、冻结计划摘要、全部证明、逐表归属、列说明和原始度量。验证结果在第一次结果 Hook 前固定。`bytes` 始终只有字节证明。离线重新读取原件并复算，核对全部成员、证明、度量与缺测。收件人仍须另行确认可信 manifest 摘要。
+
+- `tx2gene` 为 run 级映射，严格两列，依次是 transcript 和 gene。`salmon_quant` 为 sample 级定量表，`tx2gene_role` 指定同代映射，`quant.genes.sf` 和 `quant.sf` 分别按 gene 和 transcript 原样核 ID。只接受依次为 `Name`、`Length`、`EffectiveLength`、`TPM`、`NumReads` 的五列，物理长度为非负整数，其余数值为非负十进制数。
+- `matrix` 为 run 级单表。`columns` 只声明有序注释列，第一列是 feature ID。其余实际列为执行 token，逐列反查确认样本。角色的 `matrix` 对象可指定 `quant_role` 核对每列特征和值，`trim` 和 `mapping` 分别指定 `metric`、`threshold`（有效配置键）及可选 `notice_role`。剪切用 reads，比对阈值用百分数。各表的排除独立计算，告警须逐人符合比较符，未知成员阻断发布。可选矩阵全员剪切淘汰时以 null 文件 ID 交付空成员声明。
+- `multiqc` 限登记的公开表投影，第一列 `Sample`，按身份关联，按列白名单读取。`owner_evidence_role` 指向独立样本 TSV 或实际定量表。不同键的度量可共用一份表。单个度量只认一个源，独立复核文件不另作度量来源。空值和 NA 依据 missing_policy 区分缺测与不适用，实测零保留。SQLite v1 仅索引实测值，缺测与原因从同代 qc.json 恢复。HTTP 在保留汇总的同时返回逐矩阵成员及证据。
+
+结果词典 1.5 支持在同一张样本汇总表内声明分组读端。下例为 standard Pack 的一个 `outputs.artifacts` 条目，`general` 是 `entity_level: sample` 的 `multiqc` 投影。表本身固定必交，条件仅决定应有的行。
+
+```yaml
+- role: summary
+  glob: general_stats.tsv
+  scope: run
+  cardinality: one
+  format_profile: general
+  owner_evidence_role: stats
+  read_groups:
+    when_config: {include_reads: true}
+    read1_role: stats
+    read2_role: stats
+```
+
+- `read_groups.when_config` 沿用输出条件的有类型标量合取规则。有效配置键随 `samples.json` 的 `selection.config` 冻结，条件和两端证据角色进入结果词典。缺键、空条件或类型不符均拒绝。条件不成立时每个样本恰有一行。条件成立时每个样本仍须有一行，每个冻结为双端的 owner 另须各有一行 `<token> Read 1` 和 `<token> Read 2`。不依赖行序，拒绝别名、缺行、重复、陌生或串样的读端，以及单端样本的额外读端。
+- 两端逐列对账。上例的读端重复样本统计量，显式复用同一 owner 的独立证据。若读端有自己的值，相应角色须指向独立的单样本单行 TSV，层级分别为 `read1`、`read2`，使用相同的列定义及单位核对规则。只从样本行计算度量和矩阵成员，所有样本共用该汇总表的来源 ID。保留整表原件，证明计入全部行。发布、重建和离线验读均按冻结条件和布局检查。
+- 单端样本或未启用分组的路线没有对应的读端行。其专用 TSV 内被引用的原始字段须逐个留空，包括直接取值列、分子和分母。填入零也算有观测，`0/0` 不能代替两个空字段。实际存在的读端允许用 `0/0` 表示零分母。显式复用的样本证据仍按样本行核对。
+
+约束和边界如下。
+
+1. 每行小于 1 MiB，最多 4096 列，每个表格 profile 最多 256 个静态列。特征 ID 长度 1–256 字节，每表至多 2²⁰ 个，不得重复。按表释放 ID 集，按样本保留定长摘要与合计。每次最多 65,536 个度量和 65,536 对矩阵与样本。证明集上限 16 MiB。原件只读，Hook 不获得新表的原件副本。
+2. 仅 `scaling=none` 的 estimated_count、tpm、bp 矩阵可关联定量表，分别与 NumReads、TPM、EffectiveLength 核对。按样本比较唯一特征数与各项 SHA-256 的模 2²⁵⁶ 和，项为原样 ID、NUL、规范数值。允许行乱序。未关联的矩阵只核对声明、身份、值域和成员，缩放算法及科学等价性另验。
+3. `Sample` 与矩阵列都按冻结 token 查找。提交前按 MultiQC 1.33 的 159 条清洗字面量和 26 条边缘规则检查样本、双端别名和每条 lane 的 simpleName 与全局替换。没有 `read_groups` 的声明保持单层语义。`sample` 只接受样本行，`read1` 或 `read2` 只接收双端样本对应一端的 `_1` 或 ` Read 1` 等形式，不允许单端样本混入读端观测。
+4. 共享表的 `quantity` 和单位须与列对应。样本行和读端行均逐列检查值域。直接记录、按计数计算或由百分数换算的 fraction 都须在 [0, 1] 内，即使表值与独立证据相同也须检查。ratio 可以大于 1。分子和分母来自独立原件，先核对非负性和单位的值域，再按精确有理数计算。分母为零时只接受 0/0 的空值，原因码 `ZERO_DENOMINATOR`。显示和表间对账舍入至小数点后 12 位，拒绝非零值下溢为零。独立定量表只允许与 NumReads 合计核对。
+5. 阈值取冻结配置中的原始数值，比对阈值按百分数精确除以 100。与独立分子、分母的精确商比较，禁止用显示值判定成员。剪切告警用 ≤，排除用 <，比对告警和排除均用 <。例如 821/16384 恰等于 5.010986328125%，显示为 0.050109863281 时仍按等号处理。低比对且仍在表中的列归入 published。每份必交告警都须按登记的来源、阈值、实测值和完整样本集合核对，即使引用它的矩阵全部停用。停用的矩阵不生成成员记录。排除证据列出共享表、独立原件和已配置的告警表。
+6. 结果 Hook 之前的证明保留实测项的 `unclassified`。标准包和未声明 QC Hook 的 1.5 包只能保留该评级。声明 QC Hook 的 qualified 包由编译器把脚本摘要写入 `validation.qc_hook_sha256`。核对 Hook 返回的全部实测项后，执行锁另存 `qc_hook_result_sha256`，其值为依次包含执行回执摘要、`tables_sha256`、脚本摘要及最终 `qc.json` 文件摘要的紧凑 JSON 数组的 SHA-256。此字段不参与 Hook 输入。离线先验证上述绑定，再允许实测项的 `pass`、`warning` 或 `fail`，其他字段仍从原件复算。未声明 Hook 时禁止写入该字段。离线验证只核对封存的 Hook 结果，不执行脚本。
+7. 合成示例见 `cmd/helixweave/testdata/tables/`。站点 `TableValidator` 字段为 `ID`、`Version`、`SHA256`，分别填 `helixweave-tables`、`1` 字符串和该站点实际单二进制的十六进制摘要。离线验读不要求接收者持有原站点的可执行文件。
+
+### S1g · 1.6 交接与留存
+
+在 `output_mode: files` 中，非空交接、轨道或任一角色映射启用结果词典 1.6、执行锁 4。沿用 1.5 的站点校验器、选择快照和证明，即使只有字节原件也要固定程序摘要。旧声明和旧意图沿用原版本。控制面恢复和重建旧代时复用其原始验收条件，兼容 G1 只带内部文档清单的待发布意图。独立副本验读仍要求完整的交接头。1.0–1.5 不接收新映射或新执行锁字段。1.6 只读内联轨道清单，执行锁的 `delivery_sha256` 绑定本次回执、最终 bundle 文件摘要和有序轨道记录。收件人仍需另核可信 manifest 摘要。
+
+以下为 1.6 对本节封闭记录的补充，按结果词典版本读取。
+
+| 代内位置 | 1.6 封存约束 |
+| --- | --- |
+| `samples.json` 的 `selection.reference_labels` | 必填 `Map(ID,{name:ID,assembly:string})`，按参考版本索引，assembly 非空。键集与 `selection.references` 的版本到闭包 SHA-256 映射完全相同。选用参考时每个 owner 的 `reference_id` 指向其中一个版本，每个版本均须有 owner。无参考时两张映射均为 `{}`。 |
+| `bundle.json` 的 `reference` | 仅选一个版本时，按该版本同时核对 name、assembly、version 和 closure_sha256。`source_artifact_id` 必填且固定为 `null`，即使来源 ID 指向同代实际成员也拒绝。无参考或多参考时整个 `reference` 为 `null`。多参考须逐 owner 核对版本及执行锁中的闭包。 |
+| `artifacts.json` 的 `artifacts[]` | 每件按具体 role 与结果词典逐字段相等，包括字段是否出现。`artifact_role` 必填，为公开策略分类或 `null`。`inventory_id` 可省略，出现时为 ID。`manifest_output_type` 可省略，出现时为 ID 且须同时有 `inventory_id`。这两个可省略字段均不接受 `null`。 |
+
+```yaml
+outputs:
+  required_anchors: []
+  artifacts:
+    - {role: aligned, inventory_id: alignment_record, manifest_output_type: sorted_reads, artifact_role: intermediate_alignment, glob: '{sample}/reads.bam', scope: sample, cardinality: one, format_profile: binary}
+    - {role: aligned_index, artifact_role: evidence, glob: '{sample}/reads.bam.bai', scope: sample, cardinality: one, format_profile: binary}
+handoffs:
+  - {profile: reads-v1, required: true, include_roles: [aligned, aligned_index]}
+  - {profile: reports-v1, required: false, include_artifact_roles: [evidence]}
+  - {profile: downstream-v1, required: false, include_roles: [downstream_calls]}
+tracks:
+  - {source_role: aligned, content_format: bam, converter_id: native-bai}
+```
+
+- `inventory_id` 是上游词典条目的可选标识。对应独立的原生清单项时另记 `manifest_output_type`。同一清单类型可对应多个条目。两者是映射信息，不能当作产物 ID、具体角色、策略或选择器。既有 Hook 字段 `output_type` 继续标识 Pack 的具体 role。词典按 role 固定映射，逐件目录与之核对。
+- 按分类选择在编译时展开为排序后的具体角色。未声明的外部前置角色只能用于可阻塞的交接。只在上游词典或原生清单中出现的名字不能冒充外部角色。按冻结条件跳过不适用的规则。若没有任何适用成员，交接缺件码为 `NO_APPLICABLE_MEMBERS`。按声明顺序输出 profile，按 ID 排成员。逐个核对适用 owner，多件角色须有至少一件且交齐实际集合。关联矩阵的定量角色保留实际定量成员，逐表核对发布与排除。缺角色或缺 owner 的原因形如 `MISSING_ROLE.aligned`、`MISSING_OWNER.aligned.s000002`，以执行 token 对回样本。原因码超出 128 字节时，以完整后缀的 JSON 字符串的 SHA-256 替代后缀。单参考逐项比对，多个参考用各 owner 的版本和闭包，不生成虚构的代表参考。无参考契约时允许不带参考。
+- `ready_handoff` 要求至少一个可用的 ready profile，且每张已启用矩阵都没有未知或漏记的成员。一个样本在不同矩阵有不同的已知结果时，逐度量旧汇总仍显示 `unknown`。该汇总不决定交接资格。HTTP 原样提供 `bundle_json` 和摘要，另给当前 `handoffs`。凡引用被裁剪成员的 ready profile 均降为 blocked，列出 `ARTIFACT_PRUNED`。同代 `pruned_artifact_ids` 按 ID 排序。不得改写封存交接。离线 `bundle inspect` 在验读成功后给出原交接、成员、逐表分区、样本与轨道。
+- 1.6 的 `intermediate_alignment` 只准用于公开的 bytes 原件。共享表、度量、逐 owner 和逐读端证据、矩阵、告警及重放展示转换的源文件均需保留。旧代保留原有具体角色策略，同时保护共享来源及重算必需的证据。在线核对控制库与逐件墓碑，文件副本没有该授权。
+- BAM 的 `native-bai` 只接受唯一同 scope、同 owner、同名的 `.bam.bai` 或 `.bai` 原件。自索引 `bigwig/bigbed/hic` 用 `native`。展示声明用 `bedpe-longrange-v1` 或 `bed-bgzip-tabix-v1`（BED、annotation）。源版本为原件 SHA-256。原生字节轨道校验登记类型、配对、身份及摘要，深层格式和科学合法性由获准的上游校验另证。站点未分配预计算预算时展示轨道为 deferred，可按第 6 节显式准备。依赖已瘦身原件或索引的轨道从可用列表移至 `unavailable`，不得通过缓存绕过。
+
 **角色、交接与回收。**
 
 | 位置 | 决定什么 | 拒绝条件 |
@@ -206,6 +289,18 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 | `outputs.artifacts[].role` → `artifacts.json` 的 `role` | 具体身份，如 `star_bam_markdup` 或 `final_bam`。关联词典、QC、交接、轨道和 SQL 投影。 | 分类名不得代替具体角色。同一角色不得有矛盾的格式、分类或 scope。 |
 | `artifact_role` | 策略分类为 `primary_result / qc_report / track / intermediate_alignment / evidence / private_intermediate`。新生产规则显式声明。缺省时无可瘦身资格。私有中间产物不进入公开目录。 | 分类不授予读、删或执行权限。禁止用文件扩展名或大小推断分类。 |
 | 站点 `heavyRoles` 与人工选择 | 从目标代锁定的 `intermediate_alignment` 展开具体 role，与站点允许清单取交集。`--role` 和 API 的 `artifact_roles` 只收这些具体名。按 `artifact_ids` 选时也须逐件回查。 | 禁止直接传 `intermediate_alignment`、跨代、未分类或受保护项。禁止自动按角色瘦身。 |
+
+交接与 QC 当前视图在同一读取 pin 下，按目标代发布凭据固定 manifest，核对 bundle、产物目录、样本与参考映射、QC、结果词典、执行锁及原件的长度与摘要。元数据缺失或摘要不符时两个入口均拒绝返回就绪结果。只有具备控制记录和匹配墓碑的原件缺失才按瘦身处理。浏览会话复核配对字节和展示来源。1.6 的 bundle、产物目录、样本和 QC 元数据各限 16 MiB，轨道清单限 2 MiB。
+
+同代 BAM 的两个合法索引路径在同一 scope 和 owner 下只能实际出现一个，且须匹配声明的索引角色。核对完整目录，计入其他通配角色产生的成员。只声明通配规则而未产出第二件不构成歧义。轨道源中只有显式 BAM 可按中间比对策略领取瘦身，配套 BAI 也须单独满足准入条件。自索引原件（包括 BigWig）和展示转换源始终保留，即使分类冲突且站点允许该具体角色。按 ID 或角色展开后整批核对，混入保护项则整批拒绝。
+
+针对已经封存的 1.6 代，浏览会话及直接读取 data 或 index 的 GET、HEAD（含 Range）均须在同代读取 pin 下，按 manifest 核对结果词典与产物目录，再按发布规则复核配对唯一性及所选成员身份。即使从未请求过浏览会话，歧义配对也不得标为 ready、返回配对字节或发出成功 ETag。读取时无需重建索引或扫描无关原件。早期版本沿用各自的清单读法。
+
+在线交接与 QC 同样按代内声明和实际成员复核配对、有界源记录和瘦身资格，无需生成展示。源记录校验凭据另绑定声明格式。仅有 Range 读取的字节摘要不能替代源记录检查。
+
+下载、轨道成员及来源、交接保留件共用服务进程内的校验记录。每次请求重核权限、代、可信清单、成员与瘦身记录。读取句柄保留同一代锁，校验和发送使用同一文件描述符。只有运行、代、文件身份和状态、预期长度与摘要均匹配，且能排除写者和变更时才复用成功记录。仅靠文件时间无法识别同刻度等长改写。本地文件从全验前开始监视，变更、监视丢失或队列异常时丢弃记录。未能监视、无法排除写者或不支持的卷均全验。封存代在传输期间仍须只读。派生缓存命中仍核验原件。离线验读、重建和发布恢复独立全验。
+
+直接读取时，读者先固定代。投影为已瘦身时，允许在该 pin 下核对证据。下载仅核对所选原件，轨道按封存目录解析数据、配套索引及来源的实际 ID。逐件核对投影、同代同清单的已完成瘦身审计、逐件墓碑与文件实际状态。配对各端都核对完成后，合法缺件才返回 `410 ARTIFACT_PRUNED`。证据冲突、已移除路径重现旧副本或另一端无故缺失时拒读，不返回合法瘦身结论、成功 ETag 或范围头。没有关联的原件无需随 Range 一同验读。
 
 人工瘦身沿用[存储规范的保留、权限和 pin 仲裁](go-core-storage-lifecycle-v1-spec.md#三级可控删除与保留策略)，绑定代、manifest 摘要和准确 ID 清单。恢复沿用已领取的清单。旧代按原先已准入的具体角色策略处理，不追套当前 Pack。仅登记 `pruned` 及墓碑，原 manifest 不变。原件和依赖缺件的轨道读返回 `410 ARTIFACT_PRUNED`。脱离控制记录的残缺副本不能通过完整 verify。
 
@@ -431,6 +526,44 @@ Nextflow Pack 使用 `output_mode: files`，每条公开产物规则必须给出
 
 1.4 发布使用独立的执行锁版本 2。公开视图保存逻辑任务、输入封套、会话摘要、原始 trace 和 index 摘要、任务与镜像摘要、复用来源及逐件关联。每件产物证明的 receipt_sha256 同时覆盖排空回执摘要、部署映射、执行会话、任务和来源集合。离线验读由词典和样本重建适用任务与产物集合，核执行身份、逐件证明和缓存关系。原始 trace、会话 UUID、workdir、宿主镜像路径和资源明细保留在私有侧。1.0–1.3 不接收新字段，1.4 不降级。外部来源认证仍需交接时的可信 manifest 摘要。
 
+### S2e 本地提交与入口摘要
+
+Nextflow 的 `upstream.git_root` 显式选择提交校验。例如在包内 `source/` 安装独立的只读检出，声明 `git_root: source`、`revision: <完整提交号>` 和 `engine.entrypoint: main.nf`。站点 Entry 必须是包内 `source/main.nf` 的规范绝对路径。编译从该树核对 HEAD、提交对象及工作区树，单独计算入口原字节 SHA-256 并写进 Pack 锁的 files。变更提交或入口后须重新编译和独立准入。不能用部署方填写的提交号代替源码证明。
+
+本地合成验收只接纳独立的普通目录和文件，包括可执行位。支持 SHA-1 和 SHA-256 提交，HEAD 可直接固定或引用本地分支的松散引用。须保留该提交的松散对象。通过受控根只读访问，重建整个源码树，排除顶层 `.git`。不执行 Git，不读取配置、索引、替代对象或外部对象库。未跟踪文件、空目录、链接、子模块、缺失证明及超限都拒绝。上限为 32 层、4096 项、单件 32 MiB、源码合计 64 MiB、提交对象 1 MiB。站点在整个运行期仍须保持准入卷只读且不可替换。
+
+启动、计划、预约、执行前及排空均复核代码。任务计划、缓存封套、排空回执、任务记录及恢复父链同时绑定提交与入口摘要。词典 1.7 要求 `source` 同时给出 `commit` 和 `entry_sha256`，使用执行锁 5。无 validation 时沿用 1.4 任务规则，有 validation 时沿用 1.5 表证据，含 reference_required 时一并执行 1.6 交接检查。离线从词典重建冻结计划，与执行身份、任务、复用和逐件回执对账。离线一致性依赖外部保管的 manifest 摘要，不能独立认证原始 Git 仓库。
+
+同一站点升级 Pack 后，历史任务按数据库中原 Attempt 的执行封套验读。控制卷的主计划、追踪计划和缓存回执须对应同一份追踪计划摘要。按留存的 Pack 锁、输入、参考和完整计划重算封套。旧入口使用版本 1 的入口摘要，Git 来源使用版本 2 的提交和入口摘要。沿用站点、镜像、排空和原始 trace 检查。即使局部摘要已重算，缺件或与原封套冲突也须在筛选和分页前返回 `TRACE_UNAVAILABLE`。读取无需原检出或工作缓存。当前启动、恢复及发布仍须通过当前部署准入。
+
+合成录制重放时，声明 git_root 必须提供版本 2 回执，其中 `source` 的两项必须与本次编译实测值一致。版本 1 回执不接收该字段。
+
+未声明 git_root 的旧 Nextflow 与 custom 仍按实际入口 SHA-256 核对 revision，不根据字符串长度切换模式。旧词典和执行锁 1–4 沿用原检查，不接纳新证据。声明 git_root 后缺失或冲突直接拒绝，禁止退回旧校验。Bulk 现有合成录制仍只验证夹具，未安装源码，保持 `ready=false`。
+
+### S2f 完整进程清单与本次任务
+
+Nextflow Pack 可在 `engine` 下显式声明获准的全部进程。例如：
+
+```yaml
+processes:
+  PREP: auxiliary
+  UNUSED: auxiliary
+  COUNT: output
+  JOIN: output
+```
+
+进程名沿用精确 selector，区分大小写，最多 192 字符。清单含 1–4096 项。`output` 与所有产物规则（含未选中分支）引用的进程集合必须完全一致。`auxiliary` 显式允许无交接文件的任务，不能用于任何产物规则。未声明清单的旧 Pack 仍只准入原规则中的进程，不能据此推断生产清单。custom 不接受该声明。
+
+即使进程未运行，其名称也会作为字符串写入 `trace.images[].process`。为符合执行锁的路径保护，Pack 编译与独立词典校验均拒绝以 `file:` 开头的进程名，仅此前缀忽略大小写。该规则覆盖所有清单键及新旧输出选择器。`FILE:IDLE` 和 `FiLe:IDLE` 均拒绝，`FILE`、`FILE_A:IDLE`、`OPS:FILE:IDLE` 仍合法。
+
+站点 `TaskImages` 逐名与清单完全匹配，未运行的进程也要固定并核对镜像。多个进程可共用同一镜像。重复或冲突的站点字段、进程键、同一镜像的不同摘要、缺项或额外项均拒绝。站点负责批准镜像并保持不可替换，Pack 不指定宿主镜像路径。录制回执的 images 也必须覆盖完整清单。
+
+每个 `auxiliary` 进程本次可不运行，运行时仅支持一条 run 级、tag 为 `-` 的记录。按常规核对镜像、索引、退出、排空及复用来源，不分配样本，不从工作目录收集文件，公开任务的 `source_artifact_ids` 必须为 `[]`。未执行的进程只留镜像映射，不补任务。所有 `output` 仍按 S1e 选择分支、核对每个任务和文件。禁止将未选分支、额外 tag 或缺失的必需任务当成辅助任务。
+
+显式清单写入词典 1.8 的 `processes` 和原 Attempt 的追踪计划。执行锁 6 的冻结计划用 `processes_sha256` 绑定按进程名排序的紧凑 JSON 对象，保留名称的大小写。沿用 S2e 对可选 Git 来源、表核验及交接证据的约束。离线从词典逐名核对 `trace.images`，从 `trace.tasks` 核对实有任务及每件归属，缺项、重复、错配或版本降级均拒绝。保留 S2e 的同站点历史验读边界和可信 manifest 摘要要求。旧词典与执行锁 1–5 不接收新声明。
+
+新旧历史查询均在筛选和分页前核对留存文件记录的路径、角色及逐规则基数。失败任务和辅助任务不得声称交接文件。矛盾时返回 `TRACE_UNAVAILABLE`，不返回部分记录。工作缓存已清理时仍可检查这些关联，不能据此重新证明已清理文件的原始字节。
+
 ### 部署资格
 
 | 后端 | 主用环境 | G1/G2 与 G3 验证边界 |
@@ -467,9 +600,13 @@ doctor 用实际计算节点的 UID、挂载和部署锁验证 Nextflow/JDK/Appt
 
 `internal/track` 在科学校验完成、进入 `publishing` 前准备有界 BED/BEDPE/annotation 展示衍生物。在本 Attempt 的私有工作区生成并持久化冻结源，对应的最终位置为 `generations/<g>/tracks/<artifact_id>/`。目录末段原样使用通过第 3 节校验的 ArtifactID。原始 artifact 保留在 results/。每个 PET 源行产生两个 longrange anchor 展示行，score 是展示标志 1；原始 MAPQ、PET 数和 anchor 行数分别计。BigWig/bigBed/hic 为自索引原件，走原件 Range/索引读取，永不预生成 .tbi。BAM/BAI 等原生配对也绑定同一个 generation。
 
+站点部署可选 `track_precompute`，缺省三项为零。内存预算按在用源、保留的成品、排序行和索引分配估算，每件另预留 8 MiB。该预算仅用于控制预生成分配，进程 RSS 由站点单独限制。单件展示数据、索引及来源记录合计限 64 MiB，展开索引限 16 MiB。验收夹具的 conformance 用 4,096 件、30 秒、256 MiB 的独立预算。
+
 1. 固定源代/候选代、artifact_id、revision、converter_id 和格式。扫描/解压/排序/索引全程受限（源 ≤32 MiB、展开 ≤256 MiB、单行 ≤64 KiB、源记录及输出行各 ≤2,000,000）。单件超过硬上限为 `source_too_large`，不采样。BEDPE 输出行上限要计双端。单 Run 的 `track_precompute` 预算由部署锁给定 `{max_tracks,max_total_seconds,max_peak_bytes}` 三个非负整数，按 artifact_id 稳定次序处理，逐件预留并在运行中强制上限；达到预算后弃未完成临时文件并标 `deferred`。
 
-   对已通过科学校验的 BED 或 BEDPE，逐个展示区间按 0 基半开边界检查 `0 <= start < end <= 2^29`，BEDPE 两端都须满足。若任一 end 超出 TBI 可表示范围，丢弃本轨道的临时衍生物，将整条轨道标为 `status:"unindexable", reason_code:"TBI_COORDINATE_RANGE"`。原始科学文件照常封存并可 verify/download。禁止截断、跳行或隐式切换 CSI。非法坐标和越过真实 contig 长度仍按源格式校验失败。[HTSlib tabix 坐标范围](https://www.htslib.org/doc/tabix.html)
+   在上述单件硬上限内，conformance、发布、离线验读与重建均检查 BED、annotation 及 BEDPE 两端的源区间 `0 <= start < end`。预计算预算只决定是否生成展示，零预算、途中耗尽和 deferred 验读也要有界扫描源记录。遇到合法的超 TBI 坐标仍须检查另一端和后续源记录。非法坐标和越过真实 contig 长度仍按源格式校验失败。
+
+   生成展示时，若任一 end 超出 TBI 可表示范围（`end > 2^29`），丢弃本轨道的临时衍生物，将整条轨道标为 `status:"unindexable", reason_code:"TBI_COORDINATE_RANGE"`。原始科学文件照常封存并可 verify/download。禁止截断、跳行或隐式切换 CSI。[HTSlib tabix 坐标范围](https://www.htslib.org/doc/tabix.html)
 
 2. verifying 中成对生成并冻结 `track.bed.gz`（BGZF）与 `track.bed.gz.tbi`，再写 provenance.json，逐件 fsync 并同步目录。manifest 的 `tracks[]` 记录 `artifact_id,source_generation,source_revision,converter_id,role,kind,content_format,coordinate_convention,status`。展示衍生物的 ready 项另有 `data_path,data_sha256,data_size,index_path,index_sha256,index_size,provenance_path,provenance_sha256,provenance_size,score_meaning,pair_count,anchor_row_count,suggested_region`。无区域为 null。原生 ready 项只引用对应原件和格式要求的索引，不填展示衍生物字段。deferred/source_too_large/unindexable 在公共标识字段外仅有状态和 reason_code，无 data、index 或 provenance 文件引用。空 tracks 合法。科学 artifacts[] 排除展示文件。冻结包括词典和 tracks 在内的最终 manifest 字节及摘要。S2 发布者持单 Run 物理锁完成 BeginPublish 后才向目标卷 `B/.staging/<g>/` 复制冻结成员，最后写 manifest、fsync、同卷 rename、同步目录、原子更新 CURRENT 并幂等投影 SQL。
 3. 预生成中断或取消不改变已发布代。半截 staging 只可按 S2 意图校验/恢复或隔离；缺失/损坏的 data 或 index 禁止以 ready 对外读，verify 报损坏，不改写原代。读时授权并 pin 同一代和源 revision，按对象实际摘要设置强 ETag，data/index 的 Range 和 If-Range 必须在同一代返回。两请求间由 session pin 保护。已回收代为 410。
@@ -558,6 +695,15 @@ S1 的样例只验证通用路径。S2 → S3 → S4 各自保留等价性证据
 ### 语言无关的 pack conformance
 
 `helixweave pack conformance <pack-dir> --json` 使用 `--fixtures <dir>` 选择公开 fixture、`--site <id>` 选择已准入部署；CLI、Hook 和 immutable bundle 是观察入口。夹具含 `case_id`、输入快照/只读文件、预期退出类别、issues 的 code/path、预期 role/单位/列序/来源和允许写集合；使用同样数据跑 R/Python 或无 Hook 的 Pack。每例独立临时根、断网、限额，输出 `{pack_id,contract_sha256,cases:[{case_id,status,issues}],ok}`。所有必需 case 均 pass 时 exit 0；失败非零，缺少真实站点能力须明确标为 unverified，不能认作合格。case.status 为 pass/fail/unverified；任一必需项为 fail 或 unverified 时 ok 为 false。比较规范化 JSON 和文件原字节，排除宿主路径/时间戳。G1/G2 验收至少包括下列对照。
+
+**夹具字段。** `conformance.json` 和独立的 `publication.json` 共用读取规则。每个对象内同一结构字段只能给出一次，包括嵌套的参考、计划、引擎和产物字段。沿用原有大小写兼容规则，分隔符必须一致。例如参考的 `name` 与 `Name` 各自可用，同时出现时按重复字段拒绝，与顺序和值无关。`results` 只接受 `validate`、`plan`、`extract` 和 `qc`。输入、参数和动词返回值内的数据键按原名区分，数值保留十进制精度。
+
+**S2b · 本地 Nextflow 夹具。** 仅在 `local-fixture` 回放一次冷启动的合成任务，命令不执行 Nextflow、容器或夹具程序。可在 `conformance.json` 的正例中用 `publication` 指向独立的 `{engine,results}` 文件，复用该例的输入和 `plan_files`。与内联结果互斥。`--inputs-only` 不加载该文件，仍拒绝内联引擎和 inventory。完整检查缺引擎证据时必须报告 `publication=unverified`，退出非零。custom 仍执行原有隔离程序。
+
+- `engine.nextflow` 固定 `attempt_id` 与独立采集的 `receipt_sha256`。从夹具根下的 `recording/<attempt_id>/` 读取[版本 1 回执](../../packs/bulk-rnaseq/fixtures/recording/hwtest-790bba94a4174f73/receipt.json)、脱敏 `trace.tsv`、原始会话索引 `index.bin` 和 `files/<完整任务键>/<相对路径>`。完整检查通过时追加 `publication=pass`，Nextflow 保留此用例名。
+- 重新准入、渲染两次计划。`inputs_sha256` 取对象 `{case_id,pack,inputs,references,reads,plan,members}` 的 JCS 字节摘要。依次为用例 ID、Pack 锁 SHA-256、确认后的完整输入、已选参考清单、读端路径到 SHA-256 的映射、两份计划文件路径到 SHA-256 的映射、plan 返回的附加成员（未返回时为 null）。排除宿主路径、inode 和时钟。
+- 使用正式 trace 解析器，工作目录前缀固定为 `<attempt_id>/<session_sha256>/cache/work/`。按每条 17 字节的索引核对完整任务键及缓存位。此版限 Docker 摘要坐标、首轮 `COMPLETED`、退出码 0。由确认后的输出计划分配 process/tag 和 owner。逐件核对独立记录的发布目标、任务退出码、镜像、文件大小和摘要。拒绝缺项、重复、未声明的成员、其他尝试和缓存行。每例实测文件总计至多 16 MiB、256 件。
+- 按正式清单顺序对照 `engine.outputs`，原件与 `golden/` 下的预期文件分开读取。用原件执行同一抽取、表格归属核对及 QC，两种传输的结果都须与独立 `results` 一致。夹具不提供校验结论。来源信任以复核过的采集记录及其外部固定摘要为界，单独重写整套记录和基准无法自证来源。通过仅表示声明与合成记录一致，不授予部署、执行、恢复或发布资格。
 
 | 入口 | 正例 / 反例与验收结果 |
 | --- | --- |

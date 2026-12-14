@@ -124,19 +124,49 @@ func pruneKey(g, name string) string {
 
 type pruneRecord struct{ Generation, ArtifactID, Path, Role, ManifestSHA256 string }
 
-func (s *Store) pruned(g, name string) error {
+// A tombstone is evidence only for an absent original. In particular, a
+// restored file cannot become readable or be reported as a clean removal.
+func (s *Store) tombstone(g, name string) (*pruneRecord, error) {
 	var record pruneRecord
 	err := metadata(s.db, s.control+"/"+pruneKey(g, name), &record)
 	if missing(err) {
-		return nil
+		return nil, nil
 	}
+	if err != nil || record.Path != name || record.Generation != g || !validPath(name) ||
+		slices.Contains(required, name) || name == "bundle.json" || name == "lock.json" || name == "manifest.json" {
+		return nil, ErrInventory
+	}
+	f, err := s.volume.Read(s.base + "/generations/" + g + "/" + name)
+	if err == nil {
+		_ = f.Close()
+	}
+	if !missing(err) {
+		return nil, ErrInventory
+	}
+	return &record, nil
+}
+
+// Low-level readers have no SQL access. Online reads additionally reconcile
+// completed claims under the same generation pin before opening any member.
+func (s *Store) pruned(g, name string) error {
+	record, err := s.tombstone(g, name)
+	if err != nil || record == nil {
+		return err
+	}
+	m, seal, err := s.PublishedManifest(g)
+	if err != nil || record.ManifestSHA256 != seal.Manifest {
+		return ErrInventory
+	}
+	cat, _, err := s.sealedCatalog(g, m)
 	if err != nil {
 		return err
 	}
-	if record.Path != name || record.Generation != g {
-		return errors.New("prune record mismatch")
+	for _, a := range cat.Artifacts {
+		if a.Path == name && record.ArtifactID == a.ID && record.Role == a.Role && m.Files[name] == a.File {
+			return &ErrArtifactGone{"ARTIFACT_PRUNED", g, name}
+		}
 	}
-	return &ErrArtifactGone{"ARTIFACT_PRUNED", g, name}
+	return ErrInventory
 }
 
 type PruneTarget struct {
@@ -145,8 +175,67 @@ type PruneTarget struct {
 	Path string `json:"path"`
 	File
 }
+
+// ClaimReader returns completed removals after checking the selected SQL
+// projections against the sealed entries for this run and generation.
+type ClaimReader func(digest string, selected []PruneTarget) (map[string]string, error)
+
+// CheckSelected checks only the requested originals. Reconcile every peer
+// before the caller decides whether a track is unavailable.
+func (p *Pin) CheckSelected(m Manifest, digest string, load ClaimReader, targets ...PruneTarget) (map[string]bool, error) {
+	if _, err := p.guard.Stat(); err != nil {
+		return nil, err
+	}
+	if load == nil || len(targets) == 0 {
+		return nil, ErrInventory
+	}
+	claims, err := load(digest, targets)
+	if err != nil {
+		return nil, err
+	}
+	absent := map[string]bool{}
+	for _, a := range targets {
+		pruned, err := p.checkClaim(m, digest, claims, a)
+		if err != nil {
+			return nil, err
+		}
+		if pruned {
+			absent[a.Path] = true
+		}
+	}
+	return absent, nil
+}
+
+func (p *Pin) checkClaim(m Manifest, digest string, claims map[string]string, a PruneTarget) (bool, error) {
+	if f, ok := m.Files[a.Path]; !ok || f != a.File || !validPath(a.Path) {
+		return false, ErrInventory
+	}
+	record, err := p.store.tombstone(p.generation, a.Path)
+	if err != nil {
+		return false, err
+	}
+	_, claimed := claims[a.ID]
+	if claimed != (record != nil) || claimed && *record != (pruneRecord{p.generation, a.ID, a.Path, a.Role, digest}) {
+		return false, ErrInventory
+	}
+	return claimed, nil
+}
+
 type catalog struct {
 	Artifacts []PruneTarget `json:"artifacts"`
+}
+
+func (s *Store) sealedCatalog(g string, m Manifest) (catalog, []byte, error) {
+	var cat catalog
+	raw, err := read(s.volume, s.base+"/generations/"+g+"/artifacts.json", 32<<20)
+	if err != nil {
+		return cat, nil, err
+	}
+	got, err := digest(bytes.NewReader(raw))
+	if err != nil || got != m.Files["artifacts.json"] || checkJSON(raw) != nil || json.Unmarshal(raw, &cat) != nil {
+		return cat, nil, ErrInventory
+	}
+	return cat, raw, nil
 }
 
 var ErrManifestChanged = errors.New("generation manifest confirmation is stale")
@@ -206,20 +295,18 @@ func (s *Store) PruneSelection(g, expectedDigest string, roles, ids, heavyRoles 
 	if expectedDigest != "" && expectedDigest != seal.Manifest {
 		return ErrManifestChanged
 	}
-	docs, err := read(s.volume, dir+"/artifacts.json", 32<<20)
+	cat, _, err := s.sealedCatalog(g, m)
 	if err != nil {
 		return err
 	}
-	actual, err := digest(bytes.NewReader(docs))
-	if err != nil || actual != m.Files["artifacts.json"] {
-		return errors.New("catalog integrity error")
-	}
-	var cat catalog
-	if err = checkJSON(docs); err != nil {
+	var d dictionary
+	raw, err := read(s.volume, dir+"/result-contract.json", 32<<20)
+	if err != nil {
 		return err
 	}
-	if err = json.Unmarshal(docs, &cat); err != nil {
-		return err
+	actual, err := digest(bytes.NewReader(raw))
+	if err != nil || actual != m.Files["result-contract.json"] || !d.decode(raw) {
+		return errors.New("role policy integrity error")
 	}
 	var targets []PruneTarget
 	seen := map[string]bool{}
@@ -232,7 +319,7 @@ func (s *Store) PruneSelection(g, expectedDigest string, roles, ids, heavyRoles 
 		if !slices.Contains(roles, a.Role) && !slices.Contains(ids, a.ID) {
 			continue
 		}
-		if !recovering && !slices.Contains(heavyRoles, a.Role) {
+		if !recovering && (!slices.Contains(heavyRoles, a.Role) || !d.prunable(a.Role)) {
 			return fs.ErrPermission
 		}
 		if len(ids) > 0 {

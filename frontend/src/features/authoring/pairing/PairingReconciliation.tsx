@@ -20,12 +20,13 @@ function formatBytes(bytes: number): string {
 }
 
 export function PairingReconciliation({
-  workflowId: _workflowId,
+  workflowId,
   draftId,
   revision,
   contractSha256,
   frozen = false,
   onApply,
+  onProposal,
 }: {
   workflowId: string;
   draftId: string;
@@ -33,13 +34,27 @@ export function PairingReconciliation({
   contractSha256: string;
   frozen?: boolean;
   onApply: (proposal: PairingProposal) => Promise<void>;
+  onProposal: (revision: number | null) => void;
 }) {
-  const roots = useQuery({ queryKey: ['intake-roots'], queryFn: () => listIntakeScanRoots() });
+  const roots = useQuery({ queryKey: ['intake-roots', workflowId], queryFn: ({ signal }) => listIntakeScanRoots({ signal }) });
   const [rootId, setRootId] = useState('');
   const [result, setResult] = useState<IntakeScanResponse | null>(null);
+  const [applyError, setApplyError] = useState(false);
+  const clear = () => {
+    onProposal(null);
+    setResult(null);
+    setApplyError(false);
+  };
   const scan = useMutation({
-    mutationFn: () => createIntakeScan({ root_id: rootId, draft_id: draftId, base_revision: revision, contract_sha256: contractSha256 }),
-    onSuccess: setResult,
+    mutationFn: async () => {
+      const response = await createIntakeScan({ root_id: rootId, draft_id: draftId, base_revision: revision, contract_sha256: contractSha256 });
+      const item = response.pairing_proposal;
+      if (item && (response.scan_id !== item.scan_id || item.draft_id !== draftId ||
+          item.base_revision !== revision || item.contract_sha256 !== contractSha256)) {
+        throw new Error('Stale pairing proposal');
+      }
+      return response;
+    },
   });
   const proposal = result?.pairing_proposal;
   const blocking = proposal?.issues.some((issue) => issue.severity === 'error') ?? false;
@@ -48,8 +63,8 @@ export function PairingReconciliation({
     <section className="panel flex h-full flex-col overflow-hidden">
       <header className="panel-header">
         <div>
-          <h2 className="panel-title">Pairing Reconciliation Sheet</h2>
-          <p className="m-0 text-xs text-ink-muted">Server-sealed proposals only · no filename-based silent lane merge</p>
+          <h2 className="panel-title">File pairing</h2>
+          <p className="m-0 text-xs text-ink-muted">Check proposed changes before applying them to this draft.</p>
         </div>
         {proposal && (
           <StatusPill
@@ -61,19 +76,29 @@ export function PairingReconciliation({
       <div className="flex flex-wrap items-end gap-2 border-b border-border-hairline bg-surface-inset/25 p-3">
         <div className="min-w-48 flex-1">
           <label className="label" htmlFor="scan-root">Controlled intake root</label>
-          <select id="scan-root" className="input" value={rootId} onChange={(event) => setRootId(event.target.value)}>
+          <select id="scan-root" className="input" value={rootId} disabled={scan.isPending} onChange={(event) => { clear(); setRootId(event.target.value); }}>
             <option value="">Select a root…</option>
             {roots.data?.roots.map((root) => (
               <option key={root.root_id} value={root.root_id}>{root.display_name}</option>
             ))}
           </select>
         </div>
-        <Button variant="primary" disabled={!rootId || scan.isPending} onClick={() => scan.mutate()}>
+        <Button variant="primary" disabled={!rootId || scan.isPending || frozen} onClick={() => {
+          clear();
+          // Per-call callbacks only run while this revision is still mounted.
+          scan.mutate(undefined, { onSuccess: (response) => {
+            setResult(response);
+            onProposal(response.pairing_proposal ? revision : null);
+          } });
+        }}>
           <ScanSearch aria-hidden="true" size={14} />
           {scan.isPending ? 'Scanning…' : 'Scan & Propose Pairs'}
         </Button>
       </div>
-      {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed closed. No proposal or draft write was created.</p>}
+      {roots.isError && <p role="alert" className="notice notice-error m-3">Unable to load the available scan roots.</p>}
+      {roots.data?.roots.length === 0 && <p role="status" className="notice m-3">No controlled scan roots are available.</p>}
+      {scan.isError && <p role="alert" className="notice notice-error m-3">No current proposal was returned. Try scanning again.</p>}
+      {applyError && <p role="alert" className="notice notice-error m-3">Pairing could not be confirmed. Check the saved draft and scan again.</p>}
       {!result && !scan.isError && (
         <div className="empty-state m-3 flex-1">
           <p className="m-0 text-xs font-medium text-ink">Select a controlled intake root to scan root-relative FASTQ assets.</p>
@@ -141,7 +166,7 @@ export function PairingReconciliation({
                     ))}
                   </ul>
                 )}
-                <Button variant="primary" disabled={blocking || frozen} onClick={() => void onApply(proposal)}>
+                <Button variant="primary" disabled={blocking || frozen} onClick={() => { setApplyError(false); void onApply(proposal).catch(() => setApplyError(true)); }}>
                   <Check aria-hidden="true" size={14} /> Apply Confirmed Pairs
                 </Button>
                 {blocking && (

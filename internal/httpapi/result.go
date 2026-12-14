@@ -2,8 +2,6 @@ package httpapi
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
@@ -12,6 +10,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path"
 	"slices"
@@ -64,28 +63,33 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		return nil, fs.ErrNotExist
 	}
 	art := r.PathValue("artifact_id")
-	release, e := s.pin(r.Context(), p, id, g, art)
+	trackBytes := op == "readRunBrowserTrackBytes" || op == "headRunBrowserTrackBytes"
+	single := op == "getRunArtifact" || op == "downloadRunArtifact"
+	release, e := s.pin(r.Context(), p, id, g, art, trackBytes || single)
 	if e != nil {
 		return nil, e
 	}
 	defer release()
 	sessionID := pack.Digest([]byte(p.Session + "/" + id + "/" + g))
-	if len(r.Header.Values("Authorization")) == 0 && (op == "getRunBrowserSession" || op == "readRunBrowserTrackBytes" || op == "headRunBrowserTrackBytes") {
+	if len(r.Header.Values("Authorization")) == 0 && (op == "getRunBrowserSession" || trackBytes) {
 		if e := s.Store.PinGeneration(r.Context(), p, run.Pin{ID: sessionID, Holder: p.Session, Run: id, Generation: g, Kind: "session", Until: time.Now().Add(time.Minute)}); e != nil {
 			return nil, e
 		}
 	}
-	if op == "readRunBrowserTrackBytes" || op == "headRunBrowserTrackBytes" {
-		t, e := s.Tracks(id)
-		if e != nil {
-			return nil, e
-		}
-		t.Serve(w, r, g, art, r.PathValue("file_token"))
-		return nil, nil
-	}
 	b, e := s.Bundle(id)
 	if e != nil {
 		return nil, e
+	}
+	readClaims := func(digest string, targets []bundle.PruneTarget) (map[string]string, error) {
+		selected := make([]run.Artifact, len(targets))
+		for i, a := range targets {
+			selected[i] = run.Artifact{ID: a.ID, Path: a.Path, Role: a.Role, Size: a.Size, SHA: a.SHA256}
+		}
+		return s.Store.Pruned(r.Context(), p, id, g, digest, selected...)
+	}
+	if trackBytes {
+		track.New(b, id, s.TrackCache, readClaims).Serve(w, r, g, art, r.PathValue("file_token"))
+		return nil, nil
 	}
 	pin, e := b.Pin(g)
 	if e != nil {
@@ -101,29 +105,66 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 		return nil, errors.New("generation identity mismatch")
 	}
 	out := object{"run_id": id, "generation_id": g, "attempt_id": meta.Attempt}
-	manifest, digest, e := s.Manifest(id, g)
+	manifest, seal, e := b.PublishedManifest(g)
 	if e != nil {
 		return nil, e
 	}
-	if manifest.Files["bundle.json"].SHA256 != pack.Digest(raw) {
+	if manifest.Files["bundle.json"] != (bundle.File{Size: int64(len(raw)), SHA256: pack.Digest(raw)}) {
 		return nil, errors.New("bundle seal mismatch")
 	}
+	digest := seal.Manifest
 	out["manifest_sha256"] = digest
+	var claims map[string]string
+	var absent map[string]bool
+	if !single {
+		claims, e = readClaims(digest, nil)
+		if e != nil {
+			return nil, e
+		}
+		if len(claims) > 0 || len(meta.Handoffs) > 0 && (op == "getRunGenerationHandoff" || op == "listRunQcMetrics") {
+			absent, e = pin.CheckClaims(manifest, digest, claims, true)
+			if e != nil {
+				return nil, e
+			}
+		}
+		if len(claims) > 0 {
+			out["pruned_artifact_ids"] = slices.Sorted(maps.Keys(claims))
+			for i, profile := range meta.Handoffs {
+				if profile.Status == "ready" && slices.ContainsFunc(profile.Members, func(id string) bool { return claims[id] != "" }) {
+					meta.Handoffs[i] = pack.Profile{Profile: profile.Profile, Status: "blocked", Reasons: []string{"ARTIFACT_PRUNED"}}
+				}
+			}
+		}
+	}
 	switch op {
 	case "getRunGenerationHandoff":
 		out["bundle_json"], out["bundle_json_sha256"] = string(raw), pack.Digest(raw)
 		out["consumers"] = []object{{"consumer_id": "verify", "display_name": "Verify generation", "argv": []string{"helixweave", "bundle", "verify", "<generation-dir>"}}}
 		out["issues"] = []any{}
+		out["handoffs"] = meta.Handoffs
+		if len(claims) > 0 {
+			out["issues"] = []object{{"code": "ARTIFACT_PRUNED", "severity": "warning", "message": "Some sealed members were pruned. Check current handoffs before use."}}
+		}
 	case "getRunBrowserSession", "prepareRunBrowserTrack", "summarizeRunBrowserTrackRegion":
-		ts, e := s.Tracks(id)
+		ts := track.New(b, id, s.TrackCache, readClaims)
+		tracks, e := ts.Catalog(pin, g, absent)
 		if e != nil {
 			return nil, e
 		}
-		tracks, e := ts.Catalog(pin, g)
-		if e != nil {
-			return nil, e
-		}
+		unavailable := []object{}
+		tracks = slices.DeleteFunc(tracks, func(t track.Track) bool {
+			if claims[t.ID] != "" || absent[t.Data] || absent[t.Index] {
+				unavailable = append(unavailable, object{"artifact_id": t.ID, "reason_code": "ARTIFACT_PRUNED"})
+				return true
+			}
+			return false
+		})
 		if op != "getRunBrowserSession" {
+			for _, item := range unavailable {
+				if item["artifact_id"] == art {
+					return nil, run.ErrPruned
+				}
+			}
 			for _, t := range tracks {
 				if t.ID != art {
 					continue
@@ -165,7 +206,7 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 			rows = append(rows, trackView(id, t))
 		}
 		out["session_id"] = sessionID
-		out["tracks"], out["ok"], out["unavailable"], out["draw_record_limit"] = rows, true, []any{}, 100000
+		out["tracks"], out["ok"], out["unavailable"], out["draw_record_limit"] = rows, true, unavailable, 100000
 	default:
 		catalog, e := sealedDocument(pin, meta, "artifacts.json")
 		if e != nil {
@@ -190,6 +231,11 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 				return nil, errors.New("invalid artifact")
 			}
 			a["generation_id"], a["artifact_id"], a["filename"] = g, a["id"], path.Base(str(a["path"]))
+			if claims[str(a["id"])] != "" {
+				a["availability"] = "pruned"
+			} else {
+				a["availability"] = "present"
+			}
 			a["protocol"] = cmp.Or(str(a["protocol"]), str(a["assay_protocol"]), "unknown")
 			for _, key := range []string{"entity_level", "unit", "scaling"} {
 				a[key] = cmp.Or(str(a[key]), "unknown")
@@ -197,7 +243,20 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 			if a["id"] != art {
 				continue
 			}
-			f, e := pin.Open(str(a["path"]))
+			name := str(a["path"])
+			expected, ok := manifest.Files[name]
+			if !ok || expected.SHA256 != str(a["sha256"]) {
+				return nil, bundle.ErrInventory
+			}
+			target := bundle.PruneTarget{ID: art, Path: name, Role: str(a["role"]), File: expected}
+			gone, err := pin.CheckSelected(manifest, digest, readClaims, target)
+			if err != nil {
+				return nil, err
+			}
+			if gone[name] {
+				return nil, run.ErrPruned
+			}
+			f, e := pin.Open(name)
 			if e != nil {
 				return nil, e
 			}
@@ -205,10 +264,7 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 			if op == "getRunArtifact" {
 				return a, nil
 			}
-			expected, ok := manifest.Files[str(a["path"])]
-			hash := sha256.New()
-			n, e := io.Copy(hash, f)
-			if !ok || e != nil || n != expected.Size || hex.EncodeToString(hash.Sum(nil)) != expected.SHA256 || expected.SHA256 != str(a["sha256"]) {
+			if b.Verified.Verify(f, expected) != nil {
 				return nil, errors.New("artifact seal mismatch")
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
@@ -276,7 +332,11 @@ func qcView(pin *bundle.Pin, meta pack.BundleHandoff, catalog, out object) (obje
 func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (object, error) {
 	// A sample can be published in one matrix and excluded from another.
 	// Preserve such disagreements as unknown in the cross-matrix summary.
+	ready := slices.ContainsFunc(meta.Handoffs, func(p pack.Profile) bool { return p.Status == "ready" })
 	states := map[string]string{}
+	for _, v := range array(samples["samples"]) {
+		states[sampleID(v)] = ""
+	}
 	columns := []string{}
 	headers := map[string][]string{}
 	for _, v := range array(catalog["artifacts"]) {
@@ -295,6 +355,7 @@ func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (objec
 	}
 	for _, v := range array(catalog["matrix_membership"]) {
 		m, _ := v.(object)
+		seen := map[string]bool{}
 		var published []string
 		for _, group := range []string{"published", "excluded_trim", "excluded_mapping", "unknown"} {
 			for _, v := range array(m[group]) {
@@ -302,30 +363,26 @@ func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (objec
 				if id == "" {
 					return nil, errors.New("invalid sealed membership")
 				}
+				prev, known := states[id]
+				if !known || seen[id] || group == "unknown" {
+					ready = false
+				}
+				seen[id] = true
 				if group == "published" {
 					published = append(published, id)
 				}
-				if prev := states[id]; prev != "" && prev != group {
+				if prev != "" && prev != group {
 					states[id] = "unknown"
 				} else {
 					states[id] = group
 				}
 			}
 		}
+		if len(seen) != len(states) {
+			ready = false
+		}
 		if !slices.Equal(published, headers[str(m["artifact_id"])]) {
 			return nil, errors.New("matrix membership differs from sealed header")
-		}
-	}
-	ready := slices.ContainsFunc(meta.Handoffs, func(p pack.Profile) bool { return p.Status == "ready" })
-	for _, v := range array(samples["samples"]) {
-		id := sampleID(v)
-		if states[id] == "" {
-			states[id] = "unknown"
-		}
-	}
-	for _, state := range states {
-		if state == "unknown" {
-			ready = false
 		}
 	}
 	metrics := []object{}
@@ -339,7 +396,9 @@ func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (objec
 		if scope["kind"] == "sample" {
 			id = cmp.Or(str(scope["id"]), id)
 		}
-		if sources := array(m["source_artifact_ids"]); len(sources) == 1 {
+		if sources := array(m["source_artifact_ids"]); len(sources) > 1 {
+			return nil, errors.New("ambiguous metric source")
+		} else if len(sources) == 1 {
 			m["source_artifact_id"] = sources[0]
 		}
 		m["sample_id"], m["membership"] = id, cmp.Or(states[id], "unknown")
@@ -350,10 +409,13 @@ func projectQC(meta pack.BundleHandoff, samples, qc, catalog, out object) (objec
 		if _, ok := m["reason_code"]; !ok {
 			m["reason_code"] = nil
 		}
-		if m["membership"] == "unknown" {
+		if _, known := states[id]; id != "" && !known {
 			ready = false
 		}
 		metrics = append(metrics, m)
+	}
+	if groups, ok := catalog["matrix_membership"]; ok {
+		out["matrix_membership"] = groups
 	}
 	out["metrics"], out["matrix_columns"], out["ready_handoff"] = metrics, columns, ready
 	return out, nil

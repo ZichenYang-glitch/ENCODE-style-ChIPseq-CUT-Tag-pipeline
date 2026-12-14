@@ -84,3 +84,15 @@ func TestPlanMemberConflicts(t *testing.T) {
 		}
 	}
 }
+
+func TestPreserveSharedEvidence(t *testing.T) {
+	for _, version := range []string{"1.2", "1.3", "1.5"} {
+		t.Run(version, func(t *testing.T) {
+			var d dictionary
+			raw := `{"schema_version":"` + version + `","roles":{"summary":{"scope":"run","format_profile":"table","owner_evidence_role":"stat"},"stat":{"scope":"sample","format_profile":"table"},"other":{"scope":"sample","format_profile":"opaque"}},"formats":{"table":{"reader":"tsv"},"opaque":{"reader":"bytes"}}}`
+			if !decodeDocument([]byte(raw), &d) || d.prunable("summary") || d.prunable("stat") || !d.prunable("other") {
+				t.Fatal("retention eligibility differs")
+			}
+		})
+	}
+}

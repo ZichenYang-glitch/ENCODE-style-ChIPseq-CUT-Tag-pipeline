@@ -1,0 +1,14 @@
+outputs:
+  required_anchors: []
+  artifacts:
+    - {role: counts, glob: counts.tsv, scope: run, cardinality: optional, format_profile: estimates, matrix: {quant_role: quant, trim: {metric: trim, threshold: min_reads, notice_role: trimmed}, mapping: {metric: mapped, threshold: min_percent, notice_role: mapped}}}
+    - {role: mapped, glob: mapped.tsv, scope: run, cardinality: one, format_profile: mapping_notice}
+    - {role: quant, glob: '{sample}/quant.genes.sf', scope: sample, cardinality: optional, format_profile: genes, tx2gene_role: tx2gene}
+    - {role: stats, glob: '{sample}/stats.tsv', scope: sample, cardinality: one, format_profile: stats}
+    - {role: summary, glob: general_stats.tsv, scope: run, cardinality: one, format_profile: general, owner_evidence_role: stats}
+    - {role: tpm, glob: tpm.tsv, scope: run, cardinality: optional, format_profile: tpm, matrix: {quant_role: quant, trim: {metric: trim, threshold: min_reads, notice_role: trimmed}, mapping: {metric: mapped, threshold: min_percent, notice_role: mapped}}}
+    - {role: trimmed, glob: trimmed.tsv, scope: run, cardinality: one, format_profile: trim_notice}
+    - {role: tx2gene, glob: mapping.tsv, scope: run, cardinality: one, format_profile: mapping}
+qc:
+  dictionary: dictionary.json
+  sources: [{role: summary, reader: multiqc, selector: general_stats}]

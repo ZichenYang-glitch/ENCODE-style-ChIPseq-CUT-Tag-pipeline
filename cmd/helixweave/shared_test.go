@@ -315,6 +315,9 @@ func verifyShared(t *testing.T, bin, src, mode string) {
 		{"lock.json", `"validator_sha256":"`, `"validator_sha256":"a`},
 		{"lock.json", `"receipt_sha256":"`, `"receipt_sha256":"a`},
 		{"lock.json", `"attempt_id":"`, `"attempt_id":"x`},
+		{"artifacts.json", `"artifacts":`, `"matrix_membership":null,"artifacts":`},
+		{"lock.json", `"validator_version":"1"`, `"format_result":null,"validator_version":"1"`},
+		{"lock.json", `"evidence":`, `"qc_hook_result_sha256":null,"evidence":`},
 		{"lock.json", `"size_bytes":`, `"size_bytes":9`},
 		{"lock.json", `"evidence":`, `"other":`},
 	} {

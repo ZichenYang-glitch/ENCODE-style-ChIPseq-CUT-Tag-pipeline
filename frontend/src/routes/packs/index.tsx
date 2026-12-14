@@ -3,7 +3,7 @@ import { listWorkflows } from '../../api/generated/workflows/workflows';
 import { PackCatalog } from '../../features/packs/PackCatalog';
 
 export function PacksPage() {
-  const query = useQuery({ queryKey: ['workflows'], queryFn: () => listWorkflows() });
+  const query = useQuery({ queryKey: ['workflows'], queryFn: () => listWorkflows(), refetchOnMount: 'always' });
   if (query.isPending) {
     return (
       <div role="status" className="space-y-3">

@@ -1,10 +1,12 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
-import type { RunRecord } from '../../api/generated/models';
+import type { RunArtifact, RunRecord } from '../../api/generated/models';
 import { renderWithProviders } from '../../test/test-utils';
 import { HandoffWorkbench } from './HandoffWorkbench';
+import * as artifactDownload from '../../domain/handoff/artifactDownload';
+import * as canonicalVerify from '../../domain/handoff/canonicalVerify';
 
 const runs = vi.hoisted(() => ({
   listRunGenerations: vi.fn(), getRunGenerationHandoff: vi.fn(), listRunArtifacts: vi.fn(), listRunQcMetrics: vi.fn(), downloadRunArtifact: vi.fn(),
@@ -100,16 +102,410 @@ describe('Generation pin and 410 tombstone', () => {
     try {
       const user = userEvent.setup();
       renderWithProviders(<HandoffWorkbench run={run} />);
-      expect(await screen.findByText('Canonical Vault · original server bytes')).toBeInTheDocument();
+      expect(await screen.findByText('Bundle manifest')).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Explicit delete…' }));
       await user.type(screen.getByLabelText('Type exact generation ID to authorize'), 'gen-current');
       await user.click(screen.getByRole('button', { name: 'Authorize exact delete' }));
       expect(await screen.findByText('Tombstone for gen-current')).toBeInTheDocument();
       expect(screen.getByText('410 GONE — Generation Reclaimed')).toBeInTheDocument();
-      expect(screen.queryByText('Canonical Vault · original server bytes')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Download original' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Bundle manifest')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Download bundle.json' })).not.toBeInTheDocument();
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+});
+
+describe('Pinned result downloads', () => {
+  const json = '{ "sample_count": 3, "type": "example" }\n';
+  const data = new Blob(['counts\n3\n']);
+  const file: RunArtifact = {
+    generation_id: 'gen-current', artifact_id: 'counts', filename: 'counts.tsv', size_bytes: data.size, role: 'counts',
+    entity_level: 'run', unit: 'count', scaling: 'none', protocol: 'unknown',
+  };
+  const pinned = {
+    run_id: 'run-1', generation_id: 'gen-current', attempt_id: 'attempt-1', manifest_sha256: 'a'.repeat(64),
+    bundle_json: json, bundle_json_sha256: 'b'.repeat(64), issues: [], consumers: [],
+  };
+  const load = async () => {
+    const user = userEvent.setup();
+    const rendered = renderWithProviders(<HandoffWorkbench run={run} />);
+    const download = await screen.findByRole('button', { name: 'Download counts.tsv' });
+    return { user, rendered, download };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(artifactDownload, 'saveArtifactBlob').mockImplementation(() => undefined);
+    vi.spyOn(canonicalVerify, 'downloadCanonicalBytes').mockImplementation(() => undefined);
+    runs.listRunGenerations.mockResolvedValue({ run_id: 'run-1', current_generation_id: 'gen-current', generations });
+    runs.getRunGenerationHandoff.mockResolvedValue(pinned);
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [file], next_cursor: null });
+    runs.downloadRunArtifact.mockResolvedValue(data);
+    runs.listRunQcMetrics.mockResolvedValue({ generation_id: 'gen-current', metrics: [], matrix_columns: [], ready_handoff: true });
+    viewer.getRunBrowserSession.mockResolvedValue({ run_id: 'run-1', generation_id: 'gen-current', session_id: 'session', tracks: [] });
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const delivery = { profile: 'delivery', status: 'ready', member_artifact_ids: ['counts'] };
+  const counts = { role: 'counts', artifact_id: 'counts', published: ['B', 'A'], excluded_trim: [], excluded_mapping: [], unknown: [] };
+  const tpm = { ...counts, role: 'tpm', artifact_id: 'tpm', published: ['A'], excluded_mapping: [{ sample_id: 'B', evidence_ids: ['stats'] }] };
+  const qc = {
+    generation_id: 'gen-current', ready_handoff: true, matrix_columns: ['B', 'A'], matrix_membership: [counts, tpm],
+    metrics: [{ sample_id: 'B', membership: 'unknown', metric: 'trim', value: '0', reason_code: null }],
+  };
+  const noMatrices = {
+    generation_id: 'gen-current', ready_handoff: true, matrix_columns: [], matrix_membership: [],
+    metrics: [{ scope: { kind: 'run' }, sample_id: '', membership: 'unknown', metric: 'fragments', value: '17', reason_code: null }],
+  };
+  const track = { generation_id: 'gen-current', artifact_id: 'reads', name: 'Reads', format: 'bam', status: 'ready', data_size: 25, index_size: 16 };
+  const session = { run_id: 'run-1', generation_id: 'gen-current', session_id: 'session', tracks: [track] };
+
+  it('uses current profiles and per-matrix evidence while preserving the cross-matrix summary', async () => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [
+      delivery, { profile: 'downstream', status: 'blocked', reason_codes: ['MISSING_ROLE.absent'] },
+    ] });
+    runs.listRunQcMetrics.mockResolvedValue(qc);
+    await load();
+    const current = screen.getByLabelText('Current handoff');
+    expect(current).toHaveTextContent('Current handoff · Ready');
+    expect(current).toHaveTextContent('delivery · Ready');
+    expect(current).toHaveTextContent('downstream · Blocked · MISSING_ROLE.absent');
+    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+    expect(screen.getByText(/counts · Published 2/)).toHaveTextContent('Unknown 0');
+    expect(screen.getByText(/tpm · Published 1/)).toHaveTextContent('Excluded at mapping 1 · Unknown 0');
+    expect(within(screen.getByRole('table', { name: 'QC measurements' })).getByText('unknown')).toBeVisible();
+  });
+
+  it('keeps a run measurement visible without blocking a ready profile when no matrices are enabled', async () => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [
+      { ...delivery, profile: 'results' },
+      { profile: 'lanes', status: 'blocked', reason_codes: ['MISSING_OWNER.lanes.s000001'] },
+    ] });
+    runs.listRunQcMetrics.mockResolvedValue(noMatrices);
+    await load();
+    const current = screen.getByLabelText('Current handoff');
+    expect(current).toHaveTextContent('Current handoff · Ready');
+    expect(current).toHaveTextContent('results · Ready');
+    expect(current).toHaveTextContent('lanes · Blocked · MISSING_OWNER.lanes.s000001');
+    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+    const row = screen.getByRole('row', { name: /fragments/ });
+    expect(within(row).getByText('unknown')).toBeVisible();
+    expect(within(row).getByText('17')).toBeVisible();
+  });
+
+  it.each([
+    { ready_handoff: false }, { ready_handoff: undefined },
+  ])('still requires explicit QC readiness without matrices (%#)', async (overrides) => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery] });
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, ...overrides });
+    await load();
+    expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { matrix_membership: [counts, { ...tpm, excluded_mapping: [], unknown: ['B'] }], metrics: [] },
+    { matrix_membership: undefined }, { matrix_membership: [] },
+    { ...noMatrices, matrix_membership: undefined },
+    { ...noMatrices, matrix_columns: ['A'] },
+  ])('still blocks real or legacy unknown membership (%#)', async (overrides) => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery] });
+    runs.listRunQcMetrics.mockResolvedValue({ ...qc, ...overrides });
+    await load();
+    expect(screen.getByText('Unknown membership blocks handoff.')).toBeVisible();
+    expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+  });
+
+  it.each([
+    { ready_handoff: false }, { ready_handoff: undefined },
+    { matrix_membership: [], metrics: [] },
+    { matrix_membership: undefined, metrics: [] },
+    { matrix_membership: [counts, { ...tpm, unknown: undefined }] },
+    { matrix_membership: [counts, { ...tpm, excluded_mapping: [] }] },
+    { matrix_membership: [counts, { ...tpm, published: ['A', 'B'] }] },
+  ])('never upgrades negative or incomplete matrix evidence (%#)', async (overrides) => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery] });
+    runs.listRunQcMetrics.mockResolvedValue({ ...qc, ...overrides });
+    await load();
+    expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+  });
+
+  it.each([
+    { handoffs: undefined }, { handoffs: [] }, { handoffs: [{ ...delivery, member_artifact_ids: [] }] },
+    { handoffs: [{ profile: 'delivery', status: 'blocked', reason_codes: ['MISSING_OWNER.reads.B'] }] },
+    { handoffs: [{ ...delivery, member_artifact_ids: ['missing'] }] },
+    { handoffs: [{ ...delivery, member_artifact_ids: ['counts', 'index'] }], pruned_artifact_ids: ['index'] },
+  ])('does not infer a usable profile from the original JSON or the QC flag alone (%#)', async (overrides) => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, bundle_json: JSON.stringify({ handoffs: [delivery] }), ...overrides });
+    runs.listRunQcMetrics.mockResolvedValue(qc);
+    await load();
+    expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+  });
+
+  it('removes stale controls during a prune refresh and keeps the operation receipt', async () => {
+    viewer.getRunBrowserSession.mockResolvedValue(session);
+    const { user } = await load();
+    let finish!: (value: typeof pinned) => void;
+    const late = new Promise<typeof pinned>((resolve) => { finish = resolve; });
+    runs.getRunGenerationHandoff.mockReturnValueOnce(late);
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [{ ...file, availability: 'pruned' }], next_cursor: null });
+    viewer.getRunBrowserSession.mockResolvedValue({ ...session, tracks: [] });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 202 }));
+    await user.click(screen.getByRole('button', { name: 'Prune by role…' }));
+    await user.type(screen.getByLabelText('Type exact generation ID to authorize'), 'gen-current');
+    await user.click(screen.getByRole('button', { name: 'Authorize role prune' }));
+    expect(await screen.findByText('Loading result files…')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Download|Range/ })).not.toBeInTheDocument();
+    await act(async () => { finish(pinned); await late; });
+    expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
+    expect(screen.getByText('Role pruning accepted.')).toBeVisible();
+  });
+
+  it.each(['inventory', 'handoff', 'page'])('prevents a known pruned download from %s evidence and keeps the data file', async (source) => {
+    const user = userEvent.setup();
+    const removed = { pruned_artifact_ids: ['index'] };
+    const index = { ...file, artifact_id: 'index', filename: 'reads.bai', availability: source === 'inventory' ? 'pruned' : 'present' };
+    runs.listRunArtifacts
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: 'next', ...(source === 'page' && removed) })
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [index], next_cursor: null });
+    const original = JSON.stringify({ handoffs: [delivery] });
+    runs.getRunGenerationHandoff.mockResolvedValue({
+      ...pinned, bundle_json: original, ...(source === 'handoff' && removed),
+      handoffs: [{ profile: 'delivery', status: 'blocked', reason_codes: ['ARTIFACT_PRUNED'] }],
+    });
+    runs.listRunQcMetrics.mockResolvedValue({ ...qc, ready_handoff: false });
+    viewer.getRunBrowserSession.mockResolvedValue({ ...session, unavailable: [{ artifact_id: 'reads', reason_code: 'ARTIFACT_PRUNED' }] });
+    vi.spyOn(canonicalVerify, 'verifyCanonicalBytes').mockResolvedValue({ status: 'verified', digest: pinned.bundle_json_sha256 });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Load more files' }));
+    expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Download reads.bai/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open pinned track' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Current handoff')).toHaveTextContent('delivery · Blocked · ARTIFACT_PRUNED');
+    expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
+    expect(screen.getByText('SHA-256 Verified')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Download bundle.json' }));
+    expect(canonicalVerify.downloadCanonicalBytes).toHaveBeenCalledWith(original, 'gen-current');
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Download counts.tsv (counts)' }));
+    expect(runs.downloadRunArtifact).toHaveBeenCalledTimes(1);
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'counts.tsv');
+  });
+
+  it.each([[1, 0], [25, 24], [1023, 1022], [1024, 1023], [1025, 1023], [1000000, 1023]])(
+    'bounds the generation-pinned Range and saved bytes for a %i byte track', async (size, end) => {
+      viewer.getRunBrowserSession.mockResolvedValue({ ...session, tracks: [{ ...track, data_size: size }] });
+      const bytes = new Blob([new Uint8Array(end + 1)]);
+      viewer.readRunBrowserTrackBytes.mockResolvedValue(bytes);
+      const { user } = await load();
+      await user.click(screen.getByRole('button', { name: `Range 0–${end}` }));
+      expect(viewer.readRunBrowserTrackBytes).toHaveBeenCalledWith('run-1', 'reads', 'gen-current', 'data', {
+        headers: { Range: `bytes=0-${end}` }, signal: expect.any(AbortSignal),
+      });
+      expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(bytes, 'reads.range.bin');
+    });
+
+  it.each([0, -1, 0.5, null, undefined, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('offers no Range for size %s', async (size) => {
+    viewer.getRunBrowserSession.mockResolvedValue({ ...session, tracks: [{ ...track, data_size: size }] });
+    await load();
+    expect(screen.queryByRole('button', { name: /Range/ })).not.toBeInTheDocument();
+    expect(viewer.readRunBrowserTrackBytes).not.toHaveBeenCalled();
+  });
+
+  it('rejects short responses and drops delayed Range bytes when switching generations', async () => {
+    viewer.getRunBrowserSession.mockResolvedValue(session);
+    let finish!: (bytes: Blob) => void;
+    const pending = new Promise<Blob>((resolve) => { finish = resolve; });
+    viewer.readRunBrowserTrackBytes.mockResolvedValueOnce(new Blob(['short'])).mockReturnValueOnce(pending);
+    const { user } = await load();
+    const button = screen.getByRole('button', { name: 'Range 0–24' });
+    await user.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('File size differs');
+    await user.click(button);
+    runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
+    await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+    expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
+    expect(viewer.readRunBrowserTrackBytes.mock.calls[1][4].signal.aborted).toBe(true);
+    await act(async () => { finish(new Blob([new Uint8Array(25)])); await pending; });
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+  });
+
+  it('keeps a retained historical generation pinned while an earlier response resolves, then refreshes on return', async () => {
+    const old = { ...generations[1], state: 'retained' };
+    runs.listRunGenerations.mockResolvedValue({ run_id: run.run_id, current_generation_id: 'gen-current', generations: [generations[0], old] });
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery] });
+    runs.listRunQcMetrics.mockResolvedValue(qc);
+    viewer.getRunBrowserSession.mockResolvedValue(session);
+    const { user } = await load();
+    const picker = screen.getByLabelText('Generation pin · never auto-fallback');
+    const current = () => screen.getByLabelText('Current handoff');
+    expect(current()).toHaveTextContent('delivery · Ready');
+    const historic = { ...pinned, ...old, handoffs: [] };
+    const oldFile = { ...file, generation_id: old.generation_id, filename: 'old.tsv' };
+    const oldFiles = { generation_id: old.generation_id, artifacts: [oldFile], next_cursor: null };
+    const useOld = () => {
+      runs.getRunGenerationHandoff.mockResolvedValueOnce(historic);
+      runs.listRunArtifacts.mockResolvedValueOnce(oldFiles);
+      runs.listRunQcMetrics.mockResolvedValueOnce({ ...qc, generation_id: old.generation_id, matrix_membership: undefined, ready_handoff: false });
+      viewer.getRunBrowserSession.mockResolvedValueOnce({ ...session, generation_id: old.generation_id, tracks: [] });
+    };
+    useOld();
+    await user.selectOptions(picker, old.generation_id);
+    await user.click(await screen.findByRole('button', { name: 'Download old.tsv' }));
+    expect(runs.downloadRunArtifact).toHaveBeenCalledWith(run.run_id, 'counts', { generation_id: old.generation_id }, expect.anything());
+    let finish!: (value: typeof pinned) => void;
+    const late = new Promise<typeof pinned>((resolve) => { finish = resolve; });
+    runs.getRunGenerationHandoff.mockReturnValueOnce(late);
+    await user.selectOptions(picker, 'gen-current');
+    expect(screen.queryByRole('button', { name: /Download|Range/ })).not.toBeInTheDocument();
+    useOld();
+    await user.selectOptions(picker, old.generation_id);
+    expect(await screen.findByText('Unknown membership blocks handoff.')).toBeVisible();
+    expect(runs.getRunGenerationHandoff.mock.calls[2][2].signal.aborted).toBe(true);
+    await act(async () => { finish(pinned); await late; });
+    expect(picker).toHaveValue(old.generation_id);
+    expect(current()).not.toHaveTextContent('Ready');
+    expect(screen.queryByRole('link', { name: 'Open pinned track' })).not.toBeInTheDocument();
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [
+      { profile: 'delivery', status: 'blocked', reason_codes: ['ARTIFACT_PRUNED'] },
+    ], pruned_artifact_ids: ['counts'] });
+    runs.listRunQcMetrics.mockResolvedValue({ ...qc, ready_handoff: false });
+    viewer.getRunBrowserSession.mockResolvedValue({ ...session, tracks: [], unavailable: [{ artifact_id: 'reads', reason_code: 'ARTIFACT_PRUNED' }] });
+    await user.selectOptions(picker, 'gen-current');
+    expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
+    expect(current()).toHaveTextContent('delivery · Blocked · ARTIFACT_PRUNED');
+    expect(screen.queryByRole('button', { name: /Download counts|Range/ })).not.toBeInTheDocument();
+    expect(runs.downloadRunArtifact).toHaveBeenCalledTimes(1);
+  });
+
+  it('requests the exact file by run, artifact and generation, separately from the original JSON', async () => {
+    const { user, download } = await load();
+    await user.click(download);
+    expect(runs.downloadRunArtifact).toHaveBeenCalledTimes(1);
+    expect(runs.downloadRunArtifact).toHaveBeenCalledWith('run-1', 'counts', { generation_id: 'gen-current' }, expect.anything());
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'counts.tsv');
+    expect(canonicalVerify.downloadCanonicalBytes).not.toHaveBeenCalled();
+    expect(await screen.findByText('Sent to browser')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Download bundle.json' }));
+    expect(canonicalVerify.downloadCanonicalBytes).toHaveBeenCalledWith(json, 'gen-current');
+    expect(await screen.findByText('Manifest sent to browser')).toBeVisible();
+    expect(runs.downloadRunArtifact).toHaveBeenCalledTimes(1);
+  });
+
+  it('disambiguates duplicate filenames across pages and never treats a partial page as a single result', async () => {
+    const user = userEvent.setup();
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [{ ...delivery, member_artifact_ids: ['other'] }] });
+    runs.listRunQcMetrics.mockResolvedValue(qc);
+    runs.listRunArtifacts
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: 'second-page' })
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [{ ...file, artifact_id: 'other' }], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    expect(await screen.findByRole('button', { name: 'Download counts.tsv (counts)' })).toBeVisible();
+    expect(screen.getByLabelText('Current handoff')).toHaveTextContent('delivery · Ready');
+    await user.click(screen.getByRole('button', { name: 'Load more files' }));
+    expect(runs.listRunArtifacts).toHaveBeenLastCalledWith('run-1', { generation_id: 'gen-current', cursor: 'second-page' }, expect.anything());
+    await user.click(await screen.findByRole('button', { name: 'Download counts.tsv (other)' }));
+    expect(screen.getByLabelText('Current handoff')).toHaveTextContent('delivery · Ready');
+    expect(runs.downloadRunArtifact).toHaveBeenCalledWith('run-1', 'other', { generation_id: 'gen-current' }, expect.anything());
+    expect(screen.queryByRole('button', { name: 'Load more files' })).not.toBeInTheDocument();
+  });
+
+  it.each(['../priv.tsv', '', '    ', 'priv\u202E.tsv', undefined])('uses a safe fallback name for %j in the action and the browser', async (filename) => {
+    const user = userEvent.setup();
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [{ ...file, filename }], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Download counts.download (counts)' }));
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'counts.download');
+    expect(screen.queryByText(/priv.tsv/)).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a listed file named bundle.json from the canonical manifest', async () => {
+    const user = userEvent.setup();
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [{ ...file, filename: 'bundle.json' }], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Download result file bundle.json (counts)' }));
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'bundle.json');
+    expect(canonicalVerify.downloadCanonicalBytes).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Download bundle.json' })).toBeEnabled();
+  });
+
+  it.each([
+    { run_id: 'other-run' }, { attempt_id: 'other-attempt' }, { manifest_sha256: 'other-digest' },
+    { artifacts: [{ ...file, generation_id: 'other-generation' }] },
+    { artifacts: [file, file] }, { artifacts: [{ ...file, artifact_id: '../other' }] },
+  ])('rejects an inconsistent or ambiguous inventory (%#)', async (overrides) => {
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [file], next_cursor: null, ...overrides });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
+  });
+
+  it.each([401, 403, 404, 410])('treats HTTP %s as unavailable without reporting success', async (status) => {
+    runs.downloadRunArtifact.mockRejectedValueOnce(new ApiError(status, 'ERROR', 'Internal details'));
+    const { user, download } = await load();
+    await user.click(download);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unavailable');
+    expect(download).toBeDisabled();
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+    expect(screen.queryByText('Sent to browser')).not.toBeInTheDocument();
+    expect(screen.queryByText('Internal details')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download bundle.json' })).toBeEnabled();
+  });
+
+  it('does not save an incomplete file and can retry a fresh request', async () => {
+    runs.downloadRunArtifact.mockResolvedValueOnce(new Blob(['incomplete']));
+    const { user, download } = await load();
+    await user.click(download);
+    expect(await screen.findByRole('alert')).toHaveTextContent('File size differs');
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+    await user.click(download);
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each(['generation', 'run'])('cancels a pending download on a %s change and drops late bytes', async (change) => {
+    let resolve!: (blob: Blob) => void;
+    const response = new Promise<Blob>((done) => { resolve = done; });
+    runs.downloadRunArtifact.mockReturnValueOnce(response);
+    const { user, rendered, download } = await load();
+    await user.click(download);
+    expect(download).toBeDisabled();
+    if (change === 'generation') {
+      runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
+      await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+      expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
+    } else {
+      rendered.rerender(<HandoffWorkbench run={{ ...run, run_id: 'run-2' }} />);
+      expect(await screen.findByText('Generation inventory unavailable for this run.')).toBeVisible();
+    }
+    expect(runs.downloadRunArtifact.mock.calls[0][3].signal.aborted).toBe(true);
+    await act(async () => { resolve(data); await response; });
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+    expect(screen.queryByText('Sent to browser')).not.toBeInTheDocument();
+  });
+
+  it.each(['run_id', 'attempt_id', 'generation_id', 'manifest_sha256'])('rejects a mismatched %s on the handoff', async (field) => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, [field]: 'wrong' });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('wrong generation');
+    expect(screen.queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
+  });
+
+  it('shows missing measurements and unknown membership without converting them to zero or claiming readiness', async () => {
+    runs.listRunQcMetrics.mockResolvedValue({
+      generation_id: 'gen-current', matrix_columns: ['S01'], ready_handoff: true,
+      metrics: [
+        { sample_id: 'S01', membership: 'unknown', metric: 'm1', value: null, reason_code: 'NOT_MEASURED' },
+        { sample_id: 'S01', membership: 'excluded_trim', metric: 'm2', value: 0, reason_code: 'FILTERED' },
+      ],
+    });
+    await load();
+    expect(screen.getByText('Unknown membership blocks handoff.')).toBeVisible();
+    expect(screen.getByText('Missing')).toBeVisible();
+    expect(screen.getByText('NOT_MEASURED')).toBeVisible();
+    expect(screen.getByText('0')).toBeVisible();
+    expect(screen.getByText('excluded_trim')).toBeVisible();
   });
 });

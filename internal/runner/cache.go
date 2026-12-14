@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -226,15 +228,63 @@ func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
 	return nil
 }
 
+// Plan is the retained preflight document. Preserve field order: its JSON
+// encoding is part of the Attempt envelope, including for pre-Git Runs.
+type Plan struct {
+	PackLock   string
+	Argv       []string
+	SiteSHA    string
+	TraceSHA   string `json:",omitempty"`
+	Inputs     map[string][]byte
+	Anchors    []string
+	Digest     string
+	Samples    json.RawMessage
+	References json.RawMessage
+	Bound      []byte `json:",omitempty"`
+}
+
+func DecodePlan(raw []byte) (plan Plan, err error) {
+	err = jsonv2.Unmarshal(raw, &plan, jsonv2.RejectUnknownMembers(true))
+	// Plan serialization can HTML-escape strings in the canonical reference
+	// array. Undo JSON escaping without rounding numbers or changing key order.
+	if err == nil {
+		err = (*jsontext.Value)(&plan.References).Format()
+	}
+	return
+}
+
+// Envelope uses the same encoding at reservation and on historical reads.
+func (p Plan) Envelope(engine, profile, entry string, src pack.GitSource, full bool) (string, error) {
+	var data any = p.Inputs
+	if full {
+		data = p
+	}
+	frozen, err := json.Marshal(data)
+	if err != nil {
+		return "", err
+	}
+	env := Envelope{Version: 1, Pack: p.PackLock, Upstream: entry, Inputs: p.Digest, Engine: engine, Site: profile, References: pack.Digest(p.References), Configuration: pack.Digest(frozen)}
+	if src != (pack.GitSource{}) {
+		if src.EntrySHA256 != entry {
+			return "", fs.ErrInvalid
+		}
+		env.Version, env.Upstream, env.Entry = 2, src.Commit, entry
+	}
+	return env.Digest()
+}
+
 // Envelope binds the admitted Pack, immutable input/reference revisions, site
 // profile and scientific configuration. Attempts and diagnostics are excluded.
 type Envelope struct {
-	Version                                                         int `json:"version"`
+	Entry                                                           string `json:",omitempty"`
+	Version                                                         int    `json:"version"`
 	Pack, Upstream, Engine, Site, Inputs, References, Configuration string
 }
 
 func (e Envelope) Digest() (string, error) {
-	if e.Version != 1 || e.Engine == "" || e.Upstream == "" {
+	legacy := e.Version == 1 && e.Entry == ""
+	verified := e.Version == 2 && SHA.MatchString(e.Entry)
+	if !legacy && !verified || e.Engine == "" || e.Upstream == "" {
 		return "", fs.ErrInvalid
 	}
 	for _, h := range []string{e.Pack, e.Site, e.Inputs, e.References, e.Configuration} {

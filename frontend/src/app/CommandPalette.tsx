@@ -1,18 +1,22 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import type { RunRecord, WorkflowListItem } from '../api/generated/models';
 import { ArrowRight, Search } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 
 const destinations = [
-  { label: 'Packs · Workflow Catalog & Launch', path: '/workflows', hint: 'Readiness & Pack contracts' },
-  { label: 'Runs · Evidence & Handoff', path: '/runs', hint: 'Attempts, task matrix & immutable bundles' },
-  { label: 'System · Environment & Account', path: '/system', hint: 'Doctor projection & Plan A policy' },
+  { label: 'Packs', path: '/workflows', hint: 'Choose a workflow or resume a draft' },
+  { label: 'Runs', path: '/runs', hint: 'Check tasks, logs and results' },
+  { label: 'System', path: '/system', hint: 'Environment and account' },
 ];
 
 export function CommandPalette({
+  workflows = [], recent = [],
   open: controlledOpen,
   onOpenChange,
 }: {
+  workflows?: WorkflowListItem[];
+  recent?: RunRecord[];
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 } = {}) {
@@ -41,7 +45,17 @@ export function CommandPalette({
     setQuery('');
     void navigate(path);
   };
-  const matches = destinations.filter((item) =>
+  const matches = [
+    ...destinations,
+    ...workflows.map(pack => ({
+      label: pack.name, hint: `${pack.workflow_id} · ${pack.ready ? 'Open draft' : 'Check readiness'}`,
+      path: `/workflows/${encodeURIComponent(pack.workflow_id)}${pack.ready ? '/new-run' : ''}`,
+    })),
+    ...recent.map(run => ({
+      label: `${run.workflow_id} · ${run.state}`, hint: run.run_id,
+      path: `/runs/${encodeURIComponent(run.run_id)}?view=evidence`,
+    })),
+  ].filter((item) =>
     `${item.label} ${item.hint}`.toLowerCase().includes(query.toLowerCase()),
   );
 
@@ -53,9 +67,9 @@ export function CommandPalette({
           <Search aria-hidden="true" size={15} className="shrink-0 text-ink-muted" />
           <input
             autoFocus
-            className="w-full border-0 bg-transparent px-2.5 py-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none"
+            className="w-full border-0 bg-transparent py-3 pr-9 pl-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none"
             aria-label="Search destinations"
-            placeholder="Go to Packs, Runs, or System…"
+            placeholder="Find a workflow, recent run or page…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -66,7 +80,7 @@ export function CommandPalette({
             }}
           />
         </div>
-        <ul className="m-0 list-none space-y-0.5 p-2">
+        <ul className="m-0 max-h-[60dvh] list-none space-y-0.5 overflow-y-auto p-2 [overflow-wrap:anywhere]">
           {matches.map((item) => (
             <li key={item.path}>
               <button

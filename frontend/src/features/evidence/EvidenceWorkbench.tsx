@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertOctagon, Database, FolderArchive, HardDrive, RotateCcw, Square } from 'lucide-react';
+import { AlertOctagon, RotateCcw, Square, X } from 'lucide-react';
 import { cancelRun, getRun, getRunTaskEvidence, startRun, triggerPreflight } from '../../api/generated/runs/runs';
 import type { RunRecord, TaskEvidenceItem, TaskExecution } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
@@ -71,6 +71,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const [filteredOnly, setFilteredOnly] = useState(false);
   const [selected, setSelected] = useState<TaskEvidenceItem | null>(null);
   const [logOpen, setLogOpen] = useState(false);
+  const canOpenLog = Boolean(attemptId) && selected?.attempt_id === attemptId;
   const [resumeOpen, setResumeOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -110,8 +111,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   }, [attemptId]);
 
   useEffect(() => {
-    setGrant({ kind: 'evidence', run_id: run.run_id, attempt_id: attemptId || undefined, task_key: selected?.task_key });
+    setGrant({ kind: 'evidence', run_id: run.run_id, attempt_id: attemptId || undefined,
+      task_key: selected?.attempt_id === attemptId ? selected.task_key : undefined });
   }, [run.run_id, attemptId, selected, setGrant]);
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: ['runs'] });
+  }, [queryClient, run.run_id, run.state]);
   useEffect(() => () => setGrant(null), [setGrant]);
 
   const allItems = useMemo(() => evidence.data?.pages.flatMap((page) => page.items) ?? [], [evidence.data]);
@@ -182,19 +187,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
 
   return (
     <div className="space-y-3" data-testid="evidence-workbench">
-      {/* Three-plane control strip */}
-      <section className="panel overflow-hidden" aria-label="Three-plane Run status">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className={`inline-flex items-center rounded border px-2 py-0.5 ${
-              runStatus === 'FAILED' ? 'tone-failed' : runStatus === 'SUCCEEDED' ? 'tone-published' : runStatus === 'RUNNING' || runStatus === 'PUBLISHING' ? 'tone-running' : runStatus === 'RECONCILING' || runStatus === 'CANCELLED' ? 'tone-reconciling' : 'border-border-hairline bg-surface-inset'
-            }`}>
-              <StatusPill status={runStatus} label={`Run ${run.state}`} />
-            </span>
-            <span className="metric-chip">revision={run.revision}</span>
-            <span className="text-xs text-ink-muted">
-              Cleanup: <strong className="metric text-ink">{run.isolation_level} · {run.cleanup_scope}</strong>
-            </span>
+      <section aria-label="Run status" className="space-y-3 rounded-xl bg-surface-inset p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <StatusPill status={runStatus} label={`Run ${run.state}`} />
+            <span className="text-xs text-ink-muted">Revision {run.revision}</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {run.state === 'created' && (
@@ -207,61 +204,48 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                 Start initial Attempt
               </Button>
             )}
-            <Button size="sm" disabled={!run.resume_eligible} title={run.resume_reasons.join(' · ')} onClick={() => setResumeOpen(true)}>
-              <RotateCcw aria-hidden="true" size={14} /> Resume same Run
-            </Button>
-            <Button size="sm" variant="danger" disabled={['succeeded', 'failed', 'cancelled'].includes(run.state)} onClick={() => setCancelOpen(true)}>
-              <Square aria-hidden="true" size={13} /> Cancel
-            </Button>
+            {run.resume_eligible && (
+              <Button size="sm" disabled={!attemptId || action.isPending} onClick={() => setResumeOpen(true)}>
+                <RotateCcw aria-hidden size={14} /> Resume same Run
+              </Button>
+            )}
+            {!['succeeded', 'failed', 'cancelled'].includes(run.state) && (
+              <Button size="sm" variant="danger" disabled={cancel.isPending} onClick={() => setCancelOpen(true)}>
+                <Square aria-hidden size={13} /> Cancel
+              </Button>
+            )}
           </div>
         </div>
-        <div className="grid divide-y divide-border-hairline bg-surface-inset/35 text-xs md:grid-cols-3 md:divide-x md:divide-y-0">
-          <div className="flex items-start gap-2 px-3.5 py-2">
-            <HardDrive aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-status-cached" />
-            <div className="min-w-0">
-              <span className="block text-[11px] font-medium text-ink-muted">Plane 1 · work/ Cache</span>
-              <span className="metric text-ink">
-                {planes.cacheState ?? (run.resume_eligible ? 'warm · resumable' : 'sealed / inactive')}
-                {run.cache_envelope_sha256 ? ` · ${run.cache_envelope_sha256.slice(0, 10)}…` : ''}
-              </span>
-            </div>
-          </div>
-          <div className="flex items-start gap-2 px-3.5 py-2">
-            <Database aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-status-running" />
-            <div className="min-w-0">
-              <span className="block text-[11px] font-medium text-ink-muted">Plane 2 · SQLite Control State</span>
-              <span className="metric text-ink">
-                active={run.active_attempt_id ?? 'none'} · last={planes.lastAttemptId ?? run.active_attempt_id ?? '—'}
-              </span>
-            </div>
-          </div>
-          <div className="flex items-start gap-2 px-3.5 py-2">
-            <FolderArchive aria-hidden="true" size={14} className="mt-0.5 shrink-0 text-status-published" />
-            <div className="min-w-0">
-              <span className="block text-[11px] font-medium text-ink-muted">Plane 3 · Immutable generations/&lt;g&gt;/</span>
-              <span className="metric text-ink">
-                CURRENT={planes.currentGenerationId ?? 'pending publication'}
-              </span>
-            </div>
-          </div>
-        </div>
+        <details className="text-xs text-ink-muted" open={run.state === 'failed' || run.state === 'cancelled'}>
+          <summary>Attempts, cache and publication</summary>
+          <dl className="mt-3 grid gap-3 md:grid-cols-2 [&_dd]:mt-1 [&_dd]:font-mono [&_dd]:text-ink">
+            <div><dt>Active attempt</dt><dd>{run.active_attempt_id ?? 'None'}</dd></div>
+            <div><dt>Last attempt</dt><dd>{planes.lastAttemptId ?? 'None reported'}</dd></div>
+            <div><dt>Cache</dt><dd>{planes.cacheState ?? 'Not reported'} {run.cache_envelope_sha256 && <DigestCopy value={run.cache_envelope_sha256} label="Cache envelope" />}</dd></div>
+            <div><dt>Isolation and cleanup</dt><dd>{run.isolation_level} · {run.cleanup_scope}</dd></div>
+            <div><dt>Current generation</dt><dd>{planes.currentGenerationId ?? 'None reported'}</dd></div>
+            {!run.resume_eligible && run.resume_reasons.length > 0 && (
+              <div><dt>Resume unavailable</dt><dd>{run.resume_reasons.join(' · ')}</dd></div>
+            )}
+          </dl>
+        </details>
       </section>
 
-      {!run.resume_eligible && run.resume_reasons.length > 0 && (
-        <p className="notice m-0">Resume unavailable: <span className="font-mono">{run.resume_reasons.join(' · ')}</span></p>
-      )}
       {actionError && <p role="alert" className="notice notice-error m-0">{actionError}</p>}
 
-      <section className="panel overflow-hidden">
-        <div className="panel-header">
+      {!evidenceEnabled ? (
+        <p className="py-2 text-sm text-ink-muted">Tasks and logs will appear after the first attempt starts.</p>
+      ) : (
+      <section className="min-w-0 space-y-3 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="panel-title">TaskEvidence · independent Attempt projection</h2>
-            <p className="m-0 text-xs text-ink-muted">execution ⊥ sample_attribution · no path/command-based sample guessing</p>
+            <h2 className="text-lg font-semibold tracking-tight">Tasks</h2>
+            <p className="mt-1 text-xs text-ink-muted">Select a task to inspect its status and logs.</p>
           </div>
-          <label className="flex items-center gap-2 text-xs font-medium text-ink-muted">
+          <label className="flex min-w-0 max-w-full items-center gap-2 text-xs font-medium text-ink-muted">
             <span>Attempt</span>
             <select
-              className="input inline-flex w-72 font-mono text-xs"
+              className="input min-w-0 flex-1 font-mono text-xs sm:w-72"
               aria-label="Attempt"
               value={attemptId}
               onChange={(event) => setAttemptId(event.target.value)}
@@ -277,26 +261,17 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 border-b border-border-hairline bg-surface-inset/25 px-3 py-2">
-          {executions.map((value) => (
-            <Button
-              key={value}
-              size="sm"
-              variant={execution === value ? 'primary' : 'ghost'}
-              onClick={() => setExecution(value)}
-              aria-pressed={execution === value}
-            >
-              {value === 'ALL' ? (
-                'All execution'
-              ) : (
-                <>
-                  <StatusGlyph status={value} className={execution === value ? undefined : statusTone(value)} />
-                  <span>{value}</span>
-                </>
-              )}
-            </Button>
-          ))}
-          <span aria-hidden="true" className="mx-1 h-4 w-px bg-border-hairline" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button size="sm" variant={execution === 'ALL' ? 'primary' : 'secondary'} aria-pressed={execution === 'ALL'} onClick={() => setExecution('ALL')}>
+            All tasks
+          </Button>
+          <Button size="sm" variant={execution === 'FAILED' ? 'primary' : 'secondary'} aria-pressed={execution === 'FAILED'} onClick={() => setExecution('FAILED')}>
+            <StatusGlyph status="FAILED" className={execution === 'FAILED' ? undefined : statusTone('FAILED')} /> FAILED
+          </Button>
+          <select className="input h-8 w-36 text-xs" aria-label="Execution status" value={execution}
+            onChange={event => setExecution(event.target.value as TaskExecution | 'ALL')}>
+            {executions.map(value => <option key={value} value={value}>{value === 'ALL' ? 'All statuses' : value}</option>)}
+          </select>
           <Button size="sm" variant={unassignedOnly ? 'primary' : 'ghost'} aria-pressed={unassignedOnly} onClick={() => setUnassignedOnly(!unassignedOnly)}>
             <StatusGlyph status="PENDING" className={unassignedOnly ? undefined : 'text-status-unassigned'} /> Unassigned
           </Button>
@@ -305,33 +280,26 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
           </Button>
         </div>
 
-        {!evidenceEnabled && (
-          <div className="empty-state m-3">
-            <p className="m-0 font-medium text-ink">No Attempt started for this Run yet.</p>
-            <p className="m-0 text-xs">Trigger Preflight or Start initial Attempt above to capture live TaskEvidence.</p>
-          </div>
-        )}
-
-        {evidenceEnabled && evidence.isPending && (
+        {evidence.isPending && (
           <div role="status" className="space-y-2 p-4">
             <div className="skeleton-bar w-64" />
             <div className="skeleton-bar h-24 w-full" />
-            <p className="m-0 text-xs text-ink-muted">Loading selected Attempt evidence; previous Attempt cells are cleared…</p>
+            <p className="m-0 text-xs text-ink-muted">Loading tasks…</p>
           </div>
         )}
 
-        {evidenceEnabled && evidence.isError && (
-          <p role="alert" className="notice notice-error m-3">Task evidence unavailable. Run summary is not substituted for task truth.</p>
+        {evidence.isError && (
+          <p role="alert" className="notice notice-error m-3">Task evidence unavailable for this attempt.</p>
         )}
 
         {evidence.data && (
-          <div className="grid min-w-0 xl:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className={`panel grid min-w-0 overflow-hidden ${selected ? 'xl:grid-cols-[minmax(0,1fr)_22rem]' : ''}`}>
             <div className="flex min-w-0 flex-col">
               <div className="max-h-[34rem] overflow-auto">
                 <table className="data-table min-w-max">
                   <thead className="sticky top-0 z-20">
                     <tr>
-                      <th className="sticky left-0 z-30 border-r border-border-strong bg-surface-inset">Sample / Process</th>
+                      <th className="sticky left-0 z-30 border-r border-border-hairline bg-surface-inset">Sample / Process</th>
                       {processes.map((process) => (
                         <th key={process} className="font-mono">{process}</th>
                       ))}
@@ -340,7 +308,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                   <tbody>
                     {[...groups.entries()].map(([key, group]) => (
                       <tr key={key}>
-                        <th className="sticky left-0 z-10 border-r border-border-strong bg-surface text-ink">
+                        <th className="sticky left-0 z-10 border-r border-border-hairline bg-surface text-ink">
                           {group.unassigned ? (
                             <span className="inline-flex items-center gap-1.5 font-mono text-xs">
                               <StatusGlyph status="PENDING" className="text-status-unassigned" />
@@ -350,18 +318,17 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                             <SampleIdentity sampleId={group.label} />
                           )}
                           <span className="mt-0.5 block font-mono text-[10px] font-normal text-ink-muted">
-                            {group.unassigned ? 'evidence absent or UNASSIGNED' : group.tasks[0]?.sample_attribution}
+                            {group.unassigned ? null : group.tasks[0]?.sample_attribution}
                           </span>
                         </th>
                         {processes.map((process) => {
-                          const task = group.tasks.find((item) => item.process === process);
-                          const isSelected = selected?.task_key === task?.task_key;
+                          const tasks = group.tasks.filter(item => item.process === process);
                           return (
                             <td key={process}>
-                              {task ? (
-                                <button
+                              {tasks.length > 0 ? tasks.map(task => (
+                                <button key={task.task_key}
                                   type="button"
-                                  className={`flex min-w-28 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left font-mono text-[11px] font-medium transition-colors ${cellToneClass(task.execution, isSelected)}`}
+                                  className={`flex min-w-28 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left font-mono text-[11px] font-medium transition-colors ${cellToneClass(task.execution, selected?.task_key === task.task_key)}`}
                                   onClick={() => { setSelected(task); setLogOpen(false); }}
                                   aria-label={`${group.label} ${process} ${task.execution}${task.filtered_upstream ? ', explicit filtered upstream' : ''}`}
                                 >
@@ -375,7 +342,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                                     </span>
                                   )}
                                 </button>
-                              ) : (
+                              )) : (
                                 <span className="inline-flex items-center gap-1 font-mono text-[11px] text-status-unassigned" title="No task evidence; not inferred filtered">
                                   <StatusGlyph status="UNKNOWN" />
                                   <span>UNKNOWN</span>
@@ -397,7 +364,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline bg-surface-inset/35 px-3 py-2 text-xs text-ink-muted">
                 <span className="metric">
-                  {items.length} shown · {allItems.length} loaded{evidence.hasNextPage ? ' · more cursor pages available' : ' · complete'}
+                  {items.length} of {allItems.length} loaded tasks{evidence.hasNextPage ? ' · more available' : ''}
                 </span>
                 {evidence.hasNextPage && (
                   <Button size="sm" disabled={evidence.isFetchingNextPage} onClick={() => void evidence.fetchNextPage()}>
@@ -407,12 +374,14 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
               </div>
             </div>
 
-            <aside className="border-t border-border-hairline bg-surface-inset/20 p-3.5 xl:border-l xl:border-t-0" aria-label="Task Inspector">
-              <div className="mb-3 flex items-center justify-between border-b border-border-hairline pb-2">
-                <h3 className="m-0 text-xs font-semibold uppercase tracking-wider text-ink-muted">Task Inspector · first click</h3>
-                {selected && <span className="metric-chip">{selected.process}</span>}
-              </div>
-              {selected ? (
+            {selected && (
+              <aside className="min-w-0 border-t border-border-hairline bg-surface-inset/30 p-4 xl:border-l xl:border-t-0" aria-label="Task Inspector">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="font-semibold">{selected.process}</h3>
+                  <Button variant="ghost" size="icon" aria-label="Close task inspector" onClick={() => { setSelected(null); setLogOpen(false); }}>
+                    <X size={15} aria-hidden />
+                  </Button>
+                </div>
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`inline-flex items-center rounded border px-2 py-0.5 ${
@@ -459,20 +428,16 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                       </dd>
                     </div>
                   </dl>
-                  <Button className="w-full" disabled={!selected.log_artifact_id} variant="primary" onClick={() => setLogOpen(true)}>
-                    {selected.log_artifact_id ? '.command.err · Open Full Log' : 'No log artifact'}
+                  <Button className="w-full" disabled={!canOpenLog} variant="primary" onClick={() => setLogOpen(true)}>
+                    {selected.log_artifact_id ? '.command.err · Open Full Log' : 'Open Attempt Logs'}
                   </Button>
                 </div>
-              ) : (
-                <div className="empty-state">
-                  <p className="m-0 text-xs font-medium text-ink">No task cell selected</p>
-                  <p className="m-0 text-xs">Select a matrix cell to inspect execution, attribution, exit status and logs.</p>
-                </div>
-              )}
-            </aside>
+              </aside>
+            )}
           </div>
         )}
       </section>
+      )}
 
       <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
         <DialogContent>
@@ -508,11 +473,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         </DialogContent>
       </Dialog>
 
-      {logOpen && selected?.log_artifact_id && (
+      {logOpen && selected && canOpenLog && (
         <LogReader
-          key={`${selected.attempt_id || attemptId}:${selected.task_key}`}
+          key={`${attemptId}:${selected.task_key}`}
           runId={run.run_id}
-          attemptId={selected.attempt_id || attemptId}
+          attemptId={attemptId}
           taskKey={selected.task_key}
           artifactId={selected.log_artifact_id}
           onClose={() => setLogOpen(false)}

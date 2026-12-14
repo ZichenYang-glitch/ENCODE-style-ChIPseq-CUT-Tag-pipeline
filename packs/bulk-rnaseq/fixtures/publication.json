@@ -1,0 +1,232 @@
+{
+  "engine": {
+    "nextflow": {
+      "attempt_id": "hwtest-790bba94a4174f73",
+      "receipt_sha256": "c418fcb0b77e11960d67e22dcea185c9c2b3c89f1f6c909011a5599a373b9263"
+    },
+    "outputs": [
+      {
+        "output": "multiqc/star_salmon/multiqc_report_data/multiqc_rseqc_tin.txt",
+        "role": "multiqc_tin",
+        "artifact_id": "multiqc_tin",
+        "golden": "golden/multiqc_tin.tsv"
+      },
+      {
+        "output": "star_salmon/rseqc/tin/s000001.summary.txt",
+        "role": "tin_summary",
+        "artifact_id": "tin_summary.s000001",
+        "golden": "golden/tin_summary.s000001.tsv"
+      },
+      {
+        "output": "star_salmon/rseqc/tin/s000002.summary.txt",
+        "role": "tin_summary",
+        "artifact_id": "tin_summary.s000002",
+        "golden": "golden/tin_summary.s000002.tsv"
+      },
+      {
+        "output": "star_salmon/rseqc/tin/s000003.summary.txt",
+        "role": "tin_summary",
+        "artifact_id": "tin_summary.s000003",
+        "golden": "golden/tin_summary.s000003.tsv"
+      },
+      {
+        "output": "star_salmon/rseqc/tin/s000004.summary.txt",
+        "role": "tin_summary",
+        "artifact_id": "tin_summary.s000004",
+        "golden": "golden/tin_summary.s000004.tsv"
+      },
+      {
+        "output": "star_salmon/rseqc/tin/s000005.summary.txt",
+        "role": "tin_summary",
+        "artifact_id": "tin_summary.s000005",
+        "golden": "golden/tin_summary.s000005.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.tx2gene.tsv",
+        "role": "tx2gene",
+        "artifact_id": "tx2gene",
+        "golden": "golden/tx2gene.tsv"
+      }
+    ]
+  },
+  "results": {
+    "extract": {
+      "artifacts": [
+        {
+          "output_type": "multiqc_tin",
+          "relative_path": "results/multiqc/star_salmon/multiqc_report_data/multiqc_rseqc_tin.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "tin_summary",
+          "relative_path": "results/star_salmon/rseqc/tin/s000001.summary.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "tin_summary",
+          "relative_path": "results/star_salmon/rseqc/tin/s000002.summary.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "tin_summary",
+          "relative_path": "results/star_salmon/rseqc/tin/s000003.summary.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "tin_summary",
+          "relative_path": "results/star_salmon/rseqc/tin/s000004.summary.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "tin_summary",
+          "relative_path": "results/star_salmon/rseqc/tin/s000005.summary.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "tx2gene",
+          "relative_path": "results/star_salmon/salmon.merged.tx2gene.tsv",
+          "mime_type": "text/tab-separated-values"
+        }
+      ]
+    },
+    "qc": {
+      "metrics": [
+        {
+          "name": "rseqc.tin.mean_score",
+          "display_name": "Rseqc.tin.mean_score",
+          "value": "12",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "A",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.mean_score",
+          "display_name": "Rseqc.tin.mean_score",
+          "value": "21",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "B",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.mean_score",
+          "display_name": "Rseqc.tin.mean_score",
+          "value": "31",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "C",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.mean_score",
+          "display_name": "Rseqc.tin.mean_score",
+          "value": "42",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "D",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.mean_score",
+          "display_name": "Rseqc.tin.mean_score",
+          "value": "51",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "E",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.median_score",
+          "display_name": "Rseqc.tin.median_score",
+          "value": "10.5",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "A",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.median_score",
+          "display_name": "Rseqc.tin.median_score",
+          "value": "20.5",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "B",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.median_score",
+          "display_name": "Rseqc.tin.median_score",
+          "value": "30.5",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "C",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.median_score",
+          "display_name": "Rseqc.tin.median_score",
+          "value": "40.5",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "D",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.median_score",
+          "display_name": "Rseqc.tin.median_score",
+          "value": "50.5",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "E",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.standard_deviation",
+          "display_name": "Rseqc.tin.standard_deviation",
+          "value": "4",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "A",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.standard_deviation",
+          "display_name": "Rseqc.tin.standard_deviation",
+          "value": "2",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "B",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.standard_deviation",
+          "display_name": "Rseqc.tin.standard_deviation",
+          "value": "1",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "C",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.standard_deviation",
+          "display_name": "Rseqc.tin.standard_deviation",
+          "value": "2",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "D",
+          "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "rseqc.tin.standard_deviation",
+          "display_name": "Rseqc.tin.standard_deviation",
+          "value": "2",
+          "unit": "score",
+          "scope": "sample",
+          "sample_id": "E",
+          "source_artifact_id": "multiqc_tin"
+        }
+      ]
+    }
+  }
+}

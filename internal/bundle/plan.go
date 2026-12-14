@@ -15,10 +15,11 @@ import (
 )
 
 type owner struct {
-	ID         string  `json:"sample_id"`
-	Token      string  `json:"execution_token"`
-	Experiment *string `json:"experiment_id"`
-	Reference  *string `json:"reference_id"`
+	Paired     json.RawMessage `json:"paired,omitempty"`
+	ID         string          `json:"sample_id"`
+	Token      string          `json:"execution_token"`
+	Experiment *string         `json:"experiment_id"`
+	Reference  *string         `json:"reference_id"`
 }
 
 type samples struct {
@@ -30,6 +31,7 @@ type samples struct {
 type scalars = map[string]jsontext.Value
 
 type selection struct {
+	Labels     json.RawMessage   `json:"reference_labels,omitempty"`
 	Config     scalars           `json:"config"`
 	References map[string]string `json:"references"`
 	Members    []Member          `json:"members"`
@@ -68,6 +70,12 @@ type TaskRule struct {
 // OutputPlan is derived from the admitted owners and dictionary, never from
 // the directory entries or the order of observations returned by the engine.
 type OutputPlan struct {
+	Processes map[string]string `json:"-"`
+	// lock.json only admits lowercase field names. Preserve case-sensitive
+	// process keys in the dictionary and seal their mapping by digest here.
+	ProcessesSHA string `json:"processes_sha256,omitempty"`
+
+	Source    *SourceIdentity              `json:"source,omitempty"`
 	Tasks     []TaskRule                   `json:"tasks,omitempty"`
 	Owners    []owner                      `json:"owners"`
 	Rows      []string                     `json:"sample_rows,omitempty"`
@@ -75,6 +83,7 @@ type OutputPlan struct {
 	Members   []Member                     `json:"expected_members"`
 	byScope   map[string]map[string]string // token -> display ID
 	selection *selection
+	grouped   map[string]bool
 	fixed     map[string]pattern
 	globs     []pattern
 }
@@ -92,11 +101,14 @@ func Plan(raw, data []byte) (OutputPlan, error) {
 
 func (d dictionary) named() bool { return d.Version == "1.2" || d.selects() }
 
-func (d dictionary) selects() bool { return d.Version == "1.3" || d.Version == "1.4" }
+func (d dictionary) selects() bool { return d.Version == "1.3" || d.tables() || d.traced() }
 
 func (d dictionary) plan(s samples) (OutputPlan, error) {
 	tokens := map[string]string{}
-	p := OutputPlan{Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
+	p := OutputPlan{Processes: d.Processes.value, Source: d.Source.value, Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
+	if p.Processes != nil {
+		p.ProcessesSHA = traceDigest(p.Processes)
+	}
 	if d.selects() != s.Selection.present || s.Selection.present && p.selection == nil {
 		return p, ErrInventory
 	}
@@ -128,6 +140,9 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 			return p, ErrInventory
 		}
 		o := p.Owners[n]
+		if d.tables() != (o.Paired != nil) || d.tables() && string(o.Paired) != "true" && string(o.Paired) != "false" {
+			return p, ErrInventory
+		}
 		if o.ID != id || o.Token != fmt.Sprintf("s%06d", n+1) || o.Reference != nil && !identifier.MatchString(*o.Reference) {
 			return p, ErrInventory
 		}
@@ -157,6 +172,11 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 	if sel := p.selection; sel != nil && (sel.Config == nil || sel.Members == nil || sel.References == nil || len(sel.References) != len(refs)) {
 		return p, ErrInventory
 	}
+	if sel := p.selection; sel != nil {
+		if d.delivery() != (sel.Labels != nil) || d.delivery() && (!sel.validReferences() || (len(refs) > 0) != *d.Validation.value.Reference.value) {
+			return p, ErrInventory
+		}
+	}
 	if err := p.expand(d, missingExperiment); err != nil {
 		return p, err
 	}
@@ -166,6 +186,7 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 
 func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 	p.fixed = map[string]pattern{}
+	p.grouped = map[string]bool{}
 	p.Members = []Member{}
 	ids := map[string]bool{}
 	routes := map[route]bool{}
@@ -186,6 +207,24 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 				return ErrInventory
 			}
 			routeID = role
+		}
+		if m := r.Matrix.value; m != nil {
+			for _, f := range []*filter{m.Trim, m.Mapping} {
+				if f == nil {
+					continue
+				}
+				keys[f.Threshold] = true
+				if _, ok := f.limit(*p, f == m.Mapping); !ok {
+					return ErrInventory
+				}
+			}
+		}
+		if groups := r.ReadGroups.value; groups != nil {
+			grouped, err := p.applies(groups.When, keys)
+			if err != nil {
+				return err
+			}
+			p.grouped[role] = grouped
 		}
 		active, err := p.applies(r.When.value, keys)
 		if err != nil {

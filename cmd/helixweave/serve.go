@@ -49,6 +49,7 @@ type deployment struct {
 	Volumes                                                                  map[safefs.Role]string
 	PackDir, PackLockSHA256, SiteProfile, Listen, Origin, SlotID, SidecarURL string
 	HeavyRoles                                                               []string
+	TrackPrecompute                                                          track.Budget `json:"track_precompute"`
 	TemporaryCI                                                              bool
 }
 
@@ -91,8 +92,11 @@ func serve(args []string) error {
 		return e
 	}
 	db.ProjectDraft = ast.ProjectStoredDraft
-	driver, svc, e := control(ctx, db, roots, d.SiteProfile, func(q *lifecycle.PublicationQuarantined) { log.Print(q) })
+	driver, svc, e := control(db, roots, d.SiteProfile)
 	if e != nil {
+		return e
+	}
+	if e = lifecycle.AdmitValidator(ast, driver.Site); e != nil {
 		return e
 	}
 	entry, e := src.Read(ast.Entrypoint())
@@ -109,20 +113,35 @@ func serve(args []string) error {
 		return errors.New("engine entry differs from installed Pack")
 	}
 	driver.PlanFiles = d.PlanFiles
+	driver.Source = ast.GitSource()
+	if driver.Source.Commit != "" {
+		dir, err := filepath.Abs(d.PackDir)
+		if err != nil || driver.Site.Entry != filepath.Join(dir, ast.Entrypoint()) || driver.Source.Check(driver.Site.Entry) != nil {
+			return errors.New("engine source differs from installed Pack")
+		}
+	}
 	if ast.Driver() == "nextflow" {
 		if len(d.Outputs) != 0 || driver.Site.CheckImages(ctx, ast.Processes()) != nil {
 			return errors.New("invalid Nextflow process image lock")
 		}
 	}
-	if ast.Driver() == "custom" || ast.Driver() == "nextflow" {
+	if ast.Driver() == "custom" || ast.Driver() == "nextflow" && driver.Source.Commit == "" {
 		driver.FileOutputs = ast.Driver() == "custom" && ast.FileOutputs()
 		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
-		if e != nil || pack.Digest(raw) != ast.Revision() {
+		if e != nil || pack.Digest(raw) != ast.EntrySHA256() {
 			return errors.New("engine entry digest mismatch")
 		}
 	}
 	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
-	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt}, Workflow: ast, Local: driver, Hooks: d.Hooks, Outputs: d.Outputs}
+	if d.TrackPrecompute.Bytes < 0 {
+		return errors.New("invalid precompute budget")
+	}
+	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt, PrepareTracks: d.TrackPrecompute.Freeze}, Workflow: ast, Local: driver, Hooks: d.Hooks, Outputs: d.Outputs}
+	// Reconciliation can checkpoint an interrupted Attempt. Admit the
+	// configured source before that first opportunity to persist evidence.
+	if e = reconcile(ctx, db, driver, svc, worker.Disk, roots[safefs.Bundle], func(q *lifecycle.PublicationQuarantined) { log.Print(q) }); e != nil {
+		return e
+	}
 	c.InputSources, e = ast.Register(roots[safefs.Reference], d.Reference, d.References)
 	if e != nil {
 		return e
@@ -166,22 +185,16 @@ func serve(args []string) error {
 		return e
 	}
 	c.Executor = worker
-	c.Bundle = func(id string) (*bundle.Store, error) { return bundle.New(driver.DB, roots[safefs.Bundle], id) }
-	trackCache := &track.Cache{}
-	c.Tracks = func(id string) (*track.Server, error) {
-		t, e := track.New(driver.DB, roots[safefs.Bundle], id)
+	verified := &bundle.VerifiedFiles{}
+	defer verified.Close()
+	c.TrackCache = &track.Cache{}
+	c.Bundle = func(id string) (*bundle.Store, error) {
+		b, e := bundle.New(driver.DB, roots[safefs.Bundle], id)
 		if e == nil {
-			t.Cache = trackCache
+			b.Verified = verified
+			b.Verifier = controlVerifier
 		}
-		return t, e
-	}
-	c.Manifest = func(id, g string) (bundle.Manifest, string, error) {
-		store, e := c.Bundle(id)
-		if e != nil {
-			return bundle.Manifest{}, "", e
-		}
-		m, seal, e := store.PublishedManifest(g)
-		return m, seal.Manifest, e
+		return b, e
 	}
 	c.Cleanup = func(ctx context.Context, p *lifecycle.Principal, op lifecycle.Cleanup) error {
 		if done, e := db.CleanupAccess(ctx, p, op); done || e != nil {

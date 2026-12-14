@@ -1,269 +1,290 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Download, Upload } from 'lucide-react';
-import { ConfigEditor } from '../../features/authoring/config/ConfigEditor';
+import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
 import { SampleTable, type SampleCellIssue, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
+import { ImportRecords } from '../../features/authoring/samples/ImportRecords';
+import { describeRecord, displayColumns, recordSummary, sampleIdentity } from '../../features/authoring/samples/recordSummary';
 import { PairingReconciliation } from '../../features/authoring/pairing/PairingReconciliation';
 import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
-import { createEmptySampleRow, parseSampleTsv } from '../../domain/samples/sampleTsv';
-import { collectVisibleConfigPaths } from '../../contracts/sectionSwitches';
-import { focusConfigIssue } from '../../contracts/validationFeedback';
+import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch } from '../../features/authoring/model/draftFeedback';
+import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
+import type { ConfigFocusRequest } from '../../contracts/validationFeedback';
 import { Button } from '../../components/ui/button';
-import { StatusPill } from '../../components/scientific/StatusPill';
+import { DraftInputContext } from '../../components/rjsf';
+import { IssueLink } from '../../components/scientific/IssueLink';
 import { useAgentContext } from '../../app/agent-context';
+import { DraftNavigationGuard } from './DraftNavigationGuard';
 
-const steps = ['config', 'samples', 'options', 'review'] as const;
-type Step = typeof steps[number];
+const ConfigEditor = lazy(() => import('../../features/authoring/config/ConfigEditor').then(({ ConfigEditor }) => ({ default: ConfigEditor })));
 
 export function NewRunPage() {
   const { workflowId = '' } = useParams();
-  const workbench = useIntakeWorkbench(workflowId);
-  const { schema, draft, state } = workbench;
-  const [step, setStep] = useState<Step>('config');
-  const [tsv, setTsv] = useState('');
-  const [importIssue, setImportIssue] = useState<string | null>(null);
-  const [focusTarget, setFocusTarget] = useState<SampleFocusTarget | null>(null);
-  const focusNonce = useRef(0);
-  const configRef = useRef<HTMLDivElement>(null);
-  const { setGrant } = useAgentContext();
+  return <WorkflowDraft key={workflowId} workflowId={workflowId} />;
+}
 
-  useEffect(() => {
+function WorkflowDraft({ workflowId }: { workflowId: string }) {
+  const workbench = useIntakeWorkbench(workflowId);
+  const { schema, draft, state, saveState, review, invalidInputs, setInvalidInput } = workbench;
+  const [step, setStep] = useState<'Inputs' | 'Review'>('Inputs');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pairingOpen, setPairingOpen] = useState(false);
+  const [proposedRevision, setProposedRevision] = useState<number | null>(null);
+  const pairingRef = useRef<HTMLDivElement>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const invalidYaml = invalidInputs.has('yaml');
+  const invalidNumbers = [...invalidInputs.keys()].some((id) => id !== 'yaml');
+  const [focusTarget, setFocusTarget] = useState<SampleFocusTarget | null>(null);
+  const [settingFocus, setSettingFocus] = useState<ConfigFocusRequest | null>(null);
+  const focusNonce = useRef(0);
+  const optionsRef = useRef<HTMLDivElement>(null);
+  const { setGrant } = useAgentContext();
+  const locked = saveState === 'conflict' || workbench.creating;
+  const pendingChanges = saveState !== 'saved' || workbench.creating;
+  const focusCell = useCallback((rowId: string, column: string) => {
+    setStep('Inputs');
+    setFocusTarget({ row_id: rowId, column, nonce: ++focusNonce.current });
+  }, []);
+
+  useLayoutEffect(() => {
     if (!schema || !draft || !workbench.ready) return;
     setGrant({
       kind: 'draft', draft_id: draft.draft_id, revision: draft.revision,
-      contract_sha256: draft.contract_sha256, frozen: workbench.saveState === 'conflict',
+      contract_sha256: draft.contract_sha256, frozen: pendingChanges,
       rows: state.rows, config: state.config,
-      columns: schema.sampleColumns.map((column) => column.key),
-      visible_config_paths: collectVisibleConfigPaths(schema.configSchema, state.config),
-      applyPatch: workbench.applyAgentPatch,
+      previewPatch: (input) => reviewAgentPatch(input, draft, state, schema),
+      applyPatch: workbench.applyAgentPatch, focusCell,
     });
-  }, [schema, draft, state, workbench.ready, workbench.saveState, workbench.applyAgentPatch, setGrant]);
-  useEffect(() => () => setGrant(null), [setGrant]);
+  }, [schema, draft, state, workbench.ready, pendingChanges, workbench.applyAgentPatch, setGrant, focusCell]);
+  useLayoutEffect(() => () => setGrant(null), [setGrant]);
 
+  useLayoutEffect(() => {
+    if (!settingFocus?.path.startsWith('options') || !optionsRef.current) return;
+    const id = settingFocus.path.replace(/\./g, '_');
+    const element = Array.from(optionsRef.current.querySelectorAll<HTMLElement>('[id]')).find((node) => node.id === id);
+    const target = element ?? optionsRef.current;
+    target.focus();
+    target.scrollIntoView?.({ block: 'center' });
+    setSettingFocus(null);
+  }, [settingFocus]);
+
+  const columns = useMemo(() => schema ? displayColumns(schema.sampleColumns) : [], [schema]);
+  const changes = useMemo(() => schema ? [
+    ...changedSettings('config', schema.configSchema, state.config, invalidInputs),
+    ...changedSettings('options', schema.optionSchema, state.options, invalidInputs),
+  ] : [], [schema, state.config, state.options, invalidInputs]);
+  const localIssues = useMemo(() => schema && review ? draftFeedback(schema, state, review) : [], [schema, state, review]);
+  const intakeIssues = useMemo(() => draft ? intakeFeedback(draft) : [], [draft]);
+  const issues = useMemo(() => [...intakeIssues, ...localIssues, ...workbench.issues], [intakeIssues, localIssues, workbench.issues]);
   const cellIssues = useMemo(() => {
     const map = new Map<string, SampleCellIssue>();
-    for (const issue of workbench.issues) {
-      if (!issue.path) continue;
-      const match = /^samples\[(\d+)]\.(.+)$/.exec(issue.path);
+    for (const issue of issues) {
+      const match = /^samples\[(\d+)]\.(.+)$/.exec(issue.path ?? '');
       if (!match) continue;
       const row = state.rows[Number(match[1])];
       if (!row) continue;
       const key = `${row.row_id}:${match[2]}`;
-      const existing = map.get(key);
       const severity = issue.severity === 'error' ? 'error' : 'warning';
-      if (!existing || severity === 'error') {
-        map.set(key, { severity, message: issue.message, code: issue.code });
-      }
+      if (!map.has(key) || severity === 'error') map.set(key, { severity, message: issue.message, code: issue.code });
     }
     return map;
-  }, [workbench.issues, state.rows]);
+  }, [issues, state.rows]);
 
   if (workbench.loading) {
     return (
-      <div role="status" className="panel space-y-2.5 p-4">
+      <div role="status" className="space-y-3">
         <div className="skeleton-bar w-56" />
         <div className="skeleton-bar h-32 w-full" />
-        <p className="m-0 text-xs text-ink-muted">Loading both Schema and server draft before initializing…</p>
+        <p className="m-0 text-sm text-ink-muted">Loading workflow inputs…</p>
       </div>
     );
   }
   if (workbench.loadError || !schema || !draft) {
-    return <p role="alert" className="notice notice-error">{workbench.loadError ?? 'Authoring contract unavailable.'}</p>;
+    return <p role="alert" className="notice notice-error">{workbench.loadError ?? 'Workflow inputs unavailable.'}</p>;
   }
 
-  const importTsv = () => {
-    const parsed = parseSampleTsv(tsv, schema);
-    if (!parsed.ok) {
-      setImportIssue(parsed.issue.message);
-      return;
-    }
-    setImportIssue(null);
-    workbench.update({ type: 'add_rows', rows: parsed.rows });
-    setTsv('');
+  const identity = sampleIdentity(columns);
+  const invalidIdentity = identity && issues.some((item) => item.severity === 'error' && item.path?.endsWith(`].${identity}`));
+  const summary = recordSummary(state.rows, invalidIdentity ? null : identity,
+    state.rows === draft.sample_rows ? draft.intake.rows : undefined);
+  const maxRows = Math.min(schema.limits.max_sample_rows, schema.sampleSchema.maxItems ?? Infinity);
+  const hasConfig = Boolean(Object.keys(schema.configSchema.properties ?? {}).length || Object.keys(state.config).length);
+  const hasOptions = Boolean(Object.keys(schema.optionSchema.properties ?? {}).length || Object.keys(state.options).length);
+  const needsPairing = issues.some((issue) => issue.code === 'PAIRING_CONFIRMATION_REQUIRED');
+  const hasPairing = columns.some((column) => column.key === 'fastq_1') || needsPairing || Boolean(draft.pairing_confirmation);
+  const pairingPending = proposedRevision === draft.revision;
+  const showPairing = () => {
+    setStep('Inputs');
+    setPairingOpen(true);
+    requestAnimationFrame(() => pairingRef.current?.scrollIntoView?.({ block: 'center' }));
   };
+  const canSubmit = !pendingChanges && review?.ok && state.rows.length > 0 &&
+    ![...intakeIssues, ...localIssues].some((issue) => issue.severity === 'error');
 
   const focusIssue = (path: string) => {
-    const sample = /^samples\[(\d+)]\.(.+)$/.exec(path);
-    if (sample) {
-      const row = state.rows[Number(sample[1])];
-      if (row) {
-        setFocusTarget({ row_id: row.row_id, column: sample[2], nonce: ++focusNonce.current });
-        setStep('samples');
-      }
+    setStep('Inputs');
+    if (path.startsWith('config') || path.startsWith('options')) {
+      setSettingsOpen(true);
+      setSettingFocus({ path, sequence: ++focusNonce.current });
       return;
     }
-    if (path.startsWith('config')) {
-      setStep('config');
-      window.setTimeout(() => {
-        if (configRef.current) focusConfigIssue(configRef.current, schema.configSchema, path);
-      }, 0);
-    }
+    const sample = /^samples\[(\d+)](?:\.(.+))?$/.exec(path);
+    const row = state.rows[sample ? Number(sample[1]) : 0];
+    const column = columns.find((item) => item.key === sample?.[2]) ?? columns[0];
+    if (row) focusCell(row.row_id, column.key);
+    if (needsPairing && path === 'samples') showPairing();
   };
 
-  const reviewSamples = workbench.review?.ok ? workbench.review.payload.samples : [];
-  const errorCount = workbench.issues.filter((item) => item.severity === 'error').length;
-
   return (
-    <div className="space-y-3" data-testid="author-workbench">
-      <section className="panel flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+    <div className="flex min-w-0 flex-col gap-5" data-testid="author-workbench">
+      <DraftNavigationGuard saveState={saveState} invalidYaml={invalidYaml} exportCopy={workbench.exportLocalCopy} />
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="panel-title">{draft.pack_id}</h2>
-          <p className="m-0 mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-ink-muted">
-            <code className="metric-chip">{draft.draft_id}</code>
-            <span aria-hidden="true">·</span>
-            <span>contract <span className="text-ink">{draft.contract_sha256.slice(0, 12)}…</span></span>
+          <h1 className="m-0 break-words text-[28px] font-semibold tracking-tight">Input draft</h1>
+          <p className="mb-0 mt-1 break-all text-sm text-ink-muted">
+            {workflowId} · <span role="status">Draft {saveState} · revision {draft.revision}</span>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className={`inline-flex items-center rounded border px-2 py-0.5 ${
-            workbench.saveState === 'conflict' || workbench.saveState === 'error'
-              ? 'tone-failed'
-              : workbench.saveState === 'saving'
-                ? 'tone-running'
-                : workbench.saveState === 'saved'
-                  ? 'tone-published'
-                  : 'border-border-hairline bg-surface-inset'
-          }`}>
-            <StatusPill
-              status={
-                workbench.saveState === 'conflict' || workbench.saveState === 'error'
-                  ? 'FAILED'
-                  : workbench.saveState === 'saving'
-                    ? 'RUNNING'
-                    : workbench.saveState === 'saved'
-                      ? 'SUCCEEDED'
-                      : 'PENDING'
-              }
-              label={`Draft ${workbench.saveState} · revision ${draft.revision}`}
-            />
-          </span>
-          <Button size="sm" onClick={workbench.exportLocalCopy}>
-            <Download aria-hidden="true" size={13} /> Export local copy
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="sm" aria-expanded={detailsOpen} aria-controls="draft-details" onClick={() => setDetailsOpen(!detailsOpen)}>
+            Draft details
           </Button>
+          <Button variant="ghost" size="sm" onClick={workbench.exportLocalCopy}>
+            <Download aria-hidden="true" size={14} /> Export local copy
+          </Button>
+          {(hasConfig || hasOptions) && (
+            <Button size="sm" aria-expanded={settingsOpen && step === 'Inputs'} aria-controls="workflow-settings"
+              onClick={() => { setSettingsOpen(step !== 'Inputs' || !settingsOpen); setStep('Inputs'); }}>
+              <SlidersHorizontal aria-hidden="true" size={14} /> Workflow settings
+            </Button>
+          )}
         </div>
-      </section>
+      </header>
+      <dl id="draft-details" hidden={!detailsOpen} className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-xl bg-surface-inset p-3 text-xs text-ink-muted">
+        <dt>Draft ID</dt><dd className="m-0 font-mono">{draft.draft_id}</dd>
+        <dt>Contract SHA-256</dt><dd className="m-0 font-mono">{draft.contract_sha256}</dd>
+      </dl>
+      <nav aria-label="Authoring steps" className="step-tabs">
+        {(['Inputs', 'Review'] as const).map((item) => (
+          <button key={item} type="button" aria-current={step === item ? 'page' : undefined} onClick={() => setStep(item)}>
+            {item}
+          </button>
+        ))}
+      </nav>
 
-      {workbench.saveState === 'conflict' && (
-        <section role="alert" className="notice notice-error sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-          <span className="font-medium">
-            409 REVISION/CONTRACT CONFLICT · autosave and submission are frozen; no last-write-wins overwrite.
-          </span>
-          <span className="flex gap-2">
-            <Button size="sm" onClick={workbench.exportLocalCopy}>Export local JSON</Button>
-            <Button size="sm" variant="primary" onClick={() => void workbench.loadServerDraft()}>Load server draft</Button>
-          </span>
+      {saveState === 'conflict' && (
+        <section role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-2">
+          <span>409 REVISION/CONTRACT CONFLICT · Editing and submission paused. Export a copy before replacing local changes.</span>
+          <Button size="sm" variant="primary" onClick={() => void workbench.loadServerDraft()}>Load server draft</Button>
+        </section>
+      )}
+      {saveState === 'error' && (
+        <section role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-2">
+          <span>Draft not saved. Your edits are still available here.</span>
+          <Button size="sm" onClick={() => void workbench.saveNow().catch(() => undefined)}>Retry save</Button>
+        </section>
+      )}
+      {issues.length > 0 && (
+        <section aria-label="Input issues" className="border-l-2 border-status-filtered pl-3">
+          <h2 className="panel-title" role="status">{issues.length} {issues.length === 1 ? 'item needs' : 'items need'} attention</h2>
+          <ul className="m-0 max-h-44 list-none divide-y divide-border-hairline overflow-y-auto p-0 [overflow-wrap:anywhere]">
+            {issues.map((issue, index) => (
+              <IssueLink key={`${issue.code}-${issue.path}-${index}`} issue={issue} onFocus={focusIssue} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {pairingPending && (
+        <section className="notice notice-warning flex flex-wrap items-center justify-between gap-2">
+          <span>Proposed pairs are waiting for confirmation. They are excluded from the draft until applied.</span>
+          <Button size="sm" onClick={showPairing}>Check pairs</Button>
+        </section>
+      )}
+      {invalidYaml && <p role="alert" className="notice notice-error">Correct the YAML in Workflow settings before continuing.</p>}
+      {invalidNumbers && <p role="alert" className="notice notice-error">Correct the numbers in Workflow settings before saving.</p>}
+      {changes.length > 0 && (
+        <section className="flex flex-wrap items-center gap-2 text-sm" aria-label="Changed settings">
+          <span className="text-ink-muted">Changed settings</span>
+          {changes.map((change) => (
+            <Button key={change.path} size="sm" title={change.path} onClick={() => focusIssue(change.path)}>
+              <span className="break-all text-left">{change.label} = {change.value}</span>
+            </Button>
+          ))}
         </section>
       )}
 
-      <nav aria-label="Authoring steps" className="panel grid grid-cols-2 gap-1 p-1 sm:grid-cols-4">
-        {steps.map((item, index) => {
-          const active = step === item;
-          return (
-            <button
-              key={item}
-              type="button"
-              className={`flex min-h-9 items-center justify-between gap-2 rounded-md border px-3 text-left text-sm transition-colors ${
-                active
-                  ? 'border-accent/40 bg-surface-selected font-semibold text-ink'
-                  : 'border-transparent text-ink-muted hover:bg-surface-inset hover:text-ink'
-              }`}
-              aria-current={active ? 'step' : undefined}
-              onClick={() => setStep(item)}
-            >
-              <span className="flex items-center gap-2">
-                <span className={`inline-flex size-5 items-center justify-center rounded font-mono text-[11px] tnum ${
-                  active ? 'bg-accent text-accent-ink' : 'bg-surface-inset text-ink-muted'
-                }`}>
-                  {index + 1}
-                </span>
-                <span>{item[0].toUpperCase() + item.slice(1)}</span>
-              </span>
-              {item === 'samples' && (
-                <span className="metric-chip">{state.rows.length}</span>
-              )}
-              {item === 'review' && errorCount > 0 && (
-                <span className="rounded border px-1.5 py-px font-mono text-[10px] font-semibold tone-failed text-status-failed tnum">
-                  {errorCount}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
-
-      {step === 'config' && (
-        <div ref={configRef}>
-          <ConfigEditor schema={schema.configSchema} value={state.config} onChange={workbench.updateConfig} />
-        </div>
-      )}
-      {step === 'options' && (
-        <OptionsEditor schema={schema.optionSchema} value={state.options} onChange={workbench.updateOptions} />
-      )}
-      {step === 'samples' && (
-        <div className="space-y-3">
-          <SampleTable
-            rows={state.rows}
-            columns={schema.sampleColumns}
-            focusTarget={focusTarget}
-            onFocusHandled={() => setFocusTarget(null)}
-            cellIssues={cellIssues}
-            onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })}
-            onAdd={() => workbench.update({ type: 'add_rows', rows: [createEmptySampleRow(schema)] })}
-            onRemove={(rowIds) => workbench.update({ type: 'remove_rows', row_ids: rowIds })}
-            onFillDown={(rowIds, column, value) =>
-              workbench.updateMany(rowIds.map((row_id) => ({ type: 'set_cell' as const, row_id, column, value })))
-            }
-          />
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
-            <section className="panel flex h-full flex-col overflow-hidden">
-              <div className="panel-header">
-                <div>
-                  <h2 className="panel-title">TSV Paste / Import</h2>
-                  <p className="m-0 text-xs text-ink-muted">Header required · atomic parse leaves existing rows untouched on error</p>
-                </div>
+      <fieldset disabled={locked} hidden={step !== 'Inputs'} className="m-0 min-w-0 space-y-5 border-0 p-0">
+        <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+          <div id="workflow-settings" hidden={!settingsOpen} className="space-y-2 rounded-xl border border-border-hairline">
+            {(settingsOpen || invalidInputs.size > 0) && hasConfig && (
+              <Suspense fallback={<p role="status" className="p-4 text-sm">Loading parameters…</p>}>
+                <ConfigEditor schema={schema.configSchema} value={state.config} onChange={workbench.updateConfig}
+                  focus={settingFocus?.path.startsWith('config') ? settingFocus : null} onFocusHandled={() => setSettingFocus(null)} />
+              </Suspense>
+            )}
+            {(settingsOpen || invalidNumbers) && hasOptions && (
+              <div ref={optionsRef} tabIndex={-1}>
+                <OptionsEditor schema={schema.optionSchema} value={state.options} onChange={workbench.updateOptions} />
               </div>
-              <div className="flex flex-1 flex-col p-3">
-                <label className="label sr-only" htmlFor="tsv-import">TSV paste / import · header required</label>
-                <textarea
-                  id="tsv-import"
-                  className="input min-h-28 flex-1 font-mono text-xs"
-                  value={tsv}
-                  onChange={(event) => setTsv(event.target.value)}
-                  placeholder={'sample\tfastq_1\tlayout\tfastq_2\nS1\t…\tPE\t…'}
-                />
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <Button size="sm" disabled={!tsv} onClick={importTsv}>
-                    <Upload aria-hidden="true" size={13} /> Validate &amp; append TSV
-                  </Button>
-                  <span className="text-xs text-ink-muted">Leading zeros &amp; empty strings preserved.</span>
-                </div>
-                {importIssue && <p role="alert" className="notice notice-error mt-2">{importIssue}</p>}
-              </div>
-            </section>
-            <PairingReconciliation
-              workflowId={workflowId}
-              draftId={draft.draft_id}
-              revision={draft.revision}
-              contractSha256={draft.contract_sha256}
-              frozen={workbench.saveState === 'conflict'}
-              onApply={workbench.applyPairing}
-            />
+            )}
           </div>
-        </div>
-      )}
-      {step === 'review' && (
+        </DraftInputContext.Provider>
+        <SampleTable
+          rows={state.rows}
+          columns={columns}
+          description={describeRecord(schema)}
+          summary={summary}
+          maxRows={maxRows}
+          focusTarget={focusTarget}
+          onFocusHandled={() => setFocusTarget(null)}
+          cellIssues={cellIssues}
+          onImport={() => setImportOpen(true)}
+          onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })}
+          onAdd={() => {
+            const row = createEmptySampleRow(schema);
+            workbench.update({ type: 'add_rows', rows: [row] });
+            focusCell(row.row_id, (columns.find((column) => !column.readOnly) ?? columns[0]).key);
+          }}
+          onRemove={(rowIds) => workbench.update({ type: 'remove_rows', row_ids: rowIds })}
+          onFillDown={(rowIds, column, value) =>
+            workbench.updateMany(rowIds.map((row_id) => ({ type: 'set_cell' as const, row_id, column, value })))
+          }
+        />
+        <ImportRecords open={importOpen} setOpen={setImportOpen} schema={schema} remaining={maxRows - state.rows.length}
+          disabled={locked} onAppend={(rows) => {
+            workbench.update({ type: 'add_rows', rows });
+            focusCell(rows[0].row_id, columns[0].key);
+          }} />
+        {hasPairing && (
+          <div ref={pairingRef} className="space-y-2">
+            <Button size="sm" aria-expanded={pairingOpen} onClick={() => setPairingOpen(!pairingOpen)}>
+              <ScanSearch aria-hidden="true" size={14} /> Scan files &amp; confirm pairs
+            </Button>
+            {draft.pairing_confirmation && <span className="ml-2 text-xs text-ink-muted">Pairing confirmed · {draft.pairing_confirmation.confirmed_at}</span>}
+            {(pairingOpen || pairingPending) && (
+              <div hidden={!pairingOpen}>
+                <PairingReconciliation key={draft.revision} workflowId={workflowId} draftId={draft.draft_id}
+                  revision={draft.revision} contractSha256={draft.contract_sha256} frozen={pendingChanges}
+                  onProposal={setProposedRevision} onApply={workbench.applyPairing} />
+              </div>
+            )}
+          </div>
+        )}
+      </fieldset>
+      {step === 'Review' && (
         <ReviewPanel
-          samples={reviewSamples}
-          issues={workbench.issues}
+          samples={review?.ok ? review.payload.samples : []}
+          columns={columns}
+          summary={summary}
           validation={workbench.validation}
           pending={workbench.validating}
-          frozen={workbench.saveState === 'conflict'}
+          frozen={!canSubmit}
           onValidate={(mode) => void workbench.validate(mode)}
           onCreate={() => void workbench.create()}
           creating={workbench.creating}
-          onFocusIssue={focusIssue}
+          onEdit={() => setStep('Inputs')}
         />
       )}
     </div>

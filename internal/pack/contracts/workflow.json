@@ -1,5 +1,32 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "id": {"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"},
+    "process": {
+      "type": "string", "maxLength": 192,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$",
+      "not": {"pattern": "^[Ff][Ii][Ll][Ee]:"}
+    },
+    "class": {"enum":["primary_result","qc_report","track","intermediate_alignment","evidence","private_intermediate"]},
+    "role": {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,127}$","not":{"$ref":"#/$defs/class"}},
+    "condition": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+      "additionalProperties": {"type": ["boolean", "string", "number"]}
+    },
+    "filter": {
+      "type": "object",
+      "required": ["metric", "threshold"],
+      "properties": {
+        "metric": {"type":"string","minLength":1},
+        "threshold": {"type":"string","minLength":1},
+        "notice_role": {"type":"string","minLength":1}
+      },
+      "additionalProperties": false
+    }
+  },
   "type": "object",
   "required": [
     "api_version",
@@ -53,6 +80,7 @@
           "type": "string",
           "minLength": 1
         },
+        "git_root": {"type":"string","minLength":1},
         "revision": {
           "type": "string",
           "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
@@ -82,6 +110,13 @@
           ]
         },
         "output_mode": {"const": "files"},
+        "processes": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 4096,
+          "propertyNames": {"$ref": "#/$defs/process"},
+          "additionalProperties": {"enum": ["output", "auxiliary"]}
+        },
         "entrypoint": {
           "type": "string",
           "minLength": 1
@@ -244,6 +279,23 @@
                 "type": "string",
                 "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
               }
+            },
+            "bind_flags": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 32,
+              "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+              "additionalProperties": {
+                "type": "object",
+                "required": ["slot", "param", "true_value", "false_value"],
+                "properties": {
+                  "slot": {"$ref": "#/$defs/id"},
+                  "param": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+                  "true_value": {"$ref": "#/$defs/id"},
+                  "false_value": {"$ref": "#/$defs/id"}
+                },
+                "additionalProperties": false
+              }
             }
           },
           "additionalProperties": false
@@ -285,14 +337,31 @@
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
               },
-              "process": {"type": "string", "maxLength": 192, "pattern": "^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$"},
-              "owner_evidence_role": {"type": "string", "minLength": 1},
-              "when_config": {
+              "inventory_id": {"$ref":"#/$defs/id"},
+              "manifest_output_type": {"$ref":"#/$defs/id"},
+              "artifact_role": {"$ref":"#/$defs/class"},
+              "process": {"$ref": "#/$defs/process"},
+              "matrix": {
                 "type": "object",
-                "minProperties": 1,
-                "maxProperties": 64,
-                "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
-                "additionalProperties": {"type": ["boolean", "string", "number"]}
+                "properties": {
+                  "quant_role": {"type":"string","minLength":1},
+                  "trim": {"$ref":"#/$defs/filter"},
+                  "mapping": {"$ref":"#/$defs/filter"}
+                },
+                "additionalProperties": false
+              },
+              "tx2gene_role": {"type":"string","minLength":1},
+              "owner_evidence_role": {"type": "string", "minLength": 1},
+              "when_config": {"$ref":"#/$defs/condition"},
+              "read_groups": {
+                "type": "object",
+                "required": ["when_config", "read1_role", "read2_role"],
+                "properties": {
+                  "when_config": {"$ref":"#/$defs/condition"},
+                  "read1_role": {"type":"string","minLength":1},
+                  "read2_role": {"type":"string","minLength":1}
+                },
+                "additionalProperties": false
               },
               "glob": {
                 "type": "string",
@@ -366,6 +435,36 @@
         }
       },
       "additionalProperties": false
+    },
+    "handoffs": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "required": ["profile","required"],
+        "properties": {
+          "profile": {"$ref":"#/$defs/id"},
+          "required": {"type":"boolean"},
+          "include_roles": {"type":"array","items":{"$ref":"#/$defs/role"},"minItems":1,"uniqueItems":true},
+          "include_artifact_roles": {"type":"array","items":{"$ref":"#/$defs/class"},"minItems":1,"uniqueItems":true}
+        },
+        "oneOf": [{"required":["include_roles"]},{"required":["include_artifact_roles"]}],
+        "additionalProperties": false
+      }
+    },
+    "tracks": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "required": ["source_role","content_format","converter_id"],
+        "properties": {
+          "source_role": {"$ref":"#/$defs/role"},
+          "content_format": {"enum":["bam","bigwig","bigbed","hic","bed","annotation","bedpe"]},
+          "converter_id": {"enum":["native-bai","native","bed-bgzip-tabix-v1","bedpe-longrange-v1"]}
+        },
+        "additionalProperties": false
+      }
     },
     "hooks": {
       "type": "object",

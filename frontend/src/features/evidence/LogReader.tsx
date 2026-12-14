@@ -6,19 +6,14 @@ import { listRunLogs } from '../../api/generated/runs/runs';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
 
-const STREAM_ARTIFACTS = {
-  '.command.err': 'stderr',
-  stdout: 'stdout',
-  'engine.log': 'engine.log',
-} as const;
+const TASK_STREAMS = ['.command.err', 'stdout', 'engine.log'] as const;
+const ATTEMPT_STREAMS = ['stdout', 'stderr', 'engine.log'] as const;
+export type LogStream = (typeof TASK_STREAMS | typeof ATTEMPT_STREAMS)[number];
 
-export type LogStream = keyof typeof STREAM_ARTIFACTS;
-const STREAMS: readonly LogStream[] = ['.command.err', 'stdout', 'engine.log'];
-
-export function buildLogArtifactId(attemptId: string, stream: LogStream, fallbackArtifactId?: string): string | undefined {
+export function buildLogArtifactId(attemptId: string, stream: LogStream, fallbackArtifactId?: string | null): string | undefined {
   const cleanAttempt = attemptId.trim();
   if (cleanAttempt && !cleanAttempt.includes('.')) {
-    return `${cleanAttempt}.${STREAM_ARTIFACTS[stream]}`;
+    return `${cleanAttempt}.${stream === '.command.err' ? 'stderr' : stream}`;
   }
   return stream === '.command.err' ? (fallbackArtifactId || undefined) : undefined;
 }
@@ -33,16 +28,19 @@ export function LogReader({
   runId: string;
   attemptId: string;
   taskKey: string;
-  artifactId: string;
+  artifactId: string | null;
   onClose: () => void;
 }) {
-  const [stream, setStream] = useState<LogStream>('.command.err');
+  const streams = artifactId ? TASK_STREAMS : ATTEMPT_STREAMS;
+  const [stream, setStream] = useState<LogStream>(streams[0]);
   const [copied, setCopied] = useState(false);
 
   const requestArtifactId = buildLogArtifactId(attemptId, stream, artifactId);
 
   const query = useInfiniteQuery({
-    queryKey: ['run-log', runId, attemptId, taskKey, requestArtifactId ?? '', stream],
+    queryKey: ['run-log', runId, attemptId, artifactId ? taskKey : null, requestArtifactId, stream],
+    // An unqualified stream would silently read the latest attempt.
+    enabled: Boolean(requestArtifactId),
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
       listRunLogs(runId, {
@@ -73,14 +71,20 @@ export function LogReader({
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="w-[min(72rem,calc(100vw-2rem))]">
-        <DialogTitle>Log · <code className="metric">{taskKey}</code></DialogTitle>
+        <DialogTitle>
+          {artifactId ? 'Log' : 'Attempt logs'} · <code className="metric">{artifactId ? taskKey : attemptId}</code>
+        </DialogTitle>
         <DialogDescription className="mt-1 text-xs text-ink-muted">
-          Second click · attempt <code className="metric text-ink">{attemptId || '—'}</code> · cursor resume · no workdir, environment, or inferred sample identity
+          {artifactId ? (
+            <>Second click · attempt <code className="metric text-ink">{attemptId || '—'}</code> · cursor resume · no workdir, environment, or inferred sample identity</>
+          ) : (
+            <>Run <code className="metric text-ink">{runId}</code> · These streams cover the entire attempt and may include output from multiple tasks.</>
+          )}
         </DialogDescription>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex rounded-md border border-border-strong bg-surface-inset p-0.5" role="group" aria-label="Log stream">
-            {STREAMS.map((name) => (
+            {streams.map((name) => (
               <Button
                 key={name}
                 size="sm"
@@ -100,7 +104,7 @@ export function LogReader({
           </Button>
         </div>
 
-        {query.isError && (
+        {query.isError && fullText && (
           <p role="alert" className="notice notice-error mt-3">
             Log read failed. Resume from the last confirmed cursor; do not infer task state from missing logs.
           </p>
@@ -108,7 +112,7 @@ export function LogReader({
 
         <pre
           className="code-box mt-3 max-h-[55vh] min-h-48 whitespace-pre-wrap p-0"
-          aria-label="Full task log"
+          aria-label={artifactId ? 'Full task log' : 'Attempt log'}
         >
           {lines.length > 0 ? (
             <code className="block py-2">
@@ -119,6 +123,8 @@ export function LogReader({
                 </span>
               ))}
             </code>
+          ) : !requestArtifactId || query.isError ? (
+            <span role="alert" className="block p-3 text-status-failed">Log unavailable for this attempt. Try another stream.</span>
           ) : (
             <span className="block p-3 text-ink-muted">{query.isPending ? 'Loading log…' : 'No log bytes returned.'}</span>
           )}

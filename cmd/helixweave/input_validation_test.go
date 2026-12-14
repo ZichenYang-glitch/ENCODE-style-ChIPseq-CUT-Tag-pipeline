@@ -12,6 +12,7 @@ import (
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/gowebpki/jcs"
 )
 
 const countAPI = "workflows/sample-count/"
@@ -24,16 +25,33 @@ func editing(d record) record {
 // anything executable. Recheck the layout and the manifest after preflight.
 func TestReferenceParameterDelivery(t *testing.T) {
 	bin := buildService(t)
-	for _, mode := range []string{"default", "sheet-only", "envelope", "nextflow.config", "layout-drift", "member-drift", "escaped-member"} {
+	for _, mode := range []string{"default", "sheet-only", "envelope", "nextflow.config", "layout-drift", "member-drift", "escaped-member", "flag", "flag-plan-drift", "flag-revision-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, _, _ := observationPack(t, "zero")
 			decl := strings.Replace(readFixture(t, dir, "workflow.yaml"), "reference: null", "reference: {contract: ref-v1, bind_params: {sequence: fasta}}", 1)
+			schema := `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"unit":{"const":"fragments","type":"string"},"fasta":{"type":"string","format":"file-path","exists":true}},"required":["unit","fasta"]}`
+			withFlag := strings.HasPrefix(mode, "flag")
+			if withFlag {
+				decl = strings.Replace(decl, "sequence: fasta}", "sequence: fasta}, bind_flags: {source: {slot: sequence, param: indexed, true_value: primary, false_value: secondary}}", 1)
+				schema = strings.Replace(schema, `"properties":{`, `"properties":{"indexed":{"type":"boolean"},`, 1)
+			}
 			writeFixture(t, dir, "workflow.yaml", decl)
-			writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"unit":{"const":"fragments","type":"string"},"fasta":{"type":"string","format":"file-path","exists":true}},"required":["unit","fasta"]}`)
+			writeFixture(t, dir, "upstream/params.json", schema)
 			lockInputPack(t, dir)
+			tag := func(ref *pack.Reference, source string) {
+				ref.Members[0].Metadata = map[string]string{"source": source}
+				raw, e := json.Marshal(ref.Members)
+				requireOK(t, e)
+				raw, e = jcs.Transform(raw)
+				requireOK(t, e)
+				ref.ClosureSHA256 = pack.Digest(raw)
+			}
 			blocked := mode == "default" || mode == "sheet-only" || mode == "envelope" || mode == "nextflow.config"
 			s := startService(t, t.Context(), bin, dir, 0, func(d *deployment) {
 				d.Reference = namedSequenceRef(t, d.Volumes[safefs.Reference], "v1", "a&b.fa")
+				if withFlag {
+					tag(d.Reference, "secondary")
+				}
 				if mode != "default" {
 					d.PlanFiles.SampleSheet = "plan/samples.tsv"
 				}
@@ -93,7 +111,28 @@ func TestReferenceParameterDelivery(t *testing.T) {
 			if params["fasta"] != "a&b.fa" || saved.References[0].Members[0].Path != params["fasta"] {
 				t.Fatal("missing reference in execution inputs")
 			}
+			if withFlag && params["indexed"] != false {
+				t.Fatal("reference flag missing from persisted plan")
+			}
 			switch mode {
+			case "flag-plan-drift":
+				// The plan passes the outer file seal. Replay must still
+				// compare its actual parameter against the confirmation.
+				var doc map[string]json.RawMessage
+				requireOK(t, json.Unmarshal(raw, &doc))
+				params["indexed"] = true
+				saved.Inputs["parameters.json"], err = json.Marshal(params)
+				requireOK(t, err)
+				doc["Inputs"], err = json.Marshal(saved.Inputs)
+				requireOK(t, err)
+				writeFixture(t, filepath.Dir(plan), "plan.json", doc)
+				writeFixture(t, filepath.Dir(plan), "plan.sha256", pack.Digest([]byte(readFixture(t, filepath.Dir(plan), "plan.json"))))
+			case "flag-revision-drift":
+				var d deployment
+				requireOK(t, loadConfig(s.cfg, &d))
+				d.Reference.Version = "v2"
+				tag(d.Reference, "primary")
+				writeFixture(t, filepath.Dir(s.cfg), filepath.Base(s.cfg), d)
 			case "layout-drift":
 				var d deployment
 				requireOK(t, loadConfig(s.cfg, &d))
@@ -109,7 +148,7 @@ func TestReferenceParameterDelivery(t *testing.T) {
 			}
 			s.restart()
 			start := record{"schema_version": "run-start-v1", "mode": "initial", "operation_key": "start", "expected_run_revision": 3, "parent_attempt_id": nil, "cache_envelope_sha256": nil}
-			if mode == "escaped-member" {
+			if mode == "escaped-member" || mode == "flag" {
 				s.request("POST", route+"/start", start, false, 200)
 				state := s.cli("", "run", "get", id, "--wait")["run"].(record)
 				if state["state"] != "succeeded" {

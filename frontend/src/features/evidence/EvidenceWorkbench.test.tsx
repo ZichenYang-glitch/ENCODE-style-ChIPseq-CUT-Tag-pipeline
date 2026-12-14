@@ -45,6 +45,55 @@ describe('TaskEvidence two-click diagnosis', () => {
     await waitFor(() => expect(screen.queryByText('UNASSIGNED · null (not guessed)')).not.toBeInTheDocument());
   });
 
+  it('opens attempt-wide streams for a task without a log and isolates reused task keys across Attempts', async () => {
+    api.getRun.mockResolvedValue({ run });
+    api.getRunTaskEvidence.mockImplementation(async (_runId: string, { attempt_id }: { attempt_id: string }) => ({
+      run_id: run.run_id, attempt_id, next_cursor: null, complete: true, issues: [],
+      items: [{
+        ...failed, attempt_id, task_key: '2', process: 'CHECK', sample_id: 'S001',
+        sample_attribution: 'TAG', exit_status: 17, log_artifact_id: null,
+      }],
+    }));
+    api.listRunLogs.mockReset()
+      .mockResolvedValueOnce({ chunks: [{ cursor: '0', text: 'CHECK_E17\n' }], next_cursor: '10', complete: false })
+      .mockResolvedValueOnce({ chunks: [], next_cursor: null, complete: true })
+      .mockRejectedValueOnce(new Error('Missing engine log'))
+      .mockResolvedValueOnce({ chunks: [{ cursor: '0', text: 'Earlier output\n' }], next_cursor: null, complete: true });
+
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    const openLogs = async () => {
+      await user.click(await screen.findByRole('button', { name: 'S001 CHECK FAILED' }));
+      await user.click(screen.getByRole('button', { name: 'Open Attempt Logs' }));
+      return screen.getByLabelText('Attempt log');
+    };
+
+    const log = await openLogs();
+    expect(screen.getByRole('dialog', { name: 'Attempt logs · attempt-2' })).toHaveTextContent('multiple tasks');
+    expect(screen.queryByLabelText('Full task log')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '.command.err' })).not.toBeInTheDocument();
+    await waitFor(() => expect(log).toHaveTextContent('CHECK_E17'));
+    expect(screen.getByRole('button', { name: 'Load next cursor' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'stderr' }));
+    await waitFor(() => expect(log).toHaveTextContent('No log bytes returned.'));
+    expect(log).not.toHaveTextContent('CHECK_E17');
+    await user.click(screen.getByRole('button', { name: 'engine.log' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Log unavailable');
+    expect(log).not.toHaveTextContent('No log bytes returned.');
+    expect(screen.getByRole('button', { name: 'Copy log' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Close log' }));
+
+    await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-1');
+    const earlier = await openLogs();
+    await waitFor(() => expect(earlier).toHaveTextContent('Earlier output'));
+    expect(earlier).not.toHaveTextContent('CHECK_E17');
+    expect(screen.queryByRole('button', { name: 'Load next cursor' })).not.toBeInTheDocument();
+    expect(api.listRunLogs.mock.calls.map(([id, params]) => [id, params.artifact_id, params.cursor])).toEqual([
+      ['run-1', 'attempt-2.stdout', undefined], ['run-1', 'attempt-2.stderr', undefined],
+      ['run-1', 'attempt-2.engine.log', undefined], ['run-1', 'attempt-1.stdout', undefined],
+    ]);
+  });
+
   it('triggers preflight on created state and sends expected_run_revision on cancel', async () => {
     const createdRun: RunRecord = { ...run, state: 'created', revision: 4, active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
     api.getRun.mockResolvedValue({ run: createdRun });

@@ -57,7 +57,10 @@
             "enum": [
               "bytes",
               "tsv",
-              "multiqc"
+              "multiqc",
+              "tx2gene",
+              "salmon_quant",
+              "matrix"
             ]
           },
           "columns": {
@@ -70,6 +73,9 @@
                 "unit"
               ],
               "properties": {
+                "quantity": {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"},
+                "numerator": {"type":"string","minLength":1},
+                "denominator": {"type":"string","minLength":1},
                 "name": {
                   "type": "string",
                   "minLength": 1

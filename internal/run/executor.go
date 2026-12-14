@@ -3,8 +3,6 @@ package run
 import (
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -59,11 +57,23 @@ func (x *Executor) tracePlan(frozen bundle.OutputPlan) ([]byte, error) {
 	if err != nil {
 		return nil, ErrConflict
 	}
-	trace := runner.TracePlan{Site: pack.Digest(raw), Entry: x.Workflow.Revision(), Launcher: launcher}
-	for _, rule := range frozen.Tasks {
-		trace.Rules = append(trace.Rules, runner.TraceRule{Process: rule.Process, Tag: rule.Tag, Role: rule.Role, Pattern: rule.Pattern, Kind: rule.Scope.Kind, Owner: rule.Scope.ID, Cardinality: rule.Cardinality})
+	source := x.Workflow.GitSource()
+	if source != x.Local.Source || source.Commit != "" && source.Check(x.Local.Site.Entry) != nil {
+		return nil, ErrStale
 	}
+	trace := TaskPlan(source, frozen)
+	trace.Site, trace.Entry, trace.Launcher = pack.Digest(raw), x.Workflow.EntrySHA256(), launcher
 	return json.Marshal(trace)
+}
+
+// TaskPlan keeps the complete inventory separate from the active output rules
+// for both launch and offline conformance.
+func TaskPlan(source pack.GitSource, frozen bundle.OutputPlan) runner.TracePlan {
+	plan := runner.TracePlan{Source: source, Processes: frozen.Processes}
+	for _, rule := range frozen.Tasks {
+		plan.Rules = append(plan.Rules, runner.TraceRule{Process: rule.Process, Tag: rule.Tag, Role: rule.Role, Pattern: rule.Pattern, Kind: rule.Scope.Kind, Owner: rule.Scope.ID, Cardinality: rule.Cardinality})
+	}
+	return plan
 }
 
 func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
@@ -122,12 +132,7 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 	if e != nil || string(seal) != pack.Digest(raw) {
 		return plan, ErrStale
 	}
-	err = jsonv2.Unmarshal(raw, &plan, jsonv2.RejectUnknownMembers(true))
-	// Plan serialization can HTML-escape strings in the canonical reference
-	// array. Undo JSON escaping without rounding numbers or changing key order.
-	if err == nil {
-		err = (*jsontext.Value)(&plan.References).Format()
-	}
+	plan, err = runner.DecodePlan(raw)
 	if x.Workflow.Driver() == "nextflow" {
 		trace, err := bytesAt(x.Disk.Control, "locks/"+id+"/trace-plan.json", 16<<20)
 		if err != nil || pack.Digest(trace) != plan.TraceSHA {
@@ -188,15 +193,7 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 }
 func (x *Executor) envelope(plan Plan) (string, error) {
 	site := x.Local.Site
-	var data any = plan.Inputs
-	if x.Workflow.FileOutputs() || x.Workflow.Controlled() {
-		data = plan
-	}
-	frozen, e := json.Marshal(data)
-	if e != nil {
-		return "", e
-	}
-	return (runner.Envelope{Version: 1, Pack: pack.Digest(x.Workflow.Lock()), Upstream: x.Workflow.Revision(), Inputs: plan.Digest, Engine: site.Engine + "/" + site.Version, Site: site.Profile, References: pack.Digest(plan.References), Configuration: pack.Digest(frozen)}).Digest()
+	return plan.Envelope(site.Engine+"/"+site.Version, site.Profile, x.Workflow.EntrySHA256(), x.Workflow.GitSource(), x.Workflow.FileOutputs() || x.Workflow.Controlled())
 }
 
 func (x *Executor) boundPlan(i Intent) (Plan, error) {

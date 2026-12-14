@@ -98,6 +98,41 @@ func TestBoundRoot(t *testing.T) {
 	}
 }
 
+func TestWritePairPreservesFirstOnPreparationFailure(t *testing.T) {
+	dir := t.TempDir()
+	root, err := Open(Work, dir, Options{TemporaryCI: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Write("form", strings.NewReader("old"), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("form", dir+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/source", []byte("unchanged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(dir+"/source", dir+"/hard"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir("directory"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"link", "directory", "hard", "../escape", "form"} {
+		if err := root.WritePair("form", []byte("new"), name, []byte("lock")); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	if data, err := os.ReadFile(dir + "/form"); err != nil || string(data) != "old" {
+		t.Fatalf("first file changed: %q, %v", data, err)
+	}
+	if names, err := os.ReadDir(dir); err != nil || len(names) != 5 {
+		t.Fatalf("unexpected staging residue: %v, %v", names, err)
+	}
+}
+
 func pairCheck(t *testing.T, db, work string) error {
 	t.Helper()
 	roots, err := OpenVolumes(map[Role]string{Database: db, Work: work, Bundle: t.TempDir(), Reference: t.TempDir()}, Options{TemporaryCI: true})

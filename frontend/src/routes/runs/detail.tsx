@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { ArrowRight } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { getRun } from '../../api/generated/runs/runs';
 import { EvidenceWorkbench } from '../../features/evidence/EvidenceWorkbench';
@@ -6,53 +7,48 @@ import { HandoffWorkbench } from '../../features/handoff/HandoffWorkbench';
 
 export function RunDetailPage() {
   const { runId = '' } = useParams();
-  const [search, setSearch] = useSearchParams();
+  const [search] = useSearchParams();
   const view = search.get('view') === 'handoff' ? 'handoff' : 'evidence';
-  const query = useQuery({ queryKey: ['run', runId], queryFn: () => getRun(runId), enabled: Boolean(runId) });
+  const query = useQuery({
+    queryKey: ['run', runId],
+    queryFn: ({ signal }) => getRun(runId, { signal }),
+    enabled: Boolean(runId),
+  });
   if (query.isPending) {
     return (
       <div role="status" className="panel space-y-2.5 p-4">
         <div className="skeleton-bar w-64" />
         <div className="skeleton-bar h-24 w-full" />
-        <p className="m-0 text-xs text-ink-muted">Loading Run identity…</p>
+        <p className="m-0 text-xs text-ink-muted">Loading run…</p>
       </div>
     );
   }
-  if (query.isError) return <p role="alert" className="notice notice-error">Run unavailable. No state was inferred from cached tasks.</p>;
+  if (query.isError || query.data.run.run_id !== runId) {
+    return <p role="alert" className="notice notice-error">This run is unavailable.</p>;
+  }
+
+  const { run } = query.data;
+  const base = `/runs/${encodeURIComponent(runId)}`;
   return (
-    <div className="space-y-3">
-      <section className="panel flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-        <div className="min-w-0">
-          <h2 className="panel-title flex flex-wrap items-center gap-2">
-            <span>Run</span>
-            <code className="metric-chip">{query.data.run.run_id}</code>
-          </h2>
-          <p className="m-0 mt-0.5 text-xs text-ink-muted">{query.data.run.workflow_id} · three planes: Run / Attempt / Generation</p>
+    <div className="min-w-0 space-y-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <h1>{run.workflow_id}</h1>
+          <p className="mt-1 text-xs text-ink-muted">Run <code className="metric">{runId}</code></p>
         </div>
-        <nav className="flex rounded-md border border-border-strong bg-surface-inset p-0.5" aria-label="Run views">
-          <Link
-            className={view === 'evidence' ? 'button-primary !min-h-7 !px-3 !text-xs' : 'button-secondary !min-h-7 !border-transparent !bg-transparent !px-3 !text-xs !text-ink-muted hover:!text-ink'}
-            aria-current={view === 'evidence' ? 'page' : undefined}
-            to={`/runs/${encodeURIComponent(runId)}?view=evidence`}
-            onClick={() => setSearch({ view: 'evidence' })}
-          >
-            Evidence
+        {view === 'evidence' && run.state === 'succeeded' && (
+          <Link className="button-primary" to={`${base}?view=handoff`}>
+            View result files <ArrowRight aria-hidden="true" size={16} />
           </Link>
-          <Link
-            className={view === 'handoff' ? 'button-primary !min-h-7 !px-3 !text-xs' : 'button-secondary !min-h-7 !border-transparent !bg-transparent !px-3 !text-xs !text-ink-muted hover:!text-ink'}
-            aria-current={view === 'handoff' ? 'page' : undefined}
-            to={`/runs/${encodeURIComponent(runId)}?view=handoff`}
-            onClick={() => setSearch({ view: 'handoff' })}
-          >
-            Bundle &amp; Tracks
-          </Link>
-        </nav>
-      </section>
-      {view === 'evidence' ? (
-        <EvidenceWorkbench key={`${runId}-evidence`} initialRun={query.data.run} />
-      ) : (
-        <HandoffWorkbench key={`${runId}-handoff`} run={query.data.run} />
-      )}
+        )}
+      </header>
+      <nav className="step-tabs" aria-label="Run views">
+        <Link aria-current={view === 'evidence' ? 'page' : undefined} to={`${base}?view=evidence`}>Run details</Link>
+        <Link aria-current={view === 'handoff' ? 'page' : undefined} to={`${base}?view=handoff`}>Results</Link>
+      </nav>
+      {view === 'evidence'
+        ? <EvidenceWorkbench key={runId} initialRun={run} />
+        : <HandoffWorkbench key={runId} run={run} />}
     </div>
   );
 }

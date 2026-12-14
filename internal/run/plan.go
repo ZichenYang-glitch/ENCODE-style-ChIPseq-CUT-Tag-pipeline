@@ -13,20 +13,10 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 )
 
-type Plan struct {
-	PackLock   string
-	Argv       []string
-	SiteSHA    string
-	TraceSHA   string `json:",omitempty"`
-	Inputs     map[string][]byte
-	Anchors    []string
-	Digest     string
-	Samples    json.RawMessage
-	References json.RawMessage
-	Bound      []byte `json:",omitempty"`
-}
+type Plan = runner.Plan
 
 type snapshotInputs struct {
 	Version    int                         `json:"schema_version"`

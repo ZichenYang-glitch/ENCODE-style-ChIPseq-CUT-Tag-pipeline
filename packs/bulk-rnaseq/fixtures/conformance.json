@@ -1,0 +1,107 @@
+[
+  {
+    "case_id": "seven-rows",
+    "expected": "pass",
+    "plan_files": {"samplesheet": "plan/samples.csv", "parameters": "plan/params.json"},
+    "publication": "publication.json",
+    "inputs": {
+      "config": {
+        "min_trimmed_reads": 1,
+        "min_mapped_reads": 7.5
+      },
+      "options": {},
+      "samples": [
+        {"sample_id": "A", "library_id": "libA", "lane_id": "L01", "layout": "PE", "reference_id": "ref2", "fastq_1": "reads/L01/A_R1.fq.gz", "fastq_2": "reads/L01/A_R2.fq.gz", "strandedness": "auto"},
+        {"sample_id": "A", "library_id": "libA", "lane_id": "L02", "layout": "PE", "reference_id": "ref2", "fastq_1": "reads/L02/A_R1.fq.gz", "fastq_2": "reads/L02/A_R2.fq.gz", "strandedness": "auto"},
+        {"sample_id": "B", "library_id": "libB", "lane_id": "L03", "layout": "PE", "reference_id": "ref2", "fastq_1": "reads/L03/B_R1.fq.gz", "fastq_2": "reads/L03/B_R2.fq.gz", "strandedness": "reverse"},
+        {"sample_id": "C", "library_id": "libC", "lane_id": "L04", "layout": "SE", "reference_id": "ref2", "fastq_1": "reads/L04/C_R1.fq.gz", "fastq_2": "", "strandedness": "reverse"},
+        {"sample_id": "D", "library_id": "libD", "lane_id": "L05", "layout": "SE", "reference_id": "ref2", "fastq_1": "reads/L05/D_R1.fq.gz", "fastq_2": "", "strandedness": "reverse"},
+        {"sample_id": "D", "library_id": "libD", "lane_id": "L06", "layout": "SE", "reference_id": "ref2", "fastq_1": "reads/L06/D_R1.fq.gz", "fastq_2": "", "strandedness": "reverse"},
+        {"sample_id": "E", "library_id": "libE", "lane_id": "L07", "layout": "PE", "reference_id": "ref2", "fastq_1": "reads/L07/E_R1.fq.gz", "fastq_2": "reads/L07/E_R2.fq.gz", "strandedness": "reverse"}
+      ]
+    },
+    "reference": {
+      "name": "fixture",
+      "version": "ref2",
+      "assembly": "synthetic",
+      "contract": "rnaseq-reference-v1",
+      "closure_sha256": "12eaeba1a39b30ebfd657ef0292799139d0e79d18b6a6cb6382798d271a73608",
+      "members": [
+        {"slot": "fasta", "relative_path": "synthetic.fa", "size_bytes": 39, "sha256": "86649f673a15725584de06a8b82c386416035b4aef2c2ee40087d1c92e077e6a"},
+        {"slot": "gtf", "relative_path": "synthetic.gtf", "size_bytes": 37, "sha256": "fa1a2b06154faf50fba730ffd1b2779581533606d792d1e76850a3989f76647f", "metadata": {"annotation_style": "gencode"}}
+      ]
+    },
+    "engine_params": {"input": "plan/samples.csv", "outdir": "results"},
+    "samplesheet_sha256": "33f5aacf16e0aa5b1f9eca20f9b00afb4d97bb88d5500785fb945001eabc1d4c"
+  },
+  {
+    "case_id": "one-pair",
+    "expected": "pass",
+    "inputs": {
+      "config": {},
+      "options": {},
+      "samples": [
+        {"sample_id": "A", "library_id": "libA", "lane_id": "L01", "layout": "PE", "reference_id": "ref3", "fastq_1": "reads/L01/A_R1.fq.gz", "fastq_2": "reads/L01/A_R2.fq.gz", "strandedness": "auto"}
+      ]
+    },
+    "reference": {
+      "name": "fixture",
+      "version": "ref3",
+      "assembly": "synthetic",
+      "contract": "rnaseq-reference-v1",
+      "closure_sha256": "07f54f820a0331f8af042f596f53fd9f52d2022d6c6ea17e85dff724931aa495",
+      "members": [
+        {"slot": "fasta", "relative_path": "synthetic.fa", "size_bytes": 39, "sha256": "86649f673a15725584de06a8b82c386416035b4aef2c2ee40087d1c92e077e6a"},
+        {"slot": "gtf", "relative_path": "synthetic.gtf", "size_bytes": 37, "sha256": "fa1a2b06154faf50fba730ffd1b2779581533606d792d1e76850a3989f76647f", "metadata": {"annotation_style": "ensembl"}}
+      ]
+    },
+    "engine_params": {"input": "plan/samples.csv", "outdir": "results"},
+    "samplesheet_sha256": "38b937fc4456cafa1f1208d40c8042b56c35f8cf18b99e7db4b353ecf43cb167"
+  },
+  {
+    "case_id": "mate-reused",
+    "expected": "schema-reject",
+    "inputs": {
+      "config": {},
+      "options": {},
+      "samples": [
+        {"sample_id": "A", "library_id": "libA", "lane_id": "L01", "layout": "PE", "reference_id": "ref2", "fastq_1": "reads/L01/A_R1.fq.gz", "fastq_2": "reads/L01/A_R1.fq.gz", "strandedness": "auto"}
+      ]
+    },
+    "reference": {
+      "name": "fixture",
+      "version": "ref2",
+      "assembly": "synthetic",
+      "contract": "rnaseq-reference-v1",
+      "closure_sha256": "12eaeba1a39b30ebfd657ef0292799139d0e79d18b6a6cb6382798d271a73608",
+      "members": [
+        {"slot": "fasta", "relative_path": "synthetic.fa", "size_bytes": 39, "sha256": "86649f673a15725584de06a8b82c386416035b4aef2c2ee40087d1c92e077e6a"},
+        {"slot": "gtf", "relative_path": "synthetic.gtf", "size_bytes": 37, "sha256": "fa1a2b06154faf50fba730ffd1b2779581533606d792d1e76850a3989f76647f", "metadata": {"annotation_style": "gencode"}}
+      ]
+    },
+    "engine_params": {"input": "plan/samples.csv", "outdir": "results"}
+  },
+  {
+    "case_id": "mate-missing",
+    "expected": "schema-reject",
+    "inputs": {
+      "config": {},
+      "options": {},
+      "samples": [
+        {"sample_id": "A", "library_id": "libA", "lane_id": "L01", "layout": "PE", "reference_id": "ref2", "fastq_1": "reads/L01/A_R1.fq.gz", "fastq_2": "reads/L01/missing_R2.fq.gz", "strandedness": "auto"}
+      ]
+    },
+    "reference": {
+      "name": "fixture",
+      "version": "ref2",
+      "assembly": "synthetic",
+      "contract": "rnaseq-reference-v1",
+      "closure_sha256": "12eaeba1a39b30ebfd657ef0292799139d0e79d18b6a6cb6382798d271a73608",
+      "members": [
+        {"slot": "fasta", "relative_path": "synthetic.fa", "size_bytes": 39, "sha256": "86649f673a15725584de06a8b82c386416035b4aef2c2ee40087d1c92e077e6a"},
+        {"slot": "gtf", "relative_path": "synthetic.gtf", "size_bytes": 37, "sha256": "fa1a2b06154faf50fba730ffd1b2779581533606d792d1e76850a3989f76647f", "metadata": {"annotation_style": "gencode"}}
+      ]
+    },
+    "engine_params": {"input": "plan/samples.csv", "outdir": "results"}
+  }
+]

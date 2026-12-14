@@ -180,8 +180,10 @@ func TestSelectionVersionIsolation(t *testing.T) {
 			if _, e := Plan([]byte(d), []byte(rows+`,"selection":`+val+"}")); e == nil {
 				t.Fatal(v, val)
 			}
-			if _, e := Plan([]byte(strings.Replace(d, `"scope":`, `"when_config":`+val+`,"scope":`, 1)), []byte(rows+"}")); e == nil {
-				t.Fatal(v, val)
+			for _, field := range []string{"when_config", "read_groups"} {
+				if _, e := Plan([]byte(strings.Replace(d, `"scope":`, `"`+field+`":`+val+`,"scope":`, 1)), []byte(rows+"}")); e == nil {
+					t.Fatal(v, field, val)
+				}
 			}
 		}
 	}

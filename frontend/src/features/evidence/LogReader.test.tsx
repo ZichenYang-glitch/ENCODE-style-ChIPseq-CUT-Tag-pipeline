@@ -39,6 +39,16 @@ describe('LogReader stream/attempt isolation and cache stability', () => {
     expect(buildLogArtifactId('ATTEMPT_1', 'engine.log', 'ATTEMPT_1.stdout')).toBe('ATTEMPT_1.engine.log');
   });
 
+  it('never requests the latest attempt when the selected ID cannot qualify a stream', async () => {
+    const user = userEvent.setup();
+    renderWithStaleCache(
+      <LogReader runId="run-1" attemptId="old.1" taskKey="2" artifactId={null} onClose={vi.fn()} />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Log unavailable');
+    await user.click(screen.getByRole('button', { name: 'stderr' }));
+    expect(api.listRunLogs).not.toHaveBeenCalled();
+  });
+
   it('routes .command.err to stderr, preserves stdout across repeated click & cache-hit switches, and isolates pagination', async () => {
     api.listRunLogs.mockImplementation(async (_runId: string, params: { artifact_id?: string; stream_name?: string; cursor?: string }) => {
       if (params.artifact_id === 'ATTEMPT_1.stderr') {

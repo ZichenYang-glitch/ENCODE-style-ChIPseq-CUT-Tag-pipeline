@@ -21,6 +21,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/httpapi"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
+	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
@@ -107,21 +108,31 @@ func command(args []string) (any, error) {
 		return packCommand(args[1:])
 	case len(args) > 0 && args[0] == "doctor":
 		return doctor(args[1:])
-	case len(args) == 3 && args[0] == "bundle" && args[1] == "verify":
+	case len(args) == 3 && args[0] == "bundle" && (args[1] == "verify" || args[1] == "inspect"):
 		root, err := openReference(args[2])
 		if err != nil {
 			return bundle.Verification{Issues: []string{"generation directory unavailable"}}, err
 		}
 		defer func() { _ = root.Close() }()
-		result := bundle.Verify(root)
-		if result.OK {
-			if e := checkHandoff(result); e != nil {
-				result.OK = false
-				result.Issues = append(result.Issues, e.Error())
-			}
-		}
+		result := generationVerifier.Verify(root)
 		if !result.OK {
 			return result, errors.New("verification failed")
+		}
+		if args[1] == "inspect" {
+			out := map[string]any{"ok": true, "generation_id": result.Generation}
+			for _, name := range []string{"bundle", "artifacts", "samples", "result-contract", "qc"} {
+				out[name] = json.RawMessage(result.Documents[name+".json"])
+			}
+			if raw := result.Documents["track-inventory.json"]; raw != nil {
+				var sidecar struct {
+					Tracks json.RawMessage `json:"tracks"`
+				}
+				_ = json.Unmarshal(raw, &sidecar)
+				out["tracks"] = sidecar.Tracks
+			} else {
+				out["tracks"] = result.Manifest.Tracks
+			}
+			return out, nil
 		}
 		return result, nil
 	default:
@@ -132,6 +143,25 @@ func command(args []string) (any, error) {
 		return c.Command(context.Background(), args)
 	}
 }
+
+var generationVerifier = bundle.Verifier{Replay: track.Replay, Check: checkHandoff}
+
+// Older publication intents only committed the internal generation
+// inventory. In particular G1 could omit the portable Pack header. Keep
+// their original recovery checks, including all retained byte digests.
+// Standalone readers always require the complete handoff.
+var controlVerifier = bundle.Verifier{Replay: track.Replay, Check: func(v bundle.Verification) error {
+	var d struct {
+		Version string `json:"schema_version"`
+	}
+	if err := json.Unmarshal(v.Documents["result-contract.json"], &d); err != nil {
+		return err
+	}
+	if d.Version == "1.6" || d.Version == "1.7" || d.Version == "1.8" {
+		return checkHandoff(v)
+	}
+	return nil
+}}
 
 func checkHandoff(result bundle.Verification) error {
 	var cat struct{ Artifacts []bundle.PruneTarget }
@@ -236,7 +266,12 @@ func doctor(args []string) (any, error) {
 			return d, e
 		}
 		if *profile != "" {
-			_, _, e = control(context.Background(), store, bound, *profile, nil)
+			driver, svc, err := control(store, bound, *profile)
+			e = err
+			if e == nil {
+				disk := lifecycle.Disk{Work: driver.Work, Control: driver.DB, Results: bound[safefs.Bundle], Verify: verifyAt}
+				e = reconcile(context.Background(), store, driver, svc, disk, bound[safefs.Bundle], nil)
+			}
 		}
 		if e = errors.Join(e, store.Close()); e != nil {
 			d.OK = false

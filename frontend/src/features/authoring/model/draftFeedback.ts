@@ -1,0 +1,143 @@
+import { deepEquals, type RJSFSchema } from '@rjsf/utils';
+import type { IntakeDraftWorkbenchV1, Issue } from '../../../api/generated/models';
+import type { RawValidationError } from '../../../contracts/cspSafeValidator';
+import { buildDraftReview, type DraftReviewResult, type InvalidInput } from '../../../contracts/draft';
+import { isPlainObject } from '../../../contracts/jsonSafety';
+import { createDefaultObject, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
+import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
+import type { JsonObject, JsonValue } from '../../../contracts/types';
+import { normalizeSampleRows } from '../../../domain/samples/sampleValidation';
+import { validateIntakePatch, type PatchValidation } from './intakePatch';
+import { applyIntakeCommand, type IntakeState } from './intakeReducer';
+
+function schemaIssues(scope: 'config' | 'options' | 'samples', schema: RJSFSchema, value: unknown): Issue[] {
+  const result = rjsfValidator.rawValidation<RawValidationError>(schema, value);
+  if (result.validationError) {
+    return [{ severity: 'error', path: scope, code: 'SCHEMA_ERROR', message: `Could not check ${scope}.` }];
+  }
+  return (result.errors ?? []).map(({ instancePath, params, message, keyword }) => {
+    const parts = instancePath.split('/').slice(1).map((key) => key.replace(/~1/g, '/').replace(/~0/g, '~'));
+    if (typeof params.missingProperty === 'string') parts.push(params.missingProperty);
+    const record = scope === 'samples' ? parts.shift() : undefined;
+    const section = record === undefined ? scope : `samples[${record}]`;
+    const path = [section, ...parts].join('.');
+    const label = record === undefined ? path : `Record ${Number(record) + 1}${parts.length ? ` · ${parts.join('.')}` : ''}`;
+    return { severity: 'error', path, code: keyword, message: `${label} ${message}.` };
+  });
+}
+
+export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, review: DraftReviewResult) {
+  const issues = [
+    ...schemaIssues('config', schema.configSchema, state.config),
+    ...schemaIssues('options', schema.optionSchema, state.options),
+  ];
+  if (review.ok) {
+    if (state.rows.length > 0) issues.push(...schemaIssues('samples', schema.sampleSchema, review.payload.samples));
+  } else if (review.code === 'DRAFT_SAMPLE_INVALID') {
+    const normalized = normalizeSampleRows(state.rows, schema.sampleColumns, schema.limits.max_sample_cell_length);
+    if (!normalized.ok) {
+      const { row, column, message, code } = normalized.issue;
+      issues.push({ severity: 'error', code, path: `samples[${row - 1}].${column}`, message: `Record ${row} · ${message}` });
+    }
+  } else {
+    issues.push({ severity: 'error', code: review.code, message: review.message });
+  }
+  return issues;
+}
+
+// Validate the final draft, not each intermediate edit. A later command can
+// supply a field required by an earlier one. Removing the last row must also
+// respect minItems, even though the empty manual editor starts without errors.
+export function reviewAgentPatch(
+  input: unknown, draft: IntakeDraftWorkbenchV1, state: IntakeState, schema: WorkbenchSchema,
+): PatchValidation {
+  const checked = validateIntakePatch(input, {
+    draft_id: draft.draft_id, revision: draft.revision, contract_sha256: draft.contract_sha256,
+    rows: state.rows, columns: schema.sampleColumns.map((column) => column.key),
+    max_sample_cell_length: schema.limits.max_sample_cell_length,
+    visible_config_paths: collectVisibleConfigPaths(schema.configSchema, state.config),
+    allow_patch: true,
+  });
+  if (!checked.ok) return checked;
+  const next = checked.value.commands.reduce(applyIntakeCommand, state);
+  const { max_sample_rows, max_request_bytes, max_sample_cell_length } = schema.limits;
+  if (next.rows.length > max_sample_rows) {
+    return { ok: false, code: 'PATCH_LIMIT_EXCEEDED', message: 'The proposal exceeds the workflow record limit.' };
+  }
+  const review = buildDraftReview(next.config, next.rows, next.options, schema.sampleColumns, max_request_bytes, max_sample_cell_length);
+  if (!review.ok) return review;
+  const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
+    schemaIssues('options', schema.optionSchema, next.options)[0] ??
+    schemaIssues('samples', schema.sampleSchema, review.payload.samples)[0];
+  return issue ? { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message } : checked;
+}
+
+export function intakeFeedback(draft: IntakeDraftWorkbenchV1): Issue[] {
+  const { issues, bindings } = draft.intake;
+  const feedback: Issue[] = [];
+  if (Array.isArray(issues)) {
+    for (const item of issues) {
+      if (!isPlainObject(item) || typeof item.code !== 'string') continue;
+      const path = typeof item.path === 'string' ? item.path.replace(/^(?:intake\.)?rows\[/, 'samples[') : null;
+      const message = item.severity === 'needs_review' ? 'Confirmation required' : 'Check this input';
+      feedback.push({
+        code: item.code, path,
+        severity: item.severity === 'warning' || item.severity === 'info' ? item.severity : 'error',
+        message: typeof item.message === 'string' ? item.message : `${message} · ${item.code}`,
+      });
+    }
+  }
+  if (Array.isArray(bindings) && bindings.length && !draft.pairing_confirmation) {
+    feedback.push({ severity: 'error', code: 'PAIRING_CONFIRMATION_REQUIRED', path: 'samples', message: 'Confirm file pairing before issuing a snapshot.' });
+  }
+  return feedback;
+}
+
+// The last parseable edit may only be a prefix. Preserve saved values at
+// invalid fields and keep the original text separately for manual recovery.
+export function localDraftCopy(
+  identity: IntakeDraftWorkbenchV1 | null, state: IntakeState, invalid: ReadonlyMap<string, InvalidInput>,
+) {
+  if (!invalid.size) return { identity, workbench: state };
+  function restore(id: string, current: JsonValue, saved?: JsonValue): JsonValue | undefined {
+    if (invalid.has(id)) return saved;
+    if (Array.isArray(current)) {
+      return current.map((item, i) => restore(`${id}_${i}`, item, Array.isArray(saved) ? saved[i] : undefined) ?? null);
+    }
+    if (!isPlainObject(current)) return current;
+    // Build RJSF ids from keys. Splitting ids on "_" would split field names.
+    const previous = isPlainObject(saved) ? saved as JsonObject : {};
+    const keys = new Set([...Object.keys(current), ...Object.keys(previous).filter(key => invalid.has(`${id}_${key}`))]);
+    return Object.fromEntries([...keys].flatMap(key => {
+      const next = restore(`${id}_${key}`, current[key], previous[key]);
+      return next === undefined ? [] : [[key, next]];
+    }));
+  }
+  const workbench = {
+    ...state,
+    config: invalid.has('yaml') ? identity?.config ?? {} : restore('root', state.config, identity?.config),
+    options: restore('options', state.options, identity?.options),
+  };
+  const invalid_inputs = Object.fromEntries([...invalid].map(([id, input]) => [id, input.text]));
+  return { identity, workbench, invalid_inputs };
+}
+
+export function changedSettings(
+  scope: 'config' | 'options', schema: RJSFSchema, value: JsonObject, invalid: ReadonlyMap<string, InvalidInput>,
+) {
+  const unsaved = 'Invalid input (not saved)';
+  if (scope === 'config' && invalid.has('yaml')) return [{ path: scope, label: 'YAML', value: unsaved }];
+  const prefix = scope === 'config' ? 'root' : 'options';
+  const invalidIds = [...invalid.keys()];
+  const defaults = createDefaultObject(schema);
+  const keys = new Set([...Object.keys(value), ...Object.keys(defaults), ...Object.keys(schema.properties ?? {})]);
+  return [...keys].flatMap((key) => {
+    const id = `${prefix}_${key}`;
+    const nested = isPlainObject(value[key]) || Array.isArray(value[key]);
+    const blocked = invalid.has(id) || (nested && invalidIds.some(field => field.startsWith(id + '_')));
+    if (!blocked && deepEquals(value[key], defaults[key])) return [];
+    const definition = schema.properties?.[key];
+    const label = isPlainObject(definition) && typeof definition.title === 'string' ? definition.title : key;
+    return [{ path: `${scope}.${key}`, label, value: blocked ? unsaved : JSON.stringify(value[key]) ?? 'Unset' }];
+  });
+}

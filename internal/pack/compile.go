@@ -25,10 +25,21 @@ type Hook struct {
 }
 type ArtifactRule struct {
 	Role, Glob, Scope, Cardinality string
-	Process                        string `json:"process,omitempty"`
-	Profile                        string `json:"format_profile"`
-	Witness                        string `json:"owner_evidence_role"`
-	When                           object `json:"when_config"`
+	Inventory                      string      `json:"inventory_id,omitempty"`
+	OutputType                     string      `json:"manifest_output_type,omitempty"`
+	Class                          string      `json:"artifact_role,omitempty"`
+	Process                        string      `json:"process,omitempty"`
+	Profile                        string      `json:"format_profile"`
+	Matrix                         object      `json:"matrix"`
+	Mapping                        string      `json:"tx2gene_role,omitempty"`
+	Witness                        string      `json:"owner_evidence_role"`
+	When                           object      `json:"when_config"`
+	ReadGroups                     *readGroups `json:"read_groups,omitempty"`
+}
+type readGroups struct {
+	When   object `json:"when_config"`
+	First  string `json:"read1_role"`
+	Second string `json:"read2_role"`
 }
 type section struct {
 	ID, Title           string
@@ -47,9 +58,13 @@ type declaration struct {
 	API               string `json:"api_version"`
 	ID, Version, Name string
 	Tier              string `json:"qualification_tier"`
-	Upstream          struct{ Name, Release, Revision, License string }
-	Engine            struct {
+	Upstream          struct {
+		Name, Release, Revision, License string
+		GitRoot                          string `json:"git_root"`
+	}
+	Engine struct {
 		Driver, Entrypoint string
+		Processes          ProcessInventory
 		OutputMode         string `json:"output_mode"`
 		Profile            string `json:"runtime_profile"`
 		Resume             string `json:"resume_capability"`
@@ -62,7 +77,8 @@ type declaration struct {
 	}
 	Reference *struct {
 		Contract string
-		Bind     map[string]string `json:"bind_params"`
+		Bind     map[string]string        `json:"bind_params"`
+		Flags    map[string]referenceFlag `json:"bind_flags"`
 	}
 	Outputs struct {
 		Anchors   []string `json:"required_anchors"`
@@ -72,31 +88,48 @@ type declaration struct {
 		Dictionary string
 		Sources    []struct{ Role, Reader, Selector string }
 	}
-	Hooks map[string]Hook
+	Hooks    map[string]Hook
+	Handoffs []struct {
+		Profile  string
+		Required bool
+		Roles    []string `json:"include_roles"`
+		Classes  []string `json:"include_artifact_roles"`
+	}
+	Tracks []struct {
+		Role      string `json:"source_role"`
+		Format    string `json:"content_format"`
+		Converter string `json:"converter_id"`
+	}
 }
 type AST struct {
-	decl                             declaration
-	scripts                          map[string][]byte
-	native, row, workbench           *js.Schema
-	defaults                         object
-	columns                          []string // Canonical keys parallel to the native sheet header.
-	optional                         []string // String cells whose empty editing value means absent.
-	cells                            object
-	preview                          object
-	engineKeys                       map[string]bool
-	selection                        bool
-	formats                          map[string]fileFormat
-	lock, projection, resultContract []byte
-	dictionary                       Dictionary
+	git                                  GitSource
+	decl                                 declaration
+	scripts                              map[string][]byte
+	native, row, workbench               *js.Schema
+	defaults                             object
+	columns                              []string // Canonical keys parallel to the native sheet header.
+	optional                             []string // String cells whose empty editing value means absent.
+	cells                                object
+	preview                              object
+	engineKeys                           map[string]bool
+	flagKeys                             map[string]bool
+	selection, tables, multiQC, delivery bool
+	formats                              map[string]fileFormat
+	lock, projection, resultContract     []byte
+	dictionary                           Dictionary
 }
 
-func (a *AST) Name() string           { return a.decl.Name }
-func (a *AST) Upstream() string       { return a.decl.Upstream.Name }
-func (a *AST) ID() string             { return a.decl.ID }
-func (a *AST) Version() string        { return a.decl.Version }
-func (a *AST) FileOutputs() bool      { return a.decl.Engine.OutputMode == "files" }
-func (a *AST) Driver() string         { return a.decl.Engine.Driver }
-func (a *AST) Entrypoint() string     { return a.decl.Engine.Entrypoint }
+func (a *AST) Name() string      { return a.decl.Name }
+func (a *AST) Upstream() string  { return a.decl.Upstream.Name }
+func (a *AST) ID() string        { return a.decl.ID }
+func (a *AST) Version() string   { return a.decl.Version }
+func (a *AST) Delivery() bool    { return a.delivery }
+func (a *AST) Tables() bool      { return a.tables }
+func (a *AST) FileOutputs() bool { return a.decl.Engine.OutputMode == "files" }
+func (a *AST) Driver() string    { return a.decl.Engine.Driver }
+func (a *AST) Entrypoint() string {
+	return path.Join(a.decl.Upstream.GitRoot, a.decl.Engine.Entrypoint)
+}
 func (a *AST) ResultContract() []byte { return bytes.Clone(a.resultContract) }
 func (a *AST) Lock() []byte           { return bytes.Clone(a.lock) }
 func (a *AST) Projection() []byte     { return bytes.Clone(a.projection) }
@@ -108,12 +141,46 @@ func (a *AST) Rule(role string) (ArtifactRule, bool) {
 	for _, r := range a.decl.Outputs.Artifacts {
 		if r.Role == role {
 			r.When = maps.Clone(r.When)
+			if r.ReadGroups != nil {
+				g := *r.ReadGroups
+				g.When = maps.Clone(g.When)
+				r.ReadGroups = &g
+			}
+			r.Matrix = maps.Clone(r.Matrix)
+			for k, v := range r.Matrix {
+				if m, ok := v.(object); ok {
+					r.Matrix[k] = maps.Clone(m)
+				}
+			}
 			return r, true
 		}
 	}
 	return ArtifactRule{}, false
 }
+
+// ProcessInventory binds each admitted name to its role in the workflow.
+type ProcessInventory map[string]string
+
+func (p ProcessInventory) Names() map[string]bool {
+	m := map[string]bool{}
+	for name, mode := range p {
+		m[name] = mode == "output" || mode == "auxiliary"
+	}
+	return m
+}
+
+func (a *AST) HasProcessInventory() bool { return a.decl.Engine.Processes != nil }
+
+// Processes is the entire admission set, independent of this Run's branches.
+// Legacy declarations authorize only the selectors they actually declare.
 func (a *AST) Processes() map[string]bool {
+	if a.HasProcessInventory() {
+		return a.decl.Engine.Processes.Names()
+	}
+	return a.outputProcesses()
+}
+
+func (a *AST) outputProcesses() map[string]bool {
 	m := map[string]bool{}
 	for _, r := range a.decl.Outputs.Artifacts {
 		if r.Process != "" {
@@ -178,7 +245,44 @@ func (r *resources) read(p string) ([]byte, error) {
 
 // Compile snapshots the declared local resources. No Pack files are installed or modified.
 func Compile(root *safefs.Root) (*AST, error) {
-	r := resources{root: root, hashes: map[string]string{}}
+	return compile(root, map[string]string{})
+}
+
+const MaxCompiledFile = 2 << 20
+
+// CompileForAuthor validates the same snapshot for preview, conformance and
+// optional installation. The CLI supplies the independent table reader's check.
+func CompileForAuthor(root *safefs.Root, write bool, checkContract func([]byte) error) (*AST, error) {
+	files := map[string]string{}
+	a, err := compile(root, files)
+	if err != nil {
+		return nil, err
+	}
+	if a.Tables() {
+		if err := checkContract(a.ResultContract()); err != nil {
+			return nil, err
+		}
+	}
+	if !write {
+		return a, nil
+	}
+	const schema, lock = "workbench.schema.json", "pack.lock.json"
+	for _, name := range []string{schema, lock} {
+		if files[name] != "" || a.Entrypoint() == name {
+			return nil, fmt.Errorf("%s is a pack input", name)
+		}
+	}
+	if len(a.projection) > MaxCompiledFile || len(a.lock) > MaxCompiledFile {
+		return nil, errors.New("compiled pack file exceeds 2 MiB")
+	}
+	if err := root.WritePair(schema, a.projection, lock, a.lock); err != nil {
+		return nil, fmt.Errorf("write compiled pack: %w", err)
+	}
+	return a, nil
+}
+
+func compile(root *safefs.Root, files map[string]string) (*AST, error) {
+	r := resources{root: root, hashes: files}
 	b, e := r.read("workflow.yaml")
 	if e != nil {
 		return nil, e
@@ -215,6 +319,16 @@ func Compile(root *safefs.Root) (*AST, error) {
 	if (d.Engine.Resume != "none" && d.Engine.Driver != d.Engine.Resume) || !safePath(d.Engine.Entrypoint) || d.Tier == "standard" && len(d.Hooks) > 0 {
 		return nil, errors.New("invalid engine or qualification tier")
 	}
+	if dir := d.Upstream.GitRoot; dir != "" {
+		if a.Driver() != "nextflow" || !safePath(dir) {
+			return nil, errors.New("invalid upstream Git root")
+		}
+		a.git, e = measureGit(root, dir, d.Engine.Entrypoint, a.Revision())
+		if e != nil {
+			return nil, errors.New("upstream commit or source tree mismatch")
+		}
+		files[a.Entrypoint()] = a.git.EntrySHA256
+	}
 	for _, p := range s.Paths {
 		if !slices.Contains(s.Columns, p) {
 			return nil, errors.New("path column outside sheet")
@@ -246,7 +360,7 @@ type Format struct {
 	Media                                       string `json:"media_type"`
 	Encoding, Unit, Scaling, Reader, Visibility string
 	Entity                                      string `json:"entity_level"`
-	Columns                                     []struct{ Name, Type, Unit string }
+	Columns                                     []struct{ Name, Type, Unit, Quantity, Numerator, Denominator string }
 }
 type Metric struct {
 	Role                  string `json:"source_role"`
@@ -326,6 +440,27 @@ func (a *AST) compileDictionary(r *resources) error {
 		if _, ok := a.dictionary.Formats[rule.Profile]; !ok || roles[rule.Role] || !safePath(rule.Glob) || strings.ContainsAny(pattern, "[]?{}$\\") {
 			return errors.New("invalid artifact rule")
 		}
+		f := a.dictionary.Formats[rule.Profile]
+		if rule.ReadGroups != nil && (!rule.fixed() || rule.Scope != "run" || f.Reader != "multiqc" || f.Entity != "sample" || rule.Witness == "") {
+			return errors.New("read_groups requires a fixed sample summary with owner evidence")
+		}
+		if (f.Reader == "matrix") != (rule.Matrix != nil) || (f.Reader == "salmon_quant") != (rule.Mapping != "") {
+			return errors.New("format needs matching matrix or mapping declaration")
+		}
+		if f.Reader != "tsv" && f.Reader != "bytes" {
+			if !a.FileOutputs() || f.Encoding != "identity" || f.Media != "text/tab-separated-values" || rule.Cardinality == "many" || strings.Contains(rule.Glob, "*") {
+				return errors.New("invalid structured table")
+			}
+			a.tables, a.selection = true, true
+			a.multiQC = a.multiQC || f.Reader == "multiqc"
+		}
+		seen := map[string]bool{}
+		for _, c := range f.Columns {
+			if seen[c.Name] || strings.ContainsAny(c.Name, "\t\r\n\x00") || f.Reader != "multiqc" && (c.Quantity != "" || c.Numerator != "" || c.Denominator != "") {
+				return errors.New("invalid or duplicate column")
+			}
+			seen[c.Name] = true
+		}
 		roles[rule.Role] = true
 	}
 	sources := map[[2]string]bool{}
@@ -361,6 +496,9 @@ func (a *AST) compileDictionary(r *resources) error {
 		for _, col := range f.Columns {
 			names = append(names, col.Name)
 		}
+		if f.Reader == "multiqc" && (rule.Witness == "" || m.Owner == nil || *m.Owner != "Sample" || m.Scope != "sample") {
+			return errors.New("MultiQC needs an independent sample source")
+		}
 		if !slices.Contains(names, m.Value) || (m.Scope == "run") != (m.Owner == nil) || m.Owner != nil && !slices.Contains(names, *m.Owner) {
 			return errors.New("unknown metric column")
 		}
@@ -373,20 +511,49 @@ func (a *AST) compileDictionary(r *resources) error {
 			continue
 		}
 		role := object{"scope": r.Scope, "cardinality": r.Cardinality, "format_profile": r.Profile, "artifact_role": nil}
+		if r.Class != "" {
+			role["artifact_role"] = r.Class
+		}
+		if r.Inventory != "" {
+			role["inventory_id"] = r.Inventory
+		}
+		if r.OutputType != "" {
+			role["manifest_output_type"] = r.OutputType
+		}
 		if a.FileOutputs() {
 			role["glob"] = r.Glob
 			if traced {
 				role["process"] = r.Process
 			}
-			if r.When != nil {
-				if _, e := canonicalObject(r.When); e != nil {
+			if when := r.condition(); when != nil {
+				if _, e := canonicalObject(when); e != nil {
 					return e
 				}
-				role["when_config"] = r.When
+				if r.ReadGroups != nil {
+					role["read_groups"] = r.ReadGroups
+				} else {
+					role["when_config"] = when
+				}
+			}
+			if r.Matrix != nil {
+				role["matrix"] = r.Matrix
+				if q, ok := r.Matrix["quant_role"].(string); ok {
+					qr, found := a.Rule(q)
+					if !found || a.Format(qr.Profile).Reader != "salmon_quant" || a.Format(qr.Profile).Entity != f.Entity {
+						return errors.New("invalid matrix quantification source")
+					}
+				}
+			}
+			if r.Mapping != "" {
+				link, ok := a.Rule(r.Mapping)
+				if !ok || a.Format(link.Profile).Reader != "tx2gene" || !link.fixed() {
+					return errors.New("invalid quantification mapping")
+				}
+				role["tx2gene_role"] = r.Mapping
 			}
 			if r.Witness != "" {
 				witness, ok := a.Rule(r.Witness)
-				if !ok || !witness.fixed() || shared[r.Role][0] == "" || witness.Scope == "run" || r.Scope != "run" || witness.Profile != r.Profile || f.Reader != "tsv" {
+				if !ok || !witness.fixed() || shared[r.Role][0] == "" || witness.Scope == "run" || r.Scope != "run" || (f.Reader != "multiqc" && (witness.Profile != r.Profile || f.Reader != "tsv")) {
 					return errors.New("invalid owner evidence role")
 				}
 				role["owner_evidence_role"] = r.Witness
@@ -405,6 +572,41 @@ func (a *AST) compileDictionary(r *resources) error {
 		if traced {
 			contract["schema_version"] = "1.4"
 		}
+	}
+	if e := a.compileDelivery(contract); e != nil {
+		return e
+	}
+	if a.tables {
+		contract["schema_version"] = "1.5"
+		validation := object{"driver": a.Driver(), "validator_id": "helixweave-tables", "validator_version": "1"}
+		if a.delivery {
+			contract["schema_version"] = "1.6"
+			validation["reference_required"] = d.Reference != nil
+		}
+		if script, ok := a.scripts["qc"]; ok {
+			validation["qc_hook_sha256"] = Digest(script)
+		}
+		contract["validation"] = validation
+	}
+	if a.git.Commit != "" {
+		contract["schema_version"] = "1.7"
+		contract["source"] = object{"commit": a.git.Commit, "entry_sha256": a.git.EntrySHA256}
+	}
+	if processes := d.Engine.Processes; processes != nil {
+		outputs := a.outputProcesses()
+		if !traced || len(outputs) == 0 {
+			return errors.New("process inventory requires Nextflow outputs")
+		}
+		for name, mode := range processes {
+			if (mode == "output") != outputs[name] {
+				return fmt.Errorf("process %s conflicts with output rules", name)
+			}
+			delete(outputs, name)
+		}
+		if len(outputs) != 0 {
+			return errors.New("output process outside process inventory")
+		}
+		contract["schema_version"], contract["processes"] = "1.8", processes
 	}
 	a.resultContract, e = canonical(contract)
 	return e
@@ -467,11 +669,11 @@ func (a *AST) parameters(inputs any, reference map[string]any, engine map[string
 		return nil, errors.New("expected configuration object")
 	}
 	result := a.effective(inputs)
-	if a.decl.Reference != nil {
-		if len(reference) != len(a.decl.Reference.Bind) {
+	if ref := a.decl.Reference; ref != nil {
+		if len(reference) != len(ref.Bind)+len(ref.Flags) {
 			return nil, errors.New("reference slots differ")
 		}
-		for slot, key := range a.decl.Reference.Bind {
+		for slot, key := range ref.Bind {
 			if a.formats[slot].perRow {
 				values, ok := reference[slot].([]string)
 				if !ok || len(values) != len(asArray(obj["samples"])) || slices.ContainsFunc(values, func(v string) bool { return !ReferencePath(v) }) {
@@ -481,6 +683,13 @@ func (a *AST) parameters(inputs any, reference map[string]any, engine map[string
 				return nil, errors.New("missing reference slot")
 			}
 			result[key] = reference[slot]
+		}
+		for field, flag := range ref.Flags {
+			value, err := flag.resolve(reference[field])
+			if err != nil {
+				return nil, err
+			}
+			result[flag.Param] = value
 		}
 	} else if len(reference) > 0 {
 		return nil, errors.New("unexpected reference")

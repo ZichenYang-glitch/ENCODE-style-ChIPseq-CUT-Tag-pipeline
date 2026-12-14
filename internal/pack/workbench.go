@@ -61,9 +61,20 @@ func (r WorkbenchRow) IntakeRow() Row {
 }
 
 func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (object, error) {
+	// Partial drafts may be incomplete, but must never store a reference
+	// flag or its source as an editable override.
+	if len(a.flagKeys) > 0 {
+		for _, values := range []object{config, options} {
+			for key := range values {
+				if a.flagKeys[spelling(key)] {
+					return nil, fs.ErrInvalid
+				}
+			}
+		}
+	}
 	rows := make([]any, 0, len(editing))
 	seen := map[string]bool{}
-	if len(editing) > 2000 {
+	if len(editing) > maxSampleRows {
 		return nil, fs.ErrInvalid
 	}
 	for _, r := range editing {

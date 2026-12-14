@@ -1,0 +1,97 @@
+# Bulk RNA-seq 输入确认与离线结果核验
+
+此 Pack 用 [通用 Pack 契约](../../docs/architecture/workflow-pack-and-hook-v1-spec.md) 编译 nf-core/rnaseq 3.26.0 的输入子集。Tier 1、`standard`、零 Hook。所有读段和参考夹具只含合成的身份标记。没有部署锁、引擎入口文件或可运行的数据，工作流保持 `ready=false`。
+
+## 本地复验
+
+在 Linux 上从仓库根目录运行。完整检查应退出 0，六项均为 `pass`，含 `publication`。只读本地合成记录，无需站点、网络、Nextflow 或 Docker。已有 CLI 时只需最后一条命令，换成本机的可执行文件名即可。
+
+```sh
+work=$(mktemp -d)
+CGO_ENABLED=0 go build -trimpath -o "$work/helixweave" ./cmd/helixweave
+"$work/helixweave" pack conformance packs/bulk-rnaseq --json
+```
+
+以下测试覆盖编译、通过已鉴权 HTTP 路由确认、关闭服务和 SQLite 后再由 CLI 重读和确认、从两份快照回放并逐字节核对 CSV。测试在回环地址启动临时 API，使用真实存储和扫描器。第二项在临时副本中分别移除或篡改结果、任务、样本和预期。
+
+```sh
+CGO_ENABLED=0 go test -count=1 -v -run '^TestBulkRNASeq' ./cmd/helixweave
+CGO_ENABLED=0 go test -count=1 -v -run '^TestNextflowConformance$' ./cmd/helixweave
+```
+
+要单独检查编译产物和不依赖 Go 测试的输入用例，可在副本上运行以下命令。
+
+```sh
+work=$(mktemp -d)
+CGO_ENABLED=0 go build -trimpath -o "$work/helixweave" ./cmd/helixweave
+cp -R packs/bulk-rnaseq "$work/pack"
+"$work/helixweave" pack compile "$work/pack" --json
+"$work/helixweave" pack compile "$work/pack" --write --json
+"$work/helixweave" pack conformance "$work/pack" --inputs-only --json
+cat "$work/pack/fixtures/samples.csv"
+```
+
+预览保持目录不变。`--write` 生成 `pack.lock.json` 和 `workbench.schema.json`，重复写入字节相同。测试分别在无产物和已有产物时破坏固定参数类型、上游枚举、路径格式或词典量名，预览与写入均须失败并保留原目录。
+
+输入报告应有 5 项通过，含编译核锁、七行样本表、默认参数的一对文件及两个预期拒绝用例。对照 [conformance.json](fixtures/conformance.json) 中的 `one-pair`，仅将第二个文件改成第一个或指向缺失文件，分别得到 `mate-reused` 和 `mate-missing`。还可以在上述副本中移走真实存在的文件，复跑应退出 1，两个正例均失败。
+
+```sh
+mv "$work/pack/fixtures/reads/L01/A_R2.fq.gz" "$work/removed.fq.gz"
+"$work/helixweave" pack conformance "$work/pack" --inputs-only --json
+```
+
+## 结果证据从哪里来
+
+[七行用例](fixtures/conformance.json) 通过 `publication` 引用[独立预期](fixtures/publication.json)。采集时先冻结 11 个压缩标记、两个参考文件、Pack 锁和 CSV 的摘要。在空工作目录用 Nextflow 25.10.2 冷跑[测试工作流](../../cmd/helixweave/testdata/bulk-capture.nf)。三个进程名对应当前声明，容器只检查标记、计数和拼表，均使用本地固定摘要镜像并关闭网络。没有运行 nf-core、RSeQC 或 MultiQC。
+
+- [采集回执](fixtures/recording/hwtest-790bba94a4174f73/receipt.json) 的 SHA-256 为 `c418fcb0b77e11960d67e22dcea185c9c2b3c89f1f6c909011a5599a373b9263`。采集器核对同名 history 的会话、[索引](fixtures/recording/hwtest-790bba94a4174f73/index.bin)、任务退出文件、逐容器终态和发布链接目标，独立复制 7 件原件。按完整 128 位任务键关联原件和[脱敏 trace](fixtures/recording/hwtest-790bba94a4174f73/trace.tsv)。工作目录前缀替换为尝试名和会话摘要，进程号去标识，时间以首项提交为起点。
+- 复验会重算输入摘要，覆盖完整行和读端内容、参考清单、锁、用例 ID、计划文件及附加成员。原件按实测字节与 `golden/` 对照。预期可从输入独立算出。令 n 为执行名的序号，三个合成数依次为 10n 加 lane 数、10n 加 0.5、标记文件数。例如 A 为 12、10.5、4。共享表倒序写入，按 token 回查每个样本的独立表。5 个样本共 15 项 QC 均引用 `multiqc_tin`。
+- 在完整副本上移走 `fixtures/publication.json`，再运行完整检查，应退出 1 并报告 `publication=unverified`。仅改预期 QC 值也会退出 1 并指出比对失败。`--inputs-only` 只检查原有 5 项，不读取结果。
+
+## 选择参考与复验
+
+从仓库根目录运行 `CGO_ENABLED=0 go test -count=1 -v -run '^TestBulkRNASeqReferenceSwitch$' ./cmd/helixweave`。同一份草稿先选 `ref3`，再选 `ref2`。每次确认后关闭并重开存储，CLI 重签应与 HTTP 快照摘要相同，CSV 不变。两个计划中的 `gencode` 应分别为 JSON 布尔值 `false`、`true`。第一次的快照仍能还原原值，第二次确认拒用旧计划。
+
+| 合成参考修订 | GTF 成员的 `metadata.annotation_style` | `gencode` | 成员清单 SHA-256 |
+| --- | --- | --- | --- |
+| `ref2`，七行 | `gencode` | `true` | `12eaeba1a39b30ebfd657ef0292799139d0e79d18b6a6cb6382798d271a73608` |
+| `ref3`，单对 | `ensembl` | `false` | `07f54f820a0331f8af042f596f53fd9f52d2022d6c6ea17e85dff724931aa495` |
+
+两版使用同名、相同字节的文件。操作者负责声明注释类型，将元数据连同有序成员规范化后计算闭包摘要，变更时登记新修订。工作台只选择版本。缺失、未知、写错成员、混用两个版本或手填派生值均拒绝。私有快照的参考项保存来源及 `derived_params.gencode`。旧的 `ref1` 无此元数据，需保留原 Pack 和原登记读取历史记录，切换到新 Pack 时重新确认。新采集的输入摘要为 `5c196694d3b7cf313c2fc6af7e1b3b24778ddc2df218e38375f2dcd0cdaed539`。把旧回执与新输入配对会得到 `recorded Nextflow inputs differ`。
+
+## 输入与导出
+
+- 本地扫描按 `reads/L01` 到 `reads/L07` 分开，避免多 lane 的同名文件被猜配。一次应用七条配对提议，再补齐元数据和参数。草稿修订 2 中的 11 个文件各有独立绑定，逐行检查所属样本、文库、lane、布局、参考、方向、读段列、路径、字节数及 SHA-256。
+- [预期 CSV](fixtures/samples.csv) 的列顺序为 `sample,fastq_1,fastq_2,strandedness`。A、A、B、C、D、D、E 按顺序映射到执行名 `s000001` 至 `s000005`，同一样本共享执行名。前 3 行和末行是 PE，中间 3 行是 SE，SE 的第二个文件列留空。A 取 `auto`，其余取 `reverse`。内部列 `library_id`、`lane_id`、`layout`、`reference_id` 不写入 CSV。
+- 同一已保存修订经 HTTP 和 CLI 独立签发，快照 ID 不同，规范载荷摘要相同。新建草稿会有新身份。测试用 S1 的 `Admit` 和 `RenderPlan` 重建导出字节，对照确认响应和预期 CSV，SHA-256 为 `33f5aacf16e0aa5b1f9eca20f9b00afb4d97bb88d5500785fb945001eabc1d4c`。CLI 确认响应只提供摘要。
+- 改样本名、交换跨样本文件、同样本跨 lane 文件或读段列须重新确认配对。同一样本方向冲突、未知参考、参数越界或越权、移走文件或以等长不同内容替换均须拒绝。失败不增签快照，不改变草稿。全程不创建 Run 或 Attempt。
+
+## 冻结契约与字段取舍
+
+[来源与许可记录](../../src/encode_pipeline/contracts/nfcore_rnaseq/provenance.json) 固定上游提交 `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`。以下文件与仓库冻结副本逐字节相同，编译只读取本地 schema。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [参数](upstream/nextflow_schema.json) | 60620 | `8f2f84a25c0aec65a18234cf01acdd74f2385e8dfac8417e4bad23a70bfb4388` |
+| [样本](upstream/assets/schema_input.json) | 3218 | `013b669b1a3d38709f548a2548350ecdabb3f2ba578f2b7de843105e2ce87a7d` |
+| [MIT](upstream/LICENSE) | 1075 | `49147db9f580fc819494d436920fd8db97589e67989d8a82d5d18a4deb8d49f9` |
+
+[声明](workflow.yaml) 从 11 组共 133 个上游参数中选取以下 24 个。其余 109 个不传递，`options` 关闭。样本 schema 的 9 列中保留上述 4 列，未开放 `seq_platform`、`seq_center`、`genome_bam`、`transcriptome_bam` 和 `percent_mapped`。
+
+| 控制方 | 字段与取值 |
+| --- | --- |
+| 表单 | `min_trimmed_reads` 为正整数，默认 10000。 `min_mapped_reads` 为 0 至 100 的数，默认 5。七行用例分别填 1 和 7.5。 |
+| Pack 固定为 true | `igenomes_ignore`、`skip_bbsplit`、`skip_pseudo_alignment`、`skip_stringtie` |
+| Pack 固定为 false | `skip_alignment`、`skip_quantification_merge`、`skip_trimming`、`with_umi`、`remove_ribo_rna`、`bam_csi_index`、`save_reference`、`skip_qc`、`skip_multiqc`、`skip_rseqc` |
+| Pack 固定字符串 | `aligner=star_salmon`、`trimmer=trimgalore`、`rseqc_modules` 为声明中的固定列表，显式加入 `tin` |
+| 参考 | `reference_id` 选择 `rnaseq-reference-v1` 的合成参考，按成员清单绑定 `fasta`、`gtf`，按 `bind_flags` 派生 `gencode` |
+| 引擎 | 夹具指定 `input=plan/samples.csv`、`outdir=results` |
+
+[词典](dictionary.json) 与声明要求 run 级 tx2gene 锚点、逐样本 TIN 归属证据、MultiQC 表及其三项指标。该子集显式启用 TIN 并要求该表。
+
+## 资格边界
+
+- [官方 test 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/test.config) 启用 BBSplit（`skip_bbsplit=false`），另含 `pseudo_aligner`、UMI 模式、附加参考及索引等设置。[固定样本表](https://github.com/nf-core/test-datasets/blob/626c8fab639062eade4b10747e919341cbf9b41a/samplesheet/v3.10/samplesheet_test.csv) 的 7 行、5 个样本只用作结构对照。表内文件引用仍指向可变分支。正式验证需单独的离线测试部署锁，冻结每个 FASTQ 实字节、实际 selector、镜像、参考和有效配置，两臂一致。
+- [冻结生产适配器](../../src/encode_pipeline/adapters/bulk_rnaseq/validation.py) 固定 `skip_bbsplit=True`。[进程审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json) 排除 `BBMAP_BBSPLIT`。沿用 [56 个进程、34 个镜像](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json) 的生产锁处理官方数据只能记作“官方数据上的生产配置”。GSE52778 仍走生产资格。原生 schema 允许未压缩的读段路径，冻结生产入口的 gzip 限制未在这里证明。
+- 合成夹具只验证注释类型的绑定和传递，未验证真实注释内容。编译器允许 `star_salmon/salmon.merged.tx2gene.tsv` 与 `star_salmon/{sample}/quant.sf` 并存。当前 Pack 尚未声明逐样本 quant，完整 quant、矩阵和 QC 契约待后续验证。
+- `publication=pass` 只表示合成结果通过当前声明的离线检查。复验前应从受信交接独立核对回执摘要。未验证生产默认配置、完整结果清单、站点部署、真实执行、恢复、生产发布、科学对照或双后端等价。

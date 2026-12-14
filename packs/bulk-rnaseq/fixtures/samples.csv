@@ -1,0 +1,8 @@
+sample,fastq_1,fastq_2,strandedness
+s000001,reads/L01/A_R1.fq.gz,reads/L01/A_R2.fq.gz,auto
+s000001,reads/L02/A_R1.fq.gz,reads/L02/A_R2.fq.gz,auto
+s000002,reads/L03/B_R1.fq.gz,reads/L03/B_R2.fq.gz,reverse
+s000003,reads/L04/C_R1.fq.gz,,reverse
+s000004,reads/L05/D_R1.fq.gz,,reverse
+s000004,reads/L06/D_R1.fq.gz,,reverse
+s000005,reads/L07/E_R1.fq.gz,reads/L07/E_R2.fq.gz,reverse

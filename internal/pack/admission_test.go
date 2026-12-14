@@ -269,7 +269,7 @@ func TestCompositeClosure(t *testing.T) {
 			add := func(slot, path string) {
 				b := []byte("test")
 				put(t, dir, path, b)
-				ref.Members = append(ref.Members, ReferenceMember{slot, path, 4, Digest(b)})
+				ref.Members = append(ref.Members, ReferenceMember{Slot: slot, Path: path, Size: 4, SHA: Digest(b)})
 			}
 			add("dir", "data/item")
 			add("dir", "data/sub/item")

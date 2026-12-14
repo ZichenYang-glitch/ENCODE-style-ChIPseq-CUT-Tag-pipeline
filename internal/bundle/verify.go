@@ -41,6 +41,7 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 type header struct {
 	Pack struct {
 		Lock string `json:"lock_sha256"`
+		Tier string `json:"qualification_tier"`
 	} `json:"pack"`
 	Kind       string          `json:"kind"`
 	Version    string          `json:"schema_version"`
@@ -49,6 +50,7 @@ type header struct {
 	Generation string          `json:"generation_id"`
 	Documents  map[string]File `json:"documents"`
 	Reference  json.RawMessage `json:"reference"`
+	Handoffs   json.RawMessage `json:"handoffs"`
 }
 type Verification struct {
 	OK         bool              `json:"ok"`
@@ -172,10 +174,19 @@ func walk(root *safefs.Root, dir string, visit func(string) error) error {
 
 // Verify checks a standalone generation directory, including unlisted entries.
 func Verify(root *safefs.Root) Verification { return verify(root, ".", "", "") }
-func verify(root *safefs.Root, dir, run, g string) Verification {
-	return verifyInventory(root, dir, run, g, nil)
+
+// Verifier is wired by the command. The archive reader never runs a Pack
+// or loads a converter from a generation.
+type Verifier struct {
+	Replay func(Track, []byte, bool) (Track, error)
+	Check  func(Verification) error
 }
-func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bool) Verification {
+
+func (v Verifier) Verify(root *safefs.Root) Verification { return v.inventory(root, ".", "", "", nil) }
+func verify(root *safefs.Root, dir, run, g string) Verification {
+	return (Verifier{}).inventory(root, dir, run, g, nil)
+}
+func (v Verifier) inventory(root *safefs.Root, dir, run, g string, pruned map[string]bool) Verification {
 	result := Verification{Issues: []string{}}
 	var h header
 	var m Manifest
@@ -248,8 +259,13 @@ func verifyInventory(root *safefs.Root, dir, run, g string, pruned map[string]bo
 	if err != nil {
 		result.Issues = append(result.Issues, "invalid inventory tree")
 	}
-	if len(result.Issues) == 0 && !verifyResults(root, dir, h, m, result.Documents, pruned) {
+	if len(result.Issues) == 0 && !v.verifyResults(root, dir, h, m, result.Documents, pruned) {
 		result.Issues = append(result.Issues, "invalid result evidence")
+	}
+	if len(result.Issues) == 0 && v.Check != nil {
+		if err := v.Check(result); err != nil {
+			result.Issues = append(result.Issues, err.Error())
+		}
 	}
 	slices.Sort(result.Issues)
 	result.OK = len(result.Issues) == 0
@@ -268,9 +284,10 @@ func missing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 // Dispatch only after the manifest, handoff documents and member bytes agree.
 // A control-verified tombstone can stand in for a pruned file during reindex,
 // never during standalone verification.
-func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, docs map[string][]byte, pruned map[string]bool) bool {
+func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, docs map[string][]byte, pruned map[string]bool) bool {
 	var lock struct {
 		Execution struct {
+			Source  json.RawMessage `json:"source"`
 			Session json.RawMessage `json:"engine_session_sha256"`
 			Cache   struct {
 				Trace json.RawMessage `json:"parent_trace_sha256"`
@@ -278,6 +295,9 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 			} `json:"cache"`
 		} `json:"execution"`
 		Trace      json.RawMessage `json:"trace"`
+		Validator  json.RawMessage `json:"table_validator_sha256"`
+		Delivery   json.RawMessage `json:"delivery_sha256"`
+		QCResult   json.RawMessage `json:"qc_hook_result_sha256"`
 		Pack       json.RawMessage `json:"pack_lock_sha256"`
 		Version    json.RawMessage `json:"schema_version"`
 		Run        string          `json:"run_id"`
@@ -297,7 +317,19 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	if !d.decode(raw) || json.Unmarshal(docs["lock.json"], &lock) != nil {
 		return false
 	}
-	if d.Version != "1.4" && (lock.Trace != nil || lock.Pack != nil || string(lock.Version) == "2" ||
+	if d.Source.present != (lock.Execution.Source != nil) || d.Processes.present != (string(lock.Version) == "6") {
+		return false
+	}
+	if (d.Version == "1.7") != (string(lock.Version) == "5") {
+		return false
+	}
+	if d.delivery() != (lock.Delivery != nil) || (d.Version == "1.6") != (string(lock.Version) == "4") {
+		return false
+	}
+	if d.tables() != (lock.Validator != nil) || !d.tables() && string(lock.Version) == "3" {
+		return false
+	}
+	if !d.traced() && !d.tables() && (lock.Trace != nil || lock.QCResult != nil || lock.Pack != nil || string(lock.Version) == "2" ||
 		lock.Execution.Session != nil || lock.Execution.Cache.Trace != nil || lock.Execution.Cache.Keys != nil) {
 		return false
 	}
@@ -318,7 +350,8 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 		return false
 	}
 	var cat struct {
-		Artifacts []Artifact `json:"artifacts"`
+		Artifacts  []Artifact              `json:"artifacts"`
+		Membership planField[[]Membership] `json:"matrix_membership,omitempty"`
 	}
 	var qc struct {
 		Kind    string        `json:"kind"`
@@ -328,10 +361,10 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	if !decodeDocument(docs["artifacts.json"], &cat) || !decodeDocument(docs["qc.json"], &qc) {
 		return false
 	}
-	if d.Version == "1.4" && !d.verifyTrace(docs["lock.json"], h, plan, cat.Artifacts) {
+	if (d.traced() || d.tables()) && !d.verifyTrace(docs["lock.json"], h, plan, cat.Artifacts, manifest) {
 		return false
 	}
-	if d.named() && !verifyProofs(lock.Evidence, h, plan, cat.Artifacts) {
+	if d.tables() != cat.Membership.present {
 		return false
 	}
 	omitted := map[string]bool{}
@@ -342,6 +375,9 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 		}
 		originals[a.Path] = true
 		omitted[a.ID] = pruned[a.Path]
+		if omitted[a.ID] && d.delivery() && !d.prunable(a.Role) {
+			return false
+		}
 	}
 	for name := range files {
 		if _, doc := docs[name]; !doc && !originals[name] && !strings.HasPrefix(name, "tracks/") {
@@ -351,13 +387,32 @@ func verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, d
 	qc.Metrics = slices.DeleteFunc(qc.Metrics, func(m Measurement) bool {
 		return len(m.Sources) == 1 && omitted[m.Sources[0]]
 	})
-	measured, err := d.measure(root, dir, cat.Artifacts, plan, omitted)
-	if err != nil || qc.Kind != "QC" || qc.Version != "1.0" || len(qc.Metrics) != len(measured) {
+	analysis, err := d.inspect(root, dir, cat.Artifacts, plan, omitted)
+	if err != nil || !reflect.DeepEqual(analysis.Membership, cat.Membership.value) || d.named() && !analysis.verifyProofs(lock.Evidence, h, plan, cat.Artifacts) {
 		return false
 	}
-	for i, m := range qc.Metrics {
-		if m.Status == "measured" && slices.Contains([]string{"pass", "warning", "fail"}, m.Flag) {
-			measured[i].Flag = m.Flag
+	if d.delivery() {
+		for _, name := range []string{"artifacts.json", "samples.json", "qc.json", "bundle.json"} {
+			if len(docs[name]) > 16<<20 {
+				return false
+			}
+		}
+		expected, _ := json.Marshal(analysis.Handoffs)
+		if !bytes.Equal(expected, h.Handoffs) || !plan.selection.matchesReference(h.Reference) || !v.tracks(root, dir, h.Generation, manifest, analysis.Tracks, omitted) {
+			return false
+		}
+	}
+	measured := analysis.Metrics
+	if qc.Kind != "QC" || qc.Version != "1.0" || len(qc.Metrics) != len(measured) {
+		return false
+	}
+	// Only a qualified QC Hook can replace an unclassified observation.
+	// For 1.5 verifyTrace has checked its declaration and the entire result.
+	if h.Pack.Tier == "qualified" && (!d.tables() || d.Validation.value.QCHook.present) {
+		for i, m := range qc.Metrics {
+			if m.Status == "measured" && slices.Contains([]string{"pass", "warning", "fail"}, m.Flag) {
+				qc.Metrics[i].Flag = "unclassified"
+			}
 		}
 	}
 	return reflect.DeepEqual(measured, qc.Metrics)

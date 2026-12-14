@@ -1,5 +1,5 @@
-import { parseAllDocuments, stringify } from 'yaml';
-import { compareJsonKeys, isJsonObject } from './jsonSafety';
+import { LineCounter, parseAllDocuments, stringify, visit } from 'yaml';
+import { compareJsonKeys, isExactJsonNumber, isJsonObject } from './jsonSafety';
 import type { JsonObject } from './types';
 
 const MAX_YAML_ALIASES = 100;
@@ -14,14 +14,14 @@ export interface YamlIssue {
 
 export type ConfigYamlResult = { ok: true; value: JsonObject } | { ok: false; issue: YamlIssue };
 
-function issue(line: number | null = null, column: number | null = null): ConfigYamlResult {
+function issue(line: number | null = null, column: number | null = null, message?: string): ConfigYamlResult {
   return {
     ok: false,
     issue: {
       code: 'CONFIG_YAML_INVALID',
-      message: line === null
+      message: message ?? (line === null
         ? 'Config YAML must contain one JSON-compatible object.'
-        : `Config YAML is invalid near line ${line}, column ${column ?? 1}.`,
+        : `Config YAML is invalid near line ${line}, column ${column ?? 1}.`),
       line,
       column,
     },
@@ -30,14 +30,8 @@ function issue(line: number | null = null, column: number | null = null): Config
 
 function yamlValueToJson(value: unknown, seen: Set<object> = new Set()): unknown | typeof INVALID_YAML_VALUE {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'bigint') {
-    if (value < BigInt(Number.MIN_SAFE_INTEGER) || value > BigInt(Number.MAX_SAFE_INTEGER)) return INVALID_YAML_VALUE;
-    return Number(value);
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) return INVALID_YAML_VALUE;
-    return value;
-  }
+  if (typeof value === 'bigint') return Number(value);
+  if (typeof value === 'number') return value;
   if (typeof value !== 'object' || seen.has(value)) return INVALID_YAML_VALUE;
   seen.add(value);
   if (Array.isArray(value)) {
@@ -76,7 +70,9 @@ function yamlValueToJson(value: unknown, seen: Set<object> = new Set()): unknown
 
 export function parseConfigYaml(text: string): ConfigYamlResult {
   try {
+    const lineCounter = new LineCounter();
     const documents = parseAllDocuments(text, {
+      lineCounter,
       schema: 'core',
       strict: true,
       uniqueKeys: true,
@@ -89,6 +85,23 @@ export function parseConfigYaml(text: string): ConfigYamlResult {
     if (problem) {
       const position = problem.linePos?.[0];
       return issue(position?.line ?? null, position?.col ?? null);
+    }
+    // toJS drops the original spelling of floats, including underflow to zero.
+    // Integers stay exact as bigint until this range check.
+    let unsafeOffset: number | undefined;
+    visit(document, {
+      Scalar(_key, node) {
+        const { value } = node;
+        if ((typeof value === 'number' && !isExactJsonNumber(node.source ?? '', value)) ||
+            (typeof value === 'bigint' && (value < Number.MIN_SAFE_INTEGER || value > Number.MAX_SAFE_INTEGER))) {
+          unsafeOffset = node.range?.[0] ?? 0;
+          return visit.BREAK;
+        }
+      },
+    });
+    if (unsafeOffset !== undefined) {
+      const { line, col } = lineCounter.linePos(unsafeOffset);
+      return issue(line, col, `The number at line ${line}, column ${col} cannot be saved safely. Check its range and precision.`);
     }
     const yamlValue: unknown = document.toJS({ mapAsMap: true, maxAliasCount: MAX_YAML_ALIASES });
     const value = yamlValueToJson(yamlValue);

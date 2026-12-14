@@ -3,6 +3,7 @@ package pack
 import (
 	"maps"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -17,32 +18,59 @@ func (r ArtifactRule) fixed() bool {
 	return r.Cardinality == "one" && r.When == nil && !strings.Contains(r.Glob, "*")
 }
 
+// A grouped summary is always a fixed file. Only its row set is conditional.
+func (r ArtifactRule) condition() object {
+	if r.ReadGroups != nil {
+		return r.ReadGroups.When
+	}
+	return r.When
+}
+
 var ownerPattern = strings.NewReplacer("{sample}", "s*", "{experiment}", "*")
 
-// Require a proof of exclusion. Replace owner placeholders by wildcards,
-// then look for incompatible path components. A file cannot also be a
-// directory, so exhaustion of just the shorter path does not prove safety.
+// A fixed prefix pins the only possible sample token in a literal component.
+// Re-expand it to check the exact spelling and any repeated placeholders.
+func matchesLiteral(pattern, name string) bool {
+	if prefix, _, ok := strings.Cut(pattern, "{sample}"); ok && !strings.Contains(prefix, "*") {
+		start := len(prefix) + 1 // skip the token's leading s
+		if len(name) < start+sampleDigits {
+			return false
+		}
+		n, err := strconv.Atoi(name[start : start+sampleDigits])
+		if err != nil || n < 1 || n > maxSampleRows {
+			return false
+		}
+		pattern = strings.ReplaceAll(pattern, "{sample}", sampleToken(n))
+	}
+	match, _ := path.Match(ownerPattern.Replace(pattern), name)
+	return match
+}
+
+// Require a proof of exclusion. A file cannot also be a directory, so
+// exhaustion of just the shorter path does not prove safety.
 func disjoint(a, b ArtifactRule) bool {
 	for key, x := range a.When {
 		if y, ok := b.When[key]; ok && !EqualJSON(x, y) {
 			return true
 		}
 	}
-	parts := func(r ArtifactRule) []string {
-		return strings.Split(ownerPattern.Replace(r.Glob), "/")
-	}
-	left, right := parts(a), parts(b)
+	left, right := strings.Split(a.Glob, "/"), strings.Split(b.Glob, "/")
 	for i := range min(len(left), len(right)) {
 		x, y := left[i], right[i]
-		if !strings.Contains(y, "*") {
+		if x == y {
+			continue
+		}
+		if !strings.ContainsAny(y, "*{") {
 			x, y = y, x
 		}
-		if !strings.Contains(x, "*") {
-			if match, _ := path.Match(y, x); !match {
+		if !strings.ContainsAny(x, "*{") {
+			if !matchesLiteral(y, x) {
 				return true
 			}
 			continue
 		}
+		// Two dynamic components may still have incompatible ends.
+		x, y = ownerPattern.Replace(x), ownerPattern.Replace(y)
 		px, _, _ := strings.Cut(x, "*")
 		py, _, _ := strings.Cut(y, "*")
 		sx, sy := x[strings.LastIndex(x, "*")+1:], y[strings.LastIndex(y, "*")+1:]
@@ -51,4 +79,14 @@ func disjoint(a, b ArtifactRule) bool {
 		}
 	}
 	return false
+}
+
+func (r ArtifactRule) thresholds() []string {
+	var keys []string
+	for _, stage := range []string{"trim", "mapping"} {
+		if f, ok := r.Matrix[stage].(object); ok {
+			keys = append(keys, f["threshold"].(string))
+		}
+	}
+	return keys
 }

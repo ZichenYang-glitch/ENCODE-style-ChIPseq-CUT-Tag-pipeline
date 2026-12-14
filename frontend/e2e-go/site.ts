@@ -39,6 +39,7 @@ async function browserPack(root: string, binary: string) {
 // every application request to the Go server and authenticates there.
 function suggestionSlot() {
   const calls: { cookie: boolean; authorization: boolean }[] = [];
+  const proposal: { commands?: object[]; proposal_id?: string; agent_id?: string } = {};
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== 'POST' || req.url !== '/suggest') { res.writeHead(404).end(); return; }
@@ -48,9 +49,9 @@ function suggestionSlot() {
       const input = JSON.parse(Buffer.concat(chunks).toString());
       const draft = JSON.parse(input.context.find((c: { description: string }) => c.description === 'draft').value);
       const patch = {
-        schema_version: 'intake-patch-v1', proposal_id: randomUUID(), agent_id: 'count-assistant',
+        schema_version: 'intake-patch-v1', proposal_id: proposal.proposal_id ?? randomUUID(), agent_id: proposal.agent_id ?? 'count-assistant',
         draft_id: draft.draft_id, base_revision: draft.revision, contract_sha256: draft.contract_sha256,
-        commands: draft.selected_row_ids.slice(0, 2).map((id: string, index: number) =>
+        commands: proposal.commands ?? draft.selected_row_ids.slice(0, 2).map((id: string, index: number) =>
           ({ type: 'set_cell', row_id: id, column: 'sample', value: 'Revised' + index })),
       };
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -62,12 +63,13 @@ function suggestionSlot() {
       res.end();
     } catch { res.writeHead(400).end(); }
   });
-  return { server, calls };
+  return { server, calls, proposal };
 }
 
 export interface Site {
   binary: string; origin: string; workflow: string; password: string; bundleRoot: string; token: string;
   calls: ReturnType<typeof suggestionSlot>['calls'];
+  proposal: ReturnType<typeof suggestionSlot>['proposal'];
 }
 
 export const test = base.extend<{ site: Site }>({
@@ -125,7 +127,7 @@ export const test = base.extend<{ site: Site }>({
           return (await fetch(origin + '/api/v1/auth/session').catch(() => null))?.status;
         }).toBe(200);
         await use({ binary, origin, workflow: image ? 'sample-count' : 'browser-count', password,
-          bundleRoot: volumes.bundle_root, token, calls: slot.calls });
+          bundleRoot: volumes.bundle_root, token, calls: slot.calls, proposal: slot.proposal });
       } finally {
         child.kill('SIGTERM');
         const force = setTimeout(() => child.kill('SIGKILL'), 5000);
@@ -138,6 +140,7 @@ export const test = base.extend<{ site: Site }>({
   },
   page: async ({ page, site }, use) => {
     const errors: string[] = [];
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
     page.on('pageerror', e => errors.push(e.message));
     await page.exposeFunction('reportCSP', (directive: string) => errors.push(directive));
     await page.addInitScript(() => document.addEventListener('securitypolicyviolation', event => {

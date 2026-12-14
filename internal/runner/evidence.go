@@ -26,14 +26,17 @@ func (d *Local) OutputNames(i LaunchIntent) ([]string, error) {
 	if err != nil || !receipt.Drained || receipt.Exit == nil || *receipt.Exit != 0 {
 		return nil, ErrUnknown
 	}
-	base := "runs/" + i.Run + "/cache/launch/" + i.Attempt + "/results/"
+	return outputNames(d.Work, "runs/"+i.Run+"/cache/launch/"+i.Attempt+"/results/")
+}
+
+func outputNames(root *safefs.Root, base string) ([]string, error) {
 	var names []string
 	dirs := []string{""}
 	budget := 4096 * 32
 	for len(dirs) > 0 {
 		prefix := dirs[len(dirs)-1]
 		dirs = dirs[:len(dirs)-1]
-		f, err := d.Work.Directory(strings.TrimSuffix(base+prefix, "/"))
+		f, err := root.Directory(strings.TrimSuffix(base+prefix, "/"))
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +88,7 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 	var trace map[string]TraceOutput
 	if i.Engine == "nextflow" {
 		report, err := d.report(i.Run, i.Attempt, false)
-		if err != nil || report.Intent != i || report.Receipt != call.Receipt {
+		if err != nil || report.Intent != i || report.Receipt != call.Receipt || report.Source != a.GitSource() {
 			return call, ErrUnknown
 		}
 		trace = report.Sources()

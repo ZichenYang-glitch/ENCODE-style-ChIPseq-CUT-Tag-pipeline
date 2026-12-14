@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,10 +32,27 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('virtual sample sheet', () => {
   it('virtualizes 96 rows and retains leading zeros and explicit empty R2', () => {
     const { container } = render(<SampleTable rows={rows} columns={columns} onEdit={vi.fn()} onAdd={vi.fn()} onRemove={vi.fn()} onFillDown={vi.fn()} />);
-    expect(screen.getByText('Sample Sheet · 96 rows')).toBeInTheDocument();
+    expect(screen.getByText('96 distinct samples · 96 records')).toBeInTheDocument();
     expect(container.querySelectorAll('tbody tr').length).toBeLessThan(96);
     expect(screen.getByLabelText('Sample 001 Sample')).toHaveValue('001');
     expect(screen.getByLabelText('Sample 001 R2')).toHaveAttribute('placeholder', '<"">');
+  });
+
+  it('keeps a sorted identity mounted while typing a value that moves it beyond the visible window', async () => {
+    function Harness() {
+      const [value, setValue] = useState(rows);
+      return <SampleTable rows={value} columns={columns} onEdit={(edit) => setValue((previous) =>
+        previous.map((row) => row.row_id === edit.row_id ? { ...row, cells: { ...row.cells, sample: edit.value } } : row)
+      )} onAdd={vi.fn()} onRemove={vi.fn()} onFillDown={vi.fn()} />;
+    }
+    const user = userEvent.setup();
+    render(<Harness />);
+    const first = screen.getByLabelText('Sample 001 Sample');
+    await user.clear(first);
+    await user.type(first, 'Z-last');
+    expect(first).toHaveFocus();
+    expect(first).toHaveValue('Z-last');
+    expect(first).toHaveAttribute('data-cell', 'row-40:sample');
   });
 
   it('edits the stable row_id after sorting, not the visible array position', async () => {
@@ -52,7 +69,7 @@ describe('virtual sample sheet', () => {
     const { rerender } = render(<SampleTable rows={rows} columns={columns} onEdit={vi.fn()} onAdd={vi.fn()} onRemove={vi.fn()} onFillDown={vi.fn()} />);
     const sampleCell = screen.getByLabelText('Sample S0 Sample') as HTMLInputElement;
     const r2Cell = screen.getByLabelText('Sample S0 R2') as HTMLInputElement;
-    sampleCell.focus();
+    act(() => sampleCell.focus());
     sampleCell.setSelectionRange(1, 1);
     fireEvent.keyDown(sampleCell, { key: 'ArrowRight' });
     expect(sampleCell).toHaveFocus();

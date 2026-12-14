@@ -70,11 +70,17 @@ outputs:
 		}
 		decl += fmt.Sprintf("    - {role: lanes.s000002.%s, glob: 'required-*.bin', scope: run, cardinality: one, format_profile: opaque}\n", pack.Digest([]byte(lane))[:16])
 	}
-	standard := mode == "declarative" || mode == "missing-one-anchor" || mode == "wrong-branch" || mode == "site-names" || strings.HasPrefix(mode, "mutate-")
+	standard := strings.HasSuffix(mode, "-reference") || mode == "declarative" || mode == "missing-one-anchor" || mode == "wrong-branch" || mode == "site-names" || strings.HasPrefix(mode, "mutate-")
 	if standard {
 		decl += `    - {role: selected, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: true, unit: fragments}}
     - {role: alternate, glob: route.bin, scope: run, cardinality: one, format_profile: opaque, when_config: {enabled: false}}
     - {role: disabled, glob: other.bin, scope: run, cardinality: optional, format_profile: opaque, when_config: {enabled: false}}
+`
+	}
+	if strings.HasSuffix(mode, "-reference") {
+		decl += `handoffs:
+  - {profile: results, required: true, include_roles: [item, counts, selected, alternate, experiment]}
+  - {profile: lanes, required: false, include_roles: [lanes]}
 `
 	}
 	decl += `qc:
@@ -218,6 +224,11 @@ response = dict(` + after
 			{"path": nativeLayout.Parameters, "sha256": pack.Digest([]byte(planParams))}, {"path": nativeLayout.SampleSheet, "sha256": pack.Digest([]byte(planCSV))}},
 			"expected_outputs": []string{}, "members": []record{member}}
 	}
+	if mode == "one-reference" {
+		c["references"] = c["references"].([]*pack.Reference)[1:]
+		c["inputs"].(record)["samples"].([]record)[1]["reference_id"] = "v2"
+		engine = strings.Replace(engine, "v1.fa", "v2.fa", 1)
+	}
 	decl = strings.Replace(decl, pack.Digest([]byte(readFixture(t, dir, "upstream/count.py"))), pack.Digest([]byte(engine)), 1)
 	writeFixture(t, dir, "upstream/count.py", engine)
 	writeFixture(t, dir, "workflow.yaml", decl)
@@ -228,13 +239,14 @@ response = dict(` + after
 
 func TestNativePlanDelivery(t *testing.T) {
 	bin := buildService(t)
-	for _, mode := range []string{"declarative", "qualified", "extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch",
+	for _, mode := range []string{"declarative", "one-reference", "multi-reference", "qualified", "extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch",
 		"missing-one-anchor", "missing-one-hook",
 		"site-names", "mutate-add", "mutate-write", "mutate-remove", "mutate-replace",
 		"nondeterministic", "unstable-route", "extra-plan", "swapped", "read-drift", "locked-drift", "exposed-drift", "reserved", "argv", "route", "claim"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, c := planFixture(t, mode)
-			pass := mode == "declarative" || mode == "qualified" || mode == "site-names"
+			delivery := strings.HasSuffix(mode, "-reference")
+			pass := delivery || mode == "declarative" || mode == "qualified" || mode == "site-names"
 			engineFail := strings.HasPrefix(mode, "mutate-")
 			verifyFail := slices.Contains([]string{"extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch"}, mode)
 			out, e := exec.CommandContext(t.Context(), bin, "pack", "conformance", dir, "--json").CombinedOutput()
@@ -259,6 +271,9 @@ func TestNativePlanDelivery(t *testing.T) {
 			reads := t.TempDir()
 			inputFiles(t, reads)
 			s := startService(t, t.Context(), bin, dir, want, func(d *deployment) {
+				if delivery {
+					tableSite(t, bin)(d)
+				}
 				d.PlanFiles = nativeLayout
 				d.EngineParams = c["engine_params"].(record)
 				d.ScanRoots["intake"] = reads
@@ -280,6 +295,9 @@ func TestNativePlanDelivery(t *testing.T) {
 			for i, v := range rows {
 				cells := v.(record)["cells"].(record)
 				cells["reference_id"], cells["experiment_id"] = []string{"v2", "v1"}[i], []string{"E", ""}[i]
+				if mode == "one-reference" {
+					cells["reference_id"] = "v2"
+				}
 				samples = append(samples, maps.Clone(cells))
 			}
 			put = editing(d)
@@ -327,7 +345,11 @@ func TestNativePlanDelivery(t *testing.T) {
 			var p lifecycle.Plan
 			raw := readFixture(t, dirDB, "plan.json")
 			requireOK(t, json.Unmarshal([]byte(raw), &p))
-			if pack.Digest([]byte(raw)) != readFixture(t, dirDB, "plan.sha256") || len(p.Inputs) != 2 || string(p.Inputs["options.json"]) != planParams || string(p.Inputs["lanes.csv"]) != planCSV || !slices.Equal(p.Argv, []string{"python3", "upstream/count.py"}) || len(p.Anchors) != 0 {
+			expected := planParams
+			if mode == "one-reference" {
+				expected = strings.Replace(expected, "v1.fa", "v2.fa", 1)
+			}
+			if pack.Digest([]byte(raw)) != readFixture(t, dirDB, "plan.sha256") || len(p.Inputs) != 2 || string(p.Inputs["options.json"]) != expected || string(p.Inputs["lanes.csv"]) != planCSV || !slices.Equal(p.Argv, []string{"python3", "upstream/count.py"}) || len(p.Anchors) != 0 {
 				t.Fatal("wrong native plan", raw)
 			}
 			if !pass {
@@ -366,7 +388,24 @@ func TestNativePlanDelivery(t *testing.T) {
 			var handoff record
 			requireOK(t, json.Unmarshal([]byte(readFixture(t, src, "bundle.json")), &handoff))
 			lock := readFixture(t, src, "lock.json")
-			if handoff["reference"] != nil || !strings.Contains(lock, `"frozen_plan"`) || strings.Contains(lock, "v1.fa") || strings.Contains(lock, "S_R1.fq") || !bytes.Equal(p.Samples, []byte(readFixture(t, src, "samples.json"))) {
+			if delivery {
+				inspection := offlineDelivery(t, bin, src, "inspect", true)
+				h := inspection["bundle"].(record)["handoffs"].([]any)
+				if h[0].(record)["status"] != "ready" || !pack.EqualJSON(h[0].(record)["member_artifact_ids"], []any{"counts", "experiment.E", "item.s000001", "item.s000002", "selected"}) ||
+					!pack.EqualJSON(h[1].(record)["reason_codes"], []any{"MISSING_OWNER.lanes.s000001"}) {
+					t.Fatal(h)
+				}
+				switch mode {
+				case "one-reference":
+					r := c["references"].([]*pack.Reference)[0]
+					if !pack.EqualJSON(handoff["reference"], record{"name": r.Name, "version": "v2", "assembly": r.Assembly, "closure_sha256": r.ClosureSHA256, "source_artifact_id": nil}) {
+						t.Fatal(handoff["reference"])
+					}
+				case "multi-reference":
+					checkPinnedMetadata(t, s, id, gen, src)
+				}
+			}
+			if mode != "one-reference" && handoff["reference"] != nil || !strings.Contains(lock, `"frozen_plan"`) || strings.Contains(lock, "v1.fa") || strings.Contains(lock, "S_R1.fq") || !bytes.Equal(p.Samples, []byte(readFixture(t, src, "samples.json"))) {
 				t.Fatal("public reference binding", lock)
 			}
 			for _, r := range c["references"].([]*pack.Reference) {
@@ -385,6 +424,38 @@ func TestNativePlanDelivery(t *testing.T) {
 	}
 }
 
+func checkPinnedMetadata(t *testing.T, s serviceTest, id, gen, src string) {
+	t.Helper()
+	check := func(status int) {
+		t.Helper()
+		base := "runs/" + id + "/"
+		h := s.request("GET", base+"generations/"+gen+"/handoff", nil, false, status)
+		q := s.request("GET", base+"qc-metrics?generation_id="+gen, nil, false, status)
+		if status == 200 && (h["handoffs"].([]any)[0].(record)["status"] != "ready" || q["ready_handoff"] != true) {
+			t.Fatal(h, q)
+		}
+	}
+	check(200)
+	for _, name := range []string{"samples.json", "qc.json", "result-contract.json", "lock.json"} {
+		original, held := filepath.Join(src, name), filepath.Join(t.TempDir(), name)
+		requireOK(t, os.Rename(original, held))
+		check(500)
+		requireOK(t, os.Rename(held, original))
+		check(200)
+	}
+	samples := readFixture(t, src, "samples.json")
+	swapped := strings.Replace(samples, `"reference_id":"v2"`, `"reference_id":"v1"`, 1)
+	if swapped == samples {
+		t.Fatal("missing reference control")
+	}
+	writeFixture(t, src, "samples.json", swapped)
+	check(500)
+	s.restart()
+	check(500)
+	writeFixture(t, src, "samples.json", samples)
+	check(200)
+}
+
 func checkSelectionCopies(t *testing.T, bin, src, mode string) {
 	t.Helper()
 	edits := [][3]string{
@@ -395,6 +466,13 @@ func checkSelectionCopies(t *testing.T, bin, src, mode string) {
 		{"lock.json", `"cache":{`, `"cache":{"reused_task_sha256":[],`},
 		{"lock.json", `"execution":{`, `"trace":null,"execution":{`},
 		{"artifacts.json", `"id":"S1"`, `"id":"S"`},
+	}
+	if strings.HasSuffix(mode, "-reference") {
+		// Version 4 already includes trace, cache and session fields. Change
+		// the admitted selection rather than injecting duplicate keys.
+		edits = append(edits[:3], edits[6],
+			[3]string{"samples.json", "ref-v2", "foreign"},
+			[3]string{"samples.json", "synthetic", "other"})
 	}
 	if mode != "qualified" {
 		edits = append(edits, [3]string{"samples.json", `"enabled":true`, `"enabled":false`})

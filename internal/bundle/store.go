@@ -13,11 +13,14 @@ import (
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 // Store binds one run on the controlled database and scientific volumes.
 // Locks and tombstones outlive all scientific generations.
 type Store struct {
+	Verifier           Verifier
+	Verified           *VerifiedFiles
 	db, volume         *safefs.Root
 	run, base, control string
 }
@@ -26,7 +29,7 @@ func New(db, volume *safefs.Root, run string) (*Store, error) {
 	if !identifier.MatchString(run) || db == nil || volume == nil || db.Role() != safefs.Database || volume.Role() != safefs.Bundle || db.Overlaps(volume) {
 		return nil, fs.ErrInvalid
 	}
-	s := &Store{db, volume, run, "runs/" + run, "locks/" + run}
+	s := &Store{db: db, volume: volume, run: run, base: "runs/" + run, control: "locks/" + run}
 	if err := db.EnsureDir(s.control); err != nil {
 		return nil, err
 	}
@@ -299,7 +302,7 @@ func (s *Store) pinLocked(g string) (*Pin, error) {
 	return &Pin{pin, s, g}, nil
 }
 
-// Reader owns an independent pin until its file closes.
+// Reader retains the generation lock even if the caller closes its Pin.
 type Reader struct {
 	*os.File
 	pin *Pin
@@ -307,29 +310,15 @@ type Reader struct {
 
 func (r *Reader) Close() error { return errors.Join(r.File.Close(), r.pin.Close()) }
 func (p *Pin) Open(name string) (*Reader, error) {
-	if _, err := p.guard.Stat(); err != nil {
-		return nil, err
-	}
-	pin, err := p.store.Pin(p.generation)
-	if err != nil {
-		return nil, err
-	}
-	file, err := pin.openFile(name)
-	if err != nil {
-		_ = pin.Close()
-		return nil, err
-	}
-	return &Reader{file, pin}, nil
-}
-func (p *Pin) openFile(name string) (*os.File, error) {
 	if !validPath(name) {
 		return nil, fs.ErrInvalid
 	}
+	if _, err := p.guard.Stat(); err != nil {
+		return nil, err
+	}
 	s := p.store
-	// Independent reader lock from Pin() must stay held until the FD is closed.
-	dir := s.base + "/generations/" + p.generation
 	var m Manifest
-	if err := metadata(s.volume, dir+"/manifest.json", &m); err != nil {
+	if err := metadata(s.volume, s.base+"/generations/"+p.generation+"/manifest.json", &m); err != nil {
 		return nil, err
 	}
 	if _, ok := m.Files[name]; !ok {
@@ -338,7 +327,32 @@ func (p *Pin) openFile(name string) (*os.File, error) {
 	if err := s.pruned(p.generation, name); err != nil {
 		return nil, err
 	}
-	return s.volume.Read(dir + "/" + name)
+	return p.openRetained(name)
+}
+
+// The caller has checked membership and prune evidence under p. A duplicate
+// shares the existing flock without re-entering publish.lock or taking a new pin.
+func (p *Pin) openRetained(name string) (*Reader, error) {
+	conn, err := p.guard.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var fd int
+	if e := conn.Control(func(src uintptr) {
+		fd, err = unix.FcntlInt(src, unix.F_DUPFD_CLOEXEC, 0)
+	}); e != nil {
+		return nil, e
+	}
+	if err != nil {
+		return nil, err
+	}
+	pin := &Pin{os.NewFile(uintptr(fd), p.guard.Name()), p.store, p.generation}
+	file, err := p.store.volume.Read(p.store.base + "/generations/" + p.generation + "/" + name)
+	if err != nil {
+		_ = pin.Close()
+		return nil, err
+	}
+	return &Reader{file, pin}, nil
 }
 
 func removeTree(root *safefs.Root, name string) error {

@@ -22,6 +22,26 @@ describe('config YAML', () => {
     });
   });
 
+  it('keeps equivalent decimals numeric and leaves quoted scalars and safe aliases alone', () => {
+    const text = [
+      'a: [+01.2500E-02, .125, 5e-324, -5e-324, 0e-400, 0.0, 1., 0x10]',
+      'b: &value 0.10000000000000000',
+      'c: [*value, "1.00000000000000001", "1e-400"]',
+    ].join('\n');
+    expect(parseConfigYaml(text)).toEqual({ ok: true, value: {
+      a: [0.0125, 0.125, 5e-324, -5e-324, 0, 0, 1, 16],
+      b: 0.1, c: [0.1, '1.00000000000000001', '1e-400'],
+    } });
+  });
+
+  it.each([
+    '1.00000000000000001', '0.10000000000000001', '-1.00000000000000001', '1e-400',
+    '4.99e-324', '1e400', '9007199254740992.0', '-9007199254740993e0', '1e-999999999999',
+  ])('rejects a lossy scalar %s before expanding aliases', (literal) => {
+    expect(parseConfigYaml(`nested:\n  x: [&n ${literal}, *n]`))
+      .toMatchObject({ ok: false, issue: { code: 'CONFIG_YAML_INVALID', line: 2, column: 10 } });
+  });
+
   it('stringifies keys in locale-independent UTF-16 code-unit order', () => {
     const text = stringifyConfigYaml({ z: 1, 'é': 2, a: 3, _: 4, A: 5 });
     expect(

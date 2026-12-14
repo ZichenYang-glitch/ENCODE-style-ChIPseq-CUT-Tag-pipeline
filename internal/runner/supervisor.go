@@ -21,6 +21,8 @@ import (
 )
 
 type invocation struct {
+	Source      pack.GitSource `json:",omitzero"`
+	Entry       string
 	Handle      Handle
 	Config      proctree.Config
 	Runtime     string
@@ -148,7 +150,11 @@ func Supervise() int {
 		}
 	}
 	var report proctree.IsolationReport
-	if job.PlanDir != "" {
+	// Revalidate after staging and the controller-to-supervisor handoff.
+	if job.Source != (pack.GitSource{}) && job.Source.Check(job.Entry) != nil {
+		report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
+	}
+	if report.State == "" && job.PlanDir != "" {
 		runtime.LockOSThread()
 		if err := job.protectPlan(); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "protect plan:", err)
@@ -161,7 +167,7 @@ func Supervise() int {
 	}
 	flushed := errors.Join(os.Stdout.Sync(), os.Stderr.Sync()) == nil
 	drained := report.State == "drained" && !report.Residual
-	r := Reconciliation{Scope: job.Handle.Scope, ObservedAt: time.Now().UTC(), Observation: Observation{Status: "unknown", Isolation: report.Level}, InventoryComplete: drained, Drained: drained}
+	r := Reconciliation{Source: job.Source, Scope: job.Handle.Scope, ObservedAt: time.Now().UTC(), Observation: Observation{Status: "unknown", Isolation: report.Level}, InventoryComplete: drained, Drained: drained}
 	if drained && flushed && report.ExitCode >= 0 {
 		r.Status = "exited"
 		r.Exit = &report.ExitCode

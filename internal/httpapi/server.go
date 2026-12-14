@@ -39,24 +39,24 @@ type Store interface {
 	Page(context.Context, run.Principal, string, string, int64, int) (map[string]any, error)
 	Attempt(context.Context, run.Principal, string, string) (run.Attempt, error)
 	PinGeneration(context.Context, run.Principal, run.Pin) error
+	Pruned(context.Context, run.Principal, string, string, string, ...run.Artifact) (map[string]string, error)
 	ReaderHolder() string
 	ReleasePin(context.Context, string, string) error
 }
 type Config struct {
 	Environment Environment
 	pack.InputSources
-	Executor *run.Executor
-	Cleanup  func(context.Context, *run.Principal, run.Cleanup) error
-	Origin   string
-	Static   fs.FS
-	Store    Store
-	Workflow *pack.AST
-	Hooks    hook.Site
-	Runs     run.Service
-	Bundle   func(string) (*bundle.Store, error)
-	Manifest func(string, string) (bundle.Manifest, string, error)
-	Tracks   func(string) (*track.Server, error)
-	Slot     *Relay
+	Executor   *run.Executor
+	Cleanup    func(context.Context, *run.Principal, run.Cleanup) error
+	Origin     string
+	Static     fs.FS
+	Store      Store
+	Workflow   *pack.AST
+	Hooks      hook.Site
+	Runs       run.Service
+	Bundle     func(string) (*bundle.Store, error)
+	TrackCache *track.Cache
+	Slot       *Relay
 }
 type object = map[string]any
 type problem struct {

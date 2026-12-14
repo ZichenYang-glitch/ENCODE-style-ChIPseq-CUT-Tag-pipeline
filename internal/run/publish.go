@@ -36,6 +36,7 @@ type Volume interface {
 type Disk struct {
 	Control, Work, Results Volume
 	Verify                 func(Volume, string) error
+	PrepareTracks          func(context.Context, string, []bundle.TrackInput, func(string) (*os.File, error)) (json.RawMessage, map[string]bundle.Source, error)
 }
 type Publication struct {
 	Run, Attempt, Previous, ID, Digest string
@@ -199,7 +200,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	if e = read("result-contract.json", &contract); e != nil {
 		return g, e
 	}
-	if contract.Version == "1.1" || contract.Version == "1.2" || contract.Version == "1.3" || contract.Version == "1.4" {
+	if slices.Contains([]string{"1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"}, contract.Version) {
 		var qc struct{ Metrics []bundle.Measurement }
 		if e = read("qc.json", &qc); e != nil {
 			return g, e
@@ -207,14 +208,14 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 		seen := map[string]bool{}
 		for _, m := range qc.Metrics {
 			key := path.Join(m.Scope.Kind, m.Scope.ID, m.Key)
-			if seen[key] || len(m.Sources) > 1 {
+			if seen[key] || len(m.Sources) > 1 || len(m.Sources) == 1 && !ids[m.Sources[0]] {
 				return g, errIntegrity
 			}
 			seen[key] = true
 			if m.Status != "measured" {
 				continue
 			}
-			if len(m.Sources) != 1 || !ids[m.Sources[0]] || m.Value == "" || m.Unit == "" {
+			if len(m.Sources) != 1 || m.Value == "" || m.Unit == "" {
 				return g, errIntegrity
 			}
 			g.Metrics = append(g.Metrics, Metric{key, m.Sources[0], m.Value, m.Unit})

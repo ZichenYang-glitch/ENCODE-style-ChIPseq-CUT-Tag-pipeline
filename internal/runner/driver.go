@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,6 +54,7 @@ type Observation struct {
 	Session   string
 }
 type Reconciliation struct {
+	Source pack.GitSource `json:",omitzero"`
 	Observation
 	InventoryComplete, Drained bool
 	Scope                      CleanupScope
@@ -70,15 +72,19 @@ type Driver interface {
 	Reconcile(context.Context, LaunchIntent, *Handle) (Reconciliation, error)
 }
 
+type Validator struct{ ID, Version, SHA256 string }
+
 // Site is selected by the operator at admission. Programs, images and engine
 // entrypoints are site resources, never client-supplied command fragments.
 type Site struct {
+	TableValidator                                              *Validator           `json:",omitempty"`
 	TaskImages                                                  map[string]TaskImage `json:",omitempty"`
 	Endpoint, Profile, Runtime, Program, Entry, Image, ImageSHA string
 	Engine, Version                                             string
 	Config                                                      proctree.Config
 }
 type Local struct {
+	Source           pack.GitSource
 	DB, Work         *safefs.Root
 	Site             Site
 	FileOutputs      bool // admitted custom Pack uses an attempt-private working directory
@@ -191,7 +197,7 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 	if i.Isolation == "cgroup_v2" {
 		cfg.AllowSubreaper = false
 	}
-	job := invocation{Handle: h, Config: cfg, Runtime: d.Site.Runtime, Args: argv, WorkingRoot: cwd, Intent: i}
+	job := invocation{Source: d.Source, Entry: d.Site.Entry, Handle: h, Config: cfg, Runtime: d.Site.Runtime, Args: argv, WorkingRoot: cwd, Intent: i}
 	cmd := exec.Command(exe, "__engine")
 	if i.Engine == "nextflow" && d.Site.Runtime == "docker" {
 		job.Runtime = "nextflow-docker"
@@ -250,7 +256,7 @@ func (d *Local) proof(h Handle) (Reconciliation, error) {
 		return result, err
 	}
 	var receipt Reconciliation
-	if err = json.Unmarshal(raw, &receipt); err != nil || receipt.Scope != h.Scope {
+	if err = jsonv2.Unmarshal(raw, &receipt, jsonv2.RejectUnknownMembers(true)); err != nil || receipt.Scope != h.Scope {
 		return result, ErrUnknown
 	}
 	return receipt, nil

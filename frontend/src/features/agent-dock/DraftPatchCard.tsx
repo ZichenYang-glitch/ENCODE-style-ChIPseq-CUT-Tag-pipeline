@@ -1,28 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { ArrowUpRight, Check, FileDiff, ShieldCheck } from 'lucide-react';
 import type { DraftAgentContext } from '../../app/agent-context';
 import { Button } from '../../components/ui/button';
-import { StatusPill } from '../../components/scientific/StatusPill';
-import { buildPatchDiff, validateIntakePatch, type IntakePatchV1 } from '../authoring/model/intakePatch';
+import { buildPatchDiff, type PatchValidation } from '../authoring/model/intakePatch';
 
-export function DraftPatchCard({ input, grant, onReject }: { input: unknown; grant: DraftAgentContext | null; onReject: () => void }) {
-  const [state, setState] = useState<'previewed' | 'applying' | 'applied' | 'rejected' | 'invalid'>('previewed');
-  const checked = useMemo(
-    () =>
-      validateIntakePatch(
-        input,
-        grant
-          ? {
-            draft_id: grant.draft_id,
-            revision: grant.revision,
-            contract_sha256: grant.contract_sha256,
-            rows: grant.rows,
-            columns: grant.columns,
-            visible_config_paths: grant.visible_config_paths,
-            allow_patch: !grant.frozen,
-          }
-          : { draft_id: '', revision: -1, contract_sha256: '', rows: [], columns: [], allow_patch: false },
-      ),
+export function DraftPatchCard({ input, grant, onReject, onLocate }: {
+  input: unknown; grant: DraftAgentContext | null; onReject: () => void; onLocate: () => void;
+}) {
+  const [state, setState] = useState<'previewed' | 'applying' | 'applied' | 'invalid'>('previewed');
+  const checked = useMemo<PatchValidation>(
+    () => grant && !grant.frozen
+      ? grant.previewPatch(input)
+      : { ok: false, code: 'PATCH_CONTEXT_FORBIDDEN', message: 'This surface is read-only.' },
     [input, grant],
   );
   const diff = useMemo(
@@ -37,7 +26,7 @@ export function DraftPatchCard({ input, grant, onReject }: { input: unknown; gra
     if (!checked.ok || !grant || grant.frozen) return;
     setState('applying');
     try {
-      await grant.applyPatch(checked.value as IntakePatchV1);
+      await grant.applyPatch(checked.value);
       setState('applied');
     } catch {
       setState('invalid');
@@ -45,69 +34,61 @@ export function DraftPatchCard({ input, grant, onReject }: { input: unknown; gra
   };
 
   return (
-    <article className="panel overflow-hidden border-border-strong" aria-label="Draft Patch Card">
-      <div className="panel-header">
-        <div className="min-w-0">
-          <h3 className="panel-title">DraftPatchCard · human Diff</h3>
-          <p className="m-0 text-[11px] text-ink-muted">Draft 2020-12 shadow projection · whole-package CAS approval</p>
-        </div>
-        <StatusPill
-          status={state === 'applied' ? 'SUCCEEDED' : state === 'invalid' ? 'FAILED' : state === 'applying' ? 'RUNNING' : 'PENDING'}
-          label={state}
-        />
-      </div>
-
-      <div className="p-3">
-        {!checked.ok && <p role="alert" className="notice notice-error m-0">{checked.code} · {checked.message}</p>}
-        {checked.ok && (
-          <>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-              <span className="metric">base_revision={grant?.revision} · {diff.length} command(s)</span>
-              <span>stable row_id targets</span>
-            </div>
-            <div className="max-h-64 overflow-auto rounded-md border border-border-hairline">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Target</th>
-                    <th>Before</th>
-                    <th>After</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {diff.map((row) => (
-                    <tr key={row.id}>
-                      <td className="metric font-medium text-ink">{row.target}</td>
-                      <td className="metric bg-[var(--hw-tint-failed)] text-status-failed">
-                        <span aria-hidden="true" className="mr-1 select-none font-semibold">−</span>
-                        {row.before}
+    <article className="rounded-xl border border-border-hairline" aria-label="Draft Patch Card">
+      <header className="flex items-center gap-2 rounded-t-xl bg-surface-inset/70 px-3.5 py-3">
+        <FileDiff size={16} aria-hidden /><h3 className="flex-1 font-semibold">Draft patch</h3>
+        {state === 'previewed' && checked.ok && <span className="text-xs text-ink-muted">{diff.length} {diff.length === 1 ? 'change' : 'changes'}</span>}
+      </header>
+      {state === 'applied' ? (
+        <p role="status" className="notice notice-success m-3">One conditional draft PUT completed. Any old snapshot is stale; no run action was started.</p>
+      ) : state === 'applying' ? (
+        <p role="status" className="p-3">Applying the whole patch…</p>
+      ) : (
+        <div className="p-3">
+          {!checked.ok && <p role="alert" className="notice notice-error">{checked.code} · {checked.message}</p>}
+          {state === 'invalid' && <p role="alert" className="notice notice-error">Could not apply this patch. Check the draft revision and request a new proposal.</p>}
+          {checked.ok && (
+            <table className="block w-full text-left font-mono text-xs">
+              <thead className="sr-only"><tr><th>Target</th><th>Before</th><th>After</th></tr></thead>
+              <tbody className="block">
+                {diff.map((row) => {
+                  const cell = row.cell;
+                  return (
+                    <tr key={row.id} className="mb-3 grid min-w-0 grid-cols-[minmax(0,1fr)]">
+                      <td className="mb-1.5 text-ink">
+                        {grant?.focusCell && cell ? (
+                          <button className="flex w-full items-center justify-between gap-2 rounded-md px-1 py-1 text-left hover:bg-surface-inset"
+                            onClick={() => { onLocate(); grant.focusCell?.(cell.row_id, cell.column); }}>
+                            <span>{row.target}</span><ArrowUpRight size={14} aria-hidden className="shrink-0 text-ink-muted" />
+                          </button>
+                        ) : row.target}
                       </td>
-                      <td className="metric bg-[var(--hw-tint-published)] text-status-published">
-                        <span aria-hidden="true" className="mr-1 select-none font-semibold">+</span>
-                        {row.after}
-                      </td>
+                      {row.before === undefined ? <td className="sr-only">Absent</td> : (
+                        <td className={`bg-[var(--hw-tint-failed)] px-2.5 py-2 whitespace-pre-wrap text-status-failed ${row.after === undefined ? 'rounded-md' : 'rounded-t-md'}`}>
+                          <span aria-hidden className="mr-2 select-none">−</span>{row.before || '""'}
+                        </td>
+                      )}
+                      {row.after === undefined ? <td className="sr-only">Absent</td> : (
+                        <td className={`bg-[var(--hw-tint-published)] px-2.5 py-2 whitespace-pre-wrap text-status-published ${row.before === undefined ? 'rounded-md' : 'rounded-b-md'}`}>
+                          <span aria-hidden className="mr-2 select-none">+</span>{row.after || '""'}
+                        </td>
+                      )}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              <Button size="sm" disabled={state !== 'previewed'} onClick={() => { setState('rejected'); onReject(); }}>
-                <X aria-hidden="true" size={13} /> Reject all
-              </Button>
-              <Button size="sm" variant="primary" disabled={state !== 'previewed' || Boolean(grant?.frozen)} onClick={() => void apply()}>
-                <Check aria-hidden="true" size={13} /> Apply whole patch via CAS
-              </Button>
-            </div>
-          </>
-        )}
-        {state === 'applied' && (
-          <p className="notice notice-success mb-0 mt-2.5">
-            One conditional draft PUT completed. Any old snapshot is stale; no run action was started.
-          </p>
-        )}
-        {state === 'rejected' && <p className="notice mb-0 mt-2.5">Rejected with zero draft writes.</p>}
-      </div>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          {checked.ok && <p className="flex items-center gap-1.5 text-xs text-ink-muted"><ShieldCheck size={14} aria-hidden /> One update to draft rev {checked.value.base_revision} only.</p>}
+          <div className="mt-3 flex gap-2">
+            <Button className="flex-1" onClick={onReject}>Reject all</Button>
+            <Button className="flex-1" variant="primary" aria-label="Apply whole patch via CAS" disabled={!checked.ok || state !== 'previewed' || grant?.frozen}
+              onClick={() => void apply()}>
+              <Check aria-hidden size={15} /> Apply all
+            </Button>
+          </div>
+        </div>
+      )}
     </article>
   );
 }

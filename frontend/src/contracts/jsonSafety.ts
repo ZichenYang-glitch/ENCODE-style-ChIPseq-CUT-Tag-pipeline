@@ -36,3 +36,25 @@ export function isJsonValue(
 export function isJsonObject(value: unknown): value is JsonObject {
   return isPlainObject(value) && isJsonValue(value);
 }
+
+// Compare decimal coefficients and powers without expanding a user-supplied
+// exponent. Zero has a single spelling, including -0 and 0e-400.
+function decimalKey(text: string): string | undefined {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match) return;
+  const [, sign, whole, fraction = '', exponent = '0'] = match;
+  if (!whole && !fraction) return;
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  const power = Number(exponent) - fraction.length + (digits.length - end);
+  return (sign === '-' ? '-' : '') + digits.slice(0, end) + 'e' + power;
+}
+
+/** Keep the original scalar until its JSON wire spelling has been checked. */
+export function isExactJsonNumber(source: string, value: number): boolean {
+  if (!isJsonValue(value)) return false;
+  const wire = JSON.stringify(value);
+  return source === wire || decimalKey(source) === decimalKey(wire);
+}

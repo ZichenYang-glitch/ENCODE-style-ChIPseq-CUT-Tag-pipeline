@@ -79,6 +79,12 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	if op == "" {
 		return nil, invalid
 	}
+	if name == "run evidence" && *status != "" {
+		*status = strings.ToUpper(*status)
+		if !slices.Contains(strings.Fields("PENDING RUNNING SUCCEEDED CACHED FAILED ABORTED INTERRUPTED UNKNOWN"), *status) {
+			return nil, problem{422, "INVALID_EXECUTION_STATUS"}
+		}
+	}
 	params := map[string]string{}
 	var body object
 	if *file != "" {

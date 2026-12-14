@@ -145,4 +145,6 @@ func perform(ctx context.Context, db LifecycleStore, store *bundle.Store, purge 
 type Pin struct {
 	Run, Generation, ID, Kind, Holder, Artifact string
 	Until                                       time.Time
+	// Only for a reader reconciling the projected removal before serving.
+	ReconcilePruned bool
 }

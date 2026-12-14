@@ -8,6 +8,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
+	"github.com/gowebpki/jcs"
 	"maps"
 	"slices"
 	"strconv"
@@ -154,10 +155,13 @@ func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confir
 	return c, []object{}, nil
 }
 func (s *server) match(d draft, m object) error {
+	return s.matchRevision(d, m, revision(m["base_revision"]))
+}
+func (s *server) matchRevision(d draft, m object, base int64) error {
 	if d.Contract != s.contract || m["contract_sha256"] != d.Contract {
 		return problem{409, "CONTRACT_CONFLICT"}
 	}
-	if revision(m["base_revision"]) != d.Revision || str(m["draft_id"]) != d.ID {
+	if base != d.Revision || str(m["draft_id"]) != d.ID {
 		return run.ErrConflict
 	}
 	return nil
@@ -249,12 +253,87 @@ func (d draft) paired(inputs object) bool {
 	return true
 }
 
+// Split a valid JSON number into a signed coefficient and a power of ten.
+// The 2 MiB request cannot offset an exponent outside int32 for a nonzero
+// int64 or JCS number. Never expand a power to compare decimal values.
+func draftDecimal(mantissa string) (string, int64, bool) {
+	exponent := "0"
+	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+		mantissa, exponent = mantissa[:i], mantissa[i+1:]
+	}
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", 0, true
+	}
+	coefficient := strings.TrimRight(digits, "0")
+	exp, err := strconv.ParseInt(exponent, 10, 32)
+	exp += int64(len(digits) - len(coefficient) - len(fraction))
+	if negative {
+		coefficient = "-" + coefficient
+	}
+	return coefficient, exp, err == nil
+}
+
+func putRevision(v any) (int64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	coefficient, zeros, ok := draftDecimal(n.String())
+	if !ok || coefficient[0] == '-' || zeros < 0 || int64(len(coefficient))+zeros > 19 {
+		return 0, false
+	}
+	base, err := strconv.ParseInt(coefficient+strings.Repeat("0", int(zeros)), 10, 64)
+	return base, err == nil
+}
+
+// JCS can succeed after rounding or underflow. Check its numeric spelling
+// against the original token before a patch is validated or a draft saved.
+func exactDraftNumbers(v any) bool {
+	switch x := v.(type) {
+	case object:
+		for _, item := range x {
+			if !exactDraftNumbers(item) {
+				return false
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if !exactDraftNumbers(item) {
+				return false
+			}
+		}
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil {
+			return false
+		}
+		stored, err := jcs.NumberToJSON(f)
+		if err != nil {
+			return false
+		}
+		if stored == x.String() {
+			return true
+		}
+		digits, power, ok := draftDecimal(x.String())
+		savedDigits, savedPower, valid := draftDecimal(stored)
+		return ok && valid && digits == savedDigits && power == savedPower
+	}
+	return true
+}
+
 func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer bool) (any, error) {
 	d, e := s.draft(ctx, p, run.Draft)
 	if e != nil {
 		return nil, e
 	}
-	if e = s.match(d, m); e != nil {
+	base, ok := putRevision(m["base_revision"])
+	if !ok {
+		return nil, invalid
+	}
+	if e = s.matchRevision(d, m, base); e != nil {
 		return nil, e
 	}
 	var deadline time.Time
@@ -367,6 +446,9 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 			}
 		}
 	}
+	if !exactDraftNumbers(d.Config) || !exactDraftNumbers(d.Options) {
+		return nil, invalid
+	}
 	inputs, e := s.inputs(d)
 	if e != nil {
 		return nil, e
@@ -407,6 +489,9 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		}
 	}
 	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{Deadline: deadline, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
+	if errors.Is(e, run.ErrInvalidDraft) {
+		return nil, invalid
+	}
 	if e != nil {
 		return nil, e
 	}

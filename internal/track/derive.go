@@ -1,57 +1,61 @@
 package track
 
 import (
-	"bufio"
 	"bytes"
-	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 )
 
 type cacheEntry struct {
-	track Track
-	parts map[string][]byte
-	size  int
-	used  time.Time
+	source Object
+	track  Track
+	parts  map[string][]byte
+	size   int
+	used   time.Time
 }
 type Cache struct {
-	verified map[syscall.Stat_t]string
-	mu       sync.Mutex
-	entries  map[string]*cacheEntry
-	size     int
+	mu      sync.Mutex
+	entries map[string]*cacheEntry
+	size    int
 }
 
-func (c *Cache) get(key string) *cacheEntry {
+// A rendered display is not evidence for its source. Historical inventories
+// may have no inline source mapping, so retain the sealed identity at Prepare.
+func (s *Server) cached(pin *bundle.Pin, t Track) (*cacheEntry, error) {
+	c := s.Cache
 	if c == nil {
-		return nil
+		return nil, nil
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	e := c.entries[key]
+	e := c.entries[s.cacheKey(t)]
 	if e != nil {
 		e.used = time.Now()
 	}
-	return e
+	c.mu.Unlock()
+	if e != nil {
+		if err := s.verifyObject(pin, e.source); err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
 }
 func (s *Server) cacheKey(t Track) string {
 	return strings.Join([]string{s.run, t.Generation, t.ID, t.Revision, t.Converter}, "/")
 }
 
-type artifact struct{ ID, Role, Path, SHA256 string }
-
-func sourceList(pin *bundle.Pin, files map[string]bundle.File) ([]artifact, error) {
+func sourceList(pin *bundle.Pin, files map[string]bundle.File) ([]bundle.Artifact, error) {
 	file, ok := files["artifacts.json"]
 	if !ok {
 		return nil, fs.ErrNotExist
@@ -60,7 +64,7 @@ func sourceList(pin *bundle.Pin, files map[string]bundle.File) ([]artifact, erro
 	if e != nil {
 		return nil, e
 	}
-	var doc struct{ Artifacts []artifact }
+	var doc struct{ Artifacts []bundle.Artifact }
 	if e = json.Unmarshal(raw, &doc); e != nil {
 		return nil, e
 	}
@@ -81,11 +85,7 @@ func sealed(pin *bundle.Pin, name string, expect bundle.File, limit int64) ([]by
 	}
 	return b, nil
 }
-func historical(pin *bundle.Pin, g string, files map[string]bundle.File) ([]byte, error) {
-	items, e := sourceList(pin, files)
-	if e != nil {
-		return nil, e
-	}
+func historical(items []bundle.Artifact, g string, files map[string]bundle.File) ([]byte, error) {
 	tracks := []Track{}
 	for _, a := range items {
 		name := strings.TrimSuffix(strings.ToLower(a.Path), ".gz")
@@ -105,15 +105,42 @@ func historical(pin *bundle.Pin, g string, files map[string]bundle.File) ([]byte
 	}
 	return json.Marshal(map[string]any{"schema_version": "1.0", "tracks": tracks})
 }
-func (s *Server) Catalog(pin *bundle.Pin, g string) ([]Track, error) {
-	inv, e := s.inventory(pin, g)
+func (s *Server) Catalog(pin *bundle.Pin, g string, absent map[string]bool) ([]Track, error) {
+	m, _, e := s.store.PublishedManifest(g)
+	if e != nil {
+		return nil, e
+	}
+	inv, e := readInventory(pin, g, m)
 	if e != nil {
 		return nil, e
 	}
 	tracks := inv.Tracks()
 	for i, t := range tracks {
-		if c := s.Cache.get(s.cacheKey(t)); c != nil {
+		c, err := s.cached(pin, t)
+		if err != nil {
+			return nil, err
+		}
+		if c != nil {
 			tracks[i] = c.track
+			continue
+		}
+		if t.Status != "ready" {
+			continue
+		}
+		// Only skip tombstones reconciled with the control-side claims
+		// under this pin. The HTTP projection hides the affected pair.
+		for _, part := range inv.entries[t.ID] {
+			if absent[part.Path] {
+				continue
+			}
+			if err := s.verifyObject(pin, part); err != nil {
+				return nil, bundle.ErrInventory
+			}
+		}
+		if src, ok := inv.sources[t.ID]; ok {
+			if err := s.verifyObject(pin, src); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return tracks, nil
@@ -127,11 +154,12 @@ func (s *Server) Prepare(pin *bundle.Pin, t Track, files map[string]bundle.File)
 	}
 	c := s.Cache
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	key := s.cacheKey(t)
 	if old := c.entries[key]; old != nil {
-		return old.track, nil
+		c.mu.Unlock()
+		return old.track, s.verifyObject(pin, old.source)
 	}
+	defer c.mu.Unlock()
 	items, e := sourceList(pin, files)
 	if e != nil {
 		return t, e
@@ -141,7 +169,7 @@ func (s *Server) Prepare(pin *bundle.Pin, t Track, files map[string]bundle.File)
 			continue
 		}
 		file, ok := files[a.Path]
-		if !ok || a.SHA256 != file.SHA256 {
+		if !ok || a.SHA256 != file.SHA256 || file.SHA256 != t.Revision {
 			return t, fs.ErrInvalid
 		}
 		if file.Size > 32<<20 {
@@ -152,81 +180,13 @@ func (s *Server) Prepare(pin *bundle.Pin, t Track, files map[string]bundle.File)
 		if e != nil {
 			return t, e
 		}
-		var reader io.Reader = bytes.NewReader(raw)
-		if bytes.HasPrefix(raw, []byte{31, 139}) {
-			gz, e := gzip.NewReader(reader)
-			if e != nil {
-				return t, e
-			}
-			defer func() { _ = gz.Close() }()
-			reader = gz
+		rendered, parts, e := render(context.Background(), t, raw, file.SHA256, math.MaxInt64)
+		if e != nil || rendered.Status != "ready" {
+			return rendered, e
 		}
-		limited := &io.LimitedReader{R: reader, N: (256 << 20) + 1}
-		lines := bufio.NewScanner(limited)
-		lines.Buffer(make([]byte, 4096), 65536)
-		var rows []interval
-		var pairs int64
-		for lines.Scan() {
-			line := lines.Text()
-			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "track ") || strings.HasPrefix(line, "browser ") {
-				continue
-			}
-			cols := strings.Split(line, "\t")
-			r, e := parseInterval(cols)
-			if e == nil && t.Format == "bedpe" {
-				var mate interval
-				mate, e = parseInterval(cols[3:])
-				if e == nil {
-					left, right := r, mate
-					r.text += fmt.Sprintf("\t%s:%d-%d,1", right.chrom, right.start, right.end)
-					if left != right {
-						mate.text += fmt.Sprintf("\t%s:%d-%d,1", left.chrom, left.start, left.end)
-						rows = append(rows, mate)
-					}
-					pairs++
-				}
-			} else if e == nil {
-				r.text = line
-			}
-			if errors.Is(e, errCoordinateRange) {
-				t.Status, t.Reason = "unindexable", errCoordinateRange.Error()
-				return t, nil
-			}
-			if e != nil {
-				return t, e
-			}
-			rows = append(rows, r)
-			if len(rows) > 2000000 {
-				t.Status, t.Reason = "source_too_large", "ROW_LIMIT"
-				return t, nil
-			}
-		}
-		if e := lines.Err(); e != nil {
-			return t, e
-		}
-		if limited.N == 0 {
-			t.Status, t.Reason = "source_too_large", "EXPANSION_LIMIT"
-			return t, nil
-		}
-		data, index, e := encodeIntervals(rows)
-		if e != nil {
-			return t, e
-		}
-		count := int64(len(rows))
-		t.Anchors = &count
-		if t.Format == "bedpe" {
-			t.Pairs = &pairs
-		}
-		provenance, e := json.Marshal(map[string]any{"source_generation": t.Generation, "source_revision": t.Revision, "source_sha256": file.SHA256, "converter_id": t.Converter, "anchor_row_count": count, "pair_count": t.Pairs})
-		if e != nil {
-			return t, e
-		}
-		parts := map[string][]byte{"data": data, "index": index, "provenance": provenance}
-		size := len(data) + len(index) + len(provenance)
-		if size > 64<<20 {
-			t.Status, t.Reason = "source_too_large", "CACHE_LIMIT"
-			return t, nil
-		}
+		size := len(parts["data"]) + len(parts["index"]) + len(parts["provenance"])
+		t.DataSize, t.IndexSize = rendered.DataSize, rendered.IndexSize
+		t.Anchors, t.Pairs, t.Region, t.Score = rendered.Anchors, rendered.Pairs, rendered.Region, rendered.Score
 		if c.entries == nil {
 			c.entries = map[string]*cacheEntry{}
 		}
@@ -240,10 +200,8 @@ func (s *Server) Prepare(pin *bundle.Pin, t Track, files map[string]bundle.File)
 			c.size -= c.entries[oldest].size
 			delete(c.entries, oldest)
 		}
-		dataSize, indexSize := int64(len(data)), int64(len(index))
-		t.DataSize, t.IndexSize = &dataSize, &indexSize
 		t.Status, t.Reason = "cache_only", ""
-		c.entries[key] = &cacheEntry{t, parts, size, time.Now()}
+		c.entries[key] = &cacheEntry{Object{a.Path, file.SHA256, file.Size}, t, parts, size, time.Now()}
 		c.size += size
 		return t, nil
 	}
@@ -256,24 +214,28 @@ func (s *Server) Summary(pin *bundle.Pin, t Track, chrom string, a, b int) (map[
 	}
 	var data io.ReadSeeker
 	var index io.Reader
-	if c := s.Cache.get(s.cacheKey(t)); c != nil {
+	c, err := s.cached(pin, t)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
 		data = bytes.NewReader(c.parts["data"])
 		index = bytes.NewReader(c.parts["index"])
 	} else if t.Status == "ready" && strings.HasSuffix(t.Index, ".tbi") {
-		idx, e := sealed(pin, t.Index, bundle.File{Size: *t.IndexSize, SHA256: t.IndexHash}, 16<<20)
+		if *t.IndexSize > 16<<20 {
+			return nil, fs.ErrInvalid
+		}
+		idx, e := s.openVerified(pin, Object{t.Index, t.IndexHash, *t.IndexSize})
 		if e != nil {
 			return nil, e
 		}
-		index = bytes.NewReader(idx)
-		f, e := pin.Open(t.Data)
+		defer func() { _ = idx.Close() }()
+		f, e := s.openVerified(pin, Object{t.Data, t.DataHash, *t.DataSize})
 		if e != nil {
 			return nil, e
 		}
 		defer func() { _ = f.Close() }()
-		if e = s.verifyMember(f, Object{t.Data, t.DataHash, *t.DataSize}); e != nil {
-			return nil, e
-		}
-		data = f
+		data, index = f, idx
 	} else {
 		return out, nil
 	}
@@ -293,43 +255,4 @@ func (e *cacheEntry) serve(w http.ResponseWriter, r *http.Request, part string) 
 	w.Header().Set("ETag", strconv.Quote(fmt.Sprintf("%x", sha256.Sum256(b))))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeContent(w, r, part, time.Time{}, bytes.NewReader(b))
-}
-
-// Verify the pinned inode on its first indexed read. Mutation changes ctime,
-// and replacement changes inode, so subsequent seeks can reuse the receipt.
-func (s *Server) verifyMember(f *bundle.Reader, obj Object) error {
-	st, e := f.Stat()
-	if e != nil {
-		return e
-	}
-	key := *st.Sys().(*syscall.Stat_t)
-	if st.Size() != obj.Size {
-		return fs.ErrInvalid
-	}
-	key.Atim = syscall.Timespec{}
-	c := s.Cache
-	if c != nil {
-		c.mu.Lock()
-		match := c.verified[key] == obj.SHA256
-		c.mu.Unlock()
-		if match {
-			return nil
-		}
-	}
-	h := sha256.New()
-	if _, e = io.Copy(h, io.NewSectionReader(f, 0, st.Size())); e != nil {
-		return e
-	}
-	if fmt.Sprintf("%x", h.Sum(nil)) != obj.SHA256 {
-		return fs.ErrInvalid
-	}
-	if c != nil {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.verified == nil || len(c.verified) >= 128 {
-			c.verified = map[syscall.Stat_t]string{}
-		}
-		c.verified[key] = obj.SHA256
-	}
-	return nil
 }

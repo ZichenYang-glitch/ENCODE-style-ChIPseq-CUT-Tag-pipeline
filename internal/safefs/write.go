@@ -1,6 +1,7 @@
 package safefs
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -85,6 +86,67 @@ func (r *Root) Write(name string, src io.Reader, replace bool) error {
 		return err
 	}
 	return parent.Sync()
+}
+
+// WritePair stages both root files before installing them in order.
+// Each rename is atomic. Readers must validate the pair after a crash.
+func (r *Root) WritePair(first string, a []byte, last string, b []byte) error {
+	if first == last || r.role == Reference {
+		return fs.ErrInvalid
+	}
+	dir, err := r.Directory(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	fd := int(dir.Fd())
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return err
+	}
+
+	staged := ".tmp-" + rand.Text() + "-"
+	files := [...]struct {
+		name string
+		data []byte
+		flag uint
+	}{{first, a, 0}, {last, b, 0}}
+	for i := range files {
+		name := files[i].name
+		if !Valid(name) || path.Base(name) != name {
+			return fs.ErrInvalid
+		}
+		var st unix.Stat_t
+		err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			files[i].flag = unix.RENAME_NOREPLACE
+		case err != nil:
+			return err
+		case st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1:
+			return errors.New("expected a regular output file without links")
+		default:
+			files[i].flag = unix.RENAME_EXCHANGE
+		}
+		if err := r.Write(staged+name, bytes.NewReader(files[i].data), false); err != nil {
+			return err
+		}
+		defer func() { _ = unix.Unlinkat(fd, staged+name, 0) }()
+	}
+	// Exchange keeps the previous first file available until the second commits.
+	swap := func(i int) error {
+		f := files[i]
+		return unix.Renameat2(fd, staged+f.name, fd, f.name, f.flag)
+	}
+	if err := swap(0); err != nil {
+		return err
+	}
+	if err := swap(1); err != nil {
+		if files[0].flag == unix.RENAME_EXCHANGE {
+			return errors.Join(err, swap(0))
+		}
+		return errors.Join(err, unix.Unlinkat(fd, first, 0))
+	}
+	return dir.Sync()
 }
 
 // Rename performs a same-volume no-replace move between bound directories.

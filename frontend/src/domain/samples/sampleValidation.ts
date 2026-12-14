@@ -105,7 +105,9 @@ export function normalizeSampleRows(
           ok: false,
           issue: {
             code: 'SAMPLE_CELL_INVALID',
-            message: `Column ${column.key} is outside the safe numeric range.`,
+            message: Number.isFinite(value) && !Number.isInteger(value)
+              ? `Column ${column.key} requires an integer.`
+              : `Column ${column.key} is outside the safe numeric range.`,
             row: rowIndex + 1,
             column: column.key,
           },
