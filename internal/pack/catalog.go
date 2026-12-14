@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // ParameterCatalog describes upstream choices without changing the signed
@@ -25,7 +26,10 @@ func (f fields) catalog(editable, locked object) []parameter {
 	seen := map[string]bool{}
 	for _, group := range f.groups {
 		title, _ := group["title"].(string)
-		if title == "" || strings.HasPrefix(title, "/") || strings.ContainsAny(title, "\r\n\\") {
+		title = strings.TrimSpace(title)
+		// Keep upstream labels such as "Input/output options", never paths.
+		if title == "" || strings.Contains(title, "\\") || strings.IndexFunc(title, unicode.IsControl) >= 0 ||
+			strings.HasPrefix(title, "/") || strings.Contains(title, " /") || strings.Count(title, "/") > 1 {
 			title = "Parameters"
 		}
 		props := asObject(group["properties"])
