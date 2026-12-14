@@ -128,11 +128,16 @@ For an Apptainer installation outside the system search path, set
 `ApptainerPath` in the local SiteProfile to the absolute path of the
 `apptainer` executable. Choose a dedicated directory controlled by the
 site operator with no group or other write access. Use the resolved directory
-path. Nextflow calls a private launcher for each attempt. The work volume
-must allow execution. Only the specified Apptainer is selected, even if
+path. Only the specified Apptainer is selected, even if
 another installation exists. A direct launch uses the exact file. Keep `Program`
 pointing at Nextflow for Nextflow sites. Leave `ApptainerPath` out for
 a system installation. The server does not inherit your shell's search path.
+
+If you set `ApptainerPath` for Nextflow, mounting the work volume with
+`noexec` can block the private launcher for each attempt and cause
+`RUNTIME_UNAVAILABLE`. If you remount the volume while the service is running,
+restart the service to refresh the readiness display. A Run can fail before
+Nextflow starts, so check its final status even after `200 queued`.
 
 Restart after changing the site configuration. Give a changed execution
 environment a new `Profile` and keep the previous one available for recovery.
