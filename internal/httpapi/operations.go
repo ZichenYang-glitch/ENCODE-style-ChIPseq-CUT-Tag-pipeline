@@ -79,10 +79,13 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		if !exact(m, "snapshot_id", "snapshot_sha256", "create_key") || !identifier.MatchString(str(m["create_key"])) {
 			return nil, invalid
 		}
-		if selected != wf.ID() {
-			return nil, run.ErrStale
+		req := run.CreateRequest{SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: selected}
+		// Only active workflows can admit new Runs. An authenticated retry
+		// can still read its own receipt after the Pack has been removed.
+		if selected == wf.ID() {
+			req.PackLock, req.Contract = wf.LockDigest(), s.contract
 		}
-		rec, e := s.Store.CreateRun(ctx, p, run.CreateRequest{PackLock: wf.LockDigest(), SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: selected, Contract: s.contract})
+		rec, e := s.Store.CreateRun(ctx, p, req)
 		if e != nil {
 			return nil, e
 		}

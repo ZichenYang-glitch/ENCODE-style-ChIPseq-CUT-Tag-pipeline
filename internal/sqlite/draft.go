@@ -178,7 +178,7 @@ func (s *Store) CreateRun(ctx context.Context, p run.Principal, req run.CreateRe
 			if err != nil {
 				return err
 			}
-			if prior.SnapshotID != snapshot || bound.WorkflowID != req.Workflow || bound.PackContractSha256 != req.Contract || bound.PayloadSha256 != req.Digest {
+			if prior.SnapshotID != snapshot || bound.WorkflowID != req.Workflow || bound.PayloadSha256 != req.Digest {
 				return run.ErrKey
 			}
 			out = run.RunReceipt{RunID: prior.RunID, State: prior.State, Revision: prior.Revision}
@@ -186,6 +186,11 @@ func (s *Store) CreateRun(ctx context.Context, p run.Principal, req run.CreateRe
 		}
 		if !errors.Is(e, sql.ErrNoRows) {
 			return e
+		}
+		// The active contract and lock are deployment state, not fields of
+		// the client's idempotency key. Require them only on the creation path.
+		if req.Contract == "" {
+			return run.ErrStale
 		}
 		in, e := q.ReadSnapshot(ctx, ReadSnapshotParams{snapshot, p.User})
 		if errors.Is(e, sql.ErrNoRows) {

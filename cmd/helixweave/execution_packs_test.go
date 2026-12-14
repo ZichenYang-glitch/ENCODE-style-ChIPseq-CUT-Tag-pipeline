@@ -262,3 +262,52 @@ func TestExecutionPacksQueued(t *testing.T) {
 		t.Fatal("offline Pack prevented cancellation")
 	}
 }
+
+// Retrying a creation request consumes no new snapshot. Only the user, key,
+// workflow and immutable snapshot identify the receipt, even after an upgrade.
+func TestExecutionPacksCreationReceipt(t *testing.T) {
+	for _, mode := range []string{"recovery-only", "new-contract"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, _, _ := observationPack(t, "zero")
+			s, saved := startCatalogService(t, dir)
+			defer s.stop()
+			var d deployment
+			requireOK(t, loadConfig(s.cfg, &d))
+			old := executionPack{PackDir: dir, PackLockSHA256: d.PackLockSHA256, SiteProfile: d.SiteProfile, Hooks: d.Hooks, RecoveryOnly: true}
+			issue := func(key string) record {
+				data := editing(saved)
+				data["mode"], data["samples"] = "issue_snapshot", []record{{"sample": "A", "fragments": 8}}
+				v := s.request("POST", countAPI+"validate", data, false, 200)
+				return record{"snapshot_id": v["snapshot_id"], "snapshot_sha256": v["snapshot_sha256"], "create_key": key}
+			}
+			req, unused := issue("receipt"), issue("unused")
+			original := s.request("POST", countAPI+"runs", req, false, 200)["run"].(record)
+			s.stop()
+			other := extraPack(t)
+			next := counterExecutionPack(t, s, d, other)
+			d.PackDir, d.PackLockSHA256, d.SiteProfile = next.PackDir, next.PackLockSHA256, next.SiteProfile
+			d.ExecutionPacks = []executionPack{old}
+			if mode == "new-contract" {
+				writeFixture(t, other.PackDir, "workflow.yaml", strings.Replace(readFixture(t, other.PackDir, "workflow.yaml"), "id: extra-count", "id: sample-count", 1))
+				nextWF := lockInputPack(t, other.PackDir)
+				if pack.Digest(nextWF.Projection()) == saved["contract_sha256"] {
+					t.Fatal("test requires a changed contract")
+				}
+				d.PackLockSHA256 = nextWF.LockDigest()
+			}
+			requireOK(t, os.Rename(s.write(d), s.cfg))
+			s.restart()
+			if got := s.request("POST", countAPI+"runs", req, false, 200)["run"]; !reflect.DeepEqual(original, got) {
+				t.Fatalf("creation receipt changed: %v", got)
+			}
+			s.request("POST", countAPI+"runs", unused, false, 409)
+			s.request("POST", "workflows/extra-count/runs", req, false, 409)
+			s.request("POST", countAPI+"runs", record{"snapshot_id": req["snapshot_id"], "snapshot_sha256": strings.Repeat("0", 64), "create_key": req["create_key"]}, false, 409)
+			db := controlSQL{serviceDB(t, s.volumes[safefs.Database]), t}
+			defer func() { _ = db.Close() }()
+			if db.count("SELECT count(*) FROM runs") != 1 || db.count("SELECT count(*) FROM run_attempts") != 0 {
+				t.Fatal("replay created new work")
+			}
+		})
+	}
+}

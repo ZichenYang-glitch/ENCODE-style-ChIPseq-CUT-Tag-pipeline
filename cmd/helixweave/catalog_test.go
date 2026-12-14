@@ -320,6 +320,11 @@ func TestPackCatalogService(t *testing.T) {
 	if s.request("GET", "workflows/sample-count", nil, false, 200)["workflow"].(record)["draft"] != nil {
 		t.Fatal("historical draft exposed through the catalog")
 	}
+	// Reading a receipt grants neither a new Run nor execution.
+	if got := s.request("POST", countAPI+"runs", create, false, 200)["run"]; !reflect.DeepEqual(run, got) {
+		t.Fatal("catalog change lost creation receipt")
+	}
+	create["create_key"] = "unseen"
 	s.request("POST", countAPI+"runs", create, false, 409)
 	start := record{"schema_version": "run-start-v1", "operation_key": "start", "expected_run_revision": run["revision"], "mode": "initial", "parent_attempt_id": nil, "cache_envelope_sha256": nil}
 	for op, body := range map[string]record{"preflight": {"expected_run_revision": run["revision"]}, "start": start} {

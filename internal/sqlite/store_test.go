@@ -218,7 +218,7 @@ func TestProjectionAndCreateKeyAreAtomic(t *testing.T) {
 		case "workflow":
 			r.Workflow = "other"
 		case "contract":
-			r.Contract = "other"
+			r.Contract = strings.Repeat("b", 64)
 		case "snapshot":
 			r.SnapshotID = "other"
 		case "digest":
@@ -249,7 +249,12 @@ func TestProjectionAndCreateKeyAreAtomic(t *testing.T) {
 			t.Fatal("duplicate Run")
 		}
 	}
-	for _, field := range fields {
+	rebound := override("contract")
+	rebound.PackLock = strings.Repeat("c", 64)
+	if replay, err := s.CreateRun(ctx, p, rebound); err != nil || replay != first.r {
+		t.Fatal("changed site invalidated an existing receipt", err)
+	}
+	for _, field := range []string{"workflow", "snapshot", "digest"} {
 		if _, e = s.CreateRun(ctx, p, override(field)); !errors.Is(e, run.ErrKey) {
 			t.Fatal(field, e)
 		}
