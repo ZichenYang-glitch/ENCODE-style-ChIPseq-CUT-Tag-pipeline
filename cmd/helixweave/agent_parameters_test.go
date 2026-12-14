@@ -209,7 +209,7 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 		"cells.reference_id", "Never infer it from name, profile_id, page order or an old row", "complete=false", "complete=true",
 		"same workflow_id", "listCompatibleReferenceProfiles.next_cursor as cursor", "discard previous pages and cursors",
 		"unavailable or invisible", "lookup is incomplete", "ask only about the unresolved rows", "Do not propose until resolved",
-		"propose_intake_draft once", "intake-patch-v1", "remove_rows", "add_rows", "preview.sample_rows", "human approval", "Never submit",
+		"propose_intake_draft once", "intake-patch-v1", "remove_rows", "add_rows", "preview.sample_rows", "Import proposal", "human approval", "Never submit",
 	} {
 		if !strings.Contains(task, step) {
 			t.Fatal("missing prompt step", step)

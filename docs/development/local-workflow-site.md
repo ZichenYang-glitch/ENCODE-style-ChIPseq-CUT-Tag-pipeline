@@ -137,12 +137,26 @@ name or revision. If the ID is missing and more pages are available, use
 **Load more** with the filter in place. **Copy** takes the exact revision of
 an available entry. Filtering and copying leave your draft unchanged.
 
-For per-row selections, include the revision ID in the new input. The MCP
+For a per-row reference, select the `reference_id` cell in **Input draft**
+and use **Choose reference**. Pick an available revision to update only that
+row. You can also paste the exact ID. Fixed references stay with the workflow.
+
+The MCP
 prompt `reuse_settings_replace_inputs` directs the assistant to look up exact
 IDs within this workflow, follow later pages as needed and ask about unresolved
 rows before proposing changes. Review the preview before accepting. This list
 contains the revisions enabled for the workflow. It can be smaller than the
 operator's import preview.
+
+## Review a proposal from an external assistant
+
+Open **Input draft → Import proposal** on the workflow you used. Paste the JSON
+text from `propose_intake_draft` or just its `proposal` object, without Markdown
+fences. **Preview changes** recomputes the changes locally. No assistant
+connection is needed. Check the affected records and settings against your
+intent. **Reject all** discards the proposal. **Apply all to draft** saves it
+in one revision and leaves the run unstarted. If the draft changed, request
+a new proposal against the current revision.
 
 ## Apply and verify
 

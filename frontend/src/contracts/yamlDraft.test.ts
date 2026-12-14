@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseConfigYaml, stringifyConfigYaml } from './yamlDraft';
+import { parseConfigYaml, parseJsonObject, stringifyConfigYaml } from './yamlDraft';
 
 describe('config YAML', () => {
   it('round-trips advanced nested fields without losing JSON values', () => {
@@ -73,4 +73,11 @@ describe('config YAML', () => {
     expect(result.issue.code).toBe('CONFIG_YAML_INVALID');
     expect(result.issue.message).not.toMatch(/Error:|at \w+ \(/);
   });
+});
+
+it('requires unambiguous JSON for pasted proposals and parameter files', () => {
+  expect(parseJsonObject('{"commands":[{"value":"01"}]}')).toEqual({ commands: [{ value: '01' }] });
+  expect(parseJsonObject('commands: []')).toBeNull();
+  expect(parseJsonObject('{"x":{"value":1,"value":2}}')).toBeNull();
+  expect(parseJsonObject('{"base_revision":9007199254740993}')).toBeNull();
 });

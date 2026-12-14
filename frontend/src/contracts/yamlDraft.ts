@@ -111,6 +111,13 @@ export function parseConfigYaml(text: string): ConfigYamlResult {
   }
 }
 
+// Require JSON syntax and reuse the draft parser for duplicate keys and exact numbers.
+export function parseJsonObject(source: string): JsonObject | null {
+  try { JSON.parse(source); } catch { return null; }
+  const parsed = parseConfigYaml(source);
+  return parsed.ok ? parsed.value : null;
+}
+
 export function stringifyConfigYaml(config: JsonObject): string {
   return stringify(config, {
     aliasDuplicateObjects: false,

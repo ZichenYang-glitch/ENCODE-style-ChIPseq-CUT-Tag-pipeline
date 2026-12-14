@@ -7,7 +7,7 @@ import { isJsonValue, isPlainObject } from '../../../contracts/jsonSafety';
 import { readParameterCatalog, type Parameter } from '../../../contracts/parameterCatalog';
 import { PLATFORM_AUTHORING_LIMITS, parameterDetails, rjsfValidator } from '../../../contracts/schemaContract';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
-import { parseConfigYaml } from '../../../contracts/yamlDraft';
+import { parseJsonObject } from '../../../contracts/yamlDraft';
 import { saveArtifactBlob } from '../../../domain/handoff/artifactDownload';
 
 const FILE_NAME = 'nf-params.json';
@@ -73,17 +73,15 @@ export function ParameterFileActions({ schema, value, onApply, disabled }: {
     const reader = new FileReader();
     reader.onerror = () => setIssue('Could not read the selected file.');
     reader.onload = () => {
-      // Require JSON syntax, then check duplicate keys and original numeric spellings before use.
       let source: string;
       try {
         source = new TextDecoder('utf-8', { fatal: true }).decode(reader.result as ArrayBuffer);
-        JSON.parse(source);
       } catch {
         return setIssue(INVALID_FILE);
       }
-      const parsed = parseConfigYaml(source);
-      if (!parsed.ok) return setIssue(INVALID_FILE);
-      setPreview({ schema, current: value, ...reviewParameters(schema, parsed.value, value) });
+      const parsed = parseJsonObject(source);
+      if (!parsed) return setIssue(INVALID_FILE);
+      setPreview({ schema, current: value, ...reviewParameters(schema, parsed, value) });
     };
     reader.readAsArrayBuffer(file);
   }

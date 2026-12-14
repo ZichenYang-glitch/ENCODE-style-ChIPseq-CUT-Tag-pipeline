@@ -227,7 +227,7 @@ If a requested ID is still missing and complete=false, call get_pack_contract ag
 If a revision is missing, ambiguous, unavailable or invisible, or the lookup is incomplete (error, missing or repeated cursor), stop and ask only about the unresolved rows. Do not propose until resolved.
 4. Call propose_intake_draft once with workflow_id and a body containing schema_version="intake-patch-v1", agent_id, a fresh proposal_id, draft_id, contract_sha256, base_revision=revision and commands.
 Use {"type":"remove_rows","row_ids":[...]} with every old row_id from sample_rows (omit if empty), then {"type":"add_rows","rows":[...]} for the full batch with fresh row_id values and string-valued cells.
-5. Check requires_human_approval and compare preview.sample_rows with the draft. Show additions, removals, changed values and retained settings. Stop for human approval in the workbench. Report conflicts without retrying. Never submit a run.`
+5. Check requires_human_approval and compare preview.sample_rows with the draft. Show additions, removals, changed values and retained settings. Return the exact proposal object as JSON for Import proposal on the current input draft. Stop for human approval in the workbench. Report conflicts without retrying. Never submit a run.`
 	return bounded(&mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
 		{Role: "user", Content: &mcp.TextContent{Text: task}},
 		{Role: "user", Content: &mcp.TextContent{Text: "workflow_id=" + id}},

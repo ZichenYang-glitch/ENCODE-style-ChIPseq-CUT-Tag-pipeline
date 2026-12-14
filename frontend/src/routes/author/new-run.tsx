@@ -19,6 +19,7 @@ import { useAgentContext } from '../../app/agent-context';
 import { DraftPackConfirmation } from './DraftPackConfirmation';
 import { DraftNavigationGuard } from './DraftNavigationGuard';
 
+const ImportProposal = lazy(() => import('../../features/agent-dock/ImportProposal'));
 const ConfigEditor = lazy(() => import('../../features/authoring/config/ConfigEditor').then(({ ConfigEditor }) => ({ default: ConfigEditor })));
 
 export function NewRunPage() {
@@ -35,6 +36,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const [pairingOpen, setPairingOpen] = useState(false);
   const [proposedRevision, setProposedRevision] = useState<number | null>(null);
   const pairingRef = useRef<HTMLDivElement>(null);
+  const [proposalOpen, setProposalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const invalidYaml = invalidInputs.has('yaml');
   const invalidNumbers = [...invalidInputs.keys()].some((id) => id !== 'yaml');
@@ -162,6 +164,9 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           <Button variant="ghost" size="sm" aria-expanded={detailsOpen} aria-controls="draft-details" onClick={() => setDetailsOpen(!detailsOpen)}>
             Draft details
           </Button>
+          <Button variant="ghost" size="sm" disabled={pendingChanges || !workbench.ready} onClick={() => setProposalOpen(true)}>
+            Import proposal
+          </Button>
           <Button variant="ghost" size="sm" onClick={workbench.exportLocalCopy}>
             <Download aria-hidden="true" size={14} /> Export local copy
           </Button>
@@ -173,6 +178,11 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           )}
         </div>
       </header>
+      {proposalOpen && (
+        <Suspense fallback={<p role="status">Opening proposal review…</p>}>
+          <ImportProposal close={() => setProposalOpen(false)} />
+        </Suspense>
+      )}
       <dl id="draft-details" hidden={!detailsOpen} className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-xl bg-surface-inset p-3 text-xs text-ink-muted">
         <dt>Draft ID</dt><dd className="m-0 font-mono">{draft.draft_id}</dd>
         <dt>Contract SHA-256</dt><dd className="m-0 font-mono">{draft.contract_sha256}</dd>
@@ -243,6 +253,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           </div>
         </DraftInputContext.Provider>
         <SampleTable
+          referenceSource={{ workflow_id: workflowId, version: draft.pack_lock_sha256 ?? draft.contract_sha256 }}
           rows={state.rows}
           columns={columns}
           description={describeRecord(schema)}
