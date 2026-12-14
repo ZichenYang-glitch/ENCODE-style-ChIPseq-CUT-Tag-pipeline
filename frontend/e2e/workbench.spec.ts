@@ -48,11 +48,14 @@ const failedTask = {
   started_at: null, completed_at: null, duration_seconds: null, log_artifact_id: 'log-1', filtered_upstream: false,
 };
 
-async function mockControlPlane(page: Page, agent = false, options: { interrupt?: boolean; waitForAgent?: Promise<void>; invalidLayout?: boolean } = {}) {
+async function mockControlPlane(page: Page, agent = false, options: {
+  interrupt?: boolean; waitForAgent?: Promise<void>; invalidLayout?: boolean; emptyConfig?: boolean;
+} = {}) {
   let draft = {
     schema_version: 'intake-draft-workbench-v1', draft_id: 'draft-1', workflow_id: 'pack-1', pack_id: 'pack-1',
     revision: 0, contract_sha256: 'a'.repeat(64), updated_at: '2026-12-11T00:00:00Z',
-    config: { threads: 8 }, options: { strict_inputs: false }, yaml_text: 'threads: 8\n',
+    config: options.emptyConfig ? {} : { threads: 8 }, options: { strict_inputs: false },
+    yaml_text: options.emptyConfig ? '{}\n' : 'threads: 8\n',
     reference_profile_revision_id: null, sample_rows: rows, intake: {}, pairing_confirmation: null,
   };
   const state = { putCount: 0, createCount: 0, startCount: 0, agentCount: 0, validationModes: [] as string[], putBodies: [] as unknown[], agentContexts: [] as unknown[] };
@@ -491,6 +494,118 @@ test('@agent-dock is lazy and a legal patch causes exactly one CAS PUT and no ru
   expect(state.agentContexts[0]).toEqual([expect.objectContaining({ description: 'draft' })]);
   expect(state.createCount).toBe(0);
   expect(state.startCount).toBe(0);
+});
+
+test('upstream navigation preserves draft values across Form and YAML', async ({ page }) => {
+  const state = await mockControlPlane(page);
+  await page.route('**/workflows/pack-1/schema', route => route.fulfill({ json: {
+    ...schema, config_schema: {
+      ...schema.config_schema,
+      properties: { ...schema.config_schema.properties, mode: { type: 'string', enum: ['one', 'two'] } },
+      'x-helixweave-parameters': [
+        { group: 'Execution', name: 'threads', status: 'editable' },
+        { group: 'Processing', name: 'mode', status: 'editable', choices: ['one', 'two', 'three'] },
+        { group: 'Processing', name: 'locked', status: 'fixed', choices: ['a', 'b'], hidden: true },
+      ],
+    },
+  } }));
+  await page.goto('/workflows/pack-1/new-run');
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  const threads = page.locator('#root_threads');
+  await threads.fill('16');
+  await page.locator('summary').filter({ hasText: 'Execution' }).click();
+  await expect(threads).toBeHidden();
+  await page.locator('#root_mode').selectOption('two');
+  const search = page.getByLabel('Parameter search');
+  await search.fill('--locked');
+  await expect(page.getByText('Fixed by this Pack')).toBeVisible();
+  await page.getByRole('button', { name: 'YAML', exact: true }).click();
+  const editor = page.locator('.hw-yaml-editor .cm-content');
+  await expect(editor).toContainText('threads: 16');
+  await expect(editor).toContainText('mode: two');
+  await expect(editor).not.toContainText('locked');
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  await search.clear();
+  await expect(threads).toHaveValue('16');
+  await expect(page.locator('#root_mode')).toHaveValue('two');
+  await expect(page.getByText(/Draft saved · revision [1-9]/)).toBeVisible();
+  expect(state.putBodies.at(-1)).toMatchObject({ config: { threads: 16, mode: 'two' } });
+  await page.getByRole('button', { name: 'YAML', exact: true }).click();
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText('mode: one');
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  await expect(threads).toHaveValue('');
+  await expect(page.locator('#root_mode')).toHaveValue('one');
+  await expect(page.getByText(/Draft saved · revision [1-9]/)).toBeVisible();
+  expect(state.putBodies.at(-1)).toHaveProperty('config', { mode: 'one' });
+});
+
+test('nf-params.json applies reviewed overrides to a sparse draft and exports only those choices', async ({ page }) => {
+  const state = await mockControlPlane(page, false, { emptyConfig: true });
+  await page.route('**/workflows/pack-1/schema', route => route.fulfill({ json: {
+    ...schema, config_schema: {
+      ...schema.config_schema,
+      properties: {
+        ...schema.config_schema.properties,
+        mode: { allOf: [{ type: 'string', enum: ['one', 'two', 'three'] }, { enum: ['one', 'two'] }], default: 'one' },
+        count: { type: 'integer', default: 0 }, advanced: { type: 'boolean', default: true },
+      },
+      'x-helixweave-parameters': [
+        { group: 'Execution', name: 'threads', status: 'editable' },
+        { group: 'Processing', name: 'mode', status: 'editable', choices: ['one', 'two', 'three'] },
+        { group: 'Processing', name: 'count', status: 'editable' },
+        { group: 'Processing', name: 'advanced', status: 'editable', hidden: true },
+        { group: 'Files', name: 'input', status: 'managed' },
+      ],
+    },
+  } }));
+  await page.goto('/workflows/pack-1/new-run');
+  const settings = page.getByRole('button', { name: 'Workflow settings' });
+  const summary = page.getByLabel('Changed settings');
+  const exportButton = page.getByRole('button', { name: 'Export JSON' });
+  await settings.click();
+  await expect(exportButton).toBeDisabled();
+  await expect(summary).toHaveCount(0);
+  await expect(page.locator('#root_threads')).toHaveValue('');
+  await page.getByLabel('Parameter search').fill('--input');
+  const config = { mode: 'one', count: 0, advanced: false };
+  const file = page.getByLabel('nf-params.json');
+  await file.setInputFiles({
+    name: 'nf-params.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...config, input: 'site-specific', removed: 42 })),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Review nf-params.json' });
+  await expect(dialog).toContainText('3 to apply · 2 skipped');
+  await expect(dialog).toContainText('managed by this site');
+  await expect(dialog).toContainText('Unknown parameter');
+  await expect(summary).toHaveCount(0);
+  expect(state.putCount).toBe(0);
+  await dialog.getByRole('button', { name: 'Apply changes' }).click();
+  await expect(summary).toContainText('mode = "one" (explicit default)');
+  await expect(summary).toContainText('count = 0 (explicit default)');
+  await expect(summary).not.toContainText('Threads');
+  await page.getByRole('button', { name: 'YAML', exact: true }).click();
+  const yaml = page.locator('.hw-yaml-editor .cm-content');
+  await expect(yaml).toContainText('advanced: false');
+  await expect(yaml).not.toContainText('threads');
+  await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+  expect(state.putBodies[0]).toHaveProperty('config', config);
+  expect(state.putBodies[0]).toHaveProperty('yaml_text', 'advanced: false\ncount: 0\nmode: one\n');
+
+  await page.reload();
+  await settings.click();
+  await expect(page.locator('#root_advanced')).toHaveValue('false');
+  await expect(page.locator('#root_mode')).toHaveValue('one');
+  await expect(page.locator('#root_count')).toHaveValue('0');
+  await expect(page.locator('#root_threads')).toHaveValue('');
+  const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
+  expect(download.suggestedFilename()).toBe('nf-params.json');
+  expect(JSON.parse(await readFile(await download.path(), 'utf8'))).toEqual(config);
+  await file.setInputFiles(await download.path());
+  await expect(dialog).toContainText('0 to apply · 3 skipped');
+  await expect(dialog.getByRole('button', { name: 'Apply changes' })).toBeDisabled();
+  expect(state.putCount).toBe(1);
+  expect(state.createCount + state.startCount).toBe(0);
 });
 
 async function openNumberSettings(page: Page) {

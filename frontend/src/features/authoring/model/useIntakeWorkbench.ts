@@ -6,6 +6,7 @@ import type { IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, IntakeP
 import { ApiError } from '../../../api/fetcher';
 import { buildDraftReview, type InvalidInput } from '../../../contracts/draft';
 import { isJsonObject } from '../../../contracts/jsonSafety';
+import { readParameterCatalog } from '../../../contracts/parameterCatalog';
 import { createDefaultObject, readWorkbenchSchema, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject, ValidationRequest } from '../../../contracts/types';
@@ -106,7 +107,8 @@ export function useIntakeWorkbench(workflowId: string) {
 
   const installDraft = useCallback((serverDraft: IntakeDraftWorkbenchV1, parsedSchema: WorkbenchSchema) => {
     const next: IntakeState = {
-      config: Object.keys(serverDraft.config).length > 0 ? serverDraft.config : createDefaultObject(parsedSchema.configSchema),
+      config: Object.keys(serverDraft.config).length || readParameterCatalog(parsedSchema.configSchema)
+        ? serverDraft.config : createDefaultObject(parsedSchema.configSchema),
       options: Object.keys(serverDraft.options).length > 0 ? serverDraft.options : createDefaultObject(parsedSchema.optionSchema),
       rows: serverDraft.sample_rows,
       pairing_confirmation: serverDraft.pairing_confirmation,

@@ -76,6 +76,35 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('workflow-driven draft', () => {
+  it('populates empty drafts as before when the workflow has no parameter catalog', async () => {
+    const user = userEvent.setup();
+    api.getIntakeDraft.mockResolvedValue({ ...draft, config: {}, options: {} });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+    expect(await screen.findByRole('spinbutton')).toHaveValue(8);
+    expect(screen.queryByLabelText('Changed settings')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Parameter file' })).toBeNull();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps a read-only upstream catalog accessible without editable settings', async () => {
+    const user = userEvent.setup();
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema, config_schema: {
+        ...schema.config_schema, properties: {},
+        'x-helixweave-parameters': [{ group: 'Files', name: 'input', status: 'managed' }],
+      },
+      option_schema: { ...schema.option_schema, properties: {} },
+    });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, config: {}, options: {} });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+    expect(await screen.findByText('--input')).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Config view mode' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Parameter file' })).toBeNull();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
   it('counts exact IDs separately from records and previews a schema column absent from the first row', async () => {
     const user = userEvent.setup();
     mount();

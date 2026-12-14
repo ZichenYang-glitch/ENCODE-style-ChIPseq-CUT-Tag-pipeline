@@ -10,6 +10,7 @@ import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
 import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch } from '../../features/authoring/model/draftFeedback';
 import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
+import { readParameterCatalog } from '../../contracts/parameterCatalog';
 import type { ConfigFocusRequest } from '../../contracts/validationFeedback';
 import { Button } from '../../components/ui/button';
 import { DraftInputContext } from '../../components/rjsf';
@@ -110,7 +111,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const summary = recordSummary(state.rows, invalidIdentity ? null : identity,
     state.rows === draft.sample_rows ? draft.intake.rows : undefined);
   const maxRows = Math.min(schema.limits.max_sample_rows, schema.sampleSchema.maxItems ?? Infinity);
-  const hasConfig = Boolean(Object.keys(schema.configSchema.properties ?? {}).length || Object.keys(state.config).length);
+  const hasConfig = Boolean(Object.keys(schema.configSchema.properties ?? {}).length || Object.keys(state.config).length ||
+    readParameterCatalog(schema.configSchema));
   const hasOptions = Boolean(Object.keys(schema.optionSchema.properties ?? {}).length || Object.keys(state.options).length);
   const needsPairing = issues.some((issue) => issue.code === 'PAIRING_CONFIRMATION_REQUIRED');
   const hasPairing = columns.some((column) => column.key === 'fastq_1') || needsPairing || Boolean(draft.pairing_confirmation);
@@ -220,7 +222,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           <div id="workflow-settings" hidden={!settingsOpen} className="space-y-2 rounded-xl border border-border-hairline">
             {(settingsOpen || invalidInputs.size > 0) && hasConfig && (
               <Suspense fallback={<p role="status" className="p-4 text-sm">Loading parameters…</p>}>
-                <ConfigEditor schema={schema.configSchema} value={state.config} onChange={workbench.updateConfig}
+                <ConfigEditor schema={schema.configSchema} value={state.config} onChange={workbench.updateConfig} locked={locked}
                   focus={settingFocus?.path.startsWith('config') ? settingFocus : null} onFocusHandled={() => setSettingFocus(null)} />
               </Suspense>
             )}

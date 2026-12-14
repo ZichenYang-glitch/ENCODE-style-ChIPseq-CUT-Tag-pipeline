@@ -14,9 +14,13 @@ import { clearConditionalFields, conditionalFieldsToClear } from '../../../contr
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject } from '../../../contracts/types';
 import { deepEquals, type RJSFSchema } from '@rjsf/utils';
-import { focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
+import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
+import { ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
+import { ParameterFileActions } from './ParameterFileActions';
 
 const ConfigYamlEditor = lazy(() => import('./ConfigYamlEditor'));
+// Keep an omitted boolean distinct from an explicit false in sparse drafts.
+const catalogWidgets = { ...workbenchRjsf.widgets, CheckboxWidget: workbenchRjsf.widgets.SelectWidget };
 
 function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unknown, path: string[] = []): string[][] {
   const direct = conditionalFieldsToClear(schema, previous, next, path);
@@ -28,12 +32,13 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
   ];
 }
 
-export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }: {
+export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, locked = false }: {
   schema: RJSFSchema;
   value: JsonObject;
   onChange: (value: JsonObject) => void;
   focus?: ConfigFocusRequest | null;
   onFocusHandled?: () => void;
+  locked?: boolean;
 }) {
   const [mode, setMode] = useState<'form' | 'yaml' | 'split'>('form');
   const [yamlText, setYamlText] = useState(() => stringifyConfigYaml(value));
@@ -45,6 +50,15 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
   const [undo, setUndo] = useState<JsonObject | null>(null);
   const [coreOnly, setCoreOnly] = useState(false);
   const [search, setSearch] = useState('');
+  const [includeReadOnly, setIncludeReadOnly] = useState(false);
+  const [includeHidden, setIncludeHidden] = useState(false);
+  const parameters = useMemo(() => parametersForView(schema), [schema]);
+  const editable = Object.keys(schema.properties ?? {}).length;
+  const readOnly = Boolean(parameters && !editable && !Object.keys(value).length);
+  const query = search.trim().replace(/^--/, '').toLowerCase();
+  const showAll = includeReadOnly || !editable || Boolean(query);
+  const showHidden = includeHidden || Boolean(query);
+  const hiddenCount = parameters?.filter(item => item.hidden && (showAll || item.status === 'editable')).length;
 
   const container = useRef<HTMLDivElement>(null);
   const committed = useRef(value);
@@ -58,27 +72,31 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
   }, [value]);
   useEffect(() => {
     if (!focus || !container.current || yamlError) return;
-    if (search || coreOnly || mode === 'yaml') {
+    const key = configIssueLocation(schema, focus.path)?.segments[0];
+    const reveal = !includeHidden && parameters?.some(item => item.name === key && item.hidden);
+    if (search || coreOnly || mode === 'yaml' || reveal) {
       setSearch('');
       setCoreOnly(false);
+      if (reveal) setIncludeHidden(true);
       setMode('form');
       return;
     }
     focusConfigIssue(container.current, schema, focus.path);
     onFocusHandled?.();
-  }, [focus, onFocusHandled, schema, mode, search, coreOnly, yamlError]);
+  }, [focus, onFocusHandled, schema, mode, search, coreOnly, yamlError, parameters, includeHidden]);
 
   const outlineEntries = useMemo(() => {
+    if (parameters) return [];
     const props = schema.properties ?? {};
     return Object.entries(props).map(([key, def]) => ({
       key,
       label: isPlainObject(def) && typeof def.title === 'string' ? def.title : key,
       modified: isPlainObject(def) && 'default' in def && JSON.stringify(value[key]) !== JSON.stringify(def.default),
     }));
-  }, [schema, value]);
+  }, [schema, value, parameters]);
 
   const visible = useMemo(() => {
-    if (!coreOnly && !search) return { schema, hidden: 0 };
+    if (parameters || (!coreOnly && !search)) return { schema, hidden: 0 };
     const properties = Object.fromEntries(
       Object.entries(schema.properties ?? {}).filter(([key, definition]) => {
         const matches =
@@ -97,7 +115,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
       schema: { ...schema, properties },
       hidden: Object.keys(schema.properties ?? {}).length - Object.keys(properties).length,
     };
-  }, [schema, value, coreOnly, search]);
+  }, [schema, value, coreOnly, search, parameters]);
 
   const updateForm = (next: JsonObject, fromYaml = false) => {
     const paths = findConditionalChanges(schema, value, next);
@@ -152,7 +170,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
         </nav>
       )}
       <div className="min-w-0 flex-1">
-        {Object.keys(visible.schema.properties ?? {}).length === 0 ? (
+        {!parameters && Object.keys(visible.schema.properties ?? {}).length === 0 ? (
           <div className="empty-state">
             <p className="m-0 text-sm font-medium text-ink">No matching parameters shown.</p>
             <p className="m-0 text-xs">
@@ -162,27 +180,32 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
             </p>
           </div>
         ) : (
-          <Form
-            {...workbenchRjsf}
-            className="rjsf"
-            schema={visible.schema}
-            formData={value}
-            disabled={Boolean(yamlError)}
-            validator={rjsfValidator}
-            liveOmit={false}
-            liveValidate="onBlur"
-            noHtml5Validate
-            showErrorList={false}
-            onChange={(event: IChangeEvent) => {
-              const next = event.formData as JsonObject;
-              if (!visible.hidden) return updateForm(next);
-              const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
-                !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));
-              updateForm({ ...next, ...retained });
-            }}
-          >
-            <span />
-          </Form>
+          <ParameterViewContext.Provider value={parameters ? { parameters, query, showAll, showHidden } : null}>
+            <Form
+              {...workbenchRjsf}
+              className="rjsf"
+              schema={visible.schema}
+              widgets={parameters ? catalogWidgets : workbenchRjsf.widgets}
+              uiSchema={parameters ? { 'ui:ObjectFieldTemplate': ParameterCatalog } : undefined}
+              experimental_defaultFormStateBehavior={parameters ? { emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' } : undefined}
+              formData={value}
+              disabled={locked || Boolean(yamlError)}
+              validator={rjsfValidator}
+              liveOmit={false}
+              liveValidate="onBlur"
+              noHtml5Validate
+              showErrorList={false}
+              onChange={(event: IChangeEvent) => {
+                const next = event.formData as JsonObject;
+                if (!visible.hidden) return updateForm(next);
+                const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
+                  !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));
+                updateForm({ ...next, ...retained });
+              }}
+            >
+              <span />
+            </Form>
+          </ParameterViewContext.Provider>
         )}
       </div>
     </div>
@@ -198,7 +221,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
         <Suspense fallback={<p role="status" className="p-4 text-sm">Loading YAML editor…</p>}>
           <ConfigYamlEditor
             value={editorText}
-            readOnly={invalidForm}
+            readOnly={locked || invalidForm}
             onChange={(text) => {
               const parsed = parseConfigYaml(text);
               if (!parsed.ok) return setInvalidInput('yaml', { text, message: parsed.issue.message });
@@ -226,7 +249,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
     <Panel>
       <PanelHeader
         title="Parameters"
-        actions={
+        actions={!readOnly && (
           <div className="flex rounded-md border border-border-strong bg-surface-inset p-0.5" role="group" aria-label="Config view mode">
             {(['form', 'yaml', 'split'] as const).map((item) => (
               <Button
@@ -241,43 +264,66 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
               </Button>
             ))}
           </div>
-        }
+        )}
       >
         <p className="m-0 text-xs text-ink-muted">
-          Form and YAML share the same values.
+          {parameters ? `${editable} editable · ${parameters.length} upstream parameters` : 'Form and YAML share the same values.'}
         </p>
       </PanelHeader>
       <div className="flex flex-wrap items-end gap-2.5 border-b border-border-hairline bg-surface-inset/25 px-3.5 py-2.5">
-        <div className="min-w-52 flex-1">
+        <div className="min-w-52 flex-1" hidden={Boolean(parameters && mode === 'yaml')}>
           <label className="label" htmlFor="config-search">Parameter search</label>
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 text-ink-muted" aria-hidden="true" size={14} />
             <input
               id="config-search"
               className="input !pl-8"
-              placeholder="Filter parameter key or title…"
+              placeholder={parameters ? 'Search --name, title or group, including hidden…' : 'Filter parameter key or title…'}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
           </div>
         </div>
-        <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border-hairline bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-border-strong">
-          <input
-            className="accent-accent"
-            type="checkbox"
-            checked={coreOnly}
-            onChange={(event) => setCoreOnly(event.target.checked)}
-          />
-          <span>
-            Core & modified only
-            {visible.hidden > 0 && (
-              <span className="ml-1 inline-flex items-center gap-1 text-status-filtered">
-                <StatusGlyph status="FILTERED" />
-                <span>(hidden {visible.hidden} defaults)</span>
-              </span>
+        {parameters ? mode !== 'yaml' && (
+          <>
+            {editable > 0 && editable < parameters.length && (
+              <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
+                <input type="checkbox" className="accent-accent" checked={showAll} disabled={!!query}
+                  onChange={event => setIncludeReadOnly(event.target.checked)} />
+                All upstream
+              </label>
             )}
-          </span>
-        </label>
+            {!!hiddenCount && (
+              <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
+                <input type="checkbox" className="accent-accent" checked={showHidden} disabled={!!query}
+                  onChange={event => setIncludeHidden(event.target.checked)} />
+                Show hidden ({hiddenCount})
+              </label>
+            )}
+          </>
+        ) : (
+          <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border-hairline bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-border-strong">
+            <input
+              className="accent-accent"
+              type="checkbox"
+              checked={coreOnly}
+              onChange={(event) => setCoreOnly(event.target.checked)}
+            />
+            <span>
+              Core & modified only
+              {visible.hidden > 0 && (
+                <span className="ml-1 inline-flex items-center gap-1 text-status-filtered">
+                  <StatusGlyph status="FILTERED" />
+                  <span>(hidden {visible.hidden} defaults)</span>
+                </span>
+              )}
+            </span>
+          </label>
+        )}
+        {parameters && editable > 0 && (
+          <ParameterFileActions schema={schema} value={value} onApply={updateForm}
+            disabled={locked || invalidForm || Boolean(yamlError || pending)} />
+        )}
         {undo && (
           <Button
             size="sm"
@@ -322,6 +368,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled }:
             <Button onClick={() => setPending(null)}>Keep values</Button>
             <Button
               variant="dangerSolid"
+              disabled={locked}
               onClick={() => {
                 if (pending) commit(clearConditionalFields(pending.value, pending.paths) as JsonObject, true, true);
                 setPending(null);

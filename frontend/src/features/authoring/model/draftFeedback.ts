@@ -3,6 +3,7 @@ import type { IntakeDraftWorkbenchV1, Issue } from '../../../api/generated/model
 import type { RawValidationError } from '../../../contracts/cspSafeValidator';
 import { buildDraftReview, type DraftReviewResult, type InvalidInput } from '../../../contracts/draft';
 import { isPlainObject } from '../../../contracts/jsonSafety';
+import { parameterDetails, readParameterCatalog } from '../../../contracts/parameterCatalog';
 import { createDefaultObject, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
@@ -129,15 +130,18 @@ export function changedSettings(
   if (scope === 'config' && invalid.has('yaml')) return [{ path: scope, label: 'YAML', value: unsaved }];
   const prefix = scope === 'config' ? 'root' : 'options';
   const invalidIds = [...invalid.keys()];
-  const defaults = createDefaultObject(schema);
+  const sparse = scope === 'config' && readParameterCatalog(schema) !== null;
+  const defaults = sparse ? {} : createDefaultObject(schema);
   const keys = new Set([...Object.keys(value), ...Object.keys(defaults), ...Object.keys(schema.properties ?? {})]);
   return [...keys].flatMap((key) => {
     const id = `${prefix}_${key}`;
     const nested = isPlainObject(value[key]) || Array.isArray(value[key]);
     const blocked = invalid.has(id) || (nested && invalidIds.some(field => field.startsWith(id + '_')));
-    if (!blocked && deepEquals(value[key], defaults[key])) return [];
-    const definition = schema.properties?.[key];
+    if (!blocked && (sparse ? !Object.prototype.hasOwnProperty.call(value, key) : deepEquals(value[key], defaults[key]))) return [];
+    const definition = sparse ? parameterDetails(schema, key) : schema.properties?.[key];
     const label = isPlainObject(definition) && typeof definition.title === 'string' ? definition.title : key;
-    return [{ path: `${scope}.${key}`, label, value: blocked ? unsaved : JSON.stringify(value[key]) ?? 'Unset' }];
+    const explicitDefault = sparse && isPlainObject(definition) && deepEquals(value[key], definition.default);
+    const text = JSON.stringify(value[key]) ?? 'Unset';
+    return [{ path: `${scope}.${key}`, label, value: blocked ? unsaved : explicitDefault ? `${text} (explicit default)` : text }];
   });
 }
