@@ -37,6 +37,7 @@ type ReferenceRegistry struct {
 	root     *safefs.Root
 	versions []string
 	refs     map[string]registration
+	verified map[string]memberStamp // Root-relative path, only for this load.
 }
 
 // NewReferenceRegistry checks the site's revision IDs. Register verifies the
@@ -127,9 +128,16 @@ func (r *ReferenceRegistry) Register(a *AST, versions []string) (InputSources, e
 		if ref == nil || ref.Version != id || ref.ClosureSHA256 != reg.closure || s.References[id] != nil {
 			return InputSources{}, errClosure
 		}
-		_, stamps, e := a.bindReference(r.root, ref, reg.stamps)
+		_, stamps, e := a.bindReference(r.root, ref, nil, r.verified)
 		if e != nil {
 			return InputSources{}, e
+		}
+		// Share content checks only after this revision's entire closure passed.
+		if r.verified == nil {
+			r.verified = make(map[string]memberStamp, len(stamps))
+		}
+		for i, m := range ref.Members {
+			r.verified[m.Path] = stamps[i]
 		}
 		if single {
 			s.Reference = ref
@@ -234,7 +242,7 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 		if !ok || prior.closure != ref.ClosureSHA256 {
 			return c, errClosure
 		}
-		slots, members, e := a.bindReference(s.root, ref.Reference, prior.stamps)
+		slots, members, e := a.bindReference(s.root, ref.Reference, prior.stamps, nil)
 		if e != nil {
 			return c, e
 		}

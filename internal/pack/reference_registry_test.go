@@ -96,6 +96,17 @@ func TestReferenceRegistry(t *testing.T) {
 	})
 
 	t.Run("reuse", func(t *testing.T) {
+		shared := *one
+		shared.Version = "shared"
+		replaced := *one
+		replaced.Version = "replaced"
+		reg, err := NewReferenceRegistry(root, nil, []*Reference{one, &shared, &replaced})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.Register(file, []string{one.Version}); err != nil {
+			t.Fatal(err)
+		}
 		// Observe content reads only. A compatible registration still has to reopen
 		// and stat the file, including after a stricter Pack verified its MIME type.
 		fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
@@ -106,13 +117,22 @@ func TestReferenceRegistry(t *testing.T) {
 		if _, err := unix.InotifyAddWatch(fd, filepath.Join(dir, "a"), unix.IN_ACCESS); err != nil {
 			t.Fatal(err)
 		}
-		for i, a := range []*AST{file, text, file, text} {
-			s, err := r.Register(a, []string{"v1"})
-			if err != nil || s.Reference != one || len(s.References) != 1 || s.References["v2"] != nil {
+		for i, step := range []struct {
+			workflow *AST
+			ref      *Reference
+			read     bool
+		}{
+			{file, &shared, false},
+			{text, one, true},
+			{file, one, false},
+			{text, &shared, false},
+		} {
+			s, err := reg.Register(step.workflow, []string{step.ref.Version})
+			if err != nil || s.Reference != step.ref || len(s.References) != 1 || s.References[step.ref.Version] != step.ref {
 				t.Fatal("incorrect selection", err)
 			}
 			n, err := unix.Read(fd, make([]byte, 256))
-			if i == 1 && n <= 0 || i != 1 && !errors.Is(err, unix.EAGAIN) {
+			if step.read && n <= 0 || !step.read && !errors.Is(err, unix.EAGAIN) {
 				t.Fatalf("unexpected content access at step %d: %d, %v", i, n, err)
 			}
 		}
@@ -120,8 +140,10 @@ func TestReferenceRegistry(t *testing.T) {
 		if err := os.Rename(filepath.Join(dir, "replacement"), filepath.Join(dir, "a")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.Register(file, []string{"v1"}); err == nil {
-			t.Fatal("accepted a new inode with identical content")
+		for _, id := range []string{one.Version, replaced.Version} {
+			if _, err := reg.Register(file, []string{id}); err == nil {
+				t.Fatal("accepted a new inode with identical content", id)
+			}
 		}
 		if _, err := file.Register(root, one, nil); err != nil {
 			t.Fatal("fresh registration inherited another load's stamps", err)

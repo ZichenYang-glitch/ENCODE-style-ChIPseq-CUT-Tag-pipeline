@@ -60,7 +60,7 @@ type memberStamp struct {
 }
 
 func (a *AST) BindReference(root *safefs.Root, ref *Reference) (map[string]string, error) {
-	slots, _, err := a.bindReference(root, ref, nil)
+	slots, _, err := a.bindReference(root, ref, nil, nil)
 	return slots, err
 }
 
@@ -96,7 +96,7 @@ func (a *AST) declaredSlots(ref *Reference) (map[string]ReferenceSlot, error) {
 	return specs, nil
 }
 
-func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memberStamp) (map[string]string, []memberStamp, error) {
+func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memberStamp, verified map[string]memberStamp) (map[string]string, []memberStamp, error) {
 	contract := a.decl.Reference
 	if contract == nil && ref == nil {
 		return nil, nil, nil
@@ -152,7 +152,7 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memb
 	stamps := make([]memberStamp, len(members))
 	seen := map[identity]bool{}
 	for i, m := range members {
-		var prior memberStamp
+		prior := verified[m.Path]
 		if registered != nil {
 			prior = registered[i]
 		}
