@@ -33,14 +33,25 @@ export function hasValidSize(file: RunArtifact) {
 type State = 'pending' | 'sent' | { message: string; permanent: boolean };
 
 // Keep pending downloads alive when search, collapse or pagination hides a row.
-export function useFileDownloads(pruned?: ReadonlySet<string>) {
+export function useFileDownloads(blocked?: ReadonlySet<string>) {
   const active = useRef(new Map<string, AbortController>()).current;
   const [states, setStates] = useState(new Map<string, State>());
   useLayoutEffect(() => () => active.forEach((controller) => controller.abort()), [active]);
-  // A continuation can report that a file on an earlier page was reclaimed.
+  // A later inventory page or a parallel ZIP can revoke an active download.
   useLayoutEffect(() => {
-    if (pruned) active.forEach((controller, id) => { if (pruned.has(id)) controller.abort(); });
-  }, [active, pruned]);
+    if (!blocked?.size) return;
+    const stopped: string[] = [];
+    for (const [id, controller] of active) {
+      if (!blocked.has(id) || controller.signal.aborted) continue;
+      controller.abort();
+      stopped.push(id);
+    }
+    if (stopped.length) setStates((previous) => {
+      const next = new Map(previous);
+      for (const id of stopped) if (next.get(id) === 'pending') next.delete(id);
+      return next;
+    });
+  }, [active, blocked]);
   return { active, states, setStates };
 }
 

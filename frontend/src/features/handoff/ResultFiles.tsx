@@ -30,7 +30,7 @@ interface ResultsProps extends Pin {
 
 export function ResultFiles({ artifacts, tracks, more, loadingMore, pageFailed, onLoadMore, ...pin }: ResultsProps) {
   const [loadAll, setLoadAll] = useState(false);
-  const downloads = useFileDownloads(pin.pruned);
+  const downloads = useFileDownloads(pin.unavailable);
   const collecting = more && loadAll && !pageFailed;
   const entries = useMemo(() => collecting ? [] : resultInventory(artifacts, tracks), [collecting, artifacts, tracks]);
   useEffect(() => {
@@ -40,7 +40,7 @@ export function ResultFiles({ artifacts, tracks, more, loadingMore, pageFailed, 
   const batch = more || entries.length > 1 || entries[0]?.bigWig || loadAll;
   const paging = more ? {
     loaded: artifacts.length, busy: collecting || loadingMore, failed: pageFailed,
-    load: () => setLoadAll(true), retry: onLoadMore,
+    load: () => setLoadAll(true), cancel: () => setLoadAll(false), retry: onLoadMore,
   } : undefined;
 
   return (
@@ -169,6 +169,7 @@ interface Paging {
   busy: boolean;
   failed: boolean;
   load: () => void;
+  cancel: () => void;
   retry: () => void;
 }
 

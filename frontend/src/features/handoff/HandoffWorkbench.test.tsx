@@ -458,6 +458,71 @@ describe('Pinned result downloads', () => {
     expect(zip.mock.calls[0][0].files.map((item) => item.artifact.artifact_id)).toEqual(['counts']);
   });
 
+  it.each(['late', 'same turn'])('discards a single response after the ZIP reports that member unavailable (%s)', async (timing) => {
+    const user = userEvent.setup();
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [file, signalFile], next_cursor: null });
+    let finish!: (blob: Blob) => void;
+    runs.downloadRunArtifact.mockReturnValueOnce(new Promise<Blob>((resolve) => { finish = resolve; }));
+    let fail!: (error: Error) => void;
+    vi.spyOn(resultZip, 'downloadResultZip').mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Download signal.bw (bw)' }));
+    const signal = runs.downloadRunArtifact.mock.calls[0][3].signal;
+    await user.click(screen.getByRole('button', { name: /Download all BigWig/ }));
+    await act(async () => {
+      fail(new resultZip.ResultZipError('Unavailable', 'bw'));
+      if (timing === 'same turn') finish(data);
+    });
+    expect(await screen.findByText(/ZIP stopped/)).toBeVisible();
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByText('Requesting…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download signal.bw (bw)' })).toBeDisabled();
+    if (timing === 'late') await act(async () => { finish(data); });
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Download counts.tsv (counts)' }));
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'counts.tsv');
+  });
+
+  it('aborts only ZIPs containing a file reclaimed during a parallel single download', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementation(({ signal }) =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [file, signalFile], next_cursor: null });
+    runs.downloadRunArtifact.mockRejectedValue(new ApiError(410, 'ARTIFACT_PRUNED', 'gone'));
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select file bw' }));
+    await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select file bw' }));
+    await user.click(screen.getByRole('button', { name: 'Download counts.tsv (counts)' }));
+    expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
+    expect(zip.mock.calls[0][0].signal.aborted).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Download signal.bw (bw)' }));
+    expect(zip.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(await screen.findByText(/ZIP stopped/)).toHaveTextContent('samples/S1/signal.bw');
+    expect(screen.queryByRole('button', { name: 'Retry same ZIP' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/ZIP sent/)).not.toBeInTheDocument();
+  });
+
+  it('stops requesting inventory pages after cancelling a pending all-BigWig download', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('sent');
+    const page = { generation_id: 'gen-current', artifacts: [file], next_cursor: 'page3' };
+    let finish!: (value: typeof page) => void;
+    runs.listRunArtifacts
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: 'page2' })
+      .mockReturnValueOnce(new Promise<typeof page>((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Download all BigWig' }));
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: 'Cancel BigWig download' }));
+    await act(async () => { finish(page); });
+    expect(await screen.findByText('2 files listed so far')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Load more files' })).toBeEnabled();
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+    expect(zip).not.toHaveBeenCalled();
+  });
+
   it('pauses a paged all-BigWig request on a transient error, then resumes once without losing an individual request', async () => {
     const user = userEvent.setup();
     const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('sent');

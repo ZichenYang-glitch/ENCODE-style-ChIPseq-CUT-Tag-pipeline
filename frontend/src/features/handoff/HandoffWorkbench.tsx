@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowDown, Copy, Download, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
@@ -206,6 +207,11 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   const ready = current.status === 'Ready';
   const hasChecks = qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
   const downloadable = artifacts.some((file) => hasValidSize(file) && !unavailable.has(file.artifact_id));
+  const reportUnavailable = (id: string) => {
+    // Revoke the other transfer before a second response can resolve in the
+    // same turn. A batched render could otherwise let those bytes reach disk.
+    flushSync(() => setFailedDownloads((ids) => new Set(ids).add(id)));
+  };
   const reviewChecks = () => {
     const details = checks.current;
     if (!details) return;
@@ -260,7 +266,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
         loadingMore={files.isFetching}
         pageFailed={retryPage}
         onLoadMore={() => void files.fetchNextPage({ cancelRefetch: false })}
-        onUnavailable={(id) => setFailedDownloads((ids) => new Set(ids).add(id))}
+        onUnavailable={reportUnavailable}
       />
       <BundleManifest handoff={handoff} generation={generation} />
       {hasChecks && <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks} />}

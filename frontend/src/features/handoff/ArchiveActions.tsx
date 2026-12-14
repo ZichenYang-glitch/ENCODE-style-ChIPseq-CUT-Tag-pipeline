@@ -10,13 +10,15 @@ interface ArchiveProps {
   generationId: string;
   selected: ResultEntry[];
   bigWigs?: ResultEntry[];
-  paging?: { busy: boolean; failed: boolean; load: () => void };
+  paging?: { busy: boolean; failed: boolean; load: () => void; cancel: () => void };
   unavailable: ReadonlySet<string>;
   onUnavailable: (id: string) => void;
 }
 
 export const totalBytes = (files: ResultEntry[]) =>
   files.reduce((sum, entry) => sum + entry.artifact.size_bytes, 0);
+
+const unavailableMessage = (entry: ResultEntry) => `File unavailable · ${entry.path}. ZIP stopped.`;
 
 interface Plan {
   files: ResultEntry[];
@@ -35,6 +37,17 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
   const [waiting, setWaiting] = useState(false);
   const [job, setJob] = useState<Job>();
   useLayoutEffect(() => () => active.current?.abort(), []);
+
+  // The selection can change while packing. Revoke only a plan that actually
+  // contains the missing member, including one awaiting a save destination.
+  const pending = job?.state === 'packing' || job?.state === 'destination' ? job.plan : undefined;
+  useLayoutEffect(() => {
+    if (!pending || !unavailable.size) return;
+    const missing = pending.files.find(({ artifact }) => unavailable.has(artifact.artifact_id));
+    if (!missing) return;
+    active.current?.abort();
+    setJob({ state: 'error', plan: pending, message: unavailableMessage(missing) });
+  }, [pending, unavailable]);
 
   const busy = job?.state === 'packing';
   const finalizing = job?.state === 'packing' && job.filesDone === job.plan.files.length;
@@ -61,10 +74,12 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
           if (!signal.aborted) setJob({ state: 'packing', plan, ...progress });
         },
       });
+      signal.throwIfAborted();
       setJob({ state, plan });
     } catch (error) {
       if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
-        setJob({ state: 'cancelled', plan });
+        setJob((current) => current?.state === 'packing' && current.plan === plan
+          ? { state: 'cancelled', plan } : current);
       } else if (error instanceof DOMException && error.name === 'SecurityError') {
         // Reading the remaining inventory pages may outlast user activation.
         setJob({ state: 'destination', plan });
@@ -74,7 +89,7 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
           const failed = plan.files.find((entry) => entry.artifact.artifact_id === error.unavailableId);
           if (failed) {
             onUnavailable(error.unavailableId);
-            message = `File unavailable · ${failed.path}. ZIP stopped.`;
+            message = unavailableMessage(failed);
           }
         }
         setJob({ state: 'error', plan, message });
@@ -93,7 +108,8 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
   if (paging) {
     return (
       <Button size="sm" disabled={!waiting && (paging.busy || paging.failed)} onClick={() => {
-        if (!waiting) paging.load();
+        if (waiting) paging.cancel();
+        else paging.load();
         setWaiting(!waiting);
       }}>
         <Download aria-hidden size={15} /> {waiting ? 'Cancel BigWig download' : 'Download all BigWig'}
