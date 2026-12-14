@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/httpapi"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
@@ -26,6 +28,20 @@ func extraPack(t *testing.T) localPack {
 	writeFixture(t, dir, "upstream/params.json", strings.Replace(readFixture(t, dir, "upstream/params.json"),
 		`"properties": {`, `"properties": {"copies":{"type":"integer"},`, 1))
 	return localPack{dir, pack.Digest(lockInputPack(t, dir).Lock())}
+}
+
+// Refresh after routing, while the list handler reads the active draft.
+type catalogSwitch struct {
+	httpapi.Store
+	onRead func()
+}
+
+func (s *catalogSwitch) GetDraft(ctx context.Context, p lifecycle.Principal, wf string, scope uint8) (lifecycle.Snapshot, error) {
+	if s.onRead != nil {
+		s.onRead()
+		s.onRead = nil
+	}
+	return s.Store.GetDraft(ctx, p, wf, scope)
 }
 
 // Exercise the handler in the test process so -race instruments both readers.
@@ -60,6 +76,8 @@ func TestPackCatalogConcurrentReads(t *testing.T) {
 		requireOK(t, json.Unmarshal(w.Body.Bytes(), &v))
 		return v
 	}
+	bridge := &catalogSwitch{Store: c.Store}
+	c.Store = bridge
 	single, err := httpapi.New(c)
 	requireOK(t, err)
 	original := get(t, single, "", read, 200)["workflows"].([]any)
@@ -67,6 +85,32 @@ func TestPackCatalogConcurrentReads(t *testing.T) {
 		t.Fatal(original)
 	}
 	extra := extraPack(t)
+	base := deployment{PackDir: dir, PackLockSHA256: pack.Digest(wf.Lock())}
+	proposed := base
+	proposed.ReadOnlyPacks = []localPack{extra}
+	cfgDir := t.TempDir()
+	conf := filepath.Join(cfgDir, "site.json")
+	writeFixture(t, cfgDir, "site.json", proposed)
+	bridge.onRead = func() { requireOK(t, reloadCatalog(conf, base, wf, single)) }
+	if got := get(t, single, "", read, 200)["workflows"]; !reflect.DeepEqual(got, original) {
+		t.Fatal("in-flight request changed catalog")
+	}
+	active := get(t, single, "", read, 200)["workflows"].([]any)
+	if len(active) != 2 {
+		t.Fatal("next request missed catalog")
+	}
+	changed := base
+	changed.PackDir = "other"
+	invalid := base
+	invalid.ReadOnlyPacks = []localPack{extra, extra}
+	wrongLock := base
+	wrongLock.ReadOnlyPacks = []localPack{{extra.PackDir, base.PackLockSHA256}}
+	for _, bad := range []any{"{", changed, invalid, wrongLock} {
+		writeFixture(t, cfgDir, "site.json", bad)
+		if reloadCatalog(conf, base, wf, single) == nil || !reflect.DeepEqual(get(t, single, "", read, 200)["workflows"], active) {
+			t.Fatal("failed refresh must retain the last good catalog")
+		}
+	}
 	requireOK(t, extra.register(&c))
 	// Even a valid replacement with the same ID must leave the first item intact.
 	writeFixture(t, extra.PackDir, "workflow.yaml", strings.Replace(readFixture(t, extra.PackDir, "workflow.yaml"), "Extra count", "Replacement", 1))
@@ -126,17 +170,71 @@ func TestPackCatalogConcurrentReads(t *testing.T) {
 	}
 }
 
-func TestPackCatalogService(t *testing.T) {
-	dir, _, _ := observationPack(t, "zero")
+func startCatalogService(t *testing.T, dir string) (serviceTest, record) {
+	t.Helper()
 	s := startService(t, t.Context(), buildService(t), dir, 0)
-	defer s.stop()
 	const draft = countAPI + "intake-draft"
-	const extra = "workflows/extra-count/"
 	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 	s.request("POST", "intake-scans", record{"root_id": "intake"}, true, 200)
 	put := editing(s.request("GET", draft, nil, true, 200))
 	put["sample_rows"] = []record{{"row_id": "row", "cells": record{"sample": "A", "fragments": "8"}}}
-	saved := s.request("PUT", draft, put, true, 200)
+	return s, s.request("PUT", draft, put, true, 200)
+}
+
+func TestPackCatalogReload(t *testing.T) {
+	dir, _, _ := observationPack(t, "zero")
+	s, saved := startCatalogService(t, dir)
+	defer s.stop()
+	const draft = countAPI + "intake-draft"
+	const schema = "workflows/extra-count/schema"
+
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	reload := func(packs ...localPack) {
+		t.Helper()
+		d.ReadOnlyPacks = packs
+		requireOK(t, os.Rename(s.write(d), s.cfg))
+		s.hup()
+		for end := time.Now().Add(5 * time.Second); ; {
+			list := s.request("GET", "workflows/", nil, true, 200)["workflows"].([]any)
+			if len(list) == 0 || list[0].(record)["workflow_id"] != "sample-count" {
+				t.Fatal("lost the active workflow during reload")
+			}
+			if len(list) == 1+len(packs) {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatalf("after SIGHUP got %d workflows, want %d", len(list), 1+len(packs))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !reflect.DeepEqual(saved, s.request("GET", draft, nil, true, 200)) {
+			t.Fatal("catalog reload changed the active draft")
+		}
+	}
+
+	s.request("GET", schema, nil, true, 404)
+	reload(extraPack(t))
+	s.request("GET", schema, nil, true, 200)
+	s.request("POST", "intake-scans", record{"root_id": "intake"}, true, 422)
+	reload()
+	// A stale selector must not fall back to writing the default draft.
+	put := editing(saved)
+	put["sample_rows"] = []record{}
+	s.request("PUT", draft+"?workflow_id=extra-count", put, true, 422)
+	if !reflect.DeepEqual(saved, s.request("GET", draft, nil, true, 200)) {
+		t.Fatal("removed Pack redirected a draft write")
+	}
+	s.request("GET", schema, nil, true, 404)
+	s.request("POST", "intake-scans", record{"root_id": "intake"}, true, 200)
+}
+
+func TestPackCatalogService(t *testing.T) {
+	dir, _, _ := observationPack(t, "zero")
+	s, saved := startCatalogService(t, dir)
+	defer s.stop()
+	const draft = countAPI + "intake-draft"
+	const extra = "workflows/extra-count/"
 	s.stop()
 
 	var d deployment
@@ -157,7 +255,7 @@ func TestPackCatalogService(t *testing.T) {
 	if !reflect.DeepEqual(s.cli("", "pack", "schema", "extra-count"), s.request("GET", extra+"schema", nil, true, 200)) {
 		t.Fatal("CLI and browser schemas differ")
 	}
-	put = editing(saved)
+	put := editing(saved)
 	put["sample_rows"] = []record{}
 	s.request("PUT", extra+"intake-draft", put, true, 404)
 	s.request("PUT", draft+"?workflow_id=extra-count", put, true, 422)

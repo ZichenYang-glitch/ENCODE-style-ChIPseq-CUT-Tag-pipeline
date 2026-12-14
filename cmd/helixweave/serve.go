@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -72,6 +73,34 @@ func (p localPack) register(c *httpapi.Config) error {
 		return err
 	}
 	return c.RegisterReadOnly(wf)
+}
+
+func registerCatalog(c *httpapi.Config, entries []localPack) error {
+	for i, p := range entries {
+		if err := p.register(c); err != nil {
+			return fmt.Errorf("ReadOnlyPacks[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// The same deployment file describes both the active site and the catalog.
+// Reject a mixed edit instead of silently applying only part of it.
+func reloadCatalog(path string, running deployment, active *pack.AST, handler *httpapi.Handler) error {
+	var next deployment
+	if err := loadConfig(path, &next); err != nil {
+		return errors.New("cannot read deployment")
+	}
+	entries := next.ReadOnlyPacks
+	running.ReadOnlyPacks, next.ReadOnlyPacks = nil, nil
+	if !reflect.DeepEqual(running, next) {
+		return errors.New("changes outside ReadOnlyPacks require restart")
+	}
+	candidate := httpapi.Config{Workflow: active}
+	if err := registerCatalog(&candidate, entries); err != nil {
+		return errors.New("invalid ReadOnlyPacks")
+	}
+	return handler.ReplaceReadOnly(candidate)
 }
 
 func serve(args []string) error {
@@ -154,10 +183,8 @@ func serve(args []string) error {
 		}
 	}
 	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
-	for i, p := range d.ReadOnlyPacks {
-		if err := p.register(&c); err != nil {
-			return fmt.Errorf("ReadOnlyPacks[%d]: %w", i, err)
-		}
+	if err := registerCatalog(&c, d.ReadOnlyPacks); err != nil {
+		return err
 	}
 	if d.TrackPrecompute.Bytes < 0 {
 		return errors.New("invalid precompute budget")
@@ -222,11 +249,12 @@ func serve(args []string) error {
 		}
 		return b, e
 	}
+	openBundle := c.Bundle
 	c.Cleanup = func(ctx context.Context, p *lifecycle.Principal, op lifecycle.Cleanup) error {
 		if done, e := db.CleanupAccess(ctx, p, op); done || e != nil {
 			return e
 		}
-		b, e := c.Bundle(op.Run)
+		b, e := openBundle(op.Run)
 		if e != nil {
 			return e
 		}
@@ -256,6 +284,24 @@ func serve(args []string) error {
 	if e != nil {
 		return e
 	}
+	// One worker serializes operator requests without blocking task polling.
+	refresh := make(chan os.Signal, 1)
+	signal.Notify(refresh, syscall.SIGHUP)
+	defer signal.Stop(refresh)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-refresh:
+				if err := reloadCatalog(*cfg, d, ast, handler); err != nil {
+					log.Printf("catalog reload rejected, previous catalog retained: %v", err)
+				} else {
+					log.Print("read-only catalog reloaded")
+				}
+			}
+		}
+	}()
 	srv := &http.Server{Addr: d.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
 	exited := make(chan error, 1)
 	go func() { exited <- srv.ListenAndServe() }()

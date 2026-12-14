@@ -32,7 +32,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	wf := s.Workflow
 	selected := r.PathValue("workflow_id")
 	// v1 selects by path or by a bound draft/Run, never by query string.
-	if len(s.readOnly) != 0 && r.URL.RawQuery != "" {
+	if r.URL.RawQuery != "" {
 		// URL.Query silently drops malformed pairs, including Pack selectors.
 		if q, err := url.ParseQuery(r.URL.RawQuery); err != nil || q.Has("workflow_id") || q.Has("pack_id") {
 			return nil, invalid

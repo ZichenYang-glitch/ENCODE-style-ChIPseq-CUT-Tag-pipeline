@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
@@ -78,7 +79,24 @@ type server struct {
 	logins   chan struct{}
 }
 
-func New(c Config) (http.Handler, error) {
+// Handler pins a single immutable view for each request. Refreshing the
+// catalog leaves routing, login limits, the store and the executor intact.
+type Handler struct {
+	http.Handler
+	current atomic.Pointer[server]
+}
+
+func (h *Handler) ReplaceReadOnly(c Config) error {
+	next := *h.current.Load()
+	if c.Workflow != next.Workflow {
+		return invalid
+	}
+	next.readOnly = c.readOnly
+	h.current.Store(&next)
+	return nil
+}
+
+func New(c Config) (*Handler, error) {
 	u, e := url.Parse(c.Origin)
 	if e != nil || u.Host == "" || u.User != nil || c.Origin != u.Scheme+"://"+u.Host || (u.Scheme != "https" && u.Scheme != "http") || c.Store == nil ||
 		c.Workflow == nil || c.readOnlyPack(c.Workflow.ID()) != nil {
@@ -88,7 +106,8 @@ func New(c Config) (http.Handler, error) {
 	if e != nil {
 		return nil, e
 	}
-	s := &server{c, auth.Validator{Store: c.Store, SecureCookies: u.Scheme == "https"}, contract, make(chan struct{}, 4)}
+	h := &Handler{}
+	h.current.Store(&server{c, auth.Validator{Store: c.Store, SecureCookies: u.Scheme == "https"}, contract, make(chan struct{}, 4)})
 	mux := http.NewServeMux()
 	for _, op := range slices.Concat(operations, operatorOperations) {
 		if op.id == "runAgentSlot" && c.Slot == nil {
@@ -98,16 +117,17 @@ func New(c Config) (http.Handler, error) {
 		if strings.HasSuffix(pattern, "/") {
 			pattern += "{$}"
 		}
-		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { s.handle(w, r, op) })
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { h.current.Load().handle(w, r, op) })
 	}
 	mux.HandleFunc("/api/", http.NotFound)
+	static := c.Static
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/")
-		if (r.Method != "GET" && r.Method != "HEAD") || c.Static == nil || (name != "" && !fs.ValidPath(name)) {
+		if (r.Method != "GET" && r.Method != "HEAD") || static == nil || (name != "" && !fs.ValidPath(name)) {
 			http.NotFound(w, r)
 			return
 		}
-		info, e := fs.Stat(c.Static, name)
+		info, e := fs.Stat(static, name)
 		if e != nil || info.IsDir() {
 			if name != "" && !strings.Contains(r.Header.Get("Accept"), "text/html") {
 				http.NotFound(w, r)
@@ -115,9 +135,10 @@ func New(c Config) (http.Handler, error) {
 			}
 			name = "index.html"
 		}
-		http.ServeFileFS(w, r, c.Static, name)
+		http.ServeFileFS(w, r, static, name)
 	})
-	return sameOriginHandler(u.Host, mux), nil
+	h.Handler = sameOriginHandler(u.Host, mux)
+	return h, nil
 }
 
 func sameOriginHandler(host string, mux http.Handler) http.Handler {

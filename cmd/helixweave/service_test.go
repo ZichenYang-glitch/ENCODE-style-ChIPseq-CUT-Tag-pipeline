@@ -34,6 +34,7 @@ type serviceTest struct {
 	request            func(string, string, any, bool, int) map[string]any
 	stop               func()
 	start              func() error
+	hup                func()
 	t                  *testing.T
 }
 
@@ -155,12 +156,19 @@ func prepareService(t *testing.T, ctx context.Context, bin, dir string, wantExit
 	requireOK(t, db.QueryRowContext(ctx, "SELECT user_id FROM users WHERE login_name='tester'").Scan(&owner))
 	cl := serviceClient()
 	stop := func() {}
+	var child *os.Process
 	start := func() error {
 		stop()
 		server := exec.CommandContext(ctx, bin, "serve", "--config", cfg)
 		var err error
 		live, stop, err = launchService(t, ctx, server, cl, origin, token, owner)
+		child = server.Process
 		return err
+	}
+	hup := func() {
+		t.Helper()
+		serviceContext()
+		requireOK(t, child.Signal(syscall.SIGHUP))
 	}
 	t.Cleanup(func() { stop() })
 	var cookies []*http.Cookie
@@ -211,7 +219,7 @@ func prepareService(t *testing.T, ctx context.Context, bin, dir string, wantExit
 	}
 	return serviceTest{
 		origin: origin, token: token, cfg: cfg, volumes: volumes, write: write,
-		cli: cli, request: request, stop: func() { stop() }, start: start, t: t,
+		cli: cli, request: request, stop: func() { stop() }, start: start, hup: hup, t: t,
 	}
 }
 

@@ -34,7 +34,7 @@ func workflowContract(wf *pack.AST) (string, error) {
 	return lock.Contract, nil
 }
 
-// RegisterReadOnly adds a locked local Pack in deployment order before New.
+// RegisterReadOnly adds a locked Pack to an unpublished catalog in deployment order.
 func (c *Config) RegisterReadOnly(wf *pack.AST) error {
 	contract, err := workflowContract(wf)
 	if err != nil {
