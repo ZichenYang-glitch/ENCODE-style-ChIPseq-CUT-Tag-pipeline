@@ -12,6 +12,7 @@ The Python release on `refactor/public-core` is frozen at `560565346103b3e5702e5
 - [HelixWeave Product Roadmap](development/workflow-platform-agent-roadmap.md)
 - [HelixWeave 前端视觉方向与核心交互蓝图](development/frontend-visual-direction.md)
 - [HelixWeave 开发标准操作规程（SOP）](development/development-workflow.md)
+- [工作流与资源配置草案 · 多 Pack、参考库、环境与 Agent](architecture/workflow-library-and-configuration-spec.md)
 - [Adding an assay or output](developer/add-output-or-assay-checklist.md)
 - [No-Hardcoding Policy](developer/no-hardcoding.md)
 

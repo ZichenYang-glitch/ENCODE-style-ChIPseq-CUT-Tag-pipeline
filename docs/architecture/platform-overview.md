@@ -53,6 +53,12 @@ reviewed IntakeDraft
 
 `omics-intake` 与 `rnaseq-downstream` 同步解绑：两者后期分别修订，前者对接 `IntakeDraftV1`，后者消费标准 `BundleHandoff`；核心不恢复任何一个项目的历史私有校验或版本特判。
 
+### 插件与四个管理对象
+
+**插件决定外部工具怎样接入，管理对象决定一次运行选中了什么。** Workflow 由 Workflow Pack 描述，Reference 表示有版本的资源，Environment 由站点提供，Run 记录已确认的选择和执行历史。Intake 和 Agent 协助形成草稿，Viewer / Track 和 Archive / Handoff 消费固定的结果代。安装目录、镜像库和参考库沿用已有边界，五个开放槽位保持不变。
+
+多 Pack、按需准入和 Agent 与手动切换的设计见[工作流与资源配置草案](workflow-library-and-configuration-spec.md)。草案只描述目标行为，现行权限、已发布接口及验收范围按各 v1 契约判定。
+
 ## 站点驱动，不是用户插件
 
 以下能力由站点管理员在部署时锁定，普通用户、Pack 和 Agent 都不能在每次运行时切换：
