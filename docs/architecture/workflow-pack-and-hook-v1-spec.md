@@ -573,6 +573,10 @@ processes:
 | **Docker（主路径）** | 现代本地 Linux、工作站和已有受管 Docker 的计算节点 | G1 优先跑通固定 digest、只读输入、受控 work/tmp、无 Docker socket 透传和两级清场；镜像必须带外准入，离线启动缺镜像即失败 |
 | **离线 Apptainer** | 无 Docker 的现代本地节点及无 Docker HPC | G1 验证现代本地 rootless Apptainer、34 件 SIF 闭包和基本隔离；老旧无 root 高校 HPC 的嵌套 user namespace 与真机站点兼容统一在 G3 发布前验证 |
 
+**用户级 Apptainer（IRENE-206）。** 站点管理员可在 Apptainer 的 SiteProfile 中指定可选的 `ApptainerPath`，为专用、受管理员控制的目录下名为 `apptainer` 的可执行文件绝对路径。只接受本地文件位置，拒绝相对路径、路径列表、参数和不可执行文件。执行身份沿用现有站点配置与版本锁，运营者变更执行环境时更新 Profile。此字段只进站点配置，不由客户端填写，不写入对外响应或交接包。
+
+环境就绪检查与启动使用同一选择。指定时，直接执行的后端调用该程序，Nextflow 仅在原受控搜索路径前加入其目录。指定不可用时不改选另一个安装。未指定时保留原直接执行默认值和 Nextflow 受控搜索范围，不借用启动服务的个人 PATH。保留已有 SIF 身份、断网、挂载和工作目录隔离。验收覆盖系统默认、用户安装、路径无效、同名程序、无关后端，以及本地两镜像合成计数的冷启动、中断、恢复和交接。
+
 以下条款专用于离线 Apptainer。准入单位是固定 release 的**进程 → 本地镜像**映射。nf-core/rnaseq 3.26.0 清单有 56 个进程和 34 个唯一 image_coordinate（15 个 Wave、19 个 quay）。操作者带外提供逐项 `{image_coordinate, absolute_sif_path, size_bytes, sha256}`，及 56 个进程到该清单的引用。每个路径必须是获准只读镜像根下普通 `.sif`，计算节点服务账号可读、用户不可替换。doctor 核文件原字节；同坐标异摘要、少一个文件、漏一个进程、有未准入 selector 或仍解析到 registry 都拒绝启动。部署侧私有镜像准入锁 `apptainer-images.lock.json` 保留 34 个实际绝对路径与摘要；进入代的执行快照用逻辑镜像 ID、摘要与 selector 映射，保留 S2 脱敏边界。仓内现有清单给出上游坐标，站点烧制 SIF 的绝对路径与实测摘要在部署时生成。[源清单](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json)
 
 | runner/doctor 所有的配置 | v1 准入值 |
