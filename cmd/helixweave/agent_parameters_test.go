@@ -134,6 +134,28 @@ func TestManualAndAgentParameterDraft(t *testing.T) {
 			t.Fatal("unexpected explicit or effective inputs", draft["revision"], draft["config"], params, string(sheet))
 		}
 	}
+	t.Run("proposal command limit", func(t *testing.T) {
+		commands := make([]record, 128)
+		for i := range commands {
+			commands[i] = record{"type": "set_cell", "row_id": "r1", "column": "fragments", "value": "18"}
+		}
+		patch := record{
+			"schema_version": "intake-patch-v1", "agent_id": "test", "proposal_id": "limit",
+			"draft_id": approved["draft_id"], "base_revision": approved["revision"], "contract_sha256": approved["contract_sha256"],
+			"commands": commands[:101],
+		}
+		for _, browser := range []bool{false, true} {
+			if s.request("PUT", path, patch, browser, 422)["code"] != "PATCH_LIMIT_EXCEEDED" || !pack.EqualJSON(get(), approved) {
+				t.Fatal("oversized proposal must not preview or save")
+			}
+		}
+		patch["commands"] = commands[:100]
+		res := tool(wf.ID(), "propose_intake_draft", patch)
+		saved := s.request("PUT", path, res["proposal"], true, 200)
+		manual := editing(saved)
+		manual["config"], manual["sample_rows"], manual["commands"] = want, saved["sample_rows"], commands
+		s.request("PUT", path, manual, true, 200)
+	})
 	checkDraftOnly(t, s)
 }
 

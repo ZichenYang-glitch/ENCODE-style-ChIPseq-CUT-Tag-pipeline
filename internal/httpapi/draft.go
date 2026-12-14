@@ -456,6 +456,10 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	}
 	if patch || present {
 		list, ok := commands.([]any)
+		// IntakePatchV1 has a smaller command budget than manual draft edits.
+		if patch && len(list) > 100 {
+			return nil, problem{422, "PATCH_LIMIT_EXCEEDED"}
+		}
 		if !ok || len(list) == 0 || len(list) > 128 {
 			return nil, invalid
 		}
