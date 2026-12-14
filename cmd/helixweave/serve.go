@@ -303,8 +303,7 @@ func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hoo
 		prog, err := os.Stat(site.Program)
 		env.Offline = err == nil && prog.Mode().IsRegular() && prog.Mode()&0111 != 0
 		if site.Runtime == "apptainer" {
-			_, err := exec.LookPath("apptainer")
-			env.Offline = env.Offline && err == nil
+			env.Offline = env.Offline && site.ApptainerReady()
 		}
 	} else {
 		switch site.Runtime {
@@ -321,8 +320,7 @@ func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hoo
 			}
 		case "apptainer":
 			env.Containers = 1
-			_, tool := os.Stat("/usr/bin/apptainer")
-			env.Offline = tool == nil && images.CheckSingleSIF(site) == nil
+			env.Offline = site.ApptainerReady() && images.CheckSingleSIF(site) == nil
 		}
 	}
 	if env.Offline {

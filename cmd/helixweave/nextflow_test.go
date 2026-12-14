@@ -205,9 +205,16 @@ qc:`,
 			}
 		} else {
 			site.Runtime, site.Program, site.Version = "docker", prog, os.Getenv("HELIXWEAVE_TEST_NEXTFLOW_VERSION")
+			if path := os.Getenv("HELIXWEAVE_TEST_APPTAINER"); path != "" {
+				site.Runtime, site.ApptainerPath = "apptainer", path
+			}
 			for _, name := range []string{"COUNT", "JOIN"} {
-				image := os.Getenv("HELIXWEAVE_TEST_NEXTFLOW_" + name)
+				key := "HELIXWEAVE_TEST_NEXTFLOW_" + name
+				image := os.Getenv(key)
 				_, sha, _ := strings.Cut(image, "@sha256:")
+				if site.Runtime == "apptainer" {
+					sha = os.Getenv(key + "_SHA256")
+				}
 				site.TaskImages[name] = runner.TaskImage{Image: image, SHA256: sha}
 			}
 		}
@@ -398,6 +405,9 @@ func TestNextflowTraceDelivery(t *testing.T) {
 		t.Fatal("cold and resumed sessions or inputs do not match the controls")
 	}
 	for _, v := range []bundle.TraceLock{coldLock, l} {
+		if os.Getenv("HELIXWEAVE_TEST_APPTAINER") != "" && v.Trace.Runtime != "apptainer" {
+			t.Fatalf("expected Apptainer trace, got %q", v.Trace.Runtime)
+		}
 		if len(v.Trace.Images) != 3 || len(v.Trace.Tasks) != 3 {
 			t.Fatal("wrong deployment or task count")
 		}

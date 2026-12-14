@@ -79,6 +79,7 @@ type Validator struct{ ID, Version, SHA256 string }
 type Site struct {
 	TableValidator                                              *Validator           `json:",omitempty"`
 	TaskImages                                                  map[string]TaskImage `json:",omitempty"`
+	ApptainerPath                                               string               `json:",omitempty"`
 	Endpoint, Profile, Runtime, Program, Entry, Image, ImageSHA string
 	Engine, Version                                             string
 	Config                                                      proctree.Config

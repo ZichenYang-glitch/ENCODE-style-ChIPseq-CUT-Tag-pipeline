@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -133,6 +134,116 @@ func TestApptainerOfflineBinding(t *testing.T) {
 		t.Fatal("unapproved SIF")
 	}
 }
+
+func TestApptainerSelection(t *testing.T) {
+	install := func() string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "Local Tools")
+		traceOK(t, os.Mkdir(dir, 0700))
+		p := filepath.Join(dir, "apptainer")
+		traceOK(t, os.WriteFile(p, []byte("#!/bin/sh\necho \"$0\"\n"), 0700))
+		return p
+	}
+	tool, other := install(), install()
+	t.Setenv("PATH", filepath.Dir(other))
+	const controlled = "/usr/local/bin:/usr/bin:/bin"
+	for _, engine := range []string{"custom", "snakemake", "nextflow"} {
+		t.Run(engine, func(t *testing.T) {
+			d, i, root := setup(t, engine, "apptainer")
+			d.Site.ApptainerPath = tool
+			var inputs map[string][]byte
+			if engine == "nextflow" {
+				inputs = traceInputs(t, d)
+			} else {
+				d.Site.Image = filepath.Join(t.TempDir(), "local.sif")
+				traceOK(t, os.WriteFile(d.Site.Image, []byte("fixture"), 0600))
+				d.Site.ImageSHA = pack.Digest([]byte("fixture"))
+			}
+			traceOK(t, d.Materialize(i, inputs))
+			argv, _, err := d.command(i)
+			traceOK(t, err)
+			if engine == "nextflow" {
+				if argv[4] != "PATH="+filepath.Dir(tool)+":"+controlled {
+					t.Fatal(argv)
+				}
+				// Let the shell resolve the same bare name as Nextflow.
+				argv = append(argv[:slices.Index(argv, d.Site.Program)], "/bin/sh", "-c", "apptainer")
+				traceOK(t, d.stagePlan(i))
+				traceOK(t, d.checkpoint(i, traceFixture(t, d, i, root, 42, "COMPLETED", nil)))
+				traceOK(t, d.CheckResume(i, session))
+				d.Site.ApptainerPath = other
+				if d.CheckResume(i, session) == nil {
+					t.Fatal("changed installation reused a sealed session")
+				}
+				d.Site.ApptainerPath = tool
+				traceOK(t, d.CheckResume(i, session))
+			} else if argv[5] != tool || argv[6] != "exec" || argv[2] != "PATH=/usr/bin:/bin" || !slices.Contains(argv, "PATH="+controlled) {
+				t.Fatal(argv)
+			}
+			out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).Output()
+			traceOK(t, err)
+			if string(out) != tool+"\n" {
+				t.Fatalf("selected %q", out)
+			}
+			traceOK(t, os.Chmod(tool, 0600))
+			i.Attempt = "a2"
+			if _, _, err := d.command(i); err == nil || d.Site.ApptainerReady() {
+				t.Fatal("fell back from an unavailable installation")
+			}
+			traceOK(t, os.Chmod(tool, 0700))
+		})
+	}
+}
+
+func TestApptainerPathAdmission(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "apptainer")
+	traceOK(t, os.WriteFile(p, []byte("fixture"), 0700))
+	traceOK(t, os.WriteFile(p+"-alias", nil, 0700))
+	for _, bad := range []string{"apptainer", "./apptainer", dir + "/./apptainer", p + "-alias", p + " --debug", dir + ":" + p, dir + "\n" + p, dir + "/missing/apptainer"} {
+		if (Site{Runtime: "apptainer", ApptainerPath: bad}).CheckApptainerPath() == nil {
+			t.Fatal("admitted", bad)
+		}
+	}
+	s := Site{Runtime: "apptainer", ApptainerPath: p}
+	traceOK(t, s.CheckApptainerPath())
+	traceOK(t, os.Chmod(dir, 0777))
+	if s.CheckApptainerPath() == nil {
+		t.Fatal("admitted a writable search directory")
+	}
+	traceOK(t, os.Chmod(dir, 0700))
+	traceOK(t, os.Remove(p))
+	traceOK(t, os.Mkdir(p, 0700))
+	if s.CheckApptainerPath() == nil {
+		t.Fatal("admitted a directory as executable")
+	}
+}
+
+func TestApptainerDefaultsAndDocker(t *testing.T) {
+	d, i, _ := setup(t, "nextflow", "apptainer")
+	raw, err := json.Marshal(d.Site)
+	traceOK(t, err)
+	if bytes.Contains(raw, []byte("ApptainerPath")) {
+		t.Fatal("empty override changed legacy site identity")
+	}
+	traceOK(t, d.Materialize(i, traceInputs(t, d)))
+	args, _, err := d.command(i)
+	traceOK(t, err)
+	if args[4] != "PATH=/usr/local/bin:/usr/bin:/bin" {
+		t.Fatal(args)
+	}
+	d, i, _ = setup(t, "custom", "docker")
+	d.Site.Image = "site/image@sha256:" + strings.Repeat("a", 64)
+	d.Site.ApptainerPath = "/missing/apptainer"
+	traceOK(t, d.Site.CheckApptainerPath())
+	traceOK(t, d.Materialize(i, nil))
+	args, _, err = d.command(i)
+	traceOK(t, err)
+	if args[3] != "/usr/bin/docker" || strings.Contains(strings.Join(args, " "), "/missing") || !slices.Contains(args, "PATH=/usr/local/bin:/usr/bin:/bin") {
+		t.Fatal(args)
+	}
+}
+
 func TestUnsubmittedReceiptRequiresWorkLockHandoff(t *testing.T) {
 	d, i, _ := setup(t, "snakemake", "local")
 	h := handle(i)

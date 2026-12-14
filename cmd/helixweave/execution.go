@@ -107,6 +107,9 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 	if e != nil {
 		return e
 	}
+	if driver.Site.CheckApptainerPath() != nil {
+		return errors.New("invalid or unavailable site ApptainerPath")
+	}
 	if e = lifecycle.AdmitValidator(ast, driver.Site); e != nil {
 		return e
 	}

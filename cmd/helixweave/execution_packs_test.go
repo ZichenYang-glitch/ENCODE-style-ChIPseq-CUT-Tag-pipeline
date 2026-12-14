@@ -308,8 +308,8 @@ func TestExecutionPacksShareSIF(t *testing.T) {
 	dir := t.TempDir()
 	image := runner.TaskImage{Image: filepath.Join(dir, "shared.sif"), SHA256: pack.Digest([]byte("fixture"))}
 	writeFixture(t, dir, "shared.sif", "fixture")
-	requireOK(t, os.WriteFile(filepath.Join(dir, "apptainer"), []byte("#!/bin/sh\nexit 1\n"), 0700))
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	tool := filepath.Join(t.TempDir(), "apptainer")
+	requireOK(t, os.WriteFile(tool, []byte("#!/bin/sh\nexit 1\n"), 0700))
 	makePack := func(id, process string) executionPack {
 		t.Helper()
 		root, _, _ := observationPack(t, "zero")
@@ -323,6 +323,7 @@ func TestExecutionPacksShareSIF(t *testing.T) {
 		ast := lockInputPack(t, root)
 		site := f.driver.Site
 		site.Engine, site.Runtime, site.Entry = "nextflow", "apptainer", filepath.Join(root, ast.Entrypoint())
+		site.ApptainerPath = tool
 		site.TaskImages = map[string]runner.TaskImage{process: image}
 		writeFixture(t, root, "site.json", site)
 		return executionPack{PackDir: root, PackLockSHA256: ast.LockDigest(), SiteProfile: filepath.Join(root, "site.json")}
@@ -357,6 +358,60 @@ func TestExecutionPacksShareSIF(t *testing.T) {
 		if !reflect.DeepEqual(masks, want) {
 			t.Fatalf("load %d: got SIF events %v, want %v", load, masks, want)
 		}
+	}
+	requireOK(t, os.Remove(tool))
+	if _, err := d.executors(t.Context(), f.db, f.roots, nil); err == nil || strings.Contains(err.Error(), tool) {
+		t.Fatalf("missing site executable should fail admission without disclosing its path: %v", err)
+	}
+}
+
+func TestApptainerEnvironment(t *testing.T) {
+	ambient := t.TempDir()
+	requireOK(t, os.WriteFile(filepath.Join(ambient, "apptainer"), []byte("#!/bin/sh\nexit 0\n"), 0700))
+	dir := t.TempDir()
+	writeFixture(t, dir, "test.sif", "fixture")
+	ref := runner.TaskImage{Image: filepath.Join(dir, "test.sif"), SHA256: pack.Digest([]byte("fixture"))}
+	for _, name := range []string{"../../packs/sample-count", bulkDir} {
+		root, err := openReference(name)
+		requireOK(t, err)
+		ast, err := pack.Compile(root)
+		requireOK(t, root.Close())
+		requireOK(t, err)
+		hooks, err := fixtureSite(ast)
+		requireOK(t, err)
+		t.Run(ast.Driver(), func(t *testing.T) {
+			site := runner.Site{Engine: ast.Driver(), Runtime: "apptainer", Program: "/bin/sh", Config: hooks.Processes}
+			if site.Engine == "nextflow" {
+				site.TaskImages = map[string]runner.TaskImage{"COUNT": ref}
+			} else {
+				site.Image, site.ImageSHA = ref.Image, ref.SHA256
+			}
+			check := func() bool {
+				t.Helper()
+				env := environment(t.Context(), site, ast, hooks, new(runner.ImageAdmission))
+				if env.Containers != 1 || env.Offline != (env.Available == 1) {
+					t.Fatal(env)
+				}
+				return env.Offline
+			}
+			// A host may already have a system installation. Its result must
+			// be independent of the personal search path in both directions.
+			t.Setenv("PATH", t.TempDir())
+			system := check()
+			t.Setenv("PATH", ambient)
+			if check() != system {
+				t.Fatal("ambient apptainer changed site readiness")
+			}
+			site.ApptainerPath = filepath.Join(t.TempDir(), "apptainer")
+			requireOK(t, os.WriteFile(site.ApptainerPath, []byte("#!/bin/sh\nexit 0\n"), 0700))
+			if !check() {
+				t.Fatal("site installation unavailable")
+			}
+			requireOK(t, os.Remove(site.ApptainerPath))
+			if check() {
+				t.Fatal("missing site installation fell back to another executable")
+			}
+		})
 	}
 }
 

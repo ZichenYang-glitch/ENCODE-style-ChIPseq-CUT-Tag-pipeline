@@ -142,7 +142,10 @@ func (d *Local) CheckLaunch(run, digest string) error {
 	if err = d.checkPrograms(p); err != nil {
 		return err
 	}
-	return d.checkImages(p.Processes)
+	if err = d.checkImages(p.Processes); err != nil {
+		return err
+	}
+	return d.Site.CheckApptainerPath()
 }
 
 func (d *Local) checkPrograms(p TracePlan) error {

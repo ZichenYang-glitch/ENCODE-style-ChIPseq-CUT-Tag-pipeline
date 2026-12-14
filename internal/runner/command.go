@@ -18,10 +18,52 @@ import (
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"golang.org/x/sys/unix"
 )
 
 var sessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var imageID = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
+
+const enginePath = "/usr/local/bin:/usr/bin:/bin"
+const defaultApptainer = "/usr/bin/apptainer"
+
+func executable(name string) bool {
+	f, err := os.Stat(name)
+	return err == nil && f.Mode().IsRegular() && unix.Faccessat(unix.AT_FDCWD, name, unix.X_OK, unix.AT_EACCESS) == nil
+}
+
+// CheckApptainerPath validates only an explicit site override. The operator
+// dedicates this directory to Apptainer since Nextflow can resolve other tools
+// there too. Never expand a path list or consult the controller's PATH.
+func (s Site) CheckApptainerPath() error {
+	p := s.ApptainerPath
+	if s.Runtime != "apptainer" || p == "" {
+		return nil
+	}
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || filepath.Base(p) != "apptainer" || strings.ContainsAny(p, ":\r\n") {
+		return fs.ErrInvalid
+	}
+	dir, err := os.Lstat(filepath.Dir(p))
+	if err != nil || !dir.IsDir() || dir.Mode()&0022 != 0 || !executable(p) {
+		return fs.ErrPermission
+	}
+	return nil
+}
+
+func (s Site) ApptainerReady() bool {
+	if s.ApptainerPath != "" {
+		return s.CheckApptainerPath() == nil
+	}
+	if s.Engine != "nextflow" {
+		return executable(defaultApptainer)
+	}
+	for _, dir := range filepath.SplitList(enginePath) {
+		if executable(filepath.Join(dir, "apptainer")) {
+			return true
+		}
+	}
+	return false
+}
 
 // Materialize installs admitted input bytes exactly once. Resume reopens every
 // input and validates its bytes without touching file mtimes.
@@ -156,7 +198,11 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	default:
 		return nil, "", fs.ErrInvalid
 	}
-	vars := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
+	search := enginePath
+	if i.Engine == "nextflow" && site.Runtime == "apptainer" && site.ApptainerPath != "" {
+		search = filepath.Dir(site.ApptainerPath) + ":" + search
+	}
+	vars := []string{"PATH=" + search, "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
 	if i.Engine == "nextflow" {
 		vars = append(vars, "HW_OUTPUTS="+diag+"/outputs", "HW_SCOPE="+handle(i).containerName(), "NXF_APPTAINER_CACHEDIR="+cache+"/nxf-home")
 	}
@@ -205,7 +251,14 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		if i.Engine == "custom" {
 			binds += "," + launch + "/plan:" + launch + "/plan:ro"
 		}
-		args := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "/usr/bin/apptainer", "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", binds, site.Image}
+		if err := site.CheckApptainerPath(); err != nil {
+			return nil, "", err
+		}
+		program := site.ApptainerPath
+		if program == "" {
+			program = defaultApptainer
+		}
+		args := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", program, "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", binds, site.Image}
 		return append(args, inner...), root, nil
 	default:
 		return nil, "", fs.ErrPermission
