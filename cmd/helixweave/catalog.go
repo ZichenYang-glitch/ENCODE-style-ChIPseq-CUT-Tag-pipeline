@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,7 +138,10 @@ func catalogCommand(args []string) (any, error) {
 	} else {
 		r.ID = args[1]
 	}
-	err = r.plan(d, candidate, doc, *out)
+	err = r.plan(d, candidate, doc)
+	if err == nil && *out != "" && r.Action != "unchanged" {
+		err = r.output(d, candidate.PackDir, doc, *out)
+	}
 	r.OK = err == nil
 	if !r.OK {
 		r.ID, r.Lock, r.Action, r.Apply = "", "", "", ""
@@ -166,7 +170,7 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 
 // Existing registrations need only their approved identity. They stay in
 // place, including any execution versions kept for historical Runs.
-func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]any, out string) error {
+func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]any) error {
 	importing := candidate.PackDir != ""
 	r.Action, r.Apply = "unchanged", "none"
 	invalid := func() error {
@@ -174,6 +178,7 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 	}
 	conflict := func() error { return r.fail("VERSION_CONFLICT", "Use a distinct version for a different lock.") }
 	// The default entry is first and cannot be retired here.
+	var sameVersion, active bool
 	primary := executionPack{PackDir: d.PackDir, PackLockSHA256: d.PackLockSHA256}
 	for pos, p := range append([]executionPack{primary}, d.ExecutionPacks...) {
 		lock, err := (localPack{p.PackDir, p.PackLockSHA256}).identity()
@@ -187,12 +192,9 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 			if p.PackLockSHA256 == r.Lock {
 				return nil
 			}
-			if lock.Version == r.Version {
-				return conflict()
-			}
-			if !p.RecoveryOnly {
-				return r.fail("ACTIVE_PACK", "An active workflow cannot be replaced by a catalog entry.")
-			}
+			// Look for an exact recovery lock before rejecting the import.
+			sameVersion = sameVersion || lock.Version == r.Version
+			active = active || !p.RecoveryOnly
 			continue
 		}
 		if pos == 0 {
@@ -203,8 +205,18 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 			continue
 		}
 		r.Action, r.Apply = "recovery_only", "restart"
-		return r.output(doc, out, nil, pos-1)
+		item := doc[fieldKey(doc, "ExecutionPacks")].([]any)[pos-1].(map[string]any)
+		item[fieldKey(item, "RecoveryOnly")] = true
+		return nil
 	}
+	if sameVersion {
+		return conflict()
+	}
+	if active {
+		return r.fail("ACTIVE_PACK", "An active workflow cannot be replaced by a catalog entry.")
+	}
+	key := fieldKey(doc, "ReadOnlyPacks")
+	entries, _ := doc[key].([]any)
 	for i, p := range d.ReadOnlyPacks {
 		lock, err := p.identity()
 		if err != nil {
@@ -217,20 +229,21 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 		case !importing:
 			r.Version, r.Lock = lock.Version, p.PackLockSHA256
 			r.Action, r.Apply = "remove", "reload"
-			d.ReadOnlyPacks = slices.Delete(d.ReadOnlyPacks, i, i+1)
+			doc[key] = slices.Delete(entries, i, i+1)
 		case p.PackLockSHA256 == r.Lock:
 			return nil
 		case lock.Version == r.Version:
 			return conflict()
 		default:
 			r.Action, r.Apply = "replace", "reload"
-			d.ReadOnlyPacks[i] = candidate
+			entries[i] = candidate
 		}
-		return r.output(doc, out, d.ReadOnlyPacks, -1)
+		return nil
 	}
 	if importing {
 		r.Action, r.Apply = "add", "reload"
-		return r.output(doc, out, append(d.ReadOnlyPacks, candidate), -1)
+		doc[key] = append(entries, candidate)
+		return nil
 	}
 	if r.Lock == "" {
 		return r.fail("PACK_NOT_FOUND", "Check the workflow ID in this site's catalog.")
@@ -266,27 +279,50 @@ func fieldKey(doc map[string]any, name string) string {
 	return name
 }
 
-func (r *catalogChange) output(doc map[string]any, out string, entries []localPack, retire int) error {
-	if out == "" {
-		return nil
+// Check only the destination directory at write time. A new file below a
+// registered root can invalidate a directory reference or a sealed generation.
+func (d deployment) permitsOutput(dst *safefs.Root, incoming string) bool {
+	dirs := []string{d.PackDir}
+	if incoming != "" {
+		dirs = append(dirs, incoming)
 	}
-	if retire >= 0 {
-		item := doc[fieldKey(doc, "ExecutionPacks")].([]any)[retire].(map[string]any)
-		item[fieldKey(item, "RecoveryOnly")] = true
-	} else {
-		doc[fieldKey(doc, "ReadOnlyPacks")] = entries
+	for _, p := range d.ExecutionPacks {
+		dirs = append(dirs, p.PackDir)
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
+	for _, p := range d.ReadOnlyPacks {
+		dirs = append(dirs, p.PackDir)
+	}
+	dirs = slices.AppendSeq(dirs, maps.Values(d.Volumes))
+	dirs = slices.AppendSeq(dirs, maps.Values(d.ScanRoots))
+	for _, dir := range dirs {
+		src, err := openReference(dir)
+		if err != nil {
+			return false
+		}
+		inside := src.Contains(dst)
+		_ = src.Close()
+		if inside {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *catalogChange) output(d deployment, incoming string, doc map[string]any, out string) error {
+	unavailable := func() error {
+		return r.fail("OUTPUT_UNAVAILABLE", "Choose a new file in a writable directory outside Packs, site volumes and input roots.")
 	}
 	root, err := openRoot(filepath.Dir(out), safefs.Work)
-	if err == nil {
-		defer func() { _ = root.Close() }()
-		err = root.Write(filepath.Base(out), bytes.NewReader(append(data, '\n')), false)
-	}
 	if err != nil {
-		return r.fail("OUTPUT_UNAVAILABLE", "Choose a new file in a writable directory. Existing files are never replaced.")
+		return unavailable()
+	}
+	defer func() { _ = root.Close() }()
+	if !d.permitsOutput(root, incoming) {
+		return unavailable()
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil || root.Write(filepath.Base(out), bytes.NewReader(append(data, '\n')), false) != nil {
+		return unavailable()
 	}
 	r.Written = true
 	return nil

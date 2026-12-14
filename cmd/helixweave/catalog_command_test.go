@@ -102,6 +102,7 @@ func TestCatalogImport(t *testing.T) {
 	}
 	apply("3.0.0")
 	catalogCLI(t, s.cfg, "DEFAULT_PACK", "disable", "sample-count", "--out", candidate)
+	catalogCLI(t, s.cfg, "OUTPUT_UNAVAILABLE", "disable", "extra-count", "--out", filepath.Join(next.PackDir, "preview.json"))
 	if r := catalogCLI(t, s.cfg, "", "disable", "extra-count", "--out", candidate); r.Action != "remove" || !r.Written || r.Apply != "reload" {
 		t.Fatal(r)
 	}
@@ -122,6 +123,16 @@ func TestCatalogReferenceCheck(t *testing.T) {
 	check := func(id, code string) catalogChange {
 		return catalogCLI(t, site, code, append(args, "--check-reference", id)...)
 	}
+	nested := filepath.Join(root, "group")
+	requireOK(t, os.Mkdir(nested, 0700))
+	for _, dir := range []string{entry.PackDir, filepath.Join(d.PackDir, "upstream"), nested, d.Volumes[safefs.Bundle], d.ScanRoots["intake"]} {
+		args[len(args)-1] = filepath.Join(dir, "preview.json")
+		check("v1", "OUTPUT_UNAVAILABLE")
+		if _, err := os.Stat(args[len(args)-1]); !os.IsNotExist(err) {
+			t.Fatal("modified protected directory")
+		}
+	}
+	args[len(args)-1] = out
 	check("absent", "REFERENCE_INVALID")
 	writeFixture(t, root, "v2.fa", "different bytes")
 	check("v2", "REFERENCE_INVALID")
@@ -217,6 +228,16 @@ func TestCatalogCandidateKeepsUnrelatedFields(t *testing.T) {
 	writeFixture(t, other.PackDir, "workflow.yaml", strings.Replace(readFixture(t, other.PackDir, "workflow.yaml"), "2.0.0", "3.0.0", 1))
 	other.PackLockSHA256 = lockInputPack(t, other.PackDir).LockDigest()
 	catalogCLI(t, site, "ACTIVE_PACK", "import", other.PackDir, "--lock-sha256", other.PackLockSHA256)
+	historical := saved["executionpacks"].([]record)[0]
+	active := record{"PackDir": other.PackDir, "PackLockSHA256": other.PackLockSHA256}
+	for _, order := range [][]record{{historical, active}, {active, historical}} {
+		saved["executionpacks"] = order
+		writeFixture(t, work, "mixed.json", saved)
+		r := catalogCLI(t, filepath.Join(work, "mixed.json"), "", "import", extra.PackDir, "--lock-sha256", extra.PackLockSHA256, "--out", next)
+		if r.Action != "unchanged" || r.Apply != "none" || r.Written {
+			t.Fatal(r)
+		}
+	}
 }
 
 func TestCatalogRejectsUnapprovedOrMalformedInputs(t *testing.T) {

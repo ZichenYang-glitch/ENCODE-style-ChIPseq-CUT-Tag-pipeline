@@ -9,12 +9,15 @@ func contains(a, b string) bool {
 	return strings.HasPrefix(strings.TrimRight(b, "/")+"/", strings.TrimRight(a, "/")+"/")
 }
 
-// Overlaps also recognizes nested aliases on separate bind mounts by comparing
-// the mountinfo filesystem-root offsets on the same device.
-func (r *Root) Overlaps(other *Root) bool {
+// Contains includes the root itself and nested aliases on bind mounts.
+func (r *Root) Contains(other *Root) bool {
 	a, b := r.mount, other.mount
-	return contains(r.absolute, other.absolute) || contains(other.absolute, r.absolute) ||
-		a.Device == b.Device && (a.Inode == b.Inode || contains(a.backing, b.backing) || contains(b.backing, a.backing))
+	return contains(r.absolute, other.absolute) ||
+		a.Device == b.Device && (a.Inode == b.Inode || contains(a.backing, b.backing))
+}
+
+func (r *Root) Overlaps(other *Root) bool {
+	return r.Contains(other) || other.Contains(r)
 }
 
 // OpenVolumes acquires a complete set or releases every descriptor on failure.

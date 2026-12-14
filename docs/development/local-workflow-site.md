@@ -26,7 +26,8 @@ helixweave pack import <dir> --config site.json --lock-sha256 <approved> --json
   To check one registered site revision, add `--check-reference <revision>`
   before `--json`. The read-only Pack still cannot mount references or run.
 - Import cannot replace an active executable or change the lock for the same
-  ID and version. Existing recovery versions stay in place.
+  ID and version. Importing a registered recovery lock leaves it recovery-only,
+  even if a newer version is active.
 
 **Disable a workflow.** Use the ID from `workflow.yaml`. You cannot disable
 the default Pack directly. [Configure its replacement](#switch-the-active-version)
@@ -49,7 +50,8 @@ Check `pack_id`, `version` and `lock_sha256` against the intended change.
 | `unchanged` | Same ID and approved lock, or already recovery-only. No file to apply. | `none` |
 
 1. If the preview shows a change, repeat it with `--out <new-site>` before
-   `--json`. Choose a new filename beside `site.json`. The command creates
+   `--json`. Choose a new filename beside `site.json`, outside Pack directories,
+   site volumes and input scan roots. The command creates
    the file atomically and refuses to overwrite existing files. Check `written`.
 2. Confirm that only the intended settings differ. If `site.json` has changed
    since the preview, start over. Otherwise rename the reviewed file over it.
