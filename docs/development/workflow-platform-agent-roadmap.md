@@ -12,7 +12,7 @@ Python 阶段的最终内部里程碑永久封存为 `refactor/public-core` 提�
 
 **当前基线。** G1 已合入 [PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)（`14669dad`）。IRENE-152 前 16 个阶段的 32 张子单已完成。S1 组合 `f832c14d` 和 S2a–S2f `08e3dfc5` 是本地记录。S2f 只有合成证据，Bulk 保持 `ready=false`。本表明确开发顺序，沿用下方的 G0–G3 放行条件。新增行为按[工作流与资源配置草案](../architecture/workflow-library-and-configuration-spec.md)逐项复核。
 
-**并行开发与放行。** IRENE-206 继续核对真实 S2。在此期间，IRENE-207 先验证本地第二包的只读发现，IRENE-208 先交付保留配置、预览并替换输入。两项可分别使用合成夹具开发，扩大部署仍依赖单包真实恢复与交接。执行器按原锁分派并通过隔离复验后才开放第二包执行。首版加载方式与测试见[站点目录与草稿决策](../architecture/workflow-library-and-configuration-spec.md#31-站点目录与草稿决策)。
+**并行开发与放行。** IRENE-206 继续核对真实 S2。IRENE-207 的只读目录（IRENE-209）和 IRENE-208 的保留配置、预览并替换输入（IRENE-210）已完成合成夹具验证。下一步核对同 ID 换锁时旧稿的绑定，以及手动和 Agent 复用配置时的差异提示。扩大部署仍依赖单包真实恢复与交接。执行器按原锁分派并通过隔离复验后才开放第二包执行。首版加载方式与测试见[站点目录与草稿决策](../architecture/workflow-library-and-configuration-spec.md#31-站点目录与草稿决策)。
 
 | 阶段和主责 | 交付目标 | 怎样验收 |
 | --- | --- | --- |
