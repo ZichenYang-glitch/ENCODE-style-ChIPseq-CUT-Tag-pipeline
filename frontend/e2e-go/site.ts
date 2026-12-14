@@ -16,7 +16,9 @@ export const rows = Array.from({ length: 96 }, (_, index) => {
 });
 const original = resolve('../packs/sample-count');
 
-async function browserPack(root: string, binary: string, signals: boolean, id = 'browser-count') {
+type PackSet = 'default' | 'signals' | 'pair' | 'references';
+
+async function browserPack(root: string, binary: string, id: string, set: PackSet) {
   const dir = join(root, id);
   for (const sub of ['upstream', 'hooks']) await mkdir(join(dir, sub), { recursive: true });
   for (const file of ['upstream/params.json', 'upstream/sample.json', 'dictionary.json']) {
@@ -24,7 +26,15 @@ async function browserPack(root: string, binary: string, signals: boolean, id = 
   }
   const decl = parse(await readFile(join(original, 'workflow.yaml'), 'utf8'));
   decl.id = id;
-  if (signals) {
+  if (set === 'references') {
+    const path = join(dir, 'upstream/params.json');
+    const params = JSON.parse(await readFile(path, 'utf8'));
+    params.properties.resource = { type: 'string', format: 'file-path' };
+    await writeFile(path, JSON.stringify(params));
+    decl.reference = { contract: 'counter', bind_params: { table: 'resource' } };
+    decl.engine.samplesheet.internal_columns = ['reference_id'];
+  }
+  if (set === 'signals') {
     decl.qualification_tier = 'standard';
     delete decl.hooks;
     decl.engine.output_mode = 'files';
@@ -84,16 +94,30 @@ function suggestionSlot() {
   return { server, calls, proposal };
 }
 
+async function counterReferences(root: string) {
+  const references = [];
+  for (let i = 1; i <= 101; i++) {
+    const version = 'rev-' + String(i).padStart(3, '0');
+    await writeFile(join(root, version), version);
+    // Canonical key order for the reference declaration's SHA-256.
+    const members = [{ relative_path: version, sha256: sha(version), size_bytes: version.length, slot: 'table' }];
+    references.push({ Name: 'counter-data', Version: version, Assembly: 'test', Contract: 'counter',
+      Members: members, closure_sha256: sha(JSON.stringify(members)) });
+  }
+  return references;
+}
+
 export interface Site {
   binary: string; origin: string; workflow: string; password: string; bundleRoot: string; token: string;
   calls: ReturnType<typeof suggestionSlot>['calls'];
   proposal: ReturnType<typeof suggestionSlot>['proposal'];
 }
 
-export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | 'pair' }>({
+export const test = base.extend<{ site: Site; packSet: PackSet }>({
   packSet: ['default', { option: true }],
   site: async ({ packSet }, use) => {
     const signals = packSet === 'signals';
+    const pair = packSet === 'pair' || packSet === 'references';
     if (!process.env.HELIXWEAVE_BINARY) throw new Error('Set HELIXWEAVE_BINARY to the Go executable with the embedded workbench');
     const binary = await realpath(process.env.HELIXWEAVE_BINARY);
     const root = await mkdtemp(join(tmpdir(), 'hw-browser-'));
@@ -107,8 +131,8 @@ export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | '
       await once(reservation, 'listening');
       const listen = '127.0.0.1:' + (reservation.address() as AddressInfo).port;
       const origin = 'http://' + listen;
-      const image = packSet === 'pair' ? undefined : process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
-      const pack = image && !signals ? original : await browserPack(root, binary, signals);
+      const image = pair ? undefined : process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
+      const pack = image && !signals ? original : await browserPack(root, binary, 'browser-count', packSet);
       const python = Boolean(image) || signals;
       const interpreter = await realpath(python ? '/usr/bin/python3' : '/usr/bin/dash');
       const volumes: Record<string, string> = {};
@@ -129,10 +153,15 @@ export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | '
         }));
         return { SiteProfile: profile, PackDir: dir, PackLockSHA256: sha(await readFile(join(dir, 'pack.lock.json'))), Hooks: hooks };
       };
+      const references = packSet === 'references' ? await counterReferences(volumes.reference_root) : undefined;
       const config = join(root, 'deployment.json');
       await writeFile(config, JSON.stringify({
         Volumes: volumes, TemporaryCI: true, Listen: listen, Origin: origin, ...await binding(pack, 'browser'),
-        ExecutionPacks: packSet === 'pair' ? [await binding(await browserPack(root, binary, false, 'second-count'), 'second')] : [],
+        References: references, ReferenceRevisions: references ? [references[0].Version] : undefined,
+        ExecutionPacks: pair ? [{
+          ...await binding(await browserPack(root, binary, 'second-count', packSet), 'second'),
+          ReferenceRevisions: references?.map(ref => ref.Version),
+        }] : [],
         SlotID: 'count-assistant', SidecarURL: 'http://127.0.0.1:' + slotPort + '/suggest',
       }));
       const password = randomUUID();

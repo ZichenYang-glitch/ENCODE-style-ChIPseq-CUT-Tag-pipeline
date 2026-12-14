@@ -130,6 +130,20 @@ Each Pack must still match the file's identity, expected digest and its own
 process mapping. Restarting or launching a task checks the image again.
 Docker image inspection remains separate for each Pack.
 
+## Find a revision for a new batch
+
+Open **Inspect Pack → Compatible references**. Filter the loaded entries by
+name or revision. If the ID is missing and more pages are available, use
+**Load more** with the filter in place. **Copy** takes the exact revision of
+an available entry. Filtering and copying leave your draft unchanged.
+
+For per-row selections, include the revision ID in the new input. The MCP
+prompt `reuse_settings_replace_inputs` directs the assistant to look up exact
+IDs within this workflow, follow later pages as needed and ask about unresolved
+rows before proposing changes. Review the preview before accepting. This list
+contains the revisions enabled for the workflow. It can be smaller than the
+operator's import preview.
+
 ## Apply and verify
 
 - For the example above, restart with `helixweave serve --config site.json`.
