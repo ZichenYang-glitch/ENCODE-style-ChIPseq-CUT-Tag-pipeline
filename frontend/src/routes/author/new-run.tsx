@@ -259,10 +259,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
             disabled={locked || saveState === 'saving'} onClose={() => setImportOpen(false)}
             onImport={(rows, replace) => {
               if (replace) {
-                workbench.updateMany([
-                  { type: 'remove_rows', row_ids: state.rows.map(row => row.row_id) },
-                  { type: 'add_rows', rows },
-                ]);
+                workbench.replaceState({ ...state, rows, pairing_confirmation: null });
                 setPairingOpen(false);
                 setProposedRevision(null);
               } else {

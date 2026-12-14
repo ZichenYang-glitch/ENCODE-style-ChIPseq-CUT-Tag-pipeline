@@ -56,9 +56,14 @@ export function recordImportIssue(
       return 'This table reuses a file from the current draft. Scan and confirm files for the new records instead.';
     }
   }
-  const finalRows = replace ? rows : [...state.rows, ...rows];
-  const review = buildDraftReview(state.config, finalRows, state.options, schema.sampleColumns, max_request_bytes, max_sample_cell_length);
-  return review.ok ? schemaIssues('samples', schema.sampleSchema, review.payload.samples)[0]?.message : review.message;
+  // An append is a partial batch. Existing edits and whole-table requirements
+  // stay visible in the workbench without blocking a valid incoming row.
+  const retainedBytes = !replace && state.rows.length ? new TextEncoder().encode(JSON.stringify(state.rows)).byteLength : 0;
+  const review = buildDraftReview(state.config, rows, state.options, schema.sampleColumns, max_request_bytes - retainedBytes, max_sample_cell_length);
+  if (!review.ok) return review.message;
+  const { sampleSchema } = schema;
+  const batch = replace ? sampleSchema : { type: 'array' as const, items: sampleSchema.items, $defs: sampleSchema.$defs };
+  return schemaIssues('samples', batch, review.payload.samples)[0]?.message;
 }
 
 export type PatchReview = PatchValidation & { diff?: Omit<ReturnType<typeof buildPatchReview>, 'next'> };

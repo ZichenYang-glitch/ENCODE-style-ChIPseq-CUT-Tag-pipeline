@@ -237,6 +237,40 @@ describe('workflow-driven draft', () => {
     expect(screen.getByLabelText('Sample S002 lane_id')).toHaveValue('L3');
   });
 
+  it('appends valid rows to an incomplete draft while keeping submission blocked', async () => {
+    const user = userEvent.setup();
+    const partial = { ...rows[1], cells: { ...rows[1].cells, score: '' } };
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, sample_schema: { ...schema.sample_schema, minItems: 3 } });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, sample_rows: [partial] });
+    api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Import TSV' }));
+    pasteTable(tsv.replace('basic', 'extended'));
+    expect(button('Append records')).toBeDisabled();
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('score');
+    pasteTable(tsv);
+    await user.click(button('Append records'));
+    await screen.findByText('Draft saved · revision 3', {}, { timeout: 2000 });
+    expect(api.putIntakeDraft.mock.calls[0][1].sample_rows).toEqual([partial, expect.objectContaining({
+      cells: { sample_id: 'S4', lane_id: 'L4', mode: 'basic', score: '' },
+    })]);
+    await user.click(button('Review'));
+    expect(button('Issue Snapshot')).toBeDisabled();
+  });
+
+  it('counts retained rows against the import byte limit only when appending', async () => {
+    const user = userEvent.setup();
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, limits: { ...schema.limits, max_request_bytes: 1000 } });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, sample_rows: [{ ...rows[0], cells: { ...rows[0].cells, lane_id: 'L'.repeat(650) } }] });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Import TSV' }));
+    pasteTable(tsv.replace('L4', 'L'.repeat(300)));
+    expect(button('Append records')).toBeDisabled();
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('larger');
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    expect(button('Replace records')).toBeEnabled();
+  });
+
   it('replaces a full table in one draft edit, preserving settings and dropping old input associations', async () => {
     const user = userEvent.setup();
     api.getWorkflowSchema.mockResolvedValue({ ...schema, limits: { ...schema.limits, max_sample_rows: 3 } });
