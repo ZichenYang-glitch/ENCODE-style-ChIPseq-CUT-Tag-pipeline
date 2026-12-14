@@ -192,6 +192,44 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   expect(JSON.parse(offline.toString())).toMatchObject({ ok: true, generation_id: generation, issues: [] });
 });
 
+test.describe('Synthetic native signals', () => {
+  test.use({ signals: true });
+
+  test('sample and all-BigWig ZIPs match the sealed files for the selected generation', { tag: '@handoff' }, async ({ page, site }) => {
+    const { run, generation } = await publish(page, site, rows.slice(0, 2));
+    await page.getByRole('link', { name: 'Results' }).click();
+    await expect(page.getByLabel('Current handoff')).toContainText('delivery · Ready');
+    await expect(page.getByText('Ready for handoff')).toBeVisible();
+    const files = page.getByRole('region', { name: 'Result files' });
+    await files.getByRole('checkbox', { name: 'Select Sample · S002' }).check();
+    await files.getByLabel('Search result files').fill('S002');
+    const results = join(site.bundleRoot, 'runs', run, 'generations', generation, 'results');
+    const first = await readFile(join(results, 's000001/coverage.bw'));
+    const second = await readFile(join(results, 's000002/coverage.bw'));
+    expect(first).not.toEqual(second);
+    const save = async (name: RegExp) => {
+      const pending = page.waitForEvent('download');
+      await files.getByRole('button', { name }).click();
+      const archive = await readResultZip(await pending);
+      expect(archive.manifest).toMatchObject({ run_id: run, generation_id: generation });
+      return archive;
+    };
+    const all = await save(/Download all BigWig · 2/);
+    expect(all.manifest.files).toMatchObject([
+      { artifact_id: 'signal.s000001', sample_id: 'S001', sha256: sha(first) },
+      { artifact_id: 'signal.s000002', sample_id: 'S002', sha256: sha(second) },
+    ]);
+    expect(all.files).toEqual(new Map([
+      ['samples/S001/coverage.bw', first], ['samples/S002/coverage.bw', second],
+    ]));
+    const picked = await save(/Download selected ZIP/);
+    expect(picked.files).toEqual(new Map([['samples/S002/coverage.bw', second]]));
+    expect(picked.manifest.files).toMatchObject([
+      { artifact_id: 'signal.s000002', sample_id: 'S002', sha256: sha(second) },
+    ]);
+  });
+});
+
 test('AgentDock rejects or applies both reviewed rows in one CAS', { tag: '@agent-dock' }, async ({ page, site }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const revision = await openDraft(page, site);

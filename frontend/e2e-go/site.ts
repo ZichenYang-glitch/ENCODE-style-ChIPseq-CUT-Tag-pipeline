@@ -16,22 +16,40 @@ export const rows = Array.from({ length: 96 }, (_, index) => {
 });
 const original = resolve('../packs/sample-count');
 
-async function browserPack(root: string, binary: string) {
+async function browserPack(root: string, binary: string, signals: boolean) {
   const dir = join(root, 'pack');
   for (const sub of ['upstream', 'hooks']) await mkdir(join(dir, sub), { recursive: true });
-  for (const file of ['upstream/params.json', 'upstream/sample.json', 'dictionary.json', 'workbench.schema.json']) {
+  for (const file of ['upstream/params.json', 'upstream/sample.json', 'dictionary.json']) {
     await copyFile(join(original, file), join(dir, file));
   }
   const decl = parse(await readFile(join(original, 'workflow.yaml'), 'utf8'));
   decl.id = 'browser-count';
-  decl.engine.entrypoint = 'upstream/count.sh';
-  await copyFile(resolve('e2e-go/fixture/count.sh'), join(dir, decl.engine.entrypoint));
+  if (signals) {
+    decl.qualification_tier = 'standard';
+    delete decl.hooks;
+    decl.engine.output_mode = 'files';
+    decl.outputs.required_anchors = [];
+    decl.outputs.artifacts.push({
+      role: 'signal', glob: '{sample}/coverage.bw', scope: 'sample', cardinality: 'one', format_profile: 'binary',
+    });
+    decl.tracks = [{ source_role: 'signal', content_format: 'bigwig', converter_id: 'native' }];
+    decl.handoffs = [{ profile: 'delivery', required: true, include_roles: ['signal', 'counts'] }];
+    const dictionary = JSON.parse(await readFile(join(dir, 'dictionary.json'), 'utf8'));
+    dictionary.formats.binary = {
+      media_type: 'application/octet-stream', encoding: 'identity', reader: 'bytes', visibility: 'public',
+      entity_level: 'file', unit: 'bytes', scaling: 'none', columns: [],
+    };
+    await writeFile(join(dir, 'dictionary.json'), JSON.stringify(dictionary));
+    await copyFile(resolve('e2e-go/fixture/signals.py'), join(dir, decl.engine.entrypoint));
+  } else {
+    decl.engine.entrypoint = 'upstream/count.sh';
+    await copyFile(resolve('e2e-go/fixture/count.sh'), join(dir, decl.engine.entrypoint));
+    await copyFile(resolve('e2e-go/fixture/oneshot.sh'), join(dir, 'hooks/oneshot.sh'));
+    decl.hooks = Object.fromEntries(['extract', 'qc'].map(verb => [verb, { interpreter: 'sh', entry: 'hooks/oneshot.sh' }]));
+  }
   decl.upstream.revision = sha(await readFile(join(dir, decl.engine.entrypoint)));
-  await copyFile(resolve('e2e-go/fixture/oneshot.sh'), join(dir, 'hooks/oneshot.sh'));
-  decl.hooks = Object.fromEntries(['extract', 'qc'].map(verb => [verb, { interpreter: 'sh', entry: 'hooks/oneshot.sh' }]));
   await writeFile(join(dir, 'workflow.yaml'), stringify(decl));
-  const compiled = JSON.parse(execFileSync(binary, ['pack', 'compile', dir, '--json'], { encoding: 'utf8' }));
-  await writeFile(join(dir, 'pack.lock.json'), JSON.stringify(compiled.lock));
+  execFileSync(binary, ['pack', 'compile', dir, '--write', '--json']);
   return dir;
 }
 
@@ -72,8 +90,9 @@ export interface Site {
   proposal: ReturnType<typeof suggestionSlot>['proposal'];
 }
 
-export const test = base.extend<{ site: Site }>({
-  site: async ({}, use) => {
+export const test = base.extend<{ site: Site; signals: boolean }>({
+  signals: [false, { option: true }],
+  site: async ({ signals }, use) => {
     if (!process.env.HELIXWEAVE_BINARY) throw new Error('Set HELIXWEAVE_BINARY to the Go executable with the embedded workbench');
     const binary = await realpath(process.env.HELIXWEAVE_BINARY);
     const root = await mkdtemp(join(tmpdir(), 'hw-browser-'));
@@ -88,9 +107,10 @@ export const test = base.extend<{ site: Site }>({
       await new Promise<void>(resolve => reservation.close(() => resolve()));
       const origin = 'http://' + listen;
       const image = process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
-      const pack = image ? original : await browserPack(root, binary);
-      const interpreter = await realpath(image ? '/usr/bin/python3' : '/usr/bin/dash');
-      const entry = join(pack, image ? 'upstream/count.py' : 'upstream/count.sh');
+      const pack = image && !signals ? original : await browserPack(root, binary, signals);
+      const python = Boolean(image) || signals;
+      const interpreter = await realpath(python ? '/usr/bin/python3' : '/usr/bin/dash');
+      const entry = join(pack, python ? 'upstream/count.py' : 'upstream/count.sh');
       const volumes: Record<string, string> = {};
       for (const role of ['db_root', 'work_root', 'bundle_root', 'reference_root']) {
         volumes[role] = join(root, role);
@@ -101,13 +121,14 @@ export const test = base.extend<{ site: Site }>({
         Runtime: image ? 'docker' : 'local', Program: image ? '/usr/local/bin/python3' : interpreter,
         Image: image, Entry: entry, Endpoint: 'browser', Profile: sha('browser'), Engine: 'custom',
         Version: '1', Config: { AllowSubreaper: true },
+        TableValidator: signals ? { ID: 'helixweave-tables', Version: '1', SHA256: sha(await readFile(binary)) } : undefined,
       }));
       const config = join(root, 'deployment.json');
       await writeFile(config, JSON.stringify({
         Volumes: volumes, TemporaryCI: true, Listen: listen, Origin: origin, SiteProfile: profile,
         PackDir: pack, PackLockSHA256: sha(await readFile(join(pack, 'pack.lock.json'))),
         Hooks: { Processes: { AllowSubreaper: true }, Interpreters: {
-          [image ? 'python' : 'sh']: { Path: interpreter, SHA256: sha(await readFile(interpreter)) },
+          [python ? 'python' : 'sh']: { Path: interpreter, SHA256: sha(await readFile(interpreter)) },
         } },
         SlotID: 'count-assistant', SidecarURL: 'http://127.0.0.1:' + slotPort + '/suggest',
       }));
@@ -126,7 +147,7 @@ export const test = base.extend<{ site: Site }>({
           if (child.exitCode !== null) throw new Error(diagnostic);
           return (await fetch(origin + '/api/v1/auth/session').catch(() => null))?.status;
         }).toBe(200);
-        await use({ binary, origin, workflow: image ? 'sample-count' : 'browser-count', password,
+        await use({ binary, origin, workflow: pack === original ? 'sample-count' : 'browser-count', password,
           bundleRoot: volumes.bundle_root, token, calls: slot.calls, proposal: slot.proposal });
       } finally {
         child.kill('SIGTERM');
