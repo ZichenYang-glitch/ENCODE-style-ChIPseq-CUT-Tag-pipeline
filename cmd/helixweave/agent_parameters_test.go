@@ -256,3 +256,56 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 	}
 	checkDraftOnly(t, s)
 }
+
+// Identical row IDs and revision numbers do not make approvals portable.
+// The site binds different revisions of one resource to the two workflows.
+func TestMCPApprovalKeepsWorkflowReference(t *testing.T) {
+	counter := func(id string) localPack {
+		dir, _ := parameterPack(t)
+		decl := strings.NewReplacer("id: sample-count", "id: "+id,
+			"reference: null", "reference: {contract: ref-v1, bind_params: {sequence: resource}}")
+		writeFixture(t, dir, "workflow.yaml", decl.Replace(readFixture(t, dir, "workflow.yaml")))
+		const schema = "upstream/params.json"
+		writeFixture(t, dir, schema, strings.Replace(readFixture(t, dir, schema), `"properties":{`,
+			`"properties":{"resource":{"type":"string","format":"file-path","exists":true},`, 1))
+		return localPack{dir, lockInputPack(t, dir).LockDigest()}
+	}
+	s := prepareService(t, t.Context(), buildService(t), counter("sample-count").PackDir, 0)
+	defer s.stop()
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	second := counterExecutionPack(t, s, d, counter("extra-count"))
+	for _, id := range []string{"v1", "v2"} {
+		d.References = append(d.References, sequenceRef(t, s.volumes[safefs.Reference], id))
+	}
+	d.ReferenceRevisions, second.ReferenceRevisions = []string{"v1"}, []string{"v2"}
+	d.ExecutionPacks = []executionPack{second}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	tool := draftTool(t, parameterSession(t, s, "draft", s.token))
+	save := func(wf string) record {
+		edit := editing(tool(wf, "get_intake_draft", nil))
+		edit["sample_rows"] = []record{{"row_id": "same", "cells": record{"sample": "A", "fragments": "17"}}}
+		return s.request("PUT", "workflows/"+wf+"/intake-draft", edit, true, 200)
+	}
+	a, b := save("sample-count"), save("extra-count")
+	const ref = "reference_profile_revision_id"
+	if a[ref] != "v1" || b[ref] != "v2" || a["revision"] != b["revision"] {
+		t.Fatal("unexpected initial drafts")
+	}
+	result := tool("extra-count", "propose_intake_draft", record{
+		"schema_version": "intake-patch-v1", "agent_id": "test", "proposal_id": "edit",
+		"draft_id": b["draft_id"], "contract_sha256": b["contract_sha256"], "base_revision": b["revision"],
+		"commands": []record{{"type": "set_config", "path": []string{"offset"}, "value": 0}},
+	})
+	if result["preview"].(record)[ref] != "v2" || !pack.EqualJSON(tool("extra-count", "get_intake_draft", nil), b) {
+		t.Fatal("preview changed reference or persisted an edit")
+	}
+	s.request("PUT", countAPI+"intake-draft", result["proposal"], true, 409)
+	approved := s.request("PUT", "workflows/extra-count/intake-draft", result["proposal"], true, 200)
+	if approved[ref] != "v2" || approved["config"].(record)["offset"] != float64(0) || !pack.EqualJSON(tool("sample-count", "get_intake_draft", nil), a) {
+		t.Fatal("approval crossed workflows or lost explicit settings")
+	}
+	checkDraftOnly(t, s)
+}
