@@ -349,6 +349,12 @@ test.describe('Two active workflows', () => {
     const second = { ...site, workflow: 'second-count' };
     const read = async (target: Site) => (await page.request.get(draftURL(target))).json();
     await expect(page.getByRole('article')).toHaveCount(2);
+    const nav = page.getByRole('navigation', { name: 'Workspace' });
+    for (const { workflow } of [site, second]) {
+      const link = nav.getByRole('link', { name: new RegExp('^' + workflow + ' · ') });
+      await expect(link).toHaveAttribute('href', '/workflows/' + workflow + '/new-run');
+      await expect(link.getByText(workflow, { exact: true })).toBeVisible();
+    }
     await openDraft(page, site, rows.slice(0, 2));
     const first = await read(site);
     const replacement = rows.slice(2, 3);

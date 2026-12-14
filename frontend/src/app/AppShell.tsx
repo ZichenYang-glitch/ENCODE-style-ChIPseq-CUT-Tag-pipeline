@@ -18,7 +18,7 @@ import { useTheme } from './theme';
 const AgentDock = lazy(() => import('../features/agent-dock/AgentDock'));
 
 interface Inventory {
-  workflows: WorkflowListItem[];
+  workflows: (WorkflowListItem & { label: string })[];
   recent: RunRecord[];
 }
 
@@ -45,10 +45,14 @@ function Navigation({ workflows, recent, onNavigate }: Inventory & { onNavigate?
         </Link>
         {workflows.length ? <h2>Workflows</h2> : null}
         {workflows.map(pack => (
-          <Link key={pack.workflow_id} className="nav-link" title={pack.name} aria-label={pack.name}
+          <Link key={pack.workflow_id} className="nav-link" title={pack.label} aria-label={pack.label}
             aria-current={selected === pack.workflow_id ? 'page' : undefined} onClick={onNavigate}
             to={`/workflows/${encodeURIComponent(pack.workflow_id)}${pack.ready ? '/new-run' : ''}`}>
-            <Workflow size={16} aria-hidden /><span className="truncate">{pack.name}</span>
+            <Workflow size={16} aria-hidden />
+            <span className="truncate">
+              {pack.name}
+              {pack.label !== pack.name && <code className="block truncate text-xs text-ink-muted">{pack.workflow_id}</code>}
+            </span>
             {!pack.ready && !isReadOnlyPack(pack) && <span className="ml-auto text-status-filtered" title="Check readiness">!</span>}
           </Link>
         ))}
@@ -103,8 +107,13 @@ function Workspace({ toggleRail, compact }: { toggleRail: () => void; compact: b
   const recent = runs.data?.runs.slice().sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 6) ?? [];
   const currentRun = useMatch('/runs/:runId')?.params.runId;
   const packId = selected ?? runs.data?.runs.find(run => run.run_id === currentRun)?.workflow_id;
-  const workflow = workflows.find(item => item.workflow_id === packId);
-  const label = workflow?.name ?? packId ?? (pathname === '/workflows' ? 'Packs' : pathname.startsWith('/runs') ? 'Runs' : 'System');
+  const counts = new Map<string, number>();
+  for (const { name } of workflows) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const navigation = workflows.map(pack => ({
+    ...pack, label: counts.get(pack.name) === 1 ? pack.name : `${pack.workflow_id} · ${pack.name}`,
+  }));
+  const workflow = navigation.find(item => item.workflow_id === packId);
+  const label = workflow?.label ?? packId ?? (pathname === '/workflows' ? 'Packs' : pathname.startsWith('/runs') ? 'Runs' : 'System');
   const scope = grant?.kind === 'draft' ? [grant.kind, grant.draft_id, grant.contract_sha256] :
     grant && [grant.kind, grant.run_id, grant.attempt_id, grant.task_key, grant.generation_id, grant.manifest_sha256];
   const themeLabel = theme === 'lab-day' ? 'Switch to Dark Room' : 'Switch to Lab Day';
@@ -118,7 +127,7 @@ function Workspace({ toggleRail, compact }: { toggleRail: () => void; compact: b
 
   return (
     <>
-      <aside className="work-rail" id="rail"><Navigation workflows={workflows} recent={recent} /></aside>
+      <aside className="work-rail" id="rail"><Navigation workflows={navigation} recent={recent} /></aside>
       <header className="work-header">
         <Button variant="ghost" size="icon" className="max-[799px]:hidden" aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-controls="rail" aria-expanded={!compact} onClick={toggleRail}><PanelLeft size={17} /></Button>
@@ -148,7 +157,7 @@ function Workspace({ toggleRail, compact }: { toggleRail: () => void; compact: b
       <Dialog open={menu} onOpenChange={setMenu}>
         <DialogContent className="h-dvh max-h-dvh w-64 justify-self-start rounded-none bg-canvas p-0">
           <DialogTitle className="sr-only">Workspace navigation</DialogTitle>
-          <Navigation workflows={workflows} recent={recent} onNavigate={() => setMenu(false)} />
+          <Navigation workflows={navigation} recent={recent} onNavigate={() => setMenu(false)} />
         </DialogContent>
       </Dialog>
       <CommandPalette workflows={workflows} recent={recent} open={palette} onOpenChange={setPalette} />
