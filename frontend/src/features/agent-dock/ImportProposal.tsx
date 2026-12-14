@@ -77,7 +77,7 @@ export default function ImportProposal({ close }: { close: () => void }) {
         <DialogTitle>{input ? 'Review imported proposal' : 'Import proposal'}</DialogTitle>
         <p className="m-0 text-sm text-ink-muted">
           {input ? 'Changes below are calculated from your current draft. Check each value before applying.'
-            : 'Paste the JSON result from propose_intake_draft or just its proposal object. Previewing leaves your draft unchanged.'}
+            : 'Choose a file or paste JSON from propose_intake_draft. Use the full result or just the proposal object. Previewing leaves your draft unchanged.'}
         </p>
         {input ? (
           <div className="-m-4 flex min-h-0 flex-col">
