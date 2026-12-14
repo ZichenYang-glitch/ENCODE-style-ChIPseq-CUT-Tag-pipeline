@@ -8,12 +8,13 @@ import { recordImportIssue } from '../model/draftFeedback';
 import type { IntakeState } from '../model/intakeReducer';
 import { displayColumns } from './recordSummary';
 
-export function ImportRecords({ schema, state, bindings, maxRows, disabled, onClose, onImport }: {
+export function ImportRecords({ schema, state, bindings, maxRows, disabled, appendIssue, onClose, onImport }: {
   schema: WorkbenchSchema;
   state: IntakeState;
   bindings: unknown;
   maxRows: number;
   disabled: boolean;
+  appendIssue?: string;
   onClose: () => void;
   onImport: (rows: DraftSampleRow[], replace: boolean) => void;
 }) {
@@ -31,12 +32,13 @@ export function ImportRecords({ schema, state, bindings, maxRows, disabled, onCl
       const { row, column, message } = result.issue;
       return [row && `Line ${row}`, column, message].filter(Boolean).join(' · ');
     }
+    if (!replace && appendIssue) return appendIssue;
     if (result.rows.length > maxRows) return `This draft accepts up to ${maxRows} records.`;
     if (!replace && count + result.rows.length > maxRows) {
       return `No records were added. To stay within the ${maxRows}-record limit, remove rows or choose Replace all.`;
     }
     return recordImportIssue(schema, state, result.rows, replace, bindings);
-  }, [result, stale, count, maxRows, replace, schema, state, bindings]);
+  }, [result, stale, count, maxRows, replace, schema, state, bindings, appendIssue]);
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -72,6 +74,7 @@ export function ImportRecords({ schema, state, bindings, maxRows, disabled, onCl
             </label>
           </fieldset>
         )}
+        {disabled && <p role="status" className="mt-2 text-sm text-ink-muted">Import is paused until the current draft is saved.</p>}
         {stale && <p role="alert" className="notice notice-warning mt-2">The draft changed. Review the import again before applying it.</p>}
         {issue && <p id="tsv-issue" role="alert" className="notice notice-error mt-2">{issue}</p>}
         {result?.ok && !stale && !issue && (

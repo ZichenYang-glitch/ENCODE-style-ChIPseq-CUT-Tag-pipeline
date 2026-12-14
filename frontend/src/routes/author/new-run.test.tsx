@@ -344,6 +344,26 @@ describe('workflow-driven draft', () => {
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
   });
 
+  it('can replace records that prevented the previous edit from saving', async () => {
+    const user = userEvent.setup();
+    api.putIntakeDraft.mockRejectedValueOnce(new Error('Invalid cell'))
+      .mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    mount();
+    fireEvent.change(await screen.findByLabelText('Sample 1 score'), { target: { value: 'bad' } });
+    await screen.findByText('Draft error · revision 2', {}, { timeout: 2000 });
+    await user.click(button('Import TSV'));
+    pasteTable(tsv);
+    expect(button('Append records')).toBeDisabled();
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    expect(button('Replace records')).toBeEnabled();
+    await user.click(button('Replace records'));
+    await screen.findByText('Draft saved · revision 3', {}, { timeout: 2000 });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(api.putIntakeDraft.mock.calls[1][1]).toMatchObject({
+      base_revision: 2, sample_rows: [{ cells: { sample_id: 'S4', score: '' } }],
+    });
+  });
+
   it('requires review after a pending save and drops the table on workflow change', async () => {
     const user = userEvent.setup();
     let finish!: (value: unknown) => void;

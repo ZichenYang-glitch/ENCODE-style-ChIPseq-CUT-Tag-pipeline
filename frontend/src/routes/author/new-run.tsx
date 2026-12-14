@@ -44,6 +44,9 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const { setGrant } = useAgentContext();
   const locked = saveState === 'conflict' || workbench.creating;
   const pendingChanges = saveState !== 'saved' || workbench.creating;
+  // Manual edits can turn an in-flight save back to dirty. A replacement
+  // can repair rejected rows once the previous save has actually failed.
+  const importPaused = pendingChanges && saveState !== 'error';
   const focusCell = useCallback((rowId: string, column: string) => {
     setStep('Inputs');
     setFocusTarget({ row_id: rowId, column, nonce: ++focusNonce.current });
@@ -256,7 +259,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
         />
         {importOpen && (
           <ImportRecords key={draft.contract_sha256} schema={schema} state={state} bindings={draft.intake.bindings} maxRows={maxRows}
-            disabled={locked || saveState === 'saving'} onClose={() => setImportOpen(false)}
+            appendIssue={saveState === 'error' && review && !review.ok ? review.message : undefined}
+            disabled={importPaused} onClose={() => setImportOpen(false)}
             onImport={(rows, replace) => {
               if (replace) {
                 workbench.replaceState({ ...state, rows, pairing_confirmation: null });

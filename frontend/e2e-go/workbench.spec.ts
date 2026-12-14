@@ -167,6 +167,44 @@ test('a replacement fits a full draft but cannot overwrite a newer tab', { tag: 
   await other.close();
 });
 
+test('a manual edit cannot enable replacement during a pending Agent insert', { tag: '@agent-dock' }, async ({ page, site }) => {
+  const revision = await openDraft(page, site, rows.slice(0, 2));
+  const url = draftURL(site);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  site.proposal.commands = [{ type: 'add_rows', rows: [rows[2]] }];
+  await button('Agent').click();
+  await page.getByLabel('Request', { exact: true }).fill('Add one record');
+  await button('Send metadata-only request').click();
+
+  // Delay the real response until the user has edited the old table.
+  const { promise, resolve } = Promise.withResolvers<void>();
+  await page.route(url, async route => {
+    const response = await route.fetch();
+    await promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await button('Apply all to draft').click();
+    await expect(page.getByText(`Draft saving · revision ${revision}`)).toBeVisible();
+    await page.getByLabel('Sample S001 fragments').fill('18');
+    await button('Import TSV').click();
+    await page.getByLabel('Table with header').fill('sample\tfragments\nNew\t5');
+    await page.getByRole('radio', { name: 'Replace all' }).check();
+    await expect(button('Replace records')).toBeDisabled();
+  } finally {
+    resolve();
+  }
+  await expect(page.getByText(`Draft saved · revision ${revision + 2}`)).toBeVisible();
+  await button('Review again').click();
+  await expect(page.getByRole('radio', { name: 'Append' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Replace all' }).check();
+  await expect(page.getByRole('dialog', { name: 'Import TSV' })).toContainText('Replace 3 records · Add 1 new record');
+  await button('Replace records').click();
+  await expect(page.getByText(`Draft saved · revision ${revision + 3}`)).toBeVisible();
+  const saved = await (await page.request.get(url)).json();
+  expect(saved.sample_rows).toEqual([{ row_id: expect.any(String), cells: { sample: 'New', fragments: '5' } }]);
+});
+
 test('evidence reads each log stream for the selected Attempt', { tag: '@evidence' }, async ({ page, site }) => {
   const { attempt } = await publish(page, site);
   await expect(page.getByLabel('Attempt', { exact: true })).toHaveValue(attempt);
