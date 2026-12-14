@@ -6,6 +6,8 @@
  */
 
 export interface ConfirmDraftPackV1 {
+  /** @nullable */
+  reference_profile_revision_id?: string | null;
   draft_id: string;
   /** @minimum 1 */
   base_revision: number;

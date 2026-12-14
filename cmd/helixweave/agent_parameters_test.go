@@ -307,5 +307,46 @@ func TestMCPApprovalKeepsWorkflowReference(t *testing.T) {
 	if approved[ref] != "v2" || approved["config"].(record)["offset"] != float64(0) || !pack.EqualJSON(tool("sample-count", "get_intake_draft", nil), a) {
 		t.Fatal("approval crossed workflows or lost explicit settings")
 	}
+
+	// Change only the site selection. An already previewed edit must not
+	// silently adopt the new reference or persist the obsolete one.
+	const api = "workflows/extra-count/"
+	const path = api + "intake-draft"
+	pending := result["proposal"].(record)
+	pending["proposal_id"], pending["base_revision"] = "pending", approved["revision"]
+	preview := tool("extra-count", "propose_intake_draft", pending)
+	s.stop()
+	d.ReferenceRevisions, d.ExecutionPacks[0].ReferenceRevisions = []string{"v2"}, []string{"v1"}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	if s.request("GET", api+"schema", nil, true, 200)["bound_reference_profile_revision_id"] != "v1" {
+		t.Fatal("missing current fixed revision")
+	}
+	for _, user := range []bool{false, true} {
+		if got := s.request("PUT", path, preview["proposal"], user, 422); got["code"] != "REFERENCE_CONFIRMATION_REQUIRED" {
+			t.Fatal(got)
+		}
+	}
+	body := editing(approved)
+	body["config"], body["samples"] = approved["config"], []record{{"sample": "A", "fragments": 17}}
+	for _, mode := range []string{"shadow", "issue_snapshot"} {
+		body["mode"] = mode
+		s.request("POST", api+"validate", body, true, 409)
+	}
+	confirm := record{"draft_id": approved["draft_id"], "base_revision": approved["revision"], "contract_sha256": approved["contract_sha256"], "confirm_pack_lock_sha256": approved["pack_lock_sha256"]}
+	s.request("PUT", path, confirm, true, 422)
+	confirm[ref] = "v2"
+	s.request("PUT", path, confirm, true, 422)
+	if !pack.EqualJSON(s.request("GET", path, nil, true, 200), approved) {
+		t.Fatal("reassignment changed the stored draft")
+	}
+	confirm[ref] = "v1"
+	s.request("PUT", path, confirm, false, 403)
+	fixed := s.request("PUT", path, confirm, true, 200)
+	if fixed[ref] != "v1" || fixed["revision"] != approved["revision"].(float64)+1 || !pack.EqualJSON(fixed["config"], approved["config"]) || !pack.EqualJSON(fixed["sample_rows"], approved["sample_rows"]) {
+		t.Fatal("explicit rebind changed draft inputs")
+	}
+	s.request("PUT", path, preview["proposal"], true, 409)
 	checkDraftOnly(t, s)
 }

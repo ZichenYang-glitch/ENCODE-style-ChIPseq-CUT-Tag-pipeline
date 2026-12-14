@@ -111,8 +111,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     return <p role="alert" className="notice notice-error">{workbench.loadError ?? 'Workflow inputs unavailable.'}</p>;
   }
 
-  if (draft.requires_pack_confirmation) {
-    return <DraftPackConfirmation draft={draft} saveState={saveState} confirm={workbench.confirmPack}
+  if (workbench.needsConfirmation) {
+    return <DraftPackConfirmation draft={draft} newReference={workbench.newReference} saveState={saveState} confirm={workbench.confirmPack}
       reload={workbench.loadServerDraft} error={workbench.issues[0]?.message} />;
   }
 

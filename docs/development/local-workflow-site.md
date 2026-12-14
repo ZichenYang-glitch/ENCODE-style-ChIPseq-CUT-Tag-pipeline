@@ -72,7 +72,8 @@ Docker image inspection remains separate for each Pack.
   For another page, pass `--cursor <next_cursor>` with the same workflow ID.
   In the workbench open **Compatible references** in the Pack details.
   MCP clients can pass the returned `listCompatibleReferenceProfiles.next_cursor`
-  as `cursor` to `get_pack_contract` for the same workflow.
+  as `cursor` to `get_pack_contract` for the same workflow. Long labels can make
+  pages shorter. Follow `next_cursor` until it is absent.
 - Every configured Pack must load, including `RecoveryOnly` entries. Check
   directories, entrypoints, lock digests and reference compatibility. Duplicate
   locks, conflicting active IDs and unknown or repeated revisions block startup.
@@ -81,6 +82,9 @@ Docker image inspection remains separate for each Pack.
   Mixed edits or active ID conflicts preserve the previous catalog. Fix the file before retrying.
 - After a lock change, draft owners can choose **Use current pack**, review inputs
   and issue a fresh snapshot. For incompatible forms, reactivate the original version.
+- If the fixed reference changes, compare the saved and current revisions and
+  choose **Use current reference** to keep the rows and settings. Only the draft
+  owner can confirm the change. An Agent proposal cannot accept it.
 
 ## Recover an existing Run
 

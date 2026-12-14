@@ -53,6 +53,24 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('pack changes on saved drafts', () => {
+  it('asks before changing only the fixed reference and keeps the existing row and settings', async () => {
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, bound_reference_profile_revision_id: 'current-ref' });
+    api.getIntakeDraft.mockResolvedValue({ ...pending, requires_pack_confirmation: false, reference_profile_revision_id: 'saved-ref' });
+    api.putIntakeDraft.mockResolvedValue({ ...confirmed, reference_profile_revision_id: 'current-ref' });
+    const user = mount();
+    expect(await screen.findByText('saved-ref')).toBeVisible();
+    expect(screen.getByText('current-ref')).toBeVisible();
+    expect(screen.queryByText(/Agent access/)).toBeNull();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Use current reference' }));
+    expect(await screen.findByText('Draft saved · revision 4')).toBeVisible();
+    expect(screen.getByText('Agent access at revision 4')).toBeVisible();
+    expect(api.putIntakeDraft.mock.calls).toEqual([['example', {
+      draft_id: pending.draft_id, base_revision: 3, contract_sha256: schema.contract_sha256,
+      confirm_pack_lock_sha256: pending.pack_lock_sha256, reference_profile_revision_id: 'current-ref',
+    }]]);
+  });
+
   it('allows inspecting saved values and leaving with no writes or agent access', async () => {
     const user = mount();
     expect(await screen.findByText('example 2.1')).toBeVisible();

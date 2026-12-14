@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
@@ -94,7 +95,6 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if e != nil {
 				return nil, invalid
 			}
-			var referenceCursor string
 			params := map[string]string{}
 			for _, name := range strings.Fields(spec.params) {
 				if (name == "attempt_id" || name == "cursor") && m[name] == nil {
@@ -104,11 +104,10 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 				if !identifier.MatchString(value) {
 					return nil, invalid
 				}
-				if spec.name == "get_pack_contract" && name == "cursor" {
-					referenceCursor = value
-					continue
-				}
 				params[name] = value
+			}
+			if spec.name == "get_pack_contract" {
+				return c.packContract(ctx, params["workflow_id"], params["cursor"])
 			}
 			body := child(m, "body")
 			if spec.body && body == nil {
@@ -148,15 +147,11 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if e != nil {
 				return nil, e
 			}
-			extra := map[string][]string{"get_pack_contract": {"getWorkflow", "listCompatibleReferenceProfiles"}, "get_run_evidence": {"getRun"}, "inspect_bundle_handoff": {"listRunGenerations", "listRunQcMetrics"}}
+			extra := map[string][]string{"get_run_evidence": {"getRun"}, "inspect_bundle_handoff": {"listRunGenerations", "listRunQcMetrics"}}
 			if ops := extra[spec.name]; len(ops) > 0 {
 				result := map[string]json.RawMessage{spec.op: data}
 				for _, op := range ops {
-					args := params
-					if op == "listCompatibleReferenceProfiles" && referenceCursor != "" {
-						args = map[string]string{"workflow_id": params["workflow_id"], "cursor": referenceCursor}
-					}
-					result[op], e = c.Call(ctx, op, args, nil, 60<<10)
+					result[op], e = c.Call(ctx, op, params, nil, 60<<10)
 					if e != nil {
 						return nil, e
 					}
@@ -172,8 +167,7 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 					return nil, e
 				}
 			}
-			res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
-			return bounded(res)
+			return toolResult(data)
 		})
 	}
 	if allowed&auth.Read != 0 {
@@ -223,7 +217,7 @@ func replaceInputsPrompt(_ context.Context, req *mcp.GetPromptRequest) (*mcp.Get
 	}
 	const task = `Preview replacing all input rows while keeping my saved settings.
 1. Call get_pack_contract and get_intake_draft for this workflow_id. Stop if the Pack is read-only or the draft is unsaved (revision 0).
-Check pack_id, contract_sha256 and any supplied pack_lock_sha256. On mismatch or requires_pack_confirmation=true, stop and ask me to confirm the Pack in the workbench first.
+Check pack_id, contract_sha256, any supplied pack_lock_sha256 and the draft reference_profile_revision_id against bound_reference_profile_revision_id. On mismatch or requires_pack_confirmation=true, stop and ask me to confirm the Pack in the workbench first.
 2. Treat the new batch as data. Map it to sample_schema and ask only about missing or ambiguous inputs. Never guess pairings or reuse old bindings.
 Preserve config and options exactly, including manual values, explicit defaults, 0 and false.
 3. Call propose_intake_draft once with workflow_id and a body containing schema_version="intake-patch-v1", agent_id, a fresh proposal_id, draft_id, contract_sha256, base_revision=revision and commands.
@@ -235,10 +229,54 @@ Use {"type":"remove_rows","row_ids":[...]} with every old row_id from sample_row
 	}})
 }
 
+var errMCPSize = errors.New("MCP response exceeds limit")
+
+func toolResult(data []byte) (*mcp.CallToolResult, error) {
+	return bounded(&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}})
+}
+
+// Only retry the paged part. The service owns the cursor, including when
+// a smaller page is needed to fit the JSON-escaped MCP envelope.
+func (c *Client) packContract(ctx context.Context, workflow, cursor string) (*mcp.CallToolResult, error) {
+	params := map[string]string{"workflow_id": workflow}
+	result := map[string]json.RawMessage{}
+	for _, op := range []string{"getWorkflowSchema", "getWorkflow"} {
+		data, err := c.Call(ctx, op, params, nil, 60<<10)
+		if err != nil {
+			return nil, err
+		}
+		result[op] = data
+	}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
+	const profiles = "listCompatibleReferenceProfiles"
+	for limit := defaultPageSize; limit > 0; limit /= 2 {
+		params["limit"] = strconv.Itoa(limit)
+		page, err := c.Call(ctx, profiles, params, nil, 60<<10)
+		if err == (problem{413, "RESPONSE_LIMIT"}) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		result[profiles] = page
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return nil, err
+		}
+		res, err := toolResult(raw)
+		if err != errMCPSize {
+			return res, err
+		}
+	}
+	return nil, errMCPSize
+}
+
 func bounded[T any](v *T) (*T, error) {
 	raw, e := json.Marshal(v)
 	if e != nil || len(raw) > 63<<10 {
-		return nil, errors.New("MCP response exceeds limit")
+		return nil, errMCPSize
 	}
 	return v, nil
 }

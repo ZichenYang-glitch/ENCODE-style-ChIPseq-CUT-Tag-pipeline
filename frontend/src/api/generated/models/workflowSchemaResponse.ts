@@ -13,6 +13,8 @@ import type { WorkflowSchemaResponseOptionSchema } from './workflowSchemaRespons
 import type { WorkflowSchemaResponseSampleSchema } from './workflowSchemaResponseSampleSchema.ts';
 
 export interface WorkflowSchemaResponse {
+  /** @nullable */
+  bound_reference_profile_revision_id?: string | null;
   schema_version: string;
   schema_dialect: 'https://json-schema.org/draft/2020-12/schema';
   /** @pattern ^[0-9a-f]{64}$ */

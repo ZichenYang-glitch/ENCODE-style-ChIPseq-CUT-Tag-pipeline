@@ -62,6 +62,10 @@ export function useIntakeWorkbench(workflowId: string) {
   const [validating, setValidating] = useState(false);
   const [creating, setCreating] = useState(false);
   const initialized = draft?.workflow_id === workflowId;
+  const boundReference = schemaQuery.data?.bound_reference_profile_revision_id;
+  const referenceChanged = draft && draft.revision > 0 && boundReference !== undefined &&
+    boundReference !== (draft.reference_profile_revision_id ?? null);
+  const needsConfirmation = Boolean(draft?.requires_pack_confirmation || referenceChanged);
   const stateRef = useRef(state);
   const draftRef = useRef(draft);
   const saveStateRef = useRef<SaveState>('saved');
@@ -204,7 +208,7 @@ export function useIntakeWorkbench(workflowId: string) {
       throw new Error('This draft is no longer available for writing.');
     }
     const confirming = 'confirm_pack_lock_sha256' in body;
-    if (draftRef.current.requires_pack_confirmation && !confirming) {
+    if (needsConfirmation && !confirming) {
       throw new Error('Confirm the current pack before editing this draft.');
     }
     clearValidation();
@@ -217,7 +221,8 @@ export function useIntakeWorkbench(workflowId: string) {
       if (!belongsToWorkflow(response, workflowId, body.contract_sha256) || response.draft_id !== body.draft_id ||
           response.requires_pack_confirmation || response.revision <= body.base_revision ||
           (confirming && (response.revision !== body.base_revision + 1 ||
-            response.pack_lock_sha256 !== body.confirm_pack_lock_sha256))) {
+            response.pack_lock_sha256 !== body.confirm_pack_lock_sha256 ||
+            ('reference_profile_revision_id' in body && response.reference_profile_revision_id !== body.reference_profile_revision_id)))) {
         throw new ApiError(409, 'REVISION_CONFLICT', 'The server returned a different draft, pack or revision.');
       }
       queryClient.setQueryData(['intake-draft', workflowId], response);
@@ -260,17 +265,18 @@ export function useIntakeWorkbench(workflowId: string) {
     } finally {
       if (inFlightPutRef.current === requestPromise) inFlightPutRef.current = null;
     }
-  }, [workflowId, queryClient, schema, installDraft, clearValidation, setSaveStateSynced]);
+  }, [workflowId, queryClient, schema, installDraft, clearValidation, setSaveStateSynced, needsConfirmation]);
 
   const confirmPack = useCallback(() => {
-    if (!draft?.requires_pack_confirmation || !draft.pack_lock_sha256 || saveStateRef.current !== 'saved') return;
+    if (!needsConfirmation || !draft?.pack_lock_sha256 || saveStateRef.current !== 'saved') return;
     void submitDraftPut({
       draft_id: draft.draft_id,
       base_revision: draft.revision,
       contract_sha256: draft.contract_sha256,
       confirm_pack_lock_sha256: draft.pack_lock_sha256,
+      ...(referenceChanged ? { reference_profile_revision_id: boundReference } : {}),
     }, editVersion.current).catch(() => undefined);
-  }, [draft, submitDraftPut]);
+  }, [draft, submitDraftPut, needsConfirmation, referenceChanged, boundReference]);
 
   const saveNow = useCallback(async (requested?: IntakeState, commands: IntakeCommand[] = []) => {
     await awaitInFlightPut();
@@ -408,7 +414,7 @@ export function useIntakeWorkbench(workflowId: string) {
   const loadServerDraft = useCallback(async () => {
     const [contract, result] = await Promise.all([schemaQuery.refetch(), draftQuery.refetch()]);
     const current = draftRef.current;
-    const pending = current?.requires_pack_confirmation;
+    const pending = needsConfirmation;
     if (!active.current || (saveStateRef.current !== 'conflict' && !(pending && saveStateRef.current === 'error'))) return;
     if (contract.isSuccess && result.isSuccess && result.data.contract_sha256 !== contract.data.contract_sha256) {
       if (pending) return setSchemaError(incompatibleDraft);
@@ -423,7 +429,7 @@ export function useIntakeWorkbench(workflowId: string) {
       return;
     }
     installDraft(result.data, parsed.value);
-  }, [workflowId, schemaQuery, draftQuery, installDraft]);
+  }, [workflowId, schemaQuery, draftQuery, installDraft, needsConfirmation]);
 
   const exportLocalCopy = useCallback(() => {
     const backup = localDraftCopy(draftRef.current, stateRef.current, invalidInputsRef.current);
@@ -437,7 +443,8 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [workflowId]);
 
   return {
-    schema, schemaError, draft, state, ready: initialized && Boolean(schema) && !draft?.requires_pack_confirmation,
+    schema, schemaError, draft, state, ready: initialized && Boolean(schema) && !needsConfirmation,
+    needsConfirmation, newReference: referenceChanged ? boundReference : undefined,
     loading: !initialized && !schemaError && !schemaQuery.isError && !draftQuery.isError,
     loadError: !initialized && (schemaQuery.isError || draftQuery.isError) ? 'Schema or server draft could not be loaded.' : schemaError,
     saveState, invalidInputs, setInvalidInput, issues, validation, validating, creating, review,

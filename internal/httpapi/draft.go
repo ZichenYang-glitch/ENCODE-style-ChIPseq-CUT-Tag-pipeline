@@ -66,6 +66,20 @@ func (s *server) forDraft(ctx context.Context, owner, id string) (*server, error
 	return s.forWorkflow(wf), nil
 }
 
+func (s *server) boundReference() *string {
+	if s.Reference == nil {
+		return nil
+	}
+	return &s.Reference.Version
+}
+
+func (s *server) referenceChanged(d draft) bool {
+	if s.Reference == nil {
+		return d.ReferenceID != nil
+	}
+	return d.ReferenceID == nil || *d.ReferenceID != s.Reference.Version
+}
+
 func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft, error) {
 	d := draft{
 		ID:       run.DraftID(p.User, s.Workflow.ID(), s.Workflow.LockDigest()),
@@ -76,9 +90,7 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 
 	v, e := s.Store.GetDraft(ctx, p, d.Pack, scope)
 	if errors.Is(e, sql.ErrNoRows) {
-		if s.Reference != nil {
-			d.ReferenceID = &s.Reference.Version
-		}
+		d.ReferenceID = s.boundReference()
 		d.digest = pack.Digest([]byte("{}"))
 		return d, nil
 	}
@@ -224,6 +236,9 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 		if e = s.match(d, m); e != nil {
 			return nil, e
 		}
+		if s.referenceChanged(d) {
+			return nil, run.ErrStale
+		}
 	}
 	inputs := object{"config": m["config"], "options": m["options"], "samples": m["samples"]}
 	if m["mode"] == "issue_snapshot" && len(d.bindings) > 0 && d.Pairing == nil {
@@ -247,9 +262,6 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 	raw, e := json.Marshal(expected)
 	if e != nil {
 		return nil, e
-	}
-	if s.Reference != nil && (d.ReferenceID == nil || *d.ReferenceID != s.Reference.Version) || s.Reference == nil && d.ReferenceID != nil {
-		return nil, run.ErrStale
 	}
 	snap, e := s.Store.IssueSnapshot(ctx, p, run.SnapshotRequest{Admission: confirmed.Digest, DraftID: d.ID, DraftDigest: d.digest, DraftInput: run.DraftInput{PackLock: d.PackLock, Workflow: d.Pack, Contract: d.Contract, Revision: d.Revision, Payload: raw}}, confirmed.References, time.Now().Add(15*time.Minute))
 	if e != nil {
@@ -378,15 +390,31 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	}
 	var deadline time.Time
 	patch := m["schema_version"] == "intake-patch-v1"
+	confirm, confirming := m["confirm_pack_lock_sha256"]
+	if bearer && (!patch || confirming) {
+		return nil, problem{403, "PATCH_REQUIRED"}
+	}
 	commands, present := m["commands"]
-	if confirm, ok := m["confirm_pack_lock_sha256"]; ok {
-		if bearer {
-			return nil, problem{403, "PATCH_REQUIRED"}
+	// A site can reassign a fixed revision without changing the Pack lock.
+	// Only an explicit manual choice may replace the saved binding.
+	reassigned := s.referenceChanged(d)
+	if !patch {
+		m = maps.Clone(m)
+	}
+	if ref, ok := m["reference_profile_revision_id"]; ok && !patch {
+		d.ReferenceID = s.boundReference()
+		if d.ReferenceID == nil && ref != nil || d.ReferenceID != nil && ref != *d.ReferenceID {
+			return nil, problem{422, "REFERENCE_CONFIRMATION_REQUIRED"}
 		}
+		delete(m, "reference_profile_revision_id")
+	} else if reassigned {
+		return nil, problem{422, "REFERENCE_CONFIRMATION_REQUIRED"}
+	}
+	if confirming {
 		if !exact(m, "draft_id", "base_revision", "contract_sha256", "confirm_pack_lock_sha256") {
 			return nil, invalid
 		}
-		if !d.RequiresPackConfirmation || confirm != d.PackLock {
+		if (!d.RequiresPackConfirmation && !reassigned) || confirm != d.PackLock {
 			return nil, run.ErrConflict
 		}
 		d.RequiresPackConfirmation = false
@@ -397,10 +425,6 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 			return nil, invalid
 		}
 	} else {
-		if bearer {
-			return nil, problem{403, "PATCH_REQUIRED"}
-		}
-		m = maps.Clone(m)
 		delete(m, "commands")
 		if yaml, ok := m["yaml_text"]; ok {
 			value, ok := yaml.(string)
@@ -409,16 +433,6 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 			}
 			d.YAML = value
 			delete(m, "yaml_text")
-		}
-		if ref, ok := m["reference_profile_revision_id"]; ok {
-			if ref != nil && (s.Reference == nil || ref != s.Reference.Version) {
-				return nil, invalid
-			}
-			d.ReferenceID = nil
-			if ref != nil {
-				d.ReferenceID = &s.Reference.Version
-			}
-			delete(m, "reference_profile_revision_id")
 		}
 		if !exact(m, "draft_id", "base_revision", "contract_sha256", "config", "options", "sample_rows") {
 			return nil, invalid

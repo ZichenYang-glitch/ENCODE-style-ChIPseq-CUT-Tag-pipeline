@@ -241,8 +241,12 @@ func TestExecutionPacksReferences(t *testing.T) {
 func TestMCPReferencePages(t *testing.T) {
 	s, d := referencePair(t)
 	second := &d.ExecutionPacks[0]
-	for i := range 101 {
+	for i := range 201 {
 		version := "v" + strconv.Itoa(i)
+		// The second HTTP page fits the client but exceeds the escaped MCP envelope.
+		if i >= 100 && i < 200 {
+			version += strings.Repeat("a", 100)
+		}
 		d.References = append(d.References, sequenceRef(t, s.volumes[safefs.Reference], version))
 		second.ReferenceRevisions = append(second.ReferenceRevisions, version)
 	}
@@ -268,19 +272,35 @@ func TestMCPReferencePages(t *testing.T) {
 	if other := nextPage("sample-count")["listCompatibleReferenceProfiles"].(record); len(other["profiles"].([]any)) != 0 {
 		t.Fatal("a cursor from another Pack exposed unselected references")
 	}
-	next := nextPage("extra-count")
-	last := s.request("GET", "workflows/extra-count/reference-profiles?cursor="+cursor, nil, true, 200)
-	if last["complete"] != true || len(last["profiles"].([]any)) != 1 || !pack.EqualJSON(next["listCompatibleReferenceProfiles"], last) {
-		t.Fatal("MCP did not return the same final page as the workbench")
-	}
-	if !pack.EqualJSON(last, s.cli("", "ref", "list", "extra-count", "--cursor", cursor)) {
-		t.Fatal("CLI and HTTP returned different reference pages")
-	}
-	for _, key := range []string{"getWorkflow", "getWorkflowSchema"} {
-		if !pack.EqualJSON(first[key], next[key]) {
-			t.Fatalf("pagination changed %s", key)
+	found := len(page["profiles"].([]any))
+	for !page["complete"].(bool) {
+		cursor = page["next_cursor"].(string)
+		next := nextPage("extra-count")
+		page = next["listCompatibleReferenceProfiles"].(record)
+		rows := page["profiles"].([]any)
+		if len(rows) == 0 || found == 100 && len(rows) >= 100 {
+			t.Fatal("expected a smaller nonempty page")
+		}
+		for _, item := range rows {
+			if found >= len(d.References) || item.(record)["reference_profile_revision_id"] != d.References[found].Version {
+				t.Fatal("missing, repeated or reordered revision", found)
+			}
+			found++
+		}
+		for _, key := range []string{"getWorkflow", "getWorkflowSchema"} {
+			if !pack.EqualJSON(first[key], next[key]) {
+				t.Fatalf("pagination changed %s", key)
+			}
 		}
 	}
+	if found != len(d.References) {
+		t.Fatal("incomplete inventory", found)
+	}
+	last := s.request("GET", "workflows/extra-count/reference-profiles?cursor="+cursor, nil, true, 200)
+	if !pack.EqualJSON(page, last) || !pack.EqualJSON(last, s.cli("", "ref", "list", "extra-count", "--cursor", cursor)) {
+		t.Fatal("MCP, CLI and HTTP returned different final pages")
+	}
+
 }
 
 func TestExecutionPacksShareSIF(t *testing.T) {

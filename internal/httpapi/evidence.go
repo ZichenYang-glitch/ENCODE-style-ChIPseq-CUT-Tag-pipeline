@@ -17,9 +17,11 @@ import (
 	"time"
 )
 
+const defaultPageSize = 100
+
 func pageArgs(r *http.Request) (int64, int, error) {
 	var cursor int64
-	limit := 100
+	limit := defaultPageSize
 	var err error
 	if v := r.URL.Query().Get("cursor"); v != "" {
 		cursor, err = strconv.ParseInt(v, 10, 64)

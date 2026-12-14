@@ -387,12 +387,14 @@ G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只
 
 当实际权限同时允许读和草稿提案时，`prompts/list` 提供 `reuse_settings_replace_inputs(workflow_id)`。`prompts/get` 只返回任务说明。客户端先读契约和草稿，遇到待确认版本就停止。复用已保存的配置，只询问缺失或有歧义的输入。通过一次 `propose_intake_draft` 预览整批替换，展示差异并等待人工采纳。该提示不增加工具或权限。
 
+**站点固定参考变更。** 活动包的 Schema 响应以 `bound_reference_profile_revision_id` 返回站点当前固定修订。无固定绑定时返回 null。此字段属于当前站点，不参与表单摘要。旧草稿和修订号在读取时保持原样。固定修订不一致时，拒绝普通保存、补丁预览和采纳旧绑定。带草稿的预校验与快照签发均返回过期冲突。工作台显示原值和当前值，本人沿用确认入口，提交当前锁、当前参考修订和所读草稿修订，成功只写入一次。旧客户端仍可手填当前有效修订。逐行参考继续按对应 Pack 的输入契约处理。
+
 ### 6.1 8 个只读 Tool + 1 草稿 CAS + 2 execute
 
 | Tool | 最低模式 | 映射与边界 |
 | --- | --- | --- |
 | `list_packs` | read-only | `GET /workflows/`；Tier、引擎和离线就绪态。 |
-| `get_pack_contract` | read-only | 按 `workflow_id` 返回详情、Schema、契约摘要和获准参考资源。可选 `cursor` 取自同一工作流的 `listCompatibleReferenceProfiles.next_cursor`，只翻参考资源页。切换工作流时从首页开始。 |
+| `get_pack_contract` | read-only | 按 `workflow_id` 返回详情、Schema、契约摘要和获准参考资源。可选 `cursor` 取自同一工作流的 `listCompatibleReferenceProfiles.next_cursor`，只翻参考资源页。切换工作流时从首页开始。单页包装后超过 MCP 消息上限时仅缩小参考页重取，使用实际返回的游标。 |
 | `scan_intake_files` | read-only | `GET/POST /intake-scans`；root、prefix、cursor，仅 opaque ref 和有界元数据。 |
 | `get_intake_draft` | read-only | `GET .../intake-draft`；含 revision/contract SHA。 |
 | `validate_inputs` | read-only | 固定调用 `validateWorkflow` 的 `mode:"shadow"`；返回 `valid/issues[]`，不持久化 snapshot、不改草稿。调用前后 `input_snapshots` 计数不变。 |

@@ -104,7 +104,12 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "listWorkflows", "getWorkflow":
 		return s.workflowView(ctx, p, op)
 	case "getWorkflowSchema":
-		return workflowSchema(wf, s.contract)
+		schema, err := workflowSchema(wf, s.contract)
+		if err != nil {
+			return nil, err
+		}
+		schema["bound_reference_profile_revision_id"] = s.boundReference()
+		return schema, nil
 	case "getIntakeDraft":
 		d, e := s.draft(ctx, p, run.Read)
 		if e != nil {
