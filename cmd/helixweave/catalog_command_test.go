@@ -65,6 +65,9 @@ func TestCatalogImport(t *testing.T) {
 	if preview.Candidates != nil || preview.Written || preview.Action != "add" || preview.Apply != "reload" || preview.ID != "extra-count" {
 		t.Fatal(preview)
 	}
+	if r := stage(extra, "REFERENCE_INVALID", "--check-reference", "v1", "--out", candidate); !strings.Contains(r.Hint, "Omit --check-reference") {
+		t.Fatal(r)
+	}
 	stage(extra, "OUTPUT_UNAVAILABLE", "--out", s.cfg)
 	if got := stage(extra, "", "--out", candidate); !got.Written {
 		t.Fatal(got)
@@ -124,6 +127,17 @@ func TestCatalogReferenceDiscovery(t *testing.T) {
 	requireOK(t, os.Remove(filepath.Join(root, "v2.fa")))
 	args := []string{"import", p.PackDir, "--lock-sha256", p.PackLockSHA256}
 	preview := func() catalogChange { return catalogCLI(t, s.write(d), "", args...) }
+	out := filepath.Join(t.TempDir(), "checked.json")
+	reject := func(id, guidance string) {
+		t.Helper()
+		c := catalogCLI(t, s.write(d), "REFERENCE_INVALID", append(args, "--check-reference", id, "--out", out)...)
+		if c.Checked != "" || !strings.Contains(c.Hint, guidance) || strings.Contains(c.Hint, root) || strings.Contains(c.Hint, "v2.fa") {
+			t.Fatal(id, c)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatal("failed reference check created output")
+		}
+	}
 	d.References = []*pack.Reference{two, &other, &wrong, one}
 	want := []pack.ReferenceCandidate{{Name: one.Name, Revision: "v2"}, {Name: one.Name, Revision: "v1"}}
 	r := preview()
@@ -133,26 +147,35 @@ func TestCatalogReferenceDiscovery(t *testing.T) {
 	if c := catalogCLI(t, s.write(d), "", append(args, "--check-reference", "v1")...); c.Checked != "v1" {
 		t.Fatal(c)
 	}
-	if c := catalogCLI(t, s.write(d), "REFERENCE_INVALID", append(args, "--check-reference", "v2")...); c.Checked != "" {
-		t.Fatal(c)
-	}
+	reject("v2", "Restore")
+	writeFixture(t, root, "v2.fa", "fixture v1\n")
+	reject("v2", "content verification")
+	reject("v3", "reference_candidates")
+	reject("v4", "reference_candidates")
 	d.References = []*pack.Reference{&other}
 	if r = preview(); r.Candidates == nil || len(r.Candidates) > 0 {
 		t.Fatal(r)
 	}
+	reject("v3", "contract and slots")
 	d.Reference, d.References = one, nil
 	delete(d.Volumes, safefs.Reference)
 	if r = preview(); !slices.Equal(r.Candidates, want[1:]) {
 		t.Fatal(r)
 	}
+	reject("absent", "reference_candidates")
+	reject("v1", "reference_root")
+	d.Volumes[safefs.Reference] = filepath.Join(root, "unmounted")
+	reject("v1", "reference_root")
 	d.References = []*pack.Reference{two}
 	if r = preview(); r.Hint == "" || r.Candidates != nil {
 		t.Fatal(r)
 	}
+	reject("v1", "reference registry")
 	d.Reference, d.References = nil, []*pack.Reference{one, one}
 	if r = preview(); r.Hint == "" || r.Candidates != nil {
 		t.Fatal(r)
 	}
+	reject("v1", "unique")
 }
 
 func TestCatalogReferenceCheck(t *testing.T) {
@@ -180,7 +203,9 @@ func TestCatalogReferenceCheck(t *testing.T) {
 	args[len(args)-1] = out
 	check("absent", "REFERENCE_INVALID")
 	writeFixture(t, root, "v2.fa", "different bytes")
-	check("v2", "REFERENCE_INVALID")
+	if r := check("v2", "REFERENCE_INVALID"); r.Checked != "" || !strings.Contains(r.Hint, "Restore") {
+		t.Fatal(r)
+	}
 	r := check("v1", "")
 	if r.Contract != "ref-v1" || !slices.Equal(r.Slots, []string{"sequence"}) || r.Checked != "v1" || !r.Written {
 		t.Fatal(r)

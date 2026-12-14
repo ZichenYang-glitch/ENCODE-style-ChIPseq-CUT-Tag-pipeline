@@ -164,12 +164,39 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 	r.Contract, r.Slots = wf.ReferenceRequirements()
 	if r.Contract != "" {
 		r.Candidates, err = wf.ReferenceCandidates(d.Reference, d.References)
-		if err != nil {
-			r.Hint = "Cannot list candidates. Use one reference registry with unique, valid revision IDs."
-		}
 	}
-	if check != "" && !d.checkReference(wf, check) {
-		return r.fail("REFERENCE_INVALID", "Check the registered revision, contract, slots and reference files.")
+	const registryHint = "Cannot list candidates. Use one reference registry with unique, valid revision IDs."
+	if check == "" {
+		if err != nil {
+			r.Hint = registryHint
+		}
+		return nil
+	}
+	const invalid = "REFERENCE_INVALID"
+	switch {
+	case err != nil:
+		return r.fail(invalid, registryHint)
+	case r.Contract == "":
+		return r.fail(invalid, "This Pack does not require a reference. Omit --check-reference.")
+	case !slices.ContainsFunc(r.Candidates, func(c pack.ReferenceCandidate) bool { return c.Revision == check }):
+		return r.fail(invalid, "No matching revision. Use an exact ID from reference_candidates or register a revision matching the Pack's contract and slots.")
+	}
+	const unavailable = "Cannot access the reference root. Check the reference_root setting, mount and read permissions."
+	dir := d.Volumes[safefs.Reference]
+	if dir == "" {
+		return r.fail(invalid, unavailable)
+	}
+	root, err := openReference(dir)
+	if err != nil {
+		return r.fail(invalid, unavailable)
+	}
+	defer func() { _ = root.Close() }()
+	reg, err := pack.NewReferenceRegistry(root, d.Reference, d.References)
+	if err != nil {
+		return r.fail(invalid, registryHint)
+	}
+	if _, err = reg.Register(wf, []string{check}); err != nil {
+		return r.fail(invalid, "The selected revision failed content verification. Restore its files and manifest from the approved source and retry.")
 	}
 	r.Checked = check
 	return nil
@@ -256,23 +283,6 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 		return r.fail("PACK_NOT_FOUND", "Check the workflow ID in this site's catalog.")
 	}
 	return nil
-}
-
-func (d deployment) checkReference(wf *pack.AST, id string) bool {
-	if d.Volumes[safefs.Reference] == "" {
-		return false
-	}
-	root, err := openReference(d.Volumes[safefs.Reference])
-	if err != nil {
-		return false
-	}
-	defer func() { _ = root.Close() }()
-	reg, err := pack.NewReferenceRegistry(root, d.Reference, d.References)
-	if err != nil {
-		return false
-	}
-	_, err = reg.Register(wf, []string{id})
-	return err == nil
 }
 
 // Site JSON accepts different field casing. Change only the selected field
