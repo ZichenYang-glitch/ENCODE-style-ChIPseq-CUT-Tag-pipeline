@@ -13,6 +13,7 @@ var ErrInvalidDraft = errors.New("invalid draft input")
 type DraftInput struct {
 	Deadline                     time.Time
 	Workflow, Contract, PackLock string
+	ReferenceID                  *string
 	Revision                     int64
 	Payload                      json.RawMessage
 }
@@ -45,8 +46,11 @@ type Inputs interface {
 	SnapshotForRun(context.Context, Principal, string) (Snapshot, error)
 }
 
-// DraftID scopes the first write to the version seen on opening the form.
+// DraftID scopes the first write to the Pack and fixed reference seen on open.
 // Once saved, the stored ID survives explicit version changes.
-func DraftID(user, workflow, lock string) string {
+func DraftID(user, workflow, lock string, referenceID *string) string {
+	if referenceID != nil {
+		lock += "\x00" + *referenceID
+	}
 	return "draft-" + pack.Digest([]byte(user+"\x00"+workflow+"\x00"+lock))
 }

@@ -108,7 +108,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		if err != nil {
 			return nil, err
 		}
-		schema["bound_reference_profile_revision_id"] = s.boundReference()
+		schema["bound_reference_profile_revision_id"] = boundReference(s.Reference)
 		return schema, nil
 	case "getIntakeDraft":
 		d, e := s.draft(ctx, p, run.Read)

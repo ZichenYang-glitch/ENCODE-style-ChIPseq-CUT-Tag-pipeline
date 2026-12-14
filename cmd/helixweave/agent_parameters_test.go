@@ -278,19 +278,54 @@ func TestMCPApprovalKeepsWorkflowReference(t *testing.T) {
 	for _, id := range []string{"v1", "v2"} {
 		d.References = append(d.References, sequenceRef(t, s.volumes[safefs.Reference], id))
 	}
-	d.ReferenceRevisions, second.ReferenceRevisions = []string{"v1"}, []string{"v2"}
 	d.ExecutionPacks = []executionPack{second}
-	requireOK(t, os.Rename(s.write(d), s.cfg))
-	s.restart()
-	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
-	tool := draftTool(t, parameterSession(t, s, "draft", s.token))
-	save := func(wf string) record {
-		edit := editing(tool(wf, "get_intake_draft", nil))
-		edit["sample_rows"] = []record{{"row_id": "same", "cells": record{"sample": "A", "fragments": "17"}}}
-		return s.request("PUT", "workflows/"+wf+"/intake-draft", edit, true, 200)
+	assign := func(a, b string) {
+		t.Helper()
+		s.stop()
+		d.ReferenceRevisions, d.ExecutionPacks[0].ReferenceRevisions = []string{a}, []string{b}
+		requireOK(t, os.Rename(s.write(d), s.cfg))
+		s.restart()
 	}
-	a, b := save("sample-count"), save("extra-count")
 	const ref = "reference_profile_revision_id"
+	const api = "workflows/extra-count/"
+	const path = api + "intake-draft"
+	rows := []record{{"row_id": "same", "cells": record{"sample": "A", "fragments": "17"}}}
+	assign("v2", "v1")
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	session := parameterSession(t, s, "draft", s.token)
+	tool := draftTool(t, session)
+	initial := tool("extra-count", "get_intake_draft", nil)
+	propose := func(draft record) record {
+		return tool("extra-count", "propose_intake_draft", record{
+			"schema_version": "intake-patch-v1", "agent_id": "test", "proposal_id": "first",
+			"draft_id": draft["draft_id"], "contract_sha256": draft["contract_sha256"], "base_revision": draft["revision"],
+			"commands": []record{{"type": "add_rows", "rows": rows}},
+		})
+	}
+	old := propose(initial)
+	requireOK(t, session.Close())
+	assign("v1", "v2")
+	session = parameterSession(t, s, "draft", s.token)
+	tool = draftTool(t, session)
+	fresh := tool("extra-count", "get_intake_draft", nil)
+	if old["preview"].(record)[ref] != "v1" || fresh[ref] != "v2" || initial["pack_lock_sha256"] != fresh["pack_lock_sha256"] {
+		t.Fatal("expected only the fixed reference to change")
+	}
+	manual := editing(initial)
+	manual["sample_rows"] = rows
+	for _, stale := range []any{manual, old["proposal"]} {
+		s.request("PUT", path, stale, true, 409)
+	}
+	if fresh["revision"] != float64(0) || !pack.EqualJSON(s.request("GET", path, nil, true, 200), fresh) {
+		t.Fatal("stale first write persisted a draft")
+	}
+	edit := editing(tool("sample-count", "get_intake_draft", nil))
+	edit["sample_rows"] = rows
+	a := s.request("PUT", countAPI+"intake-draft", edit, true, 200)
+	b := s.request("PUT", path, propose(fresh)["proposal"], true, 200)
+	if a["draft_id"] != edit["draft_id"] || b["draft_id"] != fresh["draft_id"] {
+		t.Fatal("first save changed the draft ID")
+	}
 	if a[ref] != "v1" || b[ref] != "v2" || a["revision"] != b["revision"] {
 		t.Fatal("unexpected initial drafts")
 	}
@@ -310,16 +345,11 @@ func TestMCPApprovalKeepsWorkflowReference(t *testing.T) {
 
 	// Change only the site selection. An already previewed edit must not
 	// silently adopt the new reference or persist the obsolete one.
-	const api = "workflows/extra-count/"
-	const path = api + "intake-draft"
 	pending := result["proposal"].(record)
 	pending["proposal_id"], pending["base_revision"] = "pending", approved["revision"]
 	preview := tool("extra-count", "propose_intake_draft", pending)
-	s.stop()
-	d.ReferenceRevisions, d.ExecutionPacks[0].ReferenceRevisions = []string{"v2"}, []string{"v1"}
-	requireOK(t, os.Rename(s.write(d), s.cfg))
-	s.restart()
-	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	requireOK(t, session.Close())
+	assign("v2", "v1")
 	if s.request("GET", api+"schema", nil, true, 200)["bound_reference_profile_revision_id"] != "v1" {
 		t.Fatal("missing current fixed revision")
 	}

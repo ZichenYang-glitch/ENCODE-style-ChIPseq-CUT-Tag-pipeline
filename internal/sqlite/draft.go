@@ -71,7 +71,7 @@ func (s *Store) SaveDraft(ctx context.Context, p run.Principal, v DraftInput) (o
 		prior, e := q.ReadDraft(ctx, args)
 		now := stamp(time.Now())
 		if errors.Is(e, sql.ErrNoRows) && v.Revision == 0 {
-			_, e = q.db.ExecContext(ctx, `INSERT INTO input_snapshots(snapshot_id,owner_id,workflow_id,revision,kind,canonical_payload,payload_sha256,pack_contract_sha256,reference_set_json,created_at,expires_at) VALUES(?,?,?,1,'draft',?,?,?,'[]',?,?)`, run.DraftID(p.User, v.Workflow, v.PackLock), p.User, v.Workflow, string(raw), digest(raw), v.Contract, now, "9999-12-31T23:59:59.999999Z")
+			_, e = q.db.ExecContext(ctx, `INSERT INTO input_snapshots(snapshot_id,owner_id,workflow_id,revision,kind,canonical_payload,payload_sha256,pack_contract_sha256,reference_set_json,created_at,expires_at) VALUES(?,?,?,1,'draft',?,?,?,'[]',?,?)`, run.DraftID(p.User, v.Workflow, v.PackLock, v.ReferenceID), p.User, v.Workflow, string(raw), digest(raw), v.Contract, now, "9999-12-31T23:59:59.999999Z")
 		} else if e == nil && prior.Revision == v.Revision && prior.PackContractSha256 == v.Contract {
 			_, e = q.db.ExecContext(ctx, `UPDATE input_snapshots SET canonical_payload=?,payload_sha256=?,revision=revision+1 WHERE snapshot_id=? AND revision=?`, string(raw), digest(raw), prior.SnapshotID, v.Revision)
 		} else if e == nil || errors.Is(e, sql.ErrNoRows) {

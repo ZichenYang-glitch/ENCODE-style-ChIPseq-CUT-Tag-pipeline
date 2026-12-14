@@ -40,16 +40,16 @@ type draft struct {
 type row = pack.WorkbenchRow
 
 // The scan and relay endpoints have no workflow path. An unsaved draft has
-// an owner- and lock-specific ID. A saved one may keep an older ID after a
-// Pack change. Resolve that case by owner without loading unrelated drafts.
+// an ID tied to its owner, Pack lock and fixed reference. A saved ID can
+// predate a change. Resolve it by owner without loading unrelated drafts.
 // Callers still check the selected draft's revision and contract.
 func (s *server) forDraft(ctx context.Context, owner, id string) (*server, error) {
-	if len(s.active) == 0 || id == run.DraftID(owner, s.Workflow.ID(), s.Workflow.LockDigest()) {
+	if len(s.active) == 0 || id == run.DraftID(owner, s.Workflow.ID(), s.Workflow.LockDigest(), boundReference(s.Reference)) {
 		return s, nil
 	}
 	for i := range s.active {
 		wf := s.active[i].workflow
-		if id == run.DraftID(owner, wf.ID(), wf.LockDigest()) {
+		if id == run.DraftID(owner, wf.ID(), wf.LockDigest(), boundReference(s.active[i].inputs.Reference)) {
 			return s.active[i].bind(*s), nil
 		}
 	}
@@ -66,11 +66,11 @@ func (s *server) forDraft(ctx context.Context, owner, id string) (*server, error
 	return s.forWorkflow(wf), nil
 }
 
-func (s *server) boundReference() *string {
-	if s.Reference == nil {
+func boundReference(ref *pack.Reference) *string {
+	if ref == nil {
 		return nil
 	}
-	return &s.Reference.Version
+	return &ref.Version
 }
 
 func (s *server) referenceChanged(d draft) bool {
@@ -82,7 +82,6 @@ func (s *server) referenceChanged(d draft) bool {
 
 func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft, error) {
 	d := draft{
-		ID:       run.DraftID(p.User, s.Workflow.ID(), s.Workflow.LockDigest()),
 		PackLock: s.Workflow.LockDigest(), PackVersion: s.Workflow.Version(),
 		Workflow: s.Workflow.ID(), Pack: s.Workflow.ID(), Contract: s.contract,
 		Version: "intake-draft-workbench-v1", Config: object{}, Options: object{}, Rows: []row{},
@@ -90,7 +89,8 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 
 	v, e := s.Store.GetDraft(ctx, p, d.Pack, scope)
 	if errors.Is(e, sql.ErrNoRows) {
-		d.ReferenceID = s.boundReference()
+		d.ReferenceID = boundReference(s.Reference)
+		d.ID = run.DraftID(p.User, d.Workflow, d.PackLock, d.ReferenceID)
 		d.digest = pack.Digest([]byte("{}"))
 		return d, nil
 	}
@@ -402,7 +402,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		m = maps.Clone(m)
 	}
 	if ref, ok := m["reference_profile_revision_id"]; ok && !patch {
-		d.ReferenceID = s.boundReference()
+		d.ReferenceID = boundReference(s.Reference)
 		if d.ReferenceID == nil && ref != nil || d.ReferenceID != nil && ref != *d.ReferenceID {
 			return nil, problem{422, "REFERENCE_CONFIRMATION_REQUIRED"}
 		}
@@ -555,7 +555,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 			}
 		}
 	}
-	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{PackLock: d.PackLock, Deadline: deadline, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
+	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{PackLock: d.PackLock, ReferenceID: d.ReferenceID, Deadline: deadline, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
 	if errors.Is(e, run.ErrInvalidDraft) {
 		return nil, invalid
 	}
