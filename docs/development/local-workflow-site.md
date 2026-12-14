@@ -1,8 +1,64 @@
 # Manage local Workflow Pack versions
 
-Keep the default Pack at the top level of `site.json` and add other Packs or versions
-under `ExecutionPacks`. Single-Pack sites can omit the array.
+Keep the default Pack at the top level of `site.json`. Use `ReadOnlyPacks` for
+browsing and `ExecutionPacks` for additional executable versions and recovery.
+Single-Pack sites can omit both arrays.
 **Restart `serve` after changing execution settings or references.**
+
+## Preview a local change
+
+Run either command on the site host after replacing the placeholders. Both
+work offline and preview changes by default. Neither edits `site.json`,
+Pack files or Run records.
+
+**Import a read-only Pack.** Keep `<dir>` available after import. The catalog
+uses it in place. For `<approved>`, use the SHA-256 of `pack.lock.json` from
+the site's independent approval record.
+
+```text
+helixweave pack import <dir> --config site.json --lock-sha256 <approved> --json
+```
+
+- A failed import writes no candidate. Restore the listed files from the
+  approved release at their original relative paths, including generated files
+  such as `workbench.schema.json`. Retry with the same digest.
+- If the Pack needs a reference, review the reported contract and slots.
+  To check one registered site revision, add `--check-reference <revision>`
+  before `--json`. The read-only Pack still cannot mount references or run.
+- Import cannot replace an active executable or change the lock for the same
+  ID and version. Existing recovery versions stay in place.
+
+**Disable a workflow.** Use the ID from `workflow.yaml`. You cannot disable
+the default Pack directly. [Configure its replacement](#switch-the-active-version)
+and keep the old version for recovery.
+
+```text
+helixweave pack disable <workflow-id> --config site.json --json
+```
+
+## Review and apply the candidate
+
+Check `pack_id`, `version` and `lock_sha256` against the intended change.
+
+| `action` | Effect after applying the change | `apply` |
+| --- | --- | --- |
+| `add` | List a new ID in `ReadOnlyPacks`. | `reload` |
+| `replace` | Switch a read-only ID to a different version in a separate directory. | `reload` |
+| `remove` | Remove the read-only listing. | `reload` |
+| `recovery_only` | Set `RecoveryOnly` on the `ExecutionPacks` entry, keeping its settings for existing Runs. | `restart` |
+| `unchanged` | Same ID and approved lock, or already recovery-only. No file to apply. | `none` |
+
+1. If the preview shows a change, repeat it with `--out <new-site>` before
+   `--json`. Choose a new filename beside `site.json`. The command creates
+   the file atomically and refuses to overwrite existing files. Check `written`.
+2. Confirm that only the intended settings differ. If `site.json` has changed
+   since the preview, start over. Otherwise rename the reviewed file over it.
+3. Use your service manager to apply the change. For `reload`, send `SIGHUP`
+   to the main `serve` process. For `restart` or an older server without
+   `SIGHUP` support, restart the service.
+4. Verify with `helixweave pack list --json` from an authenticated CLI.
+   Imported entries report `ready=false` and `PACK_READ_ONLY`. Disabled
+   versions disappear from the list.
 
 ## Switch the active version
 
@@ -48,8 +104,9 @@ moving the default Pack to `RecoveryOnly`.**
 | `["v1"]` | Only `v1` | Only `v1` |
 
 The counters above accept no references. If the site declares any, set
-`"ReferenceRevisions": []` on the default counter. A Pack declaring a reference
-needs at least one revision. Multiple revisions require per-row `reference_id`.
+`"ReferenceRevisions": []` on the default counter. An executable Pack declaring
+a reference needs at least one revision. Multiple revisions require per-row
+`reference_id`.
 
 In `TestExecutionPacksReferences`, modified counters select `["v1"]` for
 `sample-count` and `["v1", "v2"]` for `extra-count`. Each startup reads compatible
@@ -65,9 +122,9 @@ Docker image inspection remains separate for each Pack.
 
 ## Apply and verify
 
-- Restart with `helixweave serve --config site.json`. From an authenticated CLI,
-  run `helixweave pack list --json`. Expect both IDs and only 2.0.0 for
-  `sample-count`. Check reference selections with
+- For the example above, restart with `helixweave serve --config site.json`.
+  From an authenticated CLI, run `helixweave pack list --json`.
+  Expect both IDs and only 2.0.0 for `sample-count`. Check reference selections with
   `helixweave ref list sample-count --json` and `helixweave ref list extra-count --json`.
   For another page, pass `--cursor <next_cursor>` with the same workflow ID.
   In the workbench open **Compatible references** in the Pack details.
