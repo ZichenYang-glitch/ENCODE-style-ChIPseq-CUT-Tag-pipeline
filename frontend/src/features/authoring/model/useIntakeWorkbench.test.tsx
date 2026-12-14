@@ -128,6 +128,106 @@ describe('draft revision checks on recovery', () => {
     return result;
   }
 
+  it('checks the first load if it started before a tab switch and finished after returning', async () => {
+    let deliver!: (value: typeof baseDraft) => void;
+    api.getIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
+      .mockResolvedValueOnce({ ...baseDraft, revision: 3 });
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(api.getIntakeDraft).toHaveBeenCalledTimes(1));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    await act(async () => {
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
+    await act(async () => deliver(baseDraft));
+    await waitFor(() => expect(result.current.saveState).toBe('conflict'));
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(result.current.draft?.revision).toBe(2);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  async function reloadAcrossTabSwitch(delivery: 'hidden' | 'visible') {
+    const result = await openDraft();
+    const loaded = { ...baseDraft, revision: 3, config: { threads: 83 } };
+    api.getIntakeDraft.mockResolvedValueOnce(loaded);
+    act(() => result.current.updateConfig({ threads: 23 }));
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(result.current.saveState).toBe('conflict');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    const show = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    let deliver!: (value: typeof loaded) => void;
+    let verify!: (value: typeof loaded) => void;
+    let fail!: (error: Error) => void;
+    api.getIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve, reject) => { verify = resolve; fail = reject; }));
+    let reload!: Promise<void>;
+    act(() => { reload = result.current.loadServerDraft(); });
+    await act(async () => {
+      show('hidden');
+      if (delivery === 'visible') show('visible');
+      deliver(loaded);
+      await reload;
+    });
+    if (delivery === 'hidden') {
+      expect(api.getIntakeDraft).toHaveBeenCalledTimes(3);
+      await act(async () => show('visible'));
+    }
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(4);
+    expect(api.getIntakeDraft.mock.calls[3][1].cache).toBe('no-store');
+    expect(result.current.draft).toEqual(loaded);
+    expect(result.current.revisionCheck).toBe('checking');
+    return { result, loaded, verify, fail };
+  }
+
+  it.each(['hidden', 'visible'] as const)('checks an explicit reload delivered while %s before allowing writes', async delivery => {
+    const { result, loaded, verify } = await reloadAcrossTabSwitch(delivery);
+    const grant = result.current;
+    await grant.validate('issue_snapshot');
+    await expect(grant.applyAgentPatch({
+      schema_version: 'intake-patch-v1', proposal_id: 'p1', agent_id: 'local',
+      draft_id: loaded.draft_id, contract_sha256: loaded.contract_sha256, base_revision: loaded.revision,
+      commands: [{ type: 'set_cell', row_id: 'row-1', column: 'sample', value: '97' }],
+    })).rejects.toThrow(/revision/);
+    expect(api.validateWorkflow).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    act(() => result.current.updateConfig({ threads: 97 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await act(async () => verify(delivery === 'hidden' ? { ...loaded, revision: 4 } : { ...loaded, draft_id: 'other' }));
+    expect(result.current.saveState).toBe('conflict');
+    expect(result.current.state.config).toEqual({ threads: 97 });
+    await expect(grant.saveNow()).rejects.toBeInstanceOf(ApiError);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  it('saves the latest edit once when retrying a failed check confirms the reloaded revision', async () => {
+    const { result, loaded, fail } = await reloadAcrossTabSwitch('visible');
+    api.getIntakeDraft.mockResolvedValueOnce(loaded);
+    api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...loaded, ...body, revision: 4 }));
+    vi.useFakeTimers();
+    act(() => result.current.updateConfig({ threads: 31 }));
+    await act(async () => fail(new Error('Unavailable')));
+    act(() => result.current.updateConfig({ threads: 37 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(result.current.revisionCheck).toBe('failed');
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(4);
+    await expect(result.current.saveNow()).rejects.toThrow(/revision/);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    await act(async () => result.current.checkRevision());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(5);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledWith('pack-1', expect.objectContaining({ base_revision: 3, config: { threads: 37 } }));
+  });
+
   it('waits for both visibility and connectivity, then saves only the latest edit after one matching GET', async () => {
     const result = await openDraft();
     const visibility = vi.spyOn(document, 'visibilityState', 'get');

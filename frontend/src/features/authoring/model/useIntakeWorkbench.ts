@@ -66,6 +66,7 @@ export function useIntakeWorkbench(workflowId: string) {
   const [revisionCheck, setRevisionCheck] = useState<'paused' | 'checking' | 'failed' | null>(null);
   const revisionBlocked = useRef(false);
   const revisionRequest = useRef<AbortController | null>(null);
+  const pauseCount = useRef(0);
   const [invalidInputs, setInvalidInputs] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
   const invalidInputsRef = useRef(invalidInputs);
   const [issues, setIssues] = useState<Issue[]>([]);
@@ -246,23 +247,27 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [awaitInFlightPut, workflowId, clearValidation, setSaveStateSynced]);
 
   useEffect(() => {
-    if (!initialized) return;
     const pause = () => {
+      // A conflict already blocks writes, but its explicit reload may still be in flight.
+      pauseCount.current += 1;
       if (saveStateRef.current !== 'conflict') resetRevisionCheck('paused');
     };
-    const visibility = () => document.visibilityState === 'hidden' ? pause() : void checkRevision();
+    // Observe pauses during the first load too. Wait for a draft to compare against.
+    const resume = () => { if (initialized) void checkRevision(); };
+    const visibility = () => document.visibilityState === 'hidden' ? pause() : resume();
     if (document.visibilityState === 'hidden' || !navigator.onLine) pause();
+    else resume();
     document.addEventListener('visibilitychange', visibility);
     document.addEventListener('freeze', pause);
-    document.addEventListener('resume', checkRevision);
+    document.addEventListener('resume', resume);
     window.addEventListener('offline', pause);
-    window.addEventListener('online', checkRevision);
+    window.addEventListener('online', resume);
     return () => {
       document.removeEventListener('visibilitychange', visibility);
       document.removeEventListener('freeze', pause);
-      document.removeEventListener('resume', checkRevision);
+      document.removeEventListener('resume', resume);
       window.removeEventListener('offline', pause);
-      window.removeEventListener('online', checkRevision);
+      window.removeEventListener('online', resume);
       revisionRequest.current?.abort();
     };
   }, [initialized, checkRevision, resetRevisionCheck]);
@@ -482,6 +487,7 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [saveNow]);
 
   const loadServerDraft = useCallback(async () => {
+    const pausesAtStart = pauseCount.current;
     const [contract, result] = await Promise.all([schemaQuery.refetch(), draftQuery.refetch()]);
     const current = draftRef.current;
     const pending = needsConfirmation;
@@ -498,9 +504,12 @@ export function useIntakeWorkbench(workflowId: string) {
       setIssues([{ severity: 'error', code: 'RELOAD_FAILED', message: 'The current server draft could not be verified. Your local copy is still available.' }]);
       return;
     }
-    resetRevisionCheck(null);
+    // The tab may already have resumed by the time the old response arrives.
+    const recheck = pausesAtStart !== pauseCount.current || document.visibilityState === 'hidden' || !navigator.onLine;
+    resetRevisionCheck(recheck ? 'paused' : null);
     installDraft(result.data, parsed.value);
-  }, [workflowId, schemaQuery, draftQuery, installDraft, needsConfirmation, resetRevisionCheck]);
+    if (recheck) void checkRevision();
+  }, [workflowId, schemaQuery, draftQuery, installDraft, needsConfirmation, resetRevisionCheck, checkRevision]);
 
   const exportLocalCopy = useCallback(() => {
     const backup = localDraftCopy(draftRef.current, stateRef.current, invalidInputsRef.current);
