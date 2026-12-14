@@ -4,6 +4,7 @@ import { ArrowRight, Search } from 'lucide-react';
 import type { WorkflowListResponse } from '../../api/generated/models';
 import { StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
+import { isReadOnlyPack, PackStatus } from './PackStatus';
 import { EnvironmentStrip } from './EnvironmentStrip';
 
 export function PackCatalog({ data }: { data: WorkflowListResponse }) {
@@ -43,6 +44,7 @@ export function PackCatalog({ data }: { data: WorkflowListResponse }) {
       <div className="divide-y divide-border-hairline border-y border-border-hairline">
         {workflows.map(workflow => {
           const path = `/workflows/${encodeURIComponent(workflow.workflow_id)}`;
+          const readOnly = isReadOnlyPack(workflow);
           const action = workflow.draft ? 'Resume Draft' : 'New Run';
           return (
             <article key={workflow.workflow_id} className="flex flex-wrap items-center justify-between gap-4 py-6">
@@ -50,7 +52,7 @@ export function PackCatalog({ data }: { data: WorkflowListResponse }) {
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="text-[17px] font-semibold tracking-tight">{workflow.name}</h2>
                   <code className="metric text-ink-muted">v{workflow.version}</code>
-                  <StatusPill status={workflow.ready ? 'READY' : 'FAILED'} label={workflow.ready ? 'Ready' : 'Blocked'} />
+                  <PackStatus pack={workflow} />
                 </div>
                 {workflow.draft && (
                   <p className="text-[13px]">
@@ -58,23 +60,25 @@ export function PackCatalog({ data }: { data: WorkflowListResponse }) {
                     <span className="ml-2 text-xs text-ink-muted">Updated {workflow.draft.updated_at}</span>
                   </p>
                 )}
-                {!!workflow.readiness_reasons?.length && <p className="notice notice-warning">{workflow.readiness_reasons.join(' · ')}</p>}
-                <details open={!workflow.ready || !workflow.reference_ready || !workflow.offline_ready} className="text-[13px]">
+                {!readOnly && !!workflow.readiness_reasons?.length && <p className="notice notice-warning">{workflow.readiness_reasons.join(' · ')}</p>}
+                <details open={!readOnly && (!workflow.ready || !workflow.reference_ready || !workflow.offline_ready)} className="text-[13px]">
                   <summary>{workflow.workflow_id} · Tier {workflow.tier} {workflow.tier === 1 ? 'Standard' : 'Qualified'}</summary>
                   <dl className="mt-3 flex flex-wrap gap-x-7 gap-y-3 text-xs [&_dt]:mb-1 [&_dt]:text-ink-muted">
                     <div><dt>Engine</dt><dd>{workflow.engine}</dd></div>
                     {workflow.upstream && <div><dt>Upstream</dt><dd>{workflow.upstream}</dd></div>}
                     <div><dt>Hooks</dt><dd>{workflow.hooks.join(', ') || 'None'}</dd></div>
-                    <div><dt>Offline</dt><dd><StatusPill status={workflow.offline_ready ? 'READY' : 'FAILED'} label={workflow.offline_ready ? 'Ready' : 'Missing assets'} /></dd></div>
-                    <div><dt>Reference</dt><dd><StatusPill status={workflow.reference_ready ? 'READY' : 'FAILED'} label={workflow.reference_ready ? 'Available' : 'Missing'} /></dd></div>
+                    {!readOnly && <>
+                      <div><dt>Offline</dt><dd><StatusPill status={workflow.offline_ready ? 'READY' : 'FAILED'} label={workflow.offline_ready ? 'Ready' : 'Missing assets'} /></dd></div>
+                      <div><dt>Reference</dt><dd><StatusPill status={workflow.reference_ready ? 'READY' : 'FAILED'} label={workflow.reference_ready ? 'Available' : 'Missing'} /></dd></div>
+                    </>}
                   </dl>
                 </details>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button asChild variant={workflow.ready ? 'ghost' : 'primary'}>
-                  <Link to={path}>{workflow.ready ? 'Inspect Pack' : 'Inspect Readiness'}</Link>
+                  <Link to={path}>{workflow.ready || readOnly ? 'Inspect Pack' : 'Inspect Readiness'}</Link>
                 </Button>
-                {workflow.ready ? (
+                {readOnly ? null : workflow.ready ? (
                   <Button asChild variant="primary">
                     <Link to={path + '/new-run'}>{action} <ArrowRight aria-hidden size={15} /></Link>
                   </Button>

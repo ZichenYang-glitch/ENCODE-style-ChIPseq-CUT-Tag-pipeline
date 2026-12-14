@@ -33,6 +33,14 @@ const data: WorkflowListResponse = {
 };
 
 describe('PackCatalog readiness controls', () => {
+  it('offers inspection without missing-asset warnings or draft actions for read-only Packs', () => {
+    const pack = { ...data.workflows[0], readiness_reasons: ['PACK_READ_ONLY'] };
+    renderWithProviders(<PackCatalog data={{ ...data, workflows: [pack] }} />);
+    expect(screen.getByRole('link', { name: 'Inspect Pack' })).toHaveAttribute('href', '/workflows/pack-unready');
+    expect(screen.getByText('Read only')).toBeVisible();
+    expect(screen.queryByText(/^(Blocked|Missing assets|PACK_READ_ONLY|New Run)$/)).toBeNull();
+  });
+
   it('renders Inspect Readiness link and a genuinely disabled button for unready Packs without bare Unicode', () => {
     renderWithProviders(<PackCatalog data={data} />);
     expect(screen.getByRole('link', { name: 'Inspect Readiness' })).toHaveAttribute('href', '/workflows/pack-unready');

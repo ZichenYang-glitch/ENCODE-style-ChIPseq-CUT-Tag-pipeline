@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { History, Layers, LogOut, Menu, Moon, PanelLeft, Search, Settings, Sparkles, Sun, Workflow } from 'lucide-react';
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { getViewerConfig } from '../api/generated/viewer/viewer';
+import { isReadOnlyPack } from '../features/packs/PackStatus';
 import type { RunRecord, WorkflowListItem } from '../api/generated/models';
 import { listRuns } from '../api/generated/runs/runs';
 import { listWorkflows } from '../api/generated/workflows/workflows';
@@ -48,7 +49,7 @@ function Navigation({ workflows, recent, onNavigate }: Inventory & { onNavigate?
             aria-current={selected === pack.workflow_id ? 'page' : undefined} onClick={onNavigate}
             to={`/workflows/${encodeURIComponent(pack.workflow_id)}${pack.ready ? '/new-run' : ''}`}>
             <Workflow size={16} aria-hidden /><span className="truncate">{pack.name}</span>
-            {!pack.ready && <span className="ml-auto text-status-filtered" title="Check readiness">!</span>}
+            {!pack.ready && !isReadOnlyPack(pack) && <span className="ml-auto text-status-filtered" title="Check readiness">!</span>}
           </Link>
         ))}
         {recent.length ? <h2>Recent runs</h2> : null}

@@ -5,7 +5,7 @@ import type { WorkflowListItem } from '../../api/generated/models';
 import { getWorkflow, getWorkflowSchema } from '../../api/generated/workflows/workflows';
 import { Button } from '../../components/ui/button';
 import { Panel, PanelHeader } from '../../components/ui/panel';
-import { StatusPill } from '../../components/scientific/StatusPill';
+import { isReadOnlyPack, PackStatus } from '../../features/packs/PackStatus';
 import { isPlainObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
 import { EnvironmentStrip } from '../../features/packs/EnvironmentStrip';
@@ -69,14 +69,15 @@ export function PackDetailPage() {
   }
   if (query.isError || !query.data || query.data.workflow.workflow_id !== workflowId) return <p role="alert" className="notice notice-error">Pack metadata unavailable.</p>;
   const { workflow, environment } = query.data;
+  const readOnly = isReadOnlyPack(workflow);
   return (
     <div className="mx-auto max-w-6xl space-y-3">
-      <EnvironmentStrip environment={environment} />
+      {!readOnly && <EnvironmentStrip environment={environment} />}
       <Panel>
         <PanelHeader
           title={workflow.name}
           actions={
-            workflow.ready ? (
+            readOnly ? null : workflow.ready ? (
               <Button asChild variant="primary">
                 <Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run`}>{workflow.draft ? 'Resume Draft' : 'New Run'}</Link>
               </Button>
@@ -90,7 +91,7 @@ export function PackDetailPage() {
           <p className="m-0 mt-0.5 flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
             <code className="metric-chip">{workflow.workflow_id}</code>
             <span>v{workflow.version}</span>
-            <StatusPill status={workflow.ready ? 'READY' : 'FAILED'} label={workflow.ready ? 'Ready' : 'Blocked'} />
+            <PackStatus pack={workflow} />
           </p>
         </PanelHeader>
         <div className="grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_18rem]">
@@ -99,7 +100,7 @@ export function PackDetailPage() {
             <p className="m-0 text-sm text-ink-muted">
               {query.data.description || 'Pack-declared inputs, validation hooks, execution and Run Bundle outputs.'}
             </p>
-            {!workflow.ready && (
+            {!readOnly && !workflow.ready && (
               <p className="notice notice-error" role="alert">
                 {workflow.readiness_reasons?.join(' · ') || 'This workflow is unavailable.'}
               </p>
