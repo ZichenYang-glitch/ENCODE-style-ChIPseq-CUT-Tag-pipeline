@@ -67,21 +67,25 @@ func indexReferences(root *safefs.Root, single *Reference, refs []*Reference) (*
 	return r, nil
 }
 
-// ReferenceCandidates lists matching declarations without opening any files.
-// Only Register can verify the contents and grant access to a workflow.
-func (a *AST) ReferenceCandidates(single *Reference, refs []*Reference) ([]ReferenceCandidate, error) {
+// ReferenceCandidates lists matching declarations and returns the requested
+// match without opening files. Register still owns content verification.
+func (a *AST) ReferenceCandidates(single *Reference, refs []*Reference, requested string) ([]ReferenceCandidate, *Reference, error) {
 	r, err := indexReferences(nil, single, refs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var selected *Reference
 	matches := []ReferenceCandidate{}
 	for _, id := range r.versions {
 		ref := r.refs[id].ref
 		if _, err := a.declaredSlots(ref); err == nil {
 			matches = append(matches, ReferenceCandidate{Name: ref.Name, Revision: id})
+			if id == requested {
+				selected = ref
+			}
 		}
 	}
-	return matches, nil
+	return matches, selected, nil
 }
 
 // Registered lists each selected revision once, in deployment order.

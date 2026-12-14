@@ -162,8 +162,9 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 	}
 	r.ID, r.Version, r.Lock = wf.ID(), wf.Version(), wf.LockDigest()
 	r.Contract, r.Slots = wf.ReferenceRequirements()
+	var selected *pack.Reference
 	if r.Contract != "" {
-		r.Candidates, err = wf.ReferenceCandidates(d.Reference, d.References)
+		r.Candidates, selected, err = wf.ReferenceCandidates(d.Reference, d.References, check)
 	}
 	const registryHint = "Cannot list candidates. Use one reference registry with unique, valid revision IDs."
 	if check == "" {
@@ -178,7 +179,7 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 		return r.fail(invalid, registryHint)
 	case r.Contract == "":
 		return r.fail(invalid, "This Pack does not require a reference. Omit --check-reference.")
-	case !slices.ContainsFunc(r.Candidates, func(c pack.ReferenceCandidate) bool { return c.Revision == check }):
+	case selected == nil:
 		return r.fail(invalid, "No matching revision. Use an exact ID from reference_candidates or register a revision matching the Pack's contract and slots.")
 	}
 	const unavailable = "Cannot access the reference root. Check the reference_root setting, mount and read permissions."
@@ -191,11 +192,7 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 		return r.fail(invalid, unavailable)
 	}
 	defer func() { _ = root.Close() }()
-	reg, err := pack.NewReferenceRegistry(root, d.Reference, d.References)
-	if err != nil {
-		return r.fail(invalid, registryHint)
-	}
-	if _, err = reg.Register(wf, []string{check}); err != nil {
+	if _, err = wf.Register(root, selected, nil); err != nil {
 		return r.fail(invalid, "The selected revision failed content verification. Restore its files and manifest from the approved source and retry.")
 	}
 	r.Checked = check
