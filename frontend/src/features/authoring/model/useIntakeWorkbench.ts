@@ -217,7 +217,7 @@ export function useIntakeWorkbench(workflowId: string) {
       if (!belongsToWorkflow(response, workflowId, body.contract_sha256) || response.draft_id !== body.draft_id ||
           response.requires_pack_confirmation || response.revision <= body.base_revision ||
           (confirming && (response.revision !== body.base_revision + 1 ||
-            (response.pack_lock_sha256 && response.pack_lock_sha256 !== body.confirm_pack_lock_sha256)))) {
+            response.pack_lock_sha256 !== body.confirm_pack_lock_sha256))) {
         throw new ApiError(409, 'REVISION_CONFLICT', 'The server returned a different draft, pack or revision.');
       }
       queryClient.setQueryData(['intake-draft', workflowId], response);

@@ -56,10 +56,12 @@ describe('pack changes on saved drafts', () => {
   it('allows inspecting saved values and leaving with no writes or agent access', async () => {
     const user = mount();
     expect(await screen.findByText('example 2.1')).toBeVisible();
-    expect(screen.getByText('bbbbbbbbbbbb…')).toHaveAttribute('title', pending.pack_lock_sha256);
-    expect(screen.getByText('draft-1 · revision 3 · 1 row')).toBeVisible();
+    expect(screen.queryByText(pending.draft_id)).toBeNull();
+    expect(screen.getByText('Revision 3 · 1 row')).toBeVisible();
     await user.click(screen.getByText('View saved inputs'));
     const values = await screen.findByText(/"threads": 16/);
+    expect(screen.getByText(pending.draft_id)).toBeVisible();
+    expect(screen.getByText(pending.pack_lock_sha256)).toBeVisible();
     expect(values).toHaveTextContent('"strict_inputs": false');
     expect(values).toHaveTextContent('"fastq_2": "right"');
     expect(screen.queryByText(/Agent access/)).toBeNull();
@@ -88,17 +90,18 @@ describe('pack changes on saved drafts', () => {
     const user = mount();
     await user.click(await screen.findByRole('button', { name: 'Use current pack' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Reload');
-    expect(screen.getByText('draft-1 · revision 3 · 1 row')).toBeVisible();
+    expect(screen.getByText('Revision 3 · 1 row')).toBeVisible();
     expect(screen.queryByText(/Agent access/)).toBeNull();
     expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
     api.getIntakeDraft.mockResolvedValue({ ...pending, pack_version: '2.2', pack_lock_sha256: 'c'.repeat(64) });
     await user.click(screen.getByRole('button', { name: 'Reload draft' }));
     expect(await screen.findByText('example 2.2')).toBeVisible();
-    expect(screen.getByText('cccccccccccc…')).toBeVisible();
+    await user.click(screen.getByText('View saved inputs'));
+    expect(await screen.findByText('c'.repeat(64))).toBeVisible();
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
   });
 
-  it.each([{ revision: 5 }, { draft_id: 'another' }, { requires_pack_confirmation: true }, { pack_lock_sha256: 'e'.repeat(64) }])(
+  it.each([{ revision: 5 }, { draft_id: 'another' }, { requires_pack_confirmation: true }, { pack_lock_sha256: 'e'.repeat(64) }, { pack_lock_sha256: undefined }])(
     'keeps the workbench locked when confirmation returns %o', async (change) => {
       api.putIntakeDraft.mockResolvedValue({ ...confirmed, ...change });
       const user = mount();

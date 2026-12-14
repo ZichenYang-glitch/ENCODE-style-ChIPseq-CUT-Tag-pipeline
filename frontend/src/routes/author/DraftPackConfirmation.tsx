@@ -17,25 +17,33 @@ export function DraftPackConfirmation({ draft, saveState, confirm, reload, error
   const saving = saveState === 'saving';
 
   return (
-    <section aria-labelledby="pack-confirmation" className="panel mx-auto w-full max-w-2xl space-y-4 p-5 text-sm">
-      <h1 id="pack-confirmation" className="m-0 text-xl font-semibold tracking-tight">The default pack has changed</h1>
+    <section aria-labelledby="pack-confirmation" className="panel mx-auto flex w-full max-w-2xl flex-col gap-4 p-5 text-sm">
+      <div>
+        <h1 id="pack-confirmation" className="m-0 text-xl font-semibold tracking-tight">Review the current pack</h1>
+        <p className="mt-2 leading-relaxed text-ink-muted">
+          The pack has changed or this draft predates version tracking.
+        </p>
+      </div>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-xl bg-surface-inset p-3">
-        <dt className="text-ink-muted">Saved draft</dt>
-        <dd className="m-0 break-words">{draft.draft_id} · revision {draft.revision} · {sample_rows.length} {sample_rows.length === 1 ? 'row' : 'rows'}</dd>
         <dt className="text-ink-muted">Current pack</dt>
-        <dd className="m-0 break-words">{draft.pack_id} {draft.pack_version}</dd>
-        <dt className="text-ink-muted">Pack lock</dt>
-        <dd className="m-0 font-mono" title={lock}>{lock ? `${lock.slice(0, 12)}…` : 'Unavailable'}</dd>
+        <dd className="m-0 break-words font-medium">{draft.pack_id} {draft.pack_version}</dd>
+        <dt className="text-ink-muted">Saved draft</dt>
+        <dd className="m-0">Revision {draft.revision} · {sample_rows.length} {sample_rows.length === 1 ? 'row' : 'rows'}</dd>
       </dl>
       <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary className="cursor-pointer font-medium">View saved inputs</summary>
-        {expanded && <pre tabIndex={0} className="max-h-64 overflow-auto rounded-xl bg-surface-inset p-3 text-xs">
-          {JSON.stringify({ config, options, sample_rows, reference_profile_revision_id }, null, 2)}
-        </pre>}
+        {expanded && <>
+          <pre tabIndex={0} className="my-2 max-h-64 overflow-auto rounded-xl bg-surface-inset p-3 text-xs">
+            {JSON.stringify({ config, options, sample_rows, reference_profile_revision_id }, null, 2)}
+          </pre>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-xs text-ink-muted">
+            <dt>Draft ID</dt><dd className="m-0 break-all font-mono">{draft.draft_id}</dd>
+            <dt>Current lock</dt><dd className="m-0 break-all font-mono">{lock ?? 'Unavailable'}</dd>
+          </dl>
+        </>}
       </details>
       <p className="leading-relaxed">
-        Keep your settings and paired inputs with the current pack. Review and validate them again before starting a run.
-        Confirming only updates this draft.
+        Your inputs and settings will stay the same. You can review them again before starting a run.
       </p>
       {failed && <p role="alert" className="notice notice-error">
         {error ?? 'The draft or pack changed during confirmation.'} Reload to check the latest version.
