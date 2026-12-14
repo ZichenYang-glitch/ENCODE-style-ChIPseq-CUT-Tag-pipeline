@@ -59,7 +59,7 @@ func packCommand(args []string) (any, error) {
 		return nil, e
 	}
 	if args[0] == "compile" {
-		return map[string]any{"ok": true, "pack_id": a.ID(), "lock": json.RawMessage(a.Lock()), "workbench_schema": json.RawMessage(a.Projection()), "result_contract": json.RawMessage(a.ResultContract())}, nil
+		return map[string]any{"ok": true, "pack_id": a.ID(), "lock": json.RawMessage(a.Lock()), "workbench_schema": json.RawMessage(a.Projection()), "parameter_catalog": a.ParameterCatalog(), "result_contract": json.RawMessage(a.ResultContract())}, nil
 	}
 	if args[0] != "conformance" {
 		return nil, errors.New("unknown pack command")

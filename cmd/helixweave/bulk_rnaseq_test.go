@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -708,4 +709,55 @@ func replayBulkReference(t *testing.T, db *sql.DB, a *pack.AST, sources pack.Inp
 		t.Fatal("accepted old plan for new reference")
 	}
 	return files
+}
+
+// The inventory describes the pinned upstream version, not an implicit set of
+// new write permissions. Compare it with the actual native groups and enums.
+func TestBulkParameterCatalog(t *testing.T) {
+	var result struct {
+		Catalog []struct {
+			Name, Group, Status string
+			Hidden              bool
+			Choices             []string
+		} `json:"parameter_catalog"`
+	}
+	requireOK(t, json.Unmarshal([]byte(compilePack(t, bulkDir, true)), &result))
+	native := record{}
+	requireOK(t, json.Unmarshal([]byte(readFixture(t, bulkDir, "upstream/nextflow_schema.json")), &native))
+	groups := native["$defs"].(record)
+	pos, hidden := 0, 0
+	totals := map[string]int{}
+	for _, raw := range native["allOf"].([]any) {
+		g := groups[strings.TrimPrefix(raw.(record)["$ref"].(string), "#/$defs/")].(record)
+		props := g["properties"].(record)
+		for _, name := range slices.Sorted(maps.Keys(props)) {
+			if pos >= len(result.Catalog) {
+				t.Fatalf("missing %s", name)
+			}
+			row := result.Catalog[pos]
+			p := props[name].(record)
+			if row.Name != name || row.Group != g["title"] || row.Hidden != (p["hidden"] == true) {
+				t.Fatalf("wrong inventory entry %s: %+v", name, row)
+			}
+			if row.Hidden {
+				hidden++
+			}
+			if values, ok := p["enum"].([]any); ok {
+				if len(values) != len(row.Choices) {
+					t.Fatal(name, "lost enum members")
+				}
+				for i, choice := range row.Choices {
+					if choice != values[i] {
+						t.Fatal(name, "altered enum member", i)
+					}
+				}
+			}
+			totals[row.Status]++
+			pos++
+		}
+	}
+	want := map[string]int{"editable": 2, "fixed": 17, "managed": 11, "reference": 3, "unmapped": 100}
+	if len(groups) != 11 || pos != len(result.Catalog) || hidden != 22 || !maps.Equal(totals, want) {
+		t.Fatal("unexpected upstream parameter coverage", pos, hidden, totals)
+	}
 }

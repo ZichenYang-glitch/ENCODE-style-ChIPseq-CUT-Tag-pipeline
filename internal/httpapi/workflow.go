@@ -74,6 +74,9 @@ func (s *server) workflowSchema() (object, error) {
 			return nil, invalid
 		}
 		schema["$schema"] = root["$schema"]
+		if k == "config" {
+			schema["x-helixweave-parameters"] = s.Workflow.ParameterCatalog()
+		}
 		if defs := root["$defs"]; defs != nil {
 			schema["$defs"] = defs
 		}

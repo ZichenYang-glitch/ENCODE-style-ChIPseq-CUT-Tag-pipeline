@@ -116,6 +116,7 @@ type AST struct {
 	selection, tables, multiQC, delivery bool
 	formats                              map[string]fileFormat
 	lock, projection, resultContract     []byte
+	catalog                              []byte
 	dictionary                           Dictionary
 }
 

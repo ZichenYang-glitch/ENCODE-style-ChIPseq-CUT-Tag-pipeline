@@ -538,7 +538,8 @@ func TestSwitchDelivery(t *testing.T) {
 				role := map[bool]string{true: "on", false: "off"}[enabled]
 				c["plan_files"] = layout
 				inputs := c["inputs"].(record)
-				inputs["config"] = record{"enabled": enabled}
+				style := map[bool]string{false: "compact", true: "full"}[enabled]
+				inputs["config"] = record{"enabled": enabled, "style": style, "offset": 0}
 				want := "fragments\n" + map[bool]string{true: "1", false: "0"}[enabled] + "\n"
 				writeFixture(t, dir, "fixtures/mode.tsv", want)
 				var outputs, artifacts []record
@@ -549,10 +550,13 @@ func TestSwitchDelivery(t *testing.T) {
 				c["engine"] = record{"outputs": outputs}
 				c["results"].(record)["extract"] = record{"artifacts": artifacts}
 				writeFixture(t, dir, "fixtures/conformance.json", []record{c})
-				writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["enabled","unit"],"properties":{"enabled":{"type":"boolean"},"unit":{"type":"string","const":"fragments"}}}`)
+				writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","required":["enabled","unit"],"properties":{"enabled":{"type":"boolean"},"style":{"type":"string","enum":["compact","full","legacy"],"default":"compact"},"offset":{"type":"integer"},"unit":{"type":"string","const":"fragments"}}}`)
 				script := `from pathlib import Path
 import json
-switch=json.loads(Path("plan/options.json").read_text())["enabled"]
+settings=json.loads(Path("plan/options.json").read_text())
+switch=settings["enabled"]
+assert settings["style"] == ("full" if switch else "compact")
+assert type(settings["offset"]) is int and settings["offset"] == 0
 root=Path("results")
 root.mkdir(exist_ok=True)
 (root/"counts.tsv").write_text("fragments\n17\n")
@@ -561,7 +565,7 @@ assert type(switch) is bool
 `
 				base := readFixture(t, dir, "upstream/count.py")
 				decl := strings.NewReplacer("driver: custom", "driver: custom\n  output_mode: files",
-					"sections: []", "sections: [{id: switches, title: Switches, expose: [enabled]}]",
+					"sections: []", "sections: [{id: switches, title: Switches, expose: [enabled, style, offset], defaults: {style: compact, offset: 3}, overrides: {style: {enum: [compact, full]}}}]",
 					pack.Digest([]byte(base)), pack.Digest([]byte(script)),
 					"\nqc:", `
     - {role: on, glob: mode.tsv, scope: run, cardinality: one, format_profile: counts-v1, when_config: {enabled: true}}
@@ -578,6 +582,10 @@ qc:`).Replace(readFixture(t, dir, "workflow.yaml"))
 				s := startService(t, t.Context(), bin, dir, 0, func(d *deployment) { d.PlanFiles = layout })
 				defer s.stop()
 				s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+				schema := s.request("GET", countAPI+"schema", nil, true, 200)["config_schema"].(record)
+				if items, ok := schema["x-helixweave-parameters"].([]any); !ok || len(items) != 4 {
+					t.Fatal("missing upstream parameters", schema)
+				}
 				draft := countAPI + "intake-draft"
 				put := editing(s.request("GET", draft, nil, true, 200))
 				put["config"] = inputs["config"]
@@ -603,7 +611,7 @@ qc:`).Replace(readFixture(t, dir, "workflow.yaml"))
 				if got := readFixture(t, generation, "results/mode.tsv"); got != want {
 					t.Fatal("engine used the wrong switch", got)
 				}
-				if st["state"] != "succeeded" || config != fmt.Sprintf(`{"enabled":%t,"unit":"fragments"}`, enabled) || !strings.Contains(files, `"role":"`+role+`"`) {
+				if st["state"] != "succeeded" || config != fmt.Sprintf(`{"enabled":%t,"offset":0,"style":"%s","unit":"fragments"}`, enabled, style) || !strings.Contains(files, `"role":"`+role+`"`) {
 					t.Fatal(config, files)
 				}
 			})

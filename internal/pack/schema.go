@@ -179,6 +179,7 @@ func (s *schemas) budget(depth int) error {
 }
 
 type fields struct {
+	groups   []object
 	props    object
 	required []string
 }
@@ -202,6 +203,9 @@ func (s *schemas) fields(node object, loc string, depth int, selected map[string
 	}
 	if t, ok := node["type"]; ok && t != "object" {
 		return f, errors.New("expected object schema")
+	}
+	if len(asObject(node["properties"])) > 0 {
+		f.groups = append(f.groups, node)
 	}
 	for k, v := range asObject(node["properties"]) {
 		if !selected[k] {
@@ -228,6 +232,7 @@ func (s *schemas) fields(node object, loc string, depth int, selected map[string
 			f.props[k] = v
 		}
 		f.required = append(f.required, g.required...)
+		f.groups = append(f.groups, g.groups...)
 	}
 	return f, nil
 }
@@ -546,6 +551,10 @@ func (a *AST) compileInputs(r *resources) error {
 		return e
 	}
 	a.workbench, e = compileSchema(v)
+	if e != nil {
+		return e
+	}
+	a.catalog, e = json.Marshal(f.catalog(cfg, d.Schema.Locked))
 	return e
 }
 
