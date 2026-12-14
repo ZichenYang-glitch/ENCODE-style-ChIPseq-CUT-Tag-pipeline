@@ -143,6 +143,7 @@ func submitTables(t *testing.T, s serviceTest, c record) record {
 }
 
 func TestTablePublication(t *testing.T) {
+	t.Parallel()
 	bin := buildService(t)
 	for _, mode := range []string{"published", "unknown", "wrong-yield", "swapped", "mapping-equality", "wrong-unit",
 		"grouped", "ungrouped", "missing-reads", "unexpected-reads", "swapped-reads"} {

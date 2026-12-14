@@ -137,6 +137,7 @@ func observationPack(t *testing.T, mode string) (string, record, string) {
 }
 
 func TestPackObservation(t *testing.T) {
+	t.Parallel()
 	bin := buildService(t)
 	for _, tc := range []struct{ mode, phase string }{
 		{"zero", ""}, {"extract", ""}, {"qc", ""}, {"all", ""},

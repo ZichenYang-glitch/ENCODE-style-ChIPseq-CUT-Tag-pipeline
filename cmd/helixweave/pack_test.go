@@ -256,6 +256,7 @@ func TestConformanceAdmittedInputs(t *testing.T) {
 }
 
 func TestConformanceNumericEquality(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS("../../packs/sample-count")); err != nil {
 		t.Fatal(err)

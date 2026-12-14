@@ -238,6 +238,7 @@ response = dict(` + after
 }
 
 func TestNativePlanDelivery(t *testing.T) {
+	t.Parallel()
 	bin := buildService(t)
 	for _, mode := range []string{"declarative", "one-reference", "multi-reference", "qualified", "extra-output", "missing", "two-optional", "wrong-owner", "wrong-branch",
 		"missing-one-anchor", "missing-one-hook",

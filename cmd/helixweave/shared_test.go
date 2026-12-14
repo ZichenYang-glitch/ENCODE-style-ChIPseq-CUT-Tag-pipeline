@@ -178,6 +178,7 @@ response = dict(` + after
 }
 
 func TestSharedSource(t *testing.T) {
+	t.Parallel()
 	bin := buildService(t)
 	for _, mode := range []string{"plain", "reverse", "spaces", "experiment", "experiment-swap", "missing", "duplicate", "unknown", "swap", "misfiled", "wrong-value", "lying-hook", "missing-file"} {
 		t.Run(mode, func(t *testing.T) {

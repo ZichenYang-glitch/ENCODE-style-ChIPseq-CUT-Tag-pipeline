@@ -158,6 +158,7 @@ func offlineDelivery(t *testing.T, bin, src, verb string, ok bool, flags ...stri
 }
 
 func TestDeliveryPublication(t *testing.T) {
+	t.Parallel()
 	bin := buildService(t)
 	for _, mode := range []string{
 		"mixed", "single", "required", "unknown", "missing-index", "two-indexes", "short-index", "unused-glob",
