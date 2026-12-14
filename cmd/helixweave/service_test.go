@@ -24,6 +24,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/sys/unix"
 )
 
 type serviceTest struct {
@@ -82,12 +83,26 @@ func serviceDB(t *testing.T, dir string) *sql.DB {
 	return db
 }
 
+// Reserve a port across test processes, including while bootstrapping and
+// between restarts. Bind exclusively before enabling SO_REUSEADDR. On Linux
+// the child's explicit bind can then reuse the address, while another
+// fixture's exclusive bind cannot. The reservation never accepts probes.
+func reserveServiceAddress(t *testing.T) string {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	requireOK(t, err)
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	requireOK(t, unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}))
+	requireOK(t, unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1))
+	addr, err := unix.Getsockname(fd)
+	requireOK(t, err)
+	bound := addr.(*unix.SockaddrInet4)
+	return (&net.TCPAddr{IP: bound.Addr[:], Port: bound.Port}).String()
+}
+
 func prepareService(t *testing.T, ctx context.Context, bin, dir string, wantExit int, configure ...func(*deployment)) serviceTest {
 	t.Helper()
-	l, e := net.Listen("tcp", "127.0.0.1:0")
-	requireOK(t, e)
-	addr := l.Addr().String()
-	requireOK(t, l.Close())
+	addr := reserveServiceAddress(t)
 	root, e := openReference(dir)
 	requireOK(t, e)
 	defer func() { _ = root.Close() }()

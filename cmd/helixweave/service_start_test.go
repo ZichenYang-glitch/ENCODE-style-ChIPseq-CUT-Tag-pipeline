@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 type serviceState struct {
@@ -61,6 +62,29 @@ func TestServicePortReuse(t *testing.T) {
 		}
 		return put
 	}
+	t.Run("reserved_between_starts", func(t *testing.T) {
+		a := prepareService(t, t.Context(), bin, dir, 0)
+		addr, err := net.ResolveTCPAddr("tcp4", strings.TrimPrefix(a.origin, "http://"))
+		requireOK(t, err)
+		candidate := &unix.SockaddrInet4{Addr: [4]byte(addr.IP.To4()), Port: addr.Port}
+		// Force an exclusive allocator to pick this exact candidate instead of
+		// hoping a second bind to port zero happens to pick it.
+		check := func() {
+			t.Helper()
+			fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+			requireOK(t, err)
+			defer func() { _ = unix.Close(fd) }()
+			if err := unix.Bind(fd, candidate); !errors.Is(err, unix.EADDRINUSE) {
+				t.Fatalf("exclusive bind: got %v, want EADDRINUSE", err)
+			}
+		}
+		check()
+		a.restart()
+		a.stop()
+		check()
+		a.restart()
+		defer a.stop()
+	})
 	t.Run("independent", func(t *testing.T) {
 		a := startService(t, t.Context(), bin, dir, 0)
 		defer a.stop()
@@ -148,14 +172,19 @@ func TestServiceSessionProbe(t *testing.T) {
 		{"foreign_user", `{"ok":true,"authenticated":true,"user_id":"b","principal":{"user_id":"a"}}`},
 		{"foreign_principal", `{"ok":true,"authenticated":true,"user_id":"a","principal":{"user_id":"b"}}`},
 		{"malformed", `{"ok":true`},
+		{"unauthorized", ""},
 		{"redirect", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
+				attempt := requests.Add(1)
 				if r.URL.Path != "/api/v1/auth/session" || r.Method != "GET" || r.Header.Get("Authorization") != "Bearer test" {
 					t.Error("unexpected session probe")
+				}
+				if tc.name == "unauthorized" && attempt == 1 {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
 				}
 				if tc.name == "redirect" {
 					http.Redirect(w, r, "/login", http.StatusTemporaryRedirect)
