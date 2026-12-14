@@ -73,8 +73,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		if !exact(m, "snapshot_id", "snapshot_sha256", "create_key") || !identifier.MatchString(str(m["create_key"])) {
 			return nil, invalid
 		}
-		// Keep single-Pack replay/conflict handling in the store.
-		if len(s.readOnly) != 0 && selected != wf.ID() {
+		if selected != wf.ID() {
 			return nil, run.ErrStale
 		}
 		rec, e := s.Store.CreateRun(ctx, p, run.CreateRequest{SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: selected, Contract: s.contract})
@@ -110,16 +109,6 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		n := revision(m["expected_run_revision"])
 		if n < 1 {
 			return nil, invalid
-		}
-		if len(s.readOnly) != 0 {
-			// Different Pack IDs can have the same form digest.
-			current, err := s.Store.Page(ctx, p, "executed_run", id, 0, 1)
-			if err != nil {
-				return nil, err
-			}
-			if child(current, "run")["workflow_id"] != wf.ID() {
-				return nil, run.ErrStale
-			}
 		}
 		var attempt string
 		if op == "triggerPreflight" {

@@ -186,6 +186,8 @@ func TestPackCatalogService(t *testing.T) {
 	// Move the old default to the catalog. The new default deliberately has
 	// the same form digest, so the digest alone cannot protect the old Run.
 	run := s.request("POST", countAPI+"runs", create, false, 200)["run"].(record)
+	second := s.request("POST", countAPI+"validate", validate, false, 200)
+	pending := s.request("POST", countAPI+"runs", record{"snapshot_id": second["snapshot_id"], "snapshot_sha256": second["snapshot_sha256"], "create_key": "pending"}, false, 200)["run"].(record)
 	path := "runs/" + run["run_id"].(string)
 	preflight := record{"expected_run_revision": run["revision"]}
 	s.request("POST", path+"/preflight?workflow_id=extra-count", preflight, false, 422)
@@ -214,5 +216,16 @@ func TestPackCatalogService(t *testing.T) {
 	}
 	if !reflect.DeepEqual(run, s.request("GET", path, nil, false, 200)["run"]) || db.count("SELECT count(*) FROM run_attempts") != 0 {
 		t.Fatal("read-only workflow reached default executor")
+	}
+
+	// Clearing the catalog must not let the new default plan another Pack's Run.
+	s.stop()
+	d.ReadOnlyPacks = nil
+	write()
+	s.restart()
+	pendingPath := "runs/" + pending["run_id"].(string)
+	s.request("POST", pendingPath+"/preflight", record{"expected_run_revision": pending["revision"]}, false, 409)
+	if !reflect.DeepEqual(pending, s.request("GET", pendingPath, nil, false, 200)["run"]) {
+		t.Fatal("preflight changed the original Run")
 	}
 }

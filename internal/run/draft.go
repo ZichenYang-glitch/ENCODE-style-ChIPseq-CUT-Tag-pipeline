@@ -25,9 +25,9 @@ type SnapshotRequest struct {
 type CreateRequest struct{ Key, SnapshotID, Workflow, Contract, Digest string }
 
 type Snapshot struct {
-	SnapshotID, Contract, Digest, Created string
-	Revision                              int64
-	Payload                               json.RawMessage
+	SnapshotID, Workflow, Contract, Digest, Created string
+	Revision                                        int64
+	Payload                                         json.RawMessage
 }
 type RunReceipt struct {
 	RunID, State string

@@ -20,7 +20,7 @@ type DraftInput = run.DraftInput
 var _ run.DraftStore = (*Store)(nil)
 
 func snapshot(v InputSnapshot, e error) (run.Snapshot, error) {
-	return run.Snapshot{SnapshotID: v.SnapshotID, Created: v.CreatedAt, Contract: v.PackContractSha256, Digest: v.PayloadSha256, Revision: v.Revision, Payload: json.RawMessage(v.CanonicalPayload)}, e
+	return run.Snapshot{SnapshotID: v.SnapshotID, Workflow: v.WorkflowID, Created: v.CreatedAt, Contract: v.PackContractSha256, Digest: v.PayloadSha256, Revision: v.Revision, Payload: json.RawMessage(v.CanonicalPayload)}, e
 }
 func (s *Store) GetDraft(ctx context.Context, p run.Principal, wf string, scope uint8) (out run.Snapshot, err error) {
 	err = s.write(ctx, func(q *Queries) error {

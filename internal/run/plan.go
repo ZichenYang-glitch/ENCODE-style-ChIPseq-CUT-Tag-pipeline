@@ -105,11 +105,16 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	if e != nil {
 		return out, e
 	}
+	// The same form can be shared by distinct Packs.
+	if ast == nil || snap.Workflow != ast.ID() {
+		return out, ErrStale
+	}
+	lockBytes := ast.Lock()
 	var envelope snapshotInputs
 	var lock struct {
 		Contract string `json:"contract_sha256"`
 	}
-	if ast == nil || json.Unmarshal(ast.Lock(), &lock) != nil || lock.Contract != snap.Contract || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &envelope) != nil {
+	if json.Unmarshal(lockBytes, &lock) != nil || lock.Contract != snap.Contract || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &envelope) != nil {
 		return out, ErrStale
 	}
 	if e = s.Preflight(ctx, p, id, rev, "validating"); e != nil {
@@ -150,7 +155,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 		}
 		out.Inputs[member] = b
 	}
-	out.PackLock = pack.Digest(ast.Lock())
+	out.PackLock = pack.Digest(lockBytes)
 	out.Digest = snap.Digest
 	out.References = envelope.References
 	out.Samples, e = ast.PlanDocument(call.Inputs, out.References, result.Object["members"])
