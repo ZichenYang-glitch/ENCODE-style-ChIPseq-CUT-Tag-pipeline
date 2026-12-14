@@ -247,6 +247,18 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   await expect(page.getByRole('link', { name: `${site.workflow} · ${run} · succeeded` })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoPageOverflow(page);
+  const published = await page.request.get(site.origin + '/api/v1/runs/' + run + '/generations/' + generation + '/handoff');
+  await expect(published).toBeOK();
+  const { manifest_sha256: digest } = await published.json();
+  const command = 'helixweave bundle verify . --manifest-sha256 ' + digest + ' --json';
+  await page.getByText('Verify this generation offline', { exact: true }).click();
+  await expect(page.getByLabel('Offline verification command')).toHaveValue(command);
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: site.origin });
+  await page.getByRole('button', { name: 'Copy verification command' }).click();
+  await expect(page.getByText('Verification command copied.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(async value => (await navigator.clipboard.readText()) === value, command)).toBe(true);
+  await expect(status.getByText('Handoff not ready')).toBeVisible();
+  await expectNoPageOverflow(page);
   const qc = page.locator('#quality-checks');
   const summary = qc.locator('summary');
   await summary.click();
@@ -300,6 +312,10 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   expect(await readFile(join(dir, 'results', 'counts.tsv'), 'utf8')).toBe('fragments\n4656\n');
   expect(JSON.parse(await readFile(join(dir, 'result-contract.json'), 'utf8')).schema_version).toBe('1.1');
   expect(JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8')).files['bundle.json'].sha256).toBe(sha(bytes));
+  const receipt = execFileSync(site.binary, ['bundle', 'verify', '.', '--manifest-sha256', digest, '--json'], { cwd: dir, env: {} });
+  expect(JSON.parse(receipt.toString())).toEqual({
+    ok: true, run_id: run, attempt_id: attempt, generation_id: generation, manifest_sha256: digest, issues: [],
+  });
   const offline = execFileSync(site.binary, ['bundle', 'verify', '.', '--json'], { cwd: dir, env: {} });
   expect(JSON.parse(offline.toString())).toMatchObject({ ok: true, generation_id: generation, issues: [] });
 });

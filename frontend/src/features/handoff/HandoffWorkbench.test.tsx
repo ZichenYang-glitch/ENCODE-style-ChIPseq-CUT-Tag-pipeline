@@ -25,6 +25,8 @@ const generations = [
   { generation_id: 'gen-current', attempt_id: 'attempt-1', manifest_sha256: 'a'.repeat(64), current: true, state: 'retained' as const, retention_policy: 'standard' as const },
   { generation_id: 'gen-old', attempt_id: 'attempt-0', manifest_sha256: 'b'.repeat(64), current: false, state: 'deleted' as const, retention_policy: 'ephemeral' as const },
 ];
+const commandLabel = 'Offline verification command';
+const currentCommand = `helixweave bundle verify . --manifest-sha256 ${'a'.repeat(64)} --json`;
 
 describe('Generation pin and 410 tombstone', () => {
   it('preserves a reclaimed historical generation without falling back to CURRENT', async () => {
@@ -104,12 +106,14 @@ describe('Generation pin and 410 tombstone', () => {
       const user = userEvent.setup();
       renderWithProviders(<HandoffWorkbench run={run} />);
       expect(await screen.findByText('Bundle manifest')).toBeInTheDocument();
+      expect(screen.getByLabelText(commandLabel)).toHaveValue(currentCommand);
       await user.click(screen.getByRole('button', { name: 'Explicit delete…' }));
       await user.type(screen.getByLabelText('Type exact generation ID to authorize'), 'gen-current');
       await user.click(screen.getByRole('button', { name: 'Authorize exact delete' }));
       expect(await screen.findByText('Tombstone for gen-current')).toBeInTheDocument();
       expect(screen.getByText('410 GONE — Generation Reclaimed')).toBeInTheDocument();
       expect(screen.queryByText('Bundle manifest')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Download bundle.json' })).not.toBeInTheDocument();
     } finally {
       fetchSpy.mockRestore();
@@ -161,6 +165,89 @@ describe('Pinned result downloads', () => {
   };
   const track = { generation_id: 'gen-current', artifact_id: 'reads', name: 'Reads', format: 'bam', status: 'ready', data_size: 25, index_size: 16 };
   const session = { run_id: 'run-1', generation_id: 'gen-current', session_id: 'session', tracks: [track] };
+
+  it('copies only the pinned manifest command without requests or a change to QC readiness', async () => {
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, ready_handoff: false });
+    const { user } = await load();
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await user.click(screen.getByText('Verify this generation offline'));
+    const field = screen.getByRole('textbox', { name: commandLabel });
+    expect(field).toHaveAttribute('readonly');
+    expect(field).toHaveValue(currentCommand);
+    expect(screen.getByText(/root of the complete generation/)).toHaveTextContent(/bundle.json alone nor a ZIP of selected files/);
+    expect(write).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Copy verification command' }));
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith(currentCommand);
+    expect(await screen.findByText('Verification command copied.')).toBeVisible();
+    expect(screen.getByLabelText('Current handoff')).toHaveTextContent('Blocked');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+    expect(runs.getRunGenerationHandoff).toHaveBeenCalledTimes(1);
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['denied', 'unavailable'])('selects the full command for manual copying when clipboard access is %s', async (access) => {
+    const { user } = await load();
+    if (access === 'denied') vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+    else vi.spyOn(navigator as Partial<Navigator>, 'clipboard', 'get').mockReturnValueOnce(undefined);
+    await user.click(screen.getByText('Verify this generation offline'));
+    await user.click(screen.getByRole('button', { name: 'Copy verification command' }));
+    expect(await screen.findByText(/Copy the command manually/)).toBeVisible();
+    const field = screen.getByRole('textbox', { name: commandLabel });
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue(currentCommand);
+    expect(field).toHaveProperty('selectionStart', 0);
+    expect(field).toHaveProperty('selectionEnd', currentCommand.length);
+    expect(screen.queryByText('Verification command copied.')).not.toBeInTheDocument();
+  });
+
+  it('rejects a missing manifest digest before using the generation pin', async () => {
+    runs.listRunGenerations.mockResolvedValue({
+      run_id: run.run_id, current_generation_id: 'gen-current', generations: [{ ...generations[0], manifest_sha256: null }],
+    });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Manifest digest unavailable');
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
+    expect(runs.getRunGenerationHandoff).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64), 'a'.repeat(64) + '\n', 'a'.repeat(64) + ' && echo x'])(
+    'never builds a command from an invalid manifest digest even if both responses match (%#)', async (manifest_sha256) => {
+      runs.listRunGenerations.mockResolvedValue({
+        run_id: run.run_id, current_generation_id: 'gen-current', generations: [{ ...generations[0], manifest_sha256 }],
+      });
+      runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, manifest_sha256 });
+      await load();
+      expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
+      expect(screen.queryByText('Verify this generation offline')).not.toBeInTheDocument();
+    });
+
+  it.each([
+    { pruned_artifact_ids: ['other'] },
+    { issues: [{ code: 'ARTIFACT_PRUNED', severity: 'warning', message: 'File reclaimed.' }] },
+    { handoffs: [delivery, { ...delivery, profile: 'other', member_artifact_ids: ['absent'] }] },
+    { handoffs: [delivery, { profile: 'other', status: 'blocked', reason_codes: ['ARTIFACT_PRUNED'] }] },
+  ])('withholds offline verification even when a surviving profile remains ready (%#)', async (overrides) => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery], ...overrides });
+    await load();
+    expect(screen.getByText('Ready for handoff')).toBeVisible();
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
+  });
+
+  it('withdraws the command after a track reports 410 without revoking a surviving data file or changing QC', async () => {
+    viewer.getRunBrowserSession.mockResolvedValue(session);
+    viewer.readRunBrowserTrackBytes.mockRejectedValueOnce(new ApiError(410, 'ARTIFACT_PRUNED', 'gone'));
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery] });
+    const { user, download } = await load();
+    expect(screen.getByLabelText(commandLabel)).toHaveValue(currentCommand);
+    await user.click(screen.getByRole('button', { name: 'Range 0–24' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('File reclaimed');
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
+    expect(screen.getByText('Ready for handoff')).toBeVisible();
+    expect(download).toBeEnabled();
+  });
 
   it('uses current profiles and per-matrix evidence while preserving the cross-matrix summary', async () => {
     runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [
@@ -264,9 +351,11 @@ describe('Pinned result downloads', () => {
     await user.type(screen.getByLabelText('Type exact generation ID to authorize'), 'gen-current');
     await user.click(screen.getByRole('button', { name: 'Authorize role prune' }));
     expect(await screen.findByText('Loading result files…')).toBeVisible();
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Download|Range/ })).not.toBeInTheDocument();
     await act(async () => { finish(pinned); await late; });
     expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(screen.getByText('Role pruning accepted.')).toBeVisible();
   });
 
@@ -350,6 +439,7 @@ describe('Pinned result downloads', () => {
     const picker = screen.getByLabelText('Generation pin · never auto-fallback');
     const current = () => screen.getByLabelText('Current handoff');
     expect(current()).toHaveTextContent('delivery · Ready');
+    expect(screen.getByLabelText(commandLabel)).toHaveValue(currentCommand);
     const historic = { ...pinned, ...old, handoffs: [] };
     const oldFile = { ...file, generation_id: old.generation_id, filename: 'old.tsv' };
     const oldFiles = { generation_id: old.generation_id, artifacts: [oldFile], next_cursor: null };
@@ -362,11 +452,14 @@ describe('Pinned result downloads', () => {
     useOld();
     await user.selectOptions(picker, old.generation_id);
     await user.click(await screen.findByRole('button', { name: 'Download old.tsv' }));
+    const historicCommand = `helixweave bundle verify . --manifest-sha256 ${old.manifest_sha256} --json`;
+    expect(screen.getByLabelText(commandLabel)).toHaveValue(historicCommand);
     expect(runs.downloadRunArtifact).toHaveBeenCalledWith(run.run_id, 'counts', { generation_id: old.generation_id }, expect.anything());
     let finish!: (value: typeof pinned) => void;
     const late = new Promise<typeof pinned>((resolve) => { finish = resolve; });
     runs.getRunGenerationHandoff.mockReturnValueOnce(late);
     await user.selectOptions(picker, 'gen-current');
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Download|Range/ })).not.toBeInTheDocument();
     useOld();
     await user.selectOptions(picker, old.generation_id);
@@ -374,6 +467,7 @@ describe('Pinned result downloads', () => {
     expect(runs.getRunGenerationHandoff.mock.calls[2][2].signal.aborted).toBe(true);
     await act(async () => { finish(pinned); await late; });
     expect(picker).toHaveValue(old.generation_id);
+    expect(screen.getByLabelText(commandLabel)).toHaveValue(historicCommand);
     expect(current()).not.toHaveTextContent('Ready');
     expect(screen.queryByRole('link', { name: 'Open pinned track' })).not.toBeInTheDocument();
     runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [
@@ -384,6 +478,7 @@ describe('Pinned result downloads', () => {
     await user.selectOptions(picker, 'gen-current');
     expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
     expect(current()).toHaveTextContent('delivery · Blocked · ARTIFACT_PRUNED');
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Download counts|Range/ })).not.toBeInTheDocument();
     expect(runs.downloadRunArtifact).toHaveBeenCalledTimes(1);
   });
@@ -443,8 +538,10 @@ describe('Pinned result downloads', () => {
     await user.click(await screen.findByRole('button', { name: 'Download signal.bw (bw)' }));
     const signal = runs.downloadRunArtifact.mock.calls[0][3].signal;
     expect(screen.getByText('Ready for handoff')).toBeVisible();
+    expect(screen.getByLabelText(commandLabel)).toHaveValue(currentCommand);
     await user.click(screen.getByRole('button', { name: 'Download all BigWig' }));
     expect(await screen.findByText('Unavailable · File reclaimed.')).toBeVisible();
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(signal.aborted).toBe(true);
     await act(async () => { resolve(data); });
     expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
@@ -474,6 +571,7 @@ describe('Pinned result downloads', () => {
       if (timing === 'same turn') finish(data);
     });
     expect(await screen.findByText(/ZIP stopped/)).toBeVisible();
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(signal.aborted).toBe(true);
     expect(screen.queryByText('Requesting…')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download signal.bw (bw)' })).toBeDisabled();
@@ -665,6 +763,7 @@ describe('Pinned result downloads', () => {
     const { user, download } = await load();
     await user.click(download);
     expect(await screen.findByRole('alert')).toHaveTextContent('Unavailable');
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(download).toBeDisabled();
     expect(screen.queryByText('Files available for download')).not.toBeInTheDocument();
     expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
@@ -709,6 +808,7 @@ describe('Pinned result downloads', () => {
     runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, [field]: 'wrong' });
     renderWithProviders(<HandoffWorkbench run={run} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('wrong generation');
+    expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
   });
 

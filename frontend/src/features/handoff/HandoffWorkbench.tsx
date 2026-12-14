@@ -75,7 +75,9 @@ function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGe
           </div>
         )}
       </div>
-      {generation ? (
+      {generation && typeof generation.manifest_sha256 !== 'string' ? (
+        <p role="alert" className="notice notice-error">Manifest digest unavailable for this generation.</p>
+      ) : generation ? (
         <PinnedResults
           key={`${generationId}/${generation.attempt_id}/${generation.manifest_sha256}`}
           run={run}
@@ -102,6 +104,7 @@ interface PinProps {
 function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   const checks = useRef<HTMLDetailsElement>(null);
   const [failedDownloads, setFailedDownloads] = useState<Set<string>>(() => new Set());
+  const [trackUnavailable, setTrackUnavailable] = useState(false);
   const { run_id: runId } = run;
   const { generation_id: generationId, attempt_id: attemptId, manifest_sha256: digest } = generation;
   const pin = [runId, generationId, attemptId, digest];
@@ -202,7 +205,11 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   const { handoff, qc, session } = bundle.data;
   const pruned = prunedArtifacts(artifacts, handoff, qc, session, ...files.data.pages);
   const unavailable = new Set([...pruned, ...failedDownloads]);
-  const current = currentHandoff(handoff, qc, unavailable, files.hasNextPage ? undefined : artifactIds);
+  const inventory = files.hasNextPage ? undefined : artifactIds;
+  const current = currentHandoff(handoff, qc, unavailable, inventory);
+  // A complete copy is required even when a surviving profile is still ready.
+  const canVerifyOffline = /^[0-9a-f]{64}$/.test(digest) && !trackUnavailable && unavailable.size === 0 &&
+    artifacts.every(hasValidSize) && !hasMissingMembers(handoff, session, inventory);
   const groups = countMembership(qc.metrics);
   const ready = current.status === 'Ready';
   const hasChecks = qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
@@ -268,15 +275,62 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
         onLoadMore={() => void files.fetchNextPage({ cancelRefetch: false })}
         onUnavailable={reportUnavailable}
       />
-      <BundleManifest handoff={handoff} generation={generation} />
+      <BundleManifest handoff={handoff} generation={generation} canVerifyOffline={canVerifyOffline} />
       {hasChecks && <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks} />}
-      <Tracks session={session} unavailable={unavailable} />
+      <Tracks session={session} unavailable={unavailable} onUnavailable={() => setTrackUnavailable(true)} />
       {actions}
     </>
   );
 }
 
-function BundleManifest({ handoff, generation }: { handoff: HandoffResponse; generation: GenerationSummary }) {
+function hasMissingMembers(handoff: HandoffResponse, session: BrowserSessionResponse, inventory?: ReadonlySet<string>) {
+  if (handoff.issues.some((issue) => issue.code === 'ARTIFACT_PRUNED')) return true;
+  if ('unavailable' in session && Array.isArray(session.unavailable) && session.unavailable.length) return true;
+  if (!('handoffs' in handoff) || !Array.isArray(handoff.handoffs)) return false;
+  return handoff.handoffs.some((profile) =>
+    (Array.isArray(profile?.reason_codes) && profile.reason_codes.includes('ARTIFACT_PRUNED')) ||
+    (inventory && Array.isArray(profile?.member_artifact_ids) &&
+      profile.member_artifact_ids.some((id: string) => !inventory.has(id))));
+}
+
+function OfflineVerification({ digest }: { digest: string }) {
+  const command = `helixweave bundle verify . --manifest-sha256 ${digest} --json`;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [feedback, setFeedback] = useState('');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setFeedback('Verification command copied.');
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      setFeedback('Clipboard unavailable. Copy the command manually.');
+    }
+  };
+  return (
+    <details className="space-y-2">
+      <summary className={summaryStyle}>Verify this generation offline</summary>
+      <p className="text-xs leading-5 text-ink-muted">
+        Run this read-only check from the root of the complete generation. The dot (.) means the current directory.
+        Neither bundle.json alone nor a ZIP of selected files is sufficient.
+      </p>
+      <textarea
+        ref={field} aria-label="Offline verification command" readOnly spellCheck={false}
+        className="code-box block w-full resize-y [field-sizing:content] max-sm:min-h-32" rows={3} value={command}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" className="max-sm:min-h-10" onClick={() => void copy()}>
+          <Copy aria-hidden="true" size={13} /> Copy verification command
+        </Button>
+        <span role="status" className="text-xs text-ink-muted">{feedback}</span>
+      </div>
+    </details>
+  );
+}
+
+function BundleManifest({ handoff, generation, canVerifyOffline }: {
+  handoff: HandoffResponse; generation: GenerationSummary; canVerifyOffline: boolean;
+}) {
   const [verification, setVerification] = useState<CanonicalVerification | null>(null);
   const [sent, setSent] = useState(false);
   const { bundle_json: canonical, bundle_json_sha256: expected } = handoff;
@@ -327,6 +381,7 @@ function BundleManifest({ handoff, generation }: { handoff: HandoffResponse; gen
           {sent && <p role="status" className="text-xs text-ink-muted">Manifest sent to browser</p>}
         </div>
       </div>
+      {canVerifyOffline && <OfflineVerification digest={generation.manifest_sha256} />}
       <details className="space-y-3">
         <summary className={summaryStyle}>Generation details and original JSON</summary>
         <GenerationPinBanner generation={generation} />
@@ -350,7 +405,9 @@ function BundleManifest({ handoff, generation }: { handoff: HandoffResponse; gen
   );
 }
 
-function Tracks({ session, unavailable }: { session: BrowserSessionResponse; unavailable: ReadonlySet<string> }) {
+function Tracks({ session, unavailable, onUnavailable }: {
+  session: BrowserSessionResponse; unavailable: ReadonlySet<string>; onUnavailable: () => void;
+}) {
   // An unavailable pair can still have a downloadable data file.
   const missingTracks = new Set('unavailable' in session && Array.isArray(session.unavailable)
     ? session.unavailable.map((item) => item?.artifact_id) : []);
@@ -375,7 +432,7 @@ function Tracks({ session, unavailable }: { session: BrowserSessionResponse; una
                 <td><code className="metric">{track.reason_code ?? '—'}</code></td>
                 <td className="metric">{formatBytes(track.data_size)} / {formatBytes(track.index_size)}</td>
                 <td>
-                  {track.status === 'ready' && <TrackRange session={session} track={track} />}
+                  {track.status === 'ready' && <TrackRange session={session} track={track} onUnavailable={onUnavailable} />}
                 </td>
                 <td>
                   {track.status === 'ready' ? (
@@ -398,7 +455,9 @@ function Tracks({ session, unavailable }: { session: BrowserSessionResponse; una
   );
 }
 
-function TrackRange({ session, track }: { session: BrowserSessionResponse; track: TrackInventoryItem }) {
+function TrackRange({ session, track, onUnavailable }: {
+  session: BrowserSessionResponse; track: TrackInventoryItem; onUnavailable: () => void;
+}) {
   const downloads = useFileDownloads();
   if (!Number.isSafeInteger(track.data_size) || track.data_size <= 0) {
     return <span className="text-xs text-ink-muted">{track.data_size === 0 ? 'Empty file' : 'Size unavailable'}</span>;
@@ -409,6 +468,7 @@ function TrackRange({ session, track }: { session: BrowserSessionResponse; track
       downloads={downloads} fileKey={track.artifact_id}
       filename={`${track.artifact_id}.range.bin`}
       label={`Range 0–${count - 1}`}
+      onUnavailable={onUnavailable}
       expectedBytes={count}
       load={(signal) => readRunBrowserTrackBytes(session.run_id, track.artifact_id, session.generation_id, 'data', {
         headers: { Range: `bytes=0-${count - 1}` }, signal,
