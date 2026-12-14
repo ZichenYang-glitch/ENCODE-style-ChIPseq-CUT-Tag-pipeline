@@ -7,5 +7,8 @@
 import type { ReferenceProfileListResponseProfilesItem } from './referenceProfileListResponseProfilesItem.ts';
 
 export interface ReferenceProfileListResponse {
+  /** @nullable */
+  next_cursor?: string | null;
+  complete?: boolean;
   profiles: ReferenceProfileListResponseProfilesItem[];
 }

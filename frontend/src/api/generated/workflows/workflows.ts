@@ -8,6 +8,7 @@ import type {
   ConfirmDraftPackV1,
   IntakeDraftResponse,
   IntakePatchV1,
+  ListCompatibleReferenceProfilesParams,
   PutIntakeDraftRequestV1,
   ReferenceProfilesResponse,
   RunCreateRequestV1,
@@ -87,17 +88,26 @@ export const getWorkflow = async (workflowId: string, options?: Parameters<typeo
 );}
 
 
-export const getListCompatibleReferenceProfilesUrl = (workflowId: string,) => {
+export const getListCompatibleReferenceProfilesUrl = (workflowId: string,
+    params?: ListCompatibleReferenceProfilesParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/workflows/${workflowId}/reference-profiles`
+  return stringifiedParams.length > 0 ? `/api/v1/workflows/${workflowId}/reference-profiles?${stringifiedParams}` : `/api/v1/workflows/${workflowId}/reference-profiles`
 }
 
-export const listCompatibleReferenceProfiles = async (workflowId: string, options?: Parameters<typeof fetcher>[1]): Promise<ReferenceProfilesResponse> => {
+export const listCompatibleReferenceProfiles = async (workflowId: string,
+    params?: ListCompatibleReferenceProfilesParams, options?: Parameters<typeof fetcher>[1]): Promise<ReferenceProfilesResponse> => {
 
-  return fetcher<ReferenceProfilesResponse>(getListCompatibleReferenceProfilesUrl(workflowId),
+  return fetcher<ReferenceProfilesResponse>(getListCompatibleReferenceProfilesUrl(workflowId,params),
   {
     ...options,
     method: 'GET'

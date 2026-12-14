@@ -1,24 +1,17 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ApiError, fetcher } from '../../api/fetcher';
-import type { ReferenceProfilesResponse, WorkflowListItem } from '../../api/generated/models';
-import { getListCompatibleReferenceProfilesUrl, listCompatibleReferenceProfiles } from '../../api/generated/workflows/workflows';
+import { ApiError } from '../../api/fetcher';
+import type { WorkflowListItem } from '../../api/generated/models';
+import { listCompatibleReferenceProfiles } from '../../api/generated/workflows/workflows';
 import { StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
-
-// The generated operation models the first page. Go also returns a continuation cursor.
-type ReferencePage = ReferenceProfilesResponse & { next_cursor?: string | null; complete?: boolean };
 
 function isPublicLabel(value: unknown) {
   return typeof value === 'string' && value.trim() !== '' && !/[\\/]/.test(value);
 }
 
 async function loadPage(workflowId: string, cursor: string | undefined, signal: AbortSignal) {
-  const id = encodeURIComponent(workflowId);
-  const page: ReferencePage = cursor === undefined
-    ? await listCompatibleReferenceProfiles(id, { signal })
-    : await fetcher<ReferencePage>(`${getListCompatibleReferenceProfilesUrl(id)}?cursor=${encodeURIComponent(cursor)}`,
-      { method: 'GET', signal });
+  const page = await listCompatibleReferenceProfiles(encodeURIComponent(workflowId), { cursor }, { signal });
   const validProfiles = Array.isArray(page.profiles) && page.profiles.every(profile =>
     isPublicLabel(profile.name) && isPublicLabel(profile.reference_profile_revision_id) && typeof profile.ready === 'boolean'
   );

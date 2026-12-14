@@ -51,6 +51,7 @@ export * from './issue.ts';
 export * from './issueSeverity.ts';
 export * from './jsonObject.ts';
 export * from './jsonValue.ts';
+export * from './listCompatibleReferenceProfilesParams.ts';
 export * from './listRunArtifactsParams.ts';
 export * from './listRunEventsParams.ts';
 export * from './listRunLogsParams.ts';
