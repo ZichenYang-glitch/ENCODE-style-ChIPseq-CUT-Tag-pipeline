@@ -2,6 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
 )
 
@@ -11,8 +16,66 @@ type Environment struct {
 	Offline, Reference    bool
 }
 
+// Only public projections survive registration. A catalog entry has no
+// runtime, input roots, draft store or executable Hook code.
+type catalogEntry struct {
+	id                        string
+	item, environment, schema object
+}
+
+func workflowContract(wf *pack.AST) (string, error) {
+	var lock struct {
+		Contract string `json:"contract_sha256"`
+	}
+	if wf == nil || wf.ID() == "" || json.Unmarshal(wf.Lock(), &lock) != nil || len(lock.Contract) != 64 {
+		return "", invalid
+	}
+	return lock.Contract, nil
+}
+
+// RegisterReadOnly adds a locked local Pack in deployment order before New.
+func (c *Config) RegisterReadOnly(wf *pack.AST) error {
+	contract, err := workflowContract(wf)
+	if err != nil {
+		return err
+	}
+	if c.Workflow == nil {
+		return errors.New("missing default workflow")
+	}
+	if c.Workflow.ID() == wf.ID() || c.readOnlyPack(wf.ID()) != nil {
+		return errors.New("duplicate workflow ID")
+	}
+	schema, err := workflowSchema(wf, contract)
+	if err != nil {
+		return err
+	}
+	item, env := workflowInfo(wf, contract, Environment{Isolation: "unavailable"}, 0, nil, []string{"PACK_READ_ONLY"})
+	c.readOnly = append(c.readOnly, catalogEntry{wf.ID(), item, env, schema})
+	return nil
+}
+
+func (c *Config) readOnlyPack(id string) *catalogEntry {
+	for i := range c.readOnly {
+		if c.readOnly[i].id == id {
+			return &c.readOnly[i]
+		}
+	}
+	return nil
+}
+
+func (c *Config) readOnlyView(id, op string) (object, error) {
+	if entry := c.readOnlyPack(id); entry != nil {
+		switch op {
+		case "getWorkflow":
+			return object{"workflow": entry.item, "environment": entry.environment}, nil
+		case "getWorkflowSchema":
+			return entry.schema, nil
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
 func (s *server) workflowView(ctx context.Context, p run.Principal, op string) (object, error) {
-	wf := s.Workflow
 	d, e := s.draft(ctx, p, run.Read)
 	if e != nil {
 		return nil, e
@@ -35,11 +98,23 @@ func (s *server) workflowView(ctx context.Context, p run.Principal, op string) (
 	if site.Isolation == "unavailable" {
 		reasons = append(reasons, "ISOLATION_UNAVAILABLE")
 	}
+	item, env := workflowInfo(s.Workflow, s.contract, site, len(s.Scanner.RootsView()), draft, reasons)
+	if op == "listWorkflows" {
+		items := []object{item}
+		for _, entry := range s.readOnly {
+			items = append(items, entry.item)
+		}
+		return object{"workflows": items, "environment": env}, nil
+	}
+	return object{"workflow": item, "environment": env}, nil
+}
+
+func workflowInfo(wf *pack.AST, contract string, site Environment, roots int, draft any, reasons []string) (object, object) {
 	issues := []object{}
 	for _, code := range reasons {
 		issues = append(issues, issue(code, "environment"))
 	}
-	env := object{"container_ready": site.Available, "container_total": site.Containers, "isolation_level": site.Isolation, "cleanup_scope": site.Cleanup, "reference_ready": site.Reference, "intake_root_count": len(s.Scanner.RootsView()), "issues": issues}
+	env := object{"container_ready": site.Available, "container_total": site.Containers, "isolation_level": site.Isolation, "cleanup_scope": site.Cleanup, "reference_ready": site.Reference, "intake_root_count": roots, "issues": issues}
 	hooks := []string{}
 	for _, h := range []string{"validate", "plan", "extract", "qc"} {
 		if _, _, ok := wf.Hook(h); ok {
@@ -50,20 +125,17 @@ func (s *server) workflowView(ctx context.Context, p run.Principal, op string) (
 	if wf.Tier() == "qualified" {
 		tier = 2
 	}
-	item := object{"workflow_id": wf.ID(), "pack_id": wf.ID(), "name": wf.Name(), "version": wf.Version(), "upstream": wf.Upstream(), "engine": wf.Driver(), "qualification_tier": wf.Tier(), "tier": tier, "ready": len(reasons) == 0, "offline_ready": site.Offline, "reference_ready": site.Reference, "hooks": hooks, "draft": draft, "readiness_reasons": reasons, "contract_sha256": s.contract}
-	if op == "listWorkflows" {
-		return object{"workflows": []object{item}, "environment": env}, nil
-	}
-	return object{"workflow": item, "environment": env}, nil
+	item := object{"workflow_id": wf.ID(), "pack_id": wf.ID(), "name": wf.Name(), "version": wf.Version(), "upstream": wf.Upstream(), "engine": wf.Driver(), "qualification_tier": wf.Tier(), "tier": tier, "ready": len(reasons) == 0, "offline_ready": site.Offline, "reference_ready": site.Reference, "hooks": hooks, "draft": draft, "readiness_reasons": reasons, "contract_sha256": contract}
+	return item, env
 }
 
-func (s *server) workflowSchema() (object, error) {
-	root, e := parseObject(s.Workflow.Projection())
+func workflowSchema(wf *pack.AST, contract string) (object, error) {
+	root, e := parseObject(wf.Projection())
 	if e != nil {
 		return nil, e
 	}
 	props := child(root, "properties")
-	out := object{"schema_version": "1.0.0", "schema_dialect": root["$schema"], "contract_sha256": s.contract,
+	out := object{"schema_version": "1.0.0", "schema_dialect": root["$schema"], "contract_sha256": contract,
 		"coverage":        object{"config": "projected", "options": "projected", "samples": "projected"},
 		"authoring_modes": object{"config": []string{"schema_form", "yaml"}, "options": []string{"schema_form"}, "samples": []string{"tsv_upload", "inline_table"}},
 		"input_modes":     object{"config": []string{"object"}, "options": []string{"object"}, "samples": []string{"inline_rows"}},
@@ -75,7 +147,7 @@ func (s *server) workflowSchema() (object, error) {
 		}
 		schema["$schema"] = root["$schema"]
 		if k == "config" {
-			schema["x-helixweave-parameters"] = s.Workflow.ParameterCatalog()
+			schema["x-helixweave-parameters"] = wf.ParameterCatalog()
 		}
 		if defs := root["$defs"]; defs != nil {
 			schema["$defs"] = defs

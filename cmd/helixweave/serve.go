@@ -38,9 +38,14 @@ import (
 //go:embed dist/*
 var workbench embed.FS
 
+type localPack struct {
+	PackDir, PackLockSHA256 string
+}
+
 type deployment struct {
 	Reference                                                                *pack.Reference
 	References                                                               []*pack.Reference
+	ReadOnlyPacks                                                            []localPack `json:",omitempty"`
 	ScanRoots                                                                map[string]string
 	PlanFiles                                                                pack.PlanFiles
 	EngineParams                                                             map[string]any
@@ -51,6 +56,22 @@ type deployment struct {
 	HeavyRoles                                                               []string
 	TrackPrecompute                                                          track.Budget `json:"track_precompute"`
 	TemporaryCI                                                              bool
+}
+
+func (p localPack) register(c *httpapi.Config) error {
+	if p.PackDir == "" {
+		return errors.New("missing PackDir")
+	}
+	src, err := openReference(p.PackDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	wf, err := pack.Load(src, p.PackLockSHA256)
+	if err != nil {
+		return err
+	}
+	return c.RegisterReadOnly(wf)
 }
 
 func serve(args []string) error {
@@ -133,6 +154,11 @@ func serve(args []string) error {
 		}
 	}
 	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
+	for i, p := range d.ReadOnlyPacks {
+		if err := p.register(&c); err != nil {
+			return fmt.Errorf("ReadOnlyPacks[%d]: %w", i, err)
+		}
+	}
 	if d.TrackPrecompute.Bytes < 0 {
 		return errors.New("invalid precompute budget")
 	}

@@ -29,6 +29,16 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	p := principal(user)
 	id := r.PathValue("run_id")
 	wf := s.Workflow
+	selected := r.PathValue("workflow_id")
+	// v1 selects by path or by a bound draft/Run, never by query string.
+	if len(s.readOnly) != 0 && r.URL.RawQuery != "" {
+		if q := r.URL.Query(); q.Has("workflow_id") || q.Has("pack_id") {
+			return nil, invalid
+		}
+	}
+	if selected != "" && selected != wf.ID() && op != "createRun" {
+		return s.readOnlyView(selected, op)
+	}
 	switch op {
 	case "logout":
 		if e := s.Store.Logout(ctx, p); e != nil {
@@ -63,7 +73,11 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		if !exact(m, "snapshot_id", "snapshot_sha256", "create_key") || !identifier.MatchString(str(m["create_key"])) {
 			return nil, invalid
 		}
-		rec, e := s.Store.CreateRun(ctx, p, run.CreateRequest{SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: r.PathValue("workflow_id"), Contract: s.contract})
+		// Keep single-Pack replay/conflict handling in the store.
+		if len(s.readOnly) != 0 && selected != wf.ID() {
+			return nil, run.ErrStale
+		}
+		rec, e := s.Store.CreateRun(ctx, p, run.CreateRequest{SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: selected, Contract: s.contract})
 		if e != nil {
 			return nil, e
 		}
@@ -82,7 +96,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "listWorkflows", "getWorkflow":
 		return s.workflowView(ctx, p, op)
 	case "getWorkflowSchema":
-		return s.workflowSchema()
+		return workflowSchema(wf, s.contract)
 	case "getIntakeDraft":
 		return s.draft(ctx, p, run.Read)
 	case "putIntakeDraft":
@@ -96,6 +110,16 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		n := revision(m["expected_run_revision"])
 		if n < 1 {
 			return nil, invalid
+		}
+		if len(s.readOnly) != 0 {
+			// Different Pack IDs can have the same form digest.
+			current, err := s.Store.Page(ctx, p, "executed_run", id, 0, 1)
+			if err != nil {
+				return nil, err
+			}
+			if child(current, "run")["workflow_id"] != wf.ID() {
+				return nil, run.ErrStale
+			}
 		}
 		var attempt string
 		if op == "triggerPreflight" {
@@ -218,7 +242,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		_, idGiven := m["draft_id"]
 		_, revGiven := m["base_revision"]
 		_, contractGiven := m["contract_sha256"]
-		if idGiven || revGiven || contractGiven {
+		if len(s.readOnly) != 0 || idGiven || revGiven || contractGiven {
 			if !idGiven || !revGiven || !contractGiven {
 				return nil, invalid
 			}

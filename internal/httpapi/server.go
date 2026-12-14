@@ -52,6 +52,7 @@ type Config struct {
 	Static     fs.FS
 	Store      Store
 	Workflow   *pack.AST
+	readOnly   []catalogEntry
 	Hooks      hook.Site
 	Runs       run.Service
 	Bundle     func(string) (*bundle.Store, error)
@@ -79,16 +80,15 @@ type server struct {
 
 func New(c Config) (http.Handler, error) {
 	u, e := url.Parse(c.Origin)
-	if e != nil || u.Host == "" || u.User != nil || c.Origin != u.Scheme+"://"+u.Host || (u.Scheme != "https" && u.Scheme != "http") || c.Store == nil || c.Workflow == nil {
+	if e != nil || u.Host == "" || u.User != nil || c.Origin != u.Scheme+"://"+u.Host || (u.Scheme != "https" && u.Scheme != "http") || c.Store == nil ||
+		c.Workflow == nil || c.readOnlyPack(c.Workflow.ID()) != nil {
 		return nil, errors.New("invalid control configuration")
 	}
-	var lock struct {
-		Contract string `json:"contract_sha256"`
+	contract, e := workflowContract(c.Workflow)
+	if e != nil {
+		return nil, e
 	}
-	if json.Unmarshal(c.Workflow.Lock(), &lock) != nil || len(lock.Contract) != 64 {
-		return nil, invalid
-	}
-	s := &server{c, auth.Validator{Store: c.Store, SecureCookies: u.Scheme == "https"}, lock.Contract, make(chan struct{}, 4)}
+	s := &server{c, auth.Validator{Store: c.Store, SecureCookies: u.Scheme == "https"}, contract, make(chan struct{}, 4)}
 	mux := http.NewServeMux()
 	for _, op := range slices.Concat(operations, operatorOperations) {
 		if op.id == "runAgentSlot" && c.Slot == nil {
@@ -249,10 +249,6 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, op operation) {
 	}
 	if op.id == "runAgentSlot" && p.Bearer {
 		reject(w, auth.ErrForbidden)
-		return
-	}
-	if wf := r.PathValue("workflow_id"); op.id != "createRun" && wf != "" && wf != s.Workflow.ID() {
-		reject(w, fs.ErrNotExist)
 		return
 	}
 	data, e := s.dispatch(w, r, op.id, p, body)
