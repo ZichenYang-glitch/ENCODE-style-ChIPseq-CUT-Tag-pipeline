@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -94,15 +95,20 @@ func (c *Client) Call(ctx context.Context, id string, params map[string]string, 
 		return nil, problem{413, "RESPONSE_LIMIT"}
 	}
 	if res.StatusCode/100 != 2 {
-		var errView struct{ Code string }
-		if json.Unmarshal(raw, &errView) != nil || !identifier.MatchString(errView.Code) {
+		// Match public keys exactly so extensions such as "Code" cannot override them.
+		type diagnostic struct {
+			Code string `json:"code"`
+		}
+		var errView diagnostic
+		if jsonv2.Unmarshal(raw, &errView) != nil || !identifier.MatchString(errView.Code) {
 			errView.Code = "REQUEST_REJECTED"
 		}
 		p := problem{res.StatusCode, errView.Code}
 		if (id == "triggerPreflight" || id == "startRun") && p.status == http.StatusConflict && p.code == run.ErrStale.Error() {
-			type issue struct{ Code string }
-			var details struct{ Issues []issue }
-			if json.Unmarshal(raw, &details) == nil && slices.Contains(details.Issues, issue{run.ErrPackUnavailable.Error()}) {
+			var details struct {
+				Issues []diagnostic `json:"issues"`
+			}
+			if jsonv2.Unmarshal(raw, &details) == nil && slices.Contains(details.Issues, diagnostic{run.ErrPackUnavailable.Error()}) {
 				return nil, missingPackVersion{p}
 			}
 		}
