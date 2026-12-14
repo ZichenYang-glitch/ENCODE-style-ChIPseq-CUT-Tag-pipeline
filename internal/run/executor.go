@@ -58,7 +58,9 @@ func (x *Executor) tracePlan(frozen bundle.OutputPlan) ([]byte, error) {
 		return nil, ErrConflict
 	}
 	source := x.Workflow.GitSource()
-	if source != x.Local.Source || source.Commit != "" && source.Check(x.Local.Site.Entry) != nil {
+	// Replay binds the expected identity. CheckLaunch and Materialize
+	// remeasure the tree before reservation and under work.lock respectively.
+	if x.Local.Site.Engine != "nextflow" || source != x.Local.Source {
 		return nil, ErrStale
 	}
 	trace := TaskPlan(source, frozen)
@@ -101,6 +103,9 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 			}
 			raw, err := x.tracePlan(frozen)
 			if err != nil || len(raw) > 16<<20 {
+				return ErrConflict
+			}
+			if source := x.Workflow.GitSource(); source.Commit != "" && source.Check(x.Local.Site.Entry) != nil {
 				return ErrConflict
 			}
 			plan.TraceSHA = pack.Digest(raw)

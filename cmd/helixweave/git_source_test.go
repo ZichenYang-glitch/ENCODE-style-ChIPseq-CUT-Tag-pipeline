@@ -13,6 +13,7 @@ import (
 	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 const emptyEntry = "// A\n"
@@ -29,8 +30,8 @@ func gitFixture(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// Only the inert, five-byte entry belongs to the local Git repository.
-// The existing engine simulator is independent of the code under test.
+// The engine simulator reads the inert, five-byte entry. Only Git tree
+// verification reads the optional auxiliary module.
 func gitService(t *testing.T, bin, mode string) (serviceTest, record, string, pack.GitSource) {
 	t.Helper()
 	t.Setenv("HELIXWEAVE_TEST_NEXTFLOW", "")
@@ -44,8 +45,11 @@ func gitService(t *testing.T, bin, mode string) (serviceTest, record, string, pa
 		source = filepath.Join(dir, "source")
 		requireOK(t, os.Mkdir(source, 0700))
 		writeFixture(t, source, "main.nf", emptyEntry)
+		if mode == "module" {
+			writeFixture(t, source, "mod.nf", strings.Repeat("/", 1<<20))
+		}
 		gitFixture(t, source, "init", "-q", "-b", "fixture")
-		gitFixture(t, source, "add", "main.nf")
+		gitFixture(t, source, "add", ".")
 		gitFixture(t, source, "commit", "-qm", "synthetic")
 		if mode == "second" {
 			gitFixture(t, source, "commit", "--allow-empty", "-qm", "different")
@@ -57,6 +61,10 @@ func gitService(t *testing.T, bin, mode string) (serviceTest, record, string, pa
 			revision, entry = "revision: "+want.EntrySHA256, "source/main.nf"
 		}
 		decl := strings.NewReplacer("revision: "+old, revision, "entrypoint: upstream/main.nf", "entrypoint: "+entry).Replace(readFixture(t, dir, "workflow.yaml"))
+		if mode == "module" {
+			// An explicit mapping exercises controlled snapshot replay at materialization.
+			decl = strings.Replace(decl, "path_columns: []", "path_columns: []\n    column_map: {sample: sample}", 1)
+		}
 		if mode == "delivery" {
 			decl += "\nhandoffs:\n  - {profile: results, required: true, include_roles: [counts, item]}\n"
 		}
@@ -153,7 +161,7 @@ func TestNextflowGitHistory(t *testing.T) {
 
 func TestNextflowGitIdentity(t *testing.T) {
 	bin := buildService(t)
-	s, inputs, source, want := gitService(t, bin, "plain")
+	s, inputs, source, want := gitService(t, bin, "module")
 	defer s.stop()
 	dir := filepath.Dir(source)
 	var compiled struct{ Files map[string]string }
@@ -172,6 +180,9 @@ func TestNextflowGitIdentity(t *testing.T) {
 	t.Logf("admitted commit=%s entry_sha256=%s", want.Commit, tr.Entry)
 	var p lifecycle.Plan
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, base, "plan.json")), &p))
+	if len(p.Bound) == 0 {
+		t.Fatal("expected a bound snapshot")
+	}
 	setPlan := func(plan runner.TracePlan) {
 		writeFixture(t, base, "trace-plan.json", plan)
 		p.TraceSHA = pack.Digest([]byte(readFixture(t, base, "trace-plan.json")))
@@ -190,6 +201,14 @@ func TestNextflowGitIdentity(t *testing.T) {
 			t.Fatal("cache was materialized")
 		}
 	}
+	module := filepath.Join(source, "mod.nf")
+	info, err := os.Stat(module)
+	requireOK(t, err)
+	saved := readFixture(t, source, "mod.nf")
+	writeFixture(t, source, "mod.nf", "x"+saved[1:])
+	requireOK(t, os.Chtimes(module, info.ModTime(), info.ModTime()))
+	reject()
+	writeFixture(t, source, "mod.nf", saved)
 	writeFixture(t, source, "main.nf", "// B\n")
 	reject()
 	writeFixture(t, source, "main.nf", emptyEntry)
@@ -218,8 +237,23 @@ func TestNextflowGitIdentity(t *testing.T) {
 	if readFixture(t, base, "trace-plan.json") != original {
 		t.Fatal("wrong control plan")
 	}
+	// Count open/close pairs on the auxiliary file, across the controller
+	// and supervisor. Alternating events avoid inotify coalescing.
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	requireOK(t, err)
+	defer func() { _ = unix.Close(fd) }()
+	_, err = unix.InotifyAddWatch(fd, module, unix.IN_OPEN|unix.IN_CLOSE_NOWRITE)
+	requireOK(t, err)
 	s.request("POST", path+"/start", initialTrace(), false, 200)
 	st := waitTrace(t, s, id, "succeeded")
+	// Reservation, materialization, launch, handoff, drain and verification.
+	const pair = 2 * unix.SizeofInotifyEvent
+	var events [32 * pair]byte
+	n, err := unix.Read(fd, events[:])
+	requireOK(t, err)
+	if n != 6*pair {
+		t.Fatalf("auxiliary module opened %d times, want six live checks", n/pair)
+	}
 	attempt := st["last_attempt_id"].(string)
 	execDir := filepath.Join(base, "executions", attempt)
 	var tasks runner.TraceReport
