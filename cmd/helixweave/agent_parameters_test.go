@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -203,6 +204,11 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 	task := prompt.Messages[0].Content.(*mcp.TextContent).Text
 	for _, step := range []string{
 		"get_pack_contract", "get_intake_draft", "requires_pack_confirmation", "workbench", "missing or ambiguous", "0 and false",
+		"getWorkflowSchema.bound_reference_profile_revision_id", "only if getWorkflowSchema.sample_schema.items.properties declares reference_id",
+		"fixed binding or no reference", "listCompatibleReferenceProfiles.profiles", "ready=true", "exactly to reference_profile_revision_id",
+		"cells.reference_id", "Never infer it from name, profile_id, page order or an old row", "complete=false", "complete=true",
+		"same workflow_id", "listCompatibleReferenceProfiles.next_cursor as cursor", "discard previous pages and cursors",
+		"unavailable or invisible", "lookup is incomplete", "ask only about the unresolved rows", "Do not propose until resolved",
 		"propose_intake_draft once", "intake-patch-v1", "remove_rows", "add_rows", "preview.sample_rows", "human approval", "Never submit",
 	} {
 		if !strings.Contains(task, step) {
@@ -257,24 +263,120 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 	checkDraftOnly(t, s)
 }
 
-// Identical row IDs and revision numbers do not make approvals portable.
-// The site binds different revisions of one resource to the two workflows.
-func TestMCPApprovalKeepsWorkflowReference(t *testing.T) {
-	counter := func(id string) localPack {
-		dir, _ := parameterPack(t)
-		decl := strings.NewReplacer("id: sample-count", "id: "+id,
-			"reference: null", "reference: {contract: ref-v1, bind_params: {sequence: resource}}")
-		writeFixture(t, dir, "workflow.yaml", decl.Replace(readFixture(t, dir, "workflow.yaml")))
-		const schema = "upstream/params.json"
-		writeFixture(t, dir, schema, strings.Replace(readFixture(t, dir, schema), `"properties":{`,
-			`"properties":{"resource":{"type":"string","format":"file-path","exists":true},`, 1))
-		return localPack{dir, lockInputPack(t, dir).LockDigest()}
+func referenceCounter(t *testing.T, id string, perRow bool) localPack {
+	t.Helper()
+	dir, _ := parameterPack(t)
+	decl := strings.NewReplacer("id: sample-count", "id: "+id,
+		"reference: null", "reference: {contract: ref-v1, bind_params: {sequence: resource}}").Replace(readFixture(t, dir, "workflow.yaml"))
+	if perRow {
+		decl = strings.Replace(decl, "path_columns: []", "path_columns: []\n    internal_columns: [reference_id]", 1)
 	}
-	s := prepareService(t, t.Context(), buildService(t), counter("sample-count").PackDir, 0)
+	writeFixture(t, dir, "workflow.yaml", decl)
+	const schema = "upstream/params.json"
+	writeFixture(t, dir, schema, strings.Replace(readFixture(t, dir, schema), `"properties":{`,
+		`"properties":{"resource":{"type":"string","format":"file-path","exists":true},`, 1))
+	return localPack{dir, lockInputPack(t, dir).LockDigest()}
+}
+
+// This scripted client requests v100. The old row uses v0 and only the
+// other workflow can see v101. All revisions have the same display name.
+func TestMCPReplaceInputsReferenceSelection(t *testing.T) {
+	const wf, path = "sample-count", countAPI + "intake-draft"
+	s := prepareService(t, t.Context(), buildService(t), referenceCounter(t, wf, true).PackDir, 0)
 	defer s.stop()
 	var d deployment
 	requireOK(t, loadConfig(s.cfg, &d))
-	second := counterExecutionPack(t, s, d, counter("extra-count"))
+	other := counterExecutionPack(t, s, d, referenceCounter(t, "extra-count", false))
+	other.ReferenceRevisions = []string{"v101"}
+	d.ExecutionPacks = []executionPack{other}
+	for i := range 102 {
+		ref := sequenceRef(t, s.volumes[safefs.Reference], "v"+strconv.Itoa(i))
+		ref.Name = "shared"
+		d.References = append(d.References, ref)
+		if ref.Version != "v101" {
+			d.ReferenceRevisions = append(d.ReferenceRevisions, ref.Version)
+		}
+	}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	row := func(id, version string) record {
+		return record{"row_id": id, "cells": record{"sample": id, "fragments": "7", "reference_id": version}}
+	}
+	save := func(draft, r record) record {
+		body := editing(draft)
+		body["config"] = record{"enabled": false, "offset": 0}
+		body["sample_rows"] = []record{r}
+		return s.request("PUT", path, body, true, 200)
+	}
+	manual := save(s.request("GET", path, nil, true, 200), row("new", "v100"))
+	saved := save(manual, row("old", "v0"))
+	client := parameterSession(t, s, "draft", s.token)
+	tool := draftTool(t, client)
+	observe := observeService(t, s)
+	before := observe()
+	fixed := tool("extra-count", "get_pack_contract", nil)["getWorkflowSchema"].(record)
+	contract := tool(wf, "get_pack_contract", nil)
+	base := tool(wf, "get_intake_draft", nil)
+	schema := contract["getWorkflowSchema"].(record)
+	properties := func(schema record) record {
+		return schema["sample_schema"].(record)["items"].(record)["properties"].(record)
+	}
+	const bound = "bound_reference_profile_revision_id"
+	if fixed[bound] != "v101" || properties(fixed)["reference_id"] != nil || schema[bound] != nil || properties(schema)["reference_id"] == nil {
+		t.Fatal("workflow switch mixed fixed and per-row references")
+	}
+	const profiles, revision = "listCompatibleReferenceProfiles", "reference_profile_revision_id"
+	first := contract[profiles].(record)
+	items := first["profiles"].([]any)
+	if first["complete"] != false || len(items) == 0 {
+		t.Fatal("expected a second page")
+	}
+	for _, p := range items {
+		if id := p.(record)[revision]; id == "v100" || id == "v101" {
+			t.Fatal("unexpected first-page revision", id)
+		}
+	}
+	last := callMCPTool(t, client, "get_pack_contract", record{"workflow_id": wf, "cursor": first["next_cursor"]})[profiles].(record)
+	if last["complete"] != true || len(last["profiles"].([]any)) != 1 {
+		t.Fatal("missing requested revision or leaked another workflow's revision")
+	}
+	old, match := items[0].(record), last["profiles"].([]any)[0].(record)
+	if old["name"] != "shared" || old[revision] != "v0" || match["name"] != old["name"] || match["ready"] != true || match[revision] != "v100" {
+		t.Fatal("expected distinct same-name revisions across pages")
+	}
+	result := tool(wf, "propose_intake_draft", record{
+		"schema_version": "intake-patch-v1", "agent_id": "test", "proposal_id": "replace",
+		"draft_id": base["draft_id"], "contract_sha256": base["contract_sha256"], "base_revision": base["revision"],
+		"commands": []record{
+			{"type": "remove_rows", "row_ids": []string{"old"}},
+			{"type": "add_rows", "rows": []record{row("new", match[revision].(string))}},
+		},
+	})
+	preview := result["preview"].(record)
+	if result["requires_human_approval"] != true || !pack.EqualJSON(tool(wf, "get_intake_draft", nil), saved) || observe() != before {
+		t.Fatal("reference preview changed the saved draft")
+	}
+	for _, key := range []string{"sample_rows", "config", "options", revision} {
+		if !pack.EqualJSON(preview[key], manual[key]) {
+			t.Fatalf("preview differs from manual entry in %s", key)
+		}
+	}
+	rows := preview["intake"].(record)["rows"].([]any)
+	if !pack.EqualJSON(rows, manual["intake"].(record)["rows"]) || len(rows) != 1 || rows[0].(record)["reference_id"] != "v100" {
+		t.Fatal("projected reference differs from manual entry")
+	}
+	checkDraftOnly(t, s)
+}
+
+// Identical row IDs and revision numbers do not make approvals portable.
+// The site binds different revisions of one resource to the two workflows.
+func TestMCPApprovalKeepsWorkflowReference(t *testing.T) {
+	s := prepareService(t, t.Context(), buildService(t), referenceCounter(t, "sample-count", false).PackDir, 0)
+	defer s.stop()
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	second := counterExecutionPack(t, s, d, referenceCounter(t, "extra-count", false))
 	for _, id := range []string{"v1", "v2"} {
 		d.References = append(d.References, sequenceRef(t, s.volumes[safefs.Reference], id))
 	}
