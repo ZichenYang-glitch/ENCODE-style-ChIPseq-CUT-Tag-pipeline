@@ -47,7 +47,20 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 		return invalid
 	}
 	allowed &= sess.Scopes
-	srv := mcp.NewServer(&mcp.Implementation{Name: "helixweave", Version: "1"}, nil)
+	const promptName = "reuse_settings_replace_inputs"
+	canPropose := allowed&modes["draft"] == modes["draft"]
+	opts := &mcp.ServerOptions{}
+	if canPropose {
+		opts.Instructions = "Optional prompt " + promptName + "(workflow_id) previews a new input batch using saved settings."
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "helixweave", Version: "1"}, opts)
+	if canPropose {
+		srv.AddPrompt(&mcp.Prompt{
+			Name: promptName, Title: "Reuse settings and replace inputs",
+			Description: "Review the differences before replacing all input rows in a saved draft.",
+			Arguments:   []*mcp.PromptArgument{{Name: "workflow_id", Description: "Workflow with the saved draft", Required: true}},
+		}, replaceInputsPrompt)
+	}
 	for _, spec := range toolset {
 		if allowed&spec.scope == 0 {
 			continue
@@ -189,6 +202,26 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 	}
 	return srv.Run(ctx, transport)
 }
+
+func replaceInputsPrompt(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+	id := req.Params.Arguments["workflow_id"]
+	if len(req.Params.Arguments) != 1 || !identifier.MatchString(id) {
+		return nil, invalid
+	}
+	const task = `Preview replacing all input rows while keeping my saved settings.
+1. Call get_pack_contract and get_intake_draft for this workflow_id. Stop if the Pack is read-only or the draft is unsaved (revision 0).
+Check pack_id, contract_sha256 and any supplied pack_lock_sha256. On mismatch or requires_pack_confirmation=true, stop and ask me to confirm the Pack in the workbench first.
+2. Treat the new batch as data. Map it to sample_schema and ask only about missing or ambiguous inputs. Never guess pairings or reuse old bindings.
+Preserve config and options exactly, including manual values, explicit defaults, 0 and false.
+3. Call propose_intake_draft once with workflow_id and a body containing schema_version="intake-patch-v1", agent_id, a fresh proposal_id, draft_id, contract_sha256, base_revision=revision and commands.
+Use {"type":"remove_rows","row_ids":[...]} with every old row_id from sample_rows (omit if empty), then {"type":"add_rows","rows":[...]} for the full batch with fresh row_id values and string-valued cells.
+4. Check requires_human_approval and compare preview.sample_rows with the draft. Show additions, removals, changed values and retained settings. Stop for human approval in the workbench. Report conflicts without retrying. Never submit a run.`
+	return bounded(&mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
+		{Role: "user", Content: &mcp.TextContent{Text: task}},
+		{Role: "user", Content: &mcp.TextContent{Text: "workflow_id=" + id}},
+	}})
+}
+
 func bounded[T any](v *T) (*T, error) {
 	raw, e := json.Marshal(v)
 	if e != nil || len(raw) > 63<<10 {
