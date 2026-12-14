@@ -313,7 +313,7 @@ export function SampleTable({
     <section className="min-w-0">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 break-words">
-          <h2 className="m-0 text-xl font-medium tracking-tight tnum">{summary ?? recordSummary(rows, identity)}</h2>
+          <h2 className="m-0 text-xl font-medium tracking-tight tnum">{summary ?? recordSummary(rows, identity).text}</h2>
           {description && <p className="mb-0 mt-1 text-sm text-ink-muted">{description}</p>}
           {issueCount > 0 && <p className="mb-0 mt-1 text-xs text-status-failed">{issueCount} flagged {issueCount === 1 ? 'cell' : 'cells'}</p>}
         </div>

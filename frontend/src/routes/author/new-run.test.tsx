@@ -271,6 +271,60 @@ describe('workflow-driven draft', () => {
     expect(button('Replace records')).toBeEnabled();
   });
 
+  it('previews content changes across reordered columns and records without pairing repeated samples', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Import TSV' }));
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const header = 'mode\tsample_id\tscore\tlane_id\n';
+    pasteTable(header + 'basic\t1\t\tL3\nextended\t001\t0\tL2\nbasic\t001\t\tL1');
+    expect(dialog.getByRole('status')).toHaveTextContent('0 added · 0 removed · 0 edited · 3 unchanged');
+    expect(dialog.queryByRole('listitem')).toBeNull();
+
+    pasteTable(header + 'basic\t1\t0\tL3\nextended\t001\t0\tL2\nbasic\tS4\t\tL4');
+    const preview = dialog.getByRole('status');
+    expect(preview).toHaveTextContent('1 added · 1 removed · 1 edited · 1 unchanged');
+    expect(preview).toHaveTextContent('Edited · Record 3 → TSV line 2 · score');
+    expect(preview).toHaveTextContent('Added · TSV line 4');
+    expect(preview).toHaveTextContent('Removed · Record 1');
+    expect(preview).toHaveTextContent('Workflow settings stay the same');
+
+    pasteTable(header + 'basic\t1\t\tL3\nextended\t001\t0\tL2\nbasic\t001\t\tL4');
+    expect(preview).toHaveTextContent('1 added · 1 removed · 0 edited · 2 unchanged');
+    expect(preview).toHaveTextContent('Without a unique sample ID');
+    await user.click(dialog.getByRole('radio', { name: 'Append' }));
+    expect(preview).toHaveTextContent('Keep 3 records · Add 3 new records');
+    expect(dialog.queryByRole('listitem')).toBeNull();
+    await user.click(button('Cancel'));
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  it('counts identical rows once per occurrence without guessing an ID or exposing cell contents', async () => {
+    const user = userEvent.setup();
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema, sample_schema: { ...schema.sample_schema, items: {
+        type: 'object', additionalProperties: false, required: ['batch', 'note'],
+        properties: { batch: { type: 'string' }, note: { type: 'string' } },
+      } },
+    });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, sample_rows: [
+      { row_id: 'first', cells: { batch: 'A', note: 'same' } },
+      { row_id: 'second', cells: { batch: 'A', note: 'same' } },
+      { row_id: 'third', cells: { batch: 'B', note: '/private/file' } },
+    ] });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Import TSV' }));
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    pasteTable('batch\tnote\nB\tprivate-handle\nA\tsame' + '\nC\tother'.repeat(5));
+    const preview = within(screen.getByRole('dialog')).getByRole('status');
+    expect(preview).toHaveTextContent('6 added · 2 removed · 0 edited · 1 unchanged');
+    expect(preview).toHaveTextContent('Added · TSV lines 2, 4, 5…');
+    expect(preview).toHaveTextContent('Removed · Records 2, 3');
+    expect(preview).not.toHaveTextContent(/private|third/);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
   it('replaces a full table in one draft edit, preserving settings and dropping old input associations', async () => {
     const user = userEvent.setup();
     api.getWorkflowSchema.mockResolvedValue({ ...schema, limits: { ...schema.limits, max_sample_rows: 3 } });
@@ -292,7 +346,8 @@ describe('workflow-driven draft', () => {
     expect(button('Append records')).toBeDisabled();
     expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('No records were added');
     await user.click(screen.getByRole('radio', { name: 'Replace all' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Replace 3 records · Add 1 new record');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Replace 3 records with 1 record');
+    expect(screen.getByRole('dialog')).toHaveTextContent('1 added · 3 removed · 0 edited · 0 unchanged');
     expect(screen.getByRole('dialog')).toHaveTextContent('Existing file pairings will be cleared');
     expect(screen.getByText('Pairing confirmed · yesterday')).toBeVisible();
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
@@ -321,6 +376,7 @@ describe('workflow-driven draft', () => {
     const dialog = within(screen.getByRole('dialog'));
     for (const [text, error] of [
       ['sample_id\nS4', 'missing a required'],
+      ['/local/file\nS4', 'not declared'],
       [tsv.replace('basic', 'unknown'), 'mode'],
       [tsv.replace('basic', 'extended'), 'score'],
       ['sample_id\tlane_id\tmode\tscore\nS4\tL4\tbasic\t2.5', 'integer'],
@@ -330,6 +386,8 @@ describe('workflow-driven draft', () => {
     ]) {
       pasteTable(text);
       expect(dialog.getByRole('alert')).toHaveTextContent(error);
+      expect(dialog.getByRole('alert')).not.toHaveTextContent('/local/file');
+      expect(dialog.queryByRole('status')).toBeNull();
       expect(button('Replace records')).toBeDisabled();
     }
     pasteTable(tsv);
@@ -377,8 +435,11 @@ describe('workflow-driven draft', () => {
     expect(button('Replace records')).toBeDisabled();
     await act(async () => finish({ ...draft, revision: 3, sample_rows: [rows[0]] }));
     expect(screen.getByRole('alert')).toHaveTextContent('draft changed');
+    expect(screen.queryByLabelText('Change examples')).toBeNull();
     await user.click(button('Review again'));
     expect(screen.getByRole('dialog')).toHaveTextContent('Keep 1 record · Add 1 new record');
+    await user.click(screen.getByRole('radio', { name: 'Replace all' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('1 added · 1 removed · 0 edited · 0 unchanged');
     api.getIntakeDraft.mockResolvedValueOnce({ ...draft, workflow_id: 'two', pack_id: 'two', draft_id: 'd2' });
     await act(() => router.navigate('/workflows/two/new-run'));
     await screen.findByRole('button', { name: 'Locate in d2' });

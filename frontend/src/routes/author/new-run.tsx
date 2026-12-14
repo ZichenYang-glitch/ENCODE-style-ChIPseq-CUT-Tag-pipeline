@@ -112,7 +112,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
 
   const identity = sampleIdentity(columns);
   const invalidIdentity = identity && issues.some((item) => item.severity === 'error' && item.path?.endsWith(`].${identity}`));
-  const summary = recordSummary(state.rows, invalidIdentity ? null : identity, projected?.intake.rows);
+  const { text: summary, samples } = recordSummary(state.rows, invalidIdentity ? null : identity, projected?.intake.rows);
   const maxRows = Math.min(schema.limits.max_sample_rows, schema.sampleSchema.maxItems ?? Infinity);
   const hasConfig = Boolean(Object.keys(schema.configSchema.properties ?? {}).length || Object.keys(state.config).length ||
     readParameterCatalog(schema.configSchema));
@@ -258,7 +258,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           }
         />
         {importOpen && (
-          <ImportRecords key={draft.contract_sha256} schema={schema} state={state} bindings={draft.intake.bindings} maxRows={maxRows}
+          <ImportRecords key={draft.contract_sha256} schema={schema} state={state} samples={samples} bindings={draft.intake.bindings} maxRows={maxRows}
             appendIssue={saveState === 'error' && review && !review.ok ? review.message : undefined}
             disabled={importPaused} onClose={() => setImportOpen(false)}
             onImport={(rows, replace) => {

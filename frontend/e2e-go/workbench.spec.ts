@@ -120,7 +120,9 @@ test('author can append, cancel and replace the whole draft without submitting i
   await open.click();
   await replace.check();
   await table.fill(text);
-  await expect(dialog.getByRole('status')).toContainText('Replace 3 records · Add 2 new records');
+  await expect(dialog.getByRole('status')).toContainText('Replace 3 records with 2 records');
+  await expect(dialog.getByRole('status')).toContainText('1 added · 2 removed · 1 edited · 0 unchanged');
+  await expect(dialog.getByRole('status')).toContainText('Edited · Record 1 → TSV line 2 · fragments');
   await expectNoPageOverflow(page);
   await table.press('Escape');
   await expect(dialog).toBeHidden();
@@ -151,7 +153,8 @@ test('a replacement fits a full draft but cannot overwrite a newer tab', { tag: 
   await other.getByLabel('Table with header').fill('sample\tfragments\nNew\t5');
   await expect(other.getByRole('button', { name: 'Append records' })).toBeDisabled();
   await other.getByRole('radio', { name: 'Replace all' }).check();
-  await expect(other.getByRole('dialog')).toContainText('Replace 2000 records · Add 1 new record');
+  await expect(other.getByRole('dialog')).toContainText('Replace 2000 records with 1 record');
+  await expect(other.getByRole('dialog')).toContainText('1 added · 2000 removed · 0 edited · 0 unchanged');
 
   await page.getByLabel('Sample S0 fragments').fill('42');
   await expect(page.getByText(`Draft saved · revision ${revision + 1}`)).toBeVisible();
@@ -198,7 +201,7 @@ test('a manual edit cannot enable replacement during a pending Agent insert', { 
   await button('Review again').click();
   await expect(page.getByRole('radio', { name: 'Append' })).toBeChecked();
   await page.getByRole('radio', { name: 'Replace all' }).check();
-  await expect(page.getByRole('dialog', { name: 'Import TSV' })).toContainText('Replace 3 records · Add 1 new record');
+  await expect(page.getByRole('dialog', { name: 'Import TSV' })).toContainText('Replace 3 records with 1 record');
   await button('Replace records').click();
   await expect(page.getByText(`Draft saved · revision ${revision + 3}`)).toBeVisible();
   const saved = await (await page.request.get(url)).json();

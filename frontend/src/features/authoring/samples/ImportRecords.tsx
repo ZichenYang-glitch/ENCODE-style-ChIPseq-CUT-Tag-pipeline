@@ -6,11 +6,17 @@ import type { DraftSampleRow } from '../../../contracts/types';
 import { parseSampleTsv, type SampleTsvResult } from '../../../domain/samples/sampleTsv';
 import { recordImportIssue } from '../model/draftFeedback';
 import type { IntakeState } from '../model/intakeReducer';
-import { displayColumns } from './recordSummary';
+import { compareRecords, displayColumns } from './recordSummary';
 
-export function ImportRecords({ schema, state, bindings, maxRows, disabled, appendIssue, onClose, onImport }: {
+function examples(items: number[] | string[], label?: string) {
+  const prefix = label ? `${label}${items.length === 1 ? '' : 's'} ` : '';
+  return prefix + items.slice(0, 3).join(', ') + (items.length > 3 ? '…' : '');
+}
+
+export function ImportRecords({ schema, state, samples, bindings, maxRows, disabled, appendIssue, onClose, onImport }: {
   schema: WorkbenchSchema;
   state: IntakeState;
+  samples: ReadonlyMap<string, number> | null;
   bindings: unknown;
   maxRows: number;
   disabled: boolean;
@@ -30,7 +36,8 @@ export function ImportRecords({ schema, state, bindings, maxRows, disabled, appe
     if (!result || stale) return;
     if (!result.ok) {
       const { row, column, message } = result.issue;
-      return [row && `Line ${row}`, column, message].filter(Boolean).join(' · ');
+      const field = schema.sampleColumns.find(item => item.key === column);
+      return [row && `Line ${row}`, field?.key, message].filter(Boolean).join(' · ');
     }
     if (!replace && appendIssue) return appendIssue;
     if (result.rows.length > maxRows) return `This draft accepts up to ${maxRows} records.`;
@@ -39,6 +46,9 @@ export function ImportRecords({ schema, state, bindings, maxRows, disabled, appe
     }
     return recordImportIssue(schema, state, result.rows, replace, bindings);
   }, [result, stale, count, maxRows, replace, schema, state, bindings, appendIssue]);
+  const diff = useMemo(() => {
+    if (replace && result?.ok && !stale && !issue) return compareRecords(schema.sampleColumns, state.rows, result.rows, samples);
+  }, [replace, result, stale, issue, schema, state.rows, samples]);
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -79,10 +89,33 @@ export function ImportRecords({ schema, state, bindings, maxRows, disabled, appe
         {issue && <p id="tsv-issue" role="alert" className="notice notice-error mt-2">{issue}</p>}
         {result?.ok && !stale && !issue && (
           <div role="status" className="mt-2 rounded-lg bg-surface-inset p-3 text-sm">
-            <strong className="font-medium">
-              {count > 0 && `${replace ? 'Replace' : 'Keep'} ${count} ${count === 1 ? 'record' : 'records'} · `}
-              Add {result.rows.length} new {result.rows.length === 1 ? 'record' : 'records'}
-            </strong>
+            {diff ? (
+              <>
+                <strong className="font-medium">
+                  Replace {count} {count === 1 ? 'record' : 'records'} with {result.rows.length} {result.rows.length === 1 ? 'record' : 'records'}
+                </strong>
+                <p className="mb-0 mt-1 tnum">
+                  {diff.added.length} added · {diff.removed.length} removed · {diff.edits.length} edited · {diff.unchanged} unchanged
+                </p>
+                {diff.edits.length + diff.added.length + diff.removed.length > 0 && (
+                  <ul aria-label="Change examples" className="my-2 list-none space-y-1 p-0 text-xs [overflow-wrap:anywhere]">
+                    {diff.edits.slice(0, 2).map(({ record, line, fields }) => (
+                      <li key={record}>Edited · Record {record} → TSV line {line} · {examples(fields)}</li>
+                    ))}
+                    {diff.added.length > 0 && <li>Added · {examples(diff.added, 'TSV line')}</li>}
+                    {diff.removed.length > 0 && <li>Removed · {examples(diff.removed, 'Record')}</li>}
+                  </ul>
+                )}
+                {diff.hasAmbiguousIds && <p className="my-1 text-xs text-ink-muted">
+                  Without a unique sample ID, a changed record counts as one removal and one addition.
+                </p>}
+              </>
+            ) : (
+              <strong className="font-medium">
+                {count > 0 && `Keep ${count} ${count === 1 ? 'record' : 'records'} · `}
+                Add {result.rows.length} new {result.rows.length === 1 ? 'record' : 'records'}
+              </strong>
+            )}
             <p className="mb-0 mt-1 text-xs text-ink-muted">
               Workflow settings stay the same.{replace && hasPairs && ' Existing file pairings will be cleared.'}
             </p>
