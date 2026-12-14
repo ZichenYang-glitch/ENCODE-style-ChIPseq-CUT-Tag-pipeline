@@ -3,8 +3,8 @@ import type { IntakeDraftWorkbenchV1, Issue } from '../../../api/generated/model
 import type { RawValidationError } from '../../../contracts/cspSafeValidator';
 import { buildDraftReview, type DraftReviewResult, type InvalidInput } from '../../../contracts/draft';
 import { isPlainObject } from '../../../contracts/jsonSafety';
-import { parameterDetails, readParameterCatalog } from '../../../contracts/parameterCatalog';
-import { createDefaultObject, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
+import { readParameterCatalog } from '../../../contracts/parameterCatalog';
+import { createDefaultObject, parameterDetails, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
 import { buildPatchReview, validateIntakePatch, type PatchValidation } from './intakePatch';

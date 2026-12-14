@@ -2,8 +2,8 @@ import { deepEquals, type ObjectFieldTemplateProps, type RJSFSchema } from '@rjs
 import { createContext, useContext } from 'react';
 import { DraftInputContext } from '../../../components/rjsf';
 import { isPlainObject } from '../../../contracts/jsonSafety';
-import { parameterDetails, readParameterCatalog, type Parameter } from '../../../contracts/parameterCatalog';
-import { rjsfValidator } from '../../../contracts/schemaContract';
+import { readParameterCatalog, type Parameter } from '../../../contracts/parameterCatalog';
+import { parameterDetails, rjsfValidator } from '../../../contracts/schemaContract';
 
 const reasons = {
   fixed: 'Fixed by this Pack',

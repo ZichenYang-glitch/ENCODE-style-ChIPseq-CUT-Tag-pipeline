@@ -1,4 +1,4 @@
-import { getDefaultFormState, type RJSFSchema, type ValidatorType } from '@rjsf/utils';
+import { getDefaultFormState, retrieveSchema, type RJSFSchema, type ValidatorType } from '@rjsf/utils';
 import { createCspSafeValidator } from './cspSafeValidator';
 import { isJsonObject, isPlainObject } from './jsonSafety';
 import { isSampleCellSafe, isSampleColumnNameSafe } from '../domain/samples/sampleValidation';
@@ -185,4 +185,16 @@ export function createDefaultObject(schema: RJSFSchema): JsonObject {
   if (defaults === undefined) return {};
   if (!isJsonObject(defaults)) throw new Error('Schema defaults must produce one JSON object.');
   return defaults;
+}
+
+// Pack overrides wrap the upstream field in allOf. Resolve its metadata the
+// same way as the form, but validate values against the original constraints.
+export function parameterDetails(schema: RJSFSchema, name: string) {
+  const field = Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name) && schema.properties?.[name];
+  if (!isPlainObject(field)) return;
+  const details = field.allOf || field.$ref ? retrieveSchema(rjsfValidator, field, schema) : field;
+  if (details.default !== undefined && !rjsfValidator.isValid(field, details.default, schema)) {
+    return { ...details, default: undefined };
+  }
+  return details;
 }
