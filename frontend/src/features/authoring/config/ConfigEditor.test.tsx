@@ -126,6 +126,25 @@ describe('upstream parameter catalog', () => {
     expect(change).not.toHaveBeenCalled();
   });
 
+  it('shows an excluded upstream default only among the unavailable choices', () => {
+    const choices = ['compact', 'full', 'legacy'];
+    const restricted: RJSFSchema = {
+      type: 'object',
+      properties: { style: { allOf: [
+        { type: 'string', enum: choices, default: 'legacy' }, { enum: ['compact', 'full'] },
+      ] } },
+      'x-helixweave-parameters': [{ group: 'Output', name: 'style', status: 'editable', choices }],
+    };
+    const change = vi.fn();
+    render(<ConfigEditor schema={restricted} value={{}} onChange={change} />);
+    const style = screen.getByLabelText('style');
+    expect(style.closest('li')).toHaveTextContent(/Excluded by this Pack.*legacy/);
+    expect(style.closest('li')).not.toHaveTextContent('Default');
+    expect(style).toHaveValue('');
+    expect(screen.queryByRole('option', { name: 'legacy' })).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+  });
+
   it('reveals a hidden issue through search and a collapsed group', async () => {
     const user = userEvent.setup();
     const props = { schema, value: { count: 5, advanced: false }, onChange: vi.fn() };

@@ -30,5 +30,9 @@ export function readParameterCatalog(schema: RJSFSchema): Parameter[] | null {
 export function parameterDetails(schema: RJSFSchema, name: string) {
   const field = Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name) && schema.properties?.[name];
   if (!isPlainObject(field)) return;
-  return field.allOf || field.$ref ? retrieveSchema(rjsfValidator, field, schema) : field;
+  const details = field.allOf || field.$ref ? retrieveSchema(rjsfValidator, field, schema) : field;
+  if (details.default !== undefined && !rjsfValidator.isValid(field, details.default, schema)) {
+    return { ...details, default: undefined };
+  }
+  return details;
 }
