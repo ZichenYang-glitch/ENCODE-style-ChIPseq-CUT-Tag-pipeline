@@ -43,3 +43,59 @@ test('Find a revision on the next page within the selected workflow', { tag: '@p
   await expect(button('Copy revision rev-001')).toBeVisible();
   expect(requests).toHaveLength(3);
 });
+
+test.describe('External draft proposals', () => {
+  test.use({ tokenScopes: 'read,draft' });
+
+  test('Review the actual commands and save once without the sidecar', { tag: '@agent-dock' }, async ({ page, site }) => {
+    const workflow = site.origin + '/workflows/second-count';
+    const url = site.origin + '/api/v1/workflows/second-count/intake-draft';
+    const read = async () => (await page.request.get(url)).json();
+    const before = await read();
+    const row = { row_id: 'new', cells: { sample: 'New', fragments: '7', reference_id: 'rev-101' } };
+    // Same bearer request as propose_intake_draft, independent of browser cookies.
+    const response = await fetch(url, {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer ' + site.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        schema_version: 'intake-patch-v1', proposal_id: 'replace-batch', agent_id: 'external',
+        draft_id: before.draft_id, base_revision: before.revision, contract_sha256: before.contract_sha256,
+        commands: [{ type: 'add_rows', rows: [row] }],
+      }),
+    });
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result.requires_human_approval).toBe(true);
+    expect(result.preview.sample_rows).toEqual([row]);
+    await page.goto(workflow + '/new-run');
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const preview = async (input: unknown) => {
+      await button('Import proposal').click();
+      await page.getByLabel('Proposal JSON').fill(JSON.stringify(input));
+      await button('Preview changes').click();
+    };
+    const dialog = page.getByRole('dialog');
+    await preview({ ...result, requires_human_approval: false });
+    await expect(dialog.getByRole('alert')).toContainText('human approval');
+    await button('Cancel').click();
+    await preview({ ...result, preview: { sample_rows: ['forged'] } });
+    await expect(dialog).toContainText('rev-101');
+    await expect(dialog).not.toContainText('forged');
+    await button('Reject all').click();
+    await preview({ ...result.proposal, draft_id: 'wrong-draft' });
+    await expect(button('Apply all to draft')).toBeDisabled();
+    await button('Reject all').click();
+    await preview(result);
+    expect(await read()).toEqual(before);
+    await button('Apply all to draft').click();
+    await expect(dialog).toHaveCount(0);
+    const after = await read();
+    expect(after.sample_rows).toEqual([row]);
+    expect(after.revision).toBe(before.revision + 1);
+    await preview(result.proposal);
+    await expect(dialog.getByRole('alert')).toContainText('STALE_OR_INVALID_PATCH');
+    await expect(button('Apply all to draft')).toBeDisabled();
+    expect(await read()).toEqual(after);
+    expect(site.calls).toHaveLength(0);
+  });
+});

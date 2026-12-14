@@ -113,9 +113,10 @@ export interface Site {
   proposal: ReturnType<typeof suggestionSlot>['proposal'];
 }
 
-export const test = base.extend<{ site: Site; packSet: PackSet }>({
+export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 'read' | 'read,draft' }>({
   packSet: ['default', { option: true }],
-  site: async ({ packSet }, use) => {
+  tokenScopes: ['read', { option: true }],
+  site: async ({ packSet, tokenScopes }, use) => {
     const signals = packSet === 'signals';
     const pair = packSet === 'pair' || packSet === 'references';
     if (!process.env.HELIXWEAVE_BINARY) throw new Error('Set HELIXWEAVE_BINARY to the Go executable with the embedded workbench');
@@ -168,7 +169,7 @@ export const test = base.extend<{ site: Site; packSet: PackSet }>({
       const operator = ['--config', config, '--username', 'scientist', '--json'];
       execFileSync(binary, ['auth', 'bootstrap', ...operator], { input: password });
       const { token } = JSON.parse(execFileSync(binary,
-        ['auth', 'token', '--scopes', 'read', ...operator], { encoding: 'utf8' }));
+        ['auth', 'token', '--scopes', tokenScopes, ...operator], { encoding: 'utf8' }));
       // Keep the port until the fixture has finished creating its account.
       await new Promise<void>(resolve => reservation.close(() => resolve()));
       const child = spawn(binary, ['serve', '--config', config], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });

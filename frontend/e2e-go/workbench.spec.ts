@@ -531,3 +531,39 @@ test('AgentDock checks identifiers and every intermediate value before preview',
   expect(writes).toBe(0);
   expect((await (await page.request.get(url)).json()).revision).toBe(revision);
 });
+
+test.describe('Per-record reference selection', () => {
+  test.use({ packSet: 'references' });
+
+  test('Choose a second-page revision for one row and edit it manually', { tag: '@packs' }, async ({ page, site }) => {
+    const second = { ...site, workflow: 'second-count' };
+    const samples = rows.slice(0, 2).map(row => ({ ...row, cells: { ...row.cells, reference_id: 'rev-001' } }));
+    const read = async () => (await page.request.get(draftURL(second))).json();
+    const requests: string[] = [];
+    page.on('request', req => {
+      if (req.url().includes('/reference-profiles')) requests.push(req.url());
+    });
+    const revision = await openDraft(page, second, samples);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const ref = page.getByRole('textbox', { name: /S002.*reference/i });
+    await ref.click();
+    expect(requests).toHaveLength(0);
+    await button('Choose reference').click();
+    const picker = page.getByRole('region', { name: 'Reference for record 2' });
+    await expect(picker.getByText('rev-001', { exact: true })).toBeVisible();
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+    expect((await read()).revision).toBe(revision);
+    await ref.press('Alt+ArrowDown');
+    await picker.getByRole('searchbox').fill('rev-101');
+    await picker.getByRole('button', { name: 'Load more' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectNoPageOverflow(page);
+    await button('Use revision rev-101').click();
+    await expect(picker).toHaveCount(0);
+    await expect(ref).toHaveValue('rev-101');
+    await expect.poll(async () => (await read()).revision).toBe(revision + 1);
+    expect((await read()).sample_rows).toEqual([samples[0], { ...samples[1], cells: { ...samples[1].cells, reference_id: 'rev-101' } }]);
+    await ref.fill('rev-001');
+    await expect.poll(async () => (await read()).sample_rows).toEqual(samples);
+  });
+});
