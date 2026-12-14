@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { FileJson } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useAgentContext } from '../../app/agent-context';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '../../components/ui/dialog';
@@ -8,18 +9,60 @@ import type { JsonObject } from '../../contracts/types';
 import { parseJsonObject } from '../../contracts/yamlDraft';
 import { DraftPatchCard } from './DraftPatchCard';
 
+const maxBytes = PLATFORM_AUTHORING_LIMITS.max_request_bytes;
+
 export default function ImportProposal({ close }: { close: () => void }) {
   const { grant } = useAgentContext();
   const [source, setSource] = useState('');
   const [issue, setIssue] = useState('');
   const [input, setInput] = useState<JsonObject | null>(null);
+  const [fileState, setFileState] = useState<'idle' | 'reading' | 'loaded'>('idle');
+  const pending = useRef<FileReader | null>(null);
+
+  function cancelRead() {
+    const reader = pending.current;
+    // abort() also fires loadend. Invalidate the reader before cancelling it.
+    pending.current = null;
+    reader?.abort();
+  }
+
+  useEffect(() => cancelRead, []);
+
+  function readFile(file: File) {
+    cancelRead();
+    if (file.size > maxBytes) {
+      setFileState('idle');
+      return setIssue('File exceeds 2 MiB. Choose a smaller file or paste just the proposal object.');
+    }
+    setIssue('');
+    setFileState('reading');
+    const reader = new FileReader();
+    pending.current = reader;
+    reader.onloadend = () => {
+      if (pending.current !== reader) return;
+      pending.current = null;
+      setFileState('idle');
+      if (reader.result === null || typeof reader.result === 'string') {
+        return setIssue('Could not read the file. Choose another file or paste the JSON.');
+      }
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(reader.result);
+        if (!text.trim()) return setIssue('The file is empty. Choose another file or paste the JSON.');
+        setSource(text);
+        setFileState('loaded');
+      } catch {
+        setIssue('The file is not valid UTF-8. Choose a UTF-8 file or paste the JSON.');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
 
   function preview() {
-    if (new TextEncoder().encode(source).byteLength > PLATFORM_AUTHORING_LIMITS.max_request_bytes) {
+    if (new TextEncoder().encode(source).byteLength > maxBytes) {
       return setIssue('Paste just the proposal object. The full result exceeds 2 MiB.');
     }
     const result = parseJsonObject(source);
-    if (!result) return setIssue('Paste one JSON object with unique keys and numbers that retain their precision.');
+    if (!result) return setIssue('Use one JSON object with unique keys and numbers that retain their precision.');
     // Only the commands enter the existing draft review. Never render a supplied preview.
     const patch = 'proposal' in result && result.requires_human_approval === true ? result.proposal : result;
     if (!isPlainObject(patch) || patch.schema_version !== 'intake-patch-v1') {
@@ -43,16 +86,39 @@ export default function ImportProposal({ close }: { close: () => void }) {
           </div>
         ) : (
           <>
-            <label className="flex min-h-0 flex-col gap-1 text-sm font-medium">
+            <label className="flex min-h-0 min-w-0 flex-col gap-1 text-sm font-medium">
               Proposal JSON
               <textarea spellCheck={false} rows={8} value={source}
                 className="min-h-20 resize-y rounded-lg border border-border-hairline bg-surface-inset p-3 font-mono text-xs font-normal"
-                onChange={event => { setSource(event.target.value); setIssue(''); }} />
+                onChange={event => {
+                  cancelRead();
+                  setFileState('idle');
+                  setSource(event.target.value);
+                  setIssue('');
+                }} />
             </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild size="sm"
+                className="cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus-ring">
+                <label>
+                  <FileJson size={15} aria-hidden /> Choose proposal file
+                  <input type="file" className="sr-only" accept=".json,application/json" onChange={event => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) readFile(file);
+                  }} />
+                </label>
+              </Button>
+              <span role="status" className="text-xs text-ink-muted">
+                {fileState === 'reading' ? 'Reading file…' : fileState === 'loaded' ? 'File loaded' : 'Local only · 2 MiB max'}
+              </span>
+            </div>
             {issue && <p className="notice notice-error" role="alert">{issue}</p>}
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button onClick={close}>Cancel</Button>
-              <Button variant="primary" disabled={!source.trim()} onClick={preview}>Preview changes</Button>
+              <Button variant="primary" disabled={fileState === 'reading' || !!issue || !source.trim()} onClick={preview}>
+                Preview changes
+              </Button>
             </div>
           </>
         )}

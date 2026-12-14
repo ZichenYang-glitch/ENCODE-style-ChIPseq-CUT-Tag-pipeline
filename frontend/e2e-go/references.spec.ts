@@ -85,7 +85,21 @@ test.describe('External draft proposals', () => {
     await preview({ ...result.proposal, draft_id: 'wrong-draft' });
     await expect(button('Apply all to draft')).toBeDisabled();
     await button('Reject all').click();
-    await preview(result);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button('Import proposal').click();
+    const writes: string[] = [];
+    page.on('request', req => {
+      if (['POST', 'PUT', 'PATCH'].includes(req.method())) writes.push(req.url());
+    });
+    const json = JSON.stringify(result);
+    await page.getByLabel('Choose proposal file', { exact: true }).setInputFiles({
+      name: 'proposal.json', mimeType: 'application/json', buffer: Buffer.from(json),
+    });
+    await expect(page.getByLabel('Proposal JSON')).toHaveValue(json);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await button('Preview changes').click();
+    await expect(dialog).toContainText('rev-101');
+    expect(writes).toEqual([]);
     expect(await read()).toEqual(before);
     await button('Apply all to draft').click();
     await expect(dialog).toHaveCount(0);
