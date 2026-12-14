@@ -194,11 +194,14 @@ Use Codex `gpt-6.3-astra` at `max` for Tibo, durandal, and HW-Design, and
 `xhigh` for HW-Bio. Keep the refactor lean and exclude Grok. Verify the actual
 model across aliases and runtimes.
 
-Only Tibo may occasionally assign **gimi** (`gemini-4-neon-xhigh`) a single
-Go refactor design question for one brief review. Return quota or verification
-failures to Tibo without retrying. Gemini is excluded from all other work,
-including implementation, acceptance, automation, PR checks, subagents, and
-fallbacks.
+Give each deliverable one Codex owner and pair them with a different model
+when useful. **gimi** (Gemini `gemini-4-neon-xhigh`) can contribute to frontend
+and backend design, implementation, testing, and review. The Gemini
+architecture reviewer checks both for duplicate work and machine-specific
+assumptions. Record ownership and handoffs in the Multica issue. Use separate
+worktrees for concurrent changes and name one writer per file. Subagents can
+verify a focused concern inside the assignment. Tibo resolves design tradeoffs
+and coordinates independent acceptance.
 
 Route other HelixWeave work to `helixweave team`. Tibo leads design, delegation,
 and final technical review. GPT on Codex handles routine implementation.
