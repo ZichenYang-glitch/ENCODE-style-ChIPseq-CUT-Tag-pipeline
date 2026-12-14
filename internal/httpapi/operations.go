@@ -37,7 +37,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		}
 	}
 	if selected != "" && selected != wf.ID() && op != "createRun" {
-		return s.readOnlyView(selected, op)
+		return s.readOnlyView(r, op)
 	}
 	switch op {
 	case "logout":

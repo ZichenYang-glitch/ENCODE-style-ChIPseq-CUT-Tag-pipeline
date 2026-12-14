@@ -21,7 +21,7 @@ func TestManualAndAgentParameterDraft(t *testing.T) {
 		"label":{"type":"string"},"copies":{"type":"integer"},"unit":{"const":"fragments"}}}`)
 	wf := lockInputPack(t, dir)
 	ctx, bin := t.Context(), buildService(t)
-	s := startService(t, ctx, bin, dir, 0)
+	s := startService(t, ctx, bin, dir, 0, func(d *deployment) { d.ReadOnlyPacks = []localPack{extraPack(t)} })
 	defer s.stop()
 	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 	cmd := exec.CommandContext(ctx, bin, "mcp", "--mode", "draft")
@@ -36,9 +36,9 @@ func TestManualAndAgentParameterDraft(t *testing.T) {
 			t.Fatal("draft mode exposed run submission")
 		}
 	}
-	tool := func(name string, body record) record {
+	tool := func(id, name string, body record) record {
 		t.Helper()
-		args := record{"workflow_id": wf.ID()}
+		args := record{"workflow_id": id}
 		if body != nil {
 			args["body"] = body
 		}
@@ -51,8 +51,13 @@ func TestManualAndAgentParameterDraft(t *testing.T) {
 		requireOK(t, json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &out))
 		return out
 	}
-	if !pack.EqualJSON(tool("get_pack_contract", nil)["getWorkflowSchema"], s.request("GET", countAPI+"schema", nil, true, 200)) {
+	if !pack.EqualJSON(tool(wf.ID(), "get_pack_contract", nil)["getWorkflowSchema"], s.request("GET", countAPI+"schema", nil, true, 200)) {
 		t.Fatal("MCP and browser received different contracts")
+	}
+	extra := tool("extra-count", "get_pack_contract", nil)
+	if !pack.EqualJSON(extra["getWorkflowSchema"], s.request("GET", "workflows/extra-count/schema", nil, true, 200)) ||
+		len(extra["listCompatibleReferenceProfiles"].(record)["profiles"].([]any)) != 0 {
+		t.Fatal("read-only Pack must advertise its own schema with no bound references")
 	}
 	const path = countAPI + "intake-draft"
 	get := func() record { return s.request("GET", path, nil, true, 200) }
@@ -68,8 +73,8 @@ func TestManualAndAgentParameterDraft(t *testing.T) {
 	base := put(manual, record{"label": "manual"})
 	propose := func(id string) record {
 		t.Helper()
-		d := tool("get_intake_draft", nil)
-		res := tool("propose_intake_draft", record{
+		d := tool(wf.ID(), "get_intake_draft", nil)
+		res := tool(wf.ID(), "propose_intake_draft", record{
 			"schema_version": "intake-patch-v1", "agent_id": "test", "proposal_id": id,
 			"draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"],
 			"commands": []record{

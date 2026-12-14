@@ -81,13 +81,14 @@ func TestPackCatalogConcurrentReads(t *testing.T) {
 	}
 	h, err := httpapi.New(c)
 	requireOK(t, err)
-	for _, path := range []string{"", "extra-count", "extra-count/schema", "unknown"} {
+	for _, path := range []string{"", "extra-count", "extra-count/schema", "extra-count/reference-profiles", "unknown"} {
 		get(t, h, path, "bad", 401)
 		get(t, h, path, draft, 403)
 	}
-	for _, path := range []string{"unknown", "unknown/schema", "EXTRA-COUNT", "extra-count/intake-draft", "extra-count/reference-profiles"} {
+	for _, path := range []string{"unknown", "unknown/schema", "EXTRA-COUNT", "extra-count/intake-draft", "unknown/reference-profiles"} {
 		get(t, h, path, read, 404)
 	}
+	get(t, h, "extra-count/reference-profiles?limit=0", read, 422)
 	// Registration has frozen the public views, including the parameter catalog.
 	writeFixture(t, extra.PackDir, "workbench.schema.json", "{}")
 	for i, tc := range []struct{ id, name, version, dir string }{

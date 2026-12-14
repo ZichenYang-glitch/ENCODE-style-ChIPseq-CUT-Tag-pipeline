@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
@@ -63,13 +64,19 @@ func (c *Config) readOnlyPack(id string) *catalogEntry {
 	return nil
 }
 
-func (c *Config) readOnlyView(id, op string) (object, error) {
-	if entry := c.readOnlyPack(id); entry != nil {
+func (c *Config) readOnlyView(r *http.Request, op string) (object, error) {
+	if entry := c.readOnlyPack(r.PathValue("workflow_id")); entry != nil {
 		switch op {
 		case "getWorkflow":
 			return object{"workflow": entry.item, "environment": entry.environment}, nil
 		case "getWorkflowSchema":
 			return entry.schema, nil
+		case "listCompatibleReferenceProfiles":
+			// Catalog entries have no site bindings, even if the active Pack has references.
+			if _, _, err := pageArgs(r); err != nil {
+				return nil, err
+			}
+			return object{"profiles": []object{}, "complete": true, "next_cursor": nil}, nil
 		}
 	}
 	return nil, fs.ErrNotExist
