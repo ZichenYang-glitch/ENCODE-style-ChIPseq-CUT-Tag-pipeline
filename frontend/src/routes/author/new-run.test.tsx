@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/fetcher';
 import { AgentProvider, useAgentContext } from '../../app/agent-context';
 import { ThemeProvider } from '../../app/theme';
 import { PLATFORM_AUTHORING_LIMITS, SUPPORTED_SCHEMA_DIALECT } from '../../contracts/schemaContract';
@@ -14,6 +15,8 @@ const api = vi.hoisted(() => ({
   validateWorkflow: vi.fn(), createRun: vi.fn(),
 }));
 vi.mock('../../api/generated/workflows/workflows', () => api);
+const scans = vi.hoisted(() => ({ listIntakeScanRoots: vi.fn(), createIntakeScan: vi.fn() }));
+vi.mock('../../api/generated/intake/intake', () => scans);
 
 const rows = [
   { row_id: 'r1', cells: { sample_id: '001', lane_id: 'L1', mode: 'basic' } },
@@ -77,7 +80,94 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
+describe('pairing confirmation on a saved draft', () => {
+  async function submitFirstProposal() {
+    const user = userEvent.setup();
+    api.getIntakeDraft.mockResolvedValue({ ...draft, intake: { bindings: [{ id: 'file-1' }] } });
+    scans.listIntakeScanRoots.mockResolvedValue({ roots: [{ root_id: 'input', display_name: 'Inputs' }] });
+    for (const id of ['first', 'second']) {
+      scans.createIntakeScan.mockResolvedValueOnce({
+        scan_id: id, files: [], pairing_proposal: {
+          scan_id: id, draft_id: draft.draft_id, base_revision: 2, contract_sha256: draft.contract_sha256,
+          proposal_id: id, proposal_digest: (id === 'first' ? 'b' : 'c').repeat(64), issues: [],
+          entries: [{ operation: 'replace', row_id: 'r2', cells: { ...rows[1].cells, score: '37' } }],
+        },
+      });
+    }
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Scan files & confirm pairs' }));
+    await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }));
+    await user.click(button('Scan & Propose Pairs'));
+    await user.click(await screen.findByRole('button', { name: 'Apply Confirmed Pairs' }));
+    return user;
+  }
+
+  it('discards a rejected proposal and rescans at the saved revision without a blank retry', async () => {
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(422, 'INVALID_REQUEST', 'Rejected'))
+      .mockResolvedValueOnce({ ...draft, revision: 3 });
+    const user = await submitFirstProposal();
+    expect(await screen.findByText(/Pairing could not be confirmed/)).toBeVisible();
+    expect(screen.getByText('Draft saved · revision 2')).toBeVisible();
+    expect(screen.queryByText('Retry save')).toBeNull();
+    expect(screen.queryByText('Check pairs')).toBeNull();
+    expect(screen.queryByText('Apply Confirmed Pairs')).toBeNull();
+    expect(button('Scan & Propose Pairs')).toBeEnabled();
+    await user.click(button('Scan & Propose Pairs'));
+    const confirm = await screen.findByRole('button', { name: 'Apply Confirmed Pairs' });
+    expect(scans.createIntakeScan.mock.calls.map(([body]) => body.base_revision)).toEqual([2, 2]);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    await user.click(confirm);
+    await screen.findByText('Draft saved · revision 3');
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(api.putIntakeDraft.mock.calls[1][1]).toMatchObject({
+      base_revision: 2, sample_rows: rows,
+      commands: [{ type: 'apply_pairing', pairing_proposal_id: 'second', proposal_digest: 'c'.repeat(64) }],
+    });
+  });
+
+  it('keeps a manual edit made during a rejected confirmation and retries only that edit', async () => {
+    let reject!: (error: Error) => void;
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+      .mockResolvedValueOnce({ ...draft, config: { threads: 37 }, revision: 3 });
+    const user = await submitFirstProposal();
+    await user.click(button('Workflow settings'));
+    const threads = await screen.findByRole('spinbutton');
+    fireEvent.input(threads, { target: { value: '37' } });
+    await act(async () => reject(new ApiError(422, 'INVALID_REQUEST', 'Rejected')));
+    expect(threads).toHaveValue(37);
+    expect(button('Scan & Propose Pairs')).toBeDisabled();
+    await user.click(button('Retry save'));
+    await screen.findByText('Draft saved · revision 3');
+    expect(api.putIntakeDraft.mock.calls[1][1]).toMatchObject({ base_revision: 2, config: { threads: 37 } });
+    expect(api.putIntakeDraft.mock.calls[1][1]).not.toHaveProperty('commands');
+  });
+
+  it('keeps pairing frozen on a revision conflict', async () => {
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'Stale revision'));
+    await submitFirstProposal();
+    expect(await screen.findByText('Draft conflict · revision 2')).toBeVisible();
+    expect(button('Scan & Propose Pairs')).toBeDisabled();
+    expect(button('Apply Confirmed Pairs')).toBeDisabled();
+    expect(button('Load server draft')).toBeEnabled();
+    expect(screen.queryByText('Retry save')).toBeNull();
+  });
+});
+
 describe('workflow-driven draft', () => {
+  it('keeps an ordinary 422 save failure retryable', async () => {
+    const user = userEvent.setup();
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(422, 'INVALID_REQUEST', 'Rejected'))
+      .mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    mount();
+    fireEvent.change(await screen.findByLabelText('Sample 1 score'), { target: { value: '37' } });
+    await screen.findByText('Draft error · revision 2', {}, { timeout: 2000 });
+    await user.click(button('Retry save'));
+    await screen.findByText('Draft saved · revision 3');
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(api.putIntakeDraft.mock.calls[1]).toEqual(api.putIntakeDraft.mock.calls[0]);
+    expect(screen.getByLabelText('Sample 1 score')).toHaveValue('37');
+  });
+
   it('retries a failed revision check without saving or replacing local edits until explicit reload', async () => {
     const user = userEvent.setup();
     mount();

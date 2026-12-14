@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, ScanSearch } from 'lucide-react';
+import { ApiError } from '../../../api/fetcher';
 import { createIntakeScan, listIntakeScanRoots } from '../../../api/generated/intake/intake';
 import type { IntakeScanResponse, PairingProposal } from '../../../api/generated/models';
 import { Button } from '../../../components/ui/button';
@@ -166,7 +167,13 @@ export function PairingReconciliation({
                     ))}
                   </ul>
                 )}
-                <Button variant="primary" disabled={blocking || frozen} onClick={() => { setApplyError(false); void onApply(proposal).catch(() => setApplyError(true)); }}>
+                <Button variant="primary" disabled={blocking || frozen} onClick={() => {
+                  setApplyError(false);
+                  void onApply(proposal).catch((error) => {
+                    if (error instanceof ApiError && error.status === 422) clear();
+                    setApplyError(true);
+                  });
+                }}>
                   <Check aria-hidden="true" size={14} /> Apply Confirmed Pairs
                 </Button>
                 {blocking && (

@@ -337,7 +337,11 @@ export function useIntakeWorkbench(workflowId: string) {
     } catch (error) {
       if (active.current) {
         if (error instanceof ApiError && error.status === 409) setSaveStateSynced('conflict');
-        else {
+        else if (error instanceof ApiError && error.status === 422 && stateVersion.current === requestVersion &&
+            'sample_rows' in body && body.commands?.length === 1 && body.commands[0].type === 'apply_pairing') {
+          // Pairing starts from a saved draft. Only the proposal was rejected.
+          setSaveStateSynced('saved');
+        } else {
           setSaveStateSynced('error');
           setIssues(requestIssues(error, 'Could not save this draft.'));
         }
