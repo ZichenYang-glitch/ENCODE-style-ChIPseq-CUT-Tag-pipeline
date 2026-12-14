@@ -170,16 +170,19 @@ func (s *schemas) resolve(node object, loc string) (object, string, error) {
 	}
 	return m, u.String(), nil
 }
+
+const schemaMaxDepth = 40
+
 func (s *schemas) budget(depth int) error {
 	s.expanded++
-	if depth > 40 || s.expanded > 16000 {
+	if depth > schemaMaxDepth || s.expanded > 16000 {
 		return errors.New("cyclic or excessive schema projection")
 	}
 	return nil
 }
 
 type fields struct {
-	groups   []object
+	groups   []parameterGroup
 	props    object
 	required []string
 }
@@ -205,7 +208,7 @@ func (s *schemas) fields(node object, loc string, depth int, selected map[string
 		return f, errors.New("expected object schema")
 	}
 	if len(asObject(node["properties"])) > 0 {
-		f.groups = append(f.groups, node)
+		f.groups = append(f.groups, parameterGroup{node, loc})
 	}
 	for k, v := range asObject(node["properties"]) {
 		if !selected[k] {
@@ -554,7 +557,7 @@ func (a *AST) compileInputs(r *resources) error {
 	if e != nil {
 		return e
 	}
-	a.catalog, e = json.Marshal(f.catalog(cfg, d.Schema.Locked))
+	a.catalog, e = json.Marshal(f.catalog(&s, cfg, d.Schema.Locked))
 	return e
 }
 

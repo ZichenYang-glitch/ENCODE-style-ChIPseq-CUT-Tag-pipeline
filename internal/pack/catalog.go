@@ -4,14 +4,22 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 )
 
 // ParameterCatalog describes upstream choices without changing the signed
 // projection. Only the projection determines which fields a caller may submit.
 func (a *AST) ParameterCatalog() json.RawMessage { return bytes.Clone(a.catalog) }
+
+type parameterGroup struct {
+	node object
+	loc  string
+}
+
+// Permit one slash between letters, as in the upstream "Input/output options".
+var privateGroup = regexp.MustCompile(`[\p{Cc}\\]|(?:^|[^\pL])/|/(?:[^\pL]|$)|/.*/`)
 
 type parameter struct {
 	Name    string   `json:"name"`
@@ -21,18 +29,16 @@ type parameter struct {
 	Choices []string `json:"choices,omitempty"`
 }
 
-func (f fields) catalog(editable, locked object) []parameter {
+func (f fields) catalog(s *schemas, editable, locked object) []parameter {
 	items := []parameter{}
 	seen := map[string]bool{}
 	for _, group := range f.groups {
-		title, _ := group["title"].(string)
+		title, _ := group.node["title"].(string)
 		title = strings.TrimSpace(title)
-		// Keep upstream labels such as "Input/output options", never paths.
-		if title == "" || strings.Contains(title, "\\") || strings.IndexFunc(title, unicode.IsControl) >= 0 ||
-			strings.HasPrefix(title, "/") || strings.Contains(title, " /") || strings.Count(title, "/") > 1 {
+		if title == "" || privateGroup.MatchString(title) {
 			title = "Parameters"
 		}
-		props := asObject(group["properties"])
+		props := asObject(group.node["properties"])
 		for _, name := range slices.Sorted(maps.Keys(props)) {
 			if seen[name] || !parameterName.MatchString(name) {
 				continue
@@ -52,8 +58,14 @@ func (f fields) catalog(editable, locked object) []parameter {
 				// The only other selected fields are reference slots and flags.
 				item.Status = "reference"
 			}
-			if selected := asObject(f.props[name]); raw["$ref"] != nil && selected != nil {
-				raw = selected
+			// The writable projection intentionally drops upstream annotations.
+			loc := group.loc
+			for depth := 0; raw["$ref"] != nil && depth < schemaMaxDepth; depth++ {
+				next, base, err := s.resolve(raw, loc)
+				if err != nil {
+					break
+				}
+				raw, loc = next, base
 			}
 			item.Hidden, _ = raw["hidden"].(bool)
 			// Never copy defaults, file values or arbitrary strings from a
