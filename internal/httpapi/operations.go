@@ -78,7 +78,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		if selected != wf.ID() {
 			return nil, run.ErrStale
 		}
-		rec, e := s.Store.CreateRun(ctx, p, run.CreateRequest{SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: selected, Contract: s.contract})
+		rec, e := s.Store.CreateRun(ctx, p, run.CreateRequest{PackLock: wf.LockDigest(), SnapshotID: str(m["snapshot_id"]), Digest: str(m["snapshot_sha256"]), Key: str(m["create_key"]), Workflow: selected, Contract: s.contract})
 		if e != nil {
 			return nil, e
 		}
@@ -233,7 +233,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		_, idGiven := m["draft_id"]
 		_, revGiven := m["base_revision"]
 		_, contractGiven := m["contract_sha256"]
-		if len(s.readOnly) != 0 || idGiven || revGiven || contractGiven {
+		if d.RequiresPackConfirmation || len(s.readOnly) != 0 || idGiven || revGiven || contractGiven {
 			if !idGiven || !revGiven || !contractGiven {
 				return nil, invalid
 			}

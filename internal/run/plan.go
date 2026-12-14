@@ -19,6 +19,7 @@ import (
 type Plan = runner.Plan
 
 type snapshotInputs struct {
+	PackLock   string                      `json:"pack_lock_sha256"`
 	Version    int                         `json:"schema_version"`
 	Admission  string                      `json:"admission_sha256"`
 	Bindings   map[string]pack.ScanBinding `json:"bindings"`
@@ -114,7 +115,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	var lock struct {
 		Contract string `json:"contract_sha256"`
 	}
-	if json.Unmarshal(lockBytes, &lock) != nil || lock.Contract != snap.Contract || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &envelope) != nil {
+	if json.Unmarshal(lockBytes, &lock) != nil || lock.Contract != snap.Contract || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &envelope) != nil || envelope.PackLock != ast.LockDigest() {
 		return out, ErrStale
 	}
 	if e = s.Preflight(ctx, p, id, rev, "validating"); e != nil {
@@ -155,7 +156,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 		}
 		out.Inputs[member] = b
 	}
-	out.PackLock = pack.Digest(lockBytes)
+	out.PackLock = ast.LockDigest()
 	out.Digest = snap.Digest
 	out.References = envelope.References
 	out.Samples, e = ast.PlanDocument(call.Inputs, out.References, result.Object["members"])

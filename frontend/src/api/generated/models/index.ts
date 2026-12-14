@@ -19,6 +19,7 @@ export * from './bundleConsumer.ts';
 export * from './bundleHandoffViewV1.ts';
 export * from './bytesResponse.ts';
 export * from './cancelRunBody.ts';
+export * from './confirmDraftPackV1.ts';
 export * from './createIntakeScanRequestV1.ts';
 export * from './cursorParameter.ts';
 export * from './downloadRunArtifactParams.ts';

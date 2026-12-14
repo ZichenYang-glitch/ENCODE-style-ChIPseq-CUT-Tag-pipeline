@@ -137,7 +137,12 @@ func TestWorkbenchTransport(t *testing.T) {
 		}
 	}
 	code, d := call("GET", base+"intake-draft", nil, token.Value, false, "", "")
-	if code != 200 {
+	if code != 200 || d["requires_pack_confirmation"] != true {
+		t.Fatal("legacy draft must remain readable until confirmed", code, d)
+	}
+	confirm := map[string]any{"draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"], "confirm_pack_lock_sha256": wf.LockDigest()}
+	code, d = call("PUT", base+"intake-draft", confirm, "", true, cred.CSRF, origin)
+	if code != 200 || d["requires_pack_confirmation"] == true {
 		t.Fatal(code, d)
 	}
 	validated := map[string]any{"mode": "issue_snapshot", "draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"], "config": map[string]any{}, "options": map[string]any{}, "samples": []any{map[string]any{"sample": "A", "fragments": 7}, map[string]any{"sample": "B", "fragments": 4}}}
@@ -194,7 +199,7 @@ func TestWorkbenchTransport(t *testing.T) {
 	}
 	stored, e := f.db.GetDraft(t.Context(), f.p, wf.ID(), lifecycle.Draft)
 	requireOK(t, e)
-	forged := lifecycle.SnapshotRequest{DraftID: stored.SnapshotID, DraftDigest: stored.Digest, DraftInput: lifecycle.DraftInput{Workflow: wf.ID(), Contract: stored.Contract, Revision: stored.Revision, Payload: []byte(`{"config":{},"options":{},"samples":[{"sample":"B","fragments":4}]}`)}}
+	forged := lifecycle.SnapshotRequest{DraftID: stored.SnapshotID, DraftDigest: stored.Digest, DraftInput: lifecycle.DraftInput{PackLock: wf.LockDigest(), Workflow: wf.ID(), Contract: stored.Contract, Revision: stored.Revision, Payload: []byte(`{"config":{},"options":{},"samples":[{"sample":"B","fragments":4}]}`)}}
 	if _, e := f.db.IssueSnapshot(t.Context(), f.p, forged, []byte("[]"), time.Now().Add(time.Minute)); !errors.Is(e, lifecycle.ErrStale) {
 		t.Fatal("store signed unrelated samples", e)
 	}
@@ -207,7 +212,7 @@ func TestWorkbenchTransport(t *testing.T) {
 	if code != 200 || out["snapshot_sha256"] == nil {
 		t.Fatal(code, out)
 	}
-	if _, e := f.db.CreateRun(t.Context(), f.p, lifecycle.CreateRequest{Key: "after-edit", Workflow: d["workflow_id"].(string), Contract: d["contract_sha256"].(string), SnapshotID: signed["snapshot_id"].(string), Digest: signed["snapshot_sha256"].(string)}); !errors.Is(e, lifecycle.ErrStale) {
+	if _, e := f.db.CreateRun(t.Context(), f.p, lifecycle.CreateRequest{PackLock: wf.LockDigest(), Key: "after-edit", Workflow: d["workflow_id"].(string), Contract: d["contract_sha256"].(string), SnapshotID: signed["snapshot_id"].(string), Digest: signed["snapshot_sha256"].(string)}); !errors.Is(e, lifecycle.ErrStale) {
 		t.Fatal("stale snapshot", e)
 	}
 	grant, e := json.Marshal(map[string]any{"draft_id": d2["draft_id"], "revision": d2["revision"], "contract_sha256": d2["contract_sha256"]})

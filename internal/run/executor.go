@@ -145,7 +145,7 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 		}
 	}
 	site, e := x.siteDigest()
-	if err == nil && (e != nil || site != plan.SiteSHA || plan.PackLock != pack.Digest(x.Workflow.Lock())) {
+	if err == nil && (e != nil || site != plan.SiteSHA || plan.PackLock != x.Workflow.LockDigest()) {
 		err = ErrStale
 	}
 	return

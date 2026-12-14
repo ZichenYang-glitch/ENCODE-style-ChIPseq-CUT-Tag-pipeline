@@ -310,7 +310,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	docs := map[string]pack.FileDigest{}
 	docs["result-contract.json"] = add("result-contract.json", resultContract)
 	lockBytes := v.Pack.Lock()
-	lockSHA := pack.Digest(lockBytes)
+	lockSHA := v.Pack.LockDigest()
 	var traced bundle.TraceLock
 	if r.Attempt.Intent.Engine == "nextflow" || v.Pack.Tables() {
 		if r.Attempt.Intent.Engine == "custom" {

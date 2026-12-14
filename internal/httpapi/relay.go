@@ -64,7 +64,7 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request, p auth.Principal,
 			if e != nil {
 				return e
 			}
-			if str(resource["draft_id"]) != d.ID || revision(resource["revision"]) != d.Revision || str(resource["contract_sha256"]) != d.Contract {
+			if d.RequiresPackConfirmation || str(resource["draft_id"]) != d.ID || revision(resource["revision"]) != d.Revision || str(resource["contract_sha256"]) != d.Contract {
 				return auth.ErrForbidden
 			}
 		default:

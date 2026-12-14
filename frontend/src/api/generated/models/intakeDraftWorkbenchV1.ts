@@ -9,6 +9,9 @@ import type { JsonObject } from './jsonObject.ts';
 import type { PairingConfirmation } from './pairingConfirmation.ts';
 
 export interface IntakeDraftWorkbenchV1 {
+  requires_pack_confirmation?: boolean;
+  pack_version?: string;
+  pack_lock_sha256?: string;
   schema_version: 'intake-draft-workbench-v1';
   draft_id: string;
   workflow_id: string;

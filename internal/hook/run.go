@@ -225,7 +225,7 @@ func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 			payload["proofs"], payload["plan"] = c.Proofs, c.Plan
 		}
 	}
-	req, e := json.Marshal(map[string]any{"schema_version": "helixweave-hook-v1", "verb": c.Verb, "limits": limits, "payload": payload, "pack": map[string]string{"id": a.ID(), "version": a.Version(), "digest": "sha256:" + pack.Digest(a.Lock())}})
+	req, e := json.Marshal(map[string]any{"schema_version": "helixweave-hook-v1", "verb": c.Verb, "limits": limits, "payload": payload, "pack": map[string]string{"id": a.ID(), "version": a.Version(), "digest": "sha256:" + a.LockDigest()}})
 	if e != nil || len(req) > 16<<20 {
 		return res, errors.New("request exceeds budget")
 	}

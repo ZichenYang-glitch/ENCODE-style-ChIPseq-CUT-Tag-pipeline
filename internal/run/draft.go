@@ -11,10 +11,10 @@ import (
 var ErrInvalidDraft = errors.New("invalid draft input")
 
 type DraftInput struct {
-	Deadline           time.Time
-	Workflow, Contract string
-	Revision           int64
-	Payload            json.RawMessage
+	Deadline                     time.Time
+	Workflow, Contract, PackLock string
+	Revision                     int64
+	Payload                      json.RawMessage
 }
 
 type SnapshotRequest struct {
@@ -22,7 +22,7 @@ type SnapshotRequest struct {
 	DraftID, DraftDigest, Admission string
 }
 
-type CreateRequest struct{ Key, SnapshotID, Workflow, Contract, Digest string }
+type CreateRequest struct{ Key, SnapshotID, Workflow, Contract, Digest, PackLock string }
 
 type Snapshot struct {
 	SnapshotID, Workflow, Contract, Digest, Created string
@@ -45,6 +45,8 @@ type Inputs interface {
 	SnapshotForRun(context.Context, Principal, string) (Snapshot, error)
 }
 
-func DraftID(user, workflow string) string {
-	return "draft-" + pack.Digest([]byte(user+"\x00"+workflow))
+// DraftID scopes the first write to the version seen on opening the form.
+// Once saved, the stored ID survives explicit version changes.
+func DraftID(user, workflow, lock string) string {
+	return "draft-" + pack.Digest([]byte(user+"\x00"+workflow+"\x00"+lock))
 }

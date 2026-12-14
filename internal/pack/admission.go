@@ -207,7 +207,7 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 		return c, err
 	}
 	if a.Controlled() {
-		bound := object{"pack": Digest(a.lock), "sheet": Digest(c.Sheet), "references": Digest(c.References), "members": stamps}
+		bound := object{"pack": a.LockDigest(), "sheet": Digest(c.Sheet), "references": Digest(c.References), "members": stamps}
 		if len(s.Engine) > 0 {
 			bound["engine"] = s.Engine
 		}
@@ -237,7 +237,7 @@ func (f FixtureInput) RecordingDigest(a *AST, id string, files map[string][]byte
 	for name, raw := range files {
 		plan[name] = Digest(raw)
 	}
-	b, err := canonical(object{"case_id": id, "pack": Digest(a.lock), "inputs": f.Inputs,
+	b, err := canonical(object{"case_id": id, "pack": a.LockDigest(), "inputs": f.Inputs,
 		"references": f.References, "reads": f.reads, "plan": plan, "members": members})
 	return Digest(b), err
 }

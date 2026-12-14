@@ -115,6 +115,7 @@ type AST struct {
 	flagKeys                             map[string]bool
 	selection, tables, multiQC, delivery bool
 	formats                              map[string]fileFormat
+	lockDigest                           string
 	lock, projection, resultContract     []byte
 	catalog                              []byte
 	dictionary                           Dictionary
@@ -132,6 +133,7 @@ func (a *AST) Entrypoint() string {
 	return path.Join(a.decl.Upstream.GitRoot, a.decl.Engine.Entrypoint)
 }
 func (a *AST) ResultContract() []byte { return bytes.Clone(a.resultContract) }
+func (a *AST) LockDigest() string     { return a.lockDigest }
 func (a *AST) Lock() []byte           { return bytes.Clone(a.lock) }
 func (a *AST) Projection() []byte     { return bytes.Clone(a.projection) }
 func (a *AST) Hook(verb string) (Hook, []byte, bool) {
@@ -351,6 +353,7 @@ func compile(root *safefs.Root, files map[string]string) (*AST, error) {
 		return nil, e
 	}
 	a.lock, e = canonical(object{"result_contract_sha256": Digest(a.resultContract), "generator": "helixweave-pack-v1", "id": d.ID, "version": d.Version, "contract_sha256": Digest(a.projection), "files": r.hashes})
+	a.lockDigest = Digest(a.lock)
 	return a, e
 }
 func Timeout(verb string) int {

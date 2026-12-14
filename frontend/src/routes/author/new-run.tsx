@@ -16,6 +16,7 @@ import { Button } from '../../components/ui/button';
 import { DraftInputContext } from '../../components/rjsf';
 import { IssueLink } from '../../components/scientific/IssueLink';
 import { useAgentContext } from '../../app/agent-context';
+import { DraftPackConfirmation } from './DraftPackConfirmation';
 import { DraftNavigationGuard } from './DraftNavigationGuard';
 
 const ConfigEditor = lazy(() => import('../../features/authoring/config/ConfigEditor').then(({ ConfigEditor }) => ({ default: ConfigEditor })));
@@ -61,8 +62,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       previewPatch: (input) => reviewAgentPatch(input, draft, state, schema),
       applyPatch: workbench.applyAgentPatch, focusCell,
     });
+    return () => setGrant(null);
   }, [schema, draft, state, workbench.ready, pendingChanges, workbench.applyAgentPatch, setGrant, focusCell]);
-  useLayoutEffect(() => () => setGrant(null), [setGrant]);
 
   useLayoutEffect(() => {
     if (!settingFocus?.path.startsWith('options') || !optionsRef.current) return;
@@ -108,6 +109,11 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   }
   if (workbench.loadError || !schema || !draft) {
     return <p role="alert" className="notice notice-error">{workbench.loadError ?? 'Workflow inputs unavailable.'}</p>;
+  }
+
+  if (draft.requires_pack_confirmation) {
+    return <DraftPackConfirmation draft={draft} saveState={saveState} confirm={workbench.confirmPack}
+      reload={workbench.loadServerDraft} error={workbench.issues[0]?.message} />;
   }
 
   const identity = sampleIdentity(columns);

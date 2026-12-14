@@ -81,13 +81,13 @@ func setupControl(t *testing.T) *controlFixture {
 		Contract string `json:"contract_sha256"`
 	}
 	requireOK(t, json.Unmarshal(ast.Lock(), &lock))
-	draft := sqlite.DraftInput{Workflow: ast.ID(), Contract: lock.Contract, Payload: json.RawMessage(`{"config":{},"options":{},"samples":[{"sample":"A","fragments":7},{"sample":"B","fragments":4}]}`)}
+	draft := sqlite.DraftInput{PackLock: ast.LockDigest(), Workflow: ast.ID(), Contract: lock.Contract, Payload: json.RawMessage(`{"config":{},"options":{},"samples":[{"sample":"A","fragments":7},{"sample":"B","fragments":4}]}`)}
 	saved, e := db.SaveDraft(ctx, p, draft)
 	requireOK(t, e)
 	draft.Revision = saved.Revision
 	snap, e := db.IssueSnapshot(ctx, p, lifecycle.SnapshotRequest{DraftInput: draft, DraftID: saved.SnapshotID, DraftDigest: saved.Digest}, json.RawMessage("[]"), now.Add(time.Hour))
 	requireOK(t, e)
-	r, e := db.CreateRun(ctx, p, lifecycle.CreateRequest{Key: "create", SnapshotID: snap.SnapshotID, Workflow: draft.Workflow, Contract: snap.Contract, Digest: snap.Digest})
+	r, e := db.CreateRun(ctx, p, lifecycle.CreateRequest{PackLock: ast.LockDigest(), Key: "create", SnapshotID: snap.SnapshotID, Workflow: draft.Workflow, Contract: snap.Contract, Digest: snap.Digest})
 	requireOK(t, e)
 	entry, e := filepath.Abs("../../packs/sample-count/upstream/count.py")
 	requireOK(t, e)

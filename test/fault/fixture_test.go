@@ -192,13 +192,13 @@ func (f *fixture) planCount(t *testing.T, count int) {
 	t.Helper()
 	ctx := t.Context()
 	payload := fmt.Sprintf(`{"config":{},"options":{},"samples":[{"sample":"A","fragments":%d}]}`, count)
-	input := run.DraftInput{Workflow: f.ast.ID(), Contract: pack.Digest(f.ast.Projection()), Payload: json.RawMessage(payload)}
+	input := run.DraftInput{PackLock: f.ast.LockDigest(), Workflow: f.ast.ID(), Contract: pack.Digest(f.ast.Projection()), Payload: json.RawMessage(payload)}
 	saved, err := f.db.SaveDraft(ctx, f.user, input)
 	must(t, err)
 	input.Revision = saved.Revision
 	snap, err := f.db.IssueSnapshot(ctx, f.user, run.SnapshotRequest{DraftInput: input, DraftID: saved.SnapshotID, DraftDigest: saved.Digest}, json.RawMessage("[]"), time.Now().Add(time.Hour))
 	must(t, err)
-	rec, err := f.db.CreateRun(ctx, f.user, run.CreateRequest{Key: "create", SnapshotID: snap.SnapshotID, Workflow: input.Workflow, Contract: snap.Contract, Digest: snap.Digest})
+	rec, err := f.db.CreateRun(ctx, f.user, run.CreateRequest{PackLock: f.ast.LockDigest(), Key: "create", SnapshotID: snap.SnapshotID, Workflow: input.Workflow, Contract: snap.Contract, Digest: snap.Digest})
 	must(t, err)
 	if f.ast.FileOutputs() {
 		must(t, f.worker.Preflight(ctx, f.user, rec.RunID, rec.Revision))

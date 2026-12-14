@@ -71,7 +71,7 @@ func (s *Store) SaveDraft(ctx context.Context, p run.Principal, v DraftInput) (o
 		prior, e := q.ReadDraft(ctx, args)
 		now := stamp(time.Now())
 		if errors.Is(e, sql.ErrNoRows) && v.Revision == 0 {
-			_, e = q.db.ExecContext(ctx, `INSERT INTO input_snapshots(snapshot_id,owner_id,workflow_id,revision,kind,canonical_payload,payload_sha256,pack_contract_sha256,reference_set_json,created_at,expires_at) VALUES(?,?,?,1,'draft',?,?,?,'[]',?,?)`, run.DraftID(p.User, v.Workflow), p.User, v.Workflow, string(raw), digest(raw), v.Contract, now, "9999-12-31T23:59:59.999999Z")
+			_, e = q.db.ExecContext(ctx, `INSERT INTO input_snapshots(snapshot_id,owner_id,workflow_id,revision,kind,canonical_payload,payload_sha256,pack_contract_sha256,reference_set_json,created_at,expires_at) VALUES(?,?,?,1,'draft',?,?,?,'[]',?,?)`, run.DraftID(p.User, v.Workflow, v.PackLock), p.User, v.Workflow, string(raw), digest(raw), v.Contract, now, "9999-12-31T23:59:59.999999Z")
 		} else if e == nil && prior.Revision == v.Revision && prior.PackContractSha256 == v.Contract {
 			_, e = q.db.ExecContext(ctx, `UPDATE input_snapshots SET canonical_payload=?,payload_sha256=?,revision=revision+1 WHERE snapshot_id=? AND revision=?`, string(raw), digest(raw), prior.SnapshotID, v.Revision)
 		} else if e == nil || errors.Is(e, sql.ErrNoRows) {
@@ -136,7 +136,7 @@ func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v run.Snapsh
 		if !bytes.Equal(projected, data) {
 			return run.ErrStale
 		}
-		envelope := map[string]any{"schema_version": 1, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "source_draft_sha256": d.PayloadSha256, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)}
+		envelope := map[string]any{"schema_version": 1, "pack_lock_sha256": v.PackLock, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "source_draft_sha256": d.PayloadSha256, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)}
 		if v.Admission != "" {
 			if !validDigest(v.Admission) || shape["sample_rows"] == nil {
 				return run.ErrStale
@@ -202,10 +202,11 @@ func (s *Store) CreateRun(ctx context.Context, p run.Principal, req run.CreateRe
 			return e
 		}
 		var binding struct {
+			PackLock    string          `json:"pack_lock_sha256"`
 			DraftDigest string          `json:"source_draft_sha256"`
 			Inputs      json.RawMessage `json:"inputs"`
 		}
-		if json.Unmarshal([]byte(in.CanonicalPayload), &binding) != nil {
+		if json.Unmarshal([]byte(in.CanonicalPayload), &binding) != nil || binding.PackLock != req.PackLock {
 			return run.ErrStale
 		}
 		if binding.DraftDigest == "" {

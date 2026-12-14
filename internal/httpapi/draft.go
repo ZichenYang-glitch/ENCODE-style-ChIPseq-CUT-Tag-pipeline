@@ -17,27 +17,35 @@ import (
 )
 
 type draft struct {
-	Updated     string              `json:"updated_at"`
-	YAML        string              `json:"yaml_text"`
-	ReferenceID *string             `json:"reference_profile_revision_id"`
-	Intake      *pack.IntakeDraftV1 `json:"intake"`
-	bindings    map[string]pack.ScanBinding
-	Pairing     object `json:"pairing_confirmation"`
-	digest      string
-	ID          string `json:"draft_id"`
-	Workflow    string `json:"workflow_id"`
-	Pack        string `json:"pack_id"`
-	Version     string `json:"schema_version"`
-	Revision    int64  `json:"revision"`
-	Contract    string `json:"contract_sha256"`
-	Config      object `json:"config"`
-	Options     object `json:"options"`
-	Rows        []row  `json:"sample_rows"`
+	PackLock                 string              `json:"pack_lock_sha256"`
+	PackVersion              string              `json:"pack_version"`
+	RequiresPackConfirmation bool                `json:"requires_pack_confirmation,omitempty"`
+	Updated                  string              `json:"updated_at"`
+	YAML                     string              `json:"yaml_text"`
+	ReferenceID              *string             `json:"reference_profile_revision_id"`
+	Intake                   *pack.IntakeDraftV1 `json:"intake"`
+	bindings                 map[string]pack.ScanBinding
+	Pairing                  object `json:"pairing_confirmation"`
+	digest                   string
+	ID                       string `json:"draft_id"`
+	Workflow                 string `json:"workflow_id"`
+	Pack                     string `json:"pack_id"`
+	Version                  string `json:"schema_version"`
+	Revision                 int64  `json:"revision"`
+	Contract                 string `json:"contract_sha256"`
+	Config                   object `json:"config"`
+	Options                  object `json:"options"`
+	Rows                     []row  `json:"sample_rows"`
 }
 type row = pack.WorkbenchRow
 
 func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft, error) {
-	d := draft{ID: run.DraftID(p.User, s.Workflow.ID()), Workflow: s.Workflow.ID(), Pack: s.Workflow.ID(), Version: "intake-draft-workbench-v1", Contract: s.contract, Config: object{}, Options: object{}, Rows: []row{}}
+	d := draft{
+		ID:       run.DraftID(p.User, s.Workflow.ID(), s.Workflow.LockDigest()),
+		PackLock: s.Workflow.LockDigest(), PackVersion: s.Workflow.Version(),
+		Workflow: s.Workflow.ID(), Pack: s.Workflow.ID(), Contract: s.contract,
+		Version: "intake-draft-workbench-v1", Config: object{}, Options: object{}, Rows: []row{},
+	}
 
 	v, e := s.Store.GetDraft(ctx, p, d.Pack, scope)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -56,6 +64,7 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 	if e != nil {
 		return d, invalid
 	}
+	d.RequiresPackConfirmation = str(m["pack_lock_sha256"]) != d.PackLock
 	d.Updated = str(m["updated_at"])
 	if d.Updated == "" {
 		d.Updated = v.Created
@@ -154,7 +163,13 @@ func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confir
 	}
 	return c, []object{}, nil
 }
+
+var packConfirmationRequired = problem{409, "PACK_CONFIRMATION_REQUIRED"}
+
 func (s *server) match(d draft, m object) error {
+	if d.RequiresPackConfirmation {
+		return packConfirmationRequired
+	}
 	return s.matchRevision(d, m, revision(m["base_revision"]))
 }
 func (s *server) matchRevision(d draft, m object, base int64) error {
@@ -211,7 +226,7 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 	if s.Reference != nil && (d.ReferenceID == nil || *d.ReferenceID != s.Reference.Version) || s.Reference == nil && d.ReferenceID != nil {
 		return nil, run.ErrStale
 	}
-	snap, e := s.Store.IssueSnapshot(ctx, p, run.SnapshotRequest{Admission: confirmed.Digest, DraftID: d.ID, DraftDigest: d.digest, DraftInput: run.DraftInput{Workflow: d.Pack, Contract: d.Contract, Revision: d.Revision, Payload: raw}}, confirmed.References, time.Now().Add(15*time.Minute))
+	snap, e := s.Store.IssueSnapshot(ctx, p, run.SnapshotRequest{Admission: confirmed.Digest, DraftID: d.ID, DraftDigest: d.digest, DraftInput: run.DraftInput{PackLock: d.PackLock, Workflow: d.Pack, Contract: d.Contract, Revision: d.Revision, Payload: raw}}, confirmed.References, time.Now().Add(15*time.Minute))
 	if e != nil {
 		return nil, e
 	}
@@ -339,7 +354,20 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	var deadline time.Time
 	patch := m["schema_version"] == "intake-patch-v1"
 	commands, present := m["commands"]
-	if patch {
+	if confirm, ok := m["confirm_pack_lock_sha256"]; ok {
+		if bearer {
+			return nil, problem{403, "PATCH_REQUIRED"}
+		}
+		if !exact(m, "draft_id", "base_revision", "contract_sha256", "confirm_pack_lock_sha256") {
+			return nil, invalid
+		}
+		if !d.RequiresPackConfirmation || confirm != d.PackLock {
+			return nil, run.ErrConflict
+		}
+		d.RequiresPackConfirmation = false
+	} else if d.RequiresPackConfirmation {
+		return nil, packConfirmationRequired
+	} else if patch {
 		if !exact(m, "schema_version", "proposal_id", "agent_id", "draft_id", "base_revision", "contract_sha256", "commands") || !identifier.MatchString(str(m["proposal_id"])) || !identifier.MatchString(str(m["agent_id"])) {
 			return nil, invalid
 		}
@@ -477,7 +505,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		return object{"proposal": m, "preview": d, "requires_human_approval": true}, nil
 	}
 	d.Updated = time.Now().UTC().Format(time.RFC3339Nano)
-	raw, e := json.Marshal(object{"updated_at": d.Updated, "yaml_text": d.YAML, "reference_profile_revision_id": d.ReferenceID, "config": d.Config, "options": d.Options, "sample_rows": d.Rows, "pairing_confirmation": d.Pairing, "bindings": d.bindings})
+	raw, e := json.Marshal(object{"pack_lock_sha256": d.PackLock, "updated_at": d.Updated, "yaml_text": d.YAML, "reference_profile_revision_id": d.ReferenceID, "config": d.Config, "options": d.Options, "sample_rows": d.Rows, "pairing_confirmation": d.Pairing, "bindings": d.bindings})
 	if e != nil {
 		return nil, e
 	}
@@ -488,7 +516,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 			}
 		}
 	}
-	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{Deadline: deadline, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
+	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{PackLock: d.PackLock, Deadline: deadline, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
 	if errors.Is(e, run.ErrInvalidDraft) {
 		return nil, invalid
 	}
