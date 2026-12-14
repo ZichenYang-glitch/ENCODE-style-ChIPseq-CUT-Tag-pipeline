@@ -356,9 +356,12 @@ func reject(w http.ResponseWriter, e error) {
 	}
 	issues := []object{{"code": p.code, "message": p.code, "severity": "error"}}
 	if missing {
-		issues = append(issues, object{"code": run.ErrPackUnavailable.Error(), "message": "Ask the site administrator to restore the original workflow version, then retry.", "severity": "error"})
+		issues = append(issues, packVersionIssue())
 	}
 	send(w, p.status, object{"ok": false, "code": p.code, "issues": issues})
+}
+func packVersionIssue() object {
+	return object{"code": run.ErrPackUnavailable.Error(), "message": "Ask the site administrator to restore the original workflow version, then retry.", "severity": "error"}
 }
 func principal(p auth.Principal) run.Principal {
 	return run.Principal{User: p.UserID, Session: p.SessionID, Scopes: uint8(p.Scopes)}

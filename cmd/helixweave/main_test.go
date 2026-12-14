@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -59,6 +63,57 @@ func TestCLI(t *testing.T) {
 	dir := t.TempDir()
 	if code = run([]string{"bundle", "verify", dir, "--json"}, &out); code == 0 || !json.Valid(out.Bytes()) || strings.Contains(out.String(), dir) {
 		t.Fatal(code, out.String())
+	}
+}
+
+func TestCLIPackVersionConflict(t *testing.T) {
+	const missing = `{"code":"SNAPSHOT_STALE","issues":[{"code":"PACK_VERSION_UNAVAILABLE","message":"private","path":"private"},{"code":"OTHER"}],"extra":"private"}`
+	for _, tc := range []struct {
+		name, state, action, response, code string
+		wantMissing                         bool
+	}{
+		{"preflight", "created", "preflight", missing, "SNAPSHOT_STALE", true},
+		{"planned", "planned", "start", missing, "SNAPSHOT_STALE", true},
+		{"direct", "", "start", missing, "SNAPSHOT_STALE", true},
+		{"no issues", "", "start", `{"code":"SNAPSHOT_STALE"}`, "SNAPSHOT_STALE", false},
+		{"malformed issues", "", "start", `{"code":"SNAPSHOT_STALE","issues":"PACK_VERSION_UNAVAILABLE"}`, "SNAPSHOT_STALE", false},
+		{"stale", "", "start", `{"code":"SNAPSHOT_STALE","issues":[{"code":"SNAPSHOT_STALE","message":"PACK_VERSION_UNAVAILABLE"}]}`, "SNAPSHOT_STALE", false},
+		{"revision", "", "start", `{"code":"REVISION_CONFLICT","issues":[{"code":"PACK_VERSION_UNAVAILABLE"}]}`, "REVISION_CONFLICT", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.Method+" "+r.URL.Path)
+				if tc.state != "" && len(requests) == 1 {
+					_ = json.NewEncoder(w).Encode(record{"run": record{"run_id": "r", "state": tc.state, "revision": 1}})
+					return
+				}
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, tc.response)
+			}))
+			t.Setenv("HELIXWEAVE_URL", server.URL)
+			t.Setenv("HELIXWEAVE_TOKEN", "hw_pat_v1_test")
+			args := []string{"run", "start", "r", "--json"}
+			want := []string{"POST /api/v1/runs/r/" + tc.action}
+			if tc.state != "" {
+				args = []string{"run", "submit", "sample-count", "--snapshot-id", "s", "--confirm-snapshot", "digest", "--json"}
+				want = append([]string{"POST /api/v1/workflows/sample-count/runs"}, want...)
+			}
+			var out bytes.Buffer
+			exit := run(args, &out)
+			server.Close()
+			if exit != 4 || !reflect.DeepEqual(requests, want) {
+				t.Fatalf("exit=%d requests=%v", exit, requests)
+			}
+			expected := record{"ok": false, "error": tc.code}
+			if tc.wantMissing {
+				expected["issues"] = []any{record{"code": "PACK_VERSION_UNAVAILABLE", "severity": "error", "message": "Ask the site administrator to restore the original workflow version, then retry."}}
+			}
+			var got record
+			if json.Unmarshal(out.Bytes(), &got) != nil || !reflect.DeepEqual(got, expected) {
+				t.Fatal(out.String())
+			}
+		})
 	}
 }
 

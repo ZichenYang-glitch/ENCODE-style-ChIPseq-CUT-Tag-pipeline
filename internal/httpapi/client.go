@@ -11,12 +11,19 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/run"
 )
 
 type Client struct {
 	origin, token string
 	transport     *http.Client
 }
+
+// Preserve the public error code and exit status for all callers.
+type missingPackVersion struct{ problem }
+
+func (e missingPackVersion) Unwrap() error { return e.problem }
 
 func NewClient(origin, token string) (*Client, error) {
 	u, e := url.Parse(origin)
@@ -91,7 +98,15 @@ func (c *Client) Call(ctx context.Context, id string, params map[string]string, 
 		if json.Unmarshal(raw, &errView) != nil || !identifier.MatchString(errView.Code) {
 			errView.Code = "REQUEST_REJECTED"
 		}
-		return nil, problem{res.StatusCode, errView.Code}
+		p := problem{res.StatusCode, errView.Code}
+		if (id == "triggerPreflight" || id == "startRun") && p.status == http.StatusConflict && p.code == run.ErrStale.Error() {
+			type issue struct{ Code string }
+			var details struct{ Issues []issue }
+			if json.Unmarshal(raw, &details) == nil && slices.Contains(details.Issues, issue{run.ErrPackUnavailable.Error()}) {
+				return nil, missingPackVersion{p}
+			}
+		}
+		return nil, p
 	}
 	if !json.Valid(raw) {
 		return nil, unavailable
