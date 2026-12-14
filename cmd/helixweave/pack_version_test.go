@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"net/http"
 	"os"
 	"reflect"
 	"strings"
@@ -99,5 +101,37 @@ func TestPackVersionBinding(t *testing.T) {
 	}
 	validate["base_revision"] = confirmed["revision"]
 	next := s.request("POST", countAPI+"runs", create("next"), false, 200)["run"].(record)
-	s.request("POST", "runs/"+next["run_id"].(string)+"/preflight", record{"expected_run_revision": next["revision"]}, false, 200)
+	id := next["run_id"].(string)
+	path = "runs/" + id
+	s.request("POST", path+"/preflight", record{"expected_run_revision": next["revision"]}, false, 200)
+	swap("3.0.0")
+	s.request("POST", path+"/start", initialTrace(), false, 409)
+	if db.count("SELECT count(*) FROM run_attempts") != 0 {
+		t.Fatal("a different pack launched the frozen plan")
+	}
+	swap("2.0.0")
+	s.request("POST", path+"/start", initialTrace(), false, 200)
+	generation := waitTrace(t, s, id, "succeeded")["current_generation_id"].(string)
+	// A historical download belongs to the generation even if the active
+	// version changes. Compare the content and its handoff on both sides.
+	inspect := func() record {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), "GET", s.origin+"/api/v1/"+path+"/artifacts/counts/download?generation_id="+generation, nil)
+		requireOK(t, err)
+		req.Header.Set("Authorization", "Bearer "+s.token)
+		res, err := http.DefaultClient.Do(req)
+		requireOK(t, err)
+		defer func() { _ = res.Body.Close() }()
+		bytes, err := io.ReadAll(res.Body)
+		requireOK(t, err)
+		if res.StatusCode != 200 || string(bytes) != "fragments\n8\n" {
+			t.Fatalf("historical download %d, %q", res.StatusCode, bytes)
+		}
+		return s.request("GET", path+"/generations/"+generation+"/handoff", nil, false, 200)
+	}
+	originalHandoff := inspect()
+	swap("3.0.0")
+	if !reflect.DeepEqual(originalHandoff, inspect()) || db.count("SELECT count(*) FROM run_attempts") != 1 {
+		t.Fatal("historical delivery changed with the active version")
+	}
 }
