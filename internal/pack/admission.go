@@ -25,6 +25,12 @@ type registration struct {
 	stamps  []memberStamp
 }
 
+// ReferenceCandidate is a declaration match, not an admitted revision.
+type ReferenceCandidate struct {
+	Name     string `json:"name"`
+	Revision string `json:"revision"`
+}
+
 // ReferenceRegistry shares verified member stamps during serial site startup.
 // The deployment owns the root and must keep its reference declarations immutable.
 type ReferenceRegistry struct {
@@ -36,14 +42,19 @@ type ReferenceRegistry struct {
 // NewReferenceRegistry checks the site's revision IDs. Register verifies the
 // selected files against each Pack's own contract.
 func NewReferenceRegistry(root *safefs.Root, single *Reference, refs []*Reference) (*ReferenceRegistry, error) {
+	if (single != nil || len(refs) > 0) && (root == nil || root.Role() != safefs.Reference) {
+		return nil, errClosure
+	}
+	return indexReferences(root, single, refs)
+}
+
+// Indexing the declarations is also possible before a volume is mounted.
+func indexReferences(root *safefs.Root, single *Reference, refs []*Reference) (*ReferenceRegistry, error) {
 	if single != nil {
 		if len(refs) > 0 {
 			return nil, errClosure
 		}
 		refs = []*Reference{single}
-	}
-	if len(refs) > 0 && (root == nil || root.Role() != safefs.Reference) {
-		return nil, errClosure
 	}
 	r := &ReferenceRegistry{root: root, refs: make(map[string]registration, len(refs))}
 	for _, ref := range refs {
@@ -54,6 +65,23 @@ func NewReferenceRegistry(root *safefs.Root, single *Reference, refs []*Referenc
 		r.refs[ref.Version] = registration{ref: ref, closure: ref.ClosureSHA256}
 	}
 	return r, nil
+}
+
+// ReferenceCandidates lists matching declarations without opening any files.
+// Only Register can verify the contents and grant access to a workflow.
+func (a *AST) ReferenceCandidates(single *Reference, refs []*Reference) ([]ReferenceCandidate, error) {
+	r, err := indexReferences(nil, single, refs)
+	if err != nil {
+		return nil, err
+	}
+	matches := []ReferenceCandidate{}
+	for _, id := range r.versions {
+		ref := r.refs[id].ref
+		if _, err := a.declaredSlots(ref); err == nil {
+			matches = append(matches, ReferenceCandidate{Name: ref.Name, Revision: id})
+		}
+	}
+	return matches, nil
 }
 
 // Registered lists each selected revision once, in deployment order.

@@ -22,9 +22,17 @@ helixweave pack import <dir> --config site.json --lock-sha256 <approved> --json
 - A failed import writes no candidate. Restore the listed files from the
   approved release at their original relative paths, including generated files
   such as `workbench.schema.json`. Retry with the same digest.
-- If the Pack needs a reference, review the reported contract and slots.
-  To check one registered site revision, add `--check-reference <revision>`
-  before `--json`. The read-only Pack still cannot mount references or run.
+- If the Pack needs a reference, the preview shows its contract, requested
+  slots and `reference_candidates` in site order. Each candidate has a `name`
+  and a `revision`. Two entries can have the same name. Use the revision ID.
+  Discovery compares declarations without reading the reference files, so a
+  candidate may still be missing files. An empty list means no declaration
+  matches. A registry warning means the revision IDs could not be resolved.
+- To check one candidate, repeat the preview with `--check-reference <revision>`
+  before `--json`. Confirm `ok` and the exact `checked_reference`. If that
+  revision fails, check the site registration and restore missing files before
+  retrying. The command does not substitute another revision. Importing the
+  read-only Pack never mounts a reference or enables execution.
 - Import cannot replace an active executable or change the lock for the same
   ID and version. Importing a registered recovery lock leaves it recovery-only,
   even if a newer version is active.

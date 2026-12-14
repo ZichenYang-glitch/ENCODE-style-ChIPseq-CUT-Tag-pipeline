@@ -52,6 +52,7 @@ func (a *AST) ReferenceRequirements() (string, []string) {
 }
 
 var errClosure = errors.New("reference closure mismatch")
+var errDeclaration = errors.New("reference declaration mismatch")
 
 type memberStamp struct {
 	value string // File identity and digest, as used in confirmation.
@@ -63,31 +64,53 @@ func (a *AST) BindReference(root *safefs.Root, ref *Reference) (map[string]strin
 	return slots, err
 }
 
-func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memberStamp) (map[string]string, []memberStamp, error) {
+func (a *AST) declaredSlots(ref *Reference) (map[string]ReferenceSlot, error) {
 	contract := a.decl.Reference
-	if contract == nil && ref == nil {
-		return nil, nil, nil
-	}
-	if contract == nil || ref == nil || root == nil || root.Role() != safefs.Reference || contract.Contract != ref.Contract || ref.Assembly == "" || !ident.MatchString(ref.Version) || !ident.MatchString(ref.Name) {
-		return nil, nil, errors.New("reference declaration mismatch")
-	}
-	members := ref.Members
-	b, e := canonical(members)
-	if e != nil || len(members) == 0 || Digest(b) != ref.ClosureSHA256 || registered != nil && len(registered) != len(members) {
-		return nil, nil, errClosure
+	if contract == nil || ref == nil || contract.Contract != ref.Contract || ref.Assembly == "" || !ident.MatchString(ref.Version) || !ident.MatchString(ref.Name) {
+		return nil, errDeclaration
 	}
 	specs := ref.Slots
 	if specs == nil {
 		// Legacy registries bind one regular file per slot in registry order.
 		specs = map[string]ReferenceSlot{}
-		for _, m := range members {
+		for _, m := range ref.Members {
 			specs[m.Slot] = ReferenceSlot{"file", m.Path}
 		}
-		if len(specs) != len(members) {
-			return nil, nil, errClosure
+		if len(specs) != len(ref.Members) {
+			return nil, errClosure
 		}
 	}
 	if len(specs) != len(contract.Bind) {
+		return nil, errClosure
+	}
+	for name, spec := range specs {
+		f := a.formats[name]
+		if !ReferencePath(spec.Path) || contract.Bind[name] == "" ||
+			(spec.Kind != "file" && spec.Kind != "directory" && spec.Kind != "prefix") ||
+			spelling(contract.Bind[name]) == "bowtie2index" && spec.Kind != "prefix" ||
+			f.kind == "file-path" && spec.Kind != "file" ||
+			f.kind == "directory-path" && spec.Kind != "directory" {
+			return nil, errClosure
+		}
+	}
+	return specs, nil
+}
+
+func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memberStamp) (map[string]string, []memberStamp, error) {
+	contract := a.decl.Reference
+	if contract == nil && ref == nil {
+		return nil, nil, nil
+	}
+	if root == nil || root.Role() != safefs.Reference {
+		return nil, nil, errDeclaration
+	}
+	specs, err := a.declaredSlots(ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	members := ref.Members
+	b, e := canonical(members)
+	if e != nil || len(members) == 0 || Digest(b) != ref.ClosureSHA256 || registered != nil && len(registered) != len(members) {
 		return nil, nil, errClosure
 	}
 	slots := map[string]string{}
@@ -118,8 +141,7 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memb
 		return nil, nil, errors.New("missing reference metadata")
 	}
 	for name, spec := range specs {
-		f := a.formats[name]
-		if !ReferencePath(spec.Path) || len(paths[name]) == 0 || spelling(contract.Bind[name]) == "bowtie2index" && spec.Kind != "prefix" || f.kind == "file-path" && spec.Kind != "file" || f.kind == "directory-path" && spec.Kind != "directory" {
+		if len(paths[name]) == 0 {
 			return nil, nil, errClosure
 		}
 		if err := spec.check(root, paths[name]); err != nil {
@@ -169,8 +191,6 @@ func (s ReferenceSlot) check(root *safefs.Root, declared []string) error {
 			}
 		}
 		pending[0] = path.Dir(s.Path)
-	} else if s.Kind != "directory" {
-		return errClosure
 	}
 	found := map[string]bool{}
 	for len(pending) > 0 {

@@ -62,7 +62,7 @@ func TestCatalogImport(t *testing.T) {
 		return catalogCLI(t, s.cfg, code, append([]string{"import", p.PackDir, "--lock-sha256", p.PackLockSHA256}, out...)...)
 	}
 	preview := stage(extra, "")
-	if preview.Written || preview.Action != "add" || preview.Apply != "reload" || preview.ID != "extra-count" {
+	if preview.Candidates != nil || preview.Written || preview.Action != "add" || preview.Apply != "reload" || preview.ID != "extra-count" {
 		t.Fatal(preview)
 	}
 	stage(extra, "OUTPUT_UNAVAILABLE", "--out", s.cfg)
@@ -108,6 +108,51 @@ func TestCatalogImport(t *testing.T) {
 	}
 	apply("")
 	catalogCLI(t, s.cfg, "PACK_NOT_FOUND", "disable", "extra-count")
+}
+
+func TestCatalogReferenceDiscovery(t *testing.T) {
+	s, d := referencePair(t)
+	p := d.ExecutionPacks[0]
+	d.ExecutionPacks = nil
+	root := s.volumes[safefs.Reference]
+	one, two := sequenceRef(t, root, "v1"), sequenceRef(t, root, "v2")
+	two.Name = one.Name
+	two.Slots = map[string]pack.ReferenceSlot{"sequence": {Kind: "file", Path: "v2.fa"}}
+	other, wrong := *one, *two
+	other.Version, other.Contract = "v3", "different"
+	wrong.Version, wrong.Slots = "v4", map[string]pack.ReferenceSlot{"elsewhere": {Kind: "file", Path: "v2.fa"}}
+	requireOK(t, os.Remove(filepath.Join(root, "v2.fa")))
+	args := []string{"import", p.PackDir, "--lock-sha256", p.PackLockSHA256}
+	preview := func() catalogChange { return catalogCLI(t, s.write(d), "", args...) }
+	d.References = []*pack.Reference{two, &other, &wrong, one}
+	want := []pack.ReferenceCandidate{{Name: one.Name, Revision: "v2"}, {Name: one.Name, Revision: "v1"}}
+	r := preview()
+	if !slices.Equal(r.Candidates, want) || r.Written || r.Checked != "" {
+		t.Fatal(r)
+	}
+	if c := catalogCLI(t, s.write(d), "", append(args, "--check-reference", "v1")...); c.Checked != "v1" {
+		t.Fatal(c)
+	}
+	if c := catalogCLI(t, s.write(d), "REFERENCE_INVALID", append(args, "--check-reference", "v2")...); c.Checked != "" {
+		t.Fatal(c)
+	}
+	d.References = []*pack.Reference{&other}
+	if r = preview(); r.Candidates == nil || len(r.Candidates) > 0 {
+		t.Fatal(r)
+	}
+	d.Reference, d.References = one, nil
+	delete(d.Volumes, safefs.Reference)
+	if r = preview(); !slices.Equal(r.Candidates, want[1:]) {
+		t.Fatal(r)
+	}
+	d.References = []*pack.Reference{two}
+	if r = preview(); r.Hint == "" || r.Candidates != nil {
+		t.Fatal(r)
+	}
+	d.Reference, d.References = nil, []*pack.Reference{one, one}
+	if r = preview(); r.Hint == "" || r.Candidates != nil {
+		t.Fatal(r)
+	}
 }
 
 func TestCatalogReferenceCheck(t *testing.T) {

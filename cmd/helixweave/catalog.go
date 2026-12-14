@@ -19,19 +19,20 @@ import (
 // Catalog edits are local to the operator. They never rewrite the live file,
 // open the control database or activate an executor.
 type catalogChange struct {
-	OK       bool     `json:"ok"`
-	ID       string   `json:"pack_id,omitempty"`
-	Version  string   `json:"version,omitempty"`
-	Lock     string   `json:"lock_sha256,omitempty"`
-	Action   string   `json:"action,omitempty"`
-	Apply    string   `json:"apply,omitempty"`
-	Written  bool     `json:"written"`
-	Contract string   `json:"reference_contract,omitempty"`
-	Slots    []string `json:"reference_slots,omitempty"`
-	Checked  string   `json:"checked_reference,omitempty"`
-	Missing  []string `json:"missing,omitempty"`
-	Code     string   `json:"code,omitempty"`
-	Hint     string   `json:"hint,omitempty"`
+	OK         bool                      `json:"ok"`
+	ID         string                    `json:"pack_id,omitempty"`
+	Version    string                    `json:"version,omitempty"`
+	Lock       string                    `json:"lock_sha256,omitempty"`
+	Action     string                    `json:"action,omitempty"`
+	Apply      string                    `json:"apply,omitempty"`
+	Written    bool                      `json:"written"`
+	Contract   string                    `json:"reference_contract,omitempty"`
+	Slots      []string                  `json:"reference_slots,omitempty"`
+	Candidates []pack.ReferenceCandidate `json:"reference_candidates,omitzero"`
+	Checked    string                    `json:"checked_reference,omitempty"`
+	Missing    []string                  `json:"missing,omitempty"`
+	Code       string                    `json:"code,omitempty"`
+	Hint       string                    `json:"hint,omitempty"`
 }
 
 func (r *catalogChange) fail(code, hint string) error {
@@ -161,6 +162,12 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 	}
 	r.ID, r.Version, r.Lock = wf.ID(), wf.Version(), wf.LockDigest()
 	r.Contract, r.Slots = wf.ReferenceRequirements()
+	if r.Contract != "" {
+		r.Candidates, err = wf.ReferenceCandidates(d.Reference, d.References)
+		if err != nil {
+			r.Hint = "Cannot list candidates. Use one reference registry with unique, valid revision IDs."
+		}
+	}
 	if check != "" && !d.checkReference(wf, check) {
 		return r.fail("REFERENCE_INVALID", "Check the registered revision, contract, slots and reference files.")
 	}
