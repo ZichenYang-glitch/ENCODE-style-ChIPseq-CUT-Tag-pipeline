@@ -10,9 +10,11 @@ Python 阶段的最终内部里程碑永久封存为 `refactor/public-core` 提�
 
 **下一个里程碑是让另一台机器上的人拿到正确的一代结果。** 在资源齐备的单 Pack 站点，用手填或 Agent 生成草稿，审核后提交，经历一次中断和恢复，查看 QC、按样本下载文件。把完整一代移出工作目录，接收方断网验收。先用合成包验证产品行为，随后用真实 Bulk 运行与冻结基线核对。离线交接从现在开始验收。
 
-**当前基线。** G1 已合入 [PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)（`14669dad`）。IRENE-152 前 16 个阶段的 32 张子单已完成。S1 组合 `f832c14d` 和 S2a–S2f `08e3dfc5` 是本地记录。S2f 只有合成证据，Bulk 保持 `ready=false`。本表明确开发顺序，沿用下方的 G0–G3 放行条件。新增行为按[工作流与资源配置草案](../architecture/workflow-library-and-configuration-spec.md)逐项复核。
+**当前基线。** G1 已合入 [PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)（`14669dad`）。G2 的 S1 组合 `f832c14d`、S2a–S2f `08e3dfc5` 和双工作流 `de757ea0` 都是本地记录。IRENE-206 仍需单包真实恢复与离线交接证据，Bulk 保持 `ready=false`。扩大生产部署仍按下方 G0–G3 条件放行。
 
-**并行开发与放行。** IRENE-206 继续核对真实 S2。IRENE-207 的只读目录（IRENE-209）和 IRENE-208 的保留配置、预览并替换输入（IRENE-210）已完成合成夹具验证。本轮已在本地实现显式刷新只读目录和内置计划单次渲染。独立验收覆盖切换时的请求一致性、旧页签误写及外部 Hook 重放。同 ID 换锁现已绑定旧页签、草稿与快照，工作台支持本人确认。IRENE-212 提供换表差异，IRENE-213 提供可选的 MCP 复用设置提示。合成计数包已验证换版本后旧计划不能启动，切回原版可以启动，再换版仍可下载同一代文件并取得原交接记录。下一步验证中断恢复的原锁归属，再核对跨包资源复用。扩大部署仍依赖单包真实恢复与交接。执行器按原锁分派并通过隔离复验后才开放第二包执行。首版加载方式与测试见[站点目录与草稿决策](../architecture/workflow-library-and-configuration-spec.md#31-站点目录与草稿决策)。
+**并行开发与放行。** IRENE-207 已用合成包验证只读目录刷新、按原锁分派和恢复、缺版隔离、创建回执重放、历史下载及同一参考修订复用。IRENE-208 已覆盖换版确认、换表差异和可选的 MCP 配置复用提示。详见[多工作流站点](../architecture/workflow-library-and-configuration-spec.md#32-多工作流站点irene-207)。
+
+本轮以两包共用一个站点为例，检查每包可见的参考资源、启动时重复读取镜像的次数，以及切换工作流后手填和 Agent 采纳结果的一致性。随后验证本地导入、缺件补齐与停用对在用版本的影响。暂不扩展在线分发与站点权限。
 
 | 阶段和主责 | 交付目标 | 怎样验收 |
 | --- | --- | --- |
