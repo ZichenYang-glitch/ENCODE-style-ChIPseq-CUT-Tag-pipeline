@@ -63,9 +63,12 @@ func TestReferenceRegistry(t *testing.T) {
 		if err != nil || empty.Reference != nil || len(empty.References) != 0 {
 			t.Fatal("empty selection inherited references", err)
 		}
-		for _, ids := range [][]string{{}, {"v1", "v1"}, {"v1", "missing"}} {
-			if _, err := r.Register(multi, ids); err == nil {
-				t.Fatal("invalid selection accepted", ids)
+		if _, err := r.Register(multi, []string{}); err == nil || !strings.Contains(err.Error(), "Set ReferenceRevisions") {
+			t.Fatal("missing selection needs a configuration hint", err)
+		}
+		for _, ids := range [][]string{{"v1", "v1"}, {"v1", "missing"}} {
+			if _, err := r.Register(multi, ids); !errors.Is(err, errClosure) {
+				t.Fatal("expected closure error for invalid selection", ids, err)
 			}
 		}
 		for _, a := range []*AST{file, {}} {

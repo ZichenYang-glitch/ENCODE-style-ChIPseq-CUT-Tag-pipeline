@@ -114,8 +114,11 @@ func (r *ReferenceRegistry) Register(a *AST, versions []string) (InputSources, e
 	if versions == nil {
 		versions = r.versions
 	}
-	if a == nil || (a.decl.Reference == nil) != (len(versions) == 0) {
+	if a == nil || a.decl.Reference == nil && len(versions) > 0 {
 		return InputSources{}, errClosure
+	}
+	if a.decl.Reference != nil && len(versions) == 0 {
+		return InputSources{}, errors.New("no reference revision selected. Set ReferenceRevisions to the required Version IDs from Reference or References")
 	}
 	single := a.cells["reference_id"] == nil
 	if single && len(versions) > 1 {
