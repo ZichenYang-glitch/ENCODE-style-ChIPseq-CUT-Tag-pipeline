@@ -474,8 +474,25 @@ func TestNextflowGitResume(t *testing.T) {
 	if l.ReuseKey(l.Trace.Tasks[0], nil) == previous {
 		t.Fatal("reuse key ignored changed commit")
 	}
-	checkTraceCopy(t, bin, gen, nil)
+	g := final["current_generation_id"].(string)
+	hand := s.request("GET", path+"/generations/"+g+"/handoff", nil, false, 200)
+	pin := []string{"--manifest-sha256", hand["manifest_sha256"].(string)}
+	s.stop()
+	if verified := offlineDelivery(t, bin, gen, "verify", true, pin...); verified["generation_id"] != g {
+		t.Fatal("unexpected generation after offline resume")
+	}
 	foreignPath := "runs/" + otherID + "/generations/" + completed["current_generation_id"].(string)
+	otherGen := filepath.Join(foreign.volumes[safefs.Bundle], foreignPath)
+	offlineDelivery(t, bin, otherGen, "verify", true)
+	rejected := offlineDelivery(t, bin, otherGen, "verify", false, pin...)
+	if !pack.EqualJSON(rejected["issues"], []any{"digest mismatch manifest.json"}) {
+		t.Fatal("expected a valid but unrelated generation to fail the receipt check", rejected)
+	}
+	offlineDelivery(t, bin, gen, "verify", false, "--manifest-sha256", "")
+	incomplete := t.TempDir()
+	requireOK(t, os.CopyFS(incomplete, os.DirFS(gen)))
+	requireOK(t, os.Remove(filepath.Join(incomplete, "lock.json")))
+	offlineDelivery(t, bin, incomplete, "verify", false, pin...)
 	var otherLock bundle.TraceLock
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, foreign.volumes[safefs.Bundle], foreignPath+"/lock.json")), &otherLock))
 	checkTraceCopy(t, bin, gen, func(dst string) {

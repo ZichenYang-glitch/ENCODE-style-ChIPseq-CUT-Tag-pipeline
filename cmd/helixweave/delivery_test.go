@@ -141,11 +141,12 @@ func deliveryPack(t *testing.T, mode string) (string, record, map[string]string)
 	return dir, c, b
 }
 
-func offlineDelivery(t *testing.T, bin, src, verb string, ok bool) record {
+func offlineDelivery(t *testing.T, bin, src, verb string, ok bool, flags ...string) record {
 	t.Helper()
 	dir := t.TempDir()
 	requireOK(t, os.CopyFS(dir, os.DirFS(src)))
-	cmd := exec.CommandContext(t.Context(), "unshare", "-Urn", bin, "bundle", verb, dir, "--json")
+	args := append([]string{"-Urn", bin, "bundle", verb, dir, "--json"}, flags...)
+	cmd := exec.CommandContext(t.Context(), "unshare", args...)
 	cmd.Dir = t.TempDir()
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + cmd.Dir}
 	raw, e := cmd.CombinedOutput()

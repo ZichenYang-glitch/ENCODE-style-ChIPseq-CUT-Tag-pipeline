@@ -108,13 +108,19 @@ func command(args []string) (any, error) {
 		return packCommand(args[1:])
 	case len(args) > 0 && args[0] == "doctor":
 		return doctor(args[1:])
-	case len(args) == 3 && args[0] == "bundle" && (args[1] == "verify" || args[1] == "inspect"):
+	case len(args) >= 2 && args[0] == "bundle" && (args[1] == "verify" || args[1] == "inspect"):
+		verifier := generationVerifier
+		if len(args) == 5 && args[1] == "verify" && args[3] == "--manifest-sha256" && args[4] != "" {
+			verifier.ExpectedManifest = args[4]
+		} else if len(args) != 3 {
+			return nil, errors.New("expected generation directory and optional --manifest-sha256 for verify")
+		}
 		root, err := openReference(args[2])
 		if err != nil {
 			return bundle.Verification{Issues: []string{"generation directory unavailable"}}, err
 		}
 		defer func() { _ = root.Close() }()
-		result := generationVerifier.Verify(root)
+		result := verifier.Verify(root)
 		if !result.OK {
 			return result, errors.New("verification failed")
 		}

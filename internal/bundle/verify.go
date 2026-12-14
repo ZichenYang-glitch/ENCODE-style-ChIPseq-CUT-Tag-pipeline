@@ -178,8 +178,11 @@ func Verify(root *safefs.Root) Verification { return verify(root, ".", "", "") }
 // Verifier is wired by the command. The archive reader never runs a Pack
 // or loads a converter from a generation.
 type Verifier struct {
-	Replay func(Track, []byte, bool) (Track, error)
-	Check  func(Verification) error
+	// ExpectedManifest optionally binds an offline copy to a separately
+	// retained handoff receipt, even if another copy is internally valid.
+	ExpectedManifest string
+	Replay           func(Track, []byte, bool) (Track, error)
+	Check            func(Verification) error
 }
 
 func (v Verifier) Verify(root *safefs.Root) Verification { return v.inventory(root, ".", "", "", nil) }
@@ -190,7 +193,15 @@ func (v Verifier) inventory(root *safefs.Root, dir, run, g string, pruned map[st
 	result := Verification{Issues: []string{}}
 	var h header
 	var m Manifest
-	if err := metadata(root, path.Join(dir, "manifest.json"), &m); err != nil || m.Version != "1.0" || len(m.Files) == 0 {
+	raw, err := read(root, path.Join(dir, "manifest.json"), 32<<20)
+	if err == nil && v.ExpectedManifest != "" {
+		sum := sha256.Sum256(raw)
+		if hex.EncodeToString(sum[:]) != v.ExpectedManifest {
+			result.Issues = append(result.Issues, "digest mismatch manifest.json")
+			return result
+		}
+	}
+	if err != nil || checkJSON(raw) != nil || json.Unmarshal(raw, &m) != nil || m.Version != "1.0" || len(m.Files) == 0 {
 		result.Issues = append(result.Issues, "invalid manifest")
 		return result
 	}
@@ -249,7 +260,7 @@ func (v Verifier) inventory(root *safefs.Root, dir, run, g string, pruned map[st
 			result.Issues = append(result.Issues, "digest mismatch "+name)
 		}
 	}
-	err := walk(root, dir, func(name string) error {
+	err = walk(root, dir, func(name string) error {
 		name = strings.TrimPrefix(name, strings.TrimSuffix(dir, "/")+"/")
 		if _, ok := m.Files[name]; !ok && name != "manifest.json" {
 			return errors.New("unlisted member")
