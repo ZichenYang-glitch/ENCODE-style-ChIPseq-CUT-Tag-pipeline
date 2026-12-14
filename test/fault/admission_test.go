@@ -200,7 +200,13 @@ func admission(t *testing.T) {
 	must(t, err)
 	h := f.handler(t, slot)
 	path := workflow + "intake-draft"
-	original := f.api(t, h, "GET", path, nil)
+	// planned seeded a normalized, pre-lock draft. Confirm it before
+	// exercising payload validation and the proposal-only token.
+	legacy := f.api(t, h, "GET", path, nil)
+	original := f.api(t, h, "PUT", path, object{
+		"draft_id": legacy["draft_id"], "base_revision": legacy["revision"],
+		"contract_sha256": legacy["contract_sha256"], "confirm_pack_lock_sha256": f.ast.LockDigest(),
+	})
 	row := original["sample_rows"].([]any)[0].(object)["row_id"]
 	cell := object{"type": "set_cell", "row_id": row, "column": "sample", "value": "A2"}
 	patch := object{"draft_id": original["draft_id"], "base_revision": original["revision"], "contract_sha256": original["contract_sha256"], "agent_id": "test", "proposal_id": "review", "schema_version": "intake-patch-v1", "commands": []object{cell}}
