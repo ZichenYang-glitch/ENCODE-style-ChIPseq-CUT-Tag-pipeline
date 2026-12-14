@@ -234,9 +234,15 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 			t.Fatal("replacement lost settings or retained old rows")
 		}
 	}
-	checkReplacement(res["preview"].(record))
+	preview := res["preview"].(record)
+	checkReplacement(preview)
 	approved := s.request("PUT", path, res["proposal"], true, 200)
 	checkReplacement(approved)
+	for _, key := range []string{"rows", "bindings"} {
+		if !pack.EqualJSON(preview["intake"].(record)[key], approved["intake"].(record)[key]) {
+			t.Fatalf("preview and approved intake disagree on %s", key)
+		}
+	}
 	if approved["revision"] != d["revision"].(float64)+1 || !pack.EqualJSON(tool(wf.ID(), "get_intake_draft", nil), approved) {
 		t.Fatal("manual approval did not update the shared draft exactly once")
 	}

@@ -407,16 +407,18 @@ export function useIntakeWorkbench(workflowId: string) {
 
   const loadServerDraft = useCallback(async () => {
     const [contract, result] = await Promise.all([schemaQuery.refetch(), draftQuery.refetch()]);
-    const pending = draftRef.current?.requires_pack_confirmation;
+    const current = draftRef.current;
+    const pending = current?.requires_pack_confirmation;
     if (!active.current || (saveStateRef.current !== 'conflict' && !(pending && saveStateRef.current === 'error'))) return;
     if (contract.isSuccess && result.isSuccess && result.data.contract_sha256 !== contract.data.contract_sha256) {
       if (pending) return setSchemaError(incompatibleDraft);
       return setIssues([{ severity: 'error', code: 'RELOAD_FAILED', message: incompatibleDraft }]);
     }
     const parsed = contract.isSuccess && readWorkbenchSchema(contract.data);
-    if (!contract.isSuccess || !parsed || !parsed.ok || !result.isSuccess ||
+    // Revision zero has a version-specific placeholder ID until its first save.
+    if (!current || !contract.isSuccess || !parsed || !parsed.ok || !result.isSuccess ||
         !belongsToWorkflow(result.data, workflowId, contract.data.contract_sha256) ||
-        result.data.draft_id !== draftRef.current?.draft_id || result.data.revision < draftRef.current.revision) {
+        result.data.revision < current.revision || (current.revision > 0 && result.data.draft_id !== current.draft_id)) {
       setIssues([{ severity: 'error', code: 'RELOAD_FAILED', message: 'The current server draft could not be verified. Your local copy is still available.' }]);
       return;
     }

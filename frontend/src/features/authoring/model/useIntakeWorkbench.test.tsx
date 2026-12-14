@@ -190,6 +190,26 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     expect(result.current.saveState).toBe('saved');
   });
 
+  it.each([0, 1])('reopens the new pack at revision %i after a first-save conflict, without replaying edits', async (revision) => {
+    const first = { ...baseDraft, revision: 0, sample_rows: [], pack_lock_sha256: 'b'.repeat(64) };
+    const next = { ...baseDraft, revision, draft_id: 'draft-2', sample_rows: revision ? baseDraft.sample_rows : [], pack_lock_sha256: 'c'.repeat(64) };
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValueOnce(first).mockResolvedValueOnce(next);
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'Pack changed.'));
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => result.current.updateConfig({ threads: 32 }));
+    await act(async () => { await expect(result.current.saveNow()).rejects.toBeInstanceOf(ApiError); });
+    expect(result.current.saveState).toBe('conflict');
+    expect(result.current.state.config).toEqual({ threads: 32 });
+    await act(async () => { await result.current.loadServerDraft(); });
+    expect(result.current.saveState).toBe('saved');
+    expect(result.current.draft).toEqual(next);
+    expect(result.current.state.config).toEqual(next.config);
+    expect(result.current.state.rows).toEqual(next.sample_rows);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses an unmatched contract and protects the local copy if a conflict reload fails', async () => {
     api.getWorkflowSchema.mockResolvedValue(schemaResponse);
     api.getIntakeDraft.mockResolvedValueOnce({ ...baseDraft, contract_sha256: 'b'.repeat(64) })

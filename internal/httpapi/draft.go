@@ -53,7 +53,6 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 			d.ReferenceID = &s.Reference.Version
 		}
 		d.digest = pack.Digest([]byte("{}"))
-		d.project()
 		return d, nil
 	}
 	if e != nil {
@@ -113,7 +112,6 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 		}
 	}
 	d.ID, d.Revision, d.Contract = v.SnapshotID, v.Revision, v.Contract
-	d.project()
 	return d, nil
 }
 func child(m object, k string) object { next, _ := m[k].(object); return next }
@@ -502,7 +500,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		}
 	}
 	if patch && bearer {
-		return object{"proposal": m, "preview": d, "requires_human_approval": true}, nil
+		return object{"proposal": m, "preview": d.project(), "requires_human_approval": true}, nil
 	}
 	d.Updated = time.Now().UTC().Format(time.RFC3339Nano)
 	raw, e := json.Marshal(object{"pack_lock_sha256": d.PackLock, "updated_at": d.Updated, "yaml_text": d.YAML, "reference_profile_revision_id": d.ReferenceID, "config": d.Config, "options": d.Options, "sample_rows": d.Rows, "pairing_confirmation": d.Pairing, "bindings": d.bindings})
@@ -524,8 +522,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		return nil, e
 	}
 	d.ID, d.Revision, d.digest = saved.SnapshotID, saved.Revision, saved.Digest
-	d.project()
-	return d, nil
+	return d.project(), nil
 }
 func appendRows(d *draft, rows []any) error {
 	if len(d.Rows)+len(rows) > 2000 {
@@ -613,7 +610,8 @@ func apply(d *draft, m object) error {
 	return nil
 }
 
-func (d *draft) project() {
+// Project only the rows that will be returned, after any proposed edits.
+func (d draft) project() draft {
 	source := "manual"
 	if d.Pairing != nil {
 		source = "scan"
@@ -627,4 +625,5 @@ func (d *draft) project() {
 		i.Rows = append(i.Rows, r.IntakeRow())
 	}
 	d.Intake = i
+	return d
 }

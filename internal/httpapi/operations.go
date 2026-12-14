@@ -99,7 +99,11 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "getWorkflowSchema":
 		return workflowSchema(wf, s.contract)
 	case "getIntakeDraft":
-		return s.draft(ctx, p, run.Read)
+		d, e := s.draft(ctx, p, run.Read)
+		if e != nil {
+			return nil, e
+		}
+		return d.project(), nil
 	case "putIntakeDraft":
 		return s.edit(ctx, p, m, user.Bearer)
 	case "validateWorkflow":
