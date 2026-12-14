@@ -34,6 +34,12 @@ function readRunPlanes(run: RunRecord) {
   };
 }
 
+function runActionError(error: unknown, fallback: string): string {
+  if (!(error instanceof ApiError)) return fallback;
+  const detail = error.issues.find((issue) => issue.code === 'PACK_VERSION_UNAVAILABLE');
+  return `${error.status} ${detail?.code ?? error.code} · ${detail?.message ?? error.message}`;
+}
+
 function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return '—';
   if (seconds < 60) return `${seconds}s`;
@@ -146,7 +152,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const preflight = useMutation({
     mutationFn: () => triggerPreflight(run.run_id, { expected_run_revision: run.revision }),
     onSuccess: async () => { setActionError(null); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
-    onError: (error) => setActionError(error instanceof ApiError ? `${error.status} ${error.code} · ${error.message}` : 'Preflight failed.'),
+    onError: (error) => setActionError(runActionError(error, 'Preflight failed.')),
   });
   const action = useMutation({
     mutationFn: async (mode: 'initial' | 'resume') =>
@@ -159,7 +165,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         cache_envelope_sha256: mode === 'resume' ? run.cache_envelope_sha256 ?? null : null,
       }),
     onSuccess: async () => { setResumeOpen(false); setActionError(null); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
-    onError: (error) => setActionError(error instanceof ApiError ? `${error.status} ${error.code} · ${error.message}` : 'Start failed.'),
+    onError: (error) => setActionError(runActionError(error, 'Start failed.')),
   });
   const cancel = useMutation({
     mutationFn: () => cancelRun(run.run_id, { expected_run_revision: run.revision, reason: 'Researcher confirmed cancellation in Run Console.' }),

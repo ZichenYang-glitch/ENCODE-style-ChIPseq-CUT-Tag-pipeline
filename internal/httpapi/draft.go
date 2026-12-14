@@ -39,6 +39,33 @@ type draft struct {
 }
 type row = pack.WorkbenchRow
 
+// The scan and relay endpoints have no workflow path. An unsaved draft has
+// an owner- and lock-specific ID. A saved one may keep an older ID after a
+// Pack change. Resolve that case by owner without loading unrelated drafts.
+// Callers still check the selected draft's revision and contract.
+func (s *server) forDraft(ctx context.Context, owner, id string) (*server, error) {
+	if len(s.active) == 0 || id == run.DraftID(owner, s.Workflow.ID(), s.Workflow.LockDigest()) {
+		return s, nil
+	}
+	for i := range s.active {
+		wf := s.active[i].workflow
+		if id == run.DraftID(owner, wf.ID(), wf.LockDigest()) {
+			return s.active[i].bind(*s), nil
+		}
+	}
+	if id == "" || s.DraftWorkflow == nil {
+		return nil, nil
+	}
+	wf, err := s.DraftWorkflow(ctx, owner, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.forWorkflow(wf), nil
+}
+
 func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft, error) {
 	d := draft{
 		ID:       run.DraftID(p.User, s.Workflow.ID(), s.Workflow.LockDigest()),

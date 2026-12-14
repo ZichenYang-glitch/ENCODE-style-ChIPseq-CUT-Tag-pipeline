@@ -91,6 +91,19 @@ func TestPackCatalogConcurrentReads(t *testing.T) {
 	cfgDir := t.TempDir()
 	conf := filepath.Join(cfgDir, "site.json")
 	writeFixture(t, cfgDir, "site.json", proposed)
+	// A read-only refresh cannot shadow an additional executable ID.
+	execConfig := c
+	otherRoot, err := openReference(extra.PackDir)
+	requireOK(t, err)
+	other, err := pack.Load(otherRoot, extra.PackLockSHA256)
+	requireOK(t, otherRoot.Close())
+	requireOK(t, err)
+	requireOK(t, execConfig.RegisterActive(httpapi.Config{Workflow: other}))
+	withActive, err := httpapi.New(execConfig)
+	requireOK(t, err)
+	if reloadCatalog(conf, base, wf, withActive) == nil {
+		t.Fatal("read-only refresh shadowed an active workflow")
+	}
 	bridge.onRead = func() { requireOK(t, reloadCatalog(conf, base, wf, single)) }
 	if got := get(t, single, "", read, 200)["workflows"]; !reflect.DeepEqual(got, original) {
 		t.Fatal("in-flight request changed catalog")

@@ -22,6 +22,7 @@ type ExecutionStore interface {
 
 // Executor is polled by the single controller that owns the DB volume lock.
 type Executor struct {
+	Versions *Versions
 	planning sync.Map // run IDs currently owned by a preflight or recovery pass
 	Sources  pack.InputSources
 	Service  Service
@@ -79,6 +80,14 @@ func TaskPlan(source pack.GitSource, frozen bundle.OutputPlan) runner.TracePlan 
 }
 
 func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev int64) error {
+	snap, e := x.Store.SnapshotForRun(ctx, p, id)
+	if e != nil {
+		return e
+	}
+	x, e = x.version(id, snap)
+	if e != nil {
+		return e
+	}
 	if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
 		return ErrConflict
 	}
@@ -88,7 +97,7 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 		return ErrDenied
 	}
 	call := x.planCall()
-	_, e := x.Service.plan(ctx, x.Store, p, id, rev, x.Workflow, x.Hooks, call, x.Sources, func(plan Plan, frozen bundle.OutputPlan) error {
+	_, e = x.Service.plan(ctx, snap, p, id, rev, x.Workflow, x.Hooks, call, x.Sources, func(plan Plan, frozen bundle.OutputPlan) error {
 		dir := "locks/" + id
 		if e := x.Disk.Control.EnsureDir(dir); e != nil {
 			return e
@@ -128,16 +137,23 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 	})
 	return e
 }
-func (x *Executor) plan(id string) (plan Plan, err error) {
-	raw, e := bytesAt(x.Disk.Control, "locks/"+id+"/plan.json", 16<<20)
+func sealedPlan(control Volume, id string) (plan Plan, err error) {
+	raw, e := bytesAt(control, "locks/"+id+"/plan.json", 16<<20)
 	if e != nil {
 		return plan, e
 	}
-	seal, e := bytesAt(x.Disk.Control, "locks/"+id+"/plan.sha256", 64)
+	seal, e := bytesAt(control, "locks/"+id+"/plan.sha256", 64)
 	if e != nil || string(seal) != pack.Digest(raw) {
 		return plan, ErrStale
 	}
-	plan, err = runner.DecodePlan(raw)
+	return runner.DecodePlan(raw)
+}
+
+func (x *Executor) plan(id string) (plan Plan, err error) {
+	plan, err = sealedPlan(x.Disk.Control, id)
+	if err != nil {
+		return plan, err
+	}
 	if x.Workflow.Driver() == "nextflow" {
 		trace, err := bytesAt(x.Disk.Control, "locks/"+id+"/trace-plan.json", 16<<20)
 		if err != nil || pack.Digest(trace) != plan.TraceSHA {
@@ -145,7 +161,7 @@ func (x *Executor) plan(id string) (plan Plan, err error) {
 		}
 	}
 	site, e := x.siteDigest()
-	if err == nil && (e != nil || site != plan.SiteSHA || plan.PackLock != x.Workflow.LockDigest()) {
+	if e != nil || site != plan.SiteSHA || plan.PackLock != x.Workflow.LockDigest() {
 		err = ErrStale
 	}
 	return
@@ -164,6 +180,14 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	if replay || err != nil {
 		return receipt, err
 	}
+	snap, err := x.Store.SnapshotForRun(ctx, p, id)
+	if err != nil {
+		return Intent{}, err
+	}
+	x, err = x.version(id, snap)
+	if err != nil {
+		return Intent{}, err
+	}
 	plan, e := x.plan(id)
 	if e != nil {
 		if errors.Is(e, ErrStale) {
@@ -171,8 +195,7 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 		}
 		return Intent{}, ErrConflict
 	}
-	snap, err := x.Store.SnapshotForRun(ctx, p, id)
-	if err != nil || !x.matches(plan, snap) {
+	if !x.matches(plan, snap) {
 		return Intent{}, ErrStale
 	}
 	site := x.Local.Site
@@ -292,14 +315,41 @@ func (x *Executor) Poll(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
+	v := x.Versions
+	var active map[string]*Executor
+	if v != nil && len(ids) > 0 {
+		active = make(map[string]*Executor, len(ids))
+	}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := x.Step(ctx, id)
+		target := x
+		if v != nil {
+			// A snapshot and its lock cannot change for an active Run.
+			// Retain no entries for finished jobs, or across restarts.
+			var seen bool
+			target, seen = v.active[id]
+			if !seen {
+				var err error
+				target, err = v.resolve(ctx, id)
+				if err != nil && !errors.Is(err, ErrPackUnavailable) {
+					e = errors.Join(e, err)
+					continue
+				}
+			}
+			active[id] = target
+			if target == nil {
+				continue
+			}
+		}
+		err := target.Step(ctx, id)
 		if err != ErrConflict {
 			e = errors.Join(e, err)
 		}
+	}
+	if v != nil {
+		v.active = active
 	}
 	return e
 }
@@ -309,13 +359,19 @@ func (x *Executor) Poll(ctx context.Context) error {
 func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]Snapshot) error {
 	var errs []error
 	for id, snap := range interrupted {
-		if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
+		target, err := x.version(id, snap)
+		if errors.Is(err, ErrPackUnavailable) {
 			continue
 		}
-		plan, err := x.plan(id)
 		phase := "failed"
-		if err == nil && snap.Workflow == x.Workflow.ID() && x.matches(plan, snap) {
-			phase = "planned"
+		if err == nil {
+			if _, busy := target.planning.LoadOrStore(id, struct{}{}); busy {
+				continue
+			}
+			plan, readErr := target.plan(id)
+			if readErr == nil && snap.Workflow == target.Workflow.ID() && target.matches(plan, snap) {
+				phase = "planned"
+			}
 		}
 		err = x.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {
 			if r.Phase != "validating" {
@@ -324,7 +380,9 @@ func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]Snap
 			r.Phase = phase
 			return tx.Save(Change{State: r}, "preflight_recovered")
 		})
-		x.planning.Delete(id)
+		if target != nil {
+			target.planning.Delete(id)
+		}
 		if err != nil && !errors.Is(err, ErrConflict) {
 			errs = append(errs, err)
 		}

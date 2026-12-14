@@ -60,7 +60,7 @@ func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *h
 func (x *Executor) matches(p Plan, snap Snapshot) bool {
 	a, call, sources := x.Workflow, x.planCall(), x.Sources
 	var env snapshotInputs
-	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || !bytes.Equal(p.References, env.References) {
+	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || env.PackLock != "" && env.PackLock != p.PackLock || !bytes.Equal(p.References, env.References) {
 		return false
 	}
 	if !slices.Equal(p.Argv, call.Argv) || a.Controlled() && !bytes.Equal(p.Bound, snap.Payload) || !a.Controlled() && p.Bound != nil || env.replay(a, sources, &call) != nil {
@@ -99,13 +99,13 @@ func (x *Executor) matches(p Plan, snap Snapshot) bool {
 // supplies only the site's plan-file layout, admitted engine argv and reference
 // slots. Both hooks run after committing validating and before committing planned.
 func (s Service) PlanSnapshot(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call) (out Plan, err error) {
-	return s.plan(ctx, db, p, id, rev, ast, site, call, pack.InputSources{}, nil)
-}
-func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call, sources pack.InputSources, save func(Plan, bundle.OutputPlan) error) (out Plan, err error) {
 	snap, e := db.SnapshotForRun(ctx, p, id)
 	if e != nil {
 		return out, e
 	}
+	return s.plan(ctx, snap, p, id, rev, ast, site, call, pack.InputSources{}, nil)
+}
+func (s Service) plan(ctx context.Context, snap Snapshot, p Principal, id string, rev int64, ast *pack.AST, site hook.Site, call hook.Call, sources pack.InputSources, save func(Plan, bundle.OutputPlan) error) (out Plan, err error) {
 	// The same form can be shared by distinct Packs.
 	if ast == nil || snap.Workflow != ast.ID() {
 		return out, ErrStale
@@ -118,7 +118,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	if json.Unmarshal(lockBytes, &lock) != nil || lock.Contract != snap.Contract || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &envelope) != nil || envelope.PackLock != ast.LockDigest() {
 		return out, ErrStale
 	}
-	if e = s.Preflight(ctx, p, id, rev, "validating"); e != nil {
+	if e := s.Preflight(ctx, p, id, rev, "validating"); e != nil {
 		return out, e
 	}
 	ctx, finish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
@@ -128,7 +128,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 		defer cancel()
 		return out, errors.Join(e, s.Preflight(cleanup, p, id, rev+1, "failed"))
 	}
-	if e = envelope.replay(ast, sources, &call); e != nil {
+	if e := envelope.replay(ast, sources, &call); e != nil {
 		return fail(e)
 	}
 	if ast.Controlled() {
@@ -136,7 +136,7 @@ func (s Service) plan(ctx context.Context, db Inputs, p Principal, id string, re
 	}
 	if _, _, ok := ast.Hook("validate"); ok {
 		call.Verb = "validate"
-		if _, e = site.Run(ctx, ast, call); e != nil {
+		if _, e := site.Run(ctx, ast, call); e != nil {
 			return fail(e)
 		}
 	}

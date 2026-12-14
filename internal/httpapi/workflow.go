@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
 )
@@ -34,17 +35,71 @@ func workflowContract(wf *pack.AST) (string, error) {
 	return lock.Contract, nil
 }
 
-// RegisterReadOnly adds a locked Pack to an unpublished catalog in deployment order.
-func (c *Config) RegisterReadOnly(wf *pack.AST) error {
+func (c *Config) newContract(wf *pack.AST) (string, error) {
 	contract, err := workflowContract(wf)
+	if err != nil {
+		return "", err
+	}
+	if c.Workflow == nil {
+		return "", errors.New("missing default workflow")
+	}
+	if id := wf.ID(); c.Workflow.ID() == id || c.activePack(id) != nil || c.readOnlyPack(id) != nil {
+		return "", errors.New("duplicate workflow ID")
+	}
+	return contract, nil
+}
+
+type activePack struct {
+	workflow    *pack.AST
+	contract    string
+	environment Environment
+	inputs      pack.InputSources
+	hooks       hook.Site
+}
+
+// RegisterActive adds one current version in deployment order. Only the
+// workflow-specific fields are selected. The handler owns all shared state.
+func (c *Config) RegisterActive(next Config) error {
+	contract, err := c.newContract(next.Workflow)
 	if err != nil {
 		return err
 	}
-	if c.Workflow == nil {
-		return errors.New("missing default workflow")
+	c.active = append(c.active, activePack{next.Workflow, contract, next.Environment,
+		next.InputSources, next.Hooks})
+	return nil
+}
+
+func (c *Config) activePack(id string) *activePack {
+	for i := range c.active {
+		if c.active[i].workflow.ID() == id {
+			return &c.active[i]
+		}
 	}
-	if c.Workflow.ID() == wf.ID() || c.readOnlyPack(wf.ID()) != nil {
-		return errors.New("duplicate workflow ID")
+	return nil
+}
+
+// Bind on a value copy so simultaneous requests never change each other's Pack.
+func (a *activePack) bind(s server) *server {
+	s.Workflow, s.contract, s.Environment = a.workflow, a.contract, a.environment
+	s.InputSources, s.Hooks = a.inputs, a.hooks
+	return &s
+}
+
+func (s *server) forWorkflow(id string) *server {
+	if id == s.Workflow.ID() {
+		return s
+	}
+	if a := s.activePack(id); a != nil {
+		return a.bind(*s)
+	}
+	return nil
+}
+
+// RegisterReadOnly adds a locked Pack to an unpublished catalog in deployment order.
+func (c *Config) RegisterReadOnly(wf *pack.AST) error {
+	contract, err := c.newContract(wf)
+	if err != nil {
+		return err
 	}
 	schema, err := workflowSchema(wf, contract)
 	if err != nil {
@@ -83,9 +138,31 @@ func (c *Config) readOnlyView(r *http.Request, op string) (object, error) {
 }
 
 func (s *server) workflowView(ctx context.Context, p run.Principal, op string) (object, error) {
+	item, env, err := s.workflowItem(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if op != "listWorkflows" {
+		return object{"workflow": item, "environment": env}, nil
+	}
+	items := []object{item}
+	for i := range s.active {
+		item, _, err := s.active[i].bind(*s).workflowItem(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	for _, entry := range s.readOnly {
+		items = append(items, entry.item)
+	}
+	return object{"workflows": items, "environment": env}, nil
+}
+
+func (s *server) workflowItem(ctx context.Context, p run.Principal) (object, object, error) {
 	d, e := s.draft(ctx, p, run.Read)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	var draft any
 	if d.Revision > 0 {
@@ -106,14 +183,7 @@ func (s *server) workflowView(ctx context.Context, p run.Principal, op string) (
 		reasons = append(reasons, "ISOLATION_UNAVAILABLE")
 	}
 	item, env := workflowInfo(s.Workflow, s.contract, site, len(s.Scanner.RootsView()), draft, reasons)
-	if op == "listWorkflows" {
-		items := []object{item}
-		for _, entry := range s.readOnly {
-			items = append(items, entry.item)
-		}
-		return object{"workflows": items, "environment": env}, nil
-	}
-	return object{"workflow": item, "environment": env}, nil
+	return item, env, nil
 }
 
 func workflowInfo(wf *pack.AST, contract string, site Environment, roots int, draft any, reasons []string) (object, object) {
@@ -165,4 +235,18 @@ func workflowSchema(wf *pack.AST, contract string) (object, error) {
 		out[target] = schema
 	}
 	return out, nil
+}
+
+// ProjectDraft uses the same active versions as the workbench, including
+// when the draft is read through a route without a workflow path.
+func (c *Config) ProjectDraft(id, contract string, raw []byte) ([]byte, error) {
+	a := c.Workflow
+	if id != a.ID() {
+		p := c.activePack(id)
+		if p == nil {
+			return nil, fs.ErrInvalid
+		}
+		a = p.workflow
+	}
+	return a.ProjectStoredDraft(id, contract, raw)
 }

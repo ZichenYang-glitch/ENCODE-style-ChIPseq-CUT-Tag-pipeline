@@ -53,12 +53,16 @@ type Config struct {
 	Static     fs.FS
 	Store      Store
 	Workflow   *pack.AST
+	active     []activePack
 	readOnly   []catalogEntry
 	Hooks      hook.Site
 	Runs       run.Service
 	Bundle     func(string) (*bundle.Store, error)
 	TrackCache *track.Cache
 	Slot       *Relay
+
+	// DraftWorkflow resolves saved IDs that predate the current Pack lock.
+	DraftWorkflow func(ctx context.Context, owner, draftID string) (string, error)
 }
 type object = map[string]any
 type problem struct {
@@ -91,6 +95,11 @@ func (h *Handler) ReplaceReadOnly(c Config) error {
 	if c.Workflow != next.Workflow {
 		return invalid
 	}
+	for _, entry := range c.readOnly {
+		if next.activePack(entry.id) != nil {
+			return invalid
+		}
+	}
 	next.readOnly = c.readOnly
 	h.current.Store(&next)
 	return nil
@@ -99,7 +108,7 @@ func (h *Handler) ReplaceReadOnly(c Config) error {
 func New(c Config) (*Handler, error) {
 	u, e := url.Parse(c.Origin)
 	if e != nil || u.Host == "" || u.User != nil || c.Origin != u.Scheme+"://"+u.Host || (u.Scheme != "https" && u.Scheme != "http") || c.Store == nil ||
-		c.Workflow == nil || c.readOnlyPack(c.Workflow.ID()) != nil {
+		c.Workflow == nil || c.activePack(c.Workflow.ID()) != nil || c.readOnlyPack(c.Workflow.ID()) != nil {
 		return nil, errors.New("invalid control configuration")
 	}
 	contract, e := workflowContract(c.Workflow)
@@ -340,7 +349,16 @@ func reject(w http.ResponseWriter, e error) {
 			break
 		}
 	}
-	send(w, p.status, object{"ok": false, "code": p.code, "issues": []object{{"code": p.code, "message": p.code, "severity": "error"}}})
+	// Keep the original public conflict and first issue for older clients.
+	missing := errors.Is(e, run.ErrPackUnavailable)
+	if missing {
+		p = problem{409, run.ErrStale.Error()}
+	}
+	issues := []object{{"code": p.code, "message": p.code, "severity": "error"}}
+	if missing {
+		issues = append(issues, object{"code": run.ErrPackUnavailable.Error(), "message": "Ask the site administrator to restore the original workflow version, then retry.", "severity": "error"})
+	}
+	send(w, p.status, object{"ok": false, "code": p.code, "issues": issues})
 }
 func principal(p auth.Principal) run.Principal {
 	return run.Principal{User: p.UserID, Session: p.SessionID, Scopes: uint8(p.Scopes)}

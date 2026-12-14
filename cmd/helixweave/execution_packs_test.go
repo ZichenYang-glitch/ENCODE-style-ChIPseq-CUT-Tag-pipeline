@@ -1,0 +1,264 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+func counterExecutionPack(t *testing.T, s serviceTest, d deployment, entry localPack) executionPack {
+	t.Helper()
+	var site runner.Site
+	requireOK(t, loadConfig(d.SiteProfile, &site))
+	rel, err := filepath.Rel(d.PackDir, site.Entry)
+	requireOK(t, err)
+	site.Entry = filepath.Join(entry.PackDir, rel)
+	return executionPack{PackDir: entry.PackDir, PackLockSHA256: entry.PackLockSHA256, SiteProfile: s.write(site), Hooks: d.Hooks}
+}
+
+type counterRun struct {
+	wf, lock string
+	count    int
+	id       string
+	draft    record
+}
+
+func (r *counterRun) plan(t *testing.T, s serviceTest, withOptions bool) {
+	t.Helper()
+	base := "workflows/" + r.wf + "/"
+	schema := s.request("GET", base+"schema", nil, false, 200)
+	_, copies := schema["config_schema"].(record)["properties"].(record)["copies"]
+	empty := s.request("GET", base+"intake-draft", nil, true, 200)
+	if copies != withOptions || empty["contract_sha256"] != schema["contract_sha256"] || empty["pack_lock_sha256"] != r.lock || empty["revision"] != float64(0) {
+		t.Fatalf("wrong schema or draft for %s", r.wf)
+	}
+	put := editing(empty)
+	if copies {
+		put["config"] = record{"copies": 2}
+	}
+	put["sample_rows"] = []record{{"row_id": "r", "cells": record{"sample": "A", "fragments": strconv.Itoa(r.count)}}}
+	r.draft = s.request("PUT", base+"intake-draft", put, true, 200)
+	if withOptions {
+		scan := record{"root_id": "intake", "draft_id": r.draft["draft_id"], "contract_sha256": r.draft["contract_sha256"], "base_revision": r.draft["revision"]}
+		s.request("POST", "intake-scans", scan, true, 200)
+		scan["draft_id"] = "foreign"
+		s.request("POST", "intake-scans", scan, true, 409)
+	}
+	inputs := editing(r.draft)
+	inputs["config"], inputs["mode"], inputs["samples"] = put["config"], "issue_snapshot", []record{{"sample": "A", "fragments": r.count}}
+	snap := s.request("POST", base+"validate", inputs, false, 200)
+	create := record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": r.wf}
+	if withOptions {
+		s.request("POST", countAPI+"runs", create, false, 409)
+	}
+	run := s.request("POST", base+"runs", create, false, 200)["run"].(record)
+	r.id = run["run_id"].(string)
+	s.request("POST", "runs/"+r.id+"/preflight", record{"expected_run_revision": run["revision"]}, false, 200)
+}
+
+func TestExecutionPacksService(t *testing.T) {
+	dir, _, _ := observationPack(t, "zero")
+	s := prepareService(t, t.Context(), buildService(t), dir, 0)
+	defer s.stop()
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	extra := extraPack(t)
+	second := counterExecutionPack(t, s, d, extra)
+	second.PlanFiles = pack.PlanFiles{SampleSheet: "plan/samples.tsv", Parameters: "plan/params.json"}
+	d.ExecutionPacks = []executionPack{second, second}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	if s.start() == nil {
+		t.Fatal("duplicate execution pack accepted")
+	}
+	d.ExecutionPacks = []executionPack{second}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+
+	// Reuse the same user, row ID and sample name. Both runs must deliver
+	// the count and the exact Pack identity selected by their own draft.
+	runs := []counterRun{
+		{wf: "sample-count", lock: d.PackLockSHA256, count: 8},
+		{wf: "extra-count", lock: extra.PackLockSHA256, count: 19},
+	}
+	for i := range runs {
+		r := &runs[i]
+		r.plan(t, s, i == 1)
+		s.request("POST", "runs/"+r.id+"/start", initialTrace(), false, 200)
+	}
+	for _, r := range runs {
+		gen := waitTrace(t, s, r.id, "succeeded")["current_generation_id"].(string)
+		path := "runs/" + r.id + "/"
+		h := s.request("GET", path+"generations/"+gen+"/handoff", nil, false, 200)
+		var bundle pack.BundleHandoff
+		requireOK(t, json.Unmarshal([]byte(h["bundle_json"].(string)), &bundle))
+		metrics := s.request("GET", path+"qc-metrics?generation_id="+gen, nil, false, 200)["metrics"].([]any)
+		if bundle.Pack.ID != r.wf || bundle.Pack.Lock != r.lock || len(metrics) != 1 || metrics[0].(record)["value"] != strconv.Itoa(r.count) {
+			t.Fatalf("wrong delivery for %s: %+v %v", r.wf, bundle.Pack, metrics)
+		}
+		if !reflect.DeepEqual(r.draft, s.request("GET", "workflows/"+r.wf+"/intake-draft", nil, true, 200)) {
+			t.Fatalf("draft changed for %s", r.wf)
+		}
+	}
+}
+
+// Simulate a crash after sealing the plan and before the final SQL write.
+// The old and new versions have an identical public form.
+func TestExecutionPacksRestore(t *testing.T) {
+	dir, _, _ := observationPack(t, "zero")
+	s := startService(t, t.Context(), buildService(t), dir, 0)
+	defer s.stop()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	old := executionPack{PackDir: dir, PackLockSHA256: d.PackLockSHA256, SiteProfile: d.SiteProfile, Hooks: d.Hooks, RecoveryOnly: true}
+	r := counterRun{wf: "sample-count", lock: old.PackLockSHA256, count: 8}
+	r.plan(t, s, false)
+	s.stop()
+	db, err := sql.Open("sqlite", filepath.Join(s.volumes[safefs.Database], "control.sqlite"))
+	requireOK(t, err)
+	_, err = db.Exec("UPDATE runs SET state='validating' WHERE run_id=?", r.id)
+	requireOK(t, err)
+	requireOK(t, db.Close())
+
+	dir2, _, _ := observationPack(t, "zero")
+	writeFixture(t, dir2, "workflow.yaml", strings.Replace(readFixture(t, dir2, "workflow.yaml"), `version: "1.0.0"`, `version: "2.0.0"`, 1))
+	current := counterExecutionPack(t, s, d, localPack{dir2, lockInputPack(t, dir2).LockDigest()})
+	second := counterExecutionPack(t, s, d, extraPack(t))
+	second.PlanFiles = pack.PlanFiles{SampleSheet: "plan/samples.tsv", Parameters: "plan/params.json"}
+	d.PackDir, d.PackLockSHA256, d.SiteProfile = current.PackDir, current.PackLockSHA256, current.SiteProfile
+	d.ExecutionPacks = []executionPack{old}
+	d.ExecutionPacks[0].RecoveryOnly = false
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	if s.start() == nil {
+		t.Fatal("two current versions with one ID accepted")
+	}
+	d.ExecutionPacks = []executionPack{second}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	path := "runs/" + r.id
+	status := func() record { return s.request("GET", path, nil, false, 200)["run"].(record) }
+	st := status()
+	if st["state"] != "validating" {
+		t.Fatalf("missing version changed old Run: %v", st)
+	}
+	if v := s.request("POST", path+"/start", initialTrace(), false, 409); v["code"] != "SNAPSHOT_STALE" || v["issues"].([]any)[1].(record)["code"] != "PACK_VERSION_UNAVAILABLE" {
+		t.Fatal(v)
+	}
+	b := counterRun{wf: "extra-count", lock: second.PackLockSHA256, count: 19}
+	b.plan(t, s, true)
+	s.request("POST", "runs/"+b.id+"/start", initialTrace(), false, 200)
+	waitTrace(t, s, b.id, "succeeded")
+	if !reflect.DeepEqual(st, status()) {
+		t.Fatal("unrelated execution changed waiting Run")
+	}
+	s.stop()
+	d.ExecutionPacks = append(d.ExecutionPacks, old)
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	st = status()
+	if st["state"] != "planned" {
+		t.Fatalf("sealed plan not recovered: %v", st)
+	}
+	if draft := s.request("GET", countAPI+"intake-draft", nil, true, 200); draft["pack_lock_sha256"] != current.PackLockSHA256 || draft["requires_pack_confirmation"] != true {
+		t.Fatal("historical version became current")
+	}
+	start := initialTrace()
+	start["expected_run_revision"] = st["revision"]
+	s.request("POST", path+"/start", start, false, 200)
+	gen := waitTrace(t, s, r.id, "succeeded")["current_generation_id"].(string)
+	h := s.request("GET", path+"/generations/"+gen+"/handoff", nil, false, 200)
+	var got pack.BundleHandoff
+	requireOK(t, json.Unmarshal([]byte(h["bundle_json"].(string)), &got))
+	if got.Pack.Lock != r.lock {
+		t.Fatal("delivery changed Pack on recovery")
+	}
+}
+
+// Both packs select the same synthetic v1 file. Only the second selects v2.
+// A third site revision is not selected by either.
+func TestExecutionPacksReferences(t *testing.T) {
+	dir, _ := inputPack(t, false)
+	other, _ := inputPack(t, false)
+	writeFixture(t, other, "workflow.yaml", strings.Replace(readFixture(t, other, "workflow.yaml"), "id: sample-count", "id: extra-count", 1))
+	s := prepareService(t, t.Context(), buildService(t), dir, 0)
+	defer s.stop()
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	for _, version := range []string{"v1", "v2", "v3"} {
+		d.References = append(d.References, sequenceRef(t, s.volumes[safefs.Reference], version))
+	}
+	d.ReferenceRevisions = []string{"v1"}
+	second := counterExecutionPack(t, s, d, localPack{other, lockInputPack(t, other).LockDigest()})
+	d.ExecutionPacks = []executionPack{second}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	if s.start() == nil {
+		t.Fatal("additional Pack implicitly received the site's references")
+	}
+	d.ExecutionPacks[0].ReferenceRevisions = []string{"v1", "v2"}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	for wf, n := range map[string]int{"sample-count": 1, "extra-count": 2} {
+		profiles := s.request("GET", "workflows/"+wf+"/reference-profiles", nil, false, 200)["profiles"].([]any)
+		if len(profiles) != n {
+			t.Fatalf("%s: %v", wf, profiles)
+		}
+		for i, p := range profiles {
+			if p.(record)["manifest_sha256"] != d.References[i].ClosureSHA256 {
+				t.Fatalf("%s: %v", wf, p)
+			}
+		}
+	}
+	db := controlSQL{serviceDB(t, s.volumes[safefs.Database]), t}
+	defer func() { _ = db.Close() }()
+	if db.count("SELECT count(*) FROM reference_revisions") != 2 {
+		t.Fatal("unexpected site revision inventory")
+	}
+}
+
+// A reserved Attempt must survive polling while its Pack is absent. Retrying
+// its original request can still return the receipt without launching anything.
+func TestExecutionPacksQueued(t *testing.T) {
+	f := setupControl(t)
+	ctx := t.Context()
+	i, err := f.svc.Reserve(ctx, f.p, f.plan)
+	requireOK(t, err)
+	reads := 0
+	v := &lifecycle.Versions{Control: f.disk.Control, Load: func(ctx context.Context, id string) (lifecycle.Snapshot, error) {
+		reads++
+		return f.db.RunBinding(ctx, id)
+	}}
+	svc := f.svc
+	svc.Versions = v
+	x := &lifecycle.Executor{Store: f.db, Versions: v, Disk: f.disk, Local: f.driver}
+	requireOK(t, svc.Recover(ctx, nil))
+	for range 3 {
+		requireOK(t, x.Poll(ctx))
+	}
+	st := f.state(t)
+	if reads != 1 || st.Phase != "queued" || st.Attempt.Phase != "reserved" || st.Attempt.Intent != i {
+		t.Fatalf("waiting Attempt changed, snapshot reads %d, phase %s", reads, st.Phase)
+	}
+	retry, err := x.Start(ctx, f.p, f.runID, f.plan.Key, "", "", f.plan.Revision)
+	requireOK(t, err)
+	if retry != i {
+		t.Fatal("lost original receipt")
+	}
+	requireOK(t, svc.Cancel(ctx, f.p, f.runID, st.Revision, "stop"))
+	requireOK(t, x.Poll(ctx))
+	if f.state(t).Phase != "cancelled" {
+		t.Fatal("offline Pack prevented cancellation")
+	}
+}

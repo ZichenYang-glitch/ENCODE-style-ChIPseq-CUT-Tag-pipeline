@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"syscall"
@@ -44,6 +43,8 @@ type localPack struct {
 }
 
 type deployment struct {
+	ExecutionPacks                                                           []executionPack `json:",omitempty"`
+	ReferenceRevisions                                                       []string
 	Reference                                                                *pack.Reference
 	References                                                               []*pack.Reference
 	ReadOnlyPacks                                                            []localPack `json:",omitempty"`
@@ -132,84 +133,9 @@ func serve(args []string) error {
 		return e
 	}
 	defer func() { _ = db.Close() }()
-	src, e := openReference(d.PackDir)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = src.Close() }()
-	ast, e := pack.Load(src, d.PackLockSHA256)
-	if e != nil {
-		return e
-	}
-	db.ProjectDraft = ast.ProjectStoredDraft
-	driver, svc, e := control(db, roots, d.SiteProfile)
-	if e != nil {
-		return e
-	}
-	if e = lifecycle.AdmitValidator(ast, driver.Site); e != nil {
-		return e
-	}
-	entry, e := src.Read(ast.Entrypoint())
-	if e != nil {
-		return e
-	}
-	defer func() { _ = entry.Close() }()
-	admitted, e := entry.Stat()
-	if e != nil {
-		return e
-	}
-	configured, e := os.Stat(driver.Site.Entry)
-	if e != nil || !os.SameFile(admitted, configured) || !filepath.IsAbs(driver.Site.Entry) {
-		return errors.New("engine entry differs from installed Pack")
-	}
-	driver.PlanFiles = d.PlanFiles
-	driver.Source = ast.GitSource()
-	if driver.Source.Commit != "" {
-		dir, err := filepath.Abs(d.PackDir)
-		if err != nil || driver.Site.Entry != filepath.Join(dir, ast.Entrypoint()) || driver.Source.Check(driver.Site.Entry) != nil {
-			return errors.New("engine source differs from installed Pack")
-		}
-	}
-	if ast.Driver() == "nextflow" {
-		if len(d.Outputs) != 0 || driver.Site.CheckImages(ctx, ast.Processes()) != nil {
-			return errors.New("invalid Nextflow process image lock")
-		}
-	}
-	if ast.Driver() == "custom" || ast.Driver() == "nextflow" && driver.Source.Commit == "" {
-		driver.FileOutputs = ast.Driver() == "custom" && ast.FileOutputs()
-		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
-		if e != nil || pack.Digest(raw) != ast.EntrySHA256() {
-			return errors.New("engine entry digest mismatch")
-		}
-	}
-	c := httpapi.Config{Store: db, Runs: svc, Workflow: ast, Hooks: d.Hooks, Origin: d.Origin}
-	if err := registerCatalog(&c, d.ReadOnlyPacks); err != nil {
-		return err
-	}
 	if d.TrackPrecompute.Bytes < 0 {
 		return errors.New("invalid precompute budget")
 	}
-	worker := &lifecycle.Executor{Store: db, Service: svc, Disk: lifecycle.Disk{Control: driver.DB, Work: driver.Work, Results: roots[safefs.Bundle], Verify: verifyAt, PrepareTracks: d.TrackPrecompute.Freeze}, Workflow: ast, Local: driver, Hooks: d.Hooks, Outputs: d.Outputs}
-	// Reconciliation can checkpoint an interrupted Attempt. Admit the
-	// configured source before that first opportunity to persist evidence.
-	if e = reconcile(ctx, db, driver, svc, worker.Disk, roots[safefs.Bundle], func(q *lifecycle.PublicationQuarantined) { log.Print(q) }); e != nil {
-		return e
-	}
-	c.InputSources, e = ast.Register(roots[safefs.Reference], d.Reference, d.References)
-	if e != nil {
-		return e
-	}
-	c.Engine = d.EngineParams
-	registered := d.References
-	if d.Reference != nil {
-		registered = []*pack.Reference{d.Reference}
-	}
-	for _, ref := range registered {
-		if e = db.InstallReference(ctx, ref.Name, ref.Version, ref.ClosureSHA256); e != nil {
-			return e
-		}
-	}
-	c.Environment = environment(ctx, driver.Site, ast, d.Hooks)
 	scanner := &pack.Scanner{Roots: map[string]*safefs.Root{}}
 	for id, name := range d.ScanRoots {
 		if !runner.ID.MatchString(id) {
@@ -227,9 +153,16 @@ func serve(args []string) error {
 		}
 		scanner.Roots[id] = root
 	}
-	c.Scanner = scanner
-	// Recovery checks the sealed site's digest, including the engine inputs.
-	worker.Sources = c.InputSources
+	c, e := d.executors(ctx, db, roots, scanner)
+	if e != nil {
+		return e
+	}
+	worker, ast := c.Executor, c.Workflow
+	driver := worker.Local
+	// All execution versions are admitted before recovery can change a Run.
+	if e = reconcile(ctx, db, driver, c.Runs, worker.Disk, roots[safefs.Bundle], func(q *lifecycle.PublicationQuarantined) { log.Print(q) }); e != nil {
+		return e
+	}
 	interrupted, e := db.InterruptedPlans(ctx)
 	if e != nil {
 		return e
@@ -237,7 +170,6 @@ func serve(args []string) error {
 	if e = worker.RestorePlans(ctx, interrupted); e != nil {
 		return e
 	}
-	c.Executor = worker
 	verified := &bundle.VerifiedFiles{}
 	defer verified.Close()
 	c.TrackCache = &track.Cache{}

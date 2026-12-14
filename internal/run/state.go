@@ -79,6 +79,7 @@ type Store interface {
 	Recoverable(context.Context) ([]string, error)
 }
 type Service struct {
+	Versions *Versions
 	Store    Store
 	Driver   runner.Driver
 	CacheTTL time.Duration
@@ -283,9 +284,28 @@ func (s Service) Reconcile(ctx context.Context, id string) error {
 	if a.Phase == "launching" && snap.CancelAt.IsZero() && time.Now().Before(a.Lease) {
 		return nil
 	}
+	offline := false
+	if s.Versions != nil {
+		x, err := s.Versions.resolve(ctx, id)
+		switch {
+		case err == nil:
+			s.Driver = x.Local
+		case errors.Is(err, ErrPackUnavailable):
+			offline = true
+		case errors.Is(err, ErrStale):
+			return nil
+		default:
+			return err
+		}
+	}
+	// The local stop marker is bound to the exact persisted permit. Only
+	// the original driver may report completion and release the reservation.
 	if !snap.CancelAt.IsZero() {
 		h := runner.Handle{Version: 1, Scope: a.Intent.CleanupScope, Operation: a.Intent.Operation}
 		_ = s.Driver.Cancel(ctx, h, h.Scope)
+	}
+	if offline {
+		return nil
 	}
 	proof, e := s.Driver.Reconcile(ctx, a.Intent, a.Handle)
 	return s.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {

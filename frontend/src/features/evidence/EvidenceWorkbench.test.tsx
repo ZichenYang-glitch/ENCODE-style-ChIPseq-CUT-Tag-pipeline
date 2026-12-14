@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/fetcher';
 import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
 import { renderWithProviders } from '../../test/test-utils';
 import { EvidenceWorkbench } from './EvidenceWorkbench';
@@ -92,6 +93,19 @@ describe('TaskEvidence two-click diagnosis', () => {
       ['run-1', 'attempt-2.stdout', undefined], ['run-1', 'attempt-2.stderr', undefined],
       ['run-1', 'attempt-2.engine.log', undefined], ['run-1', 'attempt-1.stdout', undefined],
     ]);
+  });
+
+  it('explains a missing workflow version without retrying preflight', async () => {
+    const created: RunRecord = { ...run, state: 'created', active_attempt_id: null, resume_eligible: false };
+    api.getRun.mockResolvedValue({ run: created });
+    api.triggerPreflight.mockClear().mockRejectedValueOnce(new ApiError(409, 'SNAPSHOT_STALE', 'SNAPSHOT_STALE', [
+      { code: 'SNAPSHOT_STALE', message: 'SNAPSHOT_STALE' },
+      { code: 'PACK_VERSION_UNAVAILABLE', message: 'Restore the original workflow version.' },
+    ]));
+    renderWithProviders(<EvidenceWorkbench initialRun={created} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Run Preflight' }));
+    expect(await screen.findByText(/Restore the original workflow version/)).toBeVisible();
+    expect(api.triggerPreflight).toHaveBeenCalledTimes(1);
   });
 
   it('triggers preflight on created state and sends expected_run_revision on cancel', async () => {

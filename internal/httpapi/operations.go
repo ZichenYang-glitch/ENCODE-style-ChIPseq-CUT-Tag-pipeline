@@ -29,7 +29,6 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	ctx := r.Context()
 	p := principal(user)
 	id := r.PathValue("run_id")
-	wf := s.Workflow
 	selected := r.PathValue("workflow_id")
 	// v1 selects by path or by a bound draft/Run, never by query string.
 	if r.URL.RawQuery != "" {
@@ -38,9 +37,14 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 			return nil, invalid
 		}
 	}
-	if selected != "" && selected != wf.ID() && op != "createRun" {
-		return s.readOnlyView(r, op)
+	if selected != "" {
+		if active := s.forWorkflow(selected); active != nil {
+			s = active
+		} else if op != "createRun" {
+			return s.readOnlyView(r, op)
+		}
 	}
+	wf := s.Workflow
 	switch op {
 	case "logout":
 		if e := s.Store.Logout(ctx, p); e != nil {
@@ -230,18 +234,30 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "listIntakeScanRoots":
 		return object{"roots": s.Scanner.RootsView()}, nil
 	case "createIntakeScan":
-		d, e := s.draft(ctx, p, run.Read)
-		if e != nil {
-			return nil, e
-		}
 		_, idGiven := m["draft_id"]
 		_, revGiven := m["base_revision"]
 		_, contractGiven := m["contract_sha256"]
-		if d.RequiresPackConfirmation || len(s.readOnly) != 0 || idGiven || revGiven || contractGiven {
+		if len(s.active) != 0 || len(s.readOnly) != 0 || idGiven || revGiven || contractGiven {
 			if !idGiven || !revGiven || !contractGiven {
 				return nil, invalid
 			}
-			if e = s.match(d, m); e != nil {
+		}
+		target, e := s.forDraft(ctx, p.User, str(m["draft_id"]))
+		if e != nil {
+			return nil, e
+		}
+		if target == nil {
+			return nil, run.ErrConflict
+		}
+		d, e := target.draft(ctx, p, run.Read)
+		if e != nil {
+			return nil, e
+		}
+		if d.RequiresPackConfirmation && !idGiven {
+			return nil, invalid
+		}
+		if idGiven {
+			if e = target.match(d, m); e != nil {
 				return nil, e
 			}
 			delete(m, "draft_id")
@@ -259,7 +275,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 				return nil, invalid
 			}
 		}
-		v, e := s.Scanner.Scan(ctx, wf, p.User, d.ID, d.Contract, d.Revision, str(m["root_id"]), str(m["prefix"]), str(m["cursor"]))
+		v, e := target.Scanner.Scan(ctx, target.Workflow, p.User, d.ID, d.Contract, d.Revision, str(m["root_id"]), str(m["prefix"]), str(m["cursor"]))
 		if errors.Is(e, fs.ErrInvalid) {
 			return nil, invalid
 		}

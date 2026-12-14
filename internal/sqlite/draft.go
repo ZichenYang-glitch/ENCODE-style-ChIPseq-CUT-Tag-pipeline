@@ -251,3 +251,23 @@ func (s *Store) SnapshotForRun(ctx context.Context, p run.Principal, id string) 
 	})
 	return
 }
+
+// DraftWorkflow is used for routes carrying a draft ID instead of a workflow path.
+func (s *Store) DraftWorkflow(ctx context.Context, owner, id string) (string, error) {
+	var workflow string
+	err := s.reader.QueryRowContext(ctx, "SELECT workflow_id FROM input_snapshots WHERE snapshot_id=? AND owner_id=? AND kind='draft'", id, owner).Scan(&workflow)
+	return workflow, err
+}
+
+// RunBinding reads a frozen snapshot for the controller, never a current draft.
+func (s *Store) RunBinding(ctx context.Context, id string) (v run.Snapshot, err error) {
+	var payload string
+	err = s.reader.QueryRowContext(ctx, `SELECT i.workflow_id, i.payload_sha256, i.canonical_payload
+ FROM runs r JOIN input_snapshots i ON r.snapshot_id=i.snapshot_id
+ WHERE r.run_id=? AND i.owner_id=r.owner_id AND i.kind='snapshot'`, id).Scan(&v.Workflow, &v.Digest, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = run.ErrStale
+	}
+	v.Payload = []byte(payload)
+	return
+}
