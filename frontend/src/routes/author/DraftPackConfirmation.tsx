@@ -4,10 +4,11 @@ import type { IntakeDraftWorkbenchV1 } from '../../api/generated/models';
 import { Button } from '../../components/ui/button';
 import type { SaveState } from '../../features/authoring/model/useIntakeWorkbench';
 
-export function DraftPackConfirmation({ draft, newReference, saveState, confirm, reload, error }: {
+export function DraftPackConfirmation({ draft, newReference, saveState, checking, confirm, reload, error }: {
   draft: IntakeDraftWorkbenchV1;
   newReference?: string | null;
   saveState: SaveState;
+  checking: boolean;
   confirm: () => void;
   reload: () => Promise<void>;
   error?: string;
@@ -64,7 +65,7 @@ export function DraftPackConfirmation({ draft, newReference, saveState, confirm,
       <div className="flex flex-wrap items-center justify-end gap-2">
         {!saving && <Button asChild variant="ghost"><Link to="/workflows">{failed ? 'Back to Packs' : 'Leave draft unchanged'}</Link></Button>}
         {failed ? <Button variant="primary" onClick={() => void reload()}>Reload draft</Button> : (
-          <Button variant="primary" disabled={saving || !lock} onClick={confirm}>
+          <Button variant="primary" disabled={checking || saving || !lock} onClick={confirm}>
             {saving ? 'Confirming…' : action}
           </Button>
         )}

@@ -29,7 +29,7 @@ export function NewRunPage() {
 
 function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const workbench = useIntakeWorkbench(workflowId);
-  const { schema, draft, state, saveState, review, invalidInputs, setInvalidInput } = workbench;
+  const { schema, draft, state, saveState, revisionCheck, review, invalidInputs, setInvalidInput } = workbench;
   const [step, setStep] = useState<'Inputs' | 'Review'>('Inputs');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -46,7 +46,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const optionsRef = useRef<HTMLDivElement>(null);
   const { setGrant } = useAgentContext();
   const locked = saveState === 'conflict' || workbench.creating;
-  const pendingChanges = saveState !== 'saved' || workbench.creating;
+  const pendingChanges = saveState !== 'saved' || workbench.creating || Boolean(revisionCheck);
   // Manual edits can turn an in-flight save back to dirty. A replacement
   // can repair rejected rows once the previous save has actually failed.
   const importPaused = pendingChanges && saveState !== 'error';
@@ -113,9 +113,18 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     return <p role="alert" className="notice notice-error">{workbench.loadError ?? 'Workflow inputs unavailable.'}</p>;
   }
 
+  const checkError = revisionCheck === 'failed' && (
+    <section role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-2">
+      <span>Could not verify the draft revision. Saving and submission are paused.</span>
+      <Button size="sm" onClick={() => void workbench.checkRevision()}>Retry check</Button>
+    </section>
+  );
   if (workbench.needsConfirmation) {
-    return <DraftPackConfirmation draft={draft} newReference={workbench.newReference} saveState={saveState} confirm={workbench.confirmPack}
-      reload={workbench.loadServerDraft} error={workbench.issues[0]?.message} />;
+    return <>
+      {checkError}
+      <DraftPackConfirmation draft={draft} newReference={workbench.newReference} saveState={saveState} confirm={workbench.confirmPack}
+        checking={Boolean(revisionCheck)} reload={workbench.loadServerDraft} error={workbench.issues[0]?.message} />
+    </>;
   }
 
   const identity = sampleIdentity(columns);
@@ -157,7 +166,10 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
         <div className="min-w-0">
           <h1 className="m-0 break-words text-[28px] font-semibold tracking-tight">Input draft</h1>
           <p className="mb-0 mt-1 break-all text-sm text-ink-muted">
-            {workflowId} · <span role="status">Draft {saveState} · revision {draft.revision}</span>
+            {workflowId} · <span role="status">Draft {saveState} · revision {draft.revision}
+              {revisionCheck === 'paused' && ' · Saving paused'}
+              {revisionCheck === 'checking' && ' · Checking revision…'}
+            </span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -201,7 +213,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           <Button size="sm" variant="primary" onClick={() => void workbench.loadServerDraft()}>Load server draft</Button>
         </section>
       )}
-      {saveState === 'error' && (
+      {checkError}
+      {saveState === 'error' && !revisionCheck && (
         <section role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-2">
           <span>Draft not saved. Your edits are still available here.</span>
           <Button size="sm" onClick={() => void workbench.saveNow().catch(() => undefined)}>Retry save</Button>

@@ -78,6 +78,33 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('workflow-driven draft', () => {
+  it('retries a failed revision check without saving or replacing local edits until explicit reload', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+    const threads = await screen.findByRole('spinbutton');
+    fireEvent.input(threads, { target: { value: '17' } });
+    api.getIntakeDraft.mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValue({ ...draft, revision: 3, config: { threads: 53 } });
+    fireEvent(window, new Event('offline'));
+    fireEvent(window, new Event('online'));
+    const retry = await screen.findByRole('button', { name: 'Retry check' });
+    expect(threads).toHaveValue(17);
+    expect(button('Export local copy')).toBeEnabled();
+    expect(button('Import proposal')).toBeDisabled();
+    expect(screen.queryByText('Load server draft')).toBeNull();
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(2);
+    await user.click(retry);
+    await screen.findByText('Draft conflict · revision 2');
+    expect(threads).toHaveValue(17);
+    expect(threads).toBeDisabled();
+    expect(button('Export local copy')).toBeEnabled();
+    await user.click(button('Load server draft'));
+    await screen.findByText('Draft saved · revision 3');
+    expect(threads).toHaveValue(53);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
   it('populates empty drafts as before when the workflow has no parameter catalog', async () => {
     const user = userEvent.setup();
     api.getIntakeDraft.mockResolvedValue({ ...draft, config: {}, options: {} });

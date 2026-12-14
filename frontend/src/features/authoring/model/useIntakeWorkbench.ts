@@ -27,6 +27,14 @@ function belongsToWorkflow(data: IntakeDraftWorkbenchV1, workflowId: string, con
   return data.workflow_id === workflowId && data.pack_id === workflowId && data.contract_sha256 === contract;
 }
 
+function sameRevision(current: IntakeDraftWorkbenchV1, fresh: IntakeDraftWorkbenchV1) {
+  return belongsToWorkflow(fresh, current.workflow_id, current.contract_sha256) &&
+    fresh.draft_id === current.draft_id && fresh.revision === current.revision &&
+    fresh.pack_lock_sha256 === current.pack_lock_sha256 &&
+    Boolean(fresh.requires_pack_confirmation) === Boolean(current.requires_pack_confirmation) &&
+    fresh.reference_profile_revision_id === current.reference_profile_revision_id;
+}
+
 function requestIssues(error: unknown, fallback: string): Issue[] {
   if (!(error instanceof ApiError)) return [{ severity: 'error', code: 'REQUEST_FAILED', message: fallback }];
   return error.issues.length ? error.issues.map((item) => ({ ...item, severity: item.severity ?? 'error' })) :
@@ -55,6 +63,9 @@ export function useIntakeWorkbench(workflowId: string) {
   const [draft, setDraft] = useState<IntakeDraftWorkbenchV1 | null>(null);
   const [state, setState] = useState<IntakeState>({ config: {}, options: {}, rows: [], pairing_confirmation: null });
   const [saveState, setSaveState] = useState<SaveState>('saved');
+  const [revisionCheck, setRevisionCheck] = useState<'paused' | 'checking' | 'failed' | null>(null);
+  const revisionBlocked = useRef(false);
+  const revisionRequest = useRef<AbortController | null>(null);
   const [invalidInputs, setInvalidInputs] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
   const invalidInputsRef = useRef(invalidInputs);
   const [issues, setIssues] = useState<Issue[]>([]);
@@ -91,13 +102,22 @@ export function useIntakeWorkbench(workflowId: string) {
     setValidating(false);
   }, []);
 
+  const resetRevisionCheck = useCallback((next: 'paused' | null) => {
+    // Stop queued callbacks synchronously, before React cleans up the debounce.
+    revisionBlocked.current = next !== null;
+    revisionRequest.current?.abort();
+    revisionRequest.current = null;
+    setRevisionCheck(next);
+  }, []);
+
   const setSaveStateSynced = useCallback((next: SaveState) => {
     // A late PUT still advances the server revision, but cannot acknowledge
     // text that never made it into its request. Conflicts always take priority.
     if (next !== 'conflict' && invalidInputsRef.current.size) next = 'invalid';
+    if (next === 'conflict') resetRevisionCheck(null);
     saveStateRef.current = next;
     setSaveState(next);
-  }, []);
+  }, [resetRevisionCheck]);
 
   const setInvalidInput = useCallback((id: string, input?: InvalidInput) => {
     if (!active.current || creatingRef.current || saveStateRef.current === 'conflict') return;
@@ -197,14 +217,70 @@ export function useIntakeWorkbench(workflowId: string) {
     }
   }, []);
 
+  const checkRevision = useCallback(async () => {
+    if (!active.current || !revisionBlocked.current || revisionRequest.current ||
+        document.visibilityState === 'hidden' || !navigator.onLine) return;
+    const controller = new AbortController();
+    revisionRequest.current = controller;
+    setRevisionCheck('checking');
+    // A write dispatched before suspension may have advanced our own revision.
+    await awaitInFlightPut();
+    const current = draftRef.current;
+    if (!current || controller.signal.aborted || !active.current) return;
+    try {
+      // Compare only. Installing this read would discard edits made before or during recovery.
+      const fresh = await getIntakeDraft(workflowId, { signal: controller.signal, cache: 'no-store' });
+      if (controller.signal.aborted || !active.current) return;
+      if (sameRevision(current, fresh)) {
+        revisionBlocked.current = false;
+        return setRevisionCheck(null);
+      }
+    } catch (error) {
+      if (controller.signal.aborted || !active.current) return;
+      if (!(error instanceof ApiError && error.status === 409)) return setRevisionCheck('failed');
+    } finally {
+      if (revisionRequest.current === controller) revisionRequest.current = null;
+    }
+    clearValidation();
+    setSaveStateSynced('conflict');
+  }, [awaitInFlightPut, workflowId, clearValidation, setSaveStateSynced]);
+
+  useEffect(() => {
+    if (!initialized) return;
+    const pause = () => {
+      if (saveStateRef.current !== 'conflict') resetRevisionCheck('paused');
+    };
+    const visibility = () => document.visibilityState === 'hidden' ? pause() : void checkRevision();
+    if (document.visibilityState === 'hidden' || !navigator.onLine) pause();
+    document.addEventListener('visibilitychange', visibility);
+    document.addEventListener('freeze', pause);
+    document.addEventListener('resume', checkRevision);
+    window.addEventListener('offline', pause);
+    window.addEventListener('online', checkRevision);
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      document.removeEventListener('freeze', pause);
+      document.removeEventListener('resume', checkRevision);
+      window.removeEventListener('offline', pause);
+      window.removeEventListener('online', checkRevision);
+      revisionRequest.current?.abort();
+    };
+  }, [initialized, checkRevision, resetRevisionCheck]);
+
+  const assertWritable = useCallback(() => {
+    if (!active.current) throw new Error('The draft has been closed.');
+    if (saveStateRef.current === 'conflict') {
+      throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
+    }
+    if (revisionBlocked.current) throw new Error('Check the draft revision before saving.');
+  }, []);
+
   const submitDraftPut = useCallback(async (
     body: PutIntakeDraftRequestV1 | ApiIntakePatchV1 | ConfirmDraftPackV1,
     requestVersion: number,
   ) => {
-    if (saveStateRef.current === 'conflict') {
-      throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
-    }
-    if (!active.current || creatingRef.current || inFlightPutRef.current || draftRef.current?.workflow_id !== workflowId) {
+    assertWritable();
+    if (creatingRef.current || inFlightPutRef.current || draftRef.current?.workflow_id !== workflowId) {
       throw new Error('This draft is no longer available for writing.');
     }
     const confirming = 'confirm_pack_lock_sha256' in body;
@@ -265,7 +341,7 @@ export function useIntakeWorkbench(workflowId: string) {
     } finally {
       if (inFlightPutRef.current === requestPromise) inFlightPutRef.current = null;
     }
-  }, [workflowId, queryClient, schema, installDraft, clearValidation, setSaveStateSynced, needsConfirmation]);
+  }, [workflowId, queryClient, schema, installDraft, clearValidation, setSaveStateSynced, needsConfirmation, assertWritable]);
 
   const confirmPack = useCallback(() => {
     if (!needsConfirmation || !draft?.pack_lock_sha256 || saveStateRef.current !== 'saved') return;
@@ -280,10 +356,7 @@ export function useIntakeWorkbench(workflowId: string) {
 
   const saveNow = useCallback(async (requested?: IntakeState, commands: IntakeCommand[] = []) => {
     await awaitInFlightPut();
-    if (!active.current) throw new Error('The draft has been closed.');
-    if (saveStateRef.current === 'conflict') {
-      throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
-    }
+    assertWritable();
     if (commands.length && (saveStateRef.current !== 'saved' || requested !== stateRef.current)) {
       throw new Error('The draft changed. Review a new proposal before confirming.');
     }
@@ -311,13 +384,13 @@ export function useIntakeWorkbench(workflowId: string) {
       reference_profile_revision_id: currentDraft.reference_profile_revision_id,
       ...(commands.length > 0 ? { commands: commands as unknown as ApiIntakeCommand[] } : {}),
     }, requestVersion);
-  }, [awaitInFlightPut, submitDraftPut, setSaveStateSynced]);
+  }, [awaitInFlightPut, submitDraftPut, setSaveStateSynced, assertWritable]);
 
   useEffect(() => {
-    if (!initialized || saveState !== 'dirty' || inFlightPutRef.current) return;
+    if (!initialized || revisionCheck || saveState !== 'dirty' || inFlightPutRef.current) return;
     const timer = window.setTimeout(() => { void saveNow().catch(() => undefined); }, 650);
     return () => window.clearTimeout(timer);
-  }, [state, initialized, saveState, saveNow]);
+  }, [state, initialized, revisionCheck, saveState, saveNow]);
 
   const review = useMemo(() => schema ? buildDraftReview(
     state.config,
@@ -329,7 +402,7 @@ export function useIntakeWorkbench(workflowId: string) {
   ) : null, [schema, state]);
 
   const validate = useCallback(async (mode: ValidationRequest['mode']) => {
-    if (!active.current || !schema || !draftRef.current || !review?.ok || saveStateRef.current !== 'saved' ||
+    if (!active.current || revisionBlocked.current || !schema || !draftRef.current || !review?.ok || saveStateRef.current !== 'saved' ||
         stateRef.current !== state || creatingRef.current) return;
     setValidation(null);
     setIssues([]);
@@ -360,7 +433,7 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [workflowId, schema, state, review, setSaveStateSynced]);
 
   const create = useCallback(async () => {
-    if (!active.current || !validation?.valid || !validation.snapshot_id || !validation.snapshot_sha256 ||
+    if (!active.current || revisionBlocked.current || !validation?.valid || !validation.snapshot_id || !validation.snapshot_sha256 ||
         saveStateRef.current !== 'saved' || creatingRef.current || validating || stateRef.current !== state) return;
     const seq = validateSeqRef.current;
     creatingRef.current = true;
@@ -386,10 +459,7 @@ export function useIntakeWorkbench(workflowId: string) {
 
   const applyAgentPatch = useCallback(async (patch: IntakePatchV1) => {
     await awaitInFlightPut();
-    if (!active.current) throw new Error('The draft has been closed.');
-    if (saveStateRef.current === 'conflict') {
-      throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
-    }
+    assertWritable();
     if (saveStateRef.current !== 'saved') throw new Error('Save the current draft before applying a patch.');
     const currentDraft = draftRef.current;
     if (!currentDraft || !schema) throw new Error('Draft is not loaded.');
@@ -398,7 +468,7 @@ export function useIntakeWorkbench(workflowId: string) {
     const requestVersion = ++editVersion.current;
     stateVersion.current = requestVersion;
     await submitDraftPut(checked.value as unknown as ApiIntakePatchV1, requestVersion);
-  }, [awaitInFlightPut, schema, submitDraftPut]);
+  }, [awaitInFlightPut, schema, submitDraftPut, assertWritable]);
 
   const applyPairing = useCallback(async (proposal: Pick<PairingProposal, 'proposal_id' | 'proposal_digest'> &
     Partial<Pick<PairingProposal, 'draft_id' | 'contract_sha256' | 'base_revision'>>) => {
@@ -428,8 +498,9 @@ export function useIntakeWorkbench(workflowId: string) {
       setIssues([{ severity: 'error', code: 'RELOAD_FAILED', message: 'The current server draft could not be verified. Your local copy is still available.' }]);
       return;
     }
+    resetRevisionCheck(null);
     installDraft(result.data, parsed.value);
-  }, [workflowId, schemaQuery, draftQuery, installDraft, needsConfirmation]);
+  }, [workflowId, schemaQuery, draftQuery, installDraft, needsConfirmation, resetRevisionCheck]);
 
   const exportLocalCopy = useCallback(() => {
     const backup = localDraftCopy(draftRef.current, stateRef.current, invalidInputsRef.current);
@@ -447,7 +518,7 @@ export function useIntakeWorkbench(workflowId: string) {
     needsConfirmation, newReference: referenceChanged ? boundReference : undefined,
     loading: !initialized && !schemaError && !schemaQuery.isError && !draftQuery.isError,
     loadError: !initialized && (schemaQuery.isError || draftQuery.isError) ? 'Schema or server draft could not be loaded.' : schemaError,
-    saveState, invalidInputs, setInvalidInput, issues, validation, validating, creating, review,
+    saveState, revisionCheck, checkRevision, invalidInputs, setInvalidInput, issues, validation, validating, creating, review,
     update, updateMany, updateConfig, updateOptions, replaceState, saveNow, validate, create, applyAgentPatch, applyPairing,
     confirmPack, loadServerDraft, exportLocalCopy,
   };

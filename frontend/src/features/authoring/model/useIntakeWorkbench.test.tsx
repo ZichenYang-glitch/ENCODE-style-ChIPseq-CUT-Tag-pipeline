@@ -1,7 +1,7 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { ApiError } from '../../../api/fetcher';
 import { SampleTable } from '../samples/SampleTable';
 import { TestProviders } from '../../../test/test-utils';
@@ -109,6 +109,124 @@ describe('unsaved number recovery', () => {
       { path: 'config', label: 'YAML', value: 'Invalid input (not saved)' },
     ]);
   });
+});
+
+describe('draft revision checks on recovery', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValue(baseDraft);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function openDraft() {
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    return result;
+  }
+
+  it('waits for both visibility and connectivity, then saves only the latest edit after one matching GET', async () => {
+    const result = await openDraft();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    let release!: (value: typeof baseDraft) => void;
+    api.getIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...baseDraft, ...body, revision: 3 }));
+    vi.useFakeTimers();
+    act(() => result.current.updateConfig({ threads: 17 }));
+    await act(async () => {
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('resume'));
+    });
+    act(() => result.current.updateConfig({ threads: 19 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    await act(async () => release(baseDraft));
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(api.getWorkflowSchema).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledWith('pack-1', expect.objectContaining({ base_revision: 2, config: { threads: 19 } }));
+    expect(result.current.saveState).toBe('saved');
+  });
+
+  it('blocks a retained proposal and snapshot callback and ignores a superseded GET even if it resolves after abort', async () => {
+    const result = await openDraft();
+    const grant = result.current;
+    const patch = {
+      schema_version: 'intake-patch-v1' as const, proposal_id: 'p1', agent_id: 'local',
+      draft_id: baseDraft.draft_id, contract_sha256: baseDraft.contract_sha256, base_revision: 2,
+      commands: [{ type: 'set_cell' as const, row_id: 'row-1', column: 'sample', value: '31' }],
+    };
+    let release!: (value: typeof baseDraft) => void;
+    api.getIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockResolvedValueOnce({ ...baseDraft, revision: 3 });
+    const resume = () => act(async () => {
+      document.dispatchEvent(new Event('freeze'));
+      document.dispatchEvent(new Event('resume'));
+    });
+    await resume();
+    await expect(grant.applyAgentPatch(patch)).rejects.toThrow(/revision/);
+    await grant.validate('issue_snapshot');
+    expect(api.validateWorkflow).not.toHaveBeenCalled();
+    await resume();
+    expect(api.getIntakeDraft.mock.calls[1][1].signal.aborted).toBe(true);
+    expect(result.current.saveState).toBe('conflict');
+    await act(async () => release(baseDraft));
+    await resume();
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(3);
+    expect(result.current.draft?.revision).toBe(2);
+    await expect(grant.applyAgentPatch(patch)).rejects.toBeInstanceOf(ApiError);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  it('compares against our own in-flight PUT acknowledgement before permitting the next save', async () => {
+    const result = await openDraft();
+    let release!: (value: typeof baseDraft) => void;
+    const saved = { ...baseDraft, revision: 3, config: { threads: 17 } };
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    api.getIntakeDraft.mockResolvedValue(saved);
+    act(() => result.current.updateConfig(saved.config));
+    await act(async () => { void result.current.saveNow(); });
+    act(() => result.current.updateConfig({ threads: 19 }));
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
+    await act(async () => release(saved));
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(result.current.saveState).toBe('dirty');
+    expect(result.current.state.config).toEqual({ threads: 19 });
+    expect(result.current.draft?.revision).toBe(3);
+  });
+
+  it.each([{ draft_id: 'draft-2' }, { contract_sha256: 'b'.repeat(64) }, { pack_lock_sha256: 'c'.repeat(64) }])(
+    'freezes changed identity %o at the same revision and preserves local input', async (change) => {
+      const result = await openDraft();
+      api.getIntakeDraft.mockResolvedValue({ ...baseDraft, ...change });
+      act(() => result.current.updateConfig({ threads: 17 }));
+      await act(async () => {
+        window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(result.current.saveState).toBe('conflict');
+      expect(result.current.draft).toEqual(baseDraft);
+      expect(result.current.state.config).toEqual({ threads: 17 });
+      await expect(result.current.saveNow()).rejects.toBeInstanceOf(ApiError);
+      expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    });
 });
 
 describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
