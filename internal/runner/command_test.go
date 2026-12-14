@@ -136,20 +136,25 @@ func TestApptainerOfflineBinding(t *testing.T) {
 }
 
 func TestApptainerSelection(t *testing.T) {
-	install := func() string {
+	install := func(name string) string {
 		t.Helper()
-		dir := filepath.Join(t.TempDir(), "Local Tools")
+		dir := filepath.Join(t.TempDir(), name)
 		traceOK(t, os.Mkdir(dir, 0700))
 		p := filepath.Join(dir, "apptainer")
 		traceOK(t, os.WriteFile(p, []byte("#!/bin/sh\necho \"$0\"\n"), 0700))
 		return p
 	}
-	tool, other := install(), install()
+	other := install("Other")
 	t.Setenv("PATH", filepath.Dir(other))
 	const controlled = "/usr/local/bin:/usr/bin:/bin"
 	for _, engine := range []string{"custom", "snakemake", "nextflow"} {
 		t.Run(engine, func(t *testing.T) {
 			d, i, root := setup(t, engine, "apptainer")
+			name := "User's Tools $HOME"
+			if engine == "custom" {
+				name += "=1"
+			}
+			tool := install(name)
 			d.Site.ApptainerPath = tool
 			var inputs map[string][]byte
 			if engine == "nextflow" {
@@ -163,7 +168,7 @@ func TestApptainerSelection(t *testing.T) {
 			argv, _, err := d.command(i)
 			traceOK(t, err)
 			if engine == "nextflow" {
-				if argv[4] != "PATH="+filepath.Dir(tool)+":"+controlled {
+				if argv[4] != "PATH="+filepath.Join(root, "runs", i.Run, "attempts", i.Attempt, "bin")+":"+controlled {
 					t.Fatal(argv)
 				}
 				// Let the shell resolve the same bare name as Nextflow.
@@ -177,8 +182,14 @@ func TestApptainerSelection(t *testing.T) {
 				}
 				d.Site.ApptainerPath = tool
 				traceOK(t, d.CheckResume(i, session))
-			} else if argv[5] != tool || argv[6] != "exec" || argv[2] != "PATH=/usr/bin:/bin" || !slices.Contains(argv, "PATH="+controlled) {
-				t.Fatal(argv)
+			} else {
+				pos := 5
+				if engine == "custom" {
+					pos += 4 // env passes the path containing '=' as a positional argument.
+				}
+				if argv[pos] != tool || argv[pos+1] != "exec" || argv[2] != "PATH=/usr/bin:/bin" || !slices.Contains(argv, "PATH="+controlled) {
+					t.Fatal(argv)
+				}
 			}
 			out, err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).Output()
 			traceOK(t, err)
@@ -186,6 +197,13 @@ func TestApptainerSelection(t *testing.T) {
 				t.Fatalf("selected %q", out)
 			}
 			traceOK(t, os.Chmod(tool, 0600))
+			if engine == "nextflow" {
+				// Repeat the original lookup with a second installation available.
+				argv[4] = strings.TrimSuffix(argv[4], controlled) + filepath.Dir(other) + ":" + controlled
+				if err := exec.CommandContext(t.Context(), argv[0], argv[1:]...).Run(); err == nil {
+					t.Fatal("running attempt fell back to a different installation")
+				}
+			}
 			i.Attempt = "a2"
 			if _, _, err := d.command(i); err == nil || d.Site.ApptainerReady() {
 				t.Fatal("fell back from an unavailable installation")

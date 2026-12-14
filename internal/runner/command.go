@@ -32,9 +32,8 @@ func executable(name string) bool {
 	return err == nil && f.Mode().IsRegular() && unix.Faccessat(unix.AT_FDCWD, name, unix.X_OK, unix.AT_EACCESS) == nil
 }
 
-// CheckApptainerPath validates only an explicit site override. The operator
-// dedicates this directory to Apptainer since Nextflow can resolve other tools
-// there too. Never expand a path list or consult the controller's PATH.
+// CheckApptainerPath validates only an explicit site override, independently
+// of the controller's PATH.
 func (s Site) CheckApptainerPath() error {
 	p := s.ApptainerPath
 	if s.Runtime != "apptainer" || p == "" {
@@ -198,16 +197,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	default:
 		return nil, "", fs.ErrInvalid
 	}
-	search := enginePath
-	if i.Engine == "nextflow" && site.Runtime == "apptainer" && site.ApptainerPath != "" {
-		search = filepath.Dir(site.ApptainerPath) + ":" + search
-	}
-	vars := []string{"PATH=" + search, "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
-	if i.Engine == "nextflow" {
-		vars = append(vars, "HW_OUTPUTS="+diag+"/outputs", "HW_SCOPE="+handle(i).containerName(), "NXF_APPTAINER_CACHEDIR="+cache+"/nxf-home")
-	}
-	inner := append([]string{"/usr/bin/env", "-i", "-C", launch}, vars...)
-	inner = append(inner, engine...)
+	vars := []string{"PATH=" + enginePath, "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
 	if i.Engine == "nextflow" {
 		if err := d.CheckLaunch(i.Run, inputs.TraceSHA); err != nil {
 			return nil, "", err
@@ -217,6 +207,19 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 				return nil, "", err
 			}
 		}
+		// Nextflow resolves the bare name for every task. A private forwarder
+		// keeps a missing installation from falling through to a system copy.
+		if site.Runtime == "apptainer" && site.ApptainerPath != "" {
+			if err := d.apptainerLauncher(base + "/attempts/" + i.Attempt + "/bin"); err != nil {
+				return nil, "", err
+			}
+			vars[0] = "PATH=" + diag + "/bin:" + enginePath
+		}
+		vars = append(vars, "HW_OUTPUTS="+diag+"/outputs", "HW_SCOPE="+handle(i).containerName(), "NXF_APPTAINER_CACHEDIR="+cache+"/nxf-home")
+	}
+	inner := append([]string{"/usr/bin/env", "-i", "-C", launch}, vars...)
+	inner = append(inner, engine...)
+	if i.Engine == "nextflow" {
 		return inner, root, nil
 	}
 	switch site.Runtime {
@@ -258,12 +261,41 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		if program == "" {
 			program = defaultApptainer
 		}
-		args := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", program, "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", binds, site.Image}
+		args := []string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp"}
+		// env interprets any word containing '=' as another assignment.
+		if strings.Contains(program, "=") {
+			args = append(args, "/bin/sh", "-c", `exec "$@"`, "sh")
+		}
+		args = append(args, program, "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", binds, site.Image)
 		return append(args, inner...), root, nil
 	default:
 		return nil, "", fs.ErrPermission
 	}
 }
+func (d *Local) apptainerLauncher(dir string) error {
+	if err := d.Work.Mkdir(dir); err != nil {
+		return err
+	}
+	// Nextflow clears most environment variables before running a task.
+	// Quote the literal path once and pass the task arguments unchanged.
+	program := strings.ReplaceAll(d.Site.ApptainerPath, "'", `'"'"'`)
+	script := "#!/bin/sh\nexec '" + program + "' \"$@\"\n"
+	name := dir + "/apptainer"
+	if err := d.Work.Write(name, strings.NewReader(script), false); err != nil {
+		return err
+	}
+	f, err := d.Work.Read(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if err := f.Chmod(0700); err != nil {
+		return err
+	}
+	// A noexec volume must not cause PATH lookup to skip the launcher.
+	return unix.Faccessat(int(f.Fd()), "", unix.X_OK, unix.AT_EMPTY_PATH|unix.AT_EACCESS)
+}
+
 func dockerArgs(args ...string) []string {
 	return append([]string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "/usr/bin/docker", "--host", "unix:///var/run/docker.sock"}, args...)
 }
