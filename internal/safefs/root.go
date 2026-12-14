@@ -35,6 +35,7 @@ type Mount struct {
 	ID      uint64 `json:"mount_id"`
 	Device  uint64 `json:"device"`
 	Inode   uint64 `json:"inode"`
+	NoExec  bool   `json:"-"`
 	backing string
 }
 
@@ -161,7 +162,10 @@ func identify(fd int, absolute string) (Mount, int64, error) {
 			return Mount{}, 0, errors.New("root mount identity changed")
 		}
 		backing := path.Join(unescape.Replace(location[3]), suffix)
-		return Mount{fields[0], st.Mnt_id, unix.Mkdev(st.Dev_major, st.Dev_minor), st.Ino, backing}, s.Type, nil
+		return Mount{
+			Type: fields[0], ID: st.Mnt_id, Device: unix.Mkdev(st.Dev_major, st.Dev_minor),
+			Inode: st.Ino, NoExec: s.Flags&unix.ST_NOEXEC != 0, backing: backing,
+		}, s.Type, nil
 	}
 	if err := scan.Err(); err != nil {
 		return Mount{}, 0, err

@@ -148,7 +148,7 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 	}
 	c.Runs, c.Workflow, c.Hooks = svc, ast, p.Hooks
 	if !p.RecoveryOnly {
-		c.Environment = environment(ctx, driver.Site, ast, p.Hooks, images)
+		c.Environment = environment(ctx, driver.Site, driver.Work.Mount(), ast, p.Hooks, images)
 	}
 	c.Executor = &lifecycle.Executor{Store: db, Service: svc, Workflow: ast, Local: driver, Hooks: p.Hooks, Outputs: p.Outputs}
 	return nil

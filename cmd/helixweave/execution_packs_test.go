@@ -386,9 +386,10 @@ func TestApptainerEnvironment(t *testing.T) {
 			} else {
 				site.Image, site.ImageSHA = ref.Image, ref.SHA256
 			}
-			check := func() bool {
+			regular, noexec := safefs.Mount{}, safefs.Mount{NoExec: true}
+			check := func(work safefs.Mount) bool {
 				t.Helper()
-				env := environment(t.Context(), site, ast, hooks, new(runner.ImageAdmission))
+				env := environment(t.Context(), site, work, ast, hooks, new(runner.ImageAdmission))
 				if env.Containers != 1 || env.Offline != (env.Available == 1) {
 					t.Fatal(env)
 				}
@@ -397,19 +398,31 @@ func TestApptainerEnvironment(t *testing.T) {
 			// A host may already have a system installation. Its result must
 			// be independent of the personal search path in both directions.
 			t.Setenv("PATH", t.TempDir())
-			system := check()
+			system := check(regular)
 			t.Setenv("PATH", ambient)
-			if check() != system {
+			if check(regular) != system {
 				t.Fatal("ambient apptainer changed site readiness")
+			}
+			if check(noexec) != system {
+				t.Fatal("work mount changed system installation readiness")
 			}
 			site.ApptainerPath = filepath.Join(t.TempDir(), "apptainer")
 			requireOK(t, os.WriteFile(site.ApptainerPath, []byte("#!/bin/sh\nexit 0\n"), 0700))
-			if !check() {
+			if !check(regular) {
 				t.Fatal("site installation unavailable")
 			}
+			if check(noexec) != (site.Engine != "nextflow") {
+				t.Fatal("only the private Nextflow launcher needs an executable work mount")
+			}
 			requireOK(t, os.Remove(site.ApptainerPath))
-			if check() {
+			if check(regular) {
 				t.Fatal("missing site installation fell back to another executable")
+			}
+			if site.Engine == "nextflow" {
+				site.Runtime = "docker"
+				if !check(noexec) {
+					t.Fatal("Docker incorrectly required the private Apptainer launcher")
+				}
 			}
 		})
 	}

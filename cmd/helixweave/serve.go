@@ -283,7 +283,7 @@ func openStore(ctx context.Context, root *safefs.Root) (*sqlite.Store, error) {
 }
 
 // executionPack.load has already admitted this Pack's Nextflow image map.
-func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hook.Site, images *runner.ImageAdmission) httpapi.Environment {
+func environment(ctx context.Context, site runner.Site, work safefs.Mount, ast *pack.AST, hooks hook.Site, images *runner.ImageAdmission) httpapi.Environment {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	exe, err := os.Executable()
@@ -303,7 +303,8 @@ func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hoo
 		prog, err := os.Stat(site.Program)
 		env.Offline = err == nil && prog.Mode().IsRegular() && prog.Mode()&0111 != 0
 		if site.Runtime == "apptainer" {
-			env.Offline = env.Offline && site.ApptainerReady()
+			// Only an explicit override needs Nextflow's private launcher on the work volume.
+			env.Offline = env.Offline && site.ApptainerReady() && (site.ApptainerPath == "" || !work.NoExec)
 		}
 	} else {
 		switch site.Runtime {
