@@ -163,12 +163,15 @@ S3 §3 的 `IntakeDraft`（`draft_id/revision/pack_id/source/bindings/rows/issue
 IntakeDraftWorkbenchV1 = {
   schema_version:"intake-draft-workbench-v1",
   draft_id, workflow_id, pack_id, revision, contract_sha256, updated_at,
+  pack_version?, pack_lock_sha256?, requires_pack_confirmation?,
   config, options, yaml_text, reference_profile_revision_id,
   sample_rows:[DraftSampleRow],
   intake:IntakeDraft,                         # S3 科学记录
   pairing_confirmation:{scan_id,pairing_proposal_id,confirmed_at,proposal_digest}|null
 }
 ```
+
+**同 ID 换版。** 工作台返回当前版本与锁。已存草稿缺锁或锁不同，响应带 `requires_pack_confirmation=true`。此时只可查看，普通编辑和基于草稿的签发返回 409。表单兼容时，本人用会话和 CSRF 通过同一 PUT 单独提交 `{draft_id, base_revision, contract_sha256, confirm_pack_lock_sha256}`。服务端校验目标锁和原修订，保留原内容，修订加一。此请求不能附带内容修改，也不允许用 Bearer 代为确认。首次写入前的草稿 ID 与当前锁绑定。表单不兼容时保留原稿，提示切回原包。新签发的快照信封增加 `pack_lock_sha256`。快照缺锁或与加载的 Pack 不符时，不得据此新建 Run 或进入预检。已创建请求的幂等回执沿用原约定。
 
 `sample_rows` 是 S3 `rows + bindings + pack_fields` 的确定性编辑投影。服务端 PUT 在同一事务内重建并验证 S3 记录、config/options、参考修订和 workbench 扩展；不能分别保存形成两套真相。草稿不含 `snapshot_id`、`run_id`、FASTQ 内容或宿主绝对路径。浏览器 localStorage 只保存主题、列宽等非敏感偏好。
 
@@ -381,6 +384,8 @@ G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只
 ## 6. 通道二：内置 `helixweave mcp`
 
 使用 `modelcontextprotocol/go-sdk/mcp`，纯 Go 包装预算约 **260 LOC**。默认 `stdio`、`--mode draft`；可选受控 loopback Streamable HTTP。实际权限为 `min(--mode,token.scopes)`，未授权 Tool 在 `tools/list` **不注册**，不是执行时才返回模糊错误。单次响应硬上限 **64 KiB**，经统一 RedactionPolicy；日志摘录上限 **32 KiB**。
+
+当实际权限同时允许读和草稿提案时，`prompts/list` 提供 `reuse_settings_replace_inputs(workflow_id)`。`prompts/get` 只返回任务说明。客户端先读契约和草稿，遇到待确认版本就停止。复用已保存的配置，只询问缺失或有歧义的输入。通过一次 `propose_intake_draft` 预览整批替换，展示差异并等待人工采纳。该提示不增加工具或权限。
 
 ### 6.1 8 个只读 Tool + 1 草稿 CAS + 2 execute
 
