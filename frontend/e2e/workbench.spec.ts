@@ -400,6 +400,51 @@ test('batch download spans every page and keeps manual picks separate from all B
   await expect(files).toHaveCount(0);
 });
 
+for (const name of ['AbortError', 'SecurityError']) {
+  for (const stage of ['write', 'close'] as const) {
+    test(`ZIP distinguishes picker ${name} from ${stage} failure`, async ({ page }) => {
+      await mockControlPlane(page);
+      const generation_id = 'gen-current';
+      await page.route('**/runs/run-1/artifacts?*', route => route.fulfill({ json: {
+        generation_id, next_cursor: null, artifacts: ['A', 'B'].map(id => ({
+          artifact_id: id, generation_id, filename: 'counts.dat', size_bytes: 129 * 1024 ** 2,
+          scope: { kind: 'sample', id }, entity_level: 'sample', role: 'output',
+          unit: 'count', scaling: 'none', protocol: 'unknown',
+        })),
+      } }));
+      await page.goto('/runs/run-1?view=handoff');
+      const files = page.getByRole('region', { name: 'Result files' });
+      const events = await page.evaluateHandle(({ name, stage }) => {
+        // Stream the large fixture locally without sending it through Playwright.
+        const fetch = window.fetch;
+        const block = new Blob([new Uint8Array(1024 ** 2)]);
+        window.fetch = (url, init) => String(url).endsWith('/artifacts/A/download?generation_id=gen-current')
+          ? Promise.resolve(new Response(new Blob(Array(129).fill(block)))) : fetch(url, init);
+        const calls: string[] = [];
+        Object.assign(window, { showSaveFilePicker: async () => {
+          calls.push('picker');
+          if (calls.length === 1) throw new DOMException('Picker failed', name);
+          return { createWritable: () => new WritableStream({
+            [stage]() { calls.push(stage); throw new DOMException('Disk failed', name); },
+          }) };
+        } });
+        return calls;
+      }, { name, stage });
+
+      await files.getByRole('checkbox', { name: 'Select Sample · A' }).check();
+      const download = files.getByRole('button', { name: 'Download selected ZIP' });
+      await download.click();
+      const cancelled = name === 'AbortError';
+      await expect(files.getByText(cancelled ? 'ZIP cancelled.' : 'File list ready. Choose where to save the ZIP.')).toBeVisible();
+      await files.getByRole('button', { name: cancelled ? 'Retry same ZIP' : 'Choose save location' }).click();
+      await expect(download).toBeEnabled();
+      expect(await events.jsonValue()).toEqual(['picker', 'picker', stage]);
+      expect(await files.getByRole('alert').allTextContents()).toEqual(['Could not create the ZIP. Try again.']);
+      await expect(files.getByRole('button', { name: 'Retry same ZIP' })).toBeEnabled();
+    });
+  }
+}
+
 test('one-click BigWig waits for the last page, aborts a partial ZIP and retries a frozen inventory', async ({ page }) => {
   await mockControlPlane(page);
   const gen = 'gen-current';

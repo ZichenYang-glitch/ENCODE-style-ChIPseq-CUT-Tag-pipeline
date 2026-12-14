@@ -77,12 +77,9 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
       signal.throwIfAborted();
       setJob({ state, plan });
     } catch (error) {
-      if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      if (signal.aborted) {
         setJob((current) => current?.state === 'packing' && current.plan === plan
           ? { state: 'cancelled', plan } : current);
-      } else if (error instanceof DOMException && error.name === 'SecurityError') {
-        // Reading the remaining inventory pages may outlast user activation.
-        setJob({ state: 'destination', plan });
       } else {
         let message = error instanceof ResultZipError ? error.message : 'Could not create the ZIP. Try again.';
         if (error instanceof ResultZipError && error.unavailableId) {

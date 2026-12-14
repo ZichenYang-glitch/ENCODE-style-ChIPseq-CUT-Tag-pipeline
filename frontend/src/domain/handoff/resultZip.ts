@@ -25,7 +25,7 @@ const blobLimit = 128 * 1024 * 1024;
 const tooLarge = 'This browser can download ZIPs up to 128 MiB. Select fewer files or use a browser that supports saving directly to disk.';
 const wrongSize = 'File size differs from the inventory. ZIP download stopped.';
 
-async function openDestination({ files, filename, generationId, signal }: ResultZipOptions, manifest: Blob) {
+function pickDestination({ files, filename, generationId }: ResultZipOptions, manifest: Blob) {
   // Reserve room for the two copies of each UTF-8 path, headers and directory.
   const encoder = new TextEncoder();
   let estimate = manifest.size + 512;
@@ -42,9 +42,7 @@ async function openDestination({ files, filename, generationId, signal }: Result
     showSaveFilePicker?: (options: { suggestedName: string }) => Promise<FileSystemFileHandle>;
   };
   if (!browser.showSaveFilePicker) throw new ResultZipError(tooLarge);
-  const handle = await browser.showSaveFilePicker({ suggestedName: filename });
-  signal.throwIfAborted();
-  return handle.createWritable();
+  return browser.showSaveFilePicker({ suggestedName: filename });
 }
 
 async function writeArchive(output: WritableStream<Uint8Array>, manifest: Blob, options: ResultZipOptions) {
@@ -99,11 +97,22 @@ async function writeArchive(output: WritableStream<Uint8Array>, manifest: Blob, 
   await zip.close();
 }
 
-export async function downloadResultZip(options: ResultZipOptions): Promise<'sent' | 'saved'> {
+export async function downloadResultZip(options: ResultZipOptions): Promise<'sent' | 'saved' | 'cancelled' | 'destination'> {
   const { signal, filename } = options;
   signal.throwIfAborted();
   const manifest = new Blob([options.manifest]);
-  const disk = await openDestination(options, manifest);
+  let handle: FileSystemFileHandle | null;
+  try {
+    handle = await pickDestination(options, manifest);
+  } catch (error) {
+    // Only the picker can report dismissal or lost activation after paging.
+    // The same exceptions during writing or close mean the save failed.
+    if (error instanceof Error && error.name === 'AbortError') return 'cancelled';
+    if (error instanceof DOMException && error.name === 'SecurityError') return 'destination';
+    throw error;
+  }
+  signal.throwIfAborted();
+  const disk = handle ? await handle.createWritable() : null;
   const chunks: Uint8Array[] = [];
   let written = 0;
   const output = disk ?? new WritableStream<Uint8Array>({
