@@ -167,14 +167,15 @@ func (s *Store) InstallReference(ctx context.Context, name, revision, digest str
 	})
 }
 
-func (s *Store) InterruptedPlans(ctx context.Context) (map[string]string, error) {
+func (s *Store) InterruptedPlans(ctx context.Context) (map[string]run.Snapshot, error) {
 	rows, e := New(s.reader).InterruptedValidations(ctx)
 	if e != nil {
 		return nil, e
 	}
-	out := map[string]string{}
+	out := make(map[string]run.Snapshot, len(rows))
 	for _, r := range rows {
-		out[r.RunID] = r.PayloadSha256
+		// A missing or foreign snapshot must leave validating as failed too.
+		out[r.RunID] = run.Snapshot{Workflow: r.WorkflowID.String, Digest: r.PayloadSha256.String, Payload: []byte(r.CanonicalPayload.String)}
 	}
 	return out, nil
 }

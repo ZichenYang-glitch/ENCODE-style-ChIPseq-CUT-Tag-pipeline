@@ -306,15 +306,15 @@ func (x *Executor) Poll(ctx context.Context) error {
 
 // RestorePlans resolves a preflight interrupted between its two SQL transitions.
 // An active request owns its plan until the hooks and final transition return.
-func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]string) error {
+func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]Snapshot) error {
 	var errs []error
-	for id, sha := range interrupted {
+	for id, snap := range interrupted {
 		if _, busy := x.planning.LoadOrStore(id, struct{}{}); busy {
 			continue
 		}
 		plan, err := x.plan(id)
 		phase := "failed"
-		if err == nil && plan.Digest == sha {
+		if err == nil && snap.Workflow == x.Workflow.ID() && x.matches(plan, snap) {
 			phase = "planned"
 		}
 		err = x.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {

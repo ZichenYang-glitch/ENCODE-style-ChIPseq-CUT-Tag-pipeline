@@ -245,14 +245,16 @@ func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) er
 }
 
 const interruptedValidations = `-- name: InterruptedValidations :many
-SELECT r.run_id, i.payload_sha256 FROM runs AS r
-JOIN input_snapshots AS i ON r.snapshot_id = i.snapshot_id
+SELECT r.run_id, i.workflow_id, i.canonical_payload, i.payload_sha256 FROM runs AS r
+LEFT JOIN input_snapshots AS i ON r.snapshot_id = i.snapshot_id AND r.owner_id = i.owner_id AND i.kind = 'snapshot'
 WHERE r.state = 'validating'
 `
 
 type InterruptedValidationsRow struct {
-	RunID         string
-	PayloadSha256 string
+	RunID            string
+	WorkflowID       sql.NullString
+	CanonicalPayload sql.NullString
+	PayloadSha256    sql.NullString
 }
 
 func (q *Queries) InterruptedValidations(ctx context.Context) ([]InterruptedValidationsRow, error) {
@@ -264,7 +266,12 @@ func (q *Queries) InterruptedValidations(ctx context.Context) ([]InterruptedVali
 	var items []InterruptedValidationsRow
 	for rows.Next() {
 		var i InterruptedValidationsRow
-		if err := rows.Scan(&i.RunID, &i.PayloadSha256); err != nil {
+		if err := rows.Scan(
+			&i.RunID,
+			&i.WorkflowID,
+			&i.CanonicalPayload,
+			&i.PayloadSha256,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

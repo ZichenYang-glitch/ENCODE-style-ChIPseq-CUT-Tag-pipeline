@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -152,8 +153,9 @@ func (s *planDisconnect) Edit(ctx context.Context, id string, p *lifecycle.Princ
 	return s.Store.Edit(ctx, id, p, fn)
 }
 func TestPreflightCompletionAfterDisconnect(t *testing.T) {
-	for _, lost := range []bool{false, true} {
-		t.Run(fmt.Sprintf("lost-commit-%t", lost), func(t *testing.T) {
+	for _, tc := range []string{"lost-commit-false", "lost-commit-true", "changed-sheet", "wrong-owner"} {
+		t.Run(tc, func(t *testing.T) {
+			lost := tc != "lost-commit-false"
 			f := setupControl(t)
 			ctx := t.Context()
 			db := fixtureSQL(t, f)
@@ -187,15 +189,39 @@ func TestPreflightCompletionAfterDisconnect(t *testing.T) {
 				return nil
 			}}
 			e = x.Preflight(req, f.p, f.runID, f.state(t).Revision)
+			want := "planned"
 			if lost {
 				if !errors.Is(e, errInterrupted) {
 					t.Fatal(e)
+				}
+				switch tc {
+				case "wrong-owner":
+					requireOK(t, f.db.PutUser(ctx, "other", "other", "test", "owner"))
+					db.exec("UPDATE input_snapshots SET owner_id='other' WHERE kind='snapshot'")
+					want = "failed"
+				case "changed-sheet":
+					// A self-consistent file and checksum still have to match the saved inputs.
+					root, path := f.roots[safefs.Database], "locks/"+f.runID+"/plan."
+					raw, err := pack.Read(root, path+"json", 16<<20)
+					requireOK(t, err)
+					var plan lifecycle.Plan
+					requireOK(t, json.Unmarshal(raw, &plan))
+					sheet := plan.Inputs["samples.tsv"]
+					if !bytes.Contains(sheet, []byte("A\t7")) {
+						t.Fatal("fixture did not contain expected sample")
+					}
+					plan.Inputs["samples.tsv"] = bytes.Replace(sheet, []byte("A\t7"), []byte("Z\t7"), 1)
+					raw, err = json.Marshal(plan)
+					requireOK(t, err)
+					requireOK(t, root.Write(path+"json", bytes.NewReader(raw), true))
+					requireOK(t, root.Write(path+"sha256", strings.NewReader(pack.Digest(raw)), true))
+					want = "failed"
 				}
 				restore()
 			} else {
 				requireOK(t, e)
 			}
-			if got := f.state(t).Phase; got != "planned" {
+			if got := f.state(t).Phase; got != want {
 				t.Fatal(got)
 			}
 		})
