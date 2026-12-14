@@ -45,12 +45,17 @@ type Reference struct {
 
 var errClosure = errors.New("reference closure mismatch")
 
+type memberStamp struct {
+	value string // File identity and digest, as used in confirmation.
+	plain bool   // The bytes also passed the text/plain check.
+}
+
 func (a *AST) BindReference(root *safefs.Root, ref *Reference) (map[string]string, error) {
 	slots, _, err := a.bindReference(root, ref, nil)
 	return slots, err
 }
 
-func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []string) (map[string]string, []string, error) {
+func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memberStamp) (map[string]string, []memberStamp, error) {
 	contract := a.decl.Reference
 	if contract == nil && ref == nil {
 		return nil, nil, nil
@@ -114,14 +119,15 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []stri
 		}
 		slots[name] = spec.Path
 	}
-	var stamps []string
+	stamps := make([]memberStamp, len(members))
 	seen := map[identity]bool{}
 	for i, m := range members {
-		var prior string
+		var prior memberStamp
 		if registered != nil {
 			prior = registered[i]
 		}
-		id, stamp, e := verifyFile(AdmittedFile{Root: root, Path: m.Path, Size: m.Size, SHA256: m.SHA}, Checksum{Status: "unavailable"}, a.formats[m.Slot].mime == "text/plain", prior)
+		plain := a.formats[m.Slot].mime == "text/plain"
+		id, stamp, e := verifyFile(AdmittedFile{Root: root, Path: m.Path, Size: m.Size, SHA256: m.SHA}, Checksum{Status: "unavailable"}, plain && !prior.plain, prior.value)
 		if e != nil {
 			return nil, nil, e
 		}
@@ -129,7 +135,7 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []stri
 			return nil, nil, errors.New("aliased reference members")
 		}
 		seen[id] = true
-		stamps = append(stamps, stamp+":"+m.SHA)
+		stamps[i] = memberStamp{stamp + ":" + m.SHA, plain || prior.plain}
 	}
 	return slots, stamps, nil
 }

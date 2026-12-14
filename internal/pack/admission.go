@@ -3,6 +3,7 @@ package pack
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
@@ -19,38 +20,93 @@ type InputSources struct {
 }
 
 type registration struct {
+	ref     *Reference
 	closure string
-	stamps  []string
+	stamps  []memberStamp
 }
 
-func (a *AST) Register(root *safefs.Root, single *Reference, refs []*Reference) (InputSources, error) {
-	s := InputSources{root: root, References: map[string]*Reference{}, registered: map[string]registration{}}
+// ReferenceRegistry shares verified member stamps during serial site startup.
+// The deployment owns the root and must keep its reference declarations immutable.
+type ReferenceRegistry struct {
+	root     *safefs.Root
+	versions []string
+	refs     map[string]registration
+}
+
+// NewReferenceRegistry checks the site's revision IDs. Register verifies the
+// selected files against each Pack's own contract.
+func NewReferenceRegistry(root *safefs.Root, single *Reference, refs []*Reference) (*ReferenceRegistry, error) {
 	if single != nil {
 		if len(refs) > 0 {
-			return s, errClosure
+			return nil, errClosure
 		}
 		refs = []*Reference{single}
 	}
-	if (a.decl.Reference == nil) != (len(refs) == 0) {
-		return s, errClosure
+	if len(refs) > 0 && (root == nil || root.Role() != safefs.Reference) {
+		return nil, errClosure
 	}
-	if a.cells["reference_id"] == nil && len(refs) > 0 {
-		if len(refs) != 1 {
-			return s, errClosure
-		}
-		s.Reference = refs[0]
-	}
+	r := &ReferenceRegistry{root: root, refs: make(map[string]registration, len(refs))}
 	for _, ref := range refs {
-		if ref == nil || s.References[ref.Version] != nil {
-			return s, errClosure
+		if ref == nil || !ident.MatchString(ref.Version) || r.refs[ref.Version].ref != nil {
+			return nil, errClosure
 		}
-		_, ids, e := a.bindReference(root, ref, nil)
-		if e != nil {
-			return s, e
-		}
-		s.References[ref.Version] = ref
-		s.registered[ref.Version] = registration{ref.ClosureSHA256, ids}
+		r.versions = append(r.versions, ref.Version)
+		r.refs[ref.Version] = registration{ref: ref, closure: ref.ClosureSHA256}
 	}
+	return r, nil
+}
+
+// Registered lists each selected revision once, in deployment order.
+func (r *ReferenceRegistry) Registered() []*Reference {
+	var refs []*Reference
+	for _, id := range r.versions {
+		if reg := r.refs[id]; len(reg.stamps) != 0 {
+			refs = append(refs, reg.ref)
+		}
+	}
+	return refs
+}
+
+func (a *AST) Register(root *safefs.Root, single *Reference, refs []*Reference) (InputSources, error) {
+	r, err := NewReferenceRegistry(root, single, refs)
+	if err != nil {
+		return InputSources{}, err
+	}
+	return r.Register(a, nil)
+}
+
+// Register exposes only the requested revisions. Nil selects all revisions
+// in deployment order. An explicit empty slice selects none.
+func (r *ReferenceRegistry) Register(a *AST, versions []string) (InputSources, error) {
+	if versions == nil {
+		versions = r.versions
+	}
+	if a == nil || (a.decl.Reference == nil) != (len(versions) == 0) {
+		return InputSources{}, errClosure
+	}
+	single := a.cells["reference_id"] == nil
+	if single && len(versions) > 1 {
+		return InputSources{}, errClosure
+	}
+	s := InputSources{root: r.root, References: map[string]*Reference{}, registered: map[string]registration{}}
+	for _, id := range versions {
+		reg := r.refs[id]
+		ref := reg.ref
+		if ref == nil || ref.Version != id || ref.ClosureSHA256 != reg.closure || s.References[id] != nil {
+			return InputSources{}, errClosure
+		}
+		_, stamps, e := a.bindReference(r.root, ref, reg.stamps)
+		if e != nil {
+			return InputSources{}, e
+		}
+		if single {
+			s.Reference = ref
+		}
+		reg.stamps = stamps
+		s.References[id] = ref
+		s.registered[id] = reg
+	}
+	maps.Copy(r.refs, s.registered)
 	return s, nil
 }
 
@@ -146,12 +202,14 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 		if !ok || prior.closure != ref.ClosureSHA256 {
 			return c, errClosure
 		}
-		slots, ids, e := a.bindReference(s.root, ref.Reference, prior.stamps)
+		slots, members, e := a.bindReference(s.root, ref.Reference, prior.stamps)
 		if e != nil {
 			return c, e
 		}
 		byVersion[ref.Version] = slots
-		stamps = append(stamps, ids...)
+		for _, member := range members {
+			stamps = append(stamps, member.value)
+		}
 	}
 	// Keep row order (including lanes) rather than registry or map order.
 	// Scalar slots validate each selected version during confirmation, but

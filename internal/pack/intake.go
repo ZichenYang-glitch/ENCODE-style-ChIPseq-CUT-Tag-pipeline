@@ -150,7 +150,10 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 		if registered != stamp+":"+f.SHA256 {
 			return key, "", errClosure
 		}
-		return key, stamp, nil
+		// A later Pack may still require a MIME check on these same bytes.
+		if !plain {
+			return key, stamp, nil
+		}
 	}
 	if plain {
 		var reader io.Reader = fd
@@ -170,6 +173,19 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 			return key, "", err
 		}
 	}
+	if registered == "" {
+		if err := verifyDigest(fd, f, checksum); err != nil {
+			return key, "", err
+		}
+	}
+	after, e := fd.Stat()
+	if e != nil || FileStamp(after) != stamp {
+		return key, "", errors.New("file changed during admission")
+	}
+	return key, stamp, nil
+}
+
+func verifyDigest(fd io.Reader, f AdmittedFile, checksum Checksum) error {
 	h := sha256.New()
 	w := io.Writer(h)
 	var sourceMD5 = md5.New()
@@ -179,7 +195,7 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 	n, e := io.Copy(w, io.LimitReader(fd, f.Size+1))
 	sha := hex.EncodeToString(h.Sum(nil))
 	if e != nil || n != f.Size || sha != f.SHA256 {
-		return key, "", errors.New("input digest mismatch")
+		return errors.New("input digest mismatch")
 	}
 	if checksum.Status != "unavailable" {
 		src := sha
@@ -187,14 +203,10 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 			src = hex.EncodeToString(sourceMD5.Sum(nil))
 		}
 		if src != checksum.Digest {
-			return key, "", errors.New("source checksum mismatch")
+			return errors.New("source checksum mismatch")
 		}
 	}
-	after, e := fd.Stat()
-	if e != nil || FileStamp(after) != FileStamp(st) {
-		return key, "", errors.New("file changed during admission")
-	}
-	return key, FileStamp(st), nil
+	return nil
 }
 func str(p *string) string {
 	if p == nil {
