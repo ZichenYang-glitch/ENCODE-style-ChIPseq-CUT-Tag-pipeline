@@ -355,11 +355,29 @@ func TestNextflowTraceDelivery(t *testing.T) {
 			}
 		}
 	}
+	// Keep the receipt independently of the two copies. These have the
+	// same output bytes but belong to different executions.
+	generation := last["current_generation_id"].(string)
+	expected := s.request("GET", path+"generations/"+generation+"/handoff", nil, false, 200)
+	digest := expected["manifest_sha256"].(string)
 	s.stop()
 	gen := func(run string, st record) string {
 		return filepath.Join(s.volumes[safefs.Bundle], "runs", run, "generations", st["current_generation_id"].(string))
 	}
 	src, control := gen(id, last), gen(cold, complete)
+	for _, verb := range []string{"verify", "inspect"} {
+		got := offlineDelivery(t, bin, src, verb, true, "--manifest-sha256", digest)
+		if got["run_id"] != id || got["attempt_id"] != lastID || got["generation_id"] != generation || got["manifest_sha256"] != digest {
+			t.Errorf("%s did not identify the resumed handoff", verb)
+		}
+		if verb == "inspect" && got["bundle"].(record)["attempt_id"] != lastID {
+			t.Fatal("inspection changed attempt")
+		}
+		rejected := offlineDelivery(t, bin, control, verb, false, "--manifest-sha256", digest)
+		if !pack.EqualJSON(rejected["issues"], []any{"digest mismatch manifest.json"}) || rejected["bundle"] != nil || rejected["manifest_sha256"] != nil {
+			t.Errorf("%s returned a receipt or an inspection for a different run", verb)
+		}
+	}
 	for _, file := range []string{"results/s000001.txt", "results/s000002.txt", "results/counts.tsv", "artifacts.json", "qc.json", "samples.json"} {
 		if readFixture(t, src, file) != readFixture(t, control, file) {
 			t.Fatal("differs from cold", file)

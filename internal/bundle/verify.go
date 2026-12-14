@@ -53,11 +53,14 @@ type header struct {
 	Handoffs   json.RawMessage `json:"handoffs"`
 }
 type Verification struct {
-	OK         bool              `json:"ok"`
-	Generation string            `json:"generation_id,omitempty"`
-	Issues     []string          `json:"issues"`
-	Manifest   Manifest          `json:"-"`
-	Documents  map[string][]byte `json:"-"`
+	Run            string            `json:"run_id,omitempty"`
+	Attempt        string            `json:"attempt_id,omitempty"`
+	ManifestSHA256 string            `json:"manifest_sha256,omitempty"`
+	OK             bool              `json:"ok"`
+	Generation     string            `json:"generation_id,omitempty"`
+	Issues         []string          `json:"issues"`
+	Manifest       Manifest          `json:"-"`
+	Documents      map[string][]byte `json:"-"`
 }
 
 var required = []string{"artifacts.json", "samples.json", "qc.json", "result-contract.json"}
@@ -280,6 +283,10 @@ func (v Verifier) inventory(root *safefs.Root, dir, run, g string, pruned map[st
 	}
 	slices.Sort(result.Issues)
 	result.OK = len(result.Issues) == 0
+	// A matching manifest alone cannot attest to an incomplete copy.
+	if result.OK && v.ExpectedManifest != "" {
+		result.Run, result.Attempt, result.ManifestSHA256 = h.Run, h.Attempt, v.ExpectedManifest
+	}
 	return result
 }
 

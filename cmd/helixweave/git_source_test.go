@@ -483,7 +483,12 @@ func TestNextflowGitResume(t *testing.T) {
 	}
 	foreignPath := "runs/" + otherID + "/generations/" + completed["current_generation_id"].(string)
 	otherGen := filepath.Join(foreign.volumes[safefs.Bundle], foreignPath)
-	offlineDelivery(t, bin, otherGen, "verify", true)
+	for _, verb := range []string{"verify", "inspect"} {
+		legacy := offlineDelivery(t, bin, otherGen, verb, true)
+		if legacy["generation_id"] != completed["current_generation_id"] || legacy["manifest_sha256"] != nil || legacy["run_id"] != nil || legacy["attempt_id"] != nil {
+			t.Fatal("unpinned verification claimed a receipt")
+		}
+	}
 	rejected := offlineDelivery(t, bin, otherGen, "verify", false, pin...)
 	if !pack.EqualJSON(rejected["issues"], []any{"digest mismatch manifest.json"}) {
 		t.Fatal("expected a valid but unrelated generation to fail the receipt check", rejected)
@@ -492,7 +497,12 @@ func TestNextflowGitResume(t *testing.T) {
 	incomplete := t.TempDir()
 	requireOK(t, os.CopyFS(incomplete, os.DirFS(gen)))
 	requireOK(t, os.Remove(filepath.Join(incomplete, "lock.json")))
-	offlineDelivery(t, bin, incomplete, "verify", false, pin...)
+	for _, verb := range []string{"verify", "inspect"} {
+		result := offlineDelivery(t, bin, incomplete, verb, false, pin...)
+		if result["manifest_sha256"] != nil || result["run_id"] != nil || result["attempt_id"] != nil || result["bundle"] != nil {
+			t.Fatal("missing file produced a receipt or inspection")
+		}
+	}
 	var otherLock bundle.TraceLock
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, foreign.volumes[safefs.Bundle], foreignPath+"/lock.json")), &otherLock))
 	checkTraceCopy(t, bin, gen, func(dst string) {

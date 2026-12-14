@@ -112,10 +112,10 @@ func command(args []string) (any, error) {
 		return doctor(args[1:])
 	case len(args) >= 2 && args[0] == "bundle" && (args[1] == "verify" || args[1] == "inspect"):
 		verifier := generationVerifier
-		if len(args) == 5 && args[1] == "verify" && args[3] == "--manifest-sha256" && args[4] != "" {
+		if len(args) == 5 && args[3] == "--manifest-sha256" && args[4] != "" {
 			verifier.ExpectedManifest = args[4]
 		} else if len(args) != 3 {
-			return nil, errors.New("expected generation directory and optional --manifest-sha256 for verify")
+			return nil, errors.New("expected generation directory and optional --manifest-sha256 <digest>")
 		}
 		root, err := openReference(args[2])
 		if err != nil {
@@ -128,6 +128,9 @@ func command(args []string) (any, error) {
 		}
 		if args[1] == "inspect" {
 			out := map[string]any{"ok": true, "generation_id": result.Generation}
+			if result.ManifestSHA256 != "" {
+				out["run_id"], out["attempt_id"], out["manifest_sha256"] = result.Run, result.Attempt, result.ManifestSHA256
+			}
 			for _, name := range []string{"bundle", "artifacts", "samples", "result-contract", "qc"} {
 				out[name] = json.RawMessage(result.Documents[name+".json"])
 			}
