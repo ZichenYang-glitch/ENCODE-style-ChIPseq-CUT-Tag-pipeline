@@ -5,6 +5,7 @@ import type { WorkflowListItem } from '../../api/generated/models';
 import { getWorkflow, getWorkflowSchema } from '../../api/generated/workflows/workflows';
 import { Button } from '../../components/ui/button';
 import { Panel, PanelHeader } from '../../components/ui/panel';
+import { CompatibleReferences } from '../../features/packs/CompatibleReferences';
 import { isReadOnlyPack, PackStatus } from '../../features/packs/PackStatus';
 import { isPlainObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
@@ -94,8 +95,8 @@ export function PackDetailPage() {
             <PackStatus pack={workflow} />
           </p>
         </PanelHeader>
-        <div className="grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_18rem]">
-          <div className="space-y-3">
+        <div className="grid gap-4 p-4 @2xl:grid-cols-[minmax(0,1fr)_18rem]">
+          <div key={`${workflowId}:${workflow.version}`} className="min-w-0 space-y-3">
             <h3 className="m-0 text-xs font-semibold uppercase tracking-wider text-ink-muted">Scientific contract</h3>
             <p className="m-0 text-sm text-ink-muted">
               {query.data.description || 'Pack-declared inputs, validation hooks, execution and Run Bundle outputs.'}
@@ -105,7 +106,8 @@ export function PackDetailPage() {
                 {workflow.readiness_reasons?.join(' · ') || 'This workflow is unavailable.'}
               </p>
             )}
-            <PackInputs key={workflowId} workflow={workflow} />
+            <PackInputs workflow={workflow} />
+            <CompatibleReferences workflow={workflow} />
           </div>
           <dl className="m-0 space-y-2 rounded-md border border-border-hairline bg-surface-inset/35 p-3 text-xs">
             <div><dt className="text-ink-muted">Upstream</dt><dd className="mt-0.5 font-medium text-ink">{workflow.upstream}</dd></div>
