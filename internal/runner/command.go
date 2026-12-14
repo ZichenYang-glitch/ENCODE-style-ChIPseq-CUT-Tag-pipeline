@@ -29,7 +29,7 @@ const defaultApptainer = "/usr/bin/apptainer"
 
 func executable(name string) bool {
 	f, err := os.Stat(name)
-	return err == nil && f.Mode().IsRegular() && unix.Faccessat(unix.AT_FDCWD, name, unix.X_OK, unix.AT_EACCESS) == nil
+	return err == nil && f.Mode().IsRegular() && unix.Access(name, unix.X_OK) == nil
 }
 
 // CheckApptainerPath validates only an explicit site override, independently
@@ -292,8 +292,9 @@ func (d *Local) apptainerLauncher(dir string) error {
 	if err := f.Chmod(0700); err != nil {
 		return err
 	}
-	// A noexec volume must not cause PATH lookup to skip the launcher.
-	return unix.Faccessat(int(f.Fd()), "", unix.X_OK, unix.AT_EMPTY_PATH|unix.AT_EACCESS)
+	// Ask the kernel about noexec on the opened file. The proc path also
+	// works on Linux 5.6/5.7 without faccessat2 and AT_EMPTY_PATH.
+	return unix.Access(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), unix.X_OK)
 }
 
 func dockerArgs(args ...string) []string {
