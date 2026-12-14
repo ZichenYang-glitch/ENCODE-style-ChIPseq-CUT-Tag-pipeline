@@ -249,7 +249,8 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	if e := AdmitValidator(v.Pack, driver.Site); e != nil {
 		return p, e
 	}
-	plan, e := bundle.Plan(v.Pack.ResultContract(), v.Samples)
+	resultContract := v.Pack.ResultContract()
+	plan, e := bundle.Plan(resultContract, v.Samples)
 	if e != nil {
 		return p, e
 	}
@@ -299,12 +300,24 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		return p, e
 	}
 	defer func() { _ = call.Root.Close() }()
+	// Use the same admitted bytes for the receipt, inventory and handoff.
+	sources := map[string]bundle.Source{}
+	add := func(name string, data []byte) pack.FileDigest {
+		size, sha := int64(len(data)), pack.Digest(data)
+		sources[name] = bundle.Source{Content: bytes.NewReader(data), Expected: bundle.File{Size: size, SHA256: sha}}
+		return pack.FileDigest{Size: size, SHA: sha}
+	}
+	docs := map[string]pack.FileDigest{}
+	docs["result-contract.json"] = add("result-contract.json", resultContract)
+	lockBytes := v.Pack.Lock()
+	lockSHA := pack.Digest(lockBytes)
 	var traced bundle.TraceLock
 	if r.Attempt.Intent.Engine == "nextflow" || v.Pack.Tables() {
 		if r.Attempt.Intent.Engine == "custom" {
 			report.Receipt = call.Receipt
 		}
 		traced = traceLock(p.ID, v.Pack, r.Attempt, driver.Site, call.Sources, report)
+		traced.Pack, traced.Dictionary = lockSHA, docs["result-contract.json"].SHA
 		call.Receipt = traced.Receipt()
 	}
 	phase = "extract"
@@ -314,13 +327,6 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		return p, e
 	}
 	phase = "freeze"
-	sources := map[string]bundle.Source{}
-	add := func(name string, data []byte) pack.FileDigest {
-		size, sha := int64(len(data)), pack.Digest(data)
-		sources[name] = bundle.Source{Content: bytes.NewReader(data), Expected: bundle.File{Size: size, SHA256: sha}}
-		return pack.FileDigest{Size: size, SHA: sha}
-	}
-	docs := map[string]pack.FileDigest{}
 	ids := map[string]bool{}
 	for _, proof := range call.Sources {
 		ids[proof.ID] = true
@@ -347,11 +353,10 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		Contract   string `json:"contract_sha256"`
 		Dictionary string `json:"result_contract_sha256"`
 	}
-	if json.Unmarshal(v.Pack.Lock(), &lock) != nil || lock.Contract != r.Contract || lock.Dictionary != pack.Digest(v.Pack.ResultContract()) {
+	if json.Unmarshal(lockBytes, &lock) != nil || lock.Contract != r.Contract || lock.Dictionary != docs["result-contract.json"].SHA {
 		return p, fs.ErrInvalid
 	}
-	docs["result-contract.json"] = add("result-contract.json", v.Pack.ResultContract())
-	h := pack.BundleHandoff{Kind: "BundleHandoff", Version: "1.0", Run: p.Run, Attempt: p.Attempt, Generation: p.ID, Pack: pack.HandoffPack{ID: v.Pack.ID(), Version: v.Pack.Version(), Tier: v.Tier, Contract: lock.Contract, Lock: pack.Digest(v.Pack.Lock())}, Reference: v.Reference, Documents: docs, Handoffs: v.Handoffs}
+	h := pack.BundleHandoff{Kind: "BundleHandoff", Version: "1.0", Run: p.Run, Attempt: p.Attempt, Generation: p.ID, Pack: pack.HandoffPack{ID: v.Pack.ID(), Version: v.Pack.Version(), Tier: v.Tier, Contract: lock.Contract, Lock: lockSHA}, Reference: v.Reference, Documents: docs, Handoffs: v.Handoffs}
 	if v.Pack.Delivery() {
 		if len(v.Handoffs) != 0 {
 			return p, bundle.ErrInventory
@@ -412,7 +417,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 // This is the only conversion from private task facts to portable evidence.
 func traceLock(generation string, ast *pack.AST, a Attempt, site runner.Site, sources []pack.EvidenceSource, report runner.TraceReport) bundle.TraceLock {
 	i := a.Intent
-	l := bundle.TraceLock{Version: 2, Run: i.Run, Attempt: i.Attempt, Generation: generation, Pack: pack.Digest(ast.Lock()), Dictionary: pack.Digest(ast.ResultContract())}
+	l := bundle.TraceLock{Version: 2, Run: i.Run, Attempt: i.Attempt, Generation: generation}
 	l.Trace.Drain = report.Receipt
 	e := &l.Execution
 	e.Engine, e.Version, e.Session = i.Engine, i.Version, pack.Digest([]byte(report.Session))
