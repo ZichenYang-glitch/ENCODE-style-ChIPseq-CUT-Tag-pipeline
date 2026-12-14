@@ -16,14 +16,14 @@ export const rows = Array.from({ length: 96 }, (_, index) => {
 });
 const original = resolve('../packs/sample-count');
 
-async function browserPack(root: string, binary: string, signals: boolean) {
-  const dir = join(root, 'pack');
+async function browserPack(root: string, binary: string, signals: boolean, id = 'browser-count') {
+  const dir = join(root, id);
   for (const sub of ['upstream', 'hooks']) await mkdir(join(dir, sub), { recursive: true });
   for (const file of ['upstream/params.json', 'upstream/sample.json', 'dictionary.json']) {
     await copyFile(join(original, file), join(dir, file));
   }
   const decl = parse(await readFile(join(original, 'workflow.yaml'), 'utf8'));
-  decl.id = 'browser-count';
+  decl.id = id;
   if (signals) {
     decl.qualification_tier = 'standard';
     delete decl.hooks;
@@ -90,9 +90,10 @@ export interface Site {
   proposal: ReturnType<typeof suggestionSlot>['proposal'];
 }
 
-export const test = base.extend<{ site: Site; signals: boolean }>({
-  signals: [false, { option: true }],
-  site: async ({ signals }, use) => {
+export const test = base.extend<{ site: Site; packSet: 'default' | 'signals' | 'pair' }>({
+  packSet: ['default', { option: true }],
+  site: async ({ packSet }, use) => {
+    const signals = packSet === 'signals';
     if (!process.env.HELIXWEAVE_BINARY) throw new Error('Set HELIXWEAVE_BINARY to the Go executable with the embedded workbench');
     const binary = await realpath(process.env.HELIXWEAVE_BINARY);
     const root = await mkdtemp(join(tmpdir(), 'hw-browser-'));
@@ -106,30 +107,32 @@ export const test = base.extend<{ site: Site; signals: boolean }>({
       const listen = '127.0.0.1:' + (reservation.address() as AddressInfo).port;
       await new Promise<void>(resolve => reservation.close(() => resolve()));
       const origin = 'http://' + listen;
-      const image = process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
+      const image = packSet === 'pair' ? undefined : process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
       const pack = image && !signals ? original : await browserPack(root, binary, signals);
       const python = Boolean(image) || signals;
       const interpreter = await realpath(python ? '/usr/bin/python3' : '/usr/bin/dash');
-      const entry = join(pack, python ? 'upstream/count.py' : 'upstream/count.sh');
       const volumes: Record<string, string> = {};
       for (const role of ['db_root', 'work_root', 'bundle_root', 'reference_root']) {
         volumes[role] = join(root, role);
         await mkdir(volumes[role], { mode: 0o700 });
       }
-      const profile = join(root, 'site.json');
-      await writeFile(profile, JSON.stringify({
-        Runtime: image ? 'docker' : 'local', Program: image ? '/usr/local/bin/python3' : interpreter,
-        Image: image, Entry: entry, Endpoint: 'browser', Profile: sha('browser'), Engine: 'custom',
-        Version: '1', Config: { AllowSubreaper: true },
-        TableValidator: signals ? { ID: 'helixweave-tables', Version: '1', SHA256: sha(await readFile(binary)) } : undefined,
-      }));
+      const hooks = { Processes: { AllowSubreaper: true }, Interpreters: {
+        [python ? 'python' : 'sh']: { Path: interpreter, SHA256: sha(await readFile(interpreter)) },
+      } };
+      const binding = async (dir: string, name: string) => {
+        const profile = join(root, name + '.json');
+        await writeFile(profile, JSON.stringify({
+          Runtime: image ? 'docker' : 'local', Program: image ? '/usr/local/bin/python3' : interpreter,
+          Image: image, Entry: join(dir, python ? 'upstream/count.py' : 'upstream/count.sh'),
+          Endpoint: 'browser', Profile: sha(name), Engine: 'custom', Version: '1', Config: { AllowSubreaper: true },
+          TableValidator: signals ? { ID: 'helixweave-tables', Version: '1', SHA256: sha(await readFile(binary)) } : undefined,
+        }));
+        return { SiteProfile: profile, PackDir: dir, PackLockSHA256: sha(await readFile(join(dir, 'pack.lock.json'))), Hooks: hooks };
+      };
       const config = join(root, 'deployment.json');
       await writeFile(config, JSON.stringify({
-        Volumes: volumes, TemporaryCI: true, Listen: listen, Origin: origin, SiteProfile: profile,
-        PackDir: pack, PackLockSHA256: sha(await readFile(join(pack, 'pack.lock.json'))),
-        Hooks: { Processes: { AllowSubreaper: true }, Interpreters: {
-          [python ? 'python' : 'sh']: { Path: interpreter, SHA256: sha(await readFile(interpreter)) },
-        } },
+        Volumes: volumes, TemporaryCI: true, Listen: listen, Origin: origin, ...await binding(pack, 'browser'),
+        ExecutionPacks: packSet === 'pair' ? [await binding(await browserPack(root, binary, false, 'second-count'), 'second')] : [],
         SlotID: 'count-assistant', SidecarURL: 'http://127.0.0.1:' + slotPort + '/suggest',
       }));
       const password = randomUUID();

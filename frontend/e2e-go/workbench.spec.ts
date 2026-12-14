@@ -305,7 +305,7 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
 });
 
 test.describe('Synthetic native signals', () => {
-  test.use({ signals: true });
+  test.use({ packSet: 'signals' });
 
   test('sample and all-BigWig ZIPs match the sealed files for the selected generation', { tag: '@handoff' }, async ({ page, site }) => {
     const { run, generation } = await publish(page, site, rows.slice(0, 2));
@@ -339,6 +339,43 @@ test.describe('Synthetic native signals', () => {
     expect(picked.manifest.files).toMatchObject([
       { artifact_id: 'signal.s000002', sample_id: 'S002', sha256: sha(second) },
     ]);
+  });
+});
+
+test.describe('Two active workflows', () => {
+  test.use({ packSet: 'pair' });
+
+  test('AgentDock replaces inputs only in the selected workflow', { tag: '@agent-dock' }, async ({ page, site }) => {
+    const second = { ...site, workflow: 'second-count' };
+    const read = async (target: Site) => (await page.request.get(draftURL(target))).json();
+    await expect(page.getByRole('article')).toHaveCount(2);
+    await openDraft(page, site, rows.slice(0, 2));
+    const first = await read(site);
+    const replacement = rows.slice(2, 3);
+    await openDraft(page, second, replacement);
+    const manual = await read(second);
+    await openDraft(page, second, rows.slice(0, 2));
+    const before = await read(second);
+    expect(before.draft_id).not.toBe(first.draft_id);
+    site.proposal.commands = [
+      { type: 'remove_rows', row_ids: before.sample_rows.map((r: typeof rows[number]) => r.row_id) },
+      { type: 'add_rows', rows: replacement },
+    ];
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Agent').click();
+    await page.getByLabel('Request', { exact: true }).fill('Replace the input batch');
+    await button('Send metadata-only request').click();
+    await expect(page.getByLabel('Draft Patch Card')).toContainText('S003');
+    expect(await read(second)).toEqual(before);
+    await button('Apply all to draft').click();
+    await expect(page.getByText(/Draft updated/)).toBeVisible();
+    const approved = await read(second);
+    expect(approved.revision).toBe(before.revision + 1);
+    for (const key of ['sample_rows', 'config', 'options', 'reference_profile_revision_id']) {
+      expect(approved[key]).toEqual(manual[key]);
+    }
+    expect(await read(site)).toEqual(first);
+    expect(site.calls).toEqual([{ cookie: false, authorization: false }]);
   });
 });
 
