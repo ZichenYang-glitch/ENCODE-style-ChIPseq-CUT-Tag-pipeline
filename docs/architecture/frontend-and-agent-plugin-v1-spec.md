@@ -392,7 +392,7 @@ G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只
 | Tool | 最低模式 | 映射与边界 |
 | --- | --- | --- |
 | `list_packs` | read-only | `GET /workflows/`；Tier、引擎和离线就绪态。 |
-| `get_pack_contract` | read-only | Pack detail/schema/reference-profiles；2020-12 Schema、contract SHA 和参考闭包。 |
+| `get_pack_contract` | read-only | 按 `workflow_id` 返回详情、Schema、契约摘要和获准参考资源。可选 `cursor` 取自同一工作流的 `listCompatibleReferenceProfiles.next_cursor`，只翻参考资源页。切换工作流时从首页开始。 |
 | `scan_intake_files` | read-only | `GET/POST /intake-scans`；root、prefix、cursor，仅 opaque ref 和有界元数据。 |
 | `get_intake_draft` | read-only | `GET .../intake-draft`；含 revision/contract SHA。 |
 | `validate_inputs` | read-only | 固定调用 `validateWorkflow` 的 `mode:"shadow"`；返回 `valid/issues[]`，不持久化 snapshot、不改草稿。调用前后 `input_snapshots` 计数不变。 |

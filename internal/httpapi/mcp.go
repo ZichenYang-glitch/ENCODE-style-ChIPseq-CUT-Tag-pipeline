@@ -20,7 +20,7 @@ type toolSpec struct {
 
 var toolset = []toolSpec{
 	{"list_packs", "listWorkflows", "", auth.Read, false},
-	{"get_pack_contract", "getWorkflowSchema", "workflow_id", auth.Read, false},
+	{"get_pack_contract", "getWorkflowSchema", "workflow_id cursor", auth.Read, false},
 	{"scan_intake_files", "createIntakeScan", "", auth.Read, true},
 	{"get_intake_draft", "getIntakeDraft", "workflow_id", auth.Read, false},
 	{"validate_inputs", "validateWorkflow", "workflow_id", auth.Read, true},
@@ -83,6 +83,9 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 		}
 		open, destructive := false, spec.scope == auth.Execute
 		t := &mcp.Tool{Name: spec.name, Description: spec.op, InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: spec.scope == auth.Read, OpenWorldHint: &open, DestructiveHint: &destructive, IdempotentHint: true}}
+		if spec.name == "get_pack_contract" {
+			t.Description = "Get workflow details, schema and compatible references. Pass listCompatibleReferenceProfiles.next_cursor for the next page of this workflow's references."
+		}
 		srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if len(req.Params.Arguments) > 256<<10 {
 				return nil, invalid
@@ -91,15 +94,21 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if e != nil {
 				return nil, invalid
 			}
+			var referenceCursor string
 			params := map[string]string{}
 			for _, name := range strings.Fields(spec.params) {
 				if (name == "attempt_id" || name == "cursor") && m[name] == nil {
 					continue
 				}
-				params[name] = str(m[name])
-				if !identifier.MatchString(params[name]) {
+				value := str(m[name])
+				if !identifier.MatchString(value) {
 					return nil, invalid
 				}
+				if spec.name == "get_pack_contract" && name == "cursor" {
+					referenceCursor = value
+					continue
+				}
+				params[name] = value
 			}
 			body := child(m, "body")
 			if spec.body && body == nil {
@@ -143,7 +152,11 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if ops := extra[spec.name]; len(ops) > 0 {
 				result := map[string]json.RawMessage{spec.op: data}
 				for _, op := range ops {
-					result[op], e = c.Call(ctx, op, params, nil, 60<<10)
+					args := params
+					if op == "listCompatibleReferenceProfiles" && referenceCursor != "" {
+						args = map[string]string{"workflow_id": params["workflow_id"], "cursor": referenceCursor}
+					}
+					result[op], e = c.Call(ctx, op, args, nil, 60<<10)
 					if e != nil {
 						return nil, e
 					}

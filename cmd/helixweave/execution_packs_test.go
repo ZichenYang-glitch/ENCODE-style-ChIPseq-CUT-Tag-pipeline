@@ -186,22 +186,28 @@ func TestExecutionPacksRestore(t *testing.T) {
 	}
 }
 
-// Both packs select the same synthetic v1 file. Only the second selects v2.
-// A third site revision is not selected by either.
-func TestExecutionPacksReferences(t *testing.T) {
+func referencePair(t *testing.T) (serviceTest, deployment) {
+	t.Helper()
 	dir, _ := inputPack(t, false)
 	other, _ := inputPack(t, false)
 	writeFixture(t, other, "workflow.yaml", strings.Replace(readFixture(t, other, "workflow.yaml"), "id: sample-count", "id: extra-count", 1))
 	s := prepareService(t, t.Context(), buildService(t), dir, 0)
-	defer s.stop()
+	t.Cleanup(s.stop)
 	var d deployment
 	requireOK(t, loadConfig(s.cfg, &d))
+	second := counterExecutionPack(t, s, d, localPack{other, lockInputPack(t, other).LockDigest()})
+	d.ExecutionPacks = []executionPack{second}
+	return s, d
+}
+
+// Both packs select the same synthetic v1 file. Only the second selects v2.
+// A third site revision is not selected by either.
+func TestExecutionPacksReferences(t *testing.T) {
+	s, d := referencePair(t)
 	for _, version := range []string{"v1", "v2", "v3"} {
 		d.References = append(d.References, sequenceRef(t, s.volumes[safefs.Reference], version))
 	}
 	d.ReferenceRevisions = []string{"v1"}
-	second := counterExecutionPack(t, s, d, localPack{other, lockInputPack(t, other).LockDigest()})
-	d.ExecutionPacks = []executionPack{second}
 	requireOK(t, os.Rename(s.write(d), s.cfg))
 	if s.start() == nil {
 		t.Fatal("additional Pack implicitly received the site's references")
@@ -225,6 +231,53 @@ func TestExecutionPacksReferences(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	if db.count("SELECT count(*) FROM reference_revisions") != 2 {
 		t.Fatal("unexpected site revision inventory")
+	}
+}
+
+// A single MCP session can change workflows between pages. The cursor
+// advances the selected workflow's view, never a site-wide inventory.
+func TestMCPReferencePages(t *testing.T) {
+	s, d := referencePair(t)
+	second := &d.ExecutionPacks[0]
+	for i := range 101 {
+		version := "v" + strconv.Itoa(i)
+		d.References = append(d.References, sequenceRef(t, s.volumes[safefs.Reference], version))
+		second.ReferenceRevisions = append(second.ReferenceRevisions, version)
+	}
+	d.ReferenceRevisions = []string{"v0"}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	client := parameterSession(t, s, "read-only", s.token)
+	read := draftTool(t, client)
+	first := read("extra-count", "get_pack_contract", nil)
+	page := first["listCompatibleReferenceProfiles"].(record)
+	cursor, ok := page["next_cursor"].(string)
+	if !ok || page["complete"] != false || len(page["profiles"].([]any)) != 100 {
+		t.Fatal("expected more than one page")
+	}
+	primary := read("sample-count", "get_pack_contract", nil)["listCompatibleReferenceProfiles"]
+	if !pack.EqualJSON(primary, s.request("GET", countAPI+"reference-profiles", nil, true, 200)) {
+		t.Fatal("primary Pack received the other Pack's references")
+	}
+	nextPage := func(wf string) record {
+		return callMCPTool(t, client, "get_pack_contract", record{"workflow_id": wf, "cursor": cursor})
+	}
+	if other := nextPage("sample-count")["listCompatibleReferenceProfiles"].(record); len(other["profiles"].([]any)) != 0 {
+		t.Fatal("a cursor from another Pack exposed unselected references")
+	}
+	next := nextPage("extra-count")
+	last := s.request("GET", "workflows/extra-count/reference-profiles?cursor="+cursor, nil, true, 200)
+	if last["complete"] != true || len(last["profiles"].([]any)) != 1 || !pack.EqualJSON(next["listCompatibleReferenceProfiles"], last) {
+		t.Fatal("MCP did not return the same final page as the workbench")
+	}
+	if !pack.EqualJSON(last, s.cli("", "ref", "list", "extra-count", "--cursor", cursor)) {
+		t.Fatal("CLI and HTTP returned different reference pages")
+	}
+	for _, key := range []string{"getWorkflow", "getWorkflowSchema"} {
+		if !pack.EqualJSON(first[key], next[key]) {
+			t.Fatalf("pagination changed %s", key)
+		}
 	}
 }
 

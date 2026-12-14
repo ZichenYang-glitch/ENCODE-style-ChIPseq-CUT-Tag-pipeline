@@ -41,15 +41,20 @@ func draftTool(t *testing.T, session *mcp.ClientSession) func(string, string, re
 		if body != nil {
 			args["body"] = body
 		}
-		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
-		requireOK(t, err)
-		if result.IsError {
-			t.Fatal(name, result.Content)
-		}
-		var out record
-		requireOK(t, json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &out))
-		return out
+		return callMCPTool(t, session, name, args)
 	}
+}
+
+func callMCPTool(t *testing.T, session *mcp.ClientSession, name string, args record) record {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+	requireOK(t, err)
+	if result.IsError {
+		t.Fatal(name, result.Content)
+	}
+	var out record
+	requireOK(t, json.Unmarshal([]byte(result.Content[0].(*mcp.TextContent).Text), &out))
+	return out
 }
 
 func TestManualAndAgentParameterDraft(t *testing.T) {
