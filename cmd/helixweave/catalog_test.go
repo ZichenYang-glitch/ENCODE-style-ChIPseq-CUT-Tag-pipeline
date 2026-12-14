@@ -161,9 +161,11 @@ func TestPackCatalogService(t *testing.T) {
 	put["sample_rows"] = []record{}
 	s.request("PUT", extra+"intake-draft", put, true, 404)
 	s.request("PUT", draft+"?workflow_id=extra-count", put, true, 422)
+	s.request("PUT", draft+"?pack_id=extra-count%", put, true, 422)
 	scan := record{"root_id": "intake", "draft_id": saved["draft_id"], "contract_sha256": saved["contract_sha256"], "base_revision": saved["revision"]}
 	s.request("GET", "intake-scans?workflow_id=extra-count", nil, false, 422)
 	s.request("POST", "intake-scans?workflow_id=extra-count", scan, true, 422)
+	s.request("POST", "intake-scans?workflow_id=extra-count;pack_id=extra-count", scan, true, 422)
 	s.request("POST", "intake-scans", record{"root_id": "intake"}, true, 422)
 	s.request("POST", "intake-scans", scan, true, 200)
 	scan["draft_id"] = "other"
