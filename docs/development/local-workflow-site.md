@@ -128,8 +128,9 @@ For an Apptainer installation outside the system search path, set
 `ApptainerPath` in the local SiteProfile to the absolute path of the
 `apptainer` executable. Choose a dedicated directory controlled by the
 site operator with no group or other write access. Use the resolved directory
-path. Nextflow searches there first, so every executable
-in it must be trusted. A direct launch uses the exact file. Keep `Program`
+path. Nextflow calls a private launcher for each attempt. The work volume
+must allow execution. Only the specified Apptainer is selected, even if
+another installation exists. A direct launch uses the exact file. Keep `Program`
 pointing at Nextflow for Nextflow sites. Leave `ApptainerPath` out for
 a system installation. The server does not inherit your shell's search path.
 
