@@ -139,13 +139,20 @@ func readFixtureJSON(root *safefs.Root, name string, dst any) error {
 }
 
 func decodeManifest(raw []byte, dst any) error {
-	if _, err := pack.JSON(raw); err != nil {
-		return err
+	_, err := parseManifest(raw, dst)
+	return err
+}
+
+// Keep the lossless representation for tools that edit one field in place.
+func parseManifest(raw []byte, dst any) (any, error) {
+	doc, err := pack.JSON(raw)
+	if err != nil {
+		return nil, err
 	}
 	// Keep existing spellings (e.g. reference.name and reference.Name).
 	// v2 rejects a second match for the same struct field before merging
 	// values. Map keys retain their original, case-sensitive identities.
-	return jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true),
+	return doc, jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true),
 		jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true),
 		json.FormatDurationAsNano(true), jsonv2.WithUnmarshalers(manifestNumbers))
 }

@@ -13,11 +13,24 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
+// ApprovedLock lets site tools identify an existing registration without
+// compiling unrelated sources. Only Load admits the installed Pack.
+func ApprovedLock(root *safefs.Root, approved string) ([]byte, error) {
+	lock, err := Read(root, "pack.lock.json", MaxCompiledFile)
+	if err != nil {
+		return nil, err
+	}
+	if Digest(lock) != approved {
+		return nil, errors.New("unapproved pack lock")
+	}
+	return lock, nil
+}
+
 // Load checks the deployment's approved lock identity and the installed
 // generated contract before making a compiled snapshot available to callers.
 func Load(root *safefs.Root, approved string) (*AST, error) {
-	lock, e := Read(root, "pack.lock.json", MaxCompiledFile)
-	if e != nil || Digest(lock) != approved {
+	lock, e := ApprovedLock(root, approved)
+	if e != nil {
 		return nil, errors.New("unapproved pack lock")
 	}
 	a, e := Compile(root)

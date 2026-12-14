@@ -43,6 +43,14 @@ type Reference struct {
 	Slots                             map[string]ReferenceSlot `json:"slots,omitempty"`
 }
 
+// ReferenceRequirements describes the Pack even before a site binding exists.
+func (a *AST) ReferenceRequirements() (string, []string) {
+	if a.decl.Reference == nil {
+		return "", nil
+	}
+	return a.decl.Reference.Contract, slices.Sorted(maps.Keys(a.decl.Reference.Bind))
+}
+
 var errClosure = errors.New("reference closure mismatch")
 
 type memberStamp struct {
