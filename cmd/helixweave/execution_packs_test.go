@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 func counterExecutionPack(t *testing.T, s serviceTest, d deployment, entry localPack) executionPack {
@@ -277,6 +279,63 @@ func TestMCPReferencePages(t *testing.T) {
 	for _, key := range []string{"getWorkflow", "getWorkflowSchema"} {
 		if !pack.EqualJSON(first[key], next[key]) {
 			t.Fatalf("pagination changed %s", key)
+		}
+	}
+}
+
+func TestExecutionPacksShareSIF(t *testing.T) {
+	f := setupControl(t)
+	dir := t.TempDir()
+	image := runner.TaskImage{Image: filepath.Join(dir, "shared.sif"), SHA256: pack.Digest([]byte("fixture"))}
+	writeFixture(t, dir, "shared.sif", "fixture")
+	requireOK(t, os.WriteFile(filepath.Join(dir, "apptainer"), []byte("#!/bin/sh\nexit 1\n"), 0700))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	makePack := func(id, process string) executionPack {
+		t.Helper()
+		root, _, _ := observationPack(t, "zero")
+		decl := strings.NewReplacer(
+			"id: sample-count", "id: "+id,
+			"driver: custom", "driver: nextflow\n  output_mode: files",
+			"resume_capability: none", "resume_capability: nextflow",
+			"role: counts, glob:", "role: counts, process: "+process+", glob:",
+		).Replace(readFixture(t, root, "workflow.yaml"))
+		writeFixture(t, root, "workflow.yaml", decl)
+		ast := lockInputPack(t, root)
+		site := f.driver.Site
+		site.Engine, site.Runtime, site.Entry = "nextflow", "apptainer", filepath.Join(root, ast.Entrypoint())
+		site.TaskImages = map[string]runner.TaskImage{process: image}
+		writeFixture(t, root, "site.json", site)
+		return executionPack{PackDir: root, PackLockSHA256: ast.LockDigest(), SiteProfile: filepath.Join(root, "site.json")}
+	}
+	first, second := makePack("first", "ONE"), makePack("second", "TWO")
+	d := deployment{PackDir: first.PackDir, PackLockSHA256: first.PackLockSHA256, SiteProfile: first.SiteProfile, ExecutionPacks: []executionPack{second}}
+
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	requireOK(t, err)
+	defer func() { _ = unix.Close(fd) }()
+	_, err = unix.InotifyAddWatch(fd, image.Image, unix.IN_OPEN|unix.IN_ACCESS|unix.IN_CLOSE_NOWRITE)
+	requireOK(t, err)
+	for load := range 2 {
+		c, err := d.executors(t.Context(), f.db, f.roots, nil)
+		requireOK(t, err)
+		if len(c.Runs.Versions.ByLock) != 2 || !c.Environment.Offline || c.Environment.Containers != 1 || c.Environment.Available != 1 {
+			t.Fatalf("incomplete site admission: %+v", c.Environment)
+		}
+		// Opening and closing on each visit also separates consecutive reads
+		// so inotify cannot coalesce accesses from different probes.
+		var buf [32 * unix.SizeofInotifyEvent]byte
+		n, err := unix.Read(fd, buf[:])
+		requireOK(t, err)
+		events := make([]unix.InotifyEvent, n/unix.SizeofInotifyEvent)
+		_, err = binary.Decode(buf[:n], binary.NativeEndian, events)
+		requireOK(t, err)
+		var masks []uint32
+		for _, event := range events {
+			masks = append(masks, event.Mask)
+		}
+		want := []uint32{unix.IN_OPEN, unix.IN_ACCESS, unix.IN_CLOSE_NOWRITE, unix.IN_OPEN, unix.IN_CLOSE_NOWRITE}
+		if !reflect.DeepEqual(masks, want) {
+			t.Fatalf("load %d: got SIF events %v, want %v", load, masks, want)
 		}
 	}
 }

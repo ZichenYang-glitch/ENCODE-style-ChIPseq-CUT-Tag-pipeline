@@ -36,9 +36,10 @@ func (d deployment) executors(ctx context.Context, db *sqlite.Store, roots map[s
 	}
 	disk := lifecycle.Disk{Control: roots[safefs.Database], Work: roots[safefs.Work], Results: roots[safefs.Bundle], Verify: verifyAt, PrepareTracks: d.TrackPrecompute.Freeze}
 	versions := &lifecycle.Versions{ByLock: map[string]*lifecycle.Executor{}, Control: disk.Control, Load: db.RunBinding}
+	var images runner.ImageAdmission
 	register := func(p executionPack) error {
 		var next httpapi.Config
-		if err := p.load(ctx, db, roots, &next); err != nil {
+		if err := p.load(ctx, db, roots, &images, &next); err != nil {
 			return err
 		}
 		lock := next.Workflow.LockDigest()
@@ -92,7 +93,7 @@ func (d deployment) executors(ctx context.Context, db *sqlite.Store, roots map[s
 	return c, nil
 }
 
-func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[safefs.Role]*safefs.Root, c *httpapi.Config) error {
+func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[safefs.Role]*safefs.Root, images *runner.ImageAdmission, c *httpapi.Config) error {
 	src, e := openReference(p.PackDir)
 	if e != nil {
 		return e
@@ -131,7 +132,7 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 		}
 	}
 	if ast.Driver() == "nextflow" {
-		if len(p.Outputs) != 0 || driver.Site.CheckImages(ctx, ast.Processes()) != nil {
+		if len(p.Outputs) != 0 || images.CheckTasks(ctx, driver.Site, ast.Processes()) != nil {
 			return errors.New("invalid Nextflow process image lock")
 		}
 	}
@@ -144,7 +145,7 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 	}
 	c.Runs, c.Workflow, c.Hooks = svc, ast, p.Hooks
 	if !p.RecoveryOnly {
-		c.Environment = environment(ctx, driver.Site, ast, p.Hooks)
+		c.Environment = environment(ctx, driver.Site, ast, p.Hooks, images)
 	}
 	c.Executor = &lifecycle.Executor{Store: db, Service: svc, Workflow: ast, Local: driver, Hooks: p.Hooks, Outputs: p.Outputs}
 	return nil

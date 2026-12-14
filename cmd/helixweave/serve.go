@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"embed"
 	"errors"
 	"flag"
@@ -283,8 +282,8 @@ func openStore(ctx context.Context, root *safefs.Root) (*sqlite.Store, error) {
 	return sqlite.Open(ctx, dir)
 }
 
-// Volumes, Pack and reference closure have passed admission before this probe.
-func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hook.Site) httpapi.Environment {
+// executionPack.load has already admitted this Pack's Nextflow image map.
+func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hook.Site, images *runner.ImageAdmission) httpapi.Environment {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	exe, err := os.Executable()
@@ -296,13 +295,13 @@ func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hoo
 		}
 	}
 	if ast.Driver() == "nextflow" {
-		images := map[string]bool{}
+		digests := map[string]bool{}
 		for _, ref := range site.TaskImages {
-			images[ref.SHA256] = true
+			digests[ref.SHA256] = true
 		}
-		env.Containers = len(images)
+		env.Containers = len(digests)
 		prog, err := os.Stat(site.Program)
-		env.Offline = err == nil && prog.Mode().IsRegular() && prog.Mode()&0111 != 0 && site.CheckImages(ctx, ast.Processes()) == nil
+		env.Offline = err == nil && prog.Mode().IsRegular() && prog.Mode()&0111 != 0
 		if site.Runtime == "apptainer" {
 			_, err := exec.LookPath("apptainer")
 			env.Offline = env.Offline && err == nil
@@ -322,14 +321,8 @@ func environment(ctx context.Context, site runner.Site, ast *pack.AST, hooks hoo
 			}
 		case "apptainer":
 			env.Containers = 1
-			f, e := os.Open(site.Image)
-			if e == nil {
-				defer func() { _ = f.Close() }()
-				h := sha256.New()
-				_, e = io.Copy(h, f)
-				_, tool := os.Stat("/usr/bin/apptainer")
-				env.Offline = tool == nil && e == nil && fmt.Sprintf("%x", h.Sum(nil)) == site.ImageSHA
-			}
+			_, tool := os.Stat("/usr/bin/apptainer")
+			env.Offline = tool == nil && images.CheckSingleSIF(site) == nil
 		}
 	}
 	if env.Offline {

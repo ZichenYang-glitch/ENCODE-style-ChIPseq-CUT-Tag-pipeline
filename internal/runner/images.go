@@ -28,7 +28,15 @@ type TaskImage struct{ Image, SHA256 string }
 var selector = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$`)
 var sifPath = regexp.MustCompile(`^/[a-zA-Z0-9_./-]+\.sif$`)
 
+// ImageAdmission shares successful SIF measurements during one serial site load.
+// Execution always starts a fresh check, even for a previously admitted Site.
+type ImageAdmission struct{ sifs map[string]fileStamp }
+
 func (s Site) CheckImages(ctx context.Context, processes map[string]bool) error {
+	return new(ImageAdmission).CheckTasks(ctx, s, processes)
+}
+
+func (a *ImageAdmission) CheckTasks(ctx context.Context, s Site, processes map[string]bool) error {
 	if s.Engine != "nextflow" || !ID.MatchString(s.Version) || s.Image != "" || s.ImageSHA != "" || len(processes) == 0 || len(processes) != len(s.TaskImages) {
 		return fs.ErrInvalid
 	}
@@ -65,15 +73,50 @@ func (s Site) CheckImages(ctx context.Context, processes map[string]bool) error 
 			if err != nil {
 				return err
 			}
-			h := sha256.New()
-			_, err = io.Copy(h, f)
-			if errors.Join(err, f.Close()) != nil || fmt.Sprintf("%x", h.Sum(nil)) != ref.SHA256 {
-				return fs.ErrInvalid
+			if err := a.checkSIF(f, ref); err != nil {
+				return err
 			}
 		default:
 			return fs.ErrInvalid
 		}
 	}
+	return nil
+}
+
+// CheckSingleSIF preserves the single-image probe's path policy. Nextflow
+// always reopens each task image through safefs before consulting the same stamps.
+func (a *ImageAdmission) CheckSingleSIF(s Site) error {
+	f, err := os.Open(s.Image)
+	if err != nil {
+		return err
+	}
+	return a.checkSIF(f, TaskImage{s.Image, s.ImageSHA})
+}
+
+func (a *ImageAdmission) checkSIF(f *os.File, ref TaskImage) error {
+	before, err := f.Stat()
+	if err != nil || !before.Mode().IsRegular() {
+		_ = f.Close()
+		return fs.ErrInvalid
+	}
+	want := fileStamp{Size: before.Size(), Identity: pack.FileStamp(before), SHA: ref.SHA256}
+	if prior, ok := a.sifs[ref.Image]; ok {
+		if f.Close() != nil || prior != want {
+			return fs.ErrInvalid
+		}
+		return nil
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, want.Size+1))
+	after, statErr := f.Stat()
+	if errors.Join(err, statErr, f.Close()) != nil || n != want.Size || after.Size() != n ||
+		pack.FileStamp(after) != want.Identity || fmt.Sprintf("%x", h.Sum(nil)) != want.SHA {
+		return fs.ErrInvalid
+	}
+	if a.sifs == nil {
+		a.sifs = make(map[string]fileStamp)
+	}
+	a.sifs[ref.Image] = want
 	return nil
 }
 
