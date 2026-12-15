@@ -261,6 +261,8 @@ QC、Artifacts、Handoff、Tracks 共用 `(run_id,attempt_id,generation_id,manif
 
 结果下载沿用当前代的 `listRunArtifacts` 和 `downloadRunArtifact`。批量选择按封存清单中的样本、实验、运行归属分组，未知归属单列。筛选改变可见范围，保留已有勾选。“全部 BigWig”遍历完整分页，依据清单中的格式或同代同产物的原生轨道识别文件，包含实验和运行级产物。缺少明确格式时保留单文件下载和手选入口。切换代会取消进行中的读取并清空勾选。
 
+打包失败或取消后，若可重试，在重试按钮旁显示原 ZIP 内前两个文件的相对路径和其余文件数。改选其他样本后，重试仍使用原清单，按新勾选下载需点击“Download selected ZIP”。原清单已知缺件或切换代后不可重试。
+
 浏览器顺序读取原件并生成 ZIP，逐项核对长度。中途缺件或长度不符时停止打包。小包交给浏览器下载，估算超过 128 MiB 时需浏览器支持直接流式写盘。ZIP 内的 `download-manifest.json` 记录本次导出的运行、代、产物 ID、相对路径、字节数及已提供的归属和摘要。原始封存清单 `manifest.json` 与 canonical `bundle.json` 保持独立。导出成功只说明文件已交给浏览器或存盘，交接就绪状态仍由 QC 与 Handoff 决定。
 
 Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexable`。Ready 的 data/index/provenance 在 `generations/<g>/tracks/<artifact_id>/` 同代不可变；Deferred 仅可写易失 `track_cache_root` 且非权威；`unindexable/TBI_COORDINATE_RANGE` 不影响原始科学文件。BigWig/bigBed/hic 不预生成，BAM/BAI 等 Range 对象固定同代。

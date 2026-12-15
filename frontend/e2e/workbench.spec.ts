@@ -484,6 +484,9 @@ test('one-click BigWig waits for the last page, aborts a partial ZIP and retries
     release();
   }
   await files.getByRole('checkbox', { name: 'Select file a' }).check();
+  const original = 'Original ZIP · samples/样本一/coverage.bw · samples/样本二/coverage.bw';
+  await expect(files.getByText(original)).toBeVisible();
+  await expect(files.getByRole('button', { name: 'Retry same ZIP' })).toHaveAccessibleDescription(original);
   const done = page.waitForEvent('download');
   await files.getByRole('button', { name: 'Retry same ZIP' }).click();
   const zip = await readResultZip(await done);

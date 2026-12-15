@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Download, FileArchive } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { resultManifest, type ResultEntry } from '../../domain/handoff/resultInventory';
@@ -36,6 +36,7 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
   const active = useRef<AbortController | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [job, setJob] = useState<Job>();
+  const retryDescription = useId();
   useLayoutEffect(() => () => active.current?.abort(), []);
 
   // The selection can change while packing. Revoke only a plan that actually
@@ -153,7 +154,13 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
               <Button size="sm" onClick={() => active.current?.abort()}>Cancel ZIP</Button>
             )}
             {(job.state === 'error' || job.state === 'cancelled') && !blocked(job.plan.files) && (
-              <Button size="sm" onClick={() => void pack(job.plan)}>Retry same ZIP</Button>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span id={retryDescription} className="min-w-0 [overflow-wrap:anywhere]">
+                  Original ZIP · {job.plan.files.slice(0, 2).map((file) => file.path).join(' · ')}
+                  {job.plan.files.length > 2 && ` · +${job.plan.files.length - 2} more`}
+                </span>
+                <Button size="sm" aria-describedby={retryDescription} onClick={() => void pack(job.plan)}>Retry same ZIP</Button>
+              </div>
             )}
           </div>
           {job.state === 'packing' && (

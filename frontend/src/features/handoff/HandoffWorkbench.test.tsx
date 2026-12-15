@@ -667,6 +667,27 @@ describe('Pinned result downloads', () => {
     expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
   });
 
+  it('identifies the original ZIP after a failure even when another sample with the same filename is picked', async () => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip')
+      .mockRejectedValueOnce(new resultZip.ResultZipError('Download interrupted.'))
+      .mockResolvedValue('sent');
+    const second = { ...signalFile, artifact_id: 'bw2', scope: { kind: 'sample', id: 'S2' } };
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [signalFile, second], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select file bw' }));
+    const download = screen.getByRole('button', { name: 'Download selected ZIP' });
+    await user.click(download);
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select file bw2' }));
+    const retry = screen.getByRole('button', { name: 'Retry same ZIP' });
+    expect(retry).toHaveAccessibleDescription('Original ZIP · samples/S1/signal.bw');
+    await user.click(retry);
+    expect(screen.queryByText(/Original ZIP/)).not.toBeInTheDocument();
+    await user.click(download);
+    expect(zip.mock.calls.map(([plan]) => plan.files.map(({ artifact }) => artifact.artifact_id))).toEqual([['bw'], ['bw'], ['bw2']]);
+  });
+
   it('cancels, retries the original list after edits, and aborts the retry on generation change', async () => {
     const user = userEvent.setup();
     const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementation(({ signal, onProgress }) => {
