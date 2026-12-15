@@ -72,12 +72,20 @@ for (const mode of ['native', 'reverse'] as const) {
         await expect(report.locator('dd .metric')).toHaveText(row.slice(1));
         await expect(report.locator('h4')).toHaveText(['Input and alignment', 'All PETs', 'No-background PETs']);
         if (mode === 'native' && execution_token === 's000001') {
+          const identity = table.locator('tr[id] p');
+          await expect(identity).toBeHidden();
           await report.evaluate(el => el.closest('details')!.scrollIntoView({ block: 'start' }));
           await capture('expanded');
           await page.getByRole('button', { name: 'Switch to Dark Room' }).click();
           await page.setViewportSize({ width: 390, height: 844 });
           await report.evaluate(el => el.closest('details')!.scrollIntoView({ block: 'start' }));
           await capture('narrow-dark');
+          await button.press('PageDown');
+          await expect(report.locator('dd').last()).toBeInViewport({ ratio: 1 });
+          await expect(identity).toBeInViewport({ ratio: 1 });
+          await expect(identity.locator('span')).toHaveText([`Sample ${JSON.stringify(sample_id)}`, `Execution ID ${execution_token}`]);
+          await expect(button).toBeFocused();
+          expect(await table.locator('..').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
         }
         await button.click();
       }

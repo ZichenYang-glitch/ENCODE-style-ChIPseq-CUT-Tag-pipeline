@@ -26,6 +26,7 @@ function Value({ value }: { value: string }) {
 function SampleRow({ report, row }: { report: Report; row: Report['rows'][number] }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const sampleLabel = JSON.stringify(row.sample);
   const Arrow = open ? ChevronDown : ChevronRight;
   return (
     <>
@@ -34,11 +35,11 @@ function SampleRow({ report, row }: { report: Report; row: Report['rows'][number
           <button type="button" className="flex min-h-10 w-full items-center gap-2 text-left text-[13px] hover:underline"
             aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
             <Arrow size={15} className="shrink-0 text-ink-muted" aria-hidden />
-            <span className="whitespace-pre-wrap">{JSON.stringify(row.sample)}</span>
+            <span className="whitespace-pre-wrap">{sampleLabel}</span>
           </button>
         </th>
         {report.summary.map(({ name, label, unit, metric }, i) => (
-          <td key={name} className="text-right @max-2xl:flex @max-2xl:h-auto @max-2xl:justify-between @max-2xl:gap-3 @max-2xl:border-0 @max-2xl:py-1">
+          <td key={name} className="text-right @2xl:whitespace-nowrap @max-2xl:flex @max-2xl:h-auto @max-2xl:justify-between @max-2xl:gap-3 @max-2xl:border-0 @max-2xl:py-1">
             <span aria-hidden className="shrink-0 text-left text-ink-muted @2xl:hidden">{label} · {metric && 'QC '}{unit}</span>
             <Value value={row.summary[i]} />
           </td>
@@ -51,7 +52,8 @@ function SampleRow({ report, row }: { report: Report; row: Report['rows'][number
               <span>Workflow report · {row.values.length} fields</span>
               <span>Execution ID <code className="metric">{row.token}</code></span>
             </div>
-            <div className="grid gap-x-6 gap-y-4 @4xl:grid-cols-3">
+            {/* Expanding the detail grid must not resize the summary columns. */}
+            <div className="grid gap-x-6 gap-y-4 contain-inline-size @4xl:grid-cols-3">
               {report.groups.map(group => (
                 <section key={group.title} aria-label={group.title}>
                   <h4 className="mb-1 text-[13px] font-semibold">{group.title}</h4>
@@ -68,6 +70,10 @@ function SampleRow({ report, row }: { report: Report; row: Report['rows'][number
                 </section>
               ))}
             </div>
+            <p className="flex flex-wrap justify-between gap-1 border-t border-border-hairline pt-2 text-ink-muted @2xl:hidden">
+              <span className="whitespace-pre-wrap font-medium text-ink">Sample {sampleLabel}</span>
+              <span>Execution ID {row.token}</span>
+            </p>
           </td>
         </tr>
       )}
@@ -78,8 +84,8 @@ function SampleRow({ report, row }: { report: Report; row: Report['rows'][number
 function ReportTable({ report }: { report: Report }) {
   return (
     <div className="overflow-auto rounded-lg border border-border-hairline @2xl:max-h-[32rem]" tabIndex={0}>
-      <table className="data-table table-fixed @max-2xl:block" aria-label="Sample summary">
-        <thead className="sticky top-0 @max-2xl:sr-only">
+      <table className="data-table @max-2xl:block" aria-label="Sample summary">
+        <thead className="sticky top-0 wrap-normal @max-2xl:sr-only">
           <tr>
             <th scope="col" className="w-1/5">Sample</th>
             {report.summary.map(({ label, name, unit, metric }) => (
