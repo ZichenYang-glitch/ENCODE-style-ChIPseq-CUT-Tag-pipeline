@@ -99,6 +99,17 @@
 
 本候选仅做本地合成验证。真实科学运行、恢复和异机接收仍需在获准环境核对。每个保留缓存的 Bulk 运行需为选中的输入和去重后的参考留一份空间。同一运行恢复复用副本，另开运行需再留一份。另计日志、任务暂存和输出。
 
+### 从质控指标找文件
+
+进入 **Results**，选定 **Generation**，展开 **Quality checks**。在指标行选择要查看的内容。
+
+- **Sample files** 只列出明确归给这个样本的文件。例如，样本 S1 不会带出样本 S10、实验 S1 或整次运行共用的汇总表。
+- **Metric source** 定位这项指标记录的来源文件。它可以是一张包含多个样本的共享表。已有样本报告会直接显示，可用的轨道可点 **Open pinned track** 查看。没有预览时可下载可用的原件。
+
+**Source not recorded** 表示指标没有记录来源，仍可按已知样本找文件。**Source unavailable** 表示当前无法确认或访问记录的来源。文件列表还有下一页时，定位会继续加载。加载失败可点 **Retry file list**。
+
+用 **Back to QC** 返回原指标行，用 **Clear QC filter** 恢复先前的搜索和筛选。定位和清除筛选都会保留下载勾选。**Download selected ZIP** 包含已勾选但当前隐藏的文件，下载前可展开 **Review selected ZIP contents** 核对。**Download all BigWig** 覆盖所选批次的全部 BigWig。切换批次会清空勾选。
+
 ## 无法继续时
 
 - 只想核对输入或仅有草稿权限时，在 **Review** 展开 **Check without saving a copy**，点 **Check only**。预览不保存快照，也不创建运行。

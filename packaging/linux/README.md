@@ -62,6 +62,19 @@ Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两
 
 若启动失败，先用 `./helixweave doctor --json` 查看系统支持情况。安装目录的完整路径请避开逗号和冒号。
 
+站点有带质控指标的结果时，可从 **Quality checks** 分别查找 **Sample files**（样本文件）和 **Metric source**（指标出处）。参见[从质控指标找文件](SITE.md#从质控指标找文件)。计数示例没有逐样本的质控结果。
+
+## 保留设置，换一批输入
+
+先按上面的计数示例保存 A、B 两行，停在 **Draft saved** 即可。想手动换表时，用 **Import TSV → Replace all** 预览整批替换。想让外部客户端列出差异时，按以下步骤操作。
+
+1. 让客户端通过 stdio 启动本包的 `./helixweave mcp --mode draft`，工作目录设为解压目录。通过客户端的受保护配置传入 `HELIXWEAVE_URL`（本站地址，不含 `/login`）和同一用户的 `HELIXWEAVE_TOKEN`。由管理员用 `auth token` 显式授予 `--scopes read,draft`，省略该选项只有只读权限。无需执行权限。演示时可先停服，在本机私密终端用 `./helixweave auth token --config demo-state/site.json --username demo --scopes read,draft --json` 取得 `token` 字段，再用 `./start-demo` 重启。不要把令牌贴进对话或截图。
+2. 有提示菜单时，选 `reuse_settings_replace_inputs`，填 `workflow_id=sample-count`。只有工具时，加载本包的 `skills/helixweave-author/`，或把 `skills/helixweave-author/SKILL.md` 的正文交给客户端。两种入口共用同一份任务说明。
+3. 可以向客户端提出这样的请求。“请保留 sample-count 草稿的设置，把全部输入换成 C（fragments 为 9）和 D（fragments 为 10）。列出差异，返回可导入的提案，先不要保存或运行。”
+4. 回到同一草稿，选 **Import proposal**，粘贴返回的 `proposal` JSON，点 **Preview changes**。应看到移除 A、B，新增 C、D。**Reject all** 保留原稿，**Apply all to draft** 才保存。草稿已变时请按新修订重新提案。准备和启动仍需分别确认。
+
+包内带有任务说明和 MCP 服务。模型与客户端由用户自行选择和配置。演示时只用合成资料。
+
 ## 本地范围
 
 本演示允许以 `subreaper_pgid` 在本机管理进程，限单用户合成试用。不要导入实际数据、对外开放服务或将演示站点改作生产配置。停服后移动目录会使已保存的绝对路径失效。

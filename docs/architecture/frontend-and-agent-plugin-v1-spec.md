@@ -397,7 +397,7 @@ interface AgentSlotDescriptor {
 
 ### 保留设置并更换输入
 
-**首项随包任务（IRENE-301）。** 候选 `d1f8c903` 的 MCP 已有换输入提示和工具，Web 支持导入提案。该版未收录 Skill。首批计划只提供一个 Skill，放在 Linux 归档的 `skills/helixweave-author/SKILL.md`，由用户或客户端按需载入，不写入用户主目录。`helixweave-diagnose` 和 `helixweave-handoff` 仍在规划中，待首项任务在真实客户端可发现、可复用后再评估。
+**首项随包任务（IRENE-301）。** 候选 `d1f8c903` 的 MCP 已有换输入提示和工具，Web 支持导入提案。该版未收录 Skill。自 `f4022799` 起，Linux 归档收录一个 Skill，放在 `skills/helixweave-author/SKILL.md`，由用户或客户端按需[载入](../../packaging/linux/README.md#保留设置换一批输入)，不写入用户主目录。`helixweave-diagnose` 和 `helixweave-handoff` 仍在规划中，待首项任务在真实客户端可发现、可复用后再评估。
 
 - **Prompt 与 Skill 共用一份任务说明。** 支持 Prompt 的客户端可按需发现并获取 §6 的提示。只支持 Tools 的客户端可由用户提供 Skill 正文，按同一步骤调用工具。说明只交代任务、操作顺序和停止条件，参数约束与授权由 Pack 契约和 Go 服务判定。外部客户端管理模型、凭据和会话。HelixWeave 无需配置厂商账号、AG-UI 或 ACP。
 - **默认停在提案。** 对同一工作流已保存的草稿，保留设置和显式默认值（含 `0`、`false`），整批替换输入并列出新增、移除、修改和保留的内容。只追问缺项和歧义，不猜配对或继承旧输入绑定。交回可导入 Web 的整份提案后停止。不得直跑引擎、直写数据库或读取宿主私有路径。
