@@ -2,6 +2,8 @@
 
 `encode-chipseq` 在演示站点仍为只读，**不能发起运行或下载真实结果**。下方的单项下载检查只在隔离测试站点使用合成数据。在新集成预览的工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
 
+管理员可按[站点接入说明](site/SITE.md)从已核准的原生检出准备独立的 `1.0.0-alpha.3` 副本。它直接复用本包的交付规则，无需修改 Snakefile 或加载测试代码。当前宿主尚未给 Snakemake 暂存审核过的读端和索引。**保留演示只读，不要用站点副本提交真实任务。**
+
 ## 先看两个合成例子
 
 | 选择 | 核对输入与配置 | 核对样本归属 |
@@ -60,12 +62,19 @@ CGO_ENABLED=0 go test -count=1 -v -overlay="$p/testdata/overlay.json" \
 python3 -B "$p/testdata/test_native.py" -v
 ```
 
+用安装了 PyYAML 的 Python 和本地 Snakemake 单独复验站点入口。此项不使用 Go overlay。在隔离目录用最小替身生成四份标记原表，调用原生清单工具，核对含对照的计划、分支、原始字节和旧件拒收。再把同一配置交给未修改的原生入口干跑。缺少或改变入口、缺少输入也应停止。
+
+```sh
+HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" \
+  python3 -B "$p/testdata/test_site.py" -v
+```
+
 - 输入检查应有三项通过，含核锁和两个样本表摘要。Go 测试通过只添加测试文件的 overlay 复用现有 CLI 夹具，在临时回环站点验证只读导入和接口，另核对两次计划渲染、配置和表格。完整 `pack conformance` 尚无 Snakemake 结果回放，省略 `--inputs-only` 时应退出 1 并报告 `publication=unverified`。
 - [原生用例](testdata/test_native.py)仅在临时目录把这两份预览的索引前缀补入行，补上 `samples` 和合成 `genome_resources`，再调用仓库的配置检查、样本检查和清单生成函数。普通输入检查不做这些补充，也不保证任意自选配置符合分组、IDR 或参考资源要求。预览文件不可直接交给 [Snakefile](../../workflow/Snakefile)。
 - `TestEncodeNamedOutputGap` 单独替换格式，复现 `invalid public output pattern`。具名模式要求每条产物声明引用公开格式，原有四条可选规则引用的 FRiP 和清单都是私有格式。它们保留在字典中，移出交付列表。Snakemake 暂不支持 `inventory_id` 和 `manifest_output_type` 声明，清单对应关系由[交付规则](workflow/Snakefile)核对。
 - [Python 项目](../../pyproject.toml)版本为 0.4.1。包内 `upstream.revision` 锁定交付入口的 SHA-256。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](../../workflow/schemas/config.schema.json)和[样本约定](../../workflow/schemas/samples.schema.yaml)的封闭子集。参考检查固定为 `strict`。Pack 不包含分析生产规则、引擎或站点运行锁。
 
-另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。
+如需复现早期宿主故障用例，另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。下方测试专用的临时生产规则不参与站点副本生成和运行。
 
 ```sh
 HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \

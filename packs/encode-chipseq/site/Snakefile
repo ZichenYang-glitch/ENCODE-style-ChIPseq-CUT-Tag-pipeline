@@ -1,0 +1,114 @@
+# prepare.py binds this site's deployment inputs to the approved Pack entry.
+import csv
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def checked(path, digest):
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError(f"missing ENCODE site file: {path.name}")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"changed ENCODE site file: {path.name}")
+    return data
+
+
+here = Path(workflow.basedir).resolve()
+binding = json.loads(checked(here / "native.json", BINDING_SHA256))
+checkout = Path(binding["checkout"])
+for name, sha in binding["entries"].items():
+    checked(checkout / name, sha)
+checked(here / "delivery.smk", binding["delivery"])
+
+include: "delivery.smk"
+
+
+def fresh_delivery(wildcards):
+    # Check while resolving the default target. Snakemake skips onstart
+    # entirely if every public file is already present and up to date.
+    for name in ["native", ".encode", *rules.deliver_organelle_qc.output]:
+        if Path(name).exists() or Path(name).is_symlink():
+            raise ValueError("ENCODE requires a fresh Attempt")
+    return rules.deliver_organelle_qc.output
+
+
+rule site_qc:
+    default_target: True
+    input: fresh_delivery
+
+
+def staged(name):
+    # Only the runner can make the admitted files visible in this Attempt.
+    path = Path(name)
+    reserved = {"plan", "results", "native", ".encode", ".snakemake"}
+    if (not path.parts or path.is_absolute() or ".." in path.parts
+            or path.parts[0] in reserved or path.resolve() != path.absolute()):
+        raise ValueError("expected a staged ENCODE input")
+    return path.absolute()
+
+
+def native_plan(job):
+    params = json.loads(Path("plan/params.json").read_bytes())
+    if params != config or params["outdir"] != "results":
+        raise ValueError("expected the reviewed ENCODE parameters")
+    resources = binding["genome_resources"]
+    if {row["genome"] for row in owners.values()} != set(resources):
+        raise ValueError("unexpected ENCODE reference revision")
+    if not params["use_control"] and any(row["role"] == "control" for row in owners.values()):
+        raise ValueError("inactive controls cannot be delivered")
+    prefix = staged(params.pop("bowtie2_index"))
+    suffixes = ("1", "2", "3", "4", "rev.1", "rev.2")
+    for ext in ("bt2", "bt2l"):
+        members = [Path(f"{prefix}.{suffix}.{ext}") for suffix in suffixes]
+        if any(p.is_symlink() for p in members):
+            raise ValueError("linked ENCODE index")
+        if all(p.is_file() for p in members):
+            break
+    else:
+        raise ValueError("missing staged ENCODE index")
+
+    with (job / "samples.tsv").open("x", newline="") as sheet:
+        columns = [*next(iter(owners.values())), "bowtie2_index"]
+        writer = csv.DictWriter(sheet, columns, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        for sample in owners.values():
+            row = dict(sample, bowtie2_index=str(prefix))
+            for key in ("fastq_1", "fastq_2"):
+                if row[key]:
+                    path = staged(row[key])
+                    if not path.is_file():
+                        raise ValueError("missing staged ENCODE read")
+                    row[key] = str(path)
+            writer.writerow(row)
+    params.update(samples="samples.tsv", outdir="native", genome_resources=resources)
+    (job / "config.json").write_text(json.dumps(params))
+
+
+rule native_organelle:
+    input: "plan/params.json", "plan/samples.tsv"
+    output: manifest, list(reports.values())
+    run:
+        # A separate cwd keeps native metadata, locks and intermediates out
+        # of the outer engine's completion records and public output tree.
+        job = Path(".encode")
+        job.mkdir()
+        native_plan(job)
+        subprocess.run([
+            sys.executable, "-m", "snakemake", "--snakefile", checkout / "workflow/Snakefile",
+            "--workflow-profile", "none", "--configfile", "config.json",
+            "--cores", "1", *reports.values(),
+        ], cwd=job, check=True)
+        # The upstream result_manifest DAG target pulls in all analysis
+        # branches. Use its standalone writer on the requested subset.
+        subprocess.run([
+            sys.executable, checkout / "scripts/make_manifest.py",
+            "--config", "config.json", "--output", manifest,
+        ], cwd=job, check=True)
+        for name in output:
+            source = job / name
+            if source.resolve() != source.absolute() or not source.is_file():
+                raise ValueError("missing private ENCODE output")
+            source.rename(name)
