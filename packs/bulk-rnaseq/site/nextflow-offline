@@ -6,7 +6,7 @@ jar=nextflow-25.10.2-one.jar
 manifest=plugins/nf-schema-2.5.1/classes/META-INF/MANIFEST.MF
 
 missing=
-[ -f "$root/jdk/bin/java" ] && [ -x "$root/jdk/bin/java" ] ||
+[ -f "$root/jdk/bin/java" ] && [ -x "$root/jdk/bin/java" ] && [ -s "$root/jdk/bin/java" ] ||
     missing=" jdk/bin/java"
 for file in "$jar" "$manifest"; do
     [ -f "$root/$file" ] && [ -r "$root/$file" ] && [ -s "$root/$file" ] ||
