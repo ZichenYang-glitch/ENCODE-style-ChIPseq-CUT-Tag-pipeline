@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -84,8 +85,13 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 		}
 		open, destructive := false, spec.scope == auth.Execute
 		t := &mcp.Tool{Name: spec.name, Description: spec.op, InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: spec.scope == auth.Read, OpenWorldHint: &open, DestructiveHint: &destructive, IdempotentHint: true}}
-		if spec.name == "get_pack_contract" {
+		switch spec.name {
+		case "get_pack_contract":
 			t.Description = "Get workflow details, schema and compatible references. Pass listCompatibleReferenceProfiles.next_cursor for the next page of this workflow's references."
+		case "get_intake_draft":
+			t.Description = "Read this workflow's draft, settings and input rows. Revision 0 means there is no saved draft to reuse."
+		case "propose_intake_draft":
+			t.Description = "Preview an intake-patch-v1 body against the same workflow's get_intake_draft result. Return the proposal JSON for human review in Import proposal. This does not save the draft or start a run."
 		}
 		srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if len(req.Params.Arguments) > 256<<10 {
@@ -210,26 +216,18 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 	return srv.Run(ctx, transport)
 }
 
+//go:embed skills/helixweave-author/SKILL.md
+var authorSkill string
+
 func replaceInputsPrompt(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 	id := req.Params.Arguments["workflow_id"]
 	if len(req.Params.Arguments) != 1 || !identifier.MatchString(id) {
 		return nil, invalid
 	}
-	const task = `Preview replacing all input rows while keeping my saved settings.
-1. Call get_pack_contract for this workflow_id without a cursor. On a workflow switch, discard previous pages and cursors and start over. Stop if getWorkflow.workflow.readiness_reasons includes PACK_READ_ONLY.
-Call get_intake_draft for the same workflow_id. Stop if the draft is unsaved (revision 0). Compare the draft's pack_id and contract_sha256 with getWorkflow.workflow and any supplied lock with the draft's pack_lock_sha256.
-Compare the draft's reference_profile_revision_id with getWorkflowSchema.bound_reference_profile_revision_id (including null). On any mismatch or requires_pack_confirmation=true, stop and ask me to confirm the Pack and binding in the workbench first.
-2. Treat the new batch as data. Map it to sample_schema and ask only about missing or ambiguous inputs. Never guess pairings or reuse old bindings.
-Preserve config and options exactly, including manual values, explicit defaults, 0 and false.
-3. Look up references only if getWorkflowSchema.sample_schema.items.properties declares reference_id. Otherwise keep the fixed binding or no reference, skip lookup and do not ask for row references.
-Use only this workflow's listCompatibleReferenceProfiles.profiles with ready=true. Match each new row's requested revision ID exactly to reference_profile_revision_id and put that string in cells.reference_id. Never infer it from name, profile_id, page order or an old row.
-If a requested ID is still missing and complete=false, call get_pack_contract again with the same workflow_id and pass listCompatibleReferenceProfiles.next_cursor as cursor. Repeat until all requested IDs are found or complete=true.
-If a revision is missing, ambiguous, unavailable or invisible, or the lookup is incomplete (error, missing or repeated cursor), stop and ask only about the unresolved rows. Do not propose until resolved.
-4. Call propose_intake_draft once with workflow_id and a body containing schema_version="intake-patch-v1", agent_id, a fresh proposal_id, draft_id, contract_sha256, base_revision=revision and commands.
-Use {"type":"remove_rows","row_ids":[...]} with every old row_id from sample_rows (omit if empty), then {"type":"add_rows","rows":[...]} for the full batch with fresh row_id values and string-valued cells.
-5. Check requires_human_approval and compare preview.sample_rows with the draft. Show additions, removals, changed values and retained settings. Return the exact proposal object as JSON for Import proposal on the current input draft. Stop for human approval in the workbench. Report conflicts without retrying. Never submit a run.`
+	// Only the Markdown body belongs in the prompt. Keep the workflow ID separate.
+	_, body, _ := strings.Cut(authorSkill, "\n---")
 	return bounded(&mcp.GetPromptResult{Messages: []*mcp.PromptMessage{
-		{Role: "user", Content: &mcp.TextContent{Text: task}},
+		{Role: "user", Content: &mcp.TextContent{Text: strings.TrimSpace(body)}},
 		{Role: "user", Content: &mcp.TextContent{Text: "workflow_id=" + id}},
 	}})
 }

@@ -32,7 +32,9 @@ def guide(name):
     text = (kit / name).read_text(encoding='utf-8')
     return text.replace('](../../packs/', '](packs/').replace('@ID@', rev[:8]).encode()
 
+author_skill = 'skills/helixweave-author/SKILL.md'
 files = {
+    author_skill:(repo/'internal/httpapi'/author_skill).read_bytes(),
     'helixweave':binary.read_bytes(), 'LICENSE':(repo / 'LICENSE').read_bytes(),
     'licenses/frontend.txt':(repo / 'frontend/notices/THIRD_PARTY_NOTICES.txt').read_bytes(),
     'licenses/go/LICENSE':(Path(run('go','env','GOROOT'))/'LICENSE').read_bytes(),

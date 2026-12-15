@@ -191,7 +191,8 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 	before := observe()
 	const name = "reuse_settings_replace_inputs"
 	params := &mcp.GetPromptParams{Name: name, Arguments: map[string]string{"workflow_id": wf.ID()}}
-	for _, client := range []*mcp.ClientSession{parameterSession(t, s, "read-only", s.token), parameterSession(t, s, "draft", read)} {
+	restricted := []*mcp.ClientSession{parameterSession(t, s, "read-only", s.token), parameterSession(t, s, "draft", read)}
+	for _, client := range restricted {
 		list, err := client.ListPrompts(ctx, nil)
 		requireOK(t, err)
 		if hello := client.InitializeResult(); hello.Capabilities.Prompts != nil || len(list.Prompts) != 0 || strings.Contains(hello.Instructions, name) {
@@ -199,6 +200,13 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 		}
 		if _, err := client.GetPrompt(ctx, params); err == nil {
 			t.Fatal("prompt available without draft access")
+		}
+		tools, err := client.ListTools(ctx, nil)
+		requireOK(t, err)
+		for _, tool := range tools.Tools {
+			if tool.Name == "propose_intake_draft" {
+				t.Fatal("proposal tool advertised without draft access")
+			}
 		}
 	}
 
@@ -224,6 +232,11 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 		t.Fatal("workflow_id must be separate user data")
 	}
 	task := prompt.Messages[0].Content.(*mcp.TextContent).Text
+	skill := readFixture(t, "../../internal/httpapi/skills/helixweave-author", "SKILL.md")
+	_, instructions, ok := strings.Cut(skill, "\n---\n")
+	if !ok || task != strings.TrimSpace(instructions) {
+		t.Fatal("MCP prompt must contain exactly the portable skill's Markdown body")
+	}
 	for _, step := range []string{
 		"get_pack_contract", "get_intake_draft", "requires_pack_confirmation", "workbench", "missing or ambiguous", "0 and false",
 		"getWorkflowSchema.bound_reference_profile_revision_id", "only if getWorkflowSchema.sample_schema.items.properties declares reference_id",
@@ -258,6 +271,34 @@ func TestReuseSettingsReplaceInputsPrompt(t *testing.T) {
 		"draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"],
 		"commands": []record{{"type": "remove_rows", "row_ids": ids}, {"type": "add_rows", "rows": rows}},
 	})
+	// Replay the skill's actual example in a separate session without any prompts/* calls.
+	t.Run("tools only", func(t *testing.T) {
+		client := parameterSession(t, s, "draft", s.token)
+		call := draftTool(t, client)
+		contract := call(wf.ID(), "get_pack_contract", nil)["getWorkflow"].(record)["workflow"].(record)
+		base := call(wf.ID(), "get_intake_draft", nil)
+		if !pack.EqualJSON(base, saved) || contract["workflow_id"] != base["workflow_id"] || contract["contract_sha256"] != base["contract_sha256"] {
+			t.Fatal("tools-only client did not find the same saved draft")
+		}
+		_, example, _ := strings.Cut(instructions, "```json\n")
+		example, _, _ = strings.Cut(example, "```")
+		var commands []record
+		requireOK(t, json.Unmarshal([]byte(example), &commands))
+		got := call(wf.ID(), "propose_intake_draft", record{
+			"schema_version": "intake-patch-v1", "agent_id": "test", "proposal_id": "replace",
+			"draft_id": base["draft_id"], "base_revision": base["revision"], "contract_sha256": base["contract_sha256"],
+			"commands": commands,
+		})
+		if !pack.EqualJSON(got, res) {
+			t.Fatal("tools-only proposal or preview differs from the prompt path")
+		}
+	})
+	for _, client := range restricted {
+		args := record{"workflow_id": wf.ID(), "body": res["proposal"]}
+		if _, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "propose_intake_draft", Arguments: args}); err == nil {
+			t.Fatal("direct proposal call available without draft access")
+		}
+	}
 	if res["requires_human_approval"] != true || !pack.EqualJSON(get(), saved) || observe() != before {
 		t.Fatal("preview bypassed human approval")
 	}
