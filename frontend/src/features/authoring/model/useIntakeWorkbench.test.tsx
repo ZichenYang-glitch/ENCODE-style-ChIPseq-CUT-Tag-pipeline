@@ -5,7 +5,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { ApiError } from '../../../api/fetcher';
 import { SampleTable } from '../samples/SampleTable';
 import { TestProviders } from '../../../test/test-utils';
-import { changedSettings, localDraftCopy } from './draftFeedback';
+import { changedSettings, localDraftCopy, reviewAgentPatch } from './draftFeedback';
 import { useIntakeWorkbench } from './useIntakeWorkbench';
 
 const api = vi.hoisted(() => ({
@@ -581,6 +581,36 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     await act(async () => { await result.current.applyAgentPatch(fixed); });
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
     expect(api.putIntakeDraft).toHaveBeenCalledWith('pack-1', fixed);
+  });
+
+  it('rejects an old file copied to a replacement row but allows the original binding to stay in place', async () => {
+    const { sample_schema } = schemaResponse;
+    api.getWorkflowSchema.mockResolvedValue({ ...schemaResponse, sample_schema: {
+      ...sample_schema, items: { ...sample_schema.items, properties: {
+        ...sample_schema.items.properties, fastq_1: { type: 'string' },
+      } },
+    } });
+    const cells = { sample: 'S1', fastq_1: 'file-old' };
+    api.getIntakeDraft.mockResolvedValue({
+      ...baseDraft, sample_rows: [{ row_id: 'row-1', cells }], intake: { bindings: [{ id: 'file-old' }] },
+    });
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const { current } = result;
+    const patch = {
+      schema_version: 'intake-patch-v1' as const, proposal_id: 'replace', agent_id: 'local',
+      draft_id: baseDraft.draft_id, contract_sha256: baseDraft.contract_sha256, base_revision: baseDraft.revision,
+      commands: [
+        { type: 'remove_rows' as const, row_ids: ['row-1'] },
+        { type: 'add_rows' as const, rows: [{ row_id: 'fresh', cells }] },
+      ],
+    };
+    const preview = (commands: unknown[]) => reviewAgentPatch({ ...patch, commands }, current.draft!, current.state, current.schema!);
+    expect(preview(patch.commands).ok).toBe(false);
+    await expect(current.applyAgentPatch(patch)).rejects.toThrow(/reuses a file/);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    expect(preview([...patch.commands, { type: 'set_cell', row_id: 'fresh', column: 'fastq_1', value: '' }]).ok).toBe(true);
+    expect(preview([{ type: 'add_rows', rows: [{ row_id: 'fresh', cells: { sample: 'S2' } }] }]).ok).toBe(true);
   });
 
   it('preserves concurrent manual edits made while an approved patch PUT is in-flight', async () => {

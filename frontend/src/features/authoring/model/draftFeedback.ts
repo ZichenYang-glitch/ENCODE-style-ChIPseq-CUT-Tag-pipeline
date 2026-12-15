@@ -42,6 +42,21 @@ export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, revie
   return issues;
 }
 
+// A bound file can stay in its original cell, but cannot follow a sample
+// name into a new row. TSV imports always supply fresh rows.
+function copiedFileIssue(rows: DraftSampleRow[], bindings: unknown, original?: DraftSampleRow[]) {
+  if (rows === original || !Array.isArray(bindings) || !bindings.length) return;
+  const handles = new Set(bindings.filter(isPlainObject).map(binding => binding.id));
+  const prior = new Map(original?.map(row => [row.row_id, row.cells]));
+  for (const { row_id, cells } of rows) {
+    const before = prior.get(row_id);
+    if (before === cells) continue;
+    if (Object.entries(cells).some(([key, value]) => handles.has(value) && value !== before?.[key])) {
+      return 'This table reuses a file from the current draft. Scan and confirm files for the new records instead.';
+    }
+  }
+}
+
 export function recordImportIssue(
   schema: WorkbenchSchema, state: IntakeState, rows: DraftSampleRow[], replace: boolean, bindings: unknown,
 ) {
@@ -49,13 +64,8 @@ export function recordImportIssue(
   if (!areDraftRowsSafe(rows, max_sample_cell_length)) {
     return 'Check the table for file paths, reserved columns or oversized values.';
   }
-  // The server retains bindings by file handle, even when the row IDs are new.
-  if (Array.isArray(bindings) && bindings.length) {
-    const handles = new Set(bindings.filter(isPlainObject).map(binding => binding.id));
-    if (rows.some(row => Object.values(row.cells).some(value => handles.has(value)))) {
-      return 'This table reuses a file from the current draft. Scan and confirm files for the new records instead.';
-    }
-  }
+  const copied = copiedFileIssue(rows, bindings);
+  if (copied) return copied;
   // An append is a partial batch. Existing edits and whole-table requirements
   // stay visible in the workbench without blocking a valid incoming row.
   const retainedBytes = !replace && state.rows.length ? new TextEncoder().encode(JSON.stringify(state.rows)).byteLength : 0;
@@ -89,6 +99,8 @@ export function reviewAgentPatch(
   if (next.rows.length > max_sample_rows) {
     return { ok: false, code: 'PATCH_LIMIT_EXCEEDED', message: 'The proposal exceeds the workflow record limit.' };
   }
+  const copied = copiedFileIssue(next.rows, draft.intake.bindings, state.rows);
+  if (copied) return { ok: false, code: 'AGENT_COMMAND_FORBIDDEN', message: copied };
   const review = buildDraftReview(next.config, next.rows, next.options, schema.sampleColumns, max_request_bytes, max_sample_cell_length);
   if (!review.ok) return review;
   const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
