@@ -6,7 +6,7 @@ import { isPlainObject } from '../../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../../contracts/parameterCatalog';
 import { createDefaultObject, parameterDetails, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
-import type { DraftSampleRow, JsonObject, JsonValue } from '../../../contracts/types';
+import type { DraftSampleRow, JsonObject, JsonValue, SampleTransportRow } from '../../../contracts/types';
 import { buildPatchReview, validateIntakePatch, type PatchValidation } from './intakePatch';
 import { applyIntakeCommand, areDraftRowsSafe, type IntakeState } from './intakeReducer';
 
@@ -26,13 +26,40 @@ function schemaIssues(scope: 'config' | 'options' | 'samples', schema: RJSFSchem
   });
 }
 
-export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, review: DraftReviewResult) {
+// The Pack checks file names. A confirmed draft and its validation request
+// carry opaque handles instead. Resolve only the original cells for this check.
+function schemaSamples(samples: SampleTransportRow[], rows: DraftSampleRow[], draft: IntakeDraftWorkbenchV1) {
+  const bindings = draft.intake.bindings;
+  if (!draft.pairing_confirmation || !Array.isArray(bindings)) return samples;
+  const paths = new Map<string, string>();
+  for (const binding of bindings) {
+    if (isPlainObject(binding) && binding.kind === 'local' &&
+        typeof binding.id === 'string' && typeof binding.relative_path === 'string') {
+      paths.set(binding.id, binding.relative_path);
+    }
+  }
+  const saved = new Map(draft.sample_rows.map(row => [row.row_id, row.cells]));
+  return samples.map((sample, i) => {
+    const original = saved.get(rows[i].row_id);
+    const copy = { ...sample };
+    for (const key of ['fastq_1', 'fastq_2']) {
+      const id = sample[key];
+      if (typeof id === 'string' && original?.[key] === id) copy[key] = paths.get(id) ?? id;
+    }
+    return copy;
+  });
+}
+
+export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, review: DraftReviewResult, draft: IntakeDraftWorkbenchV1) {
   const issues = [
     ...schemaIssues('config', schema.configSchema, state.config),
     ...schemaIssues('options', schema.optionSchema, state.options),
   ];
   if (review.ok) {
-    if (state.rows.length > 0) issues.push(...schemaIssues('samples', schema.sampleSchema, review.payload.samples));
+    if (state.rows.length > 0) {
+      const samples = schemaSamples(review.payload.samples, state.rows, draft);
+      issues.push(...schemaIssues('samples', schema.sampleSchema, samples));
+    }
   } else if (review.code === 'DRAFT_SAMPLE_INVALID') {
     const { row, column, code } = review.issue;
     issues.push({ severity: 'error', code, path: `samples[${row - 1}].${column}`, message: review.message });
@@ -105,7 +132,7 @@ export function reviewAgentPatch(
   if (!review.ok) return review;
   const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
     schemaIssues('options', schema.optionSchema, next.options)[0] ??
-    schemaIssues('samples', schema.sampleSchema, review.payload.samples)[0];
+    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft))[0];
   if (issue) return { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message };
   if (!preview) return checked;
   const { next: _, ...diff } = preview;

@@ -83,7 +83,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     ...changedSettings('config', schema.configSchema, state.config, invalidInputs),
     ...changedSettings('options', schema.optionSchema, state.options, invalidInputs),
   ] : [], [schema, state.config, state.options, invalidInputs]);
-  const localIssues = useMemo(() => schema && review ? draftFeedback(schema, state, review) : [], [schema, state, review]);
+  const localIssues = useMemo(() => schema && review && draft ? draftFeedback(schema, state, review, draft) : [], [schema, state, review, draft]);
   const projected = draft && state.rows === draft.sample_rows ? draft : null;
   const intakeIssues = useMemo(() => projected ? intakeFeedback(projected) : [], [projected]);
   const issues = useMemo(() => [...intakeIssues, ...localIssues, ...workbench.issues], [intakeIssues, localIssues, workbench.issues]);

@@ -81,6 +81,34 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('pairing confirmation on a saved draft', () => {
+  it.each(['batch/A_R1.fq', 'batch/A_R1.txt'])('checks %s locally but sends only the saved handle for review', async (path) => {
+    const user = userEvent.setup();
+    const { sample_schema: samples } = schema;
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema, sample_schema: { ...samples, items: { ...samples.items, properties: {
+        ...samples.items.properties, fastq_1: { type: 'string', pattern: '\\.fq$' },
+      } } },
+    });
+    const cells = { ...rows[0].cells, fastq_1: 'file-bound' };
+    api.getIntakeDraft.mockResolvedValue({
+      ...draft, sample_rows: [{ row_id: 'r1', cells }],
+      pairing_confirmation: { scan_id: 'scan' },
+      intake: { bindings: [{ id: 'file-bound', kind: 'local', relative_path: path }] },
+    });
+    api.validateWorkflow.mockResolvedValue({ valid: true, issues: [] });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    if (path.endsWith('.txt')) {
+      expect(button('Shadow Validate')).toBeDisabled();
+      expect(button('Issue Snapshot')).toBeDisabled();
+      return;
+    }
+    expect(button('Shadow Validate')).toBeEnabled();
+    await user.click(button('Shadow Validate'));
+    expect(api.validateWorkflow).toHaveBeenCalledWith('one', expect.objectContaining({ samples: [cells] }));
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
   async function submitFirstProposal() {
     const user = userEvent.setup();
     api.getIntakeDraft.mockResolvedValue({ ...draft, intake: { bindings: [{ id: 'file-1' }] } });
