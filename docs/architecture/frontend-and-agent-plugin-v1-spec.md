@@ -439,12 +439,14 @@ interface AgentSlotDescriptor {
 
 `submit_validated_run` 与 CLI `run submit` 共用提交路径。取得创建回执后，状态为 `created` 时发起预检，到 `planned` 时可直接发起首次启动。该路径需要执行权限，不依赖 Web 的 **Start run** 按钮。客户端未声明 elicitation 时无额外确认，不能用该工具做预览或只准备。换输入任务不调用提交或取消工具，即使客户端持有 `execute` 权限。
 
-### 6.2 4 个只读 Resource
+### 6.2 四个只读资源模板
 
-- `helixweave://packs/{pack_id}/workbench.schema.json`（`application/schema+json`）
-- `helixweave://packs/{pack_id}/intake-draft`（`application/json`）
-- `helixweave://runs/{run_id}/task-evidence`（`application/json`）
-- `helixweave://runs/{run_id}/generations/{generation_id}/bundle.json`（canonical `application/json` 原文本）
+有 `read` 权限时，客户端可通过 `resources/templates/list` 发现以下模板，用 `resources/read` 读取。四项的 `mimeType` 均为 `application/json`。
+
+- `helixweave://packs/{workflow_id}/workbench.schema.json` 返回 `getWorkflowSchema` 的结果，含契约摘要和配置、选项、样本三份 Schema。
+- `helixweave://packs/{workflow_id}/intake-draft` 返回当前用户在该工作流的草稿。
+- `helixweave://runs/{run_id}/task-evidence` 返回任务证据。
+- `helixweave://runs/{run_id}/generations/{generation_id}/bundle.json` 返回指定代的 canonical JSON 原文本。
 
 Resource 也执行 ACL、代 pin、64 KiB 限制或分页；canonical 大文档可返回受控下载引用，不能为塞入响应而重排或截断后仍标 canonical。
 
@@ -478,7 +480,9 @@ AgentDock 只把事件投影为文本、`DraftPatchCard`、`FailureDiagnosisCard
 
 Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_at/expires_at/revoked_at` 持久边界：capability 的完整编码以**不可歧义、带版本的 `hw_pat_v1_` 前缀**开始，后接 session ID、不可歧义的 scope 位、过期和随机秘密；数据库只存**完整 token（含前缀）**的 SHA-256。Bearer 校验先要求此前缀，再比对完整 token 摘要，匹配后才采用其中的 scope，并与 DB 过期/撤销及用户状态取最严格结果。浏览器 Session Cookie 使用不同的 `hw_sess_v1_` 类型/版本编码；Cookie 轨也只接受该类型。双向类型检查无需 `kind` 列，不能通过改写明文 scope 提权，也不能把浏览器 Cookie 值当 Bearer 获得默认权限。通用鉴权审计写 S2 `security_audit_events`，不存提示词、模型响应或科学文档副本。
 
-同源代理不向 Sidecar 暴露任一轨凭据；CLI/MCP 不直接访问 DB；`read` 不含草稿写，`draft` 不含 Create/Start/Cancel，`execute` 仍需资源 ACL 和状态机许可。撤销、撤权和过期立即影响后续请求；已经启动的 Run 仍由 S2 仲裁，不能由 Sidecar 私自清理。
+站点管理员用本地命令 `auth token` 签发令牌。CLI 的站点客户端命令和 MCP 通过授权 API 访问站点数据，禁止直连控制库。同源代理不向 Sidecar 暴露任一轨凭据。
+
+默认令牌只有 `read` 权限，不能写草稿。即使使用 `mcp --mode draft`，此时也只列出 8 个只读工具，换输入提示不可用。`draft` 不含 Create/Start/Cancel，`execute` 仍需资源 ACL 和状态机许可。撤销、撤权和过期立即影响后续请求。已经启动的 Run 仍由 S2 仲裁，不能由 Sidecar 私自清理。
 
 ## 9. Go 15k LOC 联动账本
 
