@@ -77,8 +77,10 @@ def _read_tsv_columns(filepath, *column_names):
 def _read_frip(args, kept_alignments):
     """Bind the single FRiP row to the inputs selected for this summary."""
     try:
-        # calc_frip writes one unversioned header. There is no v2 variant.
-        _, row = read_versioned_tsv(args.frip, _FRIP_COLUMNS, v2_columns=())
+        # calc_frip writes literal tab-separated fields, including quotes in paths.
+        _, row = read_versioned_tsv(
+            args.frip, _FRIP_COLUMNS, v2_columns=(), quoting=csv.QUOTE_NONE
+        )
         for field, expected in (
             ("sample", args.sample),
             ("bam", args.analysis_bam),

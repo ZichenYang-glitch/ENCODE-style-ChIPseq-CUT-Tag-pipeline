@@ -108,7 +108,7 @@ def _run(argv, cwd: Path):
     return result
 
 
-def _write_tsv(path: Path, columns, row) -> None:
+def _write_tsv(path: Path, columns, row, **fmtparams) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(
@@ -117,6 +117,7 @@ def _write_tsv(path: Path, columns, row) -> None:
             delimiter="\t",
             lineterminator="\n",
             extrasaction="ignore",
+            **fmtparams,
         )
         writer.writeheader()
         writer.writerow({column: row.get(column, "NA") for column in columns})
@@ -438,6 +439,8 @@ def _write_summary_inputs(
             "bam": f"{outdir}/{SAMPLE}/02_align/{SAMPLE}.analysis.bam",
             "peaks": f"{outdir}/{SAMPLE}/04_peaks/{SAMPLE}/{SAMPLE}_peaks.narrowPeak",
         },
+        quoting=csv.QUOTE_NONE,
+        quotechar=None,
     )
     _write_tsv(
         base / "01_qc" / f"{SAMPLE}.library_complexity.tsv",
@@ -734,6 +737,9 @@ def test_qc_summary_rule_preserves_literal_paths(
     assert row["assay"] == "cuttag"
     assert row["final_bam"] == f"{outdir}/{SAMPLE}/02_align/{SAMPLE}.final.bam"
     assert row["analysis_bam"] == f"{outdir}/{SAMPLE}/02_align/{SAMPLE}.analysis.bam"
+    assert (
+        row["peaks"] == f"{outdir}/{SAMPLE}/04_peaks/{SAMPLE}/{SAMPLE}_peaks.narrowPeak"
+    )
     assert row["analysis_valid_fragments"] == ("3" if fragment_enabled else "1")
     assert row["analysis_invalid_templates"] == ("1" if fragment_enabled else "0")
     if cross_correlation_enabled:

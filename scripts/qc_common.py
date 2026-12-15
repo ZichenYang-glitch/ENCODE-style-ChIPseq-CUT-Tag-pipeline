@@ -58,9 +58,10 @@ def read_cross_correlation_detail(path: str):
     return version, row
 
 
-def read_versioned_tsv(path: str, v1_columns, v2_columns):
+def read_versioned_tsv(path: str, v1_columns, v2_columns, *, quoting=csv.QUOTE_MINIMAL):
     """Return ``(schema_version, row)`` for one exact v1 or v2 table.
 
+    Pass ``quoting=csv.QUOTE_NONE`` for writers that emit fields verbatim.
     The function rejects duplicate columns, unknown headers, extra columns,
     missing files, empty tables and multi-row files.  It never guesses a
     version from context: a v2 header must also declare ``schema_version=2``
@@ -69,7 +70,7 @@ def read_versioned_tsv(path: str, v1_columns, v2_columns):
     if not path or not os.path.isfile(path):
         raise ValueError(f"QC source is missing: {path}")
     with open(path, newline="", encoding="utf-8") as handle:
-        reader = csv.reader(handle, delimiter="\t")
+        reader = csv.reader(handle, delimiter="\t", quoting=quoting)
         try:
             header = tuple(next(reader))
         except StopIteration as exc:

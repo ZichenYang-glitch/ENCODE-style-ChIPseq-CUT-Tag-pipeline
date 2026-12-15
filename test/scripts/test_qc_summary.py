@@ -64,7 +64,12 @@ NRF_HEADER = (
 
 def _write_tsv(path: Path, header, rows) -> None:
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer = csv.writer(
+            handle,
+            delimiter="\t",
+            lineterminator="\n",
+            quotechar=None if header == FRIP_HEADER else '"',
+        )
         writer.writerow(header)
         writer.writerows(rows)
 
@@ -291,6 +296,7 @@ def _assemble(
     component_files,
     *,
     has_blacklist: str = "yes",
+    analysis_bam: str = ANALYSIS_BAM,
     peaks_file: str = FILTERED_PEAKS,
     input_overrides: dict[str, Path] | None = None,
     include_fragment: bool = True,
@@ -318,7 +324,7 @@ def _assemble(
         "--final-bam",
         "results/S1/02_align/S1.final.bam",
         "--analysis-bam",
-        ANALYSIS_BAM,
+        analysis_bam,
         "--peaks-file",
         peaks_file,
         "--has-blacklist",
@@ -635,6 +641,48 @@ def test_zero_peaks_preserve_zero_hits_and_distinguish_undefined_frip(
     assert rows[0]["frip"] == ratio
 
 
+@pytest.mark.parametrize(
+    ("bam_root", "peaks_root", "mismatch"),
+    [
+        ('"results"', '"results"', None),
+        ("results", "results", "bam"),
+        ("results", '"results"', "bam"),
+        ('"results"', "results", "peaks"),
+    ],
+)
+def test_frip_preserves_literal_quotes_in_source_paths(
+    tmp_path, monkeypatch, component_files, capsys, bam_root, peaks_root, mismatch
+):
+    bam = "analysis_filtered/S1/02_align/S1.analysis.bam"
+    peaks = (
+        "analysis_filtered/S1/04_peaks/S1_blacklist_filtered/"
+        "S1_peaks.blacklist_filtered.narrowPeak"
+    )
+    # Raw calc_frip output. The two quotes belong to the directory name.
+    component_files["frip"].write_text(
+        "\t".join(FRIP_HEADER)
+        + f'\nS1\t100\t90\t0.900000\t"results"/{bam}\t"results"/{peaks}\n',
+        encoding="utf-8",
+    )
+    sources = {
+        "analysis_bam": f"{bam_root}/{bam}",
+        "peaks_file": f"{peaks_root}/{peaks}",
+    }
+    if mismatch:
+        with pytest.raises(SystemExit) as raised:
+            _assemble(tmp_path, monkeypatch, component_files, **sources)
+        assert raised.value.code == 1
+        assert f"{mismatch} does not match" in capsys.readouterr().err
+        assert not (tmp_path / "qc_summary.tsv").exists()
+        return
+
+    output = _assemble(tmp_path, monkeypatch, component_files, **sources)
+    _, (row,) = _read_rows(output)
+    assert row["analysis_bam"] == sources["analysis_bam"]
+    assert row["peaks"] == sources["peaks_file"]
+    assert row["frip"] == "0.900000"
+
+
 def test_frip_uses_primary_peaks_in_copies_mode_with_unknown_policy_count(
     tmp_path, monkeypatch, component_files
 ):
@@ -667,6 +715,7 @@ def test_frip_uses_primary_peaks_in_copies_mode_with_unknown_policy_count(
         ([_frip_row(bam="results/S1/02_align/S1.final.bam")], "bam"),
         ([_frip_row(peaks=PRIMARY_PEAKS)], "peaks"),
         ([_frip_row(total="NA")], "total_reads"),
+        ([_frip_row(total='"100"')], "total_reads"),
         ([_frip_row(hits=-1)], "reads_in_peaks"),
         ([_frip_row(hits="2.5")], "reads_in_peaks"),
         ([_frip_row(100, 101, "1.010000")], "exceeds"),
