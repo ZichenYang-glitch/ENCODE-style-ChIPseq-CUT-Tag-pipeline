@@ -1,6 +1,6 @@
 # ENCODE-style ChIP-seq / CUT&Tag 配置预览
 
-`encode-chipseq` 只供查看输入和试配参数。**没有可执行站点、真实结果或下载。** 已导入的本地工作台请关闭 **Ready only**，搜索 **ENCODE**，打开 **Inspect Pack → Parameters and sample columns**。只读条目显示 `PACK_READ_ONLY`，没有新建运行或草稿入口。
+`encode-chipseq` 只供查看输入和试配参数。**没有可执行站点、真实结果或下载。** 在新集成预览的工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
 
 ## 先看两个合成例子
 

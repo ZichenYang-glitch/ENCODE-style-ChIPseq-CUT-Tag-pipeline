@@ -1,15 +1,15 @@
 # HelixWeave
 
-HelixWeave runs omics workflows through a local workbench and CLI. Use the **Linux x86-64 preview `3d51e431`** to import two synthetic counts and download their sum. There is no public v1.0 release yet. With only a source checkout, [try the CLI](#check-from-source).
+HelixWeave runs omics workflows through a local workbench and CLI. Use the **Linux x86-64 local preview** to import two synthetic counts and download their sum. There is no public v1.0 release yet. With only a source checkout, [try the CLI](#check-from-source).
 
 ## Try the offline demo
 
 Use a regular account with system Python 3, user namespaces, Landlock and rootless runc or crun. Put the preview archive in an empty, writable directory on local ext4, XFS or Btrfs. On WSL2, use your Linux home directory.
 
 ```sh
-tar -xzf HelixWeave-preview-3d51e431-linux-amd64.tar.gz &&
-cd HelixWeave-preview-3d51e431-linux-amd64 &&
-sha256sum --quiet -c SHA256SUMS && ./start-demo
+tar -xzf HelixWeave-preview-*-linux-amd64.tar.gz &&
+cd HelixWeave-preview-*-linux-amd64 &&
+sha256sum --quiet -c SHA256SUMS && ./helixweave version --json && ./start-demo
 ```
 
 1. Set a password (8+ characters). Open the local URL shown in the terminal and sign in as `demo`.
@@ -17,7 +17,7 @@ sha256sum --quiet -c SHA256SUMS && ./start-demo
 3. Choose **Review → Issue Snapshot → Create Run (does not start) → Run Preflight**. Start manually with **Start initial Attempt**.
 4. After **Run succeeded**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). The run total has no individual sample assignment, so **Handoff not ready** is expected.
 
-Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification.
+After saving, choose **Resume Draft** in the catalog to reopen the inputs. Workspace search and the sidebar tooltip show **Open draft**. Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification. Use a new directory for each version. Check the revision in `version.json` against the archive name.
 
 ## Check from source
 
@@ -29,6 +29,14 @@ CGO_ENABLED=0 go run ./cmd/helixweave pack conformance packs/sample-count --json
 
 ## Workflow availability
 
-Turn off **Ready only** to browse **Bulk RNA-seq** inputs and parameters (**Read only**). Real Bulk runs and recovery still need validation at an [approved site](packs/bulk-rnaseq/README.md) with verified inputs, references and locked Docker or Apptainer images. The Hi-TrAC and ENCODE Packs are in development and absent from this preview.
+Only **Sample fragment count** runs in the demo. Turn off **Ready only** and choose **Inspect Pack → Parameters and sample columns** on any **Read only** card. These three Packs are included with this preview. The earlier `3d51e431` archive includes only the sample and Bulk.
+
+| Pack | What you can check |
+| --- | --- |
+| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inputs and parameters. Synthetic checks cover column ownership and missing samples for five gene matrices. |
+| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Input fields and sample columns. Loop analysis is unavailable. |
+| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Input fields and configuration mapping. Native validation of parameter combinations is still required. |
+
+The read-only entries cannot create drafts, start jobs or publish results. Real runs, recovery and transfer to a separate machine still need verification at approved sites with locked inputs and environments.
 
 [Documentation](docs/README.md) · [Roadmap](docs/development/workflow-platform-agent-roadmap.md) · [Architecture](docs/architecture/platform-overview.md) · [Engineering guidance](AGENTS.md)
