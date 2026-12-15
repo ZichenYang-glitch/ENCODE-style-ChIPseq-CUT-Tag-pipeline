@@ -1,0 +1,5 @@
+sample,assay,target,control_type,total_reads,frip,raw_peak_count,delivered_peak_count,nrf,cross_correlation_status,reads_in_peaks,peak_count
+S1,chipseq,H3K27ac,control_sample,200,0.250000,120,115,0.850000,ok,50,115
+2,chipseq,CTCF,none,100,0.000000,5,0,0.000000,not_enabled,0,0
+S_missing,cuttag,H3K27me3,none,0,NA,12,NA,NA,missing,0,NA
+S_blank,atac,ATAC,none,50,,3,,,,,

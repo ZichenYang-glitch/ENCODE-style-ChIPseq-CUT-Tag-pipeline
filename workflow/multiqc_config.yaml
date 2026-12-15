@@ -1,14 +1,12 @@
+intro_text: ""
+show_analysis_paths: false
 report_comment: >-
-  Sample QC Overview shows a compact per-sample view derived from
-  project_qc_summary.tsv while leaving the original TSV unchanged.
-  MultiQC groups rows by the first column, so raw
-  project_qc_summary.tsv, *.cuttag_fragment_size.tsv and
-  *.mnase_qc_summary.tsv tables starting with schema_version are omitted;
-  read those original TSVs by the sample column. Verify FRiP against the
-  sample's .frip.tsv and controls against each MACS3 call. IDR pass
-  precedes final blacklist filtering. Count peaks in each final file. An
-  empty file has zero peaks. A missing file has an unknown count. SEACR
-  1.3 peaks and consensus are on hold.
+  For project_qc_summary.tsv, *.cuttag_fragment_size.tsv and *.mnase_qc_summary.tsv,
+  use the sample column as the key, even when schema_version comes first.
+  Verify FRiP against .frip.tsv and controls against each MACS3 call.
+  IDR pass precedes final blacklist filtering. Count peaks in each final file.
+  An empty file has zero peaks. A missing file has an unknown count.
+  SEACR 1.3 peaks and consensus are on hold.
 
 # Normalize sample names across tools (e.g. sample.final.bam → sample).
 # MultiQC already strips common extensions (.bam, .fastq.gz, .txt).
@@ -267,14 +265,12 @@ custom_data:
   sample_qc_overview:
     section_name: "Sample QC Overview"
     description: >-
-      Compact per-sample display view derived from project_qc_summary.tsv
-      (original TSV unchanged). Sample MACS3 counts only; verify FRiP against
-      the sample's .frip.tsv and controls against each MACS3 call. Check IDR
-      results separately by experiment. Raw peaks precede final blacklist
-      filtering and do not imply final file presence or non-emptiness.
-      Numeric 0, NA (missing/unavailable), and status values such as
-      not_enabled (not run) are kept distinct.
+      Treatment samples from project_qc_summary.tsv. See FastQC and Samtools
+      for controls and MNase. Raw MACS3 counts precede final filtering.
+      Check IDR separately by experiment. NA means unavailable, not_enabled
+      means untested, and 0 is a reported value.
     plot_type: "table"
+    file_format: "tsv"
     pconfig:
       id: "sample_qc_overview"
       title: "Sample QC Overview"
@@ -291,14 +287,16 @@ custom_data:
         title: "Sample control binding"
         description: "none means no control for this sample even with the switch on. Check callpeak -c for the actual input."
         scale: false
+        hidden: true
       total_reads:
         title: "FRiP input records"
         description: "Canonical analysis BAM records used as the FRiP denominator. 0 leaves FRiP as NA."
         format: "{:,d}"
         min: 0
+        hidden: true
       frip:
         title: "FRiP"
-        description: "Fraction of BAM records overlapping sample peaks. 0.000000 is zero overlap; NA means unavailable. Verify against .frip.tsv."
+        description: "Fraction of BAM records overlapping sample peaks, rounded to six decimals. Check the exact counts in .frip.tsv."
         format: "{:.6f}"
         min: 0
         max: 1
@@ -634,7 +632,8 @@ custom_data:
 
 sp:
   sample_qc_overview:
-    fn: "*project_qc_overview.tsv"
+    # Standalone input. The workflow pins this to its own temporary filename.
+    fn: "project_qc_overview.tsv"
     contents_re: '^sample\tassay\t'
     num_lines: 1
   cross_correlation_qc:

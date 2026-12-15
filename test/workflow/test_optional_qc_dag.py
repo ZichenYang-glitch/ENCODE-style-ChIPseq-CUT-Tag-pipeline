@@ -824,6 +824,10 @@ def test_multiqc_config_declares_sample_overview_and_order():
     assert overview["plot_type"] == "table"
     assert overview["pconfig"]["col1_header"] == "Sample"
     assert overview["pconfig"]["no_violin"] is True
+    assert {key for key, meta in overview["headers"].items() if meta.get("hidden")} == {
+        "control_type",
+        "total_reads",
+    }
 
     order = cfg["report_section_order"]
     assert order["sample_qc_overview"]["order"] > order["fastqc_raw"]["order"]

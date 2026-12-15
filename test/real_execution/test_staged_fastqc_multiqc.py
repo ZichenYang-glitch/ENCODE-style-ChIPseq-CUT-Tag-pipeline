@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -12,8 +13,10 @@ import zipfile
 import pytest
 
 from _tool_resolver import require_external_tools, resolve_tool
+from conftest import seed_run_identity
 from test_fastqc_multiqc_stages import (
     REPO_ROOT,
+    SNAKEFILE,
     SNAKEMAKE,
     TSV_HEADER,
     _fingerprint,
@@ -315,7 +318,9 @@ def test_staged_fastqc_and_multiqc_135_report_contract(tmp_path):
     assert not (data_dir / "multiqc_samtools_idxstats_samtools_final.txt").exists()
 
 
-def _write_synthetic_fastqc_zip(zip_path: Path, sample_label: str, total_seqs: int) -> None:
+def _write_synthetic_fastqc_zip(
+    zip_path: Path, sample_label: str, total_seqs: int
+) -> None:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     stem = zip_path.name[:-4]
     fastqc_data = (
@@ -342,7 +347,9 @@ def _write_synthetic_fastqc_zip(zip_path: Path, sample_label: str, total_seqs: i
         zf.writestr(f"{stem}/fastqc_data.txt", fastqc_data)
 
 
-def _extract_html_table_rows(html: str, table_id: str) -> tuple[list[str], dict[str, dict[str, str]]]:
+def _extract_html_table_rows(
+    html: str, table_id: str
+) -> tuple[list[str], dict[str, dict[str, str]]]:
     marker = f'<table id="{table_id}"'
     assert marker in html, f"missing table {table_id}"
     table_html = html.split(marker, 1)[1].split("</table>", 1)[0]
@@ -357,6 +364,7 @@ def _extract_html_table_rows(html: str, table_id: str) -> tuple[list[str], dict[
         sn_match = re.search(r'data-original-sn="([^"]+)"', tr)
         assert sn_match is not None, tr
         sample = sn_match.group(1)
+        assert sample not in rows
         cells = [
             re.sub(r"<[^>]+>", "", cell).strip()
             for cell in re.findall(r"<t[hd]\b[^>]*>.*?</t[hd]>", tr, re.S)
@@ -366,7 +374,9 @@ def _extract_html_table_rows(html: str, table_id: str) -> tuple[list[str], dict[
     return headers, rows
 
 
-def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(tmp_path):
+def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(
+    tmp_path,
+):
     """MultiQC 1.35 renders compact v2 overview per real sample while leaving raw TSVs untouched."""
     require_external_tools(
         [] if Path(MULTIQC).is_file() else ["multiqc"], "MultiQC v2 overview rendering"
@@ -416,7 +426,11 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
 
     # Version 2 CUT&Tag and MNase tables must stay blocked from direct ingestion.
     qc.write_exact_tsv(
-        tmp_path / "results" / "S_missing" / "01_qc" / "S_missing.cuttag_fragment_size.tsv",
+        tmp_path
+        / "results"
+        / "S_missing"
+        / "01_qc"
+        / "S_missing.cuttag_fragment_size.tsv",
         qc.FRAGMENT_QC_V2_COLUMNS,
         dict(schema_version=2, sample="S_missing", layout="PE", fragment_count=42),
     )
@@ -428,6 +442,9 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
 
     project_summary = tmp_path / "results" / "multiqc" / "project_qc_summary.tsv"
     project_summary.parent.mkdir(parents=True, exist_ok=True)
+    fixture = REPO_ROOT / "test/fixtures/multiqc_project_rows.csv"
+    with fixture.open(newline="", encoding="utf-8") as handle:
+        data = list(csv.DictReader(handle))
     with project_summary.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(
             handle,
@@ -437,69 +454,7 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
             restval="NA",
         )
         writer.writeheader()
-        for row in (
-            {
-                "schema_version": "2",
-                "sample": "S1",
-                "assay": "chipseq",
-                "target": "H3K27ac",
-                "control_type": "control_sample",
-                "total_reads": "200",
-                "reads_in_peaks": "50",
-                "frip": "0.250000",
-                "peak_count": "115",
-                "raw_peak_count": "120",
-                "delivered_peak_count": "115",
-                "nrf": "0.850000",
-                "cross_correlation_status": "ok",
-            },
-            {
-                "schema_version": "2",
-                "sample": "2",
-                "assay": "chipseq",
-                "target": "CTCF",
-                "control_type": "none",
-                "total_reads": "100",
-                "reads_in_peaks": "0",
-                "frip": "0.000000",
-                "peak_count": "0",
-                "raw_peak_count": "5",
-                "delivered_peak_count": "0",
-                "nrf": "0.000000",
-                "cross_correlation_status": "not_enabled",
-            },
-            {
-                "schema_version": "2",
-                "sample": "S_missing",
-                "assay": "cuttag",
-                "target": "H3K27me3",
-                "control_type": "none",
-                "total_reads": "0",
-                "reads_in_peaks": "0",
-                "frip": "NA",
-                "peak_count": "NA",
-                "raw_peak_count": "12",
-                "delivered_peak_count": "NA",
-                "nrf": "NA",
-                "cross_correlation_status": "missing",
-            },
-            {
-                "schema_version": "2",
-                "sample": "S_blank",
-                "assay": "atac",
-                "target": "ATAC",
-                "control_type": "none",
-                "total_reads": "50",
-                "reads_in_peaks": "",
-                "frip": "",
-                "peak_count": "",
-                "raw_peak_count": "3",
-                "delivered_peak_count": "",
-                "nrf": "",
-                "cross_correlation_status": "",
-            },
-        ):
-            writer.writerow(row)
+        writer.writerows(dict(row, schema_version="2") for row in data)
 
     original_bytes = project_summary.read_bytes()
     original_sha256 = hashlib.sha256(original_bytes).hexdigest()
@@ -568,7 +523,9 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
     assert '<table id="cuttag_fragment_size-plot_table"' not in html
     assert '<table id="mnase_qc-plot_table"' not in html
 
-    headers, rendered_rows = _extract_html_table_rows(html, "sample_qc_overview-plot_table")
+    headers, rendered_rows = _extract_html_table_rows(
+        html, "sample_qc_overview-plot_table"
+    )
     assert headers == [
         "Sample",
         "Assay",
@@ -582,58 +539,19 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
         "Cross-corr",
     ]
     assert set(rendered_rows) == set(sample_ids)
-    assert rendered_rows["S1"] == {
-        "Sample": "S1",
-        "Assay": "chipseq",
-        "Target": "H3K27ac",
-        "Sample control binding": "control_sample",
-        "FRiP input records": "200",
-        "FRiP": "0.250000",
-        "Raw peaks": "120",
-        "Delivered peaks": "115",
-        "NRF": "0.850000",
-        "Cross-corr": "ok",
-    }
-    assert rendered_rows["2"] == {
-        "Sample": "2",
-        "Assay": "chipseq",
-        "Target": "CTCF",
-        "Sample control binding": "none",
-        "FRiP input records": "100",
-        "FRiP": "0.000000",
-        "Raw peaks": "5",
-        "Delivered peaks": "0",
-        "NRF": "0.000000",
-        "Cross-corr": "not_enabled",
-    }
-    assert rendered_rows["S_missing"] == {
-        "Sample": "S_missing",
-        "Assay": "cuttag",
-        "Target": "H3K27me3",
-        "Sample control binding": "none",
-        "FRiP input records": "0",
-        "FRiP": "NA",
-        "Raw peaks": "12",
-        "Delivered peaks": "NA",
-        "NRF": "NA",
-        "Cross-corr": "missing",
-    }
-    assert rendered_rows["S_blank"] == {
-        "Sample": "S_blank",
-        "Assay": "atac",
-        "Target": "ATAC",
-        "Sample control binding": "none",
-        "FRiP input records": "50",
-        "FRiP": "",
-        "Raw peaks": "3",
-        "Delivered peaks": "",
-        "NRF": "",
-        "Cross-corr": "",
-    }
+    # Compare every cell in the verified header order, including hidden columns.
+    for row in data:
+        row.pop("reads_in_peaks")
+        row.pop("peak_count")
+        assert rendered_rows[row["sample"]] == dict(
+            zip(headers, row.values(), strict=True)
+        )
 
     data_dir = out_with_summary / "multiqc_report_data"
     with (data_dir / "multiqc_sample_qc_overview.txt").open(encoding="utf-8") as handle:
-        exported = {row["Sample"]: row for row in csv.DictReader(handle, delimiter="\t")}
+        exported = {
+            row["Sample"]: row for row in csv.DictReader(handle, delimiter="\t")
+        }
     assert set(exported) == set(sample_ids)
     assert exported["2"]["delivered_peak_count"] == "0"
     assert exported["2"]["frip"] == "0.0"
@@ -645,14 +563,22 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
 
     # Raw/Trimmed R1/R2 and pre-filter/final Samtools exports remain intact.
     for stage in ("raw", "trimmed"):
-        with (data_dir / f"multiqc_fastqc_fastqc_{stage}.txt").open(encoding="utf-8") as handle:
-            fastqc_samples = {row["Sample"] for row in csv.DictReader(handle, delimiter="\t")}
+        with (data_dir / f"multiqc_fastqc_fastqc_{stage}.txt").open(
+            encoding="utf-8"
+        ) as handle:
+            fastqc_samples = {
+                row["Sample"] for row in csv.DictReader(handle, delimiter="\t")
+            }
         assert fastqc_samples == {
             f"{sid}.{stage}.{mate}" for sid in sample_ids for mate in ("R1", "R2")
         }
     for stage in ("samtools_pre_filter", "samtools_final"):
-        with (data_dir / f"multiqc_samtools_flagstat_{stage}.txt").open(encoding="utf-8") as handle:
-            samtools_samples = {row["Sample"] for row in csv.DictReader(handle, delimiter="\t")}
+        with (data_dir / f"multiqc_samtools_flagstat_{stage}.txt").open(
+            encoding="utf-8"
+        ) as handle:
+            samtools_samples = {
+                row["Sample"] for row in csv.DictReader(handle, delimiter="\t")
+            }
         assert samtools_samples == set(sample_ids)
 
     # Without a summary overview, the existing General Statistics viewing path remains intact.
@@ -676,7 +602,9 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
         check=False,
     )
     assert mqc_without.returncode == 0, mqc_without.stdout + mqc_without.stderr
-    html_no_summary = (out_no_summary / "multiqc_report.html").read_text(encoding="utf-8")
+    html_no_summary = (out_no_summary / "multiqc_report.html").read_text(
+        encoding="utf-8"
+    )
     assert re.findall(r"<h2[^>]*>(.*?)</h2>", html_no_summary)[:5] == [
         "General Statistics",
         "FastQC (raw input)",
@@ -689,3 +617,119 @@ def test_multiqc_v2_sample_overview_renders_first_and_keeps_original_unchanged(t
     assert "Mapped (pre-filter)" in html_no_summary
     assert "Mapped (final)" in html_no_summary
     assert '<table id="sample_qc_overview-plot_table"' not in html_no_summary
+
+
+@pytest.mark.parametrize("mode", ["mixed", "disabled", "header-only"])
+def test_multiqc_rule_uses_only_current_overview(tmp_path, mode):
+    """Exercise the report rule over synthetic files, including a stale copy."""
+    from scripts import qc_common as qc
+
+    tools = {"snakemake": SNAKEMAKE, "multiqc": MULTIQC}
+    require_external_tools(
+        [name for name, path in tools.items() if not Path(path).is_file()],
+        "MultiQC report rule",
+    )
+    samples = tmp_path / "samples.tsv"
+    samples.write_text(
+        TSV_HEADER
+        + "\n"
+        + "".join(
+            f"{sid}\t{sid}.fq\t\tSE\tchipseq\t002\tnarrow\ths\tidx\te{sid}\tC\t"
+            "1\t1\t1\ttreatment\t\t\n"
+            for sid in ("2", "02")
+        )
+    )
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        json.dumps(
+            {
+                "samples": str(samples),
+                "outdir": "results",
+                "threads": 1,
+                "multiqc": True,
+                "use_control": False,
+                "replicate_analysis": False,
+                "trim": False,
+                "blacklist_mode": "off",
+                "genome_resources": {"hs": {"effective_genome_size": "hs"}},
+                "qc": {"summary": mode != "disabled"},
+            }
+        )
+    )
+    seed_run_identity(tmp_path, SNAKEMAKE, SNAKEFILE, config)
+    results = tmp_path / "results"
+    for sid, columns in (
+        ("2", qc.SAMPLE_QC_V2_COLUMNS),
+        ("02", qc.SAMPLE_QC_V1_COLUMNS),
+    ):
+        folder = results / sid
+        (folder / "logs").mkdir(parents=True)
+        (folder / "logs" / f"{sid}.pipeline.done").touch()
+        raw = folder / "01_qc/fastqc/raw" / f"{sid}.raw.R1_fastqc.zip"
+        _write_synthetic_fastqc_zip(raw, f"{sid}.raw.R1", 100)
+        raw.with_suffix(".html").touch()
+        qc.write_exact_tsv(
+            folder / "01_qc" / f"{sid}.qc_summary.tsv",
+            columns,
+            dict(
+                sample=sid,
+                assay="chipseq",
+                target="002",
+                schema_version=2,
+                peak_count=9 if sid == "02" else 0,
+                raw_peak_count=5,
+                delivered_peak_count=0,
+                total_reads=1000000,
+                frip="0.000001",
+            ),
+        )
+
+    stale = results / "2/01_qc/project_qc_overview.tsv"
+    stale.write_text("sample\tassay\ttarget\nOLD\tchipseq\tCTCF\n")
+    (stale.parent / "project_qc_summary.tsv").write_bytes(stale.read_bytes())
+    out = results / "multiqc"
+    out.mkdir()
+    project = out / "project_qc_summary.tsv"
+    rules = ["multiqc"]
+    if mode == "mixed":
+        rules.append("project_qc_summary")
+    elif mode == "header-only":
+        project.write_text("\t".join(qc.SAMPLE_QC_V2_COLUMNS) + "\n")
+    else:
+        project.write_bytes(stale.read_bytes())
+
+    env = dict(os.environ, MULTIQC_NO_VERSION_CHECK="true")
+    env["PATH"] = str(Path(MULTIQC).resolve().parent) + os.pathsep + env["PATH"]
+    run = _run_snakemake(
+        tmp_path,
+        config,
+        [
+            "--workflow-profile",
+            "none",
+            "--allowed-rules",
+            *rules,
+            "--",
+            "results/multiqc/multiqc_report.html",
+        ],
+        env=env,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not list(out.glob("project_qc_overview*"))
+    log = (results / "logs/multiqc.log").read_text()
+    assert (
+        "Error validating config" not in log and "Config validation warning" not in log
+    )
+    html = (out / "multiqc_report.html").read_text()
+    headings = re.findall(r"<h2[^>]*>(.*?)</h2>", html)
+    assert "Project QC Summary" not in headings
+    if mode == "mixed":
+        assert headings[0] == "Sample QC Overview"
+        _, rows = _extract_html_table_rows(html, "sample_qc_overview-plot_table")
+        assert set(rows) == {"2", "02"}
+        assert rows["2"]["Target"] == "002"
+        assert rows["2"]["FRiP"] == "0.000001"
+        assert rows["2"]["Delivered peaks"] == "0"
+        assert rows["02"]["Delivered peaks"] == rows["02"]["Raw peaks"] == "NA"
+    else:
+        assert headings[0] == "General Statistics"
+        assert "Sample QC Overview" not in headings
