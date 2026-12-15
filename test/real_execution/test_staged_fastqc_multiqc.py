@@ -3,6 +3,7 @@
 import csv
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -27,13 +28,33 @@ MULTIQC = resolve_tool("multiqc", "MULTIQC")
 pytestmark = pytest.mark.real_execution
 
 
+def _render_multiqc_tables(tmp_path):
+    require_external_tools(
+        [] if Path(MULTIQC).is_file() else ["multiqc"], "MultiQC custom tables"
+    )
+    subprocess.run(
+        [
+            MULTIQC,
+            ".",
+            "--config",
+            str(MULTIQC_CONFIG),
+            "--cl-config",
+            "no_version_check: true",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    report = (tmp_path / "multiqc_report.html").read_text(encoding="utf-8")
+    note = report.split('<blockquote class="report_comment">', 1)[1].split(
+        "</blockquote>"
+    )[0]
+    return report, note
+
+
 def test_multiqc_project_table_requires_sample_first(tmp_path):
     """A schema version must never appear as the owner of the last sample's FRiP."""
     from encode_pipeline.qc.contract import SAMPLE_QC_V1_COLUMNS, SAMPLE_QC_V2_COLUMNS
 
-    require_external_tools(
-        [] if Path(MULTIQC).is_file() else ["multiqc"], "MultiQC project table"
-    )
     for columns, samples in (
         (SAMPLE_QC_V1_COLUMNS, ("A", "B")),
         (SAMPLE_QC_V2_COLUMNS, ("C", "D")),
@@ -56,22 +77,7 @@ def test_multiqc_project_table_requires_sample_first(tmp_path):
                     row["schema_version"] = "2"
                 writer.writerow(row)
 
-    subprocess.run(
-        [
-            MULTIQC,
-            ".",
-            "--config",
-            str(MULTIQC_CONFIG),
-            "--cl-config",
-            "no_version_check: true",
-        ],
-        cwd=tmp_path,
-        check=True,
-    )
-    report = (tmp_path / "multiqc_report.html").read_text(encoding="utf-8")
-    note = report.split('<blockquote class="report_comment">', 1)[1].split(
-        "</blockquote>"
-    )[0]
+    report, note = _render_multiqc_tables(tmp_path)
     assert "project_qc_summary.tsv" in note and "schema_version" in note
     assert "IDR pass precedes final blacklist filtering" in note
     assert "SEACR 1.3" in note and "on hold" in note
@@ -80,6 +86,61 @@ def test_multiqc_project_table_requires_sample_first(tmp_path):
     with table.open(encoding="utf-8") as handle:
         rows = csv.DictReader(handle, delimiter="\t")
         assert {r["Sample"]: float(r["frip"]) for r in rows} == {"A": 0, "B": 0.25}
+
+
+@pytest.mark.parametrize("include_v1", [False, True], ids=["v2", "mixed"])
+def test_multiqc_assay_tables_require_sample_first(tmp_path, include_v1):
+    """A real sample named 2 survives, but schema_version=2 never owns a row."""
+    from scripts import qc_common as qc
+
+    def fragment(columns, sample, count):
+        qc.write_exact_tsv(
+            tmp_path / f"{sample}.cuttag_fragment_size.tsv",
+            columns,
+            dict(schema_version=2, sample=sample, layout="PE", fragment_count=count),
+        )
+
+    def mnase(columns, sample, reads):
+        qc.write_exact_tsv(
+            tmp_path / f"{sample}.mnase_qc_summary.tsv",
+            columns,
+            dict(schema_version=2, sample=sample, assay="mnase", sub_reads=reads),
+        )
+
+    for n in (1, 2, 3):
+        fragment(qc.FRAGMENT_QC_V2_COLUMNS, f"C{n}", n)
+        mnase(qc.MNASE_QC_V2_COLUMNS, f"M{n}", 2 * n)
+    if include_v1:
+        fragment(qc.FRAGMENT_QC_V1_COLUMNS, "2", 1)
+        fragment(qc.FRAGMENT_QC_V1_COLUMNS, "C4", 2)
+        mnase(qc.MNASE_QC_V1_COLUMNS, "M4", 4)
+        mnase(qc.MNASE_QC_V1_COLUMNS, "M5", 2)
+
+    samples = ("C1", "C2", "C3", "M1", "M2", "M3")
+    (tmp_path / "cross_correlation_summary.tsv").write_text(
+        "sample\texecution_status\n" + "".join(f"{s}\tno_data\n" for s in samples),
+        encoding="utf-8",
+    )
+    report, note = _render_multiqc_tables(tmp_path)
+    for section, metric, expected in (
+        ("cuttag_fragment_size", "fragment_count", {"2": "1", "C4": "2"}),
+        ("mnase_qc", "sub_reads", {"M4": "4", "M5": "2"}),
+        ("cross_correlation_qc", "execution_status", dict.fromkeys(samples, "no_data")),
+    ):
+        table = tmp_path / "multiqc_data" / f"multiqc_{section}.txt"
+        marker = f'<table id="{section}-plot_table"'
+        if not include_v1 and section != "cross_correlation_qc":
+            assert marker not in report
+            assert not table.exists()
+            continue
+        html = report.split(marker, 1)[1].split("</table>", 1)[0]
+        assert sorted(re.findall('data-original-sn="([^"]+)"', html)) == sorted(
+            expected
+        )
+        with table.open(encoding="utf-8") as handle:
+            rows = csv.DictReader(handle, delimiter="\t")
+            assert {r["Sample"]: r[metric] for r in rows} == expected
+    assert "cuttag_fragment_size.tsv" in note and "mnase_qc_summary.tsv" in note
 
 
 def test_staged_fastqc_and_multiqc_135_report_contract(tmp_path):

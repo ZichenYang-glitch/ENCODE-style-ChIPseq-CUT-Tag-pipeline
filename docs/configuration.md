@@ -117,8 +117,9 @@ rejected. Check [control use per result](qc-interpretation.md#which-control-was-
 **Default:** `true`
 
 When `true`, MultiQC writes `multiqc/multiqc_report.html` under the
-[analysis root](output-contract.md#analysis-namespace-boundary). Read v2
-[project QC](qc-interpretation.md#availability-and-defaults) directly from the TSV.
+[analysis root](output-contract.md#analysis-namespace-boundary). For v2 project
+QC, CUT&Tag fragment sizes and MNase QC, read the
+[original TSVs](qc-interpretation.md#availability-and-defaults) by `sample`.
 
 FastQC is reported in native `FastQC (raw input)` and, when `trim: true`,
 `FastQC (trimmed reads)` sections. PE samples keep R1/R2 identities and SE

@@ -1,6 +1,7 @@
 report_comment: >-
-  For peak assays, read project_qc_summary.tsv by sample. MultiQC groups
-  rows by the first column, so this report omits project tables starting
+  Read project_qc_summary.tsv, *.cuttag_fragment_size.tsv and
+  *.mnase_qc_summary.tsv by the sample column. MultiQC groups rows by
+  the first column, so this report omits these tables when they start
   with schema_version. Verify FRiP against the sample's .frip.tsv and
   controls against each MACS3 call. IDR pass precedes final blacklist filtering.
   Count peaks in each final file. An empty file has zero peaks. A missing
@@ -477,13 +478,17 @@ custom_data:
 sp:
   cross_correlation_qc:
     fn: "cross_correlation_summary.tsv"
+  # MultiQC 1.35 keys rows by column one. Check only the header of each
+  # versioned table so schema_version=2 cannot overwrite a sample named 2.
   mnase_qc:
     fn: "*mnase_qc_summary.tsv"
+    contents_re: '^sample\tassay\t'
+    num_lines: 1
   project_qc_summary:
     fn: "*project_qc_summary.tsv"
-    # MultiQC 1.35 keys tables by column one. The v2 schema_version would
-    # assign every v2 sample to '2' and silently keep only the last row.
     contents_re: '^sample\tassay\t'
     num_lines: 1
   cuttag_fragment_size:
     fn: "*cuttag_fragment_size.tsv"
+    contents_re: '^sample\tlayout\t'
+    num_lines: 1

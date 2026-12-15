@@ -449,12 +449,18 @@ Cross-correlation, preseq, Picard metrics and TSS enrichment are
 PE insert-size metrics and `*.insert_size_histogram.pdf` require
 `qc.picard_metrics=true` and the Picard reference.
 
-For peak assays, find the `sample` row in `multiqc/project_qc_summary.tsv`
-and check `<sample>/01_qc/<sample>.qc_summary.tsv`. MultiQC 1.35 keys custom
-tables by the first column. In older HTML a sample labelled `2` may be the
-schema version with only the last row retained. The Project QC Summary
-section now accepts only tables with `sample` first. Use the TSV directly for
-v2 and mixed tables. A v2 project TSV alone produces no HTML report.
+MultiQC 1.35 groups custom tables by the first column. For project QC,
+CUT&Tag fragment sizes and MNase QC, the HTML and MultiQC exports include
+only files starting with `sample`. Older reports can collapse v2 rows under
+the schema version `2`, even overwriting a real sample named `2`. Check the
+original TSV's `sample` column for v2 and mixed inputs.
+
+- For peak assays, match `multiqc/project_qc_summary.tsv` to
+  `<sample>/01_qc/<sample>.qc_summary.tsv`.
+- For CUT&Tag fragments, read `<sample>/01_qc/<sample>.cuttag_fragment_size.tsv`.
+- For MNase, read `<sample>/01_qc/<sample>.mnase_qc_summary.tsv`.
+
+MultiQC produces no HTML when these v2 tables are the only inputs.
 Missing v2 fields in a historical row remain unknown.
 
 Each treatment sample also records `analysis_policy.json` with the resolved
