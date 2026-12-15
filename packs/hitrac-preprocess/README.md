@@ -47,7 +47,9 @@ helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 
 
 ## 复验宿主能读取的范围
 
-[词典](dictionary.json)声明 N 个样本的 2N+1 件原件。宿主读取 `tracPre_summary.txt` 的 16 个字段，只允许首列表头为空。第一列以执行标识匹配已确认样本。其余列名、顺序以及表头中的有效 `mapq` 值须精确匹配。宿主从汇总取两项计数，分别核对同次尝试、同一样本的 all 和 noBg 文件中通过十列校验的记录数，重复行计入。离线核验从同代原件复算。其余 13 列没有独立证据，均不发布。
+[词典](dictionary.json)声明 N 个样本的 2N+1 件原件。宿主读取 `tracPre_summary.txt` 的 16 个字段，只允许首列表头为空。第一列以执行标识匹配已确认样本。其余列名、顺序以及表头中的有效 `mapq` 值须精确匹配。宿主从汇总取两项计数，分别核对同次尝试、同一样本的 all 和 noBg 文件中通过十列校验的记录数，重复行计入。离线核验从同代原件复算。
+
+其余 13 列均未接入独立核验，不发布。原始配对数、产出率、冗余率及 cis 和距离比例有可供复核的输入或 BEDPE 原件。`trimmed_pairs` 和 `mapping_ratio` 所需的裁剪结果与比对日志尚未登记。不能用 PET 计数推算比对率。
 
 在仓库根目录运行[合成对照](fixtures/probe_qc.py)。临时入口 `hitrac-qc-fixture` 只回放合成文件。脚本检查其编译出的结果契约与原包相同，再调用宿主 `pack conformance`，不启动站点或改原件。
 
