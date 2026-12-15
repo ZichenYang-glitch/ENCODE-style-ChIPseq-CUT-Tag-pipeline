@@ -30,7 +30,7 @@ def keep_separate(path):
         sys.exit("demo-state 仅供 ./start-demo 使用。请选择独立的站点目录和卷。")
 
 
-def prepare(directory):
+def prepare(directory, bulk):
     examples = base / "packs" / "bulk-rnaseq" / "site"
     site = read(examples / "execution-pack.json")
     profile = read(examples / "nextflow.json")
@@ -58,6 +58,19 @@ def prepare(directory):
         Runtime="<docker-or-apptainer>", Config={"CgroupParent": "<delegated-cgroup>"},
         TaskImages={"<process>": {"Image": "<image>", "SHA256": "<image-sha256>"}},
     )
+    if bulk:
+        summary, reference = map(read, bulk)
+        if (not isinstance(summary, dict) or summary.get("pack_id") != examples.parent.name
+                or not all(isinstance(summary.get(k), str) and summary[k].strip()
+                           for k in ("PackDir", "Entry", "version"))):
+            sys.exit("请将 prepare-pack 成功输出的 Bulk 安装摘要作为 --bulk 的第一份 JSON。")
+        if (not isinstance(reference, dict) or reference.get("contract") != site["Reference"]["contract"]
+                or not all(reference.get(k) for k in site["Reference"])
+                or not isinstance(reference["version"], str) or not isinstance(reference["members"], list)):
+            sys.exit("请将 pack reference 成功输出的 Bulk 参考清单作为 --bulk 的第二份 JSON。")
+        # Keep the lock placeholder and the Nextflow version from the templates.
+        site.update(PackDir=summary["PackDir"], Reference=reference, ReferenceRevisions=[reference["version"]])
+        profile["Entry"] = summary["Entry"]
     profile["TableValidator"]["SHA256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     directory.mkdir(mode=0o700)
     for role in ("db_root", "work_root", "bundle_root"):
@@ -68,6 +81,10 @@ def prepare(directory):
             json.dump(doc, output, indent=2)
             output.write("\n")
     print(f"已在 {directory} 准备 Bulk 站点草稿。按 SITE.md 补齐 site.json 和 bulk-nextflow.json 中的 <…>。")
+    if bulk:
+        print(f"待核准版本为 Bulk {summary['version']!r} 和参考 {reference['version']!r}。")
+        print("请核对 ReferenceRevisions 和 TableValidator.SHA256。候选摘要仅供比对，PackLockSHA256 须独立核准。")
+        print("将 Volumes.reference_root 指向生成清单时的参考根，补齐获准的 ScanRoots.intake 和运行环境。")
     print("尚未创建账号或启动服务。将 alice 换成首位管理员的用户名，补齐后运行")
     print("./start-site --bootstrap alice", shlex.quote(str(directory / "site.json")))
 
@@ -128,12 +145,16 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare", action="store_true", help="在新目录生成 Bulk 配置草稿后退出")
     mode.add_argument("--bootstrap", metavar="USER", help="仅首次创建管理员，随后启动站点")
+    parser.add_argument("--bulk", nargs=2, type=Path, metavar=("SUMMARY", "REFERENCE"),
+                        help="仅配合 --prepare，依次读取 prepare-pack 和 pack reference 的 JSON 输出")
     args = parser.parse_args()
+    if args.bulk and not args.prepare:
+        parser.error("--bulk 仅用于 --prepare 生成新草稿。")
     path = args.path.absolute()
     keep_separate(path.resolve())
     os.umask(0o077)
     if args.prepare:
-        prepare(path.parent.resolve() / path.name)
+        prepare(path.parent.resolve() / path.name, args.bulk)
     else:
         start(path, args.bootstrap)
 
