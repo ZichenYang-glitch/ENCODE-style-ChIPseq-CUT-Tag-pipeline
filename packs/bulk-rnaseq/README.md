@@ -4,26 +4,21 @@
 
 ## 站点复用已安装的 nf-core/rnaseq 3.26.0
 
-从仓库根目录操作，替换前两行的绝对路径。`installed` 是含指定提交的本地 Git 仓库，`pack` 是新站点副本。若副本的 `upstream/` 已经是符合 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 的独立检出，跳过 `mkdir` 和三条 Git 命令。否则从本机取出这一版，保留松散提交对象，不改原安装。不要把仓内只有 schema 的 `upstream/` 复制过去或链接到可变缓存。
+管理员在 Linux 安装包根目录用普通用户操作。需要系统 Python 3 和 Git。把第一个路径换成可信的本地上游 Git 仓库，第二个换成安装包与原仓库之外的**新目录**，父目录须已存在且由本站控制。
 
 ```sh
-installed=/opt/nf-core/rnaseq
-pack=/srv/helixweave/packs/bulk-3.26.0
-set -e
-revision=e7ca46272c8f9d5ceee3f71759f4ba551d3217a4
-mkdir "$pack"
-git init -q "$pack/upstream"
-git -C "$pack/upstream" -c fetch.unpackLimit=4097 fetch --no-tags --no-recurse-submodules --depth=1 "$installed" "$revision"
-git -C "$pack/upstream" switch --detach "$revision"
-
-cp packs/bulk-rnaseq/dictionary.json "$pack/"
-sed -e 's/^version: "\(.*\)"$/version: "\1.site.1"/' -e '/^upstream:$/a\  git_root: upstream' \
-  packs/bulk-rnaseq/workflow.yaml > "$pack/workflow.yaml"
-helixweave pack compile "$pack" --write --json > "$pack.compile.json"
-sha256sum "$pack/pack.lock.json"
+./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site
 ```
 
-站点副本 `1.0.0-alpha.4.site.1` 直接读取该检出的两份原生 schema。`git_root: upstream` 让编译器核对提交和源码树，`engine.entrypoint` 仍为 `main.nf`。在 `$pack.compile.json` 查看 `result_contract.source`，`commit` 应为上述提交，`entry_sha256` 应为 `5d4d7652f5726c2f387e5ce0aae4eca212972bc09b63d70e284bfa9e3d41112d`。缺少提交对象、版本不符或源码树有改动时，恢复干净检出再编译。保留原 Pack 与旧锁，站点副本须单独准入并保持只读。
+[prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交和入口。运行 `--help` 可查看所需提交。若本地缺少它，请向管理员索取包含该提交和完整文件的离线 Git 仓库，再用同一命令指定新来源。只有打包的 schema、源码压缩包或其他版本都不够。目标已存在时另选目录，保留旧副本和锁供恢复。
+
+工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区的改动。本站副本沿用 `1.0.0-alpha.4.site.1`，按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 启用 Git 校验，并用随包编译器生成锁和表单。不会修改原安装、预览 Pack 或站点配置，也不会运行 Nextflow。
+
+**核准后再配置。** 标准输出为本站核对用的 JSON。可先对照[上游文件清单](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)中的提交和入口摘要。核实 Pack 版本及 `candidate_lock_sha256` 时，请使用独立批准记录。这次生成的值不能自行授予执行权限。
+
+将核准的副本保持只读。首次建站按随包 [SITE.md](../../packaging/linux/SITE.md) 准备草稿，把 `PackDir` 和独立核准的 `PackLockSHA256` 填入 `site.json`，把 `Entry` 填入 `bulk-nextflow.json`。继续核对参考、运行环境和配置。下文的 `pack` 取输出的 `PackDir`。
+
+用 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可在临时目录复验。合成 Git 仓库的当前版本与声明不同时，副本须命中声明提交并通过只读导入预览。缺提交、编译失败或目标已存在时须停止，原件不变。
 
 ### 对接已有站点
 

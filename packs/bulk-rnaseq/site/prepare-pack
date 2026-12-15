@@ -1,0 +1,115 @@
+#!/usr/bin/python3 -I
+"""Prepare an independent Bulk Pack from a local Git installation."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+pack = Path(__file__).resolve().parents[1]
+base = pack.parents[1]
+
+
+def declaration():
+    # Edit only the two lines of the shipped template. The Pack compiler
+    # still parses and validates the full workflow and measures the checkout.
+    text = (pack / "workflow.yaml").read_text(encoding="utf-8")
+
+    def field(key):
+        values = re.findall(rf'^{key}: "?([\w./+-]+)"?$', text, re.MULTILINE)
+        if len(values) != 1:
+            sys.exit(f"无法读取 workflow.yaml 的 {key.strip()}，请恢复同版安装包。")
+        return values[0]
+
+    version = field("version")
+    release, revision = field("  release"), field("  revision")
+    entry = field("  entrypoint")
+    suffix = ".site.1" if "-" in version or "+" in version else "+site.1"
+    text = re.sub(r'^version: .+$', f'version: "{version}{suffix}"', text, flags=re.MULTILINE)
+    text, count = re.subn(r'^upstream:$', 'upstream:\n  git_root: upstream', text, flags=re.MULTILINE)
+    if count != 1:
+        sys.exit("请恢复随包的 workflow.yaml。")
+    return text, release, revision, entry
+
+
+def checkout(installed, root, release, revision):
+    # Do not inherit Git directory overrides, URL rewrites or checkout filters.
+    env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "file",
+           "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=root, env=env, check=True)
+
+    root.mkdir()
+    git("init", "-q", "--template=")
+    try:
+        # Keep the commit loose for the Pack compiler's 4096-member tree limit.
+        git("-c", "fetch.unpackLimit=4097", "fetch", "-q", "--depth=1",
+            "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+            "--", installed, revision)
+        git("checkout", "-q", "--detach", revision, "--")
+    except subprocess.CalledProcessError:
+        sys.exit(f"无法从本地检出 nf-core/rnaseq {release}（{revision}）。"
+                 "请提供含该提交和完整文件的可信离线 Git 仓库后重试。")
+
+
+def main():
+    text, release, revision, entry = declaration()
+    parser = argparse.ArgumentParser(
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=f"从本机准备 Bulk 站点副本。需要 nf-core/rnaseq {release}（{revision}）。",
+        epilog="示例  ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site\n"
+               "缺版本时请补齐含上述提交的离线 Git 仓库。仅编译并输出待核准清单，不改配置或启动分析。")
+    parser.add_argument("installed", type=Path, help="可信的本地 Git 仓库目录")
+    parser.add_argument("destination", type=Path, help="安装包和原仓库之外的新目录，父目录须已存在")
+    args = parser.parse_args()
+    installed = args.installed.resolve()
+    dest = args.destination.parent.resolve(strict=True) / args.destination.name
+    if not installed.is_dir():
+        sys.exit(f"请指定含 nf-core/rnaseq {release}（{revision}）的本地离线 Git 仓库目录。")
+    if installed in dest.parents or base in dest.parents:
+        sys.exit("请在原仓库和安装包之外选择新目录。")
+
+    os.umask(0o077)
+    dest.mkdir()
+    try:
+        checkout(installed, dest / "upstream", release, revision)
+        shutil.copyfile(pack / "dictionary.json", dest / "dictionary.json")
+        (dest / "workflow.yaml").write_text(text, encoding="utf-8")
+        compiled = subprocess.run([base / "helixweave", "pack", "compile", dest, "--write", "--json"],
+                                  stdout=subprocess.PIPE)
+        result = json.loads(compiled.stdout)
+        if compiled.returncode or not result["ok"]:
+            sys.exit(f"编译失败（{result['error']}）。请核对上游完整检出与随包声明。")
+        source = result["result_contract"]["source"]
+        report = {
+            "PackDir": str(dest), "Entry": str(dest / "upstream" / entry),
+            "pack_id": result["pack_id"], "version": result["lock"]["version"],
+            "upstream_release": release, "commit": source["commit"],
+            "entry_sha256": source["entry_sha256"],
+            "candidate_lock_sha256": hashlib.sha256((dest / "pack.lock.json").read_bytes()).hexdigest(),
+        }
+    except BaseException:
+        # Only remove the private directory created by this invocation.
+        shutil.rmtree(dest)
+        raise
+
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print("仅供核对，锁摘要待独立核准。核准后按 SITE.md 填写 site.json 的 PackDir、"
+          "PackLockSHA256 和 bulk-nextflow.json 的 Entry。尚未启用执行。", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except FileExistsError:
+        sys.exit("目标已存在，未覆盖。请另选新目录。")
+    except OSError as error:
+        sys.exit(f"无法访问 {error.filename}，请检查安装包、Git、目录和权限。")
+    except (subprocess.CalledProcessError, ValueError, KeyError):
+        sys.exit("站点 Pack 准备失败，请核对随包编译器与上游完整检出。")
