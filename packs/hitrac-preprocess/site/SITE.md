@@ -1,0 +1,55 @@
+# Hi-TrAC 预处理的本机站点
+
+此适配只连接已核准的 cLoops2 **0.0.5** `scripts/tracPre2.py` 和本站离线环境。安装包的目录仍供只读浏览。准备命令在新目录中创建一份独立执行副本，保留 Pack 锁和原入口摘要，不复制样例、不启服。仅支持单输入根、单参考修订和本机 `custom` 驱动。每次运行从头开始。
+
+## 运行契约
+
+1. 管理员核准站点声明、程序与参考，按下文准备并启动。宿主继续核验 Pack、入口、扫描配对、参考闭包和计划。管理员在 **Prepare run** 后按 Run ID 预览封存的有效参数、参考和样本对应，预览本身不调用入口。
+2. **Start run** 后，驱动执行固定的 `Program Entry`。启动器从只读 `plan/params.json` 和 `plan/samples.tsv` 取值，要求标准输入与表逐字节相同。仅把本次确认的配对和六个短索引映射成受控别名。原样本名不进入命令。FASTA 属于参考闭包，原入口只接收索引前缀。
+3. 仅收取本次私有输出中每个执行标识对应的两份 BEDPE 和一份共享原表，保留原字节。其他中间文件留在工作卷。调用失败、缺件或宿主核验不通过时不发布。按样本归属和本次结果代下载，不支持恢复或 loop 分析。
+
+## 准备独立副本
+
+在安装包根目录操作。先按随包指南核验安装包。需要支持非特权用户和挂载命名空间、只读计划挂载的 Linux、本机 `/usr/bin/python3` 和允许执行程序的私有站点目录。准备好以下站点资源。
+
+- `entry` 指向核准的原脚本。版本由 Pack 的 `workflow.yaml` 锁定，不能用另一个同名脚本代替。将本站核准的 `pack.lock.json`、离线环境清单和本版 `helixweave` 的 SHA-256 分别赋给 `pack_sha`、`runtime_sha`、`validator_sha`。
+- `python` 是该离线环境的解释器。站点负责核准其依赖及工具，包括 cLoops2、Biopython、pandas、joblib、Bowtie2、samtools、bamToBed 和 gzip。入口以 `-I -B` 调用，工具查找顺序为解释器所在目录、`/usr/bin`、`/bin`。环境摘要记录站点声明，启动器另核对解释器、入口和自身的字节，无法凭摘要代验整套依赖。
+- `reads` 是本批输入根，`refs` 是参考根。二者应在站点目录外，整个运行期间只读且不可替换。每样本一对已合并 lane 的 `.fastq.gz` 或 `.fq.gz`，按 R1、R2 命名。每次运行给所选读段、六件索引各留一份暂存空间，另计中间产物、原件和结果副本。
+- `ref_json` 是已有的单份参考声明 JSON。使用 `hitrac-reference-v1`，含 `name`、`version`、`assembly`、`slots`、`members`、`closure_sha256`。槽位 `fasta` 为文件，`bowtie2_index` 为前缀。成员用参考根内的相对路径，索引后缀为 `.1.bt2` 至 `.4.bt2`、`.rev.1.bt2` 和 `.rev.2.bt2`。仅接受短索引，宿主负责核验整份闭包。
+
+以下使用本站委派的 `cgroup`。仅在站点明确批准进程组隔离时，可将 `--cgroup-parent "$cgroup"` 换成 `--allow-subreaper`。不要复用演示目录或已存在的目录。
+
+```sh
+s=../my-hitrac
+python3 -B packs/hitrac-preprocess/site/prepare.py "$s" \
+  --entry "$entry" --python "$python" --runtime-sha256 "$runtime_sha" \
+  --lock-sha256 "$pack_sha" --validator-sha256 "$validator_sha" \
+  --reads "$reads" --reference-root "$refs" --reference "$ref_json" \
+  --cgroup-parent "$cgroup"
+```
+
+保留输出的站点摘要。审核 `site.json`、`profile.json` 和 `runtime.json`，将 `revision` 设为输出的 `reference`。预检应看到 `ok=true` 和对应的 `checked_reference`。首次创建管理员时将 `alice` 换成本地账号名。
+
+```sh
+./helixweave pack import "$s/pack" --config "$s/site.json" \
+  --lock-sha256 "$pack_sha" --check-reference "$revision" --json &&
+./start-site --bootstrap alice "$s/site.json"
+```
+
+下次只需 `./start-site "$s/site.json"`。计划里只有根内相对路径。使用生成的同一份配置，保持执行副本、站点绑定及运行环境不变。不能把启动器借给另一个站点或增加第二个输入根。更换资源时另备新目录。
+
+## 审核与下载
+
+1. 在 **New Run** 扫描 `intake` 并确认配对。核对 `mapq` 和 `p`。省略时宿主填入 10 和 2，`n` 固定为 1。点 **Review → Check inputs → Prepare run**，停在 **Ready to start**。
+2. 管理员在另一终端进入安装包目录，设 `run_id` 为本次运行标识，执行 `python3 -B ../my-hitrac/preview.py "$run_id"`。该命令只读本机控制卷的封存计划，输出包含样本名与相对路径，请留在站点内。核对快照摘要、参考修订、原样本名 `owners` 和对应的 R1/R2 `pairs`。预览与执行共用参数转换。例如 `mapq=23, p=4` 时，`arguments` 为 `["-fqd","reads","-o","output","-ref","index/genome","-n","1","-p","4","-mapq","23"]`。各路径相对于本次私有启动目录。预览异常时先查站点绑定和计划封存，勿手改计划。
+3. 确认后点 **Start run**。成功后从 **Results** 选择本代，按 `owners` 找到相应执行标识的 `_all.bedpe.gz` 和 `_unique.bedpe.gz`。按标识匹配 `tracPre_summary.txt` 第一列，行序可不同。宿主仅发布 `all_pets` 和 `no_bg_pets` 两项计数。
+
+## 本机复验和限制
+
+```sh
+python3 -B packs/hitrac-preprocess/fixtures/probe_site.py ./helixweave
+```
+
+此检查在临时目录给记录调用的替身单独编锁。两条输入的样本名仅差一个尾空格。替身把随机标记写进模拟下载件，汇总逆序，按样本读回 5/3 和 7/4。第二次送达 `mapq=0, p=8`，替身故意缺交汇总，预期失败且没有结果代。原 Pack 必须拒绝替身。
+
+仅核验本机计划交接与合成结果归属。未运行真实脚本或容器，未验证依赖闭包、逐对读段及 PET 来源、其余 13 列或异机交接。原表必须通过已有 TSV 校验，例如 `mapping ratio` 写成 `1.0` 会导致当前宿主拒绝整批发布。启动器不改写数值。

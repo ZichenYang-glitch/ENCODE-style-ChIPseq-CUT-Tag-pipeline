@@ -40,9 +40,11 @@ helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 
 | 显式配置 | `config.mapq` 是单条比对记录的最低 MAPQ，取 0–255 的整数，默认 10。`config.p` 是每样本线程数，取 2–8 的整数，Pack 默认 2，原脚本默认 5。样例分别为 17 和 3，汇总列名含 `mapq>=17`。固定 `n=1`，`options` 为空对象。 |
 | 同批参考 | `hitrac-reference-v1` 绑定一个修订。站点提供 `fasta` 文件及 `bowtie2_index` 前缀，含六件同源 `.bt2` 索引。通用前缀检查也接受 `.bt2l`，本入口未批准此格式。 |
 
-## 只读的原因
+## 只读预览与独立站点
 
-- [声明](workflow.yaml)锁定 cLoops2 v0.0.5 的 `scripts/tracPre2.py` 文件摘要。此包没有引擎或站点运行环境。通用 custom 驱动按固定程序和入口启动，原脚本需要受控读段目录、输出目录、索引前缀和参数。仅放入脚本无法传递这份计划。仍需获准的入口和依赖、真实参考、逐对读段及 PET 来源核验。`resume_capability: none`。
+已有获准入口和配套环境的管理员可按[本机站点指南](site/SITE.md)准备独立执行副本并预览封存计划。以下限制针对随包只读目录。
+
+- [声明](workflow.yaml)锁定 cLoops2 v0.0.5 的 `scripts/tracPre2.py` 文件摘要。此包没有引擎或站点运行环境。通用 custom 驱动按固定程序和入口启动，独立站点用启动器把计划交给原脚本。仍需获准的入口和依赖、真实参考、逐对读段及 PET 来源核验。`resume_capability: none`。
 - 原包的完整 `pack conformance` 仍非零退出并报告 `publication: unverified`。两种 BEDPE 的展示轨道按需准备。预处理缺少 `cloops2_ixy`、`called_loop_anchors` 和 `balanced_contact_matrix`，`hitrac-cloops2-loop-v1` 保持 `blocked`。没有 loop 或 domain 调用结果。
 
 ## 复验宿主能读取的范围

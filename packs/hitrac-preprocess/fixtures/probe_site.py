@@ -1,0 +1,250 @@
+"""Exercise only the local Hi-TrAC handoff, with synthetic call receipts."""
+
+import gzip
+import hashlib
+import http.cookiejar
+import json
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+from check_results import HERE, require
+
+SOURCE = HERE.parent
+SAMPLES = ["A B", "A B "]
+CONFIG = {"mapq": 23, "p": 4}
+WORKFLOW = "workflows/hitrac-preprocess/"
+PIN = "c3c4ef4e6287fa4ade97a6f5980d20c81ea345b8e8e13c88ae3b7c4bd3a67aec"
+
+# Each marker names its mate and the number of synthetic rows to emit.
+# The fake entry never reads a fixture output or invokes any scientific tool.
+RECORDER = r'''
+import gzip, json, sys
+from pathlib import Path
+
+args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+reads, out = Path(args["-fqd"]), Path(args["-o"])
+pairs = {}
+rows = []
+for r1 in sorted(reads.glob("*_R1.fastq.gz"), reverse=True):
+    token = r1.name.split("_")[0]
+    pair = [r1.read_text(), (reads / (token + "_R2.fastq.gz")).read_text()]
+    pairs[token] = pair
+    counts = [int(label.split(":")[1]) for label in pair]
+    (out / token).mkdir()
+    for kind, size, label in zip(("all", "unique"), counts, pair):
+        path = out / token / (token + "_" + kind + ".bedpe.gz")
+        with gzip.open(path, "wt") as stream:
+            for i in range(size):
+                stream.write(f"chrA\t1\t2\tchrA\t3\t4\t{label}-{i}\t{args['-mapq']}\t+\t-\n")
+    a, b = counts
+    rows.append([token, a, a, 1, a, 0, 1, 1, 0, 0, b, 1, 1, 1, 0, 0])
+index = {path.name: path.read_text() for path in Path(args["-ref"]).parent.glob("*.bt2")}
+with Path("receipt.json").open("x") as stream:
+    json.dump(dict(arguments=sys.argv[1:], pairs=pairs, index=index), stream)
+if args["-mapq"] == "0":
+    sys.exit(0)  # Deliberate partial success for the second invocation.
+with (out / "tracPre_summary.txt").open("x") as stream:
+    header = [""] + [col.replace("{mapq}", args["-mapq"]) for col in COLUMNS]
+    for row in [header, *rows]:
+        stream.write("\t".join(map(str, row)) + "\n")
+(out / "private.log").write_text("private")
+'''
+
+
+def command(*args, stdin=None):
+    return json.loads(subprocess.check_output(args, input=stdin, timeout=20))
+
+
+def prepare(cli, root):
+    source = root / "source"
+    shutil.copytree(SOURCE, source, ignore=shutil.ignore_patterns("fixtures", "__pycache__"))
+    ref = json.loads((HERE / "conformance.json").read_bytes())[0]["reference"]
+    refs, reads = root / "refs", root / "intake"
+    shutil.copytree(HERE / "reference", refs / "reference")
+    reads.mkdir()
+    reference = root / "ref.json"
+    reference.write_text(json.dumps(ref))
+    labels = {}
+    for sample, counts in zip(SAMPLES, [(5, 3), (7, 4)]):
+        for mate, size in enumerate(counts, 1):
+            name = f"{sample}_R{mate}.fq.gz"
+            labels[name] = secrets.token_hex(6) + ":" + str(size)
+            (reads / name).write_text(labels[name])
+
+    base = command(cli, "pack", "compile", SOURCE, "--json")
+    columns = [col["name"] for col in base["result_contract"]["formats"]["native-summary"]["columns"]][1:]
+    columns[3] += " (mapq>={mapq})"
+    entry = root / "tracPre2.py"
+    entry.write_text("COLUMNS = " + repr(columns) + "\n" + RECORDER)
+    target = root / "site"
+    args = [sys.executable, "-B", source / "site/prepare.py", source / "../site", "--entry", entry,
+            "--python", sys.executable, "--reads", reads, "--reference-root", refs,
+            "--reference", reference, "--allow-subreaper", "--runtime-sha256", "1" * 64,
+            "--validator-sha256", hashlib.sha256(Path(cli).read_bytes()).hexdigest(),
+            "--lock-sha256"]
+
+    def lock():
+        return hashlib.sha256((source / "pack.lock.json").read_bytes()).hexdigest()
+
+    denied = subprocess.run([*args, lock()], capture_output=True, timeout=10)
+    require(denied.returncode and b"locked tracPre2.py" in denied.stderr and not target.exists(),
+            "real Pack accepted a substitute")
+    # Only the disposable source copy trusts this unique recording entry.
+    workflow = source / "workflow.yaml"
+    workflow.write_text(workflow.read_text().replace(PIN, hashlib.sha256(entry.read_bytes()).hexdigest()))
+    probe = command(cli, "pack", "compile", source, "--write", "--json")
+    require(probe["result_contract"] == base["result_contract"], "result contract drift")
+    command(*args, lock())
+    require(not (target / "pack/fixtures").exists(), "site contains example outputs")
+    cfg = target / "site.json"
+    checked = command(cli, "pack", "import", target / "pack", "--config", cfg,
+                      "--lock-sha256", lock(), "--check-reference", ref["version"], "--json")
+    require(checked["checked_reference"] == ref["version"], checked)
+    return target, labels
+
+
+def session(site, password, server):
+    origin = json.loads((site / "site.json").read_bytes())["Origin"]
+    cookies = http.cookiejar.CookieJar()
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                        urllib.request.HTTPCookieProcessor(cookies))
+
+    def api(method, path, data=None, raw=False):
+        headers = {"Content-Type": "application/json", "Origin": origin}
+        for cookie in cookies:
+            if cookie.name == "helixweave_csrf":
+                headers["X-CSRF-Token"] = cookie.value
+        body = None if data is None else json.dumps(data).encode()
+        request = urllib.request.Request(origin + "/api/v1/" + path, body, headers, method=method)
+        try:
+            with client.open(request, timeout=10) as response:
+                return response.read() if raw else json.load(response)
+        except urllib.error.HTTPError as err:
+            raise RuntimeError(path, err.code, err.read()) from err
+
+    deadline = time.monotonic() + 10
+    while server.poll() is None and time.monotonic() < deadline:
+        try:
+            api("POST", "auth/login", {"username": "test", "password": password})
+            return api
+        except urllib.error.URLError:
+            time.sleep(0.05)
+    raise RuntimeError("temporary site unavailable")
+
+
+def exercise(site, labels, api, partial=False):
+    draft = WORKFLOW + "intake-draft"
+    current = api("GET", draft)
+    config = {"mapq": 0, "p": 8} if partial else CONFIG
+    edit = dict(draft_id=current["draft_id"], contract_sha256=current["contract_sha256"],
+                base_revision=current["revision"], config=config, options={})
+    update = dict(edit, sample_rows=current["sample_rows"])
+    if not partial:
+        proposal = api("POST", "intake-scans", {"root_id": "intake"})["pairing_proposal"]
+        update["commands"] = [dict(type="apply_pairing", pairing_proposal_id=proposal["proposal_id"],
+                                   proposal_digest=proposal["proposal_digest"])]
+    saved = api("PUT", draft, update)
+    samples = [row["cells"] for row in saved["sample_rows"]]
+    require([r["sample_id"] for r in samples] == SAMPLES, samples)
+    snap = api("POST", WORKFLOW + "validate", dict(edit, base_revision=saved["revision"],
+               mode="issue_snapshot", samples=samples))
+    require(snap["valid"], snap)
+    run = api("POST", WORKFLOW + "runs", dict(create_key="partial" if partial else "create",
+              snapshot_id=snap["snapshot_id"],
+              snapshot_sha256=snap["snapshot_sha256"]))["run"]["run_id"]
+    path = "runs/" + run
+    api("POST", path + "/preflight", {"expected_run_revision": 1})
+    preview = [sys.executable, "-B", site / "preview.py", run]
+    if not partial:
+        # An operator must not see a plausible preview for a changed interpreter binding.
+        runtime = site / "runtime.json"
+        original = runtime.read_bytes()
+        runtime.write_text(json.dumps(dict(json.loads(original), python_sha256="0" * 64)))
+        denied = subprocess.run(preview, capture_output=True, timeout=10)
+        require(denied.returncode and not denied.stdout and b"site binding changed" in denied.stderr,
+                "accepted runtime drift")
+        runtime.write_bytes(original)
+    review = command(*preview)
+    require(review["snapshot_sha256"] == snap["snapshot_sha256"] and
+            review["parameters"] == dict(config, n=1, fasta="reference/mock.fa",
+                                         bowtie2_index="reference/mock"), review)
+    require(review["arguments"] == ["-fqd", "reads", "-o", "output", "-ref", "index/genome",
+                                    "-n", "1", "-p", str(config["p"]), "-mapq", str(config["mapq"])], review)
+    require(review["owners"] == dict(zip(["s000001", "s000002"], SAMPLES)), review)
+    work = site / "work_root" / "runs" / run
+    require(not list(work.rglob("receipt.json")) and api("GET", path)["run"]["state"] == "planned",
+            "preview executed the entry")
+    api("POST", path + "/start", dict(schema_version="run-start-v1", mode="initial",
+        expected_run_revision=3, operation_key="start", parent_attempt_id=None, cache_envelope_sha256=None))
+    deadline = time.monotonic() + 30
+    while True:
+        status = api("GET", path)["run"]
+        if status["state"] in ("succeeded", "failed", "verification_failed") or time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
+    require(not status["resume_eligible"], status)
+    receipt, = work.rglob("receipt.json")
+    call = json.loads(receipt.read_bytes())
+    require(call["arguments"] == review["arguments"], call)
+    if partial:
+        require(status["state"] == "failed" and status["current_generation_id"] is None, status)
+        print(json.dumps(dict(synthetic=True, missing_summary="rejected", arguments=call["arguments"],
+                              generation=None)))
+        return
+    require(status["state"] == "succeeded", status)
+    require(call["index"] == {p.name.replace("mock", "genome"): p.read_text()
+                             for p in (HERE / "reference").glob("*.bt2")}, call)
+    query = "?generation_id=" + status["current_generation_id"]
+    artifacts = api("GET", path + "/artifacts" + query)["artifacts"]
+    inventory = {item["artifact_id"]: item["scope"] for item in artifacts}
+    expected = {"hitrac_summary": {"kind": "run"}}
+    for token, sample in review["owners"].items():
+        files = [f"{sample}_R{i}.fq.gz" for i in (1, 2)]
+        require(review["pairs"][token] == files and call["pairs"][token] == [labels[f] for f in files], call)
+        for role, kind, name in zip(("all", "no_bg"), ("all", "unique"), files):
+            expected[f"hitrac_bedpe_{role}.{token}"] = {"kind": "sample", "id": sample}
+            url = f"{path}/artifacts/hitrac_bedpe_{role}.{token}/download"
+            downloaded = api("GET", url + query, raw=True)
+            original = receipt.parent / "output" / token / f"{token}_{kind}.bedpe.gz"
+            require(downloaded == original.read_bytes(), "BEDPE changed")
+            rows = gzip.decompress(downloaded).decode().splitlines()
+            require([r.split("\t")[6] for r in rows] ==
+                    [f"{labels[name]}-{i}" for i in range(int(labels[name].split(":")[1]))], token)
+    require(inventory == expected and len(artifacts) == 5, inventory)
+    summary = api("GET", path + "/artifacts/hitrac_summary/download" + query, raw=True)
+    require(summary == (receipt.parent / "output/tracPre_summary.txt").read_bytes(), "summary changed")
+    metrics = api("GET", path + "/qc-metrics" + query)["metrics"]
+    require(len(metrics) == 4 and all(m["source_artifact_id"] == "hitrac_summary" for m in metrics), metrics)
+    counts = {(m["sample_id"], m["metric_key"]): m["value"] for m in metrics}
+    require(counts == {("A B", "all_pets"): "5", ("A B", "no_bg_pets"): "3",
+                       ("A B ", "all_pets"): "7", ("A B ", "no_bg_pets"): "4"}, metrics)
+    print(json.dumps(dict(synthetic=True, state=status["state"], owners=review["owners"],
+                          arguments=call["arguments"], downloads=inventory,
+                          metrics=[[*key, value] for key, value in counts.items()])))
+
+
+def main(cli):
+    with tempfile.TemporaryDirectory() as temp:
+        site, labels = prepare(cli, Path(temp))
+        cfg, password = site / "site.json", secrets.token_hex(16)
+        command(cli, "auth", "bootstrap", "--username", "test", "--config", cfg, "--json",
+                stdin=password.encode())
+        with subprocess.Popen([cli, "serve", "--config", cfg], stdout=subprocess.DEVNULL) as server:
+            try:
+                api = session(site, password, server)
+                exercise(site, labels, api)
+                exercise(site, labels, api, partial=True)
+            finally:
+                server.terminate()
+                server.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
