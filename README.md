@@ -33,9 +33,9 @@ Only **Sample fragment count** runs in the demo. Turn off **Ready only** and cho
 
 | Pack | What you can check |
 | --- | --- |
-| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inputs and parameters. Synthetic checks cover column ownership and missing samples for five gene matrices. |
-| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Input fields and sample columns. Loop analysis is unavailable. |
-| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Input fields and configuration mapping. Native validation of parameter combinations is still required. |
+| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inputs and parameters. The alpha.4 synthetic recording covers 31 files, including five gene and three transcript matrices. Checks map sample columns and flag unexplained omissions in each table. |
+| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Input fields and sample columns. Automatic QC from the original summary and loop analysis are unavailable. |
+| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Input fields and configuration mapping. The Snakemake driver can collect named files, but this Pack still uses private outputs and needs native validation of parameter combinations. |
 
 The read-only entries cannot create drafts, start jobs or publish results. Real runs, recovery and transfer to a separate machine still need verification at approved sites with locked inputs and environments.
 
