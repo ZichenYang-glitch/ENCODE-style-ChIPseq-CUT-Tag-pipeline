@@ -24,9 +24,10 @@ async function loadPage(workflowId: string, cursor: string | undefined, signal: 
 
 export type ReferenceSource = Pick<WorkflowListItem, 'workflow_id' | 'version'>;
 
-export function ReferenceList({ workflow, onChoose }: {
+export function ReferenceList({ workflow, onChoose, preview }: {
   workflow: ReferenceSource;
   onChoose?: (revision: string) => void;
+  preview?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState('');
@@ -54,7 +55,9 @@ export function ReferenceList({ workflow, onChoose }: {
       </div>
     );
   }
-  if (!profiles.length && !query.hasNextPage) return <p role="status">No compatible references for this workflow.</p>;
+  if (!profiles.length && !query.hasNextPage) return (
+    <p role="status">{preview ? 'No reference revisions are listed in this preview.' : 'No compatible references for this workflow.'}</p>
+  );
 
   const term = filter.trim().toLowerCase();
   const matches = term ? profiles.filter(profile =>
@@ -156,12 +159,12 @@ export function ReferenceList({ workflow, onChoose }: {
   );
 }
 
-export function CompatibleReferences({ workflow }: { workflow: WorkflowListItem }) {
+export function CompatibleReferences({ workflow, preview }: { workflow: WorkflowListItem; preview?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="text-[13px]" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary className="min-h-6 font-medium text-ink">Compatible references</summary>
-      {open && <ReferenceList key={JSON.stringify([workflow.workflow_id, workflow.version])} workflow={workflow} />}
+      {open && <ReferenceList key={JSON.stringify([workflow.workflow_id, workflow.version])} workflow={workflow} preview={preview} />}
     </details>
   );
 }

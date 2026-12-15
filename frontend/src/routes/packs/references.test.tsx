@@ -91,7 +91,7 @@ it('drops an in-flight continuation and starts a read-only Pack collapsed with i
   const toggle = screen.getByText('Compatible references');
   expect(toggle.closest('details')).not.toHaveAttribute('open');
   await userEvent.click(toggle);
-  expect(await screen.findByText('No compatible references for this workflow.')).toBeVisible();
+  expect(await screen.findByText('No reference revisions are listed in this preview.')).toBeVisible();
   await act(async () => finish(Response.json({ profiles: [{ ...profile, name: 'Late' }] })));
   expect(screen.queryByText(/Late|Shared|New Run/)).toBeNull();
   expect(request).toHaveBeenLastCalledWith('/api/v1/workflows/beta/reference-profiles', expect.objectContaining({ method: 'GET' }));

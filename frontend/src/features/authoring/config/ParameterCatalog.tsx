@@ -2,32 +2,12 @@ import { deepEquals, type ObjectFieldTemplateProps, type RJSFSchema } from '@rjs
 import { createContext, useContext } from 'react';
 import { DraftInputContext } from '../../../components/rjsf';
 import { isPlainObject } from '../../../contracts/jsonSafety';
-import { readParameterCatalog, type Parameter } from '../../../contracts/parameterCatalog';
+import type { Parameter } from '../../../contracts/parameterCatalog';
 import { parameterDetails, rjsfValidator } from '../../../contracts/schemaContract';
-
-const reasons = {
-  fixed: 'Fixed by this Pack',
-  reference: 'Supplied by the reference profile',
-  managed: 'Managed by the site',
-  unmapped: 'Not exposed by this Pack',
-};
+import { matchesParameter, parameterReasons, projectedParameters } from '../../packs/parameterView';
 
 export function parametersForView(schema: RJSFSchema) {
-  const items = readParameterCatalog(schema);
-  if (!items) return null;
-
-  // An annotation can describe a field, but only properties can supply a control.
-  const properties = schema.properties ?? {};
-  const parameters = new Map<string, Parameter>();
-  for (const item of items) {
-    const editable = Object.prototype.hasOwnProperty.call(properties, item.name);
-    const status = editable ? 'editable' : item.status === 'editable' ? 'unmapped' : item.status;
-    parameters.set(item.name, { ...item, status });
-  }
-  for (const name of Object.keys(properties)) {
-    if (!parameters.has(name)) parameters.set(name, { name, group: 'Pack parameters', status: 'editable' });
-  }
-  return [...parameters.values()].map(item => ({ ...item, details: parameterDetails(schema, item.name) }));
+  return projectedParameters(schema)?.map(item => ({ ...item, details: parameterDetails(schema, item.name) })) ?? null;
 }
 
 interface ParameterView {
@@ -48,8 +28,7 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
   for (const item of parameters) {
     const { name, group, hidden, status, details } = item;
     if (query) {
-      const title = typeof details?.title === 'string' ? details.title : '';
-      if (![name, group, title].some(text => text.toLowerCase().includes(query))) continue;
+      if (!matchesParameter(item, query, details?.title)) continue;
     } else {
       if (status !== 'editable' && !showAll) continue;
       if (hidden && !showHidden) {
@@ -89,7 +68,7 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
                     {editable && details?.default !== undefined && (
                       <span>Default <code>{JSON.stringify(details.default)}</code></span>
                     )}
-                    {!editable && <span>{reasons[status]}</span>}
+                    {!editable && <span>{parameterReasons[status]}</span>}
                   </div>
                   {editable && controls.get(name)}
                   {!!listed?.length && (

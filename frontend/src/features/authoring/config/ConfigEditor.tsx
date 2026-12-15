@@ -1,6 +1,6 @@
 import Form, { type IChangeEvent } from '@rjsf/core';
 import { DraftInputContext, workbenchRjsf } from '../../../components/rjsf';
-import { GripVertical, RotateCcw, Search } from 'lucide-react';
+import { GripVertical, RotateCcw } from 'lucide-react';
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Panel as ResizablePanel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { Panel, PanelHeader } from '../../../components/ui/panel';
@@ -15,6 +15,7 @@ import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDra
 import type { JsonObject } from '../../../contracts/types';
 import { deepEquals, type RJSFSchema } from '@rjsf/utils';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
+import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
 import { ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
 import { ParameterFileActions } from './ParameterFileActions';
 
@@ -55,7 +56,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
   const parameters = useMemo(() => parametersForView(schema), [schema]);
   const editable = Object.keys(schema.properties ?? {}).length;
   const readOnly = Boolean(parameters && !editable && !Object.keys(value).length);
-  const query = search.trim().replace(/^--/, '').toLowerCase();
+  const query = parameterQuery(search);
   const showAll = includeReadOnly || !editable || Boolean(query);
   const showHidden = includeHidden || Boolean(query);
   const hiddenCount = parameters?.filter(item => item.hidden && (showAll || item.status === 'editable')).length;
@@ -272,17 +273,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
       </PanelHeader>
       <div className="flex flex-wrap items-end gap-2.5 border-b border-border-hairline bg-surface-inset/25 px-3.5 py-2.5">
         <div className="min-w-52 flex-1" hidden={Boolean(parameters && mode === 'yaml')}>
-          <label className="label" htmlFor="config-search">Parameter search</label>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2 text-ink-muted" aria-hidden="true" size={14} />
-            <input
-              id="config-search"
-              className="input !pl-8"
-              placeholder={parameters ? 'Search --name, title or group, including hidden…' : 'Filter parameter key or title…'}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
+          <ParameterSearch value={search} onChange={setSearch} catalog={!!parameters} />
         </div>
         {parameters ? mode !== 'yaml' && (
           <>
