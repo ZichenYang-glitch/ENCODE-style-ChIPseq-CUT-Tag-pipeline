@@ -35,7 +35,7 @@ function readRunPlanes(run: RunRecord) {
   };
 }
 
-function runActionError(error: unknown, fallback: string): string {
+function runActionError(error: unknown, fallback: string | null): string | null {
   if (!(error instanceof ApiError)) return fallback;
   const detail = error.issues.find((issue) => issue.code === 'PACK_VERSION_UNAVAILABLE');
   return `${error.status} ${detail?.code ?? error.code} · ${detail?.message ?? error.message}`;
@@ -155,8 +155,9 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const preflight = usePreflight();
   const latestCheck = useLatestPreflight(run.run_id);
   const checking = run.state === 'validating' || (run.state === 'created' && latestCheck?.status === 'pending');
+  const ready = run.state === 'planned';
   const checkError = preAttemptState && latestCheck?.error
-    ? runActionError(latestCheck.error, 'Could not confirm readiness. Check the run status before retrying.') : null;
+    ? runActionError(latestCheck.error, ready ? null : 'Could not confirm readiness. Check the run status before retrying.') : null;
   const action = useMutation({
     mutationFn: async (mode: 'initial' | 'resume') =>
       startRun(run.run_id, {
@@ -167,10 +168,18 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         parent_attempt_id: mode === 'resume' ? attemptId : null,
         cache_envelope_sha256: mode === 'resume' ? run.cache_envelope_sha256 ?? null : null,
       }),
-    onSuccess: async () => { setResumeOpen(false); setActionError(null); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
+    onMutate: () => setActionError(null),
+    onSuccess: async () => { setResumeOpen(false); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
     onError: async (error, mode) => {
-      setActionError(runActionError(error, 'Could not confirm the start. Check the run status before retrying.'));
-      if (mode === 'initial') await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] });
+      let fallback: string | null = 'Could not confirm the start. Check the run status before retrying.';
+      if (mode === 'initial') {
+        const queryKey = ['run', run.run_id];
+        await queryClient.invalidateQueries({ queryKey });
+        // A lost reply can still leave a queued run. Keep explicit server errors.
+        const refreshed = queryClient.getQueryData<ExtendedRunResponse>(queryKey);
+        if (refreshed && refreshed.run.state !== 'planned') fallback = null;
+      }
+      setActionError(runActionError(error, fallback));
     },
   });
   const cancel = useMutation({
@@ -195,7 +204,6 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     ),
   ];
 
-  const ready = run.state === 'planned';
   const runStatus: ScientificStatus = checking ? 'RUNNING' : ready ? 'READY' : runStateToStatus(run.state);
   let guidance;
   if (checking) guidance = 'Checking readiness. Computation has not started.';

@@ -153,6 +153,20 @@ describe('TaskEvidence two-click diagnosis', () => {
     expect(api.cancelRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ expected_run_revision: 4 }));
   });
 
+  it('waits for manual start when a lost check response is followed by a confirmed plan', async () => {
+    const created: RunRecord = { ...run, state: 'created', active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
+    api.getRun.mockResolvedValueOnce({ run: created }).mockResolvedValue({
+      run: { ...created, state: 'planned', revision: 5 }, attempts: [],
+    });
+    api.triggerPreflight.mockRejectedValueOnce(new Error('Connection lost'));
+    renderWithProviders(<EvidenceWorkbench initialRun={created} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Check readiness' }));
+    expect(await screen.findByRole('button', { name: 'Start run' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api.triggerPreflight).toHaveBeenCalledTimes(1);
+    expect(api.startRun).not.toHaveBeenCalled();
+  });
+
   it('refreshes the run after a lost start response without submitting the job again', async () => {
     const planned: RunRecord = { ...run, state: 'planned', active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
     api.getRun.mockResolvedValueOnce({ run: planned }).mockResolvedValue({
@@ -163,8 +177,22 @@ describe('TaskEvidence two-click diagnosis', () => {
     renderWithProviders(<EvidenceWorkbench initialRun={planned} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start run' }));
     expect(await screen.findByText('Run queued')).toBeVisible();
-    expect(screen.getByRole('alert')).toHaveTextContent('Check the run status before retrying.');
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
+    expect(api.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [new Error('Connection lost'), 'Check the run status before retrying.'],
+    [new ApiError(409, 'SNAPSHOT_STALE', 'Restore the original workflow version.'), '409 SNAPSHOT_STALE · Restore the original workflow version.'],
+  ])('keeps the start error visible while still planned (%s)', async (error, message) => {
+    const planned: RunRecord = { ...run, state: 'planned', active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
+    api.getRun.mockResolvedValue({ run: planned });
+    api.startRun.mockRejectedValueOnce(error);
+    renderWithProviders(<EvidenceWorkbench initialRun={planned} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start run' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: 'Start run' })).toBeEnabled();
     expect(api.startRun).toHaveBeenCalledTimes(1);
   });
 
