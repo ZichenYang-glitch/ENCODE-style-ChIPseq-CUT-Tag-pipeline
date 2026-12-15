@@ -27,6 +27,26 @@ func TestSnakemakeRequiresFreshLaunch(t *testing.T) {
 	}
 }
 
+func TestSnakemakeProfileRecovery(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		d, i, _ := setup(t, "snakemake", "local")
+		d.FileOutputs = named
+		traceOK(t, d.Materialize(i, map[string][]byte{"params.json": []byte("{}"), "samples.tsv": []byte("sample\nA\n")}))
+		h := handle(i)
+		code := 1
+		putTrace(t, d.DB, area(h)+"/permit", h)
+		putTrace(t, d.DB, area(h)+"/exit", Reconciliation{Scope: i.CleanupScope, Drained: true, InventoryComplete: true,
+			Observation: Observation{Status: "exited", Exit: &code}})
+		// doctor --recover-profile has the site but no installed Pack.
+		profile := Local{DB: d.DB, Work: d.Work, Site: d.Site}
+		r, err := profile.Reconcile(t.Context(), i, &h)
+		traceOK(t, err)
+		if !r.Drained || r.SnakemakeResume == named {
+			t.Fatalf("named=%t, resume=%t", named, r.SnakemakeResume)
+		}
+	}
+}
+
 func TestSnakemakeReceipt(t *testing.T) {
 	d, i, work := setup(t, "snakemake", "local")
 	d.FileOutputs = true

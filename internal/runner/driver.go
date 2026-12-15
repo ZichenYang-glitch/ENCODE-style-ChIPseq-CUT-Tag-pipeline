@@ -63,6 +63,7 @@ type Reconciliation struct {
 	IndexSHA                   string                 `json:",omitempty"`
 	SnakemakeStartedAt         time.Time              `json:",omitzero"`
 	Snakemake                  map[string]snakeOutput `json:",omitempty"`
+	SnakemakeResume            bool                   `json:"-"`
 	Containers                 []containerFact        `json:",omitempty"`
 }
 type Capabilities struct {
@@ -314,6 +315,16 @@ func (d *Local) Reconcile(ctx context.Context, i LaunchIntent, h *Handle) (out R
 		defer func() {
 			if err == nil && out.Drained && out.InventoryComplete && d.checkpoint(i, out) != nil {
 				out.Session = ""
+			}
+		}()
+	} else if i.Engine == "snakemake" && !d.FileOutputs {
+		// Profile-only recovery has no Pack. Require the original cache to
+		// match the legacy layout before advertising --rerun-incomplete.
+		// Named launches seal directory and file identities in addition.
+		defer func() {
+			if err == nil && out.Drained && out.InventoryComplete && (out.Exit == nil || *out.Exit != 0) {
+				_, e := d.checkInputs(i)
+				out.SnakemakeResume = e == nil
 			}
 		}()
 	}
