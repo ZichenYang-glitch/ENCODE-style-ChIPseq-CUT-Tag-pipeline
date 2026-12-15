@@ -46,9 +46,18 @@ func TestNextflowInputConflicts(t *testing.T) {
 		t.Fatal("read added to an exact reference directory")
 	}
 	ref.Slot = pack.ReferenceSlot{Kind: "prefix", Path: "nested/index"}
-	ref.Path, read.Path = "nested/index.1.bt2", "nested/index/read.fq"
-	if _, err := SelectFiles([]pack.LaunchFile{read, ref}); err == nil {
-		t.Fatal("read occupies index prefix")
+	ref.Path = "nested/index.1.bt2"
+	for _, name := range []string{"nested/index/read.fq", "nested/index.1.bt2l/lane/read.fq", "nested/index.extra.bt2/read.fq", "nested/index.bt2l"} {
+		read.Path = name
+		if _, err := SelectFiles([]pack.LaunchFile{read, ref}); err == nil {
+			t.Errorf("read alters the reference prefix inventory: %q", name)
+		}
+	}
+	for _, name := range []string{"nested/index2.1.bt2l/read.fq", "nested/index.v2/read.fq", "nested/index.other/child.bt2/read.fq"} {
+		read.Path = name
+		if _, err := SelectFiles([]pack.LaunchFile{ref, read}); err != nil {
+			t.Errorf("read outside the index prefix rejected: %q: %v", name, err)
+		}
 	}
 }
 

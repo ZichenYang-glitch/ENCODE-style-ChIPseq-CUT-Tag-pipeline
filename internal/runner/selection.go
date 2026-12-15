@@ -28,7 +28,7 @@ func SelectFiles(files []pack.LaunchFile) (*Selection, error) {
 		return nil, nil
 	}
 	selected := make(map[string]pack.LaunchFile, len(files))
-	reserved := map[string]bool{}
+	reserved := map[pack.ReferenceSlot]struct{}{}
 	h := sha256.New()
 	for _, f := range files {
 		top, _, _ := strings.Cut(f.Path, "/")
@@ -43,7 +43,7 @@ func SelectFiles(files []pack.LaunchFile) (*Selection, error) {
 			return nil, fs.ErrInvalid
 		}
 		if f.Slot.Kind == "directory" || f.Slot.Kind == "prefix" {
-			reserved[f.Slot.Path] = true
+			reserved[f.Slot] = struct{}{}
 		}
 		selected[f.Path] = f
 		// Confirmation order is stable across replays. Bind the actual
@@ -54,11 +54,15 @@ func SelectFiles(files []pack.LaunchFile) (*Selection, error) {
 	for name, f := range selected {
 		// A read from another root must not add an undeclared member
 		// to a reference directory or occupy a logical index prefix.
-		if f.RootID != "" && reserved[name] {
-			return nil, fs.ErrInvalid
+		if f.RootID != "" {
+			for slot := range reserved {
+				if slot.Reserves(name) {
+					return nil, fs.ErrInvalid
+				}
+			}
 		}
 		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-			if _, exists := selected[dir]; exists || f.RootID != "" && reserved[dir] {
+			if _, exists := selected[dir]; exists {
 				return nil, fs.ErrInvalid
 			}
 		}

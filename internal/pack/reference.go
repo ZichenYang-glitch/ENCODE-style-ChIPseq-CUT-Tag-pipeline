@@ -170,6 +170,22 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memb
 	return slots, stamps, nil
 }
 
+// Reserves reports whether a foreign file or one of its parent directories
+// would occupy the slot or change its admitted inventory.
+func (s ReferenceSlot) Reserves(name string) bool {
+	return name == s.Path || strings.HasPrefix(name, s.Path+"/") || s.Kind == "prefix" && s.prefixEntry(name)
+}
+
+func (s ReferenceSlot) prefixEntry(name string) bool {
+	if !strings.HasPrefix(name, s.Path+".") {
+		return false
+	}
+	// A nested input also creates an entry in the directory of the prefix.
+	suffix, _, _ := strings.Cut(name[len(s.Path):], "/")
+	ext := path.Ext(suffix)
+	return ext == ".bt2" || ext == ".bt2l"
+}
+
 // Verify the actual namespace as well as every listed byte. Never follow
 // directory links, and retain only a bounded batch of directory entries.
 func (s ReferenceSlot) check(root *safefs.Root, declared []string) error {
@@ -204,7 +220,7 @@ func (s ReferenceSlot) check(root *safefs.Root, declared []string) error {
 			entries, err := fd.ReadDir(128)
 			for _, entry := range entries {
 				name := path.Join(dir, entry.Name())
-				if s.Kind == "prefix" && (!strings.HasPrefix(name, s.Path+".") || path.Ext(name) != ".bt2" && path.Ext(name) != ".bt2l") {
+				if s.Kind == "prefix" && !s.prefixEntry(name) {
 					continue
 				}
 				switch {
