@@ -245,6 +245,11 @@ func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
 		name = "locks/" + i.Run + "/launch-plan.sha256"
 	}
 	if initial {
+		if i.Engine == "snakemake" && d.FileOutputs {
+			if err := d.prepareSnakeDirs(i); err != nil {
+				return err
+			}
+		}
 		return d.DB.Write(name, strings.NewReader(digest), false)
 	}
 	if b, err := pack.Read(d.DB, name, 64); err != nil || string(b) != digest {
@@ -265,7 +270,8 @@ type Plan struct {
 	Digest     string
 	Samples    json.RawMessage
 	References json.RawMessage
-	Bound      []byte `json:",omitempty"`
+	Bound      []byte   `json:",omitempty"`
+	SnakeDirs  []string `json:",omitempty"`
 }
 
 func DecodePlan(raw []byte) (plan Plan, err error) {

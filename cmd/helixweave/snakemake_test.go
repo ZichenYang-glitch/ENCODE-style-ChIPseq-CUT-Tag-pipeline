@@ -26,6 +26,7 @@ def arg(name):
 assert arg("--directory") == Path.cwd() and "--rerun-incomplete" not in sys.argv
 assert arg("--configfile") == Path.cwd() / "plan/options.json"
 assert json.loads(arg("--configfile").read_bytes())["unit"] == "fragments"
+assert Path("results/s000001").is_dir()
 if Path("../fail").exists():
     sys.exit(7)
 result = Path("results/s000001/counts.tsv")
@@ -36,7 +37,7 @@ meta = Path(".snakemake/metadata")
 pending = Path(".snakemake/incomplete")
 if Path("../stale").exists() or Path("../pair").exists():
     outputs = [Path("done")]
-    shutil.copytree("../previous/results", "results")
+    shutil.copytree("../previous/results", "results", dirs_exist_ok=True)
     if Path("../pair").exists():
         shutil.copytree(Path("../previous")/meta, meta, dirs_exist_ok=True)
 for out in outputs:
@@ -55,6 +56,19 @@ if any(Path("../"+flag).exists() for flag in ("finish", "overwrite", "retime")):
         shutil.copyfile(Path("../previous")/result, result)
         if Path("../retime").exists():
             shutil.copystat("done", result)
+if __name__ == "__main__":` + swapResult
+
+// Run after native completion in both drivers. Swap a same-sized file
+// without changing mtime, or waiting for the filesystem clock to tick.
+const swapResult = `
+    if Path("../swap").exists():
+        import shutil
+        dest = Path("results/s000001/counts.tsv")
+        shutil.copy2(dest, "done")
+        tmp = Path("staged")
+        shutil.copyfile(Path("../previous") / dest, tmp)
+        shutil.copystat(dest, tmp)
+        tmp.replace(dest)
 `
 
 func TestSnakemakeNamedOutputs(t *testing.T) {
@@ -88,7 +102,7 @@ rule count:
             if test -f ../pair; then cp -r ../previous/.snakemake/metadata .snakemake/; fi
         fi
         """
-`
+onsuccess:` + swapResult
 	dir, _, _ := observationPack(t, "zero")
 	writeFixture(t, dir, "upstream/Snakefile", rule)
 	writeFixture(t, dir, "workflow.yaml", strings.NewReplacer(
@@ -138,7 +152,7 @@ rule count:
 		{"fresh", "succeeded"}, {"finish", "succeeded"},
 		{"stale", "verification_failed"}, {"pair", "verification_failed"},
 		{"overwrite", "verification_failed"}, {"retime", "verification_failed"},
-		{"extra", "verification_failed"}, {"fail", "failed"},
+		{"swap", "verification_failed"}, {"extra", "verification_failed"}, {"fail", "failed"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			s, id, launch := plan(t, 17)
@@ -174,7 +188,7 @@ rule count:
 			}
 			t.Log("state", st["state"], "exit", *receipt.Exit, "recorded outputs", len(receipt.Snakemake))
 			file := func(name string) string { return readFixture(t, launch, attempt+"/"+name) }
-			if tc.mode == "pair" || tc.mode == "overwrite" || tc.mode == "retime" {
+			if tc.mode == "pair" || tc.mode == "overwrite" || tc.mode == "retime" || tc.mode == "swap" {
 				var task struct {
 					End float64 `json:"endtime"`
 				}
@@ -188,7 +202,7 @@ rule count:
 				} else {
 					f, err := os.Stat(filepath.Join(launch, attempt, output))
 					requireOK(t, err)
-					if task.End < start || task.End > seconds(receipt.ObservedAt) || (seconds(f.ModTime()) == task.End) != (tc.mode == "retime") {
+					if task.End < start || task.End > seconds(receipt.ObservedAt) || (seconds(f.ModTime()) == task.End) != (tc.mode == "retime" || tc.mode == "swap") {
 						t.Fatal("expected a current completion followed by replacement")
 					}
 				}
@@ -198,7 +212,7 @@ rule count:
 			}
 			if tc.want != "succeeded" {
 				switch tc.mode {
-				case "stale", "pair", "overwrite", "retime":
+				case "stale", "pair", "overwrite", "retime", "swap":
 					if file("done") != current || file(output) != old || len(receipt.Snakemake) != 0 {
 						t.Fatal("expected done=17 and rejected result=99")
 					}
@@ -215,8 +229,9 @@ rule count:
 				ctrl := controlSQL{db, t}
 				artifacts := ctrl.count("SELECT count(*) FROM run_artifacts")
 				generations := ctrl.count("SELECT count(*) FROM run_generations")
-				t.Log("artifacts", artifacts, "generations", generations)
-				if artifacts != 0 || generations != 0 {
+				metrics := ctrl.count("SELECT count(*) FROM run_qc_metrics")
+				t.Log("artifacts", artifacts, "generations", generations, "QC", metrics)
+				if artifacts != 0 || generations != 0 || metrics != 0 {
 					t.Fatal("published stale output")
 				}
 				return

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -103,11 +104,25 @@ func (x *Executor) matchPlan(p Plan, snap Snapshot, reserved bool) (*runner.Sele
 	if err != nil {
 		return nil, false
 	}
+	if a.Driver() == "snakemake" && a.FileOutputs() {
+		return p.TraceSHA == "" && slices.Equal(p.SnakeDirs, snakeDirs(frozen))
+	}
 	if a.Driver() != "nextflow" {
 		return nil, p.TraceSHA == ""
 	}
 	want, err := x.tracePlan(frozen)
 	return selected, err == nil && pack.Digest(want) == p.TraceSHA
+}
+
+// Pre-arm the declared result parents before even a very short job can
+// publish its output. Do not give the engine a copy of the owner table.
+func snakeDirs(plan bundle.OutputPlan) []string {
+	var dirs []string
+	for _, member := range plan.Members {
+		dirs = append(dirs, path.Dir("results/"+member.Path))
+	}
+	slices.Sort(dirs)
+	return slices.Compact(dirs)
 }
 
 // PlanSnapshot binds the hook input to the consumed revision. The caller
@@ -181,6 +196,9 @@ func (s Service) plan(ctx context.Context, snap Snapshot, p Principal, id string
 	frozen, e := bundle.Plan(ast.ResultContract(), out.Samples)
 	if e != nil {
 		return fail(errors.Join(ErrConflict, e))
+	}
+	if ast.Driver() == "snakemake" && ast.FileOutputs() {
+		out.SnakeDirs = snakeDirs(frozen)
 	}
 	if save != nil {
 		if e = save(out, frozen); e != nil {
