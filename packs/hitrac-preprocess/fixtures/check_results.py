@@ -3,6 +3,7 @@
 import csv
 import gzip
 import hashlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -22,8 +23,8 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def read_tsv(path):
-    with path.open(encoding="ascii", newline="") as stream:
+def read_tsv(data):
+    with io.StringIO(data.decode("ascii"), newline="") as stream:
         return list(csv.reader(stream, delimiter="\t", quoting=csv.QUOTE_NONE))
 
 
@@ -43,15 +44,16 @@ def match_rows(rows, counts, metrics):
     return matched
 
 
-def main(compiled):
+def fixture(compiled):
+    """Keep the frozen owners and independent expectations separate from the summary."""
     lock = json.loads((HERE.parent / "pack.lock.json").read_text())
     require(compiled["ok"] and compiled["lock"] == lock, "wrong compiled Pack")
     roles = compiled["result_contract"]["roles"]
     require(set(roles) == {*PETS, SUMMARY}, "unexpected output roles")
 
     (case,) = json.loads((HERE / "conformance.json").read_text())
-    sheet = HERE / "samples.tsv"
-    digest = hashlib.sha256(sheet.read_bytes()).hexdigest()
+    sheet = (HERE / "samples.tsv").read_bytes()
+    digest = hashlib.sha256(sheet).hexdigest()
     require(digest == case["samplesheet_sha256"], "sample sheet differs from conformance")
     header, *pairs = read_tsv(sheet)
     require(header == ["sample", "fastq_1", "fastq_2"], "unexpected sample sheet")
@@ -80,12 +82,19 @@ def main(compiled):
     require(not files, "unexpected result files")
 
     with (HERE / "expected.tsv").open(encoding="ascii", newline="") as stream:
-        metrics = {m["metric_key"]: m for m in csv.DictReader(stream, delimiter="\t")}
-    header, *rows = read_tsv(GOLDEN / summary)
-    columns = [m["column"] for m in metrics.values()]
-    require(len(metrics) == 15 and header == [""] + columns, "unexpected summary header")
+        definitions = list(csv.DictReader(stream, delimiter="\t"))
+    metrics = {m["metric_key"]: m for m in definitions}
+    require(len(metrics) == len(definitions) == 15, "unexpected or duplicate metric")
     mapped = f"total mapped PETs (mapq>={inputs['config']['mapq']})"
     require(metrics["all_pets"]["column"] == mapped, "MAPQ differs from configuration")
+    return case, summary, owners, counts, metrics
+
+
+def main(compiled):
+    case, summary, owners, counts, metrics = fixture(compiled)
+    raw = (GOLDEN / summary).read_bytes()
+    header, *rows = read_tsv(raw)
+    require(header == [""] + [m["column"] for m in metrics.values()], "unexpected summary header")
     for token, cells in match_rows(rows, counts, metrics).items():
         owners[token]["metrics"] = cells
 
@@ -101,8 +110,10 @@ def main(compiled):
 
     print(json.dumps({
         "synthetic": True,
-        "config": inputs["config"],
+        "declared_host_metric_keys": sorted(compiled["result_contract"]["metrics"]),
+        "config": case["inputs"]["config"],
         "summary": summary,
+        "summary_sha256": hashlib.sha256(raw).hexdigest(),
         "owners": owners,
         "checked_cells": len(rows) * len(metrics),
         "swapped_tokens": "rejected",

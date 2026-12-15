@@ -12,7 +12,7 @@ helixweave pack conformance "$pack" --inputs-only --json &&
 helixweave pack compile "$pack" --json | python3 "$pack/fixtures/check_results.py"
 ```
 
-第一步应看到 `locked-compile` 和 `paired-samples` 通过。第二步按原样本名列出 R1、R2、两份 BEDPE 和 15 项汇总值。两组共 `checked_cells=30`。检查器只读随包夹具，交换汇总首列的两个标识后，行数仍然齐全，但与各自 BEDPE 的 PET 数不符，返回 `swapped_tokens=rejected`。检查只覆盖这组已知值。真实样本可能具有相同的计数，仍需独立核验 PET 来源。
+第一步应看到 `locked-compile` 和 `paired-samples` 通过。第二步按原样本名列出 R1、R2、两份 BEDPE 和 15 项汇总值。`summary_sha256` 标识所读原表，`checked_cells=30` 是夹具核对数。`declared_host_metric_keys=[]` 表示本只读 Pack 未声明自动质控项。交换首列的两个标识后，行数仍然齐全，但与各自 BEDPE 的 PET 数不符，返回 `swapped_tokens=rejected`。真实样本可能具有相同的计数，仍需独立核验 PET 来源。
 
 | 输入样本名（引号内） | 执行标识 | all 文件与 PET 行数 | noBg 文件与 PET 行数 | 在汇总中的数据行 |
 | --- | --- | --- | --- | --- |
@@ -43,5 +43,26 @@ helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 
 ## 只读的原因
 
 - [声明](workflow.yaml)锁定 cLoops2 v0.0.5 的 `scripts/tracPre2.py` 文件摘要。此包没有引擎或站点运行环境。通用 custom 驱动按固定程序和入口启动，原脚本需要受控读段目录、输出目录、索引前缀和参数。仅放入脚本无法传递这份计划。仍需获准的入口和依赖、真实参考、逐对读段及 PET 来源核验。`resume_capability: none`。
-- [词典](dictionary.json)按原始字节声明 N 个样本的 2N+1 件文件。原表首列没有列名，宿主 TSV 读表器要求非空列名。即使另给索引命名，共享表的样本指标仍需同格式逐样本 TSV 作独立证据，BEDPE 不符合此条件。因此宿主的 `metrics` 留空，样例里的 30 项值仅由夹具读取。完整 `pack conformance` 会非零退出并报告 `publication: unverified`。合成表的对照不能证明真实数据来源或科学等价。
+- [词典](dictionary.json)按原始字节声明 N 个样本的 2N+1 件文件。原表首列没有列名，宿主 TSV 读表器要求非空列名。即使另给索引命名，共享表的样本指标仍需同格式逐样本 TSV 作独立证据，BEDPE 不符合此条件。完整 `pack conformance` 会非零退出并报告 `publication: unverified`。
 - 两种 BEDPE 均声明展示轨道。预处理缺少 `cloops2_ixy`、`called_loop_anchors` 和 `balanced_contact_matrix`，`hitrac-cloops2-loop-v1` 保持 `blocked`。没有 loop 或 domain 调用结果。
+
+## 复验宿主能读取的范围
+
+在仓库根目录运行[合成对照](fixtures/probe_qc.py)。它在临时目录生成单独的 `hitrac-qc-fixture`，调用宿主的 `pack compile` 和 `pack conformance`。临时入口只回放合成文件。命令不启动站点，不改原 Pack 或样例。
+
+```sh
+python3 -B packs/hitrac-preprocess/fixtures/probe_qc.py helixweave
+```
+
+正例保留五件原件，另加一份仅在表头最前面补入 `sample` 的副本和两份逐样本 TSV。逐样本表的 `all_pets` 和 `no_bg_pets` 来自两类 BEDPE 行数，其余 13 列来自[合成预期](fixtures/expected.tsv)。宿主从副本按执行标识取值并逐行核对。
+
+在隔离测试站点，工作台的 `GET /api/v1/runs/{run_id}/qc-metrics?generation_id=…` 读回合成对照的 30 项值，来源均为 `hitrac_summary_view`。`"A B"` 的两项计数为 2、1，`"A B "` 为 4、2。原 Pack 的 `hitrac_summary` 仍只登记原件。
+
+| 对照 | 宿主结果 |
+| --- | --- |
+| `named`、`reverse` | 整行换序后，两样本的 15 项值各自不变。实测的零保留为 `0`。 |
+| `blank`、`tokens`、`borrow` | 首列表头留空、仅交换标识、仅互换 `all_cis_ratio`，分别拒绝。 |
+| `missing` | 汇总和独立表同时缺同一必填值，报 `required measurement missing`，整批无结果。 |
+| `detached` | 只互换原表的 `all_cis_ratio`，保留旧副本和独立表。宿主仍接受旧值。 |
+
+最后一项说明宿主没有核对副本与原表的对应关系。要以原表为唯一来源，需在读取同一份原始字节时识别空索引表头，按已确认的执行标识核对逐样本独立证据，并在离线验读时执行相同检查。合成预期不能证明真实 PET 来源或科学等价。
