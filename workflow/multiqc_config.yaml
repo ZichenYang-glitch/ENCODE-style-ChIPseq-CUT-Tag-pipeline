@@ -1,11 +1,14 @@
 report_comment: >-
-  Read project_qc_summary.tsv, *.cuttag_fragment_size.tsv and
-  *.mnase_qc_summary.tsv by the sample column. MultiQC groups rows by
-  the first column, so this report omits these tables when they start
-  with schema_version. Verify FRiP against the sample's .frip.tsv and
-  controls against each MACS3 call. IDR pass precedes final blacklist filtering.
-  Count peaks in each final file. An empty file has zero peaks. A missing
-  file has an unknown count. SEACR 1.3 peaks and consensus are on hold.
+  Sample QC Overview shows a compact per-sample view derived from
+  project_qc_summary.tsv while leaving the original TSV unchanged.
+  MultiQC groups rows by the first column, so raw
+  project_qc_summary.tsv, *.cuttag_fragment_size.tsv and
+  *.mnase_qc_summary.tsv tables starting with schema_version are omitted;
+  read those original TSVs by the sample column. Verify FRiP against the
+  sample's .frip.tsv and controls against each MACS3 call. IDR pass
+  precedes final blacklist filtering. Count peaks in each final file. An
+  empty file has zero peaks. A missing file has an unknown count. SEACR
+  1.3 peaks and consensus are on hold.
 
 # Normalize sample names across tools (e.g. sample.final.bam → sample).
 # MultiQC already strips common extensions (.bam, .fastq.gz, .txt).
@@ -211,8 +214,9 @@ module_order:
       path_filters:
         - "*/01_qc/*.final.flagstat.txt"
 
-# Repeated FastQC instances share default General Stats keys, so make every
-# visible stage-specific column explicit.
+# Repeated FastQC and Samtools instances share default General Stats keys, so
+# make every visible stage-specific column explicit (used when General Stats
+# is rendered, including runs without a project summary).
 table_columns_name:
   "FastQC (raw input)":
     percent_gc: "GC (raw)"
@@ -228,8 +232,101 @@ table_columns_name:
     percent_duplicates: "Dups (trimmed)"
     percent_fails: "Failed (trimmed)"
     total_sequences: "Seqs (trimmed)"
+  "Samtools (aligned, pre-filter): flagstat":
+    flagstat_total: "Reads (pre-filter)"
+    mapped_passed: "Mapped (pre-filter)"
+    mapped_passed_pct: "% Mapped (pre-filter)"
+  "Samtools (final alignment): flagstat":
+    flagstat_total: "Reads (final)"
+    mapped_passed: "Mapped (final)"
+    mapped_passed_pct: "% Mapped (final)"
+
+# Higher order values appear earlier in MultiQC 1.35. Place the compact sample
+# overview first, followed by staged FastQC/Samtools detail and assay tables.
+report_section_order:
+  sample_qc_overview:
+    order: 1000
+  project_qc_summary:
+    order: 900
+  fastqc_raw:
+    order: 800
+  fastqc_trimmed:
+    order: 700
+  samtools_pre_filter:
+    order: 600
+  samtools_final:
+    order: 500
+  cross_correlation_qc:
+    order: 400
+  cuttag_fragment_size:
+    order: 300
+  mnase_qc:
+    order: 200
 
 custom_data:
+  sample_qc_overview:
+    section_name: "Sample QC Overview"
+    description: >-
+      Compact per-sample display view derived from project_qc_summary.tsv
+      (original TSV unchanged). Sample MACS3 counts only; verify FRiP against
+      the sample's .frip.tsv and controls against each MACS3 call. Check IDR
+      results separately by experiment. Raw peaks precede final blacklist
+      filtering and do not imply final file presence or non-emptiness.
+      Numeric 0, NA (missing/unavailable), and status values such as
+      not_enabled (not run) are kept distinct.
+    plot_type: "table"
+    pconfig:
+      id: "sample_qc_overview"
+      title: "Sample QC Overview"
+      col1_header: "Sample"
+      no_violin: true
+    headers:
+      assay:
+        title: "Assay"
+        scale: false
+      target:
+        title: "Target"
+        scale: false
+      control_type:
+        title: "Sample control binding"
+        description: "none means no control for this sample even with the switch on. Check callpeak -c for the actual input."
+        scale: false
+      total_reads:
+        title: "FRiP input records"
+        description: "Canonical analysis BAM records used as the FRiP denominator. 0 leaves FRiP as NA."
+        format: "{:,d}"
+        min: 0
+      frip:
+        title: "FRiP"
+        description: "Fraction of BAM records overlapping sample peaks. 0.000000 is zero overlap; NA means unavailable. Verify against .frip.tsv."
+        format: "{:.6f}"
+        min: 0
+        max: 1
+      raw_peak_count:
+        title: "Raw peaks"
+        description: "Pre-blacklist MACS3 peak count. Do not infer delivered file status from this count."
+        format: "{:,d}"
+        min: 0
+      delivered_peak_count:
+        title: "Delivered peaks"
+        description: "Peak count in the delivered analysis-view peak file. 0 is an empty file; NA means missing or unknown."
+        format: "{:,d}"
+        min: 0
+      peak_count:
+        title: "Sample peaks"
+        description: "Sample peak count recorded in a legacy v1 summary."
+        format: "{:,d}"
+        min: 0
+      nrf:
+        title: "NRF"
+        description: "Non-Redundant Fraction (distinct / total fragments). NA means unavailable."
+        format: "{:.6f}"
+        min: 0
+        max: 1
+      cross_correlation_status:
+        title: "Cross-corr"
+        description: "Cross-correlation execution/interpretation state (ok, not_enabled = not run, missing, no_data, etc.). Kept separate from NA and 0."
+        scale: false
   cross_correlation_qc:
     section_name: "Cross-correlation QC"
     description: "Versioned phantompeakqualtools detail. NSC/RSC and threshold hints are local diagnostics, not ENCODE certification."
@@ -352,79 +449,139 @@ custom_data:
       id: "project_qc_summary"
       title: "Project QC Summary"
       col1_header: "Sample"
+      no_violin: true
     headers:
       assay:
         title: "Assay"
+        scale: false
       target:
         title: "Target"
+        scale: false
       genome:
         title: "Genome"
+        scale: false
+        hidden: true
       layout:
         title: "Layout"
+        scale: false
+        hidden: true
       peak_mode:
         title: "Peak mode"
+        scale: false
+        hidden: true
       use_control:
         title: "Control switch"
+        scale: false
+        hidden: true
       control_type:
         title: "Sample control binding"
         description: "none means no control for this sample even with the switch on. Check callpeak -c for the actual input."
+        scale: false
       total_reads:
         title: "FRiP input records"
+        format: "{:,d}"
+        min: 0
       reads_in_peaks:
         title: "Records in peaks"
+        format: "{:,d}"
+        min: 0
+        hidden: true
       frip:
         title: "FRiP"
         description: "Fraction of BAM records overlapping sample peaks. NA means unavailable."
+        format: "{:.6f}"
+        min: 0
+        max: 1
       peak_count:
         title: "Sample peaks"
+        format: "{:,d}"
+        min: 0
       nrf:
         title: "NRF"
+        format: "{:.6f}"
+        min: 0
+        max: 1
       pbc1:
         title: "PBC1"
+        format: "{:.6f}"
+        hidden: true
       pbc2:
         title: "PBC2"
+        format: "{:.6f}"
+        hidden: true
       percent_duplication:
         title: "Duplication fraction"
+        format: "{:.6f}"
+        hidden: true
       analysis_valid_fragments:
         title: "Analysis fragments"
         description: "Complete valid templates in the canonical analysis BAM."
+        format: "{:,d}"
+        hidden: true
       analysis_invalid_templates:
         title: "Invalid templates"
         description: "Invalid templates found in the canonical analysis BAM."
+        format: "{:,d}"
+        hidden: true
       raw_peak_count:
         title: "Raw peaks"
         description: "Peak count before final peak-level blacklist filtering."
+        format: "{:,d}"
+        min: 0
       delivered_peak_count:
         title: "Delivered peaks"
         description: "Peak count in the delivered analysis-view peak file."
+        format: "{:,d}"
+        min: 0
       duplicate_analysis:
         title: "Duplicate policy"
         description: "Resolved duplicate analysis policy for this sample."
+        scale: false
+        hidden: true
       resolved_max_insert:
         title: "Max insert"
         description: "Resolved PE insert bound, or not_applicable for SE."
+        scale: false
+        hidden: true
       blacklist_mode:
         title: "Blacklist mode"
+        scale: false
+        hidden: true
       blacklist_applied:
         title: "Blacklist applied"
+        scale: false
+        hidden: true
       organelle_mode:
         title: "Organelle mode"
+        scale: false
+        hidden: true
       organelle_status:
         title: "Organelle status"
+        scale: false
+        hidden: true
       organelle_fraction:
         title: "Organelle fraction"
         description: "Organelle reads / total mapped reads at the pre-duplicate stage."
+        format: "{:.6f}"
+        hidden: true
       cross_correlation_nsc:
         title: "NSC"
         description: "Descriptive when reported; no pass/fail threshold is applied."
+        format: "{:.6f}"
+        hidden: true
       cross_correlation_rsc:
         title: "RSC"
         description: "Descriptive when reported; no pass/fail threshold is applied."
+        format: "{:.6f}"
+        hidden: true
       cross_correlation_status:
         title: "Cross-correlation status"
         description: "Execution/interpretation state from the versioned detail (ok, low_*, phantom_selected, unknown_target, non_chip_diagnostic, variable_read_length, not_enabled, missing, parse_failed, tool_failed, no_data)."
+        scale: false
       qc_flag:
         title: "QC flag"
+        scale: false
+        hidden: true
 
   cuttag_fragment_size:
     section_name: "CUT&Tag fragment sizes"
@@ -476,6 +633,10 @@ custom_data:
         description: "Templates removed by the analysis-view filter before this BAM."
 
 sp:
+  sample_qc_overview:
+    fn: "*project_qc_overview.tsv"
+    contents_re: '^sample\tassay\t'
+    num_lines: 1
   cross_correlation_qc:
     fn: "cross_correlation_summary.tsv"
   # MultiQC 1.35 keys rows by column one. Check only the header of each

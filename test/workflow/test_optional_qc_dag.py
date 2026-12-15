@@ -809,3 +809,126 @@ def test_cross_correlation_default_targets_keep_treatment_gate(
         assert "-speak=" not in text
     else:
         assert "rule cross_correlation_summary:" not in text
+
+
+def test_multiqc_config_declares_sample_overview_and_order():
+    """workflow/multiqc_config.yaml orders Sample QC Overview first and guards v2 tables."""
+    import yaml
+
+    config_path = os.path.join(_REPO, "workflow", "multiqc_config.yaml")
+    with open(config_path, encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)
+
+    assert "sample_qc_overview" in cfg["custom_data"]
+    overview = cfg["custom_data"]["sample_qc_overview"]
+    assert overview["plot_type"] == "table"
+    assert overview["pconfig"]["col1_header"] == "Sample"
+    assert overview["pconfig"]["no_violin"] is True
+
+    order = cfg["report_section_order"]
+    assert order["sample_qc_overview"]["order"] > order["fastqc_raw"]["order"]
+    assert order["fastqc_raw"]["order"] > order["fastqc_trimmed"]["order"]
+    assert order["fastqc_trimmed"]["order"] > order["samtools_pre_filter"]["order"]
+    assert order["samtools_pre_filter"]["order"] > order["samtools_final"]["order"]
+
+    # Every versioned summary table must stay guarded on a sample-first line 1.
+    for sp_key, prefix in (
+        ("sample_qc_overview", r"^sample\tassay\t"),
+        ("project_qc_summary", r"^sample\tassay\t"),
+        ("mnase_qc", r"^sample\tassay\t"),
+        ("cuttag_fragment_size", r"^sample\tlayout\t"),
+    ):
+        assert cfg["sp"][sp_key]["contents_re"] == prefix
+        assert cfg["sp"][sp_key]["num_lines"] == 1
+
+
+@pytest.mark.parametrize(
+    "assay,summary,blacklist_mode,expect_summary",
+    [
+        pytest.param("chipseq", True, "off", True, id="peak-summary-on"),
+        pytest.param("chipseq", True, "analysis", True, id="peak-analysis-filtered"),
+        pytest.param("chipseq", False, "off", False, id="peak-summary-off"),
+        pytest.param("mnase", True, "off", False, id="mnase-only-summary-on"),
+    ],
+)
+def test_multiqc_dag_orders_project_qc_summary_before_multiqc(
+    tmp_path,
+    tmp_config,
+    run_snakemake,
+    assay,
+    summary,
+    blacklist_mode,
+    expect_summary,
+):
+    """MultiQC explicitly depends on project_qc_summary only when peak summaries exist."""
+    import re
+
+    reads1 = tmp_path / "r1.fastq"
+    reads2 = tmp_path / "r2.fastq"
+    reads1.write_text("@r/1\nACGTACGT\n+\nIIIIIIII\n", encoding="utf-8")
+    reads2.write_text("@r/2\nTGCATGCA\n+\nIIIIIIII\n", encoding="utf-8")
+    blacklist = tmp_path / "blacklist.bed"
+    blacklist.write_text("chr1\t10\t20\n", encoding="utf-8")
+    chrom_sizes = tmp_path / "chrom.sizes"
+    chrom_sizes.write_text("chr1\t1000\n", encoding="utf-8")
+
+    sample = _chipseq_sample("S1")
+    sample.update(
+        fastq_1=str(reads1),
+        fastq_2=str(reads2),
+        layout="PE",
+        assay=assay,
+        target="H3" if assay == "mnase" else "H3K27ac",
+        peak_mode="nucleosome" if assay == "mnase" else "narrow",
+        bowtie2_index=str(tmp_path / "index"),
+        role="treatment",
+    )
+    rows = ["\t".join(sample.keys()), "\t".join(sample.values())]
+
+    qc = dict(_DISABLED_QC)
+    qc["summary"] = summary
+    if summary and assay != "mnase":
+        qc["frip"] = True
+        qc["library_complexity"] = True
+        qc["nrf_pbc"] = True
+    config = _make_config(qc)
+    config.pop("samples")
+    config["multiqc"] = True
+    config["use_control"] = False
+    config["blacklist_mode"] = blacklist_mode
+    config["genome_resources"] = {
+        "hg38": {
+            "effective_genome_size": "hs",
+            "chrom_sizes": str(chrom_sizes),
+            "blacklist": str(blacklist) if blacklist_mode == "analysis" else "",
+        }
+    }
+
+    _, config_path, _ = tmp_config(config=config, samples="\n".join(rows) + "\n")
+    outdir = "results/analysis_filtered" if blacklist_mode == "analysis" else "results"
+    target = f"{outdir}/multiqc/multiqc_report.html"
+    expected_summary = f"{outdir}/multiqc/project_qc_summary.tsv"
+
+    result = run_snakemake(
+        config_path,
+        extra_args=["--workflow-profile", "none", "--printshellcmds", target],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = result.stdout + result.stderr
+
+    mqc_jobs = re.findall(r"(?m)^rule multiqc:\n((?:[ \t]+[^\n]*\n)+)", text)
+    assert len(mqc_jobs) == 1, text
+    mqc_inputs = re.search(r"^    input: (.+)$", mqc_jobs[0], re.MULTILINE).group(1)
+    mqc_input_set = set(mqc_inputs.split(", "))
+
+    if expect_summary:
+        assert "rule project_qc_summary:" in text
+        assert expected_summary in mqc_input_set
+        assert "prepare_multiqc_overview.py" in text
+        assert f"PROJECT_QC={expected_summary}" in text
+        # Project summary must precede multiqc in dry-run job plan.
+        assert text.index("rule project_qc_summary:") < text.index("rule multiqc:")
+    else:
+        assert "rule project_qc_summary:" not in text
+        assert expected_summary not in mqc_input_set
+        assert f"PROJECT_QC={expected_summary}" not in text

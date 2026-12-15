@@ -181,6 +181,14 @@ if MULTIQC:
             # Stage 14: cross-correlation summary (project-level)
             [f"{OUTDIR}/multiqc/cross_correlation_summary.tsv"]
             if CROSS_CORR_ENABLED and TREATMENT_SAMPLE_IDS else [],
+            # Project-level peak QC summary: declare as an explicit DAG input so
+            # MultiQC runs strictly after project_qc_summary and never reads a
+            # stale file. Gated on PEAK_SAMPLE_IDS just like _single_sample_qc_targets.
+            project_qc_summary=(
+                [f"{OUTDIR}/multiqc/project_qc_summary.tsv"]
+                if QC_CONFIG.get("summary", True) and PEAK_SAMPLE_IDS
+                else []
+            ),
         output:
             f"{OUTDIR}/multiqc/multiqc_report.html",
         log:
@@ -196,12 +204,9 @@ if MULTIQC:
                         [f"{OUTDIR}/multiqc/cross_correlation_summary.tsv"]
                         if CROSS_CORR_ENABLED and TREATMENT_SAMPLE_IDS else []
                     )
-                    + (
-                        [f"{OUTDIR}/multiqc/project_qc_summary.tsv"]
-                        if QC_CONFIG.get("summary", True) else []
-                    )
                 )
             ),
+            overview_script = f"{workflow.basedir}/../scripts/prepare_multiqc_overview.py",
             multiqc_config = os.path.join(workflow.basedir, "multiqc_config.yaml"),
             title       = f"--title {shlex.quote(v)}" if (v := _tool_param("multiqc", "title", "")) else "",
             extra       = _tool_param("multiqc", "extra_args", ""),
@@ -215,8 +220,30 @@ if MULTIQC:
                 exit 1
             }}
             mkdir -p {params.logdir:q} {params.multiqc_dir:q}
-            multiqc {params.search_paths:q} \
+            OVERVIEW_DIR=""
+            cleanup() {{
+                if [[ -n "$OVERVIEW_DIR" && -d "$OVERVIEW_DIR" ]]; then
+                    rm -rf "$OVERVIEW_DIR"
+                fi
+            }}
+            trap cleanup EXIT
+            OVERVIEW_PATHS=()
+            OVERVIEW_CL_ARGS=()
+            PROJECT_QC={input.project_qc_summary:q}
+            if [[ -n "$PROJECT_QC" ]]; then
+                OVERVIEW_DIR="$(mktemp -d {params.multiqc_dir:q}/.multiqc_overview.XXXXXX)"
+                OVERVIEW_TSV="$OVERVIEW_DIR/project_qc_overview.tsv"
+                python3 {params.overview_script:q} \
+                    --input "$PROJECT_QC" \
+                    --output "$OVERVIEW_TSV"
+                if [[ -s "$OVERVIEW_TSV" ]]; then
+                    OVERVIEW_PATHS=("$OVERVIEW_TSV")
+                    OVERVIEW_CL_ARGS=(--cl-config "skip_generalstats: true")
+                fi
+            fi
+            multiqc ${{OVERVIEW_PATHS[@]+"${{OVERVIEW_PATHS[@]}}"}} {params.search_paths:q} \
                 --config {params.multiqc_config:q} \
+                ${{OVERVIEW_CL_ARGS[@]+"${{OVERVIEW_CL_ARGS[@]}}"}} \
                 -o {params.multiqc_dir:q} \
                 --filename multiqc_report.html \
                 --force \
