@@ -39,11 +39,16 @@
 ./start-site --bootstrap alice ../my-site/site.json
 ```
 
-## 在 Bulk 提交前核对
+## 从 Bulk 输入到下载
 
 1. 打开 **Scan files & confirm pairs**，选受控输入目录，点 **Scan & Propose Pairs**。逐项核对配对后点 **Apply Confirmed Pairs**。保留系统填写的文件标识。
 2. 补齐样本表里的文库、lane 和链特异性等字段。点选 `reference_id` 单元格，用 **Choose reference** 选择站点登记的参考修订，在 **Workflow settings** 核对参数。等到 **Draft saved**。
-3. 进入 **Review** 核对记录。**Shadow Validate** 检查草稿，**Issue Snapshot** 校验并保存输入快照。到 **Create Run (does not start)** 即可停下。只有人工点击才会创建 Run，预检和启动还需另行操作。
+3. 在 **Review** 点 **Check inputs** 校验并保存快照。若有错误，使用 **Focus** 定位，修正保存后重新检查。只想核对输入时，看到 **Prepare run** 就可以停下。
+4. **Prepare run** 创建运行记录并检查站点。看到 **Ready to start** 后仍未提交计算。核对所选工作流、参数和参考，确认使用该站点资源后才点 **Start run**。
+5. 在运行页看状态。预检未完成且记录仍可用时点 **Check readiness**。如果记录已失败且计算从未启动，回草稿重新准备。中断后只在界面允许时用 **Resume same Run**，沿用原站点、版本和缓存。不可恢复时查看 **Resume unavailable** 的原因。
+6. 成功后打开 **Results**，确认选中的结果代，查看 **Quality checks**，再下载所需文件。工作流报告与已经核对的测量项分开显示。核对归属和交接状态，保留这一代的清单摘要。
+
+本候选仅做本地合成验证。真实科学运行、恢复和异机接收仍需在获准环境核对。每个保留缓存的 Bulk 运行需为选中的输入和去重后的参考留一份空间。同一运行恢复复用副本，另开运行需再留一份。另计日志、任务暂存和输出。
 
 ## 无法继续时
 

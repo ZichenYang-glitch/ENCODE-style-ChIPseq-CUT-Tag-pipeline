@@ -1,0 +1,71 @@
+#!/usr/bin/python3 -I
+"""Start the packaged, loopback-only sample site. Never use a system deployment."""
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+
+os.umask(0o077)
+base = Path(__file__).resolve().parent
+binary = base / "helixweave"
+state = base / "demo-state"
+site = state / "site.json"
+
+
+def init():
+    password = (getpass.getpass("设置 demo 登录密码（至少 8 位）: ")
+                if sys.stdin.isatty() else input()).encode()
+    if not 8 <= len(password) <= 1024:
+        sys.exit("密码需为 8 到 1024 字节。请重新启动。")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        listen = "127.0.0.1:" + str(s.getsockname()[1])
+    state.mkdir(mode=0o700)
+    volumes = {}
+    for role in ("db_root", "work_root", "bundle_root", "reference_root"):
+        (state / role).mkdir()
+        volumes[role] = str(state / role)
+
+    python = Path(sys.executable).resolve()
+    interpreter = {"Path": str(python), "SHA256": hashlib.sha256(python.read_bytes()).hexdigest()}
+    pack = base / "packs" / "sample-count"
+    # The sample plan names python3. Hooks pin the resolved executable above.
+    profile = {"Runtime": "local", "Engine": "custom", "Version": "1", "Endpoint": "demo",
+               "Program": sys.executable, "Entry": str(pack / "upstream" / "count.py"),
+               "Config": {"AllowSubreaper": True}}
+    profile["Profile"] = hashlib.sha256(json.dumps([profile, interpreter], sort_keys=True).encode()).hexdigest()
+    (state / "profile.json").write_text(json.dumps(profile, indent=2))
+    config = {
+        "Volumes": volumes, "Listen": listen, "Origin": "http://" + listen,
+        "PackDir": str(pack), "PackLockSHA256": "@COUNT_LOCK@",
+        "SiteProfile": str(state / "profile.json"),
+        "Hooks": {"Processes": {"AllowSubreaper": True}, "Interpreters": {"python": interpreter}},
+        "ReadOnlyPacks": [
+            {"PackDir": str(base / "packs" / name), "PackLockSHA256": lock}
+            for name, lock in [
+                ("bulk-rnaseq", "@BULK_LOCK@"),
+                ("hitrac-preprocess", "@HITRAC_LOCK@"),
+                ("encode-chipseq", "@ENCODE_LOCK@"),
+            ]
+        ],
+    }
+    pending = state / "initial.json"
+    pending.write_text(json.dumps(config, indent=2))
+    subprocess.run([binary, "auth", "bootstrap", "--config", pending, "--username", "demo", "--json"],
+                   input=password, stdout=subprocess.DEVNULL, check=True)
+    pending.rename(site)
+
+
+if not state.exists():
+    init()
+if not site.is_file() or state.is_symlink():
+    sys.exit("演示目录不完整。请保留原目录，在新位置解压后重试。")
+config = json.loads(site.read_text())
+if Path(config["PackDir"]) != base / "packs" / "sample-count":
+    sys.exit("演示包已移动。请在原位置启动，或在新目录解压另一份。")
+print(f"正在启动本机计数演示  {config['Origin']}/login  用户名 demo  按 Ctrl+C 停止", flush=True)
+os.execv(binary, [binary, "serve", "--config", site])

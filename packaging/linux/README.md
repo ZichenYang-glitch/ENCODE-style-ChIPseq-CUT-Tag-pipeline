@@ -1,0 +1,66 @@
+# HelixWeave 本地候选 · @ID@
+
+面向 Linux x86-64。解压进入包目录，先执行 `sha256sum --quiet -c SHA256SUMS && ./helixweave version --json`，确认版本前八位为 `@ID@`。用普通用户操作，保留旧安装和状态目录。尚未正式发布 v1.0。
+
+## 接入自己的站点
+
+- 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
+- 新站点先执行 `./start-site --prepare ../my-site`。按 [SITE.md](SITE.md) 提供获准的执行包、锁、环境、输入和参考。仅在空站点首次用 `./start-site --bootstrap alice ../my-site/site.json`，将 alice 换为管理员用户名。
+- 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 依次检查输入、准备记录、确认启动。状态、恢复、QC 与下载见 [站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
+
+## 试用独立计数演示
+
+本次实测为 Ubuntu 24.04 WSL2、内核 6.6、ext4。需要可写的本地 ext4、XFS 或 Btrfs 文件系统、系统 Python 3、用户命名空间、Landlock 和 rootless runc 或 crun。WSL2 请在 Linux 家目录内解压，避开 Windows 挂载盘。使用普通用户，无需 Go、Node、Docker 或联网。
+
+演示使用单独的 `demo-state/`。请勿跨版本复制或与自有站点共用该目录。
+
+```sh
+./start-demo
+```
+
+首次按提示设置至少 8 位密码，输入时不回显。打开终端显示的本机网址，用 `demo` 和刚设置的密码登录。窗口保持开启。服务只监听回环地址。程序版本显示 Go 自动生成的开发版本，核对 `revision` 前八位为 `@ID@`。本地状态在 `demo-state/`，含登录信息和结果，请勿分享。程序、工作台和示例都可以离线使用。
+
+## 在演示中选择工作流
+
+打开 **Ready only** 只显示 **Sample fragment count**。关闭开关后，选择标有 **Read only** 的卡片，打开 **Inspect Pack → Parameters and sample columns**。这里列出样本字段、参考提供的输入和可配置项。用 **Parameter search** 按名称或分组查上游参数，例如在 Bulk 搜索 `--aligner`，会看到 **Fixed by this Pack**。要运行示例，点 **Choose another workflow** 返回目录并打开 **Ready only**。只读流程无法创建草稿、启动、恢复或发布结果。
+
+| 工作流 | 已检查的范围和限制 |
+| --- | --- |
+| Bulk RNA-seq | `1.0.0-alpha.4` 保留 31 件合成回执。站点驱动为每次运行暂存一份选中的只读输入和参考。离线启动器修复了 Java 21 下的任务缓存读写。旧运行缺失的缓存无法补齐。逐行基因映射和两张缩放表的缩放值未独立核验。 |
+| Hi-TrAC preprocessing | `1.0.0-alpha.2` 支持在匹配结果的 **Results → Quality checks** 查看 5 列概览、展开 3 组共 15 项并下载原表。仅在隔离合成样例中展示过，演示目录没有该流程的运行。只有 `all_pets` 和 `no_bg_pets` 两项计数经核对，其他 13 项沿用工作流原文。真实来源未核验，loop 分析未开放。 |
+| ENCODE-style ChIP-seq / CUT&Tag | `1.0.0-alpha.2` 只在隔离合成站点验证了逐样本 `mito_fraction` 原件下载。完成后替换拒收仅验证了可信本机进程和 ext4。清单、日志和其他中间文件保持私有。MultiQC 首屏改动随源码交付。演示不运行该工作流，不生成该报告。SEACR 相关结果未签收。 |
+
+在本目录执行 `./helixweave pack conformance packs/bulk-rnaseq --json`，应看到 6 项合成检查通过。当前回执为 `hwtest-e642685ac26e4ccf`。旧版 28 件回执只供追溯，不能与新锁混用。
+
+Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两者随包提供的合成输入，可单独执行以下命令。去掉 `--inputs-only` 后，完整检查预期拒绝放行。
+
+```sh
+./helixweave pack conformance packs/hitrac-preprocess --inputs-only --json
+./helixweave pack conformance packs/encode-chipseq --inputs-only --json
+```
+
+## 得到 17
+
+1. 选择 **Sample fragment count → New Run → Import TSV**。粘贴同目录 `example.tsv` 的全部内容（含表头），点击 **Append records**。等到 **Draft saved**。表中 A 为 8，B 为 9。这个示例的计数单位固定，无需设置其他参数。
+2. 在 **Review** 点 **Check inputs** 保存输入快照。点 **Prepare run** 创建记录并检查站点。等到 **Ready to start** 后点 **Start run**，这一步才会开始计算。
+3. 看到 **Run succeeded** 后点击 **Results → Download counts.tsv**。预期表头为 `fragments`，第二行是 `17`。展开 **File details** 可点 **Download ZIP with manifest**。ZIP 是所选文件的副本，完整结果另存于演示站点内。示例只有运行级计数，页面显示一项归属未知，**Handoff not ready** 是预期状态。下载不会改变它。
+
+首次保存后，工作流列表的 **New Run** 变为 **Resume Draft**，搜索与侧栏提示显示 **Open draft**。在终端按 Ctrl+C 停止。下次在原目录执行 `./start-demo`，使用原密码。可找回同版草稿，也可重开原结果页。示例引擎没有任务断点续跑能力。需要全新演示时请在另一个空目录重新解压，保留旧目录。
+
+若启动失败，先用 `./helixweave doctor --json` 查看系统支持情况。安装目录的完整路径请避开逗号和冒号。
+
+## 本地范围
+
+本演示允许以 `subreaper_pgid` 在本机管理进程，限单用户合成试用。不要导入实际数据、对外开放服务或将演示站点改作生产配置。停服后移动目录会使已保存的绝对路径失效。
+
+`packs/bulk-rnaseq/site/` 含站点示例和离线启动器，能提示缺少的 Java、Nextflow JAR 和插件清单。试用无需运行它。站点须自行提供已核准的环境，示例路径、摘要占位符和合成结果锁不能直接执行上游流程。各 Pack 的开发说明在同版源码的 `packs/<流程 ID>/README.md`。现代 Linux 上的 Docker、离线 Apptainer 部署、真实运行与恢复、异机交接均未在本包验收。旧 Linux 通用兼容性未验证。v1.0 暂不支持老旧 HPC。
+
+## 离线核对
+
+在 **Results → Verify this generation offline** 另行记下清单摘要。停服后把 `demo-state/bundle_root/runs/<运行 ID>/generations/<代 ID>/` 整目录复制到空位置，再从本目录执行以下命令。替换两个尖括号占位符。
+
+```sh
+./helixweave bundle verify '<完整副本目录>' --manifest-sha256 '<独立记录的清单摘要>' --json
+```
+
+退出码 0、`ok=true` 且运行、尝试、代和清单摘要与留存值全都相符，表示该副本通过核对。ZIP 或单独的 bundle.json 不能代替完整副本。该结论不涉及科学等价或正式发布。

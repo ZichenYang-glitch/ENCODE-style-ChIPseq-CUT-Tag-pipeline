@@ -2,23 +2,31 @@
 
 HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86-64 package offers separate entry points for a configured site and a synthetic demo. There is no public v1.0 release yet. With only a source checkout, [try the CLI](#check-from-source).
 
-## Open your own site
+## Start a local site
 
-In a verified Linux package with `start-site`, run `./start-site ../my-site/site.json` and open the local URL. Sign in, choose a ready workflow and review its draft before submitting. For a new site, see the [packaged setup guide](packaging/linux/SITE.md) and [local workflow settings](docs/development/local-workflow-site.md). Bulk needs an approved execution Pack, reference and offline runtime supplied by the site. Keep `demo-state/` separate.
+Unpack the Linux x86-64 candidate in an empty local directory. Keep previous installations in their original directories.
+
+```sh
+tar -xzf HelixWeave-candidate-*-linux-amd64.tar.gz &&
+cd HelixWeave-candidate-*-linux-amd64 &&
+sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
+```
+
+Run `./start-site ../my-site/site.json` with your approved configuration and open the local URL. To set up a new site, run `./start-site --prepare ../my-site` and follow the [packaged setup guide](packaging/linux/SITE.md) and [local workflow settings](docs/development/local-workflow-site.md). Bulk needs an approved execution Pack, inputs, reference and offline runtime supplied by the site. Confirm the updated table validator digest with your administrator.
+
+Sign in, choose a ready workflow and open **New Run** or **Resume Draft**. In **Review**, choose **Check inputs** to save a snapshot. **Prepare run** creates a record and checks site readiness. Only **Start run** submits computation.
 
 ## Try the offline demo
 
 Use a regular account with system Python 3, user namespaces, Landlock and rootless runc or crun. Put the preview archive in an empty, writable directory on local ext4, XFS or Btrfs. On WSL2, use your Linux home directory.
 
 ```sh
-tar -xzf HelixWeave-preview-*-linux-amd64.tar.gz &&
-cd HelixWeave-preview-*-linux-amd64 &&
-sha256sum --quiet -c SHA256SUMS && ./helixweave version --json && ./start-demo
+./start-demo
 ```
 
 1. Set a password (8+ characters). Open the local URL shown in the terminal and sign in as `demo`.
 2. Turn on **Ready only**. Choose **Sample fragment count → New Run → Import TSV**. Paste the entire contents of `example.tsv`, including the header. Click **Append records** and wait for **Draft saved**.
-3. Choose **Review → Issue Snapshot → Create Run (does not start) → Run Preflight**. Start manually with **Start initial Attempt**.
+3. Choose **Review → Check inputs → Prepare run**. Wait for **Ready to start**, then select **Start run**.
 4. After **Run succeeded**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). The run total has no individual sample assignment, so **Handoff not ready** is expected.
 
 After saving, choose **Resume Draft** in the catalog to reopen the inputs. Workspace search and the sidebar tooltip show **Open draft**. Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification. Use a new directory for each version. Check the revision in `version.json` against the archive name.
