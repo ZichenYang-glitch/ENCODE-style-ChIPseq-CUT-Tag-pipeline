@@ -30,7 +30,6 @@ async function openDraft(page: Page, site: Site, sampleRows = rows) {
 async function createRun(page: Page, site: Site, sampleRows: typeof rows) {
   await openDraft(page, site, sampleRows);
   await page.getByRole('button', { name: /Review/ }).click();
-  await page.getByRole('button', { name: 'Check inputs' }).click();
   await page.getByRole('button', { name: 'Prepare run' }).click();
   await page.waitForURL('**/runs/*?view=evidence');
   return new URL(page.url()).pathname.split('/').pop()!;
@@ -95,7 +94,7 @@ test.describe('Mixed workflow catalog', () => {
   });
 });
 
-test('author validates the full 96-row draft and issues a snapshot', { tag: '@author' }, async ({ page, site }) => {
+test('author previews 96 rows then prepares one run without starting', { tag: '@author' }, async ({ page, site }) => {
   await page.getByRole('link', { name: 'New Run', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Inputs', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '0 records' })).toBeVisible();
@@ -122,13 +121,71 @@ test('author validates the full 96-row draft and issues a snapshot', { tag: '@au
   await expect(sheet.getByRole('button', { name: 'Remove record 1', exact: true })).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: /Review/ }).click();
+  const modes: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/validate')) modes.push(request.postDataJSON().mode);
+  });
   await page.getByText('Check without saving a copy').click();
   await page.getByRole('button', { name: 'Check only' }).click();
   await expect(page.getByText('Check passed · No copy saved')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Prepare run' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Check inputs' }).click();
-  await expect(page.getByRole('button', { name: 'Prepare run' })).toBeEnabled();
+  expect(modes).toEqual(['shadow']);
+  await expect(page.getByText('Checked input details')).toHaveCount(0);
   expect((await (await page.request.get(site.origin + '/api/v1/runs')).json()).runs).toEqual([]);
+  await page.getByRole('button', { name: 'Prepare run' }).click();
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeEnabled();
+  expect(modes).toEqual(['shadow', 'issue_snapshot']);
+  const { runs } = await (await page.request.get(site.origin + '/api/v1/runs')).json();
+  expect(runs).toHaveLength(1);
+  const receipt = await (await page.request.get(site.origin + '/api/v1/runs/' + runs[0].run_id)).json();
+  expect(receipt.run.state).toBe('planned');
+  expect(receipt.attempts).toEqual([]);
+});
+
+test('author retries a lost receipt with the original snapshot and key', { tag: '@author' }, async ({ page, site }) => {
+  await openDraft(page, site, rows.slice(0, 1));
+  const writes: string[] = [];
+  const requests: unknown[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname.split('/').pop()!);
+  });
+  // Let SQLite commit, then truncate the receipt before the browser can read the run ID.
+  await page.route('**/workflows/*/runs', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      const response = await route.fetch();
+      await expect(response).toBeOK();
+      return route.fulfill({ response, body: '{' });
+    }
+    return route.continue();
+  });
+  const inventory = async () => (await (await page.request.get(site.origin + '/api/v1/runs')).json()).runs;
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await page.getByRole('button', { name: 'Prepare run' }).click();
+  await expect(page.getByRole('button', { name: 'Retry preparation' })).toBeEnabled();
+  const first = await inventory();
+  expect(first).toHaveLength(1);
+  expect(first[0].state).toBe('created');
+  expect(writes).toEqual(['validate', 'runs']);
+  await page.getByRole('button', { name: 'Retry preparation' }).click();
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeEnabled();
+  const id = first[0].run_id;
+  await expect(page).toHaveURL(site.origin + '/runs/' + id + '?view=evidence');
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(writes).toEqual(['validate', 'runs', 'runs', 'preflight']);
+  expect(await inventory()).toHaveLength(1);
+  const receipt = await (await page.request.get(site.origin + '/api/v1/runs/' + id)).json();
+  expect(receipt.run.state).toBe('planned');
+  expect(receipt.attempts).toEqual([]);
+
+  // A deliberate new preparation of the same saved draft must still be possible.
+  await page.goBack();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  expect(writes).toEqual(['validate', 'runs', 'runs', 'preflight']);
+  await page.getByRole('button', { name: 'Prepare run' }).click();
+  await expect(page.getByRole('button', { name: 'Start run' })).toBeEnabled();
+  expect(writes.slice(4)).toEqual(['validate', 'runs', 'preflight']);
+  expect(await inventory()).toHaveLength(2);
 });
 
 test('author can append, cancel and replace the whole draft without submitting it', { tag: '@author' }, async ({ page, site }) => {
@@ -422,7 +479,8 @@ test.describe('Two active workflows', () => {
       await expect(preview.getByRole('row')).toHaveCount(2);
       await expect(preview.getByRole('cell', { name: sample, exact: true })).toBeVisible();
       await expect(preview.getByRole('cell', { name: fragments, exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Prepare run' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Prepare run' })).toBeEnabled();
+      await expect(page.getByText('Checked input details')).toHaveCount(0);
     };
 
     await first.click();

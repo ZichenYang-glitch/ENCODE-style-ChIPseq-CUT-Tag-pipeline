@@ -29,12 +29,13 @@ export function NewRunPage() {
 
 function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const workbench = useIntakeWorkbench(workflowId);
-  const { schema, draft, state, saveState, revisionCheck, review, invalidInputs, setInvalidInput } = workbench;
+  const { schema, draft, state, saveState, revisionCheck, review, invalidInputs, setInvalidInput, cancelCheck } = workbench;
   const [step, setStep] = useState<'Inputs' | 'Review'>('Inputs');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
   const [proposedRevision, setProposedRevision] = useState<number | null>(null);
+  const pairingPending = proposedRevision === draft?.revision;
   const pairingRef = useRef<HTMLDivElement>(null);
   const [proposalOpen, setProposalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -55,6 +56,10 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     setStep('Inputs');
     setFocusTarget({ row_id: rowId, column, nonce: ++focusNonce.current });
   }, []);
+
+  useLayoutEffect(() => {
+    if (step === 'Inputs' || pairingPending) cancelCheck();
+  }, [step, pairingPending, cancelCheck]);
 
   useLayoutEffect(() => {
     if (!schema || !draft || !workbench.ready) return;
@@ -137,13 +142,14 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const hasOptions = Boolean(Object.keys(schema.optionSchema.properties ?? {}).length || Object.keys(state.options).length);
   const needsPairing = issues.some((issue) => issue.code === 'PAIRING_CONFIRMATION_REQUIRED');
   const hasPairing = columns.some((column) => column.key === 'fastq_1') || needsPairing || Boolean(state.pairing_confirmation);
-  const pairingPending = proposedRevision === draft.revision;
   const showPairing = () => {
     setStep('Inputs');
     setPairingOpen(true);
     requestAnimationFrame(() => pairingRef.current?.scrollIntoView?.({ block: 'center' }));
   };
-  const reviewBlock = !review?.ok || [...intakeIssues, ...localIssues].some((issue) => issue.severity === 'error')
+  const reviewBlock = pairingPending || needsPairing
+    ? 'Review and confirm the file pairs in Inputs before preparing a run.'
+    : !review?.ok || [...intakeIssues, ...localIssues].some((issue) => issue.severity === 'error')
     ? 'Resolve the input issues above before checking.'
     : !state.rows.length ? 'Add records in Inputs to continue.'
     : pendingChanges ? 'The draft must be saved and up to date to continue.' : null;
@@ -332,8 +338,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           validation={workbench.validation}
           pending={workbench.validating}
           blockedReason={reviewBlock}
-          onValidate={(mode) => void workbench.validate(mode)}
-          onCreate={() => void workbench.create()}
+          pendingStep={workbench.pendingStep}
+          onSubmit={workbench.submitReview}
           creating={workbench.creating}
           onEdit={() => setStep('Inputs')}
         />

@@ -1,4 +1,5 @@
 import { ShieldCheck } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { ValidationResponseV1 } from '../../../api/generated/models';
 import type { SampleColumn } from '../../../contracts/schemaContract';
 import type { SampleTransportRow } from '../../../contracts/types';
@@ -13,8 +14,8 @@ export function ReviewPanel({
   validation,
   pending,
   blockedReason,
-  onValidate,
-  onCreate,
+  pendingStep,
+  onSubmit,
   creating,
   onEdit,
 }: {
@@ -24,19 +25,20 @@ export function ReviewPanel({
   validation: ValidationResponseV1 | null;
   pending: boolean;
   blockedReason: string | null;
-  onValidate: (mode: 'shadow' | 'issue_snapshot') => void;
-  onCreate: () => void;
+  pendingStep?: 'confirm' | 'retry';
+  onSubmit: (action: 'preview' | 'prepare') => void;
   creating: boolean;
   onEdit: () => void;
 }) {
   const preview = samples.slice(0, 100);
   const snapshot = validation?.valid && validation.snapshot_id && validation.snapshot_sha256;
   const locked = pending || Boolean(blockedReason) || creating;
-  let guidance = 'Check all records and save a copy of the inputs. No run will start.';
-  if (creating) guidance = 'Preparing the run. You’ll confirm before computation starts.';
-  else if (pending) guidance = 'Checking all records. No run will start.';
+  let guidance = 'Check and save inputs, then create one run. Start it separately once the site is ready.';
+  if (creating) guidance = 'Saving the run. Computation has not started.';
+  else if (pending) guidance = 'Checking all records. Computation has not started.';
   else if (blockedReason) guidance = blockedReason;
-  else if (snapshot) guidance = 'Save the run and check that the site is ready. You’ll start it separately.';
+  else if (pendingStep === 'retry') guidance = 'The run may already exist. Retrying here sends the same request.';
+  else if (pendingStep === 'confirm') guidance = 'Review the issues above. Continue with these inputs or edit them first.';
   else if (validation?.valid === false) guidance = 'Correct the inputs, then check again.';
 
   return (
@@ -84,15 +86,13 @@ export function ReviewPanel({
             )}
             <p id="review-guidance">{guidance}</p>
           </div>
-          {snapshot ? (
-            <Button variant="primary" className="max-sm:w-full" aria-describedby="review-guidance" disabled={locked} onClick={onCreate}>
-              {creating ? 'Preparing…' : 'Prepare run'}
-            </Button>
-          ) : (
-            <Button variant="primary" className="max-sm:w-full" aria-describedby="review-guidance" disabled={locked} onClick={() => onValidate('issue_snapshot')}>
-              <ShieldCheck aria-hidden="true" size={15} /> {pending ? 'Checking…' : 'Check inputs'}
-            </Button>
-          )}
+          {/* A fast warning response must not turn the second click into confirmation. */}
+          <Button variant="primary" className="max-sm:w-full" aria-describedby="review-guidance" disabled={locked}
+            onClick={event => { if (event.detail < 2) onSubmit('prepare'); }}>
+            <ShieldCheck aria-hidden="true" size={15} />
+            {creating ? 'Preparing…' : pending ? 'Checking…' : pendingStep === 'retry' ? 'Retry preparation'
+              : pendingStep === 'confirm' ? 'Continue preparation' : 'Prepare run'}
+          </Button>
         </div>
         {snapshot ? (
           <details key="saved" className="text-xs text-ink-muted">
@@ -106,11 +106,14 @@ export function ReviewPanel({
           <details key="draft" className="text-xs text-ink-muted">
             <summary>Check without saving a copy</summary>
             <div className="mt-2 flex flex-wrap items-center gap-3">
-              <span>This preview won’t save inputs for a run. Use Check inputs when you’re ready to continue.</span>
-              <Button size="sm" disabled={locked} onClick={() => onValidate('shadow')}>Check only</Button>
+              <span>This preview checks all records without saving a snapshot or creating a run.</span>
+              <Button size="sm" disabled={locked} onClick={() => onSubmit('preview')}>Check only</Button>
             </div>
           </details>
         )}
+        <p className="text-xs text-ink-muted">
+          Interrupted or reloaded? <Link className="font-medium text-accent underline underline-offset-2" to="/runs">Check Runs</Link> first.
+        </p>
       </div>
     </section>
   );

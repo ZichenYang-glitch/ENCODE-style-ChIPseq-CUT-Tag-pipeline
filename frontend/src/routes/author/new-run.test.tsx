@@ -50,6 +50,8 @@ const draft = {
   revision: 2, contract_sha256: schema.contract_sha256, config: { threads: 16 }, options: { audited: false },
   sample_rows: rows, intake: {}, pairing_confirmation: null,
 };
+const checked = { valid: true, issues: [], snapshot_id: 'id', snapshot_sha256: 'c'.repeat(64) };
+const created = { run: { run_id: 'first', workflow_id: 'one', state: 'created', revision: 1 } };
 const button = (name: string) => screen.getByRole('button', { name });
 const tsv = 'sample_id\tlane_id\tmode\nS4\tL4\tbasic';
 const pasteTable = (value: string) => fireEvent.change(screen.getByLabelText('Table with header'), { target: { value } });
@@ -97,20 +99,33 @@ describe('pairing confirmation on a saved draft', () => {
       pairing_confirmation: { scan_id: 'scan' },
       intake: { bindings: [{ id: 'file-bound', kind: 'local', relative_path: path }] },
     });
-    api.validateWorkflow.mockResolvedValue({ valid: true, issues: [], snapshot_id: 'id', snapshot_sha256: 'c'.repeat(64) });
+    // Even an unexpected snapshot in a shadow response cannot authorize creation.
+    api.validateWorkflow.mockResolvedValueOnce({ ...checked, snapshot_id: 'preview' }).mockResolvedValueOnce(checked);
+    api.createRun.mockResolvedValueOnce(created);
     mount();
     await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(screen.getByText('Check without saving a copy'));
     if (path.endsWith('.txt')) {
-      expect(button('Check inputs')).toBeDisabled();
-      expect(screen.queryByRole('button', { name: 'Prepare run' })).toBeNull();
+      expect(button('Prepare run')).toBeDisabled();
+      expect(button('Check only')).toBeDisabled();
       expect(api.validateWorkflow).not.toHaveBeenCalled();
+      expect(api.createRun).not.toHaveBeenCalled();
       return;
     }
-    await user.click(button('Check inputs'));
-    expect(await screen.findByRole('button', { name: 'Prepare run' })).toBeEnabled();
+    await user.click(button('Check only'));
+    expect(await screen.findByText('Check passed · No copy saved')).toBeVisible();
+    expect(screen.queryByText('Checked input details')).toBeNull();
     expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
-    expect(api.validateWorkflow).toHaveBeenCalledWith('one', expect.objectContaining({ samples: [cells] }));
+    expect(api.validateWorkflow).toHaveBeenCalledWith('one', expect.objectContaining({ samples: [cells], mode: 'shadow' }));
     expect(api.createRun).not.toHaveBeenCalled();
+    await user.click(button('Prepare run'));
+    await screen.findByText('Run opened');
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(2);
+    expect(api.validateWorkflow).toHaveBeenLastCalledWith('one', expect.objectContaining({ samples: [cells], mode: 'issue_snapshot' }));
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledWith('one', { snapshot_id: 'id', snapshot_sha256: checked.snapshot_sha256, create_key: expect.any(String) });
+    expect(runs.triggerPreflight).toHaveBeenCalledTimes(1);
+    expect(runs.triggerPreflight).toHaveBeenCalledWith('first', { expected_run_revision: 1 });
   });
 
   async function submitFirstProposal() {
@@ -273,7 +288,7 @@ describe('workflow-driven draft', () => {
     expect(preview.getByRole('columnheader', { name: 'score' })).toBeVisible();
     expect(preview.getAllByText('—')).toHaveLength(2);
     expect(preview.getByText('0')).toBeVisible();
-    expect(button('Check inputs')).toBeEnabled();
+    expect(button('Prepare run')).toBeEnabled();
     await user.click(button('Locate in d1'));
     await waitFor(() => expect(document.activeElement).toHaveAttribute('data-cell', 'r2:score'));
   });
@@ -290,7 +305,7 @@ describe('workflow-driven draft', () => {
     expect(screen.getByText(/Record 2 · score must have required property/)).toBeVisible();
     await user.type(screen.getByRole('searchbox'), 'L3');
     await user.click(button('Review'));
-    expect(button('Check inputs')).toBeDisabled();
+    expect(button('Prepare run')).toBeDisabled();
     await user.click(button('Focus samples[1].score'));
     await waitFor(() => expect(document.activeElement).toHaveAttribute('data-cell', 'r2:score'));
     expect(document.activeElement).toHaveAttribute('aria-invalid', 'true');
@@ -319,7 +334,7 @@ describe('workflow-driven draft', () => {
     expect(await screen.findByLabelText('Sample S1 R2')).not.toHaveAttribute('aria-invalid');
     expect(screen.getByLabelText('Sample S2 R2')).toHaveAttribute('aria-invalid', 'true');
     await user.click(button('Review'));
-    expect(button('Check inputs')).toBeDisabled();
+    expect(button('Prepare run')).toBeDisabled();
     await user.click(button('Focus samples[1].fastq_2'));
     await waitFor(() => expect(screen.getByLabelText('Sample S2 R2')).toHaveFocus());
   });
@@ -394,6 +409,10 @@ describe('workflow-driven draft', () => {
     expect(screen.queryByText(/Draft not saved|Could not save this draft|Draft saved/i)).toBeNull();
     expect(button('Export local copy')).toBeEnabled();
     expect(button('Import proposal')).toBeDisabled();
+    fireEvent.click(button('Review'));
+    expect(button('Prepare run')).toBeDisabled();
+    expect(api.createRun).not.toHaveBeenCalled();
+    fireEvent.click(button('Edit inputs'));
     vi.useFakeTimers();
     try {
       fireEvent.change(score, { target: { value: '47' } });
@@ -475,7 +494,7 @@ describe('workflow-driven draft', () => {
       cells: { sample_id: 'S4', lane_id: 'L4', mode: 'basic', score: '' },
     })]);
     await user.click(button('Review'));
-    expect(button('Check inputs')).toBeDisabled();
+    expect(button('Prepare run')).toBeDisabled();
   });
 
   it('counts retained rows against the import byte limit only when appending', async () => {
@@ -669,24 +688,97 @@ describe('workflow-driven draft', () => {
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a late snapshot when the user returns to edit inputs', async () => {
+    const user = userEvent.setup();
+    let finish!: (value: unknown) => void;
+    api.validateWorkflow.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Prepare run'));
+    expect(button('Checking…')).toBeDisabled();
+    await user.click(button('Edit inputs'));
+    await act(async () => finish(checked));
+    await user.click(button('Review'));
+    expect(button('Prepare run')).toBeEnabled();
+    expect(screen.queryByText('Checked input details')).toBeNull();
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps preview available after an execution permission denial', async () => {
+    const user = userEvent.setup();
+    api.validateWorkflow.mockResolvedValueOnce(checked)
+      .mockResolvedValueOnce({ ...checked, snapshot_id: null, snapshot_sha256: null });
+    api.createRun.mockRejectedValueOnce(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied.'));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Prepare run'));
+    expect(await screen.findByText(/You can still use Check only/)).toBeVisible();
+    await user.click(screen.getByText('Check without saving a copy'));
+    await user.click(button('Check only'));
+    expect(await screen.findByText('Check passed · No copy saved')).toBeVisible();
+    expect(api.validateWorkflow.mock.calls.map(([, request]) => request.mode)).toEqual(['issue_snapshot', 'shadow']);
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    expect(runs.triggerPreflight).not.toHaveBeenCalled();
+  });
+
   it('keeps warnings visible before preparation and requires a new check after a rejected creation', async () => {
     const user = userEvent.setup();
     api.validateWorkflow.mockResolvedValue({
-      valid: true, snapshot_id: 'id', snapshot_sha256: 'c'.repeat(64),
+      ...checked,
       issues: [{ severity: 'warning', code: 'CHECK_NAME', path: 'samples[1].sample_id', message: 'Review this sample name.' }],
     });
     api.createRun.mockRejectedValueOnce(new ApiError(409, 'SNAPSHOT_STALE', 'The checked inputs expired.'));
     mount();
     await user.click(await screen.findByRole('button', { name: 'Review' }));
-    await user.click(button('Check inputs'));
+    await user.dblClick(button('Prepare run'));
     expect(await screen.findByText('Review this sample name.')).toBeVisible();
     expect(api.createRun).not.toHaveBeenCalled();
-    await user.click(button('Prepare run'));
+    await user.click(button('Continue preparation'));
     expect(await screen.findByText('The checked inputs expired.')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Prepare run' })).toBeNull();
-    expect(button('Check inputs')).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Continue preparation' })).toBeNull();
+    expect(screen.queryByText('Checked input details')).toBeNull();
+    expect(button('Prepare run')).toBeEnabled();
     expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
     expect(api.createRun).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledWith('one', { snapshot_id: 'id', snapshot_sha256: checked.snapshot_sha256, create_key: expect.any(String) });
+    await user.click(button('Prepare run'));
+    expect(await screen.findByRole('button', { name: 'Continue preparation' })).toBeEnabled();
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(2);
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    expect(runs.triggerPreflight).not.toHaveBeenCalled();
+  });
+
+  it('offers pairing after a 409 without freezing the draft or creating a run', async () => {
+    const user = userEvent.setup();
+    api.validateWorkflow.mockRejectedValueOnce(new ApiError(409, 'PAIRING_CONFIRMATION_REQUIRED', 'Confirm the pairs.'));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Prepare run'));
+    expect(await screen.findByText('Confirm the pairs.')).toBeVisible();
+    expect(button('Prepare run')).toBeDisabled();
+    expect(screen.getByText('Draft saved · revision 2')).toBeVisible();
+    await user.click(button('Edit inputs'));
+    expect(button('Scan files & confirm pairs')).toBeEnabled();
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
+  it('reuses a request after an uncertain creation and skips preflight for an already planned run', async () => {
+    const user = userEvent.setup();
+    api.validateWorkflow.mockResolvedValue(checked);
+    api.createRun.mockRejectedValueOnce(new ApiError(504, 'TIMEOUT', 'No reply.'))
+      .mockResolvedValueOnce({ run: { ...created.run, state: 'planned', revision: 3 } });
+    const router = mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Prepare run'));
+    expect(await screen.findByText('No reply.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Check Runs' })).toHaveAttribute('href', '/runs');
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    await user.click(button('Retry preparation'));
+    await screen.findByText('Run opened');
+    expect(router.state.location.pathname).toBe('/runs/first');
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledTimes(2);
+    expect(api.createRun.mock.calls[1]).toEqual(api.createRun.mock.calls[0]);
     expect(runs.triggerPreflight).not.toHaveBeenCalled();
   });
 
@@ -694,10 +786,9 @@ describe('workflow-driven draft', () => {
     const user = userEvent.setup();
     let resolveRun!: (response: unknown) => void;
     api.createRun.mockImplementation(() => new Promise((resolve) => { resolveRun = resolve; }));
-    api.validateWorkflow.mockResolvedValue({ valid: true, issues: [], snapshot_id: 'id', snapshot_sha256: 'c'.repeat(64) });
+    api.validateWorkflow.mockResolvedValue(checked);
     const router = mount();
     await user.click(await screen.findByRole('button', { name: 'Review' }));
-    await user.click(button('Check inputs'));
     await user.click(button('Prepare run'));
     expect(api.createRun).toHaveBeenCalledTimes(1);
     api.getIntakeDraft.mockResolvedValueOnce({ ...draft, workflow_id: 'two', pack_id: 'two', draft_id: 'd2' });

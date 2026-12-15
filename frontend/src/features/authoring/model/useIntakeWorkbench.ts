@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { usePreflight } from '../../evidence/usePreflight';
 import { createRun, getIntakeDraft, getWorkflowSchema, putIntakeDraft, validateWorkflow } from '../../../api/generated/workflows/workflows';
-import type { ConfirmDraftPackV1, IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, IntakePatchV1 as ApiIntakePatchV1, Issue, PairingProposal, PutIntakeDraftRequestV1, ValidationRequestV1, ValidationResponseV1 } from '../../../api/generated/models';
+import type { ConfirmDraftPackV1, IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, IntakePatchV1 as ApiIntakePatchV1, Issue, PairingProposal, PutIntakeDraftRequestV1, RunCreateRequestV1, ValidationRequestV1, ValidationResponseV1 } from '../../../api/generated/models';
 import { ApiError } from '../../../api/fetcher';
 import { buildDraftReview, type InvalidInput } from '../../../contracts/draft';
 import { isJsonObject } from '../../../contracts/jsonSafety';
@@ -20,6 +20,11 @@ export type SaveState = 'saved' | 'dirty' | 'saving' | 'invalid' | 'error' | 'un
 interface LoggedEdit {
   version: number;
   apply: (state: IntakeState) => IntakeState;
+}
+
+interface PendingRun {
+  step: 'confirm' | 'retry';
+  request: RunCreateRequestV1;
 }
 
 const incompatibleDraft = 'The draft and workflow schema do not match. Switch back to the original pack to edit this draft. Your saved inputs are unchanged.';
@@ -75,6 +80,7 @@ export function useIntakeWorkbench(workflowId: string) {
   const invalidInputsRef = useRef(invalidInputs);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [validation, setValidation] = useState<ValidationResponseV1 | null>(null);
+  const [pendingRun, setPendingRun] = useState<PendingRun | null>(null);
   const [validating, setValidating] = useState(false);
   const [creating, setCreating] = useState(false);
   const initialized = draft?.workflow_id === workflowId;
@@ -89,23 +95,28 @@ export function useIntakeWorkbench(workflowId: string) {
   const stateVersion = useRef(0);
   const editLogRef = useRef<LoggedEdit[]>([]);
   const inFlightPutRef = useRef<Promise<IntakeDraftWorkbenchV1> | null>(null);
-  const validateSeqRef = useRef(0);
+  const checkRequest = useRef<ValidationRequest | null>(null);
   const creatingRef = useRef(false);
   const active = useRef(false);
   useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
-      validateSeqRef.current += 1;
+      checkRequest.current = null;
     };
   }, []);
 
   const clearValidation = useCallback(() => {
-    validateSeqRef.current += 1;
+    checkRequest.current = null;
+    setPendingRun(null);
     setValidation(null);
     setIssues([]);
     setValidating(false);
   }, []);
+
+  const cancelCheck = useCallback(() => {
+    if (checkRequest.current) clearValidation();
+  }, [clearValidation]);
 
   const resetRevisionCheck = useCallback((next: 'paused' | null) => {
     // Stop queued callbacks synchronously, before React cleans up the debounce.
@@ -256,6 +267,7 @@ export function useIntakeWorkbench(workflowId: string) {
     const pause = () => {
       // A conflict already blocks writes, but its explicit reload may still be in flight.
       pauseCount.current += 1;
+      cancelCheck();
       if (saveStateRef.current !== 'conflict') resetRevisionCheck('paused');
     };
     // Observe pauses during the first load too. Wait for a draft to compare against.
@@ -278,7 +290,7 @@ export function useIntakeWorkbench(workflowId: string) {
       window.removeEventListener('online', resume);
       revisionRequest.current?.abort();
     };
-  }, [initialized, checkRevision, resetRevisionCheck]);
+  }, [initialized, checkRevision, resetRevisionCheck, cancelCheck]);
 
   const assertWritable = useCallback(() => {
     if (!active.current) throw new Error('The draft has been closed.');
@@ -300,7 +312,11 @@ export function useIntakeWorkbench(workflowId: string) {
     if (needsConfirmation && !confirming) {
       throw new Error('Confirm the current pack before editing this draft.');
     }
-    clearValidation();
+    // A rejected pairing leaves the saved draft intact. Keep its retry request
+    // until a new revision is acknowledged, but stop any check in progress.
+    const pairing = 'sample_rows' in body && body.commands?.length === 1 && body.commands[0].type === 'apply_pairing';
+    if (pairing) cancelCheck();
+    else clearValidation();
     setSaveStateSynced('saving');
     const requestPromise = putIntakeDraft(workflowId, body);
     inFlightPutRef.current = requestPromise;
@@ -314,6 +330,7 @@ export function useIntakeWorkbench(workflowId: string) {
             ('reference_profile_revision_id' in body && response.reference_profile_revision_id !== body.reference_profile_revision_id)))) {
         throw new ApiError(409, 'REVISION_CONFLICT', 'The server returned a different draft, pack or revision.');
       }
+      if (pairing) clearValidation();
       queryClient.setQueryData(['intake-draft', workflowId], response);
       if (confirming && schema) {
         installDraft(response, schema);
@@ -345,8 +362,7 @@ export function useIntakeWorkbench(workflowId: string) {
     } catch (error) {
       if (active.current) {
         if (error instanceof ApiError && error.status === 409) setSaveStateSynced('conflict');
-        else if (error instanceof ApiError && error.status === 422 && stateVersion.current === requestVersion &&
-            'sample_rows' in body && body.commands?.length === 1 && body.commands[0].type === 'apply_pairing') {
+        else if (error instanceof ApiError && error.status === 422 && stateVersion.current === requestVersion && pairing) {
           // Pairing starts from a saved draft. Only the proposal was rejected.
           setSaveStateSynced('saved');
         } else if ('sample_rows' in body && !body.commands?.length && !(error instanceof ApiError)) {
@@ -361,7 +377,7 @@ export function useIntakeWorkbench(workflowId: string) {
     } finally {
       if (inFlightPutRef.current === requestPromise) inFlightPutRef.current = null;
     }
-  }, [workflowId, queryClient, schema, installDraft, clearValidation, setSaveStateSynced, needsConfirmation, assertWritable]);
+  }, [workflowId, queryClient, schema, installDraft, cancelCheck, clearValidation, setSaveStateSynced, needsConfirmation, assertWritable]);
 
   const confirmPack = useCallback(() => {
     if (!needsConfirmation || !draft?.pack_lock_sha256 || saveStateRef.current !== 'saved') return;
@@ -421,65 +437,94 @@ export function useIntakeWorkbench(workflowId: string) {
     schema.limits.max_sample_cell_length,
   ) : null, [schema, state]);
 
-  const validate = useCallback(async (mode: ValidationRequest['mode']) => {
-    if (!active.current || revisionBlocked.current || !schema || !draftRef.current || !review?.ok || saveStateRef.current !== 'saved' ||
-        stateRef.current !== state || creatingRef.current) return;
-    setValidation(null);
-    setIssues([]);
-    const seq = ++validateSeqRef.current;
-    setValidating(true);
-    try {
-      const identity: ValidationRequest = {
-        ...review.payload,
-        mode,
-        draft_id: draftRef.current.draft_id,
-        base_revision: draftRef.current.revision,
-        contract_sha256: draftRef.current.contract_sha256,
-      };
-      const response = await validateWorkflow(workflowId, identity as ValidationRequestV1);
-      if (seq !== validateSeqRef.current) return;
-      // Only an explicit snapshot request is allowed to grant run creation.
-      setValidation(mode === 'shadow' ? { ...response, snapshot_id: null, snapshot_sha256: null } : response);
-      setIssues(response.issues);
-    } catch (error) {
-      if (seq !== validateSeqRef.current) return;
-      if (error instanceof ApiError && error.status === 409 && error.code !== 'PAIRING_CONFIRMATION_REQUIRED') {
-        setSaveStateSynced('conflict');
-      }
-      setIssues(requestIssues(error, 'Validation failed. Try again.'));
-    } finally {
-      if (seq === validateSeqRef.current) setValidating(false);
-    }
-  }, [workflowId, schema, state, review, setSaveStateSynced]);
+  const submitReview = useCallback(async (action: 'preview' | 'prepare') => {
+    const current = () => active.current && saveStateRef.current === 'saved' &&
+      draftRef.current === draft && stateRef.current === state;
+    if (!current() || revisionBlocked.current || !draft || needsConfirmation || !review?.ok || creatingRef.current) return;
+    if (action === 'prepare' && checkRequest.current) return;
+    if (action === 'preview' && pendingRun) return;
 
-  const create = useCallback(async () => {
-    if (!active.current || revisionBlocked.current || !validation?.valid || !validation.snapshot_id || !validation.snapshot_sha256 ||
-        saveStateRef.current !== 'saved' || creatingRef.current || validating || stateRef.current !== state) return;
-    const seq = validateSeqRef.current;
+    let request = pendingRun?.request;
+    if (!request) {
+      // A local edit invalidates this exact check before the autosave timer fires.
+      const check: ValidationRequest = {
+        ...review.payload,
+        mode: action === 'preview' ? 'shadow' : 'issue_snapshot',
+        draft_id: draft.draft_id,
+        base_revision: draft.revision,
+        contract_sha256: draft.contract_sha256,
+      };
+      checkRequest.current = check;
+      setValidation(null);
+      setIssues([]);
+      setValidating(true);
+      try {
+        const response = await validateWorkflow(workflowId, check as ValidationRequestV1);
+        if (checkRequest.current !== check || !current() || revisionBlocked.current) return;
+        setIssues(response.issues);
+        const valid = response.valid && !response.issues.some(issue =>
+          issue.severity === 'error' || issue.code === 'PAIRING_CONFIRMATION_REQUIRED');
+        if (action === 'preview' || !valid) {
+          setValidation({ ...response, valid, snapshot_id: null, snapshot_sha256: null });
+          return;
+        }
+        const { snapshot_id, snapshot_sha256 } = response;
+        if (!snapshot_id || !snapshot_sha256) {
+          setIssues(requestIssues(null, 'No input snapshot was returned. Try preparing the run again.'));
+          return;
+        }
+        setValidation(response);
+        request = { snapshot_id, snapshot_sha256, create_key: crypto.randomUUID() };
+        if (response.issues.length) {
+          setPendingRun({ step: 'confirm', request });
+          return;
+        }
+      } catch (error) {
+        if (checkRequest.current !== check) return;
+        if (error instanceof ApiError && error.status === 409 && error.code !== 'PAIRING_CONFIRMATION_REQUIRED') {
+          setSaveStateSynced('conflict');
+        }
+        setIssues(requestIssues(error, 'Validation failed. Try again.'));
+        return;
+      } finally {
+        if (checkRequest.current === check) {
+          checkRequest.current = null;
+          setValidating(false);
+        }
+      }
+    }
+
     creatingRef.current = true;
     setCreating(true);
     try {
-      const response = await createRun(workflowId, {
-        snapshot_id: validation.snapshot_id,
-        snapshot_sha256: validation.snapshot_sha256,
-        create_key: crypto.randomUUID(),
-      });
-      if (!active.current || seq !== validateSeqRef.current) return;
-      if (response.run.workflow_id !== workflowId) throw new Error('The returned run belongs to a different workflow.');
+      const response = await createRun(workflowId, request);
+      if (!current()) return;
+      if (!response.run.run_id || response.run.workflow_id !== workflowId) throw new Error('Unconfirmed run receipt.');
       if (response.run.state === 'created') {
         queryClient.setQueryData(['run', response.run.run_id], response);
         checkReadiness(response.run);
       }
       await navigate(`/runs/${encodeURIComponent(response.run.run_id)}?view=evidence`);
     } catch (error) {
-      if (!active.current || seq !== validateSeqRef.current) return;
-      setValidation(null);
-      setIssues(requestIssues(error, 'Unable to confirm run creation. Check Runs before retrying.'));
+      if (!current()) return;
+      // The server may have committed before a lost reply or a gateway failure.
+      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408) {
+        setPendingRun({ step: 'retry', request });
+      } else {
+        setPendingRun(null);
+        setValidation(null);
+        if (error.code === 'REVISION_CONFLICT' || error.code === 'CONTRACT_CONFLICT') setSaveStateSynced('conflict');
+      }
+      const feedback = requestIssues(error, 'Unable to confirm run creation.');
+      if (error instanceof ApiError && error.code === 'SCOPE_INSUFFICIENT') {
+        feedback[0].hint ??= 'Creating a run requires execution permission. You can still use Check only.';
+      }
+      setIssues(feedback);
     } finally {
       creatingRef.current = false;
       if (active.current) setCreating(false);
     }
-  }, [workflowId, state, validation, validating, queryClient, checkReadiness, navigate]);
+  }, [workflowId, draft, state, needsConfirmation, review, pendingRun, setSaveStateSynced, queryClient, checkReadiness, navigate]);
 
   const applyAgentPatch = useCallback(async (patch: IntakePatchV1) => {
     await awaitInFlightPut();
@@ -547,7 +592,8 @@ export function useIntakeWorkbench(workflowId: string) {
     loading: !initialized && !schemaError && !schemaQuery.isError && !draftQuery.isError,
     loadError: !initialized && (schemaQuery.isError || draftQuery.isError) ? 'Schema or server draft could not be loaded.' : schemaError,
     saveState, revisionCheck, checkRevision, invalidInputs, setInvalidInput, issues, validation, validating, creating, review,
-    update, updateMany, updateConfig, updateOptions, replaceState, saveNow, validate, create, applyAgentPatch, applyPairing,
+    update, updateMany, updateConfig, updateOptions, replaceState, saveNow, submitReview, cancelCheck, pendingStep: pendingRun?.step,
+    applyAgentPatch, applyPairing,
     confirmPack, loadServerDraft, exportLocalCopy,
   };
 }

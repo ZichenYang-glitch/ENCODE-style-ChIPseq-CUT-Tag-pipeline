@@ -180,11 +180,14 @@ test('@author loads 96 stable samples and sends explicit validation modes', asyn
   await page.getByText('Check without saving a copy').click();
   await page.getByRole('button', { name: 'Check only' }).click();
   await expect(page.getByText('Check passed · No copy saved')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Prepare run' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Check inputs' }).click();
-  await expect(page.getByRole('button', { name: 'Prepare run' })).toBeEnabled();
-  expect(state.validationModes).toEqual(['shadow', 'issue_snapshot']);
+  await expect(page.getByText('Checked input details')).toHaveCount(0);
+  expect(state.validationModes).toEqual(['shadow']);
   expect(state.createCount).toBe(0);
+  expect(state.startCount).toBe(0);
+  await page.getByRole('button', { name: 'Prepare run' }).click();
+  await expect(page).toHaveURL(/\/runs\/run-1\?view=evidence$/);
+  expect(state.validationModes).toEqual(['shadow', 'issue_snapshot']);
+  expect(state.createCount).toBe(1);
   expect(state.startCount).toBe(0);
 });
 
@@ -215,19 +218,11 @@ test('@author prepares once and waits for an explicit start at the checked revis
 
   await page.goto('/workflows/pack-1/new-run');
   await button('Review').click();
-  await expect(button('Check inputs')).toBeInViewport({ ratio: 1 });
-  await button('Check inputs').click();
-  await expect(button('Prepare run')).toBeEnabled();
-  await expect(page.getByText('Inputs checked', { exact: true })).toBeVisible();
-  await expect(page.getByText('Snapshot snapshot-1')).toBeHidden();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByText('Checked input details').press('Enter');
-  await expect(page.getByText('Snapshot snapshot-1')).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(button('Copy Snapshot SHA-256')).toBeFocused();
-  await expect(button('Copy Snapshot SHA-256')).toBeInViewport({ ratio: 1 });
-  await button('Copy Snapshot SHA-256').click({ trial: true });
   await expect(button('Prepare run')).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button('Prepare run')).toBeInViewport({ ratio: 1 });
+  await expect(button('Check inputs')).toHaveCount(0);
+  expect(state.validationModes).toEqual([]);
   expect(writes).toEqual([]);
   await button('Prepare run').click();
   await expect(page.getByLabel('Run status')).toContainText('Checking readiness');
@@ -254,7 +249,7 @@ test('@author prepares once and waits for an explicit start at the checked revis
   });
 });
 
-test('@author fixes a rejected input and rechecks edited records before preparing', async ({ page }) => {
+test('@author fixes a rejected input and invalidates a checked warning on edit', async ({ page }) => {
   const state = await mockControlPlane(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page.route('**/workflows/pack-1/validate', route => {
@@ -267,29 +262,67 @@ test('@author fixes a rejected input and rechecks edited records before preparin
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/workflows/pack-1/new-run');
   await button('Review').click();
-  await expect(button('Check inputs')).toBeInViewport({ ratio: 1 });
-  await button('Check inputs').click();
+  await expect(button('Prepare run')).toBeInViewport({ ratio: 1 });
+  await button('Prepare run').click();
   await expect(page.getByText('Input check failed')).toBeVisible();
   await expect(page.getByText('Choose another sample name.')).toBeVisible();
-  await expect(button('Prepare run')).toHaveCount(0);
+  await expect(button('Continue preparation')).toHaveCount(0);
+  expect(state.createCount).toBe(0);
   expect(state.validationModes).toEqual(['issue_snapshot']);
   await button('Focus samples[0].sample').click();
   const field = page.locator('[data-cell="row-0:sample"]');
   await expect(field).toBeFocused();
   await field.fill('Renamed');
   await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+  await page.route('**/workflows/pack-1/validate', route => {
+    state.validationModes.push(route.request().postDataJSON().mode);
+    return route.fulfill({ json: {
+      valid: true, snapshot_id: 'snapshot-1', snapshot_sha256: 'b'.repeat(64),
+      issues: [{ severity: 'warning', path: 'samples[0].sample', code: 'CHECK_NAME', message: 'Review this sample name.' }],
+    } });
+  }, { times: 1 });
   await button('Review').click();
-  await button('Check inputs').click();
-  await expect(button('Prepare run')).toBeInViewport({ ratio: 1 });
+  await button('Prepare run').click();
+  await expect(page.getByText('Review this sample name.')).toBeVisible();
+  await expect(page.getByText('Inputs checked', { exact: true })).toBeVisible();
+  await expect(page.getByText('Snapshot snapshot-1')).toBeHidden();
+  await page.getByText('Checked input details').press('Enter');
+  await expect(page.getByText('Snapshot snapshot-1')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(button('Copy Snapshot SHA-256')).toBeFocused();
+  await expect(button('Copy Snapshot SHA-256')).toBeInViewport({ ratio: 1 });
+  await button('Copy Snapshot SHA-256').click({ trial: true });
+  await expect(button('Continue preparation')).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Input check failed')).toHaveCount(0);
   await button('Edit inputs').click();
   await field.fill('Edited');
   await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
   await button('Review').click();
-  await expect(button('Prepare run')).toHaveCount(0);
-  await expect(button('Check inputs')).toBeEnabled();
+  await expect(button('Continue preparation')).toHaveCount(0);
+  await expect(page.getByText('Checked input details')).toHaveCount(0);
+  await expect(button('Prepare run')).toBeEnabled();
   expect(state.validationModes).toEqual(['issue_snapshot', 'issue_snapshot']);
   expect(state.createCount).toBe(0);
+  expect(state.startCount).toBe(0);
+});
+
+test('@author points to Runs after a reload without repeating a lost creation', async ({ page }) => {
+  const state = await mockControlPlane(page);
+  await page.route('**/workflows/pack-1/runs', route => {
+    state.createCount += 1;
+    return route.abort('connectionreset');
+  });
+  await page.goto('/workflows/pack-1/new-run');
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await page.getByRole('button', { name: 'Prepare run' }).click();
+  await expect(page.getByRole('button', { name: 'Retry preparation' })).toBeEnabled();
+  await page.reload();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry preparation' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Check Runs' }).click();
+  await expect(page).toHaveURL(/\/runs$/);
+  expect(state.validationModes).toEqual(['issue_snapshot']);
+  expect(state.createCount).toBe(1);
   expect(state.startCount).toBe(0);
 });
 
@@ -315,7 +348,7 @@ test('record count, conditional column errors and changed settings follow the in
   await page.getByRole('button', { name: 'Focus samples[1].fastq_2' }).first().click();
   await expect(page.locator('[data-cell="lane-2:fastq_2"]')).toBeFocused();
   await page.getByRole('button', { name: 'Review', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Check inputs' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Prepare run' })).toBeDisabled();
   expect(state.putCount).toBe(0);
 });
 
@@ -1039,5 +1072,5 @@ test('a draft conflict freezes snapshot submission until the server draft is rel
   await page.getByRole('spinbutton').first().fill('16');
   await expect(page.getByText(/409 REVISION\/CONTRACT CONFLICT/)).toBeVisible();
   await page.getByRole('button', { name: /Review/ }).click();
-  await expect(page.getByRole('button', { name: 'Check inputs' })).toBeDisabled({ timeout: 1500 });
+  await expect(page.getByRole('button', { name: 'Prepare run' })).toBeDisabled({ timeout: 1500 });
 });

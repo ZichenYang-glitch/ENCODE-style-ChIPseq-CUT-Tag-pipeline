@@ -128,6 +128,50 @@ describe('draft revision checks on recovery', () => {
     return result;
   }
 
+  it('ignores a double click and stops before creation if the revision needs checking', async () => {
+    let release!: (value: unknown) => void;
+    api.validateWorkflow.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const result = await openDraft();
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.submitReview('prepare');
+      void result.current.submitReview('prepare');
+      document.dispatchEvent(new Event('freeze'));
+    });
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(result.current.revisionCheck).toBe('paused');
+    await act(async () => {
+      release({ valid: true, issues: [], snapshot_id: 'old', snapshot_sha256: 'b'.repeat(64) });
+      await pending;
+    });
+    await act(async () => { document.dispatchEvent(new Event('resume')); });
+    expect(result.current.revisionCheck).toBeNull();
+    expect(result.current.validation).toBeNull();
+    expect(result.current.validating).toBe(false);
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps the same retry after a rejected pairing and drops it when the revision advances', async () => {
+    const result = await openDraft();
+    api.validateWorkflow.mockResolvedValue({ valid: true, issues: [], snapshot_id: 'snap', snapshot_sha256: 'c'.repeat(64) });
+    api.createRun.mockRejectedValue(new TypeError('Connection reset'));
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(422, 'INVALID_REQUEST', 'Rejected'))
+      .mockResolvedValueOnce({ ...baseDraft, revision: 3 });
+    const proposal = { draft_id: baseDraft.draft_id, base_revision: 2, contract_sha256: baseDraft.contract_sha256,
+      proposal_id: 'p1', proposal_digest: 'd'.repeat(64) };
+    await act(() => result.current.submitReview('prepare'));
+    await act(async () => { await expect(result.current.applyPairing(proposal)).rejects.toBeInstanceOf(ApiError); });
+    expect(result.current.pendingStep).toBe('retry');
+    await act(() => result.current.submitReview('prepare'));
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledTimes(2);
+    expect(api.createRun.mock.calls[1]).toEqual(api.createRun.mock.calls[0]);
+    await act(() => result.current.applyPairing({ ...proposal, proposal_id: 'p2' }));
+    expect(result.current.draft?.revision).toBe(3);
+    expect(result.current.pendingStep).toBeUndefined();
+    expect(result.current.validation).toBeNull();
+  });
+
   describe('reachable draft with an offline browser hint', () => {
     beforeEach(() => { vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false); });
 
@@ -261,7 +305,7 @@ describe('draft revision checks on recovery', () => {
   it.each(['hidden', 'visible'] as const)('checks an explicit reload delivered while %s before allowing writes', async delivery => {
     const { result, loaded, verify } = await reloadAcrossTabSwitch(delivery);
     const grant = result.current;
-    await grant.validate('issue_snapshot');
+    await grant.submitReview('prepare');
     await expect(grant.applyAgentPatch({
       schema_version: 'intake-patch-v1', proposal_id: 'p1', agent_id: 'local',
       draft_id: loaded.draft_id, contract_sha256: loaded.contract_sha256, base_revision: loaded.revision,
@@ -348,7 +392,7 @@ describe('draft revision checks on recovery', () => {
     });
     await resume();
     await expect(grant.applyAgentPatch(patch)).rejects.toThrow(/revision/);
-    await grant.validate('issue_snapshot');
+    await grant.submitReview('prepare');
     expect(api.validateWorkflow).not.toHaveBeenCalled();
     await resume();
     expect(api.getIntakeDraft.mock.calls[1][1].signal.aborted).toBe(true);
@@ -461,7 +505,7 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     await expect(result.current.applyAgentPatch(patch)).rejects.toBeInstanceOf(ApiError);
     await expect(result.current.applyPairing({ proposal_id: 'p1', proposal_digest: 'd1' })).rejects.toBeInstanceOf(ApiError);
     await act(async () => {
-      await result.current.validate('issue_snapshot');
+      await result.current.submitReview('prepare');
     });
     expect(api.validateWorkflow).not.toHaveBeenCalled();
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
@@ -533,7 +577,7 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     };
     act(() => result.current.updateConfig({ threads: 32 }));
     await expect(grant.applyAgentPatch(patch)).rejects.toThrow(/Save the current draft/);
-    await grant.validate('issue_snapshot');
+    await grant.submitReview('prepare');
     unmount();
     await expect(grant.applyAgentPatch(patch)).rejects.toThrow(/closed/);
     await expect(grant.saveNow()).rejects.toThrow(/closed/);
@@ -706,7 +750,7 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     });
     await act(async () => {
       await expect(save()).rejects.toThrow(/Correct/);
-      await result.current.validate('issue_snapshot');
+      await result.current.submitReview('prepare');
     });
     expect(api.validateWorkflow).not.toHaveBeenCalled();
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
@@ -754,7 +798,7 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     expect(result.current.saveState).toBe('saved');
   });
 
-  it('drops stale out-of-order validate() responses and invalidates in-flight validation on local edit', async () => {
+  it('drops a superseded preparation and cancels another on edit before autosave', async () => {
     api.getWorkflowSchema.mockResolvedValue(schemaResponse);
     api.getIntakeDraft.mockResolvedValue(baseDraft);
 
@@ -772,8 +816,8 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     let firstPromise!: Promise<void>;
     let secondPromise!: Promise<void>;
     act(() => {
-      firstPromise = result.current.validate('issue_snapshot');
-      secondPromise = result.current.validate('shadow');
+      firstPromise = result.current.submitReview('prepare');
+      secondPromise = result.current.submitReview('preview');
     });
 
     await act(async () => {
@@ -790,11 +834,12 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     });
     expect(result.current.validation?.snapshot_id).toBeNull();
     expect(result.current.issues.map((item) => item.code)).toEqual(['NEWER_ERR']);
+    expect(api.createRun).not.toHaveBeenCalled();
 
     // Local edit while a third validation is in-flight invalidates the in-flight response.
     let thirdPromise!: Promise<void>;
     act(() => {
-      thirdPromise = result.current.validate('issue_snapshot');
+      thirdPromise = result.current.submitReview('prepare');
     });
     act(() => {
       result.current.updateConfig({ threads: 16 });
@@ -805,6 +850,10 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     });
     expect(result.current.validation).toBeNull();
     expect(result.current.validating).toBe(false);
+    expect(result.current.state.config).toEqual({ threads: 16 });
+    expect(result.current.saveState).toBe('dirty');
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    expect(api.createRun).not.toHaveBeenCalled();
   });
 
   it('persists continuous sample typing and live Fill down across 96 rows and reads back the saved draft', async () => {
