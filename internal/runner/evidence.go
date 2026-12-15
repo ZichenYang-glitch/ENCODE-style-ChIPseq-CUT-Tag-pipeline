@@ -38,8 +38,12 @@ func (d *Local) success(i LaunchIntent) (Reconciliation, error) {
 	if err != nil || !r.Drained || r.Exit == nil || *r.Exit != 0 {
 		return r, ErrUnknown
 	}
-	if i.Engine == "snakemake" && d.FileOutputs && (i.Parent != "" || r.Status != "exited" || !r.InventoryComplete || len(r.Snakemake) == 0) {
-		return r, ErrUnknown
+	if i.Engine == "snakemake" && d.FileOutputs {
+		// Receipts predating the execution window cannot attest to freshness.
+		if i.Parent != "" || r.Status != "exited" || !r.InventoryComplete || len(r.Snakemake) == 0 ||
+			r.SnakemakeStartedAt.IsZero() || !r.SnakemakeStartedAt.Before(r.ObservedAt) {
+			return r, ErrUnknown
+		}
 	}
 	return r, nil
 }

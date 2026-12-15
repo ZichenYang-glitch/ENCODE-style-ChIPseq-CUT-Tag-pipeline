@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 )
@@ -32,11 +34,16 @@ func TestSnakemakeReceipt(t *testing.T) {
 	const file = base + "results/counts.tsv"
 	const key = "cmVzdWx0cy9jb3VudHMudHN2"
 	const meta = base + ".snakemake/metadata/" + key
-	const complete = `{"record_format_version":5,"rule":"count","job_hash":7,"incomplete":false}`
+	now := time.Now().Truncate(time.Second).Add(-time.Second)
+	started, drained := now.Add(-time.Minute), now.Add(time.Minute)
+	capture := func() map[string]snakeOutput { return d.snakeOutputs(i, started, drained) }
+	seconds := strconv.FormatInt(now.Unix(), 10)
+	complete := `{"record_format_version":5,"rule":"count","job_hash":7,"incomplete":false,"starttime":` + seconds + `,"endtime":` + seconds + `}`
 	putTrace(t, d.Work, file, "fresh")
+	traceOK(t, os.Chtimes(filepath.Join(work, file), now, now))
 	putTrace(t, d.Work, "runs/run/cache/launch/old/.snakemake/metadata/"+key, complete)
 	putTrace(t, d.Work, base+".snakemake/metadata/"+snakeKey("results/other.tsv"), complete)
-	if d.snakeOutputs(i) != nil {
+	if capture() != nil {
 		t.Fatal("another attempt or rule output supplied a missing record")
 	}
 	for _, invalid := range []string{
@@ -46,38 +53,61 @@ func TestSnakemakeReceipt(t *testing.T) {
 		strings.Replace(complete, `"job_hash":7,`, "", 1),
 		strings.Replace(complete, "count", "", 1),
 		strings.Replace(complete, "false", `true,"incomplete":false`, 1),
+		strings.Replace(complete, `,"starttime":`+seconds, "", 1),
+		strings.Replace(complete, `"endtime":`+seconds, `"endtime":null`, 1),
+		strings.Replace(complete, seconds, "1", 1),
+		strings.Replace(complete, seconds, seconds+"0", 1),
+		strings.Replace(complete, seconds, seconds+".5", 1),
+		strings.Replace(complete, `"endtime":`+seconds, `"endtime":`+seconds+".5", 1),
 	} {
 		putTrace(t, d.Work, meta, invalid)
-		if d.snakeOutputs(i) != nil {
+		if capture() != nil {
 			t.Fatal("accepted", invalid)
 		}
 	}
+	// Snakemake 9 can set starttime at completion, after the last write.
+	v6 := strings.Replace(complete, ":5,", ":6,", 1)
+	putTrace(t, d.Work, meta, strings.Replace(v6, seconds, seconds+".5", 1))
+	if capture() == nil {
+		t.Fatal("rejected format 6 completion time")
+	}
+	// Even if mtime matches and the metadata was written during this run,
+	// the output itself must have completed inside the window.
+	if d.snakeOutputs(i, now.Add(time.Millisecond), drained) != nil {
+		t.Fatal("accepted pre-launch output with preserved mtime")
+	}
+	alias := filepath.Join(work, base, "old")
+	traceOK(t, os.Link(filepath.Join(work, file), alias))
+	putTrace(t, d.Work, meta, complete)
+	if capture() != nil {
+		t.Fatal("accepted hard link")
+	}
+	traceOK(t, os.Remove(alias))
 	putTrace(t, d.Work, meta, complete)
 	code := 0
-	r := Reconciliation{Scope: i.CleanupScope, Drained: true, InventoryComplete: true, Snakemake: d.snakeOutputs(i),
+	r := Reconciliation{Scope: i.CleanupScope, Drained: true, InventoryComplete: true, Snakemake: capture(), ObservedAt: drained,
 		Observation: Observation{Status: "exited", Exit: &code}}
 	h := handle(i)
 	putTrace(t, d.DB, area(h)+"/permit", h)
+	putTrace(t, d.DB, area(h)+"/exit", r)
+	if _, err := d.OutputNames(i); err == nil {
+		t.Fatal("accepted an old receipt without a launch window")
+	}
+	r.SnakemakeStartedAt = started
 	putTrace(t, d.DB, area(h)+"/exit", r)
 	names, err := d.OutputNames(i)
 	traceOK(t, err)
 	if len(names) != 1 || names[0] != "counts.tsv" || r.Snakemake[names[0]].MetadataSHA != pack.Digest([]byte(complete)) {
 		t.Fatal("unbound record", names)
 	}
+	putTrace(t, d.Work, base+".snakemake/incomplete/"+key, "{}")
+	if capture() != nil {
+		t.Fatal("ignored native incomplete marker")
+	}
 	// A late replacement of the same length cannot pass the frozen receipt.
 	putTrace(t, d.Work, file, "stale")
 	if err := d.snapshot(file, base+"copy", new(pack.EvidenceSource), r.Snakemake["counts.tsv"].Stamp); err == nil {
 		t.Fatal("accepted post-drain replacement")
-	}
-	alias := filepath.Join(work, base, "old")
-	traceOK(t, os.Link(filepath.Join(work, file), alias))
-	if d.snakeOutputs(i) != nil {
-		t.Fatal("accepted hard link")
-	}
-	traceOK(t, os.Remove(alias))
-	putTrace(t, d.Work, base+".snakemake/incomplete/"+key, "{}")
-	if d.snakeOutputs(i) != nil {
-		t.Fatal("ignored native incomplete marker")
 	}
 	r.InventoryComplete = false
 	putTrace(t, d.DB, area(h)+"/exit", r)

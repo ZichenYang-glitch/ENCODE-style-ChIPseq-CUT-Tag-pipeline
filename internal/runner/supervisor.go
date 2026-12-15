@@ -164,6 +164,7 @@ func Supervise() int {
 			report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
 		}
 	}
+	started := time.Now().UTC()
 	if report.State == "" {
 		report, _ = proctree.Run(ctx, job.Config, job.Args, input, os.Stdout, os.Stderr)
 	}
@@ -174,7 +175,8 @@ func Supervise() int {
 		r.Status = "exited"
 		r.Exit = &report.ExitCode
 		if d.Work != nil && snake && report.ExitCode == 0 {
-			r.Snakemake = d.snakeOutputs(job.Intent)
+			r.SnakemakeStartedAt = started
+			r.Snakemake = d.snakeOutputs(job.Intent, started, r.ObservedAt)
 		}
 		if d.Work != nil && job.Intent.Engine == "nextflow" {
 			r.Session = d.nextflowSession(job.Intent)

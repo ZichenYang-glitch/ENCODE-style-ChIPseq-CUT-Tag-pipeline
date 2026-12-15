@@ -61,6 +61,7 @@ type Reconciliation struct {
 	ObservedAt                 time.Time
 	TraceSHA                   string                 `json:",omitempty"`
 	IndexSHA                   string                 `json:",omitempty"`
+	SnakemakeStartedAt         time.Time              `json:",omitzero"`
 	Snakemake                  map[string]snakeOutput `json:",omitempty"`
 	Containers                 []containerFact        `json:",omitempty"`
 }
