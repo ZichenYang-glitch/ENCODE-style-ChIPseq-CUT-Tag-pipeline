@@ -621,6 +621,9 @@ func (d *Local) CheckResume(i LaunchIntent, session string) error {
 	if !d.admissible(i) || !sessionID.MatchString(session) || d.checkPlan(i, false) != nil {
 		return fs.ErrInvalid
 	}
+	if _, view, e := d.readSeal(i); e != nil || view != nil && (d.selected == nil || d.checkSources() != nil) {
+		return fs.ErrInvalid
+	}
 	next := i
 	next.Parent, next.Number, next.Session = i.Attempt, i.Number+1, session
 	v, e := d.resumeParent(next, false)

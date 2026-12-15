@@ -88,6 +88,30 @@ func (r *Root) Write(name string, src io.Reader, replace bool) error {
 	return parent.Sync()
 }
 
+// StageReadOnly is for an exclusively created, unpublished work tree.
+// Return the identity of the actual writer FD, never a reopened pathname.
+// The caller seals the whole tree or abandons it on any error.
+func (r *Root) StageReadOnly(name string, src io.Reader) (fs.FileInfo, error) {
+	if r.role != Work {
+		return nil, fs.ErrPermission
+	}
+	parent, leaf, err := r.parent(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parent.Close() }()
+	f, err := openAt(int(parent.Fd()), leaf, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0400, beneath|unix.RESOLVE_NO_XDEV)
+	if err != nil {
+		return nil, err
+	}
+	_, err = io.Copy(f, src)
+	if err == nil {
+		err = f.Sync()
+	}
+	st, statErr := f.Stat()
+	return st, errors.Join(err, statErr, f.Close(), parent.Sync())
+}
+
 // WritePair stages both root files before installing them in order.
 // Each rename is atomic. Readers must validate the pair after a crash.
 func (r *Root) WritePair(first string, a []byte, last string, b []byte) error {

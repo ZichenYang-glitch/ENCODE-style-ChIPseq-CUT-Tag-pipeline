@@ -30,6 +30,7 @@ type invocation struct {
 	WorkingRoot string
 	Intent      LaunchIntent
 	PlanDir     string
+	ViewSHA     string `json:",omitempty"`
 	FileOutputs bool
 }
 type identity struct {
@@ -61,14 +62,28 @@ func (id identity) live() bool { got, e := process(id.PID); return e == nil && g
 
 // Keep the controller's original work tree writable for cleanup. Run the
 // local engine on a private mount tree, with no writable fallback.
-func (job invocation) protectPlan() error {
+func (job invocation) protectPlan(work *safefs.Root) error {
 	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
 		return err
 	}
 	if err := unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, ""); err != nil {
 		return err
 	}
-	for _, rel := range []string{"cache/config", job.PlanDir} {
+	paths := []string{"cache/config", job.PlanDir}
+	if job.ViewSHA != "" {
+		if work == nil || job.Intent.Engine != "nextflow" {
+			return ErrUnknown
+		}
+		dir := filepath.Dir(job.PlanDir)
+		sum, mounts, err := measureView(work, "runs/"+job.Intent.Run+"/"+dir, nil, job.Intent.Parent != "")
+		if err != nil || sum != job.ViewSHA {
+			return ErrUnknown
+		}
+		for _, name := range mounts {
+			paths = append(paths, dir+"/"+name)
+		}
+	}
+	for _, rel := range paths {
 		dir := filepath.Join(job.WorkingRoot, rel)
 		if err := unix.Mount(dir, dir, "", unix.MS_BIND, ""); err != nil {
 			return err
@@ -158,7 +173,7 @@ func Supervise() int {
 	}
 	if report.State == "" && job.PlanDir != "" {
 		runtime.LockOSThread()
-		if err := job.protectPlan(); err != nil {
+		if err := job.protectPlan(d.Work); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "protect plan:", err)
 			// No workload exists. Persist a terminal failure for recovery.
 			report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}

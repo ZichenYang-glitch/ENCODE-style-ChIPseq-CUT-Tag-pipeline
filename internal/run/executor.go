@@ -195,7 +195,8 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 		}
 		return Intent{}, ErrConflict
 	}
-	if !x.matches(plan, snap) {
+	selected, ok := x.matchPlan(plan, snap, false)
+	if !ok {
 		return Intent{}, ErrStale
 	}
 	if parent != "" && !x.Local.Capabilities().Resume {
@@ -210,7 +211,7 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 		if x.Local.CheckLaunch(id, plan.TraceSHA) != nil {
 			return Intent{}, ErrStale
 		}
-		if parent != "" && (prior.Intent.Attempt != parent || prior.Intent.Envelope != envelope || prior.Phase == "succeeded" || !prior.Drained || x.Local.CheckResume(prior.Intent, prior.ResumeSession) != nil) {
+		if parent != "" && (prior.Intent.Attempt != parent || prior.Intent.Envelope != envelope || prior.Phase == "succeeded" || !prior.Drained || x.Local.WithFiles(selected).CheckResume(prior.Intent, prior.ResumeSession) != nil) {
 			return Intent{}, ErrConflict
 		}
 	}
@@ -249,11 +250,18 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 	switch st.Attempt.Phase {
 	case "reserved":
 		plan, e := x.boundPlan(i)
-		if e == nil && x.Workflow.Controlled() && !x.matches(plan, Snapshot{Digest: plan.Digest, Payload: plan.Bound}) {
-			e = ErrStale
+		local, svc := x.Local, x.Service
+		if e == nil && x.Workflow.Controlled() {
+			selected, ok := x.matchPlan(plan, Snapshot{Digest: plan.Digest, Payload: plan.Bound}, true)
+			if !ok {
+				e = ErrStale
+			} else if selected != nil {
+				local = local.WithFiles(selected)
+				svc.Driver = local
+			}
 		}
 		if e == nil {
-			e = x.Local.Materialize(i, plan.Inputs)
+			e = local.Materialize(i, plan.Inputs)
 		}
 		if e != nil {
 			return errors.Join(e, x.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {
@@ -270,7 +278,7 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 		if e = x.Service.ClaimAttempt(ctx, i, "controller", time.Now().Add(30*time.Second)); e != nil {
 			return e
 		}
-		return x.Service.Launch(ctx, i, "controller")
+		return svc.Launch(ctx, i, "controller")
 	case "verifying":
 		plan, e := x.boundPlan(i)
 		if e != nil {
@@ -372,8 +380,10 @@ func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]Snap
 				continue
 			}
 			plan, readErr := target.plan(id)
-			if readErr == nil && snap.Workflow == target.Workflow.ID() && target.matches(plan, snap) {
-				phase = "planned"
+			if readErr == nil && snap.Workflow == target.Workflow.ID() {
+				if _, ok := target.matchPlan(plan, snap, false); ok {
+					phase = "planned"
+				}
 			}
 		}
 		err = x.Store.Edit(ctx, id, nil, func(tx Tx, r State) error {

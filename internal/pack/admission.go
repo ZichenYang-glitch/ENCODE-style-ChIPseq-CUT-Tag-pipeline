@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
@@ -159,6 +160,14 @@ type Confirmation struct {
 	Slots      map[string]any
 	References json.RawMessage
 	Digest     string
+	Files      []LaunchFile `json:"-"`
+}
+
+// LaunchFile borrows the site's open root. Only the controller consumes it.
+type LaunchFile struct {
+	AdmittedFile
+	Stamp string
+	Slot  ReferenceSlot // preserve directory and prefix boundaries across roots
 }
 
 // Derived parameters are evidence, never an alternative registry input.
@@ -169,7 +178,17 @@ type confirmedReference struct {
 
 // Admit resolves subject-scoped handles before applying any native
 // filename constraints. No resolved path is copied back to the draft.
-func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (c Confirmation, err error) {
+func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (Confirmation, error) {
+	return a.admit(s, wire, bindings, false)
+}
+
+// ReopenReserved is only for an already admitted and reserved snapshot.
+// The runner checks the pinned digest while streaming into the work cache.
+func (a *AST) ReopenReserved(s InputSources, wire any, bindings map[string]ScanBinding) (Confirmation, error) {
+	return a.admit(s, wire, bindings, true)
+}
+
+func (a *AST) admit(s InputSources, wire any, bindings map[string]ScanBinding, reserved bool) (c Confirmation, err error) {
 	inputs := asObject(wire)
 	if a.Controlled() {
 		// Resolve on a copy with the numbers that survive snapshot storage.
@@ -202,11 +221,16 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 			}
 			root = b.Root
 			f := AdmittedFile{s.Scanner.Roots[root], root, b.Path, b.SHA, b.Size}
-			key, stamp, e := verifyFile(f, Checksum{Status: "unavailable"}, false, "")
+			var pinned string
+			if reserved {
+				pinned = b.Stamp + ":" + b.SHA
+			}
+			key, stamp, e := verifyFile(f, Checksum{Status: "unavailable"}, false, pinned)
 			if e != nil || stamp != b.Stamp || files[key] {
 				return c, errors.New("changed or aliased read binding")
 			}
 			files[key] = true
+			c.Files = append(c.Files, LaunchFile{AdmittedFile: f, Stamp: stamp})
 			row[col] = b.Path
 		}
 		if a.decl.Reference != nil {
@@ -250,8 +274,11 @@ func (a *AST) Admit(s InputSources, wire any, bindings map[string]ScanBinding) (
 			return c, e
 		}
 		byVersion[ref.Version] = slots
-		for _, member := range members {
+		for n, member := range members {
 			stamps = append(stamps, member.value)
+			m := ref.Members[n]
+			f := AdmittedFile{Root: s.root, Path: m.Path, SHA256: m.SHA, Size: m.Size}
+			c.Files = append(c.Files, LaunchFile{AdmittedFile: f, Stamp: strings.TrimSuffix(member.value, ":"+m.SHA), Slot: ref.Slots[m.Slot]})
 		}
 	}
 	// Keep row order (including lanes) rather than registry or map order.

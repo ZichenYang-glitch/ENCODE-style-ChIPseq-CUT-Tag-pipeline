@@ -29,70 +29,85 @@ type snapshotInputs struct {
 
 // Resolve exclusively from the immutable snapshot, never the user's
 // current draft. A changed registry or a legacy unbound record fails closed.
-func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *hook.Call) error {
+func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *hook.Call, reserved bool) (*runner.Selection, error) {
 	inputs, e := pack.JSON(env.Inputs)
 	if e != nil {
-		return ErrStale
+		return nil, ErrStale
 	}
 	if !a.Controlled() {
 		if env.Version != 1 || env.Admission != "" || len(env.Bindings) > 0 || string(env.References) != "[]" {
-			return ErrStale
+			return nil, ErrStale
 		}
 		call.Inputs = inputs
-		return a.ValidateInputs(inputs)
+		return nil, a.ValidateInputs(inputs)
 	}
 	if env.Version != 2 || env.Admission == "" {
-		return ErrStale
+		return nil, ErrStale
 	}
-	c, e := a.Admit(sources, inputs, env.Bindings)
+	admit := a.Admit
+	if reserved && a.Driver() == "nextflow" {
+		admit = a.ReopenReserved
+	}
+	c, e := admit(sources, inputs, env.Bindings)
 	if e != nil || c.Digest != env.Admission || !bytes.Equal(c.References, env.References) {
-		return ErrStale
+		return nil, ErrStale
 	}
 	if c.Slots == nil || a.CheckPlanLayout(call.PlanFiles, call.Engine) != nil {
-		return ErrConflict
+		return nil, ErrConflict
 	}
 	call.Inputs, call.Reference = c.Inputs, c.Slots
-	return nil
+	if a.Driver() == "nextflow" {
+		files, err := runner.SelectFiles(c.Files)
+		if err != nil {
+			return nil, ErrConflict
+		}
+		return files, nil
+	}
+	return nil, nil
 }
 
 // Recheck the persisted plan under the same site permissions as preflight.
 // Never sign a new file into the Attempt just because the snapshot still matches.
-func (x *Executor) matches(p Plan, snap Snapshot) bool {
+func (x *Executor) matchPlan(p Plan, snap Snapshot, reserved bool) (*runner.Selection, bool) {
 	a, call, sources := x.Workflow, x.planCall(), x.Sources
 	var env snapshotInputs
 	if snap.Digest != p.Digest || pack.Digest(snap.Payload) != snap.Digest || json.Unmarshal(snap.Payload, &env) != nil || env.PackLock != "" && env.PackLock != p.PackLock || !bytes.Equal(p.References, env.References) {
-		return false
+		return nil, false
 	}
-	if !slices.Equal(p.Argv, call.Argv) || a.Controlled() && !bytes.Equal(p.Bound, snap.Payload) || !a.Controlled() && p.Bound != nil || env.replay(a, sources, &call) != nil {
-		return false
+	if !slices.Equal(p.Argv, call.Argv) || a.Controlled() && !bytes.Equal(p.Bound, snap.Payload) || !a.Controlled() && p.Bound != nil {
+		return nil, false
+	}
+	selected, err := env.replay(a, sources, &call, reserved)
+	if err != nil {
+		return nil, false
 	}
 	files := make(map[string][]byte, len(p.Inputs))
 	for name, b := range p.Inputs {
 		if strings.Contains(name, "/") {
-			return false
+			return nil, false
 		}
 		files["plan/"+name] = b
 	}
 	if a.CheckPlanFiles(call.PlanFiles, call.Inputs, call.Reference, call.Engine, files) != nil || !slices.Equal(a.Anchors(), p.Anchors) {
-		return false
+		return nil, false
 	}
 	var saved struct{ Selection struct{ Members any } }
 	if json.Unmarshal(p.Samples, &saved) != nil {
-		return false
+		return nil, false
 	}
 	doc, err := a.PlanDocument(call.Inputs, env.References, saved.Selection.Members)
 	if err != nil || !bytes.Equal(doc, p.Samples) {
-		return false
+		return nil, false
 	}
 	frozen, err := bundle.Plan(a.ResultContract(), doc)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	if a.Driver() != "nextflow" {
-		return p.TraceSHA == ""
+		return nil, p.TraceSHA == ""
 	}
 	want, err := x.tracePlan(frozen)
-	return err == nil && pack.Digest(want) == p.TraceSHA
+	return selected, err == nil && pack.Digest(want) == p.TraceSHA
 }
 
 // PlanSnapshot binds the hook input to the consumed revision. The caller
@@ -128,7 +143,7 @@ func (s Service) plan(ctx context.Context, snap Snapshot, p Principal, id string
 		defer cancel()
 		return out, errors.Join(e, s.Preflight(cleanup, p, id, rev+1, "failed"))
 	}
-	if e := envelope.replay(ast, sources, &call); e != nil {
+	if _, e := envelope.replay(ast, sources, &call, false); e != nil {
 		return fail(e)
 	}
 	if ast.Controlled() {

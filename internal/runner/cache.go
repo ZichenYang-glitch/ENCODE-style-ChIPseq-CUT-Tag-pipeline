@@ -68,17 +68,21 @@ type fileStamp struct {
 	SHA            string
 	Identity       string `json:",omitempty"`
 }
+type viewSeal struct {
+	Sources, Tree string
+}
 type cacheSeal struct {
 	Version                                                                              int
 	Run, Envelope, Site, Engine, EngineVersion, Program, Entry, Image, ImageSHA, Runtime string
 	Files                                                                                map[string]fileStamp
-	Directory                                                                            string `json:",omitempty"`
-	TraceSHA                                                                             string `json:",omitempty"`
+	Directory                                                                            string    `json:",omitempty"`
+	TraceSHA                                                                             string    `json:",omitempty"`
+	View                                                                                 *viewSeal `json:",omitempty"`
 }
 
 func (d *Local) measure(i LaunchIntent, rel string) (cacheSeal, error) {
 	s := d.Site
-	result := cacheSeal{1, i.Run, i.Envelope, i.Profile, i.Engine, i.Version, s.Program, s.Entry, s.Image, s.ImageSHA, s.Runtime, map[string]fileStamp{}, "", ""}
+	result := cacheSeal{1, i.Run, i.Envelope, i.Profile, i.Engine, i.Version, s.Program, s.Entry, s.Image, s.ImageSHA, s.Runtime, map[string]fileStamp{}, "", "", nil}
 	if i.Engine == "nextflow" {
 		b, e := pack.Read(d.DB, "locks/"+i.Run+"/trace-plan.json", 16<<20)
 		if e != nil {
@@ -134,8 +138,9 @@ func (d *Local) measure(i LaunchIntent, rel string) (cacheSeal, error) {
 	}
 	return result, nil
 }
-func (d *Local) sealInputs(i LaunchIntent, files map[string][]byte) error {
+func (d *Local) sealInputs(i LaunchIntent, files map[string][]byte, view *viewSeal, initial bool) error {
 	result, e := d.measure(i, "cache/config")
+	result.View = view
 	if e != nil {
 		return e
 	}
@@ -155,7 +160,7 @@ func (d *Local) sealInputs(i LaunchIntent, files map[string][]byte) error {
 	if e = d.DB.EnsureDir(control); e != nil {
 		return e
 	}
-	if i.Parent == "" {
+	if initial {
 		e = d.DB.Write(control+"/cache.json", bytes.NewReader(data), false)
 		if e == nil {
 			return nil
@@ -164,28 +169,41 @@ func (d *Local) sealInputs(i LaunchIntent, files map[string][]byte) error {
 			return e
 		}
 	}
-	return d.matchSeal(i, data)
-}
-func (d *Local) matchSeal(i LaunchIntent, data []byte) error {
-	raw, e := pack.Read(d.DB, "locks/"+i.Run+"/cache.json", 4<<20)
-	if e != nil {
-		return e
-	}
-	if !bytes.Equal(raw, data) {
+	raw, _, e := d.readSeal(i)
+	if e != nil || !bytes.Equal(raw, data) {
 		return errors.New("cache provenance changed")
 	}
 	return nil
+}
+func (d *Local) readSeal(i LaunchIntent) ([]byte, *viewSeal, error) {
+	raw, err := pack.Read(d.DB, "locks/"+i.Run+"/cache.json", 4<<20)
+	if err != nil {
+		return nil, nil, err
+	}
+	var seal cacheSeal
+	if json.Unmarshal(raw, &seal) != nil || seal.Envelope != i.Envelope || seal.View != nil && i.Engine != "nextflow" {
+		return nil, nil, fs.ErrInvalid
+	}
+	if d.selected != nil && (seal.View == nil || seal.View.Sources != d.selected.digest) {
+		return nil, nil, fs.ErrInvalid
+	}
+	return raw, seal.View, nil
 }
 func (d *Local) checkInputs(i LaunchIntent) (cacheSeal, error) {
 	result, e := d.measure(i, "cache/config")
 	if e != nil {
 		return result, e
 	}
-	data, e := json.Marshal(result)
+	raw, view, e := d.readSeal(i)
 	if e != nil {
 		return result, e
 	}
-	return result, d.matchSeal(i, data)
+	result.View = view
+	data, e := json.Marshal(result)
+	if e != nil || !bytes.Equal(data, raw) {
+		return result, errors.New("cache provenance changed")
+	}
+	return result, nil
 }
 
 // The launch view contains the exact sealed inputs except the private
@@ -202,6 +220,13 @@ func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
 	delete(cache.Files, "envelope")
 	if i.Engine == "nextflow" {
 		delete(cache.Files, "nextflow.config")
+		if cache.View != nil {
+			sum, _, err := measureView(d.Work, "runs/"+i.Run+"/"+d.launchDir(i), nil, !initial)
+			if err != nil || sum != cache.View.Tree {
+				return errors.New("launch inputs changed")
+			}
+			view.View = cache.View
+		}
 	}
 	if len(view.Files) != len(cache.Files) {
 		return errors.New("launch plan inventory changed")

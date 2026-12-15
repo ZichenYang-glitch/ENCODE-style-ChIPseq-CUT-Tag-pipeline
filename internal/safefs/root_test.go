@@ -79,6 +79,14 @@ func TestBoundRoot(t *testing.T) {
 	if err = ref.Remove("file", false); err == nil {
 		t.Fatal("writable reference")
 	}
+	if _, err = ref.StageReadOnly("item", strings.NewReader("data")); !errors.Is(err, fs.ErrPermission) {
+		t.Fatal("staged on a reference root", err)
+	}
+	for _, name := range []string{"file", "link/item", "../item"} {
+		if _, err = r.StageReadOnly(name, strings.NewReader("data")); err == nil {
+			t.Fatal("accepted unsafe or occupied staging path", name)
+		}
+	}
 	if err = pairCheck(t, dir, dir); err == nil {
 		t.Fatal("aliased roots")
 	}

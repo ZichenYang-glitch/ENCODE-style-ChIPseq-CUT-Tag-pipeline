@@ -64,8 +64,8 @@ func (s Site) ApptainerReady() bool {
 	return false
 }
 
-// Materialize installs admitted input bytes exactly once. Resume reopens every
-// input and validates its bytes without touching file mtimes.
+// Materialize installs admitted bytes once. Reopening a sealed reservation
+// must not even create a temporary file in the sealed configuration directory.
 func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	if !d.admissible(i) || d.CheckMaterialize == nil {
 		return fs.ErrPermission
@@ -88,11 +88,28 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 		}
 	}
 	base := "runs/" + i.Run + "/cache"
-	if i.Parent == "" {
+	initial := i.Parent == ""
+	if d.selected != nil && (i.Engine != "nextflow" || d.FileOutputs) {
+		return fs.ErrInvalid
+	}
+	if i.Engine == "nextflow" {
+		if _, view, err := d.readSeal(i); err == nil {
+			if (view != nil) != (d.selected != nil) {
+				return fs.ErrInvalid
+			}
+			initial = false
+		} else if !initial || !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	if initial {
 		if err := d.createCache(i, base); err != nil {
 			return err
 		}
 		for _, p := range []string{"config", "launch", "work/tmp", "out", "home", "nxf-home", "tmp", "nfmeta"} {
+			if p == "launch" && d.selected != nil {
+				continue // exclusive creation with the selected inputs
+			}
 			if err := d.Work.EnsureDir(base + "/" + p); err != nil {
 				return err
 			}
@@ -115,7 +132,7 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	files["envelope"] = []byte(i.Envelope)
 	for key, b := range files {
 		name := base + "/config/" + key
-		if i.Parent == "" {
+		if initial {
 			err := d.Work.Write(name, bytes.NewReader(b), false)
 			if err == nil {
 				continue
@@ -129,12 +146,19 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 			return errors.New("execution cache drift")
 		}
 	}
-	return d.sealInputs(i, files)
+	view, err := d.materializeView(base+"/launch", initial)
+	if err != nil {
+		return err
+	}
+	return d.sealInputs(i, files, view, initial)
 }
 func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	inputs, err := d.checkInputs(i)
 	if err != nil {
 		return nil, "", err
+	}
+	if (inputs.View != nil) != (d.selected != nil) {
+		return nil, "", fs.ErrInvalid
 	}
 	base := "runs/" + i.Run
 	envBytes, err := pack.Read(d.Work, base+"/cache/config/envelope", 64)

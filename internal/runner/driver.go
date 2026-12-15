@@ -92,6 +92,7 @@ type Site struct {
 	Config                                                      proctree.Config
 }
 type Local struct {
+	selected         *Selection // only on an invocation-local copy
 	Source           pack.GitSource
 	DB, Work         *safefs.Root
 	Site             Site
@@ -209,6 +210,13 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 		cfg.AllowSubreaper = false
 	}
 	job := invocation{Source: d.Source, Entry: d.Site.Entry, Handle: h, Config: cfg, Runtime: d.Site.Runtime, Args: argv, WorkingRoot: cwd, Intent: i, FileOutputs: d.FileOutputs}
+	if d.selected != nil {
+		_, view, err := d.readSeal(i)
+		if err != nil || !SHA.MatchString(view.Tree) || d.checkSources() != nil {
+			return Handle{}, fs.ErrInvalid
+		}
+		job.ViewSHA = view.Tree
+	}
 	cmd := exec.Command(exe, "__engine")
 	if i.Engine == "nextflow" && d.Site.Runtime == "docker" {
 		job.Runtime = "nextflow-docker"
