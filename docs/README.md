@@ -8,6 +8,7 @@ The Python release on `refactor/public-core` is frozen at `560565346103b3e5702e5
 - [Go 控制面的存储与运行生命周期 v1](architecture/go-core-storage-lifecycle-v1-spec.md)
 - [Workflow Pack、科学交接与 Hook v1](architecture/workflow-pack-and-hook-v1-spec.md)
 - [用 CLI 跑通首个零 Hook 的 standard Pack](development/first-standard-pack.md)
+- [在 Results 展示样本 QC](development/first-standard-pack.md#在-results-展示样本-qc)
 - [前端工程与开放多 Agent 插件 v1 规范](architecture/frontend-and-agent-plugin-v1-spec.md)
 - [HelixWeave Product Roadmap](development/workflow-platform-agent-roadmap.md)
 - [HelixWeave 前端视觉方向与核心交互蓝图](development/frontend-visual-direction.md)

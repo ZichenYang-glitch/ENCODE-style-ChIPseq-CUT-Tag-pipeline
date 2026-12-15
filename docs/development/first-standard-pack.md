@@ -79,3 +79,56 @@ sed 's/"value": "17"/"value": "99"/' first-count/fixtures/conformance.json > wro
 `qc result differs from golden`。若先报 `pack.lock.json differs` 或
 `workbench.schema.json differs`，此时尚未核对总数。确认源文件后在临时目录重跑
 `./helixweave pack compile first-count --write`，再做一致性检查。
+
+## 在 Results 展示样本 QC
+
+已有合规的逐样本汇总表和计数证据时，只需**添加一份展示声明并重建工作台**，无需重跑流程。
+上面的 `first-count` 只有运行总数。这里改用 [Hi-TrAC 合成样例](../../packs/hitrac-preprocess/README.md)。
+本节对应源码 `e4d3785b`，未含 IRENE-273 的小数解析修复。试用包 `7c96273b` 尚无此展示，
+Hi-TrAC 仅供只读查看，不能运行真实分析。
+
+**先核对来源。** 所选结果代的文件清单中，`source_role` 须唯一指向一份运行级原表，
+并与该表的 `artifact_id` 相同。`format_profile` 取自 `pack.lock.json` 锁定的
+[`dictionary.json`](../../packs/hitrac-preprocess/dictionary.json)。当前仅支持公开、
+`identity` 编码的 TSV，首列表头为空（`blank_sample_index: true`），每行首列为执行标识。
+
+该来源至少要有一项 `record_count_role` 绑定。按产物 ID `<record_count_role>.<执行标识>`
+查到的 `scope.id` 应是原样本名。每个样本都要有来自该表、单位与词典一致的 `measured` 记录。
+
+**写声明。** 构建时，`packs/<目录名>/` 下须有该 Pack 的锁文件和词典。
+将 `workbench.qc.json` 放在同一目录。只读 Pack 可改用 `frontend/pack-views/<目录名>.json`。
+两处都有声明时，工作台优先用 Pack 内文件。
+下例精简自 [Hi-TrAC 完整声明](../../frontend/pack-views/hitrac-preprocess.json)。
+
+```json
+{
+  "source_role": "hitrac_summary",
+  "format_profile": "native-summary",
+  "summary": [
+    {"label": "Raw pairs", "column": "total raw sequences"},
+    {"label": "All PETs", "column": "total mapped PETs"}
+  ],
+  "groups": [{"title": "All PETs", "columns": [
+    "total mapped PETs", "total mapped PETs redundancy"
+  ]}]
+}
+```
+
+换 Pack 时替换来源和格式，按显示顺序填写概览 `summary` 与展开分组 `groups`。
+`column` 和 `columns` 填词典列名，如 `total mapped PETs`，不用拼入表头里的 `(mapq>=17)`。
+工作台从词典读取单位、表头参数规则和计数绑定。
+即使只展示部分列，也要满足该来源的**全部**计数绑定。上例未选 No-background PETs，
+但缺少 `no_bg_pets` 记录仍会导致预览失败。
+
+**重建并查看。** 添加、更改或移除声明后，在 `frontend` 执行 `npm run build`，将 `frontend/dist/`
+的产物复制到 `cmd/helixweave/dist/`，再按[构建示例](g1-exit-verification.md#复验入口)编译并使用新的 Go 可执行文件。
+声明不支持热加载，重启旧程序无效。在 **Results → Quality checks** 查看所选代的 **Sample summary**。
+
+- **区分计数和原值。** Hi-TrAC 完整声明默认显示 5 列，展开为 3 组共 15 项。概览中只有 All PETs 和
+  No-background PETs 分别取自 `qc-metrics` 中已核对的 `all_pets` 和 `no_bg_pets`。
+  Raw pairs 等其余 13 项仅展示报告原值，未经独立核验。展开后所有单元格均保留原表写法，空值显示 `Missing`。
+  展示不改变交接状态。
+- **没有匹配的声明。** 工作台按所选代 `result-contract.json` 的 SHA-256 查找声明。
+  没有声明或匹配不唯一时，仍显示原有 QC 和文件列表。
+- **无法预览。** 样本归属核对失败或原表超过 16 MiB 时，仍可用 **Download original** 下载本代已授权且可用的原件。
+  来源缺失、匹配不唯一或原件不可用时，报告区不显示该按钮。
