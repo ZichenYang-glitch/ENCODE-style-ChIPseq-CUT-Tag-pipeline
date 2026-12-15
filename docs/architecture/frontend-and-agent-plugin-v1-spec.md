@@ -409,7 +409,7 @@ G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只
 | `get_run_evidence` | read-only | Run detail + task-evidence；保留 execution/attribution，不猜样本。 |
 | `read_task_log_excerpt` | read-only | artifact/log 引用 Range；≤32 KiB，剥离私有绝对路径、环境值和敏感键。 |
 | `inspect_bundle_handoff` | read-only | generations + handoff + qc-metrics；固定 generation，canonical 文本按字符串返回。 |
-| `propose_intake_draft` | **draft** | `PUT .../intake-draft`；必填 expected_revision/contract_sha256，失配 409，绝不启动运行。 |
+| `propose_intake_draft` | **draft** | `PUT .../intake-draft`。提案须沿用原草稿的 `draft_id` 和 `contract_sha256`，将 `base_revision` 设为原草稿的 `revision`。任一失配返回 409。此工具仅预览（`requires_human_approval=true`），用户在工作台确认后才保存草稿，不启动运行。 |
 | `submit_validated_run` | **execute** | 仅 execute 模式注册；要求服务端已签发的 snapshot_id+sha256，支持 MCP elicitation 时先人工确认。 |
 | `cancel_run` | **execute** | `POST /runs/{id}/cancel`；发布中诚实返回 `409 PUBLISH_IN_PROGRESS`。 |
 

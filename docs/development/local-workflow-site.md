@@ -189,7 +189,9 @@ a new proposal against the current revision.
   In the workbench open **Compatible references** in the Pack details.
   MCP clients can pass the returned `listCompatibleReferenceProfiles.next_cursor`
   as `cursor` to `get_pack_contract` for the same workflow. Long labels can make
-  pages shorter. Follow `next_cursor` until it is absent.
+  pages shorter. The last page returns `complete=true` and `next_cursor=null`.
+  If the lookup fails or a page with `complete=false` has a missing, invalid
+  or repeated cursor, stop and ask about unresolved rows. Never guess a revision.
 - Every configured Pack must load, including `RecoveryOnly` entries. Check
   directories, entrypoints, lock digests and reference compatibility. Duplicate
   locks, conflicting active IDs and unknown or repeated revisions block startup.
