@@ -234,6 +234,9 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 	if err != nil {
 		return Handle{}, err
 	}
+	if len(spec) > maxInvocation {
+		return Handle{}, fs.ErrInvalid
+	}
 	cmd.Stdin = bytes.NewReader(spec)
 	cmd.Stdout = out
 	cmd.Stderr = log

@@ -45,8 +45,9 @@ func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *h
 	if env.Version != 2 || env.Admission == "" {
 		return nil, ErrStale
 	}
+	stageFiles := a.Driver() == "nextflow" || a.Driver() == "snakemake" && a.FileOutputs()
 	admit := a.Admit
-	if reserved && a.Driver() == "nextflow" {
+	if reserved && stageFiles {
 		admit = a.ReopenReserved
 	}
 	c, e := admit(sources, inputs, env.Bindings)
@@ -57,8 +58,8 @@ func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *h
 		return nil, ErrConflict
 	}
 	call.Inputs, call.Reference = c.Inputs, c.Slots
-	if a.Driver() == "nextflow" {
-		files, err := runner.SelectFiles(c.Files)
+	if stageFiles {
+		files, err := runner.SelectFiles(a.Driver(), c.Files)
 		if err != nil {
 			return nil, ErrConflict
 		}
@@ -105,7 +106,7 @@ func (x *Executor) matchPlan(p Plan, snap Snapshot, reserved bool) (*runner.Sele
 		return nil, false
 	}
 	if a.Driver() == "snakemake" && a.FileOutputs() {
-		return nil, p.TraceSHA == "" && slices.Equal(p.SnakeDirs, snakeDirs(frozen))
+		return selected, p.TraceSHA == "" && slices.Equal(p.SnakeDirs, snakeDirs(frozen))
 	}
 	if a.Driver() != "nextflow" {
 		return nil, p.TraceSHA == ""

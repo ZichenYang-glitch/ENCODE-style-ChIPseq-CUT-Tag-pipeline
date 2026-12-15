@@ -85,32 +85,7 @@ sys.exit(42 if failed else 0)
 		writeFixture(t, ref, "private", "not selected")
 	})
 	defer s.stop()
-	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
-	d := s.request("GET", countAPI+"intake-draft", nil, true, 200)
-	p := s.request("POST", "intake-scans", record{"root_id": "intake", "prefix": "lane"}, true, 200)["pairing_proposal"].(record)
-	put := editing(d)
-	put["sample_rows"] = d["sample_rows"]
-	put["commands"] = []record{{"type": "apply_pairing", "pairing_proposal_id": p["proposal_id"], "proposal_digest": p["proposal_digest"]}}
-	d = s.request("PUT", countAPI+"intake-draft", put, true, 200)
-	plan := func(revision string, status int) string {
-		t.Helper()
-		row := d["sample_rows"].([]any)[0].(record)["cells"].(record)
-		row["library_id"], row["lane_id"], row["reference_id"], row["strandedness"], row["percent_mapped"] = "L", "1", revision, "auto", "25"
-		put := editing(d)
-		put["sample_rows"] = d["sample_rows"]
-		d = s.request("PUT", countAPI+"intake-draft", put, true, 200)
-		req := editing(d)
-		sample := maps.Clone(row)
-		sample["percent_mapped"] = 25
-		req["samples"], req["mode"] = []record{sample}, "issue_snapshot"
-		snap := s.request("POST", countAPI+"validate", req, true, 200)
-		if snap["valid"] != true {
-			t.Fatal("invalid synthetic snapshot", snap["issues"])
-		}
-		id := s.request("POST", countAPI+"runs", record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": revision}, false, 200)["run"].(record)["run_id"].(string)
-		s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, status)
-		return id
-	}
+	plan := selectedInputPlanner(t, s)
 	id := plan("v1", 200)
 	api := "runs/" + id + "/"
 	s.request("POST", api+"start", initialTrace(), false, 200)
@@ -145,5 +120,36 @@ sys.exit(42 if failed else 0)
 	}
 	if readFixture(t, reads, "lane/S_R1.fq") != "one" || readFixture(t, reads, "lane/S_R2.fq") != "two" || readFixture(t, s.volumes[safefs.Reference], "v1.fa") != "fixture v1\n" {
 		t.Fatal("source modified")
+	}
+}
+
+// Exercise the same authorized scan, pairing and snapshot path for both drivers.
+func selectedInputPlanner(t *testing.T, s serviceTest) func(string, int) string {
+	t.Helper()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	d := s.request("GET", countAPI+"intake-draft", nil, true, 200)
+	p := s.request("POST", "intake-scans", record{"root_id": "intake", "prefix": "lane"}, true, 200)["pairing_proposal"].(record)
+	put := editing(d)
+	put["sample_rows"] = d["sample_rows"]
+	put["commands"] = []record{{"type": "apply_pairing", "pairing_proposal_id": p["proposal_id"], "proposal_digest": p["proposal_digest"]}}
+	d = s.request("PUT", countAPI+"intake-draft", put, true, 200)
+	return func(revision string, status int) string {
+		t.Helper()
+		row := d["sample_rows"].([]any)[0].(record)["cells"].(record)
+		row["library_id"], row["lane_id"], row["reference_id"], row["strandedness"], row["percent_mapped"] = "L", "1", revision, "auto", "25"
+		put := editing(d)
+		put["sample_rows"] = d["sample_rows"]
+		d = s.request("PUT", countAPI+"intake-draft", put, true, 200)
+		req := editing(d)
+		sample := maps.Clone(row)
+		sample["percent_mapped"] = 25
+		req["samples"], req["mode"] = []record{sample}, "issue_snapshot"
+		snap := s.request("POST", countAPI+"validate", req, true, 200)
+		if snap["valid"] != true {
+			t.Fatal("invalid synthetic snapshot", snap["issues"])
+		}
+		id := s.request("POST", countAPI+"runs", record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": revision}, false, 200)["run"].(record)["run_id"].(string)
+		s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, status)
+		return id
 	}
 }

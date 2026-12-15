@@ -89,10 +89,10 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	}
 	base := "runs/" + i.Run + "/cache"
 	initial := i.Parent == ""
-	if d.selected != nil && (i.Engine != "nextflow" || d.FileOutputs) {
+	if d.selected != nil && !d.permitsView(i) {
 		return fs.ErrInvalid
 	}
-	if i.Engine == "nextflow" {
+	if i.Engine == "nextflow" || d.selected != nil {
 		if _, view, err := d.readSeal(i); err == nil {
 			if (view != nil) != (d.selected != nil) {
 				return fs.ErrInvalid
@@ -107,7 +107,7 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 			return err
 		}
 		for _, p := range []string{"config", "launch", "work/tmp", "out", "home", "nxf-home", "tmp", "nfmeta"} {
-			if p == "launch" && d.selected != nil {
+			if p == "launch" && d.selected != nil && !d.FileOutputs {
 				continue // exclusive creation with the selected inputs
 			}
 			if err := d.Work.EnsureDir(base + "/" + p); err != nil {
@@ -146,7 +146,7 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 			return errors.New("execution cache drift")
 		}
 	}
-	view, err := d.materializeView(base+"/launch", initial)
+	view, err := d.materializeView(i, initial)
 	if err != nil {
 		return err
 	}
@@ -191,8 +191,8 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	if i.Parent != "" && !d.Capabilities().Resume {
 		return nil, "", errors.New("engine has no resume capability")
 	}
-	if d.FileOutputs {
-		// Named results must start in an empty directory owned by this Attempt.
+	if d.FileOutputs && inputs.View == nil {
+		// With selected files, materializeView already created the exclusive Attempt directory.
 		if err := d.Work.Mkdir(base + "/" + d.launchDir(i)); err != nil {
 			return nil, "", err
 		}
@@ -251,20 +251,32 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	}
 	inner := append([]string{"/usr/bin/env", "-i", "-C", launch}, vars...)
 	inner = append(inner, engine...)
-	if i.Engine == "nextflow" {
+	if i.Engine == "nextflow" || site.Runtime == "local" {
 		return inner, root, nil
 	}
+	var readOnly []string
+	if d.selected != nil {
+		// Bind each selected subtree once. Never let a filename add mount options.
+		for _, top := range d.selected.mounts {
+			if strings.ContainsAny(top, ",\"") || strings.TrimSpace(top) != top {
+				return nil, "", fs.ErrInvalid
+			}
+			readOnly = append(readOnly, top)
+		}
+	}
+	if d.stagesPlan() {
+		readOnly = append(readOnly, "plan")
+	}
 	switch site.Runtime {
-	case "local":
-		return inner, root, nil
 	case "docker":
 		if !imageID.MatchString(site.Image) {
 			return nil, "", fs.ErrPermission
 		}
 		h := handle(i)
 		args := dockerArgs("run", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--name", h.containerName(), "--label", "helixweave.scope="+h.containerName(), "--mount", "type=bind,src="+cache+",dst="+cache, "--mount", "type=bind,src="+cache+"/config,dst="+cache+"/config,readonly", "--mount", "type=bind,src="+diag+",dst="+diag, "--mount", "type=bind,src="+site.Entry+",dst="+site.Entry+",readonly", "--entrypoint", inner[0], "-i")
-		if d.stagesPlan() {
-			args = append(args, "--mount", "type=bind,src="+launch+"/plan,dst="+launch+"/plan,readonly")
+		for _, name := range readOnly {
+			src := launch + "/" + name
+			args = append(args, "--mount", "type=bind,src="+src+",dst="+src+",readonly")
 		}
 		args = append(args, site.Image)
 		return append(args, inner[1:]...), root, nil
@@ -282,9 +294,10 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		if e != nil || fmt.Sprintf("%x", h.Sum(nil)) != site.ImageSHA {
 			return nil, "", errors.New("SIF digest mismatch")
 		}
-		binds := cache + "," + cache + "/config:" + cache + "/config:ro," + diag + "," + site.Entry + ":" + site.Entry + ":ro"
-		if d.stagesPlan() {
-			binds += "," + launch + "/plan:" + launch + "/plan:ro"
+		binds := []string{cache, cache + "/config:" + cache + "/config:ro", diag, site.Entry + ":" + site.Entry + ":ro"}
+		for _, name := range readOnly {
+			src := launch + "/" + name
+			binds = append(binds, src+":"+src+":ro")
 		}
 		if err := site.CheckApptainerPath(); err != nil {
 			return nil, "", err
@@ -298,7 +311,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		if strings.Contains(program, "=") {
 			args = append(args, "/bin/sh", "-c", `exec "$@"`, "sh")
 		}
-		args = append(args, program, "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", binds, site.Image)
+		args = append(args, program, "exec", "--containall", "--net", "--network", "none", "--cleanenv", "--no-home", "--no-mount", "hostfs,bind-paths,cwd", "--bind", strings.Join(binds, ","), site.Image)
 		return append(args, inner...), root, nil
 	default:
 		return nil, "", fs.ErrPermission

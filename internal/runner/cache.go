@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
@@ -70,6 +71,8 @@ type fileStamp struct {
 }
 type viewSeal struct {
 	Sources, Tree string
+	Attempt       string   `json:",omitempty"` // Nextflow alone shares the view across attempts
+	Mounts        []string `json:",omitempty"`
 }
 type cacheSeal struct {
 	Version                                                                              int
@@ -181,10 +184,19 @@ func (d *Local) readSeal(i LaunchIntent) ([]byte, *viewSeal, error) {
 		return nil, nil, err
 	}
 	var seal cacheSeal
-	if json.Unmarshal(raw, &seal) != nil || seal.Envelope != i.Envelope || seal.View != nil && i.Engine != "nextflow" {
+	if json.Unmarshal(raw, &seal) != nil || seal.Envelope != i.Envelope {
 		return nil, nil, fs.ErrInvalid
 	}
-	if d.selected != nil && (seal.View == nil || seal.View.Sources != d.selected.digest) {
+	if v := seal.View; v != nil {
+		bound := v.Attempt == "" && len(v.Mounts) == 0
+		if d.FileOutputs {
+			bound = v.Attempt == i.Attempt && len(v.Mounts) > 0
+		}
+		if !d.permitsView(i) || !bound {
+			return nil, nil, fs.ErrInvalid
+		}
+	}
+	if d.selected != nil && (seal.View == nil || seal.View.Sources != d.selected.digest || !slices.Equal(seal.View.Mounts, d.selected.mounts)) {
 		return nil, nil, fs.ErrInvalid
 	}
 	return raw, seal.View, nil
@@ -220,13 +232,17 @@ func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
 	delete(cache.Files, "envelope")
 	if i.Engine == "nextflow" {
 		delete(cache.Files, "nextflow.config")
-		if cache.View != nil {
-			sum, _, err := measureView(d.Work, "runs/"+i.Run+"/"+d.launchDir(i), nil, !initial)
-			if err != nil || sum != cache.View.Tree {
-				return errors.New("launch inputs changed")
-			}
-			view.View = cache.View
+	}
+	if cache.View != nil {
+		var sealed []string
+		if d.FileOutputs && !initial {
+			sealed = cache.View.Mounts
 		}
+		// Snakemake already owns .snakemake. prepareSnakeDirs creates results exclusively below.
+		if _, err := d.checkView(i, cache.View.Tree, !initial || d.FileOutputs, sealed); err != nil {
+			return err
+		}
+		view.View = cache.View
 	}
 	if len(view.Files) != len(cache.Files) {
 		return errors.New("launch plan inventory changed")

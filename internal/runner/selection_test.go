@@ -28,34 +28,34 @@ func launchFile(t *testing.T, dir, name, data, alias string) pack.LaunchFile {
 func TestNextflowInputConflicts(t *testing.T) {
 	ref := launchFile(t, t.TempDir(), "nested/ref", "content", "")
 	read := launchFile(t, t.TempDir(), ref.Path, "content", "reads")
-	if _, err := SelectFiles([]pack.LaunchFile{ref, ref}); err != nil {
+	if _, err := SelectFiles("nextflow", []pack.LaunchFile{ref, ref}); err != nil {
 		t.Fatal("shared reference member", err)
 	}
 	for _, name := range []string{ref.Path, "nested", ref.Path + "/child", "plan", "plan/samples.csv", "results/old", ".nextflow/history", "nextflow.config", "envelope", "/abs", "a/../ref", "./ref"} {
 		read.Path = name
-		if _, err := SelectFiles([]pack.LaunchFile{read, ref}); err == nil {
+		if _, err := SelectFiles("nextflow", []pack.LaunchFile{read, ref}); err == nil {
 			t.Errorf("accepted conflicting path %q", name)
 		}
 	}
 	read.Path = "nested/foreign.fq"
-	if _, err := SelectFiles([]pack.LaunchFile{read, ref}); err != nil {
+	if _, err := SelectFiles("nextflow", []pack.LaunchFile{read, ref}); err != nil {
 		t.Fatal("independent files may share a parent", err)
 	}
 	ref.Slot = pack.ReferenceSlot{Kind: "directory", Path: "nested"}
-	if _, err := SelectFiles([]pack.LaunchFile{ref, read}); err == nil {
+	if _, err := SelectFiles("nextflow", []pack.LaunchFile{ref, read}); err == nil {
 		t.Fatal("read added to an exact reference directory")
 	}
 	ref.Slot = pack.ReferenceSlot{Kind: "prefix", Path: "nested/index"}
 	ref.Path = "nested/index.1.bt2"
 	for _, name := range []string{"nested/index/read.fq", "nested/index.1.bt2l/lane/read.fq", "nested/index.extra.bt2/read.fq", "nested/index.bt2l"} {
 		read.Path = name
-		if _, err := SelectFiles([]pack.LaunchFile{read, ref}); err == nil {
+		if _, err := SelectFiles("nextflow", []pack.LaunchFile{read, ref}); err == nil {
 			t.Errorf("read alters the reference prefix inventory: %q", name)
 		}
 	}
 	for _, name := range []string{"nested/index2.1.bt2l/read.fq", "nested/index.v2/read.fq", "nested/index.other/child.bt2/read.fq"} {
 		read.Path = name
-		if _, err := SelectFiles([]pack.LaunchFile{ref, read}); err != nil {
+		if _, err := SelectFiles("nextflow", []pack.LaunchFile{ref, read}); err != nil {
 			t.Errorf("read outside the index prefix rejected: %q: %v", name, err)
 		}
 	}
@@ -98,7 +98,7 @@ func TestNextflowInputDrift(t *testing.T) {
 				traceOK(t, os.MkdirAll(filepath.Dir(dest), 0700))
 				traceOK(t, os.WriteFile(dest, []byte(value), 0400))
 			}
-			sel, err := SelectFiles([]pack.LaunchFile{f})
+			sel, err := SelectFiles("nextflow", []pack.LaunchFile{f})
 			traceOK(t, err)
 			local := d.WithFiles(sel)
 			err = local.Materialize(i, inputs)
@@ -126,7 +126,7 @@ func TestNextflowInputDrift(t *testing.T) {
 				replace(src, false)
 			case "rebound":
 				other := launchFile(t, t.TempDir(), f.Path, value, f.RootID)
-				changed, err := SelectFiles([]pack.LaunchFile{other})
+				changed, err := SelectFiles("nextflow", []pack.LaunchFile{other})
 				traceOK(t, err)
 				local = d.WithFiles(changed)
 			case "copy-missing":
@@ -167,7 +167,7 @@ func TestNextflowInputReopen(t *testing.T) {
 	inputs := traceInputs(t, d)
 	dir := t.TempDir()
 	f := launchFile(t, dir, "index/a", "synthetic", "")
-	sel, err := SelectFiles([]pack.LaunchFile{f, f})
+	sel, err := SelectFiles("nextflow", []pack.LaunchFile{f, f})
 	traceOK(t, err)
 	local := d.WithFiles(sel)
 	traceOK(t, local.Materialize(i, inputs))
@@ -200,5 +200,141 @@ func TestNextflowInputReopen(t *testing.T) {
 	}
 	if _, err := unix.Read(fd, make([]byte, 1024)); !errors.Is(err, unix.EAGAIN) {
 		t.Fatal("materialization replay read or modified a sealed file", err)
+	}
+}
+
+func TestSnakemakeInputConflicts(t *testing.T) {
+	f := launchFile(t, t.TempDir(), "item", "marker", "reads")
+	for _, name := range []string{"plan/samples.tsv", "results/previous", ".snakemake", ".snakemake/metadata/old", "envelope"} {
+		f.Path = name
+		if _, err := SelectFiles("snakemake", []pack.LaunchFile{f}); err == nil {
+			t.Errorf("accepted reserved path %q", name)
+		}
+	}
+	f.Path = ".snakemake/item"
+	_, err := SelectFiles("nextflow", []pack.LaunchFile{f})
+	traceOK(t, err) // only the current engine reserves its native directory
+}
+
+func TestSnakemakeInputSeal(t *testing.T) {
+	for _, mode := range []string{"preexisting", "wrong-attempt", "no-seal", "extra", "early-results", "replaced", "missing-after-drain", "extra-after-drain"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, work := setup(t, "snakemake", "local")
+			f := launchFile(t, t.TempDir(), "item", "marker", "reads")
+			ref := launchFile(t, t.TempDir(), "refs/value", "marker", "")
+			sel, err := SelectFiles(i.Engine, []pack.LaunchFile{f, ref})
+			traceOK(t, err)
+			if d.WithFiles(sel).Materialize(i, nil) == nil {
+				t.Fatal("legacy Snakemake accepted selected files")
+			}
+			d.FileOutputs = true
+			local := d.WithFiles(sel)
+			inputs := map[string][]byte{"params.json": []byte("{}"), "samples.tsv": []byte("sample\nA\n")}
+			const base = "runs/run/cache/launch/a1/"
+			if mode == "preexisting" {
+				putTrace(t, d.Work, base+f.Path, "marker")
+				if local.Materialize(i, inputs) == nil {
+					t.Fatal("adopted a preexisting attempt directory")
+				}
+				return
+			}
+			traceOK(t, local.Materialize(i, inputs))
+			traceOK(t, local.Materialize(i, inputs)) // same reservation, no new attempt
+			if _, _, err := d.command(i); err == nil {
+				t.Fatal("missing selection at launch")
+			}
+			switch mode {
+			case "wrong-attempt", "no-seal":
+				if mode == "wrong-attempt" {
+					i.Attempt = "a2"
+					traceOK(t, os.Rename(filepath.Join(work, base), filepath.Join(work, "runs/run/cache/launch/a2")))
+				} else {
+					traceOK(t, d.DB.Remove("locks/run/cache.json", false))
+				}
+				if local.Materialize(i, inputs) == nil {
+					t.Fatal("accepted a view without this attempt's seal")
+				}
+				return
+			}
+			putTrace(t, d.DB, "locks/run/plan.json", "{}")
+			putTrace(t, d.DB, "locks/run/plan.sha256", pack.Digest([]byte("{}")))
+			traceOK(t, d.DB.EnsureDir(area(handle(i))))
+			_, _, err = local.command(i)
+			traceOK(t, err)
+			switch mode {
+			case "extra":
+				traceOK(t, d.Work.Mkdir(base+".nextflow"))
+			case "early-results":
+				traceOK(t, d.Work.Mkdir(base+"results"))
+			case "replaced":
+				name := filepath.Join(work, base, f.Path)
+				info, err := os.Stat(name)
+				traceOK(t, err)
+				traceOK(t, os.Rename(name, filepath.Join(work, "previous")))
+				traceOK(t, os.WriteFile(name, []byte("marker"), 0400))
+				traceOK(t, os.Chtimes(name, info.ModTime(), info.ModTime()))
+			case "missing-after-drain", "extra-after-drain":
+				traceOK(t, local.stagePlan(i))
+				putTrace(t, d.Work, base+"scratch/value", "private")
+				traceOK(t, d.checkPlan(i, false)) // verification no longer has the source roots
+				if mode == "extra-after-drain" {
+					traceOK(t, os.WriteFile(filepath.Join(work, base, "refs/extra"), []byte("marker"), 0400))
+				} else {
+					traceOK(t, d.Work.Remove(base+f.Path, false))
+				}
+				if d.checkPlan(i, false) == nil {
+					t.Fatal("verified a changed input inventory")
+				}
+				return
+			}
+			if local.stagePlan(i) == nil {
+				t.Fatal("accepted a changed input view before launch")
+			}
+		})
+	}
+}
+
+func TestSnakemakeInputBinds(t *testing.T) {
+	for _, rt := range []string{"docker", "apptainer"} {
+		t.Run(rt, func(t *testing.T) {
+			d, i, work := setup(t, "snakemake", rt)
+			d.FileOutputs = true
+			d.Site.Image = "site/image@sha256:" + strings.Repeat("a", 64)
+			if rt == "apptainer" {
+				d.Site.Image = filepath.Join(t.TempDir(), "marker.sif")
+				d.Site.ImageSHA = pack.Digest([]byte("marker"))
+				traceOK(t, os.WriteFile(d.Site.Image, []byte("marker"), 0600))
+			}
+			root := t.TempDir()
+			files := []pack.LaunchFile{launchFile(t, root, "item", "one", "reads"), launchFile(t, root, "refs/a", "two", ""), launchFile(t, root, "refs/b", "three", "")}
+			selected, err := SelectFiles(i.Engine, files)
+			traceOK(t, err)
+			local := d.WithFiles(selected)
+			traceOK(t, local.Materialize(i, nil))
+			args, _, err := local.command(i)
+			traceOK(t, err)
+			cmd := strings.Join(args, "\n")
+			if strings.Contains(cmd, root) {
+				t.Fatal("source path leaked to runtime")
+			}
+			for _, name := range []string{"item", "refs", "plan"} {
+				p := filepath.Join(work, "runs/run/cache/launch/a1", name)
+				bind := "type=bind,src=" + p + ",dst=" + p + ",readonly"
+				if rt == "apptainer" {
+					bind = p + ":" + p + ":ro"
+				}
+				if strings.Count(cmd, bind) != 1 {
+					t.Fatal("expected one read-only mount for", name)
+				}
+			}
+			i.Run = "ambiguous"
+			selected, err = SelectFiles(i.Engine, []pack.LaunchFile{launchFile(t, root, "a,b/file", "marker", "reads")})
+			traceOK(t, err)
+			local = d.WithFiles(selected)
+			traceOK(t, local.Materialize(i, nil))
+			if _, _, err := local.command(i); err == nil {
+				t.Fatal("accepted ambiguous bind syntax")
+			}
+		})
 	}
 }

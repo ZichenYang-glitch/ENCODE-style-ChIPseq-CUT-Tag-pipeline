@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -21,21 +22,26 @@ import (
 type Selection struct {
 	files  map[string]pack.LaunchFile
 	digest string
+	mounts []string // top-level names for an Attempt-private view
 }
 
-func SelectFiles(files []pack.LaunchFile) (*Selection, error) {
+func SelectFiles(engine string, files []pack.LaunchFile) (*Selection, error) {
 	if len(files) == 0 {
 		return nil, nil
 	}
 	selected := make(map[string]pack.LaunchFile, len(files))
+	var mounts []string
 	reserved := map[pack.ReferenceSlot]struct{}{}
 	h := sha256.New()
 	for _, f := range files {
 		top, _, _ := strings.Cut(f.Path, "/")
 		if f.Root == nil || f.Root.Role() != safefs.Reference || !pack.ReferencePath(f.Path) ||
 			top == "plan" || top == "results" || top == "envelope" ||
-			top == "nextflow.config" || strings.HasPrefix(top, ".nextflow") {
+			top == "nextflow.config" || strings.HasPrefix(top, "."+engine) {
 			return nil, fs.ErrInvalid
+		}
+		if engine == "snakemake" {
+			mounts = append(mounts, top)
 		}
 		// Only the very same member shared between reference revisions
 		// can be projected twice. Read bindings always have a root ID.
@@ -67,12 +73,18 @@ func SelectFiles(files []pack.LaunchFile) (*Selection, error) {
 			}
 		}
 	}
-	return &Selection{files: selected, digest: fmt.Sprintf("%x", h.Sum(nil))}, nil
+	slices.Sort(mounts)
+	return &Selection{files: selected, digest: fmt.Sprintf("%x", h.Sum(nil)), mounts: slices.Compact(mounts)}, nil
 }
 
 func (d Local) WithFiles(files *Selection) *Local {
 	d.selected = files
 	return &d
+}
+
+func (d *Local) permitsView(i LaunchIntent) bool {
+	return i.Engine == "nextflow" && !d.FileOutputs ||
+		i.Engine == "snakemake" && d.FileOutputs && i.Parent == ""
 }
 
 func (d *Local) openSource(f pack.LaunchFile) (*os.File, error) {
@@ -128,12 +140,13 @@ func (d *Local) copySource(dest string, f pack.LaunchFile) (string, error) {
 
 // A replay of a fully materialized reservation is read-only too. Never
 // adopt a pre-existing or interrupted tree without the original seal.
-func (d *Local) materializeView(base string, initial bool) (*viewSeal, error) {
+func (d *Local) materializeView(i LaunchIntent, initial bool) (*viewSeal, error) {
 	if d.selected == nil {
 		return nil, nil
 	}
 	var fresh map[string]string
 	if initial {
+		base := "runs/" + i.Run + "/" + d.launchDir(i)
 		if err := d.Work.Mkdir(base); err != nil {
 			return nil, err
 		}
@@ -149,17 +162,33 @@ func (d *Local) materializeView(base string, initial bool) (*viewSeal, error) {
 			}
 		}
 	}
-	sum, _, err := measureView(d.Work, base, fresh, !initial)
+	sum, _, err := d.measureView(i, fresh, !initial && i.Engine == "nextflow", nil)
 	if err != nil || d.checkSources() != nil {
 		return nil, fs.ErrInvalid
 	}
-	return &viewSeal{Sources: d.selected.digest, Tree: sum}, nil
+	view := &viewSeal{Sources: d.selected.digest, Tree: sum}
+	if d.FileOutputs {
+		view.Attempt, view.Mounts = i.Attempt, d.selected.mounts
+	}
+	return view, nil
+}
+
+func (d *Local) checkView(i LaunchIntent, want string, allowOutputs bool, sealed []string) ([]string, error) {
+	if d.Work == nil || !d.permitsView(i) {
+		return nil, fs.ErrInvalid
+	}
+	sum, mounts, err := d.measureView(i, nil, allowOutputs, sealed)
+	if err != nil || sum != want {
+		return nil, errors.New("launch inputs changed")
+	}
+	return mounts, nil
 }
 
 // Seal every relative name and identity, including intermediate directories.
 // plan has its own seal. Only engine-owned directories may appear on replay.
 // Return just the top-level mount points to protect the entire input trees.
-func measureView(work *safefs.Root, base string, fresh map[string]string, allowOutputs bool) (string, []string, error) {
+func (d *Local) measureView(i LaunchIntent, fresh map[string]string, allowOutputs bool, sealed []string) (string, []string, error) {
+	base := "runs/" + i.Run + "/" + d.launchDir(i)
 	stamps := map[string]string{}
 	var mounts []string
 	dirs := []string{""}
@@ -167,12 +196,12 @@ func measureView(work *safefs.Root, base string, fresh map[string]string, allowO
 	for len(dirs) != 0 {
 		prefix := dirs[len(dirs)-1]
 		dirs = dirs[:len(dirs)-1]
-		dir, err := work.Directory(path.Join(base, prefix))
+		dir, err := d.Work.Directory(path.Join(base, prefix))
 		if err != nil {
 			return "", nil, err
 		}
 		st, err := dir.Stat()
-		entries, readErr := dir.ReadDir(budget + 4) // plan, results, .nextflow and an overflow sentinel
+		entries, readErr := dir.ReadDir(budget + 4) // plan, results, engine metadata and an overflow sentinel
 		_ = dir.Close()
 		if err != nil || readErr != nil && !errors.Is(readErr, io.EOF) {
 			return "", nil, fs.ErrInvalid
@@ -185,11 +214,18 @@ func measureView(work *safefs.Root, base string, fresh map[string]string, allowO
 		}
 		for _, e := range entries {
 			name := prefix + e.Name()
+			// Only after Snakemake drains, ignore private scratch outside
+			// the sealed mount points. Still measure every entry within them.
+			if prefix == "" && sealed != nil {
+				if _, ok := slices.BinarySearch(sealed, name); !ok {
+					continue
+				}
+			}
 			if !pack.ReferencePath(name) {
 				return "", nil, fs.ErrInvalid
 			}
 			if prefix == "" {
-				if fresh == nil && e.IsDir() && (name == "plan" || allowOutputs && (name == "results" || name == ".nextflow")) {
+				if fresh == nil && e.IsDir() && (name == "plan" || allowOutputs && (name == "results" || name == "."+i.Engine)) {
 					continue
 				}
 				mounts = append(mounts, name)
@@ -206,7 +242,7 @@ func measureView(work *safefs.Root, base string, fresh map[string]string, allowO
 				dirs = append(dirs, name+"/")
 				continue
 			}
-			fd, err := work.Read(base + "/" + name)
+			fd, err := d.Work.Read(base + "/" + name)
 			if err != nil {
 				return "", nil, err
 			}
