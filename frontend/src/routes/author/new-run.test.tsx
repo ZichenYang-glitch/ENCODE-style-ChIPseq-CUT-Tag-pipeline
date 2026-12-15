@@ -292,6 +292,35 @@ describe('workflow-driven draft', () => {
     await waitFor(() => expect(screen.getByLabelText('Sample S2 R2')).toHaveFocus());
   });
 
+  it('shows the revision check when leaving with offline edits and waits for a successful save', async () => {
+    const user = userEvent.setup();
+    const router = mount();
+    const score = await screen.findByLabelText('Sample 1 score');
+    api.getIntakeDraft.mockRejectedValueOnce(new Error('Unavailable'));
+    fireEvent(window, new Event('offline'));
+    const retry = await screen.findByRole('button', { name: 'Retry check' });
+    fireEvent.change(score, { target: { value: '47' } });
+    await act(() => router.navigate('/runs/other'));
+    const dialog = screen.getByRole('dialog', { name: 'Saving paused' });
+    expect(dialog).toHaveTextContent(/Stay.*Retry check/);
+    expect(within(dialog).getByRole('button', { name: 'Export local copy' })).toBeEnabled();
+    await user.click(button('Stay'));
+    expect(score).toHaveValue('47');
+
+    let verify!: (value: typeof draft) => void;
+    api.getIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { verify = resolve; }));
+    api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    await user.click(retry);
+    await act(() => router.navigate('/runs/other'));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Checking draft revision');
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    await act(async () => verify(draft));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Saving your draft');
+    await screen.findByText('Run opened', {}, { timeout: 2000 });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft.mock.calls[0][1].sample_rows[2].cells.score).toBe('47');
+  });
+
   it('keeps an interrupted save unconfirmed when leaving and allows explicit departure', async () => {
     const user = userEvent.setup();
     let rejectSave!: (error: Error) => void;

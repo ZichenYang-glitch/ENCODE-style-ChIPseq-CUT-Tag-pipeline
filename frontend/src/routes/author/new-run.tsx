@@ -162,7 +162,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-5" data-testid="author-workbench">
-      <DraftNavigationGuard saveState={saveState} invalidYaml={invalidYaml} exportCopy={workbench.exportLocalCopy} />
+      <DraftNavigationGuard saveState={saveState} revisionCheck={revisionCheck} invalidYaml={invalidYaml} exportCopy={workbench.exportLocalCopy} />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="m-0 break-words text-[28px] font-semibold tracking-tight">Input draft</h1>
