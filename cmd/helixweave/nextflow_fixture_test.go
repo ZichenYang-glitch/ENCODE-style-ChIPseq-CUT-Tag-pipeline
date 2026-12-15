@@ -77,6 +77,9 @@ func TestNextflowConformance(t *testing.T) {
 		{"wrong-image", "recorded Nextflow task witness differs"},
 		{"cache-without-parent", "recorded Nextflow task witness differs"},
 		{"swapped-tags-and-witnesses", "output does not belong to recorded task"},
+		{"swapped-quant-owners", "output does not belong to recorded task"},
+		{"unknown-transcript", "qc: invalid result evidence"},
+		{"unknown-gene", "qc: invalid result evidence"},
 		{"swapped-report-rows", "qc: invalid result evidence"},
 	} {
 		t.Run(tc.edit, func(t *testing.T) {
@@ -94,20 +97,20 @@ func TestNextflowConformance(t *testing.T) {
 			base := "recording/" + pin["attempt_id"].(string) + "/"
 			requireOK(t, json.Unmarshal([]byte(read(base+"receipt.json")), &receipt))
 			tasks := receipt["tasks"].(record)
-			find := func(selector string) (string, record) {
+			find := func(process, tag string) (string, record) {
 				t.Helper()
 				for key, raw := range tasks {
 					row := raw.(record)
-					if row["tag"] == selector || row["process"] == selector {
+					if row["process"] == process && row["tag"] == tag {
 						return key, row
 					}
 				}
-				t.Fatal("missing task", selector)
+				t.Fatal("missing task", process, tag)
 				return "", nil
 			}
-			hash, report := find("MULTIQC")
-			_, a := find("s000001")
-			_, b := find("s000002")
+			hash, report := find("MULTIQC", "-")
+			_, a := find("RSEQC_TIN", "s000001")
+			_, b := find("RSEQC_TIN", "s000002")
 			first := engine["outputs"].([]any)[0].(record)
 			name, gold := first["output"].(string), first["golden"].(string)
 			actual := base + "files/" + hash + "/" + name
@@ -232,9 +235,35 @@ func TestNextflowConformance(t *testing.T) {
 					index[i] = 1
 				}
 				seal()
-			case "swapped-tags-and-witnesses":
-				trace = strings.NewReplacer("s000001", "s000002", "s000002", "s000001").Replace(trace)
-				a["tag"], b["tag"] = b["tag"], a["tag"]
+			case "swapped-tags-and-witnesses", "swapped-quant-owners":
+				process := "RSEQC_TIN"
+				if tc.edit == "swapped-quant-owners" {
+					process = "SALMON_QUANT"
+				}
+				_, one := find(process, "s000001")
+				_, two := find(process, "s000002")
+				one["tag"], two["tag"] = two["tag"], one["tag"]
+				swap := strings.NewReplacer("s000001", "s000002", "s000002", "s000001")
+				lines := strings.Split(trace, "\n")
+				for i, line := range lines {
+					if strings.Contains(line, "\t"+process+"\t") {
+						lines[i] = swap.Replace(line)
+					}
+				}
+				trace = strings.Join(lines, "\n")
+				seal()
+			case "unknown-transcript", "unknown-gene":
+				key, task := find("SALMON_QUANT", "s000001")
+				level, file, feature := "transcript", "quant.sf", "T1"
+				if tc.edit == "unknown-gene" {
+					level, file, feature = "gene", "quant.genes.sf", "G1"
+				}
+				path := "star_salmon/s000001/" + file
+				src := base + "files/" + key + "/" + path
+				raw := strings.Replace(read(src), feature+"\t", "XX\t", 1)
+				write(src, raw)
+				write("golden/salmon_quant_"+level+".s000001.tsv", raw)
+				task["files"].(record)[path].(record)["sha256"] = pack.Digest([]byte(raw))
 				seal()
 			case "swapped-report-rows":
 				raw := strings.NewReplacer("s000001", "s000002", "s000002", "s000001").Replace(read(actual))

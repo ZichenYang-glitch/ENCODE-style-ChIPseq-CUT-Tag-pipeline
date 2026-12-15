@@ -14,6 +14,27 @@ process CUSTOM_TX2GENE {
     """
 }
 
+// Two tables from one task. The values identify the sample and its marker files.
+process SALMON_QUANT {
+    tag "$sample"
+    input:
+    tuple val(sample), val(lanes), path(reads, stageAs: 'marker??/*')
+    output:
+    path "star_salmon/${sample}/quant.sf"
+    path "star_salmon/${sample}/quant.genes.sf"
+    script:
+    def n = sample.substring(1).toInteger()
+    def dir = "star_salmon/${sample}"
+    """
+    markers=\$(gzip -cd marker*/* | grep -c '^synthetic ')
+    mkdir -p $dir
+    printf 'Name\\tLength\\tEffectiveLength\\tTPM\\tNumReads\\n' > $dir/quant.sf
+    cp $dir/quant.sf $dir/quant.genes.sf
+    printf 'T1\\t100\\t90\\t250000\\t${n}.25\\nT2\\t100\\t90\\t750000\\t%s.5\\n' "\$markers" >> $dir/quant.sf
+    printf 'G1\\t100\\t90\\t1000000\\t%s.75\\n' "\$(( $n + markers ))" >> $dir/quant.genes.sf
+    """
+}
+
 process RSEQC_TIN {
     tag "$sample"
     input:
@@ -53,6 +74,7 @@ workflow {
         .map { r -> tuple(r.sample, [r.fastq_1,r.fastq_2].findAll{ it }.collect{ file(it) }) }
         .groupTuple()
         .map { sample, lanes -> tuple(sample, lanes.size(), lanes.flatten()) }
+    SALMON_QUANT(rows)
     RSEQC_TIN(rows)
     MULTIQC(RSEQC_TIN.out.collect())
 }

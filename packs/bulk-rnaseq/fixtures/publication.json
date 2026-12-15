@@ -1,8 +1,8 @@
 {
   "engine": {
     "nextflow": {
-      "attempt_id": "hwtest-790bba94a4174f73",
-      "receipt_sha256": "c418fcb0b77e11960d67e22dcea185c9c2b3c89f1f6c909011a5599a373b9263"
+      "attempt_id": "hwtest-6564f4a1666abf99",
+      "receipt_sha256": "556f738b7559088c10e726b26d77cbc34200db63487efbcd13aa0fd118be6537"
     },
     "outputs": [
       {
@@ -10,6 +10,66 @@
         "role": "multiqc_tin",
         "artifact_id": "multiqc_tin",
         "golden": "golden/multiqc_tin.tsv"
+      },
+      {
+        "output": "star_salmon/s000001/quant.genes.sf",
+        "role": "salmon_quant_gene",
+        "artifact_id": "salmon_quant_gene.s000001",
+        "golden": "golden/salmon_quant_gene.s000001.tsv"
+      },
+      {
+        "output": "star_salmon/s000002/quant.genes.sf",
+        "role": "salmon_quant_gene",
+        "artifact_id": "salmon_quant_gene.s000002",
+        "golden": "golden/salmon_quant_gene.s000002.tsv"
+      },
+      {
+        "output": "star_salmon/s000003/quant.genes.sf",
+        "role": "salmon_quant_gene",
+        "artifact_id": "salmon_quant_gene.s000003",
+        "golden": "golden/salmon_quant_gene.s000003.tsv"
+      },
+      {
+        "output": "star_salmon/s000004/quant.genes.sf",
+        "role": "salmon_quant_gene",
+        "artifact_id": "salmon_quant_gene.s000004",
+        "golden": "golden/salmon_quant_gene.s000004.tsv"
+      },
+      {
+        "output": "star_salmon/s000005/quant.genes.sf",
+        "role": "salmon_quant_gene",
+        "artifact_id": "salmon_quant_gene.s000005",
+        "golden": "golden/salmon_quant_gene.s000005.tsv"
+      },
+      {
+        "output": "star_salmon/s000001/quant.sf",
+        "role": "salmon_quant_transcript",
+        "artifact_id": "salmon_quant_transcript.s000001",
+        "golden": "golden/salmon_quant_transcript.s000001.tsv"
+      },
+      {
+        "output": "star_salmon/s000002/quant.sf",
+        "role": "salmon_quant_transcript",
+        "artifact_id": "salmon_quant_transcript.s000002",
+        "golden": "golden/salmon_quant_transcript.s000002.tsv"
+      },
+      {
+        "output": "star_salmon/s000003/quant.sf",
+        "role": "salmon_quant_transcript",
+        "artifact_id": "salmon_quant_transcript.s000003",
+        "golden": "golden/salmon_quant_transcript.s000003.tsv"
+      },
+      {
+        "output": "star_salmon/s000004/quant.sf",
+        "role": "salmon_quant_transcript",
+        "artifact_id": "salmon_quant_transcript.s000004",
+        "golden": "golden/salmon_quant_transcript.s000004.tsv"
+      },
+      {
+        "output": "star_salmon/s000005/quant.sf",
+        "role": "salmon_quant_transcript",
+        "artifact_id": "salmon_quant_transcript.s000005",
+        "golden": "golden/salmon_quant_transcript.s000005.tsv"
       },
       {
         "output": "star_salmon/rseqc/tin/s000001.summary.txt",
@@ -55,6 +115,56 @@
         {
           "output_type": "multiqc_tin",
           "relative_path": "results/multiqc/star_salmon/multiqc_report_data/multiqc_rseqc_tin.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_gene",
+          "relative_path": "results/star_salmon/s000001/quant.genes.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_gene",
+          "relative_path": "results/star_salmon/s000002/quant.genes.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_gene",
+          "relative_path": "results/star_salmon/s000003/quant.genes.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_gene",
+          "relative_path": "results/star_salmon/s000004/quant.genes.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_gene",
+          "relative_path": "results/star_salmon/s000005/quant.genes.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_transcript",
+          "relative_path": "results/star_salmon/s000001/quant.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_transcript",
+          "relative_path": "results/star_salmon/s000002/quant.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_transcript",
+          "relative_path": "results/star_salmon/s000003/quant.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_transcript",
+          "relative_path": "results/star_salmon/s000004/quant.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_quant_transcript",
+          "relative_path": "results/star_salmon/s000005/quant.sf",
           "mime_type": "text/tab-separated-values"
         },
         {

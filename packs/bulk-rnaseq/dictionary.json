@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-alpha.2",
   "formats": {
     "mapping": {
       "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
@@ -7,6 +7,28 @@
       "columns": [
         {"name": "transcript_id", "type": "string", "unit": "id"},
         {"name": "gene_id", "type": "string", "unit": "id"}
+      ]
+    },
+    "transcripts": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "transcript", "unit": "mixed", "scaling": "none", "reader": "salmon_quant",
+      "columns": [
+        {"name": "Name", "type": "string", "unit": "id"},
+        {"name": "Length", "type": "integer", "unit": "bp"},
+        {"name": "EffectiveLength", "type": "decimal", "unit": "bp"},
+        {"name": "TPM", "type": "decimal", "unit": "tpm"},
+        {"name": "NumReads", "type": "decimal", "unit": "estimated_count"}
+      ]
+    },
+    "genes": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "gene", "unit": "mixed", "scaling": "none", "reader": "salmon_quant",
+      "columns": [
+        {"name": "Name", "type": "string", "unit": "id"},
+        {"name": "Length", "type": "integer", "unit": "bp"},
+        {"name": "EffectiveLength", "type": "decimal", "unit": "bp"},
+        {"name": "TPM", "type": "decimal", "unit": "tpm"},
+        {"name": "NumReads", "type": "decimal", "unit": "estimated_count"}
       ]
     },
     "tin": {

@@ -1,6 +1,6 @@
 api_version: helixweave.io/v1
 id: bulk-rnaseq
-version: "1.0.0-alpha.1"
+version: "1.0.0-alpha.2"
 name: Bulk RNA-seq
 qualification_tier: standard
 upstream:
@@ -55,8 +55,7 @@ reference:
   bind_flags:
     annotation_style: {slot: gtf, param: gencode, true_value: gencode, false_value: ensembl}
 
-# Input preview only. These required roles exercise the result contract and
-# MultiQC owner checks. Full route coverage and deployment are still pending.
+# Required for the synthetic full-output route. No site deployment is implied.
 outputs:
   required_anchors: [star_salmon/salmon.merged.tx2gene.tsv]
   artifacts:
@@ -66,6 +65,20 @@ outputs:
       scope: run
       cardinality: one
       format_profile: mapping
+    - role: salmon_quant_transcript
+      process: SALMON_QUANT
+      glob: "star_salmon/{sample}/quant.sf"
+      scope: sample
+      cardinality: one
+      format_profile: transcripts
+      tx2gene_role: tx2gene
+    - role: salmon_quant_gene
+      process: SALMON_QUANT
+      glob: "star_salmon/{sample}/quant.genes.sf"
+      scope: sample
+      cardinality: one
+      format_profile: genes
+      tx2gene_role: tx2gene
     - role: tin_summary
       process: RSEQC_TIN
       glob: "star_salmon/rseqc/tin/{sample}.summary.txt"

@@ -1,0 +1,192 @@
+{
+  "attempt_id": "hwtest-6564f4a1666abf99",
+  "images": {
+    "CUSTOM_TX2GENE": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+    "MULTIQC": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+    "RSEQC_TIN": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+    "SALMON_QUANT": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320"
+  },
+  "index_sha256": "38405ae8f7fe5414c83c3fabe62177ae74b03cdd992229ca10314e1a138fce85",
+  "inputs_sha256": "fd25600817b2b7db27b4d05e602de12634dd2e563dd9a1d1fe7870a5be93fdb5",
+  "schema_version": 1,
+  "session_sha256": "4b22eb7f2ed29e3e734e50fcbe0ccf50b73a130d6569456ef0542a089c3f81fe",
+  "tasks": {
+    "172bdf9cc41b150ce85b6c908410b5c1": {
+      "exit": 0,
+      "files": {
+        "star_salmon/rseqc/tin/s000002.summary.txt": {
+          "sha256": "c0158e31adf3a31ee1e68e3e94c9ccc600de4a5c41a5d70423a8ab051ce50877",
+          "size_bytes": 64
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "RSEQC_TIN",
+      "tag": "s000002",
+      "task_id": "3"
+    },
+    "20b9116b58f23e224f3c9dfe84cbd485": {
+      "exit": 0,
+      "files": {
+        "star_salmon/rseqc/tin/s000005.summary.txt": {
+          "sha256": "aebe4baf0a0a4d5515ff4f3bb1cab1d30ade87abb4d80d61c7fe0609b8cd2491",
+          "size_bytes": 64
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "RSEQC_TIN",
+      "tag": "s000005",
+      "task_id": "7"
+    },
+    "2c99fc5c760b3e5534d4d1d7617cf62d": {
+      "exit": 0,
+      "files": {
+        "multiqc/star_salmon/multiqc_report_data/multiqc_rseqc_tin.txt": {
+          "sha256": "8a66fd98fbe361a019722516e9e89cbce450479d3fc0147ef5dda34673892bf6",
+          "size_bytes": 130
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "MULTIQC",
+      "tag": "-",
+      "task_id": "12"
+    },
+    "332db686d75152c5c92df32e8d70374e": {
+      "exit": 0,
+      "files": {
+        "star_salmon/s000004/quant.genes.sf": {
+          "sha256": "2b22edfc1e5e8d286545d9d1e7daaba5829d8c5b8c3567d12706305763675a4c",
+          "size_bytes": 64
+        },
+        "star_salmon/s000004/quant.sf": {
+          "sha256": "8f889221f8093e0d49bfb5b4ab307f1752fcd71ad3eb504568f960994c44a9fe",
+          "size_bytes": 84
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "SALMON_QUANT",
+      "tag": "s000004",
+      "task_id": "10"
+    },
+    "348b4c0d8578564617c2df7d9badbd84": {
+      "exit": 0,
+      "files": {
+        "star_salmon/s000003/quant.genes.sf": {
+          "sha256": "e0f6a6c9e72b095286825c57c613467245f440ded940b9e6713963c9e4fec1ad",
+          "size_bytes": 64
+        },
+        "star_salmon/s000003/quant.sf": {
+          "sha256": "45c412e97b11a0e42eb34df98e4ef9056615c3666af20c3d80e7962485592fb4",
+          "size_bytes": 84
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "SALMON_QUANT",
+      "tag": "s000003",
+      "task_id": "9"
+    },
+    "57f38fa58a3c41c83dfc91dbbc078a32": {
+      "exit": 0,
+      "files": {
+        "star_salmon/rseqc/tin/s000004.summary.txt": {
+          "sha256": "b79225ebdfaaa1c31d56d724808f5b5d4f819498994e044703e78d7b5985e24e",
+          "size_bytes": 64
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "RSEQC_TIN",
+      "tag": "s000004",
+      "task_id": "6"
+    },
+    "6929b0933d966f1b4220f164763acb16": {
+      "exit": 0,
+      "files": {
+        "star_salmon/s000002/quant.genes.sf": {
+          "sha256": "e0f6a6c9e72b095286825c57c613467245f440ded940b9e6713963c9e4fec1ad",
+          "size_bytes": 64
+        },
+        "star_salmon/s000002/quant.sf": {
+          "sha256": "0fabda8a441a004c423435ea063638a9483452942cac414f1994bbfbca82189d",
+          "size_bytes": 84
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "SALMON_QUANT",
+      "tag": "s000002",
+      "task_id": "8"
+    },
+    "6d84136c8ae5cbd6ad2a3736b48ba9bb": {
+      "exit": 0,
+      "files": {
+        "star_salmon/rseqc/tin/s000001.summary.txt": {
+          "sha256": "803fc399d5864b26bd83fd9efab4bd8ea8cc74a9b7cd2cdf3a225eb53a0de5e2",
+          "size_bytes": 64
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "RSEQC_TIN",
+      "tag": "s000001",
+      "task_id": "2"
+    },
+    "942731c8119063ffb75aa349dbef6d5c": {
+      "exit": 0,
+      "files": {
+        "star_salmon/s000005/quant.genes.sf": {
+          "sha256": "77dcfacd4393ee673419248f2691bc8203700b9af93e79829732f9f0a7b8fa91",
+          "size_bytes": 64
+        },
+        "star_salmon/s000005/quant.sf": {
+          "sha256": "eeb24026cd01485233933a9be22333e1aa558871be3d4f33e7e952f237df1cf6",
+          "size_bytes": 84
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "SALMON_QUANT",
+      "tag": "s000005",
+      "task_id": "11"
+    },
+    "b94a20872f22aba99be64f1e9496cb5a": {
+      "exit": 0,
+      "files": {
+        "star_salmon/s000001/quant.genes.sf": {
+          "sha256": "53504b7defa7035b981eadeb2fc03b74a8b591247aa3a3a6aea53b0a1609ce19",
+          "size_bytes": 64
+        },
+        "star_salmon/s000001/quant.sf": {
+          "sha256": "379430fd17f565af4d34ac585cf5a860510fe8376dfa03e7d736555c2223a5ba",
+          "size_bytes": 84
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "SALMON_QUANT",
+      "tag": "s000001",
+      "task_id": "5"
+    },
+    "e24bb8d0e237bbd21bc5e8da4ad88934": {
+      "exit": 0,
+      "files": {
+        "star_salmon/salmon.merged.tx2gene.tsv": {
+          "sha256": "ddb8059a9dfc62b4868db5180395a46394782945407984ccd85b19b68ee04595",
+          "size_bytes": 34
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "CUSTOM_TX2GENE",
+      "tag": "-",
+      "task_id": "1"
+    },
+    "f8fb36a23b4700cb6f2a8eaa3d02e04c": {
+      "exit": 0,
+      "files": {
+        "star_salmon/rseqc/tin/s000003.summary.txt": {
+          "sha256": "0e5601b21b2c4eb9c7c57a17eb035c7dbf5c94d044819f177b6c19bd139c82b0",
+          "size_bytes": 64
+        }
+      },
+      "image": "python@sha256:70e8e937c1da72df1688e883a2108b0feff03381187fa78eca6d9b10df411320",
+      "process": "RSEQC_TIN",
+      "tag": "s000003",
+      "task_id": "4"
+    }
+  },
+  "trace_sha256": "20007cfcdca4dc40cb8abdae8b1339705d941f7afb153494c161aee7a2a9d6ea"
+}

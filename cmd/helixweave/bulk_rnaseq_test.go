@@ -51,7 +51,7 @@ func TestBulkRNASeqCompile(t *testing.T) {
 	defer func() { _ = root.Close() }()
 	a, err := pack.Compile(root)
 	requireOK(t, err)
-	if a.Upstream() != "nf-core/rnaseq" || a.Revision() != provenance.Commit || a.Entrypoint() != "main.nf" || !a.Tables() || len(a.Processes()) != 3 {
+	if a.Upstream() != "nf-core/rnaseq" || a.Revision() != provenance.Commit || a.Entrypoint() != "main.nf" || !a.Tables() || len(a.Processes()) != 4 {
 		t.Fatal("unexpected upstream identity or missing table checks")
 	}
 
@@ -144,27 +144,20 @@ func TestBulkRNASeqCompile(t *testing.T) {
 func TestBulkRNASeqOutputPaths(t *testing.T) {
 	dir := t.TempDir()
 	requireOK(t, os.CopyFS(dir, os.DirFS(bulkDir)))
-	// Add the transcript role only in this copy. The production manifest
-	// and its recording still cover the original seven files.
-	var dict, tables record
-	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "dictionary.json")), &dict))
-	requireOK(t, json.Unmarshal([]byte(readFixture(t, "testdata/tables", "dictionary.json")), &tables))
-	profile := tables["formats"].(record)["genes"].(record)
-	profile["entity_level"] = "transcript"
-	dict["formats"].(record)["transcripts"] = profile
-	writeFixture(t, dir, "dictionary.json", dict)
-	const quant = `    - {role: salmon_quant_transcript, process: SALMON_QUANT, glob: "star_salmon/{sample}/quant.sf", scope: sample, cardinality: one, format_profile: transcripts, tx2gene_role: tx2gene}
-`
 	const fixed = "salmon.merged.tx2gene.tsv"
 	original := readFixture(t, dir, "workflow.yaml")
-	for _, next := range []string{"    - role: tx2gene", "    - role: tin_summary"} {
-		decl := strings.Replace(original, next, quant+next, 1)
-		if decl == original {
-			t.Fatal("missing insertion point", next)
-		}
-		for _, name := range []string{"xalmon.merged.tx2gene.tsv", "s000001", "s000001/quant.sf", fixed} {
+	// Check both declaration orders with the actual Pack roles.
+	start := strings.Index(original, "    - role: tx2gene")
+	quant := strings.Index(original, "    - role: salmon_quant_transcript")
+	end := strings.Index(original, "    - role: tin_summary")
+	if start < 0 || quant <= start || end <= quant {
+		t.Fatal("missing quantification declarations")
+	}
+	reordered := original[:start] + original[quant:end] + original[start:quant] + original[end:]
+	for _, decl := range []string{reordered, original} {
+		for _, name := range []string{"xalmon.merged.tx2gene.tsv", "s000001", "s000001/quant.sf", "s000001/quant.genes.sf", fixed} {
 			writeFixture(t, dir, "workflow.yaml", strings.ReplaceAll(decl, fixed, name))
-			conflict := name == "s000001" || name == "s000001/quant.sf"
+			conflict := strings.HasPrefix(name, "s000001")
 			out := compilePack(t, dir, !conflict, "--write")
 			if conflict && !strings.Contains(out, "overlapping output rules") {
 				t.Fatalf("expected a path conflict for %s, got %s", name, out)
@@ -193,40 +186,33 @@ func TestBulkRNASeqOutputPaths(t *testing.T) {
 	// of the compiled members. Two pairs of lanes share execution names.
 	var pub fixturePublication
 	requireOK(t, readFixtureJSON(fr, "publication.json", &pub))
-	results := t.TempDir()
-	put := func(name, body string) {
-		requireOK(t, os.MkdirAll(filepath.Dir(filepath.Join(results, name)), 0700))
-		writeFixture(t, results, name, body)
-	}
-	for _, out := range pub.Engine.Outputs {
-		put(out.Output, readFixture(t, dir+"/fixtures", out.Golden))
-	}
-	owners := map[string]string{}
-	for i, id := range "ABCDE" {
-		name := fmt.Sprintf("star_salmon/s%06d/quant.sf", i+1)
-		owners[name] = string(id)
-		put(name, quantHeader+fmt.Sprintf("T1\t100\t90\t0\t%d\n", i+1))
-	}
 	var names []string
-	requireOK(t, fs.WalkDir(os.DirFS(results), ".", func(name string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			names = append(names, name)
-		}
-		return err
-	}))
+	for _, out := range pub.Engine.Outputs {
+		names = append(names, out.Output)
+	}
 	members, err := plan.Select(names)
 	requireOK(t, err)
-	if len(members) != 12 {
-		t.Fatalf("expected 12 distinct members, got %d", len(members))
+	if len(members) != 17 {
+		t.Fatalf("expected 17 distinct members, got %d", len(members))
 	}
-	for _, m := range members {
-		t.Logf("%s -> %s (%s %q)", m.Path, m.ID, m.Kind, m.Owner)
-		if owner, ok := owners[m.Path]; ok && (m.Role != "salmon_quant_transcript" || m.Kind != "sample" || m.Owner != owner) {
-			t.Fatalf("wrong sample output: %+v", m)
+	for i, id := range "ABCDE" {
+		for suffix, role := range map[string]string{"quant.sf": "salmon_quant_transcript", "quant.genes.sf": "salmon_quant_gene"} {
+			name := fmt.Sprintf("star_salmon/s%06d/%s", i+1, suffix)
+			if !slices.ContainsFunc(members, func(m bundle.Member) bool {
+				return m.Path == name && m.Role == role && m.Kind == "sample" && m.Owner == string(id)
+			}) {
+				t.Fatalf("missing %s for owner %c", name, id)
+			}
+			without := slices.DeleteFunc(slices.Clone(names), func(path string) bool { return path == name })
+			if _, err := plan.Select(without); err == nil {
+				t.Fatalf("accepted missing %s", name)
+			}
 		}
-		if m.Path == "star_salmon/"+fixed && (m.Role != "tx2gene" || m.Kind != "run" || m.Owner != "") {
-			t.Fatalf("wrong fixed output: %+v", m)
-		}
+	}
+	if !slices.ContainsFunc(members, func(m bundle.Member) bool {
+		return m.Path == "star_salmon/"+fixed && m.Role == "tx2gene" && m.Kind == "run" && m.Owner == ""
+	}) {
+		t.Fatal("missing shared tx2gene")
 	}
 }
 

@@ -706,7 +706,7 @@ S1 的样例只验证通用路径。S2 → S3 → S4 各自保留等价性证据
 
 **S2b · 本地 Nextflow 夹具。** 仅在 `local-fixture` 回放一次冷启动的合成任务，命令不执行 Nextflow、容器或夹具程序。可在 `conformance.json` 的正例中用 `publication` 指向独立的 `{engine,results}` 文件，复用该例的输入和 `plan_files`。与内联结果互斥。`--inputs-only` 不加载该文件，仍拒绝内联引擎和 inventory。完整检查缺引擎证据时必须报告 `publication=unverified`，退出非零。custom 仍执行原有隔离程序。
 
-- `engine.nextflow` 固定 `attempt_id` 与独立采集的 `receipt_sha256`。从夹具根下的 `recording/<attempt_id>/` 读取[版本 1 回执](../../packs/bulk-rnaseq/fixtures/recording/hwtest-790bba94a4174f73/receipt.json)、脱敏 `trace.tsv`、原始会话索引 `index.bin` 和 `files/<完整任务键>/<相对路径>`。完整检查通过时追加 `publication=pass`，Nextflow 保留此用例名。
+- `engine.nextflow` 固定 `attempt_id` 与独立采集的 `receipt_sha256`。从夹具根下的 `recording/<attempt_id>/` 读取[版本 1 回执](../../packs/bulk-rnaseq/fixtures/recording/hwtest-6564f4a1666abf99/receipt.json)、脱敏 `trace.tsv`、原始会话索引 `index.bin` 和 `files/<完整任务键>/<相对路径>`。完整检查通过时追加 `publication=pass`，Nextflow 保留此用例名。
 - 重新准入、渲染两次计划。`inputs_sha256` 取对象 `{case_id,pack,inputs,references,reads,plan,members}` 的 JCS 字节摘要。依次为用例 ID、Pack 锁 SHA-256、确认后的完整输入、已选参考清单、读端路径到 SHA-256 的映射、两份计划文件路径到 SHA-256 的映射、plan 返回的附加成员（未返回时为 null）。排除宿主路径、inode 和时钟。
 - 使用正式 trace 解析器，工作目录前缀固定为 `<attempt_id>/<session_sha256>/cache/work/`。按每条 17 字节的索引核对完整任务键及缓存位。此版限 Docker 摘要坐标、首轮 `COMPLETED`、退出码 0。由确认后的输出计划分配 process/tag 和 owner。逐件核对独立记录的发布目标、任务退出码、镜像、文件大小和摘要。拒绝缺项、重复、未声明的成员、其他尝试和缓存行。每例实测文件总计至多 16 MiB、256 件。
 - 按正式清单顺序对照 `engine.outputs`，原件与 `golden/` 下的预期文件分开读取。用原件执行同一抽取、表格归属核对及 QC，两种传输的结果都须与独立 `results` 一致。夹具不提供校验结论。来源信任以复核过的采集记录及其外部固定摘要为界，单独重写整套记录和基准无法自证来源。通过仅表示声明与合成记录一致，不授予部署、执行、恢复或发布资格。
