@@ -53,7 +53,7 @@ python3 -B "$p/testdata/test_native.py" -v
 
 - 输入检查应有三项通过，含核锁和两个样本表摘要。Go 测试通过只添加测试文件的 overlay 复用现有 CLI 夹具，在临时回环站点验证只读导入和接口，另核对两次计划渲染、配置和表格。省略 `--inputs-only` 时应退出 1 并报告 `publication=unverified`。
 - [原生用例](testdata/test_native.py)仅在临时目录把这两份预览的索引前缀补入行，补上 `samples` 和合成 `genome_resources`，再调用仓库的配置检查、样本检查和清单生成函数。普通输入检查不做这些补充，也不保证任意自选配置符合分组、IDR 或参考资源要求。预览文件不可直接交给 [Snakefile](../../workflow/Snakefile)。
-- **具名输出缺口**可用上面的 `TestEncodeNamedOutputGap` 单独复现。仅在副本的 `engine.driver: snakemake` 旁添加同级 `output_mode: files`，编译器即报 `invalid named output driver or resume capability`。仍需驱动支持、原生参数组装和按本次任务回执逐文件核对原始与过滤后产物。
+- **本包的输出仍为私有。** Snakemake 驱动允许 `output_mode: files` 配合 `resume_capability: none`。`TestEncodeNamedOutputGap` 在副本中只切换输出模式时，编译器报 `invalid public output pattern`。测试另用临时公开声明核对样本路径。原包保持只读，尚未验证原生参数组装和真实产物交付。
 - 源码标识取 [Python 项目](../../pyproject.toml) 0.4.1 和提交 `3d51e431`。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](../../workflow/schemas/config.schema.json)和[样本约定](../../workflow/schemas/samples.schema.yaml)的封闭子集。只接受明确类型的选项，参考检查固定为 `strict`。Pack 不包含引擎或站点运行锁。
 
 管理员可用独立复核的锁摘要预览导入。下例不改现有配置。按[本地目录指南](../../docs/development/local-workflow-site.md)在获准的试用站点应用 `ReadOnlyPacks`，再用 `helixweave pack list --json` 和 `helixweave pack schema encode-chipseq --json` 查看。正式验收仍依次为 S2、S3、S4。

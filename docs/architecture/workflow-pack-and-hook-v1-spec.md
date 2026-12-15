@@ -18,7 +18,7 @@ v1 的接口都以本地、禁网、已准入的资源为前提。
 | `hitrac-preprocess` | custom，`resume_capability: none`。核输入配对，冻结样本与执行 token 的映射 | N 个样本各两件原始 BEDPE，加一份原始 summary，共 2N+1 件。按样本核 PET 来源与汇总表的 15 项指标。两类 PET 均声明展示轨道。loop/domain 交接固定为 `blocked` 并记录缺件原因。 |
 | `encode-chipseq` | Snakemake。核对照、assay 与重复拓扑，组装原生配置和样本表 | 按路线、命名空间和原生清单核齐条件产物，解释专有 QC 表。每条启用的样本或实验路线均须满足第 2、7 节。 |
 
-**当前实现（`2b66fac7`）。** 编译器只登记 `standard` 和 `qualified` 两档资格，按动词锁定零个、部分或全部 Hook。`standard` 只允许零 Hook，`when_config` 仅限 `standard`。只有 custom 和 Nextflow 可用 `output_mode: files`，Snakemake 具名输出仍待支持。Hook 不能代替驱动。
+**当前实现。** 编译器只登记 `standard` 和 `qualified` 两档资格，按动词锁定零个、部分或全部 Hook。`standard` 只允许零 Hook，`when_config` 仅限 `standard`。custom、Nextflow 和 Snakemake 可用 `output_mode: files`。Snakemake 在此模式下要求 `resume_capability: none` 和已准入的参数文件，不支持结构化表和交付映射。Hook 不能代替驱动。
 
 ENCODE Pack 独占 `genome_resources` 组装及 IDR、consensus、SEACR、raw/filtered 路由，Go 核不按 Pack 名或 assay 分支。保留两次计划重放和[第 4 节](#两个入口共用的动词分派)的权限、来源及限额检查。已声明的 Hook 必须执行，失败不得回退。执行、重型文件的流式核验、取消、续跑、发布与 CURRENT 切换均由 Go 控制面掌握。
 
@@ -30,7 +30,7 @@ v1 接受单个 UTF-8 YAML 文档，只用 JSON 数据模型。重复键、别�
 | --- | --- |
 | `api_version, id, version, name, qualification_tier` | 协议常量 `helixweave.io/v1`；小写短名 `^[a-z][a-z0-9-]{0,63}$`；SemVer；显示名；`standard\|qualified`。同一 id/version 只能对应一个锁。 |
 | `upstream` | 对象 `{name, release, revision, license}`，分别为来源、版本、固定提交和 SPDX 标识。Nextflow 可用 `git_root` 指定包内只读源码目录，见下文 S2e。 |
-| `engine` | `{driver, entrypoint, runtime_profile, resume_capability, samplesheet}`。driver 为 `nextflow\|snakemake\|custom`，profile 为部署别名，resume 为 `nextflow\|snakemake\|none` 且须与驱动相容。custom 只用准入的固定程序和参数形状。Nextflow 强制第 5 节的 trace，可用 `processes` 声明完整进程清单，见 S2f。 |
+| `engine` | `{driver, entrypoint, runtime_profile, resume_capability, output_mode?, samplesheet}`。driver 为 `nextflow\|snakemake\|custom`，profile 为部署别名，resume 为 `nextflow\|snakemake\|none` 且须与驱动相容。custom 只用准入的固定程序和参数形状。Nextflow 强制第 5 节的 trace，可用 `processes` 声明完整进程清单，见 S2f。 |
 | `engine.samplesheet` | `{format: csv\|tsv, upstream_schema, expose_columns, path_columns, column_map?, internal_columns?}`。输出按暴露的原生列序。`column_map` 将规范键一对一映射到原生列名，缺省同名。`internal_columns` 仅用于归属、绑定和校验，映射为 null，不写入原生表。拒绝重名、未知列、内外列重叠和未绑定的路径列。 |
 | `schema` | `{upstream_params, sections, locked_params}`。每节 `{id, title, expose, defaults?, overrides?}`，expose 为原生参数名数组，defaults 只给暴露键，overrides 只缩窄枚举/范围。locked_params 是固定、型别正确的机器值。 |
 | `reference` | `{contract, bind_params, bind_flags?}` 或 `null`。注册契约定义槽类型 `file\|directory\|prefix`，`bind_params` 从槽映射到原生参数名。行级 `reference_id` 只选择已准入版本。 |
@@ -517,7 +517,8 @@ tryCatch(main(), error = function(e) stop_hook(3L))
 - runner 只接受同一 `(run_id, attempt_id, owner_epoch)` 的成功退出及排空回执。将任务、输入及计划身份、owner、实际普通文件、字节数和 SHA-256 逐件绑定。不从旧输出目录、mtime、静态部署清单或用户传来的候选自行推断成功。路径不安全、缺任务、匹配不唯一或来源漂移即拒绝。
 - Nextflow 的 `attempts/<attempt_id>/trace.tsv` 由 runner 独占，禁止 `engine.trace.path`。私有 trace 保留 `task_id,hash,native_id,process,tag,name,status,exit,submit,start,complete,duration,realtime,%cpu,peak_rss,peak_vmem,rchar,wchar,read_bytes,write_bytes,container,attempt,workdir`。逐项核本次 session、process/tag、hash、完整受控 workdir、成员和准入的镜像映射。只接受本次 trace 中 exit 为 0 的 `COMPLETED` 或合法 `CACHED`。原 trace 的 SHA-256 入锁，公开任务投影仅留逻辑任务、样本、镜像身份和摘要，排除 workdir 及绝对路径。
 - 续跑仅限未发布的同 Run、已排空的 `retryable` 父 Attempt 和匹配的有效缓存。新 Attempt 沿用原 session，先前可复用成功任务在**新 trace** 中须为 `CACHED` 并对应原 process/tag/hash，余项须完成。禁止用父 trace 或残留 publishDir 补件。
-- Snakemake 用本次任务回执与原生 manifest 核文件归属。custom 保留声明的单 stdout 用例，多输出从本次独占结果目录按受控清单收集。Hi-TrAC 的输入输出目录、六件索引前缀、并发和 MAPQ 来自站点锁与已准入参数，每样本一对已合并 lane 的输入。禁止 Pack 传任意 argv。
+- Snakemake 具名输出使用本次 Attempt 独占的新目录。监督进程在启动受信引擎前用 Linux inotify 监听原生记录目录。对 `results/` 下每个文件的完整键，须依次观察到写入 `incomplete` 标记、写入 `metadata` 记录、移除标记。成功排空后逐件核对原生记录（格式 5 或 6）、本轮时间窗口和文件身份，再按 Pack 声明核对归属与摘要。任一件缺证、监听失效或队列溢出均拒收整批。监听不递归，分层长键缺少完整事件时同样拒收。仅含时间窗口的旧回执不能用于新登记。流程要求的原生 manifest 仍须单独核验。
+- custom 保留声明的单 stdout 用例，多输出从本次独占结果目录按受控清单收集。Hi-TrAC 的输入输出目录、六件索引前缀、并发和 MAPQ 来自站点锁与已准入参数，每样本一对已合并 lane 的输入。禁止 Pack 传任意 argv。
 - Bulk 生产配置与官方 `test` 分开锁定。前者沿用 56 process / 34 image 闭包，后者启用 BBSplit，须单独锁齐实际 selector、镜像与参考。关闭 BBSplit 的官方数据运行只作生产配置证据。同一版本的冷跑与恢复核验固定相同的 FASTQ 实字节与有效配置，`gencode` 取自准入的注释类型。
 
 ### S1e 逐任务执行与复用
