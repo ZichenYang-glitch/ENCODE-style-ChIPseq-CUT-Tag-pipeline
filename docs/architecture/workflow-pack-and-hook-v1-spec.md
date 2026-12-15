@@ -10,15 +10,17 @@ v1 的接口都以本地、禁网、已准入的资源为前提。
 
 ## 1. Workflow Pack 与静态编译
 
-编译器只登记 `standard` 与 `qualified` 两档资格。能力按已锁的动词集合表示，可为零、部分或全四个。三条迁移路线依次验收。
+**接入原则（IRENE-248 修订待复核）。** 优先复用选定版本的原生配置、已有驱动和 `standard` 零 Hook 声明。逐项落实 `validate / plan / extract / qc`。只有现有声明无法核对跨样本对照关系等具体约束时，才用 `qualified` 补相应 Hook。Hi-TrAC 和 ENCODE 原拟的 Python 四动词可作设计参考，无须每包自写四个函数。
 
-| Pack | 驱动、资格与能力 | 发布判据 |
+| Pack | 驱动与接入目标 | 发布判据 |
 | --- | --- | --- |
 | `bulk-rnaseq` | Nextflow，nf-core/rnaseq 3.26.0，Tier 1 `standard`，零 Hook | 通用核按本次 trace 绑定 quant、tx2gene、矩阵和 QC。每个启用矩阵的四分区闭合，`unknown` 为空。 |
-| `hitrac-preprocess` | custom，Tier 2 `qualified`，Python 四动词，`resume_capability: none` | N 个样本各两件原始 BEDPE，加一份原始 summary，共 2N+1 件。两类 PET 均声明展示轨道。loop/domain 交接固定为 `blocked` 并记录缺件原因。 |
-| `encode-chipseq` | Snakemake，Tier 2 `qualified`，Python 四动词 | `validate` 核对照、assay 与重复拓扑，`plan` 组装原生配置和样本表，`extract` 核路线、命名空间及完整清单，`qc` 解释专有表。每条启用的样本或实验路线均须满足第 2、7 节。 |
+| `hitrac-preprocess` | custom，`resume_capability: none`。核输入配对，冻结样本与执行 token 的映射 | N 个样本各两件原始 BEDPE，加一份原始 summary，共 2N+1 件。按样本核 PET 来源与汇总表的 15 项指标。两类 PET 均声明展示轨道。loop/domain 交接固定为 `blocked` 并记录缺件原因。 |
+| `encode-chipseq` | Snakemake。核对照、assay 与重复拓扑，组装原生配置和样本表 | 按路线、命名空间和原生清单核齐条件产物，解释专有 QC 表。每条启用的样本或实验路线均须满足第 2、7 节。 |
 
-ENCODE 四动词资格以三项约束为前提。Pack 独占 `genome_resources` 组装及 IDR、consensus、SEACR、raw/filtered 路由，Go 核不按 Pack 名或 assay 分支。两次计划重放和第 4 节的权限、来源及限额检查都须通过。执行、重型文件的流式核验、取消、续跑、发布与 CURRENT 切换均由 Go 控制面掌握。
+**当前实现（`2b66fac7`）。** 编译器只登记 `standard` 和 `qualified` 两档资格，按动词锁定零个、部分或全部 Hook。`standard` 只允许零 Hook，`when_config` 仅限 `standard`。只有 custom 和 Nextflow 可用 `output_mode: files`，Snakemake 具名输出仍待支持。Hook 不能代替驱动。
+
+ENCODE Pack 独占 `genome_resources` 组装及 IDR、consensus、SEACR、raw/filtered 路由，Go 核不按 Pack 名或 assay 分支。保留两次计划重放和[第 4 节](#两个入口共用的动词分派)的权限、来源及限额检查。已声明的 Hook 必须执行，失败不得回退。执行、重型文件的流式核验、取消、续跑、发布与 CURRENT 切换均由 Go 控制面掌握。
 
 ### workflow.yaml 字段
 
@@ -625,6 +627,13 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 
 ## 7. 科学护栏迁移、代码预算与黑盒验收
 
+### 迁移对照与方法更正
+
+- **工程重构。** 接入成熟流程时只验证接入差异，不复制或重验上游算法。移除旧封装后核对实际生效的参数和默认值。语义不变时按[预注册对照](../development/real-execution-harness.md#pre-registered-native-parity-criteria)固定输入、参考和工具版本，比较必要产物、归属、单位和 QC。共享表行序变化可接受，对调样本归属即使行数相同也须拒绝。
+- **方法更正。** 旧方法存疑，或默认值、算法、判据的变化可能影响结论时，先用独立依据和最小反例核定疑点，**看新结果前**写明修正目标、预期和评估方法。例如，若 FRiP 从按读段记录改为按片段计数，即使比值相同也改变了统计口径。列出适用范围、新旧版本、结果差异及用户可见影响，经独立复核后提请确认。未受影响项仍按原约定对照。更正项不得称为旧版等价，不得事后放宽容差。涉及已批准门槛的调整待决，原门槛继续有效。
+
+本节旧路径与实现细节用于定位冻结证据。新包按角色、适用条件和实际来源核对，无须复制旧目录、参数别名或内部步骤。复用已有黑盒用例，只补缺失的行为。
+
 `56056534` 的 [test/adapters](../../test/adapters) 有 33 个 Python 文件、23,452 物理行、675 个测试定义、2,328 个显式 AST assert 和 145 个 pytest.raises。按目录归集 bulk 12 件/14,637 行、ENCODE 8/4,985、Hi-TrAC 9/2,788、共享 4/1,042。IRENE-128 战线 B 附件 `B-test-inventory.tsv` 以路径、行号、断言表达式及迁移去向索引。2,139 条 A 类按用户可观测行为迁移，189 条 B 类可退役或合并旧见证；同一测试可同时有 A、B，计数不等于新测试数。异常、无显式断言的成功路径、helper 内断言和参数化矩阵也需用例对应。
 
 | 迁移簇 / 基线见证 | A 类黑盒必须区分的输入与结果 | B 类可退边界 |
@@ -696,7 +705,7 @@ S1 从正式草稿确认、`validate --issue-snapshot`、`run submit --wait` 走
 | 轨道、交接与回收 | 同代 BAM/BAI 和原生 BigWig 按摘要做 Range，BEDPE 查同代 BGZF/TBI 及 provenance。PET 可交接，loop 固定 blocked。人工选准入的具体重型 role 后仅该选择变为 pruned。 | 混代索引、损坏的数据、双份轨道清单、漏必需件均拒绝。按分类名、轻量 ID 或带 pin 瘦身均零删除。 |
 | 计划与 schema | 真实 nf-core 两份 schema 离线编译。样本别名、行级参考和原生计划两次重放相同。空锚点但适用成员齐全可发布。 | 未知断言、嵌套 `extra_args`、非法路径、越权写、重放漂移、空锚点却缺必需成员均拒绝。 |
 | S2 Bulk | 官方 test 与生产配置分别验收。独立冷跑对照另一 Run 部分成功后中断、排空再续跑，按第 5 节核新 trace 和最终矩阵、QC。 | 已发布 Run 续跑、缺 workdir、旧 trace 补件、混用镜像锁均拒绝。检查 UMI 适用的 transcriptome BAM 和精确 mate/stage 后缀，禁止公开排除清单中的 DESeq2 QC PDF。 |
-| S4 ENCODE | 以[原清单](../../src/encode_pipeline/artifacts/artifact-inventory.yaml) 117 个唯一 ID、实际 rule、配置和十列原生 manifest 核每条路线的适用性、必需性和可见性。分析过滤启用时 `analysis_filtered/S/01_qc/S.frip.tsv` 与 `analysis_filtered/S/05_qc/S.analysis_policy.json` 来自 filtered，`S/02_align/S.final.bam` 仍在 raw。 | 混合窄峰两重复缺 IDR、三重复缺 consensus、PE CUT&Tag 漏启用的 SEACR 均拒绝。MACS3 必须逐文件展开，原峰与过滤峰分角色。IDR 阈值证据仅匹配 `experiments/{experiment}/06_idr/true_replicates/idr.thresholded.narrowPeak`，不得重复认领 final 峰。 |
+| S4 ENCODE | 以[原清单](../../src/encode_pipeline/artifacts/artifact-inventory.yaml)的 117 个唯一 ID、实际 rule、配置和十列原生 manifest 核每条路线的适用性、必需性和可见性。基线启用分析过滤时，`analysis_filtered/S/01_qc/S.frip.tsv` 与 `analysis_filtered/S/05_qc/S.analysis_policy.json` 来自 filtered，`S/02_align/S.final.bam` 仍在 raw。改目录仍须区分上述来源。 | 混合窄峰两重复缺 IDR、三重复缺 consensus、PE CUT&Tag 漏启用的 SEACR 均拒绝。MACS3 必须逐文件展开，原峰与过滤峰分角色。IDR 阈值证据只认真实重复的阈值峰（基线路径 `experiments/{experiment}/06_idr/true_replicates/idr.thresholded.narrowPeak`），不得重复认领 final 峰。 |
 
 S1 的样例只验证通用路径。S2 → S3 → S4 各自保留等价性证据与未覆盖项。真实 Docker 和 Apptainer 双后端对照、独立签收和退役范围授权缺一不可，旧实现及传递依赖在此之前保留。
 
@@ -721,7 +730,7 @@ S1 的样例只验证通用路径。S2 → S3 → S4 各自保留等价性证据
 | 离线副本 | 将完整代复制到新目录，在断网且 Pack 缓存为空时运行 `bundle verify <copy> --json`，须 exit 0 且 ok:true。只替换代内词典中的一个单位（等长改写、其余文件不动），再验同一副本须非零、ok:false，指出 result-contract.json 摘要不符。 |
 | ArtifactID 往返 | 分配 `reads42`，经 SourceFile、R qc 返回的 source_artifact_id、qc.json 的 source_artifact_ids、manifest 轨道到 `tracks/reads42/`，各处字节相同。用 `42reads` 走分配/Hook 请求准入须在启动前拒绝；伪造该值的响应或代也须被拒绝。 |
 | TBI 边界 | 在足够长的同一 contig、充足预算下，分别封存单行 BED。对 `[536870911,536870912)` 用 TBI 查最后一个碱基须取回原行。对 `[536870912,536870913)` 须能验证并取回原始科学文件，manifest 为 unindexable/TBI_COORDINATE_RANGE，无展示文件。连续 Prepare 两次结果相同且无缓存写入。 |
-| qualified | 按上表的 ENCODE、Hi-TrAC 边界重放，分别核 PET 行、Hi-TrAC unique、cLoops2 去重中点对。预处理不得冒充 loop，后续独立 Pack 须另核交接闭包。noBg 夹具保留有 linker 的 trans 和短距 cis，无 linker 的 trans、999.5 bp cis 排除，1000 bp cis 纳入。 |
+| S3 / S4 | 按上表的 ENCODE、Hi-TrAC 边界重放，分别核 PET 行、Hi-TrAC unique、cLoops2 去重中点对。预处理不得冒充 loop，后续独立 Pack 须另核交接闭包。noBg 夹具保留有 linker 的 trans 和短距 cis，无 linker 的 trans、999.5 bp cis 排除，1000 bp cis 纳入。 |
 | hook | 4 动词、新进程、两种输入/输出通道、错摘要、非零退出、超限/超时分别断言。相同输入两次 plan 结果及文件相同；隔离探针核无网络、validate/plan 无子进程及无越权写。对照 R 与 Python 的 26 位整数和 12 位小数；Decimal 的 `1.0`、`0.0`、`-0`、`1.50` 拒绝，`-0.5` 与 `0.000000000001` 在允许负数的 score 词典中接受。另测非法指数、坏 path、禁用 Shell 动词和未准入 helper。 |
 | 容器 / HPC / track / 规模 | G1 先跑现代 Linux Docker 主路径与现代本地 Apptainer；给站点 SIF 根植入唯一绝对路径标记，校验私有镜像锁可定位 SIF，代内 lock.json 和 manifest 均无宿主绝对路径。G3 再在老旧无 root、无 Docker HPC 重放嵌套 namespace 和站点兼容，未实测标 unverified。第 6 节须流式定量及损坏、GC、预算耗尽对照；按 S2 在本地与共享盘中断并 resume，只封本次 trace。用同一纵向切片报告手写/生成/声明/Hook 实数及相对基线的增量。 |
 

@@ -45,7 +45,7 @@ reviewed IntakeDraft
 
 | 插件 | 标准接入契约 | 典型实现 | 核心边界 |
 | --- | --- | --- | --- |
-| **Workflow Pack** | `workflow.yaml`、静态编译的 Draft 2020-12 Workbench Schema、结果词典和无状态 Hook | G2 目标为 `bulk-rnaseq` 标准零 Hook，`hitrac-preprocess` 与 `encode-chipseq` 均为 `qualified` Python 四动词 | Go 按编译能力逐动词分派，runner 独占执行，拒绝通用条件或循环 DSL |
+| **Workflow Pack** | `workflow.yaml`、静态编译的 Draft 2020-12 Workbench Schema、结果词典和可选无状态 Hook | 优先复用原生配置和 `standard` 声明。Bulk 零 Hook，Hi-TrAC 与 ENCODE 仅在声明不足时用 `qualified` 补相应 Hook | Go 按编译能力逐动词分派，runner 独占执行，拒绝通用条件或循环 DSL |
 | **Intake** | `IntakeDraftV1`、opaque `file_ref`、受控扫描和人工配对对账 | 修订后的 omics-intake、测序中心模板导入器 | 历史 0.2/0.3 格式由外部插件转换；核心不硬编码版本哈希，人工确认前不得运行 |
 | **Agent 适配三通道** | JSON CLI + Agent Skills；内置 MCP；可选 AG-UI SSE AgentDock 与人工 Diff 审批 | 终端/IDE Agent、网页 Sidecar | 核心无模型 SDK、密钥托管和 Agent 私有表；未授权工具不注册，AI 不自动启动 Run |
 | **Viewer / Track** | 同代 Range、External Viewer Link、隔离查看器页面；未来只读外挂轨道工具 | 桌面查看器、后续离线 igv.js | 查看器固定 Generation；大型解析故障域与主二进制隔离，不外发私有路径或凭据 |
@@ -75,7 +75,7 @@ G1/G2 聚焦内核 ≥5.6 的现代 Linux；老旧内核与老旧高校 HPC 的�
 
 ## 科学不变量与交接
 
-G2 的发布条件由 [Pack 规范 §1–4](workflow-pack-and-hook-v1-spec.md)规定。`validate / plan / extract / qc` 各自按编译锁选择 Hook 或声明式路径。`pack conformance` 和实际发布共用声明式抽取、QC 读表与来源校验。已声明的 Hook 失败即停止。Bulk 由通用核对账，Hi-TrAC 限预处理且禁止续跑，ENCODE 的对照拓扑、原生参数组装、条件产物和专有 QC 由 Pack 负责。四动词资格不增加 Hook 的数据访问、执行或发布权限。
+G2 三条路线均须落实 [Pack 规范 §1–4](workflow-pack-and-hook-v1-spec.md#1-workflow-pack-与静态编译)的 `validate / plan / extract / qc` 四项职责。按编译锁逐项分派，未声明 Hook 时走声明式路径，已声明的 Hook 失败即停止。`pack conformance` 和实际发布共用抽取、QC 读表与来源校验。Bulk 由通用核对账，Hi-TrAC 限预处理且禁止续跑，ENCODE 的对照拓扑、原生参数组装、条件产物和专有 QC 由 Pack 负责。动词数量不改变数据访问、执行或发布权限。
 
 计划冻结样本与执行 token、实验、参考、路线和预期成员。两条路径都由核心校验样本和读端、矩阵四分区、MultiQC 身份与缺测、参考闭包、产物及计量。发布前按本次 Attempt 的来源逐件对账，共享表按行核 owner。大原件由 runner 流式核验，Hook 仅读有界描述符、小表及证明。必需件缺失、归属冲突、矩阵 `unknown` 非空或摘要漂移均不得切换 CURRENT。
 
