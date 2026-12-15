@@ -629,14 +629,15 @@ def test_multiqc_rule_uses_only_current_overview(tmp_path, mode):
         [name for name, path in tools.items() if not Path(path).is_file()],
         "MultiQC report rule",
     )
+    targets = {"2": "002", "02": "H2A.Z,isoformB"}
     samples = tmp_path / "samples.tsv"
     samples.write_text(
         TSV_HEADER
         + "\n"
         + "".join(
-            f"{sid}\t{sid}.fq\t\tSE\tchipseq\t002\tnarrow\ths\tidx\te{sid}\tC\t"
+            f"{sid}\t{sid}.fq\t\tSE\tchipseq\t{target}\tnarrow\ths\tidx\te{sid}\tC\t"
             "1\t1\t1\ttreatment\t\t\n"
-            for sid in ("2", "02")
+            for sid, target in targets.items()
         )
     )
     config = tmp_path / "config.yaml"
@@ -674,7 +675,7 @@ def test_multiqc_rule_uses_only_current_overview(tmp_path, mode):
             dict(
                 sample=sid,
                 assay="chipseq",
-                target="002",
+                target=targets[sid],
                 schema_version=2,
                 peak_count=9 if sid == "02" else 0,
                 raw_peak_count=5,
@@ -727,6 +728,8 @@ def test_multiqc_rule_uses_only_current_overview(tmp_path, mode):
         _, rows = _extract_html_table_rows(html, "sample_qc_overview-plot_table")
         assert set(rows) == {"2", "02"}
         assert rows["2"]["Target"] == "002"
+        assert rows["02"]["Target"] == "H2A.Z,isoformB"
+        assert rows["2"]["FRiP input records"] == "1,000,000"
         assert rows["2"]["FRiP"] == "0.000001"
         assert rows["2"]["Delivered peaks"] == "0"
         assert rows["02"]["Delivered peaks"] == rows["02"]["Raw peaks"] == "NA"

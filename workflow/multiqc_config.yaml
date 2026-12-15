@@ -1,5 +1,7 @@
 intro_text: ""
 show_analysis_paths: false
+# MultiQC 1.35 applies this substitution even to commas in text labels.
+thousandsSep_format: ","
 report_comment: >-
   For project_qc_summary.tsv, *.cuttag_fragment_size.tsv and *.mnase_qc_summary.tsv,
   use the sample column as the key, even when schema_version comes first.
