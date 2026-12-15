@@ -6,7 +6,7 @@
 
 ## 1. 目标、技术栈与永久边界
 
-v1.0 交付五个核心界面、36 paths / 41 operations 的同源 SPA，以及 CLI/SKILL、MCP、AG-UI 三条开放 Agent 通道。所有客户端都经同一 HTTP 控制面；任何 Agent、Sidecar 或 MCP 进程不得绕过鉴权直开 SQLite、`work_root` 或 `bundle_root`。
+v1.0 目标为五个核心界面、36 paths / 41 operations 的同源 SPA，以及 CLI 与 Skill、MCP、可选 AG-UI 三条通道。工作台可全程手动使用。各入口按[站点开放的能力](workflow-library-and-configuration-spec.md#1-用户要完成的事)分别提供查看、配置和执行。所有客户端共用同一 HTTP 控制面。任何 Agent、Sidecar 或 MCP 进程不得绕过鉴权直开 SQLite、`work_root` 或 `bundle_root`。
 
 永久禁止：非商用许可的 WashU 轨道查看器、Windmill 的强传染 copyleft 许可及其源码/CSS/前端包、裸 OpenAI/Anthropic 等模型 API 直连浏览器或进入 Go 核、Go 核托管 LLM SDK/API Key/Token 计费、新增 Agent 会话或提案 SQLite 表、恢复旧 Peri 运行时与 LIMS/Catalog 耦合。全部生产依赖必须为 MIT、Apache-2.0、ISC 或 BSD-3-Clause，并由 lockfile、NOTICE、现有查看器隔离检查和 CI 许可扫描共同证明。
 
@@ -273,9 +273,20 @@ QC、Artifacts、Handoff、Tracks 共用 `(run_id,attempt_id,generation_id,manif
 
 打包失败或取消后，若可重试，在重试按钮旁显示原 ZIP 内前两个文件的相对路径和其余文件数。改选其他样本后，重试仍使用原清单，按新勾选下载需点击“Download selected ZIP”。原清单已知缺件或切换代后不可重试。
 
-浏览器顺序读取原件并生成 ZIP，逐项核对长度。中途缺件或长度不符时停止打包。小包交给浏览器下载，估算超过 128 MiB 时需浏览器支持直接流式写盘。ZIP 内的 `download-manifest.json` 记录本次导出的运行、代、产物 ID、相对路径、字节数及已提供的归属和摘要。原始封存清单 `manifest.json` 与 canonical `bundle.json` 保持独立。导出成功只说明文件已交给浏览器或存盘，交接就绪状态仍由 QC 与 Handoff 决定。
+浏览器顺序读取原件并生成 ZIP，逐项核对长度。中途缺件或长度不符时停止打包。小包交给浏览器下载，估算超过 128 MiB 时需浏览器支持直接流式写盘。ZIP 内的 `download-manifest.json` 记录本次导出的运行、代、产物 ID、相对路径、字节数及已提供的归属和摘要。原始封存清单 `manifest.json` 与 canonical `bundle.json` 保持独立。选集 ZIP 仅记录打包时的选择与归属，不能证明副本未变、结果齐全或 Run 可恢复。交接就绪状态仍由 QC 与 Handoff 决定。
 
 Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexable`。Ready 的 data/index/provenance 在 `generations/<g>/tracks/<artifact_id>/` 同代不可变；Deferred 仅可写易失 `track_cache_root` 且非权威；`unindexable/TBI_COORDINATE_RANGE` 不影响原始科学文件。BigWig/bigBed/hic 不预生成，BAM/BAI 等 Range 对象固定同代。
+
+#### 从 QC 定位文件
+
+**IRENE-300 验收目标。** 在当前 Run 选定的 Generation 内，QC 行提供两个独立操作，均不改变下载勾选。复用同代文件清单、权限和可用状态。已有预览可直接打开，其余提供获准原件入口。人工与 Agent 解读同一份来源记录，不根据运行成功或文件存在推断 QC 通过，不增加调用路径。
+
+| 操作 | 匹配依据 | 证据不足时 |
+| --- | --- | --- |
+| 该样本文件 | 按封存归属的类型 `sample` 和完整样本 ID 精确匹配。保留原始字符串，不按搜索词、路径、文件名或前缀推断 | 实验、运行级、归属不明或冲突的记录不能冒充样本 |
+| 指标出处 | 将该指标显式记录的 `source_artifact_id` 与本代 `artifact_id` 对应。服务端可从单项 `source_artifact_ids` 投影该 ID。共享表可为多个样本提供指标，文件仍归原范围 | 缺来源标明“未记录”，不影响样本定位。来源冲突、无权读取或已回收时不打开其他同名文件 |
+
+**最小对照。** 同代含样本 S1 的 `signal.bw`、样本 S10 的文件、实验 S1 的文件及运行级 `summary.tsv`。先勾选共享表。对源自该表的 S1 指标，点“该样本文件”只定位 `signal.bw`，点“指标出处”只定位 `summary.tsv`。切换或清除筛选后仍只勾选共享表，“全部 BigWig”范围不变。移除该指标的来源记录，样本文件仍可定位。目标在后页时，分页加载完成前不能判定文件不存在。换代清空旧选择，忽略迟到的旧代响应。用键盘或窄屏复验，两项操作均不触发运行。
 
 ## 4. 精简 OpenAPI 3.1：36 paths / 41 operations
 
@@ -369,7 +380,7 @@ interface AgentSlotDescriptor {
 
 ## 5. 通道一：`helixweave --json` 与 Agent Skills
 
-所有 CLI 子命令支持 `--json`：成功或结构化领域拒绝写 stdout，日志/进度写 stderr。退出码固定：`0` 成功、`2` 科学/Schema 校验失败（含 `Issue.path`）、`3` 鉴权或 scope 不足、`4` revision/状态机 409、`5` 资源不存在或离线环境缺件。其他内部 panic/异常不得伪装成科学拒绝。
+下表列出面向 Agent 的 CLI 契约。`--json` 将成功结果或结构化领域拒绝写入 stdout，日志和进度写入 stderr。退出码约定为 `0` 成功、`2` 科学/Schema 校验失败（含 `Issue.path`）、`3` 鉴权或 scope 不足、`4` revision/状态机 409、`5` 资源不存在或离线环境缺件。其他内部 panic/异常不得伪装成科学拒绝。
 
 | 能力 | 命令面 |
 | --- | --- |
@@ -382,24 +393,21 @@ interface AgentSlotDescriptor {
 
 `run evidence` 的 `--status` 忽略大小写。CLI 将有效值转换为 `TaskExecution` 枚举的大写形式后传给 `execution`，省略时不筛选。枚举外的值在发出请求前返回 `INVALID_EXECUTION_STATUS`，退出码为 2。
 
-CLI 只是 HTTP DTO 的薄映射，不实现第二套科学逻辑。`--raw-canonical` 原样输出服务端字节，禁止重序列化。执行命令要求 execute scope 和精确 snapshot 确认；不设计成交互挂起后门。
+表中的站点客户端命令映射到受权 API，复用服务端的科学校验。`--raw-canonical` 原样输出服务端字节，禁止重序列化。`run submit` 需要执行权限，必须确认具体快照。
 
-G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只定契约，不提前创建实现文件）：
+### 保留设置并更换输入
 
-```text
-.agents/skills/
-  helixweave-author/SKILL.md    # Pack/Schema、扫描配对、草稿 CAS，默认停在 validate
-  helixweave-diagnose/SKILL.md  # TaskEvidence、UNASSIGNED/filtered、日志和 resume 资格
-  helixweave-handoff/SKILL.md   # generations/<g>、QC 缺测、标准 Run Bundle 消费
-```
+**首项随包任务（IRENE-301）。** 候选 `d1f8c903` 的 MCP 已有换输入提示和工具，Web 支持导入提案。该版未收录 Skill。首批计划只提供一个 Skill，放在 Linux 归档的 `skills/helixweave-author/SKILL.md`，由用户或客户端按需载入，不写入用户主目录。`helixweave-diagnose` 和 `helixweave-handoff` 仍在规划中，待首项任务在真实客户端可发现、可复用后再评估。
 
-共享 `--json`、退出码、状态枚举和脱敏说明可放 `_shared/cli-contract.md`。Skill 不得教 Agent 直跑上游引擎、直写数据库或读取宿主私有路径。
+- **Prompt 与 Skill 共用一份任务说明。** 支持 Prompt 的客户端可按需发现并获取 §6 的提示。只支持 Tools 的客户端可由用户提供 Skill 正文，按同一步骤调用工具。说明只交代任务、操作顺序和停止条件，参数约束与授权由 Pack 契约和 Go 服务判定。外部客户端管理模型、凭据和会话。HelixWeave 无需配置厂商账号、AG-UI 或 ACP。
+- **默认停在提案。** 对同一工作流已保存的草稿，保留设置和显式默认值（含 `0`、`false`），整批替换输入并列出新增、移除、修改和保留的内容。只追问缺项和歧义，不猜配对或继承旧输入绑定。交回可导入 Web 的整份提案后停止。不得直跑引擎、直写数据库或读取宿主私有路径。
+- **手动路径始终可用。** 在已获准编辑的草稿上，无工具时可[手动换表](workflow-library-and-configuration-spec.md#31-站点目录与草稿决策)。有提案时用 **Import proposal** 查看差异，整份拒绝或采纳。采纳只保存草稿，随后按 [Web 新建运行](#web-新建运行)另行准备和启动，原运行保持不变。
 
 ## 6. 通道二：内置 `helixweave mcp`
 
-使用 `modelcontextprotocol/go-sdk/mcp`，纯 Go 包装预算约 **260 LOC**。默认 `stdio`、`--mode draft`；可选受控 loopback Streamable HTTP。实际权限为 `min(--mode,token.scopes)`，未授权 Tool 在 `tools/list` **不注册**，不是执行时才返回模糊错误。单次响应硬上限 **64 KiB**，经统一 RedactionPolicy；日志摘录上限 **32 KiB**。
+内置 MCP 使用 `modelcontextprotocol/go-sdk/mcp` 和 `stdio`，默认 `--mode draft`。受控 loopback Streamable HTTP 属可选设计。Tools 调用既有授权 API，按模式与令牌范围的交集注册，未获准的工具不出现在 `tools/list`。每次请求仍受服务端权限检查。单次响应硬上限 **64 KiB**，经统一 RedactionPolicy；日志摘录上限 **32 KiB**。
 
-当实际权限同时允许读和草稿提案时，`prompts/list` 提供 `reuse_settings_replace_inputs(workflow_id)`。`prompts/get` 只返回任务说明。客户端先读契约和草稿，遇到待确认版本就停止。复用已保存的配置，只询问缺失或有歧义的输入。通过一次 `propose_intake_draft` 预览整批替换，展示差异并等待人工采纳。该提示不增加工具或权限。
+同时具备读和提案权限时，`prompts/list` 提供 `reuse_settings_replace_inputs(workflow_id)`。`prompts/get` 只返回说明，不授予权限。无论从何处获取任务说明，先用 `get_pack_contract` 核对所选流程。只读条目到此停止。再用 `get_intake_draft` 读取同一工作流的草稿。初稿未保存、契约不符、Pack 或参考绑定待确认时停止并说明原因。满足条件后用一次 `propose_intake_draft` 预览整批替换，返回原样的 `proposal` JSON 供人工审核。
 
 **从外部 Agent 带回提案（IRENE-208）。** 用户可在当前输入草稿粘贴 MCP `propose_intake_draft` 的结构化结果或其中的 `intake-patch-v1` 提案。仅解析 JSON，结果外层需明确要求人工批准。服务端预览与采纳共用 OpenAPI 中 IntakePatchV1 的 1 至 100 条命令约束，超出上限返回 PATCH_LIMIT_EXCEEDED。批量增删按命令计数，手工编辑沿用原规则。忽略外部预览和说明，由当前草稿已有的补丁校验与差异组件核对身份、版本、字段和操作，显示实际改动。无须启用侧栏或连接外部模型。粘贴、预览和放弃不写草稿。仅用户明确应用后才通过已有版本保护保存。待保存、本地冲突、过期或跨草稿提案不可应用。不会签发或启动执行。验收包括真实接口返回、伪造预览、过期版本和放弃。
 
@@ -409,7 +417,7 @@ G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只
 
 **站点固定参考变更。** 活动包的 Schema 响应以 `bound_reference_profile_revision_id` 返回站点当前固定修订。无固定绑定时返回 null。此字段属于当前站点，不参与表单摘要。首次保存前，草稿 ID 同时绑定所有者、工作流、包锁和固定参考版本。固定版本变化后，旧手填和旧提案均返回 409，须重读并重新预览。已保存草稿的 ID 和修订号在读取时保持原样。固定修订不一致时，拒绝普通保存、补丁预览和采纳旧绑定。带草稿的预校验与快照签发均返回过期冲突。工作台显示原值和当前值，本人沿用确认入口，提交当前锁、当前参考修订和所读草稿修订，成功只写入一次。旧客户端仍可手填当前有效修订。逐行参考继续按对应 Pack 的输入契约处理。
 
-### 6.1 8 个只读 Tool + 1 草稿 CAS + 2 execute
+### 6.1 8 个只读 Tool + 1 个草稿提案 Tool + 2 个执行 Tool
 
 | Tool | 最低模式 | 映射与边界 |
 | --- | --- | --- |
@@ -422,10 +430,14 @@ G1 新增三个符合 agentskills.io 渐进加载标准的 Skill（本 G0 PR 只
 | `read_task_log_excerpt` | read-only | artifact/log 引用 Range；≤32 KiB，剥离私有绝对路径、环境值和敏感键。 |
 | `inspect_bundle_handoff` | read-only | generations + handoff + qc-metrics；固定 generation，canonical 文本按字符串返回。 |
 | `propose_intake_draft` | **draft** | `PUT .../intake-draft`。提案须沿用原草稿的 `draft_id` 和 `contract_sha256`，将 `base_revision` 设为原草稿的 `revision`。任一失配返回 409。此工具仅预览（`requires_human_approval=true`），用户在工作台确认后才保存草稿，不启动运行。 |
-| `submit_validated_run` | **execute** | 仅 execute 模式注册；要求服务端已签发的 snapshot_id+sha256，支持 MCP elicitation 时先人工确认。 |
+| `submit_validated_run` | **execute** | 仅显式开启且获准时注册。要求已签发的 `snapshot_id` 与 `snapshot_sha256`。客户端声明支持 elicitation 时先请求人工确认，未确认则停止。 |
 | `cancel_run` | **execute** | `POST /runs/{id}/cancel`；发布中诚实返回 `409 PUBLISH_IN_PROGRESS`。 |
 
 只读 Tool 标 `readOnlyHint:true/openWorldHint:false`；草稿 Tool 标非只读、非破坏、幂等；execute Tool 标破坏性并按语义标幂等。HTTP 状态和 scope 仍由服务端最终执行，MCP annotation 不是安全边界。
+
+#### 显式执行
+
+`submit_validated_run` 与 CLI `run submit` 共用提交路径。取得创建回执后，状态为 `created` 时发起预检，到 `planned` 时可直接发起首次启动。该路径需要执行权限，不依赖 Web 的 **Start run** 按钮。客户端未声明 elicitation 时无额外确认，不能用该工具做预览或只准备。换输入任务不调用提交或取消工具，即使客户端持有 `execute` 权限。
 
 ### 6.2 4 个只读 Resource
 
@@ -453,14 +465,14 @@ AgentDock 只把事件投影为文本、`DraftPatchCard`、`FailureDiagnosisCard
 1. **首选：同源无状态 ReverseProxy。** 运维声明 `upstream_unix_socket` 或精确 `upstream_loopback_url`。Go 标准库约 **75 LOC** 转发唯一 Agent path，支持单端口 SSH 穿透；请求体 ≤256 KiB，设置空闲流和总时长上限，不解析模型语义、不记录聊天。转发前强制剥离 `Cookie`、`Authorization` 和代理跳转头，固定上游，禁止用户 URL 形成 SSRF。代理不得跟随重定向；3xx 作为失败关闭，不作为浏览器导航。响应采用**默认拒绝的允许清单**：只转发 `Content-Type: text/event-stream`、固定写入 `Cache-Control: no-store`，以及必要的流控/错误元数据；必须剥离 `Set-Cookie`、`Clear-Site-Data`、`Location`、`Refresh`、其他响应 Set-* 头和所有 hop-by-hop 头。非 SSE 的 2xx Content-Type 同样拒绝。
 2. **备选：浏览器 loopback 直连。** 运维只白名单精确 `http://127.0.0.1:<port>` 或 `http://[::1]:<port>` Origin，CSP 逐项加入，禁止 `*`、任意局域网或广域网直连。前端 `credentials:'omit'`，Sidecar 对 HelixWeave Origin 做显式连接确认和 CORS。
 
-入站同源代理请求仍要求浏览器 HttpOnly Cookie + CSRF 和 Run/Draft ACL；剥离仅发生在出站上游。Sidecar 自己管理模型凭据，并可作为 MCP Client 使用 scoped token。ACP 不进入 Go 或浏览器；Peri/Claude Code 等 ACP Agent 由仓外 v1.1 `acp-to-agui` 旁路桥转换。禁止把裸模型 API 当作 AG-UI 替代品。
+入站同源代理请求仍要求浏览器 HttpOnly Cookie + CSRF 和 Run/Draft ACL；剥离仅发生在出站上游。Sidecar 自己管理模型凭据，并可作为 MCP Client 使用 scoped token。AG-UI 仅提供可选网页交互，不另设审核或执行权限。只有真实客户端需要持续会话、取消等控制且现有通道无法满足时，才评估独立的仓外 ACP 适配器。Go 和浏览器不托管 ACP。禁止把裸模型 API 当作 AG-UI 替代品。
 
 ## 8. 双轨鉴权隔离与零 Agent 表
 
 | 轨 | 凭据 | 服务端规则 |
 | --- | --- | --- |
 | 浏览器 | HttpOnly Session Cookie + CSRF | 所有写请求验证 CSRF、Session、用户状态和 ACL；SameSite/安全 Cookie 与 CSP 不放宽。 |
-| CLI/MCP | Scoped Bearer Token，scope 为 `read/draft/execute` 位集 | 默认签发仅 `read,draft`；每个路由重新检查 scope、ACL、用户 disabled 和过期时间。 |
+| CLI/MCP | Scoped Bearer Token，scope 为 `read/draft/execute` 位集 | 默认不授予 `execute`。`auth token` 省略 `--scopes` 时仅签发 `read`，换输入任务需显式授予 `read,draft`。每个路由重新检查 scope、ACL、用户 disabled 和过期时间。 |
 
 **凡带 `Authorization: Bearer` 的请求，服务端强制忽略 Cookie。** 不允许 Bearer 失败后回退 Cookie，也不要求浏览器 CSRF 与 Bearer 叠加；混合请求只按 Bearer 主体和 scope 判定，从根本阻断凭据混淆。
 
@@ -490,19 +502,21 @@ Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_
 
 计数规则沿用 S3：gofmt 后生产 `.go` 物理行，含空行、注释、CLI 和手改生成物；测试、可重生 sqlc/OpenAPI、第三方、前端、Pack 声明和外部 Hook 分列。不得把通用业务移到 Sidecar 绕开计数。每个切片报告实际增量。审阅时优先查找重复 DTO 和 CLI 映射，保留必要的科学校验、样本归属、鉴权、清场和字节完整性检查。
 
-## 10. v1.0 / v1.1 分期
+## 10. v1.0 与后续分期
 
 ### v1.0 必做
 
 1. 新设计系统、Packs/Runs/System Shell、五大界面和双主题；`customizeValidator({AjvClass:Ajv2020})`、96 行虚拟表、扫描/TSV 配对对账、服务端草稿、409、条件防丢值。
 2. TaskEvidence 正交矩阵、两点击日志、受控 resume/cancel；Handoff canonical 字节、Generation pin/410、QC 四区、Track 清单/Range/外链。
 3. 36/41 OpenAPI、Orval 零漂移、blob overrides、许可扫描和体积门禁。
-4. CLI `--json` + 三 Skill + Scoped Bearer；MCP 默认 read/draft 的 8+1 Tools 和 4 Resources，execute 仅显式开启。
+4. CLI `--json`、Scoped Bearer 和首项 `helixweave-author`。MCP 在读和提案均获准时提供 8+1 Tools、4 个只读资源模板及可选 Prompt，execute 仅显式开启并授权。
 5. 默认关闭的 AG-UI AgentDock、同源 proxy 或精确 loopback 拓扑、三张审批卡、离线 Mock/SSE 夹具。
 
-### v1.1 后置
+### v1.0 之后按需评估
 
-隔离 `viewer.html` 的离线 igv.js 与 BEDPE 弧线；仓外 `acp-to-agui`/Ollama 等 Sidecar 示例；MCP 远端 OAuth 2.1；多 Agent 并行提案、持久多分支聊天、部分 patch op 采纳、三路协作合并、语音/附件、任意 generative UI、任务甘特/资源热图、百万行 Canvas 网格。任何自动提交/自动 resume 都不是 UI 开关可解锁的能力，必须另过执行权限设计。
+外部文件只读预览后置。先考虑保留原始文本，未知归属标明“来源未记录”，不创建运行历史。有实际使用收益再评估大表引擎。比较历史运行前须能核对配置版本和指标定义，不对不同口径直接排名。
+
+其余后置项包括隔离 `viewer.html` 的离线 igv.js 与 BEDPE 弧线、动态图形或代码插件、MCP 远端 OAuth 2.1、多 Agent 并行提案、持久多分支聊天、部分 patch op 采纳、三路协作合并、语音/附件、任意 generative UI、任务甘特/资源热图、百万行 Canvas 网格。任何自动提交/自动 resume 都不是 UI 开关可解锁的能力，必须另过执行权限设计。
 
 ## 11. G1/G2 可执行黑盒验收门禁
 
@@ -540,11 +554,21 @@ Web 验收用同一份合成草稿。仅预览、配对待确认、等待检查�
 
 ### 11.4 双轨鉴权、MCP 与 AG-UI
 
-- `read` Token 的 `tools/list` 不含 draft/execute Tool，直调写 API 为 `403 SCOPE_INSUFFICIENT`；`read,draft` 可 CAS 草稿和影子校验但不能 Create/Start/Cancel；execute 仍需 snapshot/ACL/状态机。
+**换输入任务的验收证据（IRENE-301 / 303 / 208）。** 下列结果按实际验证范围记录，任一缺项均标明未验。
+
+| 证据 | 能确认的范围 |
+| --- | --- |
+| 工具夹具 | 同一已保存草稿和输入，分别从 Prompt 和仅 Tools 路径取得等效提案。只读不能提案，预览与拒绝零写入，修订冲突不覆盖。只能据此确认工具行为 |
+| 候选包收录 | 解开交付的具体版本，核对 §5 所列文件、内容与验收提交相符。作者自建包、构建成功或源码中有文件均不能证明该候选已收录 |
+| 外部客户端实测 | 记录所用安装包、客户端及版本、任务载入方式、实际调用和追问。单列人工或夹具代演的答复与点击。由代理完成换输入并交回提案，在 Web 核对差异及采纳结果。对照相同权限、版本、输入下的手填配置、样本表和参考绑定，核实旧配对和文件绑定已清除。切换 Pack 后重新核对资源，不沿用先前提案 |
+
+**正式签收要求**
+
+- `read` Token 的 `tools/list` 不含 draft/execute Tool，直调写 API 为 `403 SCOPE_INSUFFICIENT`。`read,draft` 可按修订保存草稿并做影子校验，MCP 提案仅预览，人工采纳后才保存。该权限不能 Create/Start/Cancel。显式执行仍受 ACL 和状态机约束，提交须核对快照。
 - 同时携带 Cookie 与 Bearer 时只按 Bearer 判定；Bearer 失败不回退 Cookie。浏览器写缺 CSRF 拒绝。把 `hw_sess_v1_` 浏览器 session cookie 值作为 Bearer 提交必须 401/403、不得按默认 scope 接受；反向把 `hw_pat_v1_` 放入 Cookie 也不得成为浏览器会话。代理上游捕获请求头，Cookie/Authorization 剥离率 100%，用户输入不能改变上游地址。
 - 恶意上游分别返回 `Set-Cookie`、`Clear-Site-Data`、3xx `Location`、`Refresh` 和非 SSE Content-Type：代理不得跟随重定向，只允许安全响应头并固定 `Cache-Control: no-store`；浏览器原有 Cookie 逐字节不变，站点数据不被清除，页面不导航。
 - 默认关闭时 CSP 恰为自源连接策略、Agent 路由 404、Dock 不可见；直连模式只放行精确 loopback，`credentials:'omit'`。未打开 Dock 的 chunk/订阅/Agent 请求均为 0。
-- 至少两个真实终端/IDE Agent 通过 Skills + MCP stdio 完成 scan → draft CAS → validate。50 MB 含私有路径和 `API_KEY=secret` 的模拟日志只返回 ≤32 KiB 脱敏摘录，MCP 总响应 ≤64 KiB；未授权 Tool 不注册。
+- 至少两个真实终端/IDE Agent 通过 Skill + MCP stdio 完成 scan → draft CAS → validate，记录人工采纳与实际保存的修订。50 MB 含私有路径和 `API_KEY=secret` 的模拟日志只返回 ≤32 KiB 脱敏摘录，MCP 总响应 ≤64 KiB；未授权 Tool 不注册。
 - AG-UI 离线桩覆盖分帧、跨 chunk CRLF、事件乱序、超大帧、取消、断流和 stale patch；Sidecar 收不到 HelixWeave 凭据，Go 无会话/提案新增表。
 
 ### 11.5 Evidence、Handoff、视觉与体积
