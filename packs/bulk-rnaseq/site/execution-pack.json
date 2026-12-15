@@ -1,0 +1,8 @@
+{
+  "PackDir": "/srv/helixweave/packs/bulk-3.26.0",
+  "PackLockSHA256": "<approved-pack-lock-sha256>",
+  "SiteProfile": "/etc/helixweave/bulk-nextflow.json",
+  "ReferenceRevisions": ["ref2"],
+  "PlanFiles": {"samplesheet": "plan/samples.csv", "parameters": "plan/params.json"},
+  "EngineParams": {"input": "plan/samples.csv", "outdir": "results"}
+}

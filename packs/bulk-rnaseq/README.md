@@ -2,6 +2,47 @@
 
 此 Pack 用 [通用 Pack 契约](../../docs/architecture/workflow-pack-and-hook-v1-spec.md) 编译 nf-core/rnaseq 3.26.0 的输入子集。Tier 1、`standard`、零 Hook。所有读段和参考夹具只含合成的身份标记。没有部署锁、引擎入口文件或可运行的数据，工作流保持 `ready=false`。
 
+## 站点复用已安装的 nf-core/rnaseq 3.26.0
+
+从仓库根目录操作，替换前两行的绝对路径。`installed` 是含指定提交的本地 Git 仓库，`pack` 是新站点副本。若副本的 `upstream/` 已经是符合 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 的独立检出，跳过 `mkdir` 和三条 Git 命令。否则从本机取出这一版，保留松散提交对象，不改原安装。不要把仓内只有 schema 的 `upstream/` 复制过去或链接到可变缓存。
+
+```sh
+installed=/opt/nf-core/rnaseq
+pack=/srv/helixweave/packs/bulk-3.26.0
+set -e
+revision=e7ca46272c8f9d5ceee3f71759f4ba551d3217a4
+mkdir "$pack"
+git init -q "$pack/upstream"
+git -C "$pack/upstream" -c fetch.unpackLimit=4097 fetch --no-tags --no-recurse-submodules --depth=1 "$installed" "$revision"
+git -C "$pack/upstream" switch --detach "$revision"
+
+cp packs/bulk-rnaseq/dictionary.json "$pack/"
+sed -e 's/^version: "\(.*\)"$/version: "\1.site.1"/' -e '/^upstream:$/a\  git_root: upstream' \
+  packs/bulk-rnaseq/workflow.yaml > "$pack/workflow.yaml"
+helixweave pack compile "$pack" --write --json > "$pack.compile.json"
+sha256sum "$pack/pack.lock.json"
+```
+
+站点副本 `1.0.0-alpha.2.site.1` 直接读取该检出的两份原生 schema。`git_root: upstream` 让编译器核对提交和源码树，`engine.entrypoint` 仍为 `main.nf`。在 `$pack.compile.json` 查看 `result_contract.source`，`commit` 应为上述提交，`entry_sha256` 应为 `5d4d7652f5726c2f387e5ce0aae4eca212972bc09b63d70e284bfa9e3d41112d`。缺少提交对象、版本不符或源码树有改动时，恢复干净检出再编译。保留原 Pack 与旧锁，站点副本须单独准入并保持只读。
+
+### 对接已有站点
+
+- [执行包示例](site/execution-pack.json) 对应 `site.json` 的一个 `ExecutionPacks` 条目，默认包则放在顶层。替换路径、独立批准的站点副本锁摘要和参考修订。`ref2` 仅用于[七行样例](fixtures/conformance.json)。`EngineParams.input` 与 `PlanFiles.samplesheet` 在本例中同为 `plan/samples.csv`。
+- [Nextflow 设置片段](site/nextflow.json) 合入该条目指向的私有 `SiteProfile`。`Program` 和 `Version` 指本站离线 Nextflow 启动器及其版本。`Entry` 必须是 `PackDir/upstream/main.nf` 的规范绝对路径。填入新环境的 `Profile` 和实际 HelixWeave 二进制摘要。端点、隔离、容器后端和 `TaskImages` 由站点提供。
+- 这两个片段只说明入口和传参。驱动用自己的 `-C` 配置，未自动引入上游 `nextflow.config` 或 `test` profile。目前四个进程仅描述合成结果，不能代替完整的进程与镜像映射。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)切换并重启。
+
+### 核对交给驱动的值
+
+站点维护者可在预检通过后查看控制卷的 `locks/<run_id>/`。这些文件仅供本站核对。
+
+| 查看位置 | 核对内容 |
+| --- | --- |
+| `trace-plan.json` | `Source.Commit` 和 `Source.EntrySHA256` 与编译结果一致。 |
+| `plan.json` | `Argv` 含相对入口 `upstream/main.nf`。`Inputs["params.json"]` 经 Base64 解码后是本次参数。 |
+| `cache.json` | 准备好工作目录后，查看 `Program`、登记的 `EngineVersion` 和绝对 `Entry`。驱动按 `run <Entry> -offline` 选用本地入口，`-params-file` 指向工作卷的 `runs/<run_id>/cache/launch/plan/params.json`。 |
+
+七行样例应传入 24 个参数，包括 `min_trimmed_reads=1`、`min_mapped_reads=7.5`、`aligner=star_salmon`、`skip_bbsplit=true`、`gencode=true` 和 `outdir=results`。同目录的 `samples.csv` 应与[预期 CSV](fixtures/samples.csv) 一致。仓内合成回执只适用于原锁。
+
 ## 逐样本交付契约
 
 `1.0.0-alpha.2` 将两种定量文件列为这条合成路线的必需输出。每个样本的 `SALMON_QUANT` 任务产生 `star_salmon/{sample}/quant.sf` 和 `star_salmon/{sample}/quant.genes.sf`。七行输入只对应五个样本，多个 lane 共用一个执行名。转录本表和基因表分别匹配共享 `tx2gene` 的两列，`NumReads` 保留小数。缺一张表、绑定到另一任务或引用未知 ID 均无法通过完整复验。旧记录仍应搭配原来的 Pack 锁使用。
