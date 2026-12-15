@@ -348,7 +348,7 @@ Linux 5.6 之前缺 `openat2` 时，仅在目录祖先由可信主体控制且�
 | `isolation_level` | 执行与取消 | 排空证据 |
 | --- | --- | --- |
 | `cgroup_v2` | 有可用委托时优先用每 A 专属子树。受控引擎及后代从首次执行起即在该子树中，外部观察者在树外。先禁止新增启动，再对原实例限时优雅终止并按需强制停止 | 原子树的 `cgroup.events` 报 `populated=0`，同一范围内的受管容器和外部作业也完成对账。[内核对 populated 的定义](https://docs.kernel.org/admin-guide/cgroup-v2.html#un-populated-notification) |
-| `subreaper_pgid` | 无委托的无 root HPC 仅按显式部署策略降级。若要求 `require_cgroup_v2` 则拒启。独立 `__shim` 先设 `PR_SET_CHILD_SUBREAPER`，为引擎建立专属 SID/PGID，子进程设置 `PR_SET_PDEATHSIG` 后复查父身份。shim 独占 wait，向已核实的原进程组发 TERM、超时后 KILL 并收割被收养的后代 | shim 的最终回执、已知进程及容器/作业清单完整且全部排空。单一 PGID 消失、PID 查无结果、父死亡信号或 shim 自身被杀均不足以证明所有后代已退。缺证据保持 `reconciling`。[子收割器语义](https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html) |
+| `subreaper_pgid` | 本地执行未获 cgroup 委托时，仅按显式部署策略降级。若要求 `require_cgroup_v2` 则拒启。独立 `__shim` 先设 `PR_SET_CHILD_SUBREAPER`，为引擎建立专属 SID/PGID，子进程设置 `PR_SET_PDEATHSIG` 后复查父身份。shim 独占 wait，向已核实的原进程组发 TERM、超时后 KILL 并收割被收养的后代 | shim 的最终回执、已知进程及容器/作业清单完整且全部排空。单一 PGID 消失、PID 查无结果、父死亡信号或 shim 自身被杀均不足以证明所有后代已退。缺证据保持 `reconciling`。[子收割器语义](https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html) |
 
 `internal/runner` 定义下列五个方法的语义。`LaunchIntent` 持有已持久化的操作键、执行绑定与清场元组，`Handle` 为有版本的私有回执。`Observation` 包含原始状态和退出事实，`Reconciliation` 包含作业引用、`inventoryComplete` 及带身份与观察时间的 `drainProof`。
 
@@ -415,7 +415,7 @@ type Driver interface {
 
 ## 6. G1/G2 黑盒故障注入验收
 
-G1 在现代 Linux（≥5.6）的一次性控制库和可重挂测试卷上做以下实验，明确标为 G3 的旧内核/旧 HPC 重放除外。G2 用正式 CLI/HTTP、实际鉴权和部署入口复验相同可观察结果。故障屏障由测试驱动提供，不开放生产 API。记录引擎启动次数、退出回执、`(R,A,epoch,revision)`、发布事件数、`CURRENT`、固定代的逐文件摘要、活 pin/FD 和调度端观察。每例从同一初始快照独立启动，两次重启恢复均读取同一结果。
+G1 在现代 Linux（≥5.6）的一次性控制库和可重挂测试卷上做以下实验。G2 用正式 CLI/HTTP、实际鉴权和部署入口复验相同可观察结果。旧内核文件边界重放（F2）仍在 G3 验证，老旧 HPC 的清场重放（F3）延至 v1.0 之后。故障屏障由测试驱动提供，不开放生产 API。记录引擎启动次数、退出回执、`(R,A,epoch,revision)`、发布事件数、`CURRENT`、固定代的逐文件摘要、活 pin/FD 和调度端观察。每例从同一初始快照独立启动，两次重启恢复均读取同一结果。
 
 ### 发布的五个中断点
 
@@ -452,7 +452,7 @@ G1 在现代 Linux（≥5.6）的一次性控制库和可重挂测试卷上做�
 | E3 Snakemake/Hi-TrAC | 在实际 ENCODE 小夹具中断一个已标 incomplete 的规则，保留另一个完整且依赖未变的规则。排空后原目录 `--rerun-incomplete`。另改身份标记，分别请求 ENCODE 和 Hi-TrAC 续跑 | 需重做规则实际重做，完整规则保留。ENCODE 身份不符拒绝。Hi-TrAC 报无续跑能力，旧 Attempt 原字节不变 |
 | F1 卷和 WAL | 依次以本地 ext4/XFS、实际网络挂载、同设备 bind、overlay、tmpfs 为 DB 候选，记录 FD mount ID、fstype、magic 和 doctor 原因。两个进程写同一 claim，重开库查同步/外键、坏 FK 及固定宽度时间排序 | 仅已准入持久盘可运行生产 WAL。CI 临时例外有显式记录。跨进程只领取一次，外键拒绝跨代 QC，按 UTC 文本排序与时间序相符 |
 | F2 文件边界 | G1/G2 在有原生 `openat2` 的现代 Linux 尝试合法独立 inputs/reference bind、未登记子挂载、符号链接、普通文件与 FIFO；G3 在旧内核 FD 回退环境重放。复核收到的 FD 及失败前后 FD 数 | 合法 bind 从自己的根 FD 可读。禁止跨挂载的卷返回 `EXDEV` 或等价的策略拒绝。未知边界、链接和非普通叶全部拒绝，无阻塞、无 FD 泄漏。旧内核结果未实测前标 `unverified`，不阻塞 G1 |
-| F3 两级清场 | G1/G2 在有委托的 cgroup v2 运行带子/孙进程夹具；G3 在无 root 的旧 HPC 重放。依次取消、终止控制端、终止 shim，模拟 PID 复用及旧端点回调 | doctor/lock 等级与实际一致，强模式验 `populated=0`，弱模式须有可归属的回执与完整清单。无法证明排空时仍 `reconciling`。强制要求 v2 的站点拒绝降级 |
+| F3 两级清场 | G1/G2 在有委托的 cgroup v2 运行带子/孙进程夹具。依次取消、终止控制端、终止 shim，模拟 PID 复用及旧端点回调。无 root 老旧 HPC 上的重放延至 v1.0 之后 | doctor/lock 等级与实际一致，强模式验 `populated=0`，弱模式须有可归属的回执与完整清单。无法证明排空时仍 `reconciling`。强制要求 v2 的站点拒绝降级 |
 | S1 fake scheduler | 用同一 v1 库测试 allocation/native 两套 fake driver。依次注入已接单丢回执、head 死子任务活、空活动队列但记账延迟、同 ID 新提交/数组/step、requeue、取消时又有任务到达、继承分配 | 原键零重复提交。按原生字符串、站点、提交时间和实例匹配，不能取消复用 ID 或别人的 allocation。封闭新增提交且清单完整、所有自有作业明确终态后才 ACK，否则 `reconciling` |
 | S2 兼容读取 | 用 v1 读取既有 local 行/lock，对三种模式往返序列化，比较 `external_jobs` 中的字符串 ID、提交时间、null/0，再由 v1.0 请求启动两个预留模式和未知模式 | 无 DDL 迁移，既有 lock 字节不改。预留模式可读，未启用/未知模式零提交。真实 Slurm/PBS 启用前须在各自站点重做 S1 并取得排空证明 |
 

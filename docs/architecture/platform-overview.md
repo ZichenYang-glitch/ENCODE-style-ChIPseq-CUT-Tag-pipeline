@@ -65,13 +65,13 @@ reviewed IntakeDraft
 
 | 驱动 | v1 口径 |
 | --- | --- |
-| 容器 | 本地/工作站优先 Docker；无 Docker HPC 使用离线 Apptainer，绝对 SIF 路径和 SHA-256 全量准入。运行时不联网拉取镜像 |
+| 容器 | 现代 Linux 本地与工作站优先 Docker。无 Docker 的现代节点使用离线 Apptainer，绝对 SIF 路径和 SHA-256 全量准入。运行时不联网拉取镜像 |
 | 执行 | v1.0 仅启用 Local；接口和 schema 预留 scheduler-single-allocation 与 scheduler-native，未来对接既有 Slurm/PBS，不自研调度器 |
 | 控制库 | v1.0 只有本地 SQLite WAL 实现；窄业务事务接口保留未来 PostgreSQL 等价实现，不做 Day-1 双驱动 |
 | 科学解释器 | `interpreters.yaml` 固定 R/Python/Shell 别名、绝对入口和权限；R/Python 可四动词，Shell 仅 extract/qc 且 helper 须准入 |
-| 隔离 | 现代 Linux 优先 `openat2` + `cgroup v2`；无 root 旧环境只能显式降级 `subreaper_pgid`，无法证明边界或排空即拒绝 |
+| 隔离 | 现代 Linux 优先 `openat2` + `cgroup v2`。无委托时仅按显式部署策略降级至 `subreaper_pgid`，无法证明边界或排空即拒绝 |
 
-G1/G2 聚焦内核 ≥5.6 的现代 Linux；老旧内核与老旧高校 HPC 的真机兼容验证归 G3，不阻塞 PoC，但不得被提前宣称为已支持。
+G1/G2 聚焦内核 ≥5.6 的现代 Linux，保留普通用户的本地执行路径。G3 仍须在旧版 Linux 上验证逐级 `openat` 回退。老旧 HPC 的支持与专项验证延至 v1.0 之后。
 
 ## 科学不变量与交接
 
@@ -93,4 +93,4 @@ G2 三条路线均须落实 [Pack 规范 §1–4](workflow-pack-and-hook-v1-spec
 
 六条永久 Anti-Scope 是：不内置下游分析/绘图/托管 Notebook；不内置单一模型 SDK/密钥/计费/私有会话；不内置跨项目 LIMS 或目录；不做拖拽 DAG；不自研分布式调度与多云 IaC；不运行时联网拉取或开放任意参数透传。详细解释与阶段顺序见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。
 
-契约实施前后分别按 [开发 SOP](../development/development-workflow.md) 复审。G1 以故障注入和最小垂直切片取得实测证据，G2 按当前契约复验三条管线的正式入口、真实运行和结果归属，G3 完成公开数据、老旧环境和 `v1.0.0` 发布验收。未执行的站点或科学能力一律标为 `unverified`。
+契约实施前后分别按 [开发 SOP](../development/development-workflow.md) 复审。G1 以故障注入和最小垂直切片取得实测证据，G2 按当前契约复验三条管线的正式入口、真实运行和结果归属，G3 完成公开数据、旧版 Linux 文件访问回退和 `v1.0.0` 发布验收。未执行的站点或科学能力一律标为 `unverified`。

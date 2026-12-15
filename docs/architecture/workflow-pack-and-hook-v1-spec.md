@@ -10,7 +10,7 @@ v1 的接口都以本地、禁网、已准入的资源为前提。
 
 ## 1. Workflow Pack 与静态编译
 
-**接入原则（IRENE-248 修订待复核）。** 优先复用选定版本的原生配置、已有驱动和 `standard` 零 Hook 声明。逐项落实 `validate / plan / extract / qc`。只有现有声明无法核对跨样本对照关系等具体约束时，才用 `qualified` 补相应 Hook。Hi-TrAC 和 ENCODE 原拟的 Python 四动词可作设计参考，无须每包自写四个函数。
+**接入原则（IRENE-248 修订已通过复核）。** 优先复用选定版本的原生配置、已有驱动和 `standard` 零 Hook 声明。逐项落实 `validate / plan / extract / qc`。只有现有声明无法核对跨样本对照关系等具体约束时，才用 `qualified` 补相应 Hook。Hi-TrAC 和 ENCODE 原拟的 Python 四动词可作设计参考，无须每包自写四个函数。
 
 | Pack | 驱动与接入目标 | 发布判据 |
 | --- | --- | --- |
@@ -572,10 +572,10 @@ processes:
 
 ### 部署资格
 
-| 后端 | 主用环境 | G1/G2 与 G3 验证边界 |
+| 后端 | 主用环境 | v1.0 验证边界 |
 | --- | --- | --- |
 | **Docker（主路径）** | 现代本地 Linux、工作站和已有受管 Docker 的计算节点 | G1 优先跑通固定 digest、只读输入、受控 work/tmp、无 Docker socket 透传和两级清场；镜像必须带外准入，离线启动缺镜像即失败 |
-| **离线 Apptainer** | 无 Docker 的现代本地节点及无 Docker HPC | G1 验证现代本地 rootless Apptainer、34 件 SIF 闭包和基本隔离；老旧无 root 高校 HPC 的嵌套 user namespace 与真机站点兼容统一在 G3 发布前验证 |
+| **离线 Apptainer** | 无 Docker 的现代 Linux 本地节点及已分配的现代计算节点 | G1 验证现代本地 rootless Apptainer、34 件 SIF 闭包和基本隔离。保留普通用户的本地执行路径 |
 
 **用户级 Apptainer（IRENE-206）。** 站点管理员可在 Apptainer 的 SiteProfile 中指定可选的 `ApptainerPath`，为专用、受管理员控制的目录下名为 `apptainer` 的可执行文件绝对路径。只接受本地文件位置，拒绝相对路径、路径列表、参数和不可执行文件。执行身份沿用现有站点配置与版本锁，运营者变更执行环境时更新 Profile。此字段只进站点配置，不由客户端填写，不写入对外响应或交接包。
 
@@ -585,7 +585,7 @@ processes:
 
 | runner/doctor 所有的配置 | v1 准入值 |
 | --- | --- |
-| 进程和镜像 | `process.executor='local'`，每个获准 process 用固定 withName 绑定绝对 SIF。v1 可处于已分配的 HPC 节点；不代提交 Slurm/PBS。 |
+| 进程和镜像 | `process.executor='local'`，每个获准 process 用固定 withName 绑定绝对 SIF。v1 可在已分配的现代 Linux 计算节点本地执行，不代提交 Slurm/PBS。 |
 | 运行时 | `apptainer.enabled=true`；docker/singularity/conda/podman/shifter/charliecloud/spack/wave/fusion/tower 均禁用。清除 Docker runOptions、socket、用户环境与站点任意覆盖。 |
 | 缓存 | `NXF_APPTAINER_CACHEDIR` 和 `apptainer.cacheDir` 指向同一个显式可写目录；移除继承的 `NXF_SINGULARITY_CACHEDIR`。不依赖 libraryDir、用户 HOME 或在线缓存回填。 |
 | 目录/挂载 | `apptainer.autoMounts=true`，`stageInMode='copy'`。引擎视图 `engine/work/tmp` 是 S2 的稳定 `W/cache/work/tmp`，将 `NXF_TEMP` 设为其绝对路径。宿主 `TMPDIR=W/cache/tmp`，任务容器的 TMPDIR 应指向其实际可写、已绑定的临时目录，并经 G1 读写探针核实。引擎视图复用 S2 的 work、launch、nxf-home、home。不得因新 Attempt 改输入路径或重写稳定样本表。 |
@@ -593,11 +593,11 @@ processes:
 
 doctor 用实际计算节点的 UID、挂载和部署锁验证 Nextflow/JDK/Apptainer 可执行文件及版本、上游版本约束、隔离能力、references/inputs/sifs 可见、缓存/temp 可写、引擎有效 selector、资源限额及受控环境。必须在禁网下真正 exec 已准入 SIF，核工作目录内的输入读、输出写、清场结果。`nextflow config` 成功只能证明配置可解析。[Nextflow 进程容器配置](https://docs.seqera.io/nextflow/container)
 
-**分阶段真机 Go/No-Go。** G1 先在现代 Linux（≥5.6）验证 Docker 主路径和现代本地 Apptainer，记录内核、Nextflow 25.04.3、容器后端版本、运行身份、站点策略、峰值空间/耗时和每项结果。任一该阶段必需能力失败则对应部署 profile 为 No-Go，禁止静默放开网络、切换后端或把配置解析记为通过。老旧无 root、无 Docker 高校 HPC 上的外层 user namespace 嵌套及站点兼容不是 G1 硬阻断，统一在 G3 发布前真机重放；未通过前该旧环境 profile 保持 `unverified`，不得纳入公开发布支持矩阵。
+**分阶段真机 Go/No-Go。** G1 先在现代 Linux（≥5.6）验证 Docker 主路径和现代本地 Apptainer，记录内核、Nextflow 25.04.3、容器后端版本、运行身份、站点策略、峰值空间/耗时和每项结果。任一该阶段必需能力失败则对应部署 profile 为 No-Go，禁止静默放开网络、切换后端或把配置解析记为通过。老旧 HPC 的支持、嵌套用户命名空间及站点兼容专项验证延至 v1.0 之后。该环境保持 `unverified`，不列入 v1.0 支持矩阵或放行条件。
 
 | 用例 | 必须取得的观测 |
 | --- | --- |
-| rootless namespace 嵌套（G3 旧 HPC） | 在老旧目标 HPC 的真实 `unshare --user --map-current-user --net` 中启动 rootless Apptainer 并运行固定任务；探针证实无外网、进程退出且已排空。若遇 EPERM，记录内核/站点因素并拒绝该旧环境 profile；此结果不阻塞 G1 现代 Linux PoC，但阻塞 G3 支持声明。 |
+| rootless namespace 嵌套（老旧 HPC，v1.0 之后） | 在老旧目标 HPC 的真实 `unshare --user --map-current-user --net` 中启动 rootless Apptainer 并运行固定任务。探针证实无外网、进程退出且已排空。若遇 EPERM，记录内核/站点因素并拒绝该旧环境 profile。 |
 | 现代本地隔离与 autoMounts（G1） | 在现代本地 rootless Apptainer 带三项 runOptions 读 staged 输入、只读 reference、写 work/tmp 和结果；宿主 HOME/凭据不可见。对比 TMPDIR/NXF_TEMP、XDG、需传入的任务变量与 `APPTAINERENV_*`/`SINGULARITYENV_*`，冻结最小 envWhitelist。 |
 | 缓存与离线闭包 | 空 HOME、空缓存下完整 SIF 运行；设互异的 legacy/env/config 路径观察实际优先级，再还原唯一受控路径。删除/改坏一只镜像须在启动前有界失败，无下载、无重试挂死。禁网离线 keyring 签名验证如启用，另记结果。 |
 | 部署/IO/恢复 | 对比绝对 SIF 的实际 inode、读写字节、scratch 峰值与 `stageInMode='copy'`，确认计算节点能读全量 34 件且配额覆盖；真实小任务中断后按 S2 核 cached task 集合、清场与本次 trace。 |
@@ -733,6 +733,6 @@ S1 的样例只验证通用路径。S2 → S3 → S4 分别记录真实运行、
 | TBI 边界 | 在足够长的同一 contig、充足预算下，分别封存单行 BED。对 `[536870911,536870912)` 用 TBI 查最后一个碱基须取回原行。对 `[536870912,536870913)` 须能验证并取回原始科学文件，manifest 为 unindexable/TBI_COORDINATE_RANGE，无展示文件。连续 Prepare 两次结果相同且无缓存写入。 |
 | S3 / S4 | 按上表的 ENCODE、Hi-TrAC 边界重放，分别核 PET 行、Hi-TrAC unique、cLoops2 去重中点对。预处理不得冒充 loop，后续独立 Pack 须另核交接闭包。noBg 夹具保留有 linker 的 trans 和短距 cis，无 linker 的 trans、999.5 bp cis 排除，1000 bp cis 纳入。 |
 | hook | 4 动词、新进程、两种输入/输出通道、错摘要、非零退出、超限/超时分别断言。相同输入两次 plan 结果及文件相同；隔离探针核无网络、validate/plan 无子进程及无越权写。对照 R 与 Python 的 26 位整数和 12 位小数；Decimal 的 `1.0`、`0.0`、`-0`、`1.50` 拒绝，`-0.5` 与 `0.000000000001` 在允许负数的 score 词典中接受。另测非法指数、坏 path、禁用 Shell 动词和未准入 helper。 |
-| 容器 / HPC / track / 规模 | G1 先跑现代 Linux Docker 主路径与现代本地 Apptainer；给站点 SIF 根植入唯一绝对路径标记，校验私有镜像锁可定位 SIF，代内 lock.json 和 manifest 均无宿主绝对路径。G3 再在老旧无 root、无 Docker HPC 重放嵌套 namespace 和站点兼容，未实测标 unverified。第 6 节须流式定量及损坏、GC、预算耗尽对照；按 S2 在本地与共享盘中断并 resume，只封本次 trace。用同一纵向切片报告手写/生成/声明/Hook 实数及相对基线的增量。 |
+| 容器 / track / 规模 | G1 先跑现代 Linux Docker 主路径与现代本地 Apptainer。给站点 SIF 根植入唯一绝对路径标记，校验私有镜像锁可定位 SIF，代内 lock.json 和 manifest 均无宿主绝对路径。未实测的环境标为 `unverified`。第 6 节须流式定量及损坏、GC、预算耗尽对照。按 S2 在本地与共享盘中断并 resume，只封本次 trace。用同一纵向切片报告手写/生成/声明/Hook 实数及相对基线的增量。 |
 
 G0 交付为可复核的规范。G1 需另记录目标节点、数据/Pack/参考版本、精确提交、判据与实际结果，供独立复核和维护者放行。
