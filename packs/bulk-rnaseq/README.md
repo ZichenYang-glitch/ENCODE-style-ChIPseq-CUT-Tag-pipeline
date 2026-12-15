@@ -44,6 +44,10 @@ sha256sum "$pack/pack.lock.json"
 
 启动器一次列出不可用的 Java、JAR 和插件清单，直接转交驱动参数，不写共享缓存。依赖的完整性由站点在安装时核验。更换任一项要换目录和 `Profile`，保留原环境供恢复。
 
+**验证缓存。** 在 Java 21 上，Nextflow 25.10.2 的任务缓存写入和读取分别需要反射访问 `java.util` 和 `java.lang`。启动器只在该 JVM 内向未命名模块开放这两个包。只加载已核准的 JAR、插件和流程。更新启动器也应使用新目录和新 `Profile`，旧运行缺失的缓存无法补写。
+
+从仓库根目录将 `program` 设为新启动器的绝对路径，在断网测试环境执行 `python3 packs/bulk-rnaseq/testdata/check_resume.py "$program"`。它在空目录跑一个写入数字的本地任务，再用同一会话恢复。第二次必须报告相同任务哈希和 `CACHED`。两次退出码均为零也可能是重新执行。此检查不运行上游流程或容器。
+
 **选一种配置。** 在 Linux 上设好以下变量，路径用绝对路径。只对受信源码、配置和已获准的私有副本执行。预览会执行上游初始化代码，要求网络隔离。把 `TMPDIR` 设在站点私有卷，日志和参数文件只留在本站。
 
 - `mode=pack` 使用上述 `pack`。设 `site` 为本站 `site.json` 副本，`approved` 为独立批准的站点 Pack 锁摘要，`ref` 为选定的参考修订，`program` 取该版 `SiteProfile.Program`。导入只预览一次，检查 `checked_reference` 和 `written=false`。有同锁同站点的计划时，设 `copy` 为**一次性隔离的 cache 副本**，保留其 `config/nextflow.config` 和 `launch/` 布局。不要指向运行目录。没有计划时清空 `copy`，只核对插件和入口帮助页。
@@ -92,7 +96,7 @@ sha256sum "$pack/pack.lock.json"
 
 **如何判断。** 任何一步失败都应停止。导入失败按 `code`、`missing` 和 `hint` 修复。导入只检查站点登记的指定参考，仍需确认该执行包允许这项修订。进入 `nf-schema` 后，在标准错误里查看本次报出的全部缺件。即使预览返回 0 也没有提交任务，不能据此启用执行。
 
-- 正式参数路径的七行合成例中，参考登记通过，启动目录却只有 `plan/samples.csv` 和 `plan/params.json`。11 个读段和 `fasta`、`gtf` 共 13 条相对路径均不可见。应由宿主把本次已核准的输入和参考只读提供给引擎，保持恢复时身份一致。不要修改封存计划或链接任意扫描根。
+- 正式参数路径的七行合成例中，除 `plan/samples.csv` 和 `plan/params.json` 外，还应能按原相对路径读取 11 个读段和 `fasta`、`gtf`。若只有计划文件，请先核对宿主是否按确认快照只读提供了选中的文件，并在恢复时保持其身份。不要修改封存计划或链接任意扫描根。
 - 官方 `test` 在断网下报告 9 项，含 `input`、`fasta`、`gtf`、`gff`、`additional_fasta`、`transcript_fasta`、`bbsplit_fasta_list`、`hisat2_index` 和 `salmon_index`。另一个远程参数 `kraken_db` 的 schema 没有要求检查存在性。须按实际分支冻结离线资源、读段、进程和镜像，单独审批和留存回执。此处 `skip_bbsplit=false`，生产 Pack 固定为 `true`。
 
 ### 核对交给驱动的值

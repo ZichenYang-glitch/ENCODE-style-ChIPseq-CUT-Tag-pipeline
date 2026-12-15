@@ -22,5 +22,10 @@ fi
 # The standard bootstrap script may try downloading the JAR into a fresh NXF_HOME.
 : "${NXF_HOME:?set a private NXF_HOME}"
 export NXF_OFFLINE=true NXF_PLUGINS_DIR="$root/plugins"
-exec "$root/jdk/bin/java" -Dfile.encoding=UTF-8 -Djava.awt.headless=true \
+# Direct -jar skips Nextflow's JVM setup. Kryo needs java.util to write
+# task entries and java.lang to read them back on Java 21.
+exec "$root/jdk/bin/java" \
+    --add-opens=java.base/java.util=ALL-UNNAMED \
+    --add-opens=java.base/java.lang=ALL-UNNAMED \
+    -Dfile.encoding=UTF-8 -Djava.awt.headless=true \
     "-Duser.home=${HOME:?}" "-Djava.io.tmpdir=${NXF_TEMP:?}" -jar "$root/$jar" "$@"
