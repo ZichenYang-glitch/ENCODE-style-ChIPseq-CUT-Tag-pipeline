@@ -1,12 +1,12 @@
 # 转录本矩阵合成用例
 
-**原生表头尚未通过读表器校验。** 此目录提供待接入的声明和合成预期。当前 Bulk `1.0.0-alpha.3` 的锁与采集回执只覆盖原有 28 件，完整检查通过不代表已经交付转录本矩阵。
+Bulk `1.0.0-alpha.4` 在五张基因矩阵之外，逐表核对同一批样本的转录本计数、TPM 和有效长度。三表均通过本地合成回执复验。真实站点保持只读，`ready=false`。
 
 ## 读表依据
 
 nf-core/rnaseq 3.26.0 的 [合并前缀](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/subworkflows/nf-core/quant_tximport_summarizedexperiment/nextflow.config#L6-L8)和 [发布目录](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/modules/quantify_bam_salmon.config#L15-L25)确定 `star_salmon/salmon.merged.`。本包固定 `aligner=star_salmon`、`skip_quantification_merge=false`。[写表脚本](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r#L39-L60)取[转录本注释的前两列](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r#L108-L113) `tx`、`gene_id`。样本从第三列开始，按本表的执行名查回已确认样本，保留原始转录本 ID。
 
-[输出规则](artifacts.yaml)复用 `TXIMETA_TXIMPORT`、逐样本 `salmon_quant_transcript` 和已有比对证据。[表格式](formats.json)按[上游的三种输出](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r#L215-L224)分别声明单位，均为 `scaling=none`。按 `tx` 对各样本 `quant.sf` 的 `Name` 核对数值。第二列为注释，未逐行验证其基因对应关系。源码只能说明文件从何而来，实际任务归属还需同次执行的证据。
+[输出规则](../../workflow.yaml)复用 `TXIMETA_TXIMPORT`、逐样本 `salmon_quant_transcript` 和已有比对证据。[表格式](../../dictionary.json)按[上游的三种输出](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r#L215-L224)分别声明单位，均为 `scaling=none`。按 `tx` 对各样本 `quant.sf` 的 `Name` 核对数值。第二列为注释，未逐行验证其基因对应关系。源码只能说明文件从何而来，实际任务归属还需同次执行的证据。
 
 ## 逐表预期
 
@@ -14,9 +14,9 @@ nf-core/rnaseq 3.26.0 的 [合并前缀](https://github.com/nf-core/rnaseq/blob/
 
 | 合成表 | 逐样本字段和单位 | 有列的样本，按表头顺序 | 有比对证据的缺列 | 待核实 |
 | --- | --- | --- | --- | --- |
-| [transcript_counts](star_salmon/salmon.merged.transcript_counts.tsv) | `NumReads`，estimated_count | C、A、E、D | B | 无 |
-| [transcript_tpm](star_salmon/salmon.merged.transcript_tpm.tsv) | `TPM`，tpm | D、B、C、E、A | 无 | 无 |
-| [transcript_lengths](star_salmon/salmon.merged.transcript_lengths.tsv) | `EffectiveLength`，bp | E、C、B、D | A | 无 |
+| [transcript_counts](../golden/salmon_transcript_counts.tsv) | `NumReads`，estimated_count | C、A、E、D | B | 无 |
+| [transcript_tpm](../golden/salmon_transcript_tpm.tsv) | `TPM`，tpm | D、B、C、E、A | 无 | 无 |
+| [transcript_lengths](../golden/salmon_transcript_lengths.tsv) | `EffectiveLength`，bp | E、C、B、D | A | 无 |
 | [仅重排计数列](cases/reordered-counts.tsv) | `NumReads`，estimated_count | D、E、C、A | B | 无 |
 | [只删计数表的 C 列](cases/missing-at-threshold.tsv) | `NumReads`，estimated_count | A、E、D | B | C，阻止发布 |
 
@@ -24,34 +24,15 @@ nf-core/rnaseq 3.26.0 的 [合并前缀](https://github.com/nf-core/rnaseq/blob/
 - 两份变体各自替换计数表，其他表不变。[C 的 3/40](../golden/star_counts.s000003.tsv) 恰好等于阈值，缺列时必须在封存前得到 `unknown=["C"]`。不能用另一张表里 C 的列补齐。
 - [A 的合成定量表](../golden/salmon_quant_transcript.s000001.tsv) 中 T1 的估计计数为 1.25，有效长度为 90 bp，物理长度为 100 bp。这个用例的 TPM 和有效长度在各样本之间相同，可检出数值改动，无法凭相同数值识别互换。仅交换表头的反例使用计数表。基因层的两张缩放表仍未独立核算缩放值。
 
-## 在副本上复现原生表头限制
+## 离线复验
 
-在仓库根目录执行。以下操作仅组装声明并预览编译。需要 Linux、Go 和 Python 3，无需站点或引擎。
+从仓库根目录执行[完整检查](../../README.md#本地复验)，应得到六项通过。其发布用例按[清单](../publication.json)核对同次合成执行的 31 件原件。三张矩阵均来自同一 `TXIMETA_TXIMPORT` 任务。[采集夹具](capture.nf)只拼接合成标记，复验时无需重跑。
+
+再运行以下测试，检查八张表的样本归属、执行名和单位。测试分别将两个计数表变体送入封存前的读表步骤，还会逐表尝试改写首列、转录本 ID 和样本名。声明为 `tx` 时，改成 `tx_id` 必须拒绝。
 
 ```sh
-work=$(mktemp -d) || exit 1
-CGO_ENABLED=0 go build -trimpath -o "$work/helixweave" ./cmd/helixweave
-cp -R packs/bulk-rnaseq "$work/pack"
-python3 - "$work/pack" <<'PY'
-import json, sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-case = root / "fixtures/transcripts"
-workflow = root / "workflow.yaml"
-dictionary = root / "dictionary.json"
-rules = (case / "artifacts.yaml").read_text()
-text = workflow.read_text().replace("1.0.0-alpha.3", "1.0.0-alpha.3.tx-test", 1)
-workflow.write_text(text.replace("\nqc:\n", "\n" + rules + "qc:\n", 1))
-doc = json.loads(dictionary.read_text())
-doc["version"] = "1.0.0-alpha.3.tx-test"
-doc["formats"].update(json.loads((case / "formats.json").read_text()))
-dictionary.write_text(json.dumps(doc))
-PY
-"$work/helixweave" pack compile "$work/pack" --json
+CGO_ENABLED=0 go test -count=1 -v -run '^TestBulkRNASeqMatrixMembership$' ./cmd/helixweave
 ```
-
-当前预览退出 1，返回 `invalid result evidence`。转录本矩阵首列只允许 `tx_id` 或 `transcript_id`。用 `tx_id` 声明和同名合成表头可单独检验成员和数值规则。该对照不证明原生 `tx` 已获支持。不要改写原件、放宽精确表头匹配或复用原回执为新增文件背书。
 
 ## 站点还需核对的来源
 

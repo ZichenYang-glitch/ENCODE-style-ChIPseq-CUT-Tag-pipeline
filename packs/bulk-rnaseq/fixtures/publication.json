@@ -1,8 +1,8 @@
 {
   "engine": {
     "nextflow": {
-      "attempt_id": "hwtest-ed74d07e933f7a28",
-      "receipt_sha256": "61a785e3a982379713bcc8b31b9e9c8e889b838edd5706ee12ec2b32a543adf1"
+      "attempt_id": "hwtest-e642685ac26e4ccf",
+      "receipt_sha256": "3d70b2bc0506adf048ae1185ca40d61a5b4acd6033733967a481d5ba3eab21e8"
     },
     "outputs": [
       {
@@ -100,6 +100,24 @@
         "role": "salmon_quant_transcript",
         "artifact_id": "salmon_quant_transcript.s000005",
         "golden": "golden/salmon_quant_transcript.s000005.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.transcript_counts.tsv",
+        "role": "salmon_transcript_counts",
+        "artifact_id": "salmon_transcript_counts",
+        "golden": "golden/salmon_transcript_counts.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.transcript_lengths.tsv",
+        "role": "salmon_transcript_lengths",
+        "artifact_id": "salmon_transcript_lengths",
+        "golden": "golden/salmon_transcript_lengths.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.transcript_tpm.tsv",
+        "role": "salmon_transcript_tpm",
+        "artifact_id": "salmon_transcript_tpm",
+        "golden": "golden/salmon_transcript_tpm.tsv"
       },
       {
         "output": "star_salmon/s000001/mapping_counts.tsv",
@@ -256,6 +274,21 @@
         {
           "output_type": "salmon_quant_transcript",
           "relative_path": "results/star_salmon/s000005/quant.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_transcript_counts",
+          "relative_path": "results/star_salmon/salmon.merged.transcript_counts.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_transcript_lengths",
+          "relative_path": "results/star_salmon/salmon.merged.transcript_lengths.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_transcript_tpm",
+          "relative_path": "results/star_salmon/salmon.merged.transcript_tpm.tsv",
           "mime_type": "text/tab-separated-values"
         },
         {
