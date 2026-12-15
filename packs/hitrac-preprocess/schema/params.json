@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hi-TrAC preprocessing",
+  "type": "object",
+  "properties": {
+    "mapq": {"type": "integer", "minimum": 0, "maximum": 255, "title": "Minimum alignment MAPQ"},
+    "p": {"type": "integer", "minimum": 2, "maximum": 8, "title": "Threads per sample"},
+    "n": {"type": "integer", "const": 1},
+    "fasta": {"type": "string", "format": "file-path", "exists": true},
+    "bowtie2_index": {"type": "string", "format": "path"}
+  },
+  "required": ["mapq", "p", "n", "fasta", "bowtie2_index"],
+  "additionalProperties": false
+}

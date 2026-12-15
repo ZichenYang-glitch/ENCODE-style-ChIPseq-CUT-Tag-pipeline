@@ -1,0 +1,26 @@
+{
+  "version": "1.0",
+  "formats": {
+    "pet-gzip": {
+      "media_type": "application/octet-stream",
+      "encoding": "identity",
+      "entity_level": "pet",
+      "unit": "bytes",
+      "scaling": "none",
+      "reader": "bytes",
+      "columns": [],
+      "visibility": "public"
+    },
+    "native-summary": {
+      "media_type": "application/octet-stream",
+      "encoding": "identity",
+      "entity_level": "sample",
+      "unit": "bytes",
+      "scaling": "none",
+      "reader": "bytes",
+      "columns": [],
+      "visibility": "public"
+    }
+  },
+  "metrics": {}
+}

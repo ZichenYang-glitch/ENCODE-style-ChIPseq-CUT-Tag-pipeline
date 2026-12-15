@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "config": {
+      "additionalProperties": false,
+      "properties": {
+        "mapq": {
+          "default": 10,
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Minimum alignment MAPQ",
+          "type": "integer"
+        },
+        "p": {
+          "default": 2,
+          "maximum": 8,
+          "minimum": 2,
+          "title": "Threads per sample",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "options": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "samples": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "fastq_1": {
+            "minLength": 1,
+            "pattern": "\\.f(ast)?q\\.gz$",
+            "type": "string"
+          },
+          "fastq_2": {
+            "minLength": 1,
+            "pattern": "\\.f(ast)?q\\.gz$",
+            "type": "string"
+          },
+          "sample_id": {
+            "pattern": "^[A-Za-z0-9_. -]{1,255}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sample_id",
+          "fastq_1",
+          "fastq_2"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "config",
+    "samples",
+    "options"
+  ],
+  "type": "object"
+}

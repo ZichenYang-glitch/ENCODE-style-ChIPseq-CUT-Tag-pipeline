@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "sample": {"type": "string", "pattern": "^s[0-9]{6}$"},
+    "fastq_1": {"type": "string", "format": "file-path", "pattern": "\\.f(ast)?q\\.gz$"},
+    "fastq_2": {"type": "string", "format": "file-path", "pattern": "\\.f(ast)?q\\.gz$"}
+  },
+  "required": ["sample", "fastq_1", "fastq_2"],
+  "additionalProperties": false
+}

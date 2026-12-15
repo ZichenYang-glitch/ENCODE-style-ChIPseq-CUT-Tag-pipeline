@@ -1,0 +1,64 @@
+api_version: helixweave.io/v1
+id: hitrac-preprocess
+version: "1.0.0-alpha.1"
+name: Hi-TrAC preprocessing
+qualification_tier: standard
+upstream:
+  name: cLoops2
+  release: "0.0.5"
+  # custom pins the entry file's SHA-256. The read-only Pack omits the engine.
+  revision: c3c4ef4e6287fa4ade97a6f5980d20c81ea345b8e8e13c88ae3b7c4bd3a67aec
+  license: BSD-3-Clause
+engine:
+  driver: custom
+  entrypoint: upstream/scripts/tracPre2.py
+  runtime_profile: hitrac-offline
+  resume_capability: none
+  output_mode: files
+  samplesheet:
+    format: tsv
+    upstream_schema: schema/samples.json
+    expose_columns: [sample, fastq_1, fastq_2]
+    column_map: {sample_id: sample}
+    path_columns: [fastq_1, fastq_2]
+schema:
+  upstream_params: schema/params.json
+  sections:
+    - id: alignment
+      title: Alignment
+      expose: [mapq, p]
+      defaults: {mapq: 10, p: 2}
+  locked_params: {n: 1}
+reference:
+  contract: hitrac-reference-v1
+  bind_params: {fasta: fasta, bowtie2_index: bowtie2_index}
+outputs:
+  required_anchors: [tracPre_summary.txt]
+  artifacts:
+    - role: hitrac_bedpe_all
+      artifact_role: primary_result
+      glob: "{sample}/{sample}_all.bedpe.gz"
+      scope: sample
+      cardinality: one
+      format_profile: pet-gzip
+    - role: hitrac_bedpe_no_bg
+      artifact_role: primary_result
+      glob: "{sample}/{sample}_unique.bedpe.gz"
+      scope: sample
+      cardinality: one
+      format_profile: pet-gzip
+    - role: hitrac_summary
+      artifact_role: qc_report
+      glob: tracPre_summary.txt
+      scope: run
+      cardinality: one
+      format_profile: native-summary
+# Keep the raw, blank-index summary intact. No host QC without PET evidence.
+qc: {dictionary: dictionary.json, sources: []}
+tracks:
+  - {source_role: hitrac_bedpe_all, content_format: bedpe, converter_id: bedpe-longrange-v1}
+  - {source_role: hitrac_bedpe_no_bg, content_format: bedpe, converter_id: bedpe-longrange-v1}
+handoffs:
+  - profile: hitrac-cloops2-loop-v1
+    required: false
+    include_roles: [cloops2_ixy, called_loop_anchors, balanced_contact_matrix]

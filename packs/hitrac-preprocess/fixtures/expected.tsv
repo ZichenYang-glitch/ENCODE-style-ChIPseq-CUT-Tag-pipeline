@@ -1,0 +1,16 @@
+metric_key	unit	s000001	s000002	column
+raw_pairs	read_pair	2	4	total raw sequences
+trimmed_pairs	read_pair	2	4	after linker removing sequences
+mapping_ratio	fraction	1	1	mapping ratio
+all_pets	PET	2	4	total mapped PETs (mapq>=17)
+all_redundancy	fraction	0	0.5	total mapped PETs redundancy
+all_cis_ratio	fraction	1	0.5	total mapped PETs intra-chromosomal ratio
+all_close_ratio	fraction	1	0	total mapped PETs close ratio (distance<=1kb)
+all_middle_ratio	fraction	0	1	total mapped PETs middle ratio (1kb<distance<=10kb)
+all_distal_ratio	fraction	0	0	total mapped PETs distal ratio (10kb<distance)
+no_bg_pets	PET	1	2	unique noBg PETs
+yield	ratio	0.5	0.5	Yield
+no_bg_cis_ratio	fraction	1	0.5	unique noBg mapped PETs intra-chromosomal ratio
+no_bg_close_ratio	fraction	1	0	unique noBg mapped PETs close ratio (distance<=1kb)
+no_bg_middle_ratio	fraction	0	1	unique noBg mapped PETs middle ratio (1kb<distance<=10kb)
+no_bg_distal_ratio	fraction	0	0	unique noBg mapped PETs distal ratio (10kb<distance)

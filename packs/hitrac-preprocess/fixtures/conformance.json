@@ -1,0 +1,87 @@
+[
+  {
+    "case_id": "paired-samples",
+    "expected": "pass",
+    "inputs": {
+      "config": {
+        "mapq": 17,
+        "p": 3
+      },
+      "samples": [
+        {
+          "sample_id": "A B",
+          "fastq_1": "reads/1_R1.fastq.gz",
+          "fastq_2": "reads/1_R2.fastq.gz"
+        },
+        {
+          "sample_id": "A B\u0020",
+          "fastq_1": "reads/2_R1.fastq.gz",
+          "fastq_2": "reads/2_R2.fastq.gz"
+        }
+      ],
+      "options": {}
+    },
+    "reference": {
+      "name": "fixture",
+      "version": "mock1",
+      "assembly": "synthetic",
+      "contract": "hitrac-reference-v1",
+      "slots": {
+        "bowtie2_index": {
+          "kind": "prefix",
+          "relative_path": "reference/mock"
+        },
+        "fasta": {
+          "kind": "file",
+          "relative_path": "reference/mock.fa"
+        }
+      },
+      "members": [
+        {
+          "slot": "bowtie2_index",
+          "relative_path": "reference/mock.1.bt2",
+          "size_bytes": 25,
+          "sha256": "fd2cfe08fd7e50a5718d93d604eabf8802ba535ca48735a5262365db74aae95e"
+        },
+        {
+          "slot": "bowtie2_index",
+          "relative_path": "reference/mock.2.bt2",
+          "size_bytes": 25,
+          "sha256": "319ee11fafad7d9c66965f32d3751597d1889f8a2a8767c3f877c0255887fc30"
+        },
+        {
+          "slot": "bowtie2_index",
+          "relative_path": "reference/mock.3.bt2",
+          "size_bytes": 25,
+          "sha256": "e7ad735ffd78314ff5f859ab5e4d5187b457ce90e5520a5c37a393e7b31f8409"
+        },
+        {
+          "slot": "bowtie2_index",
+          "relative_path": "reference/mock.4.bt2",
+          "size_bytes": 25,
+          "sha256": "f5c2c2a4822918e5c5bc43d46486e0a076ddc0905833b615b3608237302c885b"
+        },
+        {
+          "slot": "bowtie2_index",
+          "relative_path": "reference/mock.rev.1.bt2",
+          "size_bytes": 29,
+          "sha256": "3afc80bd35ba3d42352c8de6e9584a821c7b078c2097fd771ed208267492235c"
+        },
+        {
+          "slot": "bowtie2_index",
+          "relative_path": "reference/mock.rev.2.bt2",
+          "size_bytes": 29,
+          "sha256": "b381452e309ee8ec8bd122046a3c7bd9a00590ed9b91f36bc2662027a743de2b"
+        },
+        {
+          "slot": "fasta",
+          "relative_path": "reference/mock.fa",
+          "size_bytes": 1293,
+          "sha256": "6a893f9f804188d47d62be83239c2f39a3a1deb4427f682d6887436cc4b63f77"
+        }
+      ],
+      "closure_sha256": "4572a20354bef989cba56e2e6eedfbfa100ed6ecee87d99d38155fa4ef029b7c"
+    },
+    "samplesheet_sha256": "68db9cc25bf36a7cd0dedc53123445a22206b0f7077517522c3cbc44656cbcf2"
+  }
+]
