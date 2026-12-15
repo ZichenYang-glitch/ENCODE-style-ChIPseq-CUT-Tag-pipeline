@@ -247,7 +247,13 @@ func emptyList(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &list) == nil && list != nil && len(list) == 0
 }
 
-var decimal = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,25})(\.[0-9]{0,11}[1-9])?$`)
+const decimalPrefix = `^-?(0|[1-9][0-9]{0,25})`
+
+var decimal = regexp.MustCompile(decimalPrefix + `(\.[0-9]{0,11}[1-9])?$`)
+
+// Indexed summaries measure only integers (validRecordCounts). Keep the other
+// cells as source text. Fixed notation can have three zeros before 17 significant digits.
+var indexedDecimal = regexp.MustCompile(decimalPrefix + `(\.[0-9]{1,20})?([eE][+-]?[0-9]{1,2})?$`)
 var artifactID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
 var ErrInventory = errors.New("invalid artifact inventory")
 var errEvidence = errors.New("invalid result evidence")
@@ -272,7 +278,11 @@ func (f format) row(line string) (map[string]string, error) {
 		if _, dup := row[col.Name]; dup || col.Name == "" || !slices.Contains([]string{"string", "integer", "decimal"}, col.Type) {
 			return nil, errEvidence
 		}
-		if v != "" && col.Type != "string" && (!decimal.MatchString(v) || v == "-0" || col.Type == "integer" && strings.Contains(v, ".")) {
+		syntax := decimal
+		if f.BlankIndex.value && col.Type == "decimal" {
+			syntax = indexedDecimal
+		}
+		if v != "" && col.Type != "string" && (!syntax.MatchString(v) || v == "-0" || col.Type == "integer" && strings.Contains(v, ".")) {
 			return nil, errEvidence
 		}
 		row[col.Name] = v

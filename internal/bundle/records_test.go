@@ -18,7 +18,8 @@ func TestIndexedCountReadback(t *testing.T) {
 				"score_min_param":"q","entity_level":"pair","unit":"record","scaling":"none","columns":[]},
 			"table":{"media_type":"text/tab-separated-values","encoding":"identity","visibility":"public","reader":"tsv",
 				"blank_sample_index":true,"entity_level":"sample","unit":"row","scaling":"none","columns":[
-				{"name":"id","type":"string","unit":"id"},{"name":"N","type":"integer","unit":"count","header_integer":{"param":"q","prefix":"at","suffix":"+"}}]}},
+				{"name":"id","type":"string","unit":"id"},{"name":"N","type":"integer","unit":"count","header_integer":{"param":"q","prefix":"at","suffix":"+"}},
+				{"name":"R","type":"decimal","unit":"fraction"}]}},
 		"metrics":{"total":{"scope":"sample","source_role":"report","selector":"s","quantity":"pairs","record_count_role":"pairs",
 			"unit":"count","owner_column":"id","value_column":"N","denominator":null,"missing_policy":"required"}}
 	}`
@@ -51,7 +52,8 @@ func TestIndexedCountReadback(t *testing.T) {
 		}
 		return b.String()
 	}
-	const report = "\tat7+\ns000001\t1\ns000002\t1\n"
+	const first = "\tat7+\tR\ns000001\t1\t1.0\n"
+	const report = first + "s000002\t1\t0.7142857142857143\n"
 	const columns = "c\t0\t1\td\t2\t3\t"
 	const row = columns + "B\t7\t-\t+\n"
 	pair := compress(row)
@@ -62,7 +64,9 @@ func TestIndexedCountReadback(t *testing.T) {
 		"equal counts wrong owner": {report, pair},
 		"duplicate":                {strings.Replace(report, "002", "001", 1), pair},
 		"unknown":                  {strings.Replace(report, "002", "003", 1), pair},
-		"missing":                  {strings.TrimSuffix(report, "s000002\t1\n"), pair},
+		"missing":                  {first, pair},
+		"invalid decimal":          {strings.Replace(report, "1.0", "NaN", 1), pair},
+		"decimal count":            {strings.Replace(report, "002\t1", "002\t1.0", 1), pair},
 		"stale count":              {strings.Replace(report, "\t1", "\t2", 1), pair},
 		"stale header":             {strings.Replace(report, "at7+", "at8+", 1), pair},
 		"second blank":             {strings.Replace(report, "at7+", "", 1), pair},
@@ -114,9 +118,29 @@ func TestIndexedCountReadback(t *testing.T) {
 				want = "2"
 			}
 			if pubErr != nil || readErr != nil || !reflect.DeepEqual(live, offline) || len(live.Metrics) != 2 || live.Metrics[1].Value != want ||
-				!slices.Equal(live.Metrics[1].Sources, []string{"report"}) || live.checks["report"].Header != traceDigest([]string{"", "at7+"}) {
+				!slices.Equal(live.Metrics[1].Sources, []string{"report"}) || live.checks["report"].Header != traceDigest([]string{"", "at7+", "R"}) {
 				t.Fatal(pubErr, readErr, live.Metrics)
 			}
 		})
+	}
+}
+
+func TestIndexedDecimalText(t *testing.T) {
+	plain := format{Columns: []column{{Name: "id", Type: "string"}, {Name: "R", Type: "decimal"}}}
+	indexed := plain
+	indexed.BlankIndex = planField[bool]{value: true, present: true}
+	for _, v := range []string{"1", "1.0", "0.0", "0.7142857142857143", "0.00039984006397441024", "3.333222225925803e-05"} {
+		row, err := indexed.row("s\t" + v)
+		if err != nil || row["R"] != v {
+			t.Errorf("source %q read as %q: %v", v, row["R"], err)
+		}
+		if _, err := plain.row("s\t" + v); (err == nil) != (v == "1") {
+			t.Errorf("unexpected ordinary TSV result for %q: %v", v, err)
+		}
+	}
+	for _, v := range []string{"Inf", "1e-", "1.2.3", "0.5 "} {
+		if _, err := indexed.row("s\t" + v); err == nil {
+			t.Errorf("accepted invalid decimal %q", v)
+		}
 	}
 }
