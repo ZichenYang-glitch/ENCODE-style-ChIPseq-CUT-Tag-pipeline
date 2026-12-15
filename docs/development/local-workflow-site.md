@@ -16,7 +16,10 @@ For a new site, `./start-site --prepare ../my-site` creates a private directory
 with empty control, work and results directories. It combines the bundled
 [Bulk execution settings](../../packs/bulk-rnaseq/site/execution-pack.json)
 and [Nextflow example](../../packs/bulk-rnaseq/site/nextflow.json) with local
-paths. Supply the approved resources in the [package guide](../../packaging/linux/SITE.md).
+paths. If you have the installation summary and reference manifest, append
+`--bulk ../pack.json ../reference.json` to that command to prefill the draft.
+Follow the [package guide](../../packaging/linux/SITE.md#首次准备-bulk-站点)
+to supply the remaining resources and an independently approved Pack lock.
 Only `./start-site --bootstrap alice ../my-site/site.json` requests an initial
 account. If bootstrap succeeded but startup failed, fix the reported problem
 and restart without `--bootstrap`.

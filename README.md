@@ -12,7 +12,7 @@ cd HelixWeave-candidate-*-linux-amd64 &&
 sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 ```
 
-Run `./start-site ../my-site/site.json` with your approved configuration and open the local URL. To set up a new site, run `./start-site --prepare ../my-site` and follow the [packaged setup guide](packaging/linux/SITE.md) and [local workflow settings](docs/development/local-workflow-site.md). Bulk needs an approved execution Pack, inputs, reference and offline runtime supplied by the site. Confirm the updated table validator digest with your administrator.
+Run `./start-site ../my-site/site.json` with your approved configuration and open the local URL. For a new site, follow the [packaged setup guide](packaging/linux/SITE.md#首次准备-bulk-站点) to create a prefilled or blank Bulk draft. Supply the approved execution Pack, inputs, reference and offline runtime in the [local workflow settings](docs/development/local-workflow-site.md). Confirm the updated table validator digest with your administrator.
 
 Sign in, choose a ready workflow and open **New Run** or **Resume Draft**. In **Review**, choose **Check inputs** to save a snapshot. **Prepare run** creates a record and checks site readiness. Only **Start run** submits computation.
 

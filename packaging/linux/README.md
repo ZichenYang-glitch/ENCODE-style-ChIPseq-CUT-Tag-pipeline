@@ -5,7 +5,7 @@
 ## 接入自己的站点
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
-- 新建 Bulk 站点先执行 `./start-site --prepare ../my-site`。按 [SITE.md](SITE.md) 提供获准的执行包、锁、环境、输入和参考。仅在空站点首次用 `./start-site --bootstrap alice ../my-site/site.json`，将 alice 换为管理员用户名。
+- 新建 Bulk 站点时，已有安装摘要和参考清单可用 `./start-site --prepare ../my-site --bulk ../pack.json ../reference.json` 预填草稿。手动填写时省略 `--bulk` 和两个文件名。按[站点指南](SITE.md#首次准备-bulk-站点)核准版本和锁，补齐目录和环境。仅在空站点首次用 `./start-site --bootstrap alice ../my-site/site.json`，将 alice 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 依次检查输入、准备记录、确认启动。状态、恢复、QC 与下载见 [站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 
 ### 管理员从本地文件准备站点

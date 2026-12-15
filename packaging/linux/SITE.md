@@ -14,20 +14,30 @@
 
 ## 首次准备 Bulk 站点
 
-没有完整配置时，在安装包外选一个尚不存在的目录。下面的命令以 Bulk 为例生成两份可编辑的 JSON，并创建私有的控制、工作和结果目录。它不会安装引擎、创建账号或启动服务。
+在安装包外选择一个尚不存在的目录。下面两种方式任选一种，都会生成 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。准备草稿不会安装引擎、创建账号或启动服务。
+
+**用两份 JSON 预填。** 使用本站的 Pack 和参考根。为输出选择新文件，在[制备副本](#从已有安装准备-bulk-副本)的 `prepare-pack` 命令末尾加 `> ../pack.json`，在[生成参考声明](#用本地文件生成参考声明)的 `pack reference … --json` 命令末尾加 `> ../reference.json`。两条命令都成功后运行
+
+```sh
+./start-site --prepare ../my-site --bulk ../pack.json ../reference.json
+```
+
+核对 `site.json` 中的 `PackDir`、完整 `Reference`、候选 `ReferenceRevisions` 和 `bulk-nextflow.json` 中的 `Entry`。将 `Volumes.reference_root` 指向生成清单时的参考根。按表补齐输入权限和环境，核对版本及 `TableValidator.SHA256`。**按独立核准记录填写 `PackLockSHA256`**，安装摘要的 `candidate_lock_sha256` 仅供比对。
+
+**手动填写。** 没有两份输出时，生成空白模板。
 
 ```sh
 ./start-site --prepare ../my-site
 ```
 
-**已有获准的运行配置时**，在 `site.json` 里把 `SiteProfile` 改成该文件的绝对路径，即可跳过编辑 `bulk-nextflow.json`。其余字段按下表补齐。主机目录和程序用规范绝对路径，不要填符号链接或 shell 变量。计划文件和清单内的相对路径保持原样。
+**已有获准的运行配置时**，先核对其中的 `Entry` 与该 Pack 的入口一致。在 `site.json` 里把 `SiteProfile` 改成该文件的绝对路径，即可跳过编辑 `bulk-nextflow.json`。其余字段按下表补齐。主机目录和程序用规范绝对路径，不要填符号链接或 shell 变量。计划文件和清单内的相对路径保持原样。
 
 | 位置 | 要提供的内容 |
 | --- | --- |
 | `site.json` → `PackDir`、`PackLockSHA256` | 已获准的执行 Pack 目录和独立核准的 `pack.lock.json` 的 SHA-256。Bulk 需要含 nf-core/rnaseq 3.26.0 完整检出的站点副本。随包的只读目录缺少执行入口，合成回执和示例锁不能用作执行许可。 |
 | `ScanRoots.intake`、`Volumes.reference_root` | 已授权的本批输入目录和已有参考根。控制、工作、结果、参考四个根不能互相嵌套。扫描目录须避开三个私有卷。使用本地 ext4、XFS 或 Btrfs。每次 Bulk 运行给所选输入和参考另留一份暂存空间。 |
-| `Reference`、`ReferenceRevisions` | 用经核准的完整参考声明替换 `Reference`，在 `ReferenceRevisions` 数组里填写获准的 `version`。如只有文件，管理员可用下文的 `pack reference` 生成声明。 |
-| `bulk-nextflow.json` | 填写离线启动器 `Program`、该 Pack 的 `upstream/main.nf` 绝对路径 `Entry`、端点 ID `Endpoint` 和环境摘要 `Profile`。使用站点批准的隔离配置 `Config`、`docker` 或 `apptainer` 运行时、完整的逐进程 `TaskImages` 和本地镜像。每项用实际进程名取代 `<process>`。 |
+| `Reference`、`ReferenceRevisions` | 核对或填写完整的参考声明和获准的 `version` 数组。如只有文件，管理员可用下文的 `pack reference` 生成声明。 |
+| `bulk-nextflow.json` | 核对或填写该 Pack 的入口绝对路径 `Entry`。填写离线启动器 `Program`、端点 ID `Endpoint` 和环境摘要 `Profile`。使用站点批准的隔离配置 `Config`、`docker` 或 `apptainer` 运行时、完整的逐进程 `TaskImages` 和本地镜像。每项用实际进程名取代 `<process>`。 |
 
 **Nextflow 使用 Apptainer 时**，`TaskImages` 中每个 `Image` 必须是规范绝对路径。目录名和文件名只能用英文字母、数字、下划线、点和短横线，以小写 `.sif` 结尾。空格也会导致镜像锁校验失败。
 
@@ -41,7 +51,7 @@
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site
 ```
 
-工具只取随包声明指定的提交，忽略当前工作区改动。缺版本时用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交。核对输出的版本、提交和入口摘要。`candidate_lock_sha256` 供独立核准，工具不会启用执行。核准后保持副本只读，将 `PackDir` 和已批准的 `PackLockSHA256` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。
+工具只取随包声明指定的提交，忽略当前工作区改动。缺版本时用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交。核对输出的版本、提交和入口摘要。核准后保持副本只读。选择手动填写时，将 `PackDir` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。两种方式都需独立核准锁。
 
 ### 用本地文件生成参考声明
 
@@ -55,7 +65,7 @@
   --metadata annotation_style=gencode --json
 ```
 
-建站时换成已核准的 Pack 和参考根，按实际来源填写名称、修订、组装版本和注释类型（`gencode` 或 `ensembl`）。`--file` 使用参考根内的相对路径。仅当退出码为 0 时核对完整输出，包括成员、大小、摘要及 `closure_sha256`。经核准后将完整对象填入 `site.json` 的 `Reference`，多份时改用 `References` 数组。令 `Volumes.reference_root` 指向同一根目录，并在对应 Pack 的 `ReferenceRevisions` 登记本次 `version`。不要把示例文件或示例版本登记到真实站点。
+建站时换成已核准的 Pack 和参考根，按实际来源填写名称、修订、组装版本和注释类型（`gencode` 或 `ensembl`）。`--file` 使用参考根内的相对路径。仅当退出码为 0 时核对完整输出，包括成员、大小、摘要及 `closure_sha256`。`--bulk` 可预填一份清单。手动填写时将完整对象放入 `site.json` 的 `Reference`，多份时改用 `References` 数组，并在对应 Pack 的 `ReferenceRevisions` 登记获准的版本。令 `Volumes.reference_root` 指向同一根目录。不要把示例文件或示例版本登记到真实站点。
 
 该命令每个槽位接收一个普通文件。前缀或目录绑定继续使用含 `slots` 和全部成员的复合清单。
 
