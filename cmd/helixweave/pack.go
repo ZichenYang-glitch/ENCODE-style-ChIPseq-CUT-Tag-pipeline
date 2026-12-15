@@ -37,6 +37,9 @@ func openRoot(dir string, role safefs.Role) (*safefs.Root, error) {
 	return safefs.Open(role, absolute, safefs.Options{})
 }
 func packCommand(args []string) (any, error) {
+	if len(args) > 0 && args[0] == "reference" && (len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "-")) {
+		return nil, errReferenceUsage
+	}
 	if len(args) < 2 {
 		return nil, errors.New("expected pack compile or conformance and a directory")
 	}
@@ -58,6 +61,9 @@ func packCommand(args []string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	if args[0] == "reference" {
+		return prepareReference(a, args[2:])
+	}
 	if args[0] == "compile" {
 		return map[string]any{"ok": true, "pack_id": a.ID(), "lock": json.RawMessage(a.Lock()), "workbench_schema": json.RawMessage(a.Projection()), "parameter_catalog": a.ParameterCatalog(), "result_contract": json.RawMessage(a.ResultContract())}, nil
 	}
@@ -78,6 +84,54 @@ func packCommand(args []string) (any, error) {
 	}
 	defer func() { _ = fr.Close() }()
 	return conformance(root, fr, a, *site, *inputsOnly)
+}
+
+var errReferenceUsage = errors.New("use pack reference DIR --reference-root DIR --name ID --version ID --assembly LABEL --file {slot}={relative-path} ... [--metadata {field}={value} ...]")
+
+func prepareReference(a *pack.AST, args []string) (any, error) {
+	flags := flag.NewFlagSet("pack reference", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	options := map[string]string{}
+	assignments := map[string]map[string]string{"file": {}, "metadata": {}}
+	var problem error
+	for _, option := range []string{"reference-root", "name", "version", "assembly", "file", "metadata"} {
+		flags.Func(option, "one value per key", func(value string) error {
+			key, dst := option, options
+			if group := assignments[option]; group != nil {
+				key, value, _ = strings.Cut(value, "=")
+				dst = group
+			}
+			if key == "" || value == "" || dst[key] != "" {
+				problem = fmt.Errorf("missing or duplicate value for --%s", option)
+				return problem
+			}
+			dst[key] = value
+			return nil
+		})
+	}
+	if flags.Parse(args) != nil || flags.NArg() != 0 {
+		if problem != nil {
+			return nil, problem
+		}
+		return nil, errReferenceUsage
+	}
+	if options["reference-root"] == "" {
+		return nil, errors.New("provide --reference-root")
+	}
+	root, err := openReference(options["reference-root"])
+	if err != nil {
+		return nil, errors.New("cannot open --reference-root, check the directory and read permissions")
+	}
+	defer func() { _ = root.Close() }()
+	ref, err := a.PrepareReference(root, options["name"], options["version"], options["assembly"], assignments["file"], assignments["metadata"])
+	if err != nil {
+		return nil, err
+	}
+	// Match the site template without changing persisted Reference snapshots.
+	return map[string]any{
+		"name": ref.Name, "version": ref.Version, "assembly": ref.Assembly,
+		"contract": ref.Contract, "members": ref.Members, "closure_sha256": ref.ClosureSHA256,
+	}, nil
 }
 
 type fixtureOutput struct {

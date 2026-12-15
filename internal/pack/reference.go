@@ -1,12 +1,15 @@
 package pack
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
@@ -18,6 +21,8 @@ type ReferenceMember struct {
 	SHA      string            `json:"sha256"`
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
+
+const maxReferenceBytes = 1<<53 - 1 // Largest safe integer in the canonical JSON manifest.
 
 type referenceFlag struct {
 	Slot, Param string
@@ -51,8 +56,118 @@ func (a *AST) ReferenceRequirements() (string, []string) {
 	return a.decl.Reference.Contract, slices.Sorted(maps.Keys(a.decl.Reference.Bind))
 }
 
+// PrepareReference builds a declaration from one regular file per slot.
+// The Pack assigns each metadata field to a slot and defines its allowed values.
+func (a *AST) PrepareReference(root *safefs.Root, name, version, assembly string, files, metadata map[string]string) (*Reference, error) {
+	contract, slots := a.ReferenceRequirements()
+	if len(slots) == 0 {
+		return nil, errors.New("this Pack has no reference slots")
+	}
+	if root == nil || root.Role() != safefs.Reference {
+		return nil, errDeclaration
+	}
+	if !ident.MatchString(name) {
+		return nil, errors.New("provide a valid reference name")
+	}
+	if !ident.MatchString(version) {
+		return nil, errors.New("provide a valid reference version")
+	}
+	if strings.TrimSpace(assembly) == "" || !utf8.ValidString(assembly) {
+		return nil, errors.New("provide the reference assembly")
+	}
+	ref := &Reference{Name: name, Version: version, Assembly: assembly, Contract: contract}
+	for _, slot := range slots {
+		if !ReferencePath(files[slot]) {
+			return nil, fmt.Errorf("provide a root-relative file for slot %q", slot)
+		}
+		ref.Members = append(ref.Members, ReferenceMember{Slot: slot, Path: files[slot]})
+	}
+	if len(files) != len(slots) {
+		return nil, fmt.Errorf("expected only these file slots: %s", strings.Join(slots, ", "))
+	}
+	specs, err := a.declaredSlots(ref)
+	if err != nil {
+		return nil, errors.New("use an explicit Reference with slots for directory or prefix bindings")
+	}
+	flags := a.decl.Reference.Flags
+	for _, field := range slices.Sorted(maps.Keys(flags)) {
+		flag := flags[field]
+		if _, err := flag.resolve(metadata[field]); err != nil {
+			return nil, fmt.Errorf("provide metadata %q for slot %q, choose %q or %q", field, flag.Slot, flag.True, flag.False)
+		}
+		i, _ := slices.BinarySearch(slots, flag.Slot)
+		m := &ref.Members[i]
+		if m.Metadata == nil {
+			m.Metadata = map[string]string{}
+		}
+		m.Metadata[field] = metadata[field]
+	}
+	if len(metadata) != len(flags) {
+		return nil, errors.New("remove undeclared reference metadata")
+	}
+	// Reopen through the binder to catch changes across the set. Stamps are
+	// local to this call so later registration still verifies every byte.
+	seen := map[string]bool{}
+	stamps := make([]memberStamp, len(slots))
+	for i := range ref.Members {
+		m := &ref.Members[i]
+		stamps[i], err = m.measure(root, seen, a.formats[m.Slot].mime == "text/plain")
+		if err != nil {
+			return nil, fmt.Errorf("check the file for slot %q: %w", m.Slot, err)
+		}
+	}
+	if _, _, err = a.bindMembers(root, ref, specs, stamps, nil); err != nil {
+		return nil, err
+	}
+	ref.ClosureSHA256, err = ref.closureDigest()
+	if err != nil {
+		return nil, err
+	}
+	return ref, nil
+}
+
+func (m *ReferenceMember) measure(root *safefs.Root, seen map[string]bool, plain bool) (memberStamp, error) {
+	fd, err := root.Read(m.Path)
+	if err != nil {
+		return memberStamp{}, errors.New("expected a readable regular file under the reference root")
+	}
+	defer func() { _ = fd.Close() }()
+	info, err := fd.Stat()
+	if err != nil || info.Size() < 0 || info.Size() > maxReferenceBytes {
+		return memberStamp{}, errors.New("invalid reference file size")
+	}
+	stamp := FileStamp(info)
+	if seen[stamp] {
+		return memberStamp{}, errAliased
+	}
+	seen[stamp] = true
+	m.Size = info.Size()
+	h := sha256.New()
+	// Include all raw bytes consumed by MIME detection, even gzip read-ahead.
+	src := &io.LimitedReader{R: fd, N: m.Size + 1}
+	if plain {
+		if err := checkReferenceText(m.Path, io.TeeReader(src, h)); err != nil {
+			return memberStamp{}, err
+		}
+	}
+	if _, err := io.Copy(h, src); err != nil || src.N != 1 {
+		return memberStamp{}, errors.New("could not read a stable reference file")
+	}
+	m.SHA = fmt.Sprintf("%x", h.Sum(nil))
+	return memberStamp{value: stamp + ":" + m.SHA, plain: plain}, nil
+}
+
+func (ref *Reference) closureDigest() (string, error) {
+	b, err := canonical(ref.Members)
+	if err != nil || len(ref.Members) == 0 {
+		return "", errClosure
+	}
+	return Digest(b), nil
+}
+
 var errClosure = errors.New("reference closure mismatch")
 var errDeclaration = errors.New("reference declaration mismatch")
+var errAliased = errors.New("aliased reference members")
 
 type memberStamp struct {
 	value string // File identity and digest, as used in confirmation.
@@ -97,8 +212,7 @@ func (a *AST) declaredSlots(ref *Reference) (map[string]ReferenceSlot, error) {
 }
 
 func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memberStamp, verified map[string]memberStamp) (map[string]string, []memberStamp, error) {
-	contract := a.decl.Reference
-	if contract == nil && ref == nil {
+	if a.decl.Reference == nil && ref == nil {
 		return nil, nil, nil
 	}
 	if root == nil || root.Role() != safefs.Reference {
@@ -108,9 +222,16 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memb
 	if err != nil {
 		return nil, nil, err
 	}
-	members := ref.Members
-	b, e := canonical(members)
-	if e != nil || len(members) == 0 || Digest(b) != ref.ClosureSHA256 || registered != nil && len(registered) != len(members) {
+	digest, err := ref.closureDigest()
+	if err != nil || digest != ref.ClosureSHA256 {
+		return nil, nil, errClosure
+	}
+	return a.bindMembers(root, ref, specs, registered, verified)
+}
+
+func (a *AST) bindMembers(root *safefs.Root, ref *Reference, specs map[string]ReferenceSlot, registered []memberStamp, verified map[string]memberStamp) (map[string]string, []memberStamp, error) {
+	contract, members := a.decl.Reference, ref.Members
+	if registered != nil && len(registered) != len(members) {
 		return nil, nil, errClosure
 	}
 	slots := map[string]string{}
@@ -122,7 +243,7 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memb
 				return nil, nil, errClosure
 			}
 		}
-		if !ReferencePath(m.Path) || contract.Bind[m.Slot] == "" || m.Size < 0 || m.Size > 9007199254740991 {
+		if !ReferencePath(m.Path) || contract.Bind[m.Slot] == "" || m.Size < 0 || m.Size > maxReferenceBytes {
 			return nil, nil, errClosure
 		}
 		for field, value := range m.Metadata {
@@ -162,7 +283,7 @@ func (a *AST) bindReference(root *safefs.Root, ref *Reference, registered []memb
 			return nil, nil, e
 		}
 		if seen[id] {
-			return nil, nil, errors.New("aliased reference members")
+			return nil, nil, errAliased
 		}
 		seen[id] = true
 		stamps[i] = memberStamp{stamp + ":" + m.SHA, plain || prior.plain}

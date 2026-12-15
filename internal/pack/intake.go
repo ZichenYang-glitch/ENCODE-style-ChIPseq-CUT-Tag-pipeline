@@ -156,20 +156,10 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 		}
 	}
 	if plain {
-		var reader io.Reader = fd
-		if strings.HasSuffix(f.Path, ".gz") {
-			gz, err := gzip.NewReader(fd)
-			if err != nil {
-				return key, "", errors.New("invalid compressed reference")
-			}
-			defer func() { _ = gz.Close() }()
-			reader = gz
+		if err := checkReferenceText(f.Path, fd); err != nil {
+			return key, "", err
 		}
-		head, err := io.ReadAll(io.LimitReader(reader, 512))
-		if err != nil || len(head) == 0 || !strings.HasPrefix(http.DetectContentType(head), "text/plain") {
-			return key, "", errors.New("invalid reference MIME")
-		}
-		if _, err = fd.Seek(0, io.SeekStart); err != nil {
+		if _, err := fd.Seek(0, io.SeekStart); err != nil {
 			return key, "", err
 		}
 	}
@@ -183,6 +173,22 @@ func verifyFile(f AdmittedFile, checksum Checksum, plain bool, registered string
 		return key, "", errors.New("file changed during admission")
 	}
 	return key, stamp, nil
+}
+
+func checkReferenceText(name string, reader io.Reader) error {
+	if strings.HasSuffix(name, ".gz") {
+		gz, err := gzip.NewReader(reader)
+		if err != nil {
+			return errors.New("invalid compressed reference")
+		}
+		defer func() { _ = gz.Close() }()
+		reader = gz
+	}
+	head, err := io.ReadAll(io.LimitReader(reader, 512))
+	if err != nil || len(head) == 0 || !strings.HasPrefix(http.DetectContentType(head), "text/plain") {
+		return errors.New("invalid reference MIME")
+	}
+	return nil
 }
 
 func verifyDigest(fd io.Reader, f AdmittedFile, checksum Checksum) error {

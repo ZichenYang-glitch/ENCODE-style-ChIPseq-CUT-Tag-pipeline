@@ -57,6 +57,11 @@ func TestReferenceFlags(t *testing.T) {
 	}
 	ref.Members[0].Metadata = map[string]string{"origin": "first"}
 	seal(&ref)
+	prepared, err := a.PrepareReference(root, ref.Name, ref.Version, ref.Assembly,
+		map[string]string{"second": "second", "data": "data"}, map[string]string{"origin": "first"})
+	if err != nil || prepared.ClosureSHA256 != ref.ClosureSHA256 {
+		t.Fatal("prepared members differ from the hand-written declaration", prepared, err)
+	}
 	for name, edit := range map[string]func([]ReferenceMember){
 		"absent":       func(m []ReferenceMember) { m[0].Metadata = nil },
 		"unsupported":  func(m []ReferenceMember) { m[0].Metadata["origin"] = "FIRST" },
