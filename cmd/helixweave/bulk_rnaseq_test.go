@@ -198,11 +198,11 @@ func TestBulkRNASeqOutputPaths(t *testing.T) {
 		}
 	}
 
-	_, plan, _, names := bulkOutputPlan(t, dir)
+	a, plan, _, names := bulkOutputPlan(t, dir)
 	members, err := plan.Select(names)
 	requireOK(t, err)
-	if len(members) != 28 {
-		t.Fatalf("expected 28 distinct members, got %d", len(members))
+	if want := 28 + len(bulkTranscripts(a)); len(members) != want {
+		t.Fatalf("expected %d distinct members, got %d", want, len(members))
 	}
 	for i, id := range "ABCDE" {
 		for suffix, role := range map[string]string{"quant.sf": "salmon_quant_transcript", "quant.genes.sf": "salmon_quant_gene"} {
@@ -230,8 +230,20 @@ func TestBulkRNASeqOutputPaths(t *testing.T) {
 // including the diagnostic that cannot enter a published generation.
 func TestBulkRNASeqMatrixMembership(t *testing.T) {
 	a, plan, outputs, names := bulkOutputPlan(t, bulkDir)
+	checkBulkMatrices(t, a, plan, outputs, names)
+	if len(bulkTranscripts(a)) == 0 {
+		t.Run("staged-transcripts", testStagedBulkTranscripts)
+	}
+}
+
+func checkBulkMatrices(t *testing.T, a *pack.AST, plan bundle.OutputPlan, outputs []fixtureOutput, names []string) {
+	t.Helper()
+	transcripts := bulkTranscripts(a)
 	sources, err := lifecycle.ExpectedSources(plan, names)
 	requireOK(t, err)
+	if len(sources) != 28+len(transcripts) || len(sources) != len(outputs) {
+		t.Fatal("unexpected Bulk inventory", len(sources), len(outputs))
+	}
 	dir := t.TempDir()
 	root, err := openReference(dir)
 	requireOK(t, err)
@@ -245,7 +257,7 @@ func TestBulkRNASeqMatrixMembership(t *testing.T) {
 	const role = "salmon_gene_counts"
 	counts := -1
 	for i, output := range outputs {
-		if output.ArtifactID != sources[i].ID {
+		if output.ArtifactID != sources[i].ID || output.Role != sources[i].Role || output.Output != sources[i].Path {
 			t.Fatal("unexpected source order", output)
 		}
 		if output.Role == role {
@@ -258,11 +270,16 @@ func TestBulkRNASeqMatrixMembership(t *testing.T) {
 		t.Fatal("missing gene counts")
 	}
 	observe := func() (lifecycle.Observation, error) {
-		call := hook.Call{Root: root, Sources: sources, Receipt: pack.Digest([]byte(t.Name()))}
+		raw, err := json.Marshal(sources)
+		requireOK(t, err)
+		call := hook.Call{Root: root, Sources: sources, Receipt: pack.Digest(raw)}
 		return lifecycle.Observe(t.Context(), a, hook.Site{}, call, plan, lifecycle.Publication{Run: "fixture", Attempt: "attempt"}, nil)
 	}
 	obs, err := observe()
 	requireOK(t, err)
+	if len(obs.Artifacts) != len(outputs) || len(obs.Proofs.Proofs) != len(outputs) || obs.Proofs.Tables == nil || len(obs.Metrics) != 20 {
+		t.Fatal("incomplete synthetic observation")
+	}
 	// A is below the threshold but has a column. C is exactly at the
 	// threshold. Only the missing B has sufficient evidence for exclusion.
 	excluded := []bundle.Exclusion{{Sample: "B", Evidence: []string{"star_mapping", "star_counts.s000002"}}}
@@ -278,28 +295,35 @@ func TestBulkRNASeqMatrixMembership(t *testing.T) {
 		t.Helper()
 		seen := map[string]bool{}
 		for _, m := range o.Membership {
-			columns, missing := original, []string{}
-			if m.Role == role {
+			columns, missing, mapping := original, []string{}, excluded
+			if tx, ok := transcripts[m.Role]; ok {
+				columns, mapping = tx.published, tx.excluded
+			} else if _, ok := want[m.Role]; !ok {
+				t.Fatal("unexpected matrix", m.Role)
+			} else if m.Role == role {
 				columns, missing = published, unknown
 				raw, err := json.Marshal(m)
 				requireOK(t, err)
 				t.Logf("matrix_membership %s", raw)
 			}
-			if _, ok := want[m.Role]; !ok || seen[m.Role] || m.ID == nil || *m.ID != m.Role ||
+			if seen[m.Role] || m.ID == nil || *m.ID != m.Role ||
 				!slices.Equal(m.Published, columns) || !slices.Equal(m.Unknown, missing) ||
-				!reflect.DeepEqual(m.Mapping, excluded) || len(m.Trim) != 0 {
+				!reflect.DeepEqual(m.Mapping, mapping) || len(m.Trim) != 0 {
 				t.Fatal(m)
 			}
 			seen[m.Role] = true
 		}
 		// The reader stops at the first unpublishable matrix.
-		if !seen[role] || len(unknown) == 0 && len(seen) != len(want) {
+		if !seen[role] || len(unknown) == 0 && len(seen) != len(want)+len(transcripts) {
 			t.Fatal(o.Membership)
 		}
 	}
 	checkMembership(obs, original, nil)
 	remaining := maps.Clone(want)
 	for _, item := range obs.Artifacts {
+		if tx, ok := transcripts[item.Role]; ok {
+			checkBulkTranscript(t, tx, item)
+		}
 		units, ok := remaining[item.Role]
 		if !ok {
 			continue
@@ -324,6 +348,9 @@ func TestBulkRNASeqMatrixMembership(t *testing.T) {
 	}
 	if len(remaining) > 0 {
 		t.Fatal("missing matrices", remaining)
+	}
+	if len(transcripts) != 0 {
+		checkBulkTranscriptEdits(t, outputs, write, observe)
 	}
 
 	write(counts, "gene_id\tgene_name\ts000001\ts000005\ts000004\ts000003\nG1\tMarker\t5.75\t7.75\t6.75\t4.75\n")

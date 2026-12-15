@@ -219,8 +219,8 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 
 校验器对冻结的 UTF-8 TSV 一次读一行，同时核长度和 SHA-256。拒绝 CR、NUL、无表头、重复列、列宽不符、非法数值和超限。大表只向 Hook 提供描述符与受限的格式证明。每件新表证明绑定 Attempt、validator、回执、来源 ID、角色、scope、路径、字节数与 SHA-256。其 `format_result` 含 reader、profile、表头摘要、行数及该来源的度量。`tables_sha256` 同时绑定结果词典摘要、冻结计划摘要、全部证明、逐表归属、列说明和原始度量。验证结果在第一次结果 Hook 前固定。`bytes` 始终只有字节证明。离线重新读取原件并复算，核对全部成员、证明、度量与缺测。收件人仍须另行确认可信 manifest 摘要。
 
-- `tx2gene` 为 run 级映射，严格两列，依次是 transcript 和 gene。`salmon_quant` 为 sample 级定量表，`tx2gene_role` 指定同代映射，`quant.genes.sf` 和 `quant.sf` 分别按 gene 和 transcript 原样核 ID。只接受依次为 `Name`、`Length`、`EffectiveLength`、`TPM`、`NumReads` 的五列，物理长度为非负整数，其余数值为非负十进制数。
-- `matrix` 为 run 级单表。`columns` 只声明有序注释列，第一列是 feature ID。其余实际列为执行 token，逐列反查确认样本。角色的 `matrix` 对象可指定 `quant_role` 核对每列特征和值，`trim` 和 `mapping` 分别指定 `metric`、`threshold`（有效配置键）及可选 `notice_role`。剪切用 reads，比对阈值用百分数。各表的排除独立计算，告警须逐人符合比较符，未知成员阻断发布。可选矩阵全员剪切淘汰时以 null 文件 ID 交付空成员声明。
+- `tx2gene` 为 run 级映射，严格两列，首列为 `transcript_id` 或 `tx_id`，第二列为 `gene_id`。`salmon_quant` 为 sample 级定量表，`tx2gene_role` 指定同代映射，`quant.genes.sf` 和 `quant.sf` 分别按 gene 和 transcript 原样核 ID。只接受依次为 `Name`、`Length`、`EffectiveLength`、`TPM`、`NumReads` 的五列，物理长度为非负整数，其余数值为非负十进制数。
+- `matrix` 为 run 级单表。`columns` 只声明有序注释列，第一列是原样保留的特征 ID。基因矩阵首列须声明为 `gene_id`，转录本矩阵须声明为 `transcript_id`、`tx_id` 或 `tx` 之一。投递与离线验读均按声明逐字匹配表头，三种写法不可互换。其余实际列为执行 token，逐列反查确认样本。角色的 `matrix` 对象可指定 `quant_role` 核对每列特征和值，`trim` 和 `mapping` 分别指定 `metric`、`threshold`（有效配置键）及可选 `notice_role`。剪切用 reads，比对阈值用百分数。各表的排除独立计算，告警须逐人符合比较符，未知成员阻断发布。可选矩阵全员剪切淘汰时以 null 文件 ID 交付空成员声明。
 - `multiqc` 限登记的公开表投影，第一列 `Sample`，按身份关联，按列白名单读取。`owner_evidence_role` 指向独立样本 TSV 或实际定量表。不同键的度量可共用一份表。单个度量只认一个源，独立复核文件不另作度量来源。空值和 NA 依据 missing_policy 区分缺测与不适用，实测零保留。SQLite v1 仅索引实测值，缺测与原因从同代 qc.json 恢复。HTTP 在保留汇总的同时返回逐矩阵成员及证据。
 
 结果词典 1.5 支持在同一张样本汇总表内声明分组读端。下例为 standard Pack 的一个 `outputs.artifacts` 条目，`general` 是 `entity_level: sample` 的 `multiqc` 投影。表本身固定必交，条件仅决定应有的行。

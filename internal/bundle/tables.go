@@ -193,7 +193,8 @@ func (f format) validProfile() bool {
 	}
 	switch f.Reader {
 	case "matrix":
-		if f.Entity == "gene" && first.Name != "gene_id" || f.Entity == "transcript" && first.Name != "transcript_id" && first.Name != "tx_id" {
+		if f.Entity == "gene" && first.Name != "gene_id" ||
+			f.Entity == "transcript" && !slices.Contains([]string{"transcript_id", "tx_id", "tx"}, first.Name) {
 			return false
 		}
 		for _, c := range f.Columns {
