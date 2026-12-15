@@ -105,7 +105,7 @@ func (x *Executor) matchPlan(p Plan, snap Snapshot, reserved bool) (*runner.Sele
 		return nil, false
 	}
 	if a.Driver() == "snakemake" && a.FileOutputs() {
-		return p.TraceSHA == "" && slices.Equal(p.SnakeDirs, snakeDirs(frozen))
+		return nil, p.TraceSHA == "" && slices.Equal(p.SnakeDirs, snakeDirs(frozen))
 	}
 	if a.Driver() != "nextflow" {
 		return nil, p.TraceSHA == ""

@@ -33,10 +33,10 @@ Only **Sample fragment count** runs in the demo. Turn off **Ready only** and cho
 
 | Pack | What you can check |
 | --- | --- |
-| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inspect inputs and parameters. The alpha.4 synthetic recording covers 31 files, including five gene and three transcript matrices. The offline launcher checks local dependencies for site administrators. The demo does not need that runtime. |
-| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Inspect inputs and sample columns. An isolated synthetic fixture checks two counts from the original summary against the corresponding files. The other 13 columns and loop analysis remain outside this preview. |
-| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Inspect input fields and configuration mapping. Output files remain private. A named file can be replaced after a rule completes, so its ownership cannot yet be certified. |
+| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inspect inputs and parameters. The alpha.4 synthetic recording covers 31 files. The offline launcher supports Java 21 cache reads and writes. An approved site needs space for one copy of selected inputs and references per run. |
+| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Inspect inputs and sample columns. With a matching sealed result, Results → Quality checks shows five summary columns, 15 fields per sample and an original download. Two counts are checked independently. The other 13 fields are workflow-reported. The demo has no such run. |
+| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Inspect fields and configuration mapping. Only the per-sample `mito_fraction` table was tested for download on an isolated synthetic site. Other files stay private. The MultiQC overview is a separate source workflow change. |
 
-The read-only entries cannot create drafts, start jobs or publish results. Real runs, recovery and transfer to a separate machine still need verification at approved sites with locked inputs and environments.
+The read-only entries cannot create drafts, start jobs or publish results. Checks for replaced Snakemake files cover trusted local processes on ext4. Real runs, recovery and transfer to a separate machine still need verification at approved sites with locked inputs and environments.
 
 [Documentation](docs/README.md) · [Roadmap](docs/development/workflow-platform-agent-roadmap.md) · [Architecture](docs/architecture/platform-overview.md) · [Engineering guidance](AGENTS.md)
