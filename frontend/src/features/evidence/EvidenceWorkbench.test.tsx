@@ -1,6 +1,6 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
 import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
 import { renderWithProviders } from '../../test/test-utils';
@@ -23,6 +23,8 @@ const failed: TaskEvidenceItem = {
 };
 
 describe('TaskEvidence two-click diagnosis', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
   it('keeps FAILED and UNASSIGNED orthogonal, clears Attempt state, and opens logs on second click', async () => {
     api.getRun.mockResolvedValue({ run });
     api.getRunTaskEvidence.mockImplementation((_runId: string, params: { attempt_id?: string }) => Promise.resolve({
@@ -95,17 +97,46 @@ describe('TaskEvidence two-click diagnosis', () => {
     ]);
   });
 
-  it('explains a missing workflow version without retrying preflight', async () => {
-    const created: RunRecord = { ...run, state: 'created', active_attempt_id: null, resume_eligible: false };
-    api.getRun.mockResolvedValue({ run: created });
-    api.triggerPreflight.mockClear().mockRejectedValueOnce(new ApiError(409, 'SNAPSHOT_STALE', 'SNAPSHOT_STALE', [
+  it('waits for a manual check on an existing run and retries only after the user resolves a missing version', async () => {
+    const created: RunRecord = { ...run, state: 'created', active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
+    const planned = { ...created, state: 'planned', revision: 5 };
+    api.getRun.mockResolvedValue({ run: created, attempts: [] });
+    api.triggerPreflight.mockRejectedValueOnce(new ApiError(409, 'SNAPSHOT_STALE', 'SNAPSHOT_STALE', [
       { code: 'SNAPSHOT_STALE', message: 'SNAPSHOT_STALE' },
       { code: 'PACK_VERSION_UNAVAILABLE', message: 'Restore the original workflow version.' },
     ]));
+    const user = userEvent.setup();
     renderWithProviders(<EvidenceWorkbench initialRun={created} />);
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Run Preflight' }));
+    const check = () => screen.getByRole('button', { name: 'Check readiness' });
+    expect(api.triggerPreflight).not.toHaveBeenCalled();
+    await user.click(check());
     expect(await screen.findByText(/Restore the original workflow version/)).toBeVisible();
     expect(api.triggerPreflight).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
+    api.triggerPreflight.mockResolvedValueOnce({ run: planned });
+    api.getRun.mockResolvedValue({ run: planned, attempts: [] });
+    await user.click(check());
+    expect(await screen.findByRole('button', { name: 'Start run' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api.triggerPreflight).toHaveBeenCalledTimes(2);
+    expect(api.startRun).not.toHaveBeenCalled();
+  });
+
+  it('shows the reason and directs a failed check with no attempts back to the draft', async () => {
+    const created: RunRecord = { ...run, state: 'created', active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
+    api.getRun.mockResolvedValueOnce({ run: created }).mockResolvedValue({
+      run: { ...created, state: 'failed', revision: 5 }, attempts: [],
+    });
+    api.triggerPreflight.mockRejectedValueOnce(new ApiError(409, 'PLAN_FAILED', 'Site check failed.'));
+    renderWithProviders(<EvidenceWorkbench initialRun={created} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Check readiness' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Site check failed.');
+    expect(screen.getByText(/prepare a new run from your draft/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Check readiness' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
+    expect(api.triggerPreflight).toHaveBeenCalledTimes(1);
+    expect(api.getRunTaskEvidence).not.toHaveBeenCalled();
+    expect(api.startRun).not.toHaveBeenCalled();
   });
 
   it('triggers preflight on created state and sends expected_run_revision on cancel', async () => {
@@ -115,11 +146,26 @@ describe('TaskEvidence two-click diagnosis', () => {
     api.cancelRun.mockResolvedValue({ run: { ...createdRun, state: 'cancelled', revision: 5 } });
     const user = userEvent.setup();
     renderWithProviders(<EvidenceWorkbench initialRun={createdRun} />);
-    await user.click(await screen.findByRole('button', { name: 'Run Preflight' }));
+    await user.click(await screen.findByRole('button', { name: 'Check readiness' }));
     expect(api.triggerPreflight).toHaveBeenCalledWith('run-1', { expected_run_revision: 4 });
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await user.click(screen.getByRole('button', { name: 'Confirm cancellation' }));
     expect(api.cancelRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ expected_run_revision: 4 }));
+  });
+
+  it('refreshes the run after a lost start response without submitting the job again', async () => {
+    const planned: RunRecord = { ...run, state: 'planned', active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
+    api.getRun.mockResolvedValueOnce({ run: planned }).mockResolvedValue({
+      run: { ...planned, state: 'queued', revision: 4, active_attempt_id: 'attempt-1' },
+    });
+    api.getRunTaskEvidence.mockResolvedValue({ items: [], complete: true });
+    api.startRun.mockRejectedValueOnce(new Error('Connection lost'));
+    renderWithProviders(<EvidenceWorkbench initialRun={planned} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start run' }));
+    expect(await screen.findByText('Run queued')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('Check the run status before retrying.');
+    expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
+    expect(api.startRun).toHaveBeenCalledTimes(1);
   });
 
   it('paginates task evidence with next_cursor and forwards execution filter to the server', async () => {

@@ -143,8 +143,10 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     setPairingOpen(true);
     requestAnimationFrame(() => pairingRef.current?.scrollIntoView?.({ block: 'center' }));
   };
-  const canSubmit = !pendingChanges && review?.ok && state.rows.length > 0 &&
-    ![...intakeIssues, ...localIssues].some((issue) => issue.severity === 'error');
+  const reviewBlock = !review?.ok || [...intakeIssues, ...localIssues].some((issue) => issue.severity === 'error')
+    ? 'Resolve the input issues above before checking.'
+    : !state.rows.length ? 'Add records in Inputs to continue.'
+    : pendingChanges ? 'The draft must be saved and up to date to continue.' : null;
 
   const focusIssue = (path: string) => {
     setStep('Inputs');
@@ -329,7 +331,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           summary={summary}
           validation={workbench.validation}
           pending={workbench.validating}
-          frozen={!canSubmit}
+          blockedReason={reviewBlock}
           onValidate={(mode) => void workbench.validate(mode)}
           onCreate={() => void workbench.create()}
           creating={workbench.creating}

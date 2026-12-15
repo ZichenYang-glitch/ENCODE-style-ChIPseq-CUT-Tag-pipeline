@@ -155,7 +155,7 @@ export function intakeFeedback(draft: IntakeDraftWorkbenchV1): Issue[] {
     }
   }
   if (Array.isArray(bindings) && bindings.length && !draft.pairing_confirmation) {
-    feedback.push({ severity: 'error', code: 'PAIRING_CONFIRMATION_REQUIRED', path: 'samples', message: 'Confirm file pairing before issuing a snapshot.' });
+    feedback.push({ severity: 'error', code: 'PAIRING_CONFIRMATION_REQUIRED', path: 'samples', message: 'Confirm file pairing before checking inputs.' });
   }
   return feedback;
 }

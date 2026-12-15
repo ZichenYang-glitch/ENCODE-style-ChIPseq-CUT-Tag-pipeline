@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
+import { usePreflight } from '../../evidence/usePreflight';
 import { createRun, getIntakeDraft, getWorkflowSchema, putIntakeDraft, validateWorkflow } from '../../../api/generated/workflows/workflows';
 import type { ConfirmDraftPackV1, IntakeCommand as ApiIntakeCommand, IntakeDraftWorkbenchV1, IntakePatchV1 as ApiIntakePatchV1, Issue, PairingProposal, PutIntakeDraftRequestV1, ValidationRequestV1, ValidationResponseV1 } from '../../../api/generated/models';
 import { ApiError } from '../../../api/fetcher';
@@ -44,6 +45,7 @@ function requestIssues(error: unknown, fallback: string): Issue[] {
 export function useIntakeWorkbench(workflowId: string) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { mutate: checkReadiness } = usePreflight();
   // Initialize from a fresh, matched pair. A background refetch must never swap
   // the schema underneath an edited draft or restore a previous session's grant.
   const queryOptions = {
@@ -464,6 +466,10 @@ export function useIntakeWorkbench(workflowId: string) {
       });
       if (!active.current || seq !== validateSeqRef.current) return;
       if (response.run.workflow_id !== workflowId) throw new Error('The returned run belongs to a different workflow.');
+      if (response.run.state === 'created') {
+        queryClient.setQueryData(['run', response.run.run_id], response);
+        checkReadiness(response.run);
+      }
       await navigate(`/runs/${encodeURIComponent(response.run.run_id)}?view=evidence`);
     } catch (error) {
       if (!active.current || seq !== validateSeqRef.current) return;
@@ -473,7 +479,7 @@ export function useIntakeWorkbench(workflowId: string) {
       creatingRef.current = false;
       if (active.current) setCreating(false);
     }
-  }, [workflowId, state, validation, validating, navigate]);
+  }, [workflowId, state, validation, validating, queryClient, checkReadiness, navigate]);
 
   const applyAgentPatch = useCallback(async (patch: IntakePatchV1) => {
     await awaitInFlightPut();

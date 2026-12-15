@@ -30,15 +30,14 @@ async function openDraft(page: Page, site: Site, sampleRows = rows) {
 async function createRun(page: Page, site: Site, sampleRows: typeof rows) {
   await openDraft(page, site, sampleRows);
   await page.getByRole('button', { name: /Review/ }).click();
-  await page.getByRole('button', { name: 'Issue Snapshot' }).click();
-  await page.getByRole('button', { name: 'Create Run (does not start)' }).click();
+  await page.getByRole('button', { name: 'Check inputs' }).click();
+  await page.getByRole('button', { name: 'Prepare run' }).click();
   await page.waitForURL('**/runs/*?view=evidence');
   return new URL(page.url()).pathname.split('/').pop()!;
 }
 async function publish(page: Page, site: Site, sampleRows = rows) {
   const run = await createRun(page, site, sampleRows);
-  await page.getByRole('button', { name: 'Run Preflight' }).click();
-  await page.getByRole('button', { name: 'Start initial Attempt' }).click();
+  await page.getByRole('button', { name: 'Start run' }).click();
   await expect(page.getByText('Run succeeded', { exact: true })).toBeVisible({ timeout: 30_000 });
   const state = await (await page.request.get(site.origin + '/api/v1/runs/' + run)).json();
   expect(state.attempts).toHaveLength(1);
@@ -123,11 +122,12 @@ test('author validates the full 96-row draft and issues a snapshot', { tag: '@au
   await expect(sheet.getByRole('button', { name: 'Remove record 1', exact: true })).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: /Review/ }).click();
-  await page.getByRole('button', { name: 'Shadow Validate' }).click();
-  await expect(page.getByText('Scientific Validation Passed')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create Run (does not start)' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Issue Snapshot' }).click();
-  await expect(page.getByRole('button', { name: 'Create Run (does not start)' })).toBeEnabled();
+  await page.getByText('Check without saving a copy').click();
+  await page.getByRole('button', { name: 'Check only' }).click();
+  await expect(page.getByText('Check passed · No copy saved')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Prepare run' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Check inputs' }).click();
+  await expect(page.getByRole('button', { name: 'Prepare run' })).toBeEnabled();
   expect((await (await page.request.get(site.origin + '/api/v1/runs')).json()).runs).toEqual([]);
 });
 
@@ -422,7 +422,7 @@ test.describe('Two active workflows', () => {
       await expect(preview.getByRole('row')).toHaveCount(2);
       await expect(preview.getByRole('cell', { name: sample, exact: true })).toBeVisible();
       await expect(preview.getByRole('cell', { name: fragments, exact: true })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Create Run (does not start)' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Prepare run' })).toHaveCount(0);
     };
 
     await first.click();

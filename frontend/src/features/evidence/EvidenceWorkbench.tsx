@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertOctagon, RotateCcw, Square, X } from 'lucide-react';
-import { cancelRun, getRun, getRunTaskEvidence, startRun, triggerPreflight } from '../../api/generated/runs/runs';
+import { AlertOctagon, Play, RotateCcw, Square, X } from 'lucide-react';
+import { cancelRun, getRun, getRunTaskEvidence, startRun } from '../../api/generated/runs/runs';
 import type { RunRecord, TaskEvidenceItem, TaskExecution } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
 import { runStateToStatus, StatusGlyph, StatusPill, statusTone, type ScientificStatus } from '../../components/scientific/StatusPill';
@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
 import { useAgentContext } from '../../app/agent-context';
 import { LogReader } from './LogReader';
+import { useLatestPreflight, usePreflight } from './usePreflight';
 
 const executions: (TaskExecution | 'ALL')[] = ['ALL', 'FAILED', 'RUNNING', 'CACHED', 'SUCCEEDED', 'ABORTED', 'INTERRUPTED', 'UNKNOWN', 'PENDING'];
 
@@ -84,7 +85,9 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const queryClient = useQueryClient();
   const { setGrant } = useAgentContext();
 
-  const preAttemptState = ['created', 'validating', 'planned'].includes(run.state);
+  const reportedAttempts = (runQuery.data as ExtendedRunResponse).attempts;
+  const failedBeforeStart = run.state === 'failed' && !defaultAttemptId && reportedAttempts?.length === 0;
+  const preAttemptState = ['created', 'validating', 'planned'].includes(run.state) || failedBeforeStart;
   const evidenceEnabled = Boolean(attemptId) || !preAttemptState;
 
   const evidence = useInfiniteQuery({
@@ -149,11 +152,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     return result;
   }, [items]);
 
-  const preflight = useMutation({
-    mutationFn: () => triggerPreflight(run.run_id, { expected_run_revision: run.revision }),
-    onSuccess: async () => { setActionError(null); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
-    onError: (error) => setActionError(runActionError(error, 'Preflight failed.')),
-  });
+  const preflight = usePreflight();
+  const latestCheck = useLatestPreflight(run.run_id);
+  const checking = run.state === 'validating' || (run.state === 'created' && latestCheck?.status === 'pending');
+  const checkError = preAttemptState && latestCheck?.error
+    ? runActionError(latestCheck.error, 'Could not confirm readiness. Check the run status before retrying.') : null;
   const action = useMutation({
     mutationFn: async (mode: 'initial' | 'resume') =>
       startRun(run.run_id, {
@@ -165,7 +168,10 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         cache_envelope_sha256: mode === 'resume' ? run.cache_envelope_sha256 ?? null : null,
       }),
     onSuccess: async () => { setResumeOpen(false); setActionError(null); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
-    onError: (error) => setActionError(runActionError(error, 'Start failed.')),
+    onError: async (error, mode) => {
+      setActionError(runActionError(error, 'Could not confirm the start. Check the run status before retrying.'));
+      if (mode === 'initial') await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] });
+    },
   });
   const cancel = useMutation({
     mutationFn: () => cancelRun(run.run_id, { expected_run_revision: run.revision, reason: 'Researcher confirmed cancellation in Run Console.' }),
@@ -178,7 +184,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
       ),
   });
 
-  const responseAttempts = ((runQuery.data as ExtendedRunResponse).attempts ?? [])
+  const responseAttempts = (reportedAttempts ?? [])
     .map((item) => item.attempt_id)
     .filter((value): value is string => typeof value === 'string' && value.length > 0);
   const attempts = [
@@ -189,25 +195,36 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     ),
   ];
 
-  const runStatus: ScientificStatus = runStateToStatus(run.state);
+  const ready = run.state === 'planned';
+  const runStatus: ScientificStatus = checking ? 'RUNNING' : ready ? 'READY' : runStateToStatus(run.state);
+  let guidance;
+  if (checking) guidance = 'Checking readiness. Computation has not started.';
+  else if (run.state === 'created') guidance = 'Run saved. Check readiness before starting computation.';
+  else if (ready) guidance = action.isPending ? 'Requesting start…' : 'Ready to start. Computation won’t begin until you select Start run.';
+  else if (failedBeforeStart) guidance = 'Computation never started. Resolve the issue and prepare a new run from your draft.';
 
   return (
     <div className="space-y-3" data-testid="evidence-workbench">
       <section aria-label="Run status" className="space-y-3 rounded-xl bg-surface-inset p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <StatusPill status={runStatus} label={`Run ${run.state}`} />
-            <span className="text-xs text-ink-muted">Revision {run.revision}</span>
+          <div role="status" className="space-y-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <StatusPill status={runStatus} label={`Run ${run.state}`} />
+              <span className="text-xs text-ink-muted">Revision {run.revision}</span>
+            </div>
+            {guidance && <p id="run-guidance" className="text-sm">{guidance}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            {run.state === 'created' && (
-              <Button variant="primary" size="sm" disabled={preflight.isPending} onClick={() => preflight.mutate()}>
-                Run Preflight
+            {run.state === 'created' && !checking && (
+              <Button variant="primary" size="sm" aria-describedby="run-guidance" disabled={runQuery.isFetching || preflight.isPending || cancel.isPending}
+                onClick={() => { setActionError(null); preflight.mutate(run); }}>
+                Check readiness
               </Button>
             )}
-            {run.state === 'planned' && (
-              <Button variant="primary" size="sm" disabled={action.isPending} onClick={() => action.mutate('initial')}>
-                Start initial Attempt
+            {ready && (
+              <Button variant="primary" size="sm" aria-describedby="run-guidance" disabled={action.isPending || cancel.isPending}
+                onClick={() => action.mutate('initial')}>
+                <Play aria-hidden size={14} /> {action.isPending ? 'Starting…' : 'Start run'}
               </Button>
             )}
             {run.resume_eligible && (
@@ -222,7 +239,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
             )}
           </div>
         </div>
-        <details className="text-xs text-ink-muted" open={run.state === 'failed' || run.state === 'cancelled'}>
+        <details className="text-xs text-ink-muted" open={(run.state === 'failed' && !failedBeforeStart) || run.state === 'cancelled'}>
           <summary>Attempts, cache and publication</summary>
           <dl className="mt-3 grid gap-3 md:grid-cols-2 [&_dd]:mt-1 [&_dd]:font-mono [&_dd]:text-ink">
             <div><dt>Active attempt</dt><dd>{run.active_attempt_id ?? 'None'}</dd></div>
@@ -237,10 +254,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         </details>
       </section>
 
+      {checkError && <p role="alert" className="notice notice-error m-0">{checkError}</p>}
       {actionError && <p role="alert" className="notice notice-error m-0">{actionError}</p>}
 
       {!evidenceEnabled ? (
-        <p className="py-2 text-sm text-ink-muted">Tasks and logs will appear after the first attempt starts.</p>
+        !failedBeforeStart && <p className="py-2 text-sm text-ink-muted">Tasks and logs will appear when computation starts.</p>
       ) : (
       <section className="min-w-0 space-y-3 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
