@@ -97,16 +97,18 @@ describe('pairing confirmation on a saved draft', () => {
       pairing_confirmation: { scan_id: 'scan' },
       intake: { bindings: [{ id: 'file-bound', kind: 'local', relative_path: path }] },
     });
-    api.validateWorkflow.mockResolvedValue({ valid: true, issues: [] });
+    api.validateWorkflow.mockResolvedValue({ valid: true, issues: [], snapshot_id: 'id', snapshot_sha256: 'c'.repeat(64) });
     mount();
     await user.click(await screen.findByRole('button', { name: 'Review' }));
     if (path.endsWith('.txt')) {
-      expect(button('Shadow Validate')).toBeDisabled();
-      expect(button('Issue Snapshot')).toBeDisabled();
+      expect(button('Check inputs')).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Prepare run' })).toBeNull();
+      expect(api.validateWorkflow).not.toHaveBeenCalled();
       return;
     }
-    expect(button('Shadow Validate')).toBeEnabled();
-    await user.click(button('Shadow Validate'));
+    await user.click(button('Check inputs'));
+    expect(await screen.findByRole('button', { name: 'Prepare run' })).toBeEnabled();
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
     expect(api.validateWorkflow).toHaveBeenCalledWith('one', expect.objectContaining({ samples: [cells] }));
     expect(api.createRun).not.toHaveBeenCalled();
   });
