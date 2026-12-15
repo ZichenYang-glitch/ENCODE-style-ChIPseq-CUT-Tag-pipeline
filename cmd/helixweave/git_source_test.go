@@ -45,6 +45,9 @@ func gitService(t *testing.T, bin, mode string) (serviceTest, record, string, pa
 		source = filepath.Join(dir, "source")
 		requireOK(t, os.Mkdir(source, 0700))
 		writeFixture(t, source, "main.nf", emptyEntry)
+		if mode == "config" {
+			writeFixture(t, source, "nextflow.config", "params.example = 1\n")
+		}
 		if mode == "module" {
 			writeFixture(t, source, "mod.nf", strings.Repeat("/", 1<<20))
 		}
@@ -71,6 +74,29 @@ func gitService(t *testing.T, bin, mode string) (serviceTest, record, string, pa
 		writeFixture(t, dir, "workflow.yaml", decl)
 	})
 	return s, inputs, source, want
+}
+
+func TestNextflowConfigAdmission(t *testing.T) {
+	bin := buildService(t)
+	for _, mode := range []string{"config", "plain", "digest"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _, source, _ := gitService(t, bin, mode)
+			s.stop()
+			if mode == "digest" {
+				// This file is outside the legacy entry digest.
+				writeFixture(t, source, "nextflow.config", "params.example = 1\n")
+			}
+			var cfg deployment
+			requireOK(t, loadConfig(s.cfg, &cfg))
+			var site runner.Site
+			requireOK(t, loadConfig(cfg.SiteProfile, &site))
+			site.IncludeNextflowConfig = true
+			writeFixture(t, filepath.Dir(cfg.SiteProfile), filepath.Base(cfg.SiteProfile), site)
+			if err := s.start(); (err == nil) != (mode == "config") {
+				t.Fatalf("unexpected config admission: %v", err)
+			}
+		})
+	}
 }
 
 func TestNextflowGitHistory(t *testing.T) {

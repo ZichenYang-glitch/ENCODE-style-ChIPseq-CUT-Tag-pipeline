@@ -178,6 +178,10 @@ func (d *Local) checkImages(approved pack.ProcessInventory) error {
 
 func (s Site) nextflowConfig() []byte {
 	var cfg strings.Builder
+	if s.IncludeNextflowConfig {
+		// Keep -C exclusive. Only the admitted project's defaults precede the site rules.
+		cfg.WriteString("includeConfig \"${projectDir}/nextflow.config\"\n")
+	}
 	cfg.WriteString("process.executor='local'\nprocess.cache='standard'\ntrace.raw=true\ntrace.fields='" + traceFields + "'\n")
 	if s.Runtime == "docker" {
 		// Leave the scoped containers available for a terminal inspection.

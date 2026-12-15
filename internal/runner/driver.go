@@ -80,6 +80,7 @@ type Site struct {
 	TableValidator                                              *Validator           `json:",omitempty"`
 	TaskImages                                                  map[string]TaskImage `json:",omitempty"`
 	ApptainerPath                                               string               `json:",omitempty"`
+	IncludeNextflowConfig                                       bool                 `json:",omitzero"`
 	Endpoint, Profile, Runtime, Program, Entry, Image, ImageSHA string
 	Engine, Version                                             string
 	Config                                                      proctree.Config

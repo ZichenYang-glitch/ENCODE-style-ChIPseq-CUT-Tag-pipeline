@@ -532,6 +532,8 @@ Nextflow Pack 使用 `output_mode: files`，每条公开产物规则必须给出
 
 Nextflow 的 `upstream.git_root` 显式选择提交校验。例如在包内 `source/` 安装独立的只读检出，声明 `git_root: source`、`revision: <完整提交号>` 和 `engine.entrypoint: main.nf`。站点 Entry 必须是包内 `source/main.nf` 的规范绝对路径。编译从该树核对 HEAD、提交对象及工作区树，单独计算入口原字节 SHA-256 并写进 Pack 锁的 files。变更提交或入口后须重新编译和独立准入。不能用部署方填写的提交号代替源码证明。
 
+私有 `SiteProfile` 可为这类检出显式设置 `IncludeNextflowConfig: true`。仅限已核验 Git 来源的 Nextflow，入口同目录须有普通文件 `nextflow.config`。驱动仍只传一份 `-C`，先用 `includeConfig "${projectDir}/nextflow.config"` 引入该文件，再写入站点执行、追踪、容器和发布规则。站点须按受信代码审核配置及其递归引用，确认只依赖准入的离线资源，各进程仍服从站点约束。开关参与站点摘要，关闭或省略时沿用原摘要与配置字节。切换时使用新站点配置，旧 Run 恢复保留原配置。
+
 本地合成验收只接纳独立的普通目录和文件，包括可执行位。支持 SHA-1 和 SHA-256 提交，HEAD 可直接固定或引用本地分支的松散引用。须保留该提交的松散对象。通过受控根只读访问，重建整个源码树，排除顶层 `.git`。不执行 Git，不读取配置、索引、替代对象或外部对象库。未跟踪文件、空目录、链接、子模块、缺失证明及超限都拒绝。上限为 32 层、4096 项、单件 32 MiB、源码合计 64 MiB、提交对象 1 MiB。站点在整个运行期仍须保持准入卷只读且不可替换。
 
 启动、预检、预约、实际执行前及排空均复核代码。重建计划只比对已经绑定的来源身份，预约前由 CheckLaunch 核对现有目录，在 work.lock 下物化前由 Materialize 核对，不在同一操作中为重建计划再通读一次。任务计划、缓存封套、排空回执、任务记录及恢复父链同时绑定提交与入口摘要。词典 1.7 要求 `source` 同时给出 `commit` 和 `entry_sha256`，使用执行锁 5。无 validation 时沿用 1.4 任务规则，有 validation 时沿用 1.5 表证据，含 reference_required 时一并执行 1.6 交接检查。离线从词典重建冻结计划，与执行身份、任务、复用和逐件回执对账。离线一致性依赖外部保管的 manifest 摘要，不能独立认证原始 Git 仓库。

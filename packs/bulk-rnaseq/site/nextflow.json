@@ -3,6 +3,7 @@
   "Version": "25.10.2",
   "Program": "/opt/nextflow/25.10.2/nextflow",
   "Entry": "/srv/helixweave/packs/bulk-3.26.0/upstream/main.nf",
+  "IncludeNextflowConfig": true,
   "Profile": "<site-profile-sha256>",
   "TableValidator": {
     "ID": "helixweave-tables",

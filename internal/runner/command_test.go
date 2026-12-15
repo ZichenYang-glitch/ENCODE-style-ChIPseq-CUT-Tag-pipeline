@@ -36,6 +36,29 @@ func setup(t *testing.T, engine, rt string) (*Local, LaunchIntent, string) {
 	site := Site{Runtime: rt, Program: "/bin/engine", Entry: "/admitted/main", Endpoint: i.Endpoint, Profile: i.Profile, Engine: engine, Version: i.Version}
 	return &Local{DB: db, Work: work, Site: site, CheckMaterialize: func(context.Context, LaunchIntent) error { return nil }}, i, workdir
 }
+
+func TestNextflowConfigOptIn(t *testing.T) {
+	d, i, _ := setup(t, "nextflow", "apptainer")
+	traceInputs(t, d)
+	legacy := d.Site.nextflowConfig()
+	raw, err := json.Marshal(d.Site)
+	traceOK(t, err)
+	if bytes.Contains(raw, []byte("IncludeNextflowConfig")) || bytes.Contains(legacy, []byte("includeConfig")) {
+		t.Fatal("changed legacy site identity or config")
+	}
+	d.Site.IncludeNextflowConfig = true
+	rest, ok := bytes.CutPrefix(d.Site.nextflowConfig(), []byte("includeConfig \"${projectDir}/nextflow.config\"\n"))
+	if !ok || !bytes.Equal(rest, legacy) {
+		t.Fatal("project config must precede the same site rules")
+	}
+	if _, err := d.taskPlan(i.Run, ""); err == nil {
+		t.Fatal("changed site accepted a legacy plan")
+	}
+	d.Site.IncludeNextflowConfig = false
+	_, err = d.taskPlan(i.Run, "")
+	traceOK(t, err)
+}
+
 func TestResumeArgumentsAndCacheIdentity(t *testing.T) {
 	for _, engine := range []string{"nextflow", "snakemake"} {
 		t.Run(engine, func(t *testing.T) {

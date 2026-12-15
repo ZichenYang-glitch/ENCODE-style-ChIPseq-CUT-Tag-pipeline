@@ -134,6 +134,16 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 			return errors.New("engine source differs from installed Pack")
 		}
 	}
+	if driver.Site.IncludeNextflowConfig {
+		if driver.Source.Commit == "" {
+			return errors.New("IncludeNextflowConfig requires a Nextflow Pack with upstream.git_root")
+		}
+		config, err := src.Read(filepath.Join(filepath.Dir(ast.Entrypoint()), "nextflow.config"))
+		if err != nil {
+			return errors.New("IncludeNextflowConfig requires nextflow.config beside the installed entry")
+		}
+		_ = config.Close()
+	}
 	if ast.Driver() == "nextflow" {
 		if len(p.Outputs) != 0 || images.CheckTasks(ctx, driver.Site, ast.Processes()) != nil {
 			return errors.New("invalid Nextflow process image lock")

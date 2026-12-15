@@ -29,7 +29,8 @@ sha256sum "$pack/pack.lock.json"
 
 - [执行包示例](site/execution-pack.json) 对应 `site.json` 的一个 `ExecutionPacks` 条目，默认包则放在顶层。替换路径、独立批准的站点副本锁摘要和参考修订。`ref2` 仅用于[七行样例](fixtures/conformance.json)。`EngineParams.input` 与 `PlanFiles.samplesheet` 在本例中同为 `plan/samples.csv`。
 - [Nextflow 设置片段](site/nextflow.json) 合入该条目指向的私有 `SiteProfile`。`Program` 和 `Version` 指本站离线 Nextflow 启动器及其版本。`Entry` 必须是 `PackDir/upstream/main.nf` 的规范绝对路径。填入新环境的 `Profile` 和实际 HelixWeave 二进制摘要。端点、隔离、容器后端和 `TaskImages` 由站点提供。
-- 这两个片段只说明入口和传参。驱动用自己的 `-C` 配置，未自动引入上游 `nextflow.config` 或 `test` profile。目前四个进程仅描述合成结果，不能代替完整的进程与镜像映射。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)切换并重启。
+- 示例的 `IncludeNextflowConfig` 显式启用同一检出中的 `upstream/nextflow.config`。驱动用独占的 `-C` 配置先引入上游默认值，再写入站点规则。省略开关时只使用站点规则。无需复制上游参数表，不加载用户目录或启动目录的配置，也不启用 `test` profile。
+- 站点要审核该版配置及其引用，离线提供 `nf-schema@2.5.1`，并逐进程核准镜像、隔离与发布规则。目前四个进程仅描述合成结果。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)切换并重启。保留旧锁和原 `SiteProfile` 供 `RecoveryOnly` 使用。
 
 ### 核对交给驱动的值
 
@@ -40,6 +41,14 @@ sha256sum "$pack/pack.lock.json"
 | `trace-plan.json` | `Source.Commit` 和 `Source.EntrySHA256` 与编译结果一致。 |
 | `plan.json` | `Argv` 含相对入口 `upstream/main.nf`。`Inputs["params.json"]` 经 Base64 解码后是本次参数。 |
 | `cache.json` | 准备好工作目录后，查看 `Program`、登记的 `EngineVersion` 和绝对 `Entry`。驱动按 `run <Entry> -offline` 选用本地入口，`-params-file` 指向工作卷的 `runs/<run_id>/cache/launch/plan/params.json`。 |
+
+要单独核对配置，令 `program` 为本站 `Program` 的值，`cache` 指向工作卷的 `runs/<run_id>/cache`。在获准的离线环境中执行以下命令。
+
+```sh
+NXF_OFFLINE=true "$program" -C "$cache/config/nextflow.config" config -o flat "$pack/upstream"
+```
+
+应看到 `manifest.version = '3.26.0'`、`params.featurecounts_group_type = 'gene_biotype'`、`process.executor = 'local'` 和 `trace.raw = true`。此命令只展开配置，运行时的参数覆盖以计划文件为准。
 
 七行样例应传入 24 个参数，包括 `min_trimmed_reads=1`、`min_mapped_reads=7.5`、`aligner=star_salmon`、`skip_bbsplit=true`、`gencode=true` 和 `outdir=results`。同目录的 `samples.csv` 应与[预期 CSV](fixtures/samples.csv) 一致。仓内合成回执只适用于原锁。
 
