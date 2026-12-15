@@ -4,7 +4,9 @@ The tables list possible native ENCODE artifacts. Look up each **Inventory ID**
 as `id` in the [artifact inventory](../src/encode_pipeline/artifacts/artifact-inventory.yaml).
 Check its `assay_gate`, `config_gate` and the [gating conditions](#gating-conditions)
 against the sample sheet and run [configuration](configuration.md) to decide
-which files to expect.
+which files to expect. The tables describe file production. Optional
+[SEACR peaks and consensus](qc-interpretation.md#seacr-peak-calling) remain
+on hold even when the file is present.
 
 With `qc.summary` enabled and at least one treatment sample, the workflow
 writes `multiqc/result_manifest.tsv` under the [analysis root](#analysis-namespace-boundary).
@@ -134,7 +136,10 @@ PE-only; SE does not declare them. `qc.picard_metrics` also requires
 | `pooled_ppois_bw` | bedGraphToBigWig | pooled_signal_track_ppois_bw | `results/experiments/<exp>/03_signal/<exp>.pooled.ppois.bw` | implemented |
 | `pooled_qc_summary` | pooled_qc_summary.py | pooled_experiment_qc_summary | `results/experiments/<exp>/01_qc/<exp>.pooled_qc_summary.tsv` | stable |
 
-### ChIP-seq narrow IDR (`chipseq_idr`) outputs per experiment (TF ChIP-seq narrowPeak only)
+### ChIP-seq narrow IDR (`chipseq_idr`) outputs per experiment
+
+The [IDR summary](idr-contract.md#final-peak-sets) grades thresholded sets
+before the final blacklist filter. Check each final file for the delivered count.
 
 | Inventory ID | method | rule | path | status |
 | :--- | :--- | :--- | :--- | :--- |

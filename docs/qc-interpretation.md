@@ -1,9 +1,10 @@
 # QC Interpretation Guide
 
-This document describes each QC module produced by the pipeline and gives
-practical guidance for interpreting the output. QC is **descriptive**, not a
-universal pass/fail gate. Metrics depend on assay type, antibody quality,
-library complexity, sequencing depth, and biological context.
+QC is descriptive. Under the run's [analysis root](output-contract.md#analysis-namespace-boundary),
+use [sample counts and FRiP](#peak-quality) for MACS3, check the
+[control used](#which-control-was-used) for each call and read
+[IDR](#chip-seq-narrow-idr) by experiment. **Hold optional
+[SEACR results](#seacr-peak-calling)** pending independent verification.
 
 ## FastQC / Trim Galore
 
@@ -21,8 +22,7 @@ The raw stage always scans the real input FASTQ. The trimmed stage scans the
 real Trim Galore output only when `trim: true`; when trimming is disabled, the
 workflow does not rescan the alignment-input symlink. Paired-end samples retain
 separate R1 and R2 rows, while single-end samples have R1 only. FASTQ-based
-control samples follow the same rules, and an external control BAM has no
-FastQC stage.
+control samples follow the same rules. An external control BAM is unsupported.
 
 There is deliberately no filtered FastQC section. Filtering in this workflow
 operates on BAM alignments (MAPQ/flags, duplicate policy, and optional
@@ -142,53 +142,64 @@ curve. FRiP, peak calling, signal tracks, and duplicate-metrics-based
 
 ### Peak Count
 
-**Interpretation:**
-- **TF ChIP-seq (narrowPeak):** 1,000-100,000 peaks depending on the factor.
-  CTCTF typically yields 30,000-80,000 peaks. Abnormally low (< 500) or high
-  (> 200,000) counts may indicate poor IP, inappropriate q-value threshold, or
-  reference genome issues.
-- **Histone ChIP-seq (broadPeak):** 10,000-100,000 peaks. Broad marks
-  (H3K27me3, H3K9me3) span large domains and produce fewer but wider peaks.
-- **CUT&Tag:** peak counts are generally comparable to ChIP-seq for the same
-  target but may be affected by Tn5 insertion bias and lower background.
+In `*.peak_counts.tsv`, `peaks` counts original sample MACS3 peaks before
+peak-level blacklist filtering. `blacklist_filtered_peaks` counts the filtered
+file when available. The analysis BAM may already exclude blacklisted templates.
+
+| Blacklist mode | Example original / filtered | v2 `raw_peak_count` | v2 `delivered_peak_count` and `peak_count` | Peaks used for FRiP |
+| --- | --- | ---: | ---: | --- |
+| `analysis` | 15,000 / 12,000 | 15,000 | 12,000 | Filtered |
+| `copies` | 15,000 / 12,000 | 15,000 | 15,000 | Original |
+| `off` | 15,000 / NA | 15,000 | 15,000 | Original |
+
+In the **sample and project summaries**, `peaks` and `blacklist_filtered_peaks`
+are paths. Check the actual file at the selected path. These counts describe
+one treatment sample. They cannot tell you how many IDR peaks were delivered.
 
 ### FRiP (Fraction of Reads in Peaks)
 
-The local metric counts **alignment records**, not PE fragments:
-[`calc_frip.py`](../scripts/calc_frip.py) divides the `samtools view -c` count
-after `bedtools intersect -u` against peaks by the count of all records in the
-selected BAM. Records overlapping multiple peaks count once; an empty BAM gives
-`NA`. The script does not shift or extend reads and does not add further flag
-filters to the selected BAM.
+[`calc_frip.py`](../scripts/calc_frip.py) divides the number of **alignment
+records** overlapping one or more sample peaks by all records in the
+[selected analysis BAM](../workflow/rules/qc.smk) (`<sample>.analysis.bam`).
+It counts each record once without further shifting, extension or flag filters.
+One overlapping mate in a two-record BAM gives 1/2. No hits give 0/2 =
+`0.000000`. An empty BAM gives 0/0 = `NA` (undefined). Either `qc.frip` or
+`qc.summary` requires `*.frip.tsv` for peak-assay treatments. A missing required
+row or file is an error. With both off, check whether FRiP was measured.
 
-[`_frip_inputs` in qc.smk](../workflow/rules/qc.smk) uses
-`<sample>.analysis.bam` in every blacklist mode. In `analysis` mode it
-pairs that BAM with the blacklist-filtered peak file. In `copies` and `off`
-modes it uses the primary MACS3 peaks. The run's analysis policy determines
-which alignments enter the BAM and therefore the FRiP denominator.
-`peak_counts` counts raw and, conditionally, filtered peak files; it does not
-consume a filtered BAM. In `blacklist_mode: analysis`, the `peaks` column is
-the delivered (filtered) count and `blacklist_filtered_peaks` carries the same
-delivered count; the raw MACS3 peak file remains available in the raw peak
-directory. A versioned raw/delivered column split is deferred to the SCI-5 QC
-contract rather than silently changing this v1 header.
+**Hold unverified FRiP summaries.** A misplaced component can give a
+plausible FRiP under the wrong sample name. Match the single `*.frip.tsv`
+row's `sample`, `bam` and `peaks` to the run and its v2 `sample`, `analysis_bam`
+and `peaks`. Check `reads_in_peaks / total_reads` to six decimals. Reject
+conflicts and treat unresolved attribution as unknown. Compare like assays,
+targets, filters and counting units. This local fraction has no ENCODE quality
+grade. Do not transfer ChIP-seq cutoffs to CUT&Tag.
 
-Unshifted counting can increase or decrease FRiP relative to shifted reads,
-depending on peak boundaries. Comparisons with another pipeline must match
-assay, version, filtering and record/fragment conventions; a difference alone
-does not establish a scientific error. The descriptive ranges below are not
-validation thresholds for this local metric.
+### Which control was used?
 
-**Interpretation:**
-- **TF ChIP-seq:** ENCODE guidelines consider FRiP > 0.01 (1%) acceptable and
-  FRiP > 0.05 (5%) good. High-quality TF ChIP-seq often reaches 10-30%.
-- **Histone ChIP-seq:** FRiP is typically much higher (20-50% for H3K27ac,
-  > 50% for H3K4me3 broad domains) because histone marks cover more of the
-  genome.
-- **CUT&Tag:** FRiP is generally higher than ChIP-seq for the same target
-  due to lower background.
-- Low FRiP (< 1% for TF, < 5% for histone) may indicate poor IP efficiency,
-  high background, or inappropriate peak-calling parameters.
+In `*.qc_summary.tsv`, `use_control` records a switch and `control_type` records
+the binding. With the switch off, references are ignored. With it on, an
+entirely unbound group can run without warning (`control_type=none`, no
+`-c`). Replicate validation rejects partial binding within a treatment group.
+For `control_type=control_sample`, match the referenced FASTQ row to the
+actual `macs3 callpeak -c` input in the run record or log. A complete
+`callpeak` command without a control argument confirms no control was used.
+
+| Result | Control input when bound |
+| --- | --- |
+| Sample MACS3 | Referenced control's analysis BAM |
+| MACS3 calls for consensus, true IDR and self pseudoreplicates | Matched `biorep<N>.control.final.bam` from that biological replicate's references |
+| Pooled MACS3 and pooled pseudoreplicates | `<exp>.pooled.control.final.bam` from all treatment references, counting a shared control once |
+| FE and ppois tracks | Background from the corresponding sample or pooled MACS3 call |
+| FRiP, IDR and consensus calculations | Use the source peak calls without another control BAM |
+| CPM coverage and numeric SEACR | No separate control input. SEACR does not use IgG |
+
+Control preprocessing and a `control_lambda` track alone cannot establish
+control use. If the actual input cannot be established, record **unknown**.
+Reject conclusions from mismatched genome, reference index or PE/SE layout
+even if the call completed. Native `reference_mode: legacy` can accept genome
+or layout mismatches that `strict` rejects. The Python adapter enforces strict
+matching with nonempty reference resources.
 
 ### MACS3 Signal Tracks
 
@@ -344,18 +355,25 @@ Fragment-size distributions reflect the underlying chromatin structure:
 
 ### SEACR Peak Calling
 
-**Output:** `04_peaks_seacr/<sample>/<sample>.seacr.<mode>.bed`
+**Output:** `<sample>/04_peaks_seacr/<sample>/<sample>.seacr.<mode>.bed`
 
-SEACR is a peak caller designed for low-background CUT&Tag data. It uses the
-global background distribution rather than a local background model. The
-pipeline runs SEACR as a sidecar alongside MACS3.
+**On hold for PE CUT&Tag.** Do not use optional [SEACR 1.3](../workflow/envs/seacr.lock)
+`stringent` or `relaxed` sample peaks, per-replicate peaks, or derived consensus calls and
+support summaries for conclusions. The numeric input uses no IgG and does
+not report a measured FDR. Assess independent MACS3 results and the input
+bedGraph separately.
 
-**Interpretation:**
-- SEACR stringent peaks are typically fewer and more conservative than MACS3.
-  Use stringent for high-confidence calls.
-- SEACR relaxed peaks include lower-signal regions. Use relaxed when
-  sensitivity is prioritized.
-- Compare SEACR and MACS3 peak sets to assess peak-caller agreement.
+In isolated checks of the pinned script, [block construction](https://github.com/FredHutch/SEACR/blob/v1.3/SEACR_1.3.sh#L101-L103)
+kept only the middle two of four separated intervals without a header.
+[Merging](https://github.com/FredHutch/SEACR/blob/v1.3/SEACR_1.3.sh#L165-L171)
+could drop a lone block. An empty result can therefore reflect lost signal.
+The numeric `relaxed` threshold may also compare segment counts with integrated
+signal. The effect on real samples is unknown.
+
+Before lifting the hold, record the corrected version and changed expectations.
+Independently check first, last and single blocks against hand-counted cases,
+verify threshold units in both modes and recheck sample, replicate and consensus
+outputs. Reproducing historical results alone cannot establish equivalence.
 
 ## MNase-Specific QC
 
@@ -401,54 +419,43 @@ remain NA in that case.
 
 ## Replicate-Level Outputs
 
-**Outputs:** `experiments/<exp>/` with pooled BAMs, pooled peaks, pooled
-signal tracks, and `pooled_qc_summary.tsv`
+**Outputs:** `experiments/<exp>/` with pooled BAMs, pooled peaks, optional
+signal tracks and `01_qc/<exp>.pooled_qc_summary.tsv`
 
 When `replicate_analysis: true` and the sample sheet defines experiments with >= 2
 biological replicates:
 
 - **Pooled BAM:** all treatment biorep BAMs merged. Deeper effective coverage
   for peak calling.
-- **Pooled peaks:** MACS3 called on the pooled BAM. Should recover more peaks
-  than individual replicates.
+- **Pooled peaks:** MACS3 calls on combined signal. Pooling provides no
+  independent replicate support. Consensus counts each treatment biological
+  replicate once after merging technical replicates.
 - **Pooled QC summary:** histone target classification, peak-mode
   compatibility check, signal track status.
 
-### TF ChIP-seq IDR
+### ChIP-seq narrow IDR
 
-**Outputs:** `experiments/<exp>/06_idr/` with true-replicate IDR,
-pseudoreplicate IDR, and final conservative/optimal peak sets
-
-IDR (Irreproducible Discovery Rate) quantifies the consistency of peak calls
-between biological replicates. The final peak sets are:
-
-- **Conservative:** a byte-for-byte copy of thresholded true-replicate peaks.
-- **Optimal:** a copy of thresholded pooled-pseudoreplicate peaks, even when
-  that set is smaller. This is the local [IDR contract](idr-contract.md), not
-  a selection of whichever set has more peaks (N2 remains a policy decision).
-
-The eight-column ChIP-seq `reproducibility_summary.tsv` reports the four counts,
-rescue ratio, self-consistency ratio and status. Both ratios must be defined and
-strictly less than 2 to pass. PR-13 separates grading from three-decimal display:
-1.9996 displays as `2.000` but passes; exactly 2 fails. `NA`/`inf` do not pass.
-The shared summary for expanded IDR modes has 15 columns and copies true peaks
-as its final output; status does not change the existing copy policy.
+Read `experiments/<exp>/06_idr/final/reproducibility_summary.tsv` for QC
+**before final blacklist filtering**. Then check both final files. In the
+[worked example](idr-contract.md#final-peak-sets), IDR passes with Nt = 3
+and Np = 2. After filtering, `conservative.narrowPeak` contains **1** peak
+and `optimal.narrowPeak` exists with **0** peaks. A missing file has an
+unknown count. An experiment without IDR has no IDR grade.
 
 ## Availability and defaults
 
-The [QC configuration table](configuration.md#qc-block) has 11 switches:
-seven default true, four false. Cross-correlation, preseq, Picard metrics and
-TSS enrichment are opt-in; MultiQC and IDR have separate gates. In particular,
-PE insert-size metrics and `*.insert_size_histogram.pdf` have a Picard producer
-when `qc.picard_metrics=true` and the required reference is configured. The
-checklists do not imply that every optional artifact is generated by default.
+Cross-correlation, preseq, Picard metrics and TSS enrichment are
+[opt-in](configuration.md#qc-block). MultiQC and IDR have separate gates.
+PE insert-size metrics and `*.insert_size_histogram.pdf` require
+`qc.picard_metrics=true` and the Picard reference.
 
-The peak-assay project summary is a separate workspace TSV. Current MultiQC
-search paths/custom sections do not directly import that table; standard
-modules may still show overlapping metrics. Complete HTML visibility depends
-on actual module inputs and runtime and has not been established for every
-metric. CUT&Tag fragment-size TSVs likewise exist independently of whether a
-particular summary/platform consumer exposes every field.
+For peak assays, find the `sample` row in `multiqc/project_qc_summary.tsv`
+and check `<sample>/01_qc/<sample>.qc_summary.tsv`. MultiQC 1.35 keys custom
+tables by the first column. In older HTML a sample labelled `2` may be the
+schema version with only the last row retained. The Project QC Summary
+section now accepts only tables with `sample` first. Use the TSV directly for
+v2 and mixed tables. A v2 project TSV alone produces no HTML report.
+Missing v2 fields in a historical row remain unknown.
 
 Each treatment sample also records `analysis_policy.json` with the resolved
 duplicate policy, PE insert bound, organelle mode/status and matched contigs,
@@ -464,8 +471,8 @@ the platform extracts both the v2 metrics and the policy stage counts.
 ### ChIP-seq QC Checklist
 
 1. **Alignment rate** > 60% for human/mouse.
-2. **FRiP** > 1% (TF) or > 10% (histone); ideally > 5% / > 20%.
-3. **NSC** > 1.05; **RSC** > 0.8 (ENCODE recommendation, not a hard gate).
+2. **FRiP** checked against the matching BAM, peak set and comparable replicates.
+3. **NSC/RSC** interpreted with the local [cross-correlation hints](#cross-correlation-phantompeakqualtools).
 4. **NRF** > 0.5; **PBC1** > 0.5; **PBC2** > 1.
 5. **Peak count** within expected range for the target (1,000-100,000 for TF).
 6. **Fragment length** estimate consistent with library insert size.
@@ -478,8 +485,8 @@ the platform extracts both the v2 metrics and the policy stage counts.
 
 1. **Alignment rate** > 80%.
 2. **Fragment size** enrichment below 200 bp (sub-nucleosomal).
-3. **FRiP** higher than equivalent ChIP-seq target.
-4. **SEACR peaks** recovered; compare stringent vs relaxed.
+3. **FRiP** checked against the matching CUT&Tag MACS3 peaks.
+4. **SEACR peaks and consensus** excluded from conclusions while [on hold](#seacr-peak-calling).
 5. **Cross-correlation:** interpret cautiously — CUT&Tag strand distributions
    differ from ChIP-seq. Low NSC may not indicate poor quality.
 6. **Duplication rate** — CUT&Tag libraries do go through PCR amplification
@@ -509,9 +516,8 @@ the platform extracts both the v2 metrics and the policy stage counts.
   Tn5-based transposition mechanism produces different strand distributions.
   Low NSC values are common for CUT&Tag even in high-quality libraries.
 - **Histone marks** (broad domains) and **TFs** (sharp peaks) behave
-  differently. Broad marks naturally have higher FRiP and different
-  cross-correlation profiles. The pipeline's pooled QC summary
-  classifies targets to flag potential mismatches.
+  differently. Peak coverage affects FRiP. Cross-correlation profiles can
+  also differ. The pooled QC summary flags potential peak-mode mismatches.
 - **No hard-fail thresholds.** The pipeline does not abort on low QC metrics.
   Review the QC summary tables and MultiQC report to make informed judgments.
 - **FE/ppois bedGraph and BigWig tracks** are generated. BigWig conversion

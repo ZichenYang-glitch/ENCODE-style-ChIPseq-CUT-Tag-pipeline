@@ -107,17 +107,18 @@ samples without a control (`-c` omitted). If the sample sheet still contains a
 control row or control reference, validation emits a `use_control=False`
 warning; it does not change behavior.
 
-When `true`, treatment rows reference a control with `control_sample`
-(another sample row). An external `control_bam` is rejected. Control rows
-(`role: control`) are preprocessed but skip peak calling. Control-reference
-cycles are rejected.
+When `true`, only treatments with a `control_sample` binding supply a control
+to MACS3. A whole group can still run without one. Control rows are preprocessed
+but skip peak calling. External `control_bam` and control-reference cycles are
+rejected. Check [control use per result](qc-interpretation.md#which-control-was-used).
 
 ## `multiqc`
 
 **Default:** `true`
 
-When `true`, MultiQC aggregates QC artifacts from all active samples into
-`results/multiqc/multiqc_report.html`.
+When `true`, MultiQC writes `multiqc/multiqc_report.html` under the
+[analysis root](output-contract.md#analysis-namespace-boundary). Read v2
+[project QC](qc-interpretation.md#availability-and-defaults) directly from the TSV.
 
 FastQC is reported in native `FastQC (raw input)` and, when `trim: true`,
 `FastQC (trimmed reads)` sections. PE samples keep R1/R2 identities and SE
@@ -153,7 +154,7 @@ qc:
 | `library_complexity` | `true` | Parse duplicate metrics. Picard fields are reported when Picard is available; otherwise fallback fields are emitted as `NA`. |
 | `nrf_pbc` | `true` | Compute NRF and PBC1/PBC2 from the MAPQ-filtered, duplicate-containing BAM (`{sample}.mapq{mapq}.bam`), before duplicate handling. |
 | `signal_tracks` | `true` | Produce MACS3 FE (fold-enrichment) and ppois (Poisson p-value) bedGraph tracks for eligible peak-assay treatment samples and pooled replicate experiments. FE/ppois BigWig conversion is available when `genome_resources.<genome>.chrom_sizes` is also configured. |
-| `summary` | `true` | Emit per-sample and project QC summaries for peak-assay treatment samples. The project TSV is `results/multiqc/project_qc_summary.tsv`; MNase has its own summary, independent of this switch. |
+| `summary` | `true` | Emit per-sample and project QC summaries for peak-assay treatments. See `multiqc/project_qc_summary.tsv` under the analysis root. MNase has a separate summary. |
 | `cuttag_fragment_size` | `true` | Compute CUT&Tag fragment-size statistics for active samples with assay=cuttag. |
 | `cross_correlation` | `false` | Run phantompeakqualtools cross-correlation QC per treatment sample. Produces NSC/RSC metrics (`.cc.qc`) and a cross-correlation plot (`.cc.plot.pdf`). When enabled, also generates a project-level summary at `results/multiqc/cross_correlation_summary.tsv` and makes it available to the custom section when MultiQC is enabled. See [docs/qc-interpretation.md](qc-interpretation.md) for interpretation guidance. |
 | `preseq_complexity` | `false` | Run preseq on the same MAPQ-filtered, duplicate-containing BAM per treatment sample. Uses `lc_extrap -B -P` for PE and `lc_extrap -B` for SE, producing `.preseq.txt` when extrapolation succeeds. |
@@ -173,7 +174,8 @@ Blacklist handling is not a global replacement of BAMs, peaks or signal tracks.
 In [`qc.smk`](../workflow/rules/qc.smk), when `blacklist_mode: copies` is selected, `_has_blacklist_qc` requires both the
 switch and a sample in `BLACKLIST_SAMPLES` (treatment samples with a nonempty
 blacklist genome resource) to produce side-car filtered BAM copies (`<sample>.blacklist_filtered.bam`) and filtered peak directories.
-In `blacklist_mode: analysis`, filtering is applied directly during canonical analysis BAM and final peak preparation, which downstream consumers uniformly consume.
+In `blacklist_mode: analysis`, filtering applies to the analysis BAM and again
+to final peaks. [IDR QC](idr-contract.md#final-peak-sets) precedes that last filter.
 `_peak_counts_inputs` requests raw peaks and optional filtered peaks, never the filtered BAM.
 
 ### Effective blacklist mode decision table
@@ -324,11 +326,11 @@ Only relevant for samples with `assay: mnase`. The dyad BigWig uses `bamCoverage
 
 ```yaml
 replicate_analysis: true        # replicate-aware pooled BAMs and peaks (default on)
-chipseq_idr: false        # TF ChIP-seq IDR (default off; requires replicate_analysis: true)
+chipseq_idr: false        # ChIP-seq narrow IDR (requires replicate_analysis: true)
 
 idr:
   seed: 42
-  threshold: 0.05    # IDR -log10(threshold) for thresholded peak set
+  threshold: 0.05    # passed directly to --idr-threshold
   rank: "p.value"    # ranking measure: p.value or signal.value
 ```
 
@@ -336,12 +338,10 @@ idr:
   biological-replicate BAMs, pooled treatment/control BAMs, pooled MACS3 peak
   calls, and pooled signal tracks. Applies to experiments with 2+ biological
   replicates.
-- **`chipseq_idr`** (default `false`): Enables TF ChIP-seq IDR. Requires
+- **`chipseq_idr`** (default `false`) enables ChIP-seq narrow IDR. Requires
   `replicate_analysis: true`, `chipseq` assay, `narrow` peak_mode, and exactly 2
   treatment biological replicates per experiment.
-- **`idr.*`**: The idr block is only read when `chipseq_idr: true`. `threshold` is
-  the IDR threshold (0.05 = IDR -log10(0.05) ≈ 1.3). `rank` chooses between
-  p-value and signal-value ranking for IDR input.
+- **`idr.*`** sets the threshold and input ranking for enabled IDR modes.
 - IDR rules use `workflow/envs/idr.yml` when Snakemake is run with
   `--use-conda`, keeping IDR's older Python dependency constraints out of the
   core environment.
@@ -368,6 +368,9 @@ consensus policies described in the
 
 ## CUT&Tag SEACR
 
+**[Peaks and consensus are on hold](qc-interpretation.md#seacr-peak-calling).**
+The numeric SEACR call uses no IgG, even when MACS3 uses a control.
+
 ```yaml
 cuttag:
   seacr:
@@ -375,8 +378,8 @@ cuttag:
 ```
 
 - **`cuttag.seacr.enabled`** (default `false`): When `true`, runs SEACR peak
-  calling as a sidecar alongside MACS3 for CUT&Tag samples. Outputs land under
-  `results/<sample>/04_peaks_seacr/`. If no PE CUT&Tag treatment sample is
+  calling alongside MACS3 for PE CUT&Tag treatments. See
+  `<sample>/04_peaks_seacr/` under the analysis root. If no sample is
   eligible, the workflow emits a warning and produces no SEACR output.
 - Only affects samples with `assay: cuttag`. ChIP-seq and ATAC-seq samples
   ignore this setting.

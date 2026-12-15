@@ -7,12 +7,12 @@ for every assay, mark, replicate design, or QC metric.
 
 - Broad-peak IDR is experimental and opt-in. It is not the default final-output
   policy. See [reproducibility policy](docs/reproducibility-policy.md).
-- The opt-in broad-peak IDR warning says consensus remains primary, while the
-  current DAG and result manifest select the broad-IDR artifact as the final
-  reproducibility output. This pre-existing policy/implementation mismatch
-  needs an explicit scientific decision before either behavior is changed.
-- SEACR CUT&Tag outputs use consensus behavior; SEACR IDR has no supported rank
-  scheme and is outside the current policy.
+- [IDR pass](docs/idr-contract.md#final-peak-sets) precedes final blacklist
+  filtering. Either delivered file can be empty.
+- Check [FRiP attribution](docs/qc-interpretation.md#peak-quality) against the
+  sample component. For version-first project tables, use the original TSV.
+- [SEACR 1.3 peaks and consensus](docs/qc-interpretation.md#seacr-peak-calling)
+  are on hold for PE CUT&Tag in both modes. SEACR has no IDR route.
 - IDR eligibility remains bounded by assay, peak mode, and replicate policy.
   Larger or irregular replicate designs must use the documented consensus
   behavior rather than inferred IDR semantics.

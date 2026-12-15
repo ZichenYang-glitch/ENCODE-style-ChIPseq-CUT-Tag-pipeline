@@ -93,7 +93,7 @@ ChIP-seq narrow IDR path; `reproducibility` controls consensus and expanded IDR 
 | 2 | chipseq | broad | MACS3 | IDR when experimental flag enabled; consensus otherwise | Consensus fallback/report | Experimental opt-in only |
 | 3 | cuttag | narrow | MACS3 | Consensus | IDR opt-in (supported) | IDR final when explicitly enabled; consensus otherwise |
 | 4 | cuttag | broad | MACS3 | IDR when experimental flag enabled; consensus otherwise | Consensus fallback/report | Experimental opt-in only |
-| 5 | cuttag | — | SEACR | Consensus | No IDR planned | SEACR IDR is outside the current policy |
+| 5 | cuttag | — | SEACR | Consensus | No IDR planned | [Peaks and consensus on hold](qc-interpretation.md#seacr-peak-calling) in both modes |
 | 6 | atac | narrow | MACS3 | IDR (when enabled) | Consensus | ATAC narrow IDR uses same narrowPeak IDR machinery |
 
 ### Same run with two- and three-replicate groups
@@ -195,7 +195,7 @@ results/experiments/<exp>/06_idr/
 
 | Assay | Caller | Peak mode | Primary method | Final output |
 |-------|--------|-----------|---------------|-------------|
-| chipseq | macs3 | narrow | ChIP-seq narrow IDR | Use `06_idr/final/conservative.narrowPeak` |
+| chipseq | macs3 | narrow | ChIP-seq narrow IDR | `06_idr/final/conservative.narrowPeak` and `optimal.narrowPeak`. [Check both after filtering](idr-contract.md#final-peak-sets). |
 | chipseq | macs3 | broad | IDR (when `reproducibility.idr.chipseq_broad_experimental: true`) | `<exp>.chipseq.macs3.broad.replicate_validated.idr.broadPeak` |
 | chipseq | macs3 | broad | Consensus (when broad IDR not enabled) | `<exp>.chipseq.macs3.broad.replicate_validated.consensus.broadPeak` |
 | cuttag | macs3 | narrow | IDR (when `reproducibility.idr.cuttag_narrow: true`) | `<exp>.cuttag.macs3.narrow.replicate_validated.idr.narrowPeak` |
@@ -287,7 +287,7 @@ reproducibility:
 
 ### 5.2 Interaction with `chipseq_idr`
 
-| `chipseq_idr` | `reproducibility.enabled` | Result |
+| Effective `chipseq_idr` (including the alias) | `reproducibility.enabled` | Result |
 |----------|--------------------------|--------|
 | false | false | No IDR, no reproducibility outputs |
 | true | false | ChIP-seq narrow IDR only |
@@ -316,10 +316,8 @@ When `reproducibility.enabled: true`:
   ChIP-seq narrow IDR switch is enabled (alias behavior).
 - If `idr.chipseq_narrow: false` while `chipseq_idr: true`: emit config
   contradiction warning, but `chipseq_idr` still runs.
-- If `*_experimental: true`: the validator emits an informational experimental
-  warning. Its claim that consensus remains primary is stale; the current DAG
-  and manifest select the eligible IDR artifact as final, as described above.
-  The wording mismatch is tracked in [Known Issues](../KNOWN_ISSUES.md#scientific-scope).
+- The experimental broad IDR warning identifies IDR as primary for eligible
+  groups. Consensus remains available when enabled.
 - With `reproducibility.enabled: false`, strict runs ignore dormant DAG settings. An explicit `per_group_fallback` requires the master and consensus switches.
 
 ## 6. Current non-goals

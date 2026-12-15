@@ -1,3 +1,11 @@
+report_comment: >-
+  For peak assays, read project_qc_summary.tsv by sample. MultiQC groups
+  rows by the first column, so this report omits project tables starting
+  with schema_version. Verify FRiP against the sample's .frip.tsv and
+  controls against each MACS3 call. IDR pass precedes final blacklist filtering.
+  Count peaks in each final file. An empty file has zero peaks. A missing
+  file has an unknown count. SEACR 1.3 peaks and consensus are on hold.
+
 # Normalize sample names across tools (e.g. sample.final.bam → sample).
 # MultiQC already strips common extensions (.bam, .fastq.gz, .txt).
 # These extra extensions remove pipeline-specific suffixes so that
@@ -337,7 +345,7 @@ custom_data:
 
   project_qc_summary:
     section_name: "Project QC Summary"
-    description: "Per-sample final-read, FRiP, peak, NRF/PBC, and duplication summary."
+    description: "Sample MACS3 counts. Verify FRiP against the sample's .frip.tsv. Check IDR results separately by experiment."
     plot_type: "table"
     pconfig:
       id: "project_qc_summary"
@@ -354,15 +362,20 @@ custom_data:
         title: "Layout"
       peak_mode:
         title: "Peak mode"
+      use_control:
+        title: "Control switch"
+      control_type:
+        title: "Sample control binding"
+        description: "none means no control for this sample even with the switch on. Check callpeak -c for the actual input."
       total_reads:
-        title: "Final reads"
+        title: "FRiP input records"
       reads_in_peaks:
-        title: "Reads in peaks"
+        title: "Records in peaks"
       frip:
         title: "FRiP"
-        description: "Fraction of reads in peaks."
+        description: "Fraction of BAM records overlapping sample peaks. NA means unavailable."
       peak_count:
-        title: "Peaks"
+        title: "Sample peaks"
       nrf:
         title: "NRF"
       pbc1:
@@ -468,5 +481,9 @@ sp:
     fn: "*mnase_qc_summary.tsv"
   project_qc_summary:
     fn: "*project_qc_summary.tsv"
+    # MultiQC 1.35 keys tables by column one. The v2 schema_version would
+    # assign every v2 sample to '2' and silently keep only the last row.
+    contents_re: '^sample\tassay\t'
+    num_lines: 1
   cuttag_fragment_size:
     fn: "*cuttag_fragment_size.tsv"

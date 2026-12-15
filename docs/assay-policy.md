@@ -18,7 +18,7 @@ assay. It describes implemented behavior, not aspirational features.
 - `--gsize` (`-g`): resolved from `genome_resources.<genome>.effective_genome_size` (MACS3 shortcut `hs`/`mm` or explicit integer).
 - `--qvalue` (`-q`): from `tool_parameters.macs3.qvalue`, default `0.01`.
 - `--broad-cutoff`: from `tool_parameters.macs3.broad_cutoff`, default `0.1`.
-- Control (`-c`): the analysis BAM of `control_sample` when `use_control: true`. External `control_bam` is rejected.
+- Sample control (`-c`) uses the analysis BAM of a bound `control_sample` when `use_control: true`. Unbound samples run without a control.
 
 ### Duplicate policy
 
@@ -115,8 +115,9 @@ Identical to ChIP-seq. The policy delegate (`get_extend_reads_cuttag`) calls `ge
 ### SEACR sidecar
 
 Gated by `cuttag.seacr.enabled: true`. Applies only to CUT&Tag PE treatment samples.
-Produces bedGraph and SEACR peak BED outputs under `results/<sample>/04_peaks_seacr/`.
-MACS3 peaks are still produced as the canonical peak set.
+Find the bedGraph and peak BED under `<sample>/04_peaks_seacr/` in the analysis root.
+MACS3 peaks remain the canonical peak set. Both numeric SEACR modes omit IgG.
+[SEACR peaks and consensus are on hold](qc-interpretation.md#seacr-peak-calling).
 
 ### Fragment-size QC
 
@@ -186,7 +187,7 @@ Replicate consensus and opt-in narrow IDR are implemented under the
 ### Controls
 
 - `use_control: true` enables control resolution. When `false`, `control_sample` and `control_bam` are ignored; if present, validation emits a warning (no behavior change).
-- Control rows (`role: control`) are preprocessed but skip peak calling.
+- Active control rows skip peak calling. Verify [which control was used](qc-interpretation.md#which-control-was-used) for each call.
 - External `control_bam` is rejected when `use_control: true`. `use_control: false` ignores a leftover reference.
 
 ### Replicate model

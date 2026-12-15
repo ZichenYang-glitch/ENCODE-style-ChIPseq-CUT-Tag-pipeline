@@ -27,6 +27,61 @@ MULTIQC = resolve_tool("multiqc", "MULTIQC")
 pytestmark = pytest.mark.real_execution
 
 
+def test_multiqc_project_table_requires_sample_first(tmp_path):
+    """A schema version must never appear as the owner of the last sample's FRiP."""
+    from encode_pipeline.qc.contract import SAMPLE_QC_V1_COLUMNS, SAMPLE_QC_V2_COLUMNS
+
+    require_external_tools(
+        [] if Path(MULTIQC).is_file() else ["multiqc"], "MultiQC project table"
+    )
+    for columns, samples in (
+        (SAMPLE_QC_V1_COLUMNS, ("A", "B")),
+        (SAMPLE_QC_V2_COLUMNS, ("C", "D")),
+    ):
+        path = tmp_path / f"{columns[0]}.project_qc_summary.tsv"
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, columns, delimiter="\t", restval="NA")
+            writer.writeheader()
+            for sample, hits in zip(samples, (0, 25), strict=True):
+                row = dict(
+                    sample=sample,
+                    assay="chipseq",
+                    use_control="True",
+                    control_type="none",
+                    total_reads=100,
+                    reads_in_peaks=hits,
+                    frip=f"{hits / 100:.6f}",
+                )
+                if "schema_version" in columns:
+                    row["schema_version"] = "2"
+                writer.writerow(row)
+
+    subprocess.run(
+        [
+            MULTIQC,
+            ".",
+            "--config",
+            str(MULTIQC_CONFIG),
+            "--cl-config",
+            "no_version_check: true",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    report = (tmp_path / "multiqc_report.html").read_text(encoding="utf-8")
+    note = report.split('<blockquote class="report_comment">', 1)[1].split(
+        "</blockquote>"
+    )[0]
+    assert "project_qc_summary.tsv" in note and "schema_version" in note
+    assert "IDR pass precedes final blacklist filtering" in note
+    assert "SEACR 1.3" in note and "on hold" in note
+    assert "FRiP input records" in report and "Sample control binding" in report
+    table = tmp_path / "multiqc_data" / "multiqc_project_qc_summary.txt"
+    with table.open(encoding="utf-8") as handle:
+        rows = csv.DictReader(handle, delimiter="\t")
+        assert {r["Sample"]: float(r["frip"]) for r in rows} == {"A": 0, "B": 0.25}
+
+
 def test_staged_fastqc_and_multiqc_135_report_contract(tmp_path):
     tools = {
         "snakemake": SNAKEMAKE,
