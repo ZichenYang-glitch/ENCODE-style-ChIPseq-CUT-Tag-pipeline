@@ -721,6 +721,31 @@ describe('workflow-driven draft', () => {
     expect(runs.triggerPreflight).not.toHaveBeenCalled();
   });
 
+  it('keeps an unconfirmed creation through a denied retry and a read-only check', async () => {
+    const user = userEvent.setup();
+    api.validateWorkflow.mockResolvedValueOnce(checked)
+      .mockResolvedValueOnce({ ...checked, snapshot_id: null, snapshot_sha256: null });
+    api.createRun.mockRejectedValueOnce(new TypeError('Lost reply'))
+      .mockRejectedValueOnce(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Retry denied.'))
+      .mockResolvedValueOnce(created);
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Prepare run'));
+    await user.click(await screen.findByRole('button', { name: 'Retry preparation' }));
+    expect(await screen.findByText('Retry denied.')).toBeVisible();
+    await user.click(screen.getByText('Check without saving a copy'));
+    await user.click(button('Check only'));
+    expect(await screen.findByText('Check passed · No copy saved')).toBeVisible();
+    expect(api.createRun).toHaveBeenCalledTimes(2);
+    expect(runs.triggerPreflight).not.toHaveBeenCalled();
+    await user.click(button('Retry preparation'));
+    await screen.findByText('Run opened');
+    expect(api.validateWorkflow.mock.calls.map(([, request]) => request.mode)).toEqual(['issue_snapshot', 'shadow']);
+    const original = api.createRun.mock.calls[0];
+    expect(api.createRun.mock.calls).toEqual([original, original, original]);
+    expect(runs.triggerPreflight).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps warnings visible before preparation and requires a new check after a rejected creation', async () => {
     const user = userEvent.setup();
     api.validateWorkflow.mockResolvedValue({

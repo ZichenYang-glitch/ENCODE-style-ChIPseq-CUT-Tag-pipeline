@@ -106,17 +106,18 @@ export function useIntakeWorkbench(workflowId: string) {
     };
   }, []);
 
-  const clearValidation = useCallback(() => {
+  const cancelCheck = useCallback(() => {
+    if (!checkRequest.current) return;
     checkRequest.current = null;
-    setPendingRun(null);
-    setValidation(null);
-    setIssues([]);
     setValidating(false);
   }, []);
 
-  const cancelCheck = useCallback(() => {
-    if (checkRequest.current) clearValidation();
-  }, [clearValidation]);
+  const clearValidation = useCallback(() => {
+    cancelCheck();
+    setPendingRun(null);
+    setValidation(null);
+    setIssues([]);
+  }, [cancelCheck]);
 
   const resetRevisionCheck = useCallback((next: 'paused' | null) => {
     // Stop queued callbacks synchronously, before React cleans up the debounce.
@@ -442,9 +443,10 @@ export function useIntakeWorkbench(workflowId: string) {
       draftRef.current === draft && stateRef.current === state;
     if (!current() || revisionBlocked.current || !draft || needsConfirmation || !review?.ok || creatingRef.current) return;
     if (action === 'prepare' && checkRequest.current) return;
-    if (action === 'preview' && pendingRun) return;
+    if (action === 'preview' && pendingRun?.step === 'confirm') return;
 
-    let request = pendingRun?.request;
+    // A read-only check must never send or replace an outstanding create request.
+    let request = action === 'prepare' ? pendingRun?.request : undefined;
     if (!request) {
       // A local edit invalidates this exact check before the autosave timer fires.
       const check: ValidationRequest = {
@@ -511,7 +513,9 @@ export function useIntakeWorkbench(workflowId: string) {
       if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408) {
         setPendingRun({ step: 'retry', request });
       } else {
-        setPendingRun(null);
+        // A denied retry tells us nothing about the original write. Only a
+        // conflict (e.g. SNAPSHOT_STALE) invalidates that outstanding request.
+        if (pendingRun?.step !== 'retry' || error.status === 409) setPendingRun(null);
         setValidation(null);
         if (error.code === 'REVISION_CONFLICT' || error.code === 'CONTRACT_CONFLICT') setSaveStateSynced('conflict');
       }
