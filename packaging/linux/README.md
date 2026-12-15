@@ -6,7 +6,7 @@
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
 - 新建 Bulk 站点时，已有安装摘要和参考清单可用 `./start-site --prepare ../my-site --bulk ../pack.json ../reference.json` 预填草稿。手动填写时省略 `--bulk` 和两个文件名。按[站点指南](SITE.md#首次准备-bulk-站点)核准版本和锁，补齐目录和环境。仅在空站点首次用 `./start-site --bootstrap alice ../my-site/site.json`，将 alice 换为管理员用户名。
-- 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 依次检查输入、准备记录、确认启动。状态、恢复、QC 与下载见 [站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
+- 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 
 ### 管理员从本地文件准备站点
 
@@ -53,8 +53,10 @@ Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两
 ## 得到 17
 
 1. 选择 **Sample fragment count → New Run → Import TSV**。粘贴同目录 `example.tsv` 的全部内容（含表头），点击 **Append records**。等到 **Draft saved**。表中 A 为 8，B 为 9。这个示例的计数单位固定，无需设置其他参数。
-2. 在 **Review** 点 **Check inputs** 保存输入快照。点 **Prepare run** 创建记录并检查站点。等到 **Ready to start** 后点 **Start run**，这一步才会开始计算。
+2. 在 **Review** 点 **Prepare run**。检查通过后会保存输入快照、创建一条记录并检查站点。等到 **Ready to start** 再点 **Start run**，这一步才会开始计算。
 3. 看到 **Run succeeded** 后点击 **Results → Download counts.tsv**。预期表头为 `fragments`，第二行是 `17`。展开 **File details** 可点 **Download ZIP with manifest**。ZIP 是所选文件的副本，完整结果另存于演示站点内。示例只有运行级计数，页面显示一项归属未知，**Handoff not ready** 是预期状态。下载不会改变它。
+
+只想预览时展开 **Check without saving a copy**，点 **Check only**，不会创建记录。准备时断线，若仍在原页且草稿未改，点 **Retry preparation** 重试原请求。刷新或离开后先用 **Check Runs** 查找已有记录。
 
 首次保存后，工作流列表的 **New Run** 变为 **Resume Draft**，搜索与侧栏提示显示 **Open draft**。在终端按 Ctrl+C 停止。下次在原目录执行 `./start-demo`，使用原密码。可找回同版草稿，也可重开原结果页。示例引擎没有任务断点续跑能力。需要全新演示时请在另一个空目录重新解压，保留旧目录。
 

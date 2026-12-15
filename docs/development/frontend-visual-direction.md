@@ -130,7 +130,7 @@ Pack 卡片显示名称、上游及锁定版本、引擎、Tier 1 Standard / Tie
 
 ## 6. 界面二：Run Authoring 与 96 对 FASTQ 工作台
 
-路由为 `/workflows/:workflowId/new-run`。顶部分为 Config → Samples → Options → Review，右侧固定草稿状态 `Saved / Saving / Error / Conflict` 与 revision。Schema 和草稿均加载完成后才初始化编辑器。
+路由为 `/workflows/:workflowId/new-run`。加载 Schema 和草稿后显示 **Inputs → Review**，顶部保留保存状态和修订号。**Inputs** 编辑样本与工作流设置。**Review** 显示修改摘要和固定操作区，主按钮为 **Prepare run**，也可选 **Check only** 单独预览。警告和断线时在原处显示确认或重试动作。**Start run** 只在运行页就绪后出现。详见[新建运行契约](../architecture/frontend-and-agent-plugin-v1-spec.md#web-新建运行)。
 
 ### Config 与条件字段
 
@@ -211,7 +211,7 @@ AgentDock 是可拖拽右侧抽屉，不是常驻聊天侧栏。标题明确当�
 ## 10. 可访问性与 G1 视觉验收
 
 - Lab Day 与 Dark Room 的所有正文、状态文字和交互组件满足 WCAG AA：正文 ≥4.5:1，大字/非文本关键图形 ≥3:1；色盲模拟下仅凭符号和文字仍可区分全部状态。
-- 全程键盘完成 Config → Samples → Review → Evidence；dialog/drawer 有焦点圈定和关闭后焦点恢复，虚拟行聚焦不会滚动丢失，读屏能读出样本、列、错误和状态。
+- 全程键盘完成 Inputs → Review → Evidence，能够核对设置、编辑样本并单独确认启动。dialog/drawer 有焦点圈定和关闭后焦点恢复，虚拟行聚焦不会滚动丢失，读屏能读出样本、列、错误和状态。
 - Playwright 以 96 对 FASTQ 验证配对对账、`"001"`、`fastq_2:''`、排序后的 Issue 定位、双 Tab 409、条件清除 Undo；以 `FAILED+UNASSIGNED`、显式 filtered、跨 Attempt、大于 1,000 行日志验证排错。
 - 以历史代、错代响应和 410 验证 GenerationPinBanner；复制/下载 canonical 文本的 SHA-256 与服务端摘要一致。
 - AgentDock 未打开时相关 chunk 请求和网络订阅均为 0；打开后以离线 AG-UI 桩验收三卡和 stale patch，不依赖外网。

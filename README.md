@@ -14,7 +14,9 @@ sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 
 Run `./start-site ../my-site/site.json` with your approved configuration and open the local URL. For a new site, follow the [packaged setup guide](packaging/linux/SITE.md#首次准备-bulk-站点) to create a prefilled or blank Bulk draft. Supply the approved execution Pack, inputs, reference and offline runtime in the [local workflow settings](docs/development/local-workflow-site.md). Confirm the updated table validator digest with your administrator.
 
-Sign in, choose a ready workflow and open **New Run** or **Resume Draft**. In **Review**, choose **Check inputs** to save a snapshot. **Prepare run** creates a record and checks site readiness. Only **Start run** submits computation.
+Sign in, choose a ready workflow and open **New Run** or **Resume Draft**. In **Review**, choose **Prepare run** to check and save the inputs, create a record and check site readiness. Wait for **Ready to start**. Only **Start run** submits computation.
+
+For a preview, expand **Check without saving a copy** and choose **Check only**. This creates no run. If the creation reply is lost, use **Retry preparation** on the same page with the draft unchanged. After leaving or reloading, check **Runs** first.
 
 ## Try the offline demo
 
@@ -26,7 +28,7 @@ Use a regular account with system Python 3, user namespaces, Landlock and rootle
 
 1. Set a password (8+ characters). Open the local URL shown in the terminal and sign in as `demo`.
 2. Turn on **Ready only**. Choose **Sample fragment count → New Run → Import TSV**. Paste the entire contents of `example.tsv`, including the header. Click **Append records** and wait for **Draft saved**.
-3. Choose **Review → Check inputs → Prepare run**. Wait for **Ready to start**, then select **Start run**.
+3. Choose **Review → Prepare run**. Wait for **Ready to start**, then select **Start run**.
 4. After **Run succeeded**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). The run total has no individual sample assignment, so **Handoff not ready** is expected.
 
 After saving, choose **Resume Draft** in the catalog to reopen the inputs. Workspace search and the sidebar tooltip show **Open draft**. Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification. Use a new directory for each version. Check the revision in `version.json` against the archive name.

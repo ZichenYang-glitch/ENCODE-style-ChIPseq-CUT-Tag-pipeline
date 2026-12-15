@@ -40,7 +40,7 @@ python3 -B packs/hitrac-preprocess/site/prepare.py "$s" \
 
 ## 审核与下载
 
-1. 在 **New Run** 扫描 `intake` 并确认配对。核对 `mapq` 和 `p`。省略时宿主填入 10 和 2，`n` 固定为 1。点 **Review → Check inputs → Prepare run**，停在 **Ready to start**。
+1. 在 **New Run** 扫描 `intake` 并确认配对。核对 `mapq` 和 `p`。省略时宿主填入 10 和 2，`n` 固定为 1。点 **Review → Prepare run**，停在 **Ready to start**。
 2. 管理员在另一终端进入安装包目录，设 `run_id` 为本次运行标识，执行 `python3 -B ../my-hitrac/preview.py "$run_id"`。该命令只读本机控制卷的封存计划，输出包含样本名与相对路径，请留在站点内。核对快照摘要、参考修订、原样本名 `owners` 和对应的 R1/R2 `pairs`。预览与执行共用参数转换。例如 `mapq=23, p=4` 时，`arguments` 为 `["-fqd","reads","-o","output","-ref","index/genome","-n","1","-p","4","-mapq","23"]`。各路径相对于本次私有启动目录。预览异常时先查站点绑定和计划封存，勿手改计划。
 3. 确认后点 **Start run**。成功后从 **Results** 选择本代，按 `owners` 找到相应执行标识的 `_all.bedpe.gz` 和 `_unique.bedpe.gz`。按标识匹配 `tracPre_summary.txt` 第一列，行序可不同。宿主仅发布 `all_pets` 和 `no_bg_pets` 两项计数。
 

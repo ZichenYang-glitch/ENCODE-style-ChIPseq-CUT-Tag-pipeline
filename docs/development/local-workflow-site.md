@@ -9,8 +9,9 @@ Single-Pack sites can omit both arrays.
 
 Run `./start-site ../my-site/site.json` with a trusted deployment and its
 existing account. Open the printed loopback address and sign in. Choose
-**New Run** or **Resume Draft** on a ready workflow. Check the draft under
-**Review**. Creating a Run and starting an Attempt are separate manual actions.
+**New Run** or **Resume Draft** on a ready workflow. In **Review**, use
+**Check only** for a preview or **Prepare run** to validate inputs, save a snapshot
+and prepare one Run. Wait for **Ready to start** before selecting **Start run**.
 
 For a new site, `./start-site --prepare ../my-site` creates a private directory
 with empty control, work and results directories. It combines the bundled

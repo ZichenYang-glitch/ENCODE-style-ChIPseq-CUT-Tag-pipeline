@@ -92,8 +92,8 @@
 
 1. 打开 **Scan files & confirm pairs**，选受控输入目录，点 **Scan & Propose Pairs**。逐项核对配对后点 **Apply Confirmed Pairs**。保留系统填写的文件标识。
 2. 补齐样本表里的文库、lane 和链特异性等字段。点选 `reference_id` 单元格，用 **Choose reference** 选择站点登记的参考修订，在 **Workflow settings** 核对参数。等到 **Draft saved**。
-3. 在 **Review** 点 **Check inputs** 校验并保存快照。若有错误，使用 **Focus** 定位，修正保存后重新检查。只想核对输入时，看到 **Prepare run** 就可以停下。
-4. **Prepare run** 创建运行记录并检查站点。看到 **Ready to start** 后仍未提交计算。核对所选工作流、参数和参考，确认使用该站点资源后才点 **Start run**。
+3. 在 **Review** 核对修改摘要，点 **Prepare run**。检查通过后会保存输入快照、创建运行记录并检查站点。遇到错误可用 **Focus** 定位，修正保存后重新准备。若有待确认的警告，选 **Edit inputs** 修改或 **Continue preparation** 继续。
+4. 看到 **Ready to start** 时仍未提交计算。核对所选工作流、参数和参考，确认使用该站点资源后才点 **Start run**。
 5. 在运行页看状态。预检未完成且记录仍可用时点 **Check readiness**。如果记录已失败且计算从未启动，回草稿重新准备。中断后只在界面允许时用 **Resume same Run**，沿用原站点、版本和缓存。不可恢复时查看 **Resume unavailable** 的原因。
 6. 成功后打开 **Results**，确认选中的结果代，查看 **Quality checks**，再下载所需文件。工作流报告与已经核对的测量项分开显示。核对归属和交接状态，保留这一代的清单摘要。
 
@@ -101,6 +101,8 @@
 
 ## 无法继续时
 
+- 只想核对输入或仅有草稿权限时，在 **Review** 展开 **Check without saving a copy**，点 **Check only**。预览不保存快照，也不创建运行。
+- 未收到创建回执时，保持草稿不变，在原页点 **Retry preparation**。若已刷新或离开，先用 **Check Runs** 找到已有记录。确认需要另开一条时，再从 **Resume Draft** 进入 **Review** 点 **Prepare run**。
 - 终端列出字段名时，按上表补齐相应文件中的占位符后重试。端口被占用时，同步更新 `Listen` 与 `Origin`，例如 `127.0.0.1:8070` 和 `http://127.0.0.1:8070`。
 - 缺少 Pack 文件或参考有误时，可用下列命令预览。把四项参数换成站点实际值，查看 `missing`、`hint` 和 `checked_reference`。预览不会改写配置或授予执行权限。
 

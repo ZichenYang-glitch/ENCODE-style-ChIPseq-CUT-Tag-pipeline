@@ -206,6 +206,14 @@ PairingProposal = {
 
 手填或提案在同一次保存中移除全部旧行并确认新扫描时，只使用新提案密封的文件绑定。仍有旧行且原配对已失效时，不能用另一批扫描替它们确认。预览不写入，确认失败保留原稿，成功只增加一次修订。
 
+#### Web 新建运行
+
+在 **Review** 保留修改摘要和固定操作区。只有用户点 **Prepare run**，才对已保存的当前修订发起 `issue_snapshot`。校验期间返回编辑、改值、暂停或出现待确认配对时，丢弃迟到的回复。错误和版本冲突阻止创建。有效快照附有警告时，先展示问题，用户选 **Continue preparation** 才能用该快照继续。**Check only** 始终只发 `shadow`，即使响应误带快照也不能据此创建。
+
+普通有效草稿一次准备只创建一条 Run。仅对 `created` 回执发起预检。到 `planned` 时仍为零次 Attempt，用户在运行页另点 **Start run** 才启动。恢复沿用原 Run 的独立操作。
+
+创建回执不明时，当前页面的 **Retry preparation** 沿用同一草稿修订的 `snapshot_id`、`snapshot_sha256` 和 `create_key`。后续重试被拒绝访问不能证明先前创建失败。保留原请求，允许单独预览。编辑草稿或服务端明确判定快照失效后重新检查。刷新或离开后引导用户先查 **Runs**，不持久化或自动重发请求。
+
 ### 3.5 IntakePatchV1 隔离池
 
 AG-UI `STATE_DELTA`/RFC 6902、自定义事件和 MCP 输出都不能直接改 live form。它们只能在隔离池转换为下列受限提案；v1.0 整包采纳或拒绝，不做部分 op 采纳。
@@ -515,6 +523,8 @@ G1 在最小纵向切片取得实测证据，G2 从正式二进制、浏览器�
 对同一候选分别调用 shadow 与 issue_snapshot：两者科学 issues 相同，前者调用前后 `input_snapshots` 计数不变且 snapshot 字段为 null；后者只在 Draft revision/contract 匹配时签发。缺失、null 或未知 mode 必须在 Hook 调用前以 400/422 拒绝，快照数不变。签发后修改草稿，再 createRun 必须 `409 SNAPSHOT_STALE` 且 Run/Attempt 增量为零。`startRun` 分别覆盖 initial 与 resume 的 revision、父 Attempt、cache envelope 和 ACL；同 operation_key 同体重试只返回原 Attempt，同键异体及不同键并发均不多启动一个 Attempt。
 
 配对正例只能应用服务端密封 proposal；伪造/未知 `pairing_proposal_id`、篡改 `proposal_digest`、跨 Draft/Scan 重放、TTL 过期及扫描后文件替换均在 PUT 前或有界校验中拒绝，草稿 revision 与科学行不变。
+
+Web 验收用同一份合成草稿。仅预览、配对待确认、等待检查时编辑或切回输入，均不创建 Run。双击准备不能跳过警告确认。创建落库后截断回包，再模拟一次重试被拒和只读预览。恢复权限后重试只返回原 Run，快照签发一次，预检后 Attempt 仍为空。刷新不产生写请求，主动重新打开草稿再准备才可新建另一条。
 
 ### 11.3 恶意 Agent Patch 五类对抗载荷
 
