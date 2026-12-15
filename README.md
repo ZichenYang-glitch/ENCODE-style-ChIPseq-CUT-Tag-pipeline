@@ -1,6 +1,10 @@
 # HelixWeave
 
-HelixWeave runs omics workflows through a local workbench and CLI. Use the **Linux x86-64 local preview** to import two synthetic counts and download their sum. There is no public v1.0 release yet. With only a source checkout, [try the CLI](#check-from-source).
+HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86-64 package offers separate entry points for a configured site and a synthetic demo. There is no public v1.0 release yet. With only a source checkout, [try the CLI](#check-from-source).
+
+## Open your own site
+
+In a verified Linux package with `start-site`, run `./start-site ../my-site/site.json` and open the local URL. Sign in, choose a ready workflow and review its draft before submitting. For a new site, see the [packaged setup guide](packaging/linux/SITE.md) and [local workflow settings](docs/development/local-workflow-site.md). Bulk needs an approved execution Pack, reference and offline runtime supplied by the site. Keep `demo-state/` separate.
 
 ## Try the offline demo
 

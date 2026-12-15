@@ -5,6 +5,28 @@ browsing and `ExecutionPacks` for additional executable versions and recovery.
 Single-Pack sites can omit both arrays.
 **Restart `serve` after changing execution settings or references.**
 
+## Open a local site from the Linux package
+
+Run `./start-site ../my-site/site.json` with a trusted deployment and its
+existing account. Open the printed loopback address and sign in. Choose
+**New Run** or **Resume Draft** on a ready workflow. Check the draft under
+**Review**. Creating a Run and starting an Attempt are separate manual actions.
+
+For a new site, `./start-site --prepare ../my-site` creates a private directory
+with empty control, work and results directories. It combines the bundled
+[Bulk execution settings](../../packs/bulk-rnaseq/site/execution-pack.json)
+and [Nextflow example](../../packs/bulk-rnaseq/site/nextflow.json) with local
+paths. Supply the approved resources in the [package guide](../../packaging/linux/SITE.md).
+Only `./start-site --bootstrap alice ../my-site/site.json` requests an initial
+account. If bootstrap succeeded but startup failed, fix the reported problem
+and restart without `--bootstrap`.
+
+The launcher leaves existing files intact. Preparation must refuse an existing
+destination. Unfilled template fields must be reported before asking for a
+password. With a temporary synthetic deployment, check that the browser can
+reach **Review** while the Run list is empty and read-only Packs remain
+read-only. The original deployment file goes directly to `serve` for admission.
+
 ## Preview a local change
 
 Run either command on the site host after replacing the placeholders. Both
