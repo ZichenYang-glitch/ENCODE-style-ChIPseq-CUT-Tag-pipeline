@@ -72,14 +72,21 @@ class PrepareSite(unittest.TestCase):
         site["ScanRoots"]["intake"] = str(self.root / "reads")
         profile.update(Program="/unused", Endpoint="local", Profile="c" * 64,
                        Runtime="docker", Config={}, TaskImages={})
-        path.write_text(json.dumps(site))
         profile_path.write_text(json.dumps(profile))
-        before = {p: p.read_bytes() for p in (path, profile_path, self.report, self.manifest)}
-        error = self.launch("--bootstrap", "alice", path).stderr
-        self.assertEqual(error.splitlines()[1:], ["  site.PackLockSHA256"])
+        placeholder = site.pop("PackLockSHA256")
+        for lock in ({}, {"PackLockSHA256": ""}, {"PackLockSHA256": " \t "},
+                     {"PackLockSHA256": None}, {"PackLockSHA256": placeholder}):
+            with self.subTest(lock=lock):
+                path.write_text(json.dumps({**site, **lock}))
+                before = {p: p.read_bytes() for p in (path, profile_path, self.report, self.manifest)}
+                error = self.launch("--bootstrap", "alice", path).stderr
+                self.assertEqual(error.splitlines()[1:], ["  site.PackLockSHA256"])
+                self.assertEqual(list((self.dest / "db_root").iterdir()), [])
+                for file, original in before.items():
+                    self.assertEqual(file.read_bytes(), original)
+        original = path.read_bytes()
         self.assertIn("已存在", self.launch(*self.prepare).stderr)
-        for file, original in before.items():
-            self.assertEqual(file.read_bytes(), original)
+        self.assertEqual(path.read_bytes(), original)
 
     def test_wrong_inputs_do_not_create_a_site(self):
         error = self.launch(self.dest, "--bulk", self.report, self.manifest).stderr

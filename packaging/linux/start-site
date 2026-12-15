@@ -111,6 +111,11 @@ def start(path, username):
     for volume in fields.get("volumes", {}).values():
         keep_separate(Path(volume).absolute())
     missing = list(placeholders(site, "site"))
+    # A deleted or cleared placeholder must not let bootstrap write an account.
+    # The service still checks the actual lock against the Pack.
+    lock = fields.get("packlocksha256")
+    if username is not None and (not isinstance(lock, str) or not lock.strip()):
+        missing.append("site.PackLockSHA256")
     for pack in [site, *(fields.get("executionpacks") or [])]:
         profile = next((v for k, v in pack.items() if k.lower() == "siteprofile"), None)
         if profile and not profile.startswith("<"):
