@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/fetcher';
 import type { DraftAgentContext } from '../../app/agent-context';
 import { buildPatchReview, emptyIntakeState, type IntakePatchV1 } from '../authoring/model/intakePatch';
 import { DraftPatchCard } from './DraftPatchCard';
@@ -45,4 +46,28 @@ it('shows final values first and keeps a failed whole-proposal write disabled', 
   expect(onApplied).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: 'Reject all' }));
   expect(onReject).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a draft conflict distinct from a read-only context when the workbench freezes', async () => {
+  const input: IntakePatchV1 = {
+    schema_version: 'intake-patch-v1', proposal_id: 'proposal', agent_id: 'agent', draft_id: 'draft',
+    base_revision: 1, contract_sha256: 'abc', commands: [{ type: 'set_config', path: ['count'], value: 0 }],
+  };
+  const grant: DraftAgentContext = {
+    kind: 'draft', draft_id: 'draft', revision: 1, contract_sha256: 'abc', rows: [],
+    previewPatch: () => ({ ok: true, value: input, diff: buildPatchReview(input.commands, emptyIntakeState()) }),
+    applyPatch: vi.fn().mockRejectedValue(new ApiError(409, 'REVISION_CONFLICT', 'Conflict')),
+  };
+  const props = { input, onReject: vi.fn(), onLocate: vi.fn(), onApplied: vi.fn() };
+  const { rerender } = render(<DraftPatchCard {...props} grant={null} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('PATCH_CONTEXT_FORBIDDEN');
+  rerender(<DraftPatchCard {...props} grant={grant} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Apply all to draft' }));
+  rerender(<DraftPatchCard {...props} grant={{ ...grant, frozen: true }} />);
+  expect(screen.getByRole('alert')).toHaveTextContent(/draft conflict.*Load server draft/i);
+  expect(screen.getByRole('button', { name: 'Apply all to draft' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Close review' }));
+  expect(props.onReject).toHaveBeenCalledTimes(1);
+  expect(grant.applyPatch).toHaveBeenCalledTimes(1);
+  expect(props.onApplied).not.toHaveBeenCalled();
 });

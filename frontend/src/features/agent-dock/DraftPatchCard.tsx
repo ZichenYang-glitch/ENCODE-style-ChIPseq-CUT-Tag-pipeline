@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Check, FileDiff, ShieldCheck } from 'lucide-react';
+import { ApiError } from '../../api/fetcher';
 import type { DraftAgentContext } from '../../app/agent-context';
 import { Button } from '../../components/ui/button';
 import type { PatchDiffRow } from '../authoring/model/intakePatch';
@@ -64,7 +65,7 @@ function OrderedChanges({ changes, locate }: { changes: PatchDiffRow[]; locate?:
 export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: {
   input: unknown; grant: DraftAgentContext | null; onReject: () => void; onLocate: () => void; onApplied: () => void;
 }) {
-  const [state, setState] = useState<'previewed' | 'applying' | 'invalid'>('previewed');
+  const [state, setState] = useState<'previewed' | 'applying' | 'invalid' | 'conflict'>('previewed');
   const card = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { body.current?.focus({ preventScroll: true }); }, [state]);
@@ -88,8 +89,8 @@ export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: 
       await grant.applyPatch(checked.value);
       // Switching agent slots can dismiss this proposal while the write is pending.
       if (card.current) onApplied();
-    } catch {
-      setState('invalid');
+    } catch (error) {
+      setState(error instanceof ApiError && error.status === 409 ? 'conflict' : 'invalid');
     }
   };
 
@@ -106,7 +107,13 @@ export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: 
         <>
           <div ref={body} tabIndex={0} role="region" aria-label="Proposed changes"
             className="min-h-0 overflow-auto overscroll-contain rounded-b-xl border border-border-hairline px-3 py-2 focus-visible:-outline-offset-2">
-            {!checked.ok && <p role="alert" className="notice notice-error">{checked.code} · {checked.message}</p>}
+            {state === 'previewed' && !checked.ok && <p role="alert" className="notice notice-error">{checked.code} · {checked.message}</p>}
+            {state === 'conflict' && (
+              <p role="alert" className="notice notice-error">
+                Draft conflict (409). This proposal has expired. Close this review and export any local edits.
+                Then choose <strong>Load server draft</strong> and request a new proposal.
+              </p>
+            )}
             {state === 'invalid' && <p role="alert" className="notice notice-error">Could not apply this patch. Check the draft revision and request a new proposal.</p>}
             {review && (
               <>
@@ -150,7 +157,7 @@ export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: 
           <footer className="mt-auto shrink-0 pt-3">
             {checked.ok && <p className="mb-2 flex items-center gap-1.5 text-xs text-ink-muted"><ShieldCheck size={14} aria-hidden /> Draft rev {checked.value.base_revision} only. No run will start.</p>}
             <div className="flex gap-2">
-              <Button className="flex-1" onClick={onReject}>Reject all</Button>
+              <Button className="flex-1" onClick={onReject}>{state === 'conflict' ? 'Close review' : 'Reject all'}</Button>
               <Button className="flex-1 px-2" variant="primary" disabled={!review || state !== 'previewed' || grant?.frozen}
                 onClick={() => void apply()}>
                 <Check aria-hidden size={15} /> Apply all to draft
