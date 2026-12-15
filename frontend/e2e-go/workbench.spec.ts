@@ -276,6 +276,8 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   await expect(status.getByText('Files available for download')).toBeVisible();
   await expect(status.getByText('Handoff not ready')).toBeVisible();
   await expect(status.getByText('1 measurement has unknown membership.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Workflow report' })).toHaveCount(0);
+  await expect(page.getByRole('table', { name: 'QC measurements' })).toContainText('4656');
   await expect(page.getByText('bundle.json SHA-256 Verified', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Generation pin · never auto-fallback')).toHaveValue(generation);
   await expect(page.getByRole('link', { name: `${site.workflow} · ${run} · succeeded` })).toBeVisible();

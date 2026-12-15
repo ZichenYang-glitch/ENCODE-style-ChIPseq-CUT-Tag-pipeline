@@ -11,6 +11,7 @@ import type {
 import { ApiError } from '../../api/fetcher';
 import { downloadCanonicalBytes, verifyCanonicalBytes, type CanonicalVerification } from '../../domain/handoff/canonicalVerify';
 import { currentHandoff, prunedArtifacts } from '../../domain/handoff/current';
+import { reportView } from '../../domain/handoff/qualityReport';
 import { DigestCopy } from '../../components/scientific/DigestCopy';
 import { GenerationPinBanner } from '../../components/scientific/GenerationPinBanner';
 import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
@@ -20,6 +21,7 @@ import { GenerationActions } from './GenerationActions';
 import { countMembership, QualityChecks } from './QualityChecks';
 import { FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
 import { ResultFiles } from './ResultFiles';
+import { SampleReport } from './SampleReport';
 
 const identityError = 'A response pinned to the wrong generation was rejected.';
 const summaryStyle = 'w-fit cursor-pointer rounded-md py-1 text-sm font-medium text-ink-muted hover:text-ink';
@@ -130,7 +132,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
         !matchesPin(qc) || session.run_id !== runId || !matchesPin(session) ||
         session.tracks.some((track) => track.generation_id !== generationId)
       ) throw new Error(identityError);
-      return { handoff, qc, session };
+      return { handoff, qc, session, view: reportView(handoff, run.workflow_id) };
     },
     retry: false,
   });
@@ -202,7 +204,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   }
   if (!available || !files.data) return <p role="alert" className="notice notice-warning">Results unavailable · Generation {generationId} is {generation.state}.</p>;
 
-  const { handoff, qc, session } = bundle.data;
+  const { handoff, qc, session, view } = bundle.data;
   const pruned = prunedArtifacts(artifacts, handoff, qc, session, ...files.data.pages);
   const unavailable = new Set([...pruned, ...failedDownloads]);
   const inventory = files.hasNextPage ? undefined : artifactIds;
@@ -212,7 +214,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
     artifacts.every(hasValidSize) && !hasMissingMembers(handoff, session, inventory);
   const groups = countMembership(qc.metrics);
   const ready = current.status === 'Ready';
-  const hasChecks = qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
+  const hasChecks = !!view || qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
   const downloadable = artifacts.some((file) => hasValidSize(file) && !unavailable.has(file.artifact_id));
   const reportUnavailable = (id: string) => {
     // Revoke the other transfer before a second response can resolve in the
@@ -225,9 +227,18 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
     details.open = true;
     details.querySelector('summary')?.focus({ preventScroll: true });
     // Reveal the affected measurement inside the scrolling list without reordering it.
-    details.querySelector('[data-membership="unknown"]')?.scrollIntoView?.({ block: 'center' });
-    details.scrollIntoView?.({ block: 'start' });
+    const unknown = details.querySelector('[data-membership="unknown"]');
+    unknown?.scrollIntoView?.({ block: 'center' });
+    if (!view || !unknown) details.scrollIntoView?.({ block: 'start' });
   };
+  const quality = hasChecks && (
+    <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks}
+      report={view && (
+        <SampleReport view={view} handoff={handoff} metrics={qc.metrics} artifacts={artifacts}
+          more={files.hasNextPage} unavailable={unavailable} onUnavailable={reportUnavailable} />
+      )}
+    />
+  );
   return (
     <>
       <section aria-label="Result status" className="space-y-3">
@@ -262,6 +273,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
           <strong>{issue.code}</strong> · {issue.message} {issue.hint}
         </p>
       ))}
+      {view && quality}
       <ResultFiles
         runId={runId}
         generationId={generationId}
@@ -270,13 +282,14 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
         tracks={session.tracks}
         unavailable={unavailable}
         more={files.hasNextPage}
+        loadForReport={!!view}
         loadingMore={files.isFetching}
         pageFailed={retryPage}
         onLoadMore={() => void files.fetchNextPage({ cancelRefetch: false })}
         onUnavailable={reportUnavailable}
       />
       <BundleManifest handoff={handoff} generation={generation} canVerifyOffline={canVerifyOffline} />
-      {hasChecks && <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks} />}
+      {!view && quality}
       <Tracks session={session} unavailable={unavailable} onUnavailable={() => setTrackUnavailable(true)} />
       {actions}
     </>

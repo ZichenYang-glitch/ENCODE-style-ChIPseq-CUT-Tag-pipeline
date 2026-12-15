@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,34 @@ export const rows = Array.from({ length: 96 }, (_, index) => {
 });
 const original = resolve('../packs/sample-count');
 
-type PackSet = 'default' | 'signals' | 'pair' | 'references' | 'catalog';
+type PackSet = 'default' | 'signals' | 'pair' | 'references' | 'catalog' | 'native' | 'reverse';
+
+const reportPack = resolve('../packs/hitrac-preprocess');
+
+// Reuse the Pack's synthetic emitter. Only its temporary copy can execute.
+async function reportSite(root: string, binary: string, pack: string, mode: 'native' | 'reverse', reference: string) {
+  execFileSync('python3', ['-B', '-c', `
+from probe_qc import PACK, build, host
+from pathlib import Path
+import sys
+build(Path(sys.argv[2]), host(sys.argv[1], 'compile', PACK), sys.argv[3])
+`, binary, pack, mode], { cwd: join(reportPack, 'fixtures') });
+  execFileSync(binary, ['pack', 'compile', pack, '--write', '--json']);
+  const fixtures = join(pack, 'fixtures');
+  const [fixture] = JSON.parse(await readFile(join(fixtures, 'conformance.json'), 'utf8'));
+  await cp(join(fixtures, 'reference'), join(reference, 'reference'), { recursive: true });
+  const intake = join(root, 'intake');
+  await mkdir(intake);
+  for (const sample of fixture.inputs.samples) {
+    for (const n of [1, 2]) {
+      await copyFile(join(fixtures, sample['fastq_' + n]), join(intake, sample.sample_id + '_R' + n + '.fastq.gz'));
+    }
+  }
+  return {
+    Reference: fixture.reference, PlanFiles: fixture.plan_files, ScanRoots: { intake },
+    ReadOnlyPacks: [{ PackDir: reportPack, PackLockSHA256: sha(await readFile(join(reportPack, 'pack.lock.json'))) }],
+  };
+}
 
 async function browserPack(root: string, binary: string, id: string, set: PackSet, name?: string) {
   const dir = join(root, id);
@@ -115,11 +142,12 @@ export interface Site {
   proposal: ReturnType<typeof suggestionSlot>['proposal'];
 }
 
-export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 'read' | 'read,draft' }>({
+export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 'read' | 'read,draft' | 'read,draft,execute' }>({
   packSet: ['default', { option: true }],
   tokenScopes: ['read', { option: true }],
   site: async ({ packSet, tokenScopes }, use) => {
     const signals = packSet === 'signals';
+    const report = packSet === 'native' || packSet === 'reverse';
     const catalog = packSet === 'catalog';
     const pair = packSet === 'pair' || packSet === 'references' || catalog;
     if (!process.env.HELIXWEAVE_BINARY) throw new Error('Set HELIXWEAVE_BINARY to the Go executable with the embedded workbench');
@@ -135,9 +163,9 @@ export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 're
       await once(reservation, 'listening');
       const listen = '127.0.0.1:' + (reservation.address() as AddressInfo).port;
       const origin = 'http://' + listen;
-      const image = pair ? undefined : process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
-      const pack = image && !signals ? original : await browserPack(root, binary, 'browser-count', packSet, catalog ? 'Quick count' : undefined);
-      const python = Boolean(image) || signals;
+      const image = pair || report ? undefined : process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
+      const pack = report ? join(root, 'report') : image && !signals ? original : await browserPack(root, binary, 'browser-count', packSet, catalog ? 'Quick count' : undefined);
+      const python = Boolean(image) || signals || report;
       const interpreter = await realpath(python ? '/usr/bin/python3' : '/usr/bin/dash');
       const volumes: Record<string, string> = {};
       for (const role of ['db_root', 'work_root', 'bundle_root', 'reference_root']) {
@@ -151,18 +179,20 @@ export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 're
         const profile = join(root, name + '.json');
         await writeFile(profile, JSON.stringify({
           Runtime: image ? 'docker' : 'local', Program: image ? '/usr/local/bin/python3' : interpreter,
-          Image: image, Entry: join(dir, python ? 'upstream/count.py' : 'upstream/count.sh'),
+          Image: image, Entry: join(dir, report ? 'emit.py' : python ? 'upstream/count.py' : 'upstream/count.sh'),
           Endpoint: 'browser', Profile: sha(name), Engine: 'custom', Version: '1', Config: { AllowSubreaper: true },
-          TableValidator: signals ? { ID: 'helixweave-tables', Version: '1', SHA256: sha(await readFile(binary)) } : undefined,
+          TableValidator: signals || report ? { ID: 'helixweave-tables', Version: '1', SHA256: sha(await readFile(binary)) } : undefined,
         }));
         return { SiteProfile: profile, PackDir: dir, PackLockSHA256: sha(await readFile(join(dir, 'pack.lock.json'))), Hooks: hooks };
       };
       const references = packSet === 'references' ? await counterReferences(volumes.reference_root) : undefined;
       const config = join(root, 'deployment.json');
+      const reportConfig = report ? await reportSite(root, binary, pack, packSet, volumes.reference_root) : {};
       await writeFile(config, JSON.stringify({
         Volumes: volumes, TemporaryCI: true, Listen: listen, Origin: origin, ...await binding(pack, 'browser'),
         References: references, ReferenceRevisions: references ? [references[0].Version] : undefined,
         ReadOnlyPacks: catalog ? [{ PackDir: original, PackLockSHA256: sha(await readFile(join(original, 'pack.lock.json'))) }] : undefined,
+        ...reportConfig,
         ExecutionPacks: pair ? [{
           ...await binding(await browserPack(root, binary, 'second-count', packSet, catalog ? 'Batch count' : undefined), 'second'),
           // Leave the second runtime without its required hook interpreter.
@@ -198,7 +228,8 @@ export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 're
           if ((await session.json()).authenticated !== true) throw new Error('Fixture session did not authenticate');
           return true;
         }).toBe(true);
-        await use({ binary, origin, workflow: pack === original ? 'sample-count' : 'browser-count', password,
+        const workflow = JSON.parse(await readFile(join(pack, 'pack.lock.json'), 'utf8')).id;
+        await use({ binary, origin, workflow, password,
           bundleRoot: volumes.bundle_root, token, calls: slot.calls, proposal: slot.proposal });
       } finally {
         child.kill('SIGTERM');

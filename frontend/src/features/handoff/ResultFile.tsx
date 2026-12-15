@@ -142,13 +142,16 @@ interface FileProps {
   children?: ReactNode;
 }
 
+export function resultFilename({ filename: name, artifact_id: id }: RunArtifact) {
+  const candidate = typeof name === 'string' && name === name.trim() && !/[\u202A-\u202E\u2066-\u2069]/.test(name) ? name : '';
+  return safeArtifactDownloadFilename(candidate, id);
+}
+
 export function ResultFile({ runId, generationId, artifact, downloads, bigWig, single, compact, pruned, unavailable, onUnavailable, children }: FileProps) {
   const id = artifact.artifact_id;
-  const name = artifact.filename;
-  const candidate = typeof name === 'string' && name === name.trim() && !/[\u202A-\u202E\u2066-\u2069]/.test(name) ? name : '';
-  const filename = safeArtifactDownloadFilename(candidate, id);
+  const filename = resultFilename(artifact);
   const isManifestName = filename.toLowerCase() === 'bundle.json';
-  const primary = single && filename === candidate && !isManifestName;
+  const primary = single && filename === artifact.filename && !isManifestName;
   const valid = hasValidSize(artifact);
   return (
     <div className={compact ? 'flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2' : 'flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5'}>

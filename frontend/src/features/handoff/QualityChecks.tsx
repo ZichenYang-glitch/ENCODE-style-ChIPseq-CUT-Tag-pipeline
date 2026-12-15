@@ -59,20 +59,22 @@ function MeasurementRow({ metric }: { metric: Measurement }) {
 }
 
 interface QualityProps {
+  report?: ReactNode;
   qc: RunQcMetricsResponse;
   matrices: MatrixMembership[] | null;
   groups: ReturnType<typeof countMembership>;
   detailsRef: RefObject<HTMLDetailsElement>;
 }
 
-export function QualityChecks({ qc, matrices, groups, detailsRef }: QualityProps) {
+export function QualityChecks({ qc, matrices, groups, detailsRef, report }: QualityProps) {
   const needsReview = !matrices || matrices.some((matrix) => matrix.unknown.length > 0) ||
     qc.metrics.some((metric) => metric.membership !== 'published' || metric.value == null || metric.reason_code);
   return (
-    <details id="quality-checks" ref={detailsRef} className="scroll-mt-20 space-y-3" open={needsReview}>
+    <details id="quality-checks" ref={detailsRef} className="scroll-mt-20 space-y-3" open={!!report || needsReview}>
       <summary className="w-fit cursor-pointer rounded-md py-1 text-sm font-semibold text-ink">
         Quality checks · {qc.metrics.length} {qc.metrics.length === 1 ? 'measurement' : 'measurements'}
       </summary>
+      {report}
       {matrices === null && <p className="text-xs text-status-filtered">Matrix membership evidence is incomplete.</p>}
       {matrices?.map((matrix) => (
         <p className="text-xs text-ink-muted" key={matrix.role}>

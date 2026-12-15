@@ -23,13 +23,16 @@ interface ResultsProps extends Pin {
   artifacts: RunArtifact[];
   tracks: TrackInventoryItem[];
   more: boolean;
+  loadForReport?: boolean;
   loadingMore: boolean;
   pageFailed: boolean;
   onLoadMore: () => void;
 }
 
-export function ResultFiles({ artifacts, tracks, more, loadingMore, pageFailed, onLoadMore, ...pin }: ResultsProps) {
-  const [loadAll, setLoadAll] = useState(false);
+export function ResultFiles({ artifacts, tracks, more, loadForReport, loadingMore, pageFailed, onLoadMore, ...pin }: ResultsProps) {
+  // A declared report needs all owners. Share the existing paged list and its
+  // cancellation/retry controls with the batch picker.
+  const [loadAll, setLoadAll] = useState(more && !!loadForReport);
   const downloads = useFileDownloads(pin.unavailable);
   const collecting = more && loadAll && !pageFailed;
   const entries = useMemo(() => collecting ? [] : resultInventory(artifacts, tracks), [collecting, artifacts, tracks]);

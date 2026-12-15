@@ -1,0 +1,39 @@
+{
+  "source_role": "hitrac_summary",
+  "format_profile": "native-summary",
+  "summary": [
+    { "label": "Raw pairs", "column": "total raw sequences" },
+    { "label": "Mapping ratio", "column": "mapping ratio" },
+    { "label": "All PETs", "column": "total mapped PETs" },
+    { "label": "No-background PETs", "column": "unique noBg PETs" },
+    { "label": "Yield", "column": "Yield" }
+  ],
+  "groups": [
+    {
+      "title": "Input and alignment",
+      "columns": ["total raw sequences", "after linker removing sequences", "mapping ratio"]
+    },
+    {
+      "title": "All PETs",
+      "columns": [
+        "total mapped PETs",
+        "total mapped PETs redundancy",
+        "total mapped PETs intra-chromosomal ratio",
+        "total mapped PETs close ratio (distance<=1kb)",
+        "total mapped PETs middle ratio (1kb<distance<=10kb)",
+        "total mapped PETs distal ratio (10kb<distance)"
+      ]
+    },
+    {
+      "title": "No-background PETs",
+      "columns": [
+        "unique noBg PETs",
+        "Yield",
+        "unique noBg mapped PETs intra-chromosomal ratio",
+        "unique noBg mapped PETs close ratio (distance<=1kb)",
+        "unique noBg mapped PETs middle ratio (1kb<distance<=10kb)",
+        "unique noBg mapped PETs distal ratio (10kb<distance)"
+      ]
+    }
+  ]
+}
