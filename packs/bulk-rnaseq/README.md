@@ -28,9 +28,72 @@ sha256sum "$pack/pack.lock.json"
 ### 对接已有站点
 
 - [执行包示例](site/execution-pack.json) 对应 `site.json` 的一个 `ExecutionPacks` 条目，默认包则放在顶层。替换路径、独立批准的站点副本锁摘要和参考修订。`ref2` 仅用于[七行样例](fixtures/conformance.json)。`EngineParams.input` 与 `PlanFiles.samplesheet` 在本例中同为 `plan/samples.csv`。
-- [Nextflow 设置片段](site/nextflow.json) 合入该条目指向的私有 `SiteProfile`。`Program` 和 `Version` 指本站离线 Nextflow 启动器及其版本。`Entry` 必须是 `PackDir/upstream/main.nf` 的规范绝对路径。填入新环境的 `Profile` 和实际 HelixWeave 二进制摘要。端点、隔离、容器后端和 `TaskImages` 由站点提供。
+- [Nextflow 设置片段](site/nextflow.json) 合入该条目指向的私有 `SiteProfile`。`Program` 和 `Version` 指本站离线 Nextflow 启动器及其版本。`Entry` 必须是 `PackDir/upstream/main.nf` 的规范绝对路径。填入新环境的 `Profile` 和实际 HelixWeave 二进制摘要。端点、隔离、容器后端和 `TaskImages` 由站点提供。先做[断网预览](#断网预览)。
 - 示例的 `IncludeNextflowConfig` 显式启用同一检出中的 `upstream/nextflow.config`。驱动用独占的 `-C` 配置先引入上游默认值，再写入站点规则。省略开关时只使用站点规则。无需复制上游参数表，不加载用户目录或启动目录的配置，也不启用 `test` profile。
 - 站点要审核该版配置及其引用，离线提供 `nf-schema@2.5.1`，并逐进程核准镜像、隔离与发布规则。目前六个进程仅描述合成结果。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)切换并重启。保留旧锁和原 `SiteProfile` 供 `RecoveryOnly` 使用。
+
+### 断网预览
+
+**准备启动器。** 驱动清空环境，每个 Run 有独立的 `NXF_HOME`。个人终端能运行的 Nextflow 脚本在这里可能找不到 Java，或尝试下载 JAR。已有能在该环境工作的离线 `Program` 可继续使用。否则把 [nextflow-offline](site/nextflow-offline) 安装到站点只读目录并赋予执行权限，`Program` 指向其绝对路径。由站点独立核准并固定同目录内的三项依赖。
+
+| 相对启动器的路径 | 站点应提供 |
+| --- | --- |
+| `jdk/bin/java` | 可执行的完整 JDK 安装，本例用 Java 21 |
+| `nextflow-25.10.2-one.jar` | Nextflow 25.10.2 本地发行文件 |
+| `plugins/nf-schema-2.5.1/` | 只放这一版解压插件，保留 `classes/META-INF/MANIFEST.MF`、类和 `lib/` |
+
+启动器一次列出不可用的 Java、JAR 和插件清单，直接转交驱动参数，不写共享缓存。依赖的完整性由站点在安装时核验。更换任一项要换目录和 `Profile`，保留原环境供恢复。
+
+**选一种配置。** 在 Linux 上设好以下变量，路径用绝对路径。只对受信源码、配置和已获准的私有副本执行。预览会执行上游初始化代码，要求网络隔离。把 `TMPDIR` 设在站点私有卷，日志和参数文件只留在本站。
+
+- `mode=pack` 使用上述 `pack`。设 `site` 为本站 `site.json` 副本，`approved` 为独立批准的站点 Pack 锁摘要，`ref` 为选定的参考修订，`program` 取该版 `SiteProfile.Program`。导入只预览一次，检查 `checked_reference` 和 `written=false`。有同锁同站点的计划时，设 `copy` 为**一次性隔离的 cache 副本**，保留其 `config/nextflow.config` 和 `launch/` 布局。不要指向运行目录。没有计划时清空 `copy`，只核对插件和入口帮助页。
+- `mode=test` 另设 `program` 和 `test_source`，后者为同一提交的独立上游检出。只展开官方测试配置并预览，忽略生产计划、参考和锁。不可将 `-profile test` 加到生产参数上。
+
+```sh
+(
+  set -eu
+  umask 077
+  d=$(mktemp -d)
+  mkdir "$d/home" "$d/nxf" "$d/tmp" "$d/launch" "$d/work"
+  launch=$d/launch
+  case "$mode" in
+    pack)
+      helixweave pack import "$pack" --config "$site" --lock-sha256 "$approved" \
+        --check-reference "$ref" --json
+      src=$pack/upstream
+      cfg=$src/nextflow.config
+      set -- --help --outdir results
+      next='只打开了入口帮助。请在同锁计划副本中核对输入。'
+      if [ -n "${copy:-}" ]; then
+        cfg=$copy/config/nextflow.config
+        launch=$copy/launch
+        set -- -params-file plan/params.json
+        next='请另核实际任务、镜像和结果归属。'
+      fi
+      ;;
+    test)
+      src=$test_source
+      cfg=$src/nextflow.config
+      set -- -profile test --outdir results
+      next='请单独核准测试配置及其离线资源。'
+      ;;
+    *) echo 'mode 只能是 pack 或 test' >&2; exit 2 ;;
+  esac
+  echo "本站预览日志 $d/engine.log"
+  unshare --user --map-current-user --net /usr/bin/env -i -C "$launch" \
+    PATH=/usr/local/bin:/usr/bin:/bin HOME="$d/home" TMPDIR="$d/tmp" LANG=C TZ=UTC \
+    NXF_HOME="$d/nxf" NXF_TEMP="$d/tmp" NXF_CACHE_DIR="$d/meta" NXF_OFFLINE=true \
+    HW_OUTPUTS="$d/outputs" HW_SCOPE=preview NXF_APPTAINER_CACHEDIR="$d/nxf" \
+    "$program" -C "$cfg" -log "$d/engine.log" run "$src/main.nf" \
+    -offline -preview -ansi-log false -work-dir "$d/work" "$@"
+  echo "$mode 仅预览，未放行执行。$next"
+)
+```
+
+**如何判断。** 任何一步失败都应停止。导入失败按 `code`、`missing` 和 `hint` 修复。导入只检查站点登记的指定参考，仍需确认该执行包允许这项修订。进入 `nf-schema` 后，在标准错误里查看本次报出的全部缺件。即使预览返回 0 也没有提交任务，不能据此启用执行。
+
+- 正式参数路径的七行合成例中，参考登记通过，启动目录却只有 `plan/samples.csv` 和 `plan/params.json`。11 个读段和 `fasta`、`gtf` 共 13 条相对路径均不可见。应由宿主把本次已核准的输入和参考只读提供给引擎，保持恢复时身份一致。不要修改封存计划或链接任意扫描根。
+- 官方 `test` 在断网下报告 9 项，含 `input`、`fasta`、`gtf`、`gff`、`additional_fasta`、`transcript_fasta`、`bbsplit_fasta_list`、`hisat2_index` 和 `salmon_index`。另一个远程参数 `kraken_db` 的 schema 没有要求检查存在性。须按实际分支冻结离线资源、读段、进程和镜像，单独审批和留存回执。此处 `skip_bbsplit=false`，生产 Pack 固定为 `true`。
 
 ### 核对交给驱动的值
 
@@ -42,10 +105,10 @@ sha256sum "$pack/pack.lock.json"
 | `plan.json` | `Argv` 含相对入口 `upstream/main.nf`。`Inputs["params.json"]` 经 Base64 解码后是本次参数。 |
 | `cache.json` | 准备好工作目录后，查看 `Program`、登记的 `EngineVersion` 和绝对 `Entry`。驱动按 `run <Entry> -offline` 选用本地入口，`-params-file` 指向工作卷的 `runs/<run_id>/cache/launch/plan/params.json`。 |
 
-要单独核对配置，令 `program` 为本站 `Program` 的值，`cache` 指向工作卷的 `runs/<run_id>/cache`。在获准的离线环境中执行以下命令。
+要单独核对配置，在上面的 `pack` 预览中选用计划副本，保留隔离环境，把从 `"$program"` 到最后的 `echo` 三行替换为下行。
 
 ```sh
-NXF_OFFLINE=true "$program" -C "$cache/config/nextflow.config" config -o flat "$pack/upstream"
+"$program" -C "$cfg" config -o flat "$src"
 ```
 
 应看到 `manifest.version = '3.26.0'`、`params.featurecounts_group_type = 'gene_biotype'`、`process.executor = 'local'` 和 `trace.raw = true`。此命令只展开配置，运行时的参数覆盖以计划文件为准。

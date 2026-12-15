@@ -1,0 +1,26 @@
+#!/bin/sh
+# Install beside the site's read-only runtime, outside the Pack and Run trees.
+set -eu
+root=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+jar=nextflow-25.10.2-one.jar
+manifest=plugins/nf-schema-2.5.1/classes/META-INF/MANIFEST.MF
+
+missing=
+[ -f "$root/jdk/bin/java" ] && [ -x "$root/jdk/bin/java" ] ||
+    missing=" jdk/bin/java"
+for file in "$jar" "$manifest"; do
+    [ -f "$root/$file" ] && [ -r "$root/$file" ] && [ -s "$root/$file" ] ||
+        missing="$missing $file"
+done
+if [ -n "$missing" ]; then
+    echo "Cannot access$missing" >&2
+    echo "Restore the approved runtime beside Program and check file permissions." >&2
+    exit 1
+fi
+
+# Keep the driver's private cache, working directory, arguments and backend PATH.
+# The standard bootstrap script may try downloading the JAR into a fresh NXF_HOME.
+: "${NXF_HOME:?set a private NXF_HOME}"
+export NXF_OFFLINE=true NXF_PLUGINS_DIR="$root/plugins"
+exec "$root/jdk/bin/java" -Dfile.encoding=UTF-8 -Djava.awt.headless=true \
+    "-Duser.home=${HOME:?}" "-Djava.io.tmpdir=${NXF_TEMP:?}" -jar "$root/$jar" "$@"

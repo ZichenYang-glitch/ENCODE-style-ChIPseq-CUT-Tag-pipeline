@@ -103,8 +103,9 @@ version. Additional Packs inherit none of these settings.
 
 For a working copy of nf-core/rnaseq 3.26.0, see the
 [Bulk Pack site example](../../packs/bulk-rnaseq/README.md#站点复用已安装的-nf-corernaseq-3260).
-It shows how to bind the installed Git revision and inspect the entry and
-parameters passed to the Nextflow driver. The example covers configuration only.
+Bind the installed Git revision, then use the [offline preview](../../packs/bulk-rnaseq/README.md#断网预览)
+to check the launcher, plugin and input visibility. Keep the Pack plan separate
+from the upstream `test` profile. Preview submits no tasks and grants no execution approval.
 
 ## Share reference revisions
 
