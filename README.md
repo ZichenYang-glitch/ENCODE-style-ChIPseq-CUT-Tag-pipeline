@@ -29,13 +29,13 @@ CGO_ENABLED=0 go run ./cmd/helixweave pack conformance packs/sample-count --json
 
 ## Workflow availability
 
-Only **Sample fragment count** runs in the demo. Turn off **Ready only** and choose **Inspect Pack → Parameters and sample columns** on any **Read only** card. These three Packs are included with this preview. The earlier `3d51e431` archive includes only the sample and Bulk.
+Only **Sample fragment count** runs in the demo. Turn off **Ready only** and choose **Inspect Pack → Parameters and sample columns** on a **Read only** card. Use **Parameter search** to find an upstream option by name or group. For example, search for `--aligner` in Bulk to see that the Pack fixes its value. **Choose another workflow** takes you back to the catalog.
 
 | Pack | What you can check |
 | --- | --- |
-| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inputs and parameters. The alpha.4 synthetic recording covers 31 files, including five gene and three transcript matrices. Checks map sample columns and flag unexplained omissions in each table. |
-| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Input fields and sample columns. Automatic QC from the original summary and loop analysis are unavailable. |
-| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Input fields and configuration mapping. The Snakemake driver can collect named files, but this Pack still uses private outputs and needs native validation of parameter combinations. |
+| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inspect inputs and parameters. The alpha.4 synthetic recording covers 31 files, including five gene and three transcript matrices. The offline launcher checks local dependencies for site administrators. The demo does not need that runtime. |
+| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Inspect inputs and sample columns. An isolated synthetic fixture checks two counts from the original summary against the corresponding files. The other 13 columns and loop analysis remain outside this preview. |
+| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Inspect input fields and configuration mapping. Output files remain private. A named file can be replaced after a rule completes, so its ownership cannot yet be certified. |
 
 The read-only entries cannot create drafts, start jobs or publish results. Real runs, recovery and transfer to a separate machine still need verification at approved sites with locked inputs and environments.
 
