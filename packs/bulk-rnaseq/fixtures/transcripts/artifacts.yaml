@@ -8,3 +8,23 @@
       matrix:
         quant_role: salmon_quant_transcript
         mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
+    - role: salmon_transcript_tpm
+      process: TXIMETA_TXIMPORT
+      glob: star_salmon/salmon.merged.transcript_tpm.tsv
+      scope: run
+      cardinality: one
+      when_config: {skip_quantification_merge: false}
+      format_profile: transcript_tpm
+      matrix:
+        quant_role: salmon_quant_transcript
+        mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
+    - role: salmon_transcript_lengths
+      process: TXIMETA_TXIMPORT
+      glob: star_salmon/salmon.merged.transcript_lengths.tsv
+      scope: run
+      cardinality: one
+      when_config: {skip_quantification_merge: false}
+      format_profile: transcript_lengths
+      matrix:
+        quant_role: salmon_quant_transcript
+        mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
