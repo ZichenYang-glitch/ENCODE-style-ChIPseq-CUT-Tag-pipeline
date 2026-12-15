@@ -1,8 +1,8 @@
 {
   "engine": {
     "nextflow": {
-      "attempt_id": "hwtest-6564f4a1666abf99",
-      "receipt_sha256": "556f738b7559088c10e726b26d77cbc34200db63487efbcd13aa0fd118be6537"
+      "attempt_id": "hwtest-ed74d07e933f7a28",
+      "receipt_sha256": "61a785e3a982379713bcc8b31b9e9c8e889b838edd5706ee12ec2b32a543adf1"
     },
     "outputs": [
       {
@@ -10,6 +10,36 @@
         "role": "multiqc_tin",
         "artifact_id": "multiqc_tin",
         "golden": "golden/multiqc_tin.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.gene_counts.tsv",
+        "role": "salmon_gene_counts",
+        "artifact_id": "salmon_gene_counts",
+        "golden": "golden/salmon_gene_counts.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.gene_counts_length_scaled.tsv",
+        "role": "salmon_gene_counts_length_scaled",
+        "artifact_id": "salmon_gene_counts_length_scaled",
+        "golden": "golden/salmon_gene_counts_length_scaled.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.gene_counts_scaled.tsv",
+        "role": "salmon_gene_counts_scaled",
+        "artifact_id": "salmon_gene_counts_scaled",
+        "golden": "golden/salmon_gene_counts_scaled.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.gene_lengths.tsv",
+        "role": "salmon_gene_lengths",
+        "artifact_id": "salmon_gene_lengths",
+        "golden": "golden/salmon_gene_lengths.tsv"
+      },
+      {
+        "output": "star_salmon/salmon.merged.gene_tpm.tsv",
+        "role": "salmon_gene_tpm",
+        "artifact_id": "salmon_gene_tpm",
+        "golden": "golden/salmon_gene_tpm.tsv"
       },
       {
         "output": "star_salmon/s000001/quant.genes.sf",
@@ -72,6 +102,42 @@
         "golden": "golden/salmon_quant_transcript.s000005.tsv"
       },
       {
+        "output": "star_salmon/s000001/mapping_counts.tsv",
+        "role": "star_counts",
+        "artifact_id": "star_counts.s000001",
+        "golden": "golden/star_counts.s000001.tsv"
+      },
+      {
+        "output": "star_salmon/s000002/mapping_counts.tsv",
+        "role": "star_counts",
+        "artifact_id": "star_counts.s000002",
+        "golden": "golden/star_counts.s000002.tsv"
+      },
+      {
+        "output": "star_salmon/s000003/mapping_counts.tsv",
+        "role": "star_counts",
+        "artifact_id": "star_counts.s000003",
+        "golden": "golden/star_counts.s000003.tsv"
+      },
+      {
+        "output": "star_salmon/s000004/mapping_counts.tsv",
+        "role": "star_counts",
+        "artifact_id": "star_counts.s000004",
+        "golden": "golden/star_counts.s000004.tsv"
+      },
+      {
+        "output": "star_salmon/s000005/mapping_counts.tsv",
+        "role": "star_counts",
+        "artifact_id": "star_counts.s000005",
+        "golden": "golden/star_counts.s000005.tsv"
+      },
+      {
+        "output": "multiqc/star_salmon/multiqc_report_data/star_mapping.tsv",
+        "role": "star_mapping",
+        "artifact_id": "star_mapping",
+        "golden": "golden/star_mapping.tsv"
+      },
+      {
         "output": "star_salmon/rseqc/tin/s000001.summary.txt",
         "role": "tin_summary",
         "artifact_id": "tin_summary.s000001",
@@ -115,6 +181,31 @@
         {
           "output_type": "multiqc_tin",
           "relative_path": "results/multiqc/star_salmon/multiqc_report_data/multiqc_rseqc_tin.txt",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_gene_counts",
+          "relative_path": "results/star_salmon/salmon.merged.gene_counts.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_gene_counts_length_scaled",
+          "relative_path": "results/star_salmon/salmon.merged.gene_counts_length_scaled.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_gene_counts_scaled",
+          "relative_path": "results/star_salmon/salmon.merged.gene_counts_scaled.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_gene_lengths",
+          "relative_path": "results/star_salmon/salmon.merged.gene_lengths.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "salmon_gene_tpm",
+          "relative_path": "results/star_salmon/salmon.merged.gene_tpm.tsv",
           "mime_type": "text/tab-separated-values"
         },
         {
@@ -165,6 +256,36 @@
         {
           "output_type": "salmon_quant_transcript",
           "relative_path": "results/star_salmon/s000005/quant.sf",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "star_counts",
+          "relative_path": "results/star_salmon/s000001/mapping_counts.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "star_counts",
+          "relative_path": "results/star_salmon/s000002/mapping_counts.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "star_counts",
+          "relative_path": "results/star_salmon/s000003/mapping_counts.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "star_counts",
+          "relative_path": "results/star_salmon/s000004/mapping_counts.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "star_counts",
+          "relative_path": "results/star_salmon/s000005/mapping_counts.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "star_mapping",
+          "relative_path": "results/multiqc/star_salmon/multiqc_report_data/star_mapping.tsv",
           "mime_type": "text/tab-separated-values"
         },
         {
@@ -335,6 +456,51 @@
           "scope": "sample",
           "sample_id": "E",
           "source_artifact_id": "multiqc_tin"
+        },
+        {
+          "name": "star.mapped_fraction",
+          "display_name": "Star.mapped_fraction",
+          "value": "0.025",
+          "unit": "fraction",
+          "scope": "sample",
+          "sample_id": "A",
+          "source_artifact_id": "star_mapping"
+        },
+        {
+          "name": "star.mapped_fraction",
+          "display_name": "Star.mapped_fraction",
+          "value": "0.05",
+          "unit": "fraction",
+          "scope": "sample",
+          "sample_id": "B",
+          "source_artifact_id": "star_mapping"
+        },
+        {
+          "name": "star.mapped_fraction",
+          "display_name": "Star.mapped_fraction",
+          "value": "0.075",
+          "unit": "fraction",
+          "scope": "sample",
+          "sample_id": "C",
+          "source_artifact_id": "star_mapping"
+        },
+        {
+          "name": "star.mapped_fraction",
+          "display_name": "Star.mapped_fraction",
+          "value": "0.1",
+          "unit": "fraction",
+          "scope": "sample",
+          "sample_id": "D",
+          "source_artifact_id": "star_mapping"
+        },
+        {
+          "name": "star.mapped_fraction",
+          "display_name": "Star.mapped_fraction",
+          "value": "0.125",
+          "unit": "fraction",
+          "scope": "sample",
+          "sample_id": "E",
+          "source_artifact_id": "star_mapping"
         }
       ]
     }

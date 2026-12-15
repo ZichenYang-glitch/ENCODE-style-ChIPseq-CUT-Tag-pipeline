@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-alpha.2",
+  "version": "1.0.0-alpha.3",
   "formats": {
     "mapping": {
       "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
@@ -31,6 +31,62 @@
         {"name": "NumReads", "type": "decimal", "unit": "estimated_count"}
       ]
     },
+    "mapping_counts": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "sample", "unit": "mixed", "scaling": "none", "reader": "tsv",
+      "columns": [
+        {"name": "uniquely_mapped", "type": "integer", "unit": "count"},
+        {"name": "input_reads", "type": "integer", "unit": "count"}
+      ]
+    },
+    "mapping_report": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "sample", "unit": "mixed", "scaling": "none", "reader": "multiqc",
+      "columns": [
+        {"name": "Sample", "type": "string", "unit": "id"},
+        {"name": "Mapped", "type": "decimal", "unit": "percent", "quantity": "mapped_fraction", "numerator": "uniquely_mapped", "denominator": "input_reads"}
+      ]
+    },
+    "gene_counts": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "gene", "unit": "estimated_count", "scaling": "none", "reader": "matrix",
+      "columns": [
+        {"name": "gene_id", "type": "string", "unit": "id"},
+        {"name": "gene_name", "type": "string", "unit": "id"}
+      ]
+    },
+    "gene_tpm": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "gene", "unit": "tpm", "scaling": "none", "reader": "matrix",
+      "columns": [
+        {"name": "gene_id", "type": "string", "unit": "id"},
+        {"name": "gene_name", "type": "string", "unit": "id"}
+      ]
+    },
+    "gene_lengths": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "gene", "unit": "bp", "scaling": "none", "reader": "matrix",
+      "columns": [
+        {"name": "gene_id", "type": "string", "unit": "id"},
+        {"name": "gene_name", "type": "string", "unit": "id"}
+      ]
+    },
+    "gene_counts_scaled": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "gene", "unit": "estimated_count", "scaling": "scaledTPM", "reader": "matrix",
+      "columns": [
+        {"name": "gene_id", "type": "string", "unit": "id"},
+        {"name": "gene_name", "type": "string", "unit": "id"}
+      ]
+    },
+    "gene_counts_length_scaled": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "gene", "unit": "estimated_count", "scaling": "lengthScaledTPM", "reader": "matrix",
+      "columns": [
+        {"name": "gene_id", "type": "string", "unit": "id"},
+        {"name": "gene_name", "type": "string", "unit": "id"}
+      ]
+    },
     "tin": {
       "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
       "entity_level": "sample", "unit": "mixed", "scaling": "none", "reader": "tsv",
@@ -53,6 +109,11 @@
     }
   },
   "metrics": {
+    "star.mapped_fraction": {
+      "source_role": "star_mapping", "selector": "star_mapping", "scope": "sample",
+      "owner_column": "Sample", "value_column": "Mapped", "quantity": "mapped_fraction",
+      "unit": "fraction", "denominator": "input_reads", "missing_policy": "missing"
+    },
     "rseqc.tin.mean_score": {
       "source_role": "multiqc_tin", "selector": "multiqc_rseqc_tin", "scope": "sample",
       "owner_column": "Sample", "value_column": "TIN(mean)", "quantity": "tin_mean",

@@ -1,6 +1,6 @@
 api_version: helixweave.io/v1
 id: bulk-rnaseq
-version: "1.0.0-alpha.2"
+version: "1.0.0-alpha.3"
 name: Bulk RNA-seq
 qualification_tier: standard
 upstream:
@@ -92,6 +92,72 @@ outputs:
       cardinality: one
       format_profile: tin_report
       owner_evidence_role: tin_summary
+    # Public projections for this fixture only. The metric is checked against
+    # the counts of the tagged task before it can explain an absent column.
+    - role: star_counts
+      process: STAR_ALIGN
+      glob: "star_salmon/{sample}/mapping_counts.tsv"
+      scope: sample
+      cardinality: one
+      format_profile: mapping_counts
+    - role: star_mapping
+      process: MULTIQC
+      glob: multiqc/star_salmon/multiqc_report_data/star_mapping.tsv
+      scope: run
+      cardinality: one
+      format_profile: mapping_report
+      owner_evidence_role: star_counts
+    - role: salmon_gene_counts
+      process: TXIMETA_TXIMPORT
+      glob: star_salmon/salmon.merged.gene_counts.tsv
+      scope: run
+      cardinality: one
+      when_config: {skip_quantification_merge: false}
+      format_profile: gene_counts
+      matrix:
+        quant_role: salmon_quant_gene
+        mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
+    - role: salmon_gene_tpm
+      process: TXIMETA_TXIMPORT
+      glob: star_salmon/salmon.merged.gene_tpm.tsv
+      scope: run
+      cardinality: one
+      when_config: {skip_quantification_merge: false}
+      format_profile: gene_tpm
+      matrix:
+        quant_role: salmon_quant_gene
+        mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
+    - role: salmon_gene_lengths
+      process: TXIMETA_TXIMPORT
+      glob: star_salmon/salmon.merged.gene_lengths.tsv
+      scope: run
+      cardinality: one
+      when_config: {skip_quantification_merge: false}
+      format_profile: gene_lengths
+      matrix:
+        quant_role: salmon_quant_gene
+        mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
+    # Scaled estimates do not measure the NumReads column of quant.genes.sf.
+    - role: salmon_gene_counts_scaled
+      process: TXIMETA_TXIMPORT
+      glob: star_salmon/salmon.merged.gene_counts_scaled.tsv
+      scope: run
+      cardinality: one
+      when_config: {skip_quantification_merge: false}
+      format_profile: gene_counts_scaled
+      matrix:
+        mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
+    - role: salmon_gene_counts_length_scaled
+      process: TXIMETA_TXIMPORT
+      glob: star_salmon/salmon.merged.gene_counts_length_scaled.tsv
+      scope: run
+      cardinality: one
+      when_config: {skip_quantification_merge: false}
+      format_profile: gene_counts_length_scaled
+      matrix:
+        mapping: {metric: star.mapped_fraction, threshold: min_mapped_reads}
 qc:
   dictionary: dictionary.json
-  sources: [{role: multiqc_tin, reader: multiqc, selector: multiqc_rseqc_tin}]
+  sources:
+    - {role: multiqc_tin, reader: multiqc, selector: multiqc_rseqc_tin}
+    - {role: star_mapping, reader: multiqc, selector: star_mapping}

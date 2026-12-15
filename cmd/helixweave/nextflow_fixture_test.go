@@ -81,6 +81,11 @@ func TestNextflowConformance(t *testing.T) {
 		{"unknown-transcript", "qc: invalid result evidence"},
 		{"unknown-gene", "qc: invalid result evidence"},
 		{"swapped-report-rows", "qc: invalid result evidence"},
+		{"foreign-column", "qc: invalid result evidence"},
+		{"duplicate-column", "qc: invalid result evidence"},
+		{"swapped-columns", "qc: invalid result evidence"},
+		{"missing-at-threshold", "qc: invalid result evidence"},
+		{"contradictory-mapping", "qc: invalid result evidence"},
 	} {
 		t.Run(tc.edit, func(t *testing.T) {
 			dir := t.TempDir()
@@ -125,6 +130,26 @@ func TestNextflowConformance(t *testing.T) {
 				receipt["index_sha256"] = pack.Digest(index)
 				write(base+"receipt.json", receipt)
 				pin["receipt_sha256"] = pack.Digest([]byte(read(base + "receipt.json")))
+			}
+			// Change the original, the independent byte expectation and the
+			// receipt together. A stale hash must not mask a table-reader defect.
+			editTable := func(process, tag, path, id string, replacements ...string) {
+				t.Helper()
+				key, task := find(process, tag)
+				src := base + "files/" + key + "/" + path
+				before := read(src)
+				raw := strings.NewReplacer(replacements...).Replace(before)
+				if raw == before {
+					t.Fatal("missing table mutation", id)
+				}
+				write(src, raw)
+				write("golden/"+id+".tsv", raw)
+				task["files"].(record)[path] = record{"sha256": pack.Digest([]byte(raw)), "size_bytes": len(raw)}
+				seal()
+			}
+			editCounts := func(replacements ...string) {
+				t.Helper()
+				editTable("TXIMETA_TXIMPORT", "-", "star_salmon/salmon.merged.gene_counts.tsv", "salmon_gene_counts", replacements...)
 			}
 			switch tc.edit {
 			case "no-publication":
@@ -252,25 +277,22 @@ func TestNextflowConformance(t *testing.T) {
 				}
 				trace = strings.Join(lines, "\n")
 				seal()
-			case "unknown-transcript", "unknown-gene":
-				key, task := find("SALMON_QUANT", "s000001")
-				level, file, feature := "transcript", "quant.sf", "T1"
-				if tc.edit == "unknown-gene" {
-					level, file, feature = "gene", "quant.genes.sf", "G1"
-				}
-				path := "star_salmon/s000001/" + file
-				src := base + "files/" + key + "/" + path
-				raw := strings.Replace(read(src), feature+"\t", "XX\t", 1)
-				write(src, raw)
-				write("golden/salmon_quant_"+level+".s000001.tsv", raw)
-				task["files"].(record)[path].(record)["sha256"] = pack.Digest([]byte(raw))
-				seal()
+			case "unknown-transcript":
+				editTable("SALMON_QUANT", "s000001", "star_salmon/s000001/quant.sf", "salmon_quant_transcript.s000001", "T1\t", "XX\t")
+			case "unknown-gene":
+				editTable("SALMON_QUANT", "s000001", "star_salmon/s000001/quant.genes.sf", "salmon_quant_gene.s000001", "G1\t", "XX\t")
 			case "swapped-report-rows":
-				raw := strings.NewReplacer("s000001", "s000002", "s000002", "s000001").Replace(read(actual))
-				write(actual, raw)
-				write(gold, raw)
-				report["files"].(record)[name].(record)["sha256"] = pack.Digest([]byte(raw))
-				seal()
+				editTable("MULTIQC", "-", name, "multiqc_tin", "s000001", "s000002", "s000002", "s000001")
+			case "foreign-column":
+				editCounts("s000003", "s000006")
+			case "duplicate-column":
+				editCounts("s000003", "s000004")
+			case "swapped-columns":
+				editCounts("s000005\ts000004", "s000004\ts000005")
+			case "missing-at-threshold":
+				editCounts("\ts000003", "", "\t4.75", "")
+			case "contradictory-mapping":
+				editTable("STAR_ALIGN", "s000002", "star_salmon/s000002/mapping_counts.tsv", "star_counts.s000002", "2\t40", "3\t40")
 			}
 			write(pub, expected)
 			check(t, dir, tc.issue)

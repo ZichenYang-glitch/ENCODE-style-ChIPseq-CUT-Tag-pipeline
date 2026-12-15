@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,8 +20,10 @@ import (
 
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
+	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/httpapi"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
@@ -51,7 +54,7 @@ func TestBulkRNASeqCompile(t *testing.T) {
 	defer func() { _ = root.Close() }()
 	a, err := pack.Compile(root)
 	requireOK(t, err)
-	if a.Upstream() != "nf-core/rnaseq" || a.Revision() != provenance.Commit || a.Entrypoint() != "main.nf" || !a.Tables() || len(a.Processes()) != 4 {
+	if a.Upstream() != "nf-core/rnaseq" || a.Revision() != provenance.Commit || a.Entrypoint() != "main.nf" || !a.Tables() || len(a.Processes()) != 6 {
 		t.Fatal("unexpected upstream identity or missing table checks")
 	}
 
@@ -141,30 +144,8 @@ func TestBulkRNASeqCompile(t *testing.T) {
 	}
 }
 
-func TestBulkRNASeqOutputPaths(t *testing.T) {
-	dir := t.TempDir()
-	requireOK(t, os.CopyFS(dir, os.DirFS(bulkDir)))
-	const fixed = "salmon.merged.tx2gene.tsv"
-	original := readFixture(t, dir, "workflow.yaml")
-	// Check both declaration orders with the actual Pack roles.
-	start := strings.Index(original, "    - role: tx2gene")
-	quant := strings.Index(original, "    - role: salmon_quant_transcript")
-	end := strings.Index(original, "    - role: tin_summary")
-	if start < 0 || quant <= start || end <= quant {
-		t.Fatal("missing quantification declarations")
-	}
-	reordered := original[:start] + original[quant:end] + original[start:quant] + original[end:]
-	for _, decl := range []string{reordered, original} {
-		for _, name := range []string{"xalmon.merged.tx2gene.tsv", "s000001", "s000001/quant.sf", "s000001/quant.genes.sf", fixed} {
-			writeFixture(t, dir, "workflow.yaml", strings.ReplaceAll(decl, fixed, name))
-			conflict := strings.HasPrefix(name, "s000001")
-			out := compilePack(t, dir, !conflict, "--write")
-			if conflict && !strings.Contains(out, "overlapping output rules") {
-				t.Fatalf("expected a path conflict for %s, got %s", name, out)
-			}
-		}
-	}
-
+func bulkOutputPlan(t *testing.T, dir string) (*pack.AST, bundle.OutputPlan, []fixtureOutput, []string) {
+	t.Helper()
 	root, err := openReference(dir)
 	requireOK(t, err)
 	defer func() { _ = root.Close() }()
@@ -190,10 +171,38 @@ func TestBulkRNASeqOutputPaths(t *testing.T) {
 	for _, out := range pub.Engine.Outputs {
 		names = append(names, out.Output)
 	}
+	return a, plan, pub.Engine.Outputs, names
+}
+
+func TestBulkRNASeqOutputPaths(t *testing.T) {
+	dir := t.TempDir()
+	requireOK(t, os.CopyFS(dir, os.DirFS(bulkDir)))
+	const fixed = "salmon.merged.tx2gene.tsv"
+	original := readFixture(t, dir, "workflow.yaml")
+	// Check both declaration orders with the actual Pack roles.
+	start := strings.Index(original, "    - role: tx2gene")
+	quant := strings.Index(original, "    - role: salmon_quant_transcript")
+	end := strings.Index(original, "    - role: tin_summary")
+	if start < 0 || quant <= start || end <= quant {
+		t.Fatal("missing quantification declarations")
+	}
+	reordered := original[:start] + original[quant:end] + original[start:quant] + original[end:]
+	for _, decl := range []string{reordered, original} {
+		for _, name := range []string{"xalmon.merged.tx2gene.tsv", "s000001", "s000001/quant.sf", "s000001/quant.genes.sf", fixed} {
+			writeFixture(t, dir, "workflow.yaml", strings.ReplaceAll(decl, fixed, name))
+			conflict := strings.HasPrefix(name, "s000001")
+			out := compilePack(t, dir, !conflict, "--write")
+			if conflict && !strings.Contains(out, "overlapping output rules") {
+				t.Fatalf("expected a path conflict for %s, got %s", name, out)
+			}
+		}
+	}
+
+	_, plan, _, names := bulkOutputPlan(t, dir)
 	members, err := plan.Select(names)
 	requireOK(t, err)
-	if len(members) != 17 {
-		t.Fatalf("expected 17 distinct members, got %d", len(members))
+	if len(members) != 28 {
+		t.Fatalf("expected 28 distinct members, got %d", len(members))
 	}
 	for i, id := range "ABCDE" {
 		for suffix, role := range map[string]string{"quant.sf": "salmon_quant_transcript", "quant.genes.sf": "salmon_quant_gene"} {
@@ -214,6 +223,120 @@ func TestBulkRNASeqOutputPaths(t *testing.T) {
 	}) {
 		t.Fatal("missing shared tx2gene")
 	}
+}
+
+// Conformance checks the captured bytes against the goldens. Feed those
+// goldens into the publication reader to also inspect the per-table verdicts,
+// including the diagnostic that cannot enter a published generation.
+func TestBulkRNASeqMatrixMembership(t *testing.T) {
+	a, plan, outputs, names := bulkOutputPlan(t, bulkDir)
+	sources, err := lifecycle.ExpectedSources(plan, names)
+	requireOK(t, err)
+	dir := t.TempDir()
+	root, err := openReference(dir)
+	requireOK(t, err)
+	defer func() { _ = root.Close() }()
+	write := func(i int, body string) {
+		t.Helper()
+		s := &sources[i]
+		writeFixture(t, dir, s.Path, body)
+		s.Size, s.SHA = int64(len(body)), pack.Digest([]byte(body))
+	}
+	const role = "salmon_gene_counts"
+	counts := -1
+	for i, output := range outputs {
+		if output.ArtifactID != sources[i].ID {
+			t.Fatal("unexpected source order", output)
+		}
+		if output.Role == role {
+			counts = i
+		}
+		requireOK(t, os.MkdirAll(filepath.Join(dir, filepath.Dir(output.Output)), 0700))
+		write(i, readFixture(t, bulkDir+"/fixtures", output.Golden))
+	}
+	if counts < 0 {
+		t.Fatal("missing gene counts")
+	}
+	observe := func() (lifecycle.Observation, error) {
+		call := hook.Call{Root: root, Sources: sources, Receipt: pack.Digest([]byte(t.Name()))}
+		return lifecycle.Observe(t.Context(), a, hook.Site{}, call, plan, lifecycle.Publication{Run: "fixture", Attempt: "attempt"}, nil)
+	}
+	obs, err := observe()
+	requireOK(t, err)
+	// A is below the threshold but has a column. C is exactly at the
+	// threshold. Only the missing B has sufficient evidence for exclusion.
+	excluded := []bundle.Exclusion{{Sample: "B", Evidence: []string{"star_mapping", "star_counts.s000002"}}}
+	want := map[string][2]string{
+		role:                               {"estimated_count", "none"},
+		"salmon_gene_counts_scaled":        {"estimated_count", "scaledTPM"},
+		"salmon_gene_counts_length_scaled": {"estimated_count", "lengthScaledTPM"},
+		"salmon_gene_lengths":              {"bp", "none"},
+		"salmon_gene_tpm":                  {"tpm", "none"},
+	}
+	original := []string{"E", "D", "C", "A"}
+	checkMembership := func(o lifecycle.Observation, published, unknown []string) {
+		t.Helper()
+		seen := map[string]bool{}
+		for _, m := range o.Membership {
+			columns, missing := original, []string{}
+			if m.Role == role {
+				columns, missing = published, unknown
+				raw, err := json.Marshal(m)
+				requireOK(t, err)
+				t.Logf("matrix_membership %s", raw)
+			}
+			if _, ok := want[m.Role]; !ok || seen[m.Role] || m.ID == nil || *m.ID != m.Role ||
+				!slices.Equal(m.Published, columns) || !slices.Equal(m.Unknown, missing) ||
+				!reflect.DeepEqual(m.Mapping, excluded) || len(m.Trim) != 0 {
+				t.Fatal(m)
+			}
+			seen[m.Role] = true
+		}
+		// The reader stops at the first unpublishable matrix.
+		if !seen[role] || len(unknown) == 0 && len(seen) != len(want) {
+			t.Fatal(o.Membership)
+		}
+	}
+	checkMembership(obs, original, nil)
+	remaining := maps.Clone(want)
+	for _, item := range obs.Artifacts {
+		units, ok := remaining[item.Role]
+		if !ok {
+			continue
+		}
+		if item.Role == role {
+			t.Logf("details %s", item.Details)
+		}
+		var details struct {
+			Annotations []string            `json:"annotation_columns"`
+			Columns     []map[string]string `json:"sample_columns"`
+		}
+		requireOK(t, json.Unmarshal(item.Details, &details))
+		if item.Entity != "gene" || item.Unit != units[0] || item.Scaling != units[1] ||
+			!slices.Equal(details.Annotations, []string{"gene_id", "gene_name"}) ||
+			!reflect.DeepEqual(details.Columns, []map[string]string{
+				{"column": "s000005", "sample_id": "E"}, {"column": "s000004", "sample_id": "D"},
+				{"column": "s000003", "sample_id": "C"}, {"column": "s000001", "sample_id": "A"},
+			}) {
+			t.Fatal(item.Role, item.Unit, item.Scaling, details)
+		}
+		delete(remaining, item.Role)
+	}
+	if len(remaining) > 0 {
+		t.Fatal("missing matrices", remaining)
+	}
+
+	write(counts, "gene_id\tgene_name\ts000001\ts000005\ts000004\ts000003\nG1\tMarker\t5.75\t7.75\t6.75\t4.75\n")
+	reordered, err := observe()
+	requireOK(t, err)
+	checkMembership(reordered, []string{"A", "E", "D", "C"}, nil)
+
+	write(counts, "gene_id\tgene_name\ts000005\ts000004\ts000001\nG1\tMarker\t7.75\t6.75\t5.75\n")
+	rejected, err := observe()
+	if err == nil || rejected.Phase != "qc" || len(rejected.Membership) == 0 {
+		t.Fatal("expected unexplained absence", err, rejected.Membership)
+	}
+	checkMembership(rejected, []string{"E", "D", "A"}, []string{"C"})
 }
 
 // Mount the authenticated intake routes on a loopback listener with the real
