@@ -1,14 +1,16 @@
 import type { EnvironmentReadiness } from '../../api/generated/models';
 import { StatusPill } from '../../components/scientific/StatusPill';
+import { readinessReason } from './PackStatus';
 
-export function EnvironmentStrip({ environment }: { environment: EnvironmentReadiness }) {
+export function EnvironmentStrip({ environment, workflowId }: { environment: EnvironmentReadiness; workflowId?: string }) {
   const ready = environment.container_ready === environment.container_total && environment.reference_ready &&
     environment.issues.every(issue => issue.severity !== 'error');
   return (
     <details aria-label="Environment readiness" className="text-[13px] open:w-full"
-      open={environment.issues.length > 0 || !ready}>
+      open={!workflowId && (environment.issues.length > 0 || !ready)}>
       <summary>
-        <StatusPill status={ready ? 'READY' : 'FAILED'} label={ready ? 'Environment Ready' : 'Readiness Blocked'} />
+        {workflowId ? <>Environment for <code>{workflowId}</code></> :
+          <StatusPill status={ready ? 'READY' : 'FAILED'} label={ready ? 'Environment Ready' : 'Readiness Blocked'} />}
       </summary>
       <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-3 rounded-xl bg-surface-inset p-4 text-xs [&_dt]:mb-1 [&_dt]:text-ink-muted [&_dd]:font-mono">
         <div><dt>Containers</dt><dd>{environment.container_ready}/{environment.container_total}</dd></div>
@@ -17,11 +19,14 @@ export function EnvironmentStrip({ environment }: { environment: EnvironmentRead
         <div><dt>References</dt><dd>{environment.reference_ready ? 'Available' : 'Missing'}</dd></div>
         <div><dt>Intake roots</dt><dd>{environment.intake_root_count}</dd></div>
       </dl>
-      {environment.issues.map(issue => (
-        <p key={issue.code + issue.path} className={`notice mt-2 ${issue.severity === 'error' ? 'notice-error' : 'notice-warning'}`}>
-          <code>{issue.code}</code> · {issue.message}
-        </p>
-      ))}
+      {environment.issues.map(issue => {
+        const message = issue.message === issue.code ? readinessReason(issue.code) : issue.message;
+        return (
+          <p key={issue.code + issue.path} className={`notice mt-2 ${issue.severity === 'error' ? 'notice-error' : 'notice-warning'}`}>
+            <code>{issue.code}</code>{message && ` · ${message}`}
+          </p>
+        );
+      })}
     </details>
   );
 }

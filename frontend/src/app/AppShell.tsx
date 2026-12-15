@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { History, Layers, LogOut, Menu, Moon, PanelLeft, Search, Settings, Sparkles, Sun, Workflow } from 'lucide-react';
+import { CircleAlert, Eye, History, Layers, LogOut, Menu, Moon, PanelLeft, Search, Settings, Sparkles, Sun, Workflow } from 'lucide-react';
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { getViewerConfig } from '../api/generated/viewer/viewer';
-import { isReadOnlyPack } from '../features/packs/PackStatus';
+import { packEntry } from '../features/packs/PackStatus';
 import type { RunRecord, WorkflowListItem } from '../api/generated/models';
 import { listRuns } from '../api/generated/runs/runs';
 import { listWorkflows } from '../api/generated/workflows/workflows';
@@ -44,18 +44,24 @@ function Navigation({ workflows, recent, onNavigate }: Inventory & { onNavigate?
           <History size={17} aria-hidden /><span>Runs</span>
         </Link>
         {workflows.length ? <h2>Workflows</h2> : null}
-        {workflows.map(pack => (
-          <Link key={pack.workflow_id} className="nav-link" title={pack.label} aria-label={pack.label}
-            aria-current={selected === pack.workflow_id ? 'page' : undefined} onClick={onNavigate}
-            to={`/workflows/${encodeURIComponent(pack.workflow_id)}${pack.ready ? '/new-run' : ''}`}>
-            <Workflow size={16} aria-hidden />
-            <span className="truncate">
-              {pack.name}
-              {pack.label !== pack.name && <code className="block truncate text-xs text-ink-muted">{pack.workflow_id}</code>}
-            </span>
-            {!pack.ready && !isReadOnlyPack(pack) && <span className="ml-auto text-status-filtered" title="Check readiness">!</span>}
-          </Link>
-        ))}
+        {workflows.map(pack => {
+          const entry = packEntry(pack);
+          const Icon = entry.readOnly ? Eye : entry.canRun ? Workflow : CircleAlert;
+          const label = `${pack.label} · ${entry.status}`;
+          return (
+            <Link key={pack.workflow_id} className="nav-link" title={`${label} · ${entry.action}`} aria-label={label}
+              aria-current={selected === pack.workflow_id ? 'page' : undefined} onClick={onNavigate} to={entry.href}>
+              <Icon size={16} aria-hidden />
+              <span className="min-w-0">
+                <span className="block truncate">{pack.name}</span>
+                <span className="flex gap-1.5 text-xs font-normal text-ink-muted">
+                  <span className="shrink-0">{entry.status}</span>
+                  {pack.label !== pack.name && <code className="truncate">{pack.workflow_id}</code>}
+                </span>
+              </span>
+            </Link>
+          );
+        })}
         {recent.length ? <h2>Recent runs</h2> : null}
         {recent.map(run => {
           const path = `/runs/${encodeURIComponent(run.run_id)}`;

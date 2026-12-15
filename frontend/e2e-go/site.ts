@@ -16,9 +16,9 @@ export const rows = Array.from({ length: 96 }, (_, index) => {
 });
 const original = resolve('../packs/sample-count');
 
-type PackSet = 'default' | 'signals' | 'pair' | 'references';
+type PackSet = 'default' | 'signals' | 'pair' | 'references' | 'catalog';
 
-async function browserPack(root: string, binary: string, id: string, set: PackSet) {
+async function browserPack(root: string, binary: string, id: string, set: PackSet, name?: string) {
   const dir = join(root, id);
   for (const sub of ['upstream', 'hooks']) await mkdir(join(dir, sub), { recursive: true });
   for (const file of ['upstream/params.json', 'upstream/sample.json', 'dictionary.json']) {
@@ -26,6 +26,7 @@ async function browserPack(root: string, binary: string, id: string, set: PackSe
   }
   const decl = parse(await readFile(join(original, 'workflow.yaml'), 'utf8'));
   decl.id = id;
+  if (name) decl.name = name;
   if (set === 'references') {
     const path = join(dir, 'upstream/params.json');
     const params = JSON.parse(await readFile(path, 'utf8'));
@@ -118,7 +119,8 @@ export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 're
   tokenScopes: ['read', { option: true }],
   site: async ({ packSet, tokenScopes }, use) => {
     const signals = packSet === 'signals';
-    const pair = packSet === 'pair' || packSet === 'references';
+    const catalog = packSet === 'catalog';
+    const pair = packSet === 'pair' || packSet === 'references' || catalog;
     if (!process.env.HELIXWEAVE_BINARY) throw new Error('Set HELIXWEAVE_BINARY to the Go executable with the embedded workbench');
     const binary = await realpath(process.env.HELIXWEAVE_BINARY);
     const root = await mkdtemp(join(tmpdir(), 'hw-browser-'));
@@ -133,7 +135,7 @@ export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 're
       const listen = '127.0.0.1:' + (reservation.address() as AddressInfo).port;
       const origin = 'http://' + listen;
       const image = pair ? undefined : process.env.HELIXWEAVE_TEST_DOCKER_IMAGE;
-      const pack = image && !signals ? original : await browserPack(root, binary, 'browser-count', packSet);
+      const pack = image && !signals ? original : await browserPack(root, binary, 'browser-count', packSet, catalog ? 'Quick count' : undefined);
       const python = Boolean(image) || signals;
       const interpreter = await realpath(python ? '/usr/bin/python3' : '/usr/bin/dash');
       const volumes: Record<string, string> = {};
@@ -159,8 +161,11 @@ export const test = base.extend<{ site: Site; packSet: PackSet; tokenScopes: 're
       await writeFile(config, JSON.stringify({
         Volumes: volumes, TemporaryCI: true, Listen: listen, Origin: origin, ...await binding(pack, 'browser'),
         References: references, ReferenceRevisions: references ? [references[0].Version] : undefined,
+        ReadOnlyPacks: catalog ? [{ PackDir: original, PackLockSHA256: sha(await readFile(join(original, 'pack.lock.json'))) }] : undefined,
         ExecutionPacks: pair ? [{
-          ...await binding(await browserPack(root, binary, 'second-count', packSet), 'second'),
+          ...await binding(await browserPack(root, binary, 'second-count', packSet, catalog ? 'Batch count' : undefined), 'second'),
+          // Leave the second runtime without its required hook interpreter.
+          Hooks: catalog ? undefined : hooks,
           ReferenceRevisions: references?.map(ref => ref.Version),
         }] : [],
         SlotID: 'count-assistant', SidecarURL: 'http://127.0.0.1:' + slotPort + '/suggest',

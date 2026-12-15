@@ -62,6 +62,40 @@ test('the embedded Pack catalog reports an admitted site', { tag: '@packs' }, as
   await expectNoPageOverflow(page);
 });
 
+test.describe('Mixed workflow catalog', () => {
+  test.use({ packSet: 'catalog' });
+
+  test('only a ready workflow opens an input draft', { tag: '@packs' }, async ({ page }) => {
+    const catalog = page.getByTestId('pack-catalog');
+    const rail = page.getByRole('navigation', { name: 'Workspace' });
+    const requests: string[] = [];
+    page.on('request', request => {
+      if (request.method() !== 'GET' || request.url().endsWith('/intake-draft')) {
+        requests.push(request.method() + ' ' + new URL(request.url()).pathname);
+      }
+    });
+    await expect(catalog.getByRole('status')).toContainText('1 of 3 ready');
+    await expect(catalog.getByText(/workflow runtime is unavailable/)).toBeVisible();
+    await expect(catalog.getByRole('link', { name: 'New Run' })).toHaveAttribute('href', '/workflows/browser-count/new-run');
+    await expect(rail.getByRole('link', { name: 'Quick count · Ready' })).toHaveAttribute('href', '/workflows/browser-count/new-run');
+    await rail.getByRole('link', { name: 'Sample fragment count · Read only' }).click();
+    await expect(page).toHaveURL(/\/workflows\/sample-count$/);
+    await expect(page.getByText('Parameters and sample columns')).toBeVisible();
+    await page.getByRole('button', { name: 'Search workspace' }).click();
+    await page.getByRole('button', { name: /Batch count.*Needs setup/ }).click();
+    await expect(page).toHaveURL(/\/workflows\/second-count$/);
+    await expect(page.getByRole('alert')).toContainText('workflow runtime is unavailable');
+    await page.getByLabel('Environment readiness').locator('summary').click();
+    await expect(page.getByText('RUNTIME_UNAVAILABLE', { exact: true })).toBeVisible();
+    await rail.getByRole('link', { name: 'Packs', exact: true }).click();
+    await expect(catalog).toBeVisible();
+    expect(requests).toEqual([]);
+    await catalog.getByRole('link', { name: 'New Run' }).click();
+    await expect(page.getByTestId('author-workbench')).toBeVisible();
+    expect(requests).toEqual(['GET /api/v1/workflows/browser-count/intake-draft']);
+  });
+});
+
 test('author validates the full 96-row draft and issues a snapshot', { tag: '@author' }, async ({ page, site }) => {
   await page.getByRole('link', { name: 'New Run', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Inputs', exact: true })).toBeVisible();

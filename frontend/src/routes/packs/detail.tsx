@@ -6,7 +6,7 @@ import { getWorkflow, getWorkflowSchema } from '../../api/generated/workflows/wo
 import { Button } from '../../components/ui/button';
 import { Panel, PanelHeader } from '../../components/ui/panel';
 import { CompatibleReferences } from '../../features/packs/CompatibleReferences';
-import { isReadOnlyPack, PackStatus } from '../../features/packs/PackStatus';
+import { packEntry, PackStatus } from '../../features/packs/PackStatus';
 import { isPlainObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
 import { EnvironmentStrip } from '../../features/packs/EnvironmentStrip';
@@ -70,21 +70,20 @@ export function PackDetailPage() {
   }
   if (query.isError || !query.data || query.data.workflow.workflow_id !== workflowId) return <p role="alert" className="notice notice-error">Pack metadata unavailable.</p>;
   const { workflow, environment } = query.data;
-  const readOnly = isReadOnlyPack(workflow);
+  const entry = packEntry(workflow);
   return (
     <div className="mx-auto max-w-6xl space-y-3">
-      {!readOnly && <EnvironmentStrip environment={environment} />}
       <Panel>
         <PanelHeader
           title={workflow.name}
           actions={
-            readOnly ? null : workflow.ready ? (
+            entry.readOnly ? null : entry.canRun ? (
               <Button asChild variant="primary">
-                <Link to={`/workflows/${encodeURIComponent(workflow.workflow_id)}/new-run`}>{workflow.draft ? 'Resume Draft' : 'New Run'}</Link>
+                <Link to={entry.href}>{entry.action}</Link>
               </Button>
             ) : (
-              <Button variant="primary" disabled title={workflow.readiness_reasons?.join(' · ') || 'Pack readiness checks failed'}>
-                New Run
+              <Button disabled aria-describedby="setup-message">
+                {entry.draftAction}
               </Button>
             )
           }
@@ -92,22 +91,16 @@ export function PackDetailPage() {
           <p className="m-0 mt-0.5 flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
             <code className="metric-chip">{workflow.workflow_id}</code>
             <span>v{workflow.version}</span>
-            <PackStatus pack={workflow} />
+            <PackStatus entry={entry} />
           </p>
         </PanelHeader>
         <div className="grid gap-4 p-4 @2xl:grid-cols-[minmax(0,1fr)_18rem]">
           <div key={`${workflowId}:${workflow.version}`} className="min-w-0 space-y-3">
-            <h3 className="m-0 text-xs font-semibold uppercase tracking-wider text-ink-muted">Scientific contract</h3>
-            <p className="m-0 text-sm text-ink-muted">
-              {query.data.description || 'Pack-declared inputs, validation hooks, execution and Run Bundle outputs.'}
-            </p>
-            {!readOnly && !workflow.ready && (
-              <p className="notice notice-error" role="alert">
-                {workflow.readiness_reasons?.join(' · ') || 'This workflow is unavailable.'}
-              </p>
-            )}
+            {entry.setup && <p className="notice notice-warning" role="alert" id="setup-message">{entry.setup}</p>}
+            {query.data.description && <p className="text-sm text-ink-muted">{query.data.description}</p>}
             <PackInputs workflow={workflow} />
             <CompatibleReferences workflow={workflow} />
+            {!entry.readOnly && <EnvironmentStrip environment={environment} workflowId={workflow.workflow_id} />}
           </div>
           <dl className="m-0 space-y-2 rounded-md border border-border-hairline bg-surface-inset/35 p-3 text-xs">
             <div><dt className="text-ink-muted">Upstream</dt><dd className="mt-0.5 font-medium text-ink">{workflow.upstream}</dd></div>

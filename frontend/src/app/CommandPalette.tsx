@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { isReadOnlyPack } from '../features/packs/PackStatus';
+import { packEntry } from '../features/packs/PackStatus';
 import type { RunRecord, WorkflowListItem } from '../api/generated/models';
 import { ArrowRight, Search } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
@@ -48,10 +48,10 @@ export function CommandPalette({
   };
   const matches = [
     ...destinations,
-    ...workflows.map(pack => ({
-      label: pack.name, hint: `${pack.workflow_id} · ${isReadOnlyPack(pack) ? 'Read only' : pack.ready ? 'Open draft' : 'Check readiness'}`,
-      path: `/workflows/${encodeURIComponent(pack.workflow_id)}${pack.ready ? '/new-run' : ''}`,
-    })),
+    ...workflows.map(pack => {
+      const entry = packEntry(pack);
+      return { label: pack.name, hint: `${pack.workflow_id} · ${entry.status} · ${entry.action}`, path: entry.href };
+    }),
     ...recent.map(run => ({
       label: `${run.workflow_id} · ${run.state}`, hint: run.run_id,
       path: `/runs/${encodeURIComponent(run.run_id)}?view=evidence`,
