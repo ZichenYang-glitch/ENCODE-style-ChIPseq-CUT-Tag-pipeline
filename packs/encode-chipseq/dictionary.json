@@ -1,0 +1,44 @@
+{
+  "version": "1.0.0",
+  "formats": {
+    "frip": {
+      "media_type": "text/tab-separated-values",
+      "encoding": "identity",
+      "entity_level": "sample",
+      "unit": "fraction",
+      "scaling": "none",
+      "reader": "tsv",
+      "visibility": "private",
+      "columns": [
+        {"name": "sample", "type": "string", "unit": "id"},
+        {"name": "total_reads", "type": "integer", "unit": "records"},
+        {"name": "reads_in_peaks", "type": "integer", "unit": "records"},
+        {"name": "frip", "type": "decimal", "unit": "fraction"},
+        {"name": "bam", "type": "string", "unit": "path"},
+        {"name": "peaks", "type": "string", "unit": "path"}
+      ]
+    },
+    "manifest": {
+      "media_type": "text/tab-separated-values",
+      "encoding": "identity",
+      "entity_level": "artifact",
+      "unit": "status",
+      "scaling": "none",
+      "reader": "tsv",
+      "visibility": "private",
+      "columns": [
+        {"name": "sample_id", "type": "string", "unit": "id"},
+        {"name": "experiment_id", "type": "string", "unit": "id"},
+        {"name": "assay", "type": "string", "unit": "label"},
+        {"name": "target", "type": "string", "unit": "label"},
+        {"name": "genome", "type": "string", "unit": "label"},
+        {"name": "output_type", "type": "string", "unit": "label"},
+        {"name": "method", "type": "string", "unit": "label"},
+        {"name": "path", "type": "string", "unit": "path"},
+        {"name": "status", "type": "string", "unit": "status"},
+        {"name": "qc_flag", "type": "string", "unit": "status"}
+      ]
+    }
+  },
+  "metrics": {}
+}

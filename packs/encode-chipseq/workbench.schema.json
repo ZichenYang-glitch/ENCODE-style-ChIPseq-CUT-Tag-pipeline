@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "config": {
+      "additionalProperties": false,
+      "properties": {
+        "binsize": {
+          "default": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "blacklist_mode": {
+          "default": "analysis",
+          "description": "Only analysis moves downstream results under analysis_filtered.",
+          "enum": [
+            "off",
+            "copies",
+            "analysis"
+          ],
+          "type": "string"
+        },
+        "chipseq_idr": {
+          "default": false,
+          "description": "Requires replicate analysis and two independent biological replicates per eligible narrow ChIP-seq group.",
+          "type": "boolean"
+        },
+        "duplicate_analysis": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "exclude",
+            "retain"
+          ],
+          "type": "string"
+        },
+        "extend_reads": {
+          "default": "auto",
+          "pattern": "^(auto|yes|no|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "fragment_cpm": {
+          "default": "auto",
+          "enum": [
+            "off",
+            "auto",
+            "on"
+          ],
+          "type": "string"
+        },
+        "idr": {
+          "additionalProperties": false,
+          "properties": {
+            "rank": {
+              "enum": [
+                "p.value",
+                "signal.value"
+              ],
+              "type": "string"
+            },
+            "seed": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "threshold": {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "mapq": {
+          "default": 30,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "multiqc": {
+          "default": true,
+          "type": "boolean"
+        },
+        "organelle_mode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "exclude",
+            "report",
+            "keep"
+          ],
+          "type": "string"
+        },
+        "replicate_analysis": {
+          "default": true,
+          "type": "boolean"
+        },
+        "tool_parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "macs3": {
+              "additionalProperties": false,
+              "properties": {
+                "broad_cutoff": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
+                },
+                "qvalue": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        },
+        "trim": {
+          "default": true,
+          "type": "boolean"
+        },
+        "use_control": {
+          "default": false,
+          "description": "Use matched FASTQ controls where bound. An unbound group has no control.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "options": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "samples": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "assay": {
+            "enum": [
+              "chipseq",
+              "cuttag"
+            ],
+            "type": "string"
+          },
+          "biological_replicate": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "type": "string"
+          },
+          "control_sample_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "type": "string"
+          },
+          "experiment_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "type": "string"
+          },
+          "fastq_1": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "fastq_2": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "type": "string"
+          },
+          "layout": {
+            "enum": [
+              "SE",
+              "PE"
+            ],
+            "type": "string"
+          },
+          "peak_mode": {
+            "enum": [
+              "narrow",
+              "broad"
+            ],
+            "type": "string"
+          },
+          "reference_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "treatment",
+                  "control"
+                ],
+                "type": "string"
+              },
+              {
+                "const": ""
+              }
+            ],
+            "type": "string"
+          },
+          "sample_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "target": {
+            "pattern": "^\\S(?:[^\\t\\r\\n]*\\S)?$",
+            "type": "string"
+          },
+          "technical_replicate": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sample_id",
+          "fastq_1",
+          "layout",
+          "assay",
+          "target",
+          "peak_mode",
+          "reference_id"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "config",
+    "samples",
+    "options"
+  ],
+  "type": "object"
+}

@@ -1,0 +1,30 @@
+{
+  "binsize": 10,
+  "blacklist_mode": "off",
+  "bowtie2_index": "index/toy",
+  "chipseq_idr": false,
+  "control_mode": "matched",
+  "cuttag": {
+    "peak_caller": "macs3",
+    "seacr": {
+      "enabled": false
+    }
+  },
+  "duplicate_analysis": "auto",
+  "extend_reads": "auto",
+  "fragment_cpm": "on",
+  "mapq": 30,
+  "multiqc": true,
+  "organelle_mode": "auto",
+  "outdir": "results",
+  "reference_mode": "strict",
+  "replicate_analysis": false,
+  "tool_parameters": {
+    "macs3": {
+      "broad_cutoff": 0.08,
+      "qvalue": 0.02
+    }
+  },
+  "trim": true,
+  "use_control": true
+}

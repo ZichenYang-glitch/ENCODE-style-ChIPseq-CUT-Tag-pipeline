@@ -1,0 +1,29 @@
+{
+  "binsize": 10,
+  "blacklist_mode": "analysis",
+  "bowtie2_index": "index/toy",
+  "chipseq_idr": true,
+  "control_mode": "matched",
+  "cuttag": {
+    "peak_caller": "macs3",
+    "seacr": {
+      "enabled": false
+    }
+  },
+  "duplicate_analysis": "retain",
+  "extend_reads": "auto",
+  "fragment_cpm": "auto",
+  "idr": {
+    "rank": "signal.value",
+    "seed": 17,
+    "threshold": 0.01
+  },
+  "mapq": 0,
+  "multiqc": false,
+  "organelle_mode": "auto",
+  "outdir": "results",
+  "reference_mode": "strict",
+  "replicate_analysis": true,
+  "trim": false,
+  "use_control": true
+}

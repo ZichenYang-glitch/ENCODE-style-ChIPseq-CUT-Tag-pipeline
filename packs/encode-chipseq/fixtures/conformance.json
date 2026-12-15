@@ -1,0 +1,224 @@
+[
+  {
+    "case_id": "chip-idr",
+    "expected": "pass",
+    "inputs": {
+      "config": {
+        "use_control": true,
+        "chipseq_idr": true,
+        "mapq": 0,
+        "trim": false,
+        "multiqc": false,
+        "duplicate_analysis": "retain",
+        "idr": {
+          "seed": 17,
+          "rank": "signal.value",
+          "threshold": 0.01
+        }
+      },
+      "options": {},
+      "samples": [
+        {
+          "sample_id": "S",
+          "fastq_1": "reads/S_R1.fq",
+          "fastq_2": "",
+          "layout": "SE",
+          "assay": "chipseq",
+          "target": "TF",
+          "peak_mode": "narrow",
+          "role": "treatment",
+          "experiment_id": "E1",
+          "biological_replicate": 1,
+          "technical_replicate": 1,
+          "reference_id": "toy1",
+          "control_sample_id": "Input"
+        },
+        {
+          "sample_id": "S1",
+          "fastq_1": "reads/S1_R1.fq",
+          "fastq_2": "",
+          "layout": "SE",
+          "assay": "chipseq",
+          "target": "TF",
+          "peak_mode": "narrow",
+          "role": "treatment",
+          "experiment_id": "E1",
+          "biological_replicate": 2,
+          "technical_replicate": 1,
+          "reference_id": "toy1",
+          "control_sample_id": "Input"
+        },
+        {
+          "sample_id": "S2",
+          "fastq_1": "reads/S2_R1.fq",
+          "fastq_2": "",
+          "layout": "SE",
+          "assay": "chipseq",
+          "target": "TF",
+          "peak_mode": "narrow",
+          "role": "treatment",
+          "experiment_id": "E1",
+          "biological_replicate": 1,
+          "technical_replicate": 2,
+          "reference_id": "toy1",
+          "control_sample_id": "Input"
+        },
+        {
+          "sample_id": "Input",
+          "fastq_1": "reads/Input_R1.fq",
+          "fastq_2": "",
+          "layout": "SE",
+          "assay": "chipseq",
+          "target": "Input",
+          "peak_mode": "narrow",
+          "role": "control",
+          "experiment_id": "E1",
+          "biological_replicate": 3,
+          "technical_replicate": 1,
+          "reference_id": "toy1"
+        }
+      ]
+    },
+    "engine_params": {
+      "outdir": "results"
+    },
+    "reference": {
+      "name": "synthetic",
+      "version": "toy1",
+      "assembly": "toy",
+      "contract": "encode-preview-v1",
+      "slots": {
+        "index": {
+          "kind": "prefix",
+          "relative_path": "index/toy"
+        }
+      },
+      "members": [
+        {
+          "slot": "index",
+          "relative_path": "index/toy.1.bt2",
+          "size_bytes": 43,
+          "sha256": "efed2494556654011973ce347e352cdb2908905a577c1fd8fcf5c1f04b294358"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.2.bt2",
+          "size_bytes": 43,
+          "sha256": "18a7affa2142e3e7c4624ca5fa23165609fdea28f129dc8c0f4700452e111d46"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.3.bt2",
+          "size_bytes": 43,
+          "sha256": "921021eb7a581f86806c0cbd80be6cf402766e9ccdccf482014e293391ba43f4"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.4.bt2",
+          "size_bytes": 43,
+          "sha256": "c56b4ac0bbfb020b7a20811b7430a74f0b9160d409692c33dc86a6eee5d5ac75"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.rev.1.bt2",
+          "size_bytes": 47,
+          "sha256": "7c51f5a2ffd5b6a6adc61b29406080e4f8d97e138e0ca4966d19d3f33c5afb16"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.rev.2.bt2",
+          "size_bytes": 47,
+          "sha256": "af2a89c86b3028422c3f99e9132d5d5ff7bcc41bf53ea6ab31012a1c77fb1d54"
+        }
+      ],
+      "closure_sha256": "1f281b012f38c66e261825cd75d289aa05a4c23aaee0319ff733abcac81e7e4b"
+    },
+    "samplesheet_sha256": "52ea0ca0a644d2f232f85fab225b3c33df554ca32aa16415bf445aebde473a17"
+  },
+  {
+    "case_id": "cuttag",
+    "expected": "pass",
+    "inputs": {
+      "config": {
+        "blacklist_mode": "off",
+        "replicate_analysis": false,
+        "fragment_cpm": "on",
+        "use_control": true,
+        "tool_parameters": {
+          "macs3": {
+            "qvalue": 0.02,
+            "broad_cutoff": 0.08
+          }
+        }
+      },
+      "options": {},
+      "samples": [
+        {
+          "sample_id": "2",
+          "fastq_1": "reads/2_R1.fq",
+          "fastq_2": "reads/2_R2.fq",
+          "layout": "PE",
+          "assay": "cuttag",
+          "target": "H3K27me3",
+          "peak_mode": "broad",
+          "reference_id": "toy1"
+        }
+      ]
+    },
+    "engine_params": {
+      "outdir": "results"
+    },
+    "reference": {
+      "name": "synthetic",
+      "version": "toy1",
+      "assembly": "toy",
+      "contract": "encode-preview-v1",
+      "slots": {
+        "index": {
+          "kind": "prefix",
+          "relative_path": "index/toy"
+        }
+      },
+      "members": [
+        {
+          "slot": "index",
+          "relative_path": "index/toy.1.bt2",
+          "size_bytes": 43,
+          "sha256": "efed2494556654011973ce347e352cdb2908905a577c1fd8fcf5c1f04b294358"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.2.bt2",
+          "size_bytes": 43,
+          "sha256": "18a7affa2142e3e7c4624ca5fa23165609fdea28f129dc8c0f4700452e111d46"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.3.bt2",
+          "size_bytes": 43,
+          "sha256": "921021eb7a581f86806c0cbd80be6cf402766e9ccdccf482014e293391ba43f4"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.4.bt2",
+          "size_bytes": 43,
+          "sha256": "c56b4ac0bbfb020b7a20811b7430a74f0b9160d409692c33dc86a6eee5d5ac75"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.rev.1.bt2",
+          "size_bytes": 47,
+          "sha256": "7c51f5a2ffd5b6a6adc61b29406080e4f8d97e138e0ca4966d19d3f33c5afb16"
+        },
+        {
+          "slot": "index",
+          "relative_path": "index/toy.rev.2.bt2",
+          "size_bytes": 47,
+          "sha256": "af2a89c86b3028422c3f99e9132d5d5ff7bcc41bf53ea6ab31012a1c77fb1d54"
+        }
+      ],
+      "closure_sha256": "1f281b012f38c66e261825cd75d289aa05a4c23aaee0319ff733abcac81e7e4b"
+    },
+    "samplesheet_sha256": "86ed40f8be0251c3b25e52c36d12156404d6d5eae0c01bfad8402855f23bbf21"
+  }
+]

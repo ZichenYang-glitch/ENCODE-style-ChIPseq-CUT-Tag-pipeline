@@ -1,0 +1,5 @@
+sample	fastq_1	fastq_2	layout	assay	target	peak_mode	role	control_sample	experiment	condition	biological_replicate	technical_replicate	genome
+S	reads/S_R1.fq		SE	chipseq	TF	narrow	treatment	Input	E1		1	1	toy1
+S1	reads/S1_R1.fq		SE	chipseq	TF	narrow	treatment	Input	E1		2	1	toy1
+S2	reads/S2_R1.fq		SE	chipseq	TF	narrow	treatment	Input	E1		1	2	toy1
+Input	reads/Input_R1.fq		SE	chipseq	Input	narrow	control		E1		3	1	toy1

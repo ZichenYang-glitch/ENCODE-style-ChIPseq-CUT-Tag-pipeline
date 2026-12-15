@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ENCODE-style sample preview before reference expansion",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sample", "fastq_1", "layout", "assay", "target", "peak_mode", "genome"],
+  "$defs": {
+    "identity": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"},
+    "replicate": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "read": {"type": "string", "format": "file-path", "exists": true}
+  },
+  "properties": {
+    "sample": {"$ref": "#/$defs/identity"},
+    "fastq_1": {"$ref": "#/$defs/read"},
+    "fastq_2": {"$ref": "#/$defs/read"},
+    "layout": {"type": "string", "enum": ["SE", "PE"]},
+    "assay": {"type": "string", "enum": ["chipseq", "cuttag"]},
+    "target": {"type": "string", "pattern": "^\\S(?:[^\\t\\r\\n]*\\S)?$"},
+    "peak_mode": {"type": "string", "enum": ["narrow", "broad"]},
+    "genome": {"$ref": "#/$defs/identity"},
+    "role": {"type": "string", "enum": ["treatment", "control"]},
+    "control_sample": {"$ref": "#/$defs/identity"},
+    "experiment": {"$ref": "#/$defs/identity"},
+    "condition": {"$ref": "#/$defs/identity"},
+    "biological_replicate": {"$ref": "#/$defs/replicate"},
+    "technical_replicate": {"$ref": "#/$defs/replicate"}
+  }
+}

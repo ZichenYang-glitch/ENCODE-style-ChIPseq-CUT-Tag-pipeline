@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ENCODE-style analysis settings",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outdir", "bowtie2_index"],
+  "$defs": {
+    "probability": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}
+  },
+  "properties": {
+    "use_control": {"type": "boolean", "description": "Use matched FASTQ controls where bound. An unbound group has no control."},
+    "blacklist_mode": {"type": "string", "enum": ["off", "copies", "analysis"], "description": "Only analysis moves downstream results under analysis_filtered."},
+    "duplicate_analysis": {"type": "string", "enum": ["auto", "exclude", "retain"]},
+    "replicate_analysis": {"type": "boolean"},
+    "chipseq_idr": {"type": "boolean", "description": "Requires replicate analysis and two independent biological replicates per eligible narrow ChIP-seq group."},
+    "trim": {"type": "boolean"},
+    "mapq": {"type": "integer", "minimum": 0},
+    "binsize": {"type": "integer", "minimum": 1},
+    "extend_reads": {"type": "string", "pattern": "^(auto|yes|no|[1-9][0-9]*)$"},
+    "organelle_mode": {"type": "string", "enum": ["auto", "exclude", "report", "keep"]},
+    "fragment_cpm": {"type": "string", "enum": ["off", "auto", "on"]},
+    "multiqc": {"type": "boolean"},
+    "idr": {
+      "type": "object", "hidden": true, "additionalProperties": false,
+      "properties": {
+        "seed": {"type": "integer", "minimum": 1},
+        "threshold": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        "rank": {"type": "string", "enum": ["p.value", "signal.value"]}
+      }
+    },
+    "tool_parameters": {
+      "type": "object", "hidden": true, "additionalProperties": false,
+      "properties": {
+        "macs3": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "qvalue": {"$ref": "#/$defs/probability"},
+            "broad_cutoff": {"$ref": "#/$defs/probability"}
+          }
+        }
+      }
+    },
+    "reference_mode": {"type": "string", "const": "strict"},
+    "control_mode": {"type": "string", "const": "matched"},
+    "cuttag": {"const": {"peak_caller": "macs3", "seacr": {"enabled": false}}},
+    "outdir": {"type": "string", "format": "directory-path"},
+    "bowtie2_index": {"type": "string", "format": "path"}
+  }
+}

@@ -1,0 +1,69 @@
+api_version: helixweave.io/v1
+id: encode-chipseq
+version: "1.0.0-alpha.1"
+name: ENCODE-style ChIP-seq / CUT&Tag (configuration preview)
+qualification_tier: standard
+upstream:
+  name: HelixWeave ENCODE-style
+  release: "0.4.1"
+  revision: 3d51e43196d7b790e71ede1e5349dd6b26ccb1a0
+  license: MIT
+engine:
+  driver: snakemake
+  entrypoint: workflow/Snakefile
+  runtime_profile: encode-preview
+  resume_capability: none
+  samplesheet:
+    format: tsv
+    upstream_schema: upstream/sample.json
+    expose_columns: [sample, fastq_1, fastq_2, layout, assay, target, peak_mode, role, control_sample, experiment, condition, biological_replicate, technical_replicate, genome]
+    path_columns: [fastq_1, fastq_2]
+    column_map:
+      sample_id: sample
+      experiment_id: experiment
+      control_sample_id: control_sample
+      reference_id: genome
+schema:
+  upstream_params: upstream/params.json
+  sections:
+    - id: analysis
+      title: Analysis
+      expose: [use_control, blacklist_mode, duplicate_analysis, replicate_analysis, chipseq_idr]
+      defaults:
+        use_control: false
+        blacklist_mode: analysis
+        duplicate_analysis: auto
+        replicate_analysis: true
+        chipseq_idr: false
+    - id: processing
+      title: Read processing and output
+      expose: [trim, mapq, binsize, extend_reads, organelle_mode, fragment_cpm, multiqc]
+      defaults:
+        trim: true
+        mapq: 30
+        binsize: 10
+        extend_reads: auto
+        organelle_mode: auto
+        fragment_cpm: auto
+        multiqc: true
+    - id: advanced
+      title: IDR and MACS3
+      expose: [idr, tool_parameters]
+  locked_params:
+    reference_mode: strict
+    control_mode: matched
+    cuttag: {peak_caller: macs3, seacr: {enabled: false}}
+reference:
+  contract: encode-preview-v1
+  bind_params: {index: bowtie2_index}
+# Private lookup patterns only. No stdout fallback or public result claims.
+outputs:
+  required_anchors: []
+  artifacts:
+    - {role: frip, glob: "{sample}/01_qc/{sample}.frip.tsv", scope: sample, cardinality: optional, format_profile: frip}
+    - {role: filtered_frip, glob: "analysis_filtered/{sample}/01_qc/{sample}.frip.tsv", scope: sample, cardinality: optional, format_profile: frip}
+    - {role: manifest, glob: multiqc/result_manifest.tsv, scope: run, cardinality: optional, format_profile: manifest}
+    - {role: filtered_manifest, glob: analysis_filtered/multiqc/result_manifest.tsv, scope: run, cardinality: optional, format_profile: manifest}
+qc:
+  dictionary: dictionary.json
+  sources: []
