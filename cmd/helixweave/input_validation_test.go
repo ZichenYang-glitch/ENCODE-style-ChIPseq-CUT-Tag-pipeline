@@ -292,6 +292,77 @@ func TestLanePairingValidation(t *testing.T) {
 	}
 }
 
+func TestReplacePairedDraft(t *testing.T) {
+	dir, _ := parameterPack(t)
+	columns := strings.NewReplacer("[sample, fragments]", "[sample, fastq_1]", "path_columns: []", "path_columns: [fastq_1]")
+	writeFixture(t, dir, "workflow.yaml", columns.Replace(readFixture(t, dir, "workflow.yaml")))
+	writeFixture(t, dir, "upstream/sample.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema",
+		"type":"object","required":["sample","fastq_1"],"additionalProperties":false,
+		"properties":{"sample":{"type":"string"},"fastq_1":{"type":"string","format":"file-path"}}}`)
+	lockInputPack(t, dir)
+	old, next := t.TempDir(), t.TempDir()
+	writeFixture(t, old, "A_R1.fq", "A")
+	writeFixture(t, old, "B_R1.fq", "B")
+	writeFixture(t, next, "C_R1.fq", "C")
+	s := startService(t, t.Context(), buildService(t), dir, 0, func(d *deployment) {
+		d.ScanRoots = map[string]string{"old": old, "next": next}
+	})
+	defer s.stop()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	const path = countAPI + "intake-draft"
+	get := func() record { return s.request("GET", path, nil, true, 200) }
+	scan := func(root string) record {
+		p := s.request("POST", "intake-scans", record{"root_id": root}, true, 200)["pairing_proposal"].(record)
+		return record{"type": "apply_pairing", "pairing_proposal_id": p["proposal_id"], "proposal_digest": p["proposal_digest"]}
+	}
+	settings := record{"enabled": false, "offset": 0}
+	put := editing(get())
+	put["config"], put["sample_rows"], put["commands"] = settings, []record{}, []record{scan("old")}
+	before := s.request("PUT", path, put, true, 200)
+	rows := before["sample_rows"].([]any)
+	if len(rows) != 2 || len(before["intake"].(record)["bindings"].([]any)) != 2 {
+		t.Fatal("missing original bindings")
+	}
+	pair := scan("next")
+	put = editing(before)
+	put["config"], put["sample_rows"], put["commands"] = settings, rows[:1], []record{pair}
+	s.request("PUT", path, put, true, 422) // Cannot reconfirm a leftover row with another scan.
+	put["sample_rows"] = []record{}
+	forged := maps.Clone(pair)
+	forged["proposal_digest"] = strings.Repeat("0", 64)
+	put["commands"] = []record{forged}
+	s.request("PUT", path, put, true, 422)
+	put["commands"] = []record{pair, {"type": "add_rows", "rows": rows[:1]}}
+	s.request("PUT", path, put, true, 422) // Cannot reattach a discarded handle.
+	remove := record{"type": "remove_rows", "row_ids": []any{rows[0].(record)["row_id"], rows[1].(record)["row_id"]}}
+	patch := record{"schema_version": "intake-patch-v1", "proposal_id": "replace", "agent_id": "test",
+		"draft_id": before["draft_id"], "base_revision": before["revision"], "contract_sha256": before["contract_sha256"],
+		"commands": []record{remove, pair}}
+	preview := s.request("PUT", path, patch, false, 200)["preview"].(record)
+	if !pack.EqualJSON(get(), before) {
+		t.Fatal("rejection or preview modified the draft")
+	}
+	after := s.request("PUT", path, patch, true, 200)
+	s.request("PUT", path, patch, true, 409)
+	if after["revision"] != float64(2) || !pack.EqualJSON(get(), after) {
+		t.Fatal("replacement did not commit exactly once")
+	}
+	put = editing(after)
+	put["config"], put["sample_rows"], put["commands"] = settings, []record{}, []record{scan("next")}
+	manual := s.request("PUT", path, put, true, 200)
+	for _, draft := range []record{preview, after, manual} {
+		rows := draft["sample_rows"].([]any)
+		bindings := draft["intake"].(record)["bindings"].([]any)
+		if len(rows) != 1 || len(bindings) != 1 || draft["pairing_confirmation"] == nil || !pack.EqualJSON(draft["config"], settings) {
+			t.Fatal("replacement lost settings or mixed the two scans")
+		}
+		cells, binding := rows[0].(record)["cells"].(record), bindings[0].(record)
+		if cells["sample"] != "C" || cells["fastq_1"] != binding["id"] || binding["root_id"] != "next" {
+			t.Fatal("replacement did not use the new scan")
+		}
+	}
+}
+
 func TestReadPresenceWithoutPattern(t *testing.T) {
 	dir, _ := inputPack(t, false)
 	var schema record

@@ -485,7 +485,11 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 				continue
 			}
 			if cmd["type"] == "apply_pairing" {
-				if d.Pairing == nil && len(d.bindings) > 0 {
+				// A replacement may remove every row and confirm a fresh scan
+				// in the same edit. No handle from the old rows can follow it.
+				if len(d.Rows) == 0 {
+					d.bindings = nil
+				} else if d.Pairing == nil && len(d.bindings) > 0 {
 					return nil, invalid
 				}
 				if !exact(cmd, "type", "pairing_proposal_id", "proposal_digest") {
@@ -497,9 +501,10 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 					return nil, invalid
 				}
 				if d.bindings == nil {
-					d.bindings = map[string]pack.ScanBinding{}
+					d.bindings = bindings
+				} else {
+					maps.Copy(d.bindings, bindings)
 				}
-				maps.Copy(d.bindings, bindings)
 				if deadline.IsZero() || pair.Expires.Before(deadline) {
 					deadline = pair.Expires
 				}

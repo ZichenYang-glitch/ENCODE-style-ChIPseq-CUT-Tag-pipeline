@@ -204,6 +204,8 @@ PairingProposal = {
 
 排序、筛选和虚拟化不改变 `row_id`。更改已确定的行、样本、文库、lane、layout 或读端身份令 `pairing_confirmation` 失效。首次补齐空的元数据保留原配对，任何已确认的读端不得换行或换端。无效身份值保留在编辑单元格，规范投影对应字段留空，不得降为 `pack_fields` 扩展或签发快照。保存使用 500–800 ms debounce、`base_revision + contract_sha256` 条件 PUT；409 冻结自动保存/提交，不得 last-write-wins。“另存副本”明确指**导出本地 JSON/YAML 备份文件**，不创建第二份服务端草稿、不增加 API；随后加载服务端最新稿并人工重放所需编辑，导入时重新校验 file_ref。标签页休眠、断网和 visibility change 后先重查 revision。
 
+手填或提案在同一次保存中移除全部旧行并确认新扫描时，只使用新提案密封的文件绑定。仍有旧行且原配对已失效时，不能用另一批扫描替它们确认。预览不写入，确认失败保留原稿，成功只增加一次修订。
+
 ### 3.5 IntakePatchV1 隔离池
 
 AG-UI `STATE_DELTA`/RFC 6902、自定义事件和 MCP 输出都不能直接改 live form。它们只能在隔离池转换为下列受限提案；v1.0 整包采纳或拒绝，不做部分 op 采纳。
