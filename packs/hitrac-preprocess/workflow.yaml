@@ -1,6 +1,6 @@
 api_version: helixweave.io/v1
 id: hitrac-preprocess
-version: "1.0.0-alpha.1"
+version: "1.0.0-alpha.2"
 name: Hi-TrAC preprocessing
 qualification_tier: standard
 upstream:
@@ -53,8 +53,9 @@ outputs:
       scope: run
       cardinality: one
       format_profile: native-summary
-# Keep the raw, blank-index summary intact. No host QC without PET evidence.
-qc: {dictionary: dictionary.json, sources: []}
+qc:
+  dictionary: dictionary.json
+  sources: [{role: hitrac_summary, reader: tsv, selector: summary}]
 tracks:
   - {source_role: hitrac_bedpe_all, content_format: bedpe, converter_id: bedpe-longrange-v1}
   - {source_role: hitrac_bedpe_no_bg, content_format: bedpe, converter_id: bedpe-longrange-v1}

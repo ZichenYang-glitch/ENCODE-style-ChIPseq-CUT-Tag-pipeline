@@ -55,7 +55,9 @@ func (a *AST) compileDelivery(contract object) error {
 	seen = map[string]bool{}
 	for _, t := range d.Tracks {
 		r, ok := a.Rule(t.Role)
-		if !ok || seen[t.Role] || a.Format(r.Profile).Reader != "bytes" {
+		reader := a.Format(r.Profile).Reader
+		supported := reader == "bytes" || reader == "bedpe" && t.Format == "bedpe"
+		if !ok || seen[t.Role] || !supported {
 			return errors.New("invalid or duplicate track source")
 		}
 		seen[t.Role] = true

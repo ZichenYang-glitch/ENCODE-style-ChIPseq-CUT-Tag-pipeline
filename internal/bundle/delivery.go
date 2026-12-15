@@ -21,7 +21,7 @@ type Handoff struct {
 }
 
 func (d dictionary) delivery() bool {
-	return d.Version == "1.6" || d.nextflowContract() && d.Validation.value != nil && d.Validation.value.Reference.present
+	return d.Version == "1.6" || d.Version == "1.9" || d.nextflowContract() && d.Validation.value != nil && d.Validation.value.Reference.present
 }
 
 type referenceLabel struct {

@@ -183,7 +183,7 @@ func (b Budget) Freeze(ctx context.Context, g string, inputs []bundle.TrackInput
 		t.Generation = g
 		src := input.Source
 		remaining := b.Bytes - 2*src.Size - (8 << 20)
-		if t.Status == "deferred" {
+		if input.Precompute() {
 			raw, err := readOriginal(src, open)
 			if err != nil {
 				return nil, nil, err

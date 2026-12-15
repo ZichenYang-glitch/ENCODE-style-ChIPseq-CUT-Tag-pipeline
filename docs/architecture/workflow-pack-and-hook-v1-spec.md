@@ -99,7 +99,7 @@ hooks: {}
 - 默认 custom 保留单份 stdout 和 1.1 词典。显式声明 `engine.output_mode: files` 的 custom 使用 1.2 词典，按已确认顺序给去重样本分配 `s000001` 起的 token，写入引擎样本列。工作台和 QC 保留原 ID。仅在该模式下允许第 2 节约定的含空格 ID。实验使用确认的 `experiment_id`。控制端按词典展开唯一静态路线的 `one` 成员，样本和实验占位符分别取 token 和实验 ID。每个 Run 最多 4096 件，路径最多 32 段。没有锚点也须核齐成员。动态 glob 和条件路线另行准入。
 - 仅命名输出模式从本次 custom 独占创建的 `cache/launch/<attempt>/results/` 逐件收取，不扫描其他目录。该驱动禁止 resume。运行级 ID 为 role，样本或实验级为 `role.token` 或 `role.experiment_id`，非法或冲突即拒绝。完整 conformance 的 `engine.outputs` 为同序的 `{output,role,artifact_id,golden}` 数组，隔离夹具只导出 16 MiB 内且最多 256 件的小型结果集合。大文件压力测试经真实 runner 入口执行。
 - `reader: bytes` 仅限 `application/octet-stream`、identity、空列。只证明字节完整性，不提供格式或科学资格，禁止用作 QC 表。宿主内置校验器 `helixweave-sha256` v1 随流计算，身份为运行中二进制的 SHA-256。控制面在首次 Hook 前独占记录本 Attempt 的整组证明摘要，重验必须一致。1.2 的 `lock.json` 保存本次排空回执摘要、校验器摘要、冻结计划摘要和逐件脱敏证明。离线核对证明与原件、词典、计划及代身份的一致性。证明不代替外部可信根。
-- 共享 TSV 的 run 角色用 `owner_evidence_role` 指定同格式、同列顺序的逐 owner 独立 TSV 角色。独立表的路径在启动前冻结，每件恰有一行。汇总表的所有度量须共用一个 selector、scope 和字符串 owner 列。每行按 token 或实验 ID 找到唯一 owner，再与其独立表逐列核对。此对照只验证归属，度量仍只从汇总表取值，保留该表唯一的来源 ID。禁止合并多来源度量。真实 PET 等格式的独立校验程序另行登记。
+- 共享 TSV 的 run 角色用 `owner_evidence_role` 指定同格式、同列顺序的逐 owner 独立 TSV 角色。独立表的路径在启动前冻结，每件恰有一行。汇总表的所有度量须共用一个 selector、scope 和字符串 owner 列。每行按 token 或实验 ID 找到唯一 owner，再与其独立表逐列核对。此对照只验证归属，度量仍只从汇总表取值，保留该表唯一的来源 ID。禁止合并多来源度量。
 - `samples.json` 在 1.2 保存有序样本与去重的 owners。按该文件和锁定词典重建 Hook 的 `plan`，交叉核对路径、角色、范围、owner 及 ID。只有声明的 TSV 可进入 Hook 临时只读视图。证明经请求传输，受同一请求上限和合计预算限制。大原件始终只传描述符及证明。
 
 **参数所有权。** 编译器检查 `expose`、`locked_params`、`reference.bind_params` 和 `reference.bind_flags` 的目标互斥、目标键确实存在。表单、CLI、导入、确认运行和 Hook 返回的计划均走同一检查。用户只可提交投影内的有型字段；runner 独占样本表、输出/缓存目录、profile、配置、resume、执行器、插件和容器。全局封锁 `input`、`outdir`、`-profile`、`-c/-C`、`workDir`、`resume`、`custom_config_base`、`publish_dir_mode`、`extra_*_args`、`executor`、`plugins` 及驱动等价拼写（包括前导横杠、大小写和连字符/下划线别名）。保留键连 locked_params 也不可占用。未知嵌套键、重复/别名歧义、用户路径占参考槽、参数串透传均拒绝；返回 `UPSTREAM_PARAMETER_CONFLICT` 和字段路径。填入平台接管值、从受控绑定解析路径后，再按原生方言验证完整引擎输入。调用一律为固定 argv 和数据文件。
@@ -157,6 +157,15 @@ glob 只允许字面段、段内 `*` 和 `{sample}`、`{experiment}`。占位符
 - Hi-TrAC 允许 1–255 个 ASCII 字母、数字、点、连字符、下划线或 U+0020，拒绝纯空格、`.`、`..` 及其他字符。`A B` 和 `A B ` 是不同的 ID。Intake、Hook 响应、QC 和 Bundle 逐字节保留，磁盘路径只用 `s000001` 等安全 token。不得放宽 ArtifactID、实验 ID 或路径准入。[样本契约](../development/hitrac-preprocess-contract.md)
 - 以 `(role, scope, owner, relative_path)` 核对每一件。owner 分别为本 Run、确认的样本或实验 ID。路径相对结果根，按第 4 节消除视图前缀。先展开适用的 `one`、锚点和各路线必需件，再对照候选及抽取结果。依赖执行结果的集合只许由约定的阶段证据或已验证的原生清单细化。缺必需件、错 owner、重复路径或 ID、多个认领者、越界认领均停止发布。`optional/many` 不能豁免已确定的必需件。仅比较件数无法发现等量错配。
 - 单 owner 来源严格核其 scope。共享的 run 级 summary 或 MultiQC 表可支持多个样本，须按 `selector + owner_column` 逐行回查冻结映射、任务或独立来源证据，必要时再核 mate。按词典 `value_column` 读值，校验量纲、分母和数值域。按逻辑行键与预期成员对齐，禁止依赖行序。缺必需行、重复行、陌生或对调 token、跨样本借值均拒绝。各样本保留**同一份**来源 ID。Hi-TrAC 的 16 个物理字段为样本索引和 15 项指标，索引必须与该样本两件 PET 的独立核验值相符。
+
+### 原表计数与逐样本记录核对（结果词典 1.9）
+
+在 1.6 的具名交付与执行锁 4 上，新增以下显式声明。旧版读法和锁不变。Pack 改声明须换版，结果词典与锁一起核准。
+
+- 固定 run 级 TSV 的 `blank_sample_index: true` 仅允许第一物理列的表头为空，且必须为空。该列仍有非空逻辑名、类型 `string`、单位 `id`，所有指标的 `owner_column` 都指向它。其余列仍按原顺序逐字节匹配。列可声明 `header_integer: {prefix, param, suffix}`，物理列名为两段字面量之间插入生效整数的规范十进制文本。仅允许已暴露或锁定的整数，按原计划将所用键存入 `samples.json` 的 `selection.config`。不执行表达式。
+- 每项必填样本计数用 `record_count_role` 指定独立的 `sample` 级固定单件，不能混用 `owner_evidence_role`。按本次计划中的 token、路径、角色和原件摘要核归属，逐样本核对记录数。仅汇总表是 QC 来源。缺测、错配、重复或陌生 token 均拒绝整批。验证器与执行回执、原始表头、记录数和原件摘要一并绑定，离线从同代原件重算。
+- `reader: bedpe` 读取 gzip 原件，逐行校验十列、两个非空半开区间、名称、0–255 整数分数和两个方向，按 `score_min_param` 核对分数下限。每行一条，允许重复，拒绝空文件、损坏流与超过 64 KiB 的行。两端展示锚点不参加计数。已核过的 BEDPE 展示轨道按需准备，避免为展示再次扫描原件。
+- Hi-TrAC 仅声明 `all_pets` 和 `no_bg_pets`。整行换序保持各样本数值，单换标识、借值、表头阈值与计划不符，或用旧副本替换原表均须拒绝。其余 13 列不发布。文件归属和计数一致性不能证明等长文件的上游内容来源，逐 PET 溯源与真实运行另验。
 
 ## 3. BundleHandoff v1 与 IntakeDraft
 

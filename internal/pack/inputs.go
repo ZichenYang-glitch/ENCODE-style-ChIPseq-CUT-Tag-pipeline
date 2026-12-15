@@ -157,6 +157,12 @@ func (a *AST) PlanDocument(inputs any, references []byte, members any) ([]byte, 
 	}
 	config := object{}
 	values := a.effective(inputs)
+	for key := range a.resultIntegers {
+		if values[key] == nil {
+			return nil, errors.New("missing result parameter")
+		}
+		config[key] = values[key]
+	}
 	for _, rule := range a.decl.Outputs.Artifacts {
 		for _, key := range rule.thresholds() {
 			if values[key] == nil {

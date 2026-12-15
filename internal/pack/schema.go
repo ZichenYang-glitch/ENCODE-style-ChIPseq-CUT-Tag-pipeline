@@ -476,6 +476,12 @@ func (a *AST) compileInputs(r *resources) error {
 			return e
 		}
 	}
+	for key := range a.resultIntegers {
+		_, locked := d.Schema.Locked[key]
+		if !locked && cfg[key] == nil || asObject(f.props[key])["type"] != "integer" {
+			return fmt.Errorf("invalid result parameter %s", key)
+		}
+	}
 	for _, rule := range d.Outputs.Artifacts {
 		for _, key := range rule.thresholds() {
 			_, locked := d.Schema.Locked[key]

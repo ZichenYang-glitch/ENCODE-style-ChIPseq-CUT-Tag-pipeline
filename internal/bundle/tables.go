@@ -3,6 +3,7 @@ package bundle
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -40,7 +41,7 @@ type filter struct {
 }
 
 func (d dictionary) tables() bool {
-	return d.Version == "1.5" || d.Version == "1.6" || d.nextflowContract() && d.Validation.present
+	return d.Version == "1.5" || d.Version == "1.6" || d.Version == "1.9" || d.nextflowContract() && d.Validation.present
 }
 func (d dictionary) nextflowContract() bool { return d.Version == "1.7" || d.Version == "1.8" }
 func (d dictionary) traced() bool {
@@ -68,11 +69,22 @@ func (d dictionary) validTables() bool {
 	if v != nil && v.QCHook.present && !sha256Hex.MatchString(v.QCHook.value) {
 		return false
 	}
+	if !d.validRecordCounts() {
+		return false
+	}
 	for _, f := range d.Formats {
+		if (f.Reader == "bedpe") != f.ScoreMin.present || f.ScoreMin.present && (d.Version != "1.9" || !configName.MatchString(f.ScoreMin.value)) ||
+			f.BlankIndex.present && (d.Version != "1.9" || f.Reader != "tsv" || !f.BlankIndex.value || !f.validProfile()) {
+			return false
+		}
 		if !d.tables() && slices.Contains([]string{"multiqc", "salmon_quant", "matrix", "tx2gene"}, f.Reader) {
 			return false
 		}
-		for _, c := range f.Columns {
+		for i, c := range f.Columns {
+			if h := c.Header.value; c.Header.present && (i == 0 || !f.BlankIndex.value || h == nil || !configName.MatchString(h.Param) ||
+				h.Prefix == nil || h.Suffix == nil || strings.ContainsAny(*h.Prefix+*h.Suffix, "\x00\r\n\t")) {
+				return false
+			}
 			if (c.Quantity.present || c.Numerator.present || c.Denominator.present) && (!d.tables() || f.Reader != "multiqc") {
 				return false
 			}
@@ -96,7 +108,7 @@ func (d dictionary) validTables() bool {
 		if f.Reader == "bytes" && (f.Unit != "bytes" || f.Scaling != "none") {
 			return false
 		}
-		if f.Reader == "bytes" || f.Reader == "tsv" {
+		if f.Reader == "bytes" || f.Reader == "tsv" || f.Reader == "bedpe" {
 			continue
 		}
 		table = true
@@ -192,6 +204,8 @@ func (f format) validProfile() bool {
 		}
 	}
 	switch f.Reader {
+	case "tsv":
+		return f.BlankIndex.value && f.Entity == "sample" && f.Scaling == "none" && f.Unit == "row"
 	case "matrix":
 		if f.Entity == "gene" && first.Name != "gene_id" ||
 			f.Entity == "transcript" && !slices.Contains([]string{"transcript_id", "tx_id", "tx"}, first.Name) {
@@ -235,7 +249,7 @@ func (f format) validProfile() bool {
 type tableResult struct {
 	Reader  string        `json:"reader"`
 	Profile string        `json:"format_profile"`
-	Header  string        `json:"header_sha256"`
+	Header  string        `json:"header_sha256,omitempty"`
 	Rows    int           `json:"rows"`
 	Metrics []Measurement `json:"metrics,omitempty"`
 }
@@ -260,6 +274,9 @@ func Analyze(root *safefs.Root, raw []byte, artifacts []Artifact, plan OutputPla
 
 func (d dictionary) inspect(root *safefs.Root, dir string, artifacts []Artifact, p OutputPlan, pruned map[string]bool) (Analysis, error) {
 	a := Analysis{contract: d.digest}
+	if d.tables() {
+		a.checks = map[string]tableResult{}
+	}
 	metrics, err := d.measure(root, dir, artifacts, p, pruned, &a)
 	a.Metrics = metrics
 	if err != nil {
@@ -313,8 +330,20 @@ func (f format) scan(root *safefs.Root, dir string, a Artifact, visit func([]str
 	defer func() { _ = file.Close() }()
 	h := sha256.New()
 	src := &io.LimitedReader{R: file, N: a.Size + 1}
-	reader := bufio.NewScanner(io.TeeReader(src, h))
-	reader.Buffer(make([]byte, 4096), 1<<20)
+	input := io.TeeReader(src, h)
+	width, limit, lineLimit := 0, 4097, 1<<20
+	if f.Reader == "bedpe" {
+		// Headerless BEDPE. Digest the original gzip stream and count
+		// validated records through EOF, including the gzip trailer.
+		gz, err := gzip.NewReader(input)
+		if err != nil {
+			return result, errEvidence
+		}
+		defer func() { _ = gz.Close() }()
+		input, width, limit, lineLimit = gz, 10, 11, 64<<10
+	}
+	reader := bufio.NewScanner(input)
+	reader.Buffer(make([]byte, 4096), lineLimit)
 	reader.Split(func(data []byte, eof bool) (int, []byte, error) {
 		if i := bytes.IndexByte(data, '\n'); i >= 0 {
 			return i + 1, data[:i], nil
@@ -324,7 +353,6 @@ func (f format) scan(root *safefs.Root, dir string, a Artifact, visit func([]str
 		}
 		return 0, nil, nil
 	})
-	width, limit := 0, 4097
 	for reader.Scan() {
 		line := reader.Text()
 		if !utf8.ValidString(line) || strings.ContainsAny(line, "\r\x00") {

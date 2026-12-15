@@ -202,6 +202,9 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 			return ErrInventory
 		}
 		routeID := "default"
+		if d.Version == "1.9" && !d.Formats[r.Profile].bindIntegers(p.selection.Config, keys) {
+			return ErrInventory
+		}
 		if r.When.present || r.Cardinality != "one" || strings.Contains(glob, "*") {
 			if p.selection == nil || r.When.present && len(r.When.value) == 0 {
 				return ErrInventory

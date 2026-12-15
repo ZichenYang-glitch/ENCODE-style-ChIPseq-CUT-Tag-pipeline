@@ -341,7 +341,7 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 	if (d.Version == "1.7") != (string(lock.Version) == "5") {
 		return false
 	}
-	if d.delivery() != (lock.Delivery != nil) || (d.Version == "1.6") != (string(lock.Version) == "4") {
+	if d.delivery() != (lock.Delivery != nil) || (d.Version == "1.6" || d.Version == "1.9") != (string(lock.Version) == "4") {
 		return false
 	}
 	if d.tables() != (lock.Validator != nil) || !d.tables() && string(lock.Version) == "3" {

@@ -66,7 +66,7 @@ func (a *AST) CheckEvidence(verb string, sources []EvidenceSource, o map[string]
 		exp, _ := r["experiment_id"].(string)
 		role, _ := a.Rule(s.Role)
 		if (m.Scope == "sample") != (sample != "") || (m.Scope == "experiment") != (exp != "") ||
-			role.Witness == "" && (sample != s.Sample || exp != s.Experiment) {
+			role.Witness == "" && m.Records == "" && (sample != s.Sample || exp != s.Experiment) {
 			return errors.New("metric scope conflict")
 		}
 		key := [3]string{r["name"].(string), sample, exp}

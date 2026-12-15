@@ -168,7 +168,7 @@ var controlVerifier = bundle.Verifier{Replay: track.Replay, Check: func(v bundle
 	if err := json.Unmarshal(v.Documents["result-contract.json"], &d); err != nil {
 		return err
 	}
-	if d.Version == "1.6" || d.Version == "1.7" || d.Version == "1.8" {
+	if d.Version == "1.6" || d.Version == "1.7" || d.Version == "1.8" || d.Version == "1.9" {
 		return checkHandoff(v)
 	}
 	return nil

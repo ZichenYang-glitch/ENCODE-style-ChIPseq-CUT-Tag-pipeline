@@ -1,26 +1,59 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "formats": {
     "pet-gzip": {
       "media_type": "application/octet-stream",
-      "encoding": "identity",
+      "encoding": "gzip",
       "entity_level": "pet",
-      "unit": "bytes",
+      "unit": "record",
       "scaling": "none",
-      "reader": "bytes",
+      "reader": "bedpe",
+      "score_min_param": "mapq",
       "columns": [],
       "visibility": "public"
     },
     "native-summary": {
-      "media_type": "application/octet-stream",
+      "media_type": "text/tab-separated-values",
       "encoding": "identity",
       "entity_level": "sample",
-      "unit": "bytes",
+      "unit": "row",
       "scaling": "none",
-      "reader": "bytes",
-      "columns": [],
+      "reader": "tsv",
+      "blank_sample_index": true,
+      "columns": [
+        {"name":"sample","type":"string","unit":"id"},
+        {"name":"total raw sequences","type":"integer","unit":"count"},
+        {"name":"after linker removing sequences","type":"integer","unit":"count"},
+        {"name":"mapping ratio","type":"decimal","unit":"fraction"},
+        {"name":"total mapped PETs","type":"integer","unit":"count",
+         "header_integer":{"prefix":"total mapped PETs (mapq>=","param":"mapq","suffix":")"}},
+        {"name":"total mapped PETs redundancy","type":"decimal","unit":"fraction"},
+        {"name":"total mapped PETs intra-chromosomal ratio","type":"decimal","unit":"fraction"},
+        {"name":"total mapped PETs close ratio (distance<=1kb)","type":"decimal","unit":"fraction"},
+        {"name":"total mapped PETs middle ratio (1kb<distance<=10kb)","type":"decimal","unit":"fraction"},
+        {"name":"total mapped PETs distal ratio (10kb<distance)","type":"decimal","unit":"fraction"},
+        {"name":"unique noBg PETs","type":"integer","unit":"count"},
+        {"name":"Yield","type":"decimal","unit":"ratio"},
+        {"name":"unique noBg mapped PETs intra-chromosomal ratio","type":"decimal","unit":"fraction"},
+        {"name":"unique noBg mapped PETs close ratio (distance<=1kb)","type":"decimal","unit":"fraction"},
+        {"name":"unique noBg mapped PETs middle ratio (1kb<distance<=10kb)","type":"decimal","unit":"fraction"},
+        {"name":"unique noBg mapped PETs distal ratio (10kb<distance)","type":"decimal","unit":"fraction"}
+      ],
       "visibility": "public"
     }
   },
-  "metrics": {}
+  "metrics": {
+    "all_pets": {
+      "source_role": "hitrac_summary", "selector": "summary", "scope": "sample",
+      "owner_column": "sample", "value_column": "total mapped PETs",
+      "record_count_role": "hitrac_bedpe_all",
+      "quantity": "all_pets", "unit": "count", "denominator": null, "missing_policy": "required"
+    },
+    "no_bg_pets": {
+      "source_role": "hitrac_summary", "selector": "summary", "scope": "sample",
+      "owner_column": "sample", "value_column": "unique noBg PETs",
+      "record_count_role": "hitrac_bedpe_no_bg",
+      "quantity": "no_bg_pets", "unit": "count", "denominator": null, "missing_policy": "required"
+    }
+  }
 }

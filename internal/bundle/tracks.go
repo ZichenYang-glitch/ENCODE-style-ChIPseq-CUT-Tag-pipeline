@@ -49,7 +49,9 @@ func (d dictionary) validTracks() bool {
 	claimed := map[string]bool{}
 	for _, t := range d.trackRules {
 		r := d.Roles[t.Role]
-		if d.Formats[r.Profile].Reader != "bytes" || claimed[t.Role] || t.Index.present != (t.Format == "bam") {
+		reader := d.Formats[r.Profile].Reader
+		supported := reader == "bytes" || reader == "bedpe" && t.Format == "bedpe"
+		if !supported || claimed[t.Role] || t.Index.present != (t.Format == "bam") {
 			return false
 		}
 		claimed[t.Role] = true
@@ -95,6 +97,12 @@ func (d dictionary) validTracks() bool {
 type TrackInput struct {
 	Track
 	Source PruneTarget
+}
+
+// The plan is computed from the contract, never from a manifest claim.
+// Counted originals have already passed strict source checks during QC.
+func (in TrackInput) Precompute() bool {
+	return in.Status == "deferred" && in.Reason != "ON_DEMAND"
 }
 
 func (a *Analysis) planTracks(d dictionary, artifacts []Artifact, files map[source][]Artifact) error {
@@ -143,6 +151,9 @@ func (a *Analysis) planTracks(d dictionary, artifacts []Artifact, files map[sour
 			}
 		} else {
 			t.Status, t.Reason = "deferred", "PRECOMPUTE_BUDGET"
+			if d.Formats[src.Profile].Reader == "bedpe" {
+				t.Reason = "ON_DEMAND"
+			}
 			if src.Size > 32<<20 {
 				t.Status, t.Reason = "source_too_large", "SOURCE_TOO_LARGE"
 			}
@@ -200,7 +211,7 @@ func sourceChecks(contract, catalogJSON []byte, claims map[string]string) (map[s
 	}
 	checks := map[string]*Track{}
 	for i, input := range a.Tracks {
-		if input.Status == "deferred" {
+		if input.Precompute() {
 			checks[input.ID] = &a.Tracks[i].Track
 		}
 	}
@@ -215,7 +226,7 @@ func (v Verifier) tracks(root *safefs.Root, dir, g string, m Manifest, inputs []
 	for i, input := range inputs {
 		t, want := tracks[i], input.Track
 		want.Generation = g
-		if want.Status == "deferred" {
+		if input.Precompute() {
 			// A derived display always requires its source for replay.
 			if v.Replay == nil || omitted[t.ID] {
 				return false

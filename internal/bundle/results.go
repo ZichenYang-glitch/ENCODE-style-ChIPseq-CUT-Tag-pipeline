@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -111,23 +113,26 @@ func (d dictionary) legacyRecords(docs map[string][]byte) bool {
 }
 
 type column struct {
-	Quantity    planField[string] `json:"quantity,omitempty"`
-	Numerator   planField[string] `json:"numerator,omitempty"`
-	Denominator planField[string] `json:"denominator,omitempty"`
-	Name        string            `json:"name"`
-	Type        string            `json:"type"`
-	Unit        string            `json:"unit"`
+	Header      planField[*integerHeader] `json:"header_integer,omitempty"`
+	Quantity    planField[string]         `json:"quantity,omitempty"`
+	Numerator   planField[string]         `json:"numerator,omitempty"`
+	Denominator planField[string]         `json:"denominator,omitempty"`
+	Name        string                    `json:"name"`
+	Type        string                    `json:"type"`
+	Unit        string                    `json:"unit"`
 }
 
 type format struct {
-	Media      string   `json:"media_type"`
-	Entity     string   `json:"entity_level"`
-	Encoding   string   `json:"encoding"`
-	Unit       string   `json:"unit"`
-	Scaling    string   `json:"scaling"`
-	Reader     string   `json:"reader"`
-	Visibility string   `json:"visibility"`
-	Columns    []column `json:"columns"`
+	BlankIndex planField[bool]   `json:"blank_sample_index,omitempty"`
+	ScoreMin   planField[string] `json:"score_min_param,omitempty"`
+	Media      string            `json:"media_type"`
+	Entity     string            `json:"entity_level"`
+	Encoding   string            `json:"encoding"`
+	Unit       string            `json:"unit"`
+	Scaling    string            `json:"scaling"`
+	Reader     string            `json:"reader"`
+	Visibility string            `json:"visibility"`
+	Columns    []column          `json:"columns"`
 }
 
 // A 1.2 field is forbidden in older documents even when explicitly null
@@ -173,15 +178,16 @@ type dictionary struct {
 	} `json:"roles"`
 	Formats map[string]format `json:"formats"`
 	Metrics map[string]struct {
-		Role        string  `json:"source_role"`
-		Owner       *string `json:"owner_column"`
-		Column      string  `json:"value_column"`
-		Policy      string  `json:"missing_policy"`
-		Quantity    string  `json:"quantity"`
-		Unit        string  `json:"unit"`
-		Scope       string  `json:"scope"`
-		Selector    string  `json:"selector"`
-		Denominator *string `json:"denominator"`
+		Records     planField[string] `json:"record_count_role,omitempty"`
+		Role        string            `json:"source_role"`
+		Owner       *string           `json:"owner_column"`
+		Column      string            `json:"value_column"`
+		Policy      string            `json:"missing_policy"`
+		Quantity    string            `json:"quantity"`
+		Unit        string            `json:"unit"`
+		Scope       string            `json:"scope"`
+		Selector    string            `json:"selector"`
+		Denominator *string           `json:"denominator"`
 	} `json:"metrics"`
 	Tracks   json.RawMessage `json:"tracks"`
 	Handoffs json.RawMessage `json:"handoffs"`
@@ -252,18 +258,18 @@ func inUnitInterval(value string) bool {
 }
 
 // The TSV dialect has no quoting, hidden CR trimming or implicit blank lines.
-func (f format) row(header, line string) (map[string]string, error) {
+func (f format) row(line string) (map[string]string, error) {
 	if !utf8.ValidString(line) || strings.ContainsAny(line, "\n\r\x00") || len(f.Columns) == 0 {
 		return nil, errEvidence
 	}
-	names, values := strings.SplitN(header, "\t", len(f.Columns)+1), strings.SplitN(line, "\t", len(f.Columns)+1)
-	if len(names) != len(f.Columns) || len(values) != len(names) {
+	values := strings.SplitN(line, "\t", len(f.Columns)+1)
+	if len(values) != len(f.Columns) {
 		return nil, errEvidence
 	}
 	row := map[string]string{}
 	for i, col := range f.Columns {
 		v := values[i]
-		if _, dup := row[col.Name]; dup || names[i] != col.Name || col.Name == "" || !slices.Contains([]string{"string", "integer", "decimal"}, col.Type) {
+		if _, dup := row[col.Name]; dup || col.Name == "" || !slices.Contains([]string{"string", "integer", "decimal"}, col.Type) {
 			return nil, errEvidence
 		}
 		if v != "" && col.Type != "string" && (!decimal.MatchString(v) || v == "-0" || col.Type == "integer" && strings.Contains(v, ".")) {
@@ -294,7 +300,7 @@ type observation struct {
 
 // Consume each table once, keeping only rows indexed by a confirmed owner.
 // ReadString has a hard aggregate bound even for an unterminated last line.
-func (f format) table(root *safefs.Root, name string, a Artifact, b binding, tokens map[string]string, rows map[source]observation) error {
+func (f format) table(root *safefs.Root, name string, a Artifact, b binding, plan OutputPlan, rows map[source]observation, analysis *Analysis) error {
 	if a.Size < 0 || a.Size > 16<<20 {
 		return errEvidence
 	}
@@ -310,6 +316,22 @@ func (f format) table(root *safefs.Root, name string, a Artifact, b binding, tok
 	if err != nil || !utf8.ValidString(header) || strings.ContainsAny(header, "\r\x00") {
 		return errEvidence
 	}
+	names := strings.SplitN(strings.TrimSuffix(header, "\n"), "\t", len(f.Columns)+1)
+	if len(names) != len(f.Columns) {
+		return errEvidence
+	}
+	for i, c := range f.Columns {
+		want := c.Name
+		if i == 0 && f.BlankIndex.value {
+			want = ""
+		} else if h := c.Header.value; h != nil {
+			want = *h.Prefix + string(plan.selection.Config[h.Param]) + *h.Suffix
+		}
+		if names[i] != want || f.BlankIndex.value && slices.Contains(names[:i], want) {
+			return errEvidence
+		}
+	}
+	tokens := plan.byScope[b.scope]
 	count := 0
 	for {
 		line, err := reader.ReadString('\n')
@@ -320,7 +342,7 @@ func (f format) table(root *safefs.Root, name string, a Artifact, b binding, tok
 			break
 		}
 		line = strings.TrimSuffix(line, "\n")
-		row, e := f.row(strings.TrimSuffix(header, "\n"), line)
+		row, e := f.row(line)
 		if e != nil {
 			return e
 		}
@@ -354,11 +376,14 @@ func (f format) table(root *safefs.Root, name string, a Artifact, b binding, tok
 	if count != want || count == 0 || src.N != 1 || hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
 		return errEvidence
 	}
+	if f.BlankIndex.value {
+		analysis.checks[a.ID] = tableResult{Reader: f.Reader, Profile: a.Profile, Header: traceDigest(names), Rows: count}
+	}
 	return nil
 }
 
-func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, pruned map[string]bool, checks *Analysis) ([]Measurement, error) {
-	if d.Version != "1.1" && !d.named() || d.Metrics == nil || len(artifacts) == 0 || !d.delivery() && (!emptyList(d.Tracks) || !emptyList(d.Handoffs)) {
+func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, pruned map[string]bool, analysis *Analysis) ([]Measurement, error) {
+	if d.Version != "1.1" && !d.named() || d.Metrics == nil || len(artifacts) == 0 || d.Version == "1.9" && plan.selection == nil || !d.delivery() && (!emptyList(d.Tracks) || !emptyList(d.Handoffs)) {
 		return nil, errEvidence
 	}
 	var selected []Member
@@ -389,7 +414,8 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 			return nil, errEvidence
 		}
 		f := d.Formats[r.Profile]
-		if m.Scope != r.Scope && (r.Witness.value == "" || d.Roles[r.Witness.value].Scope != m.Scope) || (m.Owner == nil) != (m.Scope == "run") {
+		witness := cmp.Or(m.Records.value, r.Witness.value)
+		if m.Scope != r.Scope && (witness == "" || d.Roles[witness].Scope != m.Scope) || (m.Owner == nil) != (m.Scope == "run") {
 			return nil, errEvidence
 		}
 		if m.Owner != nil {
@@ -423,7 +449,7 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		} else if a.Scope.Kind != r.Scope || !slices.Contains(owners[r.Scope], k.owner) {
 			return nil, ErrInventory
 		}
-		if a.Profile != r.Profile || f.Visibility != "public" || f.Encoding != "identity" ||
+		if a.Profile != r.Profile || f.Visibility != "public" || f.Encoding != "identity" && f.Reader != "bedpe" ||
 			a.Encoding != f.Encoding || a.Media != f.Media || a.Entity != f.Entity || a.Unit != f.Unit || a.Scaling != f.Scaling {
 			return nil, ErrInventory
 		}
@@ -451,12 +477,12 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 		if many {
 			destination = map[source]observation{}
 		}
-		if err := f.table(root, name, a, b, plan.byScope[b.scope], destination); err != nil {
+		if err := f.table(root, name, a, b, plan, destination, analysis); err != nil {
 			return nil, err
 		}
 	}
 	if d.tables() {
-		if err := checks.readTables(d, root, dir, artifacts, plan, rows, bindings); err != nil {
+		if err := analysis.readTables(d, root, dir, artifacts, plan, rows, bindings); err != nil {
 			return nil, err
 		}
 	}
@@ -524,6 +550,12 @@ func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact,
 					}
 				}
 			} else {
+				if m.Records.present {
+					evidence := ids[source{m.Records.value, id}]
+					if result, ok := analysis.checks[evidence]; !ok || v != strconv.Itoa(result.Rows) {
+						return nil, errEvidence
+					}
+				}
 				if m.Unit == "count" && strings.ContainsAny(v, ".-") ||
 					m.Unit == "fraction" && !inUnitInterval(v) {
 					return nil, errEvidence

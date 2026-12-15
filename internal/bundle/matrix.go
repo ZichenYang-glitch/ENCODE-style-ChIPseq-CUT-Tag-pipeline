@@ -324,12 +324,16 @@ func (t *tables) reconcile(role string, rule *matrixRule, trim, mapping map[stri
 
 func (a *Analysis) readTables(d dictionary, root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, rows map[source]observation, bindings map[string]binding) error {
 	a.Membership = []Membership{}
-	a.checks = map[string]tableResult{}
 	a.details = map[string]json.RawMessage{}
 	t := tables{root, dir, plan, d, rows, map[source]Artifact{}, map[source]quantification{}, a}
 	for _, item := range artifacts {
 		t.files[source{item.Role, item.Scope.ID}] = item
-		if d.Formats[item.Profile].Reader == "tx2gene" {
+		switch d.Formats[item.Profile].Reader {
+		case "bedpe":
+			if err := t.countBEDPE(item); err != nil {
+				return err
+			}
+		case "tx2gene":
 			if err := t.readQuant(item, artifacts); err != nil {
 				return err
 			}

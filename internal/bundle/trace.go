@@ -9,7 +9,7 @@ import (
 	"slices"
 )
 
-// TraceLock is the complete 1.4–1.8 execution document. Keep older lock readers
+// TraceLock is the complete 1.4–1.9 execution document. Keep older lock readers
 // independent and reject private or unrecognized fields in this one.
 type TraceLock struct {
 	Delivery   json.RawMessage `json:"delivery_sha256,omitempty"`

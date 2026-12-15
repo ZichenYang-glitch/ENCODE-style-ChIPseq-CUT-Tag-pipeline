@@ -2,6 +2,7 @@ package pack
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,6 +108,7 @@ type AST struct {
 	scripts                              map[string][]byte
 	native, row, workbench               *js.Schema
 	defaults                             object
+	resultIntegers                       map[string]bool
 	columns                              []string // Canonical keys parallel to the native sheet header.
 	optional                             []string // String cells whose empty editing value means absent.
 	cells                                object
@@ -364,10 +366,16 @@ type Format struct {
 	Media                                       string `json:"media_type"`
 	Encoding, Unit, Scaling, Reader, Visibility string
 	Entity                                      string `json:"entity_level"`
-	Columns                                     []struct{ Name, Type, Unit, Quantity, Numerator, Denominator string }
+	BlankIndex                                  bool   `json:"blank_sample_index"`
+	ScoreMin                                    string `json:"score_min_param"`
+	Columns                                     []struct {
+		Name, Type, Unit, Quantity, Numerator, Denominator string
+		Header                                             *struct{ Prefix, Param, Suffix string } `json:"header_integer"`
+	}
 }
 type Metric struct {
 	Role                  string `json:"source_role"`
+	Records               string `json:"record_count_role"`
 	Selector              string
 	Owner                 *string `json:"owner_column"`
 	Value                 string  `json:"value_column"`
@@ -402,10 +410,18 @@ func (a *AST) compileDictionary(r *resources) error {
 		return errors.New("invalid named output driver or resume capability")
 	}
 	a.selection = traced || a.FileOutputs() && d.Reference != nil
+	a.resultIntegers = map[string]bool{}
 	for _, f := range a.dictionary.Formats {
+		if f.BlankIndex && f.Reader != "tsv" || (f.Reader == "bedpe") != (f.ScoreMin != "") {
+			return errors.New("invalid indexed table or record format")
+		}
 		if f.Reader == "bytes" {
 			if !a.FileOutputs() || f.Media != "application/octet-stream" || f.Encoding != "identity" || len(f.Columns) != 0 {
 				return errors.New("invalid opaque format")
+			}
+		} else if f.Reader == "bedpe" {
+			if !a.FileOutputs() || f.Media != "application/octet-stream" || f.Encoding != "gzip" || len(f.Columns) != 0 {
+				return errors.New("invalid BEDPE format")
 			}
 		} else if len(f.Columns) == 0 {
 			return errors.New("missing table columns")
@@ -451,7 +467,12 @@ func (a *AST) compileDictionary(r *resources) error {
 		if (f.Reader == "matrix") != (rule.Matrix != nil) || (f.Reader == "salmon_quant") != (rule.Mapping != "") {
 			return errors.New("format needs matching matrix or mapping declaration")
 		}
-		if f.Reader != "tsv" && f.Reader != "bytes" {
+		if f.Reader == "bedpe" {
+			if !rule.fixed() || rule.Scope != "sample" {
+				return errors.New("record evidence needs one fixed file per sample")
+			}
+			a.resultIntegers[f.ScoreMin] = true
+		} else if f.Reader != "tsv" && f.Reader != "bytes" {
 			if !a.FileOutputs() || f.Encoding != "identity" || f.Media != "text/tab-separated-values" || rule.Cardinality == "many" || strings.Contains(rule.Glob, "*") {
 				return errors.New("invalid structured table")
 			}
@@ -459,7 +480,13 @@ func (a *AST) compileDictionary(r *resources) error {
 			a.multiQC = a.multiQC || f.Reader == "multiqc"
 		}
 		seen := map[string]bool{}
-		for _, c := range f.Columns {
+		for i, c := range f.Columns {
+			if c.Header != nil {
+				if !f.BlankIndex || i == 0 {
+					return errors.New("integer header requires an indexed sample table")
+				}
+				a.resultIntegers[c.Header.Param] = true
+			}
 			if seen[c.Name] || strings.ContainsAny(c.Name, "\t\r\n\x00") || f.Reader != "multiqc" && (c.Quantity != "" || c.Numerator != "" || c.Denominator != "") {
 				return errors.New("invalid or duplicate column")
 			}
@@ -483,10 +510,17 @@ func (a *AST) compileDictionary(r *resources) error {
 		if !sources[[2]string{m.Role, m.Selector}] || f.Visibility != "public" || a.FileOutputs() && !rule.fixed() {
 			return fmt.Errorf("unknown public metric source for %s", m.Value)
 		}
-		if rule.Witness != "" {
-			w, _ := a.Rule(rule.Witness)
-			if m.Scope != w.Scope || m.Owner == nil {
+		if f.BlankIndex != (m.Records != "") {
+			return errors.New("indexed counts require record evidence")
+		}
+		if witness := cmp.Or(m.Records, rule.Witness); witness != "" {
+			w, ok := a.Rule(witness)
+			if !ok || m.Scope != w.Scope || m.Owner == nil {
 				return errors.New("invalid shared owner")
+			}
+			if m.Records != "" && (a.Format(w.Profile).Reader != "bedpe" || rule.Witness != "" || rule.Scope != "run" ||
+				m.Unit != "count" || m.Missing != "required" || *m.Owner != f.Columns[0].Name) {
+				return errors.New("invalid sample count evidence")
 			}
 			binding := [3]string{m.Scope, *m.Owner, m.Selector}
 			if prev, ok := shared[m.Role]; ok && prev != binding {
@@ -614,6 +648,12 @@ func (a *AST) compileDictionary(r *resources) error {
 			return errors.New("output process outside process inventory")
 		}
 		contract["schema_version"], contract["processes"] = "1.8", processes
+	}
+	if len(a.resultIntegers) != 0 {
+		if contract["schema_version"] != "1.6" {
+			return errors.New("record counts require a delivery contract")
+		}
+		contract["schema_version"] = "1.9"
 	}
 	a.resultContract, e = canonical(contract)
 	return e

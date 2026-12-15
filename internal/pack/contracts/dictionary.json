@@ -56,6 +56,7 @@
           "reader": {
             "enum": [
               "bytes",
+              "bedpe",
               "tsv",
               "multiqc",
               "tx2gene",
@@ -63,6 +64,8 @@
               "matrix"
             ]
           },
+          "blank_sample_index": {"const":true},
+          "score_min_param": {"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
           "columns": {
             "type": "array",
             "items": {
@@ -76,6 +79,16 @@
                 "quantity": {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"},
                 "numerator": {"type":"string","minLength":1},
                 "denominator": {"type":"string","minLength":1},
+                "header_integer": {
+                  "type":"object",
+                  "required":["prefix","param","suffix"],
+                  "properties":{
+                    "prefix":{"type":"string","pattern":"^[^\t\n\r\u0000]*$"},
+                    "param":{"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
+                    "suffix":{"type":"string","pattern":"^[^\t\n\r\u0000]*$"}
+                  },
+                  "additionalProperties":false
+                },
                 "name": {
                   "type": "string",
                   "minLength": 1
@@ -126,6 +139,7 @@
           "missing_policy"
         ],
         "properties": {
+          "record_count_role": {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"},
           "source_role": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
