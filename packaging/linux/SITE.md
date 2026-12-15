@@ -12,7 +12,7 @@
 
 保持终端开启。启动成功后打开终端显示的本机网址，用站点账号登录。勾选 **Ready only**，在目标流程选择 **New Run** 或 **Resume Draft**。按 Ctrl+C 停止，下次执行同一条命令。换站点时先停服，指定另一个配置文件。
 
-## 首次准备
+## 首次准备 Bulk 站点
 
 没有完整配置时，在安装包外选一个尚不存在的目录。下面的命令以 Bulk 为例生成两份可编辑的 JSON，并创建私有的控制、工作和结果目录。它不会安装引擎、创建账号或启动服务。
 
@@ -26,10 +26,42 @@
 | --- | --- |
 | `site.json` → `PackDir`、`PackLockSHA256` | 已获准的执行 Pack 目录和独立核准的 `pack.lock.json` 的 SHA-256。Bulk 需要含 nf-core/rnaseq 3.26.0 完整检出的站点副本。随包的只读目录缺少执行入口，合成回执和示例锁不能用作执行许可。 |
 | `ScanRoots.intake`、`Volumes.reference_root` | 已授权的本批输入目录和已有参考根。控制、工作、结果、参考四个根不能互相嵌套。扫描目录须避开三个私有卷。使用本地 ext4、XFS 或 Btrfs。每次 Bulk 运行给所选输入和参考另留一份暂存空间。 |
-| `Reference`、`ReferenceRevisions` | 把整个 `Reference` 换成管理员给出的参考声明对象，在 `ReferenceRevisions` 数组里填入获准的 `version`。Bulk 的 `rnaseq-reference-v1` 声明包括 `closure_sha256` 和 `members` 数组。每个成员有根内相对路径、字节数和摘要。两个槽位是 `fasta` 和 `gtf`，后者还需 `metadata.annotation_style`。只有文件时，先向管理员索取匹配的清单。 |
+| `Reference`、`ReferenceRevisions` | 用经核准的完整参考声明替换 `Reference`，在 `ReferenceRevisions` 数组里填写获准的 `version`。如只有文件，管理员可用下文的 `pack reference` 生成声明。 |
 | `bulk-nextflow.json` | 填写离线启动器 `Program`、该 Pack 的 `upstream/main.nf` 绝对路径 `Entry`、端点 ID `Endpoint` 和环境摘要 `Profile`。使用站点批准的隔离配置 `Config`、`docker` 或 `apptainer` 运行时、完整的逐进程 `TaskImages` 和本地镜像。每项用实际进程名取代 `<process>`。 |
 
+**Nextflow 使用 Apptainer 时**，`TaskImages` 中每个 `Image` 必须是规范绝对路径。目录名和文件名只能用英文字母、数字、下划线、点和短横线，以小写 `.sif` 结尾。空格也会导致镜像锁校验失败。
+
 模板沿用 `packs/bulk-rnaseq/site/` 的执行设置和 Nextflow 25.10.2 示例。使用其中的 `nextflow-offline` 时，站点需在启动器旁提供 `jdk/bin/java`、`nextflow-25.10.2-one.jar` 和解压的 `plugins/nf-schema-2.5.1/`。模板开启 `IncludeNextflowConfig`，须有已审核的 Git 检出和与入口同目录的 `nextflow.config`。核对 `TableValidator.SHA256` 与本次获准的 `helixweave` 程序一致。换程序需重新核准，保留旧环境用于恢复。
+
+### 从已有安装准备 Bulk 副本
+
+在安装包根目录，用系统 Python 3 和 Git 从可信的本地 nf-core/rnaseq 仓库创建副本。把第一个参数换成仓库路径。第二个参数应是安装包和原仓库之外的新目录，父目录须已存在并由本站控制。
+
+```sh
+./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site
+```
+
+工具只取随包声明指定的提交，忽略当前工作区改动。缺版本时用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交。核对输出的版本、提交和入口摘要。`candidate_lock_sha256` 供独立核准，工具不会启用执行。核准后保持副本只读，将 `PackDir` 和已批准的 `PackLockSHA256` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。
+
+### 用本地文件生成参考声明
+
+下例只读取随包的合成文件并输出 JSON，可直接试用。不会修改站点。
+
+```sh
+./helixweave pack reference packs/bulk-rnaseq \
+  --reference-root packs/bulk-rnaseq/fixtures \
+  --name fixture --version ref2 --assembly synthetic \
+  --file fasta=synthetic.fa --file gtf=synthetic.gtf \
+  --metadata annotation_style=gencode --json
+```
+
+建站时换成已核准的 Pack 和参考根，按实际来源填写名称、修订、组装版本和注释类型（`gencode` 或 `ensembl`）。`--file` 使用参考根内的相对路径。仅当退出码为 0 时核对完整输出，包括成员、大小、摘要及 `closure_sha256`。经核准后将完整对象填入 `site.json` 的 `Reference`，多份时改用 `References` 数组。令 `Volumes.reference_root` 指向同一根目录，并在对应 Pack 的 `ReferenceRevisions` 登记本次 `version`。不要把示例文件或示例版本登记到真实站点。
+
+该命令每个槽位接收一个普通文件。前缀或目录绑定继续使用含 `slots` 和全部成员的复合清单。
+
+### 预览配置与首次登录
+
+按下方“无法继续时”的 `pack import` 命令核对副本、锁和指定参考。检查通过后再用站点批准的配置建号。
 
 其他流程可用站点提供的执行条目替换顶层的 Bulk 设置，或放入 `ExecutionPacks`。每个条目单独配置锁、运行环境、参考修订和适用的 Hook、计划文件与参数。仅供浏览的包放入 `ReadOnlyPacks`，历史执行版本保留 `RecoveryOnly`。同一流程只允许一个活动版本。修改执行设置后重启。
 
@@ -38,6 +70,13 @@
 ```sh
 ./start-site --bootstrap alice ../my-site/site.json
 ```
+
+## 其他本地站点工具
+
+- **Hi-TrAC**　按 [本机站点指南](../../packs/hitrac-preprocess/site/SITE.md) 使用 `python3 -B packs/hitrac-preprocess/site/prepare.py` 另建站点。核准配置后首次用 `./start-site --bootstrap alice ../my-hitrac/site.json`。在 **Prepare run** 后由管理员用 `python3 -B ../my-hitrac/preview.py "$run_id"` 核对本次封存计划。仅在核准的环境手动启动。本版仅以本机替身核对单输入根、单修订和五件合成下载，不支持恢复。
+- **ENCODE**　仅限[副本制备与配置预览](../../packs/encode-chipseq/site/SITE.md)。需要 Python 3.10+ 与 PyYAML。单独预览时，在新的 Bulk 草稿中用制备输出替换顶层 Pack 设置，移除 Bulk 的 `PlanFiles`，保留默认 TSV 和参数 JSON 布局。登记对应的复合参考与根目录，仅用 `pack import --check-reference` 核对。副本的锁需单独核准。不要拿演示锁替代，也不要用该草稿启动服务或计算。
+
+本版 Snakemake 驱动仍缺本次所选读端和索引的只读暂存。原驱动合成检查未产生结果代。只有提供标记文件的替身验证过单项 QC 和下载归属。请勿手动补件或挂载整个输入根。Hi-TrAC 和 ENCODE 均未通过正式结果发布验收。
 
 ## 从 Bulk 输入到下载
 

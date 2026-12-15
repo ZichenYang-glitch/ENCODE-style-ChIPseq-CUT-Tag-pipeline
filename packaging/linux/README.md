@@ -5,8 +5,19 @@
 ## 接入自己的站点
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
-- 新站点先执行 `./start-site --prepare ../my-site`。按 [SITE.md](SITE.md) 提供获准的执行包、锁、环境、输入和参考。仅在空站点首次用 `./start-site --bootstrap alice ../my-site/site.json`，将 alice 换为管理员用户名。
+- 新建 Bulk 站点先执行 `./start-site --prepare ../my-site`。按 [SITE.md](SITE.md) 提供获准的执行包、锁、环境、输入和参考。仅在空站点首次用 `./start-site --bootstrap alice ../my-site/site.json`，将 alice 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 依次检查输入、准备记录、确认启动。状态、恢复、QC 与下载见 [站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
+
+### 管理员从本地文件准备站点
+
+| 目标 | 在本包根目录使用的入口 | 本版核对范围 |
+| --- | --- | --- |
+| 准备 Bulk 副本 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site` | 从指定提交创建独立副本，输出待核准的锁和入口。已用合成仓库核对。 |
+| 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
+| 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和下载。限单输入根和单参考版本，不支持恢复。 |
+| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备和预览。原驱动尚不能只读暂存所选输入和索引。替身的 QC 与下载结果不代表原驱动可执行。 |
+
+三条科学流程均未在本版实跑。站点工具不会改变演示权限。若只想试一次从提交到下载的完整操作，请使用下方计数演示。
 
 ## 试用独立计数演示
 

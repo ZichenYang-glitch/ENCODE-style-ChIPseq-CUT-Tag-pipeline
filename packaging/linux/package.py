@@ -26,6 +26,12 @@ name = 'HelixWeave-candidate-' + rev[:8] + '-linux-amd64'
 buildinfo = (build / 'buildinfo.txt').read_text()
 assert 'vcs.modified=false' in buildinfo and 'vcs.revision='+rev in buildinfo
 assert (build / 'sbom-1.cdx.json').read_bytes() == (build / 'sbom-2.cdx.json').read_bytes()
+
+def guide(name):
+    # The two guides move from packaging/linux/ to the archive root.
+    text = (kit / name).read_text(encoding='utf-8')
+    return text.replace('](../../packs/', '](packs/').replace('@ID@', rev[:8]).encode()
+
 files = {
     'helixweave':binary.read_bytes(), 'LICENSE':(repo / 'LICENSE').read_bytes(),
     'licenses/frontend.txt':(repo / 'frontend/notices/THIRD_PARTY_NOTICES.txt').read_bytes(),
@@ -33,10 +39,10 @@ files = {
     'go.cdx.json':(build/'sbom-1.cdx.json').read_bytes(),
     'buildinfo.txt':('helixweave: '+buildinfo.split(': ',1)[1]).encode(),
     'version.json':(json.dumps(dict(info,tree=tree,channel='local-candidate'),indent=2)+'\n').encode(),
-    'SITE.md':(kit/'SITE.md').read_bytes(),
+    'SITE.md':guide('SITE.md'),
     'start-site':(kit/'start-site').read_bytes(),
     'example.tsv':(kit/'example.tsv').read_bytes(),
-    'README.md':(kit/'README.md').read_text().replace('@ID@', rev[:8]).encode(),
+    'README.md':guide('README.md'),
 }
 deps = [line.split()[1] for line in buildinfo.splitlines() if line.strip().startswith('dep\t')]
 lines = run('go','list','-m','-f','{{.Path}}@{{.Version}} {{.Dir}}',*deps).splitlines()
