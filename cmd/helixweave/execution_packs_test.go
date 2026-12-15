@@ -26,7 +26,7 @@ func counterExecutionPack(t *testing.T, s serviceTest, d deployment, entry local
 	rel, err := filepath.Rel(d.PackDir, site.Entry)
 	requireOK(t, err)
 	site.Entry = filepath.Join(entry.PackDir, rel)
-	return executionPack{PackDir: entry.PackDir, PackLockSHA256: entry.PackLockSHA256, SiteProfile: s.write(site), Hooks: d.Hooks}
+	return executionPack{executionSettings: executionSettings{localPack: entry, SiteProfile: s.write(site), Hooks: d.Hooks}}
 }
 
 type counterRun struct {
@@ -69,6 +69,19 @@ func (r *counterRun) plan(t *testing.T, s serviceTest, withOptions bool) {
 	s.request("POST", "runs/"+r.id+"/preflight", record{"expected_run_revision": run["revision"]}, false, 200)
 }
 
+func (r counterRun) handoff(t *testing.T, s serviceTest, gen string) record {
+	t.Helper()
+	path := "runs/" + r.id + "/"
+	h := s.request("GET", path+"generations/"+gen+"/handoff", nil, false, 200)
+	var bundle pack.BundleHandoff
+	requireOK(t, json.Unmarshal([]byte(h["bundle_json"].(string)), &bundle))
+	metrics := s.request("GET", path+"qc-metrics?generation_id="+gen, nil, false, 200)["metrics"].([]any)
+	if bundle.Pack.ID != r.wf || bundle.Pack.Lock != r.lock || len(metrics) != 1 || metrics[0].(record)["value"] != strconv.Itoa(r.count) {
+		t.Fatalf("wrong delivery for %s: %+v %v", r.wf, bundle.Pack, metrics)
+	}
+	return h
+}
+
 func TestExecutionPacksService(t *testing.T) {
 	dir, _, _ := observationPack(t, "zero")
 	s := prepareService(t, t.Context(), buildService(t), dir, 0)
@@ -101,14 +114,7 @@ func TestExecutionPacksService(t *testing.T) {
 	}
 	for _, r := range runs {
 		gen := waitTrace(t, s, r.id, "succeeded")["current_generation_id"].(string)
-		path := "runs/" + r.id + "/"
-		h := s.request("GET", path+"generations/"+gen+"/handoff", nil, false, 200)
-		var bundle pack.BundleHandoff
-		requireOK(t, json.Unmarshal([]byte(h["bundle_json"].(string)), &bundle))
-		metrics := s.request("GET", path+"qc-metrics?generation_id="+gen, nil, false, 200)["metrics"].([]any)
-		if bundle.Pack.ID != r.wf || bundle.Pack.Lock != r.lock || len(metrics) != 1 || metrics[0].(record)["value"] != strconv.Itoa(r.count) {
-			t.Fatalf("wrong delivery for %s: %+v %v", r.wf, bundle.Pack, metrics)
-		}
+		r.handoff(t, s, gen)
 		if !reflect.DeepEqual(r.draft, s.request("GET", "workflows/"+r.wf+"/intake-draft", nil, true, 200)) {
 			t.Fatalf("draft changed for %s", r.wf)
 		}
@@ -124,7 +130,7 @@ func TestExecutionPacksRestore(t *testing.T) {
 	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 	var d deployment
 	requireOK(t, loadConfig(s.cfg, &d))
-	old := executionPack{PackDir: dir, PackLockSHA256: d.PackLockSHA256, SiteProfile: d.SiteProfile, Hooks: d.Hooks, RecoveryOnly: true}
+	old := executionPack{executionSettings: d.executionSettings, RecoveryOnly: true}
 	r := counterRun{wf: "sample-count", lock: old.PackLockSHA256, count: 8}
 	r.plan(t, s, false)
 	s.stop()
@@ -326,10 +332,10 @@ func TestExecutionPacksShareSIF(t *testing.T) {
 		site.ApptainerPath = tool
 		site.TaskImages = map[string]runner.TaskImage{process: image}
 		writeFixture(t, root, "site.json", site)
-		return executionPack{PackDir: root, PackLockSHA256: ast.LockDigest(), SiteProfile: filepath.Join(root, "site.json")}
+		return executionPack{executionSettings: executionSettings{localPack: localPack{root, ast.LockDigest()}, SiteProfile: filepath.Join(root, "site.json")}}
 	}
 	first, second := makePack("first", "ONE"), makePack("second", "TWO")
-	d := deployment{PackDir: first.PackDir, PackLockSHA256: first.PackLockSHA256, SiteProfile: first.SiteProfile, ExecutionPacks: []executionPack{second}}
+	d := deployment{executionSettings: first.executionSettings, ExecutionPacks: []executionPack{second}}
 
 	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
 	requireOK(t, err)
@@ -473,7 +479,7 @@ func TestExecutionPacksCreationReceipt(t *testing.T) {
 			defer s.stop()
 			var d deployment
 			requireOK(t, loadConfig(s.cfg, &d))
-			old := executionPack{PackDir: dir, PackLockSHA256: d.PackLockSHA256, SiteProfile: d.SiteProfile, Hooks: d.Hooks, RecoveryOnly: true}
+			old := executionPack{executionSettings: d.executionSettings, RecoveryOnly: true}
 			issue := func(key string) record {
 				data := editing(saved)
 				data["mode"], data["samples"] = "issue_snapshot", []record{{"sample": "A", "fragments": 8}}

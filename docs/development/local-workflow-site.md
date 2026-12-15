@@ -33,9 +33,28 @@ read-only. The original deployment file goes directly to `serve` for admission.
 
 ## Preview a local change
 
-Run either command on the site host after replacing the placeholders. Both
-work offline and preview changes by default. Neither edits `site.json`,
-Pack files or Run records.
+Run these commands on the site host after replacing the placeholders. They
+work offline and preview changes by default. They leave `site.json`, Pack
+files and Run records intact.
+
+**Add an approved executable.** Supply one `ExecutionPacks` object as
+`second.json`, like the first array item in the [version switch example](#switch-the-active-version).
+Use absolute paths for `PackDir` and `SiteProfile`. Set `PackLockSHA256` and
+provide the exact Pack version and digest from a separate approval record.
+Specify only this Pack's settings and its approved `ReferenceRevisions` from
+the existing registry. Omitting the list grants no references. A complete
+deployment, a read-only registration or a recovery-only entry cannot supply
+execution approval.
+
+```text
+helixweave pack add-execution second.json --config site.json --version <approved-version> --lock-sha256 <approved> --json
+```
+
+Review `reference_revisions` with the new ID and lock. If the default had
+implicit access to the registry, the candidate records its existing selection
+explicitly as shown in `default_reference_revisions`. No other entry changes.
+The preview checks the installed entry, plan layout and selected reference
+files. Startup and preflight still check the actual execution environment.
 
 **Import a read-only Pack.** Keep `<dir>` available after import. The catalog
 uses it in place. For `<approved>`, use the SHA-256 of `pack.lock.json` from
@@ -78,6 +97,7 @@ Check `pack_id`, `version` and `lock_sha256` against the intended change.
 | `action` | Effect after applying the change | `apply` |
 | --- | --- | --- |
 | `add` | List a new ID in `ReadOnlyPacks`. | `reload` |
+| `add_execution` | Append one approved active entry to `ExecutionPacks`. | `restart` |
 | `replace` | Switch a read-only ID to a different version in a separate directory. | `reload` |
 | `remove` | Remove the read-only listing. | `reload` |
 | `recovery_only` | Set `RecoveryOnly` on the `ExecutionPacks` entry, keeping its settings for existing Runs. | `restart` |
@@ -88,12 +108,14 @@ Check `pack_id`, `version` and `lock_sha256` against the intended change.
    site volumes and input scan roots. The command creates
    the file atomically and refuses to overwrite existing files. Check `written`.
 2. Confirm that only the intended settings differ. If `site.json` has changed
-   since the preview, start over. Otherwise rename the reviewed file over it.
+   since the preview, start over. For an execution change, stop the old
+   service before starting with the reviewed file. For a read-only reload,
+   replace the original file by renaming the reviewed file over it.
 3. Use your service manager to apply the change. For `reload`, send `SIGHUP`
    to the main `serve` process. For `restart` or an older server without
    `SIGHUP` support, restart the service.
 4. Verify with `helixweave pack list --json` from an authenticated CLI.
-   Imported entries report `ready=false` and `PACK_READ_ONLY`. Disabled
+   Read-only imports report `ready=false` and `PACK_READ_ONLY`. Disabled
    versions disappear from the list.
 
 ## Switch the active version

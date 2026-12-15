@@ -18,14 +18,41 @@ import (
 
 // Execution settings are local to one locked Pack. No implicit inheritance
 // of hooks, engine options or reference access from the default workflow.
+type executionSettings struct {
+	localPack
+	SiteProfile        string
+	Hooks              hook.Site
+	PlanFiles          pack.PlanFiles
+	EngineParams       map[string]any
+	Outputs            []runner.TraceOutput
+	ReferenceRevisions []string
+}
+
 type executionPack struct {
-	PackDir, PackLockSHA256, SiteProfile string
-	Hooks                                hook.Site
-	PlanFiles                            pack.PlanFiles
-	EngineParams                         map[string]any
-	Outputs                              []runner.TraceOutput
-	ReferenceRevisions                   []string
-	RecoveryOnly                         bool
+	executionSettings
+	RecoveryOnly bool
+}
+
+// The top-level position selects the default. Expand its legacy implicit
+// grant once, before treating every entry as an independent selection.
+func (d deployment) executions() []executionPack {
+	entries := append([]executionPack{{executionSettings: d.executionSettings}}, d.ExecutionPacks...)
+	if d.ReferenceRevisions == nil {
+		if d.Reference != nil {
+			entries[0].ReferenceRevisions = []string{d.Reference.Version}
+		}
+		for _, ref := range d.References {
+			if ref != nil {
+				entries[0].ReferenceRevisions = append(entries[0].ReferenceRevisions, ref.Version)
+			}
+		}
+	}
+	for i := range entries {
+		if entries[i].ReferenceRevisions == nil {
+			entries[i].ReferenceRevisions = []string{}
+		}
+	}
+	return entries
 }
 
 func (d deployment) executors(ctx context.Context, db *sqlite.Store, roots map[safefs.Role]*safefs.Root, scanner *pack.Scanner) (httpapi.Config, error) {
@@ -63,20 +90,12 @@ func (d deployment) executors(ctx context.Context, db *sqlite.Store, roots map[s
 		}
 		return c.RegisterActive(next)
 	}
-	main := executionPack{
-		PackDir: d.PackDir, PackLockSHA256: d.PackLockSHA256, SiteProfile: d.SiteProfile,
-		Hooks: d.Hooks, PlanFiles: d.PlanFiles, EngineParams: d.EngineParams,
-		Outputs: d.Outputs, ReferenceRevisions: d.ReferenceRevisions,
-	}
-	if err := register(main); err != nil {
-		return c, err
-	}
-	for i, p := range d.ExecutionPacks {
-		if p.ReferenceRevisions == nil {
-			p.ReferenceRevisions = []string{}
-		}
+	for i, p := range d.executions() {
 		if err := register(p); err != nil {
-			return c, fmt.Errorf("ExecutionPacks[%d]: %w", i, err)
+			if i == 0 {
+				return c, err
+			}
+			return c, fmt.Errorf("ExecutionPacks[%d]: %w", i-1, err)
 		}
 	}
 	if err := registerCatalog(&c, d.ReadOnlyPacks); err != nil {
@@ -107,10 +126,32 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 	if e != nil {
 		return e
 	}
-	if driver.Site.CheckApptainerPath() != nil {
+	if e = p.checkEntry(src, ast, driver.Site); e != nil {
+		return e
+	}
+	driver.PlanFiles, driver.Source = p.PlanFiles, ast.GitSource()
+	if ast.Driver() == "nextflow" && images.CheckTasks(ctx, driver.Site, ast.Processes()) != nil {
+		return errors.New("invalid Nextflow process image lock")
+	}
+	driver.FileOutputs = ast.FileOutputs() && ast.Driver() != "nextflow"
+	c.Runs, c.Workflow, c.Hooks = svc, ast, p.Hooks
+	if !p.RecoveryOnly {
+		c.Environment = environment(ctx, driver.Site, driver.Work.Mount(), ast, p.Hooks, images)
+	}
+	c.Executor = &lifecycle.Executor{Store: db, Service: svc, Workflow: ast, Local: driver, Hooks: p.Hooks, Outputs: p.Outputs}
+	return nil
+}
+
+// Site preparation can check the installed entry without starting a
+// controller, probing the runtime or opening the control store.
+func (p executionSettings) checkEntry(src *safefs.Root, ast *pack.AST, site runner.Site) error {
+	if ast.Driver() == "nextflow" && len(p.Outputs) != 0 {
+		return errors.New("unexpected Nextflow output override")
+	}
+	if site.CheckApptainerPath() != nil {
 		return errors.New("invalid or unavailable site ApptainerPath")
 	}
-	if e = lifecycle.AdmitValidator(ast, driver.Site); e != nil {
+	if e := lifecycle.AdmitValidator(ast, site); e != nil {
 		return e
 	}
 	entry, e := src.Read(ast.Entrypoint())
@@ -122,20 +163,19 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 	if e != nil {
 		return e
 	}
-	configured, e := os.Stat(driver.Site.Entry)
-	if e != nil || !os.SameFile(admitted, configured) || !filepath.IsAbs(driver.Site.Entry) {
+	configured, e := os.Stat(site.Entry)
+	if e != nil || !os.SameFile(admitted, configured) || !filepath.IsAbs(site.Entry) {
 		return errors.New("engine entry differs from installed Pack")
 	}
-	driver.PlanFiles = p.PlanFiles
-	driver.Source = ast.GitSource()
-	if driver.Source.Commit != "" {
+	source := ast.GitSource()
+	if source.Commit != "" {
 		dir, err := filepath.Abs(p.PackDir)
-		if err != nil || driver.Site.Entry != filepath.Join(dir, ast.Entrypoint()) || driver.Source.Check(driver.Site.Entry) != nil {
+		if err != nil || site.Entry != filepath.Join(dir, ast.Entrypoint()) || source.Check(site.Entry) != nil {
 			return errors.New("engine source differs from installed Pack")
 		}
 	}
-	if driver.Site.IncludeNextflowConfig {
-		if driver.Source.Commit == "" {
+	if site.IncludeNextflowConfig {
+		if source.Commit == "" {
 			return errors.New("IncludeNextflowConfig requires a Nextflow Pack with upstream.git_root")
 		}
 		config, err := src.Read(filepath.Join(filepath.Dir(ast.Entrypoint()), "nextflow.config"))
@@ -144,22 +184,11 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 		}
 		_ = config.Close()
 	}
-	if ast.Driver() == "nextflow" {
-		if len(p.Outputs) != 0 || images.CheckTasks(ctx, driver.Site, ast.Processes()) != nil {
-			return errors.New("invalid Nextflow process image lock")
-		}
-	}
-	driver.FileOutputs = ast.FileOutputs() && ast.Driver() != "nextflow"
-	if driver.Source.Commit == "" && (ast.Driver() == "custom" || ast.FileOutputs()) {
+	if source.Commit == "" && (ast.Driver() == "custom" || ast.FileOutputs()) {
 		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
 		if e != nil || pack.Digest(raw) != ast.EntrySHA256() {
 			return errors.New("engine entry digest mismatch")
 		}
 	}
-	c.Runs, c.Workflow, c.Hooks = svc, ast, p.Hooks
-	if !p.RecoveryOnly {
-		c.Environment = environment(ctx, driver.Site, driver.Work.Mount(), ast, p.Hooks, images)
-	}
-	c.Executor = &lifecycle.Executor{Store: db, Service: svc, Workflow: ast, Local: driver, Hooks: p.Hooks, Outputs: p.Outputs}
 	return nil
 }

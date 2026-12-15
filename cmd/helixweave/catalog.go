@@ -9,30 +9,34 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
 // Catalog edits are local to the operator. They never rewrite the live file,
 // open the control database or activate an executor.
 type catalogChange struct {
-	OK         bool                      `json:"ok"`
-	ID         string                    `json:"pack_id,omitempty"`
-	Version    string                    `json:"version,omitempty"`
-	Lock       string                    `json:"lock_sha256,omitempty"`
-	Action     string                    `json:"action,omitempty"`
-	Apply      string                    `json:"apply,omitempty"`
-	Written    bool                      `json:"written"`
-	Contract   string                    `json:"reference_contract,omitempty"`
-	Slots      []string                  `json:"reference_slots,omitempty"`
-	Candidates []pack.ReferenceCandidate `json:"reference_candidates,omitzero"`
-	Checked    string                    `json:"checked_reference,omitempty"`
-	Missing    []string                  `json:"missing,omitempty"`
-	Code       string                    `json:"code,omitempty"`
-	Hint       string                    `json:"hint,omitempty"`
+	OK               bool                      `json:"ok"`
+	ID               string                    `json:"pack_id,omitempty"`
+	Version          string                    `json:"version,omitempty"`
+	Lock             string                    `json:"lock_sha256,omitempty"`
+	Action           string                    `json:"action,omitempty"`
+	Apply            string                    `json:"apply,omitempty"`
+	Written          bool                      `json:"written"`
+	Contract         string                    `json:"reference_contract,omitempty"`
+	Slots            []string                  `json:"reference_slots,omitempty"`
+	Candidates       []pack.ReferenceCandidate `json:"reference_candidates,omitzero"`
+	Checked          string                    `json:"checked_reference,omitempty"`
+	Revisions        []string                  `json:"reference_revisions,omitzero"`
+	DefaultRevisions []string                  `json:"default_reference_revisions,omitzero"`
+	Missing          []string                  `json:"missing,omitempty"`
+	Code             string                    `json:"code,omitempty"`
+	Hint             string                    `json:"hint,omitempty"`
 }
 
 func (r *catalogChange) fail(code, hint string) error {
@@ -97,16 +101,32 @@ func (p localPack) identity() (catalogLock, error) {
 	return l, nil
 }
 
+func catalogDocument(path string, dst any) map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	parsed, err := parseManifest(raw, dst)
+	if err != nil {
+		return nil
+	}
+	doc, _ := parsed.(map[string]any)
+	return doc
+}
+
 func catalogCommand(args []string) (any, error) {
 	flags := flag.NewFlagSet("pack "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	config := flags.String("config", "", "current site configuration")
 	out := flags.String("out", "", "write a new candidate configuration")
-	var candidate localPack
-	var check string
-	importing := args[0] == "import"
-	if importing {
-		flags.StringVar(&candidate.PackLockSHA256, "lock-sha256", "", "approved Pack lock digest")
+	var approved, version, check string
+	adding := args[0] == "add-execution"
+	if args[0] != "disable" {
+		flags.StringVar(&approved, "lock-sha256", "", "approved Pack lock digest")
+	}
+	if adding {
+		flags.StringVar(&version, "version", "", "approved Pack version")
+	} else if args[0] == "import" {
 		flags.Func("check-reference", "check one registered revision", func(id string) error {
 			if strings.TrimSpace(id) == "" {
 				return errors.New("missing reference revision")
@@ -116,41 +136,65 @@ func catalogCommand(args []string) (any, error) {
 		})
 	}
 	var r catalogChange
-	if len(args) < 2 || strings.TrimSpace(args[1]) == "" || flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *config == "" || importing && candidate.PackLockSHA256 == "" {
-		err := r.fail("INVALID_ARGUMENTS", "Use pack import <dir> --config <site> --lock-sha256 <approved> or pack disable <id> --config <site>. Add --out <new-site> to write.")
+	if len(args) < 2 || strings.TrimSpace(args[1]) == "" || flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *config == "" ||
+		args[0] != "disable" && strings.TrimSpace(approved) == "" || adding && strings.TrimSpace(version) == "" {
+		hint := "Use pack import <dir> --config <site> --lock-sha256 <approved> or pack disable <id> --config <site>. Add --out <new-site> to write."
+		if adding {
+			hint = "Use pack add-execution <entry.json> --config <site> --version <approved-version> --lock-sha256 <approved>. Add --out <new-site> to write."
+		}
+		err := r.fail("INVALID_ARGUMENTS", hint)
 		return r, err
 	}
 	var d deployment
-	raw, err := os.ReadFile(*config)
-	parsed, parseErr := parseManifest(raw, &d)
-	doc, object := parsed.(map[string]any)
-	if err != nil || parseErr != nil || !object {
-		err = r.fail("INVALID_SITE", "Check the site configuration and its field names.")
+	doc := catalogDocument(*config, &d)
+	if doc == nil {
+		err := r.fail("INVALID_SITE", "Check the site configuration and its field names.")
 		return r, err
 	}
-	if importing {
-		candidate.PackDir, err = filepath.Abs(args[1])
+	var candidate executionPack
+	var entry map[string]any
+	switch args[0] {
+	case "add-execution":
+		entry = catalogDocument(args[1], &candidate)
+		if entry == nil || candidate.RecoveryOnly || !filepath.IsAbs(candidate.PackDir) || !filepath.IsAbs(candidate.SiteProfile) {
+			err := r.fail("INVALID_EXECUTION", "Supply one active ExecutionPacks entry with absolute PackDir and SiteProfile paths. Omit site settings.")
+			return r, err
+		}
+		if candidate.PackLockSHA256 != approved {
+			err := r.fail("LOCK_INVALID", "Check the entry's PackLockSHA256 against the independently approved digest.")
+			return r, err
+		}
+		if candidate.ReferenceRevisions == nil {
+			candidate.ReferenceRevisions = []string{}
+			entry[fieldKey(entry, "ReferenceRevisions")] = candidate.ReferenceRevisions
+		}
+	case "import":
+		dir, err := filepath.Abs(args[1])
 		if err != nil {
 			return nil, errors.New("cannot resolve Pack directory")
 		}
-		if err = r.inspect(candidate, d, check); err != nil {
-			return r, err
-		}
-	} else {
+		candidate.localPack = localPack{dir, approved}
+	case "disable":
 		r.ID = args[1]
 	}
-	err = r.plan(d, candidate, doc)
+	if candidate.PackDir != "" {
+		if err := r.inspect(candidate, d, check, version); err != nil {
+			return r, err
+		}
+	}
+	err := r.plan(d, candidate, doc, entry)
 	if err == nil && *out != "" && r.Action != "unchanged" {
 		err = r.output(d, candidate.PackDir, doc, *out)
 	}
 	r.OK = err == nil
 	if !r.OK {
 		r.ID, r.Lock, r.Action, r.Apply = "", "", "", ""
+		r.Revisions, r.DefaultRevisions = nil, nil
 	}
 	return r, err
 }
 
-func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
+func (r *catalogChange) inspect(p executionPack, d deployment, check, version string) error {
 	src, err := openReference(p.PackDir)
 	if err != nil {
 		return r.fail("PACK_UNAVAILABLE", "Check the local Pack directory.")
@@ -162,6 +206,12 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 	}
 	r.ID, r.Version, r.Lock = wf.ID(), wf.Version(), wf.LockDigest()
 	r.Contract, r.Slots = wf.ReferenceRequirements()
+	if version != "" {
+		if wf.Version() != version {
+			return r.fail("VERSION_CONFLICT", "Check the installed Pack version against the independent approval.")
+		}
+		return r.checkExecution(p, d, src, wf)
+	}
 	var selected *pack.Reference
 	if r.Contract != "" {
 		r.Candidates, selected, err = wf.ReferenceCandidates(d.Reference, d.References, check)
@@ -182,26 +232,52 @@ func (r *catalogChange) inspect(p localPack, d deployment, check string) error {
 	case selected == nil:
 		return r.fail(invalid, "No matching revision. Use an exact ID from reference_candidates or register a revision matching the Pack's contract and slots.")
 	}
-	const unavailable = "Cannot access the reference root. Check the reference_root setting, mount and read permissions."
-	dir := d.Volumes[safefs.Reference]
-	if dir == "" {
-		return r.fail(invalid, unavailable)
-	}
-	root, err := openReference(dir)
-	if err != nil {
-		return r.fail(invalid, unavailable)
-	}
-	defer func() { _ = root.Close() }()
-	if _, err = wf.Register(root, selected, nil); err != nil {
-		return r.fail(invalid, "The selected revision failed content verification. Restore its files and manifest from the approved source and retry.")
+	if err := r.checkReferences(d, wf, []string{check}); err != nil {
+		return err
 	}
 	r.Checked = check
 	return nil
 }
 
+func (r *catalogChange) checkExecution(p executionPack, d deployment, src *safefs.Root, wf *pack.AST) error {
+	var site runner.Site
+	if loadConfig(p.SiteProfile, &site) != nil || site.Engine != wf.Driver() || p.checkEntry(src, wf, site) != nil {
+		return r.fail("INVALID_EXECUTION", "Check the approved SiteProfile, engine, entrypoint and validator for this Pack.")
+	}
+	if wf.CheckPlanLayout(p.PlanFiles.ForDriver(wf.Driver()), p.EngineParams) != nil {
+		return r.fail("INVALID_EXECUTION", "Check this Pack's PlanFiles and EngineParams.")
+	}
+	return r.checkReferences(d, wf, p.ReferenceRevisions)
+}
+
+func (r *catalogChange) checkReferences(d deployment, wf *pack.AST, revisions []string) error {
+	var root *safefs.Root
+	if d.Reference != nil || len(d.References) != 0 {
+		const unavailable = "Cannot access the reference root. Check the reference_root setting, mount and read permissions."
+		dir := d.Volumes[safefs.Reference]
+		if dir == "" {
+			return r.fail("REFERENCE_INVALID", unavailable)
+		}
+		var err error
+		root, err = openReference(dir)
+		if err != nil {
+			return r.fail("REFERENCE_INVALID", unavailable)
+		}
+		defer func() { _ = root.Close() }()
+	}
+	registry, err := pack.NewReferenceRegistry(root, d.Reference, d.References)
+	if err == nil {
+		_, err = registry.Register(wf, revisions)
+	}
+	if err != nil {
+		return r.fail("REFERENCE_INVALID", "Reference selection or content verification failed. Check ReferenceRevisions against the site registry. Restore files and manifests from the approved source.")
+	}
+	return nil
+}
+
 // Existing registrations need only their approved identity. They stay in
 // place, including any execution versions kept for historical Runs.
-func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]any) error {
+func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry map[string]any) error {
 	importing := candidate.PackDir != ""
 	r.Action, r.Apply = "unchanged", "none"
 	invalid := func() error {
@@ -210,9 +286,9 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 	conflict := func() error { return r.fail("VERSION_CONFLICT", "Use a distinct version for a different lock.") }
 	// The default entry is first and cannot be retired here.
 	var sameVersion, active bool
-	primary := executionPack{PackDir: d.PackDir, PackLockSHA256: d.PackLockSHA256}
-	for pos, p := range append([]executionPack{primary}, d.ExecutionPacks...) {
-		lock, err := (localPack{p.PackDir, p.PackLockSHA256}).identity()
+	executions := d.executions()
+	for pos, p := range executions {
+		lock, err := p.identity()
 		if err != nil {
 			return invalid()
 		}
@@ -221,6 +297,9 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 		}
 		if importing {
 			if p.PackLockSHA256 == r.Lock {
+				if entry != nil && !reflect.DeepEqual(p, candidate) {
+					return r.fail("VERSION_CONFLICT", "This lock is already registered with different execution settings or for recovery only.")
+				}
 				return nil
 			}
 			// Look for an exact recovery lock before rejecting the import.
@@ -244,7 +323,7 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 		return conflict()
 	}
 	if active {
-		return r.fail("ACTIVE_PACK", "An active workflow cannot be replaced by a catalog entry.")
+		return r.fail("ACTIVE_PACK", "An active workflow cannot be replaced by another registration.")
 	}
 	key := fieldKey(doc, "ReadOnlyPacks")
 	entries, _ := doc[key].([]any)
@@ -261,19 +340,32 @@ func (r *catalogChange) plan(d deployment, candidate localPack, doc map[string]a
 			r.Version, r.Lock = lock.Version, p.PackLockSHA256
 			r.Action, r.Apply = "remove", "reload"
 			doc[key] = slices.Delete(entries, i, i+1)
+		case entry != nil:
+			return r.fail("READ_ONLY_PACK", "Review and remove the read-only registration separately before adding execution.")
 		case p.PackLockSHA256 == r.Lock:
 			return nil
 		case lock.Version == r.Version:
 			return conflict()
 		default:
 			r.Action, r.Apply = "replace", "reload"
-			entries[i] = candidate
+			entries[i] = candidate.localPack
+		}
+		return nil
+	}
+	if entry != nil {
+		key := fieldKey(doc, "ExecutionPacks")
+		entries, _ := doc[key].([]any)
+		doc[key] = append(entries, entry)
+		r.Action, r.Apply, r.Revisions = "add_execution", "restart", candidate.ReferenceRevisions
+		if d.ReferenceRevisions == nil {
+			r.DefaultRevisions = executions[0].ReferenceRevisions
+			doc[fieldKey(doc, "ReferenceRevisions")] = r.DefaultRevisions
 		}
 		return nil
 	}
 	if importing {
 		r.Action, r.Apply = "add", "reload"
-		doc[key] = append(entries, candidate)
+		doc[key] = append(entries, candidate.localPack)
 		return nil
 	}
 	if r.Lock == "" {
@@ -296,11 +388,11 @@ func fieldKey(doc map[string]any, name string) string {
 // Check only the destination directory at write time. A new file below a
 // registered root can invalidate a directory reference or a sealed generation.
 func (d deployment) permitsOutput(dst *safefs.Root, incoming string) bool {
-	dirs := []string{d.PackDir}
+	var dirs []string
 	if incoming != "" {
 		dirs = append(dirs, incoming)
 	}
-	for _, p := range d.ExecutionPacks {
+	for _, p := range d.executions() {
 		dirs = append(dirs, p.PackDir)
 	}
 	for _, p := range d.ReadOnlyPacks {

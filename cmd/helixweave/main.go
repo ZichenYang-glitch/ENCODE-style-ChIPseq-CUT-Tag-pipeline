@@ -104,7 +104,7 @@ func command(args []string) (any, error) {
 		return map[string]string{"version": version, "revision": revision, "go": runtime.Version()}, nil
 	case len(args) > 0 && args[0] == "serve":
 		return nil, serve(args[1:])
-	case len(args) > 1 && args[0] == "pack" && (args[1] == "import" || args[1] == "disable"):
+	case len(args) > 1 && args[0] == "pack" && (args[1] == "import" || args[1] == "disable" || args[1] == "add-execution"):
 		return catalogCommand(args[1:])
 	case len(args) > 1 && args[0] == "pack" && (args[1] == "compile" || args[1] == "conformance" || args[1] == "reference"):
 		return packCommand(args[1:])

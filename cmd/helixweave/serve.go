@@ -42,21 +42,17 @@ type localPack struct {
 }
 
 type deployment struct {
-	ExecutionPacks                                                           []executionPack `json:",omitempty"`
-	ReferenceRevisions                                                       []string
-	Reference                                                                *pack.Reference
-	References                                                               []*pack.Reference
-	ReadOnlyPacks                                                            []localPack `json:",omitempty"`
-	ScanRoots                                                                map[string]string
-	PlanFiles                                                                pack.PlanFiles
-	EngineParams                                                             map[string]any
-	Outputs                                                                  []runner.TraceOutput
-	Hooks                                                                    hook.Site
-	Volumes                                                                  map[safefs.Role]string
-	PackDir, PackLockSHA256, SiteProfile, Listen, Origin, SlotID, SidecarURL string
-	HeavyRoles                                                               []string
-	TrackPrecompute                                                          track.Budget `json:"track_precompute"`
-	TemporaryCI                                                              bool
+	executionSettings
+	ExecutionPacks                     []executionPack `json:",omitempty"`
+	Reference                          *pack.Reference
+	References                         []*pack.Reference
+	ReadOnlyPacks                      []localPack `json:",omitempty"`
+	ScanRoots                          map[string]string
+	Volumes                            map[safefs.Role]string
+	Listen, Origin, SlotID, SidecarURL string
+	HeavyRoles                         []string
+	TrackPrecompute                    track.Budget `json:"track_precompute"`
+	TemporaryCI                        bool
 }
 
 func (p localPack) register(c *httpapi.Config) error {

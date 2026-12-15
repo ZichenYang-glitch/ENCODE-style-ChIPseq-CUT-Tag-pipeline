@@ -124,7 +124,10 @@ func prepareService(t *testing.T, ctx context.Context, bin, dir string, wantExit
 	}
 	scanDir := t.TempDir()
 	requireOK(t, os.WriteFile(filepath.Join(scanDir, "pair_R1.fq"), []byte("fixture"), 0600))
-	config := deployment{Hooks: hooks, Volumes: volumes, PackDir: dir, PackLockSHA256: pack.Digest(ast.Lock()), Listen: addr, Origin: "http://" + addr, SiteProfile: write(site), TemporaryCI: true, ScanRoots: map[string]string{"intake": scanDir}}
+	config := deployment{
+		executionSettings: executionSettings{localPack: localPack{dir, pack.Digest(ast.Lock())}, Hooks: hooks, SiteProfile: write(site)},
+		Volumes:           volumes, Listen: addr, Origin: "http://" + addr, TemporaryCI: true, ScanRoots: map[string]string{"intake": scanDir},
+	}
 	for _, edit := range configure {
 		edit(&config)
 	}

@@ -12,6 +12,21 @@
 
 保持终端开启。启动成功后打开终端显示的本机网址，用站点账号登录。勾选 **Ready only**，在目标流程选择 **New Run** 或 **Resume Draft**。按 Ctrl+C 停止，下次执行同一条命令。换站点时先停服，指定另一个配置文件。
 
+### 给已有站点增加一个执行流程
+
+准备好 `../second.json`。文件内容是一个 `ExecutionPacks` 条目，填该流程自己的 `PackDir`、`PackLockSHA256` 和 `SiteProfile`，路径用绝对路径。按需提供 `Hooks`、`PlanFiles`、`EngineParams`、`Outputs`。若需要参考，用 `ReferenceRevisions` 明列本站已登记且获准的修订。省略时不挂载。不要传入另一份站点配置。
+
+从管理员独立核准记录取得 Pack 版本 `approved_version` 与锁摘要 `approved_lock`。不要从制备摘要自动取值。先预览
+
+```sh
+./helixweave pack add-execution ../second.json --config ../my-site/site.json \
+  --version "$approved_version" --lock-sha256 "$approved_lock" --json
+```
+
+核对 `action=add_execution`、流程 ID、版本、锁和 `reference_revisions`。若原默认项未列出参考，`default_reference_revisions` 会列明它原来可见的修订。此时 `written=false`。确认后在原命令末尾加 `--out ../my-site/next.json`，只新建草稿。目标须在所有 Pack、站点卷和输入根之外。核对差异和原配置未变后，停服，用 `./start-site ../my-site/next.json` 重启已有站点，沿用原账号。启动和预检仍会核验环境。
+
+相同条目返回 `unchanged`，不写文件。活动版本冲突、锁未获准或参考不匹配时先修正。仅浏览用 `pack import`。同 ID 的只读登记须另行审核移除，历史锁保留 `RecoveryOnly`。
+
 ## 首次准备 Bulk 站点
 
 在安装包外选择一个尚不存在的目录。下面两种方式任选一种，都会生成 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。准备草稿不会安装引擎、创建账号或启动服务。
@@ -73,7 +88,7 @@
 
 按下方“无法继续时”的 `pack import` 命令核对副本、锁和指定参考。检查通过后再用站点批准的配置建号。
 
-其他流程可用站点提供的执行条目替换顶层的 Bulk 设置，或放入 `ExecutionPacks`。每个条目单独配置锁、运行环境、参考修订和适用的 Hook、计划文件与参数。仅供浏览的包放入 `ReadOnlyPacks`，历史执行版本保留 `RecoveryOnly`。同一流程只允许一个活动版本。修改执行设置后重启。
+单独建站时可用站点提供的执行条目替换顶层的 Bulk 设置。共站时按[增加执行流程](#给已有站点增加一个执行流程)生成新草稿。同一流程只允许一个活动版本。
 
 **仅空站点首次启动**，将 `alice` 换成首位管理员的用户名，按提示输入密码。顶层 `PackLockSHA256` 缺失、留空、为 `null` 或保留占位符时，入口会在建号前停止。启动时服务仍会核验锁与 Pack 是否匹配。若已完成账号初始化，包括在旧版看到建号成功后服务启动报错，请保留控制目录，核对配置后去掉 `--bootstrap` 重试。
 

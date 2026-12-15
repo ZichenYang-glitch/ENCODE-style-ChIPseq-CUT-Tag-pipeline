@@ -85,7 +85,7 @@ func TestPackCatalogConcurrentReads(t *testing.T) {
 		t.Fatal(original)
 	}
 	extra := extraPack(t)
-	base := deployment{PackDir: dir, PackLockSHA256: pack.Digest(wf.Lock())}
+	base := deployment{executionSettings: executionSettings{localPack: localPack{dir, pack.Digest(wf.Lock())}}}
 	proposed := base
 	proposed.ReadOnlyPacks = []localPack{extra}
 	cfgDir := t.TempDir()
