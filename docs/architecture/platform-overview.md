@@ -93,4 +93,4 @@ G2 三条路线均须落实 [Pack 规范 §1–4](workflow-pack-and-hook-v1-spec
 
 六条永久 Anti-Scope 是：不内置下游分析/绘图/托管 Notebook；不内置单一模型 SDK/密钥/计费/私有会话；不内置跨项目 LIMS 或目录；不做拖拽 DAG；不自研分布式调度与多云 IaC；不运行时联网拉取或开放任意参数透传。详细解释与阶段顺序见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。
 
-契约实施前后分别按 [开发 SOP](../development/development-workflow.md) 复审。G1 以故障注入和最小垂直切片取得实测证据，G2 做三条科学管线等价与正式入口复验，G3 完成公开数据、老旧环境和 `v1.0.0` 发布验收；未执行的站点或科学能力一律标为 `unverified`。
+契约实施前后分别按 [开发 SOP](../development/development-workflow.md) 复审。G1 以故障注入和最小垂直切片取得实测证据，G2 按当前契约复验三条管线的正式入口、真实运行和结果归属，G3 完成公开数据、老旧环境和 `v1.0.0` 发布验收。未执行的站点或科学能力一律标为 `unverified`。

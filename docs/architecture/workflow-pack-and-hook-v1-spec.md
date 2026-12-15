@@ -518,7 +518,7 @@ tryCatch(main(), error = function(e) stop_hook(3L))
 - Nextflow 的 `attempts/<attempt_id>/trace.tsv` 由 runner 独占，禁止 `engine.trace.path`。私有 trace 保留 `task_id,hash,native_id,process,tag,name,status,exit,submit,start,complete,duration,realtime,%cpu,peak_rss,peak_vmem,rchar,wchar,read_bytes,write_bytes,container,attempt,workdir`。逐项核本次 session、process/tag、hash、完整受控 workdir、成员和准入的镜像映射。只接受本次 trace 中 exit 为 0 的 `COMPLETED` 或合法 `CACHED`。原 trace 的 SHA-256 入锁，公开任务投影仅留逻辑任务、样本、镜像身份和摘要，排除 workdir 及绝对路径。
 - 续跑仅限未发布的同 Run、已排空的 `retryable` 父 Attempt 和匹配的有效缓存。新 Attempt 沿用原 session，先前可复用成功任务在**新 trace** 中须为 `CACHED` 并对应原 process/tag/hash，余项须完成。禁止用父 trace 或残留 publishDir 补件。
 - Snakemake 用本次任务回执与原生 manifest 核文件归属。custom 保留声明的单 stdout 用例，多输出从本次独占结果目录按受控清单收集。Hi-TrAC 的输入输出目录、六件索引前缀、并发和 MAPQ 来自站点锁与已准入参数，每样本一对已合并 lane 的输入。禁止 Pack 传任意 argv。
-- Bulk 生产配置与官方 `test` 分开锁定。前者沿用 56 process / 34 image 闭包，后者启用 BBSplit，须单独锁齐实际 selector、镜像与参考。关闭 BBSplit 的官方数据运行只作生产配置证据。两臂冻结相同 FASTQ 实字节与有效配置，`gencode` 取自准入的注释类型。
+- Bulk 生产配置与官方 `test` 分开锁定。前者沿用 56 process / 34 image 闭包，后者启用 BBSplit，须单独锁齐实际 selector、镜像与参考。关闭 BBSplit 的官方数据运行只作生产配置证据。同一版本的冷跑与恢复核验固定相同的 FASTQ 实字节与有效配置，`gencode` 取自准入的注释类型。
 
 ### S1e 逐任务执行与复用
 
@@ -629,14 +629,15 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 
 ### 迁移对照与方法更正
 
-- **工程重构。** 接入成熟流程时只验证接入差异，不复制或重验上游算法。移除旧封装后核对实际生效的参数和默认值。语义不变时按[预注册对照](../development/real-execution-harness.md#pre-registered-native-parity-criteria)固定输入、参考和工具版本，比较必要产物、归属、单位和 QC。共享表行序变化可接受，对调样本归属即使行数相同也须拒绝。
-- **方法更正。** 旧方法存疑，或默认值、算法、判据的变化可能影响结论时，先用独立依据和最小反例核定疑点，**看新结果前**写明修正目标、预期和评估方法。例如，若 FRiP 从按读段记录改为按片段计数，即使比值相同也改变了统计口径。列出适用范围、新旧版本、结果差异及用户可见影响，经独立复核后提请确认。未受影响项仍按原约定对照。更正项不得称为旧版等价，不得事后放宽容差。涉及已批准门槛的调整待决，原门槛继续有效。
+- **工程接入。** 算法和分析含义不变时，按当前契约做最小验证。核对输入、实际生效的参数和默认值、必要产物、归属、单位与 QC 来源，不重验上游算法。共享表行序变化可接受，对调样本归属即使行数相同也须拒绝。
+- **旧版对照。** 只在排查具体问题或验证明确的等价声明时使用旧实现。声明等价须说明比较范围，按[预注册对照](../development/real-execution-harness.md#pre-registered-native-parity-criteria)报告实测差异与容差。未比较的项不得宣称已对照或等价。
+- **方法变动。** 方法或生效的默认值确有变化时，只对受影响项独立验证。疑似错误先用独立依据和最小反例核实，**看新结果前**明确修正目标、预期和评估方法。例如，FRiP 从按读段记录改为按片段计数，即使比值相同也改变了统计口径。列出适用范围、新旧版本、差异及用户可见影响，经独立复核后提请确认。更正不得称为旧版等价，不得事后放宽容差。
 
-本节旧路径与实现细节用于定位冻结证据。新包按角色、适用条件和实际来源核对，无须复制旧目录、参数别名或内部步骤。复用已有黑盒用例，只补缺失的行为。
+以下旧测试、路径与实现细节仅供定位历史证据。新包按当前角色、适用条件和实际来源核对，复用适用的黑盒用例，无须逐项移植旧断言或重跑旧流程。
 
-`56056534` 的 [test/adapters](../../test/adapters) 有 33 个 Python 文件、23,452 物理行、675 个测试定义、2,328 个显式 AST assert 和 145 个 pytest.raises。按目录归集 bulk 12 件/14,637 行、ENCODE 8/4,985、Hi-TrAC 9/2,788、共享 4/1,042。IRENE-128 战线 B 附件 `B-test-inventory.tsv` 以路径、行号、断言表达式及迁移去向索引。2,139 条 A 类按用户可观测行为迁移，189 条 B 类可退役或合并旧见证；同一测试可同时有 A、B，计数不等于新测试数。异常、无显式断言的成功路径、helper 内断言和参数化矩阵也需用例对应。
+`56056534` 的 [test/adapters](../../test/adapters) 有 33 个 Python 文件、23,452 物理行、675 个测试定义、2,328 个显式 AST assert 和 145 个 pytest.raises。按目录归集 bulk 12 件/14,637 行、ENCODE 8/4,985、Hi-TrAC 9/2,788、共享 4/1,042。IRENE-128 战线 B 附件 `B-test-inventory.tsv` 以路径、行号、断言表达式及迁移去向索引。原计划将 2,139 条 A 类按用户可观测行为迁移，189 条 B 类可退役或合并旧见证。同一测试可同时有 A、B，计数不等于新测试数。异常、无显式断言的成功路径、helper 内断言和参数化矩阵按当前契约选用。
 
-| 迁移簇 / 基线见证 | A 类黑盒必须区分的输入与结果 | B 类可退边界 |
+| 基线见证 | A 类输入与结果 | B 类可退边界 |
 | --- | --- | --- |
 | bulk 样本、计量和身份 | 两 lane 同 owner 合法，跨样本/读端复用失败；UMI 后身份、阈值等于/低于、低 mapping 仍有列、全员无列、重复/外来列、来源替换分别验证。缺测、零、负 RSC、比例与比率逐值区分。 | FastQC ZIP 模块评级、STAR 日志重算和私有解析器布局；用于排除的同定义证据仍必需。[QC 基线](../../test/adapters/test_bulk_rnaseq_qc.py) |
 | ENCODE 对照、peak×assay、strict IDR | use_control 开启时同实验 partial 或 mixed controls 拒绝，singleton 也核身份、genome、layout、index；关闭时忽略引用并隔离请求告警。分别测试 layout-only/index-only，拒外部 control_bam。ATAC 仅 narrow；MNase 仅 PE+nucleosome；ChIP/CUT&Tag narrow/broad 按路线。strict IDR 每合格组恰两个独立 treatment 生物重复，技术重复/control 不占数，独立验实验性 broad；narrow fallback 两个进 IDR、三个进 consensus，整批至少一组实际 IDR。 | 九个名似 BAM header 但更早被拒的用例可合并，保留严格拒绝、禁用时忽略和不可降级。[准入](../../test/adapters/test_encode_admission_a2.py) · [重复组](../../test/samples/test_replicates.py) |
@@ -705,9 +706,9 @@ S1 从正式草稿确认、`validate --issue-snapshot`、`run submit --wait` 走
 | 轨道、交接与回收 | 同代 BAM/BAI 和原生 BigWig 按摘要做 Range，BEDPE 查同代 BGZF/TBI 及 provenance。PET 可交接，loop 固定 blocked。人工选准入的具体重型 role 后仅该选择变为 pruned。 | 混代索引、损坏的数据、双份轨道清单、漏必需件均拒绝。按分类名、轻量 ID 或带 pin 瘦身均零删除。 |
 | 计划与 schema | 真实 nf-core 两份 schema 离线编译。样本别名、行级参考和原生计划两次重放相同。空锚点但适用成员齐全可发布。 | 未知断言、嵌套 `extra_args`、非法路径、越权写、重放漂移、空锚点却缺必需成员均拒绝。 |
 | S2 Bulk | 官方 test 与生产配置分别验收。独立冷跑对照另一 Run 部分成功后中断、排空再续跑，按第 5 节核新 trace 和最终矩阵、QC。 | 已发布 Run 续跑、缺 workdir、旧 trace 补件、混用镜像锁均拒绝。检查 UMI 适用的 transcriptome BAM 和精确 mate/stage 后缀，禁止公开排除清单中的 DESeq2 QC PDF。 |
-| S4 ENCODE | 以[原清单](../../src/encode_pipeline/artifacts/artifact-inventory.yaml)的 117 个唯一 ID、实际 rule、配置和十列原生 manifest 核每条路线的适用性、必需性和可见性。基线启用分析过滤时，`analysis_filtered/S/01_qc/S.frip.tsv` 与 `analysis_filtered/S/05_qc/S.analysis_policy.json` 来自 filtered，`S/02_align/S.final.bam` 仍在 raw。改目录仍须区分上述来源。 | 混合窄峰两重复缺 IDR、三重复缺 consensus、PE CUT&Tag 漏启用的 SEACR 均拒绝。MACS3 必须逐文件展开，原峰与过滤峰分角色。IDR 阈值证据只认真实重复的阈值峰（基线路径 `experiments/{experiment}/06_idr/true_replicates/idr.thresholded.narrowPeak`），不得重复认领 final 峰。 |
+| S4 ENCODE | 按当前规则、有效配置和原生 manifest 核各路线产物的适用性、必需性、归属和可见性。[原清单](../../src/encode_pipeline/artifacts/artifact-inventory.yaml)的 117 个唯一 ID 仅供排查。基线启用分析过滤时，`analysis_filtered/S/01_qc/S.frip.tsv` 与 `analysis_filtered/S/05_qc/S.analysis_policy.json` 来自 filtered，`S/02_align/S.final.bam` 仍在 raw。改目录仍须区分上述来源。 | 混合窄峰两重复缺 IDR、三重复缺 consensus、PE CUT&Tag 漏启用的 SEACR 均拒绝。MACS3 必须逐文件展开，原峰与过滤峰分角色。IDR 阈值证据只认真实重复的阈值峰（基线路径 `experiments/{experiment}/06_idr/true_replicates/idr.thresholded.narrowPeak`），不得重复认领 final 峰。 |
 
-S1 的样例只验证通用路径。S2 → S3 → S4 各自保留等价性证据与未覆盖项。真实 Docker 和 Apptainer 双后端对照、独立签收和退役范围授权缺一不可，旧实现及传递依赖在此之前保留。
+S1 的样例只验证通用路径。S2 → S3 → S4 分别记录真实运行、样本与产物归属、恢复隔离的证据及未覆盖项。Docker 和 Apptainer 分别实测，支持续跑的流程还须核对同版本冷跑与恢复的结果。这些检查无需运行旧版。旧实现及传递依赖的退役仍须双后端实测通过、独立签收及范围授权。
 
 ### 语言无关的 pack conformance
 
