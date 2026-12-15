@@ -47,6 +47,90 @@ func TestSnakemakeProfileRecovery(t *testing.T) {
 	}
 }
 
+func TestSnakemakeAttemptEvents(t *testing.T) {
+	d, i, work := setup(t, "snakemake", "local")
+	d.FileOutputs = true
+	start := func(i LaunchIntent) (*snakeWatch, string) {
+		t.Helper()
+		traceOK(t, d.Materialize(i, map[string][]byte{"params.json": []byte("{}"), "samples.tsv": []byte("sample\nA\n")}))
+		_, _, err := d.command(i)
+		traceOK(t, err)
+		w := d.watchSnake(i)
+		if w == nil {
+			t.Fatal("missing native watches")
+		}
+		t.Cleanup(w.close)
+		return w, "runs/" + i.Run + "/" + d.launchDir(i) + "/"
+	}
+	other := i
+	other.Run, other.Attempt = "other", "a2"
+	a, src := start(i)
+	b, dst := start(other)
+	// Same window, bytes, timestamps and completion records. Both execute
+	// the first output, but only the source executes the second.
+	now := time.Now().Truncate(time.Second)
+	meta := map[string]any{"record_format_version": 5, "rule": "count", "job_hash": 7,
+		"incomplete": false, "starttime": now.Unix(), "endtime": now.Unix()}
+	for _, name := range []string{"results/a.tsv", "results/b.tsv"} {
+		key := snakeKey(name)
+		for _, base := range []string{src, dst} {
+			marker := base + ".snakemake/incomplete/" + key
+			own := base == src || name == "results/a.tsv"
+			if own {
+				putTrace(t, d.Work, marker, "{}")
+			}
+			putTrace(t, d.Work, base+name, "17")
+			traceOK(t, os.Chtimes(filepath.Join(work, base+name), now, now))
+			putTrace(t, d.Work, base+".snakemake/metadata/"+key, meta)
+			if own {
+				traceOK(t, d.Work.Remove(marker, false))
+			}
+		}
+	}
+	end := time.Now()
+	if len(d.snakeOutputs(i, now, end, a.events())) != 2 {
+		t.Fatal("lost a genuine output")
+	}
+	events := b.events()
+	if !events[snakeKey("results/a.tsv")].complete() || d.snakeOutputs(other, now, end, events) != nil {
+		t.Fatal("partial execution must reject the entire inventory")
+	}
+}
+
+func TestSnakemakeWatchLoss(t *testing.T) {
+	d, i, work := setup(t, "snakemake", "local")
+	d.FileOutputs = true
+	const base = "runs/run/cache/launch/a1/.snakemake"
+	key := snakeKey("results/counts.tsv")
+	marker, record := base+"/incomplete/"+key, base+"/metadata/"+key
+	traceOK(t, d.Work.EnsureDir(filepath.Dir(marker)))
+	traceOK(t, d.Work.EnsureDir(filepath.Dir(record)))
+	for _, mode := range []string{"late", "rewritten", "moved"} {
+		t.Run(mode, func(t *testing.T) {
+			w := d.watchSnake(i)
+			if w == nil {
+				t.Fatal("missing native watches")
+			}
+			defer w.close()
+			putTrace(t, d.Work, marker, "{}")
+			if mode != "late" {
+				putTrace(t, d.Work, record, "{}")
+			}
+			traceOK(t, d.Work.Remove(marker, false))
+			if mode == "moved" {
+				root := filepath.Join(work, base)
+				traceOK(t, os.Rename(root, root+".old"))
+				traceOK(t, os.Rename(root+".old", root))
+			} else {
+				putTrace(t, d.Work, record, "{}")
+			}
+			if events := w.events(); events[key].complete() || mode == "moved" && events != nil {
+				t.Fatal("trusted lost or out-of-order events", events)
+			}
+		})
+	}
+}
+
 func TestSnakemakeReceipt(t *testing.T) {
 	d, i, work := setup(t, "snakemake", "local")
 	d.FileOutputs = true
@@ -56,7 +140,8 @@ func TestSnakemakeReceipt(t *testing.T) {
 	const meta = base + ".snakemake/metadata/" + key
 	now := time.Now().Truncate(time.Second).Add(-time.Second)
 	started, drained := now.Add(-time.Minute), now.Add(time.Minute)
-	capture := func() map[string]snakeOutput { return d.snakeOutputs(i, started, drained) }
+	events := map[string]snakeEvents{key: {1, 2, 3}}
+	capture := func() map[string]snakeOutput { return d.snakeOutputs(i, started, drained, events) }
 	seconds := strconv.FormatInt(now.Unix(), 10)
 	complete := `{"record_format_version":5,"rule":"count","job_hash":7,"incomplete":false,"starttime":` + seconds + `,"endtime":` + seconds + `}`
 	putTrace(t, d.Work, file, "fresh")
@@ -93,7 +178,7 @@ func TestSnakemakeReceipt(t *testing.T) {
 	}
 	// Even if mtime matches and the metadata was written during this run,
 	// the output itself must have completed inside the window.
-	if d.snakeOutputs(i, now.Add(time.Millisecond), drained) != nil {
+	if d.snakeOutputs(i, now.Add(time.Millisecond), drained, events) != nil {
 		t.Fatal("accepted pre-launch output with preserved mtime")
 	}
 	alias := filepath.Join(work, base, "old")
@@ -114,6 +199,13 @@ func TestSnakemakeReceipt(t *testing.T) {
 		t.Fatal("accepted an old receipt without a launch window")
 	}
 	r.SnakemakeStartedAt = started
+	fileProof := r.Snakemake["counts.tsv"]
+	r.Snakemake["counts.tsv"] = snakeOutput{Stamp: fileProof.Stamp, MetadataSHA: fileProof.MetadataSHA}
+	putTrace(t, d.DB, area(h)+"/exit", r)
+	if _, err := d.OutputNames(i); err == nil {
+		t.Fatal("accepted a window-only receipt without execution events")
+	}
+	r.Snakemake["counts.tsv"] = fileProof
 	putTrace(t, d.DB, area(h)+"/exit", r)
 	names, err := d.OutputNames(i)
 	traceOK(t, err)

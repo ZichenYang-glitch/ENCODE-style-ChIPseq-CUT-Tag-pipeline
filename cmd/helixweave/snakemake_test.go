@@ -33,18 +33,21 @@ outputs = [result]
 if Path("../extra").exists():
     outputs.append(Path("results/extra.tsv"))
 meta = Path(".snakemake/metadata")
-meta.mkdir(parents=True)
+pending = Path(".snakemake/incomplete")
 if Path("../stale").exists() or Path("../pair").exists():
     outputs = [Path("done")]
     shutil.copytree("../previous/results", "results")
     if Path("../pair").exists():
         shutil.copytree(Path("../previous")/meta, meta, dirs_exist_ok=True)
 for out in outputs:
+    key = base64.urlsafe_b64encode(bytes(out)).decode()
+    (pending/key).write_text("{}")
     out.parent.mkdir(parents=True,exist_ok=True)
     out.write_bytes(Path("plan/rows.tsv").read_bytes())
-    (meta/base64.urlsafe_b64encode(bytes(out)).decode()).write_text(json.dumps(
+    (meta/key).write_text(json.dumps(
         dict(record_format_version=6,rule="count",job_hash=7,incomplete=False,
              starttime=time.time(),endtime=out.stat().st_mtime)))
+    (pending/key).unlink()
 if any(Path("../"+flag).exists() for flag in ("finish", "overwrite", "retime")):
     shutil.copy2(result, "done")
     if not Path("../finish").exists():

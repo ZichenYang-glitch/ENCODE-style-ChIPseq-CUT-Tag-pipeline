@@ -183,6 +183,12 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	case "snakemake":
 		config := cache + "/config/params.json"
 		if d.FileOutputs {
+			// The supervisor must watch both native directories before exec.
+			for _, dir := range []string{".snakemake", ".snakemake/incomplete", ".snakemake/metadata"} {
+				if err := d.Work.Mkdir(base + "/" + d.launchDir(i) + "/" + dir); err != nil {
+					return nil, "", err
+				}
+			}
 			config = launch + "/" + d.PlanFiles.ForDriver(i.Engine).Parameters
 		}
 		engine = append(engine, "--snakefile", site.Entry, "--directory", launch, "--configfile", config, "--cores", "1")

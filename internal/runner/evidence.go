@@ -39,10 +39,15 @@ func (d *Local) success(i LaunchIntent) (Reconciliation, error) {
 		return r, ErrUnknown
 	}
 	if i.Engine == "snakemake" && d.FileOutputs {
-		// Receipts predating the execution window cannot attest to freshness.
+		// Earlier receipts lack the per-output execution evidence.
 		if i.Parent != "" || r.Status != "exited" || !r.InventoryComplete || len(r.Snakemake) == 0 ||
 			r.SnakemakeStartedAt.IsZero() || !r.SnakemakeStartedAt.Before(r.ObservedAt) {
 			return r, ErrUnknown
+		}
+		for _, file := range r.Snakemake {
+			if !file.Events.complete() {
+				return r, ErrUnknown
+			}
 		}
 	}
 	return r, nil
