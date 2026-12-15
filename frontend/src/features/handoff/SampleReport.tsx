@@ -1,14 +1,16 @@
-import { useId, useState } from 'react';
+import { type RefObject, useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { HandoffResponse, QcMetric, RunArtifact } from '../../api/generated/models';
 import { downloadRunArtifact } from '../../api/generated/runs/runs';
 import { verifyCanonicalBytes } from '../../domain/handoff/canonicalVerify';
-import { projectReport, ReportError, reportOwners, reportSource, type ReportView } from '../../domain/handoff/qualityReport';
-import { FileDownload, hasValidSize, resultFilename, useFileDownloads } from './ResultFile';
+import { projectReport, ReportError, reportOwners, type reportSource, type ReportView } from '../../domain/handoff/qualityReport';
+import { fileAccessError, FileDownload, hasValidSize, resultFilename, useFileDownloads } from './ResultFile';
 
 interface Props {
   view: ReportView;
+  source: ReturnType<typeof reportSource>;
+  destination?: RefObject<HTMLElement>;
   handoff: HandoffResponse;
   metrics: QcMetric[];
   artifacts: RunArtifact[];
@@ -104,9 +106,8 @@ function ReportTable({ report }: { report: Report }) {
   );
 }
 
-export function SampleReport({ view, handoff, metrics, artifacts, more, unavailable, onUnavailable }: Props) {
+export function SampleReport({ view, source, destination, handoff, metrics, artifacts, more, unavailable, onUnavailable }: Props) {
   const { run_id: run, generation_id, attempt_id, manifest_sha256 } = handoff;
-  const source = reportSource(view, artifacts);
   const downloads = useFileDownloads(unavailable);
   const file = source && hasValidSize(source) && !unavailable.has(source.artifact_id) ? source : undefined;
   // Match the indexed TSV reader's size ceiling. Never fetch witness files.
@@ -118,7 +119,10 @@ export function SampleReport({ view, handoff, metrics, artifacts, more, unavaila
     queryFn: async ({ signal }) => {
       if (!file?.sha256) throw new ReportError('The original report has no file digest.');
       const owners = reportOwners(view, artifacts, metrics);
-      const blob = await load(signal);
+      const blob = await load(signal).catch(error => {
+        if (!signal.aborted && fileAccessError(error)) onUnavailable(file.artifact_id);
+        throw error;
+      });
       const text = await blob.text();
       if (blob.size !== file.size_bytes || (await verifyCanonicalBytes(text, file.sha256)).status === 'mismatch') {
         throw new ReportError('The report differs from the file listed for this generation.');
@@ -128,10 +132,11 @@ export function SampleReport({ view, handoff, metrics, artifacts, more, unavaila
     },
   });
   return (
-    <section aria-label="Workflow report" className="space-y-2 border-b border-border-hairline pb-4 text-xs">
+    <section aria-label="Workflow report" tabIndex={-1} ref={destination} className="scroll-mt-20 space-y-2 border-b border-border-hairline pb-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-1">
           <h3 className="text-sm font-medium">Sample summary</h3>
+          {destination && file && <p className="font-medium">Metric source · {resultFilename(file)}</p>}
           <p className="text-ink-muted">QC counts use recorded measurements. Other values come from the workflow report.</p>
         </div>
         {file && <FileDownload downloads={downloads} fileKey={file.artifact_id} filename={resultFilename(file)}

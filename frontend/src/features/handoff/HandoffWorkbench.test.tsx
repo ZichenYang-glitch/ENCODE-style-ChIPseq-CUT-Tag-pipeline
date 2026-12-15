@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import { renderWithProviders } from '../../test/test-utils';
 import { HandoffWorkbench } from './HandoffWorkbench';
 import * as artifactDownload from '../../domain/handoff/artifactDownload';
 import * as resultZip from '../../domain/handoff/resultZip';
+import * as qualityReport from '../../domain/handoff/qualityReport';
 import * as canonicalVerify from '../../domain/handoff/canonicalVerify';
 
 const runs = vi.hoisted(() => ({
@@ -524,6 +526,178 @@ describe('Pinned result downloads', () => {
   const signalFile = {
     ...file, artifact_id: 'bw', filename: 'signal.bw', scope: { kind: 'sample', id: 'S1' }, format_profile: 'bigwig',
   };
+
+  const measurement = { ...qc.metrics[0], sample_id: 'S1', metric: 'Depth' };
+
+  it.each([true, false])('keeps a single original and offers only its available pinned track (ready %s)', async ready => {
+    viewer.getRunBrowserSession.mockResolvedValue({
+      ...session, tracks: [track, { ...track, artifact_id: 'counts' }],
+      unavailable: ready ? [] : [{ artifact_id: 'counts', reason_code: 'ARTIFACT_PRUNED' }],
+    });
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [{ ...measurement, source_artifact_id: 'counts' }] });
+    const { user } = await load();
+    const files = within(screen.getByRole('region', { name: 'Result files' }));
+    await user.click(screen.getByRole('button', { name: 'Sample files' }));
+    expect(files.getByText(/No files are listed for this sample/)).toBeVisible();
+    expect(files.queryByRole('heading', { name: 'counts.tsv' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Metric source' }));
+    const link = files.queryByRole('link', { name: 'Open pinned track' });
+    if (ready) expect(link).toHaveAttribute('href', '/viewer.html?run_id=run-1&generation_id=gen-current&artifact_id=counts');
+    else expect(link).not.toBeInTheDocument();
+    expect(files.getByRole('button', { name: 'Download counts.tsv' })).toBeEnabled();
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+  });
+
+  it.each([200, 403])('reuses the pinned report for its recorded source and honors preview access (%i)', async status => {
+    const user = userEvent.setup();
+    const text = '\tDepth\ns000001\t0\n';
+    vi.spyOn(qualityReport, 'reportView').mockReturnValue({
+      contract: 'synthetic', source_role: 'counts', format_profile: 'summary',
+      columns: [{ name: 'Depth', unit: 'count', metric: 'Depth', ownerRole: 'signal' }],
+      summary: [{ column: 'Depth', label: 'Depth' }], groups: [],
+    });
+    const source = { ...file, scope: { kind: 'run' }, format_profile: 'summary', size_bytes: text.length,
+      sha256: createHash('sha256').update(text).digest('hex') };
+    const witness = { ...signalFile, role: 'signal', artifact_id: 'signal.s000001' };
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [source, witness], next_cursor: null });
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [
+      { ...measurement, source_artifact_id: 'counts', unit: 'count', status: 'measured' },
+    ] });
+    if (status === 403) runs.downloadRunArtifact.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN', 'denied'));
+    else runs.downloadRunArtifact.mockResolvedValueOnce({ size: text.length, text: async () => text });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    const report = await screen.findByRole('region', { name: 'Workflow report' });
+    if (status === 403) {
+      expect(await screen.findByText('Source unavailable')).toBeVisible();
+      expect(screen.queryByRole('button', { name: /Metric source|Download original/ })).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Select file counts')).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Sample files' })).toBeEnabled();
+    } else {
+      expect(await within(report).findByRole('table', { name: 'Sample summary' })).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Metric source' }));
+      expect(report).toHaveFocus();
+      expect(within(report).getByRole('button', { name: 'Download original (counts.tsv)' })).toBeEnabled();
+      expect(screen.queryAllByLabelText(/^Select file /)).toHaveLength(1);
+      expect(screen.getByLabelText('Select file counts')).toBeEnabled();
+    }
+    expect(runs.downloadRunArtifact).toHaveBeenCalledTimes(1);
+    expect(runs.downloadRunArtifact).toHaveBeenCalledWith('run-1', 'counts', { generation_id: 'gen-current' }, expect.anything());
+  });
+
+  it('keeps exact sample IDs and independent source IDs even with conflicting manual filters', async () => {
+    const user = userEvent.setup();
+    const spaced = { ...signalFile, artifact_id: 'spaced', scope: { kind: 'sample', id: 'S1 ' } };
+    runs.listRunArtifacts.mockResolvedValue({
+      generation_id: 'gen-current', artifacts: [signalFile, spaced, file, { ...file, artifact_id: 'other' }], next_cursor: null,
+    });
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [
+      { ...measurement, sample_id: 'S1 ', source_artifact_ids: ['counts'] },
+    ] });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByLabelText('Select file counts'));
+    await user.type(screen.getByLabelText('Search result files'), 'other');
+    await user.click(screen.getByRole('button', { name: 'Sample files' }));
+    expect(screen.getByLabelText('Select file spaced')).not.toBeChecked();
+    expect(screen.queryAllByLabelText(/^Select file /)).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Metric source' }));
+    expect(screen.getByLabelText('Select file counts')).toBeChecked();
+    expect(screen.queryAllByLabelText(/^Select file /)).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Clear QC filter' }));
+    expect(screen.getByLabelText('Search result files')).toHaveValue('other');
+    await user.click(screen.getByRole('button', { name: 'Reset filters' }));
+    expect(screen.getByLabelText('Select file counts')).toBeChecked();
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+  });
+
+  it('never substitutes a sample, experiment or a filename for a missing or unusable source', async () => {
+    const user = userEvent.setup();
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', next_cursor: null, artifacts: [
+      signalFile, { ...file, availability: 'pruned' }, { ...file, artifact_id: 'invalid', size_bytes: -1 },
+    ] });
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [
+      { ...measurement, source_artifact_ids: [] },
+      { ...measurement, scope: 'run', source_artifact_id: 'counts' },
+      { ...measurement, scope: { kind: 'experiment', id: 'S1' }, source_artifact_id: 'signal.bw' },
+      { ...measurement, scope: { kind: 'sample', id: 'S10' }, source_artifact_ids: ['counts', 'bw'] },
+      { ...measurement, scope: 'experiment', source_artifact_id: 'bw', source_artifact_ids: ['counts'] },
+      { ...measurement, sample_id: '', source_artifact_id: 'invalid' },
+    ] });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    const table = within(await screen.findByRole('table', { name: 'QC measurements' }));
+    expect(table.getByText('Source not recorded')).toBeVisible();
+    expect(table.getAllByText('Source unavailable')).toHaveLength(5);
+    expect(table.queryByRole('button', { name: 'Metric source' })).not.toBeInTheDocument();
+    await user.click(table.getByRole('button', { name: 'Sample files' }));
+    expect(screen.getByLabelText('Select file bw')).toBeEnabled();
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+  });
+
+  it('waits for the source page, retries without fetching bytes, and revokes the action on denial', async () => {
+    const user = userEvent.setup();
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [{ ...measurement, source_artifact_id: 'counts' }] });
+    runs.listRunArtifacts
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: 'page2' })
+      .mockRejectedValueOnce(new ApiError(500, 'SERVER_ERROR', 'internal'))
+      .mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Metric source' }));
+    const retry = await screen.findByRole('button', { name: 'Retry file list' });
+    expect(screen.queryByText(/source unavailable|source is unavailable|No matching files/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('signal.bw')).not.toBeInTheDocument();
+    await user.click(retry);
+    const original = await screen.findByRole('button', { name: 'Download counts.tsv (counts)' });
+    expect(runs.listRunArtifacts).toHaveBeenLastCalledWith('run-1', { generation_id: 'gen-current', cursor: 'page2' }, expect.anything());
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+    runs.downloadRunArtifact.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN', 'denied'));
+    await user.click(original);
+    expect(runs.downloadRunArtifact).toHaveBeenCalledWith('run-1', 'counts', { generation_id: 'gen-current' }, expect.anything());
+    expect(await screen.findByText('Source unavailable')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Metric source' })).not.toBeInTheDocument();
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+  });
+
+  it('keeps focus on the original QC row when the last page arrives after Back to QC', async () => {
+    const user = userEvent.setup();
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [measurement] });
+    let complete!: (value: unknown) => void;
+    runs.listRunArtifacts.mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: 'more' })
+      .mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    const button = await screen.findByRole('button', { name: 'Sample files' });
+    await user.click(button);
+    await user.click(screen.getByRole('button', { name: 'Back to QC' }));
+    expect(button).toHaveFocus();
+    await act(async () => complete({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: null }));
+    expect(await screen.findByRole('heading', { name: 'signal.bw' })).toBeVisible();
+    expect(button).toHaveFocus();
+  });
+
+  it('drops a pending sample lookup when the selected generation changes, including reused file IDs', async () => {
+    const user = userEvent.setup();
+    const old = { ...generations[1], state: 'retained' };
+    runs.listRunGenerations.mockResolvedValue({ run_id: run.run_id, current_generation_id: 'gen-current', generations: [generations[0], old] });
+    runs.listRunQcMetrics.mockResolvedValueOnce({ ...noMatrices, metrics: [measurement] })
+      .mockResolvedValueOnce({ ...noMatrices, generation_id: old.generation_id, metrics: [] });
+    runs.getRunGenerationHandoff.mockResolvedValueOnce(pinned).mockResolvedValueOnce({ ...pinned, ...old });
+    viewer.getRunBrowserSession.mockResolvedValueOnce({ ...session, tracks: [] })
+      .mockResolvedValueOnce({ ...session, generation_id: old.generation_id, tracks: [] });
+    let complete!: (value: unknown) => void;
+    runs.listRunArtifacts.mockResolvedValueOnce({ generation_id: 'gen-current', artifacts: [file], next_cursor: 'more' })
+      .mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+      .mockResolvedValueOnce({ generation_id: old.generation_id, next_cursor: null,
+        artifacts: [{ ...signalFile, filename: 'old.bw', generation_id: old.generation_id }] });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByRole('button', { name: 'Sample files' }));
+    expect(await screen.findByText('Loading file list…')).toBeVisible();
+    expect(screen.queryByText(/No files are listed/)).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), old.generation_id);
+    expect(await screen.findByRole('heading', { name: 'old.bw' })).toBeVisible();
+    expect(runs.listRunArtifacts.mock.calls[1][2].signal.aborted).toBe(true);
+    await act(async () => complete({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: null }));
+    expect(screen.queryByText('Clear QC filter')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'signal.bw' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Select file bw')).not.toBeChecked();
+  });
 
   it('stops an in-flight file and the all-BigWig ZIP if a later page reports a reclaimed member', async () => {
     const user = userEvent.setup();

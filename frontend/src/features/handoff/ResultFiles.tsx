@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import type { RunArtifact, TrackInventoryItem } from '../../api/generated/models';
 import { Button } from '../../components/ui/button';
 import { resultInventory, type ResultEntry } from '../../domain/handoff/resultInventory';
 import { downloadManifestName } from '../../domain/handoff/resultZip';
 import { ArchiveActions, totalBytes } from './ArchiveActions';
+import type { QcFileTarget } from './QualityChecks';
 import { formatBytes, hasValidSize, ResultFile, useFileDownloads } from './ResultFile';
 
 interface Pin {
@@ -20,6 +21,11 @@ interface BrowserProps extends Pin {
 }
 
 interface ResultsProps extends Pin {
+  target?: QcFileTarget;
+  sourcePreview?: ReactNode;
+  destination?: RefObject<HTMLElement>;
+  onBackToQC: () => void;
+  onClearTarget: () => void;
   artifacts: RunArtifact[];
   tracks: TrackInventoryItem[];
   more: boolean;
@@ -29,31 +35,61 @@ interface ResultsProps extends Pin {
   onLoadMore: () => void;
 }
 
-export function ResultFiles({ artifacts, tracks, more, loadForReport, loadingMore, pageFailed, onLoadMore, ...pin }: ResultsProps) {
-  // A declared report needs all owners. Share the existing paged list and its
-  // cancellation/retry controls with the batch picker.
+export function ResultFiles({
+  target, sourcePreview, destination, onBackToQC, onClearTarget, artifacts, tracks, more, loadForReport,
+  loadingMore, pageFailed, onLoadMore, ...pin
+}: ResultsProps) {
+  // Reports and QC lookups share the batch picker's paged inventory and retry.
   const [loadAll, setLoadAll] = useState(more && !!loadForReport);
   const downloads = useFileDownloads(pin.unavailable);
-  const collecting = more && loadAll && !pageFailed;
+  const collecting = more && (loadAll || !!target) && !pageFailed;
   const entries = useMemo(() => collecting ? [] : resultInventory(artifacts, tracks), [collecting, artifacts, tracks]);
   useEffect(() => {
     if (collecting && !loadingMore) onLoadMore();
   }, [collecting, loadingMore, onLoadMore]);
 
   const batch = more || entries.length > 1 || entries[0]?.bigWig || loadAll;
+  // Filter only the visible list. Selection, ZIP paths and all BigWig must
+  // keep using the full generation, including files outside the QC view.
+  const listed = target ? entries.filter(({ kind, owner, artifact }) => {
+    if (more) return false;
+    if (target.kind === 'sample') return kind === 'sample' && owner === target.id;
+    return artifact.artifact_id === target.id && hasValidSize(artifact) && !pin.unavailable.has(target.id);
+  }) : entries;
+  const located = target && { key: `${target.kind}/${target.id}`, files: listed };
   const paging = more ? {
     loaded: artifacts.length, busy: collecting || loadingMore, failed: pageFailed,
     load: () => setLoadAll(true), cancel: () => setLoadAll(false), retry: onLoadMore,
   } : undefined;
 
   return (
-    <section aria-label="Result files" className="min-w-0 scroll-mt-16 space-y-3">
-      {batch && <BatchFiles {...pin} downloads={downloads} entries={entries} paging={paging} />}
-      {!more && !entries.length && !batch && <p className="notice">No result files are listed for this generation.</p>}
-      {(!batch || more) && entries.length > 0 && (
+    <section aria-label="Result files" tabIndex={-1} ref={destination} className="min-w-0 scroll-mt-20 space-y-3">
+      {target && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-selected px-3 py-2 text-xs">
+          <span role="status" className="font-medium whitespace-pre-wrap">
+            {target.kind === 'sample' ? `Sample files · ${JSON.stringify(target.id)}` : `Metric source · ${target.metric}`}
+          </span>
+          {sourcePreview}
+          <div className="ml-auto flex flex-wrap gap-1">
+            <Button size="sm" variant="ghost" onClick={onBackToQC}>Back to QC</Button>
+            <Button size="sm" onClick={event => {
+              event.currentTarget.closest('section')?.focus({ preventScroll: true });
+              onClearTarget();
+            }}>Clear QC filter</Button>
+          </div>
+        </div>
+      )}
+      {target && !more && !listed.length && (
+        <p role="status" className="notice">{target.kind === 'sample'
+          ? 'No files are listed for this sample in this generation.'
+          : 'The recorded source is unavailable for this generation.'}</p>
+      )}
+      {batch && <BatchFiles {...pin} downloads={downloads} entries={entries} located={located} paging={paging} />}
+      {!target && !more && !entries.length && !batch && <p className="notice">No result files are listed for this generation.</p>}
+      {(!batch || more) && listed.length > 0 && (
         <>
           <ul className="divide-y divide-border-hairline rounded-xl bg-surface-inset/60">
-            {entries.map(({ artifact }) => (
+            {listed.map(({ artifact }) => (
               <li key={artifact.artifact_id}>
                 <ResultFile {...pin} downloads={downloads} artifact={artifact} single={!more}>
                   {!more && !pin.pruned.has(artifact.artifact_id) && hasValidSize(artifact) && <ArchiveActions {...pin} selected={entries} />}
@@ -64,7 +100,7 @@ export function ResultFiles({ artifacts, tracks, more, loadForReport, loadingMor
           <p className="text-xs text-ink-muted">Your browser handles each file separately. The server keeps its copy.</p>
         </>
       )}
-      {more && !loadAll && !pageFailed && <Button disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading files…' : 'Load more files'}</Button>}
+      {more && !collecting && !pageFailed && <Button disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading files…' : 'Load more files'}</Button>}
     </section>
   );
 }
@@ -176,7 +212,9 @@ interface Paging {
   retry: () => void;
 }
 
-function BatchFiles({ entries, paging, ...pin }: BrowserProps & { entries: ResultEntry[]; paging?: Paging }) {
+function BatchFiles({ entries, located, paging, ...pin }: BrowserProps & {
+  entries: ResultEntry[]; located?: { key: string; files: ResultEntry[] }; paging?: Paging;
+}) {
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState('');
   const [format, setFormat] = useState('');
@@ -195,7 +233,7 @@ function BatchFiles({ entries, paging, ...pin }: BrowserProps & { entries: Resul
   };
   const selection = { picked, available, toggle };
   const needle = search.trim().toLowerCase();
-  const matches = entries.filter(({ owner, artifact, kind, bigWig }) =>
+  const matches = located?.files ?? entries.filter(({ owner, artifact, kind, bigWig }) =>
     (!scope || scope === kind) && (!format || (format === 'bigwig') === bigWig) &&
     (!needle || [owner, artifact.filename, artifact.artifact_id, artifact.role].some((v) => typeof v === 'string' && v.toLowerCase().includes(needle))));
   const groups = groupFiles(matches);
@@ -207,7 +245,7 @@ function BatchFiles({ entries, paging, ...pin }: BrowserProps & { entries: Resul
   const reset = () => { setSearch(''); setScope(''); setFormat(''); };
   return (
     <>
-      {!paging && <div className="flex flex-wrap items-center gap-2">
+      {!paging && !located && <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-[2_1_10rem] max-sm:order-first sm:basis-56">
           <Search aria-hidden size={15} className="absolute left-3 top-2.5 text-ink-muted" />
           <input
@@ -282,15 +320,16 @@ function BatchFiles({ entries, paging, ...pin }: BrowserProps & { entries: Resul
           </p>
           {selected.length > 0 && <ZipPreview files={selected} remove={(entry) => toggle([entry], false)} />}
           {matches.length ? (
-            <ul className="max-h-[min(54vh,35rem)] divide-y divide-border-hairline overflow-y-auto rounded-xl border border-border-hairline">
+            <ul key={located?.key} className="max-h-[min(54vh,35rem)] divide-y divide-border-hairline overflow-y-auto rounded-xl border border-border-hairline">
               {Array.from(groups).slice(0, visibleGroups).map(([key, files]) => (
-                <FileGroup key={key} {...pin} files={files} selection={selection} expanded={groups.size <= 6 && matches.length <= 24} />
+                <FileGroup key={key} {...pin} files={files} selection={selection}
+                  expanded={!!located || (groups.size <= 6 && matches.length <= 24)} />
               ))}
               {groups.size > visibleGroups && (
                 <li className="p-2"><Button size="sm" onClick={() => showGroups((count) => count + 40)}>Show more groups · {visibleGroups} of {groups.size}</Button></li>
               )}
             </ul>
-          ) : <p role="status" className="notice">No matching files. Reset filters to see all results.</p>}
+          ) : !located && <p role="status" className="notice">No matching files. Reset filters to see all results.</p>}
         </>
       )}
     </>

@@ -638,6 +638,100 @@ test('one-click BigWig waits for the last page, aborts a partial ZIP and retries
   ]));
 });
 
+test('QC file actions distinguish sample ownership from the metric source by keyboard', async ({ page }, info) => {
+  const state = await mockControlPlane(page);
+  const generation_id = 'gen-current';
+  const metric = { sample_id: 'S1', scope: { kind: 'sample', id: 'S1' }, membership: 'unknown', reason_code: null };
+  await page.route('**/runs/run-1/qc-metrics?*', route => route.fulfill({ json: {
+    generation_id, matrix_columns: [], ready_handoff: false, metrics: [
+      { ...metric, metric: 'Mapping ratio', value: '0.82', source_artifact_id: 'table', source_artifact_ids: ['table'] },
+      { ...metric, metric: 'Depth', value: '12' },
+    ],
+  } }));
+  const artifacts = [
+    { artifact_id: 'one', filename: 'signal.bw', scope: metric.scope, format_profile: 'bigwig' },
+    { artifact_id: 'ten', filename: 'signal.bw', scope: { kind: 'sample', id: 'S10' }, format_profile: 'bigwig' },
+    { artifact_id: 'peaks', filename: 'peaks.bed', scope: { kind: 'experiment', id: 'S1' }, format_profile: 'bed' },
+    { artifact_id: 'table', filename: 'summary.tsv', scope: { kind: 'run' }, format_profile: 'tsv' },
+  ].map(file => ({
+    ...file, generation_id, entity_level: file.scope.kind, role: file.format_profile,
+    unit: 'unknown', scaling: 'none', protocol: 'unknown', size_bytes: file.artifact_id.length,
+  }));
+  const requests: string[] = [];
+  await page.route('**/runs/run-1/artifacts**', route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('generation_id')).toBe(generation_id);
+    if (url.pathname.endsWith('/artifacts')) return route.fulfill({ json: { generation_id, artifacts, next_cursor: null } });
+    const id = url.pathname.split('/').at(-2)!;
+    requests.push(id);
+    return route.fulfill({ body: id, contentType: 'application/octet-stream' });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/runs/run-1?view=handoff');
+  const files = page.getByRole('region', { name: 'Result files' });
+  const picked = files.getByRole('checkbox', { name: 'Select file table' });
+  await picked.check();
+  const row = page.getByRole('row', { name: /Mapping ratio/ });
+  const sample = row.getByRole('button', { name: 'Sample files' });
+  const source = row.getByRole('button', { name: 'Metric source' });
+  const capture = async (name: string) => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    expect(await row.evaluate(el => {
+      const container = el.closest('table')!.parentElement!;
+      return container.scrollWidth - container.clientWidth;
+    })).toBe(0);
+    await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
+  };
+  await sample.focus();
+  await expect(sample).toBeFocused();
+  await capture('qc');
+  await page.keyboard.press('Enter');
+  await expect(files).toBeFocused();
+  await expect(files.getByRole('heading')).toHaveText(['signal.bw']);
+  await expect(files.getByRole('checkbox', { name: 'Select file one' })).not.toBeChecked();
+  await expect(files.getByText(/1 selected outside filters/)).toBeVisible();
+  await expect(files.getByRole('button', { name: /Download all BigWig · 2 files/ })).toBeEnabled();
+  await capture('sample');
+  await page.keyboard.press('Tab');
+  await expect(files.getByRole('button', { name: 'Back to QC' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(sample).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(source).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(files).toBeFocused();
+  await expect(files.getByRole('heading')).toHaveText(['summary.tsv']);
+  await expect(picked).toBeChecked();
+  await expect(files.getByRole('button', { name: 'Download summary.tsv (table)' })).toBeEnabled();
+  await capture('source');
+  expect(requests).toEqual([]);
+  const all = page.waitForEvent('download');
+  await files.getByRole('button', { name: /Download all BigWig · 2 files/ }).click();
+  expect((await readResultZip(await all)).files).toEqual(new Map([
+    ['samples/S1/signal.bw', Buffer.from('one')], ['samples/S10/signal.bw', Buffer.from('ten')],
+  ]));
+  const depth = page.getByRole('row', { name: /Depth/ });
+  await expect(depth.getByText('Source not recorded')).toBeVisible();
+  await expect(depth.getByRole('button', { name: 'Metric source' })).toHaveCount(0);
+  await depth.getByRole('button', { name: 'Sample files' }).click();
+  await expect(files.getByRole('heading')).toHaveText(['signal.bw']);
+  const manual = page.waitForEvent('download');
+  await files.getByRole('button', { name: 'Download selected ZIP' }).click();
+  expect((await readResultZip(await manual)).files).toEqual(new Map([['run/summary.tsv', Buffer.from('table')]]));
+  await files.getByRole('button', { name: 'Clear QC filter' }).click();
+  await expect(files.getByRole('heading')).toHaveCount(4);
+  await expect(picked).toBeChecked();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sample.focus();
+  await capture('desktop');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.getByRole('button', { name: 'Switch to Dark Room' }).click();
+  await depth.getByRole('button', { name: 'Sample files' }).focus();
+  await capture('missing-source');
+  expect(requests).toEqual(['one', 'ten', 'table']);
+  expect(state.startCount).toBe(0);
+});
+
 test('reviewing a handoff warning reveals the first unknown measurement in a long list', async ({ page }) => {
   await mockControlPlane(page);
   const metrics = Array.from({ length: 60 }, (_, i) => ({

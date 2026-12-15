@@ -26,6 +26,10 @@ const unavailable: Record<number, string> = {
   410: 'File reclaimed.',
 };
 
+export function fileAccessError(error: unknown) {
+  return error instanceof ApiError ? unavailable[error.status] : undefined;
+}
+
 export function hasValidSize(file: RunArtifact) {
   return Number.isSafeInteger(file.size_bytes) && file.size_bytes >= 0;
 }
@@ -93,7 +97,7 @@ export function FileDownload({
       setState('sent');
     } catch (error) {
       if (controller.signal.aborted) return;
-      const reason = error instanceof ApiError ? unavailable[error.status] : undefined;
+      const reason = fileAccessError(error);
       if (reason) onUnavailable?.();
       setState(reason
         ? { message: `Unavailable · ${reason}`, permanent: true }

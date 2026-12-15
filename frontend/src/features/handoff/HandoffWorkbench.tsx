@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowDown, Copy, Download, ExternalLink } from 'lucide-react';
@@ -11,14 +11,14 @@ import type {
 import { ApiError } from '../../api/fetcher';
 import { downloadCanonicalBytes, verifyCanonicalBytes, type CanonicalVerification } from '../../domain/handoff/canonicalVerify';
 import { currentHandoff, prunedArtifacts } from '../../domain/handoff/current';
-import { reportView } from '../../domain/handoff/qualityReport';
+import { reportSource, reportView } from '../../domain/handoff/qualityReport';
 import { DigestCopy } from '../../components/scientific/DigestCopy';
 import { GenerationPinBanner } from '../../components/scientific/GenerationPinBanner';
 import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
 import { useAgentContext } from '../../app/agent-context';
 import { GenerationActions } from './GenerationActions';
-import { countMembership, QualityChecks } from './QualityChecks';
+import { countMembership, QualityChecks, type QcFileTarget } from './QualityChecks';
 import { FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
 import { ResultFiles } from './ResultFiles';
 import { SampleReport } from './SampleReport';
@@ -105,6 +105,10 @@ interface PinProps {
 
 function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   const checks = useRef<HTMLDetailsElement>(null);
+  const origin = useRef<HTMLButtonElement | null>(null);
+  const destination = useRef<HTMLElement>(null);
+  const pendingFocus = useRef<{ target: QcFileTarget; section: HTMLElement }>();
+  const [target, setTarget] = useState<QcFileTarget>();
   const [failedDownloads, setFailedDownloads] = useState<Set<string>>(() => new Set());
   const [trackUnavailable, setTrackUnavailable] = useState(false);
   const { run_id: runId } = run;
@@ -168,6 +172,16 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   const retryPage = files.isFetchNextPageError && files.error?.message !== identityError &&
     (!(files.error instanceof ApiError) || files.error.status >= 500);
   const available = bundle.isSuccess && (files.isSuccess || retryPage) && !refreshing && !invalidFiles && generation.state === 'retained';
+  useLayoutEffect(() => {
+    const section = destination.current;
+    const pending = pendingFocus.current;
+    pendingFocus.current = target && section && files.hasNextPage ? { target, section } : undefined;
+    if (!target || !section) return;
+    // The last page may reveal a report. Don't pull focus back from the user.
+    if (pending?.target === target && !pending.section.contains(document.activeElement)) return;
+    section.focus({ preventScroll: true });
+    section.scrollIntoView?.({ block: 'start' });
+  }, [target, files.hasNextPage]);
   useEffect(() => {
     if (!available) return;
     setGrant({ kind: 'bundle', run_id: runId, generation_id: generationId, manifest_sha256: digest });
@@ -215,7 +229,13 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   const groups = countMembership(qc.metrics);
   const ready = current.status === 'Ready';
   const hasChecks = !!view || qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
-  const downloadable = artifacts.some((file) => hasValidSize(file) && !unavailable.has(file.artifact_id));
+  const downloadable = new Set(artifacts.filter(file => hasValidSize(file) && !unavailable.has(file.artifact_id))
+    .map(file => file.artifact_id));
+  const source = view && reportSource(view, artifacts);
+  const sourceId = target?.kind === 'source' && !files.hasNextPage && downloadable.has(target.id) ? target.id : undefined;
+  const showReport = sourceId && sourceId === source?.artifact_id;
+  const tracks = availableTracks(session, unavailable);
+  const sourceTrack = sourceId && tracks.find(track => track.artifact_id === sourceId && track.status === 'ready');
   const reportUnavailable = (id: string) => {
     // Revoke the other transfer before a second response can resolve in the
     // same turn. A batched render could otherwise let those bytes reach disk.
@@ -233,8 +253,11 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   };
   const quality = hasChecks && (
     <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks}
+      canLocateSource={id => downloadable.has(id) || (files.hasNextPage && !artifactIds.has(id) && !unavailable.has(id))}
+      onLocate={(next, button) => { origin.current = button; setTarget(next); }}
       report={view && (
-        <SampleReport view={view} handoff={handoff} metrics={qc.metrics} artifacts={artifacts}
+        <SampleReport view={view} source={source} destination={showReport ? destination : undefined}
+          handoff={handoff} metrics={qc.metrics} artifacts={artifacts}
           more={files.hasNextPage} unavailable={unavailable} onUnavailable={reportUnavailable} />
       )}
     />
@@ -244,7 +267,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
       <section aria-label="Result status" className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
           <StatusPill status={runStateToStatus(run.state)} label={`Run ${run.state.replace(/_/g, ' ')}`} />
-          {downloadable && <span>Files available for download</span>}
+          {downloadable.size > 0 && <span>Files available for download</span>}
           {ready && <StatusPill status="READY" label="Ready for handoff" />}
           {current.status === 'Blocked' && <StatusPill status="FILTERED" label="Handoff not ready" />}
         </div>
@@ -275,6 +298,16 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
       ))}
       {view && quality}
       <ResultFiles
+        target={target}
+        sourcePreview={sourceTrack && <TrackLink session={session} track={sourceTrack} />}
+        destination={showReport ? undefined : destination}
+        onClearTarget={() => setTarget(undefined)}
+        onBackToQC={() => {
+          if (!origin.current?.isConnected || !checks.current) return reviewChecks();
+          checks.current.open = true;
+          origin.current.focus({ preventScroll: true });
+          origin.current.scrollIntoView?.({ block: 'center' });
+        }}
         runId={runId}
         generationId={generationId}
         artifacts={artifacts}
@@ -290,7 +323,7 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
       />
       <BundleManifest handoff={handoff} generation={generation} canVerifyOffline={canVerifyOffline} />
       {!view && quality}
-      <Tracks session={session} unavailable={unavailable} onUnavailable={() => setTrackUnavailable(true)} />
+      <Tracks session={session} tracks={tracks} onUnavailable={() => setTrackUnavailable(true)} />
       {actions}
     </>
   );
@@ -418,13 +451,29 @@ function BundleManifest({ handoff, generation, canVerifyOffline }: {
   );
 }
 
-function Tracks({ session, unavailable, onUnavailable }: {
-  session: BrowserSessionResponse; unavailable: ReadonlySet<string>; onUnavailable: () => void;
-}) {
+function availableTracks(session: BrowserSessionResponse, unavailable: ReadonlySet<string>) {
   // An unavailable pair can still have a downloadable data file.
   const missingTracks = new Set('unavailable' in session && Array.isArray(session.unavailable)
     ? session.unavailable.map((item) => item?.artifact_id) : []);
-  const tracks = session.tracks.filter((track) => !unavailable.has(track.artifact_id) && !missingTracks.has(track.artifact_id));
+  return session.tracks.filter((track) => !unavailable.has(track.artifact_id) && !missingTracks.has(track.artifact_id));
+}
+
+function TrackLink({ session, track }: { session: BrowserSessionResponse; track: TrackInventoryItem }) {
+  return (
+    <a
+      className="button-secondary text-xs"
+      href={`/viewer.html?run_id=${encodeURIComponent(session.run_id)}&generation_id=${encodeURIComponent(session.generation_id)}&artifact_id=${encodeURIComponent(track.artifact_id)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <ExternalLink aria-hidden="true" size={12} /> Open pinned track
+    </a>
+  );
+}
+
+function Tracks({ session, tracks, onUnavailable }: {
+  session: BrowserSessionResponse; tracks: TrackInventoryItem[]; onUnavailable: () => void;
+}) {
   if (!tracks.length) return null;
   return (
     <section className="space-y-3">
@@ -448,16 +497,8 @@ function Tracks({ session, unavailable, onUnavailable }: {
                   {track.status === 'ready' && <TrackRange session={session} track={track} onUnavailable={onUnavailable} />}
                 </td>
                 <td>
-                  {track.status === 'ready' ? (
-                    <a
-                      className="button-secondary text-xs"
-                      href={`/viewer.html?run_id=${encodeURIComponent(session.run_id)}&generation_id=${encodeURIComponent(session.generation_id)}&artifact_id=${encodeURIComponent(track.artifact_id)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <ExternalLink aria-hidden="true" size={12} /> Open pinned track
-                    </a>
-                  ) : <span className="text-xs text-ink-muted">Unavailable</span>}
+                  {track.status === 'ready' ? <TrackLink session={session} track={track} />
+                    : <span className="text-xs text-ink-muted">Unavailable</span>}
                 </td>
               </tr>
             ))}

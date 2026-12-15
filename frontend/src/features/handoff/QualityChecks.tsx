@@ -1,5 +1,6 @@
-import type { ReactNode, RefObject } from 'react';
+import { type ReactNode, type RefObject, useId } from 'react';
 import type { MatrixMembership, QcMetric, RunQcMetricsResponse } from '../../api/generated/models';
+import { Button } from '../../components/ui/button';
 
 export function countMembership(metrics: QcMetric[]) {
   const groups = { published: 0, excluded_trim: 0, excluded_mapping: 0, unknown: 0 };
@@ -14,20 +15,39 @@ type Measurement = QcMetric & {
   experiment_id?: string;
 };
 
-function scopeLabel({ scope, sample_id, experiment_id }: Measurement) {
+export type QcFileTarget =
+  | { kind: 'sample'; id: string }
+  | { kind: 'source'; id: string; metric: string };
+
+interface FileActions {
+  onLocate: (target: QcFileTarget, origin: HTMLButtonElement) => void;
+  canLocateSource: (id: string) => boolean;
+}
+
+function measurementScope({ scope, sample_id, experiment_id }: Measurement) {
   const { kind, id: scopeId } = typeof scope === 'string'
     ? { kind: scope, id: scope === 'experiment' ? experiment_id : undefined }
     : scope ?? {};
-  if (kind === 'run') return 'Run-level';
   const sample = !kind || kind === 'sample';
   const id = sample && sample_id ? sample_id : scopeId;
-  if (!kind && !sample_id) return 'Not reported';
-  return (
+  const sampleId = ((scope === undefined && !experiment_id) || kind === 'sample') &&
+    typeof id === 'string' && id.trim() && (scopeId === undefined || scopeId === id) ? id : undefined;
+  const label = kind === 'run' ? 'Run-level' : !kind && !sample_id ? 'Not reported' : (
     <>
       {sample ? 'Sample' : kind}
       {typeof id === 'string' && id && <> <code className="metric whitespace-pre-wrap">{JSON.stringify(id)}</code></>}
     </>
   );
+  return { label, sampleId };
+}
+
+// The API may supply the single ID, the sealed list, or both. Never pick
+// the first of several sources or resolve conflicting evidence by filename.
+function measurementSource({ source_artifact_id: id, source_artifact_ids: ids }: QcMetric) {
+  if (!id && !ids?.length) return undefined;
+  if (ids != null && (!Array.isArray(ids) || ids.length !== 1 || (id && ids[0] !== id))) return null;
+  const source = id ?? ids?.[0];
+  return typeof source === 'string' && source.trim() ? source : null;
 }
 
 function Cell({ label, children }: { label: string; children: ReactNode }) {
@@ -39,26 +59,45 @@ function Cell({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function MeasurementRow({ metric }: { metric: Measurement }) {
+function MeasurementRow({ metric, onLocate, canLocateSource }: { metric: Measurement } & FileActions) {
+  const row = useId();
+  const { label, sampleId } = measurementScope(metric);
+  const source = measurementSource(metric);
   return (
     <tr data-membership={metric.membership} className="@max-xl:block @max-xl:py-2">
-      <Cell label="Metric"><span className="font-medium text-ink">{metric.metric}</span></Cell>
+      <Cell label="Metric"><span id={row} className="font-medium text-ink">{metric.metric}</span></Cell>
       <Cell label="Value">
         <span className="metric">{metric.value ?? (metric.status === 'not_applicable' ? 'Not applicable' : 'Missing')}</span>
         {metric.value != null && typeof metric.unit === 'string' && <span className="text-ink-muted"> {metric.unit}</span>}
       </Cell>
-      <Cell label="Scope">{scopeLabel(metric)}</Cell>
+      <Cell label="Scope"><span id={row + '-scope'}>{label}</span></Cell>
       <Cell label="Membership">
         <span className={metric.membership === 'published' ? '' : 'text-status-filtered'}>{metric.membership}</span>
       </Cell>
       <Cell label="Reason">
         {metric.reason_code ? <code className="metric">{metric.reason_code}</code> : <span className="text-ink-muted">Not reported</span>}
       </Cell>
+      <td className="@max-xl:block @max-xl:h-auto @max-xl:border-0">
+        <div className="flex flex-wrap items-center gap-1.5 py-1">
+          {sampleId && (
+            <Button size="sm" aria-describedby={row + '-scope'}
+              onClick={event => onLocate({ kind: 'sample', id: sampleId }, event.currentTarget)}>
+              Sample files
+            </Button>
+          )}
+          {source && canLocateSource(source) ? (
+            <Button size="sm" aria-describedby={`${row} ${row}-scope`}
+              onClick={event => onLocate({ kind: 'source', id: source, metric: metric.metric }, event.currentTarget)}>
+              Metric source
+            </Button>
+          ) : <span className="text-ink-muted">{source === undefined ? 'Source not recorded' : 'Source unavailable'}</span>}
+        </div>
+      </td>
     </tr>
   );
 }
 
-interface QualityProps {
+interface QualityProps extends FileActions {
   report?: ReactNode;
   qc: RunQcMetricsResponse;
   matrices: MatrixMembership[] | null;
@@ -66,7 +105,7 @@ interface QualityProps {
   detailsRef: RefObject<HTMLDetailsElement>;
 }
 
-export function QualityChecks({ qc, matrices, groups, detailsRef, report }: QualityProps) {
+export function QualityChecks({ qc, matrices, groups, detailsRef, report, ...actions }: QualityProps) {
   const needsReview = !matrices || matrices.some((matrix) => matrix.unknown.length > 0) ||
     qc.metrics.some((metric) => metric.membership !== 'published' || metric.value == null || metric.reason_code);
   return (
@@ -96,10 +135,10 @@ export function QualityChecks({ qc, matrices, groups, detailsRef, report }: Qual
           <div className="max-h-72 overflow-auto rounded-lg border border-border-hairline" tabIndex={0}>
             <table className="data-table table-fixed @max-xl:block" aria-label="QC measurements">
               <thead className="@max-xl:sr-only @xl:sticky @xl:top-0">
-                <tr><th>Metric</th><th>Value</th><th>Scope</th><th>Membership</th><th>Reason</th></tr>
+                <tr><th>Metric</th><th>Value</th><th>Scope</th><th>Membership</th><th>Reason</th><th className="w-36 @4xl:w-60">Files</th></tr>
               </thead>
               <tbody className="@max-xl:block @max-xl:divide-y @max-xl:divide-border-hairline">
-                {qc.metrics.map((metric, i) => <MeasurementRow key={i} metric={metric} />)}
+                {qc.metrics.map((metric, i) => <MeasurementRow key={i} metric={metric} {...actions} />)}
               </tbody>
             </table>
           </div>
