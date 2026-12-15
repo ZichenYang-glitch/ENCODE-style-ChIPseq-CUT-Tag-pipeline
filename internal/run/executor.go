@@ -198,6 +198,9 @@ func (x *Executor) Start(ctx context.Context, p Principal, id, key, parent, conf
 	if !x.matches(plan, snap) {
 		return Intent{}, ErrStale
 	}
+	if parent != "" && !x.Local.Capabilities().Resume {
+		return Intent{}, ErrConflict
+	}
 	site := x.Local.Site
 	envelope, e := x.envelope(plan)
 	if e != nil {

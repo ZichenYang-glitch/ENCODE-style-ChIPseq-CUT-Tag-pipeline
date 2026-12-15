@@ -30,6 +30,7 @@ type invocation struct {
 	WorkingRoot string
 	Intent      LaunchIntent
 	PlanDir     string
+	FileOutputs bool
 }
 type identity struct {
 	Boot, Ticks string
@@ -142,8 +143,9 @@ func Supervise() int {
 	// Pin the private evidence root before a worker thread unshares its
 	// mount namespace. /proc/self/mountinfo describes the thread group
 	// leader and can otherwise report a different mount ID.
-	d := Local{}
-	if job.Intent.Engine == "nextflow" {
+	d := Local{FileOutputs: job.FileOutputs}
+	snake := job.Intent.Engine == "snakemake" && job.FileOutputs
+	if job.Intent.Engine == "nextflow" || snake {
 		d.Work, e = safefs.Open(safefs.Reference, filepath.Dir(filepath.Dir(job.WorkingRoot)), safefs.Options{})
 		if e == nil {
 			defer func() { _ = d.Work.Close() }()
@@ -171,7 +173,10 @@ func Supervise() int {
 	if drained && flushed && report.ExitCode >= 0 {
 		r.Status = "exited"
 		r.Exit = &report.ExitCode
-		if d.Work != nil {
+		if d.Work != nil && snake && report.ExitCode == 0 {
+			r.Snakemake = d.snakeOutputs(job.Intent)
+		}
+		if d.Work != nil && job.Intent.Engine == "nextflow" {
 			r.Session = d.nextflowSession(job.Intent)
 			if trace, index, err := d.traceBytes(job.Intent, r.Session); err == nil {
 				r.TraceSHA, r.IndexSHA = pack.Digest(trace), pack.Digest(index)

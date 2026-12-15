@@ -149,8 +149,8 @@ func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[saf
 			return errors.New("invalid Nextflow process image lock")
 		}
 	}
-	if ast.Driver() == "custom" || ast.Driver() == "nextflow" && driver.Source.Commit == "" {
-		driver.FileOutputs = ast.Driver() == "custom" && ast.FileOutputs()
+	driver.FileOutputs = ast.FileOutputs() && ast.Driver() != "nextflow"
+	if driver.Source.Commit == "" && (ast.Driver() == "custom" || ast.FileOutputs()) {
 		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
 		if e != nil || pack.Digest(raw) != ast.EntrySHA256() {
 			return errors.New("engine entry digest mismatch")

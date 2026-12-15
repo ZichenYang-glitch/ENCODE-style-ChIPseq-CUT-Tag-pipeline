@@ -158,12 +158,21 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	}
 	cache := root + "/cache"
 	diag := root + "/attempts/" + i.Attempt
-	launch := cache + "/launch"
+	launch := root + "/" + d.launchDir(i)
 	site := d.Site
 	if !filepath.IsAbs(site.Program) || !filepath.IsAbs(site.Entry) || strings.ContainsAny(site.Entry, ",:\n") {
 		return nil, "", fs.ErrInvalid
 	}
 	name := runName(i)
+	if i.Parent != "" && !d.Capabilities().Resume {
+		return nil, "", errors.New("engine has no resume capability")
+	}
+	if d.FileOutputs {
+		// Named results must start in an empty directory owned by this Attempt.
+		if err := d.Work.Mkdir(base + "/" + d.launchDir(i)); err != nil {
+			return nil, "", err
+		}
+	}
 	engine := []string{site.Program}
 	switch i.Engine {
 	case "nextflow":
@@ -172,7 +181,11 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 			engine = append(engine, "-resume", i.Session)
 		}
 	case "snakemake":
-		engine = append(engine, "--snakefile", site.Entry, "--directory", launch, "--configfile", cache+"/config/params.json", "--cores", "1")
+		config := cache + "/config/params.json"
+		if d.FileOutputs {
+			config = launch + "/" + d.PlanFiles.ForDriver(i.Engine).Parameters
+		}
+		engine = append(engine, "--snakefile", site.Entry, "--directory", launch, "--configfile", config, "--cores", "1")
 		if i.Parent != "" {
 			f, e := d.Work.Directory(base + "/cache/launch/.snakemake/metadata")
 			if e != nil {
@@ -182,17 +195,6 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 			engine = append(engine, "--rerun-incomplete")
 		}
 	case "custom":
-		if i.Parent != "" {
-			return nil, "", errors.New("engine has no resume capability")
-		}
-		if d.FileOutputs {
-			// Keep legacy stdout engines in launch/. Raw named files are
-			// attempt-private and follow the ordinary work-cache lifecycle.
-			if err := d.Work.Mkdir(base + "/cache/launch/" + i.Attempt); err != nil {
-				return nil, "", err
-			}
-			launch += "/" + i.Attempt
-		}
 		engine = append(engine, site.Entry)
 	default:
 		return nil, "", fs.ErrInvalid
@@ -231,7 +233,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		}
 		h := handle(i)
 		args := dockerArgs("run", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--name", h.containerName(), "--label", "helixweave.scope="+h.containerName(), "--mount", "type=bind,src="+cache+",dst="+cache, "--mount", "type=bind,src="+cache+"/config,dst="+cache+"/config,readonly", "--mount", "type=bind,src="+diag+",dst="+diag, "--mount", "type=bind,src="+site.Entry+",dst="+site.Entry+",readonly", "--entrypoint", inner[0], "-i")
-		if i.Engine == "custom" {
+		if d.stagesPlan() {
 			args = append(args, "--mount", "type=bind,src="+launch+"/plan,dst="+launch+"/plan,readonly")
 		}
 		args = append(args, site.Image)
@@ -251,7 +253,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 			return nil, "", errors.New("SIF digest mismatch")
 		}
 		binds := cache + "," + cache + "/config:" + cache + "/config:ro," + diag + "," + site.Entry + ":" + site.Entry + ":ro"
-		if i.Engine == "custom" {
+		if d.stagesPlan() {
 			binds += "," + launch + "/plan:" + launch + "/plan:ro"
 		}
 		if err := site.CheckApptainerPath(); err != nil {
@@ -434,12 +436,20 @@ func (d *Local) nextflowSession(i LaunchIntent) string {
 	return d.sessions(i.Run)[runName(i)]
 }
 
-func (d *Local) planDir(i LaunchIntent) string {
+func (d *Local) stagesPlan() bool {
+	return d.Site.Engine == "custom" || d.Site.Engine == "nextflow" || d.FileOutputs
+}
+
+func (d *Local) launchDir(i LaunchIntent) string {
 	view := "cache/launch"
 	if d.FileOutputs {
 		view += "/" + i.Attempt
 	}
-	return view + "/plan"
+	return view
+}
+
+func (d *Local) planDir(i LaunchIntent) string {
+	return d.launchDir(i) + "/plan"
 }
 
 func (d *Local) stagePlan(i LaunchIntent) error {

@@ -1,0 +1,95 @@
+package runner
+
+import (
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+)
+
+func TestSnakemakeRequiresFreshLaunch(t *testing.T) {
+	d, i, _ := setup(t, "snakemake", "local")
+	d.FileOutputs = true
+	traceOK(t, d.Materialize(i, map[string][]byte{"params.json": []byte("{}"), "samples.tsv": []byte("sample\nA\n")}))
+	// Even a matching file and completion record cannot seed a new launch.
+	const base = "runs/run/cache/launch/a1/"
+	putTrace(t, d.Work, base+"results/counts.tsv", "stale")
+	putTrace(t, d.Work, base+".snakemake/metadata/"+snakeKey("results/counts.tsv"),
+		`{"record_format_version":6,"rule":"count","job_hash":7,"incomplete":false}`)
+	if _, _, err := d.command(i); !errors.Is(err, os.ErrExist) {
+		t.Fatal("reused old launch directory", err)
+	}
+}
+
+func TestSnakemakeReceipt(t *testing.T) {
+	d, i, work := setup(t, "snakemake", "local")
+	d.FileOutputs = true
+	const base = "runs/run/cache/launch/a1/"
+	const file = base + "results/counts.tsv"
+	const key = "cmVzdWx0cy9jb3VudHMudHN2"
+	const meta = base + ".snakemake/metadata/" + key
+	const complete = `{"record_format_version":5,"rule":"count","job_hash":7,"incomplete":false}`
+	putTrace(t, d.Work, file, "fresh")
+	putTrace(t, d.Work, "runs/run/cache/launch/old/.snakemake/metadata/"+key, complete)
+	putTrace(t, d.Work, base+".snakemake/metadata/"+snakeKey("results/other.tsv"), complete)
+	if d.snakeOutputs(i) != nil {
+		t.Fatal("another attempt or rule output supplied a missing record")
+	}
+	for _, invalid := range []string{
+		strings.Replace(complete, ":5", ":0", 1),
+		strings.Replace(complete, "false", "true", 1),
+		strings.Replace(complete, "false", "null", 1),
+		strings.Replace(complete, `"job_hash":7,`, "", 1),
+		strings.Replace(complete, "count", "", 1),
+		strings.Replace(complete, "false", `true,"incomplete":false`, 1),
+	} {
+		putTrace(t, d.Work, meta, invalid)
+		if d.snakeOutputs(i) != nil {
+			t.Fatal("accepted", invalid)
+		}
+	}
+	putTrace(t, d.Work, meta, complete)
+	code := 0
+	r := Reconciliation{Scope: i.CleanupScope, Drained: true, InventoryComplete: true, Snakemake: d.snakeOutputs(i),
+		Observation: Observation{Status: "exited", Exit: &code}}
+	h := handle(i)
+	putTrace(t, d.DB, area(h)+"/permit", h)
+	putTrace(t, d.DB, area(h)+"/exit", r)
+	names, err := d.OutputNames(i)
+	traceOK(t, err)
+	if len(names) != 1 || names[0] != "counts.tsv" || r.Snakemake[names[0]].MetadataSHA != pack.Digest([]byte(complete)) {
+		t.Fatal("unbound record", names)
+	}
+	// A late replacement of the same length cannot pass the frozen receipt.
+	putTrace(t, d.Work, file, "stale")
+	if err := d.snapshot(file, base+"copy", new(pack.EvidenceSource), r.Snakemake["counts.tsv"].Stamp); err == nil {
+		t.Fatal("accepted post-drain replacement")
+	}
+	alias := filepath.Join(work, base, "old")
+	traceOK(t, os.Link(filepath.Join(work, file), alias))
+	if d.snakeOutputs(i) != nil {
+		t.Fatal("accepted hard link")
+	}
+	traceOK(t, os.Remove(alias))
+	putTrace(t, d.Work, base+".snakemake/incomplete/"+key, "{}")
+	if d.snakeOutputs(i) != nil {
+		t.Fatal("ignored native incomplete marker")
+	}
+	r.InventoryComplete = false
+	putTrace(t, d.DB, area(h)+"/exit", r)
+	if _, err := d.OutputNames(i); err == nil {
+		t.Fatal("accepted incomplete inventory")
+	}
+}
+
+func TestSnakemakeLongRecordKey(t *testing.T) {
+	name := "results/" + strings.Repeat("owner/", 36) + "counts.tsv"
+	raw := base64.URLEncoding.EncodeToString([]byte(name))
+	if got := snakeKey(name); got != "@"+raw[:254]+"/"+raw[254:] {
+		t.Fatal(got)
+	}
+}

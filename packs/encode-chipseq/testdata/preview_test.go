@@ -165,9 +165,15 @@ func TestEncodeNamedOutputGap(t *testing.T) {
 	requireOK(t, os.CopyFS(dir, os.DirFS(encodeDir)))
 	original := readFixture(t, dir, "workflow.yaml")
 	writeFixture(t, dir, "workflow.yaml", strings.Replace(original, "driver: snakemake", "driver: snakemake\n  output_mode: files", 1))
+	// The driver accepts files, but a mode switch cannot publish private lookups.
 	_, err := packCommand([]string{"compile", dir})
-	if err == nil || !strings.Contains(err.Error(), "invalid named output driver or resume capability") {
-		t.Fatalf("recheck Snakemake named output support: %v", err)
+	if err == nil || err.Error() != "invalid public output pattern" {
+		t.Fatalf("expected private outputs to remain ineligible: %v", err)
 	}
-	t.Log(err)
+	dict := readFixture(t, dir, "dictionary.json")
+	writeFixture(t, dir, "dictionary.json", strings.ReplaceAll(dict, `"visibility": "private"`, `"visibility": "public"`))
+	a := lockInputPack(t, dir)
+	if !a.FileOutputs() || a.Driver() != "snakemake" || !a.Matches("filtered_frip", "analysis_filtered/s000001/01_qc/s000001.frip.tsv", "s000001") {
+		t.Fatal("temporary public file declaration did not retain its sample path")
+	}
 }

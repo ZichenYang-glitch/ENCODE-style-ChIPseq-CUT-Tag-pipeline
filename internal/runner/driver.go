@@ -59,11 +59,15 @@ type Reconciliation struct {
 	InventoryComplete, Drained bool
 	Scope                      CleanupScope
 	ObservedAt                 time.Time
-	TraceSHA                   string          `json:",omitempty"`
-	IndexSHA                   string          `json:",omitempty"`
-	Containers                 []containerFact `json:",omitempty"`
+	TraceSHA                   string                 `json:",omitempty"`
+	IndexSHA                   string                 `json:",omitempty"`
+	Snakemake                  map[string]snakeOutput `json:",omitempty"`
+	Containers                 []containerFact        `json:",omitempty"`
 }
-type Capabilities struct{ ExecutorMode, Runtime string }
+type Capabilities struct {
+	ExecutorMode, Runtime string
+	Resume                bool
+}
 type Driver interface {
 	Capabilities() Capabilities
 	Launch(context.Context, LaunchIntent) (Handle, error)
@@ -89,15 +93,18 @@ type Local struct {
 	Source           pack.GitSource
 	DB, Work         *safefs.Root
 	Site             Site
-	FileOutputs      bool // admitted custom Pack uses an attempt-private working directory
+	FileOutputs      bool // custom or Snakemake with an attempt-private working directory
 	PlanFiles        pack.PlanFiles
 	CheckMaterialize func(context.Context, LaunchIntent) error
 	Permit           func(context.Context, LaunchIntent) error
 }
 
-func (d *Local) Capabilities() Capabilities { return Capabilities{"local", d.Site.Runtime} }
-func handle(i LaunchIntent) Handle          { return Handle{1, i.CleanupScope, i.Operation} }
-func area(h Handle) string                  { return "locks/" + h.Scope.Run + "/executions/" + h.Scope.Attempt }
+func (d *Local) Capabilities() Capabilities {
+	resume := d.Site.Engine == "nextflow" || d.Site.Engine == "snakemake" && !d.FileOutputs
+	return Capabilities{ExecutorMode: "local", Runtime: d.Site.Runtime, Resume: resume}
+}
+func handle(i LaunchIntent) Handle { return Handle{1, i.CleanupScope, i.Operation} }
+func area(h Handle) string         { return "locks/" + h.Scope.Run + "/executions/" + h.Scope.Attempt }
 func (d *Local) admissible(i LaunchIntent) bool {
 	return i.Valid() && i.Endpoint == d.Site.Endpoint && i.Profile == d.Site.Profile && i.Engine == d.Site.Engine && i.Version == d.Site.Version && d.DB != nil && d.Work != nil && d.DB.Role() == safefs.Database && d.Work.Role() == safefs.Work && !d.DB.Overlaps(d.Work)
 }
@@ -160,7 +167,7 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 		return Handle{}, err
 	}
 	var input *os.File
-	if i.Engine == "custom" || i.Engine == "nextflow" {
+	if d.stagesPlan() {
 		if err := d.stagePlan(i); err != nil {
 			return Handle{}, err
 		}
@@ -199,12 +206,12 @@ func (d *Local) Launch(ctx context.Context, i LaunchIntent) (Handle, error) {
 	if i.Isolation == "cgroup_v2" {
 		cfg.AllowSubreaper = false
 	}
-	job := invocation{Source: d.Source, Entry: d.Site.Entry, Handle: h, Config: cfg, Runtime: d.Site.Runtime, Args: argv, WorkingRoot: cwd, Intent: i}
+	job := invocation{Source: d.Source, Entry: d.Site.Entry, Handle: h, Config: cfg, Runtime: d.Site.Runtime, Args: argv, WorkingRoot: cwd, Intent: i, FileOutputs: d.FileOutputs}
 	cmd := exec.Command(exe, "__engine")
 	if i.Engine == "nextflow" && d.Site.Runtime == "docker" {
 		job.Runtime = "nextflow-docker"
 	}
-	if i.Engine == "custom" && d.Site.Runtime == "local" || i.Engine == "nextflow" {
+	if d.stagesPlan() && d.Site.Runtime == "local" || i.Engine == "nextflow" {
 		// Mount privileges exist only inside a new unprivileged user
 		// namespace and are dropped before starting the engine.
 		job.PlanDir = d.planDir(i)

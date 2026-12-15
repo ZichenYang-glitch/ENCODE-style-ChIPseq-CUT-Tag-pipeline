@@ -342,3 +342,31 @@ func TestNamedOutputAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestSnakemakeNamedAdmission(t *testing.T) {
+	dir, root := fixture(t)
+	legacy := strings.Replace(fixtureText(t, dir, "workflow.yaml"), "driver: custom", "driver: snakemake", 1)
+	files := strings.Replace(legacy, "driver: snakemake", "driver: snakemake\n  output_mode: files", 1)
+	for _, decl := range []string{legacy, strings.Replace(legacy, "resume_capability: none", "resume_capability: snakemake", 1), files} {
+		put(t, dir, "workflow.yaml", []byte(decl))
+		a, err := Compile(root)
+		if err != nil || a.FileOutputs() != (decl == files) {
+			t.Fatal("unexpected output mode", err)
+		}
+		if err := a.CheckPlanLayout(PlanFiles{SampleSheet: "plan/rows.tsv"}, nil); (err != nil) != a.FileOutputs() {
+			t.Fatal("named launch needs --configfile", err)
+		}
+	}
+	for _, change := range [][2]string{
+		{"resume_capability: none", "resume_capability: snakemake"},
+		{"resume_capability: none", "resume_capability: nextflow"},
+		{"role: counts, glob", "role: counts, process: JOIN, glob"},
+		{"role: counts, glob", "role: counts, artifact_role: primary_result, glob"},
+		{"output_mode: files", "output_mode: files\n  processes: {JOIN: output}"},
+	} {
+		put(t, dir, "workflow.yaml", []byte(strings.Replace(files, change[0], change[1], 1)))
+		if _, err := Compile(root); err == nil {
+			t.Fatal("admitted", change[1])
+		}
+	}
+}

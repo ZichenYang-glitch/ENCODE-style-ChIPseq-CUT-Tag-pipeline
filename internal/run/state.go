@@ -332,7 +332,7 @@ func (s Service) Reconcile(ctx context.Context, id string) error {
 				r.Attempt.Phase = r.Phase
 			default:
 				phase := "failed"
-				if a.Intent.Engine == "snakemake" || a.Intent.Engine == "nextflow" && proof.Session != "" {
+				if s.Driver.Capabilities().Resume && (a.Intent.Engine != "nextflow" || proof.Session != "") {
 					phase = "retryable"
 				} else if a.Intent.Engine == "nextflow" && proof.Exit != nil {
 					r.Attempt.Failure = "trace"

@@ -92,7 +92,7 @@ func (d *Local) measure(i LaunchIntent, rel string) (cacheSeal, error) {
 		return result, e
 	}
 	defer func() { _ = dir.Close() }()
-	if i.Engine == "custom" || i.Engine == "nextflow" {
+	if d.stagesPlan() {
 		st, err := dir.Stat()
 		if err != nil {
 			return result, err
@@ -127,7 +127,7 @@ func (d *Local) measure(i LaunchIntent, rel string) (cacheSeal, error) {
 			return result, fs.ErrInvalid
 		}
 		stamp := fileStamp{Size: n, Modified: st.ModTime().UnixNano(), SHA: fmt.Sprintf("%x", h.Sum(nil))}
-		if i.Engine == "custom" || i.Engine == "nextflow" {
+		if d.stagesPlan() {
 			stamp.Identity = pack.FileStamp(st)
 		}
 		result.Files[entry.Name()] = stamp

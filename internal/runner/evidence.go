@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
@@ -16,19 +18,33 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-// Enumerate only the drained custom invocation's private result directory.
-// Close the directory before descending, and bound both depth and fan-out.
+// Only the current, drained invocation can supply named results.
 func (d *Local) OutputNames(i LaunchIntent) ([]string, error) {
-	if !d.admissible(i) || i.Engine != "custom" || !d.FileOutputs {
+	if !d.admissible(i) || !d.FileOutputs || i.Engine != "custom" && i.Engine != "snakemake" {
 		return nil, fs.ErrInvalid
 	}
-	receipt, err := d.proof(handle(i))
-	if err != nil || !receipt.Drained || receipt.Exit == nil || *receipt.Exit != 0 {
-		return nil, ErrUnknown
+	receipt, err := d.success(i)
+	if err != nil {
+		return nil, err
 	}
-	return outputNames(d.Work, "runs/"+i.Run+"/cache/launch/"+i.Attempt+"/results/")
+	if i.Engine == "snakemake" {
+		return slices.Collect(maps.Keys(receipt.Snakemake)), nil
+	}
+	return outputNames(d.Work, "runs/"+i.Run+"/"+d.launchDir(i)+"/results/")
 }
 
+func (d *Local) success(i LaunchIntent) (Reconciliation, error) {
+	r, err := d.proof(handle(i))
+	if err != nil || !r.Drained || r.Exit == nil || *r.Exit != 0 {
+		return r, ErrUnknown
+	}
+	if i.Engine == "snakemake" && d.FileOutputs && (i.Parent != "" || r.Status != "exited" || !r.InventoryComplete || len(r.Snakemake) == 0) {
+		return r, ErrUnknown
+	}
+	return r, nil
+}
+
+// Close the directory before descending, and bound both depth and fan-out.
 func outputNames(root *safefs.Root, base string) ([]string, error) {
 	var names []string
 	dirs := []string{""}
@@ -71,11 +87,17 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 	if a == nil || a.Driver() != i.Engine || !d.admissible(i) || len(outputs) == 0 || !ID.MatchString(generation) || !a.AllAnchors(len(anchors)) {
 		return call, fs.ErrInvalid
 	}
-	r, e := d.proof(handle(i))
-	if e != nil || !r.Drained || r.Exit == nil || *r.Exit != 0 {
-		return call, ErrUnknown
+	r, e := d.success(i)
+	if e != nil {
+		return call, e
 	}
-	if i.Engine == "custom" {
+	if i.Engine != "nextflow" && a.FileOutputs() != d.FileOutputs {
+		return call, fs.ErrInvalid
+	}
+	if i.Engine == "snakemake" && d.FileOutputs && len(r.Snakemake) != len(outputs) {
+		return call, fs.ErrInvalid
+	}
+	if i.Engine == "custom" || d.FileOutputs {
 		if e := d.checkPlan(i, false); e != nil {
 			return call, e
 		}
@@ -107,31 +129,36 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 		}
 		seen[proof.Path] = true
 		ids[proof.ID] = true
-		var src string
-		switch i.Engine {
-		case "custom":
-			if a.FileOutputs() {
-				src = base + "/cache/launch/" + i.Attempt + "/results/" + proof.Path
-				break
-			}
-			if len(outputs) != 1 {
-				return call, fs.ErrInvalid
-			}
-			src = base + "/attempts/" + i.Attempt + "/stdout"
-		case "nextflow":
+		var src, stamp string
+		switch {
+		case i.Engine == "nextflow":
 			bound, ok := trace[proof.Path]
 			if !ok || bound.Evidence.Role != proof.Role || bound.TaskID != item.TaskID || bound.Process != item.Process || bound.Tag != item.Tag || bound.Member != item.Member {
 				return call, fs.ErrInvalid
 			}
 			src = bound.Member
-		case "snakemake":
+		case d.FileOutputs:
+			src = base + "/" + d.launchDir(i) + "/results/" + proof.Path
+			if i.Engine == "snakemake" {
+				task := r.Snakemake[proof.Path]
+				if task.Stamp == "" || !SHA.MatchString(task.MetadataSHA) {
+					return call, fs.ErrInvalid
+				}
+				stamp = task.Stamp
+			}
+		case i.Engine == "custom":
+			if len(outputs) != 1 {
+				return call, fs.ErrInvalid
+			}
+			src = base + "/attempts/" + i.Attempt + "/stdout"
+		case i.Engine == "snakemake":
 			src = base + "/cache/launch/" + proof.Path
 		}
 		dst := frozen + "/" + proof.Path
 		if e = d.Work.EnsureDir(path.Dir(dst)); e != nil {
 			return call, e
 		}
-		if e = d.snapshot(src, dst, &proof); e != nil {
+		if e = d.snapshot(src, dst, &proof, stamp); e != nil {
 			return call, e
 		}
 		if trace != nil && (trace[proof.Path].Evidence.SHA != proof.SHA || trace[proof.Path].Evidence.Size != proof.Size) {
@@ -160,12 +187,15 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 
 // A re-verification may encounter an earlier private snapshot. Only accept
 // identical bytes, and never open more than one original and its destination.
-func (d *Local) snapshot(src, dst string, s *pack.EvidenceSource) error {
+func (d *Local) snapshot(src, dst string, s *pack.EvidenceSource, stamp string) error {
 	f, e := d.Work.Read(src)
 	if e != nil {
 		return e
 	}
 	info, e := f.Stat()
+	if e == nil && stamp != "" && pack.FileStamp(info) != stamp {
+		e = errors.New("source changed since drain")
+	}
 	if e != nil {
 		_ = f.Close()
 		return e
@@ -173,6 +203,13 @@ func (d *Local) snapshot(src, dst string, s *pack.EvidenceSource) error {
 	srcBytes := &io.LimitedReader{R: f, N: info.Size() + 1}
 	h := sha256.New()
 	e = d.Work.Write(dst, io.TeeReader(srcBytes, h), false)
+	if stamp != "" {
+		after, err := f.Stat()
+		if err != nil || pack.FileStamp(after) != stamp {
+			_ = f.Close()
+			return errors.New("source changed during snapshot")
+		}
+	}
 	if err := f.Close(); err != nil {
 		return err
 	}

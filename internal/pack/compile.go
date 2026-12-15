@@ -398,7 +398,7 @@ func (a *AST) compileDictionary(r *resources) error {
 		return e
 	}
 	traced := a.Driver() == "nextflow"
-	if traced && (!a.FileOutputs() || d.Engine.Resume != "nextflow") || a.FileOutputs() && !traced && a.Driver() != "custom" {
+	if traced && (!a.FileOutputs() || d.Engine.Resume != "nextflow") || a.FileOutputs() && !traced && d.Engine.Resume != "none" {
 		return errors.New("invalid named output driver or resume capability")
 	}
 	a.selection = traced || a.FileOutputs() && d.Reference != nil
@@ -581,6 +581,9 @@ func (a *AST) compileDictionary(r *resources) error {
 		return e
 	}
 	if a.tables {
+		if a.Driver() == "snakemake" {
+			return errors.New("structured tables and delivery mappings require custom or Nextflow")
+		}
 		contract["schema_version"] = "1.5"
 		validation := object{"driver": a.Driver(), "validator_id": "helixweave-tables", "validator_version": "1"}
 		if a.delivery {
