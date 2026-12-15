@@ -47,16 +47,20 @@ function Navigation({ workflows, recent, onNavigate }: Inventory & { onNavigate?
         {workflows.map(pack => {
           const entry = packEntry(pack);
           const Icon = entry.readOnly ? Eye : entry.canRun ? Workflow : CircleAlert;
-          const label = `${pack.label} · ${entry.status}`;
+          const label = `${pack.label} · ${entry.navigationHint}`;
+          const sameName = pack.label !== pack.name;
           return (
-            <Link key={pack.workflow_id} className="nav-link" title={`${label} · ${entry.action}`} aria-label={label}
+            <Link key={pack.workflow_id} className="nav-link" title={label} aria-label={label}
               aria-current={selected === pack.workflow_id ? 'page' : undefined} onClick={onNavigate} to={entry.href}>
               <Icon size={16} aria-hidden />
               <span className="min-w-0">
-                <span className="block truncate">{pack.name}</span>
+                <span className="flex items-baseline gap-1.5">
+                  <span className="truncate">{pack.name}</span>
+                  {sameName && <code className="max-w-1/2 shrink-0 truncate text-xs font-normal text-ink-muted">v{pack.version}</code>}
+                </span>
                 <span className="flex gap-1.5 text-xs font-normal text-ink-muted">
                   <span className="shrink-0">{entry.status}</span>
-                  {pack.label !== pack.name && <code className="truncate">{pack.workflow_id}</code>}
+                  {sameName && <code className="truncate">{pack.workflow_id}</code>}
                 </span>
               </span>
             </Link>

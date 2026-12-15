@@ -26,6 +26,7 @@ async function browserPack(root: string, binary: string, id: string, set: PackSe
   }
   const decl = parse(await readFile(join(original, 'workflow.yaml'), 'utf8'));
   decl.id = id;
+  if (set === 'pair' && id === 'second-count') decl.version = '2.0.0';
   if (name) decl.name = name;
   if (set === 'references') {
     const path = join(dir, 'upstream/params.json');

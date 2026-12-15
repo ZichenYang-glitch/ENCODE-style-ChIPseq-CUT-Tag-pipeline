@@ -50,7 +50,7 @@ export function CommandPalette({
     ...destinations,
     ...workflows.map(pack => {
       const entry = packEntry(pack);
-      return { label: pack.name, hint: `${pack.workflow_id} · ${entry.status} · ${entry.action}`, path: entry.href };
+      return { label: pack.name, hint: `${pack.workflow_id} · ${entry.navigationHint}`, path: entry.href };
     }),
     ...recent.map(run => ({
       label: `${run.workflow_id} · ${run.state}`, hint: run.run_id,

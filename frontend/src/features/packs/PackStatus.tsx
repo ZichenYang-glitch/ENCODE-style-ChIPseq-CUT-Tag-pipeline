@@ -9,8 +9,10 @@ export function packEntry(pack: WorkflowListItem) {
   const status = readOnly ? 'Read only' : canRun ? 'Ready' : 'Needs setup';
   const draftAction = pack.draft ? 'Resume Draft' : 'New Run';
   const action = canRun ? draftAction : readOnly ? 'Inspect Pack' : 'Inspect Readiness';
+  // Search and the sidebar can still have the pre-save catalog summary.
+  const navigationHint = `${status} · v${pack.version} · ${canRun ? 'Open draft' : action}`;
   const setup = canRun || readOnly ? null : setupMessage(pack);
-  return { details, href: canRun ? details + '/new-run' : details, readOnly, canRun, status, action, draftAction, setup };
+  return { details, href: canRun ? details + '/new-run' : details, readOnly, canRun, status, action, draftAction, navigationHint, setup };
 }
 
 export function readinessReason(code: string) {

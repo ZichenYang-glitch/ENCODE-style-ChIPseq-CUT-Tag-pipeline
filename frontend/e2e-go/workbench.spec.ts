@@ -395,6 +395,56 @@ test.describe('Synthetic native signals', () => {
 test.describe('Two active workflows', () => {
   test.use({ packSet: 'pair' });
 
+  test('sidebar and search reopen the right version after the first save', { tag: '@packs' }, async ({ page, site }) => {
+    const rail = page.getByRole('navigation', { name: 'Workspace' });
+    const first = rail.getByRole('link', { name: /browser-count · Sample fragment count/ });
+    const second = rail.getByRole('link', { name: /second-count · Sample fragment count/ });
+    const search = page.getByRole('button', { name: 'Search workspace' });
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.method() !== 'GET') writes.push(request.method() + ' ' + request.url());
+    });
+    const save = async (sample: string, fragments: string) => {
+      await expect(page.getByRole('heading', { name: '0 records' })).toBeVisible();
+      await page.getByRole('button', { name: 'Import TSV' }).click();
+      await page.getByLabel('Table with header').fill(`sample\tfragments\n${sample}\t${fragments}`);
+      const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/intake-draft'));
+      await page.getByRole('button', { name: 'Append records' }).click();
+      await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+      return (await (await saved).json()).draft_id;
+    };
+    const review = async (sample: string, fragments: string) => {
+      await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+      await page.getByRole('button', { name: 'Review', exact: true }).click();
+      const preview = page.getByRole('region', { name: 'Submission preview' });
+      await expect(preview.getByRole('row')).toHaveCount(2);
+      await expect(preview.getByRole('cell', { name: sample, exact: true })).toBeVisible();
+      await expect(preview.getByRole('cell', { name: fragments, exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create Run (does not start)' })).toBeDisabled();
+    };
+
+    await first.click();
+    const alpha = await save('Alpha', '17');
+    await expect(first).toHaveAttribute('title', /Ready · v1\.0\.0 · Open draft$/);
+    await search.click();
+    await expect(page.getByRole('button', { name: /browser-count · Ready · v1\.0\.0 · Open draft/ })).toBeVisible();
+    await page.getByRole('button', { name: /second-count · Ready · v2\.0\.0 · Open draft/ }).click();
+    const beta = await save('Beta', '42');
+    expect(beta).not.toBe(alpha);
+    await expect(second).toHaveAttribute('title', /Ready · v2\.0\.0 · Open draft$/);
+    await first.click();
+    await review('Alpha', '17');
+    await search.click();
+    const query = page.getByLabel('Search destinations');
+    await query.fill('v2.0.0');
+    await query.press('Enter');
+    await review('Beta', '42');
+    expect(writes).toEqual(['PUT ' + draftURL(site), 'PUT ' + draftURL({ ...site, workflow: 'second-count' })]);
+    expect((await (await page.request.get(site.origin + '/api/v1/runs')).json()).runs).toEqual([]);
+    await rail.getByRole('link', { name: 'Packs', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Resume Draft', exact: true })).toHaveCount(2);
+  });
+
   test('AgentDock replaces inputs only in the selected workflow', { tag: '@agent-dock' }, async ({ page, site }) => {
     const second = { ...site, workflow: 'second-count' };
     const read = async (target: Site) => (await page.request.get(draftURL(target))).json();
