@@ -172,7 +172,16 @@ def _component_files(tmp_path: Path) -> dict[str, Path]:
     _write_tsv(
         paths["frip"],
         FRIP_HEADER,
-        [["S1", "10000000", "2500000", "0.250000", "bam", "peaks"]],
+        [
+            [
+                "S1",
+                "10",
+                "2",
+                "0.200000",
+                "results/S1/02_align/S1.analysis.bam",
+                "results/S1/04_peaks/S1.blacklist_filtered.narrowPeak",
+            ]
+        ],
     )
     _write_tsv(
         paths["library_complexity"],
@@ -227,7 +236,7 @@ def _assemble_arguments(inputs: dict[str, Path], mito: Path, output: Path):
         "--analysis-bam",
         "results/S1/02_align/S1.analysis.bam",
         "--peaks-file",
-        "results/S1/04_peaks/S1/S1_peaks.narrowPeak",
+        "results/S1/04_peaks/S1.blacklist_filtered.narrowPeak",
         "--has-blacklist",
         "yes",
         "--blacklist",

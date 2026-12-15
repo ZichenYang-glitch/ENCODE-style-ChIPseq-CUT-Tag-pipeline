@@ -432,11 +432,11 @@ def _write_summary_inputs(
         FRIP_COLUMNS,
         {
             "sample": SAMPLE,
-            "total_reads": "10",
-            "reads_in_peaks": "4",
-            "frip": "0.4",
+            "total_reads": "2",
+            "reads_in_peaks": "1",
+            "frip": "0.500000",
             "bam": f"{outdir}/{SAMPLE}/02_align/{SAMPLE}.analysis.bam",
-            "peaks": f"{outdir}/{SAMPLE}/04_peaks/{SAMPLE}_peaks.narrowPeak",
+            "peaks": f"{outdir}/{SAMPLE}/04_peaks/{SAMPLE}/{SAMPLE}_peaks.narrowPeak",
         },
     )
     _write_tsv(

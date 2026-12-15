@@ -327,17 +327,23 @@ def _stage_qc_summary_inputs(
     root = _output_root(tmp_path, blacklist_mode)
     sample_root = root / SAMPLE
     raw_sample_root = tmp_path / RAW_OUTDIR / SAMPLE
+    sample_dir = sample_root.relative_to(tmp_path)
+    peaks = (
+        f"{SAMPLE}_blacklist_filtered/{SAMPLE}_peaks.blacklist_filtered.narrowPeak"
+        if blacklist_mode == "analysis"
+        else f"{SAMPLE}/{SAMPLE}_peaks.narrowPeak"
+    )
 
     _write_tsv(
         sample_root / "01_qc" / f"{SAMPLE}.frip.tsv",
         FRIP_COLUMNS,
         {
             "sample": SAMPLE,
-            "total_reads": "10",
-            "reads_in_peaks": "4",
-            "frip": "0.400000",
-            "bam": f"{RAW_OUTDIR}/{SAMPLE}/02_align/{SAMPLE}.analysis.bam",
-            "peaks": f"{SAMPLE}_peaks.narrowPeak",
+            "total_reads": "4",
+            "reads_in_peaks": "1",
+            "frip": "0.250000",
+            "bam": f"{sample_dir}/02_align/{SAMPLE}.analysis.bam",
+            "peaks": f"{sample_dir}/04_peaks/{peaks}",
         },
     )
     _write_tsv(

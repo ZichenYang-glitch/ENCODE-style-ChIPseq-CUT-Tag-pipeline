@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import re
 import sys
 
 from qc_common import (
@@ -29,6 +30,7 @@ from qc_common import (
     MITO_QC_V2_COLUMNS,
     NA,
     SAMPLE_QC_V2_COLUMNS,
+    format_fraction,
     read_versioned_tsv,
     write_exact_tsv,
 )
@@ -43,6 +45,7 @@ from encode_pipeline.qc.contract import (
 )
 
 _QC_SUMMARY_COLUMNS = SAMPLE_QC_V2_COLUMNS
+_FRIP_COLUMNS = ("sample", "total_reads", "reads_in_peaks", "frip", "bam", "peaks")
 
 
 def _read_tsv_columns(filepath, *column_names):
@@ -69,6 +72,36 @@ def _read_tsv_columns(filepath, *column_names):
                     result[name] = val
             break  # only first data row
     return result
+
+
+def _read_frip(args, kept_alignments):
+    """Bind the single FRiP row to the inputs selected for this summary."""
+    try:
+        # calc_frip writes one unversioned header. There is no v2 variant.
+        _, row = read_versioned_tsv(args.frip, _FRIP_COLUMNS, v2_columns=())
+        for field, expected in (
+            ("sample", args.sample),
+            ("bam", args.analysis_bam),
+            ("peaks", args.peaks_file),
+        ):
+            if row[field] != expected:
+                raise ValueError(f"{field} does not match the summary input")
+
+        for field in ("total_reads", "reads_in_peaks"):
+            if not re.fullmatch(r"0|[1-9][0-9]*", row[field]):
+                raise ValueError(f"{field} must be a non-negative integer")
+        total = int(row["total_reads"])
+        hits = int(row["reads_in_peaks"])
+        if hits > total:
+            raise ValueError("reads_in_peaks exceeds total_reads")
+        if kept_alignments is not None and total != kept_alignments:
+            raise ValueError("total_reads does not match analysis_kept_alignments")
+        if row["frip"] != format_fraction(hits, total):
+            raise ValueError("frip does not match the read counts")
+        return row
+    except (OSError, ValueError, csv.Error) as exc:
+        print(f"ERROR: invalid FRiP source: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 def _read_policy(path):
@@ -170,7 +203,7 @@ def main():
         sys.exit(1)
 
     peak_data = _read_tsv_columns(args.peak_counts, "peaks", "blacklist_filtered_peaks")
-    frip_data = _read_tsv_columns(args.frip, "total_reads", "reads_in_peaks", "frip")
+    frip_data = _read_frip(args, policy["stage_counts"]["analysis_kept_alignments"])
     lc_data = _read_tsv_columns(
         args.library_complexity,
         "metrics_source",

@@ -32,6 +32,9 @@ from scripts import aggregate_qc_summary, assemble_qc_summary
 
 PEAK_HEADER = ("sample", "peak_mode", "peaks", "blacklist_filtered_peaks")
 FRIP_HEADER = ("sample", "total_reads", "reads_in_peaks", "frip", "bam", "peaks")
+ANALYSIS_BAM = "results/S1/02_align/S1.analysis.bam"
+PRIMARY_PEAKS = "results/S1/04_peaks/S1/S1_peaks.narrowPeak"
+FILTERED_PEAKS = "results/S1/04_peaks/S1.blacklist_filtered.narrowPeak"
 LIBRARY_HEADER = (
     "sample",
     "metrics_source",
@@ -66,6 +69,18 @@ def _write_tsv(path: Path, header, rows) -> None:
         writer.writerows(rows)
 
 
+def _frip_row(
+    total=100,
+    hits=25,
+    ratio="0.250000",
+    *,
+    sample="S1",
+    bam=ANALYSIS_BAM,
+    peaks=FILTERED_PEAKS,
+):
+    return (sample, total, hits, ratio, bam, peaks)
+
+
 def _policy(
     *,
     sample="S1",
@@ -75,6 +90,7 @@ def _policy(
     organelle_status="ok",
     duplicate="exclude",
     max_insert=2000,
+    kept_alignments=100,
 ) -> dict:
     return {
         "schema_version": 1,
@@ -102,7 +118,7 @@ def _policy(
         },
         "stage_counts": {
             "analysis_input_alignments": 120,
-            "analysis_kept_alignments": 100,
+            "analysis_kept_alignments": kept_alignments,
             "analysis_valid_templates": 45,
             "analysis_invalid_templates": 5,
             "upstream_dropped_templates": 10,
@@ -220,11 +236,7 @@ def component_files(tmp_path):
         "fragment": tmp_path / "fragment.tsv",
     }
     _write_tsv(paths["peak_counts"], PEAK_HEADER, [["S1", "narrow", "15000", "12000"]])
-    _write_tsv(
-        paths["frip"],
-        FRIP_HEADER,
-        [["S1", "10000000", "2500000", "0.250000", "/bam", "/peaks"]],
-    )
+    _write_tsv(paths["frip"], FRIP_HEADER, [_frip_row()])
     _write_tsv(
         paths["library_complexity"],
         LIBRARY_HEADER,
@@ -279,6 +291,7 @@ def _assemble(
     component_files,
     *,
     has_blacklist: str = "yes",
+    peaks_file: str = FILTERED_PEAKS,
     input_overrides: dict[str, Path] | None = None,
     include_fragment: bool = True,
     cross_correlation_detail: Path | None = None,
@@ -305,9 +318,9 @@ def _assemble(
         "--final-bam",
         "results/S1/02_align/S1.final.bam",
         "--analysis-bam",
-        "results/S1/02_align/S1.analysis.bam",
+        ANALYSIS_BAM,
         "--peaks-file",
-        "results/S1/04_peaks/S1/S1_peaks.narrowPeak",
+        peaks_file,
         "--has-blacklist",
         has_blacklist,
         "--blacklist",
@@ -315,7 +328,7 @@ def _assemble(
         "--bl-bam",
         "results/S1/02_align/S1.blacklist_filtered.bam",
         "--bl-peaks",
-        "results/S1/04_peaks/S1.blacklist_filtered.narrowPeak",
+        FILTERED_PEAKS,
         "--peak-counts",
         str(inputs["peak_counts"]),
         "--frip",
@@ -370,6 +383,12 @@ def test_complete_inputs_write_locked_v2_contract_with_v1_prefix(
     assert row["schema_version"] == "2"
     assert row["final_bam"] == "results/S1/02_align/S1.final.bam"
     assert row["analysis_bam"] == "results/S1/02_align/S1.analysis.bam"
+    assert row["peaks"] == FILTERED_PEAKS
+    assert (row["total_reads"], row["reads_in_peaks"], row["frip"]) == (
+        "100",
+        "25",
+        "0.250000",
+    )
     assert row["analysis_valid_fragments"] == "45"
     assert row["analysis_invalid_templates"] == "5"
     assert row["raw_peak_count"] == "15000"
@@ -422,7 +441,7 @@ def test_historical_cross_correlation_summary_is_readable(
     assert (row["cross_correlation_nsc"], row["cross_correlation_rsc"]) == (nsc, rsc)
     metrics = {m.metric_key: m.value for m in result.value}
     assert metrics["peaks.frip"] == Decimal("0.25")
-    assert metrics["sequencing.total_reads"] == 10000000
+    assert metrics["sequencing.total_reads"] == 100
     for key, value in (("cross_correlation.nsc", nsc), ("cross_correlation.rsc", rsc)):
         if value == "NA":
             assert key not in metrics
@@ -532,11 +551,13 @@ def test_no_blacklist_forces_all_blacklist_fields_to_na(
         blacklist_mode="off",
         blacklist_applied=False,
     )
+    _write_tsv(component_files["frip"], FRIP_HEADER, [_frip_row(peaks=PRIMARY_PEAKS)])
     output = _assemble(
         tmp_path,
         monkeypatch,
         component_files,
         has_blacklist="no",
+        peaks_file=PRIMARY_PEAKS,
     )
     _, rows = _read_rows(output)
 
@@ -576,30 +597,94 @@ def test_fallback_library_complexity_preserves_na_values(
     assert rows[0]["estimated_library_size"] == "NA"
 
 
-def test_zero_peaks_and_reads_preserve_zero_counts_and_na_frip(
+@pytest.mark.parametrize(("total", "ratio"), [(0, "NA"), (2, "0.000000")])
+def test_zero_peaks_preserve_zero_hits_and_distinguish_undefined_frip(
     tmp_path,
     monkeypatch,
     component_files,
+    total,
+    ratio,
 ):
+    _write_policy(
+        component_files["policy"],
+        blacklist_mode="off",
+        blacklist_applied=False,
+        kept_alignments=total,
+    )
     _write_tsv(
         component_files["peak_counts"], PEAK_HEADER, [["S1", "narrow", "0", "NA"]]
     )
     _write_tsv(
         component_files["frip"],
         FRIP_HEADER,
-        [["S1", "0", "0", "NA", "/bam", "/peaks"]],
+        [_frip_row(total, 0, ratio, peaks=PRIMARY_PEAKS)],
     )
     output = _assemble(
         tmp_path,
         monkeypatch,
         component_files,
         has_blacklist="no",
+        peaks_file=PRIMARY_PEAKS,
+        include_fragment=False,
     )
     _, rows = _read_rows(output)
 
     assert rows[0]["peak_count"] == "0"
-    assert rows[0]["total_reads"] == "0"
-    assert rows[0]["frip"] == "NA"
+    assert rows[0]["total_reads"] == str(total)
+    assert rows[0]["reads_in_peaks"] == "0"
+    assert rows[0]["frip"] == ratio
+
+
+def test_frip_uses_primary_peaks_in_copies_mode_with_unknown_policy_count(
+    tmp_path, monkeypatch, component_files
+):
+    _write_policy(
+        component_files["policy"],
+        blacklist_mode="copies",
+        blacklist_applied=False,
+        kept_alignments=None,
+    )
+    _write_tsv(
+        component_files["frip"],
+        FRIP_HEADER,
+        [_frip_row(3, 2, "0.666667", peaks=PRIMARY_PEAKS)],
+    )
+    output = _assemble(tmp_path, monkeypatch, component_files, peaks_file=PRIMARY_PEAKS)
+    _, (row,) = _read_rows(output)
+    assert row["peaks"] == PRIMARY_PEAKS
+    assert row["frip"] == "0.666667"
+
+
+@pytest.mark.parametrize(
+    ("rows", "reason"),
+    [
+        ([], "exactly one row"),
+        ([_frip_row(sample="S2"), _frip_row()], "exactly one row"),
+        ([_frip_row(), _frip_row()], "exactly one row"),
+        ([_frip_row()[:-1]], "row width"),
+        ([_frip_row() + ("extra",)], "row width"),
+        ([_frip_row(100, 90, "0.900000", sample="S2")], "sample"),
+        ([_frip_row(bam="results/S1/02_align/S1.final.bam")], "bam"),
+        ([_frip_row(peaks=PRIMARY_PEAKS)], "peaks"),
+        ([_frip_row(total="NA")], "total_reads"),
+        ([_frip_row(hits=-1)], "reads_in_peaks"),
+        ([_frip_row(hits="2.5")], "reads_in_peaks"),
+        ([_frip_row(100, 101, "1.010000")], "exceeds"),
+        ([_frip_row(80, 20, "0.250000")], "analysis_kept_alignments"),
+        ([_frip_row(100, 50, "0.900000")], "frip does not match"),
+        ([_frip_row(100, 0, "NA")], "frip does not match"),
+    ],
+)
+def test_invalid_frip_stops_before_writing_summary(
+    tmp_path, monkeypatch, component_files, capsys, rows, reason
+):
+    _write_tsv(component_files["frip"], FRIP_HEADER, rows)
+    with pytest.raises(SystemExit) as raised:
+        _assemble(tmp_path, monkeypatch, component_files)
+    assert raised.value.code == 1
+    error = capsys.readouterr().err
+    assert "FRiP" in error and reason in error
+    assert not (tmp_path / "qc_summary.tsv").exists()
 
 
 def test_mito_status_na_is_not_zero(
@@ -634,7 +719,7 @@ def test_missing_component_file_fails_with_clear_error(
         )
 
     assert raised.value.code == 1
-    assert "required input file not found" in capsys.readouterr().err
+    assert f"QC source is missing: {missing}" in capsys.readouterr().err
 
 
 def test_aggregate_without_inputs_writes_header_only_lf_file(tmp_path, monkeypatch):
