@@ -75,7 +75,7 @@
 
 其他流程可用站点提供的执行条目替换顶层的 Bulk 设置，或放入 `ExecutionPacks`。每个条目单独配置锁、运行环境、参考修订和适用的 Hook、计划文件与参数。仅供浏览的包放入 `ReadOnlyPacks`，历史执行版本保留 `RecoveryOnly`。同一流程只允许一个活动版本。修改执行设置后重启。
 
-**仅空站点首次启动**，将 `alice` 换成首位管理员的用户名，按提示输入密码。初始化成功后，即使随后启动报错，也请去掉 `--bootstrap` 重试。按上面的“已有站点”步骤登录。
+**仅空站点首次启动**，将 `alice` 换成首位管理员的用户名，按提示输入密码。顶层 `PackLockSHA256` 缺失、留空、为 `null` 或保留占位符时，入口会在建号前停止。启动时服务仍会核验锁与 Pack 是否匹配。若已完成账号初始化，包括在旧版看到建号成功后服务启动报错，请保留控制目录，核对配置后去掉 `--bootstrap` 重试。
 
 ```sh
 ./start-site --bootstrap alice ../my-site/site.json
@@ -86,7 +86,7 @@
 - **Hi-TrAC**　按 [本机站点指南](../../packs/hitrac-preprocess/site/SITE.md) 使用 `python3 -B packs/hitrac-preprocess/site/prepare.py` 另建站点。核准配置后首次用 `./start-site --bootstrap alice ../my-hitrac/site.json`。在 **Prepare run** 后由管理员用 `python3 -B ../my-hitrac/preview.py "$run_id"` 核对本次封存计划。仅在核准的环境手动启动。本版仅以本机替身核对单输入根、单修订和五件合成下载，不支持恢复。
 - **ENCODE**　仅限[副本制备与配置预览](../../packs/encode-chipseq/site/SITE.md)。需要 Python 3.10+ 与 PyYAML。单独预览时，在新的 Bulk 草稿中用制备输出替换顶层 Pack 设置，移除 Bulk 的 `PlanFiles`，保留默认 TSV 和参数 JSON 布局。登记对应的复合参考与根目录，仅用 `pack import --check-reference` 核对。副本的锁需单独核准。不要拿演示锁替代，也不要用该草稿启动服务或计算。
 
-本版 Snakemake 驱动仍缺本次所选读端和索引的只读暂存。原驱动合成检查未产生结果代。只有提供标记文件的替身验证过单项 QC 和下载归属。请勿手动补件或挂载整个输入根。Hi-TrAC 和 ENCODE 均未通过正式结果发布验收。
+本版 Snakemake 文件型任务在明确启动后按封存计划为本次尝试建立只读副本。预检不复制文件。工作缓存需另留所选输入和参考成员的空间。仅以本机替身核对文件可见性、只读约束与结果归属，未验证真实引擎或容器。请勿手动补件或挂载整个输入根。Hi-TrAC 和 ENCODE 均未通过正式结果发布验收。
 
 ## 从 Bulk 输入到下载
 

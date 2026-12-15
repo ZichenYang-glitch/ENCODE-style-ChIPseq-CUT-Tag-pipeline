@@ -2,7 +2,7 @@
 
 此入口只交付每个活动样本的 `mito_fraction` v2 原表和 `pre_duplicate_mapped_reads`。演示目录继续只读。站点副本使用独立的入口和锁，需管理员另行核准。没有原生流程时不能执行。
 
-**当前限制**　`a3b6ea7d` 的 Snakemake 驱动只暂存计划文件。缺少本次读端和索引时会在启动原生任务前失败，日志提示 `missing staged ENCODE index` 或 `missing staged ENCODE read`。宿主补齐受控暂存并完成站点验收前，请仅准备和复核副本。不要在任务中挂整个输入根或手动拷入同名文件。
+**当前限制**　本版驱动的文件型任务在明确启动后才为本次尝试只读暂存所选输入和参考成员。每次尝试须预留这些文件的副本空间。该能力仅通过本机合成替身核验。站点验收前请仅准备和复核副本，不提交真实计算。遇到缺件请核对本次计划和已核准的文件，勿挂整个输入根或手动拷入同名文件。
 
 ## 准备一个副本
 
@@ -16,7 +16,7 @@ python3 packs/encode-chipseq/site/prepare.py --helixweave ./helixweave \
 - 准备工具要求 `workflow/Snakefile` 和 `scripts/make_manifest.py` 两个本地入口。它会生成独立的执行副本和 `pack.lock.json`，比对表单及公开结果契约，再打印待审的部署片段。它不会安装软件、启动任务、修改站点或覆盖目标目录。
 - 参考沿用 `encode-preview-v1` 的 `index` 前缀槽和同一套六个成员。修订 ID 必须与样本的 `reference_id`、原生 `genome_resources` 中的键一致。只提取该键下的配置，包括 `effective_genome_size`。资源相对路径以检出根为基准。`analysis` 和 `copies` 仍要求对应黑名单，缺失时不自动切换分支。
 - 对照独立审批记录复核输出的锁摘要和副本中的 `workflow/native.json`。锁通过入口绑定这份文件，运行时核对交付规则与两个原生入口的 SHA-256。依赖的规则、Python 模块、分析工具和站点资源仍须由站点核准并保持只读。换版或迁移时重建副本并重新审核。
-- 宿主支持暂存后，部署片段可用于站点的 `ExecutionPacks`。将 `SiteProfile` 换成获准配置的绝对路径。使用 `Engine=snakemake`，`Entry` 为新副本下 `workflow/Snakefile` 的绝对路径，`Program` 指向站点 Snakemake。保留站点的版本、隔离和环境锁。该解释器须能执行 `-m snakemake`，运行环境须能找到原生依赖。使用默认计划文件名，同一流程只保留一个活动版本。
+- 预览配置时，部署片段可用于站点草稿的 `ExecutionPacks`。将 `SiteProfile` 换成获准配置的绝对路径。使用 `Engine=snakemake`，`Entry` 为新副本下 `workflow/Snakefile` 的绝对路径，`Program` 指向站点 Snakemake。保留站点的版本、隔离和环境锁。该解释器须能执行 `-m snakemake`，运行环境须能找到原生依赖。使用默认计划文件名，同一流程只保留一个活动版本。
 
 ## 运行边界
 

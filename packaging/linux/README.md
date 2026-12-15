@@ -15,7 +15,7 @@
 | 准备 Bulk 副本 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site` | 从指定提交创建独立副本，输出待核准的锁和入口。已用合成仓库核对。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
 | 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和下载。限单输入根和单参考版本，不支持恢复。 |
-| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备和预览。原驱动尚不能只读暂存所选输入和索引。替身的 QC 与下载结果不代表原驱动可执行。 |
+| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备和预览。Snakemake 的只读暂存已用合成标记验证，原生流程与真实结果仍待验收。 |
 
 三条科学流程均未在本版实跑。站点工具不会改变演示权限。若只想试一次从提交到下载的完整操作，请使用下方计数演示。
 
