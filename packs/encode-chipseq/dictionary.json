@@ -1,6 +1,27 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "formats": {
+    "mito_v2": {
+      "media_type": "text/tab-separated-values",
+      "encoding": "identity",
+      "entity_level": "sample",
+      "unit": "fraction",
+      "scaling": "none",
+      "reader": "tsv",
+      "visibility": "public",
+      "columns": [
+        {"name": "schema_version", "type": "integer", "unit": "version"},
+        {"name": "sample", "type": "string", "unit": "id"},
+        {"name": "organelle_reads", "type": "string", "unit": "count"},
+        {"name": "total_mapped_reads", "type": "integer", "unit": "count"},
+        {"name": "fraction", "type": "string", "unit": "fraction"},
+        {"name": "mode", "type": "string", "unit": "label"},
+        {"name": "status", "type": "string", "unit": "status"},
+        {"name": "input_stage", "type": "string", "unit": "label"},
+        {"name": "matched_contigs", "type": "string", "unit": "label"},
+        {"name": "organelle_chroms_explicit", "type": "string", "unit": "boolean"}
+      ]
+    },
     "frip": {
       "media_type": "text/tab-separated-values",
       "encoding": "identity",
@@ -40,5 +61,11 @@
       ]
     }
   },
-  "metrics": {}
+  "metrics": {
+    "pre_duplicate_mapped_reads": {
+      "source_role": "mito_fraction", "selector": "mito_v2", "owner_column": "sample",
+      "value_column": "total_mapped_reads", "quantity": "pre_duplicate_mapped_reads",
+      "unit": "count", "scope": "sample", "denominator": null, "missing_policy": "required"
+    }
+  }
 }

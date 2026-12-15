@@ -1,13 +1,13 @@
 # ENCODE-style ChIP-seq / CUT&Tag 配置预览
 
-`encode-chipseq` 只供查看输入和试配参数。**没有可执行站点、真实结果或下载。** 在新集成预览的工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
+`encode-chipseq` 在演示站点仍为只读，**不能发起运行或下载真实结果**。下方的单项下载检查只在隔离测试站点使用合成数据。在新集成预览的工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
 
 ## 先看两个合成例子
 
 | 选择 | 核对输入与配置 | 核对样本归属 |
 | --- | --- | --- |
-| [ChIP-seq 窄峰](fixtures/chip-idr.json) | 单端，`mapq=0`、`trim=false`、`multiqc=false`，保留显式 IDR 设置 | [样本表](fixtures/chip-idr.tsv)中 S 与 S2 是生物重复 1 的两份技术重复，S1 是生物重复 2。三者都指向 E1 的 Input。Input 不计入处理组重复数。 |
-| [CUT&Tag 宽峰](fixtures/cuttag.json) | 双端，关闭黑名单过滤和重复分析，显式选择 MACS3 参数和片段 CPM | [样本表](fixtures/cuttag.tsv)中 `2` 是样本名。虽有 `use_control=true`，整组没有绑定对照，按无对照解释。 |
+| [ChIP-seq 窄峰](fixtures/chip-idr.json) | 单端，`mapq=0`、`trim=false`、`multiqc=false`，保留显式 IDR 设置 | [样本表](fixtures/chip-idr.tsv)第 1、3 行对应 S、S2，是生物重复 1 的两份技术重复。第 2 行 S1 是生物重复 2。三者都指向 E1 的 Input（第 4 行），对照不计入处理组重复数。 |
+| [CUT&Tag 宽峰](fixtures/cuttag.json) | 双端，关闭黑名单过滤和重复分析，显式选择 MACS3 参数和片段 CPM | [样本表](fixtures/cuttag.tsv)中的 `s000001` 对应样本名 `2`。虽有 `use_control=true`，整组没有绑定对照，按无对照解释。 |
 
 从源码根目录用仓库指定的 Go 预览。以下命令在第二组标记文件上替换整份 `config`，打印参数 JSON 和样本 TSV。省略 `-args` 及其后内容可看原例，改用 `chip-idr` 可选第一组。只检查输入投影，不启动站点或 Snakemake。
 
@@ -21,7 +21,8 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 
 ### 怎样读表
 
-- 每个样本一行。填写 `sample_id`、`fastq_1`、`layout`、`assay`、`target`、`peak_mode`、`reference_id`。PE 另填 `fastq_2`，SE 留空。仅预览 `chipseq` 和 `cuttag` 的 `narrow` 或 `broad`。样本名、实验名及参考版本以字母或数字开头，可含点、短横线和下划线。
+- 每个样本一行。填写 `sample_id`、`fastq_1`、`layout`、`assay`、`target`、`peak_mode`、`reference_id`。PE 另填 `fastq_2`，SE 留空。仅预览 `chipseq` 和 `cuttag` 的 `narrow` 或 `broad`。实验名及参考版本以字母或数字开头，可含点、短横线和下划线。
+- 具名模式下，表单对样本和对照名使用平台的显示名规则。引擎按确认顺序收到执行标识，对照引用同步替换。上表的静态示例先列 S，隔离站点扫描后先列 Input，两次的 `s000001` 分属不同样本。请用该次结果的 `scope.id` 核对原名，勿跨运行按文件名配对。
 - `sample_id`、`experiment_id`、`control_sample_id` 对应 TSV 的 `sample`、`experiment`、`control_sample`。独立样本可省略分组。绑定对照时双方显式填 `role`（`treatment`、`control`）和同一实验，参考及单双端须匹配。平台会核对填写的绑定，关闭对照时请清空无效引用。是否实际使用对照还要看各次调用记录。禁止外部 `control_bam`。
 - 此例用单一参考版本 `toy1` 作 `genome` 键，`index` 槽从六个同前缀的标记文件核定 `bowtie2_index`。读端与索引只含标识文本。[输入用例](fixtures/conformance.json)的相对路径仅供本地测试，不能代替站点凭证。
 
@@ -34,11 +35,19 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 | 空集、缺件、未测 | 已有空峰文件为 `present` 且计 0。应有而缺为 `missing`，数量未知。关闭 IDR 时无该项，未测。FRiP 的 0/2 为 0，0/0 为 NA，缺必需行另报错。 |
 | `fragment_cpm`、`multiqc` | CUT&Tag 示例开启前者时有片段轨道角色，关闭时没有。关闭后者时 HTML 不适用。开启也不能据此推断已有报告。 |
 
-详见[结果解释](../../docs/qc-interpretation.md)和 [IDR 规则](../../docs/idr-contract.md)。表中是合成预期。Pack 只登记私有 FRiP 和清单路径，没有公开产物、指标或交接声明。
+详见[结果解释](../../docs/qc-interpretation.md)和 [IDR 规则](../../docs/idr-contract.md)。表中是合成预期。FRiP 和原生清单只供内部核对。
+
+## 隔离站点的单项下载
+
+[输出契约](../../docs/output-contract.md)和[原生目标](../../workflow/rules/targets.smk)定义了逐样本细胞器诊断表。只将这一种 TSV 原件映射到 `mito_fraction` 角色，按样本取 `results/qc/<执行标识>.mito_fraction.tsv`。原生工作目录 `native/`、清单、日志和其他中间文件不进入交付目录。
+
+- 处理样本必须有唯一的 `present` 清单行，且样本、类型及路径完全匹配。默认 `analysis` 取 `analysis_filtered/` 下的 `analysis_filtered_mito_fraction`，`off` 和 `copies` 取原目录的 `mito_fraction`。启用的对照按原生目标核对同一分支的固定文件，不补造处理样本清单行。当前每个输入样本都需一件，含未启用对照的表不支持交付。
+- 两个分支的输入均为去重复、细胞器和黑名单过滤前的 MAPQ BAM。结果页只提取 `total_mapped_reads` 为 `pre_duplicate_mapped_reads`（比对记录数）。表中 `fraction` 保留原文，未解析到细胞器序列或无已比对记录时为 `NA`。不据此判断最终保留量或是否合格。
+- 只收原生 v2 单行表，`input_stage` 为 `pre_duplicate_mapq_bam`。表内 `sample` 必须与路径的执行标识相同。清单错配、缺本次完成记录、表行串样或夹带未声明件时拒收该批。保持 `resume_capability: none`，没有轨道或下游交接声明。
 
 ## 复验和本地导入
 
-在 Linux 上从源码根目录执行。Python 3.10+ 和 PyYAML 仅供最后的原生用例使用。
+在 Linux 上从源码根目录执行。原生用例需要 Python 3.10+ 和 PyYAML。
 
 ```sh
 p=packs/encode-chipseq
@@ -51,10 +60,22 @@ CGO_ENABLED=0 go test -count=1 -v -overlay="$p/testdata/overlay.json" \
 python3 -B "$p/testdata/test_native.py" -v
 ```
 
-- 输入检查应有三项通过，含核锁和两个样本表摘要。Go 测试通过只添加测试文件的 overlay 复用现有 CLI 夹具，在临时回环站点验证只读导入和接口，另核对两次计划渲染、配置和表格。省略 `--inputs-only` 时应退出 1 并报告 `publication=unverified`。
+- 输入检查应有三项通过，含核锁和两个样本表摘要。Go 测试通过只添加测试文件的 overlay 复用现有 CLI 夹具，在临时回环站点验证只读导入和接口，另核对两次计划渲染、配置和表格。完整 `pack conformance` 尚无 Snakemake 结果回放，省略 `--inputs-only` 时应退出 1 并报告 `publication=unverified`。
 - [原生用例](testdata/test_native.py)仅在临时目录把这两份预览的索引前缀补入行，补上 `samples` 和合成 `genome_resources`，再调用仓库的配置检查、样本检查和清单生成函数。普通输入检查不做这些补充，也不保证任意自选配置符合分组、IDR 或参考资源要求。预览文件不可直接交给 [Snakefile](../../workflow/Snakefile)。
-- **本包的输出仍为私有。** Snakemake 驱动允许 `output_mode: files` 配合 `resume_capability: none`。`TestEncodeNamedOutputGap` 在副本中只切换输出模式时，编译器报 `invalid public output pattern`。测试另用临时公开声明核对样本路径。原包保持只读，尚未验证原生参数组装和真实产物交付。
-- 源码标识取 [Python 项目](../../pyproject.toml) 0.4.1 和提交 `3d51e431`。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](../../workflow/schemas/config.schema.json)和[样本约定](../../workflow/schemas/samples.schema.yaml)的封闭子集。只接受明确类型的选项，参考检查固定为 `strict`。Pack 不包含引擎或站点运行锁。
+- `TestEncodeNamedOutputGap` 单独替换格式，复现 `invalid public output pattern`。具名模式要求每条产物声明引用公开格式，原有四条可选规则引用的 FRiP 和清单都是私有格式。它们保留在字典中，移出交付列表。Snakemake 暂不支持 `inventory_id` 和 `manifest_output_type` 声明，清单对应关系由[交付规则](workflow/Snakefile)核对。
+- [Python 项目](../../pyproject.toml)版本为 0.4.1。包内 `upstream.revision` 锁定交付入口的 SHA-256。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](../../workflow/schemas/config.schema.json)和[样本约定](../../workflow/schemas/samples.schema.yaml)的封闭子集。参考检查固定为 `strict`。Pack 不包含分析生产规则、引擎或站点运行锁。
+
+另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。
+
+```sh
+HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
+  go test -count=1 -v -overlay="$p/testdata/overlay.json" \
+  -run '^TestEncodeDelivery$' ./cmd/helixweave
+```
+
+[站点测试](testdata/delivery_test.go)从扫描配对、草稿、确认快照和预检进入真实 Snakemake 驱动。只给临时副本追加[合成生产规则](testdata/native.smk)，重锁入口并核对公开结果契约摘要不变。夹具把原生输出根改为私有的 `native/`，用标记文件和合成参考补全配置，用预置计数替代 `idxstats`，调用仓库的 TSV 和清单写入函数。未做比对、峰调用、真实流程等价性验收或正式站点试跑。
+
+检查三个黑名单模式下结果列表、QC、下载原文与摘要及 `bundle verify`。错行、错清单、错分支、错阶段、夹带私有清单、只有旧文件和完成后原地覆盖均应零登记。最后一例依赖 Snakemake 的 `protected()` 和普通用户写权限。它不能防止文件被替换，宿主仍需解决完成记录与后续改写时间戳相同时可能误收的问题。
 
 管理员可用独立复核的锁摘要预览导入。下例不改现有配置。按[本地目录指南](../../docs/development/local-workflow-site.md)在获准的试用站点应用 `ReadOnlyPacks`，再用 `helixweave pack list --json` 和 `helixweave pack schema encode-chipseq --json` 查看。正式验收仍依次为 S2、S3、S4。
 

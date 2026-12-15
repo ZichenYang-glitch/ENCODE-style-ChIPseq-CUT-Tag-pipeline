@@ -163,7 +163,7 @@
           "control_sample_id": {
             "anyOf": [
               {
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "pattern": "^[A-Za-z0-9_. -]{1,255}$",
                 "type": "string"
               },
               {
@@ -234,7 +234,7 @@
             "type": "string"
           },
           "sample_id": {
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "pattern": "^[A-Za-z0-9_. -]{1,255}$",
             "type": "string"
           },
           "target": {

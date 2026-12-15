@@ -133,7 +133,7 @@
       ],
       "closure_sha256": "1f281b012f38c66e261825cd75d289aa05a4c23aaee0319ff733abcac81e7e4b"
     },
-    "samplesheet_sha256": "52ea0ca0a644d2f232f85fab225b3c33df554ca32aa16415bf445aebde473a17"
+    "samplesheet_sha256": "f75bed4f1b0f936256d066d611765a5bebae067d5d5f1e5d720ba0a995e3e5d2"
   },
   {
     "case_id": "cuttag",
@@ -219,6 +219,6 @@
       ],
       "closure_sha256": "1f281b012f38c66e261825cd75d289aa05a4c23aaee0319ff733abcac81e7e4b"
     },
-    "samplesheet_sha256": "86ed40f8be0251c3b25e52c36d12156404d6d5eae0c01bfad8402855f23bbf21"
+    "samplesheet_sha256": "11ae74d8817f50bcc6cc1793d2657d435e8ea6770a499eff7d6d3f62c0e46de9"
   }
 ]

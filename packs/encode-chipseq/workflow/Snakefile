@@ -1,0 +1,79 @@
+# Only the delivery rules. Producers run under native/ in the same fresh
+# Attempt. The read-only Pack ships without a producer for these inputs.
+import csv
+import sys
+from pathlib import Path
+
+with open("plan/samples.tsv", newline="") as sheet:
+    owners = {row["sample"]: row for row in csv.DictReader(sheet, delimiter="\t")}
+
+filtered = config["blacklist_mode"] == "analysis"
+root = "native/analysis_filtered" if filtered else "native"
+kind = "analysis_filtered_mito_fraction" if filtered else "mito_fraction"
+reports = {s: f"{root}/{s}/05_qc/{s}.mito_fraction.tsv" for s in owners}
+manifest = f"{root}/multiqc/result_manifest.tsv"
+
+
+# Check the native version and scientific stage while copying the exact
+# bytes. The host binds the row owner and count to the sealed artifact.
+copy_reports = r"""
+import csv
+import sys
+from pathlib import Path
+
+for name in sys.argv[1:]:
+    path = Path(name)
+    data = path.read_bytes()
+    row, = csv.DictReader(data.decode().splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE)
+    if (row["schema_version"] != "2" or row["input_stage"] != "pre_duplicate_mapq_bam"
+            or row["status"] not in ("ok", "no_mapped_reads", "unresolved_contigs")):
+        raise ValueError("unexpected organelle schema, input stage or status")
+    (Path("results/qc") / path.name).write_bytes(data)
+"""
+
+
+# A shell job gives the supervisor one complete native event sequence
+# per published path. A nested Python run job can clear the marker early.
+rule deliver_organelle_qc:
+    input:
+        checked="native/.organelle-checked",
+        reports=list(reports.values())
+    output:
+        protected([f"results/qc/{s}.mito_fraction.tsv" for s in owners])
+    shell:
+        "{sys.executable:q} -c {copy_reports:q} {input.reports:q}"
+
+
+rule check_organelle_qc:
+    input:
+        manifest=manifest,
+        reports=list(reports.values())
+    output:
+        temp(touch("native/.organelle-checked"))
+    run:
+        # The native manifest lists only treatments. Active controls have
+        # explicit workflow targets but must never impersonate a treatment.
+        required = {s for s, row in owners.items() if row["role"] != "control"}
+        if not required or (not config["use_control"] and len(required) != len(owners)):
+            raise ValueError("expected active samples and at least one treatment")
+        # Never follow a path supplied by the manifest.
+        for source in input:
+            path = Path(source)
+            if path.resolve() != path.absolute() or not path.is_file() or path.stat().st_nlink != 1:
+                raise ValueError("expected a private regular file")
+        with open(input.manifest, newline="") as stream:
+            rows = csv.DictReader(stream, delimiter="\t", strict=True)
+            if not rows.fieldnames or len(set(rows.fieldnames)) != len(rows.fieldnames):
+                raise ValueError("invalid manifest header")
+            for row in rows:
+                if row["output_type"] not in ("mito_fraction", "analysis_filtered_mito_fraction"):
+                    continue
+                s = row["sample_id"]
+                if (s not in required or row["experiment_id"] or row["output_type"] != kind
+                        or row["status"] != "present" or row["path"] != reports[s]
+                        or row["method"] != "calc_organelle_metrics.py"
+                        or any(row[k] != owners[s][k] for k in ("assay", "target", "genome"))):
+                    raise ValueError("unexpected organelle report")
+                required.remove(s)
+        if required:
+            raise ValueError("missing organelle report")

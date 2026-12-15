@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -16,10 +17,17 @@ REPO = PACK.parents[1]
 FIXTURES = PACK / "fixtures"
 sys.path[:0] = [str(REPO / "src"), str(REPO / "scripts")]
 
+import calc_organelle_metrics  # noqa: E402
+from encode_pipeline.config.reference_policy import resolve_organelle_mode  # noqa: E402
+from encode_pipeline.qc.contract import MITO_QC_V2_COLUMNS  # noqa: E402
 from chipseq_idr_summary import count_peaks  # noqa: E402
 from encode_pipeline.config.validate import validate_config  # noqa: E402
 from encode_pipeline.errors import ValidationError  # noqa: E402
-from encode_pipeline.manifest.make import MANIFEST_COLUMNS, build_manifest_rows  # noqa: E402
+from encode_pipeline.manifest.make import (  # noqa: E402
+    MANIFEST_COLUMNS,
+    build_manifest_rows,
+    write_manifest_tsv,
+)
 from encode_pipeline.samples.admission import validate_reference_control_admission  # noqa: E402
 from encode_pipeline.samples.load import load_and_validate_samples  # noqa: E402
 
@@ -27,10 +35,14 @@ from encode_pipeline.samples.load import load_and_validate_samples  # noqa: E402
 def fixture_plan(name):
     """Supply the missing native bindings only in a temporary synthetic directory."""
     params = json.loads((FIXTURES / f"{name}.json").read_text())
+    return bind_plan(params, FIXTURES / f"{name}.tsv")
+
+
+def bind_plan(params, sheet):
     prefix = params.pop("bowtie2_index")
     for folder in ("reads", "index"):
         shutil.copytree(FIXTURES / folder, folder)
-    with (FIXTURES / f"{name}.tsv").open() as src, open("samples.tsv", "w") as dst:
+    with sheet.open() as src, open("samples.tsv", "w") as dst:
         rows = csv.reader(src, delimiter="\t")
         writer = csv.writer(dst, delimiter="\t", lineterminator="\n")
         writer.writerow([*next(rows), "bowtie2_index"])
@@ -61,6 +73,52 @@ def fixture_plan(name):
     return cfg, samples
 
 
+def synthetic_native(params, sheet, manifest, reports, fault):
+    """Use native validation, TSV writer and manifest with synthetic idxstats."""
+    cfg, samples = bind_plan(dict(params, outdir="native"), Path(sheet))
+    by_id = {s["id"]: s for s in samples}
+    treatments = [s["id"] for s in samples if s["role"] == "treatment"]
+    for i, (sid, path) in enumerate(reports.items()):
+        mode = resolve_organelle_mode(
+            by_id[sid],
+            config_mode=cfg["organelle_mode"],
+            sample_map=by_id,
+            treatment_ids=treatments,
+        )
+        counts = {"toy": 18 + i, "chrM": 2} if i != 1 else {"toy": 0, "chrM": 0}
+        owner = "s000002" if fault == "wrong-row" and i == 0 else sid
+        with patch.object(calc_organelle_metrics, "run_idxstats", return_value=counts):
+            status = calc_organelle_metrics.main(
+                [
+                    "--sample",
+                    owner,
+                    "--mode",
+                    mode,
+                    "--bam",
+                    "synthetic",
+                    "--chroms",
+                    "chrM",
+                    "--output",
+                    path,
+                ]
+            )
+        if status:
+            raise ValueError("synthetic report failed")
+    if fault == "wrong-stage":
+        report = Path(reports["s000001"])
+        report.write_text(
+            report.read_text().replace("pre_duplicate_mapq_bam", "final_bam")
+        )
+    rows, _, _ = build_manifest_rows(cfg)
+    if fault in ("wrong-branch", "wrong-manifest"):
+        row = next(r for r in rows if r["output_type"].endswith("mito_fraction"))
+        if fault == "wrong-branch":
+            row["path"] = row["path"].replace("analysis_filtered/", "")
+        else:
+            row["sample_id"] = "s000001"
+    write_manifest_tsv(rows, manifest)
+
+
 def roles(cfg):
     rows, _, _ = build_manifest_rows(cfg)
     return {(r["sample_id"], r["experiment_id"], r["output_type"]): r for r in rows}
@@ -86,6 +144,13 @@ class Preview(unittest.TestCase):
             [c["name"] for c in formats["manifest"]["columns"]], MANIFEST_COLUMNS
         )
 
+        self.assertEqual(
+            [c["name"] for c in formats["mito_v2"]["columns"]], list(MITO_QC_V2_COLUMNS)
+        )
+        self.assertEqual(
+            {k for k, f in formats.items() if f["visibility"] == "public"}, {"mito_v2"}
+        )
+
     def test_chip_idr(self):
         cfg, samples = fixture_plan("chip-idr")
         self.assertEqual(
@@ -105,7 +170,11 @@ class Preview(unittest.TestCase):
                 for s in samples
                 if s["role"] == "treatment"
             ],
-            [("S", 1, 1, "Input"), ("S1", 2, 1, "Input"), ("S2", 1, 2, "Input")],
+            [
+                ("s000001", 1, 1, "s000004"),
+                ("s000002", 2, 1, "s000004"),
+                ("s000003", 1, 2, "s000004"),
+            ],
         )
         # Model already filtered files. No quality judgement is inferred from them.
         final = Path("results/analysis_filtered/experiments/E1/06_idr/final")
@@ -118,14 +187,15 @@ class Preview(unittest.TestCase):
         outputs = roles(cfg)
         self.assertEqual(
             {sample for sample, exp, key in outputs if key == "final_bam" and not exp},
-            {"S", "S1", "S2"},
+            {"s000001", "s000002", "s000003"},
         )
         self.assertEqual(
-            outputs["S", "", "final_bam"]["path"], "results/S/02_align/S.final.bam"
+            outputs["s000001", "", "final_bam"]["path"],
+            "results/s000001/02_align/s000001.final.bam",
         )
         self.assertEqual(
-            outputs["S", "", "analysis_filtered_bam"]["path"],
-            "results/analysis_filtered/S/02_align/S.analysis.bam",
+            outputs["s000001", "", "analysis_filtered_bam"]["path"],
+            "results/analysis_filtered/s000001/02_align/s000001.analysis.bam",
         )
         self.assertIn(("", "E1", "pooled_final_bam"), outputs)
         self.assertEqual(outputs["", "", "multiqc_report"]["status"], "not_applicable")
@@ -140,16 +210,18 @@ class Preview(unittest.TestCase):
     def test_cuttag(self):
         cfg, samples = fixture_plan("cuttag")
         self.assertTrue(cfg["use_control"])
-        self.assertEqual((samples[0]["id"], samples[0]["control_sample"]), ("2", ""))
+        self.assertEqual(
+            (samples[0]["id"], samples[0]["control_sample"]), ("s000001", "")
+        )
         self.assertFalse(cfg["cuttag"]["seacr"]["enabled"])
         self.assertEqual(cfg["tool_parameters"]["macs3"]["qvalue"], 0.02)
         outputs = roles(cfg)
-        self.assertIn(("2", "", "analysis_bam"), outputs)
-        self.assertNotIn(("2", "", "analysis_filtered_bam"), outputs)
-        self.assertIn(("2", "", "macs3_peak"), outputs)
-        self.assertIn(("2", "", "fragment_cpm_bigwig"), outputs)
+        self.assertIn(("s000001", "", "analysis_bam"), outputs)
+        self.assertNotIn(("s000001", "", "analysis_filtered_bam"), outputs)
+        self.assertIn(("s000001", "", "macs3_peak"), outputs)
+        self.assertIn(("s000001", "", "fragment_cpm_bigwig"), outputs)
         self.assertNotIn(
-            ("2", "", "fragment_cpm_bigwig"), roles(dict(cfg, fragment_cpm="off"))
+            ("s000001", "", "fragment_cpm_bigwig"), roles(dict(cfg, fragment_cpm="off"))
         )
         self.assertFalse(
             any("seacr" in role or role.startswith("idr_") for _, _, role in outputs)

@@ -1,5 +1,6 @@
 {
   "Replace": {
-    "cmd/helixweave/encode_preview_test.go": "packs/encode-chipseq/testdata/preview_test.go"
+    "cmd/helixweave/encode_preview_test.go": "packs/encode-chipseq/testdata/preview_test.go",
+    "cmd/helixweave/encode_delivery_test.go": "packs/encode-chipseq/testdata/delivery_test.go"
   }
 }

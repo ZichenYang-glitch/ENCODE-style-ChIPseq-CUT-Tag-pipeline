@@ -1,15 +1,16 @@
 api_version: helixweave.io/v1
 id: encode-chipseq
-version: "1.0.0-alpha.1"
+version: "1.0.0-alpha.2"
 name: ENCODE-style ChIP-seq / CUT&Tag (configuration preview)
 qualification_tier: standard
 upstream:
   name: HelixWeave ENCODE-style
   release: "0.4.1"
-  revision: 3d51e43196d7b790e71ede1e5349dd6b26ccb1a0
+  revision: 3755918bfb87e4c1aae23348b3f8030f6b27c9836f203fd4748311cfa706ab39
   license: MIT
 engine:
   driver: snakemake
+  output_mode: files
   entrypoint: workflow/Snakefile
   runtime_profile: encode-preview
   resume_capability: none
@@ -56,14 +57,11 @@ schema:
 reference:
   contract: encode-preview-v1
   bind_params: {index: bowtie2_index}
-# Private lookup patterns only. No stdout fallback or public result claims.
+# Only the final rule writes here. The native tree is outside results/.
 outputs:
   required_anchors: []
   artifacts:
-    - {role: frip, glob: "{sample}/01_qc/{sample}.frip.tsv", scope: sample, cardinality: optional, format_profile: frip}
-    - {role: filtered_frip, glob: "analysis_filtered/{sample}/01_qc/{sample}.frip.tsv", scope: sample, cardinality: optional, format_profile: frip}
-    - {role: manifest, glob: multiqc/result_manifest.tsv, scope: run, cardinality: optional, format_profile: manifest}
-    - {role: filtered_manifest, glob: analysis_filtered/multiqc/result_manifest.tsv, scope: run, cardinality: optional, format_profile: manifest}
+    - {role: mito_fraction, glob: "qc/{sample}.mito_fraction.tsv", scope: sample, cardinality: one, format_profile: mito_v2}
 qc:
   dictionary: dictionary.json
-  sources: []
+  sources: [{role: mito_fraction, reader: tsv, selector: mito_v2}]

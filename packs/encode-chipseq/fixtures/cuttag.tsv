@@ -1,2 +1,2 @@
 sample	fastq_1	fastq_2	layout	assay	target	peak_mode	role	control_sample	experiment	condition	biological_replicate	technical_replicate	genome
-2	reads/2_R1.fq	reads/2_R2.fq	PE	cuttag	H3K27me3	broad							toy1
+s000001	reads/2_R1.fq	reads/2_R2.fq	PE	cuttag	H3K27me3	broad							toy1

@@ -57,8 +57,9 @@ func TestEncodePreview(t *testing.T) {
 	requireOK(t, err)
 	contract, err := pack.JSON(a.ResultContract())
 	requireOK(t, err)
-	if a.Driver() != "snakemake" || a.FileOutputs() || a.Entrypoint() != "workflow/Snakefile" ||
-		len(a.Anchors()) != 0 || len(contract.(record)["roles"].(record)) != 0 {
+	if a.Driver() != "snakemake" || !a.FileOutputs() || a.Entrypoint() != "workflow/Snakefile" ||
+		len(a.Anchors()) != 0 || len(contract.(record)["roles"].(record)) != 1 ||
+		a.EntrySHA256() != pack.Digest([]byte(readFixture(t, encodeDir, a.Entrypoint()))) {
 		t.Fatal("unexpected execution or publication contract")
 	}
 	const dir = encodeDir + "/fixtures"
@@ -92,17 +93,9 @@ func TestEncodePreview(t *testing.T) {
 				t.Fatal("plan changed on replay")
 			}
 
-			// The two private FRiP patterns must not cross namespaces or owners.
-			prefix, role, manifest := "", "frip", "manifest"
-			if actual.(record)["blacklist_mode"] == "analysis" {
-				prefix, role, manifest = "analysis_filtered/", "filtered_frip", "filtered_manifest"
-			}
-			id := pack.SampleIDs(admitted.Inputs)[0]
-			path := prefix + id + "/01_qc/" + id + ".frip.tsv"
-			if !a.Matches(role, path, id) || a.Matches(role, path, id+"1") ||
-				a.Matches("frip", path, id) == a.Matches("filtered_frip", path, id) ||
-				!a.Matches(manifest, prefix+"multiqc/result_manifest.tsv", "") {
-				t.Fatal("ambiguous private artifact mapping")
+			if !a.Matches("mito_fraction", "qc/s000001.mito_fraction.tsv", "s000001") ||
+				a.Matches("mito_fraction", "qc/s000001.mito_fraction.tsv", "s000002") {
+				t.Fatal("ambiguous named output")
 			}
 			if c.ID == "chip-idr" {
 				files[layout.Parameters] = bytes.Replace(params, []byte(`"mapq":0`), []byte(`"mapq":30`), 1)
@@ -163,17 +156,15 @@ func checkEncodeRejections(t *testing.T, a *pack.AST, inputs record) {
 func TestEncodeNamedOutputGap(t *testing.T) {
 	dir := t.TempDir()
 	requireOK(t, os.CopyFS(dir, os.DirFS(encodeDir)))
-	original := readFixture(t, dir, "workflow.yaml")
-	writeFixture(t, dir, "workflow.yaml", strings.Replace(original, "driver: snakemake", "driver: snakemake\n  output_mode: files", 1))
-	// The driver accepts files, but a mode switch cannot publish private lookups.
-	_, err := packCommand([]string{"compile", dir})
-	if err == nil || err.Error() != "invalid public output pattern" {
-		t.Fatalf("expected private outputs to remain ineligible: %v", err)
-	}
-	dict := readFixture(t, dir, "dictionary.json")
-	writeFixture(t, dir, "dictionary.json", strings.ReplaceAll(dict, `"visibility": "private"`, `"visibility": "public"`))
-	a := lockInputPack(t, dir)
-	if !a.FileOutputs() || a.Driver() != "snakemake" || !a.Matches("filtered_frip", "analysis_filtered/s000001/01_qc/s000001.frip.tsv", "s000001") {
-		t.Fatal("temporary public file declaration did not retain its sample path")
+	decl := readFixture(t, dir, "workflow.yaml")
+	for _, tc := range []struct{ from, to, issue string }{
+		{"format_profile: mito_v2", "format_profile: frip", "invalid public output pattern"},
+		{"format_profile: mito_v2", "format_profile: manifest", "invalid public output pattern"},
+		{"role: mito_fraction, glob:", "role: mito_fraction, inventory_id: mito_fraction, manifest_output_type: mito_fraction, glob:", "structured tables and delivery mappings require custom or Nextflow"},
+	} {
+		writeFixture(t, dir, "workflow.yaml", strings.Replace(decl, tc.from, tc.to, 1))
+		if _, err := packCommand([]string{"compile", dir}); err == nil || err.Error() != tc.issue {
+			t.Fatalf("expected %s: %v", tc.issue, err)
+		}
 	}
 }
