@@ -212,9 +212,20 @@ def execution(root, candidate, binary, git):
 
     control("sample", (star, "log", "{sample}.Log.final.out"), (bam + "SALMON_QUANT", "quant", "{sample}/quant.sf"))
     cli("compile", second, failure="overlapping output rules log and quant")
-    control("run", (bam + "QUANT_TXIMPORT_SUMMARIZEDEXPERIMENT:TXIMETA_TXIMPORT",
-                    "merged", "salmon.merged.gene_counts.tsv"))
+    # Both calls use the same task-relative name, even though their upstream
+    # publishDir destinations differ. Isolate this from the run tag check.
+    merge = "QUANT_TXIMPORT_SUMMARIZEDEXPERIMENT:TXIMETA_TXIMPORT"
+    matrix = "salmon.merged.gene_counts.tsv"
+    bam_rule = (bam + merge, "bam_matrix", matrix)
+    pseudo_rule = ("NFCORE_RNASEQ:RNASEQ:QUANTIFY_PSEUDO_ALIGNMENT:" + merge, "pseudo_matrix", matrix)
+    assert modes[bam_rule[0]] == modes[pseudo_rule[0]] == "image_only"
+    control("run", pseudo_rule)
+    cli("compile", second)
+    control("run", bam_rule, pseudo_rule)
+    cli("compile", second, failure="overlapping output rules bam_matrix and pseudo_matrix")
+    control("run", bam_rule)
     cli("compile", second, "--write")
+    print("PASS  TXIMPORT rules compile separately, shared task path rejected:", matrix, flush=True)
 
 
 def main():

@@ -58,8 +58,11 @@ cat ../test-source/test-checks.json
 - 12 个产物进程每个样本共 23 条规则。STAR 日志和剪接位点、去重后的 BAM 和 BAI、最终 flagstat 和 idxstats、featureCounts 摘要、三份 RSeQC 文本及合并链向 bigWig 各需一件。早期同名统计任务不能代交。原始和过滤后 FastQC 按单端、双端各端的确切 HTML 和 ZIP 名收取可选文件，不能据此证明双端齐全。成功计划仍要求每个样本的产物任务到齐，过滤后缺任务会被拒绝。
 - 38 个辅助调用按样本执行名或固定标签匹配。两处无标签声明的 DESeq2 QC 只匹配 `-`。辅助任务不交文件。文件仅按字节关联，`qc.sources` 和指标为空，`qc_status=unknown`。不推算阈值、QC 或科学等价性。
 - 16 项仍为 `image_only`，理由逐项见摘要。10 项准备任务依赖所选文件名或路径，准备阶段的 BBSplit 和两处 TX2GENE 传空元数据，不能假定标签为 `-`。样本过滤阶段 BBSplit 则有样本标签。
-- 两处 TXIMPORT 的合并标签是 `all_samples`。当前运行级产物计划只生成 `-`，辅助标签不能绑定文件。即使匹配到合并任务，仍需用实际列和冻结映射核验矩阵成员。
+- 两处 TXIMPORT 的合并标签是 `all_samples`。当前运行级产物计划只生成 `-`，辅助标签不能绑定文件。矩阵成员须另用实际列和冻结映射核验。
+- 两条路径还有同名文件冲突。固定源码 `workflows/rnaseq/main.nf` 的 `QUANTIFY_BAM_SALMON` 和 `QUANTIFY_PSEUDO_ALIGNMENT` 在 test 配置下都传入 `salmon`。`subworkflows/nf-core/quant_tximport_summarizedexperiment/nextflow.config` 第 6–8 行给两者相同的前缀。任务目录中的 `salmon.merged.gene_counts.tsv` 各自单独声明能编译，同时声明则报 `overlapping output rules bam_matrix and pseudo_matrix`。上游发布目录不同，不能把发布目录名拼进任务内路径来绕过冲突。
 - BAM 路径的 Salmon 发布目录。编译器将 `{sample}.Log.final.out` 与 `{sample}/quant.sf` 判为可能重叠。单独验证时，指向目录的链接也不能证明其中每个文件的来源。链向推断和伪比对的同名调用均不能代交。
+
+这些限制影响官方 test 的完整回放。即使站点提供了全部镜像，只要实际记录中出现任一 `image_only` 进程，运行器就会拒收。不要删掉这些任务行或把它们改为辅助任务。
 
 在源码根目录用本地工具链回放上述边界。测试使用临时合成记录和文件，不启用上游引擎。输入行 A、A、B 生成两个样本执行名。逆序回放时 `s000001_filtered_2_fastqc.zip` 仍须来自 A 的 `FASTQC_FILTERED`。将 B 的 STAR 日志链接指向 A 的工作文件即拒绝，测试输出列明调用、标签和文件。通用运行器此处只返回无效记录错误。
 
