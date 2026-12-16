@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchSessionState, login as loginRequest, logout as logoutRequest, type AuthPrincipal } from '../api/authClient';
 
 export interface AuthContextValue {
@@ -11,13 +11,27 @@ export interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+export const sessionKey = ['auth', 'session'] as const;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const session = useQuery({ queryKey: ['auth', 'session'], queryFn: fetchSessionState, retry: false, staleTime: 30_000 });
+  const session = useQuery({
+    queryKey: sessionKey, queryFn: fetchSessionState, retry: false, staleTime: 30_000, refetchOnReconnect: false,
+  });
+  const { refetch: verifySession } = session;
+  useEffect(() => onlineManager.subscribe(online => {
+    if (!online) {
+      if (queryClient.getQueryState(sessionKey)?.fetchStatus !== 'fetching') return;
+      // Replace the interrupted check without publishing the previous idle
+      // snapshot. TanStack pauses the replacement until the next connection.
+      void queryClient.cancelQueries({ queryKey: sessionKey, exact: true }, { silent: true, revert: false });
+    }
+    void verifySession({ cancelRefetch: false });
+  }), [queryClient, verifySession]);
+
   const login = useCallback(async (username: string, password: string) => {
     await loginRequest(username, password);
-    await queryClient.invalidateQueries({ queryKey: ['auth', 'session'] });
+    await queryClient.invalidateQueries({ queryKey: sessionKey });
   }, [queryClient]);
   const logout = useCallback(async () => {
     await logoutRequest();

@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fetchSessionState, type SessionState } from '../../api/authClient';
-import { AuthProvider } from '../../app/auth';
+import { AuthProvider, useAuth } from '../../app/auth';
 import { createTestQueryClient } from '../../test/test-utils';
 import { useRunInventory } from './useRunInventory';
 
@@ -333,6 +333,86 @@ async function settleInventory() {
   await advance(1);
   await advance(1);
 }
+
+it.each(['offline', 'reconnected'])('keeps the workspace waiting when the initial answer arrives %s', async phase => {
+  vi.useFakeTimers();
+  const initial = holdSession();
+  const current = holdSession();
+  const client = createTestQueryClient();
+  // RequireAuth has no inventory observer until the first session succeeds.
+  const { result } = renderHook(useAuth, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}><AuthProvider>{children}</AuthProvider></QueryClientProvider>
+    ),
+  });
+  onlineManager.setOnline(false);
+  if (phase === 'offline') initial(account('first'));
+  await advance(5_000);
+  expect(result.current).toMatchObject({ loading: true, principal: null });
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+
+  onlineManager.setOnline(true);
+  if (phase === 'reconnected') initial(account('first'));
+  await advance(1_000);
+  expect(result.current).toMatchObject({ loading: true, principal: null });
+  current(account('second'));
+  await advance(2);
+  expect(result.current).toMatchObject({ loading: false, principal: { user_id: 'second' } });
+  expect(fetchSessionState).toHaveBeenCalledTimes(2);
+});
+
+it.each(['two pages', 'retry'])('keeps %s hidden when a same-account check is interrupted', async history => {
+  vi.useFakeTimers();
+  const retry = history === 'retry';
+  const { result, client, ids, urls } = open('/runs', page(['a'], '211'),
+    retry ? failure(503) : page(['tail'], null), page(['a'], '211'), page(['tail'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(1);
+  const interrupted = holdSession();
+  const current = holdSession();
+  onlineManager.setOnline(false);
+  await advance(1);
+  expect(ids()).toEqual(retry ? ['a'] : ['a', 'tail']);
+  expect(result.current.failedMore).toBe(retry);
+  onlineManager.setOnline(true);
+  await advance(2);
+  const pair = [root, root + '?cursor=211'];
+  function expectWaiting() {
+    expect(result.current).toMatchObject({ pending: true, runs: [], hasMore: false });
+    expect(urls()).toEqual(pair);
+  }
+  expectWaiting();
+  // Even synchronous readers must never see a rollback to idle between checks.
+  const statuses: string[] = [];
+  const unsubscribe = client.getQueryCache().subscribe(({ type, query }) => {
+    if (type === 'updated' && query.queryKey[0] === 'auth') statuses.push(query.state.fetchStatus);
+  });
+  onlineManager.setOnline(false);
+  await advance(150);
+  expectWaiting();
+  interrupted(account('first'));
+  await advance(150);
+  expectWaiting();
+  expect(statuses.at(-1)).toBe('paused');
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+  onlineManager.setOnline(true);
+  await advance(2);
+  expectWaiting();
+  unsubscribe();
+  expect(statuses).not.toContain('idle');
+  current(account('first'));
+  await settleInventory();
+  if (retry) {
+    expect(ids()).toEqual(['a']);
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => { await result.current.loadMore(); });
+    await advance(1);
+  }
+  expect(ids()).toEqual(['a', 'tail']);
+  expect(urls()).toEqual(retry ? [...pair, ...pair] : pair);
+  expect(fetchSessionState).toHaveBeenCalledTimes(2);
+});
 
 const pollReads = [root, root + '?cursor=211', root];
 

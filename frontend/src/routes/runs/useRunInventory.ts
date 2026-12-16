@@ -7,8 +7,7 @@ import { fetchSessionState, type SessionState } from '../../api/authClient';
 import { ApiError } from '../../api/fetcher';
 import type { RunListResponse } from '../../api/generated/models';
 import { listRuns } from '../../api/generated/runs/runs';
-
-const sessionKey = ['auth', 'session'] as const;
+import { sessionKey } from '../../app/auth';
 
 function sessionUserId(data: SessionState | undefined) {
   return data?.ok && data.authenticated && !data.setup_required ? data.principal?.user_id : undefined;
@@ -51,14 +50,7 @@ export function useRunInventory() {
   const client = useQueryClient();
   // Share AuthProvider's query without a second fetch on mount or focus.
   const session = useQuery({ queryKey: sessionKey, queryFn: fetchSessionState, enabled: false, retry: false });
-  const { refetch: verifySession } = session;
   const userId = sessionUserId(session.data);
-  useEffect(() => onlineManager.subscribe(online => {
-    // Only checks started on this connection can be shared. Retire the old
-    // request on disconnect, before any reader starts the next one.
-    if (online) void verifySession({ cancelRefetch: false });
-    else void client.cancelQueries({ queryKey: sessionKey, exact: true, fetchStatus: 'fetching' });
-  }), [client, verifySession]);
 
   useEffect(() => () => {
     // Keep pages across route changes. On an account switch, a quick return
@@ -86,7 +78,7 @@ export function useRunInventory() {
 
       // A poll or a queued click can cross a reconnect between two pages.
       const check = client.getQueryCache().find<SessionState>({ queryKey: sessionKey });
-      if (check?.state.fetchStatus === 'fetching') {
+      if (check && check.state.fetchStatus !== 'idle') {
         const { signal } = context;
         try {
           await check.promise;
