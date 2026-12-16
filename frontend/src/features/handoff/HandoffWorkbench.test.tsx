@@ -1066,6 +1066,81 @@ describe('Pinned result downloads', () => {
     expect(zip).toHaveBeenCalledTimes(1);
   });
 
+  const startFinalizingZip = async (fails = false) => {
+    const user = userEvent.setup();
+    const close = hold('saved' as const);
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementationOnce(async ({ onProgress, signal }) => {
+      onProgress({ filesDone: 1, bytesDone: signalFile.size_bytes });
+      // An output.close() already in progress can succeed even after abort.
+      const state = await close.response;
+      if (fails) throw signal.reason;
+      return state;
+    }).mockResolvedValue('sent');
+    const page = { generation_id: 'gen-current', artifacts: [signalFile, file], next_cursor: null };
+    runs.listRunArtifacts.mockResolvedValue(page);
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    const download = () => screen.getByRole('button', { name: 'Download selected ZIP' });
+    await user.click(await screen.findByLabelText('Select file bw'));
+    await user.click(download());
+    expect(screen.getByText('Finalizing ZIP…')).toBeVisible();
+    await user.click(screen.getByLabelText('Select file bw'));
+    await user.click(screen.getByLabelText('Select file counts'));
+    return { user, close, zip, page, download };
+  };
+
+  it.each(['before', 'during', 'after'])('never offers a saved ZIP for retry when close succeeds %s the recheck', async timing => {
+    const { user, close, zip, page, download } = await startFinalizingZip();
+    if (timing === 'before') {
+      await close.release();
+      expect(screen.getByText('ZIP saved to disk.')).toBeVisible();
+    }
+    const inventory = hold(page);
+    runs.listRunArtifacts.mockReturnValueOnce(inventory.response);
+    await reconnect();
+    await screen.findByText('Loading result files…');
+    expect(screen.queryByRole('button', { name: /Download|Retry same ZIP/ })).not.toBeInTheDocument();
+    if (timing === 'during') await close.release();
+    await inventory.release();
+    expect(await screen.findByLabelText('Select file counts')).toBeChecked();
+    expect(screen.getByLabelText('Select file bw')).not.toBeChecked();
+    expect(screen.queryAllByText(/ZIP cancelled|Retry same ZIP|Original ZIP/)).toHaveLength(0);
+    if (timing === 'after') {
+      expect(screen.getByText('Finalizing ZIP…')).toBeVisible();
+      expect(download()).toBeDisabled();
+      expect(screen.queryByText(/ZIP saved|ZIP sent/)).not.toBeInTheDocument();
+      await close.release();
+    }
+    if (timing !== 'before') expect(await screen.findByText('ZIP saved to disk.')).toBeVisible();
+    expect(download()).toBeEnabled();
+    expect(screen.queryAllByText(/ZIP cancelled|Retry same ZIP|Original ZIP|Finalizing ZIP/)).toHaveLength(0);
+    expect(zip).toHaveBeenCalledTimes(1);
+    await user.click(download());
+    expect(zip.mock.calls[1][0].files.map(entry => entry.artifact.artifact_id)).toEqual(['counts']);
+  });
+
+  it.each([false, true])('only retries a failed close if the original files are still available (pruned %s)', async pruned => {
+    const { user, close, zip, page, download } = await startFinalizingZip(true);
+    if (pruned) runs.listRunArtifacts.mockResolvedValue({ ...page, pruned_artifact_ids: ['bw'] });
+    await refreshResults();
+    expect(zip.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(screen.queryAllByText(/ZIP cancelled|Retry same ZIP|ZIP saved|ZIP sent/)).toHaveLength(0);
+    await close.release();
+    expect(zip).toHaveBeenCalledTimes(1);
+    expect(download()).toBeEnabled();
+    expect(screen.queryByText(/ZIP saved|ZIP sent/)).not.toBeInTheDocument();
+    if (pruned) {
+      expect(screen.getByLabelText('Select file bw')).toBeDisabled();
+      expect(screen.queryAllByText(/Retry same ZIP|Original ZIP/)).toHaveLength(0);
+      return;
+    }
+    expect(screen.getByText('Could not create the ZIP. Try again.')).toHaveAttribute('role', 'alert');
+    const retry = screen.getByRole('button', { name: 'Retry same ZIP' });
+    expect(retry).toHaveAccessibleDescription('Original ZIP · samples/S1/signal.bw');
+    await user.click(retry);
+    expect(zip.mock.calls[1][0].manifest).toBe(zip.mock.calls[0][0].manifest);
+    expect(screen.getByLabelText('Select file counts')).toBeChecked();
+  });
+
   it.each(['generation change', 'reconnect'])('cancels, retries the original list after edits, and aborts the retry on %s', async change => {
     const user = userEvent.setup();
     const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementation(({ signal, onProgress }) => {

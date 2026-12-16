@@ -20,6 +20,7 @@ export const totalBytes = (files: ResultEntry[]) =>
   files.reduce((sum, entry) => sum + entry.artifact.size_bytes, 0);
 
 const unavailableMessage = (entry: ResultEntry) => `File unavailable · ${entry.path}. ZIP stopped.`;
+const zipFailed = 'Could not create the ZIP. Try again.';
 
 interface Plan {
   files: ResultEntry[];
@@ -27,19 +28,19 @@ interface Plan {
   bytes: number;
 }
 
-// Only the current picks and an actionable retry survive a refresh.
-// Both reference existing selections, never a second copy of the inventory.
+// Keep only the picks and the original plan's retry or pending save result.
 export interface DownloadChoices {
   picked?: ReadonlySet<string>;
-  retry?: ZipRetry;
+  resume?: ZipResume;
 }
 
-type ZipRetry =
+type ZipResume =
   | { state: 'error'; plan: Plan; message: string }
-  | { state: 'cancelled'; plan: Plan };
+  | { state: 'cancelled'; plan: Plan }
+  | { state: 'finalizing'; plan: Plan; result: ReturnType<typeof downloadResultZip> };
 
 type Job =
-  | ZipRetry
+  | ZipResume
   | { state: 'packing'; plan: Plan; filesDone: number; bytesDone: number }
   | { state: 'destination'; plan: Plan }
   | { state: 'saved' | 'sent'; plan: Plan };
@@ -47,28 +48,41 @@ type Job =
 export function ArchiveActions({
   runId, generationId, selected, bigWigs, paging, onUnavailable, choices, downloadable,
 }: ArchiveProps) {
-  const active = useRef<{ controller: AbortController; plan: Plan } | null>(null);
+  const active = useRef<{ controller: AbortController; onRefresh: () => ZipResume } | null>(null);
   const [waiting, setWaiting] = useState(false);
   const missing = (file: ResultEntry) => !downloadable.has(file.artifact.artifact_id);
   const blocked = (files: ResultEntry[]) => files.some(missing);
   const [job, setJob] = useState<Job | undefined>(() => {
-    const retry = choices.current.retry;
-    return retry && !paging && !blocked(retry.plan.files) ? retry : undefined;
+    const resume = choices.current.resume;
+    return resume && !paging && !blocked(resume.plan.files) ? resume : undefined;
   });
   const retry = (job?.state === 'error' || job?.state === 'cancelled') && !blocked(job.plan.files) ? job : undefined;
-  useLayoutEffect(() => { choices.current.retry = retry; }, [choices, retry]);
+  const resume = job?.state === 'finalizing' ? job : retry;
+  useLayoutEffect(() => { choices.current.resume = resume; }, [choices, resume]);
   const retryDescription = useId();
   useLayoutEffect(() => () => {
-    // A refresh unmounts us before the abort handler can render a retry.
     const transfer = active.current;
     if (!transfer) return;
-    choices.current.retry = { state: 'cancelled', plan: transfer.plan };
+    choices.current.resume = transfer.onRefresh();
     transfer.controller.abort();
   }, [choices]);
 
+  // Aborting stops reads but cannot undo a disk close already in progress.
+  // Only the remounted, revalidated job may display its eventual outcome.
+  useEffect(() => {
+    if (job?.state !== 'finalizing') return;
+    const { plan } = job;
+    const finish = (next: Job) => setJob(current => current === job ? next : current);
+    void job.result.then(
+      state => finish({ state, plan }),
+      () => finish({ state: 'error', plan, message: zipFailed }),
+    );
+  }, [job]);
+
   // The selection can change while packing. Revoke only a plan that actually
   // contains the missing member, including one awaiting a save destination.
-  const pending = job?.state === 'packing' || job?.state === 'destination' ? job.plan : undefined;
+  const busy = job?.state === 'packing' || job?.state === 'finalizing';
+  const pending = busy || job?.state === 'destination' ? job.plan : undefined;
   useLayoutEffect(() => {
     const file = pending?.files.find(missing);
     if (!pending || !file) return;
@@ -76,8 +90,7 @@ export function ArchiveActions({
     setJob({ state: 'error', plan: pending, message: unavailableMessage(file) });
   }, [pending, downloadable]);
 
-  const busy = job?.state === 'packing';
-  const finalizing = job?.state === 'packing' && job.filesDone === job.plan.files.length;
+  const finalizing = job?.state === 'finalizing' || (job?.state === 'packing' && job.filesDone === job.plan.files.length);
   const incomplete = bigWigs && blocked(bigWigs);
   const start = (files: ResultEntry[], suffix: string) => {
     const id = generationId.replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -89,16 +102,23 @@ export function ArchiveActions({
     if (active.current || !plan.files.length || blocked(plan.files)) return;
     const controller = new AbortController();
     const { signal } = controller;
-    active.current = { controller, plan };
+    let allFilesRead = false;
     setJob({ state: 'packing', plan, filesDone: 0, bytesDone: 0 });
     try {
-      const state = await downloadResultZip({
+      const result = downloadResultZip({
         runId, generationId, files: plan.files, filename: plan.filename, signal,
         manifest: resultManifest(runId, generationId, plan.files),
         onProgress: (progress) => {
-          if (!signal.aborted) setJob({ state: 'packing', plan, ...progress });
+          if (signal.aborted) return;
+          allFilesRead = progress.filesDone === plan.files.length;
+          setJob({ state: 'packing', plan, ...progress });
         },
       });
+      active.current = {
+        controller,
+        onRefresh: () => allFilesRead ? { state: 'finalizing', plan, result } : { state: 'cancelled', plan },
+      };
+      const state = await result;
       signal.throwIfAborted();
       setJob({ state, plan });
     } catch (error) {
@@ -106,7 +126,7 @@ export function ArchiveActions({
         setJob((current) => current?.state === 'packing' && current.plan === plan
           ? { state: 'cancelled', plan } : current);
       } else {
-        let message = error instanceof ResultZipError ? error.message : 'Could not create the ZIP. Try again.';
+        let message = error instanceof ResultZipError ? error.message : zipFailed;
         if (error instanceof ResultZipError && error.unavailableId) {
           const failed = plan.files.find((entry) => entry.artifact.artifact_id === error.unavailableId);
           if (failed) {
