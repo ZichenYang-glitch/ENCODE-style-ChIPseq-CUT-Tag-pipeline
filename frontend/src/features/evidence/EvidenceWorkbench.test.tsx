@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
@@ -29,14 +29,14 @@ describe('Run cancellation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    api.getRun.mockResolvedValue({ run: running });
     api.getRunTaskEvidence.mockResolvedValue({ items: [], complete: true });
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  async function openCancellation() {
+  async function openCancellation(initialRun = running) {
     const user = userEvent.setup();
-    renderWithProviders(<EvidenceWorkbench initialRun={running} />);
+    api.getRun.mockResolvedValue({ run: initialRun });
+    renderWithProviders(<EvidenceWorkbench initialRun={initialRun} />);
     await user.click(button('Cancel'));
     expect(api.cancelRun).not.toHaveBeenCalled();
     return user;
@@ -46,6 +46,84 @@ describe('Run cancellation', () => {
     api.getRun.mockResolvedValue({ run: next });
     await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
   }
+
+  it.each(['click', 'keyboard'])('ignores the opening double-click on Confirm and accepts a new %s action', async (input) => {
+    api.cancelRun.mockResolvedValue({ run: running });
+    const user = await openCancellation();
+    const confirm = button('Confirm cancellation');
+    fireEvent.click(confirm, { detail: 2 });
+    expect(confirm).toBeVisible();
+    expect(api.cancelRun).not.toHaveBeenCalled();
+
+    if (input === 'click') await user.click(confirm);
+    else {
+      await user.tab();
+      await user.keyboard('{Enter}');
+    }
+    expect(api.cancelRun).toHaveBeenCalledTimes(1);
+    expect(api.cancelRun).toHaveBeenCalledWith(running.run_id, {
+      expected_run_revision: 4, reason: 'Researcher confirmed cancellation in Run Console.',
+    });
+  });
+
+  it.each([
+    ['planned', 'Start run'],
+    ['created', 'Check readiness'],
+    ['retryable', 'Resume same Run'],
+    ['running', 'Cancel'],
+  ] as const)('blocks the second click on %s controls after a fast cancellation error', async (state, name) => {
+    const current = {
+      ...running, state, resume_eligible: state === 'retryable',
+      active_attempt_id: state === 'running' ? 'attempt-2' : null,
+      parent_attempt_id: state === 'retryable' ? 'attempt-1' : null,
+    };
+    api.cancelRun.mockRejectedValue(state === 'created'
+      ? new Error('Connection lost') : new ApiError(409, 'REVISION_CONFLICT', 'Conflict'));
+    const user = await openCancellation(current);
+    api.getRun.mockResolvedValue({ run: { ...current, revision: 5 } });
+    await user.click(button('Confirm cancellation'));
+    await screen.findByText('Revision 5');
+    const target = await screen.findByRole('button', { name });
+    await waitFor(() => expect(target).toBeEnabled());
+    await act(async () => { fireEvent.click(target, { detail: 2 }); });
+    expect(api.startRun).not.toHaveBeenCalled();
+    expect(api.triggerPreflight).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.cancelRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents the second press from opening the underlying attempt selector', async () => {
+    api.cancelRun.mockRejectedValue(new ApiError(409, 'REVISION_CONFLICT', 'Conflict'));
+    const user = await openCancellation();
+    await user.click(button('Confirm cancellation'));
+    await screen.findByRole('alert');
+    const attempt = screen.getByLabelText('Attempt');
+    expect(fireEvent.mouseDown(attempt, { detail: 2 })).toBe(false);
+    expect(fireEvent.click(attempt, { detail: 2 })).toBe(false);
+    await user.selectOptions(attempt, 'attempt-1');
+    expect(attempt).toHaveValue('attempt-1');
+  });
+
+  it('reports a revision conflict while the single run refresh is still pending', async () => {
+    api.cancelRun.mockRejectedValue(new ApiError(409, 'REVISION_CONFLICT', 'Conflict'));
+    const user = await openCancellation();
+    let finish!: (result: { run: RunRecord }) => void;
+    const refresh = new Promise<{ run: RunRecord }>((resolve) => { finish = resolve; });
+    api.getRun.mockClear().mockReturnValueOnce(refresh);
+    await user.click(button('Confirm cancellation'));
+    const status = within(screen.getByRole('region', { name: 'Run status' }));
+    expect(await status.findByRole('alert')).toHaveTextContent(/409 REVISION_CONFLICT.*review the latest/i);
+    expect(status.getByText('Revision 4')).toBeVisible();
+    expect(button('Refreshing run…')).toBeDisabled();
+    const latest = { ...running, revision: 5 };
+    await poll(latest);
+    expect(status.getByRole('alert')).toHaveTextContent('REVISION_CONFLICT');
+    await act(async () => { finish({ run: latest }); await refresh; });
+    expect(await status.findByText('Revision 5')).toBeVisible();
+    expect(await status.findByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(api.getRun).toHaveBeenCalledTimes(1);
+    expect(api.cancelRun).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     [new ApiError(409, 'REVISION_CONFLICT', 'REVISION_CONFLICT'), /409 REVISION_CONFLICT.*review the latest/i],

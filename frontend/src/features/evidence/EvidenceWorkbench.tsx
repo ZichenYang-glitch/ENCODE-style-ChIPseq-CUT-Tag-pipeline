@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, Play, RotateCcw, Square, X } from 'lucide-react';
 import { cancelRun, getRun, getRunTaskEvidence, startRun } from '../../api/generated/runs/runs';
@@ -89,12 +89,14 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const canOpenLog = Boolean(attemptId) && selected?.attempt_id === attemptId;
   const [resumeOpen, setResumeOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<RunRecord | null>(null);
+  const startedInCancelDialog = useRef(false);
   const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.state);
   const cancelTargetChanged = cancelTarget && (
     cancelTarget.run_id !== run.run_id || cancelTarget.revision !== run.revision ||
     cancelTarget.active_attempt_id !== run.active_attempt_id || cancelTarget.state !== run.state
   );
   const [actionError, setActionError] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { setGrant } = useAgentContext();
 
@@ -201,13 +203,27 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     mutationFn: (target: RunRecord) => cancelRun(target.run_id, {
       expected_run_revision: target.revision, reason: 'Researcher confirmed cancellation in Run Console.',
     }),
-    onMutate: () => setActionError(null),
+    onMutate: clearActionError,
+    // Show the error now, but keep the controls pending until the run refresh finishes.
+    onError: (error) => setCancelError(cancellationError(error)),
     onSettled: (_data, _error, target) => queryClient.invalidateQueries({ queryKey: ['run', target.run_id] }),
   });
+  const cancelLabel = cancel.isPending ? (cancelError ? 'Refreshing run…' : 'Requesting cancellation…') : 'Cancel';
 
   function clearActionError() {
     setActionError(null);
-    if (cancel.isError) cancel.reset();
+    setCancelError(null);
+  }
+
+  // React capture includes the dialog portal. A double-click can cross it in
+  // either direction, and native selects open on mousedown before click.
+  function guardCancellationClick(event: MouseEvent) {
+    if (event.detail <= 1) {
+      startedInCancelDialog.current = cancelTarget !== null;
+    } else if (cancelTarget || startedInCancelDialog.current) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   }
 
   const responseAttempts = (reportedAttempts ?? [])
@@ -229,7 +245,8 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   else if (failedBeforeStart) guidance = 'Computation never started. Resolve the issue and prepare a new run from your draft.';
 
   return (
-    <div className="space-y-3" data-testid="evidence-workbench">
+    <div className="space-y-3" data-testid="evidence-workbench"
+      onMouseDownCapture={guardCancellationClick} onClickCapture={guardCancellationClick}>
       <section aria-label="Run status" className="space-y-3 rounded-xl bg-surface-inset p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div role="status" className="space-y-1">
@@ -259,13 +276,13 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
             )}
             {!terminal && (
               <Button size="sm" variant="danger" disabled={cancel.isPending} onClick={() => setCancelTarget(run)}>
-                <Square aria-hidden size={13} /> {cancel.isPending ? 'Requesting cancellation…' : 'Cancel'}
+                <Square aria-hidden size={13} /> {cancelLabel}
               </Button>
             )}
           </div>
         </div>
-        {cancel.isError && !terminal && run.state !== 'cancelling' && (
-          <p role="alert" className="notice notice-error m-0">{cancellationError(cancel.error)}</p>
+        {cancelError && !terminal && run.state !== 'cancelling' && (
+          <p role="alert" className="notice notice-error m-0">{cancelError}</p>
         )}
         <details className="text-xs text-ink-muted" open={(run.state === 'failed' && !failedBeforeStart) || run.state === 'cancelled'}>
           <summary>Attempts, cache and publication</summary>
