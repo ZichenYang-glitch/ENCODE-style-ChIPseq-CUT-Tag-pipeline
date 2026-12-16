@@ -276,28 +276,33 @@ describe('conditional clear', () => {
     expect(change).toHaveBeenLastCalledWith({ ...cleared, count: 0, other: { enabled: true, limit: 3 } });
   });
 
-  it.each<{ group: JsonObject; paths: string[] }>([
+  it.each<{ group?: JsonObject; defaultOn?: boolean; paths: string[] }>([
     { group: { enabled: true, note: 'keep-me' }, paths: ['group.note'] },
     { group: { enabled: true, note: 'keep-me', limit: 3 }, paths: ['group.limit', 'group.note'] },
     { group: { enabled: true }, paths: [] },
-  ])('closes an open sibling and restores only explicit fields for $group', async ({ group, paths }) => {
+    { group: {}, defaultOn: true, paths: [] },
+    { defaultOn: true, paths: [] },
+    { group: { note: 'keep-me' }, defaultOn: true, paths: [] },
+  ])('closes an open sibling and clears only confirmed fields %j', async ({ paths, defaultOn, ...draft }) => {
     const user = userEvent.setup();
     const change = vi.fn();
     const section = withDefault.properties.group;
+    const enabled = defaultOn ? { ...section.properties.enabled, default: true } : section.properties.enabled;
     const schema: RJSFSchema = {
       type: 'object',
       properties: {
-        group: { ...section, properties: { ...section.properties, note: { type: 'string' } } },
+        group: { ...section, properties: { ...section.properties, enabled, note: { type: 'string' } } },
         other: { type: 'object', properties: { enabled: { type: 'boolean', title: 'Other enabled' } } },
       },
     };
-    const before = { group, other: { enabled: false } };
-    const after = { ...before, group: { enabled: false } };
+    const before = { ...draft, other: { enabled: false } };
+    const after = { ...before, group: { ...(paths.length ? {} : draft.group), enabled: false } };
     function Draft() {
       const [value, setValue] = useState<JsonObject>(before);
       return <ConfigEditor schema={schema} value={value} onChange={next => { setValue(next); change(next); }} />;
     }
     render(<Draft />);
+    expect(screen.getByLabelText('enabled')).toBeChecked();
     expect(screen.getByLabelText('limit')).toHaveValue(3);
     expect(change).not.toHaveBeenCalled();
     await user.click(screen.getByLabelText('enabled'));
@@ -309,6 +314,7 @@ describe('conditional clear', () => {
     }
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(change.mock.calls).toStrictEqual([[after]]);
+    expect(screen.getByLabelText('enabled')).not.toBeChecked();
     expect(screen.getByLabelText('limit')).toHaveValue(null);
     if (paths.length) {
       await user.click(undo());

@@ -53,14 +53,16 @@ function withOpenDefaults(schema: RJSFSchema, value: JsonObject): JsonObject {
   return preserveClosedSections(value, getDefaultFormState(rjsfValidator, schema, value, schema) as JsonObject);
 }
 
-// RJSF echoes all displayed defaults for a single switch click. Apply just
-// the closing switch to the draft, even when there is nothing to confirm.
-function closeFromDraft(draft: JsonObject, data: JsonObject): JsonObject | undefined {
-  if (draft.enabled === true && data.enabled === false) return { ...draft, enabled: false };
-  for (const [key, child] of Object.entries(draft)) {
+// The displayed switch itself may be a default. Detect the click in the
+// form, then copy only the closing path into the original draft.
+function closeFromDraft(draft: JsonObject, displayed: JsonObject, data: JsonObject): JsonObject | undefined {
+  if (displayed.enabled === true && data.enabled === false) return { ...draft, enabled: false };
+  for (const [key, child] of Object.entries(displayed)) {
     const field = data[key];
     if (!isPlainObject(child) || !isPlainObject(field)) continue;
-    const closed = closeFromDraft(child, field);
+    const saved = draft[key];
+    if (saved !== undefined && !isPlainObject(saved)) continue;
+    const closed = closeFromDraft(saved ?? {}, child, field);
     if (closed) return { ...draft, [key]: closed };
   }
 }
@@ -279,7 +281,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
               onChange={(event: IChangeEvent) => {
                 const data = event.formData as JsonObject;
                 const next = hasClosed
-                  ? closeFromDraft(value, data) ?? withOpenDefaults(visible.schema, data)
+                  ? closeFromDraft(value, formData, data) ?? withOpenDefaults(visible.schema, data)
                   : data;
                 if (!visible.hidden) return updateForm(next);
                 const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
