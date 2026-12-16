@@ -49,6 +49,12 @@ func main() {
 				os.Exit(httpapi.ExitCode(e))
 			}
 			return
+		case "__start_site":
+			if err := startSite(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, auth.NewRedactor(nil, nil).Text(err.Error()))
+				os.Exit(1)
+			}
+			return
 		case "__hook_collect":
 			os.Exit(hook.Collect(os.Args[2:]))
 		case "__hook_filter":

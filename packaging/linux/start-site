@@ -3,7 +3,6 @@
 import argparse
 import getpass
 import hashlib
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -11,29 +10,13 @@ import runpy
 import shlex
 import shutil
 import socket
-import string
-import subprocess
 import sys
-from urllib.parse import urlsplit
 
 base = Path(__file__).resolve().parent
 binary = base / "helixweave"
 demo = base / "demo-state"
 test_contract = "rnaseq-test-reference-v1"
-test_notice = "Bulk test 仅供核对，禁止建号和启动。请查看草稿目录的 test-checks.json。"
 production_notice = "Bulk 生产副本 ready=false，仅供核对。禁止建号和启动。请查看副本的 production-images.json。"
-
-# Go's EqualFold matches only two non-ASCII letters to ASCII field names:
-# long s and the Kelvin sign. Full Unicode casefold can expand one letter into several.
-field_fold = str.maketrans(string.ascii_uppercase + "\u017f\u212a", string.ascii_lowercase + "sk")
-
-
-def site_fields(record, label):
-    # Only look up struct fields. Keep nested data keys and the CLI input unchanged.
-    fields = {key.translate(field_fold): value for key, value in record.items()}
-    if len(fields) != len(record):
-        sys.exit(f"{label} 的同一字段有多种拼写，请只保留一种。")
-    return fields
 
 
 def read(path):
@@ -46,11 +29,6 @@ def read(path):
 def keep_separate(path):
     if path == demo or demo in path.parents:
         sys.exit("demo-state 仅供 ./start-demo 使用。请选择独立的站点目录和卷。")
-
-
-def production_review(version):
-    # prepare-pack appends the review revision after a pre-release or as build metadata.
-    return version.endswith((".production.1", "+production.1", ".production.2", "+production.2"))
 
 
 def write(path, doc, *, ensure_ascii=True):
@@ -200,7 +178,7 @@ def draft_report(directory, site, profile, summary, probe, pending):
     if summary:
         filled.update(PackDir=site["PackDir"], Entry=profile["Entry"], PackVersion=summary["version"],
                       ReferenceRevisions=site["ReferenceRevisions"])
-        if summary.get("ready") is False or production_review(summary["version"]):
+        if summary.get("ready") is False:
             pending.append(production_notice)
         pending.append("核对参考根与制备清单时一致。候选摘要仅供比对，不能用作执行许可。")
     pending.append("未连接服务。请核对程序摘要，独立核准 Pack 锁、参考修订、离线启动器和镜像。")
@@ -316,67 +294,21 @@ def placeholders(value, key):
         yield key
 
 
-def check_execution(entry, label, bootstrap, missing):
-    # A site approval and the identity on disk are independent. The service
-    # owns the full lock verification. Never derive the approval from disk.
-    approved = entry.get("packlocksha256")
-    if bootstrap and (not isinstance(approved, str) or not approved.strip()):
-        missing.append(label + ".PackLockSHA256")
-    folder = entry.get("packdir")
-    if not isinstance(folder, str) or not folder.strip():
-        missing.append(label + ".PackDir")
-    elif not (folder.startswith("<") and ">" in folder):
-        lock = Path(folder) / "pack.lock.json"
-        if not lock.is_file():
-            sys.exit(f"{label}.PackDir 缺少 pack.lock.json，请核对执行目录或恢复完整的 Pack。")
-        identity = read(lock)
-        if not isinstance(identity, dict):
-            sys.exit(f"{label}.PackDir 的 pack.lock.json 格式有误。")
-        pack_id, version = identity.get("id"), identity.get("version")
-        if not all(isinstance(value, str) and value.strip() for value in (pack_id, version)):
-            sys.exit(f"{label}.PackDir 的 pack.lock.json 缺少流程 ID 或版本。")
-        if pack_id == "bulk-rnaseq-test":
-            sys.exit(test_notice)
-        if pack_id == "bulk-rnaseq" and production_review(version):
-            sys.exit(production_notice)
-    profile = entry.get("siteprofile")
-    if profile and not profile.startswith("<"):
-        missing.extend(placeholders(read(Path(profile)), Path(profile).name))
-
-
 def start(path, username):
-    site = read(path)
-    if not isinstance(site, dict):
-        sys.exit("请选择站点配置 JSON，首次准备见 ./start-site --help。")
-    fields = site_fields(site, "site")
-    for volume in fields.get("volumes", {}).values():
-        keep_separate(Path(volume).absolute())
-    missing = list(placeholders(site, "site"))
-    check_execution(fields, "site", username is not None, missing)
-    for index, pack in enumerate(fields.get("executionpacks") or []):
-        label = f"site.ExecutionPacks[{index}]"
-        check_execution(site_fields(pack, label), label, username is not None, missing)
-    if missing:
-        sys.exit("请按 SITE.md 补齐以下字段再启动\n  " + "\n  ".join(missing))
-
-    config = ["--config", str(path)]
+    args = [binary, "__start_site", path, demo]
     if username is not None:
-        password = getpass.getpass("设置首个管理员密码（8 至 1024 字节）: ").encode() if sys.stdin.isatty() else None
-        result = subprocess.run([binary, "auth", "bootstrap", *config, "--username", username],
-                                input=password, stdout=subprocess.PIPE)
-        if result.returncode:
-            sys.stderr.buffer.write(result.stdout)
-            sys.exit("账号初始化失败。请检查配置和密码。站点已有账号时去掉 --bootstrap。")
-        print("首个管理员已创建。以后启动请去掉 --bootstrap。")
-
-    origin = fields.get("origin", "")
-    url = urlsplit(origin)
-    if origin == "http://" + fields.get("listen", "") and url.port and ipaddress.ip_address(url.hostname).is_loopback:
-        print(f"正在启动本机站点。启动成功后打开 {origin}/workflows")
-    else:
-        print("请核对 Listen 和 Origin，用本站配置的地址打开 /workflows。")
-    print("登录后选择 Ready → New Run 或 Resume Draft → Review。按 Ctrl+C 停止。排错见 SITE.md。", flush=True)
-    os.execv(binary, [binary, "serve", *config])
+        args.append(username)
+        if sys.stdin.isatty():
+            password = getpass.getpass("设置首个管理员密码（8 至 1024 字节）: ").encode()
+            if not 8 <= len(password) <= 1024:
+                sys.exit("密码需为 8 到 1024 字节。")
+            # Keep the service in the foreground. Only stdin carries the password.
+            reader, writer = os.pipe()
+            with os.fdopen(writer, "wb") as stream:
+                stream.write(password)
+            os.dup2(reader, 0)
+            os.close(reader)
+    os.execv(binary, args)
 
 
 def main():

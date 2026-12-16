@@ -45,8 +45,9 @@ func TestBulkSourceReview(t *testing.T) {
 			}
 			requireOK(t, check())
 			writeFixture(t, filepath.Dir(site.Entry), "nextflow.config", "// changed\n")
-			if err := check(); err == nil || !strings.Contains(err.Error(), "engine source differs") {
-				t.Fatalf("expected source mismatch after compile, got %v", err)
+			// Like startup, measure the installed tree once per admission.
+			if _, err := pack.Compile(root); err == nil || !strings.Contains(err.Error(), "source tree mismatch") {
+				t.Fatalf("expected source mismatch at the next admission, got %v", err)
 			}
 		})
 	}

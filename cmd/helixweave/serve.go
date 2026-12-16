@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"io"
 	"io/fs"
 	"log"
@@ -15,7 +16,9 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +27,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/httpapi"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	lifecycle "github.com/ZichenYang-glitch/helixweave/internal/run"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
@@ -99,6 +103,52 @@ func reloadCatalog(path string, running deployment, active *pack.AST, handler *h
 	return handler.ReplaceReadOnly(candidate)
 }
 
+// Drafts can contain placeholders. Reject them during typed site decoding,
+// preserving the decoder's field path without printing the private value.
+var errPlaceholder = errors.New("请补齐占位值，禁止建号和启动")
+var siteStrings = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, v *string) error {
+	if d.PeekKind() != '"' {
+		return errors.ErrUnsupported
+	}
+	token, err := d.ReadToken()
+	if err != nil {
+		return err
+	}
+	*v = token.String()
+	if strings.HasPrefix(*v, "<") && strings.Contains(*v, ">") {
+		return errPlaceholder
+	}
+	return nil
+})
+
+func loadSiteConfig(path, label string, dst any) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("%s 请检查配置文件路径和权限", label)
+	}
+	_, err = parseManifest(raw, dst, siteStrings)
+	if err == nil {
+		return nil
+	}
+	var ptr jsontext.Pointer
+	if e, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
+		ptr = e.JSONPointer
+	} else if e, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+		ptr = e.JSONPointer
+	}
+	for token := range ptr.Tokens() {
+		if _, err := strconv.Atoi(token); err == nil {
+			label += "[" + token + "]"
+		} else {
+			label += "." + token
+		}
+	}
+	if errors.Is(err, errPlaceholder) {
+		return fmt.Errorf("%s %w", label, errPlaceholder)
+	}
+	return fmt.Errorf("%s 请检查 JSON、字段类型和重复拼写", label)
+}
+
 func serve(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	cfg := flags.String("config", "", "operator deployment JSON")
@@ -106,9 +156,45 @@ func serve(args []string) error {
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *cfg == "" {
 		return errors.New("serve requires --config")
 	}
+	return serveSite(*cfg, *static, "", "")
+}
+
+// Private entry from the installed launcher. Keep the operator's working
+// directory and the original deployment bytes, including relative paths.
+func startSite(args []string) error {
+	if len(args) < 2 || len(args) > 3 || args[1] == "" {
+		return errors.New("请使用 ./start-site 指定站点配置")
+	}
+	var user string
+	if len(args) == 3 {
+		user = args[2]
+		if user == "" || len(user) > 128 {
+			return errors.New("请指定首个管理员用户名")
+		}
+	}
+	return serveSite(args[0], "", args[1], user)
+}
+
+func serveSite(cfg, static, demo, user string) error {
 	var d deployment
-	if e := loadConfig(*cfg, &d); e != nil {
+	if e := loadSiteConfig(cfg, "site", &d); e != nil {
 		return e
+	}
+	if !runner.SHA.MatchString(d.PackLockSHA256) {
+		return errors.New("site.PackLockSHA256 请填写站点独立核准的锁摘要，禁止建号和启动")
+	}
+	for i, p := range d.ExecutionPacks {
+		if !runner.SHA.MatchString(p.PackLockSHA256) {
+			return fmt.Errorf("site.ExecutionPacks[%d].PackLockSHA256 请填写站点独立核准的锁摘要，禁止建号和启动", i)
+		}
+	}
+	if demo != "" {
+		for _, path := range d.Volumes {
+			dir, err := filepath.Abs(path)
+			if err != nil || dir == demo || strings.HasPrefix(dir, demo+"/") {
+				return errors.New("demo-state 仅供 ./start-demo 使用，请选择独立站点卷")
+			}
+		}
 	}
 	host, _, e := net.SplitHostPort(d.Listen)
 	if e != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
@@ -118,16 +204,11 @@ func serve(args []string) error {
 	defer cancel()
 	roots, e := safefs.OpenVolumes(d.Volumes, safefs.Options{TemporaryCI: d.TemporaryCI})
 	if e != nil {
-		return e
+		return fmt.Errorf("site.Volumes 请核对四个卷及目录权限: %w", e)
 	}
 	for _, r := range roots {
 		defer func() { _ = r.Close() }()
 	}
-	db, e := openStore(ctx, roots[safefs.Database])
-	if e != nil {
-		return e
-	}
-	defer func() { _ = db.Close() }()
 	if d.TrackPrecompute.Bytes < 0 {
 		return errors.New("invalid precompute budget")
 	}
@@ -148,9 +229,23 @@ func serve(args []string) error {
 		}
 		scanner.Roots[id] = root
 	}
-	c, e := d.executors(ctx, db, roots, scanner)
+	c, refs, e := d.executors(ctx, roots, scanner)
 	if e != nil {
 		return e
+	}
+	db, e := openStore(ctx, roots[safefs.Database])
+	if e != nil {
+		return e
+	}
+	defer func() { _ = db.Close() }()
+	if e = bindExecutors(ctx, db, &c, refs); e != nil {
+		return e
+	}
+	if user != "" {
+		if bootstrap(ctx, db, user) != nil {
+			return errors.New("账号初始化失败。请检查密码。已有账号时去掉 --bootstrap。")
+		}
+		fmt.Println("首个管理员已创建。以后启动请去掉 --bootstrap。")
 	}
 	worker, ast := c.Executor, c.Workflow
 	driver := worker.Local
@@ -188,8 +283,8 @@ func serve(args []string) error {
 		purge, del := cleanupFiles(driver, b)
 		return lifecycle.Collect(ctx, db, b, purge, del, d.HeavyRoles, p, op)
 	}
-	if *static != "" {
-		root, e := os.OpenRoot(*static)
+	if static != "" {
+		root, e := os.OpenRoot(static)
 		if e != nil {
 			return e
 		}
@@ -221,7 +316,7 @@ func serve(args []string) error {
 			case <-ctx.Done():
 				return
 			case <-refresh:
-				if err := reloadCatalog(*cfg, d, ast, handler); err != nil {
+				if err := reloadCatalog(cfg, d, ast, handler); err != nil {
 					log.Printf("catalog reload rejected, previous catalog retained: %v", err)
 				} else {
 					log.Print("read-only catalog reloaded")
@@ -229,6 +324,14 @@ func serve(args []string) error {
 			}
 		}
 	}()
+	if demo != "" {
+		if d.Origin == "http://"+d.Listen {
+			fmt.Printf("正在启动本机站点。启动成功后打开 %s/workflows\n", d.Origin)
+		} else {
+			fmt.Println("请核对 Listen 和 Origin，用本站配置的地址打开 /workflows。")
+		}
+		fmt.Println("登录后选择 Ready → New Run 或 Resume Draft → Review。按 Ctrl+C 停止。排错见 SITE.md。")
+	}
 	srv := &http.Server{Addr: d.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
 	exited := make(chan error, 1)
 	go func() { exited <- srv.ListenAndServe() }()

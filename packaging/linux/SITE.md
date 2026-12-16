@@ -23,7 +23,7 @@
   --version "$approved_version" --lock-sha256 "$approved_lock" --json
 ```
 
-核对 `action=add_execution`、流程 ID、版本、锁和 `reference_revisions`。若原默认项未列出参考，`default_reference_revisions` 会列明它原来可见的修订。此时 `written=false`。确认后在原命令末尾加 `--out ../my-site/next.json`，只新建草稿。目标须在所有 Pack、站点卷和输入根之外。核对差异和原配置未变后，停服，用 `./start-site ../my-site/next.json` 重启已有站点，沿用原账号。启动和预检仍会核验环境。
+核对 `action=add_execution`、流程 ID、版本、锁和 `reference_revisions`。若原默认项未列出参考，`default_reference_revisions` 会列明它原来可见的修订。此时 `written=false`。确认后在原命令末尾加 `--out ../my-site/next.json`，只新建草稿。目标须在所有 Pack、站点卷和输入根之外。核对差异和原配置未变后，停服，用 `./start-site ../my-site/next.json` 重启已有站点，沿用原账号。离线预览会核对镜像映射和摘要格式。若返回主机绑定提示，请在启动前补齐 `Profile`、`Endpoint`、`Version` 和本机程序路径 `Program`。启动和预检仍会核验环境。
 
 相同条目返回 `unchanged`，不写文件。活动版本冲突、锁未获准或参考不匹配时先修正。仅浏览用 `pack import`。同 ID 的只读登记须另行审核移除，历史锁保留 `RecoveryOnly`。
 
@@ -44,7 +44,7 @@
 
 ## 首次准备 Bulk 站点
 
-**先看制备结果。** 本版 `prepare-pack` 生成的生产核对副本为 `ready=false`。可以预填配置，按 `production-images.json` 核对进程和镜像。映射一致也不能证明任务和结果归属。使用这个副本时，`start-site` 会在建号或启动前停止。请保留已有站点及其独立核准的执行包。
+**先看制备结果。** 本版 `prepare-pack` 生成的生产核对副本为 `ready=false`。可以预填配置，按 `production-images.json` 核对进程和镜像。映射一致也不能证明任务和结果归属。请仅作只读导入，不得用报告中的候选锁代替独立核准。请保留已有站点及其独立核准的执行包。
 
 官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test` 生成输入草稿。已有可信离线 Git 仓库时，用 `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` 在另一新目录核对源码。查看新目录的 `test-checks.json`、[测试输入与源码说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。两种副本均预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
 
@@ -125,9 +125,9 @@
 
 单独建站时可用站点提供的执行条目替换顶层的 Bulk 设置。共站时按[增加执行流程](#给已有站点增加一个执行流程)生成新草稿。同一流程只允许一个活动版本。
 
-**仅空站点首次启动**，将 `alice` 换成首位管理员的用户名，按提示输入密码。默认项和每个 `ExecutionPacks` 条目（包括仅用于恢复的版本）都要填写各自获准的 `PackLockSHA256`。缺失、留空、为 `null` 或保留占位符时，入口会在建号前指出对应字段。启动时服务仍会核验锁与 Pack 是否匹配。若已完成账号初始化，包括在旧版看到建号成功后服务启动报错，请保留控制目录，核对配置后去掉 `--bootstrap` 重试。
+**仅空站点首次启动**，将 `alice` 换成首位管理员的用户名，按提示输入密码。默认项和每个 `ExecutionPacks` 条目（包括仅用于恢复的版本）都要填写各自获准的 `PackLockSHA256`。缺失、留空、为 `null` 或保留占位符时，入口会在建号前指出对应字段。服务在写入首个账号前核验全部执行项的锁和绑定，普通启动执行相同检查。若已完成账号初始化，包括在旧版看到建号成功后服务启动报错，请保留控制目录，核对配置后去掉 `--bootstrap` 重试。
 
-建号和普通启动都需要在每个执行目录找到 `pack.lock.json`。请按提示检查对应的 `PackDir`。生产核对副本 `production.1`、`production.2` 和官方测试草稿仅供核对，移走报告也无法启用。请换用站点已核准的执行版本。只读登记不授予执行权限。
+建号和普通启动都需要在每个执行目录找到 `pack.lock.json`。请按提示检查对应的 `PackDir`。遇到 `review_only` 时，该副本只供核对，可用 `pack import` 只读登记。请换用独立核准的执行版本，核对相应的 `SiteProfile`、`PlanFiles`、镜像及参考授权。旧核对副本即使没有该字段也请保留原用途。名称、版本后缀、核对报告和候选锁均不能证明站点核准。
 
 ```sh
 ./start-site --bootstrap alice ../my-site/site.json

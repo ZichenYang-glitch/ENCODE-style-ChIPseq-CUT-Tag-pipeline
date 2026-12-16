@@ -10,6 +10,7 @@ import (
 
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"github.com/ZichenYang-glitch/helixweave/internal/sqlite"
 )
 
 func operatorAuth(args []string) (any, error) {
@@ -37,11 +38,7 @@ func operatorAuth(args []string) (any, error) {
 	defer func() { _ = db.Close() }()
 	switch args[0] {
 	case "bootstrap":
-		password, e := io.ReadAll(io.LimitReader(os.Stdin, 1026))
-		if e != nil || len(password) > 1025 {
-			return nil, errors.New("invalid password input")
-		}
-		if e := db.Bootstrap(ctx, *name, strings.TrimSuffix(string(password), "\n")); e != nil {
+		if e := bootstrap(ctx, db, *name); e != nil {
 			return nil, e
 		}
 		return map[string]string{"username": *name}, nil
@@ -66,4 +63,12 @@ func operatorAuth(args []string) (any, error) {
 		return map[string]string{"token": token}, nil
 	}
 	return nil, errors.New("unknown auth command")
+}
+
+func bootstrap(ctx context.Context, db *sqlite.Store, name string) error {
+	password, err := io.ReadAll(io.LimitReader(os.Stdin, 1026))
+	if err != nil || len(password) > 1025 {
+		return errors.New("invalid password input")
+	}
+	return db.Bootstrap(ctx, name, strings.TrimSuffix(string(password), "\n"))
 }

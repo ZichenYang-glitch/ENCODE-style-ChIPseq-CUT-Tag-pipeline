@@ -55,18 +55,20 @@ func (d deployment) executions() []executionPack {
 	return entries
 }
 
-func (d deployment) executors(ctx context.Context, db *sqlite.Store, roots map[safefs.Role]*safefs.Root, scanner *pack.Scanner) (httpapi.Config, error) {
+// Admit the entire deployment before opening or changing the control store.
+// Keep the measured snapshots for the service, including recovery-only versions.
+func (d deployment) executors(ctx context.Context, roots map[safefs.Role]*safefs.Root, scanner *pack.Scanner) (httpapi.Config, []*pack.Reference, error) {
 	var c httpapi.Config
 	registry, err := pack.NewReferenceRegistry(roots[safefs.Reference], d.Reference, d.References)
 	if err != nil {
-		return c, err
+		return c, nil, fmt.Errorf("site.Reference 或 References: %w", err)
 	}
 	disk := lifecycle.Disk{Control: roots[safefs.Database], Work: roots[safefs.Work], Results: roots[safefs.Bundle], Verify: verifyAt, PrepareTracks: d.TrackPrecompute.Freeze}
-	versions := &lifecycle.Versions{ByLock: map[string]*lifecycle.Executor{}, Control: disk.Control, Load: db.RunBinding}
+	versions := &lifecycle.Versions{ByLock: map[string]*lifecycle.Executor{}, Control: disk.Control}
 	var images runner.ImageAdmission
 	register := func(p executionPack) error {
 		var next httpapi.Config
-		if err := p.load(ctx, db, roots, &images, &next); err != nil {
+		if err := p.load(ctx, roots, &images, &next); err != nil {
 			return err
 		}
 		lock := next.Workflow.LockDigest()
@@ -75,7 +77,7 @@ func (d deployment) executors(ctx context.Context, db *sqlite.Store, roots map[s
 		}
 		sources, err := registry.Register(next.Workflow, p.ReferenceRevisions)
 		if err != nil {
-			return err
+			return fmt.Errorf("ReferenceRevisions: %w", err)
 		}
 		sources.Scanner, sources.Engine = scanner, p.EngineParams
 		next.InputSources = sources
@@ -93,53 +95,113 @@ func (d deployment) executors(ctx context.Context, db *sqlite.Store, roots map[s
 	for i, p := range d.executions() {
 		if err := register(p); err != nil {
 			if i == 0 {
-				return c, err
+				return c, nil, fmt.Errorf("site.%w", err)
 			}
-			return c, fmt.Errorf("ExecutionPacks[%d]: %w", i-1, err)
+			return c, nil, fmt.Errorf("site.ExecutionPacks[%d].%w", i-1, err)
 		}
 	}
 	if err := registerCatalog(&c, d.ReadOnlyPacks); err != nil {
-		return c, err
+		return c, nil, err
 	}
-	c.Store, c.Origin, c.DraftWorkflow = db, d.Origin, db.DraftWorkflow
-	c.Runs.Versions, c.Executor.Versions = versions, versions
-	db.ProjectDraft = c.ProjectDraft
-	for _, ref := range registry.Registered() {
-		if err := db.InstallReference(ctx, ref.Name, ref.Version, ref.ClosureSHA256); err != nil {
-			return c, err
-		}
-	}
-	return c, nil
+	c.Origin, c.Executor.Versions = d.Origin, versions
+	return c, registry.Registered(), nil
 }
 
-func (p executionPack) load(ctx context.Context, db *sqlite.Store, roots map[safefs.Role]*safefs.Root, images *runner.ImageAdmission, c *httpapi.Config) error {
+func bindExecutors(ctx context.Context, db *sqlite.Store, c *httpapi.Config, refs []*pack.Reference) error {
+	versions := c.Executor.Versions
+	versions.Load = db.RunBinding
+	db.CacheAbsent = c.Executor.Local.CacheAbsent
+	for _, x := range versions.ByLock {
+		x.Store, x.Service = db, bindController(db, x.Local)
+	}
+	c.Store, c.DraftWorkflow = db, db.DraftWorkflow
+	c.Runs, db.ProjectDraft = c.Executor.Service, c.ProjectDraft
+	c.Runs.Versions = versions
+	for _, ref := range refs {
+		if err := db.InstallReference(ctx, ref.Name, ref.Version, ref.ClosureSHA256); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p executionPack) load(ctx context.Context, roots map[safefs.Role]*safefs.Root, images *runner.ImageAdmission, c *httpapi.Config) error {
+	if p.PackDir == "" {
+		return errors.New("PackDir 请指定已安装的执行包目录")
+	}
 	src, e := openReference(p.PackDir)
 	if e != nil {
-		return e
+		return errors.New("PackDir 无法读取，请检查目录和权限")
 	}
 	defer func() { _ = src.Close() }()
 	ast, e := pack.Load(src, p.PackLockSHA256)
 	if e != nil {
-		return e
+		return errors.New("PackDir 请核对 pack.lock.json 与独立核准的 PackLockSHA256，并恢复完整的同版 Pack")
 	}
-	driver, svc, e := control(db, roots, p.SiteProfile)
+	site, e := p.checkExecution(src, ast, false)
 	if e != nil {
 		return e
 	}
-	if e = p.checkEntry(src, ast, driver.Site); e != nil {
-		return e
-	}
-	driver.PlanFiles, driver.Source = p.PlanFiles, ast.GitSource()
-	if ast.Driver() == "nextflow" && images.CheckTasks(ctx, driver.Site, ast.Processes()) != nil {
-		return errors.New("invalid Nextflow process image lock")
-	}
-	driver.FileOutputs = ast.FileOutputs() && ast.Driver() != "nextflow"
-	c.Runs, c.Workflow, c.Hooks = svc, ast, p.Hooks
 	if !p.RecoveryOnly {
-		c.Environment = environment(ctx, driver.Site, driver.Work.Mount(), ast, p.Hooks, images)
+		if err := checkHostBinding(site); err != nil {
+			return err
+		}
 	}
-	c.Executor = &lifecycle.Executor{Store: db, Service: svc, Workflow: ast, Local: driver, Hooks: p.Hooks, Outputs: p.Outputs}
+	if ast.Driver() == "nextflow" && images.CheckTasks(ctx, site, ast.Processes()) != nil {
+		return errors.New("SiteProfile.TaskImages 请逐项核对进程、镜像摘要与本地可用性")
+	}
+	driver := &runner.Local{Site: site, DB: roots[safefs.Database], Work: roots[safefs.Work],
+		PlanFiles: p.PlanFiles, Source: ast.GitSource(), FileOutputs: ast.FileOutputs() && ast.Driver() != "nextflow"}
+	c.Workflow, c.Hooks = ast, p.Hooks
+	if !p.RecoveryOnly {
+		c.Environment = environment(ctx, site, driver.Work.Mount(), ast, p.Hooks, images)
+	}
+	c.Executor = &lifecycle.Executor{Workflow: ast, Local: driver, Hooks: p.Hooks, Outputs: p.Outputs}
 	return nil
+}
+
+// An offline catalog preview can describe a candidate before the host is
+// configured. Report the missing binding there and require it on activation.
+func checkHostBinding(site runner.Site) error {
+	if !runner.SHA.MatchString(site.Profile) {
+		return errors.New("SiteProfile.Profile 请填写核准的环境摘要")
+	}
+	if !runner.ID.MatchString(site.Endpoint) || site.Version == "" {
+		return errors.New("SiteProfile 请核对 Endpoint 和 Version")
+	}
+	if (site.Engine == "nextflow" || site.Runtime == "local") && !filepath.IsAbs(site.Program) {
+		return errors.New("SiteProfile.Program 请填写本机启动器的绝对路径")
+	}
+	return nil
+}
+
+// The Pack lock covers workflow.yaml, including review_only. A review
+// copy can describe the entire output contract for inspection. It has
+// never been an execution version, including for recovery.
+func (p executionPack) checkExecution(src *safefs.Root, ast *pack.AST, adding bool) (runner.Site, error) {
+	var site runner.Site
+	if ast.ReviewOnly() {
+		return site, errors.New("PackDir 的 workflow.yaml 声明 review_only，仅供核对。请使用独立核准的执行版本")
+	}
+	if err := loadSiteConfig(p.SiteProfile, "SiteProfile", &site); err != nil {
+		return site, err
+	}
+	if site.Engine != ast.Driver() {
+		return site, errors.New("SiteProfile.Engine must match the installed Pack")
+	}
+	if !p.RecoveryOnly {
+		// Legacy custom sites may open their reference views without a plan.
+		noPlan := ast.Driver() == "custom" && p.PlanFiles == (pack.PlanFiles{}) && len(p.EngineParams) == 0
+		if adding || !noPlan {
+			if err := ast.CheckPlanLayout(p.PlanFiles.ForDriver(ast.Driver()), p.EngineParams); err != nil {
+				return site, fmt.Errorf("PlanFiles 或 EngineParams: %w", err)
+			}
+		}
+	}
+	if err := p.checkEntry(src, ast, site); err != nil {
+		return site, fmt.Errorf("SiteProfile.Entry 或 TableValidator: %w", err)
+	}
+	return site, nil
 }
 
 // Site preparation can check the installed entry without starting a
@@ -170,7 +232,17 @@ func (p executionSettings) checkEntry(src *safefs.Root, ast *pack.AST, site runn
 	source := ast.GitSource()
 	if source.Commit != "" {
 		dir, err := filepath.Abs(p.PackDir)
-		if err != nil || site.Entry != filepath.Join(dir, ast.Entrypoint()) || source.Check(site.Entry) != nil {
+		if err != nil || site.Entry != filepath.Join(dir, ast.Entrypoint()) {
+			return errors.New("engine source differs from installed Pack")
+		}
+		// Load just measured the entire Git tree through src. Reopen the
+		// configured path without links and bind it to that same root.
+		current, err := openReference(dir)
+		if err != nil {
+			return errors.New("engine source unavailable")
+		}
+		defer func() { _ = current.Close() }()
+		if current.Mount() != src.Mount() {
 			return errors.New("engine source differs from installed Pack")
 		}
 	}

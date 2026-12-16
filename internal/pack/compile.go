@@ -59,6 +59,7 @@ type declaration struct {
 	API               string `json:"api_version"`
 	ID, Version, Name string
 	Tier              string `json:"qualification_tier"`
+	ReviewOnly        bool   `json:"review_only"`
 	Upstream          struct {
 		Name, Release, Revision, License string
 		GitRoot                          string `json:"git_root"`
@@ -128,6 +129,7 @@ func (a *AST) Name() string      { return a.decl.Name }
 func (a *AST) Upstream() string  { return a.decl.Upstream.Name }
 func (a *AST) ID() string        { return a.decl.ID }
 func (a *AST) Version() string   { return a.decl.Version }
+func (a *AST) ReviewOnly() bool  { return a.decl.ReviewOnly }
 func (a *AST) Delivery() bool    { return a.delivery }
 func (a *AST) Tables() bool      { return a.tables }
 func (a *AST) FileOutputs() bool { return a.decl.Engine.OutputMode == "files" }

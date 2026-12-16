@@ -35,6 +35,7 @@ type serviceTest struct {
 	request            func(string, string, any, bool, int) map[string]any
 	stop               func()
 	start              func() error
+	launch             func(*exec.Cmd) error
 	hup                func()
 	t                  *testing.T
 }
@@ -175,14 +176,14 @@ func prepareService(t *testing.T, ctx context.Context, bin, dir string, wantExit
 	cl := serviceClient()
 	stop := func() {}
 	var child *os.Process
-	start := func() error {
+	launch := func(server *exec.Cmd) error {
 		stop()
-		server := exec.CommandContext(ctx, bin, "serve", "--config", cfg)
 		var err error
 		live, stop, err = launchService(t, ctx, server, cl, origin, token, owner)
 		child = server.Process
 		return err
 	}
+	start := func() error { return launch(exec.CommandContext(ctx, bin, "serve", "--config", cfg)) }
 	hup := func() {
 		t.Helper()
 		serviceContext()
@@ -237,7 +238,7 @@ func prepareService(t *testing.T, ctx context.Context, bin, dir string, wantExit
 	}
 	return serviceTest{
 		origin: origin, token: token, cfg: cfg, volumes: volumes, write: write,
-		cli: cli, request: request, stop: func() { stop() }, start: start, hup: hup, t: t,
+		cli: cli, request: request, stop: func() { stop() }, start: start, launch: launch, hup: hup, t: t,
 	}
 }
 

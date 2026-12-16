@@ -198,7 +198,7 @@ func decodeManifest(raw []byte, dst any) error {
 }
 
 // Keep the lossless representation for tools that edit one field in place.
-func parseManifest(raw []byte, dst any) (any, error) {
+func parseManifest(raw []byte, dst any, extra ...*jsonv2.Unmarshalers) (any, error) {
 	doc, err := pack.JSON(raw)
 	if err != nil {
 		return nil, err
@@ -208,7 +208,7 @@ func parseManifest(raw []byte, dst any) (any, error) {
 	// values. Map keys retain their original, case-sensitive identities.
 	return doc, jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true),
 		jsonv2.MatchCaseInsensitiveNames(true), json.MatchCaseSensitiveDelimiter(true),
-		json.FormatDurationAsNano(true), jsonv2.WithUnmarshalers(manifestNumbers))
+		json.FormatDurationAsNano(true), jsonv2.WithUnmarshalers(jsonv2.JoinUnmarshalers(append(extra, manifestNumbers)...)))
 }
 
 // Keep the input cases usable on their own. An external result set extends

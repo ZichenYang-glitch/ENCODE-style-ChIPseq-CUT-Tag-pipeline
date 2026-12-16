@@ -343,8 +343,9 @@ func TestExecutionPacksShareSIF(t *testing.T) {
 	_, err = unix.InotifyAddWatch(fd, image.Image, unix.IN_OPEN|unix.IN_ACCESS|unix.IN_CLOSE_NOWRITE)
 	requireOK(t, err)
 	for load := range 2 {
-		c, err := d.executors(t.Context(), f.db, f.roots, nil)
+		c, refs, err := d.executors(t.Context(), f.roots, nil)
 		requireOK(t, err)
+		requireOK(t, bindExecutors(t.Context(), f.db, &c, refs))
 		if len(c.Runs.Versions.ByLock) != 2 || !c.Environment.Offline || c.Environment.Containers != 1 || c.Environment.Available != 1 {
 			t.Fatalf("incomplete site admission: %+v", c.Environment)
 		}
@@ -366,7 +367,7 @@ func TestExecutionPacksShareSIF(t *testing.T) {
 		}
 	}
 	requireOK(t, os.Remove(tool))
-	if _, err := d.executors(t.Context(), f.db, f.roots, nil); err == nil || strings.Contains(err.Error(), tool) {
+	if _, _, err := d.executors(t.Context(), f.roots, nil); err == nil || strings.Contains(err.Error(), tool) {
 		t.Fatalf("missing site executable should fail admission without disclosing its path: %v", err)
 	}
 }

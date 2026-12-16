@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
-	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
@@ -254,12 +254,17 @@ func (r *catalogChange) inspect(p executionPack, d deployment, check, version st
 }
 
 func (r *catalogChange) checkExecution(p executionPack, d deployment, src *safefs.Root, wf *pack.AST) error {
-	var site runner.Site
-	if loadConfig(p.SiteProfile, &site) != nil || site.Engine != wf.Driver() || p.checkEntry(src, wf, site) != nil {
-		return r.fail("INVALID_EXECUTION", "Check the approved SiteProfile, engine, entrypoint and validator for this Pack.")
+	site, err := p.checkExecution(src, wf, true)
+	if err != nil {
+		return r.fail("INVALID_EXECUTION", auth.NewRedactor(nil, nil).Text(err.Error()))
 	}
-	if wf.CheckPlanLayout(p.PlanFiles.ForDriver(wf.Driver()), p.EngineParams) != nil {
-		return r.fail("INVALID_EXECUTION", "Check this Pack's PlanFiles and EngineParams.")
+	if wf.Driver() == "nextflow" {
+		if _, err := site.TaskBindings(wf.Processes()); err != nil {
+			return r.fail("INVALID_EXECUTION", "Check Runtime, Version and the TaskImages mapping and digests for every declared process.")
+		}
+	}
+	if err := checkHostBinding(site); err != nil {
+		r.Hint = "启动前请补齐站点绑定。" + err.Error()
 	}
 	return r.checkReferences(d, wf, p.ReferenceRevisions)
 }

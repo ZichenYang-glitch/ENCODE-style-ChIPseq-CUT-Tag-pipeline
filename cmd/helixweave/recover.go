@@ -56,11 +56,15 @@ func control(store *sqlite.Store, roots map[safefs.Role]*safefs.Root, profile st
 		return nil, lifecycle.Service{}, e
 	}
 	driver := &runner.Local{Site: site, Work: roots[safefs.Work], DB: roots[safefs.Database]}
+	store.CacheAbsent = driver.CacheAbsent
+	return driver, bindController(store, driver), nil
+}
+
+func bindController(store *sqlite.Store, driver *runner.Local) lifecycle.Service {
 	svc := lifecycle.Service{Store: store, Driver: driver}
 	driver.Permit = svc.CheckPermit
 	driver.CheckMaterialize = svc.CheckMaterialize
-	store.CacheAbsent = driver.CacheAbsent
-	return driver, svc, nil
+	return svc
 }
 func cleanupFiles(driver *runner.Local, b *bundle.Store) (lifecycle.WorkPurge, lifecycle.RunDelete) {
 	return func(id string, load bundle.LoadState) error { return b.PurgeWork(driver.Work, id, load) }, func(manual bool, load bundle.LoadState) error { return b.DeleteRun(driver.Work, manual, load) }
