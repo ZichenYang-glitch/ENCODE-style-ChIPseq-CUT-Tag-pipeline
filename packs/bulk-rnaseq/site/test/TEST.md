@@ -31,6 +31,26 @@ cat ../test-site/test-checks.json
 
 失败时按报错核对缺件。成功时核对 `rnaseq-test-reference-v1`、各成员和闭包摘要。清单只绑定 `list.csv` 自身，不能证明表内引用已核准且在隔离环境可见。`kraken_db` 是否适用仍须按实际分支确认。
 
+## 逐行核对清单（可选，只读）
+
+在包外的 test 草稿 `site.json` 中填入上一步的完整 `Reference`、只含该修订的 `ReferenceRevisions` 和 `Volumes.reference_root` 的绝对路径。保留审批占位符。另由管理员提供可信的 `evidence.json`，包含以下三项。
+
+- `candidate_lock_sha256` 是独立留存的 test 输入候选锁摘要，仅用于核对版本。
+- `reference` 是独立保存的原始 `pack reference` 输出。命令核对整份声明，重读其中的清单，不重验其他七槽。
+- `targets` 以短名为键，每项形如 `{"relative_path":"chosen/one.fa","size_bytes":3,"sha256":"<64 位小写摘要>"}`。路径、大小和摘要须来自独立的目标登记，不能从待验 CSV 或待验副本反推。命令不鉴别凭据来源。
+
+清单采用随包 schema 的两列格式，每行一个短名和一个根内完整路径，无表头，UTF-8 明文，最多 2 MiB。短名按 Pack 标识符书写，忽略大小写和 `-_.` 后也须唯一。按本次实际选择逐件传 `--selected`。
+
+可另给独立的离线视图，按原绝对路径在视图根下存放清单和选中件的副本。例如原件 `$root/chosen/one.fa` 对应 `$view$root/chosen/one.fa`。使用普通文件，不用链接或嵌套挂载。换个挂载入口仍指向同一文件时，核对会拒绝该视图。
+
+```sh
+./packs/bulk-rnaseq/site/test/check-members ../test-site \
+  --reference-root "$root" --evidence ../evidence.json \
+  --selected chosen/one.fa --selected chosen/two.fa --view-root "$view"
+```
+
+退出 `0` 表示清单、选中件和外部视图匹配。`1` 表示核对失败，按槽位、行号和原因定位，行号 `0` 表示整表或草稿问题。省略视图且其余项通过时退出 `3`，可见性未验。八槽准入和执行预检另计。当前 `Reference` 无法把额外目标交给驱动，命令不增加绑定、复制文件或挂载，也不证明真实运行环境可见。
+
 ## 仍需解决的执行条件
 
 草稿只含上游 schema。正式部署需另行锁定同提交的完整 Git 检出、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 的 `Profile` 是环境摘要。`IncludeNextflowConfig` 只能引入默认配置，驱动还不能选择上游 `test`。本入口不执行 Nextflow。

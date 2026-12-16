@@ -1,0 +1,216 @@
+#!/usr/bin/python3 -I
+"""Read-only comparison of a Bulk test draft with independent local evidence."""
+import argparse
+from contextlib import ExitStack, contextmanager
+import csv
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+SLOT = "bbsplit_fasta_list"
+BINARY = Path(__file__).resolve().parents[4] / "helixweave"
+
+
+class Mismatch(Exception):
+    pass
+
+
+def require(ok, reason):
+    if not ok:
+        raise Mismatch(reason)
+
+
+def unique(pairs):
+    require(len({key.lower() for key, _ in pairs}) == len(pairs), "JSON 字段重复或有歧义")
+    return dict(pairs)
+
+
+def binding(draft, root, evidence):
+    pack = draft / "pack"
+    site = json.loads((draft / "site.json").read_bytes(), object_pairs_hook=unique)
+    report = json.loads((draft / "test-checks.json").read_bytes(), object_pairs_hook=unique)
+    raw = (pack / "pack.lock.json").read_bytes()
+    lock = json.loads(raw, object_pairs_hook=unique)
+    require(site["PackDir"] == str(pack) and report["ready"] is False
+            and site["PackLockSHA256"] == "<independent-test-pack-lock-sha256>"
+            and report["pack_id"] == lock["id"] == "bulk-rnaseq-test"
+            and report["version"] == lock["version"]
+            and report["candidate_lock_sha256"] == hashlib.sha256(raw).hexdigest()
+            == evidence["candidate_lock_sha256"], "test 草稿或独立候选锁不符")
+    compiled = subprocess.run([BINARY, "pack", "compile", pack, "--json"],
+                              stdin=subprocess.DEVNULL, capture_output=True)
+    result = json.loads(compiled.stdout)
+    require(not compiled.returncode and result["lock"] == lock, "草稿声明与候选锁不符")
+
+    # The operator supplies the original pack reference output independently.
+    # Never infer the reference, the list path or the expected bytes from a CSV.
+    ref = evidence["reference"]
+    require(root.anchor == "/" and root != Path("/") and ".." not in root.parts
+            and site["Volumes"]["reference_root"] == str(root)
+            and site["Reference"] == ref and not site.get("References")
+            and ref["contract"] == "rnaseq-test-reference-v1"
+            and site["ReferenceRevisions"] == [ref["version"]]
+            and re.fullmatch("[0-9a-f]{64}", ref["closure_sha256"]),
+            "草稿的参考根、修订或成员与独立声明不符")
+    slots = {p["name"] for p in result["parameter_catalog"]
+             if p["status"] == "reference" and p["name"] != "gencode"}
+    lists = [m for m in ref["members"] if m["slot"] == SLOT]
+    require(len(lists) == 1 and {m["slot"] for m in ref["members"]} == slots,
+            "清单槽位缺失、重复或参考槽位不符")
+    if "slots" in ref:
+        require(ref["slots"][SLOT] == dict(kind="file", relative_path=lists[0]["relative_path"]),
+                "清单槽位与文件记录不符")
+    return lists[0], {m["relative_path"] for m in ref["members"]}
+
+
+def mount_id(fd):
+    # st_dev alone cannot distinguish a bind mount on the same filesystem.
+    info = Path(f"/proc/self/fdinfo/{fd}").read_text()
+    match = re.search(r"^mnt_id:\s*(\d+)$", info, re.MULTILINE)
+    require(match, "无法核对挂载点")
+    return match[1]
+
+
+@contextmanager
+def directory(path):
+    with ExitStack() as stack:
+        fd = None
+        for part in path.parts:
+            fd = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            stack.callback(os.close, fd)
+        yield fd, mount_id(fd)
+
+
+def measure(directory_fd, member, seen, *, table=False, prefix=()):
+    """Pin the recorded file before reading. CSV text never supplies a path."""
+    name, size = member["relative_path"], member["size_bytes"]
+    parts = [*prefix, *name.split("/")]
+    require(not {"", ".", ".."}.intersection(parts) and not re.search(r"[:?#\\\x00\r\n\t]", name)
+            and type(size) is int and 0 < size <= (2**53 - 1), "成员路径或大小无效")
+    fd, mount = directory_fd
+    with ExitStack() as stack:
+        for part in parts:
+            fd = os.open(part, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+            stack.callback(os.close, fd)
+            require(mount_id(fd) == mount, "成员跨越挂载点")
+        before = os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1, "路径不安全或成员非独立普通文件")
+        # Two separately mounted roots can expose the same file without a nested mount.
+        identity = (before.st_dev, before.st_ino)
+        require(identity not in seen, "文件重复或视图复用了参考原件")
+        seen.add(identity)
+        require(before.st_size == size, "成员大小不符")
+        with open(f"/proc/self/fd/{fd}", "rb") as stream:
+            digest = hashlib.sha256()
+            data = None
+            if table:
+                require(size <= 2 << 20, "清单超过 2 MiB")
+                data = stream.read(size + 1)
+                digest.update(data)
+            else:
+                remaining = size
+                while remaining:
+                    chunk = stream.read(min(remaining, 1 << 20))
+                    require(chunk, "成员读取期间变短")
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+            require(stream.tell() == size and os.fstat(fd).st_ctime_ns == before.st_ctime_ns
+                    and digest.hexdigest() == member["sha256"], "成员摘要不符或读取期间变化")
+            return data
+
+
+def rows(data, root, targets, selected, reserved, report):
+    # The schema uses a short name and a full path, with no header.
+    require(isinstance(targets, dict), "目标记录须按短名提供")
+    names, paths = set(), set()
+    for number, line in enumerate(io.BytesIO(data), 1):
+        report["line"] = number
+        fields = next(csv.reader([line.decode("utf-8")], strict=True))
+        require(len(fields) == 2, "清单每行须为两列")
+        short, full = fields
+        key = re.sub("[-_.]", "", short.lower())
+        require(re.fullmatch("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", short)
+                and key not in names, "短名无效、重复或有歧义")
+        names.add(key)
+        require(full.startswith(str(root) + "/"), "目标须为获准根内的完整路径")
+        require(short in targets, "目标没有独立绑定")
+        member = targets[short]
+        require(set(member) == {"relative_path", "size_bytes", "sha256"}, "目标记录字段不符")
+        name = member["relative_path"]
+        require(full == str(root) + "/" + name, "目标与独立记录的路径不符")
+        require(name in selected, "目标未选中")
+        require(name not in paths and name not in reserved, "目标重复或借用了参考槽位")
+        paths.add(name)
+        yield number, member
+    require(paths, "清单为空")
+    report["line"] = 0
+    require(paths == selected, "选中集合与清单不符")
+
+
+def check(args, report):
+    root = args.reference_root
+    evidence = json.loads(args.evidence.read_bytes(), object_pairs_hook=unique)
+    listing, reserved = binding(args.draft.resolve(strict=True), root, evidence)
+    report["list"] = "failed"
+    seen = set()
+    with directory(root) as source:
+        data = measure(source, listing, seen, table=True)
+        report.update(list="matched", targets="failed")
+        selected = set(args.selected)
+        require(len(selected) == len(args.selected), "重复选择目标")
+        records = list(rows(data, root, evidence.get("targets", {}), selected, reserved, report))
+        for number, member in records:
+            report["line"] = number
+            measure(source, member, seen)
+    report.update(line=0, targets="matched")
+    if args.view_root is None:
+        report["reason"] = "未提供选中视图，隔离后可见性未验"
+        return 3
+
+    # The supplied offline view mirrors the literal absolute paths in the list.
+    view = args.view_root
+    report["view"] = "failed"
+    require(view.anchor == "/" and ".." not in view.parts and view != root
+            and root not in view.parents and view not in root.parents, "视图须独立于参考根")
+    with directory(view) as mirror:
+        for number, member in [(0, listing), *records]:
+            report["line"] = number
+            measure(mirror, member, seen, prefix=root.parts[1:])
+    report.update(line=0, view="matched", reason="清单、选中目标和外部视图匹配，真实运行环境可见性未验")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="只读核对 Bulk test 草稿的清单成员，不授权执行。",
+                                     allow_abbrev=False)
+    parser.add_argument("draft", type=Path, help="含 site.json 的输入草稿目录")
+    parser.add_argument("--reference-root", type=Path, required=True, help="获准参考根的绝对路径")
+    parser.add_argument("--evidence", type=Path, required=True, help="独立留存的 JSON，格式见 TEST.md")
+    parser.add_argument("--selected", action="append", default=[], help="本次选中的根内相对路径，可重复指定")
+    parser.add_argument("--view-root", type=Path, help="独立的离线视图根目录")
+    args = parser.parse_args()
+    report = dict(slot=SLOT, line=0, list="unchecked", targets="unchecked", view="unchecked",
+                  input_admission="unchecked", preflight="unchecked", ready=False)
+    code = 1
+    try:
+        code = check(args, report)
+    except Mismatch as error:
+        report["reason"] = str(error)
+    except (OSError, RuntimeError):
+        report["reason"] = "文件缺失、不可读或路径不安全"
+    except (csv.Error, UnicodeDecodeError):
+        report["reason"] = "清单须为有效的 UTF-8 两列 CSV"
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        report["reason"] = "草稿或独立记录无效"
+    print(json.dumps(report, ensure_ascii=False))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
