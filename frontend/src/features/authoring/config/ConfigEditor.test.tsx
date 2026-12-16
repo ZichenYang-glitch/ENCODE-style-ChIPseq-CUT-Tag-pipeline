@@ -299,6 +299,32 @@ describe('conditional clear', () => {
     expect(change).not.toHaveBeenCalled();
   });
 
+  it.each<{ saved: JsonObject; expected: number }>([{ saved: {}, expected: 2 }, { saved: { x: 0 }, expected: 0 }])(
+    'resolves successive sibling conditions before reconciling a numeric choice with $saved', ({ saved, expected }) => {
+      const change = vi.fn();
+      const extra: RJSFSchema = {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean' }, batch: { type: 'integer', default: 4 }, debug: { type: 'integer' },
+          x: { type: 'integer' }, flag: { type: 'boolean', default: true },
+        },
+        allOf: [{ if: { required: ['batch'] }, then: { properties: { debug: { default: 11 } } } }],
+        if: { required: ['debug'] },
+        then: { properties: { x: { enum: [2, 0], default: 2 } } },
+        else: { properties: { x: { enum: [1, 3], default: 1 } } },
+      };
+      const schema = { ...withDefault, properties: { ...withDefault.properties, extra } };
+      const original = { ...cleared, extra: { enabled: true, flag: false, ...saved } };
+      render(<ConfigEditor schema={schema} value={original} onChange={change} />);
+      expect(screen.getByLabelText('x')).toHaveValue(String(expected));
+      expect(change).not.toHaveBeenCalled();
+      fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+      expect(change.mock.calls).toStrictEqual([[{
+        ...original, count: 0, extra: { ...original.extra, batch: 4, debug: 11, x: expected },
+      }]]);
+    },
+  );
+
   it('reconciles a choice even when only its control matches the search', () => {
     const change = vi.fn();
     const schema = { ...choices, if: { properties: { batch: { const: 4 } } } };

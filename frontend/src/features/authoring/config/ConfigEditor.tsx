@@ -13,7 +13,7 @@ import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
-import { deepEquals, mergeDefaultsWithFormData, retrieveSchema, type RJSFSchema } from '@rjsf/utils';
+import { deepEquals, enumOptionsIsSelected, mergeDefaultsWithFormData, retrieveSchema, type RJSFSchema } from '@rjsf/utils';
 import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
@@ -34,14 +34,33 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
   ];
 }
 
-// RJSF applies defaults on prop updates as well as user edits. Keep closed
-// sections exactly as supplied, including any explicit edits made while off.
-function preserveClosedSections(value: JsonObject, populated: JsonObject): JsonObject {
-  if (value.enabled === false) return value;
-  const result = { ...populated };
+// Resolve each populated object for this pass. Otherwise computeDefaults
+// merges the old data back into a nested allOf after resolving its choices.
+function activeSchema(schema: RJSFSchema, value: JsonValue, root = schema): RJSFSchema {
+  const active = retrieveSchema(rjsfValidator, schema, root, value);
+  if (!isPlainObject(value) || !active.properties) return active;
+  const properties = { ...active.properties };
   for (const [key, child] of Object.entries(value)) {
-    const field = populated[key];
-    if (isPlainObject(child) && isPlainObject(field)) result[key] = preserveClosedSections(child, field);
+    const field = properties[key];
+    if (isPlainObject(field)) properties[key] = activeSchema(field, child, root);
+  }
+  return { ...active, properties };
+}
+
+function reconcileFields(active: RJSFSchema, saved: JsonObject, populated: JsonObject): JsonObject {
+  if (saved.enabled === false) return saved;
+  const result = { ...populated };
+  for (const [key, value] of Object.entries(populated)) {
+    const property = active.properties?.[key];
+    const field = isPlainObject(property) ? property : {};
+    const child = saved[key];
+    if (isPlainObject(value)) {
+      result[key] = reconcileFields(field, isPlainObject(child) ? child : {}, value);
+    } else if (Array.isArray(field.enum) && !enumOptionsIsSelected(value, field.enum)) {
+      // Without a default RJSF omits a rejected selection. Don't restore it
+      // when retaining other keys that weren't populated by the schema.
+      delete result[key];
+    }
   }
   return result;
 }
@@ -54,16 +73,14 @@ function withOpenDefaults(schema: RJSFSchema, draft: JsonObject): JsonObject | n
   let value = saved;
   let filling = true;
   for (let pass = 0; pass < 64; pass++) {
-    const active = retrieveSchema(rjsfValidator, schema, schema, value);
+    const active = activeSchema(schema, value);
     const computed = computeDefaults(rjsfValidator, active, {
       rootSchema: schema, rawFormData: value, shouldMergeDefaultsIntoFormData: true, requiredAsRoot: true,
     });
-    // RJSF already reconciled the enum values. Its final getDefaultFormState
-    // merge lets old fields win in nested objects. Overlay the computed values
-    // instead, retaining extra keys that the schema didn't populate.
+    // Let computed values win in nested objects while retaining extra keys.
     const populated = mergeDefaultsWithFormData(value, computed, true);
     if (!isJsonObject(populated)) return null;
-    const next = preserveClosedSections(saved, populated);
+    const next = reconcileFields(active, saved, populated);
     if (deepEquals(next, value)) return value;
     if (filling) {
       // Keep explicit choices until their controlling defaults are present.
@@ -353,6 +370,10 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               );
               if (numericError) return setInvalidInput('yaml', {
                 text, message: `${numericError.instancePath} ${numericError.message}.`,
+              });
+              // Check the form projection before publishing the sparse YAML.
+              if (!parameters && !withOpenDefaults(schema, parsed.value)) return setInvalidInput('yaml', {
+                text, message: 'Could not resolve workflow defaults. Your draft is unchanged.',
               });
               setInvalidInput('yaml');
               setYamlText(text);

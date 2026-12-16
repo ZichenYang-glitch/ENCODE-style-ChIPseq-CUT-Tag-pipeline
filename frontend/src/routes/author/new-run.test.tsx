@@ -20,6 +20,11 @@ const runs = vi.hoisted(() => ({ triggerPreflight: vi.fn() }));
 vi.mock('../../api/generated/runs/runs', () => runs);
 const scans = vi.hoisted(() => ({ listIntakeScanRoots: vi.fn(), createIntakeScan: vi.fn() }));
 vi.mock('../../api/generated/intake/intake', () => scans);
+vi.mock('../../features/authoring/config/ConfigYamlEditor', () => ({
+  default: ({ value, readOnly, onChange }: { value: string; readOnly: boolean; onChange: (text: string) => void }) =>
+    <textarea aria-label="Config YAML editor" value={value} readOnly={readOnly}
+      onChange={event => onChange(event.target.value)} />,
+}));
 
 const rows = [
   { row_id: 'r1', cells: { sample_id: '001', lane_id: 'L1', mode: 'basic' } },
@@ -496,6 +501,44 @@ describe('saved conditional settings', () => {
     else: { properties: { x: { type: 'string', default: 'a' } } },
   };
 
+  it.each([
+    { choice: { default: 'b' }, saved: {}, expected: { x: 'b' } },
+    { choice: {}, saved: {}, expected: {} },
+    { choice: {}, saved: { x: 'bb' }, expected: { x: 'bb' } },
+  ])('saves the active allOf choice with $choice and $saved', async ({ choice, saved, expected }) => {
+    const group = { enabled: false, limit: 3 };
+    const extra = {
+      ...conditionalExtra,
+      allOf: [{ properties: { batch: { minimum: 1 } } }],
+      then: { properties: { x: { type: 'string', enum: ['b', 'bb'], ...choice } } },
+    };
+    await openSettings({ group, extra: { enabled: true, ...saved } }, { group: groupSchema, extra });
+    expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
+    fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    await expectSave(2, { group, count: 0, extra: { enabled: true, batch: 4, ...expected } });
+    expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
+  });
+
+  it('omits an invalidated optional choice until the user picks a new one', async () => {
+    const group = { enabled: false };
+    const extra = {
+      ...conditionalExtra,
+      if: { required: ['batch'], properties: { batch: { const: 4 } } },
+      else: { properties: { x: { type: 'string', enum: ['a', 'aa'] } } },
+    };
+    const stored = { enabled: true, note: 'keep', zero: 0, flag: false };
+    const user = await openSettings({ group, extra: { ...stored, x: 'bb' } }, { group: groupSchema, extra });
+    expect(screen.getByLabelText('x')).toHaveValue('bb');
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '6' } });
+    const changed = { ...stored, batch: 6 };
+    await expectSave(2, { group, count: 5, extra: changed });
+    expect(screen.getByLabelText('x')).toHaveValue('');
+    await user.selectOptions(screen.getByLabelText('x'), 'aa');
+    await expectSave(3, { group, count: 5, extra: { ...changed, x: 'aa' } });
+    await user.selectOptions(screen.getByLabelText('x'), '');
+    await expectSave(4, { group, count: 5, extra: changed });
+  });
+
   it.each([{ saved: {}, expected: 'b' }, { saved: { x: 'bb' }, expected: 'bb' }])(
     'shows and sends the active sibling choice when only count changes with $saved', async ({ saved, expected }) => {
       const group = { enabled: false };
@@ -539,6 +582,36 @@ describe('saved conditional settings', () => {
     expect(screen.queryByRole('group', { name: 'Config view mode' })).toBeNull();
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
     expect(api.createRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['Split', 'YAML'])('keeps cyclic YAML editable in %s and saves only the correction', async mode => {
+    const group = { enabled: false };
+    const user = await openSettings({ group, batch: 4 }, {
+      group: groupSchema, batch: { type: 'integer', default: 4 }, x: { type: 'string' },
+    }, {
+      if: { properties: { batch: { const: 6 }, x: { const: 'a' } } },
+      then: conditionalExtra.then,
+      else: { properties: { x: { type: 'string', enum: ['a', 'aa'], default: 'a' } } },
+    });
+    await user.click(button(mode));
+    const editor = await screen.findByLabelText('Config YAML editor');
+    const text = 'group: {enabled: false}\ncount: 5\nbatch: 6 # keep this text\n';
+    fireEvent.change(editor, { target: { value: text } });
+    const notice = screen.getByText('Could not resolve workflow defaults. Your draft is unchanged.');
+    expect(notice).toBeVisible();
+    expect(editor).toHaveValue(text);
+    expect(button('Form')).toBeDisabled();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    fireEvent.change(editor, { target: { value: text.replace('6', '5') } });
+    expect(notice).not.toBeInTheDocument();
+    expect(button('Form')).toBeEnabled();
+    await screen.findByText('Draft saved · revision 2', {}, { timeout: 2000 });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    // Parsed YAML maps have null prototypes. Compare the serialized request.
+    const body = JSON.parse(JSON.stringify(api.putIntakeDraft.mock.calls[0][1]));
+    expect(body.base_revision).toBe(1);
+    expect(body.config).toStrictEqual({ group, count: 5, batch: 5 });
+    expect(parse(body.yaml_text)).toStrictEqual(body.config);
   });
 
   it('keeps undo through the clear receipt and a subsequent save outside the group', async () => {
