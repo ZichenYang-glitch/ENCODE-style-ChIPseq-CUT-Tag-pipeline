@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { DraftInputContext } from '../../../components/rjsf';
 import type { JsonObject } from '../../../contracts/types';
+import { parseConfigYaml } from '../../../contracts/yamlDraft';
 import { ConfigEditor } from './ConfigEditor';
 
 const schema: RJSFSchema = {
@@ -274,6 +275,51 @@ describe('conditional clear', () => {
     expect(open).toHaveValue(3);
     fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
     expect(change).toHaveBeenLastCalledWith({ ...cleared, count: 0, other: { enabled: true, limit: 3 } });
+  });
+
+  const choices: RJSFSchema = {
+    ...withDefault,
+    properties: { ...withDefault.properties, batch: { type: 'integer', default: 4 }, x: { type: 'string' } },
+    if: { required: ['batch'] },
+    then: { properties: { x: { type: 'string', enum: ['b', 'bb'], default: 'b' } } },
+    else: { properties: { x: { type: 'string', enum: ['a', 'aa'], default: 'a' } } },
+  };
+
+  it('displays a sparse YAML edit without echoing it as a form change', () => {
+    const change = vi.fn();
+    const original = { group: { enabled: false }, count: 5, x: 'bb' };
+    const { rerender } = render(<ConfigEditor schema={choices} value={original} onChange={change} />);
+    const edit = parseConfigYaml('group: { enabled: false }\ncount: 0\nx: bb');
+    if (!edit.ok) throw new Error(edit.issue.message);
+    rerender(<ConfigEditor schema={choices} value={edit.value} onChange={change} />);
+    expect(screen.getByLabelText('count')).toHaveValue(0);
+    expect(screen.getByLabelText('batch')).toHaveValue(4);
+    expect(screen.getByLabelText('x')).toHaveValue('bb');
+    expect(edit.value).toEqual({ ...original, count: 0 });
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a choice even when only its control matches the search', () => {
+    const change = vi.fn();
+    const schema = { ...choices, if: { properties: { batch: { const: 4 } } } };
+    const original = { ...cleared, batch: 4, x: 'bb' };
+    render(<ConfigEditor schema={schema} value={original} onChange={change} />);
+    fireEvent.change(screen.getByPlaceholderText('Filter parameter key or title…'), { target: { value: 'batch' } });
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '6' } });
+    expect(change.mock.calls).toStrictEqual([[{ ...original, batch: 6, x: 'a' }]]);
+  });
+
+  it('reports a cycle introduced by a form edit without emitting an intermediate choice', () => {
+    const change = vi.fn();
+    const schema = { ...choices, if: { properties: { batch: { const: 6 }, x: { const: 'a' } } } };
+    render(<ConfigEditor schema={schema} value={cleared} onChange={change} defaultsError="Unstable defaults" />);
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '6' } });
+    expect(screen.getByText('Unstable defaults')).toBeVisible();
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '5' } });
+    expect(screen.queryByText('Unstable defaults')).toBeNull();
+    expect(change.mock.calls).toStrictEqual([[{ ...cleared, batch: 5, x: 'a' }]]);
   });
 
   it.each<{ group?: JsonObject; defaultOn?: boolean; paths: string[] }>([

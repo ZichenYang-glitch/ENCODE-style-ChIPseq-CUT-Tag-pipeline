@@ -1,19 +1,20 @@
 import Form, { type IChangeEvent } from '@rjsf/core';
 import { DraftInputContext, workbenchRjsf } from '../../../components/rjsf';
 import { GripVertical, RotateCcw } from 'lucide-react';
-import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Panel as ResizablePanel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { Panel, PanelHeader } from '../../../components/ui/panel';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import { StatusGlyph } from '../../../components/scientific/StatusPill';
 import type { RawValidationError } from '../../../contracts/cspSafeValidator';
-import { isPlainObject } from '../../../contracts/jsonSafety';
+import { isJsonObject, isPlainObject } from '../../../contracts/jsonSafety';
 import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
-import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
+import { deepEquals, mergeDefaultsWithFormData, retrieveSchema, type RJSFSchema } from '@rjsf/utils';
+import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
 import { ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
@@ -35,7 +36,7 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
 
 // RJSF applies defaults on prop updates as well as user edits. Keep closed
 // sections exactly as supplied, including any explicit edits made while off.
-export function preserveClosedSections(value: JsonObject, populated: JsonObject): JsonObject {
+function preserveClosedSections(value: JsonObject, populated: JsonObject): JsonObject {
   if (value.enabled === false) return value;
   const result = { ...populated };
   for (const [key, child] of Object.entries(value)) {
@@ -45,8 +46,37 @@ export function preserveClosedSections(value: JsonObject, populated: JsonObject)
   return result;
 }
 
-function withOpenDefaults(schema: RJSFSchema, value: JsonObject): JsonObject {
-  return preserveClosedSections(value, getDefaultFormState(rjsfValidator, schema, value, schema) as JsonObject);
+// Resolve the same active choices for display and for a whole-form edit.
+// YAML maps have null prototypes. Use ordinary objects throughout the display
+// copy, including closed sections, so RJSF won't echo a prop update as an edit.
+function withOpenDefaults(schema: RJSFSchema, draft: JsonObject): JsonObject | null {
+  const saved = structuredClone(draft);
+  let value = saved;
+  let filling = true;
+  for (let pass = 0; pass < 64; pass++) {
+    const active = retrieveSchema(rjsfValidator, schema, schema, value);
+    const computed = computeDefaults(rjsfValidator, active, {
+      rootSchema: schema, rawFormData: value, shouldMergeDefaultsIntoFormData: true, requiredAsRoot: true,
+    });
+    // RJSF already reconciled the enum values. Its final getDefaultFormState
+    // merge lets old fields win in nested objects. Overlay the computed values
+    // instead, retaining extra keys that the schema didn't populate.
+    const populated = mergeDefaultsWithFormData(value, computed, true);
+    if (!isJsonObject(populated)) return null;
+    const next = preserveClosedSections(saved, populated);
+    if (deepEquals(next, value)) return value;
+    if (filling) {
+      // Keep explicit choices until their controlling defaults are present.
+      const filled = mergeDefaultsWithFormData(next, saved, true);
+      if (filled && !deepEquals(filled, value)) {
+        value = filled;
+        continue;
+      }
+      filling = false;
+    }
+    value = next;
+  }
+  return null;
 }
 
 // The displayed switch itself may be a default. Detect the click in the
@@ -75,11 +105,10 @@ function sectionAt(config: JsonObject, path: string[]) {
   return section;
 }
 
-export function ConfigEditor({ schema, value, formData: resolved, onChange, focus, onFocusHandled, locked = false }: {
+export function ConfigEditor({ schema, value, defaultsError, onChange, focus, onFocusHandled, locked = false }: {
   schema: RJSFSchema;
   value: JsonObject;
-  /** Resolved display only. YAML, confirmation and undo use the draft in value. */
-  formData?: JsonObject;
+  defaultsError?: ReactNode;
   onChange: (value: JsonObject) => void;
   focus?: ConfigFocusRequest | null;
   onFocusHandled?: () => void;
@@ -93,6 +122,7 @@ export function ConfigEditor({ schema, value, formData: resolved, onChange, focu
   const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
   const [undo, setUndo] = useState<ClearedField[] | null>(null);
+  const [unstableEdit, setUnstableEdit] = useState(false);
   const clearDisabled = locked || invalidInputs.size > 0;
   const [coreOnly, setCoreOnly] = useState(false);
   const [search, setSearch] = useState('');
@@ -131,7 +161,9 @@ export function ConfigEditor({ schema, value, formData: resolved, onChange, focu
     onFocusHandled?.();
   }, [focus, onFocusHandled, schema, mode, search, coreOnly, yamlError, parameters, includeHidden]);
 
-  const displayed = resolved ?? value;
+  // YAML, conditional clear and undo always read the original draft.
+  const formData = useMemo(() => parameters ? value : withOpenDefaults(schema, value), [parameters, schema, value]);
+  const displayed = formData ?? value;
   const outlineEntries = useMemo(() => {
     if (parameters) return [];
     const props = schema.properties ?? {};
@@ -164,12 +196,10 @@ export function ConfigEditor({ schema, value, formData: resolved, onChange, focu
     };
   }, [schema, displayed, coreOnly, search, parameters]);
 
-  // Local edits (including undo) can also omit fields. Keep their defaults
-  // in the form so RJSF cannot emit a second edit while receiving new props.
-  const formData = useMemo(() => resolved ?? (parameters ? value : withOpenDefaults(visible.schema, value)),
-    [resolved, parameters, visible.schema, value]);
+  if (!formData) return defaultsError;
 
   const updateForm = (next: JsonObject, fromYaml = false) => {
+    setUnstableEdit(false);
     const paths = findConditionalChanges(schema, value, next);
     if (paths.length > 0) {
       setPending({ value: next, paths });
@@ -279,13 +309,19 @@ export function ConfigEditor({ schema, value, formData: resolved, onChange, focu
               noHtml5Validate
               showErrorList={false}
               onChange={(event: IChangeEvent) => {
-                const data = event.formData as JsonObject;
-                const next = parameters ? data
-                  : closeFromDraft(value, formData, data) ?? withOpenDefaults(visible.schema, data);
-                if (!visible.hidden) return updateForm(next);
-                const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
-                  !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));
-                updateForm({ ...next, ...retained });
+                let data = event.formData as JsonObject;
+                if (parameters) return updateForm(data);
+                const closed = closeFromDraft(value, formData, data);
+                if (closed) return updateForm(closed);
+                // A filtered-out choice can still depend on the edited control.
+                if (visible.hidden) {
+                  const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
+                    !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));
+                  data = { ...data, ...retained };
+                }
+                const next = withOpenDefaults(schema, data);
+                if (!next) return setUnstableEdit(true);
+                updateForm(next);
               }}
             >
               <span />
@@ -331,6 +367,7 @@ export function ConfigEditor({ schema, value, formData: resolved, onChange, focu
 
   return (
     <div ref={container}>
+    {unstableEdit && defaultsError}
     <Panel>
       <PanelHeader
         title="Parameters"

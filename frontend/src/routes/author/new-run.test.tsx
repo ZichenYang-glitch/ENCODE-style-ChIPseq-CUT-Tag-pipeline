@@ -488,6 +488,43 @@ describe('saved conditional settings', () => {
     await expectSave(2, { group, count: 0, batch: 4, x: expected });
   });
 
+  const conditionalExtra = {
+    type: 'object',
+    properties: { enabled: { type: 'boolean' }, batch: { type: 'integer', default: 4 }, x: { type: 'string' } },
+    if: { required: ['batch'] },
+    then: { properties: { x: { type: 'string', enum: ['b', 'bb'], default: 'b' } } },
+    else: { properties: { x: { type: 'string', default: 'a' } } },
+  };
+
+  it.each([{ saved: {}, expected: 'b' }, { saved: { x: 'bb' }, expected: 'bb' }])(
+    'shows and sends the active sibling choice when only count changes with $saved', async ({ saved, expected }) => {
+      const group = { enabled: false };
+      await openSettings({ group, extra: { enabled: true, ...saved } }, { group: groupSchema, extra: conditionalExtra });
+      expect(screen.getByLabelText('batch')).toHaveValue(4);
+      expect(screen.getByLabelText('x')).toHaveValue(expected);
+      fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+      await expectSave(2, { group, count: 0, extra: { enabled: true, batch: 4, x: expected } });
+      expect(screen.getByLabelText('x')).toHaveValue(expected);
+    },
+  );
+
+  it('reconciles nested choices before saving either direction of a branch switch', async () => {
+    const group = { enabled: false };
+    const extra = {
+      ...conditionalExtra,
+      if: { required: ['batch'], properties: { batch: { const: 4 } } },
+      else: { properties: { x: { type: 'string', enum: ['a', 'aa'], default: 'a' } } },
+    };
+    await openSettings({ group, extra: { enabled: true, batch: 4, x: 'bb' } }, { group: groupSchema, extra });
+    expect(screen.getByLabelText('x')).toHaveValue('bb');
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '6' } });
+    expect(screen.getByLabelText('x')).toHaveValue('a');
+    await expectSave(2, { group, count: 5, extra: { enabled: true, batch: 6, x: 'a' } });
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '4' } });
+    expect(screen.getByLabelText('x')).toHaveValue('b');
+    await expectSave(3, { group, count: 5, extra: { enabled: true, batch: 4, x: 'b' } });
+  });
+
   it('blocks an unstable form even when the root switch is on and a child is closed', async () => {
     api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: {
       ...schema.config_schema, properties: { enabled: { type: 'boolean' }, group: groupSchema, x: { type: 'string' } },
