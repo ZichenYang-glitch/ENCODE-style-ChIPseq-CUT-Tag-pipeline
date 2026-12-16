@@ -29,7 +29,7 @@ v1 接受单个 UTF-8 YAML 文档，只用 JSON 数据模型。重复键、别�
 | 字段 | 类型与验收 |
 | --- | --- |
 | `api_version, id, version, name, qualification_tier` | 协议常量 `helixweave.io/v1`；小写短名 `^[a-z][a-z0-9-]{0,63}$`；SemVer；显示名；`standard\|qualified`。同一 id/version 只能对应一个锁。 |
-| `review_only` | 仅核对的副本在生成时写布尔值 `true`，另起修订，由声明文件摘要绑定。执行版省略此字段，仍需站点独立核准。 |
+| `review_only` | 仅核对的副本在生成时写布尔值 `true`，另起修订，由声明文件摘要绑定。执行版省略此字段，仍需站点授权。 |
 | `upstream` | 对象 `{name, release, revision, license}`，分别为来源、版本、固定提交和 SPDX 标识。Nextflow 可用 `git_root` 指定包内只读源码目录，见下文 S2e。 |
 | `engine` | `{driver, entrypoint, runtime_profile, resume_capability, output_mode?, samplesheet}`。driver 为 `nextflow\|snakemake\|custom`，profile 为部署别名，resume 为 `nextflow\|snakemake\|none` 且须与驱动相容。custom 只用准入的固定程序和参数形状。Nextflow 强制第 5 节的 trace，可用 `processes` 声明完整进程清单，见 S2f。 |
 | `engine.samplesheet` | `{format: csv\|tsv, upstream_schema, expose_columns, path_columns, column_map?, internal_columns?}`。输出按暴露的原生列序。`column_map` 将规范键一对一映射到原生列名，缺省同名。`internal_columns` 仅用于归属、绑定和校验，映射为 null，不写入原生表。拒绝重名、未知列、内外列重叠和未绑定的路径列。 |
@@ -627,11 +627,11 @@ IRENE-319 的生产核对表包含 56 个进程名，其中 6 个已有产物规
 
 #### 安装入口与服务准入（IRENE-425）
 
-制备入口在生成的 `workflow.yaml` 顶层写 `review_only: true`。该可选字段只接受布尔值 `true`。核对稿可以保留完整的产物、指标和镜像清单，允许编译、核对输入与只读导入。`init --pack` 验锁后在写出前拒绝，禁止登记为活动或恢复版本。产物非空和清单中存在 `image_only` 均不足以确定用途。执行版本省略该字段，仍需站点独立核准及完整绑定。
+制备入口在生成的 `workflow.yaml` 顶层写 `review_only: true`。该可选字段只接受布尔值 `true`。核对稿可以保留完整的产物、指标和镜像清单，允许编译、核对输入与只读导入。`init --pack` 验锁后在写出前拒绝，禁止登记为活动或恢复版本。产物非空和清单中存在 `image_only` 均不足以确定用途。执行版本省略该字段，仍需站点授权及完整绑定。
 
 `pack.lock.json` 已记录整个 `workflow.yaml` 的摘要。增删限制须重新编译，旧锁不能沿用。此改动不改变输入、结果契约或既有执行版本的锁。既有未标记的核对副本缺少可供机器区分的用途信息，应保留原件并按核对模板另制新副本。不能把候选摘要抄入执行配置作为审批。
 
-`start-site` 将原配置交给服务。首位管理员只在默认项和全部追加项通过同一次服务准入后创建。每项分别核对站点提供的 `PackLockSHA256`、安装内容、入口、计划、镜像和参考授权。错误指出配置项，禁止从本地文件自动补核准值。核准记录的独立来源由站点保证。只读登记不参与执行选择，恢复项保留原锁和授权范围。加装与切换预览检查相同的包、入口、计划、镜像映射和参考授权。主机绑定缺项在离线预览中提示，激活时必须补齐。运行环境的镜像实测留给服务。老式 custom 站点未设置计划文件和引擎参数时保留原有参考浏览能力。运行时仍须核验封存计划与实际资源。
+`start-site` 将原配置交给服务。首位管理员只在默认项和全部追加项通过同一次服务准入后创建。每项分别核对站点提供的 `PackLockSHA256`、安装内容、入口、计划、镜像和参考授权。错误指出配置项，禁止从本地文件自动补核准值。站点须对照包外可信发布记录核对来源。只读登记不参与执行选择，恢复项保留原锁和授权范围。加装与切换预览检查相同的包、入口、计划、镜像映射和参考授权。主机绑定缺项在离线预览中提示，激活时必须补齐。运行环境的镜像实测留给服务。老式 custom 站点未设置计划文件和引擎参数时保留原有参考浏览能力。运行时仍须核验封存计划与实际资源。
 
 显式计划布局缺少必需的参数文件或占用保留文件名时，拒绝启动，保留控制库和历史计划。改成另一份有效布局后可重启，旧计划与新布局不匹配时仍须在执行前拒绝。
 
@@ -641,7 +641,7 @@ IRENE-319 的生产核对表包含 56 个进程名，其中 6 个已有产物规
 
 ### S2h 官方测试草稿的清单成员核对
 
-Linux 安装包的 `--bulk-test` 草稿预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`，保留环境摘要和独立锁的核准占位符，镜像表留空。打包时在源码树生成 [任务候选](../../packs/bulk-rnaseq/site/test/TASKS.md)，随包校验。候选只供对照，禁止并入输入锁或授予任务资格。制备不执行上游配置，草稿仍禁止建号和启动。
+Linux 安装包的 `--bulk-test` 草稿预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`，保留环境摘要和站点授权占位符，镜像表留空。打包时在源码树生成 [任务候选](../../packs/bulk-rnaseq/site/test/TASKS.md)，随包校验。候选只供对照，禁止并入输入锁或授予任务资格。制备不执行上游配置，草稿仍禁止建号和启动。
 
 IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `--test-source 本地仓库`。省略时仅生成输入核对稿。指定时只从该可信离线 Git 仓库取随包测试声明固定的提交，在安装包和原仓库之外新建独立副本。沿用 S2e 编译核对整棵检出，声明 `upstream.git_root: upstream`，将 Entry 指向副本内的 `pack/upstream/main.nf`。用随包测试清单的摘要核对输入声明、入口、`nextflow.config` 和 `conf/test.config`，不解析配置。保留 `bulk-rnaseq-test` 身份、输入参数和合成产物规则，版本见下表。`test-checks.json` 记录提交、入口和两份配置的摘要、新候选锁摘要及待核事项，保持 `ready=false`。
 
@@ -656,7 +656,9 @@ IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `-
 | `--bulk-test` | `.test.1.input.1` | 输入核对，声明 `review_only: true` |
 | 再加 `--test-source` | `.test.1.source.2` | 源码核对，同样只读 |
 | 默认 `prepare-pack` | `.production.3` | 生产核对，同样只读 |
-| `prepare-pack --test-execution` | `.test.1.execution.1` | 保留 427 身份与规则，省略标记，独立核准 |
+| `prepare-pack --test-execution` | `.test.1.execution.1` | 保留 427 身份与规则，省略标记，按 Standard 首装授权 |
+
+**IRENE-461 · 首装授权。** 官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。`--local-admin` 在终端确认后由站点留存版本与锁摘要，已有独立核准原锁可改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
 
 [执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)在 S2f 下按完整进程名分别声明 12 个产物进程、40 个辅助进程和 16 个 `image_only`。后者包括 10 项资源相关标签、3 项空元数据、2 项同名矩阵和 1 项目录发布。遇到这些任务仍拒收。运行级标签不能证明矩阵成员，目录链接不能代替逐件来源。候选保持 `ready=false`，QC 未判定。站点首跑只准备 test 与 Docker 本次所需的核准件，首次预检无需历史任务或结果。
 
