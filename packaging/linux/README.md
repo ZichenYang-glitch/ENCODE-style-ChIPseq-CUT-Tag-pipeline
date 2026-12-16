@@ -2,6 +2,23 @@
 
 面向 Linux x86-64。解压进入包目录，先执行 `sha256sum --quiet -c SHA256SUMS && ./helixweave version --json`，确认版本前八位为 `@ID@`。用普通用户操作，保留旧安装和状态目录。尚未正式发布 v1.0。
 
+## 首次使用
+
+本包仅供本机合成试用。需要系统 Python 3。两个入口可以独立使用。
+
+- **只生成配置草稿**　执行 `./helixweave init ../my-site --json`。请选包外尚不存在的目录。已有目录不会被覆盖，写入中断后请保留原目录，排除故障后另选新目录。若要手选后端、输入目录和参考根，请在首次调用时按[站点指南](SITE.md#首次准备-bulk-站点)传入选项。
+- **试用工作台**　按[计数演示](#试用独立计数演示)的环境要求执行 `./start-demo`。演示使用自己的 `demo-state/`，无需先运行 `init`，也不会读取上面的草稿。
+
+看到 `ok=true` 只表示两份配置已写入。核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。此时 `ready=false`、`service_checked=false`。按 `missing` 和 `pending` 核对缺项。`next` 中的 `doctor` 命令需另行执行，只检查卷和进程隔离。
+
+## 导入提案与手工配对
+
+如果 **Prepare run** 后没收到创建回执，请留在原页。以下操作适用于此后没有手改草稿的情况。配对入口取决于流程和授权，计数演示不提供文件配对。
+
+- **导入被拒绝**　若 **Import proposal** 返回 422，关闭弹窗后仍能看到原稿未变的提示。在 **Review** 点 **Retry preparation** 可重试原创建请求，无需重新保存旧稿。
+- **写入结果不明**　若导入或 **Apply Confirmed Pairs** 后收不到明确回执，先点 **Check Runs first** 查已有记录，再回原页点 **Check draft revision**。草稿修订和版本都未变时，才可按原请求手动重试。若已找到目标运行，直接打开它。
+- **草稿已变**　遇到冲突时，先用 **Export local copy** 保留需要的编辑，再点 **Load server draft** 核对新稿。成功采纳后旧重试失效。页面不会自动重发创建请求或启动运行。刷新或离开后请先查 **Runs**。
+
 ## 历史任务与下载重试
 
 在新目录中[启动计数演示](#试用独立计数演示)。演示没有预置历史记录。以下操作取决于当前账号可查的任务和结果。
@@ -9,7 +26,7 @@
 - 在 **Run details → Tasks** 选 **Attempt**，点开任务后再保存网址。刷新、重开或从 **Results** 后退时，会回到该次尝试。若任务还没读到，点 **Load more evidence** 继续查找。只有查到对应记录才显示详情。切换尝试会清掉所选任务，查看历史不会改变 **Resume same Run** 的恢复目标。
 - 在 **Results** 打包失败后，留在原页，等重新联网并核对账号和文件。若还是同一账号、同一代结果，点 **Retry same ZIP** 重试原清单，点 **Download selected ZIP** 下载当前勾选。重连不会自动下载。原清单有缺件时不能重试整包，切换代会清空勾选和重试记录。
 
-回退时按 Ctrl+C 停止演示，回到旧版 `a81e57ec` 的原目录执行 `./start-demo`，用旧密码登录。两版各自保留 `demo-state/`。旧版可能丢失历史任务定位和重连前的下载选择。
+**分目录回退**　若演示正在运行，按 Ctrl+C 停止。回到旧版 `e9e84cc1` 原目录执行 `./start-demo`，用原密码登录。旧版保留历史任务和下载重试，未含本次首次配置、导入与配对修正。各版分别保留安装目录、配置草稿和 `demo-state/`，不要覆盖或共用。
 
 ## 接入自己的站点
 
@@ -17,7 +34,7 @@
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
 - 已有流程需要[换版](SITE.md#为已有流程换版)时，用 `pack switch-execution` 预览并另存草稿。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
-- 首次配置用 `./helixweave init ../my-site` 在新目录生成草稿。`./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。加 `--json` 可读取待填项。检测到程序不代表服务可用。本版 Bulk 生产核对副本和官方 `test` 输入草稿均为 `ready=false`，禁止用于建号或启动。
+- `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。本版 Bulk 生产核对副本和官方 `test` 输入草稿均为 `ready=false`，禁止用于建号或启动。
 - 已有独立核准的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项都要填写自己的 `PackLockSHA256`。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 
@@ -36,7 +53,7 @@
 
 ## 试用独立计数演示
 
-本次实测为 Ubuntu 24.04 WSL2、内核 6.6、ext4。需要可写的本地 ext4、XFS 或 Btrfs 文件系统、系统 Python 3、用户命名空间、Landlock 和 rootless runc 或 crun。WSL2 请在 Linux 家目录内解压，避开 Windows 挂载盘。使用普通用户，无需 Go、Node、Docker 或联网。
+此前演示实测环境为 Ubuntu 24.04 WSL2、内核 6.6、ext4。需要可写的本地 ext4、XFS 或 Btrfs 文件系统、系统 Python 3、用户命名空间、Landlock 和 rootless runc 或 crun。WSL2 请在 Linux 家目录内解压，避开 Windows 挂载盘。使用普通用户，无需 Go、Node、Docker 或联网。
 
 演示使用单独的 `demo-state/`。请勿跨版本复制或与自有站点共用该目录。
 

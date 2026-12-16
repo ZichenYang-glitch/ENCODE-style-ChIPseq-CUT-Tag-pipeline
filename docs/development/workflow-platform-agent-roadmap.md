@@ -1,12 +1,17 @@
 # HelixWeave Product Roadmap
 
-## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359 / 390）
+## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359 / 390 / 399）
 
 **先交可试用的本地整包，再集中验证真实入口。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
 
 **保留已签收的 Linux x86-64 下载。** IRENE-304 核收 `d1f8c903` 的首启、新建运行和驱动暂存。IRENE-306 核收 `49a03be5` 的随包任务、规范和质控文件联动。IRENE-308 核收 `5b4d7dbb`，其中 IRENE-307 的 `pack add-execution` 可为已有站点增加第二个流程。IRENE-206 继续验收 IRENE-246 交付的原包 `5b4d7dbb`。
 
-**IRENE-390 · 本机合成演示。** 在 IRENE-380 已独立复核的 `a81e57ec` 上组合以下已签收增量。新安装包单独交 HW-Review 复核。[随包说明](../../packaging/linux/README.md#历史任务与下载重试)包含用法和独立目录回退。真实 S2 仍为 0/4，Bulk 保持 `ready=false`。首次配置和导入提案的后续改动另行交付。
+**IRENE-399 · 首次配置和工作台共用一个 Linux x86-64 本地候选。** 在 `e9e84cc1` 上组合以下两项。旧下载保留，按[随包说明](../../packaging/linux/README.md#首次使用)分目录试用和回退。HW-Review 独立复核新包差异。真实 S2 仍为 0/4，IRENE-206 的原验收对象和 IRENE-207、208 的正式依赖不变。
+
+- [首次配置](../architecture/workflow-library-and-configuration-spec.md#3-管理员准备成员复用)（IRENE-386，`b40d94a0`）。`helixweave init` 在新目录写入两份配置，保留显式选择，列出缺项和单独的检查命令。草稿保持 `ready=false`，计数演示继续独立使用 `demo-state/`。
+- [导入提案与手工配对](../../packaging/linux/README.md#导入提案与手工配对)（IRENE-375，`9c8c392f`，已含 IRENE-393）。创建回执丢失且无手改时，导入明确被拒仍可手动重试原请求。写入结果不明时先查运行，再核对草稿修订和版本。不会自动重写旧稿、重新创建或启动运行。
+
+**IRENE-390 · 本机合成演示。** IRENE-396 已独立复核 `e9e84cc1`。该版在 `a81e57ec` 上加入以下增量，保留[历史任务与下载重试](../../packaging/linux/README.md#历史任务与下载重试)。
 
 - **历史任务**（IRENE-355，`c2e85508`）。刷新、重开或从 Results 后退后，按网址中的运行、尝试和任务键核对当前可读的记录。任务在后页时手动续读。切换尝试清掉旧选择，恢复目标仍由服务端指定。
 - **下载重试**（IRENE-348，`026967ac`）。重连时等账号、交接和清单核对完毕。同账号同代可按原清单重试，也可下载当前勾选。换代或换号不沿用旧操作，缺件时不把原清单缩成剩余文件。
