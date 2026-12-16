@@ -122,7 +122,9 @@ hooks: {}
 
 部署用单个 `Reference` 或逐行选择的 `References` 数组，二者互斥。版本 ID 在登记集合内唯一。复合登记增加 `slots` 对象，以槽名为键，值为 `{kind,relative_path}`。成员按槽名和相对路径升序排列，目录精确覆盖所有普通文件，前缀取同一前缀下 1–4、rev.1–2 六件同族 bt2 或 bt2l。旧登记无 `slots` 时每槽只允许一个文件。快照按样本首次使用顺序收录所选版本和完整成员，行内 ID 仍保留。实验和对照不得错绑参考。
 
-**参考元数据与布尔参数（S2c）。** `reference.bind_flags` 以元数据字段名为键。每项指明原生格式为 `file-path` 的已绑定文件槽 `slot`、原生布尔参数 `param` 和两个不同的字符串 `true_value`、`false_value`。编译时两个结果都必须符合原生约束。声明的字段来自操作者登记的该槽唯一文件成员的 `metadata` 对象，按原拼写精确匹配。缺少、未知、多余、位置错误或相互矛盾的声明均拒绝。目录和前缀不能提供该值。字段名与路径槽名分开，最多 32 项。操作者的部署清单与夹具共用严格 JSON 解码，拒绝未知结构字段和同一字段的重复赋值，保留原有纳秒时长格式。参考闭包仍对整个有序成员数组做 JCS 和 SHA-256，包含这些元数据。变更应登记新修订。未使用时省略 `metadata`，既有成员清单和锁的字节保持不变。
+**文件槽的附属成员（S2h）。** 显式声明 `slots` 时，每个 `file` 槽须有且仅有一个与槽路径相同的主文件。管理员可在有序的 `members` 中为同槽逐件登记 `companion: true` 的普通文件。只有主文件提供原生参数路径、接受槽的格式检查并可携带 `metadata`。附属文件同样核对路径、大小、SHA-256 和文件身份，随所选修订进入参考闭包和确认快照。驱动建立只读启动视图时将其作为选中输入交付。缺少主文件、出现多个主文件或附属文件带有元数据时拒绝登记。无 `slots` 的旧登记、目录槽和前缀槽不接受附属文件。省略该标记时原有成员的编码和摘要不变。
+
+**参考元数据与布尔参数（S2c）。** `reference.bind_flags` 以元数据字段名为键。每项指明原生格式为 `file-path` 的已绑定文件槽 `slot`、原生布尔参数 `param` 和两个不同的字符串 `true_value`、`false_value`。编译时两个结果都必须符合原生约束。声明的字段来自操作者登记的该槽唯一主文件的 `metadata` 对象，按原拼写精确匹配。缺少、未知、多余、位置错误或相互矛盾的声明均拒绝。目录和前缀不能提供该值。字段名与路径槽名分开，最多 32 项。操作者的部署清单与夹具共用严格 JSON 解码，拒绝未知结构字段和同一字段的重复赋值，保留原有纳秒时长格式。参考闭包仍对整个有序成员数组做 JCS 和 SHA-256，包含这些元数据。变更应登记新修订。未使用时省略 `metadata`，既有成员清单和锁的字节保持不变。
 
 声明布尔参数时每次确认只可选择一个参考版本。草稿、输入参数、样本列和引擎选项都无权填写该字段或结果。确认从当前准入清单取值，将来源成员和 `derived_params` 中的实际布尔值一并存入私有快照的参考项。重放从登记版本重新派生，与整份快照参考项及确认摘要比对，再核对参数文件。换用另一版本须重新确认。旧快照不可自动补值或借用新版本的证据。Bulk 只接受 `gtf` 成员 `annotation_style` 的 `gencode` 和 `ensembl`，依次产生 `gencode=true` 和 `gencode=false`，没有缺省值。用相同文件、不同注释类型验证两种结果和旧记录隔离。
 
@@ -147,7 +149,7 @@ glob 只允许字面段、段内 `*` 和 `{sample}`、`{experiment}`。占位符
 1. **样本与读端。** 每个 read binding 全局唯一占用，检测同一路径、同一实际文件的别名及 R1/R2 互用。重复 sample_id 只允许为同一生物样本合并技术 lane；(library_id,lane_id) 在所属样本唯一，assay、实验、生物重复、角色/对照、layout、strandedness 与参考一致。PE 两端成对，SE 保留空 R2，UMI 丢端后另记有效 layout。冲突定位到两行。两 lane 同 owner 合法，两行复用同一 FASTQ 拒绝。
 2. **矩阵成员。** 对每个预期矩阵及路线单独取输入样本集合 S。先读真实 TSV 表头，严格核注释列、顺序、重复列和列宽，用锁定映射一对一解析样本列。其成员即 `published`。对 S 的剩余样本，只有该阶段的同定义观测与阈值能证明排除时，才记 `excluded_trim` 或 `excluded_mapping`；剪切先于比对。缺来源、阶段冲突或无法解释者记 `unknown`。四组互斥且并为 S，`unknown > 0`、表头出现外来成员或证据矛盾均阻断发布。剪切告警表以 `<=` 收录，实际淘汰用 `<`。比对告警表与该阶段的过滤均用 `<`；等于阈值者不得列入 fail_mapped_samples。两条路线中，有真实矩阵列的等号样本均为 published，低比对告警也可能保留 STAR/Salmon 列。全员剪切淘汰可合法无矩阵，必须逐人有证且发布空成员声明；有应存活样本却缺整张矩阵须拒绝。矩阵间成员可不同。[阈值证据](../../src/encode_pipeline/adapters/bulk_rnaseq/status_evidence.py)
 3. **MultiQC 身份与缺测。** 锁定 MultiQC 1.33、nf-core 配置和 159 个 literal 的顺序，依次运行 nf-core extra_fn_clean_exts（相应截断/移除动作）、默认 fn_clean_exts、fn_clean_trim、全局精确名替换。对 canonical、PE 的 `_1/_2`、UMI 后读端、FASTQ simpleName 建全 Run 的 (sample_id,mate) owner 表；规范名被改写、替换失效或撞 owner 均拒绝。分组表 `S Read 1/2` 单独按读端核验。只读有界、已登记列的 TSV/MultiQC 表，缺键/缺工具为 missing 或 not_applicable，实测 0 才写零。原始 MultiQC HTML、JSON、日志及来源路径默认私有；公共交接只含经白名单投影、可复核的证据。Tier 1 放弃 FastQC ZIP/STAR 日志的二次重算；无法得到同定义过滤证据时保留未知并按第 2 项阻断。[身份顺序与基线](bulk-rnaseq-adapter-decision.md) · [结果词典](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)
-4. **参考注册表。** 操作者在只读 reference_root 登记 `name,version,assembly,contract,closure_sha256` 和有序成员 `{slot,relative_path,size_bytes,sha256,metadata?}`。closure 为该成员清单 canonical JSON 的 SHA-256。绑定只能选择登记版本；核按卷根打开并核同文件身份、成员值、索引家族与所选路线。FASTA 内容摘要、索引闭包和 assembly 各有其含义。替换同名同长度成员、混用版本、缺少消费者实际打开的 sidecar 均拒绝。重试绑定同一参考闭包。槽为文件时核单件，目录按有序递归成员清单，前缀按同族完整文件集核对。注册和 `doctor` 执行第 7 节的参考字节与派生关系核验，运行时复核 `closure_sha256` 和实际打开的文件身份。样本的 `reference_id` 在同一样本所有 lane 上一致。
+4. **参考注册表。** 操作者在只读 `reference_root` 登记 `name,version,assembly,contract,closure_sha256` 和有序成员 `{slot,relative_path,size_bytes,sha256,metadata?,companion?}`。`closure_sha256` 是整个有序成员清单按 JCS 编码后的 SHA-256。绑定只能选择登记版本。系统从卷根打开成员，核对文件身份、成员值、索引家族与所选路线。FASTA 内容摘要、索引闭包和 assembly 各有其含义。替换同名同长度成员、混用版本、缺少消费者实际打开的 sidecar 均拒绝。重试绑定同一参考闭包。每个文件槽核对唯一主文件。显式声明 `slots` 时，还须核对该槽中标记为 `companion: true` 的每个附属文件。只有主文件提供槽值和元数据。目录按有序递归成员清单核对，前缀按同族完整文件集核对。注册和 `doctor` 执行第 7 节的参考字节与派生关系核验，运行时复核 `closure_sha256` 和实际打开的文件身份。样本的 `reference_id` 在同一样本所有 lane 上一致。
 5. **产物与度量。** 每个 role 的词典锁定 scope、entity_level、unit、scaling、基数与源格式，按真实文件核类型、列、数值域及来源链。Salmon NumReads 是估计 counts（PE 按 fragments），gene TPM、scaledTPM/lengthScaledTPM、raw counts、长度表各有独立语义；featureCounts 的 biotype QC 不能充当 gene integer count 矩阵。STAR 百分数须核分母，转换为 Decimal fraction；有符号 RSC 和 ratio 保留各自值域。协议未知时保留 null，禁止从 SE/PE 推出 full_length 或 three_prime。
 6. **外部 Intake 插件契约（非 Go 核心通用不变量）。** `omics-intake` 的历史 0.2/0.3 格式、摘要和字段分派全部由仓外修订后的 Intake 插件识别并转换为标准 `IntakeDraftV1`；Go 核只验证统一草稿的封闭结构、opaque `file_ref`、样本身份和人工确认 revision，不内置历史版本哈希或条件分支。插件对未知输入版本 fail-closed，保留 `role: null` 证据缺口，禁止默补 treatment；需要角色的路线由用户补证后再确认。插件可交付只含来源 ID 的未绑定草稿。已选择的本地文件必须通过本站签发的 opaque `file_ref` 对账，必需读端完成受控绑定后方可确认。导出 ready、严格校验 runnable、本地文件准入仍是三项独立事实。这与 `rnaseq-downstream` 在仓外反向适配标准 Bundle 的解绑方式一致。[现有导入契约](omics-intake-bundle-consumption.md)
 
@@ -546,6 +548,8 @@ Nextflow 的 `upstream.git_root` 显式选择提交校验。例如在包内 `sou
 
 私有 `SiteProfile` 可为这类检出显式设置 `IncludeNextflowConfig: true`。仅限已核验 Git 来源的 Nextflow，入口同目录须有普通文件 `nextflow.config`。驱动仍只传一份 `-C`，先用 `includeConfig "${projectDir}/nextflow.config"` 引入该文件，再写入站点执行、追踪、容器和发布规则。站点须按受信代码审核配置及其递归引用，确认只依赖准入的离线资源，各进程仍服从站点约束。开关参与站点摘要，关闭或省略时沿用原摘要与配置字节。切换时使用新站点配置，旧 Run 恢复保留原配置。
 
+要选择上游已核准的单个具名配置，站点管理员在同一文件设置 `"IncludeNextflowConfig": true, "NextflowProfile": "example"`，将 `example` 换成上游声明的名称。只接受单个 ID。默认配置省略 `NextflowProfile`，不显式填写 Nextflow 缺省的 `standard`。具名时，预检用 `config`，启动与恢复用 `run`，均传同一 `-profile` 和一个独占的 `-C 上游文件,站点文件`，让站点规则在上游配置合并后生效。名称无效、配置解析失败或站点本地执行器未生效均不通过预检。用同一标记的不同值核对原生解析和实际启动，核对所选后端、镜像和隔离选项。名称参与私有站点摘要，切换后须重新预检，不能复用原会话。表单与 Agent 无此选项，原有 `Profile` 仍为环境摘要。
+
 本地合成验收只接纳独立的普通目录和文件，包括可执行位。支持 SHA-1 和 SHA-256 提交，HEAD 可直接固定或引用本地分支的松散引用。须保留该提交的松散对象。通过受控根只读访问，重建整个源码树，排除顶层 `.git`。不执行 Git，不读取配置、索引、替代对象或外部对象库。未跟踪文件、空目录、链接、子模块、缺失证明及超限都拒绝。上限为 32 层、4096 项、单件 32 MiB、源码合计 64 MiB、提交对象 1 MiB。站点在整个运行期仍须保持准入卷只读且不可替换。
 
 启动、预检、预约、实际执行前及排空均复核代码。重建计划只比对已经绑定的来源身份，预约前由 CheckLaunch 核对现有目录，在 work.lock 下物化前由 Materialize 核对，不在同一操作中为重建计划再通读一次。任务计划、缓存封套、排空回执、任务记录及恢复父链同时绑定提交与入口摘要。词典 1.7 要求 `source` 同时给出 `commit` 和 `entry_sha256`，使用执行锁 5。无 validation 时沿用 1.4 任务规则，有 validation 时沿用 1.5 表证据，含 reference_required 时一并执行 1.6 交接检查。离线从词典重建冻结计划，与执行身份、任务、复用和逐件回执对账。离线一致性依赖外部保管的 manifest 摘要，不能独立认证原始 Git 仓库。
@@ -596,11 +600,15 @@ IRENE-319 的生产核对表包含 56 个进程名，其中 6 个已有产物规
 
 ### S2h 官方测试草稿的清单成员核对
 
-IRENE-331 的 [check-members](../../packs/bulk-rnaseq/site/test/TEST.md) 用独立证据核对表内成员和可选的外部视图。匹配退出 0，拒绝退出 1，缺视图退出 3。管理员负责证据来源。本次核对不向执行驱动交付额外成员，也不证明真实运行环境的可见性。
+IRENE-331 的 [check-members](../../packs/bulk-rnaseq/site/test/TEST.md) 在默认只读模式下用独立证据核对表内成员和可选的外部视图。匹配退出 0，拒绝退出 1，缺视图退出 3。管理员负责证据来源。此模式不向执行驱动交付额外成员，也不证明真实运行环境的可见性。
 
 IRENE-320 的输入草稿有八个参考槽。`bbsplit_fasta_list` 的文件摘要只能证明清单字节。管理员在包外核对这份草稿时，还要能识别清单中缺少独立绑定的目标。按随包上游 schema 的两列格式，逐行核对名称、目标和获准成员，区分清单本身、目标文件以及隔离后的可见性。只核对明确选中的本地参考。禁止根据不可信文本打开未获准的宿主路径、联网取件或扩大挂载。
 
 仅以合成文件验收。两行各能对应独立记录和选中视图时，报告成员匹配。清单不变但目标缺失、等长替换、重复或歧义名称、跨根引用、未绑定目标均须指出问题并停止。报告只给出槽位、行号和原因，避免公开本机路径。现有八槽输入准入、成员匹配和真实执行预检分开报告。没有可核对的视图就明确记录未验。清单核对不授予执行许可，不更改站点、生产配置或原锁。
+
+**制备新修订（IRENE-365）。** 在原八槽文件草稿上，`check-members --prepare-revision <新版本>` 要求清单逐行匹配独立登记，目标集合与 `--selected` 完全一致。Pack 保留行序，把第二列改写为相对驱动启动目录的路径，在草稿内新建目录写入新表和 `reference.json`。新修订以新表为主文件，所选目标为同槽附属文件。通用层只按登记读取参考文件，不解析清单内容。该模式与 `--view-root` 互斥，已有目录不覆盖。退出 0 仅表示制备成功，视图和预检仍为未验，`ready=false`。
+
+验收时在独立参考副本使用新修订。原绝对路径不可见或指向同名异文时，首启和同会话恢复都应从参数文件定位新表，在 `cache/launch` 读到两件只读副本，同目录未选的第三件不可见。漏选应阻止制备。新表或附属文件缺失、内容改变时，旧绑定须失效。上游在其他工作目录的解析及真实容器可见性另验。
 
 ### 部署资格
 

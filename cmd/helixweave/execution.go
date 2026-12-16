@@ -174,6 +174,9 @@ func (p executionSettings) checkEntry(src *safefs.Root, ast *pack.AST, site runn
 			return errors.New("engine source differs from installed Pack")
 		}
 	}
+	if site.NextflowProfile != "" && (!site.IncludeNextflowConfig || site.Engine != "nextflow") {
+		return errors.New("NextflowProfile requires IncludeNextflowConfig on a Nextflow site")
+	}
 	if site.IncludeNextflowConfig {
 		if source.Commit == "" {
 			return errors.New("IncludeNextflowConfig requires a Nextflow Pack with upstream.git_root")

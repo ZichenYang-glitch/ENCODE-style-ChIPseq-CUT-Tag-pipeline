@@ -115,7 +115,7 @@ func (x *Executor) Preflight(ctx context.Context, p Principal, id string, rev in
 			if err != nil || len(raw) > 16<<20 {
 				return ErrConflict
 			}
-			if source := x.Workflow.GitSource(); source.Commit != "" && source.Check(x.Local.Site.Entry) != nil {
+			if x.Local.CheckNextflowConfig(ctx) != nil {
 				return ErrConflict
 			}
 			plan.TraceSHA = pack.Digest(raw)

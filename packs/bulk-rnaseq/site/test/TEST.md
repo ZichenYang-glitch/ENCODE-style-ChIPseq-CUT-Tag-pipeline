@@ -49,7 +49,23 @@ cat ../test-site/test-checks.json
   --selected chosen/one.fa --selected chosen/two.fa --view-root "$view"
 ```
 
-退出 `0` 表示清单、选中件和外部视图匹配。`1` 表示核对失败，按槽位、行号和原因定位，行号 `0` 表示整表或草稿问题。省略视图且其余项通过时退出 `3`，可见性未验。八槽准入和执行预检另计。当前 `Reference` 无法把额外目标交给驱动，命令不增加绑定、复制文件或挂载，也不证明真实运行环境可见。
+退出 `0` 表示清单、选中件和外部视图匹配。`1` 表示核对失败，按槽位、行号和原因定位，行号 `0` 表示整表或草稿问题。省略视图且其余项通过时退出 `3`，可见性未验。八槽准入和执行预检另计。此模式只读，不增加绑定。
+
+## 把选中件绑定到独立的测试修订
+
+原表的绝对路径会指回制备机。Nextflow 驱动从本次 Run 的 `cache/launch` 启动，只向那里复制已选文件。用同一份八槽草稿和独立证据制备新修订，省略 `--view-root`。
+
+```sh
+./packs/bulk-rnaseq/site/test/check-members ../test-site \
+  --reference-root "$root" --evidence ../evidence.json \
+  --selected chosen/one.fa --selected chosen/two.fa --prepare-revision test2
+```
+
+退出 `0` 只表示在草稿内新建了私有目录 `members-test2/`。保留原草稿和参考。在**独立的参考副本**根下放入该目录生成的 `members-test2.csv`，保留其余七槽与选中件的相对位置。在测试配置副本中把 `Volumes.reference_root` 指向这个副本，用生成的 `reference.json` 作为 `Reference`，将 `ReferenceRevisions` 设为 `["test2"]`，样本的 `reference_id` 设为 `test2`。保留审批占位符。不要把文件放进工作缓存。
+
+- 原表每行的短名、根内路径、独立登记和显式选择必须一致。Pack 保留行序，将第二列写成相对启动目录的路径，例如 `blue,chosen/one.fa`。驱动通过参数文件中的 `bbsplit_fasta_list` 读取新表。不要把含宿主绝对路径的原表作为启动输入。
+- 新修订显式列出 `slots`。每个 `file` 槽仍只有一个主文件。另在有序 `members` 中为每个选中目标登记同槽的 `companion: true` 普通文件。附属文件不能提供槽值、元数据或目录权限。闭包摘要覆盖按槽名和相对路径排序的新表及目标记录和其余七槽，原表仅用于制备。缺件或等长替换会使旧绑定失效，变更需重新制备。
+- 此处只约定驱动启动目录的相对路径。真实上游在不同工作目录解析清单、容器内可见性和站点预检仍需独立验证。制备不改参考根、原锁或站点配置，不授予执行资格。
 
 ## 仍需解决的执行条件
 

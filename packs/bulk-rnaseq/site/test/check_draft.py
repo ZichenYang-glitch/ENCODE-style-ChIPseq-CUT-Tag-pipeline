@@ -70,6 +70,22 @@ def check_members(run, cli, draft, site, root, reference, case, verify):
     print("PASS  mistyped view option rejects without echoing a private path")
     probe(1, 1, "获准根", choices=[])
     ref = bind(rows)
+    prepare = ["--prepare-revision", "test2"]
+    dest = draft / "members-test2"
+    probe(1, 0, "新的参考修订", [*selected, "--prepare-revision", "test1"], None)
+    probe(1, 2, "未选中", [*selected[:2], *prepare], None)
+    assert not dest.exists()
+    candidate = probe(0, 0, "已制备", [*selected, *prepare], None)
+    assert candidate["view"] == "unchecked" and candidate["prepared"]
+    assert (dest / "members-test2.csv").read_bytes() == b"blue,chosen/one.fa\ngreen,chosen/two.fa\n"
+    prepared = read(dest / "reference.json")
+    assert prepared["version"] == "test2" and prepared["closure_sha256"] != ref["closure_sha256"]
+    assert [m for m in prepared["members"] if m.get("companion")] == [
+        dict(m, slot="bbsplit_fasta_list", companion=True) for m in records.values()]
+    assert not (root / "members-test2.csv").exists()
+    probe(1, 0, "已存在", [*selected, *prepare], None)
+    assert read(dest / "reference.json") == prepared
+    print("PASS  explicit revision, exact selection, portable CSV and no overwrite or approval")
     for source in (table, first, second):
         copy = mirror / source.relative_to(root)
         copy.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +99,8 @@ def check_members(run, cli, draft, site, root, reference, case, verify):
     second.unlink()
     # Even now, the actual eight-slot input admission still passes.
     assert [r["status"] for r in verify([dict(case, reference=ref)], 0)] == ["pass", "pass"]
+    probe(1, 2, "缺失", [*selected, "--prepare-revision", "test3"], None)
+    assert not (draft / "members-test3").exists()
     assert probe(1, 2, "缺失")["list"] == "matched"
     second.write_bytes(b"BBX")
     probe(1, 2, "摘要")

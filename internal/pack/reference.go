@@ -15,11 +15,12 @@ import (
 )
 
 type ReferenceMember struct {
-	Slot     string            `json:"slot"`
-	Path     string            `json:"relative_path"`
-	Size     int64             `json:"size_bytes"`
-	SHA      string            `json:"sha256"`
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Slot      string            `json:"slot"`
+	Path      string            `json:"relative_path"`
+	Size      int64             `json:"size_bytes"`
+	SHA       string            `json:"sha256"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
+	Companion bool              `json:"companion,omitempty"`
 }
 
 const maxReferenceBytes = 1<<53 - 1 // Largest safe integer in the canonical JSON manifest.
@@ -246,6 +247,14 @@ func (a *AST) bindMembers(root *safefs.Root, ref *Reference, specs map[string]Re
 		if !ReferencePath(m.Path) || contract.Bind[m.Slot] == "" || m.Size < 0 || m.Size > maxReferenceBytes {
 			return nil, nil, errClosure
 		}
+		// A companion travels with this revision but never supplies the
+		// slot's path, metadata or native format. Verify its bytes below.
+		if m.Companion {
+			if ref.Slots == nil || specs[m.Slot].Kind != "file" || m.Metadata != nil {
+				return nil, nil, errClosure
+			}
+			continue
+		}
 		for field, value := range m.Metadata {
 			flag, ok := contract.Flags[field]
 			if !ok || flag.Slot != m.Slot || specs[m.Slot].Kind != "file" {
@@ -277,7 +286,7 @@ func (a *AST) bindMembers(root *safefs.Root, ref *Reference, specs map[string]Re
 		if registered != nil {
 			prior = registered[i]
 		}
-		plain := a.formats[m.Slot].mime == "text/plain"
+		plain := !m.Companion && a.formats[m.Slot].mime == "text/plain"
 		id, stamp, e := verifyFile(AdmittedFile{Root: root, Path: m.Path, Size: m.Size, SHA256: m.SHA}, Checksum{Status: "unavailable"}, plain && !prior.plain, prior.value)
 		if e != nil {
 			return nil, nil, e

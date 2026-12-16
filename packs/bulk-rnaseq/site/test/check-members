@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Read-only comparison of a Bulk test draft with independent local evidence."""
+"""Compare a Bulk test draft with independent evidence or prepare a new revision."""
 import argparse
 from contextlib import ExitStack, contextmanager
 import csv
@@ -147,16 +147,54 @@ def rows(data, root, targets, selected, reserved, report):
         require(name in selected, "目标未选中")
         require(name not in paths and name not in reserved, "目标重复或借用了参考槽位")
         paths.add(name)
-        yield number, member
+        yield short, member
     require(paths, "清单为空")
     report["line"] = 0
     require(paths == selected, "选中集合与清单不符")
 
 
+def prepare_revision(draft, version, ref, records):
+    # Only extend the original eight single-file slots from pack reference.
+    # Their fixed ASCII keys, strings and safe integer sizes use this JCS encoding.
+    def closure(members):
+        raw = json.dumps(members, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(raw.encode()).hexdigest()
+
+    require(re.fullmatch("[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", version)
+            and version != ref["version"], "请指定新的参考修订")
+    members = ref["members"]
+    slots = {m["slot"]: dict(kind="file", relative_path=m["relative_path"]) for m in members}
+    require("slots" not in ref and len(slots) == len(members)
+            and closure(members) == ref["closure_sha256"], "须使用原始八槽文件声明及其闭包摘要")
+
+    # Bind the exact table the engine will read. No source root in its bytes.
+    table = io.StringIO()
+    writer = csv.writer(table, lineterminator="\n")
+    for short, target in records:
+        writer.writerow([short, target["relative_path"]])
+    data = table.getvalue().encode()
+    name = f"members-{version}.csv"
+    slots[SLOT]["relative_path"] = name
+    selected = [m for m in members if m["slot"] != SLOT]
+    selected.extend(dict(m, slot=SLOT, companion=True) for _, m in records)
+    require(all(m["relative_path"].split("/")[0] != name for m in selected), "新清单与成员路径冲突")
+    selected.append(dict(slot=SLOT, relative_path=name, size_bytes=len(data),
+                         sha256=hashlib.sha256(data).hexdigest()))
+    selected.sort(key=lambda m: (m["slot"], m["relative_path"]))
+    candidate = dict(ref, version=version, slots=slots, members=selected, closure_sha256=closure(selected))
+    dest = draft / f"members-{version}"
+    dest.mkdir(mode=0o700)
+    with (dest / name).open("xb") as output:
+        output.write(data)
+    with (dest / "reference.json").open("x", encoding="utf-8") as output:
+        json.dump(candidate, output, indent=2, ensure_ascii=False)
+
+
 def check(args, report):
     root = args.reference_root
     evidence = json.loads(args.evidence.read_bytes(), object_pairs_hook=unique)
-    listing, reserved = binding(args.draft.resolve(strict=True), root, evidence)
+    draft = args.draft.resolve(strict=True)
+    listing, reserved = binding(draft, root, evidence)
     report["list"] = "failed"
     seen = set()
     with directory(root) as source:
@@ -165,10 +203,15 @@ def check(args, report):
         selected = set(args.selected)
         require(len(selected) == len(args.selected), "重复选择目标")
         records = list(rows(data, root, evidence.get("targets", {}), selected, reserved, report))
-        for number, member in records:
+        for number, (_, member) in enumerate(records, 1):
             report["line"] = number
             measure(source, member, seen)
     report.update(line=0, targets="matched")
+    if args.prepare_revision is not None:
+        require(draft != root and root not in draft.parents, "请在参考根外准备草稿")
+        prepare_revision(draft, args.prepare_revision, evidence["reference"], records)
+        report.update(prepared=True, reason="已制备独立参考修订，驱动视图与执行预检未验")
+        return 0
     if args.view_root is None:
         report["reason"] = "未提供选中视图，隔离后可见性未验"
         return 3
@@ -179,7 +222,7 @@ def check(args, report):
     require(view.anchor == "/" and ".." not in view.parts and view != root
             and root not in view.parents and view not in root.parents, "视图须独立于参考根")
     with directory(view) as mirror:
-        for number, member in [(0, listing), *records]:
+        for number, (_, member) in enumerate([("", listing), *records]):
             report["line"] = number
             measure(mirror, member, seen, prefix=root.parts[1:])
     report.update(line=0, view="matched", reason="清单、选中目标和外部视图匹配，真实运行环境可见性未验")
@@ -194,13 +237,15 @@ class CheckParser(argparse.ArgumentParser):
 
 
 def main():
-    parser = CheckParser(description="只读核对 Bulk test 草稿的清单成员，不授权执行。",
+    parser = CheckParser(description="核对 Bulk test 草稿的清单成员或制备新修订，不授权执行。",
                          allow_abbrev=False)
     parser.add_argument("draft", type=Path, help="含 site.json 的输入草稿目录")
     parser.add_argument("--reference-root", type=Path, required=True, help="获准参考根的绝对路径")
     parser.add_argument("--evidence", type=Path, required=True, help="独立留存的 JSON，格式见 TEST.md")
     parser.add_argument("--selected", action="append", default=[], help="本次选中的根内相对路径，可重复指定")
-    parser.add_argument("--view-root", type=Path, help="独立的离线视图根目录")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--view-root", type=Path, help="独立的离线视图根目录")
+    mode.add_argument("--prepare-revision", help="将新清单和参考声明写入草稿内的新目录 members-修订号")
     args = parser.parse_args()
     report = dict(slot=SLOT, line=0, list="unchecked", targets="unchecked", view="unchecked",
                   input_admission="unchecked", preflight="unchecked", ready=False)
@@ -209,6 +254,8 @@ def main():
         code = check(args, report)
     except Mismatch as error:
         report["reason"] = str(error)
+    except FileExistsError:
+        report["reason"] = "目标已存在，请使用新的修订号"
     except (OSError, RuntimeError):
         report["reason"] = "文件缺失、不可读或路径不安全"
     except (csv.Error, UnicodeDecodeError):

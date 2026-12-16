@@ -87,6 +87,7 @@ type Site struct {
 	TaskImages                                                  map[string]TaskImage `json:",omitempty"`
 	ApptainerPath                                               string               `json:",omitempty"`
 	IncludeNextflowConfig                                       bool                 `json:",omitzero"`
+	NextflowProfile                                             NextflowProfile      `json:",omitempty"`
 	Endpoint, Profile, Runtime, Program, Entry, Image, ImageSHA string
 	Engine, Version                                             string
 	Config                                                      proctree.Config

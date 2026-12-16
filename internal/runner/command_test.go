@@ -43,7 +43,7 @@ func TestNextflowConfigOptIn(t *testing.T) {
 	legacy := d.Site.nextflowConfig()
 	raw, err := json.Marshal(d.Site)
 	traceOK(t, err)
-	if bytes.Contains(raw, []byte("IncludeNextflowConfig")) || bytes.Contains(legacy, []byte("includeConfig")) {
+	if bytes.Contains(raw, []byte("IncludeNextflowConfig")) || bytes.Contains(raw, []byte("NextflowProfile")) || bytes.Contains(legacy, []byte("includeConfig")) {
 		t.Fatal("changed legacy site identity or config")
 	}
 	d.Site.IncludeNextflowConfig = true
@@ -57,6 +57,42 @@ func TestNextflowConfigOptIn(t *testing.T) {
 	d.Site.IncludeNextflowConfig = false
 	_, err = d.taskPlan(i.Run, "")
 	traceOK(t, err)
+}
+
+func TestNextflowProfileResume(t *testing.T) {
+	d, i, root := setup(t, "nextflow", "apptainer")
+	d.Site.IncludeNextflowConfig, d.Site.NextflowProfile = true, "example"
+	inputs := traceInputs(t, d)
+	traceOK(t, d.Materialize(i, inputs))
+	cold, _, err := d.command(i)
+	traceOK(t, err)
+	traceOK(t, d.stagePlan(i))
+	traceOK(t, d.checkpoint(i, traceFixture(t, d, i, root, 1, "COMPLETED", nil)))
+	for _, other := range []NextflowProfile{"", "alternate"} {
+		d.Site.NextflowProfile = other
+		if d.CheckResume(i, session) == nil {
+			t.Fatal("reused a different configuration", other)
+		}
+	}
+	d.Site.NextflowProfile = "example"
+	traceOK(t, d.CheckResume(i, session))
+	i.Parent, i.Session, i.Attempt = i.Attempt, session, "a2"
+	i.Number++
+	i.Epoch++
+	traceOK(t, d.Materialize(i, inputs))
+	resume, _, err := d.command(i)
+	traceOK(t, err)
+	for _, argv := range [][]string{cold, resume} {
+		cfg := filepath.Join(filepath.Dir(d.Site.Entry), "nextflow.config") + "," + root + "/runs/run/cache/config/nextflow.config"
+		n, p := slices.Index(argv, d.Site.Program), slices.Index(argv, "-profile")
+		if n < 0 || n+2 >= len(argv) || argv[n+1] != "-C" || argv[n+2] != cfg || !slices.Contains(argv, "-offline") ||
+			p < 0 || p+1 >= len(argv) || argv[p+1] != "example" || slices.Contains(argv[p+2:], "-profile") {
+			t.Fatal(argv)
+		}
+	}
+	if !slices.Equal(resume[len(resume)-2:], []string{"-resume", session}) {
+		t.Fatal(resume)
+	}
 }
 
 func TestResumeArgumentsAndCacheIdentity(t *testing.T) {
@@ -372,5 +408,83 @@ func TestDockerRecoveryRetriesScopedStop(t *testing.T) {
 	write("docker-id", bound)
 	if r, err := d.reconcileDocker(ctx, h, unknown); err != nil || !r.Drained || !r.InventoryComplete {
 		t.Fatalf("cancel on bound container: %+v, %v", r, err)
+	}
+}
+
+// The fixture deliberately conflicts with the site. Text order inside
+// a single config file does not establish effective Nextflow precedence.
+func TestNextflowProfileResolution(t *testing.T) {
+	program := os.Getenv("HELIXWEAVE_TEST_NEXTFLOW")
+	if program == "" {
+		t.Skip("set HELIXWEAVE_TEST_NEXTFLOW to a local offline launcher for native resolution")
+	}
+	project, cache := t.TempDir(), t.TempDir()
+	for _, sub := range cacheDirs {
+		traceOK(t, os.MkdirAll(filepath.Join(cache, sub), 0700))
+	}
+	launch := filepath.Join(cache, "launch")
+	entry := filepath.Join(project, "main.nf")
+	traceOK(t, os.WriteFile(entry, []byte("workflow {}"), 0600))
+	traceOK(t, os.WriteFile(filepath.Join(project, "nextflow.config"), []byte(`
+params.marker = 'default'
+profiles {
+  example {
+    params.marker = 'selected'
+    docker.enabled = true
+    apptainer.enabled = true
+    docker.runOptions = 'upstream'
+    apptainer.runOptions = 'upstream'
+    trace.raw = false
+    process {
+      executor = 'queue'
+      cache = false
+      withName: 'COUNT' { container = 'upstream' }
+    }
+  }
+}
+`), 0600))
+	resolve := func(argv ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+		cmd.Dir = launch
+		cmd.Env = append(engineEnv(cache), "HW_SCOPE=fixture")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("config: %v: %s", err, out)
+		}
+		return string(out)
+	}
+	check := func(out string, values ...string) {
+		t.Helper()
+		for _, value := range values {
+			if !strings.Contains(out, value) {
+				t.Fatalf("missing %q in %s", value, out)
+			}
+		}
+	}
+	for _, profile := range []NextflowProfile{"", "example"} {
+		marker := "params.marker = 'default'"
+		args := []string{program, "config", entry, "-o", "flat"}
+		if profile != "" {
+			args = append(args, "-profile", string(profile))
+			marker = "params.marker = 'selected'"
+		}
+		check(resolve(args...), marker)
+		for _, backend := range []string{"docker", "apptainer"} {
+			s := Site{Entry: entry, Program: program, Runtime: backend, IncludeNextflowConfig: true, NextflowProfile: profile, TaskImages: map[string]TaskImage{"COUNT": {Image: "pinned"}}}
+			file := filepath.Join(launch, "site.config")
+			traceOK(t, os.WriteFile(file, s.nextflowConfig(), 0600))
+			out := resolve(s.nextflowArgs(file, "config", entry, "-o", "flat")...)
+			check(out, marker, "process.executor = 'local'", "process.cache = 'standard'", "trace.raw = true", "process.'withName:COUNT'.container = 'pinned'", "process.'withName:.*'.publishDir", backend+".enabled = true")
+			if backend == "docker" {
+				check(out, "--network=none --pull=never --cap-drop=ALL --security-opt=no-new-privileges", "--label helixweave.task=fixture")
+			} else {
+				check(out, "process.stageInMode = 'copy'", "--containall --cleanenv --no-home --net --network none")
+			}
+			if strings.Contains(out, "docker.enabled = true") && strings.Contains(out, "apptainer.enabled = true") {
+				t.Fatal(out)
+			}
+			t.Logf("profile=%q %s %s", profile, backend, marker)
+		}
 	}
 }
