@@ -236,14 +236,15 @@ func (d dictionary) verifyTrace(data []byte, h header, p OutputPlan, artifacts [
 		}
 		expected[k][a.ID] = a.File
 	}
-	seen, hashes, seenAux := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	seen, hashes, seenAux := map[string]bool{}, map[string]bool{}, map[key]bool{}
 	reused := []string{}
 	for _, t := range tr.Tasks {
 		k := key{t.Process, t.Tag}
 		files := expected[k]
-		if declared[t.Process] == "auxiliary" && t.Tag == "-" && !seenAux[t.Process] {
+		_, tagged := p.AuxiliaryOwners[p.AuxiliaryTags[t.Process]][t.Tag]
+		if !seenAux[k] && (declared[t.Process] == "tagged_auxiliary" && tagged || declared[t.Process] == "auxiliary" && t.Tag == "-") {
 			files = map[string]File{}
-			seenAux[t.Process] = true
+			seenAux[k] = true
 		}
 		if string(t.Source) != string(l.TaskSource(t)) || files == nil || t.Image != images[t.Process] || !taskID.MatchString(t.ID) || seen[t.ID] || !taskHash.MatchString(t.Hash) || hashes[t.Hash] || t.Exit == nil || *t.Exit != 0 || t.Attempt < 1 ||
 			t.Sources == nil || !slices.Equal(t.Sources, slices.Sorted(maps.Keys(files))) {

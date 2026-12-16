@@ -43,8 +43,10 @@ func (r TraceRule) accepts(count int) bool {
 }
 
 type TracePlan struct {
-	Processes             pack.ProcessInventory `json:",omitempty"`
-	Source                pack.GitSource        `json:",omitzero"`
+	Processes             pack.ProcessInventory        `json:",omitempty"`
+	AuxiliaryTags         map[string]string            `json:",omitempty"`
+	AuxiliaryOwners       map[string]map[string]string `json:",omitempty"`
+	Source                pack.GitSource               `json:",omitzero"`
 	Entry, Site, Launcher string
 	Rules                 []TraceRule
 }
@@ -402,18 +404,20 @@ func (plan TracePlan) assign(rows []TaskEvidence, complete bool) ([][]TraceRule,
 		key := [2]string{rule.Process, rule.Tag}
 		expected[key] = append(expected[key], rule)
 	}
-	// Only explicitly admitted, untagged auxiliaries may have no active
-	// rule. They never satisfy an output or acquire a sample owner.
-	seenAux := map[string]bool{}
+	seenAux := map[[2]string]bool{}
 	matched := make([][]TraceRule, len(rows))
 	for n := range rows {
 		t := &rows[n]
 		rules := expected[t.key()]
 		if len(rules) == 0 {
-			if plan.Processes[t.Process] != "auxiliary" || t.Tag != "-" || seenAux[t.Process] {
+			owner, tagged := plan.AuxiliaryOwners[plan.AuxiliaryTags[t.Process]][t.Tag]
+			mode := plan.Processes[t.Process]
+			allowed := mode == "tagged_auxiliary" && tagged || mode == "auxiliary" && t.Tag == "-"
+			if !allowed || seenAux[t.key()] {
 				return nil, fs.ErrInvalid
 			}
-			seenAux[t.Process] = true
+			t.Sample = owner
+			seenAux[t.key()] = true
 			continue
 		}
 		delete(expected, t.key())

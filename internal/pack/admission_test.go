@@ -289,6 +289,33 @@ func TestCompositeClosure(t *testing.T) {
 			if e != nil || !maps.Equal(slots, map[string]string{"dir": "data", "prefix": "idx", "seq": "seq"}) {
 				t.Fatal(slots, e)
 			}
+			// Only the primary file supplies the slot's text value. Explicit
+			// companions are ordinary bytes, even when sorted before it.
+			with := ref
+			put(t, dir, "extra", []byte{0})
+			with.Members = slices.Insert(slices.Clone(ref.Members), 8, ReferenceMember{
+				Slot: "seq", Path: "extra", Size: 1, SHA: Digest([]byte{0}), Companion: true,
+			})
+			seal(&with)
+			if got, err := a.BindReference(r, &with); err != nil || !maps.Equal(got, slots) {
+				t.Fatal("companion changed primary slots", got, err)
+			}
+			for name, change := range map[string]func(*Reference){
+				"implicit":   func(v *Reference) { v.Slots = nil },
+				"unmarked":   func(v *Reference) { v.Members[8].Companion = false },
+				"no-primary": func(v *Reference) { v.Members[9].Companion = true },
+				"metadata":   func(v *Reference) { v.Members[8].Metadata = map[string]string{"x": "y"} },
+				"directory":  func(v *Reference) { v.Members[0].Companion = true },
+				"prefix":     func(v *Reference) { v.Members[2].Companion = true },
+			} {
+				bad := with
+				bad.Members = slices.Clone(with.Members)
+				change(&bad)
+				seal(&bad)
+				if _, err := a.BindReference(r, &bad); err == nil {
+					t.Fatal("invalid companion", name)
+				}
+			}
 			for name, edit := range map[string]func(*Reference){
 				"missing-prefix": func(v *Reference) { v.Members = slices.Delete(v.Members, 4, 5) },
 				"missing-dir":    func(v *Reference) { v.Members = v.Members[1:] },

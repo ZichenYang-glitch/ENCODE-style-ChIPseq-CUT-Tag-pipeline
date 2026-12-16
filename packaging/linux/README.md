@@ -2,6 +2,15 @@
 
 面向 Linux x86-64。解压进入包目录，先执行 `sha256sum --quiet -c SHA256SUMS && ./helixweave version --json`，确认版本前八位为 `@ID@`。用普通用户操作，保留旧安装和状态目录。尚未正式发布 v1.0。
 
+## 历史任务与下载重试
+
+在新目录中[启动计数演示](#试用独立计数演示)。演示没有预置历史记录。以下操作取决于当前账号可查的任务和结果。
+
+- 在 **Run details → Tasks** 选 **Attempt**，点开任务后再保存网址。刷新、重开或从 **Results** 后退时，会回到该次尝试。若任务还没读到，点 **Load more evidence** 继续查找。只有查到对应记录才显示详情。切换尝试会清掉所选任务，查看历史不会改变 **Resume same Run** 的恢复目标。
+- 在 **Results** 打包失败后，留在原页，等重新联网并核对账号和文件。若还是同一账号、同一代结果，点 **Retry same ZIP** 重试原清单，点 **Download selected ZIP** 下载当前勾选。重连不会自动下载。原清单有缺件时不能重试整包，切换代会清空勾选和重试记录。
+
+回退时按 Ctrl+C 停止演示，回到旧版 `a81e57ec` 的原目录执行 `./start-demo`，用旧密码登录。两版各自保留 `demo-state/`。旧版可能丢失历史任务定位和重连前的下载选择。
+
 ## 接入自己的站点
 
 **本候选仅供[本机合成演示](#试用独立计数演示)，请勿启用真实站点。** 重新联网时，请等当前账号确认后再查看或续读 Runs。若已换号，清单从新账号的首页开始。切换账号后仍请刷新旧标签页并核对身份，尤其是未断线时。以下站点入口供核对配置。
@@ -18,6 +27,7 @@
 | --- | --- | --- |
 | 核对 Bulk 生产配置 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site` | 从指定提交准备候选锁和 56 个进程的镜像核对表。 |
 | 核对 Bulk 官方 test 输入 | `./start-site --prepare ../test-site --bulk-test` | 单独生成测试草稿，待核项目见 `test-checks.json`。 |
+| 核对 Bulk 官方 test 源码 | `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` | 从本地 Git 仓库检出固定提交，核对入口和配置。副本禁止启动。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
 | 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和下载。限单输入根和单参考版本，不支持恢复。 |
 | 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备和预览。Snakemake 的只读暂存已用合成标记验证，原生流程与真实结果仍待验收。 |

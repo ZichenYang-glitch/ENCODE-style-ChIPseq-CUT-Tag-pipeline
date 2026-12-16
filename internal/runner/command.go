@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"golang.org/x/sys/unix"
 )
 
@@ -26,6 +27,76 @@ var imageID = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
 
 const enginePath = "/usr/local/bin:/usr/bin:/bin"
 const defaultApptainer = "/usr/bin/apptainer"
+
+var cacheDirs = []string{"config", "launch", "work/tmp", "out", "home", "nxf-home", "tmp", "nfmeta"}
+
+func engineEnv(cache string) []string {
+	return []string{"PATH=" + enginePath, "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
+}
+
+// Only omission selects the default. Nextflow accepts "standard" even
+// when the project never declared a profile with that name.
+type NextflowProfile string
+
+func (p *NextflowProfile) UnmarshalJSON(raw []byte) error {
+	var name string
+	if json.Unmarshal(raw, &name) != nil || !ID.MatchString(name) || name == "standard" {
+		return errors.New("NextflowProfile must name a single non-default profile")
+	}
+	*p = NextflowProfile(name)
+	return nil
+}
+
+func (s Site) nextflowArgs(config string, args ...string) []string {
+	if s.NextflowProfile != "" {
+		// Profiles are applied after includeConfig within a file. Give
+		// the site its own last layer in the same exclusive -C list.
+		config = filepath.Join(filepath.Dir(s.Entry), "nextflow.config") + "," + config
+		args = append(args, "-profile", string(s.NextflowProfile))
+	}
+	return append([]string{s.Program, "-C", config}, args...)
+}
+
+// CheckNextflowConfig runs once before sealing the plan. Replay and resume
+// bind the same checked source, launcher and private Site via the trace plan.
+func (d *Local) CheckNextflowConfig(ctx context.Context) error {
+	s := d.Site
+	if d.Source.Commit != "" && d.Source.Check(s.Entry) != nil {
+		return fs.ErrInvalid
+	}
+	if s.NextflowProfile == "" {
+		return nil
+	}
+	if d.Source.Commit == "" || !s.IncludeNextflowConfig || !filepath.IsAbs(s.Program) || strings.ContainsAny(s.Entry, ",:\n") {
+		return fs.ErrInvalid
+	}
+	dir, err := os.MkdirTemp("", "helixweave-nextflow-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if !filepath.IsAbs(dir) || strings.ContainsAny(dir, ",:\n") {
+		return fs.ErrInvalid
+	}
+	for _, sub := range cacheDirs {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0700); err != nil {
+			return err
+		}
+	}
+	config := filepath.Join(dir, "config/nextflow.config")
+	if err := os.WriteFile(config, s.nextflowConfig(), 0600); err != nil {
+		return err
+	}
+	argv := append([]string{"/usr/bin/env", "-i", "-C", dir + "/launch"}, engineEnv(dir)...)
+	argv = append(argv, s.nextflowArgs(config, "config", s.Entry, "-value", "process.executor")...)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	if _, err := proctree.Run(ctx, s.Config, argv, nil, &out, io.Discard); err != nil || strings.TrimSpace(out.String()) != "local" {
+		return fs.ErrInvalid
+	}
+	return nil
+}
 
 func executable(name string) bool {
 	f, err := os.Stat(name)
@@ -109,7 +180,7 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 		if err := d.createCache(i, base); err != nil {
 			return err
 		}
-		for _, p := range []string{"config", "launch", "work/tmp", "out", "home", "nxf-home", "tmp", "nfmeta"} {
+		for _, p := range cacheDirs {
 			if p == "launch" && d.selected != nil && !d.FileOutputs {
 				continue // exclusive creation with the selected inputs
 			}
@@ -203,7 +274,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	engine := []string{site.Program}
 	switch i.Engine {
 	case "nextflow":
-		engine = append(engine, "-C", cache+"/config/nextflow.config", "-log", diag+"/engine.log", "run", site.Entry, "-offline", "-name", name, "-work-dir", cache+"/work", "-params-file", launch+"/"+d.PlanFiles.ForDriver(i.Engine).Parameters, "-with-trace", diag+"/trace.tsv", "-with-report", diag+"/report.html", "-with-timeline", diag+"/timeline.html", "-with-dag", diag+"/dag.dot")
+		engine = site.nextflowArgs(cache+"/config/nextflow.config", "-log", diag+"/engine.log", "run", site.Entry, "-offline", "-name", name, "-work-dir", cache+"/work", "-params-file", launch+"/"+d.PlanFiles.ForDriver(i.Engine).Parameters, "-with-trace", diag+"/trace.tsv", "-with-report", diag+"/report.html", "-with-timeline", diag+"/timeline.html", "-with-dag", diag+"/dag.dot")
 		if i.Parent != "" {
 			engine = append(engine, "-resume", i.Session)
 		}
@@ -232,7 +303,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	default:
 		return nil, "", fs.ErrInvalid
 	}
-	vars := []string{"PATH=" + enginePath, "HOME=" + cache + "/home", "TMPDIR=" + cache + "/tmp", "NXF_HOME=" + cache + "/nxf-home", "NXF_CACHE_DIR=" + cache + "/nfmeta", "NXF_TEMP=" + cache + "/work/tmp", "NXF_OFFLINE=true", "LANG=C", "TZ=UTC"}
+	vars := engineEnv(cache)
 	if i.Engine == "nextflow" {
 		if err := d.CheckLaunch(i.Run, inputs.TraceSHA); err != nil {
 			return nil, "", err

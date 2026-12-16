@@ -15,16 +15,23 @@ type readGroups struct {
 
 var configName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 
-func (d dictionary) validReadGroups(role string, f format) bool {
-	r := d.Roles[role]
-	g := r.ReadGroups.value
-	if g == nil || len(g.When) == 0 || len(g.When) > 64 {
+func validCondition(when scalars) bool {
+	if len(when) == 0 || len(when) > 64 {
 		return false
 	}
-	for key, value := range g.When {
+	for key, value := range when {
 		if kind, _ := scalar(value); kind == 0 || !configName.MatchString(key) {
 			return false
 		}
+	}
+	return true
+}
+
+func (d dictionary) validReadGroups(role string, f format) bool {
+	r := d.Roles[role]
+	g := r.ReadGroups.value
+	if g == nil || !validCondition(g.When) {
+		return false
 	}
 	// A projection may repeat the owner's values. Distinct read values
 	// require a separate witness at the corresponding read level.

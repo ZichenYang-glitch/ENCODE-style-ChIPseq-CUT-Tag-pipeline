@@ -115,7 +115,21 @@
           "minProperties": 1,
           "maxProperties": 4096,
           "propertyNames": {"$ref": "#/$defs/process"},
-          "additionalProperties": {"enum": ["output", "auxiliary", "image_only"]}
+          "additionalProperties": {
+            "oneOf": [
+              {"enum": ["output", "auxiliary", "image_only"]},
+              {
+                "type": "object", "required": ["auxiliary_tag"], "additionalProperties": false,
+                "properties": {
+                  "auxiliary_tag": {"oneOf": [
+                    {"const": "{sample}"},
+                    {"$ref": "#/$defs/id"}
+                  ]},
+                  "when_config": {"$ref": "#/$defs/condition"}
+                }
+              }
+            ]
+          }
         },
         "entrypoint": {
           "type": "string",

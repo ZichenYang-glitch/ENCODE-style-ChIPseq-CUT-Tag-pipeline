@@ -179,12 +179,14 @@ func (d *Local) checkImages(approved pack.ProcessInventory) error {
 
 func (s Site) nextflowConfig() []byte {
 	var cfg strings.Builder
-	if s.IncludeNextflowConfig {
-		// Keep -C exclusive. Only the admitted project's defaults precede the site rules.
+	if s.IncludeNextflowConfig && s.NextflowProfile == "" {
 		cfg.WriteString("includeConfig \"${projectDir}/nextflow.config\"\n")
 	}
 	cfg.WriteString("process.executor='local'\nprocess.cache='standard'\ntrace.raw=true\ntrace.fields='" + traceFields + "'\n")
 	if s.Runtime == "docker" {
+		if s.NextflowProfile != "" {
+			cfg.WriteString("apptainer.enabled=false\n")
+		}
 		// Leave the scoped containers available for a terminal inspection.
 		// The label changes per launch without rewriting the cache config.
 		fmt.Fprintf(&cfg, `docker.enabled=true
@@ -192,6 +194,9 @@ docker.remove=false
 docker.runOptions="--network=none --pull=never --cap-drop=ALL --security-opt=no-new-privileges --user %d:%d --label helixweave.task=${System.getenv('HW_SCOPE')}"
 `, os.Getuid(), os.Getgid())
 	} else {
+		if s.NextflowProfile != "" {
+			cfg.WriteString("docker.enabled=false\n")
+		}
 		cfg.WriteString("apptainer.enabled=true\napptainer.autoMounts=true\nprocess.stageInMode='copy'\napptainer.runOptions='--containall --cleanenv --no-home --net --network none'\n")
 	}
 	// Nextflow emits links only for declared task outputs, including hits.

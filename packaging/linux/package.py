@@ -56,15 +56,20 @@ for line in lines:
 locks = {'COUNT': 'sample-count', 'BULK': 'bulk-rnaseq',
          'HITRAC': 'hitrac-preprocess', 'ENCODE': 'encode-chipseq'}
 executables = {'helixweave', 'start-demo', 'start-site'}
+test_dir = 'packs/bulk-rnaseq/site/test'
+# The generator needs pinned audit files from the source tree. Ship its output.
+source_only = {f'{test_dir}/{p}' for p in ('task_candidate.py', 'check_tasks.py', 'testdata/tasks_test.go')}
 for row in run('git','ls-files','--stage','--',*(f'packs/{pack}' for pack in locks.values())).splitlines():
     index, k = row.split('\t', 1)
     mode, _, stage = index.split()
     assert mode in ('100644', '100755') and stage == '0'
-    if not k.endswith('/README.md'):
+    if k not in source_only and not k.endswith('/README.md'):
         assert not (repo/k).is_symlink()
         files[k] = (repo/k).read_bytes()
         if mode == '100755':
             executables.add(k)
+files[f'{test_dir}/task-candidate.json'] = subprocess.check_output(
+    [sys.executable, '-IB', f'{test_dir}/task_candidate.py'], cwd=repo)
 script = (kit/'start-demo').read_text()
 for key,pack in locks.items():
     mark = f'@{key}_LOCK@'

@@ -155,8 +155,10 @@ type SourceIdentity struct {
 var commitID = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
 type dictionary struct {
-	Processes  planField[map[string]string] `json:"processes,omitempty"`
-	Source     planField[*SourceIdentity]   `json:"source,omitempty"`
+	Processes  planField[map[string]jsontext.Value] `json:"processes,omitempty"`
+	modes      map[string]string
+	tagged     map[string]taggedAuxiliary
+	Source     planField[*SourceIdentity] `json:"source,omitempty"`
 	digest     string
 	profiles   []profileRule
 	trackRules []trackRule
@@ -195,6 +197,11 @@ type dictionary struct {
 
 var processName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$`)
 
+type taggedAuxiliary struct {
+	Tag  string             `json:"auxiliary_tag"`
+	When planField[scalars] `json:"when_config,omitempty"`
+}
+
 // Even unused names become string values in trace.images, where the metadata
 // path guard rejects file URIs. Preserve the exact case of all accepted names.
 func validProcessName(name string) bool {
@@ -230,13 +237,30 @@ func (d *dictionary) decode(raw []byte) bool {
 			return false
 		}
 	}
-	if d.Processes.present && (len(outputs) == 0 || len(d.Processes.value) > 4096) {
+	if !d.Processes.present {
+		return true
+	}
+	if len(outputs) == 0 || len(d.Processes.value) > 4096 {
 		return false
 	}
-	for name, mode := range d.Processes.value {
-		if !validProcessName(name) || !slices.Contains([]string{"output", "auxiliary", "image_only"}, mode) || (mode == "output") != outputs[name] {
+	d.modes = make(map[string]string, len(d.Processes.value))
+	d.tagged = map[string]taggedAuxiliary{}
+	for name, raw := range d.Processes.value {
+		var mode string
+		if raw.Kind() == '{' {
+			var aux taggedAuxiliary
+			if !decodeDocument(raw, &aux) || aux.Tag != "{sample}" && !identifier.MatchString(aux.Tag) ||
+				aux.When.present && !validCondition(aux.When.value) {
+				return false
+			}
+			d.tagged[name], mode = aux, "tagged_auxiliary"
+		} else if json.Unmarshal(raw, &mode) != nil || !slices.Contains([]string{"output", "auxiliary", "image_only"}, mode) {
 			return false
 		}
+		if !validProcessName(name) || (mode == "output") != outputs[name] {
+			return false
+		}
+		d.modes[name] = mode
 		delete(outputs, name)
 	}
 	return len(outputs) == 0
