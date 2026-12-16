@@ -13,7 +13,7 @@ import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
-import { deepEquals, type RJSFSchema } from '@rjsf/utils';
+import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
 import { ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
@@ -31,6 +31,26 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
     ...Object.entries(schema.properties ?? {}).flatMap(([key, child]) =>
       isPlainObject(child) ? findConditionalChanges(child as RJSFSchema, previous[key], next[key], [...path, key]) : []),
   ];
+}
+
+function hasClosedSection(value: unknown): boolean {
+  return isPlainObject(value) && (value.enabled === false || Object.values(value).some(hasClosedSection));
+}
+
+// RJSF applies defaults on prop updates as well as user edits. Keep closed
+// sections exactly as supplied, including any explicit edits made while off.
+function preserveClosedSections(value: JsonObject, populated: JsonObject): JsonObject {
+  if (value.enabled === false) return value;
+  const result = { ...populated };
+  for (const [key, child] of Object.entries(value)) {
+    const field = populated[key];
+    if (isPlainObject(child) && isPlainObject(field)) result[key] = preserveClosedSections(child, field);
+  }
+  return result;
+}
+
+function withOpenDefaults(schema: RJSFSchema, value: JsonObject): JsonObject {
+  return preserveClosedSections(value, getDefaultFormState(rjsfValidator, schema, value, schema) as JsonObject);
 }
 
 type ClearedField = { section: string[]; key: string; previous: JsonValue };
@@ -130,6 +150,10 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
       hidden: Object.keys(schema.properties ?? {}).length - Object.keys(properties).length,
     };
   }, [schema, value, coreOnly, search, parameters]);
+
+  const hasClosed = useMemo(() => !parameters && hasClosedSection(value), [parameters, value]);
+  const formData = useMemo(() => hasClosed ? withOpenDefaults(visible.schema, value) : value,
+    [hasClosed, visible.schema, value]);
 
   const updateForm = (next: JsonObject, fromYaml = false) => {
     const paths = findConditionalChanges(schema, value, next);
@@ -232,8 +256,8 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
               schema={visible.schema}
               widgets={parameters ? catalogWidgets : workbenchRjsf.widgets}
               uiSchema={parameters ? { 'ui:ObjectFieldTemplate': ParameterCatalog } : undefined}
-              experimental_defaultFormStateBehavior={parameters ? { emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' } : undefined}
-              formData={value}
+              experimental_defaultFormStateBehavior={parameters || hasClosed ? { emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' } : undefined}
+              formData={formData}
               disabled={locked || Boolean(yamlError || pending)}
               validator={rjsfValidator}
               liveOmit={false}
@@ -241,7 +265,8 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
               noHtml5Validate
               showErrorList={false}
               onChange={(event: IChangeEvent) => {
-                const next = event.formData as JsonObject;
+                const data = event.formData as JsonObject;
+                const next = hasClosed ? withOpenDefaults(visible.schema, data) : data;
                 if (!visible.hidden) return updateForm(next);
                 const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
                   !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));

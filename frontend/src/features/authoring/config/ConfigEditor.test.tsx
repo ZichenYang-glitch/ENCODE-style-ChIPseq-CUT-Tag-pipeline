@@ -189,20 +189,21 @@ describe('upstream parameter catalog', () => {
 });
 
 describe('conditional clear', () => {
-  const conditional: RJSFSchema = {
+  const conditional = (limit: RJSFSchema = {}) => ({
     type: 'object',
     properties: {
-      group: { type: 'object', properties: { enabled: { type: 'boolean' }, limit: { type: 'integer' } } },
+      group: { type: 'object', properties: { enabled: { type: 'boolean' }, limit: { type: 'integer', ...limit } } },
       count: { type: 'integer' },
       flag: { type: 'boolean' },
     },
-  };
+  } satisfies RJSFSchema);
+  const withDefault = conditional({ default: 3 });
   const initial = { group: { enabled: true, limit: 7 }, count: 5, flag: true };
   const cleared = { ...initial, group: { enabled: false } };
 
   const undo = () => screen.getByRole('button', { name: 'Undo conditional clear' });
 
-  async function requestClear() {
+  async function requestClear(schema: RJSFSchema = conditional()) {
     const user = userEvent.setup();
     const change = vi.fn();
     type Restrictions = { locked?: boolean; invalid?: string };
@@ -213,7 +214,7 @@ describe('conditional clear', () => {
           setInvalidInput: vi.fn(),
           invalidInputs: new Map(invalid ? [[invalid, { text: '1e', message: 'Incomplete number' }]] : []),
         }}>
-          <ConfigEditor schema={conditional} value={value} locked={locked} onChange={next => { setValue(next); change(next); }} />
+          <ConfigEditor schema={schema} value={value} locked={locked} onChange={next => { setValue(next); change(next); }} />
         </DraftInputContext.Provider>
       );
     }
@@ -224,7 +225,7 @@ describe('conditional clear', () => {
     expect(change).not.toHaveBeenCalled();
     const confirm = async () => {
       await user.click(dialog.getByRole('button', { name: /Clear 1/ }));
-      expect(change.mock.calls).toEqual([[cleared]]);
+      expect(change.mock.calls).toStrictEqual([[cleared]]);
     };
     return { user, change, confirm, restrict: (props: Restrictions) => rerender(<Draft {...props} />) };
   }
@@ -238,11 +239,51 @@ describe('conditional clear', () => {
     expect(screen.queryByText('Undo conditional clear')).toBeNull();
   });
 
-  it.each([{ count: 0 }, { flag: false }])('preserves a later edit to %j on undo', async edit => {
-    const { user, change, confirm } = await requestClear();
+  it('undoes a clear immediately without first writing the schema default', async () => {
+    const { user, change, confirm } = await requestClear(withDefault);
+    await confirm();
+    expect(screen.getByLabelText('limit')).toHaveValue(null);
+    await user.click(undo());
+    expect(screen.getByLabelText('limit')).toHaveValue(7);
+    expect(change.mock.calls).toStrictEqual([[cleared], [initial]]);
+  });
+
+  it('accepts an explicit value equal to the default while the group is off', async () => {
+    const { change, confirm } = await requestClear(withDefault);
+    await confirm();
+    fireEvent.input(screen.getByLabelText('limit'), { target: { value: '3' } });
+    expect(change.mock.calls).toStrictEqual([[cleared], [{ ...initial, group: { enabled: false, limit: 3 } }]]);
+    expect(screen.queryByText('Undo conditional clear')).toBeNull();
+  });
+
+  it('uses the schema default when manually reopening the group', async () => {
+    const { user, change, confirm } = await requestClear(withDefault);
+    await confirm();
+    await user.click(screen.getByLabelText('enabled'));
+    expect(screen.getByLabelText('limit')).toHaveValue(3);
+    expect(change.mock.calls).toStrictEqual([[cleared], [{ ...initial, group: { enabled: true, limit: 3 } }]]);
+    expect(screen.queryByText('Undo conditional clear')).toBeNull();
+  });
+
+  it('keeps a closed group sparse on mount while initializing an open sibling', () => {
+    const change = vi.fn();
+    const schema = { ...withDefault, properties: { ...withDefault.properties, other: withDefault.properties.group } };
+    render(<ConfigEditor schema={schema} value={{ ...cleared, other: { enabled: true } }} onChange={change} />);
+    const [closed, open] = screen.getAllByLabelText('limit');
+    expect(closed).toHaveValue(null);
+    expect(open).toHaveValue(3);
+    fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    expect(change).toHaveBeenLastCalledWith({ ...cleared, count: 0, other: { enabled: true, limit: 3 } });
+  });
+
+  it.each([
+    { edit: { count: 0 } }, { edit: { flag: false } }, { edit: { count: 0 }, limit: { default: 3 } },
+  ])('preserves a later edit on undo %j', async ({ edit, limit }) => {
+    const { user, change, confirm } = await requestClear(conditional(limit));
     await confirm();
     if ('count' in edit) fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
     else await user.click(screen.getByLabelText('flag'));
+    expect(screen.getByLabelText('limit')).toHaveValue(null);
     await user.click(undo());
     expect.soft(screen.getByLabelText('count')).toHaveValue(edit.count ?? 5);
     if ('flag' in edit) expect.soft(screen.getByLabelText('flag')).not.toBeChecked();
