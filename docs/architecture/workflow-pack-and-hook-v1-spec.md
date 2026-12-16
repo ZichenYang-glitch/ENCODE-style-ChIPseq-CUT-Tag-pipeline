@@ -658,7 +658,7 @@ IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `-
 | 默认 `prepare-pack` | `.production.3` | 生产核对，同样只读 |
 | `prepare-pack --test-execution` | `.test.1.execution.1` | 保留 427 身份与规则，省略标记，按 Standard 首装授权 |
 
-**IRENE-461 · 首装授权。** 官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。`--local-admin` 在终端确认后由站点留存版本与锁摘要，已有独立核准原锁可改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
+**IRENE-461、IRENE-462 · 首装授权。** 官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
 
 [执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)在 S2f 下按完整进程名分别声明 12 个产物进程、40 个辅助进程和 16 个 `image_only`。后者包括 10 项资源相关标签、3 项空元数据、2 项同名矩阵和 1 项目录发布。遇到这些任务仍拒收。运行级标签不能证明矩阵成员，目录链接不能代替逐件来源。候选保持 `ready=false`，QC 未判定。站点首跑只准备 test 与 Docker 本次所需的核准件，首次预检无需历史任务或结果。
 
