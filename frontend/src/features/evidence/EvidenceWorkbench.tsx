@@ -104,11 +104,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const run = runQuery.data.run;
   const planes = readRunPlanes(run);
   const defaultAttemptId = run.active_attempt_id ?? planes.lastAttemptId ?? run.parent_attempt_id ?? '';
-  const [attemptId, setAttemptId] = useState(defaultAttemptId);
+  const [pinnedAttemptId, setPinnedAttemptId] = useState(defaultAttemptId);
+  const attemptId = pinnedAttemptId || defaultAttemptId;
   const [execution, setExecution] = useState<TaskExecution | 'ALL'>('ALL');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [filteredOnly, setFilteredOnly] = useState(false);
-  const [selection, setSelection] = useState<TaskEvidenceItem | null>(null);
+  const [selection, setSelection] = useState<{ attemptId: string; taskKey: string } | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [resumeTarget, setResumeTarget] = useState<ResumeTarget | null>(null);
   const [cancelTarget, setCancelTarget] = useState<RunRecord | null>(null);
@@ -135,9 +136,9 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const preAttemptState = ['created', 'validating', 'planned'].includes(run.state) || failedBeforeStart;
   const evidenceEnabled = Boolean(attemptId) || !preAttemptState;
 
-  const evidenceScope = ['task-evidence', run.run_id, attemptId, attemptId === defaultAttemptId ? run.revision : null];
+  const evidenceScope = (id: string) => ['task-evidence', run.run_id, id, id === defaultAttemptId ? run.revision : null];
   const evidence = useInfiniteQuery({
-    queryKey: [...evidenceScope, execution],
+    queryKey: [...evidenceScope(attemptId), execution],
     initialPageParam: undefined as string | undefined,
     queryFn: async (context) => {
       const page = await getRunTaskEvidence(run.run_id, {
@@ -146,10 +147,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         cursor: context.pageParam,
       });
       if (taskEvidenceState(page) === 'unavailable' && !context.signal.aborted) {
-        // Trace verification precedes filtering. A revisit must start with a clean first page.
+        // An initial lookup can finish after the user has selected the resolved attempt.
+        // In that case even the same filter has a separate explicit query.
+        const affectedAttempt = attemptId || page.attempt_id;
         const otherFilters: QueryFilters = {
-          queryKey: evidenceScope,
-          predicate: query => query.queryKey.at(-1) !== execution,
+          queryKey: evidenceScope(affectedAttempt),
+          predicate: query => affectedAttempt !== attemptId || query.queryKey.at(-1) !== execution,
         };
         queryClient.removeQueries({ ...otherFilters, type: 'inactive' });
         // A late page can arrive while another filter is already on screen.
@@ -167,21 +170,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const unavailable = availability === 'unavailable';
   const moreAvailable = availability === 'partial';
   const pages = unavailable ? undefined : evidence.data?.pages;
-  const selected = !unavailable && selection?.attempt_id === attemptId ? selection : null;
-  const canOpenLog = Boolean(attemptId && selected);
 
-  const serverResolvedAttempt = evidence.data?.pages[0]?.attempt_id || '';
+  const resolvedAttempt = defaultAttemptId || evidence.data?.pages[0]?.attempt_id;
   useEffect(() => {
-    if (!attemptId) {
-      const next = run.active_attempt_id ?? planes.lastAttemptId ?? run.parent_attempt_id ?? serverResolvedAttempt;
-      if (next) setAttemptId(next);
-    }
-  }, [attemptId, run.active_attempt_id, planes.lastAttemptId, run.parent_attempt_id, serverResolvedAttempt]);
-
-  useEffect(() => {
-    setSelection(null);
-    setLogOpen(false);
-  }, [attemptId, unavailable]);
+    if (!pinnedAttemptId && resolvedAttempt) setPinnedAttemptId(resolvedAttempt);
+  }, [pinnedAttemptId, resolvedAttempt]);
 
   useEffect(() => {
     setExecution('ALL');
@@ -190,13 +183,8 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   }, [attemptId]);
 
   useEffect(() => {
-    setGrant({ kind: 'evidence', run_id: run.run_id, attempt_id: attemptId || undefined,
-      task_key: selected?.task_key });
-  }, [run.run_id, attemptId, selected, setGrant]);
-  useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: ['runs'] });
   }, [queryClient, run.run_id, run.state]);
-  useEffect(() => () => setGrant(null), [setGrant]);
 
   const allItems = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
   const items = useMemo(
@@ -209,6 +197,24 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
       ),
     [allItems, execution, unassignedOnly, filteredOnly],
   );
+  const selected = selection?.attemptId === attemptId
+    ? items.find(item => item.attempt_id === attemptId && item.task_key === selection.taskKey)
+    : undefined;
+  const canOpenLog = Boolean(attemptId && selected);
+
+  useEffect(() => {
+    if (!selection || selected) return;
+    setLogOpen(false);
+    // Keep only the identity while the next revision of this attempt loads.
+    if (selection.attemptId !== attemptId || !evidence.isPending) setSelection(null);
+  }, [attemptId, evidence.isPending, selection, selected]);
+
+  useEffect(() => {
+    setGrant({ kind: 'evidence', run_id: run.run_id, attempt_id: attemptId || undefined,
+      task_key: selected?.task_key });
+  }, [run.run_id, attemptId, selected?.task_key, setGrant]);
+  useEffect(() => () => setGrant(null), [setGrant]);
+
   const processes = useMemo(() => [...new Set(items.map((item) => item.process))].sort(), [items]);
   const groups = useMemo(() => {
     const result = new Map<string, { label: string; unassigned: boolean; tasks: TaskEvidenceItem[] }>();
@@ -304,7 +310,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     .filter((value): value is string => typeof value === 'string' && value.length > 0);
   const attempts = [
     ...new Set(
-      [run.active_attempt_id, planes.lastAttemptId, run.parent_attempt_id, serverResolvedAttempt, ...responseAttempts].filter(
+      [run.active_attempt_id, planes.lastAttemptId, run.parent_attempt_id, attemptId, ...responseAttempts].filter(
         (value): value is string => Boolean(value),
       ),
     ),
@@ -391,9 +397,9 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
               className="input min-w-0 flex-1 font-mono text-xs sm:w-72"
               aria-label="Attempt"
               value={attemptId}
-              onChange={(event) => setAttemptId(event.target.value)}
+              onChange={(event) => setPinnedAttemptId(event.target.value)}
             >
-              <option value="">Select…</option>
+              {!attemptId && <option value="" disabled>Select…</option>}
               {attempts.map((id) => (
                 <option key={id} value={id}>
                   {id}
@@ -472,7 +478,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                                 <button key={task.task_key}
                                   type="button"
                                   className={`flex min-w-28 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left font-mono text-[11px] font-medium transition-colors ${cellToneClass(task.execution, selected?.task_key === task.task_key)}`}
-                                  onClick={() => { setSelection(task); setLogOpen(false); }}
+                                  onClick={() => { setSelection({ attemptId, taskKey: task.task_key }); setLogOpen(false); }}
                                   aria-label={`${group.label} ${process} ${task.execution}${task.filtered_upstream ? ', explicit filtered upstream' : ''}`}
                                 >
                                   <span className="inline-flex items-center gap-1.5">
