@@ -43,6 +43,109 @@ function open(route: string, ...pages: (Response | Promise<Response>)[]) {
 
 const root = '/api/v1/runs';
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const failure = (status: number) => Response.json({}, { status });
+
+it('keeps a first-page failure without data unavailable', async () => {
+  const { result, ids, urls } = open('/runs', failure(503));
+  await waitFor(() => expect(result.current.unavailable).toBe(true));
+  expect(ids()).toEqual([]);
+  expect(result.current.hasMore).toBe(false);
+  expect(urls()).toEqual([root]);
+});
+
+it('keeps the failed continuation visible during a poll and retries only the latest cursor', async () => {
+  vi.useFakeTimers();
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const { result, ids, urls } = open('/runs',
+    page(['a'], '4711'), failure(503), pending, page(['c'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(1);
+  expect(result.current.failedMore).toBe(true);
+  await advance(15_000);
+  expect(ids()).toEqual(['a']);
+  expect(result.current).toMatchObject({ fetching: true, failedMore: true, hasMore: true });
+  release(page(['b'], '4912'));
+  await advance(2);
+  expect(ids()).toEqual(['b']);
+  await act(async () => { await Promise.all([result.current.loadMore(), result.current.loadMore()]); });
+  await advance(1);
+  expect(ids()).toEqual(['b', 'c']);
+  expect(result.current.hasMore).toBe(false);
+  expect(urls()).toEqual([root, root + '?cursor=4711', root, root + '?cursor=4912']);
+});
+
+it.each([null, '8822'])('retries a failed refresh without advancing past the loaded pages (next %s)', async next => {
+  vi.useFakeTimers();
+  const { result, ids, urls, client } = open('/runs',
+    page(['a'], '4711'), page(['b'], next),
+    page(['a'], '4711'), failure(503),
+    page(['a'], '4711'), page(['c'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(15_002);
+  expect(ids()).toEqual(['a', 'b']);
+  expect(client.getQueryState(['runs', 'first'])?.status).toBe('error');
+  expect(result.current).toMatchObject({ failedRefresh: true, failedMore: false, hasMore: !!next });
+  await act(async () => { await Promise.all([result.current.retryRefresh(), result.current.retryRefresh()]); });
+  await advance(1);
+  expect(ids()).toEqual(['a', 'c']);
+  expect(result.current).toMatchObject({ failedRefresh: false, hasMore: false });
+  const pair = [root, root + '?cursor=4711'];
+  expect(urls()).toEqual([...pair, ...pair, ...pair]);
+});
+
+it.each([401, 403])('keeps a denied inventory hidden through a later 503 until revalidated (%i)', async status => {
+  vi.useFakeTimers();
+  const { result, ids } = open('/runs',
+    page(['a'], '37'), page(['b'], null),
+    page(['a'], '37'), failure(status),
+    page(['a'], '37'), failure(503),
+    page(['a'], '37'), page(['c'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(15_002);
+  expect(ids()).toEqual([]);
+  await advance(15_000);
+  expect(ids()).toEqual([]);
+  expect(result.current.unavailable).toBe(true);
+  await advance(15_000);
+  expect(ids()).toEqual(['a', 'c']);
+});
+
+it.each([['a', '82'], ['new', '37']])('does not restore a stale list after the prefix changes to %s / %s', async (id, cursor) => {
+  vi.useFakeTimers();
+  const { result, ids, urls } = open('/runs',
+    page(['a'], '37'), page(['private'], null),
+    page([id], cursor), failure(503),
+    page([id], cursor), page(['visible'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(15_002);
+  expect(urls().at(-1)).toBe(root + '?cursor=' + cursor);
+  expect(ids()).toEqual([]);
+  expect(result.current.unavailable).toBe(true);
+  await advance(15_000);
+  expect(ids()).toEqual([id, 'visible']);
+});
+
+it('does not accept an offline page as verification after access was denied', async () => {
+  vi.useFakeTimers();
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const { result, ids, urls } = open('/runs',
+    page(['a'], '37'), page(['private'], null), page(['a'], '37'), failure(403), pending);
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(30_002);
+  expect(result.current.unavailable).toBe(true);
+  onlineManager.setOnline(false);
+  release(page(['a'], '37'));
+  await advance(2);
+  expect(ids()).toEqual([]);
+  expect(urls()).toEqual([root, root + '?cursor=37', root, root + '?cursor=37', root]);
+});
 
 it('reads a single page once per interval and stops polling outside Runs when an attempt ends', async () => {
   vi.useFakeTimers();

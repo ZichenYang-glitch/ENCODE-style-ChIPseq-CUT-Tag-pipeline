@@ -9,7 +9,8 @@ type ExtendedRun = RunRecord & { last_attempt_id?: string | null };
 
 export function RunsPage() {
   const inventory = useOutletContext<ReturnType<typeof useRunInventory>>();
-  const { runs, hasMore, loadingMore, failedMore } = inventory;
+  const { runs, hasMore, loadingMore, failedMore, failedRefresh } = inventory;
+  const retry = failedMore || failedRefresh;
   const list = useRef<HTMLUListElement>(null);
   const nextRow = useRef<number>();
   useLayoutEffect(() => {
@@ -40,13 +41,17 @@ export function RunsPage() {
           <span role="status" className="text-xs text-ink-muted">
             {runs.length} {runs.length === 1 ? 'run' : 'runs'}{hasMore && ' loaded'}
           </span>
-          {failedMore && <span role="alert" className="text-sm text-status-failed">Could not load more runs.</span>}
-          {hasMore && (
-            <Button type="button" size="sm" disabled={inventory.fetching} onClick={() => {
+          {retry && (
+            <span role="alert" className="text-sm text-status-failed">
+              {failedRefresh ? 'Could not refresh runs. Showing previously loaded runs.' : 'Could not load more runs.'}
+            </span>
+          )}
+          {(hasMore || failedRefresh) && (
+            <Button type="button" size="sm" disabled={inventory.fetching} onClick={failedRefresh ? inventory.retryRefresh : () => {
               nextRow.current = runs.length;
               void inventory.loadMore();
             }}>
-              {loadingMore ? 'Loading…' : failedMore ? 'Retry' : 'Load more runs'}
+              {loadingMore ? 'Loading…' : retry ? 'Retry' : 'Load more runs'}
             </Button>
           )}
         </div>

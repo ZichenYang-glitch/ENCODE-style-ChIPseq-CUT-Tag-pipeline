@@ -16,10 +16,23 @@ function hasActiveRun(page: RunListResponse) {
   return page.runs.some(run => run.active_attempt_id);
 }
 
+function sameVisibility(previous: RunListResponse | undefined, page: RunListResponse) {
+  return previous !== undefined && previous.next_cursor === page.next_cursor &&
+    previous.runs.length === page.runs.length &&
+    previous.runs.every((run, i) => run.run_id === page.runs[i].run_id);
+}
+
+// A poll replaces TanStack's fetch direction while the previous error is still visible.
+class RetryablePageError extends Error {
+  constructor(readonly action: 'more' | 'refresh', readonly cause: unknown) {
+    super('Run page request failed');
+  }
+}
+
 export function useRunInventory() {
   const { principal } = useAuth();
   const onRuns = useMatch('/runs');
-  const refresh = useRef(-1);
+  const refresh = useRef({ tick: -1, unchanged: true });
   const query = useInfiniteQuery({
     queryKey: ['runs', principal?.user_id],
     initialPageParam: undefined as string | undefined,
@@ -33,22 +46,42 @@ export function useRunInventory() {
 
       const cached = client.getQueryState<InfiniteData<RunListResponse>>(queryKey);
       if (cursor === undefined) {
-        refresh.current++;
-        return listRuns(undefined, cached?.data ? { signal: context.signal } : undefined);
+        refresh.current = { tick: refresh.current.tick + 1, unchanged: true };
       }
+      if (!cached?.data) return listRuns();
+
+      const cycle = refresh.current;
+      const { pages, pageParams } = cached.data;
+      const index = pageParams.indexOf(cursor);
+      const more = cached.fetchMeta?.fetchMore?.direction === 'forward';
       // TanStack replays every loaded page on refetch. Rotate through idle
       // pages on polls, but recheck changed cursors, active runs, route entry
       // and explicit invalidations against the server.
-      if (cached?.data) {
-        const { pages, pageParams } = cached.data;
-        const index = pageParams.indexOf(cursor);
-        if (index > 0) {
-          const poll = refresh.current > 0 && !cached.isInvalidated && !cached.error;
-          const idle = index !== refresh.current % pages.length && !hasActiveRun(pages[index]);
-          if (!onlineManager.isOnline() || (poll && idle)) return pages[index];
+      if (index > 0) {
+        if (!onlineManager.isOnline()) {
+          if (!cycle.unchanged) throw new Error('Run visibility changed while offline');
+          if (cached.error) throw cached.error;
+          return pages[index];
         }
+        const poll = cycle.tick > 0 && !cached.isInvalidated && !cached.error;
+        const idle = index !== cycle.tick % pages.length && !hasActiveRun(pages[index]);
+        if (poll && idle) return pages[index];
       }
-      return listRuns({ cursor }, { signal: context.signal });
+      try {
+        const page = await listRuns(cursor === undefined ? undefined : { cursor }, { signal: context.signal });
+        if (!more && !sameVisibility(pages[index], page)) cycle.unchanged = false;
+        return page;
+      } catch (error) {
+        // Never revive a denied or superseded snapshot until a whole refresh succeeds.
+        const canKeep = !cached.error || cached.error instanceof RetryablePageError;
+        if (cursor === undefined || !canKeep) throw error;
+        if (error instanceof ApiError && [401, 403].includes(error.status)) throw error;
+        if (more) throw new RetryablePageError('more', error);
+        if (cycle.unchanged && index > 0 && error instanceof ApiError && error.status >= 500) {
+          throw new RetryablePageError('refresh', error);
+        }
+        throw error;
+      }
     },
     getNextPageParam: page => page.next_cursor,
     select: loadedRuns,
@@ -56,8 +89,8 @@ export function useRunInventory() {
     refetchInterval: ({ state }) => onRuns || state.data?.pages.some(hasActiveRun) ? 15_000 : false,
     retry: false,
   });
-  const denied = query.error instanceof ApiError && [401, 403].includes(query.error.status);
-  const unavailable = query.isError && (!query.isFetchNextPageError || denied);
+  const failed = query.error instanceof RetryablePageError ? query.error.action : null;
+  const unavailable = query.isError && !failed;
   return {
     runs: unavailable ? [] : query.data ?? [],
     unavailable,
@@ -65,7 +98,9 @@ export function useRunInventory() {
     hasMore: !unavailable && query.hasNextPage,
     fetching: query.isFetching,
     loadingMore: query.isFetchingNextPage,
-    failedMore: query.isFetchNextPageError,
+    failedMore: failed === 'more',
+    failedRefresh: failed === 'refresh',
     loadMore: () => query.fetchNextPage({ cancelRefetch: false }),
+    retryRefresh: () => query.refetch({ cancelRefetch: false }),
   };
 }
