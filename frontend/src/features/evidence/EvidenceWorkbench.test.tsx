@@ -600,6 +600,52 @@ describe('Task evidence availability', () => {
       return { client, user };
     }
 
+    it.each([1, 2])('stops a cancelled refetch at page %i and keeps the newly selected task', async pendingPage => {
+      const { client, user } = await loadLinkedSecondPage();
+      if (pendingPage === 2) api.getRunTaskEvidence.mockResolvedValueOnce(partial);
+      const finishOldPage = delayEvidenceRead();
+      await act(async () => { void client.refetchQueries({ queryKey: ['task-evidence'] }); });
+      expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith('run-1', {
+        attempt_id: 'A1', execution: undefined, cursor: pendingPage === 1 ? undefined : '100',
+      });
+
+      const gone = new ApiError(404, 'NOT_FOUND', 'Missing attempt');
+      api.getRunTaskEvidence.mockRejectedValueOnce(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'))
+        .mockResolvedValueOnce({ ...page, items: [{ ...task, task_key: '119', exit_status: 61 }] })
+        .mockRejectedValue(gone);
+      await user.selectOptions(screen.getByLabelText('Execution status'), 'SUCCEEDED');
+      expect(await screen.findByRole('alert')).toHaveTextContent(/don’t have access/);
+      await waitFor(expectWithdrawn);
+      await user.click(button('FAILED'));
+      await user.click(await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' }));
+      expect(grant()).toBe('119');
+
+      await finishOldPage(pendingPage === 1 ? partial : gone);
+      const cursors = api.getRunTaskEvidence.mock.calls.map(([, params]) => params.cursor).filter(Boolean);
+      expect(cursors).toEqual(pendingPage === 1 ? ['100'] : ['100', '100']);
+      expect(search()).toBe('?view=evidence&attempt=A1&task=119');
+      expect(screen.getByLabelText('Task Inspector')).toHaveTextContent('61');
+      expect(button('.command.err · Open Full Log')).toBeEnabled();
+      expect(grant()).toBe('119');
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('does not start the next page if cancellation lands between pages of a refetch', async () => {
+      const { client, user } = await loadLinkedSecondPage();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      api.getRunTaskEvidence
+        .mockImplementationOnce(async () => { await gate; return partial; })
+        .mockImplementationOnce(async () => { await gate; throw new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'); });
+      await act(async () => { void client.refetchQueries({ queryKey: ['task-evidence'] }); });
+      await user.click(button('FAILED'));
+      await screen.findByText('Loading tasks…');
+      // Settle both reads together so the denial follows the first page before the next fetch.
+      await act(async () => { release(); });
+      await waitFor(expectWithdrawn);
+      expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(4);
+    });
+
     it('blocks pagination while rechecking page two and applies its denial to the cached filter', async () => {
       const { client, user } = await loadLinkedSecondPage();
       // Make only All tasks stale before visiting FAILED.

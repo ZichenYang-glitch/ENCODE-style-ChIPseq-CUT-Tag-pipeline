@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CancelledError, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, Play, RotateCcw, Square, X } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { cancelRun, getRun, getRunTaskEvidence, startRun } from '../../api/generated/runs/runs';
@@ -181,11 +181,13 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     queryKey: [...evidenceScope(attemptId), execution],
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ queryKey, pageParam }) => {
-      // Reading the signal would cancel subsequent reads when switching filters.
-      // A late loss still applies unless the original query state has been replaced.
+      // Leave reads alive across filter switches, but stop a refetch cancelled between pages.
       const pending = queryClient.getQueryState(queryKey);
+      if (pending?.fetchStatus !== 'fetching') throw new CancelledError();
       const page = await readEvidencePage(run.run_id, attemptId, execution, pageParam);
-      if (page.loss && pending && pending === queryClient.getQueryState(queryKey)) {
+      // A superseded page must neither supply the next cursor nor withdraw newer evidence.
+      if (pending !== queryClient.getQueryState(queryKey)) throw new CancelledError();
+      if (page.loss) {
         const scope = { queryKey: evidenceScope(page.attempt_id) };
         // Replace the whole chain, including this continuation and any filter now on screen.
         void queryClient.cancelQueries(scope);
