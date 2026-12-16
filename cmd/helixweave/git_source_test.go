@@ -185,6 +185,30 @@ func TestNextflowGitHistory(t *testing.T) {
 	}
 }
 
+// Only tree verification opens mod.nf. Count across processes, keeping each
+// watch clear of fixture setup and deliberate edits. Alternating open/close
+// events avoid inotify coalescing consecutive measurements.
+func checkGitReads(t *testing.T, module string, want int, action func()) {
+	t.Helper()
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	requireOK(t, err)
+	defer func() { _ = unix.Close(fd) }()
+	_, err = unix.InotifyAddWatch(fd, module, unix.IN_OPEN|unix.IN_CLOSE_NOWRITE)
+	requireOK(t, err)
+	action()
+	const pair = 2 * unix.SizeofInotifyEvent
+	var events [32 * pair]byte
+	n, err := unix.Read(fd, events[:])
+	if err == unix.EAGAIN {
+		n = 0
+	} else {
+		requireOK(t, err)
+	}
+	if n != want*pair {
+		t.Fatalf("auxiliary module opened %d times, want %d", n/pair, want)
+	}
+}
+
 func TestNextflowGitIdentity(t *testing.T) {
 	bin := buildService(t)
 	s, inputs, source, want := gitService(t, bin, "module")
@@ -195,7 +219,13 @@ func TestNextflowGitIdentity(t *testing.T) {
 	if compiled.Files["source/main.nf"] != want.EntrySHA256 {
 		t.Fatal("missing measured entry")
 	}
-	id := planTrace(t, s, inputs, "git", 200)
+	// Isolate the install from the fixture's compile drift check.
+	module := filepath.Join(source, "mod.nf")
+	s.stop()
+	checkGitReads(t, module, 1, func() { compilePack(t, dir, true, "--write") })
+	checkGitReads(t, module, 1, s.restart)
+	var id string
+	checkGitReads(t, module, 1, func() { id = planTrace(t, s, inputs, "git", 200) })
 	base := filepath.Join(s.volumes[safefs.Database], "locks", id)
 	original := readFixture(t, base, "trace-plan.json")
 	var tr runner.TracePlan
@@ -227,7 +257,6 @@ func TestNextflowGitIdentity(t *testing.T) {
 			t.Fatal("cache was materialized")
 		}
 	}
-	module := filepath.Join(source, "mod.nf")
 	info, err := os.Stat(module)
 	requireOK(t, err)
 	saved := readFixture(t, source, "mod.nf")
@@ -263,23 +292,20 @@ func TestNextflowGitIdentity(t *testing.T) {
 	if readFixture(t, base, "trace-plan.json") != original {
 		t.Fatal("wrong control plan")
 	}
-	// Count open/close pairs on the auxiliary file, across the controller
-	// and supervisor. Alternating events avoid inotify coalescing.
-	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
-	requireOK(t, err)
-	defer func() { _ = unix.Close(fd) }()
-	_, err = unix.InotifyAddWatch(fd, module, unix.IN_OPEN|unix.IN_CLOSE_NOWRITE)
-	requireOK(t, err)
-	s.request("POST", path+"/start", initialTrace(), false, 200)
-	st := waitTrace(t, s, id, "succeeded")
 	// Reservation, materialization, launch, handoff, drain and verification.
-	const pair = 2 * unix.SizeofInotifyEvent
-	var events [32 * pair]byte
-	n, err := unix.Read(fd, events[:])
-	requireOK(t, err)
-	if n != 6*pair {
-		t.Fatalf("auxiliary module opened %d times, want six live checks", n/pair)
-	}
+	var st record
+	checkGitReads(t, module, 6, func() {
+		s.request("POST", path+"/start", initialTrace(), false, 200)
+		st = waitTrace(t, s, id, "succeeded")
+	})
+	checkGitReads(t, module, 0, func() {
+		for range 100 {
+			run := s.request("GET", path, nil, false, 200)["run"].(record)
+			if run["state"] != "succeeded" || run["last_attempt_id"] != st["last_attempt_id"] {
+				t.Fatal("status query lost the completed attempt")
+			}
+		}
+	})
 	attempt := st["last_attempt_id"].(string)
 	execDir := filepath.Join(base, "executions", attempt)
 	var tasks runner.TraceReport
