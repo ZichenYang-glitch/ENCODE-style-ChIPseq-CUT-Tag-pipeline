@@ -490,7 +490,12 @@ func (a *AST) compileInputs(r *resources) error {
 				return fmt.Errorf("invalid matrix threshold %s", key)
 			}
 		}
-		for key, literal := range rule.condition() {
+	}
+	for _, when := range a.conditions {
+		if _, err := canonicalObject(when); err != nil {
+			return err
+		}
+		for key, literal := range when {
 			projection := asObject(cfg[key])
 			if _, locked := d.Schema.Locked[key]; locked {
 				projection = asObject(f.props[key])

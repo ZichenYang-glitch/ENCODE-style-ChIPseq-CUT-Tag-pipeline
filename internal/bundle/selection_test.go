@@ -248,6 +248,66 @@ func TestProcessSelectionIsVersioned(t *testing.T) {
 	}
 }
 
+func TestTaggedAuxiliaryReadback(t *testing.T) {
+	const contract = `{"schema_version":"1.8","required_anchors":[],"processes":{
+		"JOIN":"output","PREP":{"auxiliary_tag":"build"},"A:STEP":{"auxiliary_tag":"{sample}","when_config":{"filter":true}},
+		"B:STEP":{"auxiliary_tag":"{sample}","when_config":{"filter":false}}},
+		"roles":{"note":{"process":"JOIN","scope":"run","glob":"note.txt","cardinality":"optional"}}}`
+	var d dictionary
+	var s samples
+	if !d.decode([]byte(contract)) || !decodeDocument([]byte(selectedRows), &s) {
+		t.Fatal("bad test inputs")
+	}
+	s.Selection.value.Members = []Member{}
+	p, err := d.plan(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := traceDigest("fixture")
+	var h header
+	h.Pack.Lock = sum
+	l := TraceLock{Version: 6, Pack: sum, Run: "run", Attempt: "now"}
+	e, tr := &l.Execution, &l.Trace
+	e.Engine, e.Version, e.Session, e.Mode, e.Executor, e.Site, e.Profile = "nextflow", "test", sum, "local", "local", "test", sum
+	e.Isolation, e.Scope, e.Cleanup, e.Complete, e.Jobs = "subreaper_pgid", "local_controller", "drained", true, []string{}
+	e.Cache.Envelope, e.Cache.Parent, e.Cache.Trace = sum, "prior", traceDigest("prior")
+	tr.Runtime, tr.SHA, tr.Index, tr.Drain = "docker", sum, sum, sum
+	for _, name := range []string{"JOIN", "PREP", "A:STEP", "B:STEP"} {
+		tr.Images = append(tr.Images, ProcessImage{name, sum})
+	}
+	task := func(id, process, tag string) Task {
+		return Task{ProcessImage: ProcessImage{process, sum}, ID: id, Tag: tag, Hash: traceDigest(id)[:32],
+			Status: "COMPLETED", Origin: "now", Exit: new(int), Attempt: 1, Sources: []string{}}
+	}
+	out, fixed := task("1", "JOIN", "-"), task("2", "PREP", "build")
+	a, b := task("3", "A:STEP", "s000001"), task("4", "A:STEP", "s000002")
+	a.Status, a.Origin = "CACHED", "prior"
+	e.Cache.Keys = []string{l.ReuseKey(a, map[string]File{})}
+	check := func(want bool, rows ...Task) {
+		t.Helper()
+		tr.Tasks = rows
+		l.Evidence.Receipt = l.Receipt()
+		raw, err := json.Marshal(l)
+		if err != nil || d.verifyTrace(raw, h, p, nil, Manifest{}) != want {
+			t.Fatalf("expected acceptance %t for %v: %v", want, rows, err)
+		}
+	}
+	check(true, out, fixed, b, a)
+	check(true, out, a)
+	check(false, fixed, a)
+	check(false, out, a, task("5", a.Process, a.Tag))
+	check(false, out, a, task("5", "B:STEP", b.Tag))
+	check(false, out, a, task("5", "PREP", "-"))
+	check(false, out, a, task("5", b.Process, "s000003"))
+	fixed.Sources = []string{"note"}
+	check(false, out, a, fixed)
+	e.Cache.Parent = "another"
+	check(false, out, a)
+	e.Cache.Parent = "prior"
+	a.Tag = b.Tag // A valid token, but the reuse key binds the original one.
+	check(false, out, a)
+}
+
 func TestTraceInventoryExcludesHiddenMembers(t *testing.T) {
 	rules := strings.NewReplacer("1.3", "1.4", `{"scope":`, `{"process":"COUNT","scope":`, "lane-*.bin", "*.bin").Replace(selectedRules)
 	p, e := Plan([]byte(rules), []byte(selectedRows))

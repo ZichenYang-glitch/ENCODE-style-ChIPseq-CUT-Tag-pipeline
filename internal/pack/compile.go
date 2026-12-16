@@ -65,7 +65,7 @@ type declaration struct {
 	}
 	Engine struct {
 		Driver, Entrypoint string
-		Processes          ProcessInventory
+		Processes          object // mode string or a tagged auxiliary declaration
 		OutputMode         string `json:"output_mode"`
 		Profile            string `json:"runtime_profile"`
 		Resume             string `json:"resume_capability"`
@@ -108,6 +108,7 @@ type AST struct {
 	scripts                              map[string][]byte
 	native, row, workbench               *js.Schema
 	defaults                             object
+	conditions                           []object // selectors shared by compilation and the frozen sample document
 	resultIntegers                       map[string]bool
 	columns                              []string // Canonical keys parallel to the native sheet header.
 	optional                             []string // String cells whose empty editing value means absent.
@@ -170,7 +171,7 @@ type ProcessInventory map[string]string
 func (p ProcessInventory) Names() map[string]bool {
 	m := map[string]bool{}
 	for name, mode := range p {
-		m[name] = mode == "output" || mode == "auxiliary" || mode == "image_only"
+		m[name] = mode == "output" || mode == "auxiliary" || mode == "tagged_auxiliary" || mode == "image_only"
 	}
 	return m
 }
@@ -180,10 +181,14 @@ func (a *AST) HasProcessInventory() bool { return a.decl.Engine.Processes != nil
 // Processes is the entire image inventory, independent of this Run's branches.
 // Legacy declarations authorize only the selectors they actually declare.
 func (a *AST) Processes() map[string]bool {
-	if a.HasProcessInventory() {
-		return a.decl.Engine.Processes.Names()
+	if !a.HasProcessInventory() {
+		return a.outputProcesses()
 	}
-	return a.outputProcesses()
+	names := map[string]bool{}
+	for name := range a.decl.Engine.Processes {
+		names[name] = true
+	}
+	return names
 }
 
 func (a *AST) outputProcesses() map[string]bool {
@@ -565,9 +570,7 @@ func (a *AST) compileDictionary(r *resources) error {
 				role["process"] = r.Process
 			}
 			if when := r.condition(); when != nil {
-				if _, e := canonicalObject(when); e != nil {
-					return e
-				}
+				a.conditions = append(a.conditions, when)
 				if r.ReadGroups != nil {
 					role["read_groups"] = r.ReadGroups
 				} else {
@@ -642,6 +645,9 @@ func (a *AST) compileDictionary(r *resources) error {
 		for name, mode := range processes {
 			if (mode == "output") != outputs[name] {
 				return fmt.Errorf("process %s conflicts with output rules", name)
+			}
+			if when := asObject(asObject(mode)["when_config"]); when != nil {
+				a.conditions = append(a.conditions, when)
 			}
 			delete(outputs, name)
 		}

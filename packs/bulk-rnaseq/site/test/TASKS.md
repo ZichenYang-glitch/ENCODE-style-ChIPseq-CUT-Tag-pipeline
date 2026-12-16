@@ -8,7 +8,7 @@ GOPROXY=off python3 -I packs/bulk-rnaseq/site/test/check_tasks.py
 GOPROXY=off python3 -I packs/bulk-rnaseq/site/test/check_tasks.py --gap
 ```
 
-第一条只向标准输出写 JSON。后两条使用本地 Go 工具链和依赖，临时把专用测试叠加到 `internal/runner`。末条只复现带标签辅助任务的拒绝，预期拒绝时测试通过。现有[输入草稿](TEST.md)、合成录制与站点资格均不变。
+第一条只向标准输出写 JSON。后两条使用本地 Go 工具链和依赖，临时把专用测试叠加到 `internal/runner`。末条只对照旧辅助声明与显式标签声明。现有[输入草稿](TEST.md)、合成录制与站点资格均不变。
 
 本次核对 **13 条 test 路径**。其中 8 条仅 test 可能进入，5 条与生产共用。另有一条仅供生产比较。对自动推断链向的样本，两种配置都可能调用子采样和 Salmon。此处的 `SALMON_INDEX` 只在没有可用索引时考虑，test 已指定 `salmon_index` 且选择伪比对，不将该调用纳入 test。
 
@@ -38,8 +38,8 @@ GOPROXY=off python3 -I packs/bulk-rnaseq/site/test/check_tasks.py --gap
 | 三处 Salmon | `workflows/rnaseq/main.nf:148–169,195–216,439–458,754–776` 和 `subworkflows/nf-core/fastq_subsample_fq_salmon/main.nf:24–38` 区分自动链向推断、BAM 定量和 test 额外的伪比对。后两条发布位置分别由 `conf/modules/quantify_bam_salmon.config:6–25`、`quantify_pseudo_alignment.config:6–34` 指向 aligner 和 pseudo_aligner。只有 BAM 路径可对照现有 star_salmon 定量角色。 |
 | 映射与矩阵 | `subworkflows/nf-core/quant_tximport_summarizedexperiment/main.nf:31–55` 中映射取首份结果，meta 为空。合并时导入标签是 `all_samples`，跳过合并时改成逐样本。此处只列合并分支，见 `nextflow.config:98`。不能套合成的 `-`。 |
 
-[现行 S2f/S2g](../../../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2f-完整进程清单与本次任务) 要求辅助任务无交接文件、run 级、最多一次且标签为 `-`。单独取 `NFCORE_RNASEQ:PREPARE_GENOME:CUSTOM_CATADDITIONALFASTA`，只有一条 `genome_transcriptome` 记录，即使试填 `auxiliary` 也被 `TracePlan.assign` 拒绝。过滤阶段的 `BBMAP_BBSPLIT/s000001` 也不能保留样本归属。不得改名、抹掉标签或伪造 output。
+[S2f/S2g](../../../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2f-完整进程清单与本次任务) 的旧 `auxiliary` 仅接受一条无交接文件、标签为 `-` 的 run 级记录。固定标签 `genome_transcriptome` 和过滤阶段的样本执行名 `s000001` 都会被这条规则拒绝。不得改名、抹掉标签或伪造 output。
 
-建议先由 Tibo 裁决是否给无交接文件的进程显式声明固定 run 标签或逐样本执行名。仅对已选分支按冻结 owner 展开，逐键限一次，保留旧辅助规则。声明须进入锁和词典，任务匹配与离线验读对称执行。含产物的 `all_samples` 需要另核标签和结果契约。
+S2f 的 `auxiliary_tag` 在隔离的阳性对照中保留上述两个原标签，逐样本记录按冻结执行名归属。候选仍为 `image_only`。标签未知的调用和含产物的 `all_samples` 仍需另核。
 
 恢复时先按完整进程名和原标签配对。按 `internal/runner/trace.go` 的 `bindProducers` 核对上一尝试成功记录的样本、完整工作哈希、任务尝试号、镜像摘要和文件，保留最初生产者。`internal/bundle/trace.go` 的 `ReuseKey` 还绑定运行、会话、缓存封套、父链、追踪及可用的源码身份。本次仅用合成记录核对局部条件。站点生效配置、实物镜像、完整任务集合、恢复与科研结果均未验证。

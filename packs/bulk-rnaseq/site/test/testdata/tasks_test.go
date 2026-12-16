@@ -2,6 +2,7 @@
 package runner
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -47,10 +48,26 @@ func bulkTasks(t *testing.T) bulkCandidate {
 
 func TestBulkTaggedAuxiliary(t *testing.T) {
 	c := bulkTasks(t)
-	for _, tc := range []struct{ process, scope, tag, observed string }{
+	cases := []struct{ process, scope, tag, observed string }{
 		{prep + "CUSTOM_CATADDITIONALFASTA", "run", "genome_transcriptome", "genome_transcriptome"},
 		{filter + "BBMAP_BBSPLIT", "sample", "execution_token", "s000001"},
-	} {
+	}
+	// Compile only the two counterexamples in a private copy. Keep the
+	// candidate and both original controls unchanged.
+	file := filepath.Join(os.Getenv("BULK_TASK_FIXTURE"), "tagged", "workflow.yaml")
+	data, err := os.ReadFile(file)
+	traceOK(t, err)
+	for _, tc := range cases {
+		tag := tc.tag
+		if tc.scope == "sample" {
+			tag = "{sample}"
+		}
+		key := `"` + tc.process + `": `
+		data = bytes.Replace(data, []byte(key+`"image_only"`), []byte(key+`{"auxiliary_tag":"`+tag+`"}`), 1)
+	}
+	traceOK(t, os.WriteFile(file, data, 0600))
+	tagged, _ := compileBulkFixture(t, "tagged", c.Preview)
+	for _, tc := range cases {
 		t.Run(tc.process, func(t *testing.T) {
 			call := c.Calls[tc.process]
 			if c.Engine.Processes[tc.process] != "image_only" || call.Tag == nil || *call.Tag != tc.tag || call.Scope != tc.scope || call.Family != nil {
@@ -65,7 +82,19 @@ func TestBulkTaggedAuxiliary(t *testing.T) {
 			row.Tag = "-"
 			_, err := p.assign([]TaskEvidence{row}, true)
 			traceOK(t, err)
-			t.Logf("one row with tag %q rejected, dash control accepted", tc.observed)
+
+			row.Tag = tc.observed
+			rows := []TaskEvidence{row}
+			rules, err := tagged.assign(rows, false)
+			traceOK(t, err)
+			owner := ""
+			if tc.scope == "sample" {
+				owner = "A"
+			}
+			if rows[0].Tag != tc.observed || rows[0].Sample != owner || len(rules[0]) != 0 {
+				t.Fatal("lost tag, misattributed sample or claimed output")
+			}
+			t.Logf("tag %q rejected by legacy auxiliary, preserved by explicit control", tc.observed)
 		})
 	}
 }
@@ -115,7 +144,7 @@ func compileBulkFixture(t *testing.T, name string, preview map[string]any) (Trac
 	if len(p.Owners) != 2 || len(p.Rows) != 3 || p.ProcessesSHA == "" {
 		t.Fatal("wrong frozen input plan")
 	}
-	plan := TracePlan{Processes: p.Processes}
+	plan := TracePlan{Processes: p.Processes, AuxiliaryTags: p.AuxiliaryTags, AuxiliaryOwners: p.AuxiliaryOwners}
 	for _, r := range p.Tasks {
 		plan.Rules = append(plan.Rules, TraceRule{Process: r.Process, Tag: r.Tag, Role: r.Role, Pattern: r.Pattern, Kind: r.Scope.Kind, Owner: r.Scope.ID, Cardinality: r.Cardinality})
 	}

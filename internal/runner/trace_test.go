@@ -567,6 +567,58 @@ func TestTaskProjectionUsesDrainEvidence(t *testing.T) {
 	}
 }
 
+func TestTaggedAuxiliaryAssignment(t *testing.T) {
+	plan := TracePlan{
+		Processes:       pack.ProcessInventory{"JOIN": "output", "PREP": "tagged_auxiliary", "A:STEP": "tagged_auxiliary", "B:STEP": "tagged_auxiliary", "CHECK": "image_only"},
+		AuxiliaryTags:   map[string]string{"PREP": "build", "A:STEP": "{sample}"},
+		AuxiliaryOwners: map[string]map[string]string{"build": {"build": ""}, "{sample}": {"s000001": "A", "s000002": "B"}},
+		Rules:           []TraceRule{{Process: "JOIN", Tag: "-"}},
+	}
+	out := TaskEvidence{Process: "JOIN", Tag: "-"}
+	_, err := plan.assign([]TaskEvidence{out}, true)
+	traceOK(t, err) // Every auxiliary may be skipped.
+	fixed := TaskEvidence{Process: "PREP", Tag: "build"}
+	a := TaskEvidence{Process: "A:STEP", Tag: "s000001", Status: "COMPLETED", Hash: "first", Attempt: 1}
+	b := TaskEvidence{Process: "A:STEP", Tag: "s000002", Status: "COMPLETED", Hash: "second", Attempt: 1}
+	rows := []TaskEvidence{fixed, b, a, out}
+	matched, err := plan.assign(rows, true)
+	traceOK(t, err)
+	if rows[0].Sample != "" || rows[1].Sample != "B" || rows[2].Sample != "A" || len(matched[0])+len(matched[1])+len(matched[2]) != 0 {
+		t.Fatal("auxiliary claimed a file rule or the wrong owner")
+	}
+	for _, bad := range [][]TaskEvidence{
+		{a, a}, {fixed, fixed}, {{Process: "PREP", Tag: "Build"}}, {{Process: "PREP", Tag: "-"}},
+		{{Process: "B:STEP", Tag: a.Tag}}, {{Process: "CHECK", Tag: a.Tag}},
+		{{Process: a.Process, Tag: "A"}}, {{Process: a.Process, Tag: "s000003"}},
+	} {
+		if _, err := plan.assign(bad, false); err == nil {
+			t.Fatal("accepted wrong or repeated auxiliary on interruption", bad)
+		}
+	}
+	if _, err := plan.assign([]TaskEvidence{fixed, a, b}, true); err == nil {
+		t.Fatal("auxiliaries replaced required output")
+	}
+	parent := TraceReport{Intent: LaunchIntent{Attempt: "parent"}, Tasks: rows[1:3]}
+	traceOK(t, parent.bindProducers(TraceReport{}))
+	a.Status, b.Status = "CACHED", "CACHED"
+	next := TraceReport{Intent: LaunchIntent{Attempt: "child"}, Tasks: []TaskEvidence{a, b}}
+	_, err = plan.assign(next.Tasks, false)
+	traceOK(t, err)
+	traceOK(t, next.bindProducers(parent))
+	if next.Tasks[0].Origin != "parent" || len(next.Reused) != 2 {
+		t.Fatal("lost auxiliary cache origin")
+	}
+	next.Tasks[0].Attempt++
+	if next.bindProducers(parent) == nil {
+		t.Fatal("reused work from a different task attempt")
+	}
+	next.Tasks[0].Attempt--
+	next.Tasks[0].Hash, next.Tasks[1].Hash = b.Hash, a.Hash
+	if next.bindProducers(parent) == nil {
+		t.Fatal("reused the other sample's work")
+	}
+}
+
 func TestTraceLaunchInventory(t *testing.T) {
 	d, i, _ := traceSetup(t)
 	const path = "locks/run/trace-plan.json"

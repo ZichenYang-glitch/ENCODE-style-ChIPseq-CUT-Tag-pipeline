@@ -59,22 +59,23 @@ def fixture(root, doc, control):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gap", action="store_true", help="only replay tagged auxiliary rejection")
+    parser.add_argument("--gap", action="store_true", help="compare legacy and explicitly tagged auxiliaries")
     args = parser.parse_args()
     doc = read_candidate()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "tasks.json").write_text(json.dumps(doc["candidate"]))
+        fixture(root / "tagged", doc, False)
+        shutil.copytree(BULK / "fixtures/reads", root / "reads")
+        case = json.loads((BULK / "fixtures/conformance.json").read_bytes())[0]
+        inputs = case["inputs"]
+        inputs["config"] = {}
+        inputs["samples"] = inputs["samples"][:3]  # A has two lanes, B one.
+        (root / "inputs.json").write_text(json.dumps(inputs))
         pattern = "^TestBulkTaggedAuxiliary$"
         if not args.gap:
             fixture(root / "review", doc, False)
             fixture(root / "control", doc, True)
-            shutil.copytree(BULK / "fixtures/reads", root / "reads")
-            case = json.loads((BULK / "fixtures/conformance.json").read_bytes())[0]
-            inputs = case["inputs"]
-            inputs["config"] = {}
-            inputs["samples"] = inputs["samples"][:3]  # A has two lanes, B one.
-            (root / "inputs.json").write_text(json.dumps(inputs))
             pattern = "^TestBulk(TaggedAuxiliary|TaskCandidate)$"
         overlay = root / "overlay.json"
         target = REPO / "internal/runner/bulk_test_candidate_test.go"

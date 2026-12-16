@@ -71,6 +71,10 @@ type TaskRule struct {
 // the directory entries or the order of observations returned by the engine.
 type OutputPlan struct {
 	Processes map[string]string `json:"-"`
+	// Active process -> selector -> observed tag -> owner. Share each
+	// selector's lookup table across all processes, including sample tags.
+	AuxiliaryTags   map[string]string            `json:"-"`
+	AuxiliaryOwners map[string]map[string]string `json:"-"`
 	// lock.json only admits lowercase field names. Preserve case-sensitive
 	// process keys in the dictionary and seal their mapping by digest here.
 	ProcessesSHA string `json:"processes_sha256,omitempty"`
@@ -105,9 +109,9 @@ func (d dictionary) selects() bool { return d.Version == "1.3" || d.tables() || 
 
 func (d dictionary) plan(s samples) (OutputPlan, error) {
 	tokens := map[string]string{}
-	p := OutputPlan{Processes: d.Processes.value, Source: d.Source.value, Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
+	p := OutputPlan{Processes: d.modes, Source: d.Source.value, Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
 	if p.Processes != nil {
-		p.ProcessesSHA = traceDigest(p.Processes)
+		p.ProcessesSHA = traceDigest(d.Processes.value)
 	}
 	if d.selects() != s.Selection.present || s.Selection.present && p.selection == nil {
 		return p, ErrInventory
@@ -191,6 +195,25 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 	ids := map[string]bool{}
 	routes := map[route]bool{}
 	keys := map[string]bool{}
+	if len(d.tagged) != 0 {
+		p.AuxiliaryTags = map[string]string{}
+		p.AuxiliaryOwners = map[string]map[string]string{}
+	}
+	for name, aux := range d.tagged {
+		active, err := p.applies(aux.When.value, keys)
+		if err != nil {
+			return err
+		}
+		if !active {
+			continue
+		}
+		p.AuxiliaryTags[name] = aux.Tag
+		if aux.Tag == "{sample}" {
+			p.AuxiliaryOwners[aux.Tag] = p.byScope["sample"]
+		} else {
+			p.AuxiliaryOwners[aux.Tag] = map[string]string{aux.Tag: ""}
+		}
+	}
 	for _, role := range slices.Sorted(maps.Keys(d.Roles)) {
 		r := d.Roles[role]
 		owners, glob := p.byScope[r.Scope], r.Glob.value

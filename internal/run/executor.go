@@ -73,6 +73,7 @@ func (x *Executor) tracePlan(frozen bundle.OutputPlan) ([]byte, error) {
 // for both launch and offline conformance.
 func TaskPlan(source pack.GitSource, frozen bundle.OutputPlan) runner.TracePlan {
 	plan := runner.TracePlan{Source: source, Processes: frozen.Processes}
+	plan.AuxiliaryTags, plan.AuxiliaryOwners = frozen.AuxiliaryTags, frozen.AuxiliaryOwners
 	for _, rule := range frozen.Tasks {
 		plan.Rules = append(plan.Rules, runner.TraceRule{Process: rule.Process, Tag: rule.Tag, Role: rule.Role, Pattern: rule.Pattern, Kind: rule.Scope.Kind, Owner: rule.Scope.ID, Cardinality: rule.Cardinality})
 	}

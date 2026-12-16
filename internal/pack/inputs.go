@@ -170,7 +170,9 @@ func (a *AST) PlanDocument(inputs any, references []byte, members any) ([]byte, 
 			}
 			config[key] = values[key]
 		}
-		for key := range rule.condition() {
+	}
+	for _, when := range a.conditions {
+		for key := range when {
 			if values[key] == nil {
 				return nil, errors.New("missing output selector")
 			}
