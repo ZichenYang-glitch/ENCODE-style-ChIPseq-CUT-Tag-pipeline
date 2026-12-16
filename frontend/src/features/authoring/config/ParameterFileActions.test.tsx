@@ -1,7 +1,8 @@
 import type { RJSFSchema } from '@rjsf/utils';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PLATFORM_AUTHORING_LIMITS } from '../../../contracts/schemaContract';
 import { saveArtifactBlob } from '../../../domain/handoff/artifactDownload';
 import { ParameterFileActions } from './ParameterFileActions';
 
@@ -31,13 +32,96 @@ const schema: RJSFSchema = {
   ],
 };
 
+const jsonFile = (contents: BlobPart) => new File([contents], 'nf-params.json', { type: 'application/json' });
+
 async function choose(contents: string | Blob) {
-  const file = new File([contents], 'nf-params.json', { type: 'application/json' });
-  await userEvent.upload(screen.getByLabelText('nf-params.json'), file);
+  await userEvent.upload(screen.getByLabelText('nf-params.json'), jsonFile(contents));
   return screen.findByRole('dialog', { name: 'Review nf-params.json' });
 }
 
 const apply = () => screen.getByRole('button', { name: 'Apply changes' });
+
+describe('consecutive parameter file selections', () => {
+  const first = '{"count":93}';
+  const latest = '{"count":0}';
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  async function selectBoth(second: BlobPart = latest) {
+    const readers: FileReader[] = [];
+    vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementation(function (this: FileReader) {
+      readers.push(this);
+    });
+    const onApply = vi.fn();
+    render(<ParameterFileActions schema={schema} value={{ count: 2, note: 'keep' }} onApply={onApply} disabled={false} />);
+    const input = screen.getByLabelText('nf-params.json');
+    const file = jsonFile(second);
+    await userEvent.upload(input, jsonFile(first));
+    await userEvent.upload(input, file);
+    return { readers, onApply, input, file };
+  }
+
+  function finish(reader: FileReader, source: string | null) {
+    if (source !== null) Object.defineProperty(reader, 'result', { value: new TextEncoder().encode(source).buffer });
+    act(() => {
+      reader.dispatchEvent(new ProgressEvent(source === null ? 'error' : 'load'));
+      reader.dispatchEvent(new ProgressEvent('loadend'));
+    });
+  }
+
+  it.each([['success', first], ['failure', null]])('ignores a late %s and applies only the last selection', async (_, late) => {
+    const { readers, onApply } = await selectBoth();
+    finish(readers[1], latest);
+    expect(screen.getByRole('dialog')).toHaveTextContent('count · Overwrite 2 → 0');
+    finish(readers[0], late);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent('count · Overwrite 2 → 0');
+    expect(onApply).not.toHaveBeenCalled();
+    await userEvent.click(apply());
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply).toHaveBeenCalledWith({ count: 0, note: 'keep' });
+  });
+
+  it('rejects an oversized replacement before reading it and discards the earlier file', async () => {
+    const { readers, onApply } = await selectBoth(new Uint8Array(PLATFORM_AUTHORING_LIMITS.max_request_bytes + 1));
+    expect(readers).toHaveLength(1);
+    finish(readers[0], first);
+    expect(screen.getByRole('alert')).toHaveTextContent('2 MiB');
+    expect(apply()).toBeDisabled();
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it('keeps a read error for the latest file without offering the earlier values', async () => {
+    const { readers, onApply } = await selectBoth();
+    finish(readers[1], null);
+    finish(readers[0], first);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not read');
+    expect(apply()).toBeDisabled();
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it('clears a preview that finished while the next file was being chosen', async () => {
+    const onApply = vi.fn();
+    render(<ParameterFileActions schema={schema} value={{}} onApply={onApply} disabled={false} />);
+    await choose(first);
+    await userEvent.upload(screen.getByLabelText('nf-params.json'), jsonFile('[]'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('JSON object');
+    expect(apply()).toBeDisabled();
+    expect(onApply).not.toHaveBeenCalled();
+  });
+
+  it.each(['Cancel', 'Close dialog'])('stays closed after %s and accepts the same file again', async name => {
+    const { readers, onApply, input, file } = await selectBoth();
+    finish(readers[1], latest);
+    await userEvent.click(screen.getByRole('button', { name }));
+    finish(readers[0], first);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await userEvent.upload(input, file);
+    finish(readers[2], latest);
+    expect(screen.getByRole('dialog')).toHaveTextContent('count · Overwrite 2 → 0');
+    expect(onApply).not.toHaveBeenCalled();
+  });
+});
 
 describe('ParameterFileActions', () => {
   it('previews changes, skips invalid or unavailable values and merges only after confirmation', async () => {

@@ -1,6 +1,6 @@
 import { deepEquals, type RJSFSchema } from '@rjsf/utils';
 import { Download, Upload } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import { isJsonValue, isPlainObject } from '../../../contracts/jsonSafety';
@@ -63,19 +63,37 @@ export function ParameterFileActions({ schema, value, onApply, disabled }: {
   disabled: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const pending = useRef<FileReader | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [issue, setIssue] = useState('');
   const { changes: exported } = useMemo(() => reviewParameters(schema, value), [schema, value]);
-  const close = () => { setIssue(''); setPreview(null); };
+
+  function cancelRead() {
+    const reader = pending.current;
+    pending.current = null; // abort() can fire loadend synchronously.
+    reader?.abort();
+  }
+
+  useEffect(() => cancelRead, []);
+
+  function close() {
+    cancelRead();
+    setIssue('');
+    setPreview(null);
+  }
 
   function read(file: File) {
+    close();
     if (file.size > PLATFORM_AUTHORING_LIMITS.max_request_bytes) return setIssue('Choose a JSON file up to 2 MiB.');
     const reader = new FileReader();
-    reader.onerror = () => setIssue('Could not read the selected file.');
-    reader.onload = () => {
+    pending.current = reader;
+    reader.onloadend = () => {
+      if (pending.current !== reader) return;
+      pending.current = null;
+      if (reader.result === null || typeof reader.result === 'string') return setIssue('Could not read the selected file.');
       let source: string;
       try {
-        source = new TextDecoder('utf-8', { fatal: true }).decode(reader.result as ArrayBuffer);
+        source = new TextDecoder('utf-8', { fatal: true }).decode(reader.result);
       } catch {
         return setIssue(INVALID_FILE);
       }
