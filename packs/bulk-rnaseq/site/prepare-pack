@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -18,14 +19,11 @@ base = pack.parents[1]
 inventory_sha = "3cae9f36c2b872958dd82b2233cc178aa53fe7ab6111f7bdb0346f8e2bbbe9cf"
 
 
-def inventory(release, revision):
+def inventory():
     raw = (pack / "site/container-inventory-3.26.0.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != inventory_sha:
         sys.exit("生产镜像清单摘要不符，请恢复同版安装包。")
-    doc = json.loads(raw)
-    if (release, revision) != (doc["release"], doc["commit"]):
-        sys.exit("生产镜像清单与上游版本或提交不符。")
-    return doc["entries"]
+    return json.loads(raw)
 
 
 def field(text, key):
@@ -117,18 +115,26 @@ def declare_processes(text, entries):
     return text.replace("\nengine:\n", "\n" + "\n".join(lines) + "\n")
 
 
-def review(entries, dest, contract):
-    # Read only after the compiler has proved the Git tree. A lexical tag
-    # directive is a review aid, never an observed task or resolved owner.
+def review(entries, dest, contract, test=False):
+    # Read only after the compiler has proved the Git tree.
+    modules = {}
+    for item in entries:
+        path = item["source_file"]
+        if path not in modules:
+            modules[path] = (dest / "upstream" / path).read_bytes()
+        if hashlib.sha256(modules[path]).hexdigest() != item["source_file_sha256"]:
+            sys.exit(f"进程 {item['process']} 的模块摘要与清单不符。")
+    if test:
+        return
+
+    # The production review also shows lexical tags, never observed tasks.
     roles = {}
     for role, rule in contract["roles"].items():
         roles.setdefault(rule["process"], {})[role] = rule
     rows = {}
     for item in entries:
         name = item["process"]
-        data = (dest / "upstream" / item["source_file"]).read_bytes()
-        if hashlib.sha256(data).hexdigest() != item["source_file_sha256"]:
-            sys.exit(f"进程 {name} 的模块摘要与生产清单不符。")
+        data = modules[item["source_file"]]
         tags = re.findall(r'^[ \t]*tag[ \t]+(.+)$', data.decode("utf-8"), re.MULTILINE)
         rows[name] = {"image_coordinate": item["image_coordinate"], "source_file": item["source_file"],
                       "source_file_sha256": item["source_file_sha256"], "tag_declarations": tags,
@@ -140,10 +146,10 @@ def review(entries, dest, contract):
     return (json.dumps(table, indent=2, sort_keys=True) + "\n").encode()
 
 
-def summary(entries, contract):
+def summary(entries, contract, metadata):
     return {"process_count": len(entries), "image_coordinates": len({e["image_coordinate"] for e in entries}),
             "output_process_count": len({r["process"] for r in contract["roles"].values()}),
-            "inventory_sha256": inventory_sha, "ready": False}
+            **metadata, "ready": False}
 
 
 def unique(pairs):
@@ -153,13 +159,15 @@ def unique(pairs):
     return obj
 
 
-def check_images(profile, refs, entries):
+def check_images(profile, refs, entries, test=False):
     # SiteProfile uses process names. Compare against an independently
     # supplied TaskImage per upstream coordinate, including shared images.
     site, images = (json.loads(p.read_bytes(), object_pairs_hook=unique) for p in (profile, refs))
     if not isinstance(site, dict) or len({k.lower() for k in site}) != len(site):
         sys.exit("站点配置无效或存在重复字段。")
     fields = {k.lower(): v for k, v in site.items()}
+    if test and (fields.get("nextflowprofile") != "test" or fields.get("includenextflowconfig") is not True):
+        sys.exit("请指定 NextflowProfile=test 和 IncludeNextflowConfig=true。")
     if fields.get("engine") != "nextflow" or fields.get("image", "") != "" or fields.get("imagesha", "") != "":
         sys.exit("需要逐进程设置镜像的 Nextflow 配置。")
     runtime, tasks = fields.get("runtime"), fields.get("taskimages")
@@ -168,9 +176,12 @@ def check_images(profile, refs, entries):
     expected = {e["process"]: e["image_coordinate"] for e in entries}
     if tasks.keys() != expected.keys():
         missing = sorted(expected.keys() - tasks.keys())
-        sys.exit(f"生产进程清单不符。缺少 {', '.join(missing) or '0'}，多出 {len(tasks.keys() - expected.keys())} 项。")
-    if images.keys() != set(expected.values()):
-        sys.exit("请按生产清单逐项核对 34 个镜像坐标。")
+        sys.exit(f"进程清单不符。缺少 {', '.join(missing) or '0'}，多出 {len(tasks.keys() - expected.keys())} 项。")
+    coordinates = set(expected.values())
+    if images.keys() != coordinates:
+        missing = sorted(coordinates - images.keys())
+        sys.exit(f"请核对 {len(coordinates)} 个镜像坐标。缺少 {', '.join(missing) or '0'}，"
+                 f"多出 {len(images.keys() - coordinates)} 项。")
     seen = {}
     for process, coordinate in expected.items():
         ref = tasks[process]
@@ -191,45 +202,62 @@ def check_images(profile, refs, entries):
     return runtime
 
 
-def verify(dest, lock, text, entries, files):
+def verify(dest, lock, text, entries, files, metadata, test):
+    label = "test" if test else "生产"
     raw = (dest / "pack.lock.json").read_bytes()
     if (hashlib.sha256(raw).hexdigest() != lock or
             (dest / "workflow.yaml").read_bytes() != text.encode()):
-        sys.exit("生产 Pack 声明或锁摘要不符。")
+        sys.exit(f"{label} Pack 声明或锁摘要不符。")
     result = compile_pack(dest, False)
     schema = (dest / "workbench.schema.json").read_bytes()
     if (result["lock"] != json.loads(raw, object_pairs_hook=unique) or
             hashlib.sha256(schema).hexdigest() != result["lock"]["contract_sha256"]):
-        sys.exit("编译结果与生产 Pack 锁不符。")
-    audit = review(entries, dest, result["result_contract"])
-    if (dest / "production-images.json").read_bytes() != audit:
+        sys.exit(f"编译结果与{label} Pack 锁不符。")
+    audit = review(entries, dest, result["result_contract"], test)
+    if not test and (dest / "production-images.json").read_bytes() != audit:
         sys.exit("生产进程核对表与锁定声明不符。")
-    runtime = check_images(*files, entries)
-    print(json.dumps({**summary(entries, result["result_contract"]), "runtime": runtime, "mapping_matches": True}))
+    runtime = check_images(*files, entries, test)
+    print(json.dumps({**summary(entries, result["result_contract"], metadata), "runtime": runtime, "mapping_matches": True}))
 
 
 def main():
-    text, release, revision, entry = declaration()
+    doc = inventory()
     parser = argparse.ArgumentParser(
+        allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=f"从本机准备 Bulk 生产核对副本。需要 nf-core/rnaseq {release}（{revision}）。",
+        description=f"从本机准备 Bulk 生产核对副本或独立的官方 test 执行声明。需要 nf-core/rnaseq {doc['release']}（{doc['commit']}）。",
         epilog="示例  ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site\n"
+               "测试  ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack\n"
                "核对  ./packs/bulk-rnaseq/site/prepare-pack ../bulk-site --lock-sha256 SHA256 "
                "--check-images bulk-nextflow.json coordinates.json\n"
-               "coordinates.json 按 production-images.json 中的 34 个上游坐标列出独立核准的 Image、SHA256。\n"
-               "仅核对映射，不查镜像实物。50 个进程仅锁镜像，不接收任务。生产副本仍不可启用。")
+               "测试版核对时也加 --test-execution。coordinates.json 按制备输出 task_coordinates 的值或生产版\n"
+               "production-images.json 的坐标列出独立核准的 Image、SHA256。仅核对映射，不查镜像实物。")
+    parser.add_argument("--test-execution", action="store_true", help="制备或核对 test 执行声明，保留未决归属，不授予站点资格")
     parser.add_argument("source", type=Path, help="可信的本地 Git 仓库目录，核对时为已制备的 Pack")
     parser.add_argument("destination", type=Path, nargs="?", help="安装包和原仓库之外的新目录，父目录须已存在")
     parser.add_argument("--check-images", nargs=2, type=Path, metavar=("PROFILE", "COORDINATES"),
                         help="用站点配置和独立的逐坐标镜像表核对 TaskImages")
     parser.add_argument("--lock-sha256", help="核对映射时独立留存的 Pack 锁摘要")
     args = parser.parse_args()
-    entries = inventory(release, revision)
-    text = declare_processes(text, entries)
+    if args.test_execution:
+        templates = pack / "site/test"
+        test = runpy.run_path(str(templates / "execution.py"))
+        text, release, revision, entry = git_declaration(test["inputs"](), "execution.1")
+    else:
+        templates = pack
+        text, release, revision, entry = declaration()
+    if (release, revision) != (doc["release"], doc["commit"]):
+        sys.exit("生产镜像清单与上游版本或提交不符。")
+    entries = doc["entries"]
+    if args.test_execution:
+        text, entries, metadata = test["declare"](text, entries)
+    else:
+        text = declare_processes(text, entries)
+        metadata = {"inventory_sha256": inventory_sha}
     if args.check_images:
         if args.destination or not args.lock_sha256:
             parser.error("核对时请提供已制备的 Pack 和 --lock-sha256，省略新目录。")
-        verify(args.source.resolve(strict=True), args.lock_sha256, text, entries, args.check_images)
+        verify(args.source.resolve(strict=True), args.lock_sha256, text, entries, args.check_images, metadata, args.test_execution)
         return
     if not args.destination or args.lock_sha256 is not None:
         parser.error("制备时请提供本地 Git 仓库和新目录。")
@@ -243,16 +271,17 @@ def main():
     os.umask(0o077)
     dest.mkdir()
     try:
-        checkout(installed, dest / "upstream", release, revision)
-        shutil.copyfile(pack / "dictionary.json", dest / "dictionary.json")
+        checkout(installed, dest / "upstream", release, revision, exact_root=args.test_execution)
+        shutil.copyfile(templates / "dictionary.json", dest / "dictionary.json")
         (dest / "workflow.yaml").write_text(text, encoding="utf-8")
         result = compile_pack(dest, True)
-        audit = review(entries, dest, result["result_contract"])
-        (dest / "production-images.json").write_bytes(audit)
+        audit = review(entries, dest, result["result_contract"], args.test_execution)
+        if not args.test_execution:
+            (dest / "production-images.json").write_bytes(audit)
         source = result["result_contract"]["source"]
         report = {
             "PackDir": str(dest), "Entry": str(dest / "upstream" / entry),
-            **summary(entries, result["result_contract"]),
+            **summary(entries, result["result_contract"], metadata),
             "pack_id": result["pack_id"], "version": result["lock"]["version"],
             "upstream_release": release, "commit": source["commit"],
             "entry_sha256": source["entry_sha256"],
@@ -264,6 +293,10 @@ def main():
         raise
 
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.test_execution:
+        print("test 执行声明已编译，ready=false。请按 image_only 核对未决标签。站点另需独立核准锁、八槽参考、"
+              "输入、离线环境和 task_coordinates 对应的 TaskImages。QC 未判定。", file=sys.stderr)
+        return
     print("请核对 production-images.json。候选锁待独立核准。仅锁镜像的进程不可接收任务，不可启用生产。", file=sys.stderr)
 
 

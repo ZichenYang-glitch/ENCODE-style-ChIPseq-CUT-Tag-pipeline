@@ -1,4 +1,8 @@
-# 核对 Bulk 官方 test 的输入和源码
+# Bulk 官方 test 的草稿与执行声明
+
+只核对输入或源码时继续使用 `--bulk-test`。要编译实际任务与文件归属，请直接使用下文的 **制备测试执行包**。两条路径都不需要运行历史，锁和目标目录各自独立。
+
+## 核对输入草稿
 
 从含此入口的 Linux 包根目录运行。选择包外、父目录已存在且由本站控制的新目录。已有站点和生产用的 `--bulk` 摘要都不用传。
 
@@ -23,10 +27,51 @@ cat ../test-source/test-checks.json
 - 新版本为 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.source.1`。`bulk-test-nextflow.json` 的 `Entry` 指向新副本内的 `pack/upstream/main.nf`。编译器按 Git 提交重建并核对整棵源码树。核对 `test-checks.json` 的 `commit`、`entry_sha256`、`config_sha256` 与随包 `task-candidate.json` 中的提交及 `sources` 摘要。两份配置为 `nextflow.config` 和 `conf/test.config`。此处只比对文件字节。
 - 独立留存本次 `candidate_lock_sha256`，不能沿用原输入草稿摘要。重新编译时省略 `--write`，对照 `lock` 与 `pack/pack.lock.json`。如需用该副本核对参考，将下文的 `../test-site` 换成 `../test-source`，使用同一副本的独立记录。
 
+## 制备测试执行包
+
+在含本版入口和 `helixweave` 的 Linux 包根目录执行。沿用上节的可信离线 Git 仓库要求。此处目标本身就是 Pack，使用新目录，不会创建或修改站点。
+
+```sh
+./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack > ../test-summary.json
+./helixweave pack compile ../test-pack --json
+```
+
+在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.1`、提交、入口、候选锁和未决项。编译预览的 `result_contract` 给出完整调用名、模式和文件规则。任务号、工作目录、缓存来源、实测文件摘要在运行后采集。**此版仅能预览和合成回放，仍为 `ready=false`。**
+
+### 站点材料齐备后的只读预览
+
+沿用下文八槽参考步骤，将 `../test-site/pack` 换为 `../test-pack`。用独立配置副本 `$site` 提供参考根、参考清单和修订 `$revision`。由站点独立核准执行包锁 `$approved`，勿自动采信制备输出。以下命令均省略 `--write`。
+
+```sh
+./helixweave pack import ../test-pack --config "$site" --lock-sha256 "$approved" --check-reference "$revision" --json
+./packs/bulk-rnaseq/site/prepare-pack --test-execution ../test-pack --lock-sha256 "$approved" --check-images "$profile" "$coordinates"
+./helixweave pack add-execution "$entry" --config "$site" --lock-sha256 "$approved" --version 1.0.0-alpha.4.test.1.execution.1 --json
+```
+
+- `$profile` 为独立 Nextflow 配置。使用制备报告中的绝对 `Entry`、`IncludeNextflowConfig=true`、`NextflowProfile=test`，另填站点离线程序、环境摘要、`Runtime` 和逐进程 `TaskImages`。按 `task_coordinates` 的键覆盖 **68** 个调用，包括只锁镜像的项。另由站点在 `$coordinates` 按 **27** 个上游坐标提供独立核准的 `{"Image":"…","SHA256":"…"}`。核对命令检查映射一致性，未查镜像实物。
+- `$entry` 用 [执行条目模板](../execution-pack.json) 的副本。保留 `PlanFiles` 和 `EngineParams`，将 `PackDir`、`SiteProfile` 换成本次 Pack 和配置的绝对路径，`ReferenceRevisions` 只列本修订，`PackLockSHA256` 用独立核准值。两种 CLI 预览分别返回 `add`、`add_execution` 和 `written=false`。成功也不授予启动资格。
+
+### 归属范围与最小反例
+
+固定提交的 `main.nf`、`workflows/rnaseq/main.nf` 和子流程给出调用和别名。模块的 `tag`、`output` 及 `conf/modules/` 的前缀共同确定任务目录内的文件名。按本版结果契约排除含命令行的 stats、Picard 原始指标和 MultiQC 原始报告等。清单覆盖可能调用的分支，不能据此推算运行次数。
+
+- 12 个产物进程每个样本共 23 条规则。STAR 日志和剪接位点、去重后的 BAM 和 BAI、最终 flagstat 和 idxstats、featureCounts 摘要、三份 RSeQC 文本及合并链向 bigWig 各需一件。早期同名统计任务不能代交。原始和过滤后 FastQC 按单端、双端各端的确切 HTML 和 ZIP 名收取可选文件，不能据此证明双端齐全。成功计划仍要求每个样本的产物任务到齐，过滤后缺任务会被拒绝。
+- 38 个辅助调用按样本执行名或固定标签匹配。两处无标签声明的 DESeq2 QC 只匹配 `-`。辅助任务不交文件。文件仅按字节关联，`qc.sources` 和指标为空，`qc_status=unknown`。不推算阈值、QC 或科学等价性。
+- 16 项仍为 `image_only`，理由逐项见摘要。10 项准备任务依赖所选文件名或路径，准备阶段的 BBSplit 和两处 TX2GENE 传空元数据，不能假定标签为 `-`。样本过滤阶段 BBSplit 则有样本标签。
+- 两处 TXIMPORT 的合并标签是 `all_samples`。当前运行级产物计划只生成 `-`，辅助标签不能绑定文件。即使匹配到合并任务，仍需用实际列和冻结映射核验矩阵成员。
+- BAM 路径的 Salmon 发布目录。编译器将 `{sample}.Log.final.out` 与 `{sample}/quant.sf` 判为可能重叠。单独验证时，指向目录的链接也不能证明其中每个文件的来源。链向推断和伪比对的同名调用均不能代交。
+
+在源码根目录用本地工具链回放上述边界。测试使用临时合成记录和文件，不启用上游引擎。输入行 A、A、B 生成两个样本执行名。逆序回放时 `s000001_filtered_2_fastqc.zip` 仍须来自 A 的 `FASTQC_FILTERED`。将 B 的 STAR 日志链接指向 A 的工作文件即拒绝，测试输出列明调用、标签和文件。通用运行器此处只返回无效记录错误。
+
+```sh
+CGO_ENABLED=0 GOPROXY=off go build -trimpath -o ../helixweave ./cmd/helixweave
+GOPROXY=off python3 -IB packs/bulk-rnaseq/site/test/check_tasks.py --execution ../helixweave ../rnaseq
+```
+
 ## 哪些设置进入了参数文件
 
 - `pack/workflow.yaml` 的五项固定值来自 nf-core/rnaseq 3.26.0 独立预览（IRENE-270）。`skip_bbsplit`、`skip_pseudo_alignment`、`with_umi` 均为 `false`，`pseudo_aligner=salmon`，`umitools_bc_pattern=NNNN`。表单、引擎参数和任意命令行都不能覆盖它们。
-- 编译器要求声明产物。草稿保留随包合成规则及其 `min_mapped_reads=5`、`skip_quantification_merge=false`。这两项也会进入合成计划，尚无官方预览值可对照。六个合成进程不能代表 test 的任务、产物或 QC。
+- 草稿保留随包合成规则。执行包只复用原有输入设置，其中 `min_mapped_reads=5`、`skip_quantification_merge=false` 与固定提交的 `nextflow.config` 第 85、98 行静态默认值一致，尚无独立预览值。六个合成进程未进入执行包。
 - `site.json` 中只有 `input` 和 `outdir` 来自 `EngineParams`。前者指向按已确认读段生成的 `plan/samples.csv`。需另行核准每份本地 FASTQ 的字节和样本归属。`gencode` 由已准入 GTF 的 `annotation_style` 派生。
 
 ## 单独检查本地参考
@@ -81,7 +126,7 @@ cat ../test-source/test-checks.json
 - 新修订显式列出 `slots`。每个 `file` 槽仍只有一个主文件。另在有序 `members` 中为每个选中目标登记同槽的 `companion: true` 普通文件。附属文件不能提供槽值、元数据或目录权限。闭包摘要覆盖按槽名和相对路径排序的新表及目标记录和其余七槽，原表仅用于制备。缺件或等长替换会使旧绑定失效，变更需重新制备。
 - 此处只约定驱动启动目录的相对路径。真实上游在不同工作目录解析清单、容器内可见性和站点预检仍需独立验证。制备不改参考根、原锁或站点配置，不授予执行资格。
 
-## 仍需解决的执行条件
+## 草稿仍需解决的执行条件
 
 正式部署需独立核准源码和部署锁、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 已预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`。`Profile` 仍须填写经核准的环境摘要。制备不解析上游配置，也不执行 Nextflow。切换具名配置前须排空在途任务并保留旧配置，以便核查和恢复原会话。
 

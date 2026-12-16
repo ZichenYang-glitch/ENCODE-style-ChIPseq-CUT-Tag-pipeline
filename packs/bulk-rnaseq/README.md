@@ -2,6 +2,8 @@
 
 此 Pack 用 [通用 Pack 契约](../../docs/architecture/workflow-pack-and-hook-v1-spec.md) 编译 nf-core/rnaseq 3.26.0 的输入子集。Tier 1、`standard`、零 Hook。所有读段和参考夹具只含合成的身份标记。没有部署锁、上游引擎入口文件或可运行的真实数据，工作流保持 `ready=false`。
 
+核对官方 test 输入或用 `prepare-pack --test-execution` 编译独立的任务与文件归属规则，见 [test 说明](site/test/TEST.md)。下文使用生产核对副本，两者的锁和镜像清单不可混用。
+
 ## 站点复用已安装的 nf-core/rnaseq 3.26.0
 
 管理员在 Linux 安装包根目录用普通用户操作。需要系统 Python 3 和 Git。把第一个路径换成可信的本地上游 Git 仓库，第二个换成安装包与原仓库之外的**新目录**，父目录须已存在且由本站控制。
