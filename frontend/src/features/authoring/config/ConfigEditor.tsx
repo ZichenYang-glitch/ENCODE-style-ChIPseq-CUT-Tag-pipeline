@@ -14,7 +14,8 @@ import { clearConditionalFields, conditionalFieldsToClear } from '../../../contr
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
 import {
-  deepEquals, enumOptionsIsSelected, getChangedFields, mergeDefaultsWithFormData, retrieveSchema, type RJSFSchema,
+  deepEquals, enumOptionsIsSelected, getChangedFields, mergeDefaultsWithFormData, retrieveSchema,
+  type ObjectFieldTemplateProps, type RJSFSchema,
 } from '@rjsf/utils';
 import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
@@ -49,15 +50,48 @@ function activeSchema(schema: RJSFSchema, value: JsonValue, root = schema): RJSF
   return { ...active, properties };
 }
 
-function reconcileFields(active: RJSFSchema, saved: JsonObject, populated: JsonObject): JsonObject {
+function objectOrEmpty(value: JsonValue | undefined): JsonObject {
+  return isPlainObject(value) ? value : {};
+}
+
+// An array has one items schema, but each row can select a different branch.
+// Run one pass for the root or a row. The outer loop advances them together.
+function populateObject(
+  schema: RJSFSchema, current: JsonObject, saved: JsonObject, rootSchema: RJSFSchema, parentDefaults?: unknown,
+): JsonObject | null {
+  const active = activeSchema(schema, current, rootSchema);
+  const computed = computeDefaults(rjsfValidator, active, {
+    rootSchema, rawFormData: saved, parentDefaults, shouldMergeDefaultsIntoFormData: true, requiredAsRoot: true,
+  });
+  const populated = mergeDefaultsWithFormData(saved, computed, true);
+  return isJsonObject(populated) ? reconcileFields(active, current, saved, populated, rootSchema) : null;
+}
+
+function reconcileFields(
+  active: RJSFSchema, current: JsonObject, saved: JsonObject, populated: JsonObject, root: RJSFSchema,
+): JsonObject | null {
   if (saved.enabled === false) return saved;
   const result = { ...populated };
   for (const [key, value] of Object.entries(populated)) {
     const property = active.properties?.[key];
     const field = isPlainObject(property) ? property : {};
-    const child = saved[key];
+    const child = saved[key], prior = current[key];
     if (isPlainObject(value)) {
-      result[key] = reconcileFields(field, isPlainObject(child) ? child : {}, value);
+      const nested = reconcileFields(field, objectOrEmpty(prior), objectOrEmpty(child), value, root);
+      if (!nested) return null;
+      result[key] = nested;
+    } else if (Array.isArray(value) && isPlainObject(field.items)) {
+      const rows = value.slice();
+      for (const [index, row] of value.entries()) {
+        if (!isPlainObject(row)) continue;
+        const input = Array.isArray(child) ? child[index] : undefined;
+        const previous = Array.isArray(prior) ? prior[index] : undefined;
+        const defaults = Array.isArray(field.default) ? field.default[index] : undefined;
+        const resolved = populateObject(field.items, objectOrEmpty(previous), objectOrEmpty(input), root, defaults);
+        if (!resolved) return null;
+        rows[index] = resolved;
+      }
+      result[key] = rows;
     } else if (Array.isArray(field.enum) && !enumOptionsIsSelected(value, field.enum)) {
       // Without a default RJSF omits a rejected selection. Don't restore it
       // when retaining other keys that weren't populated by the schema.
@@ -77,14 +111,8 @@ function withOpenDefaults(schema: RJSFSchema, draft: JsonObject): JsonObject | n
   for (let pass = 0; pass < 64; pass++) {
     // The previous pass selects the branch. Only actual inputs may override
     // its defaults, even when both branches allow the same choice.
-    const active = activeSchema(schema, value);
-    const computed = computeDefaults(rjsfValidator, active, {
-      rootSchema: schema, rawFormData: saved, shouldMergeDefaultsIntoFormData: true, requiredAsRoot: true,
-    });
-    // Let computed values win in nested objects while retaining extra keys.
-    const populated = mergeDefaultsWithFormData(saved, computed, true);
-    if (!isJsonObject(populated)) return null;
-    const next = reconcileFields(active, saved, populated);
+    const next = populateObject(schema, value, saved, schema);
+    if (!next) return null;
     if (deepEquals(next, value)) return value;
     if (filling) {
       // Keep explicit choices until their controlling defaults are present.
@@ -115,7 +143,17 @@ function applyFormEdits(
     if (target && target !== id && !(nested && target.startsWith(`${id}_`))) continue;
     if (after === undefined) delete edited[key];
     else if (isPlainObject(before) && isPlainObject(after)) {
-      edited[key] = applyFormEdits(isPlainObject(saved) ? saved : {}, before, after, target, id);
+      edited[key] = applyFormEdits(objectOrEmpty(saved), before, after, target, id);
+    } else if (Array.isArray(before) && Array.isArray(after) && target && target !== id) {
+      // A child edit has an indexed ID. Add/remove/reorder replace the array
+      // itself and must keep RJSF's new ordering instead of matching by index.
+      edited[key] = after.map((row, index) => {
+        const previous = before[index], input = Array.isArray(saved) ? saved[index] : undefined;
+        const rowId = `${id}_${index}`;
+        if (input !== undefined && target !== rowId && !target.startsWith(`${rowId}_`)) return input;
+        if (!isPlainObject(previous) || !isPlainObject(row)) return row;
+        return applyFormEdits(objectOrEmpty(input), previous, row, target, rowId);
+      });
     } else edited[key] = after;
   }
   return edited;
@@ -136,6 +174,14 @@ function closeFromDraft(draft: JsonObject, displayed: JsonObject, data: JsonObje
 }
 
 type ClearedField = { section: string[]; key: string; previous: JsonValue };
+
+// Filter only the root controls. Validation and branch selection still need
+// every property, including the ones outside the current search.
+function FilteredParameters(props: ObjectFieldTemplateProps) {
+  const hidden: Set<string> = props.registry.formContext.hidden;
+  const { ObjectFieldTemplate } = workbenchRjsf.templates;
+  return <ObjectFieldTemplate {...props} properties={props.properties.filter(field => !hidden.has(field.name))} />;
+}
 
 function sectionAt(config: JsonObject, path: string[]) {
   let section = config;
@@ -216,27 +262,16 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     }));
   }, [schema, displayed, parameters]);
 
-  const visible = useMemo(() => {
-    if (parameters || (!coreOnly && !search)) return { schema, hidden: 0 };
-    const properties = Object.fromEntries(
-      Object.entries(schema.properties ?? {}).filter(([key, definition]) => {
-        const matches =
-          !search ||
-          key.toLowerCase().includes(search.toLowerCase()) ||
-          (isPlainObject(definition) && String(definition.title ?? '').toLowerCase().includes(search.toLowerCase()));
-        const isDefault =
-          coreOnly &&
-          isPlainObject(definition) &&
-          'default' in definition &&
-          JSON.stringify(displayed[key]) === JSON.stringify(definition.default);
-        return matches && !isDefault;
-      }),
-    );
-    return {
-      schema: { ...schema, properties },
-      hidden: Object.keys(schema.properties ?? {}).length - Object.keys(properties).length,
-    };
-  }, [schema, displayed, coreOnly, search, parameters]);
+  const hidden = useMemo(() => {
+    const keys = new Set<string>();
+    const term = search.toLowerCase();
+    for (const { key, label, modified } of outlineEntries) {
+      const field = schema.properties?.[key];
+      const matches = key.toLowerCase().includes(term) || label.toLowerCase().includes(term);
+      if (!matches || (coreOnly && !modified && isPlainObject(field) && 'default' in field)) keys.add(key);
+    }
+    return keys;
+  }, [schema, outlineEntries, coreOnly, search]);
 
   if (!formData) return defaultsError;
 
@@ -325,7 +360,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
         </nav>
       )}
       <div className="min-w-0 flex-1">
-        {!parameters && Object.keys(visible.schema.properties ?? {}).length === 0 ? (
+        {!parameters && editable === hidden.size ? (
           <div className="empty-state">
             <p className="m-0 text-sm font-medium text-ink">No matching parameters shown.</p>
             <p className="m-0 text-xs">
@@ -339,9 +374,10 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
             <Form
               {...workbenchRjsf}
               className="rjsf"
-              schema={visible.schema}
+              schema={schema}
               widgets={parameters ? catalogWidgets : workbenchRjsf.widgets}
-              uiSchema={parameters ? { 'ui:ObjectFieldTemplate': ParameterCatalog } : undefined}
+              uiSchema={{ 'ui:ObjectFieldTemplate': parameters ? ParameterCatalog : FilteredParameters }}
+              formContext={parameters ? undefined : { hidden }}
               experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' }}
               formData={formData}
               disabled={locked || Boolean(yamlError || pending)}
@@ -353,6 +389,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               onChange={(event: IChangeEvent, id) => {
                 const data = event.formData as JsonObject;
                 if (parameters) return updateForm(data);
+                // Blur validation can notify onChange with a field ID but no edit.
+                if (deepEquals(formData, data)) return;
                 const closed = closeFromDraft(value, formData, data);
                 if (closed) return updateForm(closed);
                 const edited = applyFormEdits(value, formData, data, id);
@@ -464,10 +502,10 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
             />
             <span>
               Core & modified only
-              {visible.hidden > 0 && (
+              {hidden.size > 0 && (
                 <span className="ml-1 inline-flex items-center gap-1 text-status-filtered">
                   <StatusGlyph status="FILTERED" />
-                  <span>(hidden {visible.hidden} defaults)</span>
+                  <span>(hidden {hidden.size} defaults)</span>
                 </span>
               )}
             </span>

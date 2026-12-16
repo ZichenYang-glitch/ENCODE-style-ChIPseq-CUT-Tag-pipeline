@@ -519,15 +519,8 @@ describe('saved conditional settings', () => {
     expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
   });
 
-  it.each([
-    { batch: undefined, choice: {}, expected: {} },
-    { batch: undefined, choice: { default: 'b' }, expected: { x: 'b' } },
-    { batch: 6, choice: {}, expected: {} },
-    { batch: 6, choice: { default: 'b' }, expected: { x: 'b' } },
-  ])('does not save a display-only shared choice with batch $batch and $choice', async ({ batch, choice, expected }) => {
-    const group = { enabled: false, limit: 3 };
-    const stored = { enabled: true, zero: 0, flag: false };
-    const extra = {
+  function sharedChoices(choice: object) {
+    return {
       ...conditionalExtra,
       if: { required: ['batch'], properties: { batch: { const: 4 } } },
       then: { properties: { x: { type: 'string', enum: ['b', 'bb', 'a'], ...choice } } },
@@ -537,6 +530,17 @@ describe('saved conditional settings', () => {
         then: { required: ['note'] },
       }],
     };
+  }
+
+  it.each([
+    { batch: undefined, choice: {}, expected: {} },
+    { batch: undefined, choice: { default: 'b' }, expected: { x: 'b' } },
+    { batch: 6, choice: {}, expected: {} },
+    { batch: 6, choice: { default: 'b' }, expected: { x: 'b' } },
+  ])('does not save a display-only shared choice with batch $batch and $choice', async ({ batch, choice, expected }) => {
+    const group = { enabled: false, limit: 3 };
+    const stored = { enabled: true, zero: 0, flag: false };
+    const extra = sharedChoices(choice);
     const switching = batch !== undefined;
     const original = { group, extra: switching ? { ...stored, batch } : stored };
     const user = await openSettings(original, { group: groupSchema, extra });
@@ -551,6 +555,47 @@ describe('saved conditional settings', () => {
     await expectSave(2, { group, count: switching ? 5 : 0, extra: { ...stored, batch: 4, ...expected } });
     expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
   });
+
+  it('keeps a filtered split view sparse through blur until the first real switch', async () => {
+    const group = { enabled: false, limit: 3 };
+    const user = await openSettings({ group, extra: { batch: 6 } },
+      { group: groupSchema, extra: sharedChoices({}) }, { additionalProperties: false });
+    await user.click(button('Split'));
+    const search = screen.getByPlaceholderText('Filter parameter key or title…');
+    await user.type(search, 'extra');
+    await user.click(screen.getByLabelText('batch'));
+    await user.tab();
+    expect(screen.getByLabelText('x')).toHaveValue('a');
+    expect(screen.queryByText(/additional properties/i)).toBeNull();
+    await user.clear(search);
+    expect(screen.getByText('Draft saved · revision 1')).toBeVisible();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '4' } });
+    await expectSave(2, { group, count: 5, extra: { batch: 4 } });
+    expect(screen.getByLabelText('x')).toHaveValue('');
+  });
+
+  it.each([{ choice: {}, expected: {} }, { choice: { default: 'b' }, expected: { x: 'b' } }])(
+    'resolves array choices per row and edits only the targeted input with $choice', async ({ choice, expected }) => {
+      const first = { batch: 6, x: 'aa' };
+      const stored = { batch: 6, x: 'a', note: 'keep' };
+      const original = [first, { batch: 6 }, { zero: 0, flag: false }, stored];
+      const user = await openSettings({ extra: original }, { extra: { type: 'array', items: sharedChoices(choice) } });
+      const selections = () => screen.getAllByLabelText('x').map(field => (field as HTMLSelectElement).value);
+      expect(selections()).toEqual(['aa', 'a', expected.x ?? '', 'a']);
+      await user.click(button('Split'));
+      expect(selections()).toEqual(['aa', 'a', expected.x ?? '', 'a']);
+      expect(api.putIntakeDraft).not.toHaveBeenCalled();
+      fireEvent.input(screen.getAllByLabelText('batch')[1], { target: { value: '4' } });
+      const resolved = { batch: 4, ...expected };
+      const config = { count: 5, extra: [first, resolved, { ...resolved, zero: 0, flag: false }, stored] };
+      expect(selections()).toEqual(['aa', expected.x ?? '', expected.x ?? '', 'a']);
+      await expectSave(2, config);
+      fireEvent.input(screen.getAllByLabelText('batch')[3], { target: { value: '4' } });
+      await expectSave(3, { ...config, extra: [...config.extra.slice(0, 3), { ...stored, batch: 4 }] });
+      expect(selections()).toEqual(['aa', expected.x ?? '', expected.x ?? '', 'a']);
+    },
+  );
 
   it('omits an invalidated optional choice until the user picks a new one', async () => {
     const group = { enabled: false };

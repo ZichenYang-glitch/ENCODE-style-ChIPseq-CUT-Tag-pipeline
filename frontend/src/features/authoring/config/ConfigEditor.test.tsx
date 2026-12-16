@@ -373,6 +373,50 @@ describe('conditional clear', () => {
     expect(change.mock.calls).toStrictEqual([[{ ...original, batch: 6, x: 'a' }]]);
   });
 
+  it('validates the complete draft on filtered blur without publishing validation changes', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const schema: RJSFSchema = {
+      ...withDefault, additionalProperties: false,
+      properties: { ...withDefault.properties, batch: { type: 'integer', minimum: 4, default: 6 } },
+    };
+    const { rerender } = render(<ConfigEditor schema={schema} value={cleared} onChange={change} />);
+    const search = screen.getByPlaceholderText('Filter parameter key or title…');
+    fireEvent.change(search, { target: { value: 'batch' } });
+    expect(screen.queryByLabelText('count')).toBeNull();
+    await user.click(screen.getByLabelText('batch'));
+    await user.tab();
+    expect(screen.queryByRole('alert')).toBeNull();
+    rerender(<ConfigEditor schema={schema} value={{ ...cleared, batch: 2 }} onChange={change} />);
+    await user.click(screen.getByLabelText('batch'));
+    await user.click(search);
+    expect(screen.getByRole('alert')).toHaveTextContent('must be >= 4');
+    await user.clear(search);
+    expect(screen.getByLabelText('count')).toHaveValue(5);
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('keeps array operations distinct from edits inside a row', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const schema: RJSFSchema = {
+      type: 'object', properties: { rows: { type: 'array', items: {
+        type: 'object', properties: { n: { type: 'integer', default: 0 } },
+      } } },
+    };
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ rows: [{ n: 1 }, { n: 2 }] });
+      return <ConfigEditor schema={schema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+    render(<Draft />);
+    await user.click(screen.getAllByTitle('Move down')[0]);
+    await user.click(screen.getAllByTitle('Remove')[1]);
+    await user.click(screen.getByTitle('Add'));
+    expect(change.mock.calls).toStrictEqual([
+      [{ rows: [{ n: 2 }, { n: 1 }] }], [{ rows: [{ n: 2 }] }], [{ rows: [{ n: 2 }, { n: 0 }] }],
+    ]);
+  });
+
   it('reports a cycle introduced by a form edit without emitting an intermediate choice', () => {
     const change = vi.fn();
     const schema = { ...choices, if: { properties: { batch: { const: 6 }, x: { const: 'a' } } } };
