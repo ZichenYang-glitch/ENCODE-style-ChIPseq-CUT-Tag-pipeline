@@ -250,6 +250,10 @@ received -> schema_validated -> shadow_validated -> previewed -> applying -> app
 
 ### 3.6 TaskEvidence 正交状态与日志游标
 
+**ADR-08 · 运行页展示目标，已批准，待验收。** 沿用已有 Run 快照、任务证据和服务端恢复目标。运行列表与详情用易读状态区分计算中、结果核验中、核验失败、运行失败和已发布。核验失败时说明本次结果尚未发布，不能推断具体失败原因或 QC 结论。仅当证据接口报告不完整时提示相应限制，不能覆盖 Run 的事实。
+
+**验收。** 依次查看 `verifying`、`verification_failed`、`failed` 和 `retryable`。可从文字辨别结果核验与执行失败。无服务端恢复目标时不提供续跑，有目标时只使用原目标。切换历史 Attempt 不改变该目标。已发布结果的任务页暂不可读时保留同代结果入口，撤下旧任务详情。沿用原 API、交互确认和权限。
+
 ```text
 execution = PENDING | RUNNING | SUCCEEDED | CACHED | FAILED | ABORTED | INTERRUPTED | UNKNOWN
 sample_attribution = TAG | HOOK | UNASSIGNED

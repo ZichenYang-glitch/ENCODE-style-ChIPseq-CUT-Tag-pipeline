@@ -204,6 +204,19 @@ CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operat
 
 关闭 A、设置 `finished_at`、清空 `active_attempt_id` 与释放 `held` 在同一事务。租约到期只授予对账机会。已 claim 但 `launch_permitted_at` 为空时，恢复器可在写者锁内对原 A、租约所有者和版本做 CAS 接管，保留单调 claim 标记，旧所有者不能取得许可。许可一旦发出即按可能已启动处理。原 Python 的独占领取、先记取消再清场、最终失败 CAS 可能输给并发取消，以及旧代一直可读到投影提交的行为都有回归锚点。[领取与事件 L2016](../../src/encode_pipeline/persistence/repositories.py#L2016) · [原子结果提交 L1156](../../src/encode_pipeline/persistence/repositories.py#L1156) · [恢复时复查清场 L454](../../src/encode_pipeline/services/run_recovery.py#L454) · [取消争用 L1242](../../test/services/test_run_recovery.py#L1242) · [旧代读事务 L213](../../test/services/test_atomic_result_bundle.py#L213)
 
+### 执行事实与恢复证据
+
+**ADR-08 已批准，以下增量待验收。** 仍用本节的 Run、Attempt 与 Generation。驱动报告该次尝试实际观察到的事实，服务层沿用既有状态和权限。一次检查失败只影响依赖那份证据的判断。
+
+| 观察 | 对外结论 | 允许的动作 |
+| --- | --- | --- |
+| 尚未确认排空或执行归属 | 继续对账，退出码不能代替排空 | 保留占用，不能发布或恢复 |
+| 已排空，退出 0 | 进入 `verifying`。完成整代发布和投影后才是 `succeeded` | 必需来源、产物或 QC 证据不足时按原阶段进入 `verification_failed`，不能用上次结果补缺 |
+| 已排空，非零退出，任务记录可独立核实，仅缺下一次恢复所需的缓存数据库 | 保留失败事实和已核实的任务历史，不能宣称缓存可复用 | 不发布、不提供恢复目标，不能因后来补回缓存而自行恢复资格 |
+| 产物来源相互冲突或本次用过的缓存无法追溯 | 保留排障信息。冲突不能当作普通信息缺失 | 拒绝本次交付及有冲突的复用，不切换 CURRENT |
+
+**验收。** 对同一组已排空的合成记录，在首次收尾前移除仅供后续恢复的数据库。退出状态不变，原任务在重启后仍可按权限查看，原 Run 不可续跑。把缺项改为任务身份或父链不符时，不得展示完整记录。原先已发布的代在正常缓存清理后依然可读。沿用原取消优先级、幂等收尾和同代读取约束。不得补造历史证据。
+
 ### 发布协议与恢复判定
 
 每个 `generations/<g>/` 共同封存 `bundle.json`、`artifacts.json`、`samples.json`、`qc.json`、`result-contract.json`、`lock.json` 和 `manifest.json`。`result-contract.json` 是 G0-S3 §3 的公开验证词典。`bundle.pack.lock_sha256` 指向 Pack 准入锁，其中记录词典 RFC 8785 原字节的 SHA-256。封存者核对摘要后将词典原样复制到代根。`bundle.documents["result-contract.json"]` 和 manifest 的同路径成员均记录该文件的原字节数与 SHA-256。复制出的完整代在断网且 Pack 缓存为空时也能校验结果。
