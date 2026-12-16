@@ -295,8 +295,11 @@ def prepare(directory, args):
     for role in ("db_root", "work_root", "bundle_root"):
         (directory / role).mkdir()
         site["Volumes"][role] = str(directory / role)
-    write(profile_file, profile)
-    write(directory / "site.json", site)
+    for path, doc in ((profile_file, profile), (directory / "site.json", site)):
+        try:
+            write(path, doc)
+        except OSError:
+            sys.exit(f"{path.name} 写入未完成。请保留原目录，检查磁盘空间和写入权限，排除问题后另选新目录重试。")
     show_draft(draft_report(directory, site, profile, summary, args.probe, pending), args.json)
 
 
@@ -425,7 +428,7 @@ if __name__ == "__main__":
     try:
         main()
     except FileExistsError:
-        sys.exit("目标已存在。请另选新目录，或直接指定已有的 site.json。")
+        sys.exit("目标已存在。请保留原目录，另选新目录生成草稿。使用已有配置前请先核对其完整性。")
     except OSError as error:
         sys.exit(f"无法访问 {error.filename}。请按 SITE.md 核对路径和权限。")
     except KeyError:

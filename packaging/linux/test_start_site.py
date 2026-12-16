@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import resource
 import shlex
 import shutil
 import subprocess
@@ -273,9 +274,9 @@ class PrepareSite(unittest.TestCase):
         for name in ("input files", "references"):
             (self.root / name).mkdir()
 
-        def init(*args, success=True, search_path=tools):
+        def init(*args, success=True, search_path=tools, preexec_fn=None):
             result = subprocess.run([binary, "init", *args, "--json"], cwd=self.root, timeout=10,
-                                    env={"PATH": str(search_path)}, capture_output=True, text=True)
+                                    env={"PATH": str(search_path)}, capture_output=True, text=True, preexec_fn=preexec_fn)
             self.assertEqual(result.returncode == 0, success, result)
             self.assertFalse((self.root / "invoked").exists())
             report = json.loads(result.stdout)
@@ -294,8 +295,30 @@ class PrepareSite(unittest.TestCase):
             path.write_text("#!/bin/sh\necho called > invoked\nexit 79\n")
             path.chmod(0o700)
 
+        def limit_writes():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+
+        partial = self.root / "interrupted configuration"
+        failure = init(partial, success=False, preexec_fn=limit_writes)
+        self.assertEqual(set(failure), {"ok", "error"})
+        self.assertNotIn("None", failure["error"])
+        for hint in ("site.json", "未完成", "保留", "新目录"):
+            self.assertIn(hint, failure["error"])
+        profile, site = partial / "bulk-nextflow.json", partial / "site.json"
+        before = {p: p.read_bytes() for p in (profile, site)}
+        json.loads(before[profile])
+        self.assertEqual(len(before[site]), 1024)
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(before[site])
+        retry = init(partial, success=False)
+        self.assertIn("新目录", retry["error"])
+        self.assertNotIn("直接指定", retry["error"])
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
         tool("nextflow")
         empty = init("empty")
+        for key in ("profile", "site"):
+            json.loads(Path(empty[key]).read_bytes())
         self.assertEqual(empty["detected"], {})
         defaults = {key for key, ok in empty["service_executable"].items() if ok}
         self.assertEqual(empty["filled"].get("Runtime"), next(iter(defaults)) if len(defaults) == 1 else None)
