@@ -184,5 +184,96 @@ describe('upstream parameter catalog', () => {
     expect(change).toHaveBeenLastCalledWith({ enabled: false });
     await user.click(screen.getByRole('button', { name: 'Undo conditional clear' }));
     expect(change).toHaveBeenLastCalledWith({ ...initial, mode: 'two' });
+    expect(change).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('conditional clear', () => {
+  const conditional: RJSFSchema = {
+    type: 'object',
+    properties: {
+      group: { type: 'object', properties: { enabled: { type: 'boolean' }, limit: { type: 'integer' } } },
+      count: { type: 'integer' },
+      flag: { type: 'boolean' },
+    },
+  };
+  const initial = { group: { enabled: true, limit: 7 }, count: 5, flag: true };
+  const cleared = { ...initial, group: { enabled: false } };
+
+  const undo = () => screen.getByRole('button', { name: 'Undo conditional clear' });
+
+  async function requestClear() {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    type Restrictions = { locked?: boolean; invalid?: string };
+    function Draft({ locked, invalid }: Restrictions) {
+      const [value, setValue] = useState<JsonObject>(initial);
+      return (
+        <DraftInputContext.Provider value={{
+          setInvalidInput: vi.fn(),
+          invalidInputs: new Map(invalid ? [[invalid, { text: '1e', message: 'Incomplete number' }]] : []),
+        }}>
+          <ConfigEditor schema={conditional} value={value} locked={locked} onChange={next => { setValue(next); change(next); }} />
+        </DraftInputContext.Provider>
+      );
+    }
+    const { rerender } = render(<Draft />);
+    await user.click(screen.getByLabelText('enabled'));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('group.limit')).toBeVisible();
+    expect(change).not.toHaveBeenCalled();
+    const confirm = async () => {
+      await user.click(dialog.getByRole('button', { name: /Clear 1/ }));
+      expect(change.mock.calls).toEqual([[cleared]]);
+    };
+    return { user, change, confirm, restrict: (props: Restrictions) => rerender(<Draft {...props} />) };
+  }
+
+  it('makes no draft change on cancellation', async () => {
+    const { user, change } = await requestClear();
+    await user.click(screen.getByRole('button', { name: 'Keep values' }));
+    expect(change).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('enabled')).toBeChecked();
+    expect(screen.getByLabelText('limit')).toHaveValue(7);
+    expect(screen.queryByText('Undo conditional clear')).toBeNull();
+  });
+
+  it.each([{ count: 0 }, { flag: false }])('preserves a later edit to %j on undo', async edit => {
+    const { user, change, confirm } = await requestClear();
+    await confirm();
+    if ('count' in edit) fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    else await user.click(screen.getByLabelText('flag'));
+    await user.click(undo());
+    expect.soft(screen.getByLabelText('count')).toHaveValue(edit.count ?? 5);
+    if ('flag' in edit) expect.soft(screen.getByLabelText('flag')).not.toBeChecked();
+    expect(screen.getByLabelText('enabled')).toBeChecked();
+    expect(screen.getByLabelText('limit')).toHaveValue(7);
+    expect(change.mock.calls).toStrictEqual([[cleared], [{ ...cleared, ...edit }], [{ ...initial, ...edit }]]);
+    expect(screen.queryByText('Undo conditional clear')).toBeNull();
+  });
+
+  it.each([true, false])('retires undo on a new value with enabled=%s', async enabled => {
+    const { user, change, confirm } = await requestClear();
+    await confirm();
+    if (enabled) await user.click(screen.getByLabelText('enabled'));
+    expect(screen.getByLabelText('limit')).toHaveValue(null);
+    fireEvent.input(screen.getByLabelText('limit'), { target: { value: '0' } });
+    expect(change).toHaveBeenCalledTimes(enabled ? 3 : 2);
+    expect(change).toHaveBeenLastCalledWith({ ...initial, group: { enabled, limit: 0 } });
+    expect(screen.queryByText('Undo conditional clear')).toBeNull();
+  });
+
+  it('blocks undo while editing is locked or input is invalid', async () => {
+    const { user, change, confirm, restrict } = await requestClear();
+    await confirm();
+    for (const state of [{ locked: true }, { invalid: 'root_count' }, { invalid: 'yaml' }]) {
+      restrict(state);
+      expect(undo()).toBeDisabled();
+      await user.click(undo());
+    }
+    expect(change).toHaveBeenCalledTimes(1);
+    restrict({});
+    await user.click(undo());
+    expect(change.mock.calls).toEqual([[cleared], [initial]]);
   });
 });

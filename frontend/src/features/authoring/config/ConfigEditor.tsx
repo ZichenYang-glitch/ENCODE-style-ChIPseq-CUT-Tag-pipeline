@@ -12,7 +12,7 @@ import { isPlainObject } from '../../../contracts/jsonSafety';
 import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
-import type { JsonObject } from '../../../contracts/types';
+import type { JsonObject, JsonValue } from '../../../contracts/types';
 import { deepEquals, type RJSFSchema } from '@rjsf/utils';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
@@ -33,6 +33,18 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
   ];
 }
 
+type ClearedField = { section: string[]; key: string; previous: JsonValue };
+
+function sectionAt(config: JsonObject, path: string[]) {
+  let section = config;
+  for (const key of path) {
+    const child = section[key];
+    if (!isPlainObject(child)) return;
+    section = child;
+  }
+  return section;
+}
+
 export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, locked = false }: {
   schema: RJSFSchema;
   value: JsonObject;
@@ -48,7 +60,8 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
   const invalidForm = [...invalidInputs.keys()].some((id) => id.startsWith('root_'));
   const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
-  const [undo, setUndo] = useState<JsonObject | null>(null);
+  const [undo, setUndo] = useState<ClearedField[] | null>(null);
+  const clearDisabled = locked || invalidInputs.size > 0;
   const [coreOnly, setCoreOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [includeReadOnly, setIncludeReadOnly] = useState(false);
@@ -123,15 +136,46 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
     if (paths.length > 0) {
       setPending({ value: next, paths });
       if (fromYaml) setYamlText(stringifyConfigYaml(value));
+      return;
     }
-    else commit(next, !fromYaml);
+    if (undo?.some(({ section, key }) => {
+      const group = sectionAt(next, section);
+      return group?.enabled !== false || group[key] !== undefined;
+    })) setUndo(null);
+    commit(next, !fromYaml);
   };
 
-  const commit = (next: JsonObject, syncYaml = true, rememberUndo = false) => {
-    if (rememberUndo) setUndo(value);
+  const commit = (next: JsonObject, syncYaml = true) => {
     committed.current = next;
     onChange(next);
     if (syncYaml) setYamlText(stringifyConfigYaml(next));
+  };
+
+  const confirmClear = () => {
+    if (!pending || clearDisabled) return;
+    const next = clearConditionalFields(pending.value, pending.paths) as JsonObject;
+    setUndo(pending.paths.flatMap(path => {
+      const section = path.slice(0, -1);
+      const key = path[path.length - 1];
+      const group = sectionAt(value, section);
+      // A cleared ancestor already captures all of its descendants.
+      return group && sectionAt(next, section) ? [{ section, key, previous: group[key] }] : [];
+    }));
+    setPending(null);
+    commit(next);
+  };
+
+  const undoClear = () => {
+    if (!undo || pending || clearDisabled) return;
+    const next = structuredClone(value);
+    for (const { section, key, previous } of undo) {
+      const group = sectionAt(next, section);
+      if (!group) return;
+      group.enabled = true;
+      group[key] = previous;
+    }
+    setUndo(null);
+    commit(next);
   };
 
   const jumpToField = (key: string) => {
@@ -190,7 +234,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
               uiSchema={parameters ? { 'ui:ObjectFieldTemplate': ParameterCatalog } : undefined}
               experimental_defaultFormStateBehavior={parameters ? { emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' } : undefined}
               formData={value}
-              disabled={locked || Boolean(yamlError)}
+              disabled={locked || Boolean(yamlError || pending)}
               validator={rjsfValidator}
               liveOmit={false}
               liveValidate="onBlur"
@@ -222,7 +266,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
         <Suspense fallback={<p role="status" className="p-4 text-sm">Loading YAML editor…</p>}>
           <ConfigYamlEditor
             value={editorText}
-            readOnly={locked || invalidForm}
+            readOnly={locked || invalidForm || Boolean(pending)}
             onChange={(text) => {
               const parsed = parseConfigYaml(text);
               if (!parsed.ok) return setInvalidInput('yaml', { text, message: parsed.issue.message });
@@ -316,14 +360,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
             disabled={locked || invalidForm || Boolean(yamlError || pending)} />
         )}
         {undo && (
-          <Button
-            size="sm"
-            onClick={() => {
-              const previous = undo;
-              setUndo(null);
-              commit(previous);
-            }}
-          >
+          <Button size="sm" disabled={clearDisabled || Boolean(pending)} onClick={undoClear}>
             <RotateCcw aria-hidden="true" size={13} /> Undo conditional clear
           </Button>
         )}
@@ -357,14 +394,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
           </ul>
           <div className="mt-4 flex justify-end gap-2">
             <Button onClick={() => setPending(null)}>Keep values</Button>
-            <Button
-              variant="dangerSolid"
-              disabled={locked}
-              onClick={() => {
-                if (pending) commit(clearConditionalFields(pending.value, pending.paths) as JsonObject, true, true);
-                setPending(null);
-              }}
-            >
+            <Button variant="dangerSolid" disabled={clearDisabled} onClick={confirmClear}>
               Clear {pending?.paths.length ?? 0} field(s)
             </Button>
           </div>
