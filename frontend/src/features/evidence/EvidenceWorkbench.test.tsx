@@ -1,9 +1,10 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
-import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
+import type { RunRecord, TaskEvidenceItem, TaskEvidenceResponse } from '../../api/generated/models';
+import { AgentProvider, useAgentContext } from '../../app/agent-context';
 import { renderWithProviders } from '../../test/test-utils';
 import { EvidenceWorkbench } from './EvidenceWorkbench';
 
@@ -322,6 +323,342 @@ describe('Run cancellation', () => {
   });
 });
 
+describe('Task evidence availability', () => {
+  const emptyPage: TaskEvidenceResponse = {
+    run_id: run.run_id, attempt_id: failed.attempt_id, items: [], complete: true, next_cursor: null, issues: [],
+  };
+  const missing: TaskEvidenceResponse = {
+    ...emptyPage, complete: false, issues: [{ code: 'TRACE_UNAVAILABLE', severity: 'error', message: 'Missing trace' }],
+  };
+  const first: TaskEvidenceResponse = {
+    ...emptyPage, complete: false, next_cursor: '100',
+    items: [{ ...failed, task_key: 'first', sample_id: 'S1', sample_attribution: 'TAG' }],
+  };
+  const button = (name: string) => screen.getByRole('button', { name });
+  const noMatch = 'No evidence matches these filters.';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.getRunTaskEvidence.mockReset();
+    api.getRun.mockResolvedValue({ run });
+  });
+
+  async function expectUnavailable() {
+    expect(await screen.findByRole('alert')).toHaveTextContent('Task evidence unavailable for this attempt.');
+    expect(screen.queryByText(noMatch)).toBeNull();
+    expect(screen.queryByText(/loaded tasks/)).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load more evidence' })).toBeNull();
+  }
+
+  function GrantedTask() {
+    const { grant } = useAgentContext();
+    return <span data-testid="granted-task">{grant?.kind === 'evidence' && grant.task_key}</span>;
+  }
+
+  function renderCachedWorkbench(initialRun = run, attempts?: { attempt_id: string }[]) {
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: false, retry: 1, retryDelay: 0 } },
+    });
+    if (attempts) client.setQueryData(['run', initialRun.run_id], { run: initialRun, attempts });
+    render(
+      <QueryClientProvider client={client}>
+        <AgentProvider><EvidenceWorkbench initialRun={initialRun} /><GrantedTask /></AgentProvider>
+      </QueryClientProvider>,
+    );
+    return userEvent.setup();
+  }
+
+  async function visitFailedFilter(items = first.items) {
+    const all: TaskEvidenceResponse = items.length ? first : {
+      ...first, items: [{ ...first.items[0], execution: 'SUCCEEDED', exit_status: 0 }],
+    };
+    api.getRunTaskEvidence.mockResolvedValueOnce(all).mockResolvedValueOnce({ ...emptyPage, items });
+    const user = renderCachedWorkbench();
+    await screen.findByText(/more available/);
+    await user.click(button('FAILED'));
+    await screen.findByText(items.length ? '1 of 1 loaded tasks' : noMatch);
+    return user;
+  }
+
+  function delayEvidenceRead() {
+    let finish!: (page: TaskEvidenceResponse) => void;
+    api.getRunTaskEvidence.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    return (page: TaskEvidenceResponse) => act(async () => { finish(page); });
+  }
+
+  it('allows only explicit attempts once the server resolves the initial unknown attempt', async () => {
+    const unknown = { ...run, active_attempt_id: null, parent_attempt_id: null };
+    const resolveAttempt = delayEvidenceRead();
+    const resolvePage = delayEvidenceRead();
+    const user = renderCachedWorkbench(unknown);
+    const attempt = screen.getByLabelText('Attempt');
+    expect(attempt).toHaveValue('');
+    await resolveAttempt(first);
+    await waitFor(() => expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2));
+    expect(attempt).toHaveValue(failed.attempt_id);
+    await resolvePage(first);
+    await user.click(await screen.findByRole('button', { name: 'S1 FQC FAILED' }));
+    expect(within(attempt).queryByRole('option', { name: 'Select…' })).toBeNull();
+    expect(screen.getByTestId('granted-task')).toHaveTextContent('first');
+    expect(api.getRunTaskEvidence.mock.calls.map(([, params]) => params.attempt_id)).toEqual([undefined, failed.attempt_id]);
+  });
+
+  it('applies late initial trace loss to current and cached filters of only the resolved attempt', async () => {
+    const unknown = { ...run, active_attempt_id: null, parent_attempt_id: null };
+    const earlier = { ...first.items[0], attempt_id: 'attempt-1', process: 'Earlier' };
+    const resolveAttempt = delayEvidenceRead();
+    api.getRunTaskEvidence
+      .mockResolvedValueOnce({ ...emptyPage, attempt_id: earlier.attempt_id, items: [earlier] })
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...emptyPage, items: first.items })
+      .mockResolvedValueOnce(missing);
+    const user = renderCachedWorkbench(unknown, [{ attempt_id: earlier.attempt_id }, { attempt_id: failed.attempt_id }]);
+    const attempt = screen.getByLabelText('Attempt');
+    await user.selectOptions(attempt, earlier.attempt_id);
+    await screen.findByRole('button', { name: 'S1 Earlier FAILED' });
+    await user.selectOptions(attempt, failed.attempt_id);
+    await screen.findByText(/more available/);
+    await user.click(button('FAILED'));
+    await screen.findByText('1 of 1 loaded tasks');
+    await user.click(button('All tasks'));
+    await user.click(await screen.findByRole('button', { name: 'S1 FQC FAILED' }));
+    await resolveAttempt(missing);
+    await expectUnavailable();
+    expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+    expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
+    await user.selectOptions(attempt, earlier.attempt_id);
+    expect(button('S1 Earlier FAILED')).toBeVisible();
+    expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+    await user.selectOptions(attempt, failed.attempt_id);
+    await expectUnavailable();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(4);
+    await user.click(button('FAILED'));
+    await expectUnavailable();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(5);
+    expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith(run.run_id, {
+      attempt_id: failed.attempt_id, execution: 'FAILED', cursor: undefined,
+    });
+  });
+
+  describe('selected task on a new run revision', () => {
+    const running = { ...run, state: 'running' as const, revision: 7, resume_eligible: false };
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      api.getRunTaskEvidence.mockResolvedValueOnce({
+        ...emptyPage, items: [{ ...failed, execution: 'RUNNING', exit_status: null }],
+      });
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function poll(revision: number) {
+      api.getRun.mockResolvedValue({ run: { ...running, revision } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    }
+
+    it('uses the refreshed row for the inspector after a single selection', async () => {
+      const finish = delayEvidenceRead();
+      const user = renderCachedWorkbench(running);
+      await user.click(await screen.findByRole('button', { name: 'UNASSIGNED FQC RUNNING' }));
+      expect(screen.getByLabelText('Task Inspector')).toHaveTextContent('Running');
+      await poll(8);
+      await screen.findByText('Loading tasks…');
+      expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+      expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
+      await finish({ ...emptyPage, items: [{ ...failed, exit_status: 23, duration_seconds: 15 }] });
+      await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' });
+      const inspector = within(screen.getByLabelText('Task Inspector'));
+      expect(inspector.getByText('Failed')).toBeVisible();
+      expect(inspector.getByText('23')).toBeVisible();
+      expect(inspector.getByText('15s')).toBeVisible();
+      expect(screen.getByTestId('granted-task')).toHaveTextContent(failed.task_key);
+      expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2);
+      expect(api.listRunLogs).not.toHaveBeenCalled();
+    });
+
+    it('forgets the task and open log when a valid page no longer includes it', async () => {
+      api.getRunTaskEvidence.mockResolvedValueOnce(emptyPage).mockResolvedValueOnce({ ...emptyPage, items: [failed] });
+      api.listRunLogs.mockResolvedValueOnce({ chunks: [{ cursor: '0', text: 'old log' }], next_cursor: null });
+      const user = renderCachedWorkbench(running);
+      await user.click(await screen.findByRole('button', { name: 'UNASSIGNED FQC RUNNING' }));
+      await user.click(button('.command.err · Open Full Log'));
+      await screen.findByText('old log');
+      await poll(8);
+      await screen.findByText(noMatch);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+      expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
+      await poll(9);
+      await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' });
+      expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+      expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
+      expect(api.listRunLogs).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each([
+    { previous: 'a task', items: first.items },
+    { previous: 'no matches', items: [] },
+  ])('discards a cached FAILED result with $previous until a new read succeeds after trace loss', async ({ items }) => {
+    const user = await visitFailedFilter(items);
+    if (items.length) {
+      await user.click(button('S1 FQC FAILED'));
+      expect(screen.getByTestId('granted-task')).toHaveTextContent('first');
+    }
+    api.getRunTaskEvidence.mockResolvedValueOnce(missing);
+    const finish = delayEvidenceRead();
+    await user.click(button('All tasks'));
+    await user.click(button('Load more evidence'));
+    await expectUnavailable();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
+    await user.click(button('FAILED'));
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByText(/loaded tasks/)).toBeNull();
+    expect(screen.queryByText(noMatch)).toBeNull();
+    expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+    expect(screen.getByText('Loading tasks…')).toBeVisible();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(4);
+    expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith(run.run_id, {
+      attempt_id: failed.attempt_id, execution: 'FAILED', cursor: undefined,
+    });
+    await finish({ ...emptyPage, items: [failed] });
+    const recovered = await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' });
+    expect(screen.queryByText('S1')).toBeNull();
+    expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+    expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
+    expect(api.listRunLogs).not.toHaveBeenCalled();
+    await user.click(recovered);
+    expect(screen.getByTestId('granted-task')).toHaveTextContent(failed.task_key);
+    expect(button('.command.err · Open Full Log')).toBeEnabled();
+  });
+
+  it('withdraws the selected task if an earlier filter reports trace loss after switching back', async () => {
+    const user = await visitFailedFilter();
+    const finish = delayEvidenceRead();
+    await user.click(button('All tasks'));
+    await user.click(button('Load more evidence'));
+    await user.click(button('FAILED'));
+    await user.click(button('S1 FQC FAILED'));
+    expect(screen.getByText('TAG · S1')).toBeVisible();
+    await finish(missing);
+    await expectUnavailable();
+    expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+    expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(3);
+    expect(api.listRunLogs).not.toHaveBeenCalled();
+  });
+
+  it('ignores an in-flight status read started before the trace was lost', async () => {
+    api.getRunTaskEvidence.mockResolvedValueOnce(first);
+    const finishMore = delayEvidenceRead();
+    const finishStatus = delayEvidenceRead();
+    const user = renderCachedWorkbench();
+    await user.click(await screen.findByRole('button', { name: 'Load more evidence' }));
+    const status = screen.getByLabelText('Execution status');
+    await user.selectOptions(status, 'RUNNING');
+    expect(screen.getByText('Loading tasks…')).toBeVisible();
+    await finishMore(missing);
+    await expectUnavailable();
+    await finishStatus(emptyPage);
+    await user.click(button('All tasks'));
+    await user.selectOptions(status, 'RUNNING');
+    await expectUnavailable();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['success', 'network error'])('keeps the cached filter after a page read ends in %s', async outcome => {
+    const user = await visitFailedFilter();
+    if (outcome === 'success') api.getRunTaskEvidence.mockResolvedValueOnce({ ...emptyPage, items: [failed] });
+    else api.getRunTaskEvidence.mockRejectedValue(new Error('Offline'));
+    await user.click(button('All tasks'));
+    await user.click(button('Load more evidence'));
+    if (outcome === 'success') await screen.findByText('2 of 2 loaded tasks');
+    else await screen.findByRole('alert');
+    await user.click(button('FAILED'));
+    expect(screen.getByText('1 of 1 loaded tasks')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(outcome === 'success' ? 3 : 4);
+  });
+
+  it('preserves the cached pages of another attempt on trace loss', async () => {
+    api.getRunTaskEvidence.mockResolvedValueOnce(first).mockResolvedValueOnce({ ...missing, attempt_id: 'attempt-1' });
+    const user = renderCachedWorkbench();
+    await screen.findByText(/more available/);
+    await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-1');
+    await expectUnavailable();
+    await user.selectOptions(screen.getByLabelText('Attempt'), failed.attempt_id);
+    expect(button('S1 FQC FAILED')).toBeVisible();
+    expect(button('Load more evidence')).toBeEnabled();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2);
+  });
+
+  it('distinguishes an unavailable trace from a complete empty result for the same attempt', async () => {
+    api.getRunTaskEvidence.mockResolvedValueOnce(missing).mockResolvedValueOnce(emptyPage);
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    await expectUnavailable();
+    await user.click(button('FAILED'));
+    expect(await screen.findByText(noMatch)).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2);
+    expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith(run.run_id, expect.objectContaining({
+      attempt_id: failed.attempt_id, execution: 'FAILED',
+    }));
+  });
+
+  it('limits a local miss to loaded tasks until the user requests the matching page', async () => {
+    api.getRunTaskEvidence.mockResolvedValueOnce(first).mockResolvedValueOnce({ ...emptyPage, items: [failed] });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    await screen.findByRole('button', { name: 'S1 FQC FAILED' });
+    await user.click(button('Unassigned'));
+    expect(screen.getByText('No matches in the tasks loaded so far.')).toBeVisible();
+    expect(screen.getByText('0 of 1 loaded tasks · more available')).toBeVisible();
+    expect(screen.queryByText(noMatch)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(1);
+    await user.click(button('Load more evidence'));
+    expect(await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' })).toBeVisible();
+    expect(screen.getByText('1 of 2 loaded tasks')).toBeVisible();
+    expect(screen.queryByText(/loaded so far/)).toBeNull();
+    expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith(run.run_id, expect.objectContaining({
+      attempt_id: failed.attempt_id, cursor: first.next_cursor,
+    }));
+    await user.click(button('Explicit filtered'));
+    expect(screen.getByText(noMatch)).toBeVisible();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2);
+  });
+
+  it('withdraws earlier rows, the inspector and open logs if a later page reports a missing trace', async () => {
+    let finish!: (page: TaskEvidenceResponse) => void;
+    const nextPage = new Promise<TaskEvidenceResponse>(resolve => { finish = resolve; });
+    api.getRunTaskEvidence.mockResolvedValueOnce(first).mockReturnValueOnce(nextPage).mockResolvedValueOnce({
+      ...emptyPage, attempt_id: 'attempt-1', items: [{ ...failed, attempt_id: 'attempt-1', process: 'Earlier' }],
+    });
+    api.listRunLogs.mockResolvedValueOnce({ chunks: [{ cursor: '0', text: 'A2 log' }], next_cursor: null, complete: true });
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={run} />);
+    await user.click(await screen.findByRole('button', { name: 'S1 FQC FAILED' }));
+    await user.click(button('Load more evidence'));
+    expect(button('Loading more…')).toBeDisabled();
+    await user.click(button('.command.err · Open Full Log'));
+    expect(await screen.findByText('A2 log')).toBeVisible();
+    await act(async () => { finish(missing); });
+    await expectUnavailable();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+    await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-1');
+    expect(await screen.findByRole('button', { name: 'UNASSIGNED Earlier FAILED' })).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+    expect(screen.queryByText('FQC')).toBeNull();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText('A2 log')).toBeNull();
+    expect(api.listRunLogs).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('TaskEvidence two-click diagnosis', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
@@ -477,6 +814,7 @@ describe('TaskEvidence two-click diagnosis', () => {
     renderWithProviders(<EvidenceWorkbench initialRun={planned} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start run' }));
     expect(await screen.findByText('Run queued')).toBeVisible();
+    expect(api.getRunTaskEvidence.mock.calls.map(([, params]) => params.attempt_id)).toEqual(['attempt-1']);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
     expect(api.startRun).toHaveBeenCalledTimes(1);
