@@ -53,6 +53,18 @@ function withOpenDefaults(schema: RJSFSchema, value: JsonObject): JsonObject {
   return preserveClosedSections(value, getDefaultFormState(rjsfValidator, schema, value, schema) as JsonObject);
 }
 
+// RJSF echoes all displayed defaults for a single switch click. Apply just
+// the closing switch to the draft, even when there is nothing to confirm.
+function closeFromDraft(draft: JsonObject, data: JsonObject): JsonObject | undefined {
+  if (draft.enabled === true && data.enabled === false) return { ...draft, enabled: false };
+  for (const [key, child] of Object.entries(draft)) {
+    const field = data[key];
+    if (!isPlainObject(child) || !isPlainObject(field)) continue;
+    const closed = closeFromDraft(child, field);
+    if (closed) return { ...draft, [key]: closed };
+  }
+}
+
 type ClearedField = { section: string[]; key: string; previous: JsonValue };
 
 function sectionAt(config: JsonObject, path: string[]) {
@@ -266,7 +278,9 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
               showErrorList={false}
               onChange={(event: IChangeEvent) => {
                 const data = event.formData as JsonObject;
-                const next = hasClosed ? withOpenDefaults(visible.schema, data) : data;
+                const next = hasClosed
+                  ? closeFromDraft(value, data) ?? withOpenDefaults(visible.schema, data)
+                  : data;
                 if (!visible.hidden) return updateForm(next);
                 const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
                   !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));

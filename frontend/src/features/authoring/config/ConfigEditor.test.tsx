@@ -276,6 +276,48 @@ describe('conditional clear', () => {
     expect(change).toHaveBeenLastCalledWith({ ...cleared, count: 0, other: { enabled: true, limit: 3 } });
   });
 
+  it.each<{ group: JsonObject; paths: string[] }>([
+    { group: { enabled: true, note: 'keep-me' }, paths: ['group.note'] },
+    { group: { enabled: true, note: 'keep-me', limit: 3 }, paths: ['group.limit', 'group.note'] },
+    { group: { enabled: true }, paths: [] },
+  ])('closes an open sibling and restores only explicit fields for $group', async ({ group, paths }) => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const section = withDefault.properties.group;
+    const schema: RJSFSchema = {
+      type: 'object',
+      properties: {
+        group: { ...section, properties: { ...section.properties, note: { type: 'string' } } },
+        other: { type: 'object', properties: { enabled: { type: 'boolean', title: 'Other enabled' } } },
+      },
+    };
+    const before = { group, other: { enabled: false } };
+    const after = { ...before, group: { enabled: false } };
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>(before);
+      return <ConfigEditor schema={schema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+    render(<Draft />);
+    expect(screen.getByLabelText('limit')).toHaveValue(3);
+    expect(change).not.toHaveBeenCalled();
+    await user.click(screen.getByLabelText('enabled'));
+    if (paths.length) {
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.getAllByRole('listitem').map(item => item.textContent)).toEqual(paths);
+      expect(change).not.toHaveBeenCalled();
+      await user.click(dialog.getByRole('button', { name: /Clear \d/ }));
+    }
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(change.mock.calls).toStrictEqual([[after]]);
+    expect(screen.getByLabelText('limit')).toHaveValue(null);
+    if (paths.length) {
+      await user.click(undo());
+      expect(change.mock.calls).toStrictEqual([[after], [before]]);
+      expect(screen.getByLabelText('limit')).toHaveValue(3);
+    }
+    expect(screen.queryByText('Undo conditional clear')).toBeNull();
+  });
+
   it.each([
     { edit: { count: 0 } }, { edit: { flag: false } }, { edit: { count: 0 }, limit: { default: 3 } },
   ])('preserves a later edit on undo %j', async ({ edit, limit }) => {
