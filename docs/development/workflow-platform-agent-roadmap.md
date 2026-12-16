@@ -1,21 +1,28 @@
 # HelixWeave Product Roadmap
 
-## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350）
+## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359）
 
 **先交可试用的本地整包，再集中验证真实入口。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
 
 **保留已签收的 Linux x86-64 下载。** IRENE-304 核收 `d1f8c903` 的首启、新建运行和驱动暂存。IRENE-306 核收 `49a03be5` 的随包任务、规范和质控文件联动。IRENE-308 核收 `5b4d7dbb`，其中 IRENE-307 的 `pack add-execution` 可为已有站点增加第二个流程。IRENE-206 继续验收 IRENE-246 交付的原包 `5b4d7dbb`。
 
-**IRENE-350 · 准备运行后没收到回执。** 刷新后先在[审核页](../architecture/frontend-and-agent-plugin-v1-spec.md#web-新建运行)点 **Check Runs**。若前 100 条里没有目标，点 **Load more runs** 继续查找。搜索只覆盖已加载的记录。同名流程请核对 Run ID，再打开 **Run details** 或 **Results**。查找不会创建或启动运行。账号和前页可见范围不变时，已读后页刷新遇到临时断连可点 **Retry**。拒绝访问或换号后不再显示旧记录。
+**IRENE-359 · 本机合成演示。** Tibo 在 IRENE-352 独立复核的 `da719685` 上组合以下两项，整包交 HW-Review 独立复核。真实 S2 仍为 0/4。IRENE-348 的下载重试和 IRENE-355 的历史任务网址定位另行交付。
 
-Tibo 在 IRENE-345 已核收的 `0e878df7` 上集成 HW-Design 的 IRENE-321 四笔补丁（末版 `6c17b74e`，IRENE-342 独立复核）。组合安装包另交 HW-Review 复核。截版时 IRENE-337 和 348 尚未签收，留在原单。请在新目录解压试用。回退时按 Ctrl+C 停服，回到 `0e878df7` 原目录执行 `./start-demo`，用原密码登录。两版各自保留 `demo-state/`。
+- **共站首启**（IRENE-206，`3a1cf611`）。[启动器](../../packaging/linux/SITE.md#预览配置与首次登录)在建号前检查默认项和每个追加执行项，含仅用于恢复的版本。缺少自己的 `PackLockSHA256` 时指出具体字段并停止。普通启动仍由服务验锁。Bulk 生产核对副本和官方测试输入草稿均为 `ready=false`，不能用于建号或启动。
+- **任务证据**（IRENE-337，`b28caddb`）。在 **Tasks** 中，已读部分没有匹配时可点 **Load more evidence** 继续查找。读完才显示完整无匹配。[证据不可用](../architecture/frontend-and-agent-plugin-v1-spec.md#36-taskevidence-正交状态与日志游标)时撤回旧任务、计数、详情和日志。有效刷新时，所选任务的详情跟随当前记录更新。访问被拒后重试的时序未验证。
+
+**切换账号后，先刷新旧标签页并核对当前身份，再查看或续读 Runs。** 短时断线重连后，旧页可能把新账号的后页记录拼到旧清单，影响侧栏和搜索。服务端只返回当前账号可见的记录。本包和 `da719685` 都未包含 IRENE-360 的修复。
+
+请在新目录解压试用。回退时按 Ctrl+C 停止演示，回到 `da719685` 原目录执行 `./start-demo`，用原密码登录。两版各自保留 `demo-state/`，不要共用。旧版在追加执行项缺少核准值时可能先调用建号入口，请仅用计数演示。
+
+**IRENE-350 · 准备运行后没收到回执。** 刷新后先在[审核页](../architecture/frontend-and-agent-plugin-v1-spec.md#web-新建运行)点 **Check Runs**。若前 100 条里没有目标，点 **Load more runs** 继续查找。搜索只覆盖已加载的记录。同名流程请核对 Run ID，再打开 **Run details** 或 **Results**。查找不会创建或启动运行。账号和前页可见范围不变时，已读后页刷新遇到临时断连可点 **Retry**。
+
+Tibo 在 IRENE-345 已核收的 `0e878df7` 上集成 HW-Design 的 IRENE-321 四笔补丁（末版 `6c17b74e`，IRENE-342 独立复核）。IRENE-352 在组合包 `da719685` 的合成演示中从 209 条记录里找回第 201 条，查找阶段零写入。换号核对覆盖会话已过期的情形。
 
 **IRENE-343 从已签收的 `a049779b` 打包本地工作台。** HW-Design 主笔以下两项，分别经 IRENE-328 和 335 独立复核。HW-Review 在 IRENE-345 核收组合包 `0e878df7`。
 
 - IRENE-325（`856e07b3`）· 换选同名[参数文件](../architecture/workflow-library-and-configuration-spec.md#41-保留上游的参数选择)后，只有最后选择的文件可供确认。显式的 `0` 和 `false` 会保留。取消后，迟到的读取不会重开预览或改写草稿。
 - IRENE-333（`31c1fd6e`）· 查看历史任务和日志不改变 **Resume same Run** 的目标。确认框和请求沿用服务端核准的父尝试、修订和缓存摘要。遇到 409 先回读原运行，不自动重发。
-
-**本包只验本地演示和模拟请求。** IRENE-206 记录了站点首启风险。追加执行项缺少自己的 `PackLockSHA256` 时，启动器可能在服务拒绝配置前调用建号入口。替身验证只证实调用，未实际建号。本包不含启动器返修和 S2 增量，两项均由 IRENE-206 另行交付。
 
 **IRENE-314 从 `5b4d7dbb` 单独集成。** HW-Review 在 IRENE-317 核收首批 `639c388a` 的站点就绪、提案修订及演示回退，在 IRENE-326 核收 `a049779b` 的新增差异。
 

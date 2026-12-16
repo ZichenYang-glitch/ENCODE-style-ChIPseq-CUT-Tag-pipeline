@@ -4,6 +4,8 @@
 
 ## 接入自己的站点
 
+**本候选仅供[本机合成演示](#试用独立计数演示)，请勿启用真实站点。** 切换账号后先刷新旧标签页并核对身份，再查看或续读 Runs。短时断线重连时，清单、侧栏和搜索可能混显两个账号的记录。以下站点入口供核对配置。
+
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
 - 已有流程需要[换版](SITE.md#为已有流程换版)时，用 `pack switch-execution` 预览并另存草稿。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
 - 有生产摘要和参考清单时，执行 `./start-site --prepare ../my-site --bulk ../pack.json ../reference.json` 预填草稿。手动填写时省略 `--bulk` 和两个文件名。本版 Bulk 生产核对副本和官方 `test` 输入草稿均为 `ready=false`，禁止用于建号或启动。
