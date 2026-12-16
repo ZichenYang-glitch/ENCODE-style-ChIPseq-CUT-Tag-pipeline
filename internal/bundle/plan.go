@@ -65,6 +65,7 @@ type TaskRule struct {
 	Pattern     string `json:"pattern"`
 	Scope       Scope  `json:"scope"`
 	Cardinality string `json:"cardinality"`
+	TaskPath    string `json:"task_path,omitempty"` // literal source when different from Pattern
 }
 
 // OutputPlan is derived from the admitted owners and dictionary, never from
@@ -195,6 +196,7 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 	ids := map[string]bool{}
 	routes := map[route]bool{}
 	keys := map[string]bool{}
+	overrides := map[[2]string][]TaskRule{}
 	if len(d.tagged) != 0 {
 		p.AuxiliaryTags = map[string]string{}
 		p.AuxiliaryOwners = map[string]map[string]string{}
@@ -278,7 +280,13 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 			}
 			ids[id] = true
 			if r.Process.present {
-				p.Tasks = append(p.Tasks, TaskRule{r.Process.value, cmp.Or(token, "-"), role, name, Scope{r.Scope, owners[token]}, r.Cardinality})
+				task := TaskRule{Process: r.Process.value, Tag: cmp.Or(r.RunTag.value, token, "-"),
+					Role: role, Pattern: name, Scope: Scope{r.Scope, owners[token]}, Cardinality: r.Cardinality, TaskPath: r.TaskPath.value}
+				p.Tasks = append(p.Tasks, task)
+				if r.RunTag.present || r.TaskPath.present {
+					key := [2]string{task.Process, task.Tag}
+					overrides[key] = append(overrides[key], task)
+				}
 			}
 			entry := pattern{Member: Member{rt, role, name, id, token}, cardinality: r.Cardinality}
 			if strings.Contains(name, "*") {
@@ -294,7 +302,32 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 	if p.selection != nil && len(keys) != len(p.selection.Config) || len(routes) == 0 {
 		return ErrInventory
 	}
+	// A fixed tag may spell an execution token. Reject conflicting owners
+	// and duplicate claims on a file within the same producer only.
+	for _, task := range p.Tasks {
+		for _, r := range overrides[[2]string{task.Process, task.Tag}] {
+			if r.Scope != task.Scope || r.Role != task.Role && r.TaskPath != "" && overlapsSource(r.TaskPath, cmp.Or(task.TaskPath, task.Pattern)) {
+				return ErrInventory
+			}
+		}
+	}
 	return nil
+}
+
+// Compare a literal task file with another source, including a wildcard
+// or a path that would require the file to be a directory.
+func overlapsSource(name, pattern string) bool {
+	for {
+		x, xs, moreX := strings.Cut(name, "/")
+		y, ys, moreY := strings.Cut(pattern, "/")
+		if match, _ := path.Match(y, x); !match {
+			return false
+		}
+		if !moreX || !moreY {
+			return true
+		}
+		name, pattern = xs, ys
+	}
 }
 
 func (p *OutputPlan) freeze(requiredAnchors []string) error {
@@ -389,7 +422,7 @@ func (p OutputPlan) Select(names []string) ([]Member, error) {
 	hits := map[pattern]int{}
 	members := make([]Member, 0, len(names))
 	for _, name := range names {
-		if len(p.Tasks) != 0 && strings.Contains("/"+name, "/.") || paths[name] || len(name) > 4095 || !validOriginal(name) || strings.ContainsAny(name, "*[]{}$") || strings.Count(name, "/") >= 32 {
+		if paths[name] || !validMemberName(name, len(p.Tasks) != 0) {
 			return nil, ErrInventory
 		}
 		entry, ok := p.match(name)
@@ -432,6 +465,11 @@ func (p OutputPlan) Select(names []string) ([]Member, error) {
 		return cmp.Or(cmp.Compare(a.Role, b.Role), cmp.Compare(a.Token, b.Token), cmp.Compare(a.Path, b.Path))
 	})
 	return members, nil
+}
+
+func validMemberName(name string, traced bool) bool {
+	return (!traced || !strings.Contains("/"+name, "/.")) && len(name) <= 4095 && validOriginal(name) &&
+		!strings.ContainsAny(name, "*[]{}$") && strings.Count(name, "/") < 32
 }
 
 func validOriginal(name string) bool {

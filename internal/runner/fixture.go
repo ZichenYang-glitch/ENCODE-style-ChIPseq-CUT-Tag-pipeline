@@ -132,8 +132,9 @@ func (c capture) outputs(root *safefs.Root, base string, rows []TaskEvidence, ma
 			return nil, errors.New("recorded Nextflow task witness differs")
 		}
 		for name, want := range t.Files {
-			key, member := "results/"+name, row.Hash+"/"+name
-			if !remaining[member] || !matchesTask(matched[i], name) || files[key] != nil {
+			dest := taskDestination(matched[i], name)
+			key, member := "results/"+dest, row.Hash+"/"+name
+			if !remaining[member] || dest == "" || files[key] != nil {
 				return nil, errors.New("output does not belong to recorded task")
 			}
 			delete(remaining, member)
@@ -151,13 +152,17 @@ func (c capture) outputs(root *safefs.Root, base string, rows []TaskEvidence, ma
 	return files, nil
 }
 
-func matchesTask(rules []TraceRule, name string) bool {
+func taskDestination(rules []TraceRule, name string) string {
+	var dest string
 	for _, rule := range rules {
-		if ok, _ := path.Match(rule.Pattern, name); ok {
-			return true
+		if ok, _ := path.Match(rule.sourcePattern(), name); ok {
+			if dest != "" {
+				return ""
+			}
+			dest = rule.destination(name)
 		}
 	}
-	return false
+	return dest
 }
 
 func readCaptured(root *safefs.Root, name string, want capturedFile, budget int64) ([]byte, error) {

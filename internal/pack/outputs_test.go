@@ -49,6 +49,60 @@ func TestOutputPathDisjoint(t *testing.T) {
 	}
 }
 
+func TestRunOutputPaths(t *testing.T) {
+	dir, root := fixture(t)
+	const inventory = "\n  processes: {'A:STEP': output, 'B:STEP': output}"
+	decl := strings.NewReplacer(
+		"driver: custom", "driver: nextflow\n  output_mode: files"+inventory,
+		"resume_capability: none", "resume_capability: nextflow",
+		"[counts.tsv]", "[A/counts.tsv, B/counts.tsv]",
+		"role: counts, glob: counts.tsv", "role: counts, process: 'A:STEP', run_tag: shared, task_path: counts.tsv, glob: A/counts.tsv",
+		"\nqc:", "\n    - {role: second, process: 'B:STEP', run_tag: shared, task_path: counts.tsv, glob: B/counts.tsv, scope: run, cardinality: one, format_profile: counts-v1}\nqc:",
+	).Replace(fixtureText(t, dir, "workflow.yaml"))
+	put(t, dir, "workflow.yaml", []byte(decl))
+	a, err := Compile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(a.ResultContract())
+	if !strings.Contains(raw, `"schema_version":"1.8"`) || strings.Count(raw, `"task_path":"counts.tsv"`) != 2 ||
+		strings.Count(raw, `"run_tag":"shared"`) != 2 || !a.Matches("counts", "A/counts.tsv", "") || a.Matches("counts", "counts.tsv", "") {
+		t.Fatal(raw)
+	}
+	for name, edit := range map[string][2]string{
+		"missing-inventory":  {inventory, ""},
+		"auxiliary":          {"'B:STEP': output", "'B:STEP': auxiliary"},
+		"destination":        {"glob: B/counts.tsv", "glob: A/counts.tsv"},
+		"destination-parent": {"glob: B/counts.tsv", "glob: A"},
+		"tag-token":          {"run_tag: shared", "run_tag: '{sample}'"},
+		"empty-tag":          {"run_tag: shared", "run_tag: ''"},
+		"empty-source":       {"task_path: counts.tsv", "task_path: ''"},
+		"hidden":             {"task_path: counts.tsv", "task_path: sub/.private"},
+		"escape":             {"task_path: counts.tsv", "task_path: ../counts.tsv"},
+		"source-glob":        {"task_path: counts.tsv", "task_path: '*.tsv'"},
+		"destination-glob":   {"glob: B/counts.tsv", "glob: 'B/*.tsv'"},
+		"many":               {"glob: B/counts.tsv, scope: run, cardinality: one", "glob: B/counts.tsv, scope: run, cardinality: many"},
+		"sample":             {"task_path: counts.tsv, glob: B/counts.tsv, scope: run", "glob: 'B/{sample}.tsv', scope: sample"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			put(t, dir, "workflow.yaml", []byte(strings.Replace(decl, edit[0], edit[1], 1)))
+			if _, err := Compile(root); err == nil {
+				t.Fatal("invalid run output admitted")
+			}
+		})
+	}
+	// Keep the inventory valid so only the two claims on one file conflict.
+	one := strings.NewReplacer(", 'B:STEP': output", "", "process: 'B:STEP'", "process: 'A:STEP'").Replace(decl)
+	put(t, dir, "workflow.yaml", []byte(one))
+	if _, err := Compile(root); err == nil || !strings.Contains(err.Error(), "overlapping output rules") {
+		t.Fatal("claimed the same task file twice", err)
+	}
+	put(t, dir, "workflow.yaml", []byte(strings.Replace(one, "run_tag: shared", "run_tag: separate", 1)))
+	if _, err := Compile(root); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOutputConditions(t *testing.T) {
 	dir, root := fixture(t)
 	raw, err := os.ReadFile(filepath.Join(dir, "workflow.yaml"))

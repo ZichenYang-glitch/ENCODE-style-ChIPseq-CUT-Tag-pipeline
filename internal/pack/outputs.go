@@ -1,8 +1,10 @@
 package pack
 
 import (
+	"cmp"
 	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -16,6 +18,13 @@ func (a *AST) effective(inputs any) object {
 
 func (r ArtifactRule) fixed() bool {
 	return r.Cardinality == "one" && r.When == nil && !strings.Contains(r.Glob, "*")
+}
+
+func literalOutput(name string) bool {
+	prefix, _, nested := strings.Cut(name, "/")
+	return safePath(name) && len(name) <= 4095 && strings.Count(name, "/") < 32 &&
+		!strings.Contains("/"+name, "/.") && !strings.ContainsAny(name, "*[]{}$") &&
+		(!nested || !slices.Contains([]string{"results", "data", "tracks", "sources"}, prefix))
 }
 
 // A grouped summary is always a fixed file. Only its row set is conditional.
@@ -54,7 +63,17 @@ func disjoint(a, b ArtifactRule) bool {
 			return true
 		}
 	}
-	left, right := strings.Split(a.Glob, "/"), strings.Split(b.Glob, "/")
+	// Destinations are global. A source belongs to just one task and must
+	// not be claimed again there, including by a non-renamed rule.
+	if (a.TaskPath != "" || b.TaskPath != "") && a.Process == b.Process && a.Scope == b.Scope && a.RunTag == b.RunTag &&
+		!disjointPaths(cmp.Or(a.TaskPath, a.Glob), cmp.Or(b.TaskPath, b.Glob)) {
+		return false
+	}
+	return disjointPaths(a.Glob, b.Glob)
+}
+
+func disjointPaths(first, second string) bool {
+	left, right := strings.Split(first, "/"), strings.Split(second, "/")
 	for i := range min(len(left), len(right)) {
 		x, y := left[i], right[i]
 		if x == y {
