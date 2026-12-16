@@ -18,6 +18,106 @@ def snapshot(root):
     return {p.relative_to(root): digest(p) for p in root.rglob("*") if p.is_file()}
 
 
+def check_inventory(source, inventory):
+    contracts = source.parents[1] / "src/encode_pipeline/contracts/nfcore_rnaseq"
+    runtime = json.loads((contracts / "runtime-identity-3.26.0.json").read_bytes())["containers"]
+    assert inventory.read_bytes() == (contracts / runtime["inventory"]).read_bytes()
+    assert digest(inventory) == runtime["inventory_sha256"]
+    assert runtime["inventory_sha256"] in (source / "site/prepare-pack").read_text()
+    doc = json.loads(inventory.read_bytes())
+    audit_file = contracts / runtime["process_audit"]
+    assert digest(audit_file) == runtime["process_audit_sha256"]
+    audit = json.loads(audit_file.read_bytes())
+    manifest = json.loads((contracts / "source-manifest-3.26.0.json").read_bytes())
+    for key in ("project", "release", "commit"):
+        assert doc[key] == audit[key] == manifest[key]
+    for obj, key, sha in [(doc, "entries", runtime["inventory_entries_sha256"]),
+                          (audit, "processes", runtime["process_audit_processes_sha256"]),
+                          (manifest, "files", audit["source_tree_sha256"])]:
+        raw = json.dumps(obj[key], sort_keys=True, separators=(",", ":")).encode()
+        assert hashlib.sha256(raw).hexdigest() == sha
+    files = {f["path"]: f["sha256"] for f in manifest["files"]}
+    included = {r["process"]: r for r in audit["processes"] if r["disposition"] == "included"}
+    excluded = {r["process"] for r in audit["processes"] if r["disposition"] == "excluded"}
+    assert len(excluded) == 22 and "BBMAP_BBSPLIT" in excluded and not excluded.intersection(included)
+    assert len(included) == len(doc["entries"]) == 56
+    coords = {r["image_coordinate"] for r in doc["entries"]}
+    assert len(coords) == 34 and sum(c.startswith("community.wave.") for c in coords) == 15
+    for row in doc["entries"]:
+        proof = included.pop(row["process"])
+        assert proof["image_coordinates"] == [row["image_coordinate"]]
+        assert proof["source_file"] == row["source_file"]
+        assert files[row["source_file"]] == row["source_file_sha256"] == proof["source_file_sha256"]
+    print("PASS  pinned source manifest, 56 included, 22 excluded, 34 coordinates")
+
+
+def check_images(tool, root, dest, lock, old_lock, entries):
+    profile, refs = root / "profile.json", root / "coordinates.json"
+    for runtime in ("docker", "apptainer"):
+        images = {}
+        for e in entries:
+            coordinate = e["image_coordinate"]
+            sha = hashlib.sha256(coordinate.encode()).hexdigest()
+            image = "example.invalid/review@sha256:" + sha if runtime == "docker" else "/review/" + sha + ".sif"
+            images[coordinate] = {"Image": image, "SHA256": sha}
+        tasks = {r["process"]: images[r["image_coordinate"]] for r in entries}
+
+        def check(mapping, expected=images, key=lock, success=False, duplicate=False):
+            data = json.dumps({"Engine": "nextflow", "Runtime": runtime, "TaskImages": mapping})
+            if duplicate:
+                data = data.replace('"FASTQC":', '"FASTQC": {}, "FASTQC":')
+            profile.write_text(data)
+            refs.write_text(json.dumps(expected))
+            result = subprocess.run([tool, dest, "--lock-sha256", key, "--check-images", profile, refs],
+                                    capture_output=True, text=True)
+            assert (result.returncode == 0) == success, result.stderr
+            if success:
+                report = json.loads(result.stdout)
+                assert report["runtime"] == runtime and report["mapping_matches"] and not report["ready"]
+                assert (report["process_count"], report["image_coordinates"], report["output_process_count"]) == (56, 34, 6)
+            else:
+                assert not result.stdout and "Traceback" not in result.stderr
+            return result.stderr
+
+        check(tasks, success=True)
+        # Both tables agree, but two different coordinates now share a path.
+        first, second = list(images)[:2]
+        shared = {**images, second: images[first]}
+        mapped = {r["process"]: shared[r["image_coordinate"]] for r in entries}
+        message = check(mapped, expected=shared, success=runtime == "docker")
+        if runtime == "apptainer":
+            assert "不同的 SIF 路径" in message
+            # Identical bytes at two distinct paths are allowed.
+            shared[second] = {**images[second], "SHA256": images[first]["SHA256"]}
+            check({r["process"]: shared[r["image_coordinate"]] for r in entries}, expected=shared, success=True)
+        missing = tasks.copy()
+        bad = missing.pop("FASTQC")
+        assert "FASTQC" in check(missing)
+        check({**tasks, "EXTRA": bad})
+        check({**missing, "fastqc": bad})
+        check({**missing, "BBMAP_BBSPLIT": bad})
+        check({**missing, "FASTQC": tasks["STAR_ALIGN"]})
+        check({**missing, "FASTQC": {**bad, "SHA256": "0" * 64}})
+        # Even identical malformed values on both sides must fail.
+        malformed = {k: {**v, "Image": "relative.sif"} for k, v in images.items()}
+        check({r["process"]: malformed[r["image_coordinate"]] for r in entries}, expected=malformed)
+        check(tasks, duplicate=True)
+        check({n: tasks[n] for n in ("CUSTOM_TX2GENE", "RSEQC_TIN", "SALMON_QUANT",
+                                     "STAR_ALIGN", "MULTIQC", "TXIMETA_TXIMPORT")})
+        review = dest / "production-images.json"
+        original = review.read_bytes()
+        review.write_bytes(original.replace(b"FASTQC", b"BBMAP_BBSPLIT"))
+        assert "核对表" in check(tasks)
+        review.write_bytes(original)
+        check(tasks, key=old_lock)
+        check(tasks, key=digest(tool.parents[1] / "pack.lock.json"))
+        incomplete = images.copy()
+        incomplete.popitem()
+        check(tasks, expected=incomplete)
+        print(f"PASS  {runtime} complete site map, missing/extra/substituted/test/duplicate, "
+              "wrong image or SHA, missing coordinate and both old locks")
+
+
 def check(binary, root):
     source = Path(__file__).resolve().parents[1]
     kit = root / "test kit"
@@ -25,13 +125,19 @@ def check(binary, root):
     tool = pack / "site" / "prepare-pack"
     tool.parent.mkdir(parents=True)
     shutil.copy(source / "site" / tool.name, tool)
+    origin = source / "site/container-inventory-3.26.0.json"
+    if "--runner" in sys.argv:
+        check_inventory(source, origin)
+    inventory = tool.parent / origin.name
+    shutil.copy(origin, inventory)
     (kit / "helixweave").symlink_to(binary)
     for name in ("dictionary.json", "workflow.yaml", "pack.lock.json", "workbench.schema.json"):
         shutil.copy(source / name, pack)
 
     installed, dest = root / "local repo", root / "new pack"
     shutil.copytree(source / "upstream", installed)
-    env = {"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    env = {"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"}
 
     def git(*args):
         return subprocess.check_output(
@@ -45,6 +151,13 @@ def check(binary, root):
     entry = installed / "marker.nf"
     entry.write_text("// inert marker\n")
     (installed / "nextflow.config").write_text("// empty\n")
+    doc = json.loads(inventory.read_bytes())
+    for row in doc["entries"]:
+        module = installed / row["source_file"]
+        module.parent.mkdir(parents=True, exist_ok=True)
+        tag = '    tag "$meta.id"\n' if row["process"] in ("FASTQC", "STAR_ALIGN", "SALMON_QUANT") else ""
+        module.write_text("process " + row["process"] + " {\n" + tag + "}\n")
+        row["source_file_sha256"] = digest(module)
     expected = digest(entry)
     git("add", ".")
     git("commit", "-qm", "required checkout")
@@ -61,7 +174,7 @@ def check(binary, root):
     manual = manual.replace("\nupstream:\n", "\nupstream:\n  git_root: upstream\n")
     (control / "workflow.yaml").write_text(manual)
     subprocess.check_output([binary, "pack", "compile", control, "--write", "--json"])
-    lock = digest(control / "pack.lock.json")
+    old_lock = digest(control / "pack.lock.json")
 
     entry.write_text("// newer checkout\n")
     git("commit", "-qam", "newer version")
@@ -79,29 +192,73 @@ def check(binary, root):
     # The unmodified Pack's real upstream commit is absent in this repository.
     missing = prepare(dest)
     assert "离线 Git" in missing.stderr and not dest.exists()
+    template = tool.read_text()
+
+    # Replace the pin only in the disposable kit. No runtime test mode.
+    def pin(commit, release="3.26.0"):
+        doc["commit"], doc["release"] = commit, release
+        raw = json.dumps(doc["entries"], sort_keys=True, separators=(",", ":")).encode()
+        doc["entries_sha256"] = hashlib.sha256(raw).hexdigest()
+        inventory.write_text(json.dumps(doc))
+        tool.write_text(template.replace(digest(origin), digest(inventory)))
+
+    pin(incomplete)
     workflow.write_text(text.replace(pinned, incomplete))
     assert "upstream commit or source tree mismatch" in prepare(dest).stderr and not dest.exists()
 
     updated = re.sub(r'^version: .*$', 'version: "2.0.0"', text, flags=re.M)
     workflow.write_text(re.sub(r'^  release: .*$', '  release: "9.0.1"', updated, flags=re.M))
+    assert "版本或提交不符" in prepare(dest).stderr and not dest.exists()
+    pin(pinned, "9.0.1")
     other = json.loads(prepare("other", success=True).stdout)
-    assert other["version"] == "2.0.0+site.1" and other["upstream_release"] == "9.0.1"
+    assert other["version"] == "2.0.0+production.1" and other["upstream_release"] == "9.0.1"
 
+    workflow.write_text(text)
+    pin(pinned)
+    inventory.write_bytes(inventory.read_bytes() + b" ")
+    assert "清单摘要不符" in prepare(dest).stderr and not dest.exists()
+    first = doc["entries"][0]
+    sha = first["source_file_sha256"]
+    first["source_file_sha256"] = "0" * 64
+    pin(pinned)
+    assert "模块摘要" in prepare(dest).stderr and not dest.exists()
+    first["source_file_sha256"] = sha
+    pin(pinned)
+    workflow.write_text(text.replace("skip_bbsplit: true", "skip_bbsplit: false"))
+    assert "不能混用" in prepare(dest).stderr and not dest.exists()
     workflow.write_text(text)
     preview = snapshot(kit)
     result = prepare(dest.name, success=True)
     report = json.loads(result.stdout)
-    assert digest(dest / "pack.lock.json") == lock
+    lock = digest(dest / "pack.lock.json")
+    assert lock != old_lock and report["ready"] is False and report["inventory_sha256"] == digest(inventory)
+    assert (report["process_count"], report["image_coordinates"], report["output_process_count"]) == (56, 34, 6)
+    assert digest(dest / "workflow.yaml") == json.loads((dest / "pack.lock.json").read_text())["files"]["workflow.yaml"]
+    assert digest(inventory) in (dest / "workflow.yaml").read_text()
     assert digest(dest / "workbench.schema.json") == digest(control / "workbench.schema.json")
     assert "独立核准" in result.stderr and "PackLockSHA256" not in report
     assert report["PackDir"] == str(dest) and report["Entry"] == str(dest / "upstream" / entry.name)
-    assert report["version"] == json.loads((control / "pack.lock.json").read_text())["version"]
+    assert report["version"] == "1.0.0-alpha.4.production.1"
     assert report["commit"] == pinned and report["entry_sha256"] == expected
     assert report["candidate_lock_sha256"] == lock and digest(Path(report["Entry"])) == expected
     assert (dest / "upstream/.git/HEAD").read_text().strip() == pinned
     assert not (dest / "upstream/.git/objects/info/alternates").exists()
 
+    table = json.loads((dest / "production-images.json").read_bytes())
+    rows = table["processes"]
+    assert {n: r["image_coordinate"] for n, r in rows.items()} == {
+        r["process"]: r["image_coordinate"] for r in doc["entries"]}
+    assert rows["FASTQC"]["tag_declarations"] == ['"$meta.id"'] and not rows["FASTQC"]["output_roles"]
+    assert len([n for n, r in rows.items() if r["output_roles"]]) == 6
+    assert len(rows["TXIMETA_TXIMPORT"]["output_roles"]) == 8
+    for role, witness in (("star_mapping", "star_counts"), ("multiqc_tin", "tin_summary")):
+        assert rows["MULTIQC"]["output_roles"][role]["owner_evidence_role"] == witness
+    assert {m["source_role"] for m in table["metrics"].values()} == {"star_mapping", "multiqc_tin"}
     saved = snapshot(dest)
+    check_images(tool, root, dest, lock, old_lock, doc["entries"])
+    assert snapshot(dest) == saved
+    independent = json.loads(prepare("second", success=True).stdout)
+    assert independent["candidate_lock_sha256"] == lock
     assert "已存在" in prepare(dest).stderr and snapshot(dest) == saved
     prepare(pack / "nested")
     prepare(installed / "nested")
@@ -116,11 +273,49 @@ def check(binary, root):
         [binary, "pack", "import", dest, "--config", site, "--lock-sha256", lock, "--json"]))
     assert plan["ok"] and plan["action"] == "unchanged" and not plan["written"]
     assert plan["version"] == report["version"] and site.read_bytes() == original
+    for stale in (old_lock, digest(pack / "pack.lock.json")):
+        result = subprocess.run([binary, "pack", "import", dest, "--config", site, "--lock-sha256", stale, "--json"],
+                                capture_output=True, text=True)
+        assert result.returncode == 1 and "LOCK_INVALID" in result.stdout and site.read_bytes() == original
+    for fixture in ("--inputs-only", ""):
+        cmd = [binary, "pack", "conformance", dest, "--fixtures", source / "fixtures", "--json"]
+        result = subprocess.run(cmd + ([fixture] if fixture else []), capture_output=True, text=True)
+        assert result.returncode == (0 if fixture else 1), result.stdout
+        if fixture:
+            assert [item["status"] for item in json.loads(result.stdout)["cases"]] == ["pass"] * 5
+        else:
+            assert "recorded Nextflow receipt differs" in result.stdout, result.stdout
+    print("PASS  production inputs 5/5, demo recording rejected, new lock reproducible")
+    print("Synthetic fixture commit", pinned, "candidate lock", lock)
+    # Compile only a minimal S2f counterexample on a disposable copy.
+    example = root / "counterexample"
+    shutil.copytree(dest, example)
+    declaration = (dest / "workflow.yaml").read_text()
+    outputs = {name: "output" for name, r in rows.items() if r["output_roles"]}
+    for mode in ("output", "auxiliary"):
+        processes = json.dumps({**outputs, "FASTQC": mode})
+        changed = declaration.replace("engine:\n", f"engine:\n  processes: {processes}\n")
+        (example / "workflow.yaml").write_text(changed)
+        result = subprocess.run([binary, "pack", "compile", example, "--json"], capture_output=True, text=True)
+        if mode == "output":
+            assert result.returncode == 1 and "FASTQC conflicts with output rules" in result.stdout
+        else:
+            assert result.returncode == 0 and json.loads(result.stdout)["result_contract"]["schema_version"] == "1.8"
+    print("PASS  FASTQC without a result rule cannot be output, auxiliary compiles only as restricted S2f")
+    if "--runner" in sys.argv:
+        repo = source.parents[1]
+        overlay = root / "overlay.json"
+        target = repo / "internal/runner/bulk_production_test.go"
+        overlay.write_text(json.dumps({"Replace": {str(target): str(source / "testdata/production_test.go")}}))
+        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulkProductionReview$",
+                        "./internal/runner"], cwd=repo, check=True, env=dict(
+                            os.environ, GOPROXY="off", CGO_ENABLED="0", PRODUCTION_REVIEW_FIXTURE=str(dest),
+                            BULK_REVIEW_INPUTS=str(source / "fixtures")))
     print("PASS  pinned offline checkout, independent Pack, import preview, failure and overwrite guards")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Pass the path to the HelixWeave binary")
+    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--runner"]):
+        sys.exit("Pass the path to the HelixWeave binary [--runner]")
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(sys.argv[1]).resolve(strict=True), Path(tmp).resolve())

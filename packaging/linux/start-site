@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from urllib.parse import urlsplit
 base = Path(__file__).resolve().parent
 binary = base / "helixweave"
 demo = base / "demo-state"
+test_contract = "rnaseq-test-reference-v1"
 
 
 def read(path):
@@ -30,19 +32,80 @@ def keep_separate(path):
         sys.exit("demo-state 仅供 ./start-demo 使用。请选择独立的站点目录和卷。")
 
 
-def prepare(directory, bulk):
+def write(path, doc, *, ensure_ascii=True):
+    with path.open("x", encoding="utf-8") as output:
+        json.dump(doc, output, indent=2, ensure_ascii=ensure_ascii)
+        output.write("\n")
+
+
+def prepare_test(directory, examples, site, profile):
+    if base in directory.parents:
+        sys.exit("请在安装包外另选新目录准备 Bulk test 草稿。")
+    pack = directory / "pack"
+    profile_file = directory / "bulk-test-nextflow.json"
+    directory.mkdir(mode=0o700)
+    try:
+        # Share the native schemas and synthetic result rules, never the
+        # production settings, image inventory or compiled lock.
+        header = (examples / "test/inputs.yaml").read_text(encoding="utf-8")
+        demo_workflow = (examples.parent / "workflow.yaml").read_text(encoding="utf-8")
+        _, marker, outputs = demo_workflow.partition("\noutputs:\n")
+        (pack / "upstream/assets").mkdir(parents=True)
+        for name in ("dictionary.json", "upstream/LICENSE", "upstream/nextflow_schema.json",
+                     "upstream/assets/schema_input.json"):
+            shutil.copyfile(examples.parent / name, pack / name)
+        (pack / "workflow.yaml").write_text(header + marker + outputs, encoding="utf-8")
+        compiled = subprocess.run([binary, "pack", "compile", pack, "--write", "--json"], stdout=subprocess.PIPE)
+        result = json.loads(compiled.stdout or b"{}")
+        if compiled.returncode or not result.get("ok"):
+            sys.exit(f"Bulk test 编译失败（{result.get('error', '无编译结果')}）。请恢复同版安装包。")
+        lock = hashlib.sha256((pack / "pack.lock.json").read_bytes()).hexdigest()
+        slots = sorted(p["name"] for p in result["parameter_catalog"]
+                       if p["status"] == "reference" and p["name"] != "gencode")
+        selectors = sorted({role["process"] for role in result["result_contract"]["roles"].values()})
+        site.update(PackDir=str(pack), PackLockSHA256="<independent-test-pack-lock-sha256>",
+                    SiteProfile=str(profile_file))
+        site["Reference"].update(contract=test_contract, members=[])
+        profile.update(Entry="<approved-test-checkout>/main.nf", IncludeNextflowConfig=False, TaskImages={})
+        pending = [
+            "test 须独立核准部署锁和有效配置。输入候选锁不能授权执行。",
+            "核对 pack/workflow.yaml 中的五项预览值。min_mapped_reads 和 skip_quantification_merge 仅供合成规则使用。",
+            "待核准 input 样本表、逐份本地 FASTQ、参考修订、注释类型和文件摘要。参考槽位 " + ", ".join(slots),
+            "另核 bbsplit_fasta_list 内部引用、kraken_db 是否适用、预期结果和 QC。",
+            "随包合成产物仅声明 " + ", ".join(selectors) + "。",
+            "未绑定 test 完整进程和任务标签（含 BBMAP_BBSPLIT）、逐进程 Docker digest 或本地 SIF 与摘要。",
+            "未绑定完整 Git 检出、离线 Nextflow / JDK / nf-schema、隔离配置和环境摘要 Profile。",
+            "驱动不能选择上游 test。未做原生预览或站点预检，禁止建号和启动。",
+        ]
+        write(directory / "test-checks.json", dict(
+            pack_id=result["pack_id"], version=result["lock"]["version"],
+            candidate_lock_sha256=lock, ready=False, pending=pending), ensure_ascii=False)
+        write(profile_file, profile)
+        write(directory / "site.json", site)
+    except BaseException:
+        shutil.rmtree(directory)
+        raise
+
+    print(f"已在 {directory} 生成 {result['pack_id']} {result['lock']['version']} 输入草稿，ready=false。")
+    print(f"候选锁 SHA-256 {lock}。制备时的待核事项见 test-checks.json。")
+    print(*pending, sep="\n")
+    print("参考清单核对方法见安装包 packs/bulk-rnaseq/site/test/TEST.md。")
+
+
+def prepare(directory, bulk, bulk_test):
     examples = base / "packs" / "bulk-rnaseq" / "site"
     site = read(examples / "execution-pack.json")
     profile = read(examples / "nextflow.json")
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        listen = f"127.0.0.1:{sock.getsockname()[1]}"
+    if not bulk_test:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            listen = f"127.0.0.1:{sock.getsockname()[1]}"
+        site.update(Listen=listen, Origin="http://" + listen)
 
     # Keep the Pack's plan layout, engine parameters and validator version.
     # Neither the catalog lock nor the example reference is a site approval.
     profile_file = directory / "bulk-nextflow.json"
     site.update(
-        Listen=listen, Origin="http://" + listen,
         Volumes={"reference_root": "<reference-directory>"},
         ScanRoots={"intake": "<input-directory>"},
         PackDir="<approved-bulk-pack-directory>", SiteProfile=str(profile_file),
@@ -72,14 +135,14 @@ def prepare(directory, bulk):
         site.update(PackDir=summary["PackDir"], Reference=reference, ReferenceRevisions=[reference["version"]])
         profile["Entry"] = summary["Entry"]
     profile["TableValidator"]["SHA256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if bulk_test:
+        return prepare_test(directory, examples, site, profile)
     directory.mkdir(mode=0o700)
     for role in ("db_root", "work_root", "bundle_root"):
         (directory / role).mkdir()
         site["Volumes"][role] = str(directory / role)
-    for path, doc in [(profile_file, profile), (directory / "site.json", site)]:
-        with path.open("x", encoding="utf-8") as output:
-            json.dump(doc, output, indent=2)
-            output.write("\n")
+    write(profile_file, profile)
+    write(directory / "site.json", site)
     print(f"已在 {directory} 准备 Bulk 站点草稿。按 SITE.md 补齐 site.json 和 bulk-nextflow.json 中的 <…>。")
     if bulk:
         print(f"待核准版本为 Bulk {summary['version']!r} 和参考 {reference['version']!r}。")
@@ -108,6 +171,11 @@ def start(path, username):
         sys.exit("请选择站点配置 JSON，首次准备见 ./start-site --help。")
     # Keep the original file for strict decoding and admission by the CLI.
     fields = {key.lower(): value for key, value in site.items()}
+    # A mistaken replacement of the reference must not bootstrap the draft.
+    directory = path.resolve().parent
+    if ((fields.get("reference") or {}).get("contract") == test_contract
+            or (fields.get("packdir") == str(directory / "pack") and (directory / "test-checks.json").is_file())):
+        sys.exit("Bulk test 仅供输入核对，禁止建号和启动。请查看草稿目录的 test-checks.json。")
     for volume in fields.get("volumes", {}).values():
         keep_separate(Path(volume).absolute())
     missing = list(placeholders(site, "site"))
@@ -150,16 +218,19 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare", action="store_true", help="在新目录生成 Bulk 配置草稿后退出")
     mode.add_argument("--bootstrap", metavar="USER", help="仅首次创建管理员，随后启动站点")
-    parser.add_argument("--bulk", nargs=2, type=Path, metavar=("SUMMARY", "REFERENCE"),
+    preset = parser.add_mutually_exclusive_group()
+    preset.add_argument("--bulk", nargs=2, type=Path, metavar=("SUMMARY", "REFERENCE"),
                         help="仅配合 --prepare，依次读取 prepare-pack 和 pack reference 的 JSON 输出")
+    preset.add_argument("--bulk-test", action="store_true",
+                        help="仅配合 --prepare，在包外生成独立的官方 test 输入草稿，禁止启动")
     args = parser.parse_args()
-    if args.bulk and not args.prepare:
-        parser.error("--bulk 仅用于 --prepare 生成新草稿。")
+    if (args.bulk or args.bulk_test) and not args.prepare:
+        parser.error("--bulk 和 --bulk-test 仅用于 --prepare 生成新草稿。")
     path = args.path.absolute()
     keep_separate(path.resolve())
     os.umask(0o077)
     if args.prepare:
-        prepare(path.parent.resolve() / path.name, args.bulk)
+        prepare(path.parent.resolve() / path.name, args.bulk, args.bulk_test)
     else:
         start(path, args.bootstrap)
 
