@@ -4,6 +4,8 @@ HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86
 
 ## Start a local site
 
+The v1.0 target is a Linux workstation or internal server managed by one lab. Administrators can [inspect a local candidate offline](packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点) before supplying an independent approval record. Lab members reuse registered versions through the workbench or CLI with their existing permissions.
+
 Unpack the Linux x86-64 candidate in an empty local directory. Keep previous installations in their original directories.
 
 ```sh

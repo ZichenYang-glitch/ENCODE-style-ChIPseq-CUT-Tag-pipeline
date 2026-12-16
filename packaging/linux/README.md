@@ -20,7 +20,9 @@
 
 上面的空白模板命令成功后，核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。按 `missing` 和 `pending` 核对缺项。
 
-已有站点和独立核准锁时，可[复用本站设置](SITE.md#用本站已确认的设置准备独立测试站点)。`init --pack` 先预览，`ok=true`、`written=false` 表示可以确认。核对后执行 `next` 中的完整命令，检查 `written=true` 和新目录的 `profile.json`。若所用配置有变，请重新预览。两种方式生成的都是草稿，仍为 `ready=false`、`service_checked=false`。保存后另行执行 `next` 中的 `doctor` 命令，只检查卷和进程隔离。
+已有本站模板时，管理员可用 `init DIR --pack PACK --config SITE` [只读核对候选版本](SITE.md#用本站已确认的设置准备独立测试站点)。未提供独立核准锁时，命令非零退出，不写文件。加上 `--approval` 指定包外独立核准锁后，才会预览有效配置。
+
+`ok=true`、`written=false` 表示可以确认配置。核对后执行 `next` 中的完整命令，检查 `written=true` 和新目录的 `profile.json`。若所用配置有变，请重新预览。生成的草稿仍为 `ready=false`、`service_checked=false`。保存后另行执行 `next` 中的 `doctor` 命令，只检查卷和进程隔离。
 
 **重开工作台草稿时请先导出副本。** 若曾清除某项设置，重开后修改其他字段可能把已清除的参数按默认值写回。修改前点 **Export local copy**，修改后在 **Workflow settings → YAML** 对照副本，确认参数符合预期再点 **Prepare run**。
 

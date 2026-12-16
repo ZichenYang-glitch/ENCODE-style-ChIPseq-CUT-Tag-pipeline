@@ -20,19 +20,20 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-const initPackUsage = "helixweave init DIR --pack PACK --config site.json --approval approved.lock.json [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]\n核对预览后执行完整的 next 命令，自动携带 --write 和 --preview-sha256。"
+const initPackUsage = "helixweave init DIR --pack PACK --config site.json [--approval approved.lock.json] [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]\n省略 --approval 仅供核对候选，未核准时非零退出。提供包外独立核准锁后，核对配置预览再执行携带 --write 和 --preview-sha256 的完整 next 命令。"
 
 type siteDraft struct {
 	catalogChange
-	Ready          bool           `json:"ready"`
-	ServiceChecked bool           `json:"service_checked"`
-	PlanFiles      pack.PlanFiles `json:"plan_files,omitzero"`
-	EngineParams   map[string]any `json:"engine_params,omitempty"`
-	Filled         runner.Site    `json:"filled,omitzero"`
-	InputDir       string         `json:"input_dir,omitempty"`
-	ReferenceDir   string         `json:"reference_dir,omitempty"`
-	Site           string         `json:"site,omitempty"`
-	Next           string         `json:"next"`
+	Candidate      *pack.Candidate `json:"candidate,omitempty"`
+	Ready          bool            `json:"ready"`
+	ServiceChecked bool            `json:"service_checked"`
+	PlanFiles      pack.PlanFiles  `json:"plan_files,omitzero"`
+	EngineParams   map[string]any  `json:"engine_params,omitempty"`
+	Filled         runner.Site     `json:"filled,omitzero"`
+	InputDir       string          `json:"input_dir,omitempty"`
+	ReferenceDir   string          `json:"reference_dir,omitempty"`
+	Site           string          `json:"site,omitempty"`
+	Next           string          `json:"next"`
 }
 
 func (r *siteDraft) need(field, next string) {
@@ -102,6 +103,20 @@ func initPack(args []string) (siteDraft, error) {
 		return r, err
 	}
 	defer func() { _ = src.Close() }()
+	if *approval == "" && !*write {
+		r.Candidate, err = pack.InspectInstalled(src)
+		if err != nil {
+			r.need("Pack", "管理员请从可信来源核对完整的 Pack、安装锁和表单文件。")
+			return r, err
+		}
+		if r.Candidate.ReviewOnly {
+			r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
+			return r, os.ErrInvalid
+		}
+		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要，再用 --approval 指定包外独立留存的核准锁。")
+		r.Hint = "候选信息仅供比对，未核准、未写入。请勿复制待装包的锁充当核准。"
+		return r, os.ErrInvalid
+	}
 	d.PackLockSHA256, err = initApproval(src, d.PackDir, *approval)
 	if err != nil {
 		r.need("approval", "管理员请用 --approval 指定包外独立留存的核准锁原件，不能用待装包内的文件或链接。")

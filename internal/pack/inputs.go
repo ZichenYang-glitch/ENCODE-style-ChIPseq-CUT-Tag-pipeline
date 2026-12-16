@@ -33,6 +33,37 @@ func Load(root *safefs.Root, approved string) (*AST, error) {
 	if e != nil {
 		return nil, errors.New("unapproved pack lock")
 	}
+	return loadInstalled(root, lock)
+}
+
+// Candidate describes a locally consistent installation for comparison with
+// an independent release record. Inspection never returns an executable AST.
+type Candidate struct {
+	ID         string `json:"pack_id"`
+	Version    string `json:"version"`
+	Lock       string `json:"lock_sha256"`
+	Upstream   string `json:"upstream"`
+	Revision   string `json:"revision"`
+	Entrypoint string `json:"entrypoint"`
+	ReviewOnly bool   `json:"review_only"`
+}
+
+func InspectInstalled(root *safefs.Root) (*Candidate, error) {
+	lock, err := Read(root, "pack.lock.json", MaxCompiledFile)
+	if err != nil {
+		return nil, err
+	}
+	a, err := loadInstalled(root, lock)
+	if err != nil {
+		return nil, err
+	}
+	return &Candidate{
+		ID: a.ID(), Version: a.Version(), Lock: a.LockDigest(), Upstream: a.Upstream(),
+		Revision: a.Revision(), Entrypoint: a.Entrypoint(), ReviewOnly: a.ReviewOnly(),
+	}, nil
+}
+
+func loadInstalled(root *safefs.Root, lock []byte) (*AST, error) {
 	a, e := Compile(root)
 	if e != nil {
 		return nil, e
@@ -43,6 +74,7 @@ func Load(root *safefs.Root, approved string) (*AST, error) {
 	}
 	return a, nil
 }
+
 func sampleOwner(row object) any {
 	if id := row["sample_id"]; id != nil {
 		return id

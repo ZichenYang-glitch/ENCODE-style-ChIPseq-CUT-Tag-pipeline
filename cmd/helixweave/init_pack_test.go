@@ -170,13 +170,70 @@ func TestInitPackReuse(t *testing.T) {
 	}
 }
 
+func TestInitPackCandidate(t *testing.T) {
+	d, _, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	t.Chdir(base)
+	d.PackLockSHA256 = pack.Digest([]byte(readFixture(t, base, "approved.lock.json")))
+	writeFixture(t, base, "site.json", d)
+	args := []string{"draft", "--pack", dir, "--config", "site.json", "--reference", "v2"}
+	inspect := func() pack.Candidate {
+		t.Helper()
+		r := initCLI(t, []string{"approval"}, args...)
+		if r.Candidate == nil || r.Lock != "" || r.Site != "" || r.Filled.Entry != "" || strings.Contains(r.Next, "--write") {
+			t.Fatalf("expected only an unapproved candidate: %+v", r)
+		}
+		return *r.Candidate
+	}
+	first := inspect()
+	if first.ID != "sample-count" || first.Version != "1.0.0" || first.Lock != d.PackLockSHA256 || first.ReviewOnly ||
+		first.Upstream != "sample-count-fixture" || first.Entrypoint != "upstream/count.py" || !runner.SHA.MatchString(first.Revision) {
+		t.Fatalf("wrong candidate: %+v", first)
+	}
+	approved := append(slices.Clone(args), "--approval", "approved.lock.json")
+	preview := initCLI(t, nil, approved...)
+	if preview.Candidate != nil || preview.Version != first.Version || preview.Lock != first.Lock {
+		t.Fatal("approved preview differs from candidate")
+	}
+	// Even a valid write digest and a matching template cannot supply approval.
+	initCLI(t, []string{"approval"}, initConfirmation(t, args, preview)...)
+	confirm := initConfirmation(t, approved, preview)
+	decl := readFixture(t, dir, "workflow.yaml")
+	writeFixture(t, dir, "workflow.yaml", decl+"\n")
+	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate != nil {
+		t.Fatal("presented a stale lock")
+	}
+	updated := lockInputPack(t, dir)
+	if second := inspect(); second.Version != first.Version || second.Lock == first.Lock || second.Lock != updated.LockDigest() {
+		t.Fatal("same-version replacement reused the previous identity")
+	}
+	if r := initCLI(t, []string{}, confirm...); r.Code != "LOCK_INVALID" || r.Candidate != nil {
+		t.Fatal("fell back from an explicit approval mismatch")
+	}
+	writeFixture(t, base, "approved.lock.json", string(updated.Lock()))
+	if r := initCLI(t, []string{}, confirm...); r.Code != "PREVIEW_CHANGED" {
+		t.Fatal("accepted a stale confirmation after lock replacement")
+	}
+	writeFixture(t, dir, "workbench.schema.json", "{}")
+	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate != nil {
+		t.Fatal("presented an inconsistent installed schema")
+	}
+	if _, err := os.Stat("draft"); !os.IsNotExist(err) {
+		t.Fatal("inspection or stale confirmation created a draft")
+	}
+}
+
 func TestInitPackReviewOnly(t *testing.T) {
 	d, _, dir := initFixture(t)
 	base := filepath.Dir(d.SiteProfile)
 	writeFixture(t, dir, "workflow.yaml", "review_only: true\n"+readFixture(t, dir, "workflow.yaml"))
 	writeFixture(t, base, "review.lock", string(lockInputPack(t, dir).Lock()))
 	t.Chdir(base)
-	args := []string{"new", "--pack", dir, "--config", "site.json", "--approval", "review.lock", "--reference", "v2"}
+	args := []string{"new", "--pack", dir, "--config", "site.json"}
+	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate == nil || !r.Candidate.ReviewOnly || !strings.Contains(r.Next, "review_only") {
+		t.Fatal("inspection did not identify a review-only Pack")
+	}
+	args = append(args, "--approval", "review.lock", "--reference", "v2")
 	for _, call := range [][]string{args, append(args, "--write", "--preview-sha256", pack.Digest(nil))} {
 		result := initCLI(t, []string{"Pack"}, call...)
 		if _, err := os.Stat("new"); !os.IsNotExist(err) || !strings.Contains(result.Next, "review_only") {
