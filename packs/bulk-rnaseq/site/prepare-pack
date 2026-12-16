@@ -227,7 +227,7 @@ def verify(dest, lock, text, entries, files, metadata, test):
 def main():
     doc = inventory()
     approval = "test 执行版首装按 SITE.md 用 init --pack 核对可信发布记录和配置。" \
-               "用 --local-admin 在终端确认，或用 --approval LOCK 复用包外核准原锁，二选一。"
+               "指定 --config 后默认预览本机确认，按 next 用 --local-admin 在终端确认。仅在已有包外核准原锁时加 --approval LOCK。"
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,

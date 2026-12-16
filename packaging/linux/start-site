@@ -110,7 +110,7 @@ def prepare_test(directory, examples, site, profile, installed):
                        NextflowProfile="test", TaskImages={})
         pending = [
             f"{'源码' if source else '输入'}核对稿只读，候选锁不能授权执行。请另选 test 执行版，"
-            "按 SITE.md 用 init --pack 搭配 --local-admin 或 --approval LOCK 完成首次授权。",
+            "按 GUIDE.md 用 init DIR --pack PACK --config SITE 预览，默认按 next 用 --local-admin 在本机确认。已有包外核准原锁时才加 --approval LOCK。",
             "核对 pack/workflow.yaml 中的五项预览值。min_mapped_reads 和 skip_quantification_merge 仅供合成规则使用。",
             "待核准 input 样本表、逐份本地 FASTQ、参考修订、注释类型和文件摘要。参考槽位 " + ", ".join(slots),
             "另核 bbsplit_fasta_list 内部引用、kraken_db 是否适用、预期结果和 QC。",

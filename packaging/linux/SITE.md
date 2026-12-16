@@ -4,11 +4,11 @@
 
 ## 用本站已确认的设置准备独立测试站点
 
-**首次授权只需选一种方式。** 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括官方 test 执行版。指定的 Linux 管理账号可用 `--local-admin` 在终端确认，已有包外核准原锁时也可用 `--approval LOCK`。两者互斥。只读核对无需授权。
+**首装默认由本机管理账号确认。** 只想体验或使用工作台，请看[中文使用手册](GUIDE.md)。 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括官方 test 执行版。加 `--config SITE` 即可预览。保存时由指定的 Linux 管理账号按 `next` 中的 `--local-admin` 命令在终端确认。仅当已有包外核准原锁时才显式指定 `--approval LOCK`。两者互斥。只读核对无需授权。
 
 **准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。要查看未决项，请保留制备输出。现有 16 项 `image_only` 仍不能接收实际任务，QC 未判定。不要直接运行该候选。输入、源码与生产核对稿都不能转换成执行包。
 
-**先核对候选。** 离线也可操作。只需指定待核对的包，无需先生成站点模板。`../test site` 是将来保存草稿的位置，此时不会创建。即使提供了 `--config`，本步也不读取或验证站点设置。
+**先核对候选。** 离线也可操作。只需指定待核对的包，无需先生成站点模板。`../test site` 是将来保存草稿的位置，此时不会创建。本步省略 `--config`。旧脚本若附带模板，现在会读取并检查模板，有占位符时请先补齐或去掉此参数。
 
 ```sh
 ./helixweave init '../test site' --pack ../test-pack --json
@@ -35,10 +35,10 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ```sh
 ./helixweave init '../test site' --pack ../test-pack --config ../local/site.json \
-  --local-admin --reference ref2 --nextflow-profile test
+  --reference ref2 --nextflow-profile test
 ```
 
-已有包外独立留存的原始核准锁时，将 `--local-admin` 换成 `--approval ../approved/test.lock.json`。两者不能同时使用。记录不匹配时请核实安装版本和独立记录，不会自动切换确认方式。
+已有包外独立留存的原始核准锁时，在上面的预览命令后加 `--approval ../approved/test.lock.json`。两者不能同时使用。记录不匹配时请核实安装版本和独立记录，不会自动切换确认方式。
 
 先核对预览中的版本、入口、环境、输入根、参考修订和每个进程的镜像。具名配置只适用于有受控 Git 源和 `nextflow.config` 的包。不需要具名配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。
 
@@ -55,7 +55,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 在预览命令末尾加 `--profile ../changes.json` 再运行一次。已有补充文件时更新同一份即可，只填缺项和要改的设置。缺环境字段时也可在文件顶层加上对应字段，例如 `"Endpoint": "test-node"`。只补或覆盖一个镜像时可用 `--image 'COUNT=registry.example/count@sha256:…'`，填写核准的完整引用。该参数优先于补充文件和模板，可对不同进程重复指定。
 
-预览不会改动文件。按 `next` 和 `hint` 补齐缺项并核对有效配置。在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。仅追加 `--write` 会返回 `PREVIEW_REQUIRED`。
+预览不会改动文件。按 `next` 和 `hint` 补齐缺项并核对有效配置。在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。只在预览命令末尾追加 `--write` 不能保存，保存时必须明确确认方式和本次预览摘要。
 
 **本机确认。** 指定账号先将预览中的 `candidate` 与独立可信发布记录逐项比对。确认终端提示的摘要与刚才核对过的 `next` 一致，再输入 `approve 包ID@版本`，例如合成包的 `approve sample-count@1.0.0`。直接回车取消。不能用管道或给写入命令加 `--json`。工具在答复后重新检查包和配置。若显示 `PREVIEW_CHANGED` 或核验失败，不会新建目录。请重新预览。
 

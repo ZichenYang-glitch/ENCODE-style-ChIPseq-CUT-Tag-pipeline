@@ -1,5 +1,9 @@
 # Manage local Workflow Pack versions
 
+For first installation, see the [lab user guide](../../packaging/linux/GUIDE.md).
+With `init DIR --pack PACK --config SITE` the generated command defaults to
+interactive local approval. Omit `--config` for candidate inspection alone.
+
 Keep the default Pack at the top level of `site.json`. Use `ReadOnlyPacks` for
 browsing and `ExecutionPacks` for additional executable versions and recovery.
 Single-Pack sites can omit both arrays.

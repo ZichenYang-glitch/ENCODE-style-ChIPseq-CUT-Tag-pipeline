@@ -22,8 +22,8 @@ import (
 
 const initPackUsage = `helixweave init DIR --pack PACK
 仅核对候选，不读取站点配置，非零退出。
-helixweave init DIR --pack PACK --config site.json (--local-admin | --approval approved.lock.json) [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
---local-admin 由系统指定的 Linux 管理账号对照可信发布记录，在终端确认。已有包外独立核准锁时用 --approval。核对配置预览后再执行完整 next 命令。`
+helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
+指定 --config 后默认预览本机确认，不写入。指定的 Linux 管理账号核对可信发布记录和配置后，执行含 --local-admin 的完整 next 命令，在终端确认。已有包外核准原锁时才改用 --approval。`
 
 type siteDraft struct {
 	catalogChange
@@ -87,7 +87,12 @@ func initPack(args []string, machine bool) (siteDraft, error) {
 		r.Next = initPackUsage
 		return r, os.ErrInvalid
 	}
+	// Default only the preview. Saving still requires an explicit choice in next.
+	defaultLocal := *config != "" && approval == "" && !*write
 	f.Visit(func(opt *flag.Flag) {
+		if opt.Name == "local-admin" {
+			defaultLocal = false
+		}
 		if opt.Name != "image" && opt.Name != "approval" && opt.Name != "preview-sha256" && strings.TrimSpace(opt.Value.String()) == "" {
 			invalid = opt.Name
 		}
@@ -95,6 +100,10 @@ func initPack(args []string, machine bool) (siteDraft, error) {
 	if invalid != "" {
 		r.need(invalid, "管理员请为 --"+invalid+" 指定一个有效值。")
 		return r, os.ErrInvalid
+	}
+	if defaultLocal {
+		*local = true
+		args = append(args, "--local-admin")
 	}
 	if *local && approval != "" {
 		r.need("approval", "已有独立记录时只用 --approval，不能与 --local-admin 混用。")
@@ -140,7 +149,7 @@ func initPack(args []string, machine bool) (siteDraft, error) {
 			r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
 			return r, os.ErrInvalid
 		}
-		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要。用 --config 指定本站模板，选择 --local-admin 在本机确认，或用 --approval 指定包外独立核准锁。")
+		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要。加 --config 指定本站模板，默认预览本机确认（--local-admin）。已有包外核准原锁时才改用 --approval。")
 		r.Hint = "候选信息仅供比对，未读取站点配置，未核准、未写入。请勿复制待装包的锁充当核准。"
 		return r, os.ErrInvalid
 	}

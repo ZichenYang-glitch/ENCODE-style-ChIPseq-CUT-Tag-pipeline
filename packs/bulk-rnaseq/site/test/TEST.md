@@ -40,10 +40,10 @@ cat ../test-source/test-checks.json
 
 ### 首次授权与其他 Standard Pack 相同
 
-在安装包根目录按 `SITE.md` 核对可信发布记录中的来源、修订、入口、版本和锁摘要。先用 `./helixweave init DIR --pack ../test-pack --json` 只读查看候选。该步骤提示缺少 `approval`，不写入。准备好 Docker 站点模板后，加 `--config ../local/site.json --nextflow-profile test` 和选中的参考修订，**任选一种方式**预览。
+在安装包根目录按 `SITE.md` 核对可信发布记录中的来源、修订、入口、版本和锁摘要。先用 `./helixweave init DIR --pack ../test-pack --json` 只读查看候选。该步骤提示缺少 `approval`，不写入。准备好 Docker 站点模板后，加 `--config ../local/site.json --nextflow-profile test` 和选中的参考修订即可预览。默认本机确认，无需先提交一份外锁。
 
-- `--local-admin` 由实验室指定的 Linux 管理账号核对预览后执行 `next`，在终端确认本次版本。包外 `site.json` 保存 `PackVersion` 和 `PackLockSHA256`，无需另交核准锁。
-- `--approval ../approved/test.lock.json` 复用已有的包外核准原锁。记录不符时停止，不回退到本机确认。
+- **默认路径**　实验室指定的 Linux 管理账号核对预览后执行带 `--local-admin` 的 `next`，在终端确认本次版本。包外 `site.json` 保存 `PackVersion` 和 `PackLockSHA256`，无需另交核准锁。
+- **可选路径**　仅在已有包外核准原锁时，在预览命令后加 `--approval ../approved/test.lock.json`。记录不符时停止，不回退到本机确认。
 
 两路都要保留执行包原有的 `pack.lock.json`。不能复制候选锁自行核准。授权后只生成草稿，`ready=false`、`service_checked=false`，无需先给旧站点加装本包。
 

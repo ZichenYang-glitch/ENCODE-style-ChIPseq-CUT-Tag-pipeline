@@ -28,7 +28,7 @@ assert 'vcs.modified=false' in buildinfo and 'vcs.revision='+rev in buildinfo
 assert (build / 'sbom-1.cdx.json').read_bytes() == (build / 'sbom-2.cdx.json').read_bytes()
 
 def guide(name):
-    # The two guides move from packaging/linux/ to the archive root.
+    # The guides move from packaging/linux/ to the archive root.
     text = (kit / name).read_text(encoding='utf-8')
     return text.replace('](../../packs/', '](packs/').replace('@ID@', rev[:8]).encode()
 
@@ -42,6 +42,7 @@ files = {
     'buildinfo.txt':('helixweave: '+buildinfo.split(': ',1)[1]).encode(),
     'version.json':(json.dumps(dict(info,tree=tree,channel='local-candidate'),indent=2)+'\n').encode(),
     'SITE.md':guide('SITE.md'),
+    'GUIDE.md':guide('GUIDE.md'),
     'start-site':(kit/'start-site').read_bytes(),
     'example.tsv':(kit/'example.tsv').read_bytes(),
     'README.md':guide('README.md'),

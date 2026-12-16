@@ -2,6 +2,8 @@
 
 面向 Linux x86-64。解压进入包目录，先执行 `sha256sum --quiet -c SHA256SUMS && ./helixweave version --json`，确认版本前八位为 `@ID@`。用普通用户操作，保留旧安装和状态目录。尚未正式发布 v1.0。
 
+第一次使用请从[中文使用手册](GUIDE.md)选择入口。普通成员直接看工作台操作，负责部署的人可查[站点配置](SITE.md)。
+
 ## 首次使用
 
 本包仅供本机合成试用。需要系统 Python 3。核对官方 test 执行版还需要 Git 和可信的本地离线源码。请在包外选择新目录。
@@ -20,7 +22,7 @@
 
 上面的空白模板命令成功后，核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。按 `missing` 和 `pending` 核对缺项。
 
-尚无站点时，管理员可直接用 `./helixweave init DIR --pack PACK` [只读核对候选版本](SITE.md#用本站已确认的设置准备独立测试站点)。命令非零退出，不读取站点配置，不写文件。预览有效配置时加 `--config SITE --local-admin`。实验室[预先指定的 Linux 管理账号](SITE.md#一次指定实验室管理账号)核对可信发布记录及配置后，在终端确认一次。已有包外核准原锁时，可改用 `--approval LOCK`。两种方式选一，本机确认无需另存一份锁。
+尚无站点时，管理员可直接用 `./helixweave init DIR --pack PACK` [只读核对候选版本](SITE.md#用本站已确认的设置准备独立测试站点)。命令非零退出，不读取站点配置，不写文件。加 `--config SITE` 默认预览本机确认。预览命令不写入，`next` 中的保存命令会明确带上 `--local-admin`。实验室[预先指定的 Linux 管理账号](SITE.md#一次指定实验室管理账号)核对可信发布记录及配置后，在终端确认一次。已有包外核准原锁时，可改用 `--approval LOCK`。本机确认无需另存一份锁。
 
 `ok=true`、`written=false` 表示可以确认配置。核对后执行 `next` 中的完整命令，检查 `written=true` 和新目录的 `profile.json`。若所用配置有变，请重新预览。生成的草稿仍为 `ready=false`、`service_checked=false`。保存后另行执行 `next` 中的 `doctor` 命令，只检查卷和进程隔离。
 

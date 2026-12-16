@@ -180,7 +180,7 @@ func TestInitPackCandidate(t *testing.T) {
 	args := []string{"draft", "--pack", dir, "--config", "site.json", "--reference", "v2"}
 	inspect := func() pack.Candidate {
 		t.Helper()
-		r := initCLI(t, []string{"approval"}, args...)
+		r := initCLI(t, []string{"approval"}, args[:3]...)
 		if r.Candidate == nil || r.Lock != "" || r.Site != "" || r.Filled.Entry != "" || strings.Contains(r.Next, "--write") {
 			t.Fatalf("expected only an unapproved candidate: %+v", r)
 		}
@@ -194,7 +194,9 @@ func TestInitPackCandidate(t *testing.T) {
 	// A new lab has no site yet. Plain init leaves Reference.members as a
 	// placeholder until the administrator supplies a reference manifest.
 	writeFixture(t, base, "blank.json", `{"Reference":{"members":"<approved-member-list>"}}`)
-	for _, cmd := range [][]string{args[:3], {"draft", "--pack", dir, "--config", "blank.json"}} {
+	blank := []string{"draft", "--pack", dir, "--config", "blank.json"}
+	initCLI(t, []string{"config"}, blank...)
+	for _, cmd := range [][]string{args[:3], append(blank, "--local-admin=false")} {
 		r := initCLI(t, []string{"approval"}, cmd...)
 		if r.Candidate == nil || *r.Candidate != first || r.Lock != "" || strings.Contains(r.Next, "--write") {
 			t.Fatal("inspection required a configured site or suggested a write")
@@ -220,13 +222,16 @@ func TestInitPackCandidate(t *testing.T) {
 		t.Fatal("presented a replaced entry")
 	}
 	requireOK(t, os.Remove(filepath.Join(dir, first.Entrypoint)))
-	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate != nil {
+	if r := initCLI(t, []string{"Pack"}, args[:3]...); r.Candidate != nil {
 		t.Fatal("presented a missing entry")
+	}
+	if r := initCLI(t, []string{"Entry"}, args...); r.Candidate != nil || strings.Contains(r.Next, "--write") {
+		t.Fatal("offered a draft with a missing entry")
 	}
 	writeFixture(t, dir, first.Entrypoint, entry)
 	decl := readFixture(t, dir, "workflow.yaml")
 	writeFixture(t, dir, "workflow.yaml", decl+"\n")
-	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate != nil {
+	if r := initCLI(t, []string{"Pack"}, args[:3]...); r.Candidate != nil {
 		t.Fatal("presented a stale lock")
 	}
 	updated := lockInputPack(t, dir)
@@ -241,7 +246,7 @@ func TestInitPackCandidate(t *testing.T) {
 		t.Fatal("accepted a stale confirmation after lock replacement")
 	}
 	writeFixture(t, dir, "workbench.schema.json", "{}")
-	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate != nil {
+	if r := initCLI(t, []string{"Pack"}, args[:3]...); r.Candidate != nil {
 		t.Fatal("presented an inconsistent installed schema")
 	}
 	if _, err := os.Stat("draft"); !os.IsNotExist(err) {
@@ -274,6 +279,11 @@ func TestInitPackLocalAdmin(t *testing.T) {
 	args := []string{"draft", "--pack", dir, "--config", "site.json", "--reference", "v2"}
 	local := append(slices.Clone(args), "--local-admin")
 	r := initCLI(t, nil, local...)
+	implicit := initCLI(t, nil, append(slices.Clone(args), "--json")...)
+	if !reflect.DeepEqual(implicit, r) || strings.Count(implicit.Next, "--local-admin") != 1 {
+		t.Fatal("default and explicit local previews must produce the same confirmation command")
+	}
+	initCLI(t, []string{"approval"}, append(slices.Clone(args), "--local-admin=false")...)
 	c := r.Candidate
 	if r.Written || c == nil || c.Lock != pack.Digest([]byte(readFixture(t, base, "approved.lock.json"))) ||
 		c.ID != r.ID || c.Version != r.Version || c.Lock != r.Lock || c.Upstream == "" || c.Revision == "" ||
@@ -313,8 +323,11 @@ func TestInitPackStandardApproval(t *testing.T) {
 	writeFixture(t, dir, "workflow.yaml", decl)
 	wf := lockInputPack(t, dir)
 	args := []string{"new", "--pack", dir, "--config", "site.json", "--reference", "v2"}
-	initCLI(t, []string{"approval"}, args...)
-	local := initCLI(t, nil, append(args, "--local-admin")...)
+	initCLI(t, []string{"approval"}, args[:3]...)
+	local := initCLI(t, nil, args...)
+	if !reflect.DeepEqual(local, initCLI(t, nil, append(args, "--local-admin")...)) {
+		t.Fatal("official test must use the default local preview")
+	}
 	if local.ID != id || local.Version != version || local.Lock != wf.LockDigest() || local.Written || strings.Contains(local.Next, "--approval") {
 		t.Fatal("expected a local preview without a separate approval file")
 	}
@@ -335,11 +348,13 @@ func TestInitPackReviewOnly(t *testing.T) {
 	writeFixture(t, base, "review.lock", string(lockInputPack(t, dir).Lock()))
 	t.Chdir(base)
 	args := []string{"new", "--pack", dir, "--config", "site.json"}
-	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate == nil || !r.Candidate.ReviewOnly || !strings.Contains(r.Next, "review_only") {
+	if r := initCLI(t, []string{"Pack"}, args[:3]...); r.Candidate == nil || !r.Candidate.ReviewOnly || !strings.Contains(r.Next, "review_only") {
 		t.Fatal("inspection did not identify a review-only Pack")
 	}
-	if r := initCLI(t, []string{"Pack"}, append(args, "--local-admin")...); !strings.Contains(r.Next, "review_only") {
-		t.Fatal("local approval offered for a review-only Pack")
+	for _, call := range [][]string{args, append(args, "--local-admin")} {
+		if r := initCLI(t, []string{"Pack"}, call...); !strings.Contains(r.Next, "review_only") || strings.Contains(r.Next, "--write") {
+			t.Fatal("local approval offered for a review-only Pack")
+		}
 	}
 	args = append(args, "--approval", "review.lock", "--reference", "v2")
 	for _, call := range [][]string{args, append(args, "--write", "--preview-sha256", pack.Digest(nil))} {
@@ -446,11 +461,15 @@ func TestInitPackImageProfile(t *testing.T) {
 	profile.TaskImages = nil
 	writeFixture(t, base, "current.json", profile)
 	args := []string{"draft", "--pack", dir, "--config", "site.json", "--reference", "v2"}
-	if r := initCLI(t, []string{"approval"}, args...); !strings.Contains(r.Next, "--approval") {
+	if r := initCLI(t, []string{"approval"}, args[:3]...); !strings.Contains(r.Next, "--approval") {
 		t.Fatal(r.Next)
 	}
+	local := initCLI(t, []string{"TaskImages.COUNT", "TaskImages.JOIN"}, args...)
 	args = append(args, "--approval", "approved.lock.json")
 	gaps := initCLI(t, []string{"TaskImages.COUNT", "TaskImages.JOIN"}, args...)
+	if local.Next != gaps.Next || local.Written {
+		t.Fatal("default preview should show the missing images without requiring an approval file")
+	}
 	for _, field := range []string{"--profile", "TaskImages", " Image", "SHA256", "--image COUNT="} {
 		if !strings.Contains(gaps.Next, field) {
 			t.Fatalf("missing %s in image guidance: %s", field, gaps.Next)
