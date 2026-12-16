@@ -410,7 +410,12 @@ func (r *siteDraft) images(processes map[string]bool, images map[string]string) 
 		}
 	}
 	if len(missing) > 0 {
-		r.need(missing[0], "镜像管理员请逐项补充核准的 Docker 引用，先加 --image "+strings.TrimPrefix(missing[0], "TaskImages.")+"=仓库@sha256:摘要。")
+		override := "--image " + strings.TrimPrefix(missing[0], "TaskImages.") + "=仓库@sha256:摘要"
+		next := "镜像管理员请用 " + override + " 补齐核准的 Docker 镜像。"
+		if len(missing) > 1 {
+			next = "镜像管理员请用 --profile changes.json 一次补齐 missing 中的 TaskImages。按进程名填写核准的 Image（完整 Docker 引用）和 SHA256（仅摘要）。单项可用 " + override + " 覆盖。"
+		}
+		r.need(missing[0], next)
 		r.Missing = append(r.Missing, missing[1:]...)
 	}
 }

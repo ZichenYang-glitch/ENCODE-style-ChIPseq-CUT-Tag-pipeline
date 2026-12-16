@@ -271,6 +271,41 @@ func TestInitPackGaps(t *testing.T) {
 	writeInitPreview(t, slices.DeleteFunc(args, func(arg string) bool { return arg == "--write" })...)
 }
 
+func TestInitPackImageProfile(t *testing.T) {
+	d, profile, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	t.Chdir(base)
+	images := profile.TaskImages
+	override := images["OLD"]
+	delete(images, "OLD")
+	profile.TaskImages = nil
+	writeFixture(t, base, "current.json", profile)
+	args := []string{"draft", "--pack", dir, "--config", "site.json", "--reference", "v2"}
+	if r := initCLI(t, []string{"approval"}, args...); !strings.Contains(r.Next, "--approval") {
+		t.Fatal(r.Next)
+	}
+	args = append(args, "--approval", "approved.lock.json")
+	gaps := initCLI(t, []string{"TaskImages.COUNT", "TaskImages.JOIN"}, args...)
+	for _, field := range []string{"--profile", "TaskImages", " Image", "SHA256", "--image COUNT="} {
+		if !strings.Contains(gaps.Next, field) {
+			t.Fatalf("missing %s in image guidance: %s", field, gaps.Next)
+		}
+	}
+
+	writeFixture(t, base, "changes.json", record{"TaskImages": images})
+	args = append(args, "--profile", "changes.json")
+	preview := initCLI(t, nil, args...)
+	if _, err := os.Stat("draft"); !os.IsNotExist(err) || preview.Written || !reflect.DeepEqual(preview.Filled.TaskImages, images) {
+		t.Fatalf("expected both images in a read-only preview: %+v", preview)
+	}
+	written := writeInitPreview(t, append(args, "--image", "COUNT="+override.Image)...)
+	var got runner.Site
+	requireOK(t, loadConfig(filepath.Join(filepath.Dir(written.Site), "profile.json"), &got))
+	if got.TaskImages["COUNT"] != override || got.TaskImages["JOIN"] != images["JOIN"] || got.Endpoint != profile.Endpoint {
+		t.Fatalf("lost image override, profile mapping or template default: %+v", got)
+	}
+}
+
 func TestInitPackReferenceFile(t *testing.T) {
 	d, _, dir := initFixture(t)
 	base := filepath.Dir(d.SiteProfile)

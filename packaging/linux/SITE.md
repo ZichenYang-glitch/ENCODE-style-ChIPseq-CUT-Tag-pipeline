@@ -15,11 +15,23 @@
 
 先核对预览中的版本、入口、环境、输入根、参考修订和每个进程的镜像。具名配置只适用于有受控 Git 源和 `nextflow.config` 的包。不需要具名配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。
 
-预览不会改动文件。确认后在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。仅追加 `--write` 会返回 `PREVIEW_REQUIRED`。如果预览后换了目标路径、所用镜像或参考修订等有效配置，确认会返回 `PREVIEW_CHANGED`，不创建目录。请重新运行上面的预览命令，核对新值。写入成功后，新目录将包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。
+若 `missing` 同时列出 `TaskImages.COUNT` 和 `TaskImages.JOIN`，请镜像管理员在同一份补充文件中按进程名填齐两项。下面以 `../changes.json` 为例。请将 `Image` 换成核准的完整 Docker 引用，`SHA256` 只填该引用中 `@sha256:` 后的 64 位小写十六进制摘要。
+
+```json
+{
+  "TaskImages": {
+    "COUNT": {"Image": "registry.example/count@sha256:…", "SHA256": "…"},
+    "JOIN": {"Image": "registry.example/join@sha256:…", "SHA256": "…"}
+  }
+}
+```
+
+在预览命令末尾加 `--profile ../changes.json` 再运行一次。已有补充文件时更新同一份即可，只填缺项和要改的设置。缺环境字段时也可在文件顶层加上对应字段，例如 `"Endpoint": "test-node"`。只补或覆盖一个镜像时可用 `--image 'COUNT=registry.example/count@sha256:…'`，填写核准的完整引用。该参数优先于补充文件和模板，可对不同进程重复指定。
+
+预览不会改动文件。按 `next` 和 `hint` 补齐所有缺项并核对预览后，在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。仅追加 `--write` 会返回 `PREVIEW_REQUIRED`。如果预览后换了目标路径、所用镜像或参考修订等有效配置，确认会返回 `PREVIEW_CHANGED`，不创建目录。请重新运行上面的预览命令，核对新值。写入成功后，新目录将包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。
 
 - 只复用模板默认项的环境、兼容计划和同名进程的固定镜像候选。仅复用 `ScanRoots.intake` 和明确选中的参考，不复制原站点账号、其他流程或历史结果。可用 `--input-dir`、`--reference-dir`、`--runtime docker` 明确指定本次设置。旧输入或参考目录已不存在时，用对应选项指定新位置，草稿目录须另选。请避开 `demo-state/`。
-- 缺一个镜像时加 `--image 'COUNT=registry.example/count@sha256:…'`，用管理员核准的完整 Docker 引用替换示例。同名进程的镜像只作候选，核对摘要后再写出。可重复指定不同进程。缺环境字段时，`--profile ../changes.json` 只需提供对应的运行配置字段，例如 `{"Endpoint":"test-node"}`。
-- `missing` 中仍有缺项时按 `next` 补齐后重试。**写出成功仅表示生成草稿，始终为 `ready=false`。** 按 `next` 单独运行 `doctor` 检查卷和隔离。镜像实物、服务与实际运行条件留给启动和预检。请保留原站点及已有草稿，写入中断后另选新目录。
+- **写出成功仅表示生成草稿，`ready=false`、`service_checked=false`。** 按 `next` 单独运行 `doctor` 检查卷和隔离。镜像实物、服务与实际运行条件留给启动和预检。请保留原站点及已有草稿，写入中断后另选新目录。
 
 对已获准且任务归属完整的合成包，检查成功后可在同一目录用 `./start-site --bootstrap alice '../test site/site.json'` [首次登录](#预览配置与首次登录)。登录后确认草稿，在 **Review** 点 **Prepare run**。预检到 **Ready to start**（`planned`）即停止，不点 **Start run**。已有账号重启时省略 `--bootstrap alice`。从包外操作时使用本包程序的路径，保留预览时的工作目录和相对路径。
 
