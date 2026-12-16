@@ -590,6 +590,65 @@ describe('Task evidence availability', () => {
       expect(screen.queryByRole('button', { name: /Open Full Log|Open Attempt Logs/ })).toBeNull();
     }
 
+    async function loadLinkedSecondPage() {
+      const client = evidenceClient();
+      api.getRunTaskEvidence.mockResolvedValueOnce(partial).mockResolvedValueOnce({ ...page, complete: false, next_cursor: '200' });
+      const user = open(link, client);
+      await user.click(await screen.findByRole('button', { name: 'Load more evidence' }));
+      expect(await screen.findByLabelText('Task Inspector')).toHaveTextContent('23');
+      expect(grant()).toBe('17');
+      return { client, user };
+    }
+
+    it('blocks pagination while rechecking page two and applies its denial to the cached filter', async () => {
+      const { client, user } = await loadLinkedSecondPage();
+      // Make only All tasks stale before visiting FAILED.
+      await client.invalidateQueries({ queryKey: ['task-evidence'], refetchType: 'none' });
+      api.getRunTaskEvidence.mockResolvedValueOnce(page).mockResolvedValueOnce(partial);
+      const finish = delayEvidenceRead();
+      api.getRunTaskEvidence.mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'Try later'));
+      await user.click(button('FAILED'));
+      await screen.findByText('1 of 1 loaded tasks');
+      await user.click(button('All tasks'));
+      await waitFor(() => expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(5));
+      const more = button('Load more evidence');
+      expect(more).toBeDisabled();
+      await user.click(more);
+      expect(api.getRunTaskEvidence.mock.calls.map(([, params]) => params.cursor)).toEqual([undefined, '100', undefined, undefined, '100']);
+
+      await finish(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/don’t have access/);
+      await waitFor(expectWithdrawn);
+      await user.click(button('FAILED'));
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(7);
+      expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith('run-1', { attempt_id: 'A1', execution: 'FAILED', cursor: undefined });
+      expect(screen.getByRole('alert')).toHaveTextContent(/don’t have access/);
+      expectWithdrawn();
+    });
+
+    it('ignores a click before the refetch renders and uses the refreshed cursor on the next click', async () => {
+      const { client, user } = await loadLinkedSecondPage();
+      api.getRunTaskEvidence.mockResolvedValueOnce(partial);
+      const finish = delayEvidenceRead();
+      const more = button('Load more evidence');
+      await act(async () => {
+        void client.refetchQueries({ queryKey: ['task-evidence'] });
+        expect(more).toBeEnabled();
+        more.click();
+      });
+      expect(api.getRunTaskEvidence.mock.calls.map(([, params]) => params.cursor)).toEqual([undefined, '100', undefined, '100']);
+      await finish({ ...page, items: [{ ...task, exit_status: 42 }], complete: false, next_cursor: '250' });
+      await screen.findByText('42');
+      expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(4);
+      api.getRunTaskEvidence.mockResolvedValueOnce({ ...page, items: [] });
+      await user.click(button('Load more evidence'));
+      await screen.findByText('2 of 2 loaded tasks');
+      expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith('run-1', { attempt_id: 'A1', execution: undefined, cursor: '250' });
+      expect(search()).toBe(link);
+      expect(grant()).toBe('17');
+    });
+
     async function continueAfterVisitingFailed(client: QueryClient) {
       const user = open(link, client);
       await screen.findByLabelText('Task Inspector');

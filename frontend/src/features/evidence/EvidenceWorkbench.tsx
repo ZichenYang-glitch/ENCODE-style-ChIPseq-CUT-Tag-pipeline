@@ -594,7 +594,8 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                   {items.length} of {allItems.length} loaded tasks{moreAvailable ? ' · more available' : ''}
                 </span>
                 {moreAvailable && (
-                  <Button size="sm" disabled={evidence.isFetchingNextPage} onClick={() => void evidence.fetchNextPage()}>
+                  <Button size="sm" disabled={evidence.fetchStatus !== 'idle'}
+                    onClick={() => void evidence.fetchNextPage({ cancelRefetch: false })}>
                     {evidence.isFetchingNextPage ? 'Loading more…' : 'Load more evidence'}
                   </Button>
                 )}
