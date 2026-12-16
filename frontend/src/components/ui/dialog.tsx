@@ -23,6 +23,7 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
     const selector = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
     element.querySelector<HTMLElement>(selector)?.focus();
     const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if (event.key === 'Escape') onOpenChangeRef.current?.(false);
       if (event.key !== 'Tab') return;
       const focusable = Array.from(element.querySelectorAll<HTMLElement>(selector));

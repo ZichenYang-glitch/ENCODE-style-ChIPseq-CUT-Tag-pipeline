@@ -35,6 +35,7 @@ export function CommandPalette({
 
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setOpen(!open);
@@ -80,6 +81,7 @@ export function CommandPalette({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'Enter' && matches[0]) {
                 event.preventDefault();
                 go(matches[0].path);
