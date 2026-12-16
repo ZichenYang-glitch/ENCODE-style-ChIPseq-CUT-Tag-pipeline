@@ -426,7 +426,7 @@ interface AgentSlotDescriptor {
 | `scan_intake_files` | read-only | `GET/POST /intake-scans`；root、prefix、cursor，仅 opaque ref 和有界元数据。 |
 | `get_intake_draft` | read-only | `GET .../intake-draft`；含 revision/contract SHA。 |
 | `validate_inputs` | read-only | 固定调用 `validateWorkflow` 的 `mode:"shadow"`；返回 `valid/issues[]`，不持久化 snapshot、不改草稿。调用前后 `input_snapshots` 计数不变。 |
-| `get_run_evidence` | read-only | Run detail + task-evidence；保留 execution/attribution，不猜样本。 |
+| `get_run_evidence` | read-only | 传 `run_id` 和可选的 `attempt_id`，返回 `getRun` 与 `getRunTaskEvidence`，保留 execution/attribution，不猜样本。续读时保持原 `run_id`，固定首屏 `getRunTaskEvidence.attempt_id`，将上一页的 `getRunTaskEvidence.next_cursor` 原样传为 `cursor`。只翻任务证据，超限时缩小该页重取。`next_cursor` 为 `null` 时停止，仍须检查任务证据的 `complete` 和 `issues` 判断是否完整。 |
 | `read_task_log_excerpt` | read-only | artifact/log 引用 Range；≤32 KiB，剥离私有绝对路径、环境值和敏感键。 |
 | `inspect_bundle_handoff` | read-only | generations + handoff + qc-metrics；固定 generation，canonical 文本按字符串返回。 |
 | `propose_intake_draft` | **draft** | `PUT .../intake-draft`。提案须沿用原草稿的 `draft_id` 和 `contract_sha256`，将 `base_revision` 设为原草稿的 `revision`。任一失配返回 409。此工具仅预览（`requires_human_approval=true`），用户在工作台确认后才保存草稿，不启动运行。 |

@@ -26,7 +26,7 @@ var toolset = []toolSpec{
 	{"scan_intake_files", "createIntakeScan", "", auth.Read, true},
 	{"get_intake_draft", "getIntakeDraft", "workflow_id", auth.Read, false},
 	{"validate_inputs", "validateWorkflow", "workflow_id", auth.Read, true},
-	{"get_run_evidence", "getRunTaskEvidence", "run_id attempt_id", auth.Read, false},
+	{"get_run_evidence", "getRunTaskEvidence", "run_id attempt_id cursor", auth.Read, false},
 	{"read_task_log_excerpt", "listRunLogs", "run_id artifact_id attempt_id cursor", auth.Read, false},
 	{"inspect_bundle_handoff", "getRunGenerationHandoff", "run_id generation_id", auth.Read, false},
 	{"propose_intake_draft", "putIntakeDraft", "workflow_id", auth.Draft, true},
@@ -88,6 +88,8 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 		switch spec.name {
 		case "get_pack_contract":
 			t.Description = "Get workflow details, schema and compatible references. Pass listCompatibleReferenceProfiles.next_cursor for the next page of this workflow's references."
+		case "get_run_evidence":
+			t.Description = "Get run details and one page of task evidence. For each next page, reuse run_id, set attempt_id to the first page's getRunTaskEvidence.attempt_id and pass getRunTaskEvidence.next_cursor as cursor. Stop at null and check the evidence's complete and issues fields."
 		case "get_intake_draft":
 			t.Description = "Read this workflow's draft, settings and input rows. Revision 0 means there is no saved draft to reuse."
 		case "propose_intake_draft":
@@ -112,8 +114,11 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 				}
 				params[name] = value
 			}
-			if spec.name == "get_pack_contract" {
-				return c.packContract(ctx, params["workflow_id"], params["cursor"])
+			switch spec.name {
+			case "get_pack_contract":
+				return c.pagedTool(ctx, params, "workflow_id", "listCompatibleReferenceProfiles", spec.op, "getWorkflow")
+			case "get_run_evidence":
+				return c.pagedTool(ctx, params, "run_id", spec.op, "getRun")
 			}
 			body := child(m, "body")
 			if spec.body && body == nil {
@@ -153,10 +158,9 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if e != nil {
 				return nil, e
 			}
-			extra := map[string][]string{"get_run_evidence": {"getRun"}, "inspect_bundle_handoff": {"listRunGenerations", "listRunQcMetrics"}}
-			if ops := extra[spec.name]; len(ops) > 0 {
+			if spec.name == "inspect_bundle_handoff" {
 				result := map[string]json.RawMessage{spec.op: data}
-				for _, op := range ops {
+				for _, op := range []string{"listRunGenerations", "listRunQcMetrics"} {
 					result[op], e = c.Call(ctx, op, params, nil, 60<<10)
 					if e != nil {
 						return nil, e
@@ -240,30 +244,26 @@ func toolResult(data []byte) (*mcp.CallToolResult, error) {
 
 // Only retry the paged part. The service owns the cursor, including when
 // a smaller page is needed to fit the JSON-escaped MCP envelope.
-func (c *Client) packContract(ctx context.Context, workflow, cursor string) (*mcp.CallToolResult, error) {
-	params := map[string]string{"workflow_id": workflow}
+func (c *Client) pagedTool(ctx context.Context, params map[string]string, idKey, pageOp string, details ...string) (*mcp.CallToolResult, error) {
+	detailParams := map[string]string{idKey: params[idKey]}
 	result := map[string]json.RawMessage{}
-	for _, op := range []string{"getWorkflowSchema", "getWorkflow"} {
-		data, err := c.Call(ctx, op, params, nil, 60<<10)
+	for _, op := range details {
+		data, err := c.Call(ctx, op, detailParams, nil, 60<<10)
 		if err != nil {
 			return nil, err
 		}
 		result[op] = data
 	}
-	if cursor != "" {
-		params["cursor"] = cursor
-	}
-	const profiles = "listCompatibleReferenceProfiles"
 	for limit := defaultPageSize; limit > 0; limit /= 2 {
 		params["limit"] = strconv.Itoa(limit)
-		page, err := c.Call(ctx, profiles, params, nil, 60<<10)
+		page, err := c.Call(ctx, pageOp, params, nil, 60<<10)
 		if err == (problem{413, "RESPONSE_LIMIT"}) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		result[profiles] = page
+		result[pageOp] = page
 		raw, err := json.Marshal(result)
 		if err != nil {
 			return nil, err
