@@ -2,12 +2,14 @@ import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { fetchSessionState, type SessionState } from '../../api/authClient';
 import { AuthProvider } from '../../app/auth';
 import { createTestQueryClient } from '../../test/test-utils';
 import { useRunInventory } from './useRunInventory';
 
 afterEach(() => {
   onlineManager.setOnline(true);
+  vi.mocked(fetchSessionState).mockReset();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -17,8 +19,8 @@ function page(ids: string[], next_cursor: string | null, fields: { active_attemp
   return Response.json({ runs, next_cursor });
 }
 
-function account(user_id: string) {
-  return { authenticated: true, principal: { user_id, username: user_id, role: 'member' } };
+function account(user_id: string): SessionState {
+  return { ok: true, setup_required: false, authenticated: true, principal: { user_id, username: user_id, role: 'member' } };
 }
 
 function open(route: string, ...pages: (Response | Promise<Response> | Error)[]) {
@@ -29,6 +31,8 @@ function open(route: string, ...pages: (Response | Promise<Response> | Error)[])
   }
   vi.stubGlobal('fetch', fetch);
   const client = createTestQueryClient();
+  // Match Providers so short reconnects do not automatically reload a fresh list.
+  client.setQueryDefaults(['runs'], { staleTime: 15_000 });
   const session = (user_id: string) => client.setQueryData(['auth', 'session'], account(user_id));
   session('first');
   const { result } = renderHook(useRunInventory, {
@@ -307,6 +311,135 @@ it('does not download the whole history every tick after reaching the last page'
   expect(urls().slice(3)).toEqual([root, root + '?cursor=7', root, root + '?cursor=45', root]);
 });
 
+function reconnect() {
+  onlineManager.setOnline(false);
+  onlineManager.setOnline(true);
+}
+
+function holdSession() {
+  let resolve!: (session: SessionState) => void;
+  vi.mocked(fetchSessionState).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  return resolve;
+}
+
+it('starts at the new account’s first page on a reconnect before either query goes stale', async () => {
+  vi.useFakeTimers();
+  const { result, ids, urls } = open('/runs', page(['a'], '211'), page(['early-b', 'late-b'], null));
+  await advance(5_000);
+  expect(result.current.hasMore).toBe(true);
+  onlineManager.setOnline(false);
+  vi.mocked(fetchSessionState).mockResolvedValueOnce(account('second'));
+  await advance(5_000);
+  onlineManager.setOnline(true);
+  await advance(500);
+  await advance(500);
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+  expect(ids()).toEqual(['early-b', 'late-b']);
+  expect(result.current.hasMore).toBe(false);
+  expect(urls()).toEqual([root, root]);
+});
+
+it('shares one reconnect check with another reader before resuming a queued continuation', async () => {
+  vi.useFakeTimers();
+  const { result, ids, urls, client } = open('/runs', page(['a'], '211'), page(['b'], null));
+  await advance(1);
+  const confirm = holdSession();
+  onlineManager.setOnline(false);
+  const queued = result.current.loadMore();
+  onlineManager.setOnline(true);
+  const shared = client.refetchQueries({ queryKey: ['auth', 'session'] }, { cancelRefetch: false });
+  await advance(1);
+  expect(result.current.pending).toBe(true);
+  expect(urls()).toEqual([root]);
+  confirm(account('second'));
+  await act(async () => { await Promise.all([shared, queued]); });
+  await advance(1);
+  await advance(1);
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+  expect(ids()).toEqual(['b']);
+  expect(urls()).toEqual([root, root]);
+});
+
+it.each(['first', 'second'])('uses only the latest overlapping session check (%s)', async user => {
+  vi.useFakeTimers();
+  const { result, ids, urls, client } = open('/runs', page(['a'], '211'), page(['next'], null));
+  await advance(1);
+  const release = holdSession();
+  const confirm = holdSession();
+  reconnect();
+  const queued = result.current.loadMore();
+  await advance(1);
+  reconnect();
+  await advance(1);
+  expect(fetchSessionState).toHaveBeenCalledTimes(2);
+  expect(result.current.hasMore).toBe(false);
+  expect(ids()).toEqual([]);
+  expect(urls()).toEqual([root]);
+  confirm(account(user));
+  await advance(2);
+  release(account(user === 'first' ? 'second' : 'first'));
+  await queued;
+  await advance(2);
+  expect(client.getQueryData(['auth', 'session'])).toEqual(account(user));
+  if (user === 'first') {
+    expect(ids()).toEqual(['a']);
+    expect(result.current.fetching).toBe(false);
+    await act(async () => { await result.current.loadMore(); });
+    await advance(1);
+    expect(ids()).toEqual(['a', 'next']);
+    expect(urls()).toEqual([root, root + '?cursor=211']);
+  } else {
+    expect(ids()).toEqual(['next']);
+    expect(urls()).toEqual([root, root]);
+  }
+});
+
+it.each(['error', 'denied', 'signed out'])('blocks continuation and poll after a failed session check (%s)', async reason => {
+  vi.useFakeTimers();
+  const { result, ids, urls, client } = open('/runs', page(['a'], '211'), failure(503));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(1);
+  expect(result.current.failedMore).toBe(true);
+  const retry = result.current.loadMore;
+  if (reason === 'error') vi.mocked(fetchSessionState).mockRejectedValueOnce(failure(reset));
+  else vi.mocked(fetchSessionState).mockResolvedValueOnce({
+    ...account('first'), ok: reason !== 'denied', authenticated: reason !== 'signed out',
+  });
+  reconnect();
+  await advance(2);
+  if (reason === 'error') expect(client.getQueryData(['auth', 'session'])).toEqual(account('first'));
+  expect(ids()).toEqual([]);
+  expect(result.current.hasMore).toBe(false);
+  await act(async () => { await retry(); });
+  await advance(15_002);
+  expect(urls()).toEqual([root, root + '?cursor=211']);
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+});
+
+it('shares one reconnect check across a same-account refresh, retry and subsequent pages', async () => {
+  vi.useFakeTimers();
+  const { result, ids, urls } = open('/runs',
+    page(['old'], '211'), failure(503), page(['a'], '214'), failure(503), page(['b'], '220'), page(['c'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(1);
+  vi.mocked(fetchSessionState).mockResolvedValueOnce(account('first'));
+  reconnect();
+  await advance(2);
+  expect(ids()).toEqual(['a']);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(1);
+  expect(result.current.failedMore).toBe(true);
+  for (let i = 0; i < 2; i++) {
+    await act(async () => { await result.current.loadMore(); });
+    await advance(1);
+  }
+  expect(ids()).toEqual(['a', 'b', 'c']);
+  expect(urls()).toEqual([root, root + '?cursor=211', root, root + '?cursor=214', root + '?cursor=214', root + '?cursor=220']);
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+});
+
 it('isolates the next account even if the previous account’s continuation finishes late', async () => {
   let finish!: (response: Response) => void;
   const delayed = new Promise<Response>(resolve => { finish = resolve; });
@@ -347,7 +480,9 @@ it.each(['offline', 'reconnecting'])('does not replay an old cursor while %s mid
   await advance(1);
   expect(urls()).toHaveLength(3);
   if (phase === 'offline') {
+    expect(ids()).toEqual(['a', 'a2']);
     session('second');
+    vi.mocked(fetchSessionState).mockResolvedValueOnce(account('second'));
     onlineManager.setOnline(true);
   } else confirm(account('second'));
   await advance(1);
