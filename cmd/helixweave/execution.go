@@ -149,10 +149,13 @@ func (p executionPack) load(ctx context.Context, roots map[safefs.Role]*safefs.R
 		}
 	}
 	if ast.Driver() == "nextflow" && images.CheckTasks(ctx, site, ast.Processes()) != nil {
-		return errors.New("SiteProfile.TaskImages 请核对 Runtime、Version、逐进程镜像摘要与本地可用性")
+		return errors.New("SiteProfile.TaskImages 请核对 Runtime、Version、各镜像键的摘要与本地可用性")
 	}
 	driver := &runner.Local{Site: site, DB: roots[safefs.Database], Work: roots[safefs.Work],
 		PlanFiles: p.PlanFiles, Source: ast.GitSource(), FileOutputs: ast.FileOutputs() && ast.Driver() != "nextflow"}
+	if len(ast.InternalImages()) > 0 {
+		driver.OutputProcesses = ast.OutputProcesses()
+	}
 	c.Workflow, c.Hooks = ast, p.Hooks
 	if !p.RecoveryOnly {
 		c.Environment = environment(ctx, site, driver.Work.Mount(), ast, p.Hooks, images)
