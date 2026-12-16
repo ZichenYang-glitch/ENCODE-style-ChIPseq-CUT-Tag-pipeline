@@ -108,7 +108,7 @@ Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两
 
 1. 选择 **Sample fragment count → New Run → Import TSV**。粘贴同目录 `example.tsv` 的全部内容（含表头），点击 **Append records**。等到 **Draft saved**。表中 A 为 8，B 为 9。这个示例的计数单位固定，无需设置其他参数。
 2. 在 **Review** 点 **Prepare run**。检查通过后会保存输入快照、创建一条记录并检查站点。等到 **Ready to start** 再点 **Start run**，这一步才会开始计算。
-3. 看到 **Run succeeded** 后点击 **Results → Download counts.tsv**。预期表头为 `fragments`，第二行是 `17`。展开 **File details** 可点 **Download ZIP with manifest**。ZIP 是所选文件的副本，完整结果另存于演示站点内。示例只有运行级计数，页面显示一项归属未知，**Handoff not ready** 是预期状态。下载不会改变它。
+3. 看到 **Results published** 后点击 **Results → Download counts.tsv**。预期表头为 `fragments`，第二行是 `17`。展开 **File details** 可点 **Download ZIP with manifest**。ZIP 是所选文件的副本，完整结果另存于演示站点内。示例只有运行级计数，页面显示一项归属未知，**Handoff not ready** 是预期状态。下载不会改变它。
 
 只想预览时展开 **Check without saving a copy**，点 **Check only**，不会创建记录。仅缺创建回执且草稿未改时，可在原页点 **Retry preparation** 重试原请求。如果[导入提案或手工配对](#导入提案与手工配对)的写入结果也不明，请先查运行和草稿修订。刷新或离开后先用 **Check Runs** 查找已有记录。
 

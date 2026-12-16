@@ -27,8 +27,8 @@ sha256sum --quiet -c SHA256SUMS
 
 1. 在目录打开 **Ready only**，选择 **Sample fragment count**。点 **New Run**，再点 **Import TSV**。
 2. 用文本编辑器打开同目录的 `example.tsv`，复制全部三行，保留表头和制表符。点 **Append records**。等到 **Draft saved**，检查 A 为 8、B 为 9，各出现一次。
-3. 进入 **Review**，点 **Prepare run**。看到 **Ready to start** 后点 **Start run**。
-4. 看到 **Run succeeded** 后打开 **Results**，点 **Download counts.tsv**。打开下载件，第一行应为 `fragments`，第二行应为 `17`。
+3. 进入 **Review**，点 **Prepare run**。状态显示 **Run planned**，看到 **Ready to start** 提示后点 **Start run**。
+4. 看到 **Results published** 后打开 **Results**，点 **Download counts.tsv**。打开下载件，第一行应为 `fragments`，第二行应为 `17`。
 
 > 算出 17 并成功下载，说明这一份演示从输入到结果可以使用。它只产生运行级汇总，出现 **Handoff not ready** 属于预期。实验室站点的执行环境和科研流程仍要分别验证。
 
@@ -63,7 +63,7 @@ sha256sum --quiet -c SHA256SUMS
 
 **先看范围。** 进入目标运行的 **Results**，核对运行编号、结果版本和样本。流程声明了质控信息时，在 **Quality checks** 里查看 **Metric source** 和 **Sample files**。执行成功、指标是否可信、结果能否完整交接是三个不同问题。没有指标时保留“未判定”，不要推断通过。
 
-**保存到本机。** 单文件直接点文件旁的下载按钮。需要随附清单时展开 **File details**，选择 **Download ZIP with manifest**。有多个文件时先筛选和勾选，展开 **Review selected ZIP contents** 检查完整清单，再点 **Download selected ZIP**。筛选后隐藏的已选文件也会打包。**Download all BigWig** 覆盖所选批次的全部 BigWig，切换批次会清空勾选。只有本次结果实际发布且当前账号可读的文件才会出现。不要把筛选后可见的文件当作整个站点的备份。
+**保存到本机。** 单文件直接点文件旁的下载按钮。需要随附清单时展开 **File details**，选择 **Download ZIP with manifest**。在提供 BigWig 批量下载的结果中先筛选和勾选，展开 **Review selected ZIP contents** 检查完整清单，再点 **Download selected ZIP**。筛选后隐藏的已选文件也会打包。**Download all BigWig** 覆盖所选批次的全部 BigWig，切换批次会清空勾选。只有本次结果实际发布且当前账号可读的文件才会出现。不要把筛选后可见的文件当作整个站点的备份。
 
 **下载遇到中断。** 保留原页面。**Finalizing ZIP…** 表示仍在写盘，请稍候。重连后核对 **Original ZIP**，同一账号和结果版本的原文件仍可读时，用 **Retry same ZIP**。改变勾选后希望下载新清单，则重新下载所选文件。换账号或切换结果版本会清空选择和重试记录。
 
@@ -145,6 +145,7 @@ sha256sum --quiet -c SHA256SUMS
 | 现象 | 下一步 |
 | --- | --- |
 | 页面打不开 | 检查启动窗口是否仍在运行，使用本次打印的网址。回环地址只能从所在主机访问 |
+| 本机演示的 `/login` 返回 404 | 确认使用启动窗口打印的完整地址。旧候选可能缺少内嵌工作台，保留原目录，另取带工作台的完整安装包 |
 | 只看到只读流程 | 检查账号、站点和所选版本。演示目录只开放计数流程 |
 | 提示 `approval` | 只看候选时属预期。准备安装则用完整模板预览，由登记账号确认 |
 | 提示 `config` 或镜像字段缺失 | 检查模板占位项、相对路径的工作目录和当前流程所需的设置 |

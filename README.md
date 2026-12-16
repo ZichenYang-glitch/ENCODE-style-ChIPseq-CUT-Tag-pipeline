@@ -35,7 +35,7 @@ Use a regular account with system Python 3, user namespaces, Landlock and rootle
 1. Set a password (8+ characters). Open the local URL shown in the terminal and sign in as `demo`.
 2. Turn on **Ready only**. Choose **Sample fragment count → New Run → Import TSV**. Paste the entire contents of `example.tsv`, including the header. Click **Append records** and wait for **Draft saved**.
 3. Choose **Review → Prepare run**. Wait for **Ready to start**, then select **Start run**.
-4. After **Run succeeded**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). The run total has no individual sample assignment, so **Handoff not ready** is expected.
+4. After **Results published**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). The run total has no individual sample assignment, so **Handoff not ready** is expected.
 
 After saving, choose **Resume Draft** in the catalog to reopen the inputs. Workspace search and the sidebar tooltip show **Open draft**. Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification. Use a new directory for each version. Check the revision in `version.json` against the archive name.
 

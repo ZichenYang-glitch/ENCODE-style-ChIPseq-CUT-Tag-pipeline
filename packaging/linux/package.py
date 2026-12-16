@@ -1,4 +1,11 @@
-"""Assemble a local preview from a clean checkout and scripts/ci/go_static.sh output."""
+"""Assemble the Linux preview after embedding the workbench in the static build.
+
+From the repository root, build with the Node version in .nvmrc on a clean checkout.
+    (cd frontend && npm ci --ignore-scripts && npm run build)
+    cp -R frontend/dist/* cmd/helixweave/dist/
+    bash scripts/ci/go_static.sh
+    python3 packaging/linux/package.py . "$RUNNER_TEMP" "$OUTPUT_DIR"
+"""
 import gzip
 import hashlib
 import io
@@ -47,6 +54,10 @@ files = {
     'example.tsv':(kit/'example.tsv').read_bytes(),
     'README.md':guide('README.md'),
 }
+# Source-only Go builds embed just .keep and return 404 at /login.
+index = repo / 'cmd/helixweave/dist/index.html'
+if not index.is_file() or not index.stat().st_size or index.read_bytes() not in files['helixweave']:
+    raise SystemExit('Missing embedded workbench. Stage frontend/dist in cmd/helixweave/dist before building the Go binary.')
 deps = [line.split()[1] for line in buildinfo.splitlines() if line.strip().startswith('dep\t')]
 lines = run('go','list','-m','-f','{{.Path}}@{{.Version}} {{.Dir}}',*deps).splitlines()
 for line in lines:
