@@ -37,7 +37,7 @@ async function createRun(page: Page, site: Site, sampleRows: typeof rows) {
 async function publish(page: Page, site: Site, sampleRows = rows) {
   const run = await createRun(page, site, sampleRows);
   await page.getByRole('button', { name: 'Start run' }).click();
-  await expect(page.getByText('Run succeeded', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Run status' }).getByText('Results published', { exact: true })).toBeVisible({ timeout: 30_000 });
   const state = await (await page.request.get(site.origin + '/api/v1/runs/' + run)).json();
   expect(state.attempts).toHaveLength(1);
   return { run, attempt: state.attempts[0].attempt_id as string, generation: state.run.current_generation_id as string };
@@ -327,9 +327,9 @@ test('evidence reads each log stream for the selected Attempt', { tag: '@evidenc
 
 test('handoff download equals the verified standalone generation', { tag: '@handoff' }, async ({ page, site }, info) => {
   const { run, attempt, generation } = await publish(page, site);
-  await page.getByRole('link', { name: 'Results' }).click();
+  await page.getByRole('link', { name: 'Results', exact: true }).click();
   const status = page.getByRole('region', { name: 'Result status' });
-  await expect(status.getByText('Run succeeded', { exact: true })).toBeVisible();
+  await expect(status.getByText('Results published', { exact: true })).toBeVisible();
   await expect(status.getByText('Files available for download')).toBeVisible();
   await expect(status.getByText('Handoff not ready')).toBeVisible();
   await expect(status.getByText('1 measurement has unknown membership.')).toBeVisible();
@@ -337,7 +337,7 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   await expect(page.getByRole('table', { name: 'QC measurements' })).toContainText('4656');
   await expect(page.getByText('bundle.json SHA-256 Verified', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Generation pin · never auto-fallback')).toHaveValue(generation);
-  await expect(page.getByRole('link', { name: `${site.workflow} · ${run} · succeeded` })).toBeVisible();
+  await expect(page.getByRole('link', { name: `${site.workflow} · ${run} · Results published` })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoPageOverflow(page);
   const published = await page.request.get(site.origin + '/api/v1/runs/' + run + '/generations/' + generation + '/handoff');
@@ -418,7 +418,7 @@ test.describe('Synthetic native signals', () => {
 
   test('sample and all-BigWig ZIPs match the sealed files for the selected generation', { tag: '@handoff' }, async ({ page, site }) => {
     const { run, generation } = await publish(page, site, rows.slice(0, 2));
-    await page.getByRole('link', { name: 'Results' }).click();
+    await page.getByRole('link', { name: 'Results', exact: true }).click();
     await expect(page.getByLabel('Current handoff')).toContainText('delivery · Ready');
     await expect(page.getByText('Ready for handoff')).toBeVisible();
     const files = page.getByRole('region', { name: 'Result files' });

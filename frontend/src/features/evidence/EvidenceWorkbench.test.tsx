@@ -55,6 +55,7 @@ describe('Same Run resume', () => {
     renderWithProviders(<EvidenceWorkbench initialRun={retryable} />);
     await user.selectOptions(screen.getByLabelText('Attempt'), await screen.findByRole('option', { name: 'A1' }));
     expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith(run.run_id, expect.objectContaining({ attempt_id: 'A1' }));
+    expect(screen.getByText('Resume available')).toBeVisible();
     await user.click(button('Resume same Run'));
     const dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByText('A2')).toBeVisible();
@@ -83,6 +84,7 @@ describe('Same Run resume', () => {
     api.getRun.mockResolvedValue({ run: current, attempts });
     renderWithProviders(<EvidenceWorkbench initialRun={current} />);
     await userEvent.setup().selectOptions(screen.getByLabelText('Attempt'), await screen.findByRole('option', { name: 'A1' }));
+    expect(screen.getByText('Resume unavailable')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Resume same Run' })).toBeNull();
     expect(api.startRun).not.toHaveBeenCalled();
   });
@@ -280,7 +282,7 @@ describe('Run cancellation', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     if (!publishing) expect(alert).not.toHaveTextContent(/publish|publication/i);
     expect(await screen.findByText('Revision 5')).toBeVisible();
-    expect(screen.getByText(`Run ${latest.state}`)).toBeVisible();
+    expect(screen.getByText(publishing ? 'Publishing results' : 'Computing')).toBeVisible();
     await poll(latest);
     expect(api.cancelRun).toHaveBeenCalledTimes(1);
     expect(api.cancelRun).toHaveBeenCalledWith(running.run_id, expect.objectContaining({ expected_run_revision: 4 }));
@@ -589,6 +591,36 @@ describe('Task evidence availability', () => {
       expect(screen.queryByLabelText('Task Inspector')).toBeNull();
       expect(screen.queryByRole('button', { name: /Open Full Log|Open Attempt Logs/ })).toBeNull();
     }
+
+    it('keeps the published result available while refreshing and after losing the task evidence', async () => {
+      const client = evidenceClient(false);
+      const published = {
+        ...history, state: 'succeeded', last_attempt_id: 'A1', current_generation_id: 'gen-1',
+        parent_attempt_id: null, resume_eligible: false,
+      };
+      api.getRun.mockResolvedValue({ run: published, attempts: [{ attempt_id: 'A1' }] });
+      api.getRunTaskEvidence.mockResolvedValueOnce({ ...page, items: [{ ...task, execution: 'SUCCEEDED', exit_status: 0 }] });
+      const finish = delayEvidenceRead();
+      open(link, client);
+      await screen.findByLabelText('Task Inspector');
+      expect(grant()).toBe('17');
+      const results = screen.getByRole('link', { name: 'View result files' });
+      expect(results).toHaveAttribute('href', '/runs/run-1?view=handoff');
+      await act(async () => { void client.refetchQueries({ queryKey: ['task-evidence'] }); });
+      await screen.findByText('Loading tasks…');
+      expect(screen.queryByRole('table')).toBeNull();
+      expect(screen.queryByLabelText('Task Inspector')).toBeNull();
+      expect(grant()).toBe('');
+      expect(search()).toBe(link);
+      expect(results).toBeVisible();
+      await finish({ ...missing, attempt_id: 'A1' });
+      await expectUnavailable();
+      await waitFor(expectWithdrawn);
+      expect(screen.getByText('Results published')).toBeVisible();
+      expect(results).toBeVisible();
+      expect(screen.getByText('gen-1')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Resume same Run' })).toBeNull();
+    });
 
     async function loadLinkedSecondPage() {
       const client = evidenceClient();

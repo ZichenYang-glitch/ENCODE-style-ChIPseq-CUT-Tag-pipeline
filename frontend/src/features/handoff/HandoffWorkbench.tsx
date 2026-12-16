@@ -15,7 +15,7 @@ import { currentHandoff, prunedArtifacts } from '../../domain/handoff/current';
 import { reportSource, reportView } from '../../domain/handoff/qualityReport';
 import { DigestCopy } from '../../components/scientific/DigestCopy';
 import { GenerationPinBanner } from '../../components/scientific/GenerationPinBanner';
-import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
+import { RunStatusPill, StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
 import { useAgentContext } from '../../app/agent-context';
 import type { DownloadChoices } from './ArchiveActions';
@@ -337,7 +337,7 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
     <>
       <section aria-label="Result status" className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
-          <StatusPill status={runStateToStatus(run.state)} label={`Run ${run.state.replace(/_/g, ' ')}`} />
+          <RunStatusPill run={run} />
           {downloadable.size > 0 && <span>Files available for download</span>}
           {ready && <StatusPill status="READY" label="Ready for handoff" />}
           {current.status === 'Blocked' && <StatusPill status="FILTERED" label="Handoff not ready" />}

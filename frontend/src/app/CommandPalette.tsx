@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { packEntry } from '../features/packs/PackStatus';
 import type { RunRecord, WorkflowListItem } from '../api/generated/models';
 import { ArrowRight, Search } from 'lucide-react';
+import { runStatus } from '../components/scientific/StatusPill';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 
 const destinations = [
@@ -48,6 +49,7 @@ export function CommandPalette({
     setQuery('');
     void navigate(path);
   };
+  const needle = query.toLowerCase();
   const matches = [
     ...destinations,
     ...workflows.map(pack => {
@@ -55,11 +57,13 @@ export function CommandPalette({
       return { label: pack.name, hint: `${pack.workflow_id} · ${entry.navigationHint}`, path: entry.href };
     }),
     ...(open && query ? runs : recent).map(run => ({
-      label: `${run.workflow_id} · ${run.state}`, hint: run.run_id,
+      label: `${run.workflow_id} · ${runStatus(run).label}`, hint: run.run_id,
+      alias: `${run.workflow_id} · ${run.state}`,
       path: `/runs/${encodeURIComponent(run.run_id)}?view=evidence`,
     })),
   ].filter((item) =>
-    `${item.label} ${item.hint}`.toLowerCase().includes(query.toLowerCase()),
+    `${item.label} ${item.hint}`.toLowerCase().includes(needle) ||
+    ('alias' in item && `${item.alias} ${item.hint}`.toLowerCase().includes(needle)),
   );
 
   return (

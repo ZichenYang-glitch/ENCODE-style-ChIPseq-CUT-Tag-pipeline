@@ -490,6 +490,88 @@ test('an old proposal stays disabled when a local edit changes the draft revisio
   expect(state.putBodies[0]).not.toHaveProperty('commands');
 });
 
+test('@evidence distinguishes verification, run failure, resume and publication in the list and details', async ({ page }, info) => {
+  await mockControlPlane(page);
+  const base = {
+    ...run, active_attempt_id: null, last_attempt_id: 'attempt-2', resume_eligible: false,
+    parent_attempt_id: null, cache_envelope_sha256: null,
+  };
+  const cases = [
+    { label: 'Verifying results', run: { ...base, run_id: 'run-6', state: 'verifying', active_attempt_id: 'attempt-2' } },
+    { label: 'Verification failed', run: { ...base, run_id: 'run-5', state: 'verification_failed', active_attempt_id: 'attempt-2' } },
+    { label: 'Run failed', run: { ...base, run_id: 'run-4', state: 'failed' } },
+    { label: 'Resume available', run: { ...base, run_id: 'run-3', state: 'retryable', resume_eligible: true,
+      parent_attempt_id: 'attempt-2', cache_envelope_sha256: 'b'.repeat(64) } },
+    { label: 'Resume unavailable', run: { ...base, run_id: 'run-2', state: 'retryable', resume_reasons: ['CACHE_UNAVAILABLE'] } },
+    { label: 'Results published', run: { ...base, run_id: 'run-1', state: 'succeeded', current_generation_id: 'gen-current' } },
+  ];
+  const runs = cases.map(item => item.run);
+  await page.route('**/api/v1/runs', route => route.fulfill({ json: { runs, next_cursor: null } }));
+  await page.route('**/api/v1/runs/*', route => route.fulfill({ json: {
+    run: runs.find(item => route.request().url().endsWith('/' + item.run_id)),
+    attempts: [{ attempt_id: 'attempt-1' }, { attempt_id: 'attempt-2' }],
+  } }));
+  await page.route('**/api/v1/runs/*/task-evidence*', route => {
+    const url = new URL(route.request().url());
+    const run_id = url.pathname.split('/').at(-2);
+    const state = runs.find(item => item.run_id === run_id)?.state;
+    const missing = state === 'succeeded';
+    const items = state === 'failed' ? [failedTask] : state === 'verification_failed'
+      ? [{ ...failedTask, execution: 'SUCCEEDED', exit_status: null }] : [];
+    return route.fulfill({ json: {
+      run_id, attempt_id: url.searchParams.get('attempt_id'), next_cursor: null, complete: !missing, items,
+      issues: missing ? [{ code: 'TRACE_UNAVAILABLE', severity: 'error', message: 'Missing trace' }] : [],
+    } });
+  });
+
+  await page.goto('/runs');
+  const list = page.getByRole('main').getByRole('list');
+  const unpublished = 'Results from this run were not published.';
+  for (const { run: current, label } of cases) {
+    const row = list.getByRole('listitem').filter({ hasText: current.run_id });
+    await expect(row.getByText(label, { exact: true })).toBeVisible();
+    await expect(row.getByText(unpublished)).toHaveCount(current.state === 'verification_failed' ? 1 : 0);
+  }
+  await expect(list).not.toContainText(/verification_failed|retryable/);
+  await page.screenshot({ path: info.outputPath('runs.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Search workspace' }).click();
+  await page.getByRole('textbox', { name: 'Search destinations' }).fill('verification_failed');
+  await expect(page.getByRole('dialog').getByText('pack-1 · Verification failed')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const status = page.getByRole('region', { name: 'Run status' });
+  const resume = status.getByRole('button', { name: 'Resume same Run' });
+  for (const { run: current, label } of cases) {
+    await page.getByRole('link', { name: `pack-1 · ${current.run_id} · ${label}`, exact: true }).click();
+    await expect(status.getByRole('status').getByText(label, { exact: true })).toBeVisible();
+    await expect(resume).toHaveCount(current.resume_eligible ? 1 : 0);
+    if (current.state === 'verification_failed') {
+      await expect(status.getByText(unpublished)).toBeVisible();
+      await expect(status).not.toContainText(/Run failed|exit|QC|verification_failed/i);
+      await expect(page.getByRole('button', { name: 'UNASSIGNED FQC SUCCEEDED' })).toBeVisible();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await page.screenshot({ path: info.outputPath('verification.png'), animations: 'disabled' });
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    if (current.state === 'failed') await page.getByRole('button', { name: 'UNASSIGNED FQC FAILED' }).click();
+    if (current.resume_eligible) {
+      await expect(page.getByLabel('Task Inspector')).toHaveCount(0);
+      await page.getByLabel('Attempt', { exact: true }).selectOption('attempt-1');
+      await resume.click();
+      const confirmation = page.getByRole('dialog');
+      await expect(confirmation.getByText('attempt-2', { exact: true })).toBeVisible();
+      await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    }
+  }
+  await expect(page.getByRole('alert')).toHaveText('Task evidence unavailable for this attempt.');
+  await expect(status.getByText('Results published')).toBeVisible();
+  await page.getByRole('link', { name: 'View result files' }).click();
+  await expect(page.getByLabel('Generation pin · never auto-fallback')).toHaveValue('gen-current');
+  await expect(page.getByRole('region', { name: 'Result status' }).getByText('Results published')).toBeVisible();
+});
+
 test('@evidence preserves FAILED + UNASSIGNED and reaches logs in two clicks', async ({ page }) => {
   await mockControlPlane(page);
   await page.goto('/runs/run-1?view=evidence');

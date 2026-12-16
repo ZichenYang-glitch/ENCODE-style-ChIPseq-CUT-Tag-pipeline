@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import type { RunRecord } from '../../api/generated/models';
-import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
+import { RunStatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
 import type { useRunInventory } from './useRunInventory';
 
@@ -65,7 +65,7 @@ export function RunsPage() {
               <div className="min-w-0 flex-[1_1_18rem] space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="font-semibold">{run.workflow_id}</h2>
-                  <StatusPill status={runStateToStatus(run.state)} label={run.state} />
+                  <RunStatusPill run={run} />
                 </div>
                 <p className="text-xs text-ink-muted">Run <code>{run.run_id}</code> · Rev {run.revision}</p>
               </div>

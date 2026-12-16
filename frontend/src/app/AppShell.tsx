@@ -6,7 +6,7 @@ import { getViewerConfig } from '../api/generated/viewer/viewer';
 import { packEntry } from '../features/packs/PackStatus';
 import type { RunRecord, WorkflowListItem } from '../api/generated/models';
 import { listWorkflows } from '../api/generated/workflows/workflows';
-import { runStateToStatus, StatusGlyph, statusTone } from '../components/scientific/StatusPill';
+import { runStatus, StatusGlyph, statusTone } from '../components/scientific/StatusPill';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 import { useRunInventory } from '../routes/runs/useRunInventory';
@@ -70,8 +70,8 @@ function Navigation({ workflows, recent, hasMore, onNavigate }: Inventory & { on
         {recent.length ? <h2>{hasMore ? 'Loaded runs' : 'Recent runs'}</h2> : null}
         {recent.map(run => {
           const path = `/runs/${encodeURIComponent(run.run_id)}`;
-          const label = `${run.workflow_id} · ${run.run_id} · ${run.state}`;
-          const status = runStateToStatus(run.state);
+          const { status, label: stateLabel } = runStatus(run);
+          const label = `${run.workflow_id} · ${run.run_id} · ${stateLabel}`;
           return (
             <Link key={run.run_id} className="nav-link" aria-current={pathname === path ? 'page' : undefined}
               aria-label={label} title={label} to={path + '?view=evidence'} onClick={onNavigate}>
@@ -79,7 +79,7 @@ function Navigation({ workflows, recent, hasMore, onNavigate }: Inventory & { on
               <span className="min-w-0">
                 <span className="block truncate">{run.workflow_id}</span>
                 <span className="mt-0.5 block truncate text-[11px] font-normal text-ink-muted">
-                  {run.state} · <code>{run.run_id.length > 11 ? '…' + run.run_id.slice(-9) : run.run_id}</code>
+                  {stateLabel} · <code>{run.run_id.length > 11 ? '…' + run.run_id.slice(-9) : run.run_id}</code>
                 </span>
               </span>
             </Link>

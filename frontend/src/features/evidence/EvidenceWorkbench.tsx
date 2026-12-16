@@ -5,7 +5,8 @@ import { useSearchParams } from 'react-router-dom';
 import { cancelRun, getRun, getRunTaskEvidence, startRun } from '../../api/generated/runs/runs';
 import type { RunRecord, TaskEvidenceItem, TaskEvidenceResponse, TaskExecution } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
-import { runStateToStatus, StatusGlyph, StatusPill, statusTone, type ScientificStatus } from '../../components/scientific/StatusPill';
+import { RunStatusPill, StatusGlyph, StatusPill, statusTone } from '../../components/scientific/StatusPill';
+import { hasResumeTarget, publicId, type ResumeTarget } from '../../domain/run';
 import { DigestCopy } from '../../components/scientific/DigestCopy';
 import { SampleIdentity } from '../../components/SampleIdentity';
 import { Button } from '../../components/ui/button';
@@ -27,17 +28,7 @@ type ExtendedRunResponse = {
   attempts?: Array<{ attempt_id?: string | null }>;
 };
 
-type ResumeTarget = RunRecord & { parent_attempt_id: string; cache_envelope_sha256: string };
 type StartAction = { mode: 'initial'; target: RunRecord } | { mode: 'resume'; target: ResumeTarget };
-
-const publicId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-
-// Eligibility belongs to the server. Only offer a complete start request.
-function hasResumeTarget(run: RunRecord): run is ResumeTarget {
-  return run.resume_eligible && Number.isSafeInteger(run.revision) && run.revision > 0 &&
-    typeof run.parent_attempt_id === 'string' && publicId.test(run.parent_attempt_id) &&
-    typeof run.cache_envelope_sha256 === 'string' && /^[a-f0-9]{64}$/.test(run.cache_envelope_sha256);
-}
 
 function sameResumeTarget(target: ResumeTarget, current?: RunRecord) {
   return current?.resume_eligible && target.run_id === current.run_id && target.revision === current.revision &&
@@ -217,7 +208,9 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const retryPage = evidence.isFetchNextPageError && (!status || status >= 500);
   const unavailable = Boolean(loss) || (evidence.isError && !retryPage);
   const moreAvailable = evidence.hasNextPage;
-  const pages = !evidenceEnabled || unavailable ? undefined : evidence.data?.pages;
+  // A refetch retains the previous pages in Query. Only pagination can keep them on screen.
+  const loadingTasks = evidence.isPending || evidence.isRefetching;
+  const pages = !evidenceEnabled || unavailable || loadingTasks ? undefined : evidence.data?.pages;
 
   const resolvedAttempt = defaultAttemptId || (!attemptId && !invalidLink && evidence.data?.pages[0]?.attempt_id);
   useEffect(() => {
@@ -266,7 +259,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   // Keep the link across pending revisions and pagination. Retire a disproved
   // target so the same key cannot silently reopen on a later revision.
   const discardTask = taskKey && !selected && !malformedLink && !lookingForTask &&
-    (invalidLink || unavailable || !evidence.isPending);
+    (invalidLink || unavailable || !loadingTasks);
   const completeMiss = Boolean(pages) && !moreAvailable && unfiltered;
   useEffect(() => {
     if (!selected) setOpenLog(undefined);
@@ -371,7 +364,13 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     }
   }
 
-  const runStatus: ScientificStatus = checking ? 'RUNNING' : ready ? 'READY' : runStateToStatus(run.state);
+  const loadMore = moreAvailable && (
+    <Button size="sm" disabled={evidence.fetchStatus !== 'idle'}
+      onClick={() => void evidence.fetchNextPage({ cancelRefetch: false })}>
+      {evidence.isFetchingNextPage ? 'Loading more…' : 'Load more evidence'}
+    </Button>
+  );
+
   let guidance;
   if (checking) guidance = 'Checking readiness. Computation has not started.';
   else if (run.state === 'created') guidance = 'Run saved. Check readiness before starting computation.';
@@ -385,9 +384,8 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
       <section aria-label="Run status" className="space-y-3 rounded-xl bg-surface-inset p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div role="status" className="space-y-1">
-            <div className="flex flex-wrap items-center gap-3">
-              <StatusPill status={runStatus} label={`Run ${run.state}`} />
-              <span className="text-xs text-ink-muted">Revision {run.revision}</span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <RunStatusPill run={run} checking={checking} showRevision />
             </div>
             {guidance && <p id="run-guidance" className="text-sm">{guidance}</p>}
           </div>
@@ -489,11 +487,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
           </Button>
         </div>
 
-        {evidence.isPending && !unavailable && (
+        {loadingTasks && !unavailable && (
           <div role="status" className="space-y-2 p-4">
             <div className="skeleton-bar w-64" />
             <div className="skeleton-bar h-24 w-full" />
             <p className="m-0 text-xs text-ink-muted">Loading tasks…</p>
+            {loadMore}
           </div>
         )}
 
@@ -595,12 +594,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                 <span className="metric">
                   {items.length} of {allItems.length} loaded tasks{moreAvailable ? ' · more available' : ''}
                 </span>
-                {moreAvailable && (
-                  <Button size="sm" disabled={evidence.fetchStatus !== 'idle'}
-                    onClick={() => void evidence.fetchNextPage({ cancelRefetch: false })}>
-                    {evidence.isFetchingNextPage ? 'Loading more…' : 'Load more evidence'}
-                  </Button>
-                )}
+                {loadMore}
               </div>
             </div>
 

@@ -50,7 +50,7 @@ for (const mode of ['native', 'reverse'] as const) {
       });
       await page.setViewportSize({ width: 1440, height: 1024 });
       await page.goto(site.origin + '/runs/' + run.run_id);
-      await page.getByRole('link', { name: 'Results' }).click();
+      await page.getByRole('link', { name: 'Results', exact: true }).click();
       const report = page.getByRole('region', { name: 'Workflow report' });
       const table = report.getByRole('table', { name: 'Sample summary' });
       await expect(table).toBeVisible();

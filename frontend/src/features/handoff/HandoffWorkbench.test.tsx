@@ -1353,7 +1353,7 @@ describe('Pinned result downloads', () => {
     });
     const { user, download } = await load();
     const status = within(screen.getByRole('region', { name: 'Result status' }));
-    expect(status.getByText('Run succeeded')).toBeVisible();
+    expect(status.getByText('Results published')).toBeVisible();
     expect(status.getByText('Files available for download')).toBeVisible();
     expect(status.getByText('Handoff not ready')).toBeVisible();
     const summary = screen.getByText('Quality checks · 1 measurement');
@@ -1418,7 +1418,7 @@ describe('Pinned result downloads', () => {
     const status = await screen.findByRole('region', { name: 'Result status' });
     expect(status).toHaveTextContent('Run failed');
     expect(status).toHaveTextContent('Handoff not ready');
-    expect(status).not.toHaveTextContent(/Run succeeded|Files available for download|unknown membership/);
+    expect(status).not.toHaveTextContent(/Run succeeded|Results published|Files available for download|unknown membership/);
     expect(screen.queryByRole('button', { name: 'Review quality checks' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download bundle.json' })).toBeEnabled();
   });
