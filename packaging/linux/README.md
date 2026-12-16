@@ -20,7 +20,7 @@
 
 上面的空白模板命令成功后，核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。按 `missing` 和 `pending` 核对缺项。
 
-已有本站模板时，管理员可用 `init DIR --pack PACK --config SITE` [只读核对候选版本](SITE.md#用本站已确认的设置准备独立测试站点)。未提供独立核准锁时，命令非零退出，不写文件。加上 `--approval` 指定包外独立核准锁后，才会预览有效配置。
+尚无站点时，管理员可直接用 `./helixweave init DIR --pack PACK` [只读核对候选版本](SITE.md#用本站已确认的设置准备独立测试站点)。命令非零退出，不读取站点配置，不写文件。预览有效配置时，再用 `--config` 指定已填好的本站模板，用 `--approval` 指定包外独立核准锁。
 
 `ok=true`、`written=false` 表示可以确认配置。核对后执行 `next` 中的完整命令，检查 `written=true` 和新目录的 `profile.json`。若所用配置有变，请重新预览。生成的草稿仍为 `ready=false`、`service_checked=false`。保存后另行执行 `next` 中的 `doctor` 命令，只检查卷和进程隔离。
 

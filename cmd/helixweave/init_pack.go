@@ -20,7 +20,10 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-const initPackUsage = "helixweave init DIR --pack PACK --config site.json [--approval approved.lock.json] [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]\n省略 --approval 仅供核对候选，未核准时非零退出。提供包外独立核准锁后，核对配置预览再执行携带 --write 和 --preview-sha256 的完整 next 命令。"
+const initPackUsage = `helixweave init DIR --pack PACK
+不传 --approval 和 --write 时只核对候选，不读取站点配置，非零退出。
+helixweave init DIR --pack PACK --config site.json --approval approved.lock.json [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
+提供包外独立核准锁后，核对配置预览再执行携带 --write 和 --preview-sha256 的完整 next 命令。`
 
 type siteDraft struct {
 	catalogChange
@@ -71,7 +74,7 @@ func initPack(args []string) (siteDraft, error) {
 		return nil
 	})
 	if len(args) < 2 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" ||
-		f.Parse(args[1:]) != nil || f.NArg() != 0 || *dir == "" || *config == "" ||
+		f.Parse(args[1:]) != nil || f.NArg() != 0 || *dir == "" ||
 		*manifest != "" && *revision != "" || *preview != "" && !*write {
 		r.Next = initPackUsage
 		return r, os.ErrInvalid
@@ -86,8 +89,9 @@ func initPack(args []string) (siteDraft, error) {
 		r.need(empty, "管理员请为 --"+empty+" 指定有效值。")
 		return r, os.ErrInvalid
 	}
+	inspect := *approval == "" && !*write
 	var source deployment
-	if catalogDocument(*config, &source) == nil {
+	if !inspect && (*config == "" || catalogDocument(*config, &source) == nil) {
 		r.need("config", "站点管理员请用 --config 指定可信的本站配置，核对字段和参考声明。")
 		return r, os.ErrInvalid
 	}
@@ -103,7 +107,7 @@ func initPack(args []string) (siteDraft, error) {
 		return r, err
 	}
 	defer func() { _ = src.Close() }()
-	if *approval == "" && !*write {
+	if inspect {
 		r.Candidate, err = pack.InspectInstalled(src)
 		if err != nil {
 			r.need("Pack", "管理员请从可信来源核对完整的 Pack、安装锁和表单文件。")
@@ -113,8 +117,8 @@ func initPack(args []string) (siteDraft, error) {
 			r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
 			return r, os.ErrInvalid
 		}
-		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要，再用 --approval 指定包外独立留存的核准锁。")
-		r.Hint = "候选信息仅供比对，未核准、未写入。请勿复制待装包的锁充当核准。"
+		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要，再用 --approval 指定包外独立留存的核准锁，用 --config 指定可信的本站配置。")
+		r.Hint = "候选信息仅供比对，未读取站点配置，未核准、未写入。请勿复制待装包的锁充当核准。"
 		return r, os.ErrInvalid
 	}
 	d.PackLockSHA256, err = initApproval(src, d.PackDir, *approval)

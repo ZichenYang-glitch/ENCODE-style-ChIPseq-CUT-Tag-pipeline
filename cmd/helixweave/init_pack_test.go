@@ -190,6 +190,21 @@ func TestInitPackCandidate(t *testing.T) {
 		first.Upstream != "sample-count-fixture" || first.Entrypoint != "upstream/count.py" || !runner.SHA.MatchString(first.Revision) {
 		t.Fatalf("wrong candidate: %+v", first)
 	}
+	// A new lab has no site yet. Plain init leaves Reference.members as a
+	// placeholder until the administrator supplies a reference manifest.
+	writeFixture(t, base, "blank.json", `{"Reference":{"members":"<approved-member-list>"}}`)
+	for _, cmd := range [][]string{args[:3], {"draft", "--pack", dir, "--config", "blank.json"}} {
+		r := initCLI(t, []string{"approval"}, cmd...)
+		if r.Candidate == nil || *r.Candidate != first || r.Lock != "" || strings.Contains(r.Next, "--write") {
+			t.Fatal("inspection required a configured site or suggested a write")
+		}
+		withLock := append(slices.Clone(cmd), "--approval", "approved.lock.json")
+		for _, call := range [][]string{withLock, append(withLock, "--write")} {
+			if r := initCLI(t, []string{"config"}, call...); r.Candidate != nil || r.Lock != "" {
+				t.Fatal("missing or incomplete template accepted with approval")
+			}
+		}
+	}
 	approved := append(slices.Clone(args), "--approval", "approved.lock.json")
 	preview := initCLI(t, nil, approved...)
 	if preview.Candidate != nil || preview.Version != first.Version || preview.Lock != first.Lock {
