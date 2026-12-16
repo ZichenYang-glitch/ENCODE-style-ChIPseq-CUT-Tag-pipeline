@@ -12,7 +12,7 @@
 
 [prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交和入口。运行 `--help` 可查看所需提交。若本地缺少它，请向管理员索取包含该提交和完整文件的离线 Git 仓库，再用同一命令指定新来源。只有打包的 schema、源码压缩包或其他版本都不够。目标已存在时另选目录，保留旧副本和锁供恢复。
 
-工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。生产核对副本版本为 `1.0.0-alpha.4.production.1`。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成锁和表单。标准输出保留版本、提交、入口和候选锁摘要，附生产清单摘要与计数。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow。原 `.site.1` 和演示锁仅供各自旧版使用。
+工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。生产核对副本版本为 `1.0.0-alpha.4.production.2`。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成锁和表单。标准输出保留版本、提交、入口和候选锁摘要，附生产清单摘要与计数。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow。原 `.production.1`、`.site.1` 和演示锁仅供对应版本使用。升级时用同版工具制备新副本并独立核准新锁。
 
 ### 逐名核对生产镜像
 
@@ -32,7 +32,7 @@
 
 #### 为什么不能把核对表直接用作执行许可
 
-[当前 S2f](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2f-完整进程清单与本次任务) 的 `engine.processes` 只允许有产物规则的 `output` 及零或一条无标签、无交接件的 `auxiliary`。清单没有逐任务证据，故保留编译器对已声明角色的限制。传 56 项给执行入口仍会被拒绝。不能删成 6 项启动，也不能给另 50 项统一填 `auxiliary`。
+制备工具按 [S2g](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2g-镜像清单和任务接收权限) 将固定清单与随包编译器读出的产物规则逐名匹配，写入副本的 `workflow.yaml`。在 `engine.processes` 中，6 个有产物规则的进程为 `output`，其余 50 个为 `image_only`。通用入口要求 `TaskImages` 精确覆盖这 56 项，再逐镜像检查。只填下面的 6 项、漏项、换名或添加其他名称都会失败。
 
 | 本版声明 | 任务键要求 | 必需角色及来源 |
 | --- | --- | --- |
@@ -42,7 +42,7 @@
 
 七行合成例有五个样本，对应 18 个任务键和 31 件必需文件。以上 15 个角色保留原有证据要求。原生路径、`mapping_counts.tsv` 和 `star_mapping.tsv` 的同定义公开来源仍待证明。冻结[结果词典](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)另有按阶段、读端或样本判定的产物和 QC 来源，例如原始与剪切后的 FastQC 及 featureCounts 汇总。不能凭镜像表把它们算作已交付，也不能公开原始私有日志。
 
-最小反例是将 `FASTQC` 设成辅助后提交一条 `FASTQC/s000001`。即使无交接件也会被拒绝。两个不同样本标签及两条 `FASTQC/-` 同样拒绝。要支持这类任务，须分别约定仅锁镜像的名称、实际 selector、标签对应的 owner、重复键的区分依据及各分支的必需证据，并在恢复和离线重验时保持一致。
+例如，`FASTQC` 只锁镜像。即使未运行，也须在站点和交付的镜像表中保留它，无需补任务。若实际出现 `FASTQC/-` 或 `FASTQC/s000001`，包括失败和缓存命中，均不能据此确认复用、发布或离线签收。不能改填 `auxiliary` 绕过检查。须另行核准实际进程名、触发条件、标签归属、任务重数和恢复身份。核对副本仍为 `ready=false`。
 
 在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验。源码树内可追加 `--runner` 核对同版审计、筛选和双后端检查。只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
 

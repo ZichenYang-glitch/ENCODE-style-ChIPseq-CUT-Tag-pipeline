@@ -234,7 +234,7 @@ func (d *dictionary) decode(raw []byte) bool {
 		return false
 	}
 	for name, mode := range d.Processes.value {
-		if !validProcessName(name) || mode != "output" && mode != "auxiliary" || (mode == "output") != outputs[name] {
+		if !validProcessName(name) || !slices.Contains([]string{"output", "auxiliary", "image_only"}, mode) || (mode == "output") != outputs[name] {
 			return false
 		}
 		delete(outputs, name)

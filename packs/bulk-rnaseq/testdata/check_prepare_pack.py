@@ -51,7 +51,7 @@ def check_inventory(source, inventory):
     print("PASS  pinned source manifest, 56 included, 22 excluded, 34 coordinates")
 
 
-def check_images(tool, root, dest, lock, old_lock, entries):
+def check_images(tool, root, dest, lock, old_locks, entries):
     profile, refs = root / "profile.json", root / "coordinates.json"
     for runtime in ("docker", "apptainer"):
         images = {}
@@ -79,7 +79,6 @@ def check_images(tool, root, dest, lock, old_lock, entries):
                 assert not result.stdout and "Traceback" not in result.stderr
             return result.stderr
 
-        check(tasks, success=True)
         # Both tables agree, but two different coordinates now share a path.
         first, second = list(images)[:2]
         shared = {**images, second: images[first]}
@@ -109,13 +108,14 @@ def check_images(tool, root, dest, lock, old_lock, entries):
         review.write_bytes(original.replace(b"FASTQC", b"BBMAP_BBSPLIT"))
         assert "核对表" in check(tasks)
         review.write_bytes(original)
-        check(tasks, key=old_lock)
-        check(tasks, key=digest(tool.parents[1] / "pack.lock.json"))
+        for stale in old_locks:
+            check(tasks, key=stale)
         incomplete = images.copy()
         incomplete.popitem()
         check(tasks, expected=incomplete)
+        check(tasks, success=True)
         print(f"PASS  {runtime} complete site map, missing/extra/substituted/test/duplicate, "
-              "wrong image or SHA, missing coordinate and both old locks")
+              "wrong image or SHA, missing coordinate and all three old locks")
 
 
 def check(binary, root):
@@ -133,6 +133,7 @@ def check(binary, root):
     (kit / "helixweave").symlink_to(binary)
     for name in ("dictionary.json", "workflow.yaml", "pack.lock.json", "workbench.schema.json"):
         shutil.copy(source / name, pack)
+    shutil.copytree(source / "upstream", pack / "upstream")
 
     installed, dest = root / "local repo", root / "new pack"
     shutil.copytree(source / "upstream", installed)
@@ -207,11 +208,16 @@ def check(binary, root):
     assert "upstream commit or source tree mismatch" in prepare(dest).stderr and not dest.exists()
 
     updated = re.sub(r'^version: .*$', 'version: "2.0.0"', text, flags=re.M)
+    # In this alternate synthetic release the same role names a different producer.
+    updated = updated.replace("process: STAR_ALIGN", "process: FASTQC")
     workflow.write_text(re.sub(r'^  release: .*$', '  release: "9.0.1"', updated, flags=re.M))
     assert "版本或提交不符" in prepare(dest).stderr and not dest.exists()
     pin(pinned, "9.0.1")
     other = json.loads(prepare("other", success=True).stdout)
-    assert other["version"] == "2.0.0+production.1" and other["upstream_release"] == "9.0.1"
+    assert other["version"] == "2.0.0+production.2" and other["upstream_release"] == "9.0.1"
+    variant = json.loads(subprocess.check_output([binary, "pack", "compile", root / "other", "--json"]))
+    modes = variant["result_contract"]["processes"]
+    assert modes["STAR_ALIGN"] == "image_only" and modes["FASTQC"] == "output"
 
     workflow.write_text(text)
     pin(pinned)
@@ -228,17 +234,23 @@ def check(binary, root):
     assert "不能混用" in prepare(dest).stderr and not dest.exists()
     workflow.write_text(text)
     preview = snapshot(kit)
+    # Rebuild production.1 (no explicit inventory) on the same fixture.
+    previous = f"# production inventory sha256 {digest(inventory)}\n" + manual.replace(".site.1", ".production.1")
+    (control / "workflow.yaml").write_text(previous)
+    old = json.loads(subprocess.check_output([binary, "pack", "compile", control, "--write", "--json"]))
+    assert old["result_contract"]["schema_version"] == "1.7" and "processes" not in old["result_contract"]
+    old_locks = (old_lock, digest(control / "pack.lock.json"), digest(pack / "pack.lock.json"))
     result = prepare(dest.name, success=True)
     report = json.loads(result.stdout)
     lock = digest(dest / "pack.lock.json")
-    assert lock != old_lock and report["ready"] is False and report["inventory_sha256"] == digest(inventory)
+    assert lock not in old_locks and report["ready"] is False and report["inventory_sha256"] == digest(inventory)
     assert (report["process_count"], report["image_coordinates"], report["output_process_count"]) == (56, 34, 6)
     assert digest(dest / "workflow.yaml") == json.loads((dest / "pack.lock.json").read_text())["files"]["workflow.yaml"]
     assert digest(inventory) in (dest / "workflow.yaml").read_text()
     assert digest(dest / "workbench.schema.json") == digest(control / "workbench.schema.json")
     assert "独立核准" in result.stderr and "PackLockSHA256" not in report
     assert report["PackDir"] == str(dest) and report["Entry"] == str(dest / "upstream" / entry.name)
-    assert report["version"] == "1.0.0-alpha.4.production.1"
+    assert report["version"] == "1.0.0-alpha.4.production.2"
     assert report["commit"] == pinned and report["entry_sha256"] == expected
     assert report["candidate_lock_sha256"] == lock and digest(Path(report["Entry"])) == expected
     assert (dest / "upstream/.git/HEAD").read_text().strip() == pinned
@@ -249,13 +261,17 @@ def check(binary, root):
     assert {n: r["image_coordinate"] for n, r in rows.items()} == {
         r["process"]: r["image_coordinate"] for r in doc["entries"]}
     assert rows["FASTQC"]["tag_declarations"] == ['"$meta.id"'] and not rows["FASTQC"]["output_roles"]
+    contract = json.loads(subprocess.check_output([binary, "pack", "compile", dest, "--json"]))["result_contract"]
+    assert contract["schema_version"] == "1.8" and contract["roles"] == old["result_contract"]["roles"]
+    assert contract["metrics"] == old["result_contract"]["metrics"] == table["metrics"]
     assert len([n for n, r in rows.items() if r["output_roles"]]) == 6
+    assert contract["processes"] == {n: "output" if r["output_roles"] else "image_only" for n, r in rows.items()}
     assert len(rows["TXIMETA_TXIMPORT"]["output_roles"]) == 8
     for role, witness in (("star_mapping", "star_counts"), ("multiqc_tin", "tin_summary")):
         assert rows["MULTIQC"]["output_roles"][role]["owner_evidence_role"] == witness
     assert {m["source_role"] for m in table["metrics"].values()} == {"star_mapping", "multiqc_tin"}
     saved = snapshot(dest)
-    check_images(tool, root, dest, lock, old_lock, doc["entries"])
+    check_images(tool, root, dest, lock, old_locks, doc["entries"])
     assert snapshot(dest) == saved
     independent = json.loads(prepare("second", success=True).stdout)
     assert independent["candidate_lock_sha256"] == lock
@@ -273,7 +289,7 @@ def check(binary, root):
         [binary, "pack", "import", dest, "--config", site, "--lock-sha256", lock, "--json"]))
     assert plan["ok"] and plan["action"] == "unchanged" and not plan["written"]
     assert plan["version"] == report["version"] and site.read_bytes() == original
-    for stale in (old_lock, digest(pack / "pack.lock.json")):
+    for stale in old_locks:
         result = subprocess.run([binary, "pack", "import", dest, "--config", site, "--lock-sha256", stale, "--json"],
                                 capture_output=True, text=True)
         assert result.returncode == 1 and "LOCK_INVALID" in result.stdout and site.read_bytes() == original
@@ -286,22 +302,25 @@ def check(binary, root):
         else:
             assert "recorded Nextflow receipt differs" in result.stdout, result.stdout
     print("PASS  production inputs 5/5, demo recording rejected, new lock reproducible")
-    print("Synthetic fixture commit", pinned, "candidate lock", lock)
-    # Compile only a minimal S2f counterexample on a disposable copy.
+    print("Synthetic fixture commit", pinned, "production.1 lock", old_locks[1], "production.2 lock", lock)
+    # A fresh local lock cannot promote an image-only name in the fixed declaration.
     example = root / "counterexample"
     shutil.copytree(dest, example)
     declaration = (dest / "workflow.yaml").read_text()
-    outputs = {name: "output" for name, r in rows.items() if r["output_roles"]}
     for mode in ("output", "auxiliary"):
-        processes = json.dumps({**outputs, "FASTQC": mode})
-        changed = declaration.replace("engine:\n", f"engine:\n  processes: {processes}\n")
+        changed = declaration.replace('"FASTQC": image_only', f'"FASTQC": {mode}')
+        assert changed != declaration
         (example / "workflow.yaml").write_text(changed)
-        result = subprocess.run([binary, "pack", "compile", example, "--json"], capture_output=True, text=True)
+        result = subprocess.run([binary, "pack", "compile", example, "--write", "--json"], capture_output=True, text=True)
         if mode == "output":
             assert result.returncode == 1 and "FASTQC conflicts with output rules" in result.stdout
         else:
             assert result.returncode == 0 and json.loads(result.stdout)["result_contract"]["schema_version"] == "1.8"
-    print("PASS  FASTQC without a result rule cannot be output, auxiliary compiles only as restricted S2f")
+            check = subprocess.run([tool, example, "--lock-sha256", digest(example / "pack.lock.json"),
+                                    "--check-images", root / "profile.json", root / "coordinates.json"],
+                                   capture_output=True, text=True)
+            assert check.returncode != 0 and "生产 Pack 声明或锁摘要不符" in check.stderr
+    print("PASS  6 output + 50 image_only, unchanged roles and QC, no promotion with a replacement lock")
     if "--runner" in sys.argv:
         repo = source.parents[1]
         overlay = root / "overlay.json"

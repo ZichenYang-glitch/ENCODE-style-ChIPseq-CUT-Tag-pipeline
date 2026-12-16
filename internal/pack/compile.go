@@ -166,17 +166,18 @@ func (a *AST) Rule(role string) (ArtifactRule, bool) {
 // ProcessInventory binds each admitted name to its role in the workflow.
 type ProcessInventory map[string]string
 
+// Names lists required image bindings. Task admission uses the modes themselves.
 func (p ProcessInventory) Names() map[string]bool {
 	m := map[string]bool{}
 	for name, mode := range p {
-		m[name] = mode == "output" || mode == "auxiliary"
+		m[name] = mode == "output" || mode == "auxiliary" || mode == "image_only"
 	}
 	return m
 }
 
 func (a *AST) HasProcessInventory() bool { return a.decl.Engine.Processes != nil }
 
-// Processes is the entire admission set, independent of this Run's branches.
+// Processes is the entire image inventory, independent of this Run's branches.
 // Legacy declarations authorize only the selectors they actually declare.
 func (a *AST) Processes() map[string]bool {
 	if a.HasProcessInventory() {

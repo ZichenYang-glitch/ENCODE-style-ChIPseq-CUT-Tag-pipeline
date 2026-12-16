@@ -40,15 +40,14 @@ def declaration():
     version = field("version")
     release, revision = field("  release"), field("  revision")
     entry = field("  entrypoint")
-    suffix = ".production.1" if "-" in version or "+" in version else "+production.1"
+    suffix = ".production.2" if "-" in version or "+" in version else "+production.2"
     text = re.sub(r'^version: .+$', f'version: "{version}{suffix}"', text, flags=re.MULTILINE)
     text, count = re.subn(r'^upstream:$', 'upstream:\n  git_root: upstream', text, flags=re.MULTILINE)
     if count != 1:
         sys.exit("请恢复随包的 workflow.yaml。")
     if field("    skip_bbsplit") != "true" or field("    skip_pseudo_alignment") != "true":
         sys.exit("请使用生产声明，不能混用官方 test 配置。")
-    # The compiler measures the entire declaration, including the inventory
-    # identity. S2f has no image-only mode for a process with unknown tasks.
+    # The compiler measures the entire declaration, including the inventory identity.
     text = f"# production inventory sha256 {inventory_sha}\n" + text
     return text, release, revision, entry
 
@@ -84,6 +83,20 @@ def compile_pack(dest, write):
     if compiled.returncode or not result["ok"]:
         sys.exit(f"编译失败（{result['error']}）。请核对上游完整检出与随包声明。")
     return result
+
+
+def declare_processes(text, entries):
+    # Compile the shipped rules without selecting a run or trusting the
+    # destination. Reconstruct the same declaration for --check-images.
+    roles = compile_pack(pack, False)["result_contract"]["roles"]
+    outputs = {rule["process"] for rule in roles.values()}
+    lines = ["engine:", "  processes:"]
+    for name in sorted(item["process"] for item in entries):
+        mode = "output" if name in outputs else "image_only"
+        lines.append(f"    {json.dumps(name)}: {mode}")
+    if text.count("\nengine:\n") != 1:
+        sys.exit("请恢复随包的 workflow.yaml。")
+    return text.replace("\nengine:\n", "\n" + "\n".join(lines) + "\n")
 
 
 def review(entries, dest, contract):
@@ -186,7 +199,7 @@ def main():
                "核对  ./packs/bulk-rnaseq/site/prepare-pack ../bulk-site --lock-sha256 SHA256 "
                "--check-images bulk-nextflow.json coordinates.json\n"
                "coordinates.json 按 production-images.json 中的 34 个上游坐标列出独立核准的 Image、SHA256。\n"
-               "仅核对映射，不查镜像实物。执行入口仍只接受 6 个产出进程，不能用于启用生产。")
+               "仅核对映射，不查镜像实物。50 个进程仅锁镜像，不接收任务。生产副本仍不可启用。")
     parser.add_argument("source", type=Path, help="可信的本地 Git 仓库目录，核对时为已制备的 Pack")
     parser.add_argument("destination", type=Path, nargs="?", help="安装包和原仓库之外的新目录，父目录须已存在")
     parser.add_argument("--check-images", nargs=2, type=Path, metavar=("PROFILE", "COORDINATES"),
@@ -194,6 +207,7 @@ def main():
     parser.add_argument("--lock-sha256", help="核对映射时独立留存的 Pack 锁摘要")
     args = parser.parse_args()
     entries = inventory(release, revision)
+    text = declare_processes(text, entries)
     if args.check_images:
         if args.destination or not args.lock_sha256:
             parser.error("核对时请提供已制备的 Pack 和 --lock-sha256，省略新目录。")
@@ -232,7 +246,7 @@ def main():
         raise
 
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    print("请核对 production-images.json。候选锁待独立核准。执行入口仍拒绝完整清单，不可启用生产。", file=sys.stderr)
+    print("请核对 production-images.json。候选锁待独立核准。仅锁镜像的进程不可接收任务，不可启用生产。", file=sys.stderr)
 
 
 if __name__ == "__main__":

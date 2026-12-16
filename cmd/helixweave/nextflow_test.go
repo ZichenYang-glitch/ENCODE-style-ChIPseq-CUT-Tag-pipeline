@@ -71,7 +71,7 @@ db.mkdir(parents=True,exist_ok=True)
 (db/'000003.log').write_text(name)
 (db/'LOCK').touch()
 fault=Path('fault').read_text() if Path('fault').exists() else ""
-failed=Path('interrupt').exists() or fault=="partial"
+failed=Path('interrupt').exists() or fault=="partial" or fault=="image-only-failed"
 with (meta/'history').open('a') as f:
  print('date','1s',name,'ERR' if failed else 'OK','-',session,'cmd',sep='\t',file=f)
 with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as index:
@@ -113,6 +113,9 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
   proc='UNKNOWN' if fault=='unknown' else 'PREP'
   images[proc]=images['JOIN' if fault=='aux-image' else 'COUNT']
   task(i,proc,'s000001' if fault=='aux-tag' else '-',None,None)
+ if fault.startswith('image-only'):
+  i+=1
+  task(i,'VERIFY','s000001' if fault=='image-only-tag' else '-',None,None,fault=='image-only-failed')
  if fault!="partial":
   task(i+1,'JOIN','-','counts.tsv',f'fragments\n{total}\n',failed)
 sys.exit(42 if failed else 0)
@@ -222,6 +225,7 @@ qc:`,
 		if variant == "inventory" {
 			site.TaskImages["PREP"] = site.TaskImages["COUNT"]
 			site.TaskImages["UNUSED"] = site.TaskImages["JOIN"]
+			site.TaskImages["VERIFY"] = site.TaskImages["COUNT"]
 		}
 		writeFixture(t, filepath.Dir(d.SiteProfile), filepath.Base(d.SiteProfile), site)
 		if variant == "matrix" {

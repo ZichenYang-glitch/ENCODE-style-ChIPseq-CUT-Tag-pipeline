@@ -42,10 +42,12 @@ func TestBulkProductionReview(t *testing.T) {
 		names[process] = true
 		images[process] = TaskImage{SHA256: pack.Digest([]byte(row.Coordinate))}
 	}
-	if len(names) != 56 || names["BBMAP_BBSPLIT"] || !names["FASTQC"] || !maps.Equal(a.Processes(), map[string]bool{
+	outputs := map[string]bool{
 		"CUSTOM_TX2GENE": true, "RSEQC_TIN": true, "SALMON_QUANT": true,
 		"STAR_ALIGN": true, "MULTIQC": true, "TXIMETA_TXIMPORT": true,
-	}) {
+	}
+	approved := a.Processes()
+	if len(names) != 56 || names["BBMAP_BBSPLIT"] || !names["FASTQC"] || !maps.Equal(approved, names) {
 		t.Fatal("wrong production scope")
 	}
 
@@ -65,7 +67,8 @@ func TestBulkProductionReview(t *testing.T) {
 				}
 				site.TaskImages[name] = ref
 			}
-			if err := site.CheckImages(ctx, names); backend == "docker" && !errors.Is(err, context.Canceled) || backend == "apptainer" && err != nil {
+			var admission ImageAdmission
+			if err := admission.CheckTasks(ctx, site, approved); backend == "docker" && !errors.Is(err, context.Canceled) || backend == "apptainer" && err != nil {
 				t.Fatal("image-field check not reached", err)
 			}
 			// Cancellation stops at the first inspect in an unordered map.
@@ -74,32 +77,33 @@ func TestBulkProductionReview(t *testing.T) {
 				for name, ref := range site.TaskImages {
 					row := site
 					row.TaskImages = map[string]TaskImage{name: ref}
-					if !errors.Is(row.CheckImages(ctx, map[string]bool{name: true}), context.Canceled) {
+					if !errors.Is(row.CheckImages(ctx, map[string]bool{name: approved[name]}), context.Canceled) {
 						t.Fatal("inspect boundary not reached", name)
 					}
 				}
+				t.Log("56 selectors reach the cancelled Docker inspect boundary, no client launched")
+			} else {
+				if len(admission.sifs) != 34 {
+					t.Fatal("wrong number of measured SIF stand-ins", len(admission.sifs))
+				}
+				t.Log("56 selectors verified against 34 coordinate-text SIF stand-ins")
 			}
-			// This separate call is the actual execution path. Do not pass the
-			// review list as if S2f could assign missing task ownership.
-			if !errors.Is(site.CheckImages(ctx, a.Processes()), fs.ErrInvalid) {
-				t.Fatal("unverified execution accepted")
-			}
-			for _, change := range []string{"missing", "extra", "test", "digest"} {
-				bad, allowed := site, names
+			for _, change := range []string{"outputs-only", "missing", "extra", "case", "test", "digest"} {
+				bad := site
 				bad.TaskImages = maps.Clone(site.TaskImages)
 				switch change {
+				case "outputs-only":
+					maps.DeleteFunc(bad.TaskImages, func(name string, _ TaskImage) bool { return !outputs[name] })
 				case "missing":
 					delete(bad.TaskImages, "FASTQC")
 				case "extra":
 					bad.TaskImages["UNLISTED"] = bad.TaskImages["FASTQC"]
+				case "case":
+					bad.TaskImages["fastqc"] = bad.TaskImages["FASTQC"]
+					delete(bad.TaskImages, "FASTQC")
 				case "test":
 					bad.TaskImages["BBMAP_BBSPLIT"] = bad.TaskImages["FASTQC"]
 					delete(bad.TaskImages, "FASTQC")
-					if backend == "docker" {
-						// Isolate the substitution before a valid row can reach inspect.
-						allowed = map[string]bool{"FASTQC": true}
-						bad.TaskImages = map[string]TaskImage{"BBMAP_BBSPLIT": site.TaskImages["FASTQC"]}
-					}
 				case "digest":
 					// Every row must fail before inspect, regardless of map order.
 					for name, ref := range bad.TaskImages {
@@ -107,11 +111,11 @@ func TestBulkProductionReview(t *testing.T) {
 						bad.TaskImages[name] = ref
 					}
 				}
-				if !errors.Is(bad.CheckImages(ctx, allowed), fs.ErrInvalid) {
-					t.Fatal("did not reject", change)
+				if err := bad.CheckImages(ctx, approved); !errors.Is(err, fs.ErrInvalid) {
+					t.Fatal("did not reject", change, err)
 				}
 			}
-			t.Logf("56 review names reach image fields, execution with %d selectors blocked", len(a.Processes()))
+			t.Log("rejected 6 outputs only, missing, extra, same-size rename, test substitution and wrong digest")
 		})
 	}
 
@@ -150,6 +154,34 @@ func TestBulkProductionReview(t *testing.T) {
 	traceOK(t, err)
 	p, err := bundle.Plan(a.ResultContract(), doc)
 	traceOK(t, err)
+	if len(p.Processes) != len(names) {
+		t.Fatal("incomplete dictionary")
+	}
+	plan := TracePlan{Processes: p.Processes}
+	for name := range names {
+		if outputs[name] {
+			if p.Processes[name] != "output" {
+				t.Fatal("missing output selector", name)
+			}
+			continue
+		}
+		if p.Processes[name] != "image_only" {
+			t.Fatal("unexpected task rights", name)
+		}
+		// Even a partial attempt must reject a row before binding producers.
+		for _, task := range []TaskEvidence{
+			{Process: name, Tag: "-", Status: "COMPLETED"},
+			{Process: name, Tag: "s000001", Status: "COMPLETED"},
+			{Process: name, Tag: "unknown", Status: "COMPLETED"},
+			{Process: name, Tag: "-", Status: "FAILED", Exit: 1},
+			{Process: name, Tag: "-", Status: "CACHED", Origin: "prior"},
+		} {
+			if _, err := plan.assign([]TaskEvidence{task}, false); !errors.Is(err, fs.ErrInvalid) {
+				t.Fatal("accepted image-only task", name, task.Tag, task.Status)
+			}
+		}
+	}
+	t.Log("50 image-only names each reject untagged, sample-tagged, unknown-tagged, failed and cached tasks")
 	keys := map[[2]string]bool{}
 	var paths []string
 	for _, rule := range p.Tasks {
