@@ -299,8 +299,13 @@ describe('conditional clear', () => {
     expect(change).not.toHaveBeenCalled();
   });
 
-  it.each<{ saved: JsonObject; expected: number }>([{ saved: {}, expected: 2 }, { saved: { x: 0 }, expected: 0 }])(
-    'resolves successive sibling conditions before reconciling a numeric choice with $saved', ({ saved, expected }) => {
+  it.each<{ temporary: number; saved: JsonObject; expected: number }>([
+    { temporary: 1, saved: {}, expected: 2 },
+    { temporary: 1, saved: { x: 0 }, expected: 0 },
+    { temporary: 0, saved: {}, expected: 2 },
+    { temporary: 0, saved: { x: 0 }, expected: 0 },
+  ])('resolves successive sibling conditions with a temporary default of $temporary and $saved',
+    ({ temporary, saved, expected }) => {
       const change = vi.fn();
       const extra: RJSFSchema = {
         type: 'object',
@@ -311,7 +316,7 @@ describe('conditional clear', () => {
         allOf: [{ if: { required: ['batch'] }, then: { properties: { debug: { default: 11 } } } }],
         if: { required: ['debug'] },
         then: { properties: { x: { enum: [2, 0], default: 2 } } },
-        else: { properties: { x: { enum: [1, 3], default: 1 } } },
+        else: { properties: { x: { enum: [temporary, 3], default: temporary } } },
       };
       const schema = { ...withDefault, properties: { ...withDefault.properties, extra } };
       const original = { ...cleared, extra: { enabled: true, flag: false, ...saved } };
@@ -324,6 +329,38 @@ describe('conditional clear', () => {
       }]]);
     },
   );
+
+  it.each<{ source: string; saved: { x?: string }; expected: string }>([
+    { source: 'display', saved: {}, expected: 'b' },
+    { source: 'stored', saved: { x: 'a' }, expected: 'a' },
+    { source: 'manual', saved: { x: 'aa' }, expected: 'a' },
+    { source: 'whole form', saved: {}, expected: 'a' },
+  ])('reconciles a shared root choice from $source when the control changes', async ({ source, saved, expected }) => {
+    const change = vi.fn();
+    const schema: RJSFSchema = {
+      ...choices,
+      properties: { ...withDefault.properties, x_batch: { type: 'integer' }, x: { type: 'string' } },
+      if: { properties: { x_batch: { const: 4 } } },
+      then: { properties: { x: { type: 'string', enum: ['b', 'bb', 'a'], default: 'b' } } },
+    };
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ ...cleared, x_batch: 6, ...saved });
+      return <ConfigEditor schema={schema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+    render(<Draft />);
+    expect(screen.getByLabelText('x')).toHaveValue(saved.x ?? 'a');
+    expect(change).not.toHaveBeenCalled();
+    if (source === 'manual') await userEvent.setup().selectOptions(screen.getByLabelText('x'), 'a');
+    if (source === 'whole form') fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    const draft = { ...cleared, count: source === 'whole form' ? 0 : 5 };
+    if (source === 'manual' || source === 'whole form') {
+      expect(change.mock.calls).toStrictEqual([[{ ...draft, x_batch: 6, x: 'a' }]]);
+      change.mockClear();
+    }
+    fireEvent.input(screen.getByLabelText('x_batch'), { target: { value: '4' } });
+    expect(change.mock.calls).toStrictEqual([[{ ...draft, x_batch: 4, x: expected }]]);
+    expect(screen.getByLabelText('x')).toHaveValue(expected);
+  });
 
   it('reconciles a choice even when only its control matches the search', () => {
     const change = vi.fn();

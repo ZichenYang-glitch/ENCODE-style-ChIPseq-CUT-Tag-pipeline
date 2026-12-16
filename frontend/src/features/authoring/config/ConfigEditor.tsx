@@ -13,7 +13,9 @@ import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
-import { deepEquals, enumOptionsIsSelected, mergeDefaultsWithFormData, retrieveSchema, type RJSFSchema } from '@rjsf/utils';
+import {
+  deepEquals, enumOptionsIsSelected, getChangedFields, mergeDefaultsWithFormData, retrieveSchema, type RJSFSchema,
+} from '@rjsf/utils';
 import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
@@ -73,12 +75,14 @@ function withOpenDefaults(schema: RJSFSchema, draft: JsonObject): JsonObject | n
   let value = saved;
   let filling = true;
   for (let pass = 0; pass < 64; pass++) {
+    // The previous pass selects the branch. Only actual inputs may override
+    // its defaults, even when both branches allow the same choice.
     const active = activeSchema(schema, value);
     const computed = computeDefaults(rjsfValidator, active, {
-      rootSchema: schema, rawFormData: value, shouldMergeDefaultsIntoFormData: true, requiredAsRoot: true,
+      rootSchema: schema, rawFormData: saved, shouldMergeDefaultsIntoFormData: true, requiredAsRoot: true,
     });
     // Let computed values win in nested objects while retaining extra keys.
-    const populated = mergeDefaultsWithFormData(value, computed, true);
+    const populated = mergeDefaultsWithFormData(saved, computed, true);
     if (!isJsonObject(populated)) return null;
     const next = reconcileFields(active, saved, populated);
     if (deepEquals(next, value)) return value;
@@ -94,6 +98,27 @@ function withOpenDefaults(schema: RJSFSchema, draft: JsonObject): JsonObject | n
     value = next;
   }
   return null;
+}
+
+// RJSF returns the displayed form and may also replace sibling defaults on a
+// branch switch. Apply changes under the edited field to the sparse draft.
+function applyFormEdits(
+  draft: JsonObject, displayed: JsonObject, data: JsonObject, changedId?: string, parentId = 'root',
+): JsonObject {
+  const edited = { ...draft };
+  const target = changedId === parentId ? undefined : changedId;
+  for (const key of getChangedFields(displayed, data)) {
+    const id = `${parentId}_${key}`;
+    const before = displayed[key], after = data[key], saved = draft[key];
+    // Keys may contain underscores. Only containers can match an ancestor ID.
+    const nested = isPlainObject(after) || Array.isArray(after);
+    if (target && target !== id && !(nested && target.startsWith(`${id}_`))) continue;
+    if (after === undefined) delete edited[key];
+    else if (isPlainObject(before) && isPlainObject(after)) {
+      edited[key] = applyFormEdits(isPlainObject(saved) ? saved : {}, before, after, target, id);
+    } else edited[key] = after;
+  }
+  return edited;
 }
 
 // The displayed switch itself may be a default. Detect the click in the
@@ -325,18 +350,13 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               liveValidate="onBlur"
               noHtml5Validate
               showErrorList={false}
-              onChange={(event: IChangeEvent) => {
-                let data = event.formData as JsonObject;
+              onChange={(event: IChangeEvent, id) => {
+                const data = event.formData as JsonObject;
                 if (parameters) return updateForm(data);
                 const closed = closeFromDraft(value, formData, data);
                 if (closed) return updateForm(closed);
-                // A filtered-out choice can still depend on the edited control.
-                if (visible.hidden) {
-                  const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
-                    !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));
-                  data = { ...data, ...retained };
-                }
-                const next = withOpenDefaults(schema, data);
+                const edited = applyFormEdits(value, formData, data, id);
+                const next = withOpenDefaults(schema, edited);
                 if (!next) return setUnstableEdit(true);
                 updateForm(next);
               }}

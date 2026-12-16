@@ -519,6 +519,39 @@ describe('saved conditional settings', () => {
     expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
   });
 
+  it.each([
+    { batch: undefined, choice: {}, expected: {} },
+    { batch: undefined, choice: { default: 'b' }, expected: { x: 'b' } },
+    { batch: 6, choice: {}, expected: {} },
+    { batch: 6, choice: { default: 'b' }, expected: { x: 'b' } },
+  ])('does not save a display-only shared choice with batch $batch and $choice', async ({ batch, choice, expected }) => {
+    const group = { enabled: false, limit: 3 };
+    const stored = { enabled: true, zero: 0, flag: false };
+    const extra = {
+      ...conditionalExtra,
+      if: { required: ['batch'], properties: { batch: { const: 4 } } },
+      then: { properties: { x: { type: 'string', enum: ['b', 'bb', 'a'], ...choice } } },
+      else: { properties: { x: { type: 'string', enum: ['a', 'aa'], default: 'a' } } },
+      allOf: [{
+        if: { required: ['batch', 'x'], properties: { batch: { const: 4 }, x: { const: 'a' } } },
+        then: { required: ['note'] },
+      }],
+    };
+    const switching = batch !== undefined;
+    const original = { group, extra: switching ? { ...stored, batch } : stored };
+    const user = await openSettings(original, { group: groupSchema, extra });
+    const selected = switching ? 'a' : expected.x ?? '';
+    expect(screen.getByLabelText('x')).toHaveValue(selected);
+    await user.click(screen.getByRole('button', { name: 'Split' }));
+    expect(screen.getByLabelText('x')).toHaveValue(selected);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    if (switching) fireEvent.input(screen.getByLabelText('batch'), { target: { value: '4' } });
+    else fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
+    await expectSave(2, { group, count: switching ? 5 : 0, extra: { ...stored, batch: 4, ...expected } });
+    expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
+  });
+
   it('omits an invalidated optional choice until the user picks a new one', async () => {
     const group = { enabled: false };
     const extra = {
