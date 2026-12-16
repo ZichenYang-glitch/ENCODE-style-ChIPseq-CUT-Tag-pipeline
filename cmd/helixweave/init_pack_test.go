@@ -213,6 +213,16 @@ func TestInitPackCandidate(t *testing.T) {
 	// Even a valid write digest and a matching template cannot supply approval.
 	initCLI(t, []string{"approval"}, initConfirmation(t, args, preview)...)
 	confirm := initConfirmation(t, approved, preview)
+	entry := readFixture(t, dir, first.Entrypoint)
+	writeFixture(t, dir, first.Entrypoint, "x"+entry[1:])
+	if r := initCLI(t, []string{"Pack"}, args[:3]...); r.Candidate != nil {
+		t.Fatal("presented a replaced entry")
+	}
+	requireOK(t, os.Remove(filepath.Join(dir, first.Entrypoint)))
+	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate != nil {
+		t.Fatal("presented a missing entry")
+	}
+	writeFixture(t, dir, first.Entrypoint, entry)
 	decl := readFixture(t, dir, "workflow.yaml")
 	writeFixture(t, dir, "workflow.yaml", decl+"\n")
 	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate != nil {

@@ -110,7 +110,7 @@ func initPack(args []string) (siteDraft, error) {
 	if inspect {
 		r.Candidate, err = pack.InspectInstalled(src)
 		if err != nil {
-			r.need("Pack", "管理员请从可信来源核对完整的 Pack、安装锁和表单文件。")
+			r.need("Pack", "安装内容不完整或不一致。管理员请从可信来源核对 Pack 声明、执行入口、安装锁和表单文件。")
 			return r, err
 		}
 		if r.Candidate.ReviewOnly {

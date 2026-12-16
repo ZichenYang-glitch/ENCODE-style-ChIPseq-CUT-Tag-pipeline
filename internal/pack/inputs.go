@@ -57,10 +57,28 @@ func InspectInstalled(root *safefs.Root) (*Candidate, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An input-only review copy can intentionally omit execution sources.
+	if !a.ReviewOnly() {
+		if err := a.CheckEntryDigest(root); err != nil {
+			return nil, err
+		}
+	}
 	return &Candidate{
 		ID: a.ID(), Version: a.Version(), Lock: a.LockDigest(), Upstream: a.Upstream(),
 		Revision: a.Revision(), Entrypoint: a.Entrypoint(), ReviewOnly: a.ReviewOnly(),
 	}, nil
+}
+
+// CheckEntryDigest verifies a directly pinned entry. Compile already measured
+// the complete source tree for Git-backed Packs.
+func (a *AST) CheckEntryDigest(root *safefs.Root) error {
+	if a.git.Commit == "" && (a.Driver() == "custom" || a.FileOutputs()) {
+		raw, err := Read(root, a.Entrypoint(), 32<<20)
+		if err != nil || Digest(raw) != a.EntrySHA256() {
+			return errors.New("engine entry digest mismatch")
+		}
+	}
+	return nil
 }
 
 func loadInstalled(root *safefs.Root, lock []byte) (*AST, error) {

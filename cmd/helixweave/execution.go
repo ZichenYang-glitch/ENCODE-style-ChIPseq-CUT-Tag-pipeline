@@ -256,11 +256,5 @@ func (p executionSettings) checkEntry(src *safefs.Root, ast *pack.AST, site runn
 		}
 		_ = config.Close()
 	}
-	if source.Commit == "" && (ast.Driver() == "custom" || ast.FileOutputs()) {
-		raw, e := pack.Read(src, ast.Entrypoint(), 32<<20)
-		if e != nil || pack.Digest(raw) != ast.EntrySHA256() {
-			return errors.New("engine entry digest mismatch")
-		}
-	}
-	return nil
+	return ast.CheckEntryDigest(src)
 }
