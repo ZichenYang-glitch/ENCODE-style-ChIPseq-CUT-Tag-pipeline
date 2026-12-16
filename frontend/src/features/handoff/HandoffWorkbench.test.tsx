@@ -851,13 +851,13 @@ describe('Pinned result downloads', () => {
     });
   };
 
-  const refreshResults = async () => {
+  const refreshResults = async (expectedReads = 2) => {
     let release!: (handoff: typeof pinned) => void;
     runs.getRunGenerationHandoff.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
     await reconnect();
     expect(await screen.findByText('Loading result files…')).toBeVisible();
-    expect(runs.getRunGenerationHandoff).toHaveBeenCalledTimes(2);
-    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+    expect(runs.getRunGenerationHandoff).toHaveBeenCalledTimes(expectedReads);
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(expectedReads);
     expect(screen.queryByRole('button', { name: /Download|Retry same ZIP/ })).not.toBeInTheDocument();
     await act(async () => { release(pinned); });
     await screen.findByRole('region', { name: 'Result files' });
@@ -1087,20 +1087,47 @@ describe('Pinned result downloads', () => {
       expect(screen.getByLabelText('Select matching files')).toBeChecked();
     }
     await user.click(screen.getByRole('button', { name: 'Retry same ZIP' }));
+    expect(screen.getByRole('progressbar', { name: 'ZIP progress' })).toHaveProperty('value', 5);
     expect(zip.mock.calls[1][0].manifest).toBe(zip.mock.calls[0][0].manifest);
     expect(zip.mock.calls[1][0].files.map((item) => item.artifact.artifact_id)).toEqual(['bw']);
     if (change === 'generation change') {
       runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
-      await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+      const picker = screen.getByLabelText('Generation pin · never auto-fallback');
+      await user.selectOptions(picker, 'gen-old');
       expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
+      expect(screen.queryByRole('button', { name: /Download|Retry same ZIP/ })).not.toBeInTheDocument();
+      await user.selectOptions(picker, 'gen-current');
+      await expectCleared();
     } else {
       await refreshResults();
       expect(screen.getByLabelText('Select matching files')).toBeChecked();
       expect(screen.queryByRole('progressbar', { name: 'ZIP progress' })).not.toBeInTheDocument();
-      expect(zip).toHaveBeenCalledTimes(2);
     }
     expect(zip.mock.calls[1][0].signal.aborted).toBe(true);
-    expect(screen.queryByText(/ZIP sent/)).not.toBeInTheDocument();
+    expect(zip).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/ZIP sent|ZIP saved/)).not.toBeInTheDocument();
+    if (change === 'generation change') return;
+
+    const retry = screen.getByRole('button', { name: 'Retry same ZIP' });
+    expect(retry).toHaveAccessibleDescription('Original ZIP · samples/S1/signal.bw');
+    zip.mockResolvedValue('sent');
+    await user.click(retry);
+    expect(zip).toHaveBeenCalledTimes(3);
+    expect(zip.mock.calls[2][0].manifest).toBe(zip.mock.calls[0][0].manifest);
+    expect(JSON.parse(zip.mock.calls[2][0].manifest)).toMatchObject({
+      run_id: 'run-1', generation_id: 'gen-current', files: [{ artifact_id: 'bw', sample_id: 'S1', path: 'samples/S1/signal.bw' }],
+    });
+    expect(screen.getByText(/ZIP sent to browser/)).toBeVisible();
+    await refreshResults(3);
+    expect(screen.queryByRole('button', { name: 'Retry same ZIP' })).not.toBeInTheDocument();
+    expect(zip).toHaveBeenCalledTimes(3);
+    await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
+    expect(zip.mock.calls.map(([plan]) => plan.files.map(({ artifact }) => artifact.artifact_id)))
+      .toEqual([['bw'], ['bw'], ['bw'], ['counts', 'bw']]);
+    expect(JSON.parse(zip.mock.calls[3][0].manifest).files).toMatchObject([
+      { artifact_id: 'counts', path: 'run/counts.tsv' },
+      { artifact_id: 'bw', sample_id: 'S1', path: 'samples/S1/signal.bw' },
+    ]);
   });
 
   it('names an unavailable hidden file and keeps the other selection usable without silently skipping it', async () => {

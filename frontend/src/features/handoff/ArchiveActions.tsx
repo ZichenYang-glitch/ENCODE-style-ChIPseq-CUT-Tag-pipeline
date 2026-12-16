@@ -47,7 +47,7 @@ type Job =
 export function ArchiveActions({
   runId, generationId, selected, bigWigs, paging, onUnavailable, choices, downloadable,
 }: ArchiveProps) {
-  const active = useRef<AbortController | null>(null);
+  const active = useRef<{ controller: AbortController; plan: Plan } | null>(null);
   const [waiting, setWaiting] = useState(false);
   const missing = (file: ResultEntry) => !downloadable.has(file.artifact.artifact_id);
   const blocked = (files: ResultEntry[]) => files.some(missing);
@@ -58,7 +58,13 @@ export function ArchiveActions({
   const retry = (job?.state === 'error' || job?.state === 'cancelled') && !blocked(job.plan.files) ? job : undefined;
   useLayoutEffect(() => { choices.current.retry = retry; }, [choices, retry]);
   const retryDescription = useId();
-  useLayoutEffect(() => () => active.current?.abort(), []);
+  useLayoutEffect(() => () => {
+    // A refresh unmounts us before the abort handler can render a retry.
+    const transfer = active.current;
+    if (!transfer) return;
+    choices.current.retry = { state: 'cancelled', plan: transfer.plan };
+    transfer.controller.abort();
+  }, [choices]);
 
   // The selection can change while packing. Revoke only a plan that actually
   // contains the missing member, including one awaiting a save destination.
@@ -66,7 +72,7 @@ export function ArchiveActions({
   useLayoutEffect(() => {
     const file = pending?.files.find(missing);
     if (!pending || !file) return;
-    active.current?.abort();
+    active.current?.controller.abort();
     setJob({ state: 'error', plan: pending, message: unavailableMessage(file) });
   }, [pending, downloadable]);
 
@@ -83,7 +89,7 @@ export function ArchiveActions({
     if (active.current || !plan.files.length || blocked(plan.files)) return;
     const controller = new AbortController();
     const { signal } = controller;
-    active.current = controller;
+    active.current = { controller, plan };
     setJob({ state: 'packing', plan, filesDone: 0, bytesDone: 0 });
     try {
       const state = await downloadResultZip({
@@ -169,7 +175,7 @@ export function ArchiveActions({
               <Button size="sm" onClick={() => void pack(job.plan)}>Choose save location</Button>
             )}
             {job.state === 'packing' && !finalizing && (
-              <Button size="sm" onClick={() => active.current?.abort()}>Cancel ZIP</Button>
+              <Button size="sm" onClick={() => active.current?.controller.abort()}>Cancel ZIP</Button>
             )}
             {retry && (
               <div className="flex min-w-0 flex-wrap items-center gap-2">
