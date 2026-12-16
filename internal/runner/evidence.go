@@ -118,8 +118,8 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 	call.Receipt = pack.Digest(receipt)
 	var trace map[string]TraceOutput
 	if i.Engine == "nextflow" {
-		report, err := d.report(i.Run, i.Attempt, false)
-		if err != nil || report.Intent != i || report.Receipt != call.Receipt || report.Source != a.GitSource() {
+		report, err := d.retainedReport(i)
+		if err != nil || report.Receipt != call.Receipt || report.Source != a.GitSource() {
 			return call, ErrUnknown
 		}
 		trace = report.Sources()

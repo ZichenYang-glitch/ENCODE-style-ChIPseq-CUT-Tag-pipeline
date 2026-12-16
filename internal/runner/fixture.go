@@ -62,7 +62,7 @@ func (f FixtureRecording) Replay(root *safefs.Root, inputs string, processes map
 	if c.Inputs != inputs || !SHA.MatchString(inputs) {
 		return nil, errors.New("recorded Nextflow inputs differ")
 	}
-	rows, err := c.rows(root, base, processes)
+	rows, err := c.rows(root, base, processes, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (c capture) matchesSource(want pack.GitSource) bool {
 		got.Commit == want.Commit && got.Entry == want.EntrySHA256
 }
 
-func (c capture) rows(root *safefs.Root, base string, processes map[string]bool) ([]TaskEvidence, error) {
+func (c capture) rows(root *safefs.Root, base string, processes map[string]bool, plan TracePlan) ([]TaskEvidence, error) {
 	images := map[string]TaskImage{}
 	for process, ref := range c.Images {
 		if !processes[process] || !imageID.MatchString(ref) {
@@ -103,13 +103,21 @@ func (c capture) rows(root *safefs.Root, base string, processes map[string]bool)
 	}
 	// The capture replaces the private work prefix with the attempt
 	// and session identity. Never resolve a path from the trace on this host.
-	rows, err := parseTrace(c.Attempt+"/"+c.Session, images, trace, c.Trace, true)
+	rows, err := parseTrace(c.Attempt+"/"+c.Session, images, trace, c.Trace, true, plan.InternalImages...)
 	if err != nil || len(rows) != len(c.Tasks) {
 		return nil, errors.New("invalid Nextflow trace")
 	}
 	index, err := pack.Read(root, base+"index.bin", maxTaskRows*17)
 	if err != nil || pack.Digest(index) != c.Index || checkIndex(index, rows) != nil {
 		return nil, errors.New("invalid Nextflow task index")
+	}
+	// Compare the independent witness before assign redacts internal tags.
+	for _, row := range rows {
+		t := c.Tasks[row.Hash]
+		if row.Status != "COMPLETED" || row.Attempt != 1 || t.ID != row.ID || t.Process != row.Process || t.Tag != row.Tag ||
+			t.Exit == nil || *t.Exit != row.Exit || t.Image != row.imageRef || t.Files == nil {
+			return nil, errors.New("recorded Nextflow task witness differs")
+		}
 	}
 	return rows, nil
 }
@@ -126,12 +134,7 @@ func (c capture) outputs(root *safefs.Root, base string, rows []TaskEvidence, ma
 	files := map[string][]byte{}
 	budget := int64(16 << 20)
 	for i, row := range rows {
-		t := c.Tasks[row.Hash]
-		if row.Status != "COMPLETED" || row.Attempt != 1 || t.ID != row.ID || t.Process != row.Process || t.Tag != row.Tag ||
-			t.Exit == nil || *t.Exit != row.Exit || t.Image != c.Images[row.Process] || t.Files == nil {
-			return nil, errors.New("recorded Nextflow task witness differs")
-		}
-		for name, want := range t.Files {
+		for name, want := range c.Tasks[row.Hash].Files {
 			dest := taskDestination(matched[i], name)
 			key, member := "results/"+dest, row.Hash+"/"+name
 			if !remaining[member] || dest == "" || files[key] != nil {

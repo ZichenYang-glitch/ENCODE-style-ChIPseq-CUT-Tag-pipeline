@@ -196,7 +196,7 @@ func (d *Local) checkImages(approved pack.ProcessInventory) error {
 	return d.Site.CheckImages(ctx, processes)
 }
 
-func (s Site) nextflowConfig() []byte {
+func (s Site) nextflowConfig(outputs map[string]bool) []byte {
 	var cfg strings.Builder
 	if s.IncludeNextflowConfig && s.NextflowProfile == "" {
 		cfg.WriteString("includeConfig \"${projectDir}/nextflow.config\"\n")
@@ -220,13 +220,21 @@ docker.runOptions="--network=none --pull=never --cap-drop=ALL --security-opt=no-
 	}
 	// Nextflow emits links only for declared task outputs, including hits.
 	// The per-Attempt destination is diagnostic and stays out of cache keys.
-	cfg.WriteString(`process {
-  withName: '.*' {
-    publishDir = [path: { System.getenv('HW_OUTPUTS') + '/' + task.process + '/' + (task.tag ?: '-').toString().getBytes('UTF-8').encodeHex() }, mode: 'symlink', overwrite: false, failOnError: true]
-  }
-`)
+	// Internal tasks can share a tag or have arbitrary private labels.
+	// Never construct a publication path from those labels.
+	const publish = `    publishDir = [path: { System.getenv('HW_OUTPUTS') + '/' + task.process + '/' + (task.tag ?: '-').toString().getBytes('UTF-8').encodeHex() }, mode: 'symlink', overwrite: false, failOnError: true]
+`
+	cfg.WriteString("process {\n")
+	if outputs == nil {
+		cfg.WriteString("  withName: '.*' {\n" + publish + "  }\n")
+	}
 	for _, name := range slices.Sorted(maps.Keys(s.TaskImages)) {
-		fmt.Fprintf(&cfg, "  withName: '%s' { container = '%s' }\n", name, s.TaskImages[name].Image)
+		fmt.Fprintf(&cfg, "  withName: '%s' { container = '%s'", name, s.TaskImages[name].Image)
+		if outputs[name] {
+			cfg.WriteString("\n" + publish + "  }\n")
+		} else {
+			cfg.WriteString(" }\n")
+		}
 	}
 	cfg.WriteString("}\n")
 	return []byte(cfg.String())

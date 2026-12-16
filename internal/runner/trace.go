@@ -56,6 +56,7 @@ func (r TraceRule) accepts(count int) bool {
 
 type TracePlan struct {
 	Processes             pack.ProcessInventory        `json:",omitempty"`
+	InternalImages        []string                     `json:",omitempty"`
 	AuxiliaryTags         map[string]string            `json:",omitempty"`
 	AuxiliaryOwners       map[string]map[string]string `json:",omitempty"`
 	Source                pack.GitSource               `json:",omitzero"`
@@ -70,7 +71,8 @@ type Member struct {
 }
 
 type TaskEvidence struct {
-	workdir                                               string // verified absolute path used only while processing the raw trace
+	workdir, imageRef                                     string // private observations rebuilt from the drained trace
+	internal                                              bool   // derived only from the frozen plan
 	ID, Hash, Process, Status, Tag, Image, Origin, Sample string
 	Attempt, Exit                                         int
 	Files                                                 map[string]Member
@@ -87,7 +89,12 @@ type TraceReport struct {
 	Reused                                  []TaskEvidence
 }
 
-func (t TaskEvidence) key() [2]string { return [2]string{t.Process, t.Tag} }
+func (t TaskEvidence) key() [2]string {
+	if t.internal {
+		return [2]string{t.Process, t.Hash}
+	}
+	return [2]string{t.Process, t.Tag}
+}
 func (t TaskEvidence) dir(run string) string {
 	return "runs/" + run + "/cache/work/" + t.Hash[:2] + "/" + t.Hash[2:]
 }
@@ -134,16 +141,41 @@ func checkIndex(index []byte, tasks []TaskEvidence) error {
 	return nil
 }
 
-func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, error) {
+func (d *Local) taskRows(i LaunchIntent, r Reconciliation, plan TracePlan) ([]TaskEvidence, error) {
 	trace, index, e := d.traceBytes(i, r.Session)
 	if e != nil || r.Exit == nil || i.Parent != "" && i.Session != r.Session || pack.Digest(index) != r.IndexSHA {
 		return nil, fs.ErrInvalid
 	}
-	tasks, e := d.parseRows(i, trace, r.TraceSHA, *r.Exit == 0)
+	tasks, e := d.parseRows(i, trace, r, plan)
 	if e != nil {
 		return nil, e
 	}
 	if e = checkIndex(index, tasks); e != nil {
+		return nil, e
+	}
+	for _, t := range tasks {
+		exit, e := pack.Read(d.Work, t.dir(i.Run)+"/.exitcode", 32)
+		if e != nil || strings.TrimSpace(string(exit)) != strconv.Itoa(t.Exit) {
+			return nil, fs.ErrInvalid
+		}
+	}
+	return tasks, nil
+}
+
+// The trace and Run directory survive cache retirement. Reconstruct the
+// row identities from the drained trace without opening any task files.
+func (d *Local) parseRows(i LaunchIntent, trace []byte, r Reconciliation, plan TracePlan) ([]TaskEvidence, error) {
+	dir, e := d.Work.Directory("runs/" + i.Run)
+	if e != nil {
+		return nil, e
+	}
+	work, e := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", dir.Fd()))
+	_ = dir.Close()
+	if e != nil {
+		return nil, e
+	}
+	tasks, e := parseTrace(work, d.Site.TaskImages, trace, r.TraceSHA, *r.Exit == 0, plan.InternalImages...)
+	if e != nil {
 		return nil, e
 	}
 	actual := map[string]containerFact{}
@@ -156,14 +188,10 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 	for _, t := range tasks {
 		if t.Status != "CACHED" && d.Site.Runtime == "docker" {
 			f, ok := actual[t.workdir]
-			if !ok || f.Image != d.Site.TaskImages[t.Process].Image || f.Exit != t.Exit || f.ImageID != f.ExpectedID || !SHA.MatchString(strings.TrimPrefix(f.ImageID, "sha256:")) {
+			if !ok || f.Image != t.imageRef || f.Exit != t.Exit || f.ImageID != f.ExpectedID || !SHA.MatchString(strings.TrimPrefix(f.ImageID, "sha256:")) {
 				return nil, fs.ErrInvalid
 			}
 			delete(actual, t.workdir)
-		}
-		exit, e := pack.Read(d.Work, t.dir(i.Run)+"/.exitcode", 32)
-		if e != nil || strings.TrimSpace(string(exit)) != strconv.Itoa(t.Exit) {
-			return nil, fs.ErrInvalid
 		}
 	}
 	if len(actual) != 0 {
@@ -172,28 +200,23 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation) ([]TaskEvidence, erro
 	return tasks, nil
 }
 
-// The trace and Run directory survive cache retirement. Reconstruct the
-// row identities from the drained trace without opening any task files.
-func (d *Local) parseRows(i LaunchIntent, trace []byte, digest string, success bool) ([]TaskEvidence, error) {
-	dir, e := d.Work.Directory("runs/" + i.Run)
-	if e != nil {
-		return nil, e
-	}
-	work, e := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", dir.Fd()))
-	_ = dir.Close()
-	if e != nil {
-		return nil, e
-	}
-	return parseTrace(work, d.Site.TaskImages, trace, digest, success)
-}
-
-func parseTrace(work string, images map[string]TaskImage, trace []byte, digest string, success bool) ([]TaskEvidence, error) {
+func parseTrace(work string, images map[string]TaskImage, trace []byte, digest string, success bool, internalImages ...string) ([]TaskEvidence, error) {
 	if pack.Digest(trace) != digest || !bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
 		return nil, fs.ErrInvalid
 	}
 	header, body, _ := bytes.Cut(trace, []byte("\n"))
 	if string(header) != strings.ReplaceAll(traceFields, ",", "\t") {
 		return nil, fs.ErrInvalid
+	}
+	// A named binding always wins. Only previously unnamed processes may
+	// resolve through the selected set of exact, admitted image references.
+	internal := map[string]TaskImage{}
+	for _, key := range internalImages {
+		ref, ok := images[key]
+		if !ok {
+			return nil, fs.ErrInvalid
+		}
+		internal[ref.Image] = ref
 	}
 	ids := map[string]bool{}
 	var tasks []TaskEvidence
@@ -204,11 +227,17 @@ func parseTrace(work string, images map[string]TaskImage, trace []byte, digest s
 		}
 		t := TaskEvidence{ID: fields[0], Process: fields[3], Tag: fields[4], Status: fields[6], Files: map[string]Member{}}
 		ref, ok := images[t.Process]
+		if !ok && len(internal) > 0 {
+			if len(t.Process) > 192 || !selector.MatchString(t.Process) || strings.HasPrefix(strings.ToLower(t.Process), "file:") {
+				return nil, fs.ErrInvalid
+			}
+			ref, ok = internal[fields[20]]
+		}
 		// The raw digest covers name (field 5), even when the label is empty.
 		if !ok || ref.Image != fields[20] || !positive.MatchString(t.ID) || ids[t.ID] || !positive.MatchString(fields[2]) || !positive.MatchString(fields[21]) {
 			return nil, fs.ErrInvalid
 		}
-		t.Image, ids[t.ID] = ref.SHA256, true
+		t.Image, t.imageRef, ids[t.ID] = ref.SHA256, ref.Image, true
 		t.Attempt, _ = strconv.Atoi(fields[21])
 		var e error
 		t.Exit, e = strconv.Atoi(fields[7])
@@ -368,7 +397,7 @@ func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) (string, error) {
 	if plan.Source != r.Source || d.checkPrograms(plan) != nil || d.Site.Runtime == "apptainer" && d.checkImages(plan.Processes) != nil {
 		return "", fs.ErrInvalid
 	}
-	rows, e := d.taskRows(i, r)
+	rows, e := d.taskRows(i, r, plan)
 	if e != nil {
 		return "", e
 	}
@@ -426,9 +455,10 @@ func (v TraceReport) sealedBytes() ([]byte, error) {
 // A failed Attempt may have reached only part of the plan. Its observed
 // rows must still match the frozen rules exactly, including sample owners.
 func (plan TracePlan) assign(rows []TaskEvidence, complete bool) ([][]TraceRule, error) {
+	allowInternal := len(plan.InternalImages) > 0
 	expected := map[[2]string][]TraceRule{}
 	for _, rule := range plan.Rules {
-		if plan.Processes != nil && plan.Processes[rule.Process] != "output" {
+		if (plan.Processes != nil || allowInternal) && plan.Processes[rule.Process] != "output" {
 			return nil, fs.ErrInvalid
 		}
 		key := [2]string{rule.Process, rule.Tag}
@@ -438,12 +468,18 @@ func (plan TracePlan) assign(rows []TaskEvidence, complete bool) ([][]TraceRule,
 	matched := make([][]TraceRule, len(rows))
 	for n := range rows {
 		t := &rows[n]
+		mode := plan.Processes[t.Process]
+		if allowInternal && (mode == "" || mode == "internal") {
+			// Keep dynamic tags in the private raw trace only. An inactive
+			// output or a second task for the same output cannot enter here.
+			t.internal, t.Tag = true, "-"
+			continue
+		}
 		rules := expected[t.key()]
 		if len(rules) == 0 {
 			owner, tagged := plan.AuxiliaryOwners[plan.AuxiliaryTags[t.Process]][t.Tag]
-			mode := plan.Processes[t.Process]
 			allowed := mode == "tagged_auxiliary" && tagged || mode == "auxiliary" && t.Tag == "-"
-			if !allowed || seenAux[t.key()] {
+			if allowInternal || !allowed || seenAux[t.key()] {
 				return nil, fs.ErrInvalid
 			}
 			t.Sample = owner
@@ -487,6 +523,9 @@ func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence
 			// A child can refer to this claim only if bindProducers
 			// reconstructs the same value at this hop as well.
 			t.Origin = saved[n].Origin
+		}
+		if len(rules) == 0 {
+			continue
 		}
 		base := t.dir(i.Run)
 		prefix := fmt.Sprintf("runs/%s/attempts/%s/outputs/%s/%x", i.Run, i.Attempt, t.Process, t.Tag)
@@ -548,12 +587,16 @@ func (v *TraceReport) bindProducers(parent TraceReport) error {
 			continue
 		}
 		t.Origin = v.Intent.Attempt
+		if t.internal && t.Status == "COMPLETED" {
+			continue // recomputed here, even if the parent had the same hash
+		}
 		old, hit := prior[t.key()]
 		if hit && t.Status != "CACHED" || !hit && t.Status != "COMPLETED" {
 			return fs.ErrInvalid
 		}
 		if hit {
-			if old.Sample != t.Sample || old.Hash != t.Hash || old.Attempt != t.Attempt || old.Image != t.Image || !maps.Equal(old.Files, t.Files) {
+			if old.Sample != t.Sample || old.Hash != t.Hash || old.Attempt != t.Attempt || old.Image != t.Image ||
+				t.internal && old.imageRef != t.imageRef || !maps.Equal(old.Files, t.Files) {
 				return fs.ErrInvalid
 			}
 			t.Origin = old.Origin
@@ -561,8 +604,10 @@ func (v *TraceReport) bindProducers(parent TraceReport) error {
 			delete(prior, t.key())
 		}
 	}
-	if len(prior) > 0 {
-		return fs.ErrInvalid
+	for _, t := range prior {
+		if !t.internal {
+			return fs.ErrInvalid
+		}
 	}
 	return nil
 }
@@ -593,11 +638,14 @@ func (d *Local) readReport(run, attempt string, plan *TracePlan, sessions map[st
 		return v, ErrUnknown
 	}
 	v.exit = *r.Exit
-	if plan != nil {
-		if v.Source != plan.Source {
-			return v, ErrUnknown
-		}
-		rows, err := d.taskRows(v.Intent, r)
+	if plan == nil {
+		return v, nil // legacy history only replays the requested trace
+	}
+	if v.Source != plan.Source {
+		return v, ErrUnknown
+	}
+	if sessions != nil {
+		rows, err := d.taskRows(v.Intent, r, *plan)
 		if err != nil || sessions[runName(v.Intent)] != v.Session || len(rows) != len(v.Tasks) {
 			return v, ErrUnknown
 		}
@@ -606,26 +654,35 @@ func (d *Local) readReport(run, attempt string, plan *TracePlan, sessions map[st
 		if d.bindOutputs(&v, *plan, saved) != nil {
 			return v, ErrUnknown
 		}
+	} else if d.replayRetained(&v, r, *plan) != nil {
+		return v, ErrUnknown
 	}
 	return v, nil
 }
 
-// Validate the full chain iteratively. Attempt numbers strictly decrease.
-// Public history still works after work GC. Admission and publication also
-// require the original traces, indexes, container observations and links.
-func (d *Local) report(run, attempt string, live bool) (TraceReport, error) {
-	var plan *TracePlan
-	var sessions map[string]string
-	if live {
-		p, e := d.taskPlan(run, "")
-		if e != nil || p.Source != (pack.GitSource{}) && d.checkPrograms(p) != nil {
-			return TraceReport{}, ErrUnknown
-		}
-		plan, sessions = &p, d.sessions(run)
+// Live admission and publication also require the engine's history,
+// indexes, work directories and output links.
+func (d *Local) liveReport(run, attempt string) (TraceReport, error) {
+	plan, err := d.taskPlan(run, "")
+	if err != nil || plan.Source != (pack.GitSource{}) && d.checkPrograms(plan) != nil {
+		return TraceReport{}, ErrUnknown
 	}
+	sessions := d.sessions(run)
+	if sessions == nil {
+		return TraceReport{}, ErrUnknown
+	}
+	return d.report(run, attempt, &plan, sessions)
+}
+
+// Validate the full chain iteratively. Attempt numbers strictly decrease.
+func (d *Local) report(run, attempt string, plan *TracePlan, sessions map[string]string) (TraceReport, error) {
 	head, e := d.readReport(run, attempt, plan, sessions)
 	if e != nil {
 		return TraceReport{}, e
+	}
+	// Only S2i needs the retained raw references and roles at every hop.
+	if sessions == nil && len(plan.InternalImages) == 0 {
+		plan = nil
 	}
 	for v := head; ; {
 		i := v.Intent
@@ -705,7 +762,7 @@ func (d *Local) resumeParent(i LaunchIntent, rehash bool) (TraceReport, error) {
 }
 
 func (d *Local) parent(i LaunchIntent) (TraceReport, error) {
-	v, e := d.report(i.Run, i.Parent, true)
+	v, e := d.liveReport(i.Run, i.Parent)
 	if e != nil || v.exit == 0 || !SHA.MatchString(v.Database) || v.Intent.Number+1 != i.Number || v.Intent.Envelope != i.Envelope || v.Session != i.Session {
 		return v, fs.ErrInvalid
 	}
@@ -778,43 +835,58 @@ func (t TaskEvidence) matchesFiles(rules []TraceRule, seen map[string]bool) bool
 	return true
 }
 
-func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
-	v, err := d.report(i.Run, i.Attempt, false)
-	if err != nil || v.Intent != i || i.Engine != "nextflow" {
-		return nil, ErrUnknown
-	}
-	// Verify all task evidence before the caller filters or paginates.
-	plan, err := d.historicalPlan(i)
-	if err != nil || plan.Source != v.Source {
-		return nil, ErrUnknown
-	}
-	trace, err := d.attemptTrace(i)
+// Rebuild task identities and roles from retained evidence. The chain
+// check compares the reconstructed report to its seal after binding origins.
+func (d *Local) replayRetained(v *TraceReport, r Reconciliation, plan TracePlan) error {
+	trace, err := d.attemptTrace(v.Intent)
 	if err != nil {
-		return nil, ErrUnknown
+		return err
 	}
-	rows, err := d.parseRows(i, trace, v.SHA, v.exit == 0)
+	rows, err := d.parseRows(v.Intent, trace, r, plan)
 	if err != nil || len(rows) != len(v.Tasks) {
-		return nil, ErrUnknown
+		return ErrUnknown
 	}
 	matched, err := plan.assign(rows, v.exit == 0)
 	if err != nil {
-		return nil, ErrUnknown
+		return err
 	}
 	seen := map[string]bool{}
-	for n, t := range rows {
+	for n := range rows {
 		got := v.Tasks[n]
-		if !got.matchesFiles(matched[n], seen) || t.ID != got.ID || t.key() != got.key() || t.Sample != got.Sample || t.Image != got.Image ||
-			t.Hash != got.Hash || t.Status != got.Status || t.Attempt != got.Attempt || t.Exit != got.Exit {
-			return nil, ErrUnknown
+		if !got.matchesFiles(matched[n], seen) {
+			return ErrUnknown
 		}
+		rows[n].Files, rows[n].Origin = got.Files, got.Origin
 	}
-	return v.Tasks, nil
+	v.Tasks = rows
+	return nil
+}
+
+func (d *Local) retainedReport(i LaunchIntent) (TraceReport, error) {
+	if !d.admissible(i) || i.Engine != "nextflow" {
+		return TraceReport{}, ErrUnknown
+	}
+	plan, err := d.historicalPlan(i)
+	if err != nil {
+		return TraceReport{}, ErrUnknown
+	}
+	v, err := d.report(i.Run, i.Attempt, &plan, nil)
+	if err != nil || v.Intent != i {
+		return TraceReport{}, ErrUnknown
+	}
+	return v, nil
+}
+
+func (d *Local) Tasks(i LaunchIntent) ([]TaskEvidence, error) {
+	// Verify all task evidence before the caller filters or paginates.
+	v, err := d.retainedReport(i)
+	return v.Tasks, err
 }
 
 // Re-read this Attempt's raw evidence, never a previous publish directory.
 // Reuse checkpoint digests here. snapshot compares every byte during copying.
 func (d *Local) Trace(i LaunchIntent) (TraceReport, error) {
-	v, e := d.report(i.Run, i.Attempt, true)
+	v, e := d.liveReport(i.Run, i.Attempt)
 	if e != nil || v.Intent != i || v.exit != 0 || i.Engine != "nextflow" || d.checkPlan(i, false) != nil {
 		return v, ErrUnknown
 	}

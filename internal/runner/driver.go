@@ -97,7 +97,8 @@ type Local struct {
 	Source           pack.GitSource
 	DB, Work         *safefs.Root
 	Site             Site
-	FileOutputs      bool // custom or Snakemake with an attempt-private working directory
+	OutputProcesses  map[string]bool // S2i publication selectors. Nil keeps the legacy Nextflow config.
+	FileOutputs      bool            // custom or Snakemake with an attempt-private working directory
 	PlanFiles        pack.PlanFiles
 	CheckMaterialize func(context.Context, LaunchIntent) error
 	Permit           func(context.Context, LaunchIntent) error

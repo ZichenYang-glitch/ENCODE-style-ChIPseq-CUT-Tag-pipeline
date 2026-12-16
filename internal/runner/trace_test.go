@@ -116,6 +116,11 @@ func traceSetup(t *testing.T) (*Local, LaunchIntent, string) {
 	t.Helper()
 	d, i, root := setup(t, "nextflow", "apptainer")
 	inputs := traceInputs(t, d)
+	return d, sealTraceSetup(t, d, i, inputs), root
+}
+
+func sealTraceSetup(t *testing.T, d *Local, i LaunchIntent, inputs map[string][]byte) LaunchIntent {
+	t.Helper()
 	trace, err := pack.Read(d.DB, "locks/run/trace-plan.json", 16<<20)
 	traceOK(t, err)
 	// Build the original digest-only envelope independently. The reference
@@ -131,7 +136,7 @@ func traceSetup(t *testing.T) (*Local, LaunchIntent, string) {
 	traceOK(t, err)
 	traceOK(t, d.Materialize(i, inputs))
 	traceOK(t, d.stagePlan(i))
-	return d, i, root
+	return i
 }
 
 func TestTraceIdentifiesThisAttemptsTaskBytes(t *testing.T) {
@@ -406,7 +411,7 @@ func TestTraceDockerInventory(t *testing.T) {
 	config := "sha256:" + strings.Repeat("2", 64)
 	f := containerFact{Workdir: filepath.Join(root, "runs/run/cache/work/aa", strings.Repeat("3", 30)), Image: ref.Image, ID: strings.Repeat("3", 64), ImageID: config, ExpectedID: config}
 	r.Containers = []containerFact{f}
-	_, e := d.taskRows(i, r)
+	_, e := d.taskRows(i, r, TracePlan{})
 	traceOK(t, e)
 	for _, mode := range []string{"missing", "extra", "workdir", "digest", "config", "exit"} {
 		t.Run(mode, func(t *testing.T) {
@@ -428,7 +433,7 @@ func TestTraceDockerInventory(t *testing.T) {
 			if mode == "extra" {
 				r.Containers = append(r.Containers, f)
 			}
-			if _, e := d.taskRows(i, r); e == nil {
+			if _, e := d.taskRows(i, r, TracePlan{}); e == nil {
 				t.Fatal("accepted wrong container inventory")
 			}
 		})

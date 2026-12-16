@@ -87,7 +87,7 @@ func (d *Local) CheckNextflowConfig(ctx context.Context) error {
 		}
 	}
 	config := filepath.Join(dir, "config/nextflow.config")
-	if err := os.WriteFile(config, s.nextflowConfig(), 0600); err != nil {
+	if err := os.WriteFile(config, s.nextflowConfig(d.OutputProcesses), 0600); err != nil {
 		return err
 	}
 	argv := append([]string{"/usr/bin/env", "-i", "-C", dir + "/launch"}, engineEnv(dir)...)
@@ -204,7 +204,7 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 		if len(inputs) != 2 || inputs[filepath.Base(layout.Parameters)] == nil || inputs[filepath.Base(layout.SampleSheet)] == nil {
 			return fs.ErrInvalid
 		}
-		files["nextflow.config"] = d.Site.nextflowConfig()
+		files["nextflow.config"] = d.Site.nextflowConfig(d.OutputProcesses)
 	}
 	files["envelope"] = []byte(i.Envelope)
 	for key, b := range files {

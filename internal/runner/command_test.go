@@ -40,14 +40,14 @@ func setup(t *testing.T, engine, rt string) (*Local, LaunchIntent, string) {
 func TestNextflowConfigOptIn(t *testing.T) {
 	d, i, _ := setup(t, "nextflow", "apptainer")
 	traceInputs(t, d)
-	legacy := d.Site.nextflowConfig()
+	legacy := d.Site.nextflowConfig(nil)
 	raw, err := json.Marshal(d.Site)
 	traceOK(t, err)
 	if bytes.Contains(raw, []byte("IncludeNextflowConfig")) || bytes.Contains(raw, []byte("NextflowProfile")) || bytes.Contains(legacy, []byte("includeConfig")) {
 		t.Fatal("changed legacy site identity or config")
 	}
 	d.Site.IncludeNextflowConfig = true
-	rest, ok := bytes.CutPrefix(d.Site.nextflowConfig(), []byte("includeConfig \"${projectDir}/nextflow.config\"\n"))
+	rest, ok := bytes.CutPrefix(d.Site.nextflowConfig(nil), []byte("includeConfig \"${projectDir}/nextflow.config\"\n"))
 	if !ok || !bytes.Equal(rest, legacy) {
 		t.Fatal("project config must precede the same site rules")
 	}
@@ -473,7 +473,7 @@ profiles {
 		for _, backend := range []string{"docker", "apptainer"} {
 			s := Site{Entry: entry, Program: program, Runtime: backend, IncludeNextflowConfig: true, NextflowProfile: profile, TaskImages: map[string]TaskImage{"COUNT": {Image: "pinned"}}}
 			file := filepath.Join(launch, "site.config")
-			traceOK(t, os.WriteFile(file, s.nextflowConfig(), 0600))
+			traceOK(t, os.WriteFile(file, s.nextflowConfig(nil), 0600))
 			out := resolve(s.nextflowArgs(file, "config", entry, "-o", "flat")...)
 			check(out, marker, "process.executor = 'local'", "process.cache = 'standard'", "trace.raw = true", "process.'withName:COUNT'.container = 'pinned'", "process.'withName:.*'.publishDir", backend+".enabled = true")
 			if backend == "docker" {
