@@ -99,6 +99,8 @@
 
 - 新 ID 加入 `ReadOnlyPacks`。同 ID 同获准锁复用原登记，不生成重复配置。先匹配已登记的精确锁，仅恢复版本不受活动版本排列顺序影响。同 ID 同版本异锁拒绝。只读升级必须用不同版本的独立目录。活动 ID 不能被只读条目覆盖，旧的仅恢复版本保持原位。
 - `pack add-execution <entry.json> --config <site> --version <approved-version> --lock-sha256 <approved> [--out <new-site>] [--json]` 只接受一个独立的活动执行条目。须按管理员另行核准的版本与锁比对条目和本机 Pack。核对该条目的引擎入口、计划布局与明确选择的本站参考。通过时预览 `add_execution`、`restart` 和新增项的 `reference_revisions`。如需固定原默认项的参考，另列 `default_reference_revisions`。已登记的相同活动条目返回 `unchanged`。拒绝混入站点字段、覆盖活动项、提升只读或仅恢复登记。冲突和缺核准均不生成文件，不打开控制库、不建号、不创建 Run。实际环境、镜像与执行资格仍由启动和预检核验。
+- **执行项换版（IRENE-315）。** `pack switch-execution <entry.json> --workflow <id> --config <site> --version <approved-version> --lock-sha256 <approved> [--out <new-site>] [--json]` 沿用 `add-execution` 的独立核准与检查，要求新包 ID 与指定的活动 ID 一致。预览 `switch_execution` 和 `restart`，顶层 `version`、`lock_sha256`、`reference_revisions` 描述新版，`previous` 中的同名字段描述原活动版。新版在原位置使用自己的完整设置，参考省略或为 `null` 时写为 `[]`。将原执行设置作为 `RecoveryOnly` 条目追加到 `ExecutionPacks`，按 §3.2 展开原默认项的隐含参考，原额外项省略参考仍无授权。已有历史项、其他流程和站点配置保持原样。
+  - 目标缺少活动项、ID 不符、同版异锁、同锁异设置或试图提升只读、仅恢复条目时拒绝写出。用同一条目再次预览已换版的配置返回 `unchanged`，不追加历史项。用两个合成流程分别换默认项和额外项，核对显式空参考及上述失败场景。加载草稿后，新建 Run 的预检使用新锁，换版前创建的 Run 按原锁预检，另一流程仍可用。
 - `pack disable <workflow-id> --config <site> [--out <new-site>] [--json]` 移除指定只读条目，或将额外执行项设为 `RecoveryOnly` 并保留原执行资料。默认执行项须由管理员先安排替代，不能直接停用。已经仅供恢复的条目不再改变。
 - 默认只预览。成功报告 `action`、`pack_id`、`version`、`lock_sha256`、`written` 和 `apply`。有变更且显式给出 `--out` 时才原子创建新文件，拒绝覆盖，保持未涉及的站点设置。候选须写在所有原有和待导入包、站点卷与输入扫描目录之外。失败返回非零、稳定错误码和处理建议。核对源配置仍为原版后由管理员应用。只读变更走已有目录重载，执行项变更须重启。运行期照常核验实际站点，不信任预览代替准入。网络下载、原始源码适配和在线启用执行器不在此范围。
 

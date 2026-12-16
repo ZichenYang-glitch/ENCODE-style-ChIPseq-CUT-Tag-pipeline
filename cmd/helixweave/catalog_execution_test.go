@@ -130,6 +130,168 @@ func TestCatalogAddExecution(t *testing.T) {
 	next.handoff(t, s, otherGeneration)
 }
 
+func catalogCounterVersion(t *testing.T, dir, version string) localPack {
+	t.Helper()
+	writeFixture(t, dir, "workflow.yaml", strings.Replace(readFixture(t, dir, "workflow.yaml"), `version: "1.0.0"`, `version: "`+version+`"`, 1))
+	return localPack{dir, lockInputPack(t, dir).LockDigest()}
+}
+
+func catalogProfile(t *testing.T, p localPack) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFixture(t, dir, "profile.json", runner.Site{
+		Engine: "custom", Version: "1", Program: "/usr/bin/python3", Runtime: "local",
+		Entry: filepath.Join(p.PackDir, "upstream/count.py"), Profile: strings.Repeat("a", 64), Endpoint: "local",
+	})
+	return filepath.Join(dir, "profile.json")
+}
+
+// Omission grants the default both revisions and the additional counter
+// none. Switch each in turn and check the complete document after each edit.
+func TestCatalogSwitchExecution(t *testing.T) {
+	save := func(v any) string {
+		dir := t.TempDir()
+		writeFixture(t, dir, "input.json", v)
+		return filepath.Join(dir, "input.json")
+	}
+	settings := func(p localPack) record {
+		return record{"packdir": p.PackDir, "PackLockSHA256": p.PackLockSHA256, "SiteProfile": catalogProfile(t, p)}
+	}
+	first := referenceCounter(t, "sample-count", true)
+	second := extraPack(t)
+	root := t.TempDir()
+	site := record{
+		"Volumes": map[safefs.Role]string{safefs.Reference: root}, "HeavyRoles": []string{"large"},
+		"References": []*pack.Reference{sequenceRef(t, root, "v1"), sequenceRef(t, root, "v2")},
+	}
+	primary, extra := settings(first), settings(second)
+	primary["planfiles"] = pack.PlanFiles{Parameters: "plan/first.json"}
+	primary["EngineParams"] = record{"large": json.Number("9007199254740993"), "enabled": false}
+	primary["Hooks"], primary["Outputs"] = record{"Interpreters": record{}}, []record{}
+	extra["recoveryonly"] = false
+	configure := func(top record, entries ...record) record {
+		doc := maps.Clone(site)
+		maps.Copy(doc, top)
+		doc["executionpacks"] = entries
+		return doc
+	}
+	checkSite := func(path string, top record, entries ...record) {
+		t.Helper()
+		want, err := json.Marshal(configure(top, entries...))
+		requireOK(t, err)
+		expected, err := pack.JSON(want)
+		requireOK(t, err)
+		if got := catalogDocument(path, new(deployment)); !reflect.DeepEqual(got, expected) {
+			t.Fatal("unexpected change to site, execution settings or recovery history")
+		}
+	}
+	stage := func(config, id string, entry record, before, after catalogVersion) string {
+		t.Helper()
+		args := []string{"switch-execution", save(entry), "--workflow", id, "--version", after.Version, "--lock-sha256", after.Lock}
+		r := catalogCLI(t, config, "", args...)
+		if r.Action != "switch_execution" || r.ID != id || r.Apply != "restart" || r.Written ||
+			!reflect.DeepEqual(r.Previous, &before) || !reflect.DeepEqual(r.catalogVersion, after) {
+			t.Fatal(r)
+		}
+		out := filepath.Join(t.TempDir(), "draft.json")
+		r.Written = true
+		if got := catalogCLI(t, config, "", append(args, "--out", out)...); !reflect.DeepEqual(r, got) {
+			t.Fatal("draft differs from preview", got)
+		}
+		if got := catalogCLI(t, out, "", append(args, "--out", out)...); got.Action != "unchanged" || got.Written || got.Apply != "none" {
+			t.Fatal(got)
+		}
+		return out
+	}
+	source := save(configure(primary, extra))
+	nextExtra := catalogCounterVersion(t, referenceCounter(t, "extra-count", false).PackDir, "3.0.0")
+	withRef := settings(nextExtra)
+	withRef["PlanFiles"], withRef["ReferenceRevisions"] = pack.PlanFiles{Parameters: "plan/extra.json"}, []string{"v2"}
+	one := stage(source, "extra-count", withRef, catalogVersion{"2.0.0", second.PackLockSHA256, []string{}},
+		catalogVersion{"3.0.0", nextExtra.PackLockSHA256, []string{"v2"}})
+	extra["recoveryonly"] = true
+	checkSite(one, primary, withRef, extra)
+
+	dir, _, _ := observationPack(t, "zero")
+	next := catalogCounterVersion(t, dir, "2.0.0")
+	withoutRef := settings(next)
+	withoutRef["recoveryonly"] = false
+	two := stage(one, "sample-count", withoutRef, catalogVersion{"1.0.0", first.PackLockSHA256, []string{"v1", "v2"}},
+		catalogVersion{"2.0.0", next.PackLockSHA256, []string{}})
+	delete(withoutRef, "recoveryonly")
+	withoutRef["ReferenceRevisions"] = []string{}
+	primary["RecoveryOnly"], primary["ReferenceRevisions"] = true, []string{"v1", "v2"}
+	checkSite(two, withoutRef, withRef, extra, primary)
+
+	// Switching again keeps the older recovery lock and the exact subset
+	// selected by the outgoing version of the same workflow.
+	latest := catalogCounterVersion(t, referenceCounter(t, "extra-count", false).PackDir, "4.0.0")
+	limited := settings(latest)
+	limited["PlanFiles"], limited["ReferenceRevisions"] = withRef["PlanFiles"], []string{"v1"}
+	three := stage(two, "extra-count", limited, catalogVersion{"3.0.0", nextExtra.PackLockSHA256, []string{"v2"}},
+		catalogVersion{"4.0.0", latest.PackLockSHA256, []string{"v1"}})
+	withRef["RecoveryOnly"] = true
+	checkSite(three, withoutRef, limited, extra, primary, withRef)
+}
+
+// Create a Run before switching, but defer its first preflight until the
+// service has loaded the draft. Both versions expose the same form.
+func TestCatalogSwitchExecutionRuns(t *testing.T) {
+	dir, _, _ := observationPack(t, "zero")
+	s := prepareService(t, t.Context(), buildService(t), dir, 0)
+	defer s.stop()
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	d.Reference = sequenceRef(t, s.volumes[safefs.Reference], "v1")
+	d.ReferenceRevisions = []string{}
+	other := counterExecutionPack(t, s, d, extraPack(t))
+	other.PlanFiles = pack.PlanFiles{SampleSheet: "plan/samples.tsv", Parameters: "plan/params.json"}
+	d.ExecutionPacks = []executionPack{other}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	const draft = countAPI + "intake-draft"
+	create := func(saved record, key string) record {
+		v := editing(saved)
+		v["mode"], v["samples"] = "issue_snapshot", []record{{"sample": "A", "fragments": 8}}
+		snap := s.request("POST", countAPI+"validate", v, false, 200)
+		req := record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": key}
+		return s.request("POST", countAPI+"runs", req, false, 200)["run"].(record)
+	}
+	put := editing(s.request("GET", draft, nil, true, 200))
+	put["sample_rows"] = []record{{"row_id": "r", "cells": record{"sample": "A", "fragments": "8"}}}
+	old := create(s.request("PUT", draft, put, true, 200), "old")
+
+	next, _, _ := observationPack(t, "zero")
+	current := counterExecutionPack(t, s, d, catalogCounterVersion(t, next, "2.0.0"))
+	out := filepath.Join(t.TempDir(), "next.json")
+	r := catalogCLI(t, s.cfg, "", "switch-execution", s.write(current), "--workflow", "sample-count",
+		"--version", "2.0.0", "--lock-sha256", current.PackLockSHA256, "--out", out)
+	if !r.Written || r.Previous == nil || !reflect.DeepEqual(r.Previous.Revisions, []string{}) || !reflect.DeepEqual(r.Revisions, []string{}) {
+		t.Fatal(r)
+	}
+	s.stop()
+	requireOK(t, os.Rename(out, s.cfg))
+	s.restart()
+	blocked := s.request("GET", draft, nil, true, 200)
+	accept := record{"draft_id": blocked["draft_id"], "base_revision": blocked["revision"], "contract_sha256": blocked["contract_sha256"], "confirm_pack_lock_sha256": current.PackLockSHA256}
+	fresh := create(s.request("PUT", draft, accept, true, 200), "new")
+	check := func(run record, lock string) {
+		t.Helper()
+		id := run["run_id"].(string)
+		s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": run["revision"]}, false, 200)
+		plan, err := runner.DecodePlan([]byte(readFixture(t, s.volumes[safefs.Database], "locks/"+id+"/plan.json")))
+		requireOK(t, err)
+		if plan.PackLock != lock {
+			t.Fatalf("planned with %s, want %s", plan.PackLock, lock)
+		}
+	}
+	check(old, d.PackLockSHA256)
+	check(fresh, current.PackLockSHA256)
+	second := counterRun{wf: "extra-count", lock: other.PackLockSHA256, count: 19}
+	second.plan(t, s, true)
+}
+
 // With no controller or database, even a failed request with --out must
 // leave both inputs, any existing destination and all site volumes intact.
 func TestCatalogExecutionBoundaries(t *testing.T) {
@@ -138,25 +300,19 @@ func TestCatalogExecutionBoundaries(t *testing.T) {
 		writeFixture(t, dir, name, v)
 		return filepath.Join(dir, name)
 	}
-	profile := func(name string, p localPack) string {
-		return save(name, runner.Site{
-			Engine: "custom", Version: "1", Program: "/usr/bin/python3", Runtime: "local",
-			Entry: filepath.Join(p.PackDir, "upstream/count.py"), Profile: strings.Repeat("a", 64), Endpoint: "local",
-		})
-	}
 	first := referenceCounter(t, "sample-count", false)
 	volumes := map[safefs.Role]string{}
 	for _, role := range []safefs.Role{safefs.Database, safefs.Work, safefs.Bundle, safefs.Reference} {
 		volumes[role] = t.TempDir()
 	}
 	site := record{
-		"PackDir": first.PackDir, "PackLockSHA256": first.PackLockSHA256, "SiteProfile": profile("first.json", first),
+		"PackDir": first.PackDir, "PackLockSHA256": first.PackLockSHA256, "SiteProfile": catalogProfile(t, first),
 		"Volumes": volumes, "Reference": sequenceRef(t, volumes[safefs.Reference], "v1"), "executionpacks": []any{},
 		"PlanFiles": pack.PlanFiles{SampleSheet: "plan/first.tsv", Parameters: "plan/first.json"},
 		"Listen":    "127.0.0.1:8010", "Origin": "http://127.0.0.1:8010", "HeavyRoles": []string{"large"},
 	}
 	second := extraPack(t)
-	settings := record{"PackDir": second.PackDir, "packlocksha256": second.PackLockSHA256, "SiteProfile": profile("second.json", second)}
+	settings := record{"PackDir": second.PackDir, "packlocksha256": second.PackLockSHA256, "SiteProfile": catalogProfile(t, second)}
 	source, entry := save("site.json", site), save("entry.json", settings)
 	original := readFixture(t, dir, "entry.json")
 	out := filepath.Join(dir, "next.json")
@@ -189,10 +345,31 @@ func TestCatalogExecutionBoundaries(t *testing.T) {
 	history := maps.Clone(settings)
 	history["RecoveryOnly"] = true
 	apply(alter(site, record{"executionpacks": []record{history}}), entry, out, "VERSION_CONFLICT", approval...)
+	rejectSwitch := func(config, code string, flags ...string) {
+		t.Helper()
+		args := []string{"switch-execution", entry, "--out", out}
+		catalogCLI(t, config, code, append(args, flags...)...)
+	}
+	switchArgs := append([]string{"--workflow", "extra-count"}, approval...)
+	rejectSwitch(source, "INVALID_ARGUMENTS", approval...)
+	rejectSwitch(source, "PACK_ID_MISMATCH", append([]string{"--workflow", "sample-count"}, approval...)...)
+	rejectSwitch(source, "PACK_NOT_FOUND", switchArgs...)
+	rejectSwitch(alter(site, record{"ReadOnlyPacks": []localPack{second}}), "READ_ONLY_PACK", switchArgs...)
+	rejectSwitch(alter(site, record{"executionpacks": []localPack{second}}), "VERSION_CONFLICT", switchArgs...)
 	active := extraPack(t)
+	writeFixture(t, active.PackDir, "workflow.yaml", strings.Replace(readFixture(t, active.PackDir, "workflow.yaml"), "Extra count", "Same version", 1))
+	active.PackLockSHA256 = lockInputPack(t, active.PackDir).LockDigest()
+	if active.PackLockSHA256 == second.PackLockSHA256 {
+		t.Fatal("fixture needs two different locks for the same version")
+	}
+	rejectSwitch(alter(site, record{"executionpacks": []localPack{active}}), "VERSION_CONFLICT", switchArgs...)
 	writeFixture(t, active.PackDir, "workflow.yaml", strings.Replace(readFixture(t, active.PackDir, "workflow.yaml"), "2.0.0", "3.0.0", 1))
 	active.PackLockSHA256 = lockInputPack(t, active.PackDir).LockDigest()
-	apply(alter(site, record{"executionpacks": []localPack{active}}), entry, out, "ACTIVE_PACK", approval...)
+	config := alter(site, record{"executionpacks": []localPack{active}})
+	apply(config, entry, out, "ACTIVE_PACK", approval...)
+	rejectSwitch(config, "LOCK_INVALID", "--workflow", "extra-count", "--version", "2.0.0", "--lock-sha256", active.PackLockSHA256)
+	rejectSwitch(config, "VERSION_CONFLICT", "--workflow", "extra-count", "--version", "3.0.0", "--lock-sha256", second.PackLockSHA256)
+	rejectSwitch(alter(site, record{"executionpacks": []any{active, history}}), "VERSION_CONFLICT", switchArgs...)
 	apply(source, entry, source, "OUTPUT_UNAVAILABLE", approval...)
 	apply(source, entry, filepath.Join(second.PackDir, "next.json"), "OUTPUT_UNAVAILABLE", approval...)
 	apply(source, entry, filepath.Join(volumes[safefs.Database], "next.json"), "OUTPUT_UNAVAILABLE", approval...)

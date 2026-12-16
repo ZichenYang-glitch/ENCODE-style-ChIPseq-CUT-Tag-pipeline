@@ -18,13 +18,19 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
+type catalogVersion struct {
+	Version   string   `json:"version,omitempty"`
+	Lock      string   `json:"lock_sha256,omitempty"`
+	Revisions []string `json:"reference_revisions,omitzero"`
+}
+
 // Catalog edits are local to the operator. They never rewrite the live file,
 // open the control database or activate an executor.
 type catalogChange struct {
-	OK               bool                      `json:"ok"`
-	ID               string                    `json:"pack_id,omitempty"`
-	Version          string                    `json:"version,omitempty"`
-	Lock             string                    `json:"lock_sha256,omitempty"`
+	OK bool   `json:"ok"`
+	ID string `json:"pack_id,omitempty"`
+	catalogVersion
+	Previous         *catalogVersion           `json:"previous,omitempty"`
 	Action           string                    `json:"action,omitempty"`
 	Apply            string                    `json:"apply,omitempty"`
 	Written          bool                      `json:"written"`
@@ -32,7 +38,6 @@ type catalogChange struct {
 	Slots            []string                  `json:"reference_slots,omitempty"`
 	Candidates       []pack.ReferenceCandidate `json:"reference_candidates,omitzero"`
 	Checked          string                    `json:"checked_reference,omitempty"`
-	Revisions        []string                  `json:"reference_revisions,omitzero"`
 	DefaultRevisions []string                  `json:"default_reference_revisions,omitzero"`
 	Missing          []string                  `json:"missing,omitempty"`
 	Code             string                    `json:"code,omitempty"`
@@ -119,12 +124,16 @@ func catalogCommand(args []string) (any, error) {
 	flags.SetOutput(io.Discard)
 	config := flags.String("config", "", "current site configuration")
 	out := flags.String("out", "", "write a new candidate configuration")
-	var approved, version, check string
-	adding := args[0] == "add-execution"
+	var approved, version, check, switchID string
+	switching := args[0] == "switch-execution"
+	execution := args[0] == "add-execution" || switching
 	if args[0] != "disable" {
 		flags.StringVar(&approved, "lock-sha256", "", "approved Pack lock digest")
 	}
-	if adding {
+	if switching {
+		flags.StringVar(&switchID, "workflow", "", "active workflow ID to replace")
+	}
+	if execution {
 		flags.StringVar(&version, "version", "", "approved Pack version")
 	} else if args[0] == "import" {
 		flags.Func("check-reference", "check one registered revision", func(id string) error {
@@ -137,10 +146,15 @@ func catalogCommand(args []string) (any, error) {
 	}
 	var r catalogChange
 	if len(args) < 2 || strings.TrimSpace(args[1]) == "" || flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *config == "" ||
-		args[0] != "disable" && strings.TrimSpace(approved) == "" || adding && strings.TrimSpace(version) == "" {
+		args[0] != "disable" && strings.TrimSpace(approved) == "" || execution && strings.TrimSpace(version) == "" ||
+		switching && strings.TrimSpace(switchID) == "" {
 		hint := "Use pack import <dir> --config <site> --lock-sha256 <approved> or pack disable <id> --config <site>. Add --out <new-site> to write."
-		if adding {
-			hint = "Use pack add-execution <entry.json> --config <site> --version <approved-version> --lock-sha256 <approved>. Add --out <new-site> to write."
+		if execution {
+			usage := args[0] + " <entry.json>"
+			if switching {
+				usage += " --workflow <id>"
+			}
+			hint = "Use pack " + usage + " --config <site> --version <approved-version> --lock-sha256 <approved>. Add --out <new-site> to write."
 		}
 		err := r.fail("INVALID_ARGUMENTS", hint)
 		return r, err
@@ -154,7 +168,7 @@ func catalogCommand(args []string) (any, error) {
 	var candidate executionPack
 	var entry map[string]any
 	switch args[0] {
-	case "add-execution":
+	case "add-execution", "switch-execution":
 		entry = catalogDocument(args[1], &candidate)
 		if entry == nil || candidate.RecoveryOnly || !filepath.IsAbs(candidate.PackDir) || !filepath.IsAbs(candidate.SiteProfile) {
 			err := r.fail("INVALID_EXECUTION", "Supply one active ExecutionPacks entry with absolute PackDir and SiteProfile paths. Omit site settings.")
@@ -182,14 +196,14 @@ func catalogCommand(args []string) (any, error) {
 			return r, err
 		}
 	}
-	err := r.plan(d, candidate, doc, entry)
+	err := r.plan(d, candidate, doc, entry, switchID)
 	if err == nil && *out != "" && r.Action != "unchanged" {
 		err = r.output(d, candidate.PackDir, doc, *out)
 	}
 	r.OK = err == nil
 	if !r.OK {
 		r.ID, r.Lock, r.Action, r.Apply = "", "", "", ""
-		r.Revisions, r.DefaultRevisions = nil, nil
+		r.Revisions, r.DefaultRevisions, r.Previous = nil, nil, nil
 	}
 	return r, err
 }
@@ -275,17 +289,21 @@ func (r *catalogChange) checkReferences(d deployment, wf *pack.AST, revisions []
 	return nil
 }
 
-// Existing registrations need only their approved identity. They stay in
-// place, including any execution versions kept for historical Runs.
-func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry map[string]any) error {
+// Existing registrations need only their approved identity. A switch must
+// match the requested active ID and avoid every lock retained for recovery.
+func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry map[string]any, switchID string) error {
+	if switchID != "" && r.ID != switchID {
+		return r.fail("PACK_ID_MISMATCH", "Check --workflow against the approved Pack ID.")
+	}
 	importing := candidate.PackDir != ""
 	r.Action, r.Apply = "unchanged", "none"
 	invalid := func() error {
 		return r.fail("INVALID_SITE", "Check the registered Pack directories and approved locks.")
 	}
 	conflict := func() error { return r.fail("VERSION_CONFLICT", "Use a distinct version for a different lock.") }
-	// The default entry is first and cannot be retired here.
-	var sameVersion, active bool
+	var sameVersion bool
+	active := -1
+	var previous catalogVersion
 	executions := d.executions()
 	for pos, p := range executions {
 		lock, err := p.identity()
@@ -300,11 +318,20 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 				if entry != nil && !reflect.DeepEqual(p, candidate) {
 					return r.fail("VERSION_CONFLICT", "This lock is already registered with different execution settings or for recovery only.")
 				}
+				if switchID != "" {
+					r.Revisions = p.ReferenceRevisions
+				}
 				return nil
 			}
 			// Look for an exact recovery lock before rejecting the import.
 			sameVersion = sameVersion || lock.Version == r.Version
-			active = active || !p.RecoveryOnly
+			if !p.RecoveryOnly {
+				if switchID != "" && active >= 0 {
+					return invalid()
+				}
+				active = pos
+				previous = catalogVersion{lock.Version, p.PackLockSHA256, p.ReferenceRevisions}
+			}
 			continue
 		}
 		if pos == 0 {
@@ -322,7 +349,7 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 	if sameVersion {
 		return conflict()
 	}
-	if active {
+	if active >= 0 && switchID == "" {
 		return r.fail("ACTIVE_PACK", "An active workflow cannot be replaced by another registration.")
 	}
 	key := fieldKey(doc, "ReadOnlyPacks")
@@ -355,8 +382,18 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 	if entry != nil {
 		key := fieldKey(doc, "ExecutionPacks")
 		entries, _ := doc[key].([]any)
+		r.Apply, r.Revisions = "restart", candidate.ReferenceRevisions
+		if switchID != "" {
+			if active < 0 {
+				return r.fail("PACK_NOT_FOUND", "Select an active workflow ID at this site.")
+			}
+			r.Action, r.Previous = "switch_execution", &previous
+			old := replaceExecution(doc, entries, active, entry, previous.Revisions)
+			doc[key] = append(entries, old)
+			return nil
+		}
+		r.Action = "add_execution"
 		doc[key] = append(entries, entry)
-		r.Action, r.Apply, r.Revisions = "add_execution", "restart", candidate.ReferenceRevisions
 		if d.ReferenceRevisions == nil {
 			r.DefaultRevisions = executions[0].ReferenceRevisions
 			doc[fieldKey(doc, "ReferenceRevisions")] = r.DefaultRevisions
@@ -372,6 +409,31 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 		return r.fail("PACK_NOT_FOUND", "Check the workflow ID in this site's catalog.")
 	}
 	return nil
+}
+
+// Replace the active entry in place and return its old settings for recovery.
+// Only the default shares an object with site settings. Move its original
+// fields verbatim, expanding the implicit grant before changing positions.
+func replaceExecution(doc map[string]any, entries []any, pos int, entry map[string]any, revisions []string) map[string]any {
+	var old map[string]any
+	if pos == 0 {
+		old = make(map[string]any)
+		for _, field := range reflect.VisibleFields(reflect.TypeFor[executionSettings]()) {
+			key := fieldKey(doc, field.Name)
+			if value, ok := doc[key]; ok {
+				old[key] = value
+				delete(doc, key)
+			}
+		}
+		old[fieldKey(old, "ReferenceRevisions")] = revisions
+		delete(entry, fieldKey(entry, "RecoveryOnly"))
+		maps.Copy(doc, entry)
+	} else {
+		old = entries[pos-1].(map[string]any)
+		entries[pos-1] = entry
+	}
+	old[fieldKey(old, "RecoveryOnly")] = true
+	return old
 }
 
 // Site JSON accepts different field casing. Change only the selected field

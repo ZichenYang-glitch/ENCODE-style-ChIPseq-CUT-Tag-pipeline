@@ -38,7 +38,7 @@ work offline and preview changes by default. They leave `site.json`, Pack
 files and Run records intact.
 
 **Add an approved executable.** Supply one `ExecutionPacks` object as
-`second.json`, like the first array item in the [version switch example](#switch-the-active-version).
+`second.json`, using the [entry format below](#switch-the-active-version) for a new workflow ID.
 Use absolute paths for `PackDir` and `SiteProfile`. Set `PackLockSHA256` and
 provide the exact Pack version and digest from a separate approval record.
 Specify only this Pack's settings and its approved `ReferenceRevisions` from
@@ -98,6 +98,7 @@ Check `pack_id`, `version` and `lock_sha256` against the intended change.
 | --- | --- | --- |
 | `add` | List a new ID in `ReadOnlyPacks`. | `reload` |
 | `add_execution` | Append one approved active entry to `ExecutionPacks`. | `restart` |
+| `switch_execution` | Replace the active version in place and keep its previous settings for recovery. | `restart` |
 | `replace` | Switch a read-only ID to a different version in a separate directory. | `reload` |
 | `remove` | Remove the read-only listing. | `reload` |
 | `recovery_only` | Set `RecoveryOnly` on the `ExecutionPacks` entry, keeping its settings for existing Runs. | `restart` |
@@ -120,34 +121,42 @@ Check `pack_id`, `version` and `lock_sha256` against the intended change.
 
 ## Switch the active version
 
-Only one version per workflow ID can accept new Runs. This example switches
-`sample-count` to 2.0.0, keeps 1.0.0 for recovery and adds `extra-count`.
-Both [test counters](../../cmd/helixweave/execution_packs_test.go) run without
-Hooks. Replace the placeholders and keep the rest of your site settings.
+Only one version per workflow ID can accept new Runs. On a site already running
+`sample-count` 1.0.0 and `extra-count`, prepare a separate directory and profile
+for `sample-count` 2.0.0. Keep the old installation and profile available.
+Put just the approved new execution entry in `next-count.json`. Replace the
+placeholders with absolute paths and the approved lowercase SHA-256 of
+`pack.lock.json`. The profile's absolute `Entry` must point into the new Pack.
 
 ```json
 {
-  "PackDir": "<sample-count-2>", "PackLockSHA256": "<sample-count-2-lock>",
+  "PackDir": "<sample-count-2>",
+  "PackLockSHA256": "<approved>",
   "SiteProfile": "<sample-count-2-profile>",
-  "ExecutionPacks": [
-    {
-      "PackDir": "<extra-count>", "PackLockSHA256": "<extra-count-lock>",
-      "SiteProfile": "<extra-count-profile>",
-      "PlanFiles": {"samplesheet": "plan/samples.tsv", "parameters": "plan/params.json"}
-    },
-    {
-      "PackDir": "<sample-count-1>", "PackLockSHA256": "<sample-count-1-lock>",
-      "SiteProfile": "<sample-count-1-profile>", "RecoveryOnly": true
-    }
-  ]
+  "ReferenceRevisions": []
 }
 ```
 
-Keep each version in a separate directory. The ID comes from `workflow.yaml`.
-Set `PackLockSHA256` to the lowercase hex SHA-256 of the approved `pack.lock.json`.
-`SiteProfile` names a JSON file whose absolute `Entry` points to that Pack's
-entrypoint. Configure `Hooks`, `PlanFiles`, `EngineParams` and `Outputs` per
-version. Additional Packs inherit none of these settings.
+Include this version's own `Hooks`, `PlanFiles`, `EngineParams` and `Outputs`
+as needed. The [test counters](../../cmd/helixweave/catalog_execution_test.go)
+in this example require no Hooks. Use the ID from `workflow.yaml` and the
+version and digest from the independent approval record.
+
+```text
+helixweave pack switch-execution next-count.json --workflow sample-count --config site.json --version 2.0.0 --lock-sha256 <approved> --json
+```
+
+Compare `version`, `lock_sha256` and `reference_revisions` with the same fields
+under `previous`. Expect 2.0.0 and 1.0.0 respectively, `action=switch_execution`,
+`apply=restart` and `written=false`. To create the draft, repeat with
+`--out site-next.json` and [review it before restarting](#review-and-apply-the-candidate).
+
+The new version takes the same position, either at the top level or in
+`ExecutionPacks`. The original settings move to the end of `ExecutionPacks`
+with `RecoveryOnly` set to `true`. Existing recovery entries and `extra-count`
+stay intact. Repeating against the draft returns `unchanged` and writes nothing.
+The ID must already be active. A read-only or recovery-only lock cannot be
+promoted. Use a distinct version for a different lock.
 
 For a working copy of nf-core/rnaseq 3.26.0, see the
 [Bulk Pack site example](../../packs/bulk-rnaseq/README.md#站点复用已安装的-nf-corernaseq-3260).
@@ -158,8 +167,10 @@ from the upstream `test` profile. Preview submits no tasks and grants no executi
 ## Share reference revisions
 
 Define site revisions in `Reference` (one) or `References` (an array).
-Select by unique `Version`. **List the original revisions explicitly when
-moving the default Pack to `RecoveryOnly`.**
+Select by unique `Version`. During a switch the command records the old
+default's effective revisions explicitly for recovery. **An incoming execution
+entry grants no references when its list is omitted or null**, even when it
+will become the default. The following rules apply to the resulting site file.
 
 | `ReferenceRevisions` | Default | Each `ExecutionPacks` entry |
 | --- | --- | --- |
