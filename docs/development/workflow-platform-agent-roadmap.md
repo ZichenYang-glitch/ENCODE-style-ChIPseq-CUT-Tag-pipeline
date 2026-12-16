@@ -1,10 +1,12 @@
 # HelixWeave Product Roadmap
 
-## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359 / 390 / 399 / 411 / 443）
+## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359 / 390 / 399 / 411 / 443 / 446）
 
 **先打通官方 test 与 Docker 的首次运行。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
 
-**IRENE-443 · 本机合成候选，待独立复核。** 从 IRENE-411 经复核的 `480011db` 接入通用准入（425）、[首站配置复用](../../packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点)（426）、[测试执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)（427）和[同名文件逐任务核验](../architecture/workflow-pack-and-hook-v1-spec.md#s1e-逐任务执行与复用)（438）。在新目录制备，逐项补缺，核对 `next` 后才写出。输入、源码、生产三种核对稿只读。合成同名执行包验到 `planned`，不启动任务。本批不含自动加装、独立的前端及作者工具增量。
+**IRENE-206 / 446 · 样本文件与目录可以并存。** 在 `e8f69f39` 上接入 `23b27c41` 的[路径判定](../architecture/workflow-pack-and-hook-v1-spec.md#1-workflow-pack-与静态编译)。日志文件和同一执行名的目录可一同声明。仍须逐件核对来源，目录链接不能证明其中每个文件的归属。执行声明、词典和核准要求不变。本次组合增量待独立复核。
+
+**IRENE-443 · 本机合成候选 `e8f69f39` 已由 IRENE-447 独立复核。** 从 IRENE-411 经复核的 `480011db` 接入通用准入（425）、[首站配置复用](../../packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点)（426）、[测试执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)（427）和[同名文件逐任务核验](../architecture/workflow-pack-and-hook-v1-spec.md#s1e-逐任务执行与复用)（438）。在新目录制备，逐项补缺，核对 `next` 后才写出。输入、源码、生产三种核对稿只读。合成同名执行包验到 `planned`，0 次执行尝试、0 个结果代。本批不含自动加装、独立的前端及作者工具增量。
 
 **真实 S2 仍为 0/4。** IRENE-206 按候选、安装包和独立核准记录分账。首项外部缺口是站点管理员为本次 test 执行版独立核准的部署锁。开发侧仍须处理 [16 项仅锁镜像的调用](../../packs/bulk-rnaseq/site/test/TEST.md#归属范围与最小反例)。首组先用同一候选在隔离环境核验导入、预检、冷跑和结果归属。另一次运行再验中断恢复、交付和 QC，随后补异机和其余组合。保留 207、208 的正式依赖。
 

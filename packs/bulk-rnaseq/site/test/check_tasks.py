@@ -212,8 +212,13 @@ def execution(root, candidate, binary, git):
         yaml.write_text(text + "outputs: " + json.dumps(dict(required_anchors=[], artifacts=rules)) +
                         "\nqc: {dictionary: dictionary.json, sources: []}\n")
 
-    control("sample", (star, "log", "{sample}.Log.final.out"), (bam + "SALMON_QUANT", "quant", "{sample}/quant.sf"))
-    cli("compile", second, failure="overlapping output rules log and quant")
+    quant = bam + "SALMON_QUANT"
+    assert modes[quant] == "image_only"
+    control("sample", (star, "log", "{sample}.Log.final.out"), (quant, "quant", "{sample}/quant.sf"))
+    roles = cli("compile", second)["result_contract"]["roles"]
+    assert {k: (v["process"], v["glob"]) for k, v in roles.items()} == {
+        "log": (star, "{sample}.Log.final.out"), "quant": (quant, "{sample}/quant.sf")}
+    print("PASS  sample log and directory member compile together in the control only", flush=True)
     # Both calls use the same task-relative name, even though their upstream
     # publishDir destinations differ. Isolate this from the run tag check.
     merge = "QUANT_TXIMPORT_SUMMARIZEDEXPERIMENT:TXIMETA_TXIMPORT"

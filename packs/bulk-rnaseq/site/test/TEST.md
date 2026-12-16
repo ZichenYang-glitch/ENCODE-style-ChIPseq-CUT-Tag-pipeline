@@ -60,7 +60,7 @@ cat ../test-source/test-checks.json
 - 16 项仍为 `image_only`，理由逐项见摘要。10 项准备任务依赖所选文件名或路径，准备阶段的 BBSplit 和两处 TX2GENE 传空元数据，不能假定标签为 `-`。样本过滤阶段 BBSplit 则有样本标签。
 - 两处 TXIMPORT 的合并标签是 `all_samples`。通用层现已支持显式 `run_tag` 和 `task_path`。此执行版仍未声明这两项产物，未指定标签的运行级规则只匹配 `-`，辅助标签不能绑定文件。矩阵成员须另用实际列和冻结映射核验。
 - 两条路径若只按相同的交付文件名声明会发生冲突。固定源码 `workflows/rnaseq/main.nf` 的 `QUANTIFY_BAM_SALMON` 和 `QUANTIFY_PSEUDO_ALIGNMENT` 在 test 配置下都传入 `salmon`。`subworkflows/nf-core/quant_tximport_summarizedexperiment/nextflow.config` 第 6–8 行给两者相同的前缀。任务目录中的 `salmon.merged.gene_counts.tsv` 各自单独声明能编译，同时声明则报 `overlapping output rules bam_matrix and pseudo_matrix`。后续专用声明需另起修订，分别核对任务内来源和唯一交付路径。上游发布目录不同，不能把发布目录名拼进任务内路径来绕过冲突。
-- BAM 路径的 Salmon 发布目录。编译器将 `{sample}.Log.final.out` 与 `{sample}/quant.sf` 判为可能重叠。单独验证时，指向目录的链接也不能证明其中每个文件的来源。链向推断和伪比对的同名调用均不能代交。
+- BAM 路径的 Salmon 发布目录。编译器允许同时声明 `{sample}.Log.final.out` 与 `{sample}/quant.sf`，例如 `s000001.Log.final.out` 不会占用 `s000001` 目录。但指向目录的链接仍不能证明其中每个文件的来源，该调用保留 `image_only`。链向推断和伪比对的同名调用均不能代交。
 
 这些限制影响官方 test 的完整回放。即使站点提供了全部镜像，只要实际记录中出现任一 `image_only` 进程，运行器就会拒收。不要删掉这些任务行或把它们改为辅助任务。
 
