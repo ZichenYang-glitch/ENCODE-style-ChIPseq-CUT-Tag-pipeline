@@ -1,0 +1,39 @@
+[
+  {
+    "case_id": "two-samples",
+    "inputs": {
+      "config": {},
+      "options": {},
+      "samples": [
+        {"sample": "A", "fragments": 8},
+        {"sample": "B", "fragments": 9}
+      ]
+    },
+    "expected": "pass",
+    "engine": {
+      "output": "counts.tsv",
+      "role": "counts",
+      "artifact_id": "counts",
+      "golden": "counts.tsv"
+    },
+    "results": {
+      "extract": {
+        "artifacts": [
+          {"output_type": "counts", "relative_path": "results/counts.tsv", "mime_type": "text/tab-separated-values"}
+        ]
+      },
+      "qc": {
+        "metrics": [
+          {
+            "name": "fragments",
+            "display_name": "Fragments",
+            "value": "17",
+            "unit": "count",
+            "scope": "run",
+            "source_artifact_id": "counts"
+          }
+        ]
+      }
+    }
+  }
+]

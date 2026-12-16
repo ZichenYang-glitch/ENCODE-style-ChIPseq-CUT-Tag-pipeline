@@ -1,68 +1,45 @@
 # 用 CLI 跑通首个零 Hook 的 standard Pack
 
-把 [sample-count](../../packs/sample-count/README.md) 的合成数 A = 8、B = 9 相加。
-新包 `first-count` 沿用原引擎，去掉全部 Hook，由宿主读表核对总数 **17**。
-只在临时目录做一致性检查，不启动服务、不发布结果，也不验证真实管线的科学等价性。
-
-在仓库根目录、同一个 shell 中依次执行两段命令。需要仓库指定的 Go 和
-`local-fixture` 环境（Linux amd64、用户命名空间、Landlock、rootless crun 或 runc、
-`/usr/bin/python3`）。Python 用于原有引擎和整理测试用例，无需额外包。
-
-## 准备文件
-
-| 文件 | 谁提供、填什么 |
-| --- | --- |
-| `workflow.yaml` | 作者改 `id` 和 `qualification_tier`，移除末尾的 `hooks`。沿用 `custom` 入口、输入列、输出角色 `counts` 和 QC 来源。`upstream.revision` 必须匹配本例引擎脚本的 SHA-256。 |
-| `upstream/count.py`、`upstream/params.json`、`upstream/sample.json` | 上游提供引擎、参数和行约束。每行填 `sample`、`fragments`，`config` 和 `options` 都是 `{}`。 |
-| `dictionary.json` | 沿用词典，从 `counts` 的 `fragments` 列取运行级总数，单位 `count`。 |
-| `fixtures/conformance.json`、`fixtures/counts.tsv` | 作者给出输入、输出文件与来源、预期原始字节、`extract` 和 `qc` 期望。只取 `two-samples`，去掉 `plan_files` 及 `validate`、`plan` 的 Hook 期望。 |
-| `pack.lock.json`、`workbench.schema.json` | 由编译器直接写出。返回的 `result_contract` 留在包外的 `compiled.json` 供核对。 |
+把 [sample-count](../../packs/sample-count/README.md) 的两个合成计数相加，**8 + 9 = 17**。
+`first-count` 提供了[最小声明](../../examples/first-count/workflow.yaml)和
+[验收用例](../../examples/first-count/fixtures/conformance.json)。原引擎求和，宿主按词典读表核对总数。
+本例只在临时目录做一致性检查，不启动服务、不发布结果，也不验证真实流程的科学等价性。
 
 ## 编译并核对 17
 
-在本地可写的工作副本中，`pack compile <目录> --write` 会创建或替换锁和表单。
-省略 `--write` 时只打印 JSON，适合预览。`pack conformance` 逐字节比对两个文件。
+在仓库根目录执行，保留同一个 shell 供下一段使用。需要仓库指定的 Go 和
+`local-fixture` 环境（Linux amd64、用户命名空间、Landlock、rootless crun 或 runc、
+`/usr/bin/python3`）。只有原引擎需要 Python。
 
 ```sh
 work=$(mktemp -d) && (
 set -eu
-echo "$work"
-src="$PWD/packs/sample-count"
+printf '%s\n' "$work"
 CGO_ENABLED=0 go build -trimpath -o "$work/helixweave" ./cmd/helixweave
+cp -R examples/first-count "$work/"
+src=packs/sample-count
+cp -R "$src/upstream" "$src/dictionary.json" "$work/first-count/"
+cp "$src/fixtures/counts.tsv" "$work/first-count/fixtures/"
 cd "$work"
-mkdir -p first-count/fixtures
-cp -R "$src/upstream" "$src/dictionary.json" first-count/
-cp "$src/fixtures/counts.tsv" first-count/fixtures/
-sed -e 's/^id: sample-count$/id: first-count/' \
-    -e 's/^qualification_tier: qualified$/qualification_tier: standard/' \
-    -e '/^hooks:$/,$d' "$src/workflow.yaml" > first-count/workflow.yaml
-
 ./helixweave pack compile first-count --write --json > compiled.json
-/usr/bin/python3 - "$src" <<'PY'
-import json, sys
-from pathlib import Path
-
-cases = json.loads((Path(sys.argv[1]) / "fixtures/conformance.json").read_text())
-case = next(c for c in cases if c["case_id"] == "two-samples")
-del case["plan_files"], case["results"]["validate"], case["results"]["plan"]
-Path("first-count/fixtures/conformance.json").write_text(json.dumps([case], indent=2) + "\n")
-PY
 ./helixweave pack conformance first-count --json
 )
 ```
 
-第一行是临时目录。接着应看到 `"ok":true`，`locked-compile` 和 `two-samples` 都为
-`pass`，退出码 0。报告只列检查状态。用 `cat "$work"/first-count/fixtures/*`
-查看通过比对的预期文件。
+第一行是临时目录。随后应看到 `"ok":true`，`locked-compile` 和 `two-samples` 都为
+`pass`，退出码 0。报告只列检查状态。可以用 `cat "$work"/first-count/fixtures/*` 查看预期值。
 
-- `counts.tsv` 应为 `fragments\n17\n`，与引擎的标准输出逐字节一致。
-- `conformance.json` 中 `results.extract` 指向 `results/counts.tsv`。
-  `results.qc.metrics[0]` 的值为字符串 `"17"`，`scope` 为 `run`，
-  `source_artifact_id` 与 `engine.artifact_id` 都是 `counts`。
-
-不要加 `--inputs-only`，它不验结果。
+- `locked-compile` 逐字节核对锁和表单。`--write` 在临时副本中创建或替换
+  `pack.lock.json` 和 `workbench.schema.json`。省略它可预览编译结果。
+  `compiled.json` 留在包外，含 `result_contract`。
+- `two-samples` 先把引擎标准输出与预先写好的 [counts.tsv](../../packs/sample-count/fixtures/counts.tsv)
+  逐字节比较（`fragments\n17\n`），再核对抽取路径 `results/counts.tsv` 和 QC。
+  `fragments` 的预期值是字符串 `"17"`，单位为 `count`，范围为 `run`。
+  `source_artifact_id` 和 `engine.artifact_id` 都是 `counts`。
 
 ## 只把 QC 期望改为 99
+
+沿用同一批输入和预期 TSV，另建一份用例。不要用实际输出回填期望。`--inputs-only` 不检查结果，不适用于本例。
 
 ```sh
 (
@@ -75,10 +52,26 @@ sed 's/"value": "17"/"value": "99"/' first-count/fixtures/conformance.json > wro
 )
 ```
 
-这次应退出 1，`"ok":false`。`locked-compile` 仍为 `pass`，只有 `two-samples` 报
-`qc result differs from golden`。若先报 `pack.lock.json differs` 或
-`workbench.schema.json differs`，此时尚未核对总数。确认源文件后在临时目录重跑
-`./helixweave pack compile first-count --write`，再做一致性检查。
+这次应退出 1，`"ok":false`。`locked-compile` 仍为 `pass`，只有 `two-samples` 报 `qc result differs from golden`。
+若 `locked-compile` 先报 `pack.lock.json differs` 或 `workbench.schema.json differs`，
+此时尚未核对总数。确认源文件后在临时目录重跑 `./helixweave pack compile first-count --write`，再做一致性检查。
+
+## 作者需要填什么
+
+直接运行本例无需改文件。接入已有流程时，按[普通流程接入](../architecture/workflow-pack-and-hook-v1-spec.md#普通流程接入)核对以下两处。
+
+| 文件 | 原先从 qualified 示例起步 | 现在从 standard 示例起步 |
+| --- | --- | --- |
+| `workflow.yaml` | 改 `id` 和 `qualification_tier`，删除四个 Hook 声明 | 已声明 `standard`。填包身份、上游版本和入口，选择原生列、参数、输出角色和 QC 来源 |
+| `fixtures/conformance.json` | 用 Python 筛出 `two-samples`，删除 `plan_files` 和 `results` 下的 `validate`、`plan` | 直接填输入、引擎输出与预期文件、`extract` 和 `qc` 期望。保留独立的来源与数值断言 |
+
+- **原生输入和参数。** 沿用 [行约束](../../packs/sample-count/upstream/sample.json) 和
+  [参数约束](../../packs/sample-count/upstream/params.json)。`expose_columns` 按原顺序列出
+  `sample`、`fragments`，同名列不用再写 `column_map`。本例唯一参数 `unit` 固定为
+  `fragments`，在 `locked_params` 写一次。用例显式给出 A = 8、B = 9，`config` 和 `options` 均为 `{}`。
+- **引擎和结果。** `upstream.revision` 是 [count.py](../../packs/sample-count/upstream/count.py)
+  的 SHA-256。`custom` 驱动沿用默认样本表路径。将 `counts.tsv` 绑定到运行级角色 `counts`，
+  由 [结果词典](../../packs/sample-count/dictionary.json) 定义列、类型和单位，宿主据此读表，无需再写 QC 代码。
 
 ## 在 Results 展示样本 QC
 
