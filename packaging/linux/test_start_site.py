@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -69,7 +70,9 @@ class PrepareSite(unittest.TestCase):
         # Even extra site or engine settings in the report must not override the templates.
         self.report.write_text(json.dumps(dict(self.summary, PackLockSHA256="b" * 64, Program="other")))
         output = self.launch(*self.prepare, success=True).stdout
-        self.assertIn("--bootstrap", output)
+        self.assertNotIn("--bootstrap", output)
+        self.assertIn("ready=false", output)
+        self.assertIn("doctor", output)
         path = self.dest / "site.json"
         profile_path = self.dest / "bulk-nextflow.json"
         site, profile = (json.loads(p.read_text()) for p in (path, profile_path))
@@ -259,6 +262,94 @@ class PrepareSite(unittest.TestCase):
         site = json.loads((self.dest / "site.json").read_text())
         self.assertEqual(site["PackDir"], "<approved-bulk-pack-directory>")
         self.assertEqual(site["ReferenceRevisions"], ["<approved-revision>"])
+
+    def test_init_in_disposable_kit(self):
+        binary = Path(self.launcher).with_name("helixweave")
+        binary.unlink()  # Replace the invocation marker with the actual CLI.
+        subprocess.run(["go", "build", "-trimpath", "-o", binary, "./cmd/helixweave"],
+                       cwd=Path(__file__).resolve().parents[2], check=True)
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name in ("input files", "references"):
+            (self.root / name).mkdir()
+
+        def init(*args, success=True):
+            result = subprocess.run([binary, "init", *args, "--json"], cwd=self.root, timeout=10,
+                                    env={"PATH": str(tools)}, capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, success, result)
+            self.assertFalse((self.root / "invoked").exists())
+            report = json.loads(result.stdout)
+            if "--help" in args:
+                return report
+            self.assertIs(report["ok"], success)
+            if success:
+                self.assertIs(report["ready"], False)
+                self.assertIs(report["service_checked"], False)
+                self.assertNotIn("--bootstrap", result.stdout)
+                self.assertIn("PackLockSHA256", report["missing"]["site.json"])
+            return report
+
+        def tool(name):
+            path = tools / name
+            path.write_text("#!/bin/sh\necho called > invoked\nexit 79\n")
+            path.chmod(0o700)
+
+        tool("nextflow")
+        empty = init("empty")
+        self.assertEqual(empty["detected"], {})
+        defaults = {key for key, ok in empty["service_executable"].items() if ok}
+        self.assertEqual(empty["filled"].get("Runtime"), next(iter(defaults)) if len(defaults) == 1 else None)
+        self.assertIn("Program", empty["missing"]["bulk-nextflow.json"])
+        tool("docker")
+        single = init("single")
+        self.assertEqual(single["filled"].get("Runtime"), "docker" if defaults == {"docker"} else None)
+        other = init("explicit", "--runtime", "apptainer")
+        self.assertEqual(other["filled"]["Runtime"], "apptainer")
+        if "apptainer" not in defaults:
+            self.assertIn("未找到", "".join(other["pending"]))
+        tool("apptainer")
+        both = init("both")
+        self.assertEqual(set(both["detected"]), {"docker", "apptainer"})
+        self.assertNotIn("Runtime", both["filled"])
+        self.assertIn("选择", "".join(both["pending"]))
+
+        self.report.write_text(json.dumps(dict(self.summary, ready=False)))
+        report = init(self.dest.name, "--runtime", "apptainer", "--bulk", self.report, self.manifest,
+                      "--input-dir", "input files", "--reference-dir", "references")
+        self.assertIn("production-images.json", "".join(report["pending"]))
+        site = json.loads(Path(report["site"]).read_bytes())
+        profile = json.loads(Path(report["profile"]).read_bytes())
+        self.assertEqual(site["ScanRoots"]["intake"], str(self.root / "input files"))
+        self.assertEqual(site["Volumes"]["reference_root"], str(self.root / "references"))
+        self.assertEqual(site["Reference"], self.reference)
+        self.assertEqual(site["PackLockSHA256"], "<approved-pack-lock-sha256>")
+        self.assertEqual(profile["Entry"], self.summary["Entry"])
+        self.assertEqual(profile["Program"], "<offline-nextflow-launcher>")
+        self.assertEqual(profile["Runtime"], "apptainer")
+        self.assertIs(report["service_executable"]["apptainer"], True)
+        self.assertEqual(profile.get("ApptainerPath"), None if "apptainer" in defaults else str(tools / "apptainer"))
+        tools.chmod(0o775)
+        unsafe = init("--runtime", "apptainer", "unsafe")
+        self.assertNotIn("ApptainerPath", json.loads(Path(unsafe["profile"]).read_bytes()))
+        self.assertEqual(unsafe["service_executable"]["apptainer"], "apptainer" in defaults)
+        self.assertEqual(profile["TableValidator"]["SHA256"], hashlib.sha256(binary.read_bytes()).hexdigest())
+        self.assertEqual(list((self.dest / "db_root").iterdir()), [])
+        self.assertEqual(shlex.split(report["next"])[:2], [str(binary), "doctor"])
+        Path(report["site"]).write_text("operator changes")
+        self.assertIn("已存在", init(self.dest, success=False)["error"])
+        self.assertEqual(Path(report["site"]).read_text(), "operator changes")
+
+        (self.root / "alias").symlink_to(self.root / "input files")
+        for args in (("--runtime", "other"), ("--bootstrap", "alice"), ("--bulk-test",),
+                     ("--input-dir", "alias"), ("--reference-dir", "missing"), ("--input-dir", "")):
+            init("invalid", *args, success=False)
+            self.assertFalse((self.root / "invalid").exists())
+        self.assertIn("--input-dir", init("--help")["help"])
+        (binary.parent / "packs/bulk-rnaseq/site/nextflow.json").unlink()
+        self.assertIn("模板", init("missing-kit", success=False)["error"])
+        self.assertFalse((self.root / "missing-kit").exists())
+        Path(self.launcher).unlink()
+        self.assertIn("完整 Linux 包", init("missing-kit", success=False)["error"])
 
 
 if __name__ == "__main__":

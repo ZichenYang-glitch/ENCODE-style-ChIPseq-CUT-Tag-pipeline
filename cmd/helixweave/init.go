@@ -1,0 +1,76 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+)
+
+// Only the packaged draft parser sees user arguments. It has no start or
+// bootstrap mode. Keep the caller's working directory for relative paths.
+func initSite(args []string, machine bool) (any, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	mode := []string{"--init"}
+	if machine {
+		mode = append(mode, "--json")
+	}
+	cmd := exec.Command(filepath.Join(filepath.Dir(exe), "start-site"), append(mode, args...)...)
+	var input bytes.Buffer
+	if err := json.NewEncoder(&input).Encode(initTools()); err != nil {
+		return nil, err
+	}
+	cmd.Stdin = &input
+	raw, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
+			return nil, errors.New(strings.TrimSpace(string(exit.Stderr)))
+		}
+		return nil, errors.New("请解压同版完整 Linux 包，确认 start-site 可执行且已安装系统 Python 3，再运行 helixweave init")
+	}
+	if machine {
+		// argparse renders help before dispatching the draft command.
+		if (slices.Contains(args, "--help") || slices.Contains(args, "-h")) && !json.Valid(raw) {
+			return map[string]string{"help": string(raw)}, nil
+		}
+		return json.RawMessage(raw), nil
+	}
+	return string(raw), nil
+}
+
+// The service uses its own search path. Only propose a private override
+// if the default is absent and the runner accepts this installation.
+func initTools() map[string]any {
+	detected := map[string]string{}
+	for _, name := range []string{"docker", "apptainer"} {
+		if path, e := exec.LookPath(name); e == nil {
+			detected[name] = path
+		}
+	}
+	site := runner.Site{Engine: "nextflow", Runtime: "apptainer"}
+	apptainer := site.ApptainerReady()
+	if !apptainer && detected["apptainer"] != "" {
+		site.ApptainerPath = detected["apptainer"]
+		if site.CheckApptainerPath() != nil {
+			site.ApptainerPath = ""
+		}
+	}
+	return map[string]any{
+		"detected": detected,
+		"service_executable": map[string]bool{
+			"docker":    (runner.Site{Program: runner.DockerProgram}).HostProgramReady(),
+			"apptainer": apptainer,
+		},
+		"apptainer_path": site.ApptainerPath,
+	}
+}

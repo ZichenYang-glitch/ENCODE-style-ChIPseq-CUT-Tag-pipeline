@@ -67,7 +67,7 @@ func main() {
 func run(args []string, out io.Writer) int {
 	machine := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
-	data, err := command(args)
+	data, err := command(args, machine)
 	if data == nil && err != nil {
 		data = map[string]any{"ok": false, "error": auth.NewRedactor(nil, nil).Text(err.Error())}
 	}
@@ -84,8 +84,10 @@ func run(args []string, out io.Writer) int {
 	}
 	return httpapi.ExitCode(err)
 }
-func command(args []string) (any, error) {
+func command(args []string, machine bool) (any, error) {
 	switch {
+	case len(args) > 0 && args[0] == "init":
+		return initSite(args[1:], machine)
 	case len(args) >= 2 && args[0] == "admin" && args[1] == "reindex":
 		return reindex(args[2:])
 	case len(args) > 1 && args[0] == "auth":

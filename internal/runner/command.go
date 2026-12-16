@@ -28,6 +28,9 @@ var imageID = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
 const enginePath = "/usr/local/bin:/usr/bin:/bin"
 const defaultApptainer = "/usr/bin/apptainer"
 
+// DockerProgram is fixed for both local Docker checks and execution.
+const DockerProgram = "/usr/bin/docker"
+
 var cacheDirs = []string{"config", "launch", "work/tmp", "out", "home", "nxf-home", "tmp", "nfmeta"}
 
 func engineEnv(cache string) []string {
@@ -417,7 +420,7 @@ func (d *Local) apptainerLauncher(dir string) error {
 }
 
 func dockerArgs(args ...string) []string {
-	return append([]string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "/usr/bin/docker", "--host", "unix:///var/run/docker.sock"}, args...)
+	return append([]string{"/usr/bin/env", "-i", "PATH=/usr/bin:/bin", DockerProgram, "--host", "unix:///var/run/docker.sock"}, args...)
 }
 func docker(ctx context.Context, args ...string) (string, error) {
 	argv := dockerArgs(args...)

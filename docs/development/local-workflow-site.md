@@ -13,12 +13,34 @@ existing account. Open the printed loopback address and sign in. Choose
 **Check only** for a preview or **Prepare run** to validate inputs, save a snapshot
 and prepare one Run. Wait for **Ready to start** before selecting **Start run**.
 
-For a new site, `./start-site --prepare ../my-site` creates a private directory
-with empty control, work and results directories. It combines the bundled
-[Bulk execution settings](../../packs/bulk-rnaseq/site/execution-pack.json)
+For a new site, run `./helixweave init ../my-site` from the unpacked kit.
+Use an existing parent and a new directory name. To select the backend and
+existing data directories in the same step, use this form on first use.
+
+```sh
+./helixweave init "../my site" --runtime apptainer --input-dir ../reads --reference-dir ../refs
+```
+
+Relative paths use your current directory. Use real directories outside the
+demo, with the new site outside the input and reference roots. Only the
+Docker and Apptainer programs are checked. The draft keeps your explicit
+choice even when the program is missing. Automatic selection requires a single
+backend across `PATH` and the service search path, with an executable the
+service can use. For a non-system Apptainer installation, verify any proposed
+`ApptainerPath` as described [below](#share-an-offline-image).
+
+Use `--json` for the same result. `detected` lists shell matches and
+`service_executable` reports executable file access under the draft settings.
+`ready=false` and `service_checked=false` mean that service availability and
+workflow readiness remain unverified. `next` is a separate `doctor` command
+for the configured volumes and process isolation.
+
+Both `init` and `./start-site --prepare ../my-site` use the same generator for
+the private site and empty control, work and results directories. It combines
+the bundled [Bulk execution settings](../../packs/bulk-rnaseq/site/execution-pack.json)
 and [Nextflow example](../../packs/bulk-rnaseq/site/nextflow.json) with local
 paths. If you have the installation summary and reference manifest, append
-`--bulk ../pack.json ../reference.json` to that command to prefill the draft.
+`--bulk ../pack.json ../reference.json` to either command to prefill the draft.
 Follow the [package guide](../../packaging/linux/SITE.md#首次准备-bulk-站点)
 to supply the remaining resources and an independently approved Pack lock.
 Only `./start-site --bootstrap alice ../my-site/site.json` requests an initial

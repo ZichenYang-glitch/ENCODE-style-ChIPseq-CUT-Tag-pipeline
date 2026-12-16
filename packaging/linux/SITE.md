@@ -48,21 +48,36 @@
 
 官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test` 生成输入草稿。已有可信离线 Git 仓库时，用 `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` 在另一新目录核对源码。查看新目录的 `test-checks.json`、[测试输入与源码说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。两种副本均预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
 
-准备生产配置时，在安装包外选择一个尚不存在的目录。下面两种方式任选一种，都会生成 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。准备草稿不会安装引擎、创建账号或启动服务。
+准备生产配置时，在安装包外选择一个尚不存在的新目录。父目录须已存在，路径含空格时请加引号，避开逗号、冒号及 `demo-state/`。草稿包含 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。重复执行不会覆盖已有目录或配置。生成草稿不会下载资源、签发锁、创建账号或启动服务。
 
-**用两份 JSON 预填。** 使用本站的 Pack 和参考根。为输出选择新文件，在[制备副本](#从已有安装准备-bulk-副本)的 `prepare-pack` 命令末尾加 `> ../pack.json`，在[生成参考声明](#用本地文件生成参考声明)的 `pack reference … --json` 命令末尾加 `> ../reference.json`。两条命令都成功后运行
+**用 `helixweave init` 生成配置草稿。** 在解压目录运行，也可从其他工作目录调用本包内的 `helixweave`。相对路径从当前工作目录算起。请保留同版的 `start-site` 和 `packs/`。
 
 ```sh
-./start-site --prepare ../my-site --bulk ../pack.json ../reference.json
+./helixweave init '../my site'
+```
+
+如果已明确容器后端、输入目录或参考根，可以直接用下面这条命令完成首次配置。两条命令任选一条。输入目录和参考根须已存在，请使用实际目录并在其外创建站点。
+
+```sh
+./helixweave init '../my site' \
+  --runtime docker \
+  --input-dir '../reads' \
+  --reference-dir '../references'
+```
+
+- `--runtime` 接受 `docker` 或 `apptainer`，显式指定始终优先。省略时合看 `PATH` 和服务默认路径。只有一种后端且程序路径符合服务规则时预填。两种都存在时保留 `<docker-or-apptainer>` 供选择。缺依赖仍能生成草稿。
+- `--json` 输出同一份报告。`detected` 列出 `PATH` 中可见的程序，`service_executable` 单列按草稿检查程序文件的结果。Docker 使用固定程序路径。选择 Apptainer 时，如服务默认路径未找到程序，请核对预填的 `ApptainerPath` 来自可信安装，所在目录不能由组或其他用户写入，工作卷须允许执行。
+- **草稿生成后仍为 `ready=false`。** 初始化不连接 Docker 服务、不扫描输入或推断参考修订，普通 `nextflow` 不会填入离线启动器 `Program`。按报告中的 `doctor` 命令检查已填卷和进程隔离。按下表补齐 `missing` 列出的字段，核对 `pending` 中的待确认项，再按[预览配置与首次登录](#预览配置与首次登录)核对启动条件。
+
+**用两份 JSON 预填。** 已有本站的 Pack 摘要和参考声明时，为输出选择新文件，在[制备副本](#从已有安装准备-bulk-副本)的 `prepare-pack` 命令末尾加 `> ../pack.json`，在[生成参考声明](#用本地文件生成参考声明)的 `pack reference … --json` 命令末尾加 `> ../reference.json`。两条命令都成功后运行
+
+```sh
+./helixweave init ../my-site --bulk ../pack.json ../reference.json
 ```
 
 核对 `site.json` 中的 `PackDir`、完整 `Reference`、候选 `ReferenceRevisions` 和 `bulk-nextflow.json` 中的 `Entry`。将 `Volumes.reference_root` 指向生成清单时的参考根。按表补齐输入权限和环境，核对版本及 `TableValidator.SHA256`。**按独立核准记录填写 `PackLockSHA256`**，安装摘要的 `candidate_lock_sha256` 仅供比对。
 
-**手动填写。** 没有两份输出时，生成空白模板。
-
-```sh
-./start-site --prepare ../my-site
-```
+仍可使用 `./start-site --prepare ../my-site` 生成空白模板，或加上同样的 `--bulk` 参数。该入口不探测后端。
 
 **已有获准的运行配置时**，先核对其中的 `Entry` 与该 Pack 的入口一致。在 `site.json` 里把 `SiteProfile` 改成该文件的绝对路径，即可跳过编辑 `bulk-nextflow.json`。其余字段按下表补齐。主机目录和程序用规范绝对路径，不要填符号链接或 shell 变量。计划文件和清单内的相对路径保持原样。
 

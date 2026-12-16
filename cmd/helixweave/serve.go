@@ -310,7 +310,7 @@ func environment(ctx context.Context, site runner.Site, work safefs.Mount, ast *
 			env.Containers = 1
 			_, digest, ok := strings.Cut(site.Image, "@sha256:")
 			if ok && runner.SHA.MatchString(digest) {
-				cmd := exec.CommandContext(ctx, "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "image", "inspect", "--", site.Image)
+				cmd := exec.CommandContext(ctx, runner.DockerProgram, "--host", "unix:///var/run/docker.sock", "image", "inspect", "--", site.Image)
 				cmd.Env = []string{"PATH=/usr/bin:/bin"}
 				env.Offline = cmd.Run() == nil
 			}
