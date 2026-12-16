@@ -12,8 +12,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function page(ids: string[], next_cursor: string | null, active_attempt_id: string | null = null) {
-  return Response.json({ runs: ids.map(run_id => ({ run_id, workflow_id: 'same-pack', active_attempt_id })), next_cursor });
+function page(ids: string[], next_cursor: string | null, fields: { active_attempt_id?: string; revision?: number } = {}) {
+  const runs = ids.map(run_id => ({ run_id, workflow_id: 'same-pack', active_attempt_id: null, revision: 1, ...fields }));
+  return Response.json({ runs, next_cursor });
 }
 
 function account(user_id: string) {
@@ -130,6 +131,57 @@ it.each([['a', '82'], ['new', '37']])('does not restore a stale list after the p
   expect(ids()).toEqual([id, 'visible']);
 });
 
+it('rechecks an idle page when the first page changes but keeps the same cursor', async () => {
+  vi.useFakeTimers();
+  const { result, ids, urls } = open('/runs',
+    page(['a', 'b'], '4711'), page(['private'], null),
+    page(['a', 'b'], '4711'), page(['private'], null),
+    page(['new', 'b'], '4711'), failure(503),
+    page(['new', 'b'], '4711'), page(['visible'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(15_002);
+  expect(ids()).toEqual(['a', 'b', 'private']);
+  await advance(15_000);
+  const pair = [root, root + '?cursor=4711'];
+  expect(urls()).toEqual([...pair, ...pair, ...pair]);
+  expect(ids()).toEqual([]);
+  expect(result.current.unavailable).toBe(true);
+  await advance(15_000);
+  expect(ids()).toEqual(['new', 'b', 'visible']);
+});
+
+it.each(['a', 'b'])('rechecks the former third page when its cursor now follows first-page ID %s', async id => {
+  vi.useFakeTimers();
+  const { result, ids, urls } = open('/runs',
+    page(['a'], '4711'), page(['b'], '8822'), page(['private'], null),
+    page([id], '8822'), failure(503),
+    page([id], '8822'), page(['visible'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await act(async () => { await result.current.loadMore(); });
+  await advance(15_002);
+  expect(urls().slice(3)).toEqual([root, root + '?cursor=8822']);
+  expect(ids()).toEqual([]);
+  expect(result.current.unavailable).toBe(true);
+  await advance(15_000);
+  expect(ids()).toEqual([id, 'visible']);
+  expect(result.current.hasMore).toBe(false);
+});
+
+it('refreshes the idle tail when the middle page changes order', async () => {
+  vi.useFakeTimers();
+  const { result, ids, urls } = open('/runs',
+    page(['a'], '7'), page(['b', 'c', 'd'], '45'), page(['old'], null),
+    page(['a'], '7'), page(['c', 'b', 'd'], '45'), page(['new'], null));
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await act(async () => { await result.current.loadMore(); });
+  await advance(15_002);
+  expect(ids()).toEqual(['a', 'c', 'b', 'd', 'new']);
+  expect(urls().slice(3)).toEqual([root, root + '?cursor=7', root + '?cursor=45']);
+});
+
 it('does not accept an offline page as verification after access was denied', async () => {
   vi.useFakeTimers();
   let release!: (response: Response) => void;
@@ -149,7 +201,7 @@ it('does not accept an offline page as verification after access was denied', as
 
 it('reads a single page once per interval and stops polling outside Runs when an attempt ends', async () => {
   vi.useFakeTimers();
-  const { result, ids, urls } = open('/workflows', page(['a'], null, 'active'), page(['a'], null));
+  const { result, ids, urls } = open('/workflows', page(['a'], null, { active_attempt_id: 'active' }), page(['a'], null));
   await advance(14_999);
   expect(ids()).toEqual(['a']);
   expect(result.current.hasMore).toBe(false);
@@ -192,8 +244,8 @@ it('does not download the whole history every tick after reaching the last page'
   vi.useFakeTimers();
   const { result, ids, urls } = open('/runs',
     page(['a'], '7'), page(['b'], '45'), page(['c'], null),
-    page(['a'], '7'), page(['updated-b'], '45'),
-    page(['a'], '7'), page(['updated-c'], null),
+    page(['a'], '7'), page(['b'], '45', { revision: 2 }),
+    page(['a'], '7'), page(['c'], null, { revision: 3 }),
     page(['a'], '7'),
   );
   await advance(1);
@@ -203,7 +255,8 @@ it('does not download the whole history every tick after reaching the last page'
   }
   expect(result.current.hasMore).toBe(false);
   await advance(45_000);
-  expect(ids()).toEqual(['a', 'updated-b', 'updated-c']);
+  expect(ids()).toEqual(['a', 'b', 'c']);
+  expect(result.current.runs.map(run => run.revision)).toEqual([1, 2, 3]);
   expect(urls().slice(3)).toEqual([root, root + '?cursor=7', root, root + '?cursor=45', root]);
 });
 

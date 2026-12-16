@@ -54,9 +54,9 @@ export function useRunInventory() {
       const { pages, pageParams } = cached.data;
       const index = pageParams.indexOf(cursor);
       const more = cached.fetchMeta?.fetchMore?.direction === 'forward';
-      // TanStack replays every loaded page on refetch. Rotate through idle
-      // pages on polls, but recheck changed cursors, active runs, route entry
-      // and explicit invalidations against the server.
+      // TanStack replays every loaded page on refetch. A cursor can recur
+      // after earlier IDs or cursors change, so rotate idle pages only
+      // while the entire prefix still matches.
       if (index > 0) {
         if (!onlineManager.isOnline()) {
           if (!cycle.unchanged) throw new Error('Run visibility changed while offline');
@@ -65,7 +65,7 @@ export function useRunInventory() {
         }
         const poll = cycle.tick > 0 && !cached.isInvalidated && !cached.error;
         const idle = index !== cycle.tick % pages.length && !hasActiveRun(pages[index]);
-        if (poll && idle) return pages[index];
+        if (poll && idle && cycle.unchanged) return pages[index];
       }
       try {
         const page = await listRuns(cursor === undefined ? undefined : { cursor }, { signal: context.signal });
