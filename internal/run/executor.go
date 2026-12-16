@@ -72,7 +72,7 @@ func (x *Executor) tracePlan(frozen bundle.OutputPlan) ([]byte, error) {
 // TaskPlan keeps the complete inventory separate from the active output rules
 // for both launch and offline conformance.
 func TaskPlan(source pack.GitSource, frozen bundle.OutputPlan) runner.TracePlan {
-	plan := runner.TracePlan{Source: source, Processes: frozen.Processes}
+	plan := runner.TracePlan{Source: source, Processes: frozen.Processes, InternalImages: frozen.InternalImages}
 	plan.AuxiliaryTags, plan.AuxiliaryOwners = frozen.AuxiliaryTags, frozen.AuxiliaryOwners
 	for _, rule := range frozen.Tasks {
 		plan.Rules = append(plan.Rules, runner.TraceRule{Process: rule.Process, Tag: rule.Tag, Role: rule.Role, Pattern: rule.Pattern, TaskPath: rule.TaskPath, Kind: rule.Scope.Kind, Owner: rule.Scope.ID, Cardinality: rule.Cardinality})

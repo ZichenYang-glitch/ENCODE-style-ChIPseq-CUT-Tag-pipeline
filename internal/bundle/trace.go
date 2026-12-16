@@ -9,7 +9,7 @@ import (
 	"slices"
 )
 
-// TraceLock is the complete 1.4–1.9 execution document. Keep older lock readers
+// TraceLock is the complete 1.4–1.10 execution document. Keep older lock readers
 // independent and reject private or unrecognized fields in this one.
 type TraceLock struct {
 	Delivery   json.RawMessage `json:"delivery_sha256,omitempty"`
@@ -143,6 +143,12 @@ func (d dictionary) verifyTrace(data []byte, h header, p OutputPlan, artifacts [
 	if d.Processes.present {
 		version = 6
 	}
+	if d.InternalImages.present {
+		if h.Pack.Tier != "standard" {
+			return false
+		}
+		version = 7
+	}
 	if !decodeDocument(data, &l) || d.delivery() != (l.Delivery != nil) || l.Version != version || l.Pack != h.Pack.Lock || !sha256Hex.MatchString(l.Pack) || l.Evidence.Receipt == "" || l.Evidence.Receipt != l.Receipt() {
 		return false
 	}
@@ -209,6 +215,10 @@ func (d dictionary) verifyTrace(data []byte, h header, p OutputPlan, artifacts [
 	if len(declared) != len(images) {
 		return false
 	}
+	internal := map[string]bool{}
+	for _, name := range p.InternalImages {
+		internal[images[name]] = true
+	}
 
 	// Derive every task, including tasks with zero optional files. The
 	// ordinary inventory check independently resolves IDs, roles and paths.
@@ -242,11 +252,21 @@ func (d dictionary) verifyTrace(data []byte, h header, p OutputPlan, artifacts [
 		k := key{t.Process, t.Tag}
 		files := expected[k]
 		_, tagged := p.AuxiliaryOwners[p.AuxiliaryTags[t.Process]][t.Tag]
-		if !seenAux[k] && (declared[t.Process] == "tagged_auxiliary" && tagged || declared[t.Process] == "auxiliary" && t.Tag == "-") {
+		if d.InternalImages.present && declared[t.Process] != "output" {
+			// Only unbound names can choose among the approved images. Task
+			// IDs and hashes distinguish rows even when their public tags agree.
+			if !validProcessName(t.Process) || t.Tag != "-" || !internal[t.Image] ||
+				images[t.Process] != "" && images[t.Process] != t.Image {
+				return false
+			}
+			files = map[string]File{}
+		} else if t.Image != images[t.Process] {
+			return false
+		} else if !seenAux[k] && (declared[t.Process] == "tagged_auxiliary" && tagged || declared[t.Process] == "auxiliary" && t.Tag == "-") {
 			files = map[string]File{}
 			seenAux[k] = true
 		}
-		if string(t.Source) != string(l.TaskSource(t)) || files == nil || t.Image != images[t.Process] || !taskID.MatchString(t.ID) || seen[t.ID] || !taskHash.MatchString(t.Hash) || hashes[t.Hash] || t.Exit == nil || *t.Exit != 0 || t.Attempt < 1 ||
+		if string(t.Source) != string(l.TaskSource(t)) || files == nil || !taskID.MatchString(t.ID) || seen[t.ID] || !taskHash.MatchString(t.Hash) || hashes[t.Hash] || t.Exit == nil || *t.Exit != 0 || t.Attempt < 1 ||
 			t.Sources == nil || !slices.Equal(t.Sources, slices.Sorted(maps.Keys(files))) {
 			return false
 		}

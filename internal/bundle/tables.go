@@ -43,7 +43,9 @@ type filter struct {
 func (d dictionary) tables() bool {
 	return d.Version == "1.5" || d.Version == "1.6" || d.Version == "1.9" || d.nextflowContract() && d.Validation.present
 }
-func (d dictionary) nextflowContract() bool { return d.Version == "1.7" || d.Version == "1.8" }
+func (d dictionary) nextflowContract() bool {
+	return d.Version == "1.7" || d.Version == "1.8" || d.Version == "1.10"
+}
 func (d dictionary) traced() bool {
 	return d.Version == "1.4" || d.nextflowContract() || d.tables() && d.Validation.value.Driver == "nextflow"
 }
@@ -66,7 +68,7 @@ func (d dictionary) validTables() bool {
 	if d.nextflowContract() && v != nil && v.Driver != "nextflow" {
 		return false
 	}
-	if v != nil && v.QCHook.present && !sha256Hex.MatchString(v.QCHook.value) {
+	if v != nil && v.QCHook.present && (d.InternalImages.present || !sha256Hex.MatchString(v.QCHook.value)) {
 		return false
 	}
 	if !d.validRecordCounts() {

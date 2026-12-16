@@ -68,11 +68,12 @@ type declaration struct {
 	}
 	Engine struct {
 		Driver, Entrypoint string
-		Processes          object // mode string or a tagged auxiliary declaration
-		OutputMode         string `json:"output_mode"`
-		Profile            string `json:"runtime_profile"`
-		Resume             string `json:"resume_capability"`
-		Sheet              sheet  `json:"samplesheet"`
+		Processes          object   // mode string or a tagged auxiliary declaration
+		InternalImages     []string `json:"internal_images"`
+		OutputMode         string   `json:"output_mode"`
+		Profile            string   `json:"runtime_profile"`
+		Resume             string   `json:"resume_capability"`
+		Sheet              sheet    `json:"samplesheet"`
 	}
 	Schema struct {
 		Params   string `json:"upstream_params"`
@@ -175,27 +176,30 @@ type ProcessInventory map[string]string
 func (p ProcessInventory) Names() map[string]bool {
 	m := map[string]bool{}
 	for name, mode := range p {
-		m[name] = mode == "output" || mode == "auxiliary" || mode == "tagged_auxiliary" || mode == "image_only"
+		m[name] = mode == "output" || mode == "internal" || mode == "auxiliary" || mode == "tagged_auxiliary" || mode == "image_only"
 	}
 	return m
 }
 
 func (a *AST) HasProcessInventory() bool { return a.decl.Engine.Processes != nil }
 
+// InternalImages lists the site image keys available to non-output tasks.
+func (a *AST) InternalImages() []string { return slices.Clone(a.decl.Engine.InternalImages) }
+
 // Processes is the entire image inventory, independent of this Run's branches.
-// Legacy declarations authorize only the selectors they actually declare.
 func (a *AST) Processes() map[string]bool {
-	if !a.HasProcessInventory() {
-		return a.outputProcesses()
-	}
-	names := map[string]bool{}
+	names := a.OutputProcesses()
 	for name := range a.decl.Engine.Processes {
+		names[name] = true
+	}
+	for _, name := range a.decl.Engine.InternalImages {
 		names[name] = true
 	}
 	return names
 }
 
-func (a *AST) outputProcesses() map[string]bool {
+// OutputProcesses reserves every producer, including those on inactive branches.
+func (a *AST) OutputProcesses() map[string]bool {
 	m := map[string]bool{}
 	for _, r := range a.decl.Outputs.Artifacts {
 		if r.Process != "" {
@@ -419,6 +423,14 @@ func (a *AST) compileDictionary(r *resources) error {
 	if traced && (!a.FileOutputs() || d.Engine.Resume != "nextflow") || a.FileOutputs() && !traced && d.Engine.Resume != "none" {
 		return errors.New("invalid named output driver or resume capability")
 	}
+	if d.Engine.InternalImages != nil {
+		if !traced || d.Tier != "standard" || a.HasProcessInventory() {
+			return errors.New("internal_images requires standard Nextflow outputs without processes")
+		}
+		if len(a.Processes()) > 4096 {
+			return errors.New("too many output and internal image bindings")
+		}
+	}
 	a.selection = traced || a.FileOutputs() && d.Reference != nil
 	a.resultIntegers = map[string]bool{}
 	for _, f := range a.dictionary.Formats {
@@ -443,12 +455,13 @@ func (a *AST) compileDictionary(r *resources) error {
 			return errors.New("invalid output anchor")
 		}
 	}
+	inventory := a.HasProcessInventory() || d.Engine.InternalImages != nil
 	for i, rule := range d.Outputs.Artifacts {
 		if traced != (rule.Process != "") {
 			return errors.New("each Nextflow output needs a process selector")
 		}
-		if (rule.RunTag != "" || rule.TaskPath != "") && (!traced || !a.HasProcessInventory() || rule.Scope != "run") {
-			return errors.New("run_tag and task_path require a run output in the Nextflow process inventory")
+		if (rule.RunTag != "" || rule.TaskPath != "") && (!traced || !inventory || rule.Scope != "run") {
+			return errors.New("run_tag and task_path require a Nextflow run output with processes or internal_images")
 		}
 		if rule.TaskPath != "" && (rule.Cardinality == "many" || !literalOutput(rule.TaskPath) || !literalOutput(rule.Glob)) {
 			return errors.New("task_path requires a single literal file and destination")
@@ -654,7 +667,7 @@ func (a *AST) compileDictionary(r *resources) error {
 		contract["source"] = object{"commit": a.git.Commit, "entry_sha256": a.git.EntrySHA256}
 	}
 	if processes := d.Engine.Processes; processes != nil {
-		outputs := a.outputProcesses()
+		outputs := a.OutputProcesses()
 		if !traced || len(outputs) == 0 {
 			return errors.New("process inventory requires Nextflow outputs")
 		}
@@ -671,6 +684,8 @@ func (a *AST) compileDictionary(r *resources) error {
 			return errors.New("output process outside process inventory")
 		}
 		contract["schema_version"], contract["processes"] = "1.8", processes
+	} else if d.Engine.InternalImages != nil {
+		contract["schema_version"], contract["internal_images"] = "1.10", d.Engine.InternalImages
 	}
 	if len(a.resultIntegers) != 0 {
 		if contract["schema_version"] != "1.6" {

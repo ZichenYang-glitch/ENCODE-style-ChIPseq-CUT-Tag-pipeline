@@ -155,17 +155,18 @@ type SourceIdentity struct {
 var commitID = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
 type dictionary struct {
-	Processes  planField[map[string]jsontext.Value] `json:"processes,omitempty"`
-	modes      map[string]string
-	tagged     map[string]taggedAuxiliary
-	Source     planField[*SourceIdentity] `json:"source,omitempty"`
-	digest     string
-	profiles   []profileRule
-	trackRules []trackRule
-	Validation planField[*validation] `json:"validation,omitempty"`
-	Version    string                 `json:"schema_version"`
-	Anchors    planField[[]string]    `json:"required_anchors,omitempty"`
-	Roles      map[string]struct {
+	Processes      planField[map[string]jsontext.Value] `json:"processes,omitempty"`
+	InternalImages planField[[]string]                  `json:"internal_images,omitempty"`
+	modes          map[string]string
+	tagged         map[string]taggedAuxiliary
+	Source         planField[*SourceIdentity] `json:"source,omitempty"`
+	digest         string
+	profiles       []profileRule
+	trackRules     []trackRule
+	Validation     planField[*validation] `json:"validation,omitempty"`
+	Version        string                 `json:"schema_version"`
+	Anchors        planField[[]string]    `json:"required_anchors,omitempty"`
+	Roles          map[string]struct {
 		Scope       string                 `json:"scope"`
 		Cardinality string                 `json:"cardinality"`
 		Profile     string                 `json:"format_profile"`
@@ -214,7 +215,11 @@ func (d *dictionary) decode(raw []byte) bool {
 	if !decodeDocument(raw, d) || !d.validTables() || !d.validDelivery() {
 		return false
 	}
-	if d.Processes.present != (d.Version == "1.8") || !d.Processes.present && d.Source.present != (d.Version == "1.7") {
+	if d.Processes.present != (d.Version == "1.8") || d.InternalImages.present != (d.Version == "1.10") {
+		return false
+	}
+	inventory := d.Processes.present || d.InternalImages.present
+	if !inventory && d.Source.present != (d.Version == "1.7") {
 		return false
 	}
 	if s := d.Source.value; d.Source.present && (s == nil || !commitID.MatchString(s.Commit) || !sha256Hex.MatchString(s.Entry)) {
@@ -233,20 +238,34 @@ func (d *dictionary) decode(raw []byte) bool {
 			return false
 		}
 		// publishDir hex-encodes the entire output tag in one 255-byte component.
-		if (r.RunTag.present || r.TaskPath.present) && (!d.Processes.present || r.Scope != "run") ||
+		if (r.RunTag.present || r.TaskPath.present) && (!inventory || r.Scope != "run") ||
 			r.RunTag.present && (len(r.RunTag.value) > 127 || !identifier.MatchString(r.RunTag.value)) ||
 			r.TaskPath.present && (r.Cardinality == "many" || !validMemberName(r.TaskPath.value, true) || !validMemberName(r.Glob.value, true)) {
 			return false
 		}
-		if d.Processes.present {
+		if inventory {
 			outputs[r.Process.value] = true
 		}
 		if !d.named() && (r.Glob.present || r.Witness.present) || !d.selects() && r.When.present {
 			return false
 		}
 	}
-	if !d.Processes.present {
+	if !inventory {
 		return true
+	}
+	if d.InternalImages.present {
+		d.modes = map[string]string{}
+		for _, name := range d.InternalImages.value {
+			if !validProcessName(name) || d.modes[name] != "" {
+				return false
+			}
+			d.modes[name] = "internal"
+		}
+		// Sharing a producer's image never grants its name to internal tasks.
+		for name := range outputs {
+			d.modes[name] = "output"
+		}
+		return len(outputs) > 0 && len(d.InternalImages.value) > 0 && len(d.modes) <= 4096
 	}
 	if len(outputs) == 0 || len(d.Processes.value) > 4096 {
 		return false

@@ -200,7 +200,7 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 	if e = read("result-contract.json", &contract); e != nil {
 		return g, e
 	}
-	if slices.Contains([]string{"1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9"}, contract.Version) {
+	if slices.Contains([]string{"1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10"}, contract.Version) {
 		var qc struct{ Metrics []bundle.Measurement }
 		if e = read("qc.json", &qc); e != nil {
 			return g, e

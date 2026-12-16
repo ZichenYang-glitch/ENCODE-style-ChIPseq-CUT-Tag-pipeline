@@ -316,7 +316,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		if r.Attempt.Intent.Engine == "custom" {
 			report.Receipt = call.Receipt
 		}
-		traced = traceLock(p.ID, v.Pack, r.Attempt, driver.Site, call.Sources, report)
+		traced = traceLock(p.ID, v.Pack, plan, r.Attempt, driver.Site, call.Sources, report)
 		traced.Pack, traced.Dictionary = lockSHA, docs["result-contract.json"].SHA
 		call.Receipt = traced.Receipt()
 	}
@@ -415,7 +415,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 }
 
 // This is the only conversion from private task facts to portable evidence.
-func traceLock(generation string, ast *pack.AST, a Attempt, site runner.Site, sources []pack.EvidenceSource, report runner.TraceReport) bundle.TraceLock {
+func traceLock(generation string, ast *pack.AST, plan bundle.OutputPlan, a Attempt, site runner.Site, sources []pack.EvidenceSource, report runner.TraceReport) bundle.TraceLock {
 	i := a.Intent
 	l := bundle.TraceLock{Version: 2, Run: i.Run, Attempt: i.Attempt, Generation: generation}
 	l.Trace.Drain = report.Receipt
@@ -440,7 +440,9 @@ func traceLock(generation string, ast *pack.AST, a Attempt, site runner.Site, so
 		l.Version = 5
 		e.Source = &bundle.SourceIdentity{Commit: src.Commit, Entry: src.EntrySHA256}
 	}
-	if ast.HasProcessInventory() {
+	if len(plan.InternalImages) > 0 {
+		l.Version = 7
+	} else if plan.Processes != nil {
 		l.Version = 6
 	}
 	for _, name := range slices.Sorted(maps.Keys(site.TaskImages)) {
@@ -451,6 +453,11 @@ func traceLock(generation string, ast *pack.AST, a Attempt, site runner.Site, so
 		ids[s.Path] = s.ID
 	}
 	project := func(t runner.TaskEvidence) (bundle.Task, map[string]bundle.File) {
+		// Apply the same projection to this attempt and its reused parent
+		// rows before computing either task-source or reuse digests.
+		if l.Version == 7 && plan.Processes[t.Process] != "output" {
+			t.Tag = "-"
+		}
 		files := map[string]bundle.File{}
 		for name, f := range t.Files {
 			files[ids[name]] = bundle.File{SHA256: f.SHA, Size: f.Size}

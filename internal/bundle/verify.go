@@ -335,7 +335,8 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 	if !d.decode(raw) || json.Unmarshal(docs["lock.json"], &lock) != nil {
 		return false
 	}
-	if d.Source.present != (lock.Execution.Source != nil) || d.Processes.present != (string(lock.Version) == "6") {
+	if d.Source.present != (lock.Execution.Source != nil) || d.Processes.present != (string(lock.Version) == "6") ||
+		d.InternalImages.present != (string(lock.Version) == "7") {
 		return false
 	}
 	if (d.Version == "1.7") != (string(lock.Version) == "5") {

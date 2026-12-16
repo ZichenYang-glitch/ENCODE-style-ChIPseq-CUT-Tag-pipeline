@@ -79,6 +79,9 @@ type OutputPlan struct {
 	// lock.json only admits lowercase field names. Preserve case-sensitive
 	// process keys in the dictionary and seal their mapping by digest here.
 	ProcessesSHA string `json:"processes_sha256,omitempty"`
+	// A producer's image may also be available to internal tasks. Freeze
+	// that permission separately from the producer's output mode.
+	InternalImages []string `json:"internal_images,omitempty"`
 
 	Source    *SourceIdentity              `json:"source,omitempty"`
 	Tasks     []TaskRule                   `json:"tasks,omitempty"`
@@ -111,7 +114,10 @@ func (d dictionary) selects() bool { return d.Version == "1.3" || d.tables() || 
 func (d dictionary) plan(s samples) (OutputPlan, error) {
 	tokens := map[string]string{}
 	p := OutputPlan{Processes: d.modes, Source: d.Source.value, Owners: s.Owners.value, byScope: map[string]map[string]string{"run": {"": ""}, "sample": tokens, "experiment": {}}, selection: s.Selection.value}
-	if p.Processes != nil {
+	if d.InternalImages.present {
+		p.InternalImages = d.InternalImages.value
+		p.ProcessesSHA = traceDigest(p.Processes)
+	} else if d.Processes.present {
 		p.ProcessesSHA = traceDigest(d.Processes.value)
 	}
 	if d.selects() != s.Selection.present || s.Selection.present && p.selection == nil {
