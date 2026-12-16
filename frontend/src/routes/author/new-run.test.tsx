@@ -411,10 +411,10 @@ describe('saved conditional settings', () => {
     if: { required: ['batch'] }, then: { properties: { debug: { default: 11 } } },
   };
 
-  async function openSettings(config: object, fields: object = { group: groupSchema }) {
+  async function openSettings(config: object, fields: object = { group: groupSchema }, conditions: object = {}) {
     const user = userEvent.setup();
     const properties = { count: { type: 'integer' }, ...fields };
-    api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: { ...schema.config_schema, properties } });
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: { ...schema.config_schema, properties, ...conditions } });
     api.getIntakeDraft.mockResolvedValue({ ...draft, revision: 1, config: { ...config, count: 5 } });
     api.putIntakeDraft.mockImplementation(async (_, body) => ({ ...draft, ...body, revision: body.base_revision + 1 }));
     mount();
@@ -470,18 +470,18 @@ describe('saved conditional settings', () => {
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
   });
 
-  it('shows the final enum default when another default changes the allowed values', async () => {
-    api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: {
-      ...schema.config_schema,
-      properties: { group: groupSchema, batch: { type: 'integer', default: 4 }, x: { type: 'string', default: 'a' } },
+  it.each(['base', 'else'])('shows and saves the final enum default when the initial default is in %s', async source => {
+    const group = { enabled: false };
+    const x = source === 'base' ? { type: 'string', default: 'a' } : { type: 'string' };
+    await openSettings({ group }, { group: groupSchema, batch: { type: 'integer', default: 4 }, x }, {
       if: { required: ['batch'] },
       then: { properties: { x: { type: 'string', enum: ['b', 'bb'], default: 'b' } } },
-    } });
-    api.getIntakeDraft.mockResolvedValue({ ...draft, config: { group: { enabled: false } } });
-    mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Workflow settings' }));
-    expect(await screen.findByLabelText('x')).toHaveValue('b');
-    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+      ...(source === 'else' && { else: { properties: { x: { type: 'string', default: 'a' } } } }),
+    });
+    expect(screen.getByLabelText('batch')).toHaveValue(4);
+    expect(screen.getByLabelText('x')).toHaveValue('b');
+    fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    await expectSave(2, { group, count: 0, batch: 4, x: 'b' });
   });
 
   it('blocks an unstable form even when the root switch is on and a child is closed', async () => {
@@ -494,7 +494,7 @@ describe('saved conditional settings', () => {
     api.getIntakeDraft.mockResolvedValue({ ...draft, config: { enabled: true, group: { enabled: false } } });
     mount();
     await userEvent.click(await screen.findByRole('button', { name: 'Workflow settings' }));
-    expect(screen.getByText('Could not resolve workflow defaults. Your draft is unchanged.')).toBeVisible();
+    expect(await screen.findByText('Could not resolve workflow defaults. Your draft is unchanged.')).toBeVisible();
     expect(screen.queryByRole('group', { name: 'Config view mode' })).toBeNull();
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
     expect(api.createRun).not.toHaveBeenCalled();

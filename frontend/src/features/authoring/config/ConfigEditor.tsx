@@ -33,13 +33,9 @@ function findConditionalChanges(schema: RJSFSchema, previous: unknown, next: unk
   ];
 }
 
-function hasClosedSection(value: unknown): boolean {
-  return isPlainObject(value) && (value.enabled === false || Object.values(value).some(hasClosedSection));
-}
-
 // RJSF applies defaults on prop updates as well as user edits. Keep closed
 // sections exactly as supplied, including any explicit edits made while off.
-function preserveClosedSections(value: JsonObject, populated: JsonObject): JsonObject {
+export function preserveClosedSections(value: JsonObject, populated: JsonObject): JsonObject {
   if (value.enabled === false) return value;
   const result = { ...populated };
   for (const [key, child] of Object.entries(value)) {
@@ -79,9 +75,11 @@ function sectionAt(config: JsonObject, path: string[]) {
   return section;
 }
 
-export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, locked = false }: {
+export function ConfigEditor({ schema, value, formData: resolved, onChange, focus, onFocusHandled, locked = false }: {
   schema: RJSFSchema;
   value: JsonObject;
+  /** Resolved display only. YAML, confirmation and undo use the draft in value. */
+  formData?: JsonObject;
   onChange: (value: JsonObject) => void;
   focus?: ConfigFocusRequest | null;
   onFocusHandled?: () => void;
@@ -133,15 +131,16 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
     onFocusHandled?.();
   }, [focus, onFocusHandled, schema, mode, search, coreOnly, yamlError, parameters, includeHidden]);
 
+  const displayed = resolved ?? value;
   const outlineEntries = useMemo(() => {
     if (parameters) return [];
     const props = schema.properties ?? {};
     return Object.entries(props).map(([key, def]) => ({
       key,
       label: isPlainObject(def) && typeof def.title === 'string' ? def.title : key,
-      modified: isPlainObject(def) && 'default' in def && JSON.stringify(value[key]) !== JSON.stringify(def.default),
+      modified: isPlainObject(def) && 'default' in def && JSON.stringify(displayed[key]) !== JSON.stringify(def.default),
     }));
-  }, [schema, value, parameters]);
+  }, [schema, displayed, parameters]);
 
   const visible = useMemo(() => {
     if (parameters || (!coreOnly && !search)) return { schema, hidden: 0 };
@@ -155,7 +154,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
           coreOnly &&
           isPlainObject(definition) &&
           'default' in definition &&
-          JSON.stringify(value[key]) === JSON.stringify(definition.default);
+          JSON.stringify(displayed[key]) === JSON.stringify(definition.default);
         return matches && !isDefault;
       }),
     );
@@ -163,11 +162,12 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
       schema: { ...schema, properties },
       hidden: Object.keys(schema.properties ?? {}).length - Object.keys(properties).length,
     };
-  }, [schema, value, coreOnly, search, parameters]);
+  }, [schema, displayed, coreOnly, search, parameters]);
 
-  const hasClosed = useMemo(() => !parameters && hasClosedSection(value), [parameters, value]);
-  const formData = useMemo(() => hasClosed ? withOpenDefaults(visible.schema, value) : value,
-    [hasClosed, visible.schema, value]);
+  // Local edits (including undo) can also omit fields. Keep their defaults
+  // in the form so RJSF cannot emit a second edit while receiving new props.
+  const formData = useMemo(() => resolved ?? (parameters ? value : withOpenDefaults(visible.schema, value)),
+    [resolved, parameters, visible.schema, value]);
 
   const updateForm = (next: JsonObject, fromYaml = false) => {
     const paths = findConditionalChanges(schema, value, next);
@@ -270,7 +270,7 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
               schema={visible.schema}
               widgets={parameters ? catalogWidgets : workbenchRjsf.widgets}
               uiSchema={parameters ? { 'ui:ObjectFieldTemplate': ParameterCatalog } : undefined}
-              experimental_defaultFormStateBehavior={parameters || hasClosed ? { emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' } : undefined}
+              experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' }}
               formData={formData}
               disabled={locked || Boolean(yamlError || pending)}
               validator={rjsfValidator}
@@ -280,9 +280,8 @@ export function ConfigEditor({ schema, value, onChange, focus, onFocusHandled, l
               showErrorList={false}
               onChange={(event: IChangeEvent) => {
                 const data = event.formData as JsonObject;
-                const next = hasClosed
-                  ? closeFromDraft(value, formData, data) ?? withOpenDefaults(visible.schema, data)
-                  : data;
+                const next = parameters ? data
+                  : closeFromDraft(value, formData, data) ?? withOpenDefaults(visible.schema, data);
                 if (!visible.hidden) return updateForm(next);
                 const retained = Object.fromEntries(Object.entries(value).filter(([key]) =>
                   !Object.prototype.hasOwnProperty.call(visible.schema.properties ?? {}, key)));

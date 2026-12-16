@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { deepEquals, getDefaultFormState, mergeSchemas, type RJSFSchema } from '@rjsf/utils';
+import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
 import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
 import { SampleTable, type SampleCellIssue, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
@@ -11,7 +11,7 @@ import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
 import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch } from '../../features/authoring/model/draftFeedback';
 import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
-import { isJsonObject, isPlainObject } from '../../contracts/jsonSafety';
+import { isJsonObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
 import { rjsfValidator } from '../../contracts/schemaContract';
 import type { JsonObject } from '../../contracts/types';
@@ -24,55 +24,33 @@ import { DraftPackConfirmation } from './DraftPackConfirmation';
 import { DraftNavigationGuard } from './DraftNavigationGuard';
 
 const ImportProposal = lazy(() => import('../../features/agent-dock/ImportProposal'));
-const ConfigEditor = lazy(() => import('../../features/authoring/config/ConfigEditor').then(({ ConfigEditor }) => ({ default: ConfigEditor })));
+const defaultsError = <p role="alert" className="notice notice-error">Could not resolve workflow defaults. Your draft is unchanged.</p>;
 
-// Match ConfigEditor's closed sections on every pass. A missing field in
-// one of them must not activate a default elsewhere on the next pass.
-function retainClosedSections(saved: JsonObject, populated: JsonObject): JsonObject | undefined {
-  if (saved.enabled === false) return saved;
-  let result: JsonObject | undefined;
-  for (const [key, child] of Object.entries(saved)) {
-    const field = populated[key];
-    if (!isPlainObject(child) || !isPlainObject(field)) continue;
-    const retained = retainClosedSections(child, field);
-    if (retained) {
-      result ??= { ...populated };
-      result[key] = retained;
-    }
-  }
-  return result;
-}
-
-// A later pass can add a field or change its default (e.g. an enum).
-// Only keys absent from the draft are eligible for display defaults.
-function displayDefaults(saved: JsonObject, resolved: JsonObject): RJSFSchema {
-  const properties: Record<string, RJSFSchema> = {};
-  for (const [key, value] of Object.entries(resolved)) {
-    const original = saved[key];
-    if (isPlainObject(value) && (original === undefined || isPlainObject(original))) {
-      const nested = displayDefaults(original ?? {}, value);
-      if (nested.properties) properties[key] = nested;
-    } else if (original === undefined) properties[key] = { default: value };
-  }
-  return Object.keys(properties).length ? { properties } : {};
-}
+// Resolve the display inside the lazy boundary so the editor and the page
+// can use the same rule for closed sections on every pass.
+const DraftConfig = lazy(async () => {
+  const { ConfigEditor, preserveClosedSections } = await import('../../features/authoring/config/ConfigEditor');
+  type Props = Omit<ComponentProps<typeof ConfigEditor>, 'formData'> & { edited: boolean; showError: boolean };
+  return {
+    default: function DraftConfig({ edited, showError, ...props }: Props) {
+      const { schema, value } = props;
+      const formData = useMemo(() => edited || readParameterCatalog(schema)
+        ? undefined : formValue(schema, value, preserveClosedSections), [edited, schema, value]);
+      if (formData === null) return showError ? defaultsError : null;
+      return <ConfigEditor {...props} formData={formData} />;
+    },
+  };
+});
 
 // RJSF emits onChange on mount when it supplies missing defaults. Seed only
 // the form's display so viewing settings leaves the saved draft and retry intact.
-function formProps(schema: RJSFSchema, saved: JsonObject, kind: 'config' | 'options') {
+function formValue(schema: RJSFSchema, saved: JsonObject, preserve?: (saved: JsonObject, populated: JsonObject) => JsonObject) {
   let value = saved;
   for (let pass = 0; pass < 64; pass++) {
     const populated = getDefaultFormState(rjsfValidator, schema, value, schema);
     if (!isJsonObject(populated)) return null;
-    const retained = kind === 'config' ? retainClosedSections(saved, populated) : undefined;
-    const next = retained ?? populated;
-    if (deepEquals(next, value)) {
-      if (!retained) return { schema, value };
-      // ConfigEditor fills open fields once. Seed that pass without changing
-      // the draft used for YAML, clear confirmation and undo.
-      const displaySchema = pass > 1 ? mergeSchemas(schema, displayDefaults(saved, value)) : schema;
-      return { schema: displaySchema, value: saved };
-    }
+    const next = preserve ? preserve(saved, populated) : populated;
+    if (deepEquals(next, value)) return value;
     value = next;
   }
   return null;
@@ -100,17 +78,9 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const invalidNumbers = [...invalidInputs.keys()].some((id) => id !== 'yaml');
   const showConfig = settingsOpen || invalidInputs.size > 0;
   const showOptions = settingsOpen || invalidNumbers;
-  // Pass edits through as entered and keep parameter catalogs sparse.
-  const configForm = useMemo(() => {
-    if (!schema) return null;
-    const { configSchema } = schema;
-    const value = state.config;
-    if (!showConfig || configEdited || readParameterCatalog(configSchema)) return { schema: configSchema, value };
-    return formProps(configSchema, value, 'config');
-  }, [showConfig, schema, state.config, configEdited]);
   const optionsValue = useMemo(() =>
     showOptions && schema && !optionsEdited
-      ? formProps(schema.optionSchema, state.options, 'options')?.value : state.options, [showOptions, schema, state.options, optionsEdited]);
+      ? formValue(schema.optionSchema, state.options) : state.options, [showOptions, schema, state.options, optionsEdited]);
   const [focusTarget, setFocusTarget] = useState<SampleFocusTarget | null>(null);
   const [settingFocus, setSettingFocus] = useState<ConfigFocusRequest | null>(null);
   const focusNonce = useRef(0);
@@ -346,12 +316,11 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       <fieldset disabled={locked} hidden={step !== 'Inputs'} className="m-0 min-w-0 space-y-5 border-0 p-0">
         <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
           <div id="workflow-settings" hidden={!settingsOpen} className="space-y-2 rounded-xl border border-border-hairline">
-            {(!configForm || !optionsValue) && (
-              <p role="alert" className="notice notice-error">Could not resolve workflow defaults. Your draft is unchanged.</p>
-            )}
-            {showConfig && hasConfig && configForm && (
+            {!optionsValue && defaultsError}
+            {showConfig && hasConfig && (
               <Suspense fallback={<p role="status" className="p-4 text-sm">Loading parameters…</p>}>
-                <ConfigEditor {...configForm} onChange={workbench.updateConfig} locked={locked}
+                <DraftConfig schema={schema.configSchema} value={state.config} edited={configEdited} showError={!!optionsValue}
+                  onChange={workbench.updateConfig} locked={locked}
                   focus={settingFocus?.path.startsWith('config') ? settingFocus : null} onFocusHandled={() => setSettingFocus(null)} />
               </Suspense>
             )}
