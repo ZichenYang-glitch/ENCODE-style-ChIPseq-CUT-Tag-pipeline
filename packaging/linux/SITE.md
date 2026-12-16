@@ -23,7 +23,9 @@
   --version "$approved_version" --lock-sha256 "$approved_lock" --json
 ```
 
-核对 `action=add_execution`、流程 ID、版本、锁和 `reference_revisions`。若原默认项未列出参考，`default_reference_revisions` 会列明它原来可见的修订。此时 `written=false`。确认后在原命令末尾加 `--out ../my-site/next.json`，只新建草稿。目标须在所有 Pack、站点卷和输入根之外。核对差异和原配置未变后，停服，用 `./start-site ../my-site/next.json` 重启已有站点，沿用原账号。离线预览会核对镜像映射和摘要格式。若返回主机绑定提示，请在启动前补齐 `Profile`、`Endpoint`、`Version` 和本机程序路径 `Program`。启动和预检仍会核验环境。
+核对 `action=add_execution`、流程 ID、版本、锁和 `reference_revisions`。若原默认项未列出参考，`default_reference_revisions` 会列明它原来可见的修订。此时 `written=false`。确认后在原命令末尾加 `--out ../my-site/next.json`，只新建草稿。目标须在所有 Pack、站点卷和输入根之外。核对差异和原配置未变后，停服，用 `./start-site ../my-site/next.json` 重启已有站点，沿用原账号。启动和预检仍会核验环境。
+
+离线预览会核对镜像映射和摘要格式。请在启动前按提示补齐本站的 `Profile`、`Endpoint`、`Version`、`Runtime` 和程序绝对路径 `Program`。Nextflow 使用逐进程的 `TaskImages`。其他引擎使用单个容器时，Docker 的 `Image` 须含固定摘要，Apptainer 需要本地 SIF 绝对路径 `Image` 及对应的 `ImageSHA`。
 
 相同条目返回 `unchanged`，不写文件。活动版本冲突、锁未获准或参考不匹配时先修正。仅浏览用 `pack import`。同 ID 的只读登记须另行审核移除，历史锁保留 `RecoveryOnly`。
 

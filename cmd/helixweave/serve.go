@@ -381,7 +381,7 @@ func openStore(ctx context.Context, root *safefs.Root) (*sqlite.Store, error) {
 	return sqlite.Open(ctx, dir)
 }
 
-// executionPack.load has already admitted this Pack's Nextflow image map.
+// executionPack.load has checked command bindings and any Nextflow image map.
 func environment(ctx context.Context, site runner.Site, work safefs.Mount, ast *pack.AST, hooks hook.Site, images *runner.ImageAdmission) httpapi.Environment {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -411,12 +411,9 @@ func environment(ctx context.Context, site runner.Site, work safefs.Mount, ast *
 		switch site.Runtime {
 		case "docker":
 			env.Containers = 1
-			_, digest, ok := strings.Cut(site.Image, "@sha256:")
-			if ok && runner.SHA.MatchString(digest) {
-				cmd := exec.CommandContext(ctx, runner.DockerProgram, "--host", "unix:///var/run/docker.sock", "image", "inspect", "--", site.Image)
-				cmd.Env = []string{"PATH=/usr/bin:/bin"}
-				env.Offline = cmd.Run() == nil
-			}
+			cmd := exec.CommandContext(ctx, runner.DockerProgram, "--host", "unix:///var/run/docker.sock", "image", "inspect", "--", site.Image)
+			cmd.Env = []string{"PATH=/usr/bin:/bin"}
+			env.Offline = cmd.Run() == nil
 		case "apptainer":
 			env.Containers = 1
 			env.Offline = site.ApptainerReady() && images.CheckSingleSIF(site) == nil

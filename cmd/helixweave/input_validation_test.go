@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
@@ -21,8 +24,20 @@ func editing(d record) record {
 	return record{"draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"], "config": record{}, "options": record{}}
 }
 
-// Both default custom and explicit sheet-only plans must fail before saving
-// anything executable. Recheck the layout and the manifest after preflight.
+func rejectSiteLayout(t *testing.T, bin string, s serviceTest, reason string) {
+	t.Helper()
+	state := observeService(t, s)
+	before := state()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "serve", "--config", s.cfg, "--json").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "site.PlanFiles") || !strings.Contains(string(out), reason) || state() != before {
+		t.Fatalf("expected %q without a database write, got %v %s", reason, err, out)
+	}
+}
+
+// Explicitly invalid layouts fail at startup. A legacy site with no layout
+// retains input review, but preflight cannot save an unusable plan.
 func TestReferenceParameterDelivery(t *testing.T) {
 	bin := buildService(t)
 	for _, mode := range []string{"default", "sheet-only", "envelope", "nextflow.config", "layout-drift", "member-drift", "escaped-member", "flag", "flag-plan-drift", "flag-revision-drift"} {
@@ -47,7 +62,7 @@ func TestReferenceParameterDelivery(t *testing.T) {
 				ref.ClosureSHA256 = pack.Digest(raw)
 			}
 			blocked := mode == "default" || mode == "sheet-only" || mode == "envelope" || mode == "nextflow.config"
-			s := startService(t, t.Context(), bin, dir, 0, func(d *deployment) {
+			s := prepareService(t, t.Context(), bin, dir, 0, func(d *deployment) {
 				d.Reference = namedSequenceRef(t, d.Volumes[safefs.Reference], "v1", "a&b.fa")
 				if withFlag {
 					tag(d.Reference, "secondary")
@@ -62,6 +77,15 @@ func TestReferenceParameterDelivery(t *testing.T) {
 				}
 			})
 			defer s.stop()
+			if blocked && mode != "default" {
+				reason := "invalid site plan file"
+				if mode == "sheet-only" {
+					reason = "reference parameters require an approved parameter file"
+				}
+				rejectSiteLayout(t, bin, s, reason)
+				return
+			}
+			s.restart()
 			s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 			body := editing(s.request("GET", countAPI+"intake-draft", nil, true, 200))
 			body["sample_rows"] = []record{{"row_id": "r1", "cells": record{"sample": "S", "fragments": "17"}}}
@@ -137,6 +161,13 @@ func TestReferenceParameterDelivery(t *testing.T) {
 				var d deployment
 				requireOK(t, loadConfig(s.cfg, &d))
 				d.PlanFiles.Parameters = ""
+				writeFixture(t, filepath.Dir(s.cfg), filepath.Base(s.cfg), d)
+				rejectSiteLayout(t, bin, s, "reference parameters require an approved parameter file")
+				if readFixture(t, filepath.Dir(plan), "plan.json") != string(raw) {
+					t.Fatal("invalid deployment changed the sealed plan")
+				}
+				// A valid new layout still cannot launch the old plan.
+				d.PlanFiles.Parameters = "plan/other.json"
 				writeFixture(t, filepath.Dir(s.cfg), filepath.Base(s.cfg), d)
 			case "member-drift":
 				var doc map[string]json.RawMessage

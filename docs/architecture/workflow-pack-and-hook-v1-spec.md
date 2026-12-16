@@ -24,11 +24,12 @@ ENCODE Pack 独占 `genome_resources` 组装及 IDR、consensus、SEACR、raw/fi
 
 ### workflow.yaml 字段
 
-v1 接受单个 UTF-8 YAML 文档，只用 JSON 数据模型。重复键、别名/合并键、自定义 tag、未声明字段均为编译错误。路径为包根相对 POSIX 路径，工程入口相对锁定的上游树，产物相对本次 Attempt 的结果根。禁止绝对路径、空段、点段、符号链接和远程 include。宿主安装路径只出现在部署端。顶层仅 `hooks`、`handoffs`、`tracks` 可省，分别默认为 `{}`、`[]`、`[]`。下表含 G2 目标字段。
+v1 接受单个 UTF-8 YAML 文档，只用 JSON 数据模型。重复键、别名/合并键、自定义 tag、未声明字段均为编译错误。路径为包根相对 POSIX 路径，工程入口相对锁定的上游树，产物相对本次 Attempt 的结果根。禁止绝对路径、空段、点段、符号链接和远程 include。宿主安装路径只出现在部署端。顶层可省略 `review_only`、`hooks`、`handoffs`、`tracks`。后三项分别默认为 `{}`、`[]`、`[]`。下表含 G2 目标字段。
 
 | 字段 | 类型与验收 |
 | --- | --- |
 | `api_version, id, version, name, qualification_tier` | 协议常量 `helixweave.io/v1`；小写短名 `^[a-z][a-z0-9-]{0,63}$`；SemVer；显示名；`standard\|qualified`。同一 id/version 只能对应一个锁。 |
+| `review_only` | 仅核对的副本写布尔值 `true`，由声明文件摘要绑定。执行版省略此字段，仍需站点独立核准。 |
 | `upstream` | 对象 `{name, release, revision, license}`，分别为来源、版本、固定提交和 SPDX 标识。Nextflow 可用 `git_root` 指定包内只读源码目录，见下文 S2e。 |
 | `engine` | `{driver, entrypoint, runtime_profile, resume_capability, output_mode?, samplesheet}`。driver 为 `nextflow\|snakemake\|custom`，profile 为部署别名，resume 为 `nextflow\|snakemake\|none` 且须与驱动相容。custom 只用准入的固定程序和参数形状。Nextflow 强制第 5 节的 trace，可用 `processes` 声明完整进程清单，见 S2f。 |
 | `engine.samplesheet` | `{format: csv\|tsv, upstream_schema, expose_columns, path_columns, column_map?, internal_columns?}`。输出按暴露的原生列序。`column_map` 将规范键一对一映射到原生列名，缺省同名。`internal_columns` 仅用于归属、绑定和校验，映射为 null，不写入原生表。拒绝重名、未知列、内外列重叠和未绑定的路径列。 |
@@ -598,13 +599,17 @@ IRENE-319 的生产核对表包含 56 个进程名，其中 6 个已有产物规
 
 镜像核对通过后仍维持生产核对副本 `ready=false`。有真实任务的进程需另行核准精确名称、触发条件、任务标签、归属、重数及恢复身份，再声明可接收规则。不得按名称后缀匹配，或把未知记录从 trace 中滤掉。
 
-#### 安装入口与服务准入（IRENE-425，待复核）
+#### 安装入口与服务准入（IRENE-425）
 
 核对模板在 `workflow.yaml` 顶层写 `review_only: true`。该可选字段只接受布尔值 `true`。核对稿可以保留完整的产物、指标和镜像清单，允许编译、核对输入与只读导入，禁止登记为活动或恢复版本。产物非空和清单中存在 `image_only` 均不足以确定用途。执行版本省略该字段，仍需站点独立核准及完整绑定。
 
 `pack.lock.json` 已记录整个 `workflow.yaml` 的摘要。增删限制须重新编译，旧锁不能沿用。此改动不改变输入、结果契约或既有执行版本的锁。既有未标记的核对副本缺少可供机器区分的用途信息，应保留原件并按核对模板另制新副本。不能把候选摘要抄入执行配置作为审批。
 
 `start-site` 将原配置交给服务。首位管理员只在默认项和全部追加项通过同一次服务准入后创建。每项分别核对站点提供的 `PackLockSHA256`、安装内容、入口、计划、镜像和参考授权。错误指出配置项，禁止从本地文件自动补核准值。核准记录的独立来源由站点保证。只读登记不参与执行选择，恢复项保留原锁和授权范围。加装与切换预览检查相同的包、入口、计划、镜像映射和参考授权。主机绑定缺项在离线预览中提示，激活时必须补齐。运行环境的镜像实测留给服务。老式 custom 站点未设置计划文件和引擎参数时保留原有参考浏览能力。运行时仍须核验封存计划与实际资源。
+
+显式计划布局缺少必需的参数文件或占用保留文件名时，拒绝启动，保留控制库和历史计划。改成另一份有效布局后可重启，旧计划与新布局不匹配时仍须在执行前拒绝。
+
+活动项的 `Program` 必须是绝对路径，容器内程序也遵守此约束。Nextflow 按进程绑定镜像。其他引擎必须选择本机、Docker 或 Apptainer 运行。Docker 的 `Image` 固定到摘要，Apptainer 填写绝对路径 `Image` 和 `ImageSHA`。缺少这些绑定时，离线预览提示待补项，启动在建号前停止。绑定齐全后，运行环境是否可用仍由服务探测。
 
 验收使用临时合成站点。已核准、声明和绑定齐全的包能通过原入口到达预检，流程 ID、版本后缀、目录名和包外报告均不决定资格。缺声明或绑定时停止，追加项不能借用默认项的许可。首跑不要求已有任务记录、交付代或结果签收。
 

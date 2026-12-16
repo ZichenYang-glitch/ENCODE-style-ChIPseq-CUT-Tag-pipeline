@@ -148,7 +148,7 @@ func (p executionPack) load(ctx context.Context, roots map[safefs.Role]*safefs.R
 		}
 	}
 	if ast.Driver() == "nextflow" && images.CheckTasks(ctx, site, ast.Processes()) != nil {
-		return errors.New("SiteProfile.TaskImages 请逐项核对进程、镜像摘要与本地可用性")
+		return errors.New("SiteProfile.TaskImages 请核对 Runtime、Version、逐进程镜像摘要与本地可用性")
 	}
 	driver := &runner.Local{Site: site, DB: roots[safefs.Database], Work: roots[safefs.Work],
 		PlanFiles: p.PlanFiles, Source: ast.GitSource(), FileOutputs: ast.FileOutputs() && ast.Driver() != "nextflow"}
@@ -169,10 +169,7 @@ func checkHostBinding(site runner.Site) error {
 	if !runner.ID.MatchString(site.Endpoint) || site.Version == "" {
 		return errors.New("SiteProfile 请核对 Endpoint 和 Version")
 	}
-	if (site.Engine == "nextflow" || site.Runtime == "local") && !filepath.IsAbs(site.Program) {
-		return errors.New("SiteProfile.Program 请填写本机启动器的绝对路径")
-	}
-	return nil
+	return site.CheckCommandBindings()
 }
 
 // The Pack lock covers workflow.yaml, including review_only. A review

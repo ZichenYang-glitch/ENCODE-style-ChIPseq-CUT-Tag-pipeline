@@ -229,6 +229,37 @@ func (d *Local) Materialize(i LaunchIntent, inputs map[string][]byte) error {
 	}
 	return d.sealInputs(i, files, view, initial)
 }
+
+// CheckCommandBindings checks the command's static requirements without
+// opening images or running programs. Nextflow binds images per task.
+func (s Site) CheckCommandBindings() error {
+	if !filepath.IsAbs(s.Program) {
+		return errors.New("SiteProfile.Program must be an absolute path")
+	}
+	if !filepath.IsAbs(s.Entry) || strings.ContainsAny(s.Entry, ",:\n") {
+		return errors.New("SiteProfile.Entry must be an absolute path without commas, colons or newlines")
+	}
+	if s.Engine == "nextflow" || s.Runtime == "local" {
+		return nil
+	}
+	switch s.Runtime {
+	case "docker":
+		if !imageID.MatchString(s.Image) {
+			return errors.New("SiteProfile.Image must pin a Docker image by SHA-256")
+		}
+	case "apptainer":
+		if !filepath.IsAbs(s.Image) {
+			return errors.New("SiteProfile.Image must be an absolute SIF path")
+		}
+		if !SHA.MatchString(s.ImageSHA) {
+			return errors.New("SiteProfile.ImageSHA must contain the approved SIF digest")
+		}
+	default:
+		return errors.New("SiteProfile.Runtime must be local, docker or apptainer")
+	}
+	return nil
+}
+
 func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	inputs, err := d.checkInputs(i)
 	if err != nil {
@@ -261,8 +292,8 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	diag := root + "/attempts/" + i.Attempt
 	launch := root + "/" + d.launchDir(i)
 	site := d.Site
-	if !filepath.IsAbs(site.Program) || !filepath.IsAbs(site.Entry) || strings.ContainsAny(site.Entry, ",:\n") {
-		return nil, "", fs.ErrInvalid
+	if err := site.CheckCommandBindings(); err != nil {
+		return nil, "", err
 	}
 	name := runName(i)
 	if i.Parent != "" && !d.Capabilities().Resume {
@@ -346,9 +377,6 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	}
 	switch site.Runtime {
 	case "docker":
-		if !imageID.MatchString(site.Image) {
-			return nil, "", fs.ErrPermission
-		}
 		h := handle(i)
 		args := dockerArgs("run", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--name", h.containerName(), "--label", "helixweave.scope="+h.containerName(), "--mount", "type=bind,src="+cache+",dst="+cache, "--mount", "type=bind,src="+cache+"/config,dst="+cache+"/config,readonly", "--mount", "type=bind,src="+diag+",dst="+diag, "--mount", "type=bind,src="+site.Entry+",dst="+site.Entry+",readonly", "--entrypoint", inner[0], "-i")
 		for _, name := range readOnly {
@@ -358,9 +386,6 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 		args = append(args, site.Image)
 		return append(args, inner[1:]...), root, nil
 	case "apptainer":
-		if !filepath.IsAbs(site.Image) || !SHA.MatchString(site.ImageSHA) {
-			return nil, "", fs.ErrPermission
-		}
 		f, e := os.Open(site.Image)
 		if e != nil {
 			return nil, "", e

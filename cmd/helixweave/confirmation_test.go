@@ -121,11 +121,12 @@ func TestControlledSnapshot(t *testing.T) {
 	bin := buildService(t)
 	for _, mode := range []string{"native", "multiple", "read-drift", "ref-drift", "registry-drift"} {
 		t.Run(mode, func(t *testing.T) {
-			dir, a := inputPack(t, mode == "native" || mode == "multiple")
+			native := mode == "native" || mode == "multiple"
+			dir, a := inputPack(t, native)
 			reads := t.TempDir()
 			inputFiles(t, reads)
 			var refs []*pack.Reference
-			s := startService(t, t.Context(), bin, dir, 0, func(d *deployment) {
+			s := prepareService(t, t.Context(), bin, dir, 0, func(d *deployment) {
 				refs = []*pack.Reference{sequenceRef(t, d.Volumes[safefs.Reference], "v1")}
 				if mode == "multiple" {
 					refs = append(refs, sequenceRef(t, d.Volumes[safefs.Reference], "v2"))
@@ -135,6 +136,15 @@ func TestControlledSnapshot(t *testing.T) {
 				d.PlanFiles = pack.PlanFiles{Parameters: "plan/p.json", SampleSheet: "plan/samples.csv"}
 			})
 			defer s.stop()
+			if native {
+				rejectSiteLayout(t, bin, s, "missing native engine input")
+				// A legacy site without a plan still supports confirmation only.
+				var d deployment
+				requireOK(t, loadConfig(s.cfg, &d))
+				d.PlanFiles = pack.PlanFiles{}
+				writeFixture(t, filepath.Dir(s.cfg), filepath.Base(s.cfg), d)
+			}
+			s.restart()
 			base := "workflows/sample-count/"
 			draft := base + "intake-draft"
 			profiles := s.request("GET", base+"reference-profiles?limit=1", nil, false, 200)
@@ -236,7 +246,7 @@ func TestControlledSnapshot(t *testing.T) {
 			}
 			run := s.request("POST", base+"runs", record{"snapshot_id": web["snapshot_id"], "snapshot_sha256": web["snapshot_sha256"], "create_key": "submit"}, false, 200)["run"].(record)
 			id := run["run_id"].(string)
-			if mode == "native" || mode == "multiple" {
+			if native {
 				swap := maps.Clone(req)
 				one, two := maps.Clone(samples[0]), maps.Clone(samples[1])
 				one["fastq_1"], two["fastq_1"] = two["fastq_1"], one["fastq_1"]

@@ -209,7 +209,8 @@ class PrepareSite(unittest.TestCase):
         site.write_text(json.dumps(dict(self.site, **primary)))
         subprocess.run([self.binary, "pack", "import", folder, "--config", site, "--lock-sha256", lock],
                        check=True, stdout=subprocess.DEVNULL)
-        for entries in (preview, dict(primary, ExecutionPacks=[preview])):
+        for entries in (preview, dict(primary, ExecutionPacks=[preview]),
+                        dict(primary, ExecutionPacks=[dict(preview, RecoveryOnly=True)])):
             site.write_text(json.dumps(dict(self.site, **entries)))
             for args in ((site,), ("--bootstrap", "alice", site)):
                 self.assertIn("review_only", self.launch(*args).stderr)
@@ -219,6 +220,25 @@ class PrepareSite(unittest.TestCase):
             workflow.write_text("review_only: " + value + "\n" + original)
             result = subprocess.run([self.binary, "pack", "compile", folder], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
+
+    def test_additional_pack_needs_its_own_runtime_bindings(self):
+        primary = self.execution(self.root / "default")
+        extra = self.execution(self.root / "extra", "second")
+        profile = Path(extra["SiteProfile"])
+        base = json.loads(profile.read_bytes())
+        path = self.root / "site.json"
+        path.write_text(json.dumps(dict(self.site, **primary, ExecutionPacks=[extra])))
+        for changes, field in [
+            (dict(Runtime=""), "Runtime"),
+            (dict(Runtime="docker", Image="example:latest"), "Image"),
+            (dict(Runtime="apptainer", Image="/example.sif", ImageSHA=""), "ImageSHA"),
+            (dict(Runtime="apptainer", Image="/example.sif", ImageSHA="a" * 64, Program="python"), "Program"),
+        ]:
+            with self.subTest(field=field):
+                profile.write_text(json.dumps({**base, **changes}))
+                for args in (("--bootstrap", "alice"), ()):
+                    error = self.launch(*args, path).stderr
+                    self.assertIn("site.ExecutionPacks[0].SiteProfile." + field, error)
 
     def test_missing_or_invalid_lock_stops_before_auth_and_serve(self):
         default = dict(self.site, **self.execution(self.root / "default"))
