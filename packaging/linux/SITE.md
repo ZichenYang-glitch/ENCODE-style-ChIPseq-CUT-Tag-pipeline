@@ -85,7 +85,7 @@
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site
 ```
 
-工具只取随包声明指定的提交，忽略当前工作区改动。缺版本时用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交。核对输出的版本、提交和入口摘要。核准后保持副本只读。选择手动填写时，将 `PackDir` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。两种方式都需独立核准锁。
+工具只取随包声明指定的提交，忽略当前工作区改动。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法和 `coordinates.json` 格式。核对只检查映射，不查镜像实物，副本仍不可启用。核对输出的版本、提交和入口摘要。核准后保持副本只读。选择手动填写时，将 `PackDir` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。两种方式都需独立核准锁。
 
 ### 用本地文件生成参考声明
 
