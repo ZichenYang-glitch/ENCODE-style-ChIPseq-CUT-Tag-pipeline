@@ -290,23 +290,22 @@ func environment(ctx context.Context, site runner.Site, work safefs.Mount, ast *
 			env.Isolation, env.Cleanup = report.Level, report.Scope
 		}
 	}
-	if ast.Driver() == "nextflow" {
+	nextflow := ast.Driver() == "nextflow"
+	if nextflow || site.Runtime == "local" {
+		env.Offline = site.HostProgramReady()
+	}
+	if nextflow {
 		digests := map[string]bool{}
 		for _, ref := range site.TaskImages {
 			digests[ref.SHA256] = true
 		}
 		env.Containers = len(digests)
-		prog, err := os.Stat(site.Program)
-		env.Offline = err == nil && prog.Mode().IsRegular() && prog.Mode()&0111 != 0
 		if site.Runtime == "apptainer" {
 			// Only an explicit override needs Nextflow's private launcher on the work volume.
 			env.Offline = env.Offline && site.ApptainerReady() && (site.ApptainerPath == "" || !work.NoExec)
 		}
 	} else {
 		switch site.Runtime {
-		case "local":
-			f, e := os.Stat(site.Program)
-			env.Offline = e == nil && f.Mode().IsRegular() && f.Mode()&0111 != 0
 		case "docker":
 			env.Containers = 1
 			_, digest, ok := strings.Cut(site.Image, "@sha256:")

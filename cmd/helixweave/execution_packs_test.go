@@ -420,6 +420,23 @@ func TestApptainerEnvironment(t *testing.T) {
 			if check(noexec) != (site.Engine != "nextflow") {
 				t.Fatal("only the private Nextflow launcher needs an executable work mount")
 			}
+			t.Run("host-program", func(t *testing.T) {
+				host := site
+				if host.Engine != "nextflow" {
+					host.Runtime = "local"
+				}
+				host.Program = filepath.Join(t.TempDir(), "program")
+				requireOK(t, os.WriteFile(host.Program, nil, 0600))
+				for _, mode := range []os.FileMode{0700, 0600, 0601} {
+					requireOK(t, os.Chmod(host.Program, mode))
+					// A privileged process may execute a 0601 file even though its ordinary owner cannot.
+					want := unix.Access(host.Program, unix.X_OK) == nil
+					env := environment(t.Context(), host, regular, ast, hooks, new(runner.ImageAdmission))
+					if env.Offline != want {
+						t.Errorf("%s program %04o: offline=%t, want X_OK=%t", host.Runtime, mode, env.Offline, want)
+					}
+				}
+			})
 			requireOK(t, os.Remove(site.ApptainerPath))
 			if check(regular) {
 				t.Fatal("missing site installation fell back to another executable")

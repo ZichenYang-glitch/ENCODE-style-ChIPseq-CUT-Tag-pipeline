@@ -32,6 +32,9 @@ func executable(name string) bool {
 	return err == nil && f.Mode().IsRegular() && unix.Access(name, unix.X_OK) == nil
 }
 
+// HostProgramReady checks execute access with the controller's real UID and GID.
+func (s Site) HostProgramReady() bool { return executable(s.Program) }
+
 // CheckApptainerPath validates only an explicit site override, independently
 // of the controller's PATH.
 func (s Site) CheckApptainerPath() error {
