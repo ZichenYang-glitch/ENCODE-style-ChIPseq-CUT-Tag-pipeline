@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryFilters } from '@tanstack/react-query';
 import { AlertOctagon, Play, RotateCcw, Square, X } from 'lucide-react';
 import { cancelRun, getRun, getRunTaskEvidence, startRun } from '../../api/generated/runs/runs';
 import type { RunRecord, TaskEvidenceItem, TaskEvidenceResponse, TaskExecution } from '../../api/generated/models';
@@ -66,10 +66,10 @@ function cancellationError(error: unknown): string {
   return `409 ${error.code} · ${fallback}`;
 }
 
-function taskEvidenceState(page: TaskEvidenceResponse | undefined, hasNextPage: boolean) {
+function taskEvidenceState(page: TaskEvidenceResponse | undefined) {
   if (!page) return 'pending';
   if (page.issues?.some(issue => issue.code === 'TRACE_UNAVAILABLE')) return 'unavailable';
-  if (hasNextPage) return 'partial';
+  if (page.next_cursor) return 'partial';
   return page.complete ? 'complete' : 'unavailable';
 }
 
@@ -135,21 +135,35 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const preAttemptState = ['created', 'validating', 'planned'].includes(run.state) || failedBeforeStart;
   const evidenceEnabled = Boolean(attemptId) || !preAttemptState;
 
+  const evidenceScope = ['task-evidence', run.run_id, attemptId, attemptId === defaultAttemptId ? run.revision : null];
   const evidence = useInfiniteQuery({
-    queryKey: ['task-evidence', run.run_id, attemptId, execution, attemptId === defaultAttemptId ? run.revision : null],
+    queryKey: [...evidenceScope, execution],
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) =>
-      getRunTaskEvidence(run.run_id, {
+    queryFn: async (context) => {
+      const page = await getRunTaskEvidence(run.run_id, {
         attempt_id: attemptId || undefined,
         execution: execution === 'ALL' ? undefined : execution,
-        cursor: pageParam,
-      }),
-    getNextPageParam: (lastPage) => lastPage.next_cursor || undefined,
+        cursor: context.pageParam,
+      });
+      if (taskEvidenceState(page) === 'unavailable' && !context.signal.aborted) {
+        // Trace verification precedes filtering. A revisit must start with a clean first page.
+        const otherFilters: QueryFilters = {
+          queryKey: evidenceScope,
+          predicate: query => query.queryKey.at(-1) !== execution,
+        };
+        queryClient.removeQueries({ ...otherFilters, type: 'inactive' });
+        // A late page can arrive while another filter is already on screen.
+        void queryClient.cancelQueries(otherFilters);
+        queryClient.setQueriesData(otherFilters, { pages: [page], pageParams: [undefined] });
+      }
+      return page;
+    },
+    getNextPageParam: (lastPage) => taskEvidenceState(lastPage) === 'partial' ? lastPage.next_cursor : undefined,
     enabled: evidenceEnabled,
   });
 
   // A later trace failure invalidates the earlier pages for this attempt.
-  const availability = taskEvidenceState(evidence.data?.pages.at(-1), evidence.hasNextPage);
+  const availability = taskEvidenceState(evidence.data?.pages.at(-1));
   const unavailable = availability === 'unavailable';
   const moreAvailable = availability === 'partial';
   const pages = unavailable ? undefined : evidence.data?.pages;
