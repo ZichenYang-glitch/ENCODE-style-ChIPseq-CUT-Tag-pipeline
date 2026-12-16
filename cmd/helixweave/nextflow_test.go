@@ -79,9 +79,9 @@ with (meta/'history').open('a') as f:
  print('date','1s',name,'ERR' if failed else 'OK','-',session,'cmd',sep='\t',file=f)
 with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as index:
  print(fields.replace(',','\t'),file=f)
- def task(i,process,tag,output,data,stop=False):
-  hit=process in ('COUNT','PREP') and '-resume' in sys.argv
-  h=hashlib.sha256((session+process+tag+(name if stop else '')).encode()).hexdigest()[:32]
+ def task(i,process,tag,output,data,stop=False,slot=''):
+  hit=process in ('COUNT','PREP','WORK') and '-resume' in sys.argv
+  h=hashlib.sha256((session+process+tag+slot+(name if stop else '')).encode()).hexdigest()[:32]
   d=work/h[:2]/h[2:]
   if not hit:
    d.mkdir(parents=True)
@@ -119,6 +119,16 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
  if fault.startswith('image-only'):
   i+=1
   task(i,'VERIFY','s000001' if fault=='image-only-tag' else '-',None,None,fault=='image-only-failed')
+ if 'TOOLS' in images:
+  # Only the image key is in the Pack. The engine can reorder or omit
+  # internal tasks, even when they have indistinguishable display tags.
+  images['WORK']=images['JOIN' if fault=='outside' else 'TOOLS']
+  for slot in ('21' if '-resume' in sys.argv else '123'):
+   i+=1
+   task(i,'WORK','-' if slot=='3' else 'private/seed.txt',None,None,slot=slot)
+  if fault in ('duplicate','extra'):
+   i+=1
+   task(i,'COUNT','s000001' if fault=='duplicate' else 's000003',None,None,slot='extra')
  if fault!="partial":
   task(i+1,'JOIN','-','counts.tsv',f'fragments\n{total}\n',failed)
 sys.exit(42 if failed else 0)
@@ -140,6 +150,22 @@ func tracePack(t *testing.T, bin, variant string, configure func(string)) (servi
 	script, simulator := nfScript, simulated
 	var extra string
 	switch variant {
+	case "upstream":
+		decl = strings.Replace(decl, "driver: custom", "driver: custom\n  internal_images: [TOOLS]", 1)
+		if os.Getenv("HELIXWEAVE_TEST_NEXTFLOW") != "" {
+			// WORK uses an approved image without its own site mapping.
+			script = `process WORK {
+ tag 'private/seed.txt'
+ container '` + os.Getenv("HELIXWEAVE_TEST_NEXTFLOW_COUNT") + `'
+ input: tuple val(sample), val(value)
+ output: tuple val(sample), val(value), path('intermediate.txt')
+ script:
+ """
+ echo $value > intermediate.txt
+ """
+}
+` + strings.Replace(script, " | COUNT", " | WORK\n WORK.out.map { sample, value, temp -> tuple(sample, value) } | COUNT", 1)
+		}
 	case "inventory":
 		decl = strings.Replace(decl, "driver: custom", "driver: custom\n  processes: "+processInventory, 1)
 	case "matrix":
@@ -225,6 +251,9 @@ qc:`,
 			}
 		}
 		site.TaskImages["INACTIVE"] = site.TaskImages["COUNT"]
+		if variant == "upstream" {
+			site.TaskImages["TOOLS"] = site.TaskImages["COUNT"]
+		}
 		if variant == "inventory" {
 			site.TaskImages["PREP"] = site.TaskImages["COUNT"]
 			site.TaskImages["UNUSED"] = site.TaskImages["JOIN"]

@@ -8,7 +8,7 @@
 
 本包仅供本机合成试用。需要系统 Python 3。核对官方 test 执行版还需要 Git 和可信的本地离线源码。请在包外选择新目录。
 
-**准备官方 test 与 Docker 的配置。** 在包根目录执行下列命令。先核对[执行声明与未决任务](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。执行版按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)与其他 Standard Pack 共用首次授权。可先只读核对，有本站模板后再预览配置。本版仍有 16 项只锁镜像，未完成真实首跑。
+**准备官方 test 与 Docker 的配置。** 在包根目录执行下列命令。先核对[执行声明与交付范围](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。执行版按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)与其他 Standard Pack 共用首次授权。内部步骤可复用已选定的核准镜像，无需逐个配置样本标签。可先只读核对，有本站模板后再预览配置。正式实验室首跑仍待验证。
 
 ```sh
 ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack

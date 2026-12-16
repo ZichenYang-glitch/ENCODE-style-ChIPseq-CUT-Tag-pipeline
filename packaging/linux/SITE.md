@@ -6,7 +6,9 @@
 
 **首装默认由本机管理账号确认。** 只想体验或使用工作台，请看[中文使用手册](GUIDE.md)。 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括官方 test 执行版。加 `--config SITE` 即可预览。保存时由指定的 Linux 管理账号按 `next` 中的 `--local-admin` 命令在终端确认。仅当已有包外核准原锁时才显式指定 `--approval LOCK`。两者互斥。只读核对无需授权。
 
-**准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。要查看未决项，请保留制备输出。现有 16 项 `image_only` 仍不能接收实际任务，QC 未判定。不要直接运行该候选。输入、源码与生产核对稿都不能转换成执行包。
+**准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。新执行版按声明的角色收取文件。内部步骤保留任务记录，无需补填样本标签。QC 未判定，正式环境仍须核准和预检。输入、源码与生产核对稿保持只读。
+
+**镜像的选择。** 新版 Standard Nextflow Pack 的 `engine.internal_images` 列出允许内部计算使用的 `TaskImages` 键。站点需要配置这些键和全部交付进程，同一个键只填一次。已提供同名绑定的步骤必须使用指定镜像。其他内部步骤可使用清单内的固定镜像引用。镜像有变化时重新核准相关配置。旧版 `engine.processes` 和 `image_only` 的含义不变。
 
 **先核对候选。** 离线也可操作。只需指定待核对的包，无需先生成站点模板。`../test site` 是将来保存草稿的位置，此时不会创建。本步省略 `--config`。旧脚本若附带模板，现在会读取并检查模板，有占位符时请先补齐或去掉此参数。
 
@@ -91,7 +93,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 核对 `action=add_execution`、流程 ID、版本、锁和 `reference_revisions`。若原默认项未列出参考，`default_reference_revisions` 会列明它原来可见的修订。此时 `written=false`。确认后在原命令末尾加 `--out ../my-site/next.json`，只新建草稿。目标须在所有 Pack、站点卷和输入根之外。核对差异和原配置未变后，停服，用 `./start-site ../my-site/next.json` 重启已有站点，沿用原账号。启动和预检仍会核验环境。
 
-离线预览会核对镜像映射和摘要格式。请在启动前按提示补齐本站的 `Profile`、`Endpoint`、`Version`、`Runtime` 和程序绝对路径 `Program`。Nextflow 使用逐进程的 `TaskImages`。其他引擎使用单个容器时，Docker 的 `Image` 须含固定摘要，Apptainer 需要本地 SIF 绝对路径 `Image` 及对应的 `ImageSHA`。
+离线预览会核对镜像映射和摘要格式。请在启动前按提示补齐本站的 `Profile`、`Endpoint`、`Version`、`Runtime` 和程序绝对路径 `Program`。Nextflow 按 Pack 声明的镜像键填写 `TaskImages`。其他引擎使用单个容器时，Docker 的 `Image` 须含固定摘要，Apptainer 需要本地 SIF 绝对路径 `Image` 及对应的 `ImageSHA`。
 
 相同条目返回 `unchanged`，不写文件。活动版本冲突、锁未获准或参考不匹配时先修正。仅浏览用 `pack import`。同 ID 的只读登记须另行审核移除，历史锁保留 `RecoveryOnly`。
 
@@ -155,7 +157,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 | `site.json` → `PackDir`、`PackLockSHA256` | 已获准的执行 Pack 目录和站点确认的 `pack.lock.json` 的 SHA-256。Bulk 需要含 nf-core/rnaseq 3.26.0 完整检出的站点副本。随包的只读目录缺少执行入口，合成回执和示例锁不能用作执行许可。 |
 | `ScanRoots.intake`、`Volumes.reference_root` | 已授权的本批输入目录和已有参考根。控制、工作、结果、参考四个根不能互相嵌套。扫描目录须避开三个私有卷。使用本地 ext4、XFS 或 Btrfs。每次 Bulk 运行给所选输入和参考另留一份暂存空间。 |
 | `Reference`、`ReferenceRevisions` | 核对或填写完整的参考声明和获准的 `version` 数组。如只有文件，管理员可用下文的 `pack reference` 生成声明。 |
-| `bulk-nextflow.json` | 核对或填写该 Pack 的入口绝对路径 `Entry`。填写离线启动器 `Program`、端点 ID `Endpoint` 和环境摘要 `Profile`。使用站点批准的隔离配置 `Config`、`docker` 或 `apptainer` 运行时、完整的逐进程 `TaskImages` 和本地镜像。每项用实际进程名取代 `<process>`。 |
+| `bulk-nextflow.json` | 核对或填写该 Pack 的入口绝对路径 `Entry`。填写离线启动器 `Program`、端点 ID `Endpoint` 和环境摘要 `Profile`。使用站点批准的隔离配置 `Config`、`docker` 或 `apptainer` 运行时、完整的 `TaskImages` 和本地镜像。每项用实际进程名取代 `<process>`。 |
 
 **Nextflow 使用 Apptainer 时**，`TaskImages` 中每个 `Image` 必须是规范绝对路径。目录名和文件名只能用英文字母、数字、下划线、点和短横线，以小写 `.sif` 结尾。空格也会导致镜像锁校验失败。
 

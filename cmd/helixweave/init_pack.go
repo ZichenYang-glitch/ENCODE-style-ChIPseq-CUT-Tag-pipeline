@@ -271,7 +271,7 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 	}
 	digest := pack.Digest(raw)
 	if !write {
-		r.Hint += " 管理员请核对环境、参考和逐进程镜像，确认后执行完整的 next 命令。"
+		r.Hint += " 管理员请核对环境、参考和镜像绑定，确认后执行完整的 next 命令。"
 		if local {
 			r.Hint += " 尚未核准。指定的 Linux 管理账号须对照独立可信发布记录核对 candidate，并在终端输入 approve 包ID@版本。"
 		}
@@ -465,7 +465,7 @@ func (r *siteDraft) images(processes map[string]bool, images map[string]string) 
 	for _, name := range slices.Sorted(maps.Keys(images)) {
 		image := images[name]
 		if !processes[name] {
-			r.need("TaskImages."+name, "管理员请移除未声明进程的 --image 参数。")
+			r.need("TaskImages."+name, "管理员请移除未声明镜像键的 --image 参数。")
 			continue
 		}
 		if s.TaskImages == nil {
@@ -486,7 +486,7 @@ func (r *siteDraft) images(processes map[string]bool, images map[string]string) 
 		override := "--image " + strings.TrimPrefix(missing[0], "TaskImages.") + "=仓库@sha256:摘要"
 		next := "镜像管理员请用 " + override + " 补齐核准的 Docker 镜像。"
 		if len(missing) > 1 {
-			next = "镜像管理员请用 --profile changes.json 一次补齐 missing 中的 TaskImages。按进程名填写核准的 Image（完整 Docker 引用）和 SHA256（仅摘要）。单项可用 " + override + " 覆盖。"
+			next = "镜像管理员请用 --profile changes.json 一次补齐 missing 中的 TaskImages。按缺少的键名填写核准的 Image（完整 Docker 引用）和 SHA256（仅摘要）。单项可用 " + override + " 覆盖。"
 		}
 		r.need(missing[0], next)
 		r.Missing = append(r.Missing, missing[1:]...)

@@ -73,6 +73,18 @@ sed 's/"value": "17"/"value": "99"/' first-count/fixtures/conformance.json > wro
   的 SHA-256。`custom` 驱动沿用默认样本表路径。将 `counts.tsv` 绑定到运行级角色 `counts`，
   由 [结果词典](../../packs/sample-count/dictionary.json) 定义列、类型和单位，宿主据此读表，无需再写 QC 代码。
 
+## 允许 Nextflow 调整内部步骤
+
+对接 Standard Nextflow 文件交付包时，先在 `outputs.artifacts` 声明需要交给用户的文件、生产进程和归属。例如 `COUNT` 分别产生 A、B 两份文件，`JOIN` 产生汇总表。若内部计算只用 `COUNT` 的核准镜像，在现有的 `engine` 段中增加一行即可。
+
+```yaml
+internal_images: [COUNT]
+```
+
+此例的站点只需提供 `TaskImages.COUNT` 与 `TaskImages.JOIN`。新增中间步骤直接使用 `COUNT` 对应的不可变镜像引用时，不用补写进程名、用途或样本标签。若还要用另一份核准镜像，先将它的站点键加入列表并重新核准。列表只声明允许复用哪些镜像，实际选择由上游与站点配置决定。
+
+所有 `COUNT` 和 `JOIN` 记录仍按交付规则检查。其他步骤只保留执行和缓存记录，不会出现在样本交付清单中。旧包继续使用原契约，换版时用 `internal_images` 取代 `engine.processes`，不能同时写两者。详见[内部步骤契约](../architecture/workflow-pack-and-hook-v1-spec.md#s2i-标准包的内部步骤)。
+
 ## 在 Results 展示样本 QC
 
 已有合规的逐样本汇总表和计数证据时，只需**添加一份展示声明并重建工作台**，无需重跑流程。
