@@ -2,6 +2,10 @@
 
 ## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359 / 390 / 399 / 411 / 443 / 446）
 
+**部署范围（IRENE-458）。** v1.0 面向一家实验室自管的 Linux 工作站或内网服务器。管理员在本机登记流程、镜像和参考版本，同组成员通过 Web 或 CLI 按原权限复用。保留离线使用、Docker 和 Apptainer。公网托管、跨机构多租户和集中审批平台不在本版范围。
+
+**首装 P0。** 目标是管理员核对来源、版本和有效配置后确认一次，由工具在包外留存记录。首次建号前的授权依据待定，本轮先让管理员[只读核对候选](../architecture/workflow-library-and-configuration-spec.md#首站补缺与来源复用)。写草稿仍需独立核准锁。IRENE-452 的候选按原规则验收，IRENE-206 单独记录真实环境证据。
+
 **先打通官方 test 与 Docker 的首次运行。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
 
 ### 精简版方案 C 与首跑
