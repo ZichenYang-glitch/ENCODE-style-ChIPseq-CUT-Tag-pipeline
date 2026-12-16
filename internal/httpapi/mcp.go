@@ -21,7 +21,7 @@ type toolSpec struct {
 }
 
 var toolset = []toolSpec{
-	{"list_packs", "listWorkflows", "", auth.Read, false},
+	{"list_packs", "listWorkflows", "cursor", auth.Read, false},
 	{"get_pack_contract", "getWorkflowSchema", "workflow_id cursor", auth.Read, false},
 	{"scan_intake_files", "createIntakeScan", "", auth.Read, true},
 	{"get_intake_draft", "getIntakeDraft", "workflow_id", auth.Read, false},
@@ -86,6 +86,8 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 		open, destructive := false, spec.scope == auth.Execute
 		t := &mcp.Tool{Name: spec.name, Description: spec.op, InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: spec.scope == auth.Read, OpenWorldHint: &open, DestructiveHint: &destructive, IdempotentHint: true}}
 		switch spec.name {
+		case "list_packs":
+			t.Description = "List one page of workflows with your draft summaries and the default environment. Pass next_cursor as cursor for the next page. Stop at null."
 		case "get_pack_contract":
 			t.Description = "Get workflow details, schema and compatible references. Pass listCompatibleReferenceProfiles.next_cursor for the next page of this workflow's references."
 		case "get_run_evidence":
@@ -115,6 +117,8 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 				params[name] = value
 			}
 			switch spec.name {
+			case "list_packs":
+				return c.boundedToolPage(ctx, spec.op, params, nil)
 			case "get_pack_contract":
 				return c.pagedTool(ctx, params, "workflow_id", "listCompatibleReferenceProfiles", spec.op, "getWorkflow")
 			case "get_run_evidence":
@@ -242,8 +246,6 @@ func toolResult(data []byte) (*mcp.CallToolResult, error) {
 	return bounded(&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}})
 }
 
-// Only retry the paged part. The service owns the cursor, including when
-// a smaller page is needed to fit the JSON-escaped MCP envelope.
 func (c *Client) pagedTool(ctx context.Context, params map[string]string, idKey, pageOp string, details ...string) (*mcp.CallToolResult, error) {
 	detailParams := map[string]string{idKey: params[idKey]}
 	result := map[string]json.RawMessage{}
@@ -254,6 +256,12 @@ func (c *Client) pagedTool(ctx context.Context, params map[string]string, idKey,
 		}
 		result[op] = data
 	}
+	return c.boundedToolPage(ctx, pageOp, params, result)
+}
+
+// Only retry the paged part. The service owns the cursor, including when
+// a smaller page is needed to fit the JSON-escaped MCP envelope.
+func (c *Client) boundedToolPage(ctx context.Context, pageOp string, params map[string]string, details map[string]json.RawMessage) (*mcp.CallToolResult, error) {
 	for limit := defaultPageSize; limit > 0; limit /= 2 {
 		params["limit"] = strconv.Itoa(limit)
 		page, err := c.Call(ctx, pageOp, params, nil, 60<<10)
@@ -263,12 +271,14 @@ func (c *Client) pagedTool(ctx context.Context, params map[string]string, idKey,
 		if err != nil {
 			return nil, err
 		}
-		result[pageOp] = page
-		raw, err := json.Marshal(result)
-		if err != nil {
-			return nil, err
+		if details != nil {
+			details[pageOp] = page
+			page, err = json.Marshal(details)
+			if err != nil {
+				return nil, err
+			}
 		}
-		res, err := toolResult(raw)
+		res, err := toolResult(page)
 		if err != errMCPSize {
 			return res, err
 		}

@@ -102,7 +102,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 	case "runAgentSlot":
 		return nil, s.relay(w, r, user, m)
 	case "listWorkflows", "getWorkflow":
-		return s.workflowView(ctx, p, op)
+		return s.workflowView(r, p, op)
 	case "getWorkflowSchema":
 		schema, err := workflowSchema(wf, s.contract)
 		if err != nil {

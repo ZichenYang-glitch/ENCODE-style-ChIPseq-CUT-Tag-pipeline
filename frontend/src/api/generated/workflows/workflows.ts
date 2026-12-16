@@ -9,6 +9,7 @@ import type {
   IntakeDraftResponse,
   IntakePatchV1,
   ListCompatibleReferenceProfilesParams,
+  ListWorkflowsParams,
   PutIntakeDraftRequestV1,
   ReferenceProfilesResponse,
   RunCreateRequestV1,
@@ -48,17 +49,27 @@ const jsonRequestOptions = <Method extends string>(method: Method, body: unknown
   body: JSON.stringify(body),
 });
 
-export const getListWorkflowsUrl = () => {
+export const getListWorkflowsUrl = (params?: ListWorkflowsParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/workflows/`
+  return stringifiedParams.length > 0 ? `/api/v1/workflows/?${stringifiedParams}` : `/api/v1/workflows/`
 }
 
-export const listWorkflows = async ( options?: Parameters<typeof fetcher>[1]): Promise<WorkflowListResponse> => {
+/**
+ * Returns the full catalog in deployment order unless cursor or limit is supplied. Pages default to 100 entries and retain the default workflow environment. Pass next_cursor unchanged as cursor until null.
+ */
+export const listWorkflows = async (params?: ListWorkflowsParams, options?: Parameters<typeof fetcher>[1]): Promise<WorkflowListResponse> => {
 
-  return fetcher<WorkflowListResponse>(getListWorkflowsUrl(),
+  return fetcher<WorkflowListResponse>(getListWorkflowsUrl(params),
   {
     ...options,
     method: 'GET'

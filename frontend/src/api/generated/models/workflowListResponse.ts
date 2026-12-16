@@ -8,6 +8,11 @@ import type { EnvironmentReadiness } from './environmentReadiness.ts';
 import type { WorkflowListItem } from './workflowListItem.ts';
 
 export interface WorkflowListResponse {
+  /**
+     * Present only for paged requests. Null on the last page.
+     * @nullable
+     */
+  next_cursor?: string | null;
   workflows: WorkflowListItem[];
   environment: EnvironmentReadiness;
 }

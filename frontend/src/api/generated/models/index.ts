@@ -57,6 +57,7 @@ export * from './listRunEventsParams.ts';
 export * from './listRunLogsParams.ts';
 export * from './listRunQcMetricsParams.ts';
 export * from './listRunsParams.ts';
+export * from './listWorkflowsParams.ts';
 export * from './loginRequest.ts';
 export * from './loginResponse.ts';
 export * from './matrixExclusion.ts';

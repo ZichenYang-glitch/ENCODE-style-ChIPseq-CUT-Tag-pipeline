@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"strconv"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
@@ -105,7 +106,7 @@ func (c *Config) RegisterReadOnly(wf *pack.AST) error {
 	if err != nil {
 		return err
 	}
-	item, env := workflowInfo(wf, contract, Environment{Isolation: "unavailable"}, 0, nil, []string{"PACK_READ_ONLY"})
+	item, env := workflowInfo(wf, contract, Environment{Isolation: "unavailable"}, 0, []string{"PACK_READ_ONLY"})
 	c.readOnly = append(c.readOnly, catalogEntry{wf.ID(), item, env, schema})
 	return nil
 }
@@ -137,37 +138,64 @@ func (c *Config) readOnlyView(r *http.Request, op string) (object, error) {
 	return nil, fs.ErrNotExist
 }
 
-func (s *server) workflowView(ctx context.Context, p run.Principal, op string) (object, error) {
-	item, env, err := s.workflowItem(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	if op != "listWorkflows" {
+func (s *server) workflowView(r *http.Request, p run.Principal, op string) (object, error) {
+	// Every page reports the default environment, even when its draft is off-page.
+	item, env := s.workflowItem()
+	if op == "getWorkflow" {
+		if err := s.addDraftSummary(r.Context(), p, item); err != nil {
+			return nil, err
+		}
 		return object{"workflow": item, "environment": env}, nil
 	}
-	items := []object{item}
-	for i := range s.active {
-		item, _, err := s.active[i].bind(*s).workflowItem(ctx, p)
+
+	out := object{"environment": env}
+	// The default is first, followed by active and then read-only entries.
+	activeCount := 1 + len(s.active)
+	start, end := 0, activeCount+len(s.readOnly)
+	if q := r.URL.Query(); q.Has("cursor") || q.Has("limit") {
+		cursor, limit, err := pageArgs(r)
 		if err != nil {
+			return nil, err
+		}
+		start = int(min(cursor, int64(end)))
+		out["next_cursor"] = nil
+		if start+limit < end {
+			end = start + limit
+			out["next_cursor"] = strconv.Itoa(end)
+		}
+	}
+	items := make([]object, 0, end-start)
+	for i := start; i < end; i++ {
+		if i >= activeCount {
+			items = append(items, s.readOnly[i-activeCount].item)
+			continue
+		}
+		current := s
+		if i > 0 {
+			current = s.active[i-1].bind(*s)
+			item, _ = current.workflowItem()
+		}
+		if err := current.addDraftSummary(r.Context(), p, item); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
 	}
-	for _, entry := range s.readOnly {
-		items = append(items, entry.item)
-	}
-	return object{"workflows": items, "environment": env}, nil
+	out["workflows"] = items
+	return out, nil
 }
 
-func (s *server) workflowItem(ctx context.Context, p run.Principal) (object, object, error) {
-	d, e := s.draft(ctx, p, run.Read)
-	if e != nil {
-		return nil, nil, e
+func (s *server) addDraftSummary(ctx context.Context, p run.Principal, item object) error {
+	d, err := s.draft(ctx, p, run.Read)
+	if err != nil {
+		return err
 	}
-	var draft any
 	if d.Revision > 0 {
-		draft = object{"sample_count": len(d.Rows), "updated_at": d.Updated}
+		item["draft"] = object{"sample_count": len(d.Rows), "updated_at": d.Updated}
 	}
+	return nil
+}
+
+func (s *server) workflowItem() (object, object) {
 	site := s.Environment
 	reasons := []string{}
 	if !site.Offline {
@@ -182,11 +210,10 @@ func (s *server) workflowItem(ctx context.Context, p run.Principal) (object, obj
 	if site.Isolation == "unavailable" {
 		reasons = append(reasons, "ISOLATION_UNAVAILABLE")
 	}
-	item, env := workflowInfo(s.Workflow, s.contract, site, len(s.Scanner.RootsView()), draft, reasons)
-	return item, env, nil
+	return workflowInfo(s.Workflow, s.contract, site, len(s.Scanner.RootsView()), reasons)
 }
 
-func workflowInfo(wf *pack.AST, contract string, site Environment, roots int, draft any, reasons []string) (object, object) {
+func workflowInfo(wf *pack.AST, contract string, site Environment, roots int, reasons []string) (object, object) {
 	issues := []object{}
 	for _, code := range reasons {
 		issues = append(issues, issue(code, "environment"))
@@ -202,7 +229,7 @@ func workflowInfo(wf *pack.AST, contract string, site Environment, roots int, dr
 	if wf.Tier() == "qualified" {
 		tier = 2
 	}
-	item := object{"workflow_id": wf.ID(), "pack_id": wf.ID(), "name": wf.Name(), "version": wf.Version(), "upstream": wf.Upstream(), "engine": wf.Driver(), "qualification_tier": wf.Tier(), "tier": tier, "ready": len(reasons) == 0, "offline_ready": site.Offline, "reference_ready": site.Reference, "hooks": hooks, "draft": draft, "readiness_reasons": reasons, "contract_sha256": contract}
+	item := object{"workflow_id": wf.ID(), "pack_id": wf.ID(), "name": wf.Name(), "version": wf.Version(), "upstream": wf.Upstream(), "engine": wf.Driver(), "qualification_tier": wf.Tier(), "tier": tier, "ready": len(reasons) == 0, "offline_ready": site.Offline, "reference_ready": site.Reference, "hooks": hooks, "draft": nil, "readiness_reasons": reasons, "contract_sha256": contract}
 	item["review_only"] = wf.ReviewOnly()
 	item["declared_roles"], item["qc_metric_count"] = wf.DeclaredResults()
 	return item, env
