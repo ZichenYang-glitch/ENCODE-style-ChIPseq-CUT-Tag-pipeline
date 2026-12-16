@@ -186,9 +186,16 @@ def check(args, report):
     return 0
 
 
+class CheckParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse includes the raw arguments (possibly private paths) in errors.
+        self.print_usage(sys.stderr)
+        self.exit(2, "参数有误。请用 check-members --help 核对选项及其取值。\n")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="只读核对 Bulk test 草稿的清单成员，不授权执行。",
-                                     allow_abbrev=False)
+    parser = CheckParser(description="只读核对 Bulk test 草稿的清单成员，不授权执行。",
+                         allow_abbrev=False)
     parser.add_argument("draft", type=Path, help="含 site.json 的输入草稿目录")
     parser.add_argument("--reference-root", type=Path, required=True, help="获准参考根的绝对路径")
     parser.add_argument("--evidence", type=Path, required=True, help="独立留存的 JSON，格式见 TEST.md")

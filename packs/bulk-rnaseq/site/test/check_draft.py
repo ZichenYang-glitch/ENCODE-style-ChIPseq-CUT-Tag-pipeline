@@ -64,6 +64,10 @@ def check_members(run, cli, draft, site, root, reference, case, verify):
         return report
 
     assert bind(original.decode()) == case["reference"]
+    invalid = run(command, draft, "--reference-root", root, "--evidence", proof,
+                  "--vew-root", view, code=2)
+    assert not invalid.stdout and "--help" in invalid.stderr and str(view) not in invalid.stderr
+    print("PASS  mistyped view option rejects without echoing a private path")
     probe(1, 1, "获准根", choices=[])
     ref = bind(rows)
     for source in (table, first, second):
