@@ -86,7 +86,8 @@ def prepare_test(directory, examples, site, profile):
         site.update(PackDir=str(pack), PackLockSHA256="<independent-test-pack-lock-sha256>",
                     SiteProfile=str(profile_file))
         site["Reference"].update(contract=test_contract, members=[])
-        profile.update(Entry="<approved-test-checkout>/main.nf", IncludeNextflowConfig=False, TaskImages={})
+        profile.update(Entry="<approved-test-checkout>/main.nf", IncludeNextflowConfig=True,
+                       NextflowProfile="test", TaskImages={})
         pending = [
             "test 须独立核准部署锁和有效配置。输入候选锁不能授权执行。",
             "核对 pack/workflow.yaml 中的五项预览值。min_mapped_reads 和 skip_quantification_merge 仅供合成规则使用。",
@@ -95,7 +96,7 @@ def prepare_test(directory, examples, site, profile):
             "随包合成产物仅声明 " + ", ".join(selectors) + "。",
             "未绑定 test 完整进程和任务标签（含 BBMAP_BBSPLIT）、逐进程 Docker digest 或本地 SIF 与摘要。",
             "未绑定完整 Git 检出、离线 Nextflow / JDK / nf-schema、隔离配置和环境摘要 Profile。",
-            "驱动不能选择上游 test。未做原生预览或站点预检，禁止建号和启动。",
+            "已预填 NextflowProfile=test。未做原生预览或站点预检，禁止建号和启动。",
         ]
         write(directory / "test-checks.json", dict(
             pack_id=result["pack_id"], version=result["lock"]["version"],
@@ -109,7 +110,7 @@ def prepare_test(directory, examples, site, profile):
     print(f"已在 {directory} 生成 {result['pack_id']} {result['lock']['version']} 输入草稿，ready=false。")
     print(f"候选锁 SHA-256 {lock}。制备时的待核事项见 test-checks.json。")
     print(*pending, sep="\n")
-    print("参考清单核对方法见安装包 packs/bulk-rnaseq/site/test/TEST.md。")
+    print("安装包 packs/bulk-rnaseq/site/test/ 下的 TEST.md 说明参考清单，task-candidate.json 仅供对照。")
 
 
 def prepare(directory, bulk, bulk_test):

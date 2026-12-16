@@ -69,6 +69,8 @@ cat ../test-site/test-checks.json
 
 ## 仍需解决的执行条件
 
-草稿只含上游 schema。正式部署需另行锁定同提交的完整 Git 检出、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 的 `Profile` 是环境摘要。`IncludeNextflowConfig` 只能引入默认配置，驱动还不能选择上游 `test`。本入口不执行 Nextflow。
+草稿只含上游 schema。正式部署需另行锁定同提交的完整 Git 检出、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 已预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`。`Profile` 仍须填写经核准的环境摘要。制备不解析上游配置，也不执行 Nextflow。切换具名配置前须排空在途任务并保留旧配置，以便核查和恢复原会话。
+
+核对安装包中的 [任务候选说明](TASKS.md) 和同目录的 `task-candidate.json`。其中的候选尚不完整，均只锁镜像，未写入输入锁。请勿把这些条目当成可接收的任务。
 
 `TaskImages` 留空。需要独立核定包括 `BBMAP_BBSPLIT` 在内的实际进程选择器、标签、产物和逐进程镜像。Docker 核准固定 digest，Apptainer 核准本地 SIF 路径和文件摘要。生产清单排除了该进程，不能套用。完成上述核对仍需独立站点预检和验收。

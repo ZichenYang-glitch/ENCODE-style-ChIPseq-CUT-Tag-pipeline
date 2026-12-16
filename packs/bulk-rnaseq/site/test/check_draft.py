@@ -231,6 +231,8 @@ def check(binary, root):
     assert site["PackDir"] == str(pack) and site["PackLockSHA256"].startswith("<")
     assert site["Reference"]["contract"] == "rnaseq-test-reference-v1"
     assert profile["Profile"] == "<site-profile-sha256>" and not profile["TaskImages"]
+    assert profile["IncludeNextflowConfig"] is True and profile["NextflowProfile"] == "test"
+    assert "NextflowProfile=test" in result.stdout and "task-candidate.json" in result.stdout
     assert "db_root" not in site["Volumes"] and not (pack / "main.nf").exists()
     assert site["EngineParams"] == {"input": site["PlanFiles"]["samplesheet"], "outdir": "results"}
     compiled = cli("compile", pack)
