@@ -34,6 +34,11 @@ def keep_separate(path):
         sys.exit("demo-state 仅供 ./start-demo 使用。请选择独立的站点目录和卷。")
 
 
+def production_review(version):
+    # prepare-pack appends the review revision after a pre-release or as build metadata.
+    return version.endswith((".production.1", "+production.1", ".production.2", "+production.2"))
+
+
 def write(path, doc, *, ensure_ascii=True):
     with path.open("x", encoding="utf-8") as output:
         json.dump(doc, output, indent=2, ensure_ascii=ensure_ascii)
@@ -145,7 +150,7 @@ def prepare(directory, bulk, bulk_test):
         site["Volumes"][role] = str(directory / role)
     write(profile_file, profile)
     write(directory / "site.json", site)
-    if bulk and summary.get("ready") is False:
+    if bulk and (summary.get("ready") is False or production_review(summary["version"])):
         print(f"已在 {directory} 预填 Bulk {summary['version']!r} 和参考 {reference['version']!r} 的草稿。")
         print(production_notice)
         return
@@ -171,39 +176,47 @@ def placeholders(value, key):
         yield key
 
 
+def check_execution(entry, label, bootstrap, missing):
+    # A site approval and the identity on disk are independent. The service
+    # owns the full lock verification. Never derive the approval from disk.
+    approved = entry.get("packlocksha256")
+    if bootstrap and (not isinstance(approved, str) or not approved.strip()):
+        missing.append(label + ".PackLockSHA256")
+    folder = entry.get("packdir")
+    if not isinstance(folder, str) or not folder.strip():
+        missing.append(label + ".PackDir")
+    elif not (folder.startswith("<") and ">" in folder):
+        lock = Path(folder) / "pack.lock.json"
+        if not lock.is_file():
+            sys.exit(f"{label}.PackDir 缺少 pack.lock.json，请核对执行目录或恢复完整的 Pack。")
+        identity = read(lock)
+        if not isinstance(identity, dict):
+            sys.exit(f"{label}.PackDir 的 pack.lock.json 格式有误。")
+        pack_id, version = identity.get("id"), identity.get("version")
+        if not all(isinstance(value, str) and value.strip() for value in (pack_id, version)):
+            sys.exit(f"{label}.PackDir 的 pack.lock.json 缺少流程 ID 或版本。")
+        if pack_id == "bulk-rnaseq-test":
+            sys.exit(test_notice)
+        if pack_id == "bulk-rnaseq" and production_review(version):
+            sys.exit(production_notice)
+    profile = entry.get("siteprofile")
+    if profile and not profile.startswith("<"):
+        missing.extend(placeholders(read(Path(profile)), Path(profile).name))
+
+
 def start(path, username):
     site = read(path)
     if not isinstance(site, dict):
         sys.exit("请选择站点配置 JSON，首次准备见 ./start-site --help。")
     # Keep the original file for strict decoding and admission by the CLI.
     fields = {key.lower(): value for key, value in site.items()}
-    if (fields.get("reference") or {}).get("contract") == test_contract:
-        sys.exit(test_notice)
     for volume in fields.get("volumes", {}).values():
         keep_separate(Path(volume).absolute())
     missing = list(placeholders(site, "site"))
-    # A deleted or cleared placeholder must not let bootstrap write an account.
-    # The service still checks the actual lock against the Pack.
-    lock = fields.get("packlocksha256")
-    if username is not None and (not isinstance(lock, str) or not lock.strip()):
-        missing.append("site.PackLockSHA256")
-    for pack in [site, *(fields.get("executionpacks") or [])]:
+    check_execution(fields, "site", username is not None, missing)
+    for index, pack in enumerate(fields.get("executionpacks") or []):
         entry = {key.lower(): value for key, value in pack.items()}
-        folder = entry.get("packdir")
-        if folder and not folder.startswith("<"):
-            # Use the selected Pack's identity even when its directory or
-            # reference has changed. Approval still belongs to the service.
-            selected = Path(folder)
-            lock = selected / "pack.lock.json"
-            pack_id = read(lock).get("id") if lock.is_file() else None
-            if pack_id == "bulk-rnaseq-test":
-                sys.exit(test_notice)
-            report = selected / "production-images.json"
-            if pack_id == "bulk-rnaseq" and report.is_file() and read(report).get("ready") is False:
-                sys.exit(production_notice)
-        profile = entry.get("siteprofile")
-        if profile and not profile.startswith("<"):
-            missing.extend(placeholders(read(Path(profile)), Path(profile).name))
+        check_execution(entry, f"site.ExecutionPacks[{index}]", username is not None, missing)
     if missing:
         sys.exit("请按 SITE.md 补齐以下字段再启动\n  " + "\n  ".join(missing))
 
