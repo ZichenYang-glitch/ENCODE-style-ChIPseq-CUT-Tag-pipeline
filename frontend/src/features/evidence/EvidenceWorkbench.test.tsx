@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
 import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
@@ -13,7 +14,7 @@ vi.mock('../../api/generated/runs/runs', () => api);
 
 const run: RunRecord = {
   run_id: 'run-1', workflow_id: 'pack-1', revision: 3, state: 'failed', active_attempt_id: 'attempt-2',
-  parent_attempt_id: 'attempt-1', resume_eligible: true, resume_reasons: [], cache_envelope_sha256: 'abc',
+  parent_attempt_id: 'attempt-1', resume_eligible: true, resume_reasons: [], cache_envelope_sha256: 'b'.repeat(64),
   isolation_level: 'cgroup_v2', cleanup_scope: 'process_tree', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 const failed: TaskEvidenceItem = {
@@ -21,6 +22,135 @@ const failed: TaskEvidenceItem = {
   sample_attribution: 'UNASSIGNED', task_hash: 'hash', native_id: '17', exit_status: 137,
   started_at: null, completed_at: null, duration_seconds: null, log_artifact_id: 'log-1', filtered_upstream: false,
 };
+
+describe('Same Run resume', () => {
+  const retryable = {
+    ...run, state: 'retryable' as const, active_attempt_id: null, last_attempt_id: 'A2', parent_attempt_id: 'A2',
+  };
+  const attempts = [{ attempt_id: 'A1' }, { attempt_id: 'A2' }];
+  const button = (name: string) => screen.getByRole('button', { name });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.getRun.mockResolvedValue({ run: retryable, attempts });
+    api.getRunTaskEvidence.mockResolvedValue({ items: [], complete: true });
+    api.startRun.mockResolvedValue({ run: retryable });
+  });
+
+  function delayRunRead() {
+    let finish!: (value: { run: RunRecord }) => void;
+    api.getRun.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    return (next: RunRecord) => act(async () => { finish({ run: next }); });
+  }
+
+  it('keeps Tasks on A1 and sends only the reviewed A2 resume after a separate confirmation', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={retryable} />);
+    await user.selectOptions(screen.getByLabelText('Attempt'), await screen.findByRole('option', { name: 'A1' }));
+    expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith(run.run_id, expect.objectContaining({ attempt_id: 'A1' }));
+    await user.click(button('Resume same Run'));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('A2')).toBeVisible();
+    expect(dialog.getByText('Revision 3')).toBeVisible();
+    expect(dialog.getByText('b'.repeat(64))).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', { name: 'Confirm controlled resume' }), { detail: 2 });
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(api.startRun).not.toHaveBeenCalled();
+    await user.click(button('Resume same Run'));
+    api.getRun.mockResolvedValue({ run: { ...retryable, state: 'queued', active_attempt_id: 'A3', resume_eligible: false }, attempts });
+    await user.dblClick(button('Confirm controlled resume'));
+    await screen.findByText('Run queued');
+    expect(screen.getByLabelText('Attempt')).toHaveValue('A1');
+    expect(api.startRun).toHaveBeenCalledTimes(1);
+    expect(api.startRun).toHaveBeenCalledWith(run.run_id, {
+      schema_version: 'run-start-v1', mode: 'resume', operation_key: expect.any(String),
+      expected_run_revision: 3, parent_attempt_id: 'A2', cache_envelope_sha256: 'b'.repeat(64),
+    });
+  });
+
+  it.each([
+    { resume_eligible: false }, { revision: 0 }, { parent_attempt_id: null }, { parent_attempt_id: '' },
+    { cache_envelope_sha256: null }, { cache_envelope_sha256: 'incomplete' },
+  ])('does not infer a resume target from the last or selected attempt (%j)', async (change) => {
+    const current = { ...retryable, ...change };
+    api.getRun.mockResolvedValue({ run: current, attempts });
+    renderWithProviders(<EvidenceWorkbench initialRun={current} />);
+    await userEvent.setup().selectOptions(screen.getByLabelText('Attempt'), await screen.findByRole('option', { name: 'A1' }));
+    expect(screen.queryByRole('button', { name: 'Resume same Run' })).toBeNull();
+    expect(api.startRun).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { revision: 4 }, { parent_attempt_id: 'A3' }, { cache_envelope_sha256: 'c'.repeat(64) }, { resume_eligible: false },
+  ])('discards an open confirmation after reading a changed target (%j)', async (change) => {
+    const user = userEvent.setup();
+    const finish = delayRunRead();
+    renderWithProviders(<EvidenceWorkbench initialRun={retryable} />);
+    await user.click(button('Resume same Run'));
+    await user.tab();
+    expect(button('Confirm controlled resume')).toHaveFocus();
+    const latest = { ...retryable, ...change };
+    await finish(latest);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/run changed/i);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.startRun).not.toHaveBeenCalled();
+    if (!latest.resume_eligible) {
+      expect(screen.queryByRole('button', { name: 'Resume same Run' })).toBeNull();
+      return;
+    }
+    await user.click(button('Resume same Run'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(`Revision ${latest.revision}`);
+    expect(dialog).toHaveTextContent(latest.parent_attempt_id);
+    expect(dialog).toHaveTextContent(latest.cache_envelope_sha256!);
+    expect(api.startRun).not.toHaveBeenCalled();
+    await user.click(button('Confirm controlled resume'));
+    expect(api.startRun).toHaveBeenCalledTimes(1);
+    expect(api.startRun).toHaveBeenCalledWith(run.run_id, expect.objectContaining({
+      expected_run_revision: latest.revision, parent_attempt_id: latest.parent_attempt_id,
+      cache_envelope_sha256: latest.cache_envelope_sha256,
+    }));
+  });
+
+  it('blocks a click between a cache update and the next render', async () => {
+    let client!: QueryClient;
+    function Workbench() {
+      client = useQueryClient();
+      return <EvidenceWorkbench initialRun={retryable} />;
+    }
+    renderWithProviders(<Workbench />);
+    await userEvent.setup().click(button('Resume same Run'));
+    const confirm = button('Confirm controlled resume');
+    await act(async () => {
+      client.setQueryData(['run', run.run_id], { run: { ...retryable, revision: 4 } });
+      confirm.click();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(/run changed/i);
+    expect(api.startRun).not.toHaveBeenCalled();
+  });
+
+  it('reports a conflict immediately and waits for one fresh read without resubmitting', async () => {
+    const user = userEvent.setup();
+    api.startRun.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'REVISION_CONFLICT'));
+    renderWithProviders(<EvidenceWorkbench initialRun={retryable} />);
+    await user.click(button('Resume same Run'));
+    api.getRun.mockClear();
+    const finish = delayRunRead();
+    await user.click(button('Confirm controlled resume'));
+    const status = within(screen.getByRole('region', { name: 'Run status' }));
+    expect(await status.findByRole('alert')).toHaveTextContent(/409 REVISION_CONFLICT.*review/i);
+    expect(status.getByText('Refreshing run…')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button('Resume same Run')).toBeDisabled();
+    await user.click(button('Resume same Run'));
+    await finish({ ...retryable, revision: 4, resume_eligible: false, resume_reasons: ['CACHE_UNAVAILABLE'] });
+    await status.findByText('Revision 4');
+    expect(screen.queryByRole('button', { name: 'Resume same Run' })).toBeNull();
+    expect(status.getByRole('alert')).toHaveTextContent('REVISION_CONFLICT');
+    expect(api.getRun).toHaveBeenCalledTimes(1);
+    expect(api.startRun).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('Run cancellation', () => {
   const running: RunRecord = { ...run, state: 'running', revision: 4, resume_eligible: false };

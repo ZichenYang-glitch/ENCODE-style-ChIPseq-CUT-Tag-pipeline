@@ -26,6 +26,23 @@ type ExtendedRunResponse = {
   attempts?: Array<{ attempt_id?: string | null }>;
 };
 
+type ResumeTarget = RunRecord & { parent_attempt_id: string; cache_envelope_sha256: string };
+type StartAction = { mode: 'initial'; target: RunRecord } | { mode: 'resume'; target: ResumeTarget };
+
+// Eligibility belongs to the server. Only offer a complete start request.
+function hasResumeTarget(run: RunRecord): run is ResumeTarget {
+  return run.resume_eligible && Number.isSafeInteger(run.revision) && run.revision > 0 &&
+    typeof run.parent_attempt_id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(run.parent_attempt_id) &&
+    typeof run.cache_envelope_sha256 === 'string' && /^[a-f0-9]{64}$/.test(run.cache_envelope_sha256);
+}
+
+function sameResumeTarget(target: ResumeTarget, current?: RunRecord) {
+  return current?.resume_eligible && target.run_id === current.run_id && target.revision === current.revision &&
+    target.parent_attempt_id === current.parent_attempt_id && target.cache_envelope_sha256 === current.cache_envelope_sha256;
+}
+
+const resumeChanged = 'The run changed. Review the latest run status before resuming.';
+
 function readRunPlanes(run: RunRecord) {
   const ext = run as ExtendedRunRecord;
   return {
@@ -87,9 +104,9 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const [selected, setSelected] = useState<TaskEvidenceItem | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const canOpenLog = Boolean(attemptId) && selected?.attempt_id === attemptId;
-  const [resumeOpen, setResumeOpen] = useState(false);
+  const [resumeTarget, setResumeTarget] = useState<ResumeTarget | null>(null);
   const [cancelTarget, setCancelTarget] = useState<RunRecord | null>(null);
-  const startedInCancelDialog = useRef(false);
+  const startedInConfirmation = useRef(false);
   const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.state);
   const cancelTargetChanged = cancelTarget && (
     cancelTarget.run_id !== run.run_id || cancelTarget.revision !== run.revision ||
@@ -99,6 +116,13 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const [cancelError, setCancelError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { setGrant } = useAgentContext();
+
+  useEffect(() => {
+    if (resumeTarget && !sameResumeTarget(resumeTarget, run)) {
+      setResumeTarget(null);
+      setActionError(resumeChanged);
+    }
+  }, [resumeTarget, run]);
 
   const reportedAttempts = (runQuery.data as ExtendedRunResponse).attempts;
   const failedBeforeStart = run.state === 'failed' && !defaultAttemptId && reportedAttempts?.length === 0;
@@ -174,27 +198,33 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const checkError = preAttemptState && latestCheck?.error
     ? runActionError(latestCheck.error, ready ? null : 'Could not confirm readiness. Check the run status before retrying.') : null;
   const action = useMutation({
-    mutationFn: async (mode: 'initial' | 'resume') =>
-      startRun(run.run_id, {
+    retry: false,
+    networkMode: 'always',
+    mutationFn: ({ mode, target }: StartAction) =>
+      startRun(target.run_id, {
         schema_version: 'run-start-v1',
         mode,
-        expected_run_revision: run.revision,
+        expected_run_revision: target.revision,
         operation_key: crypto.randomUUID(),
-        parent_attempt_id: mode === 'resume' ? attemptId : null,
-        cache_envelope_sha256: mode === 'resume' ? run.cache_envelope_sha256 ?? null : null,
+        parent_attempt_id: mode === 'resume' ? target.parent_attempt_id : null,
+        cache_envelope_sha256: mode === 'resume' ? target.cache_envelope_sha256 : null,
       }),
     onMutate: clearActionError,
-    onSuccess: async () => { setResumeOpen(false); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
-    onError: async (error, mode) => {
-      let fallback: string | null = 'Could not confirm the start. Check the run status before retrying.';
-      if (mode === 'initial') {
-        const queryKey = ['run', run.run_id];
-        await queryClient.invalidateQueries({ queryKey });
+    onSettled: async (_data, error, { mode, target }) => {
+      const queryKey = ['run', target.run_id];
+      if (error && mode === 'resume') {
+        setActionError(error instanceof ApiError && error.status === 409 && error.code === 'REVISION_CONFLICT'
+          ? `409 REVISION_CONFLICT · ${resumeChanged}`
+          : runActionError(error, 'Could not confirm resume. Check the latest run status.'));
+      }
+      await queryClient.invalidateQueries({ queryKey });
+      if (error && mode === 'initial') {
         // A lost reply can still leave a queued run. Keep explicit server errors.
         const refreshed = queryClient.getQueryData<ExtendedRunResponse>(queryKey);
-        if (refreshed && refreshed.run.state !== 'planned') fallback = null;
+        const fallback = refreshed && refreshed.run.state !== 'planned'
+          ? null : 'Could not confirm the start. Check the run status before retrying.';
+        setActionError(runActionError(error, fallback));
       }
-      setActionError(runActionError(error, fallback));
     },
   });
   const cancel = useMutation({
@@ -215,12 +245,24 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     setCancelError(null);
   }
 
+  function confirmResume(target: ResumeTarget) {
+    setResumeTarget(null);
+    // A read may already be in the query cache before React renders it.
+    const latest = queryClient.getQueryData<ExtendedRunResponse>(['run', target.run_id]);
+    if (!sameResumeTarget(target, latest?.run)) {
+      setActionError(resumeChanged);
+      return;
+    }
+    action.mutate({ mode: 'resume', target });
+  }
+
   // React capture includes the dialog portal. A double-click can cross it in
   // either direction, and native selects open on mousedown before click.
-  function guardCancellationClick(event: MouseEvent) {
+  function guardConfirmationClick(event: MouseEvent) {
+    const open = cancelTarget !== null || resumeTarget !== null;
     if (event.detail <= 1) {
-      startedInCancelDialog.current = cancelTarget !== null;
-    } else if (cancelTarget || startedInCancelDialog.current) {
+      startedInConfirmation.current = open;
+    } else if (open || startedInConfirmation.current) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -242,11 +284,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   if (checking) guidance = 'Checking readiness. Computation has not started.';
   else if (run.state === 'created') guidance = 'Run saved. Check readiness before starting computation.';
   else if (ready) guidance = action.isPending ? 'Requesting start…' : 'Ready to start. Computation won’t begin until you select Start run.';
+  else if (action.isPending && action.variables.mode === 'resume') guidance = actionError ? 'Refreshing run…' : 'Requesting resume…';
   else if (failedBeforeStart) guidance = 'Computation never started. Resolve the issue and prepare a new run from your draft.';
 
   return (
     <div className="space-y-3" data-testid="evidence-workbench"
-      onMouseDownCapture={guardCancellationClick} onClickCapture={guardCancellationClick}>
+      onMouseDownCapture={guardConfirmationClick} onClickCapture={guardConfirmationClick}>
       <section aria-label="Run status" className="space-y-3 rounded-xl bg-surface-inset p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div role="status" className="space-y-1">
@@ -265,12 +308,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
             )}
             {ready && (
               <Button variant="primary" size="sm" aria-describedby="run-guidance" disabled={action.isPending || cancel.isPending}
-                onClick={() => action.mutate('initial')}>
+                onClick={() => action.mutate({ mode: 'initial', target: run })}>
                 <Play aria-hidden size={14} /> {action.isPending ? 'Starting…' : 'Start run'}
               </Button>
             )}
-            {run.resume_eligible && (
-              <Button size="sm" disabled={!attemptId || action.isPending} onClick={() => setResumeOpen(true)}>
+            {hasResumeTarget(run) && (
+              <Button size="sm" disabled={action.isPending || cancel.isPending} onClick={() => setResumeTarget(run)}>
                 <RotateCcw aria-hidden size={14} /> Resume same Run
               </Button>
             )}
@@ -281,6 +324,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
             )}
           </div>
         </div>
+        {actionError && <p role="alert" className="notice notice-error m-0">{actionError}</p>}
         {cancelError && !terminal && run.state !== 'cancelling' && (
           <p role="alert" className="notice notice-error m-0">{cancelError}</p>
         )}
@@ -300,7 +344,6 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
       </section>
 
       {checkError && <p role="alert" className="notice notice-error m-0">{checkError}</p>}
-      {actionError && <p role="alert" className="notice notice-error m-0">{actionError}</p>}
 
       {!evidenceEnabled ? (
         !failedBeforeStart && <p className="py-2 text-sm text-ink-muted">Tasks and logs will appear when computation starts.</p>
@@ -508,23 +551,26 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
       </section>
       )}
 
-      <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
-        <DialogContent>
-          <DialogTitle>Resume the same Run with -resume</DialogTitle>
-          <DialogDescription className="mt-2 text-sm text-ink-muted">
-            No new Run is created. The server must recheck revision, parent Attempt drain, cache identity and cleanup scope.
-          </DialogDescription>
-          <dl className="code-box mt-3 space-y-1.5">
-            <div><dt className="text-[11px] text-ink-muted">Parent Attempt</dt><dd className="m-0">{attemptId || '—'}</dd></div>
-            <div><dt className="text-[11px] text-ink-muted">Cache envelope</dt><dd className="m-0">{run.cache_envelope_sha256 ?? 'null'}</dd></div>
-            <div><dt className="text-[11px] text-ink-muted">Cleanup</dt><dd className="m-0">{run.isolation_level} · {run.cleanup_scope}</dd></div>
-          </dl>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button onClick={() => setResumeOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={action.isPending} onClick={() => action.mutate('resume')}>Confirm controlled resume</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {resumeTarget && (
+        <Dialog open onOpenChange={() => setResumeTarget(null)}>
+          <DialogContent>
+            <DialogTitle>Resume the same Run with -resume</DialogTitle>
+            <DialogDescription className="mt-2 text-sm text-ink-muted">
+              The server selected this parent attempt. It will recheck the revision, cache and cleanup before continuing the same Run.
+            </DialogDescription>
+            <dl className="code-box mt-3 space-y-1.5">
+              <div><dt className="text-[11px] text-ink-muted">Run</dt><dd className="m-0">{resumeTarget.run_id} · <span>Revision {resumeTarget.revision}</span></dd></div>
+              <div><dt className="text-[11px] text-ink-muted">Parent Attempt</dt><dd className="m-0">{resumeTarget.parent_attempt_id}</dd></div>
+              <div><dt className="text-[11px] text-ink-muted">Cache envelope</dt><dd className="m-0">{resumeTarget.cache_envelope_sha256}</dd></div>
+              <div><dt className="text-[11px] text-ink-muted">Cleanup</dt><dd className="m-0">{resumeTarget.isolation_level} · {resumeTarget.cleanup_scope}</dd></div>
+            </dl>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button onClick={() => setResumeTarget(null)}>Cancel</Button>
+              <Button variant="primary" disabled={action.isPending} onClick={() => confirmResume(resumeTarget)}>Confirm controlled resume</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {cancelTarget && (
         <Dialog open onOpenChange={() => setCancelTarget(null)}>
