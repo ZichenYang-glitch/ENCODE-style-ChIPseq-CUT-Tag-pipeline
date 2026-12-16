@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
+import { useQuery } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchSessionState } from '../../api/authClient';
 import { ApiError } from '../../api/fetcher';
 import type { RunArtifact, RunRecord } from '../../api/generated/models';
+import { AuthProvider, useAuth } from '../../app/auth';
 import { renderWithProviders } from '../../test/test-utils';
 import { HandoffWorkbench } from './HandoffWorkbench';
 import * as artifactDownload from '../../domain/handoff/artifactDownload';
@@ -15,8 +18,6 @@ const runs = vi.hoisted(() => ({
   listRunGenerations: vi.fn(), getRunGenerationHandoff: vi.fn(), listRunArtifacts: vi.fn(), listRunQcMetrics: vi.fn(), downloadRunArtifact: vi.fn(),
 }));
 const viewer = vi.hoisted(() => ({ getRunBrowserSession: vi.fn(), readRunBrowserTrackBytes: vi.fn() }));
-const principal = vi.hoisted(() => ({ user_id: 'user-1' }));
-vi.mock('../../app/auth', () => ({ useAuth: () => ({ principal }) }));
 vi.mock('../../api/generated/runs/runs', () => runs);
 vi.mock('../../api/generated/viewer/viewer', () => viewer);
 
@@ -145,7 +146,6 @@ describe('Pinned result downloads', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    principal.user_id = 'user-1';
     vi.spyOn(artifactDownload, 'saveArtifactBlob').mockImplementation(() => undefined);
     vi.spyOn(canonicalVerify, 'downloadCanonicalBytes').mockImplementation(() => undefined);
     runs.listRunGenerations.mockResolvedValue({ run_id: 'run-1', current_generation_id: 'gen-current', generations });
@@ -898,32 +898,99 @@ describe('Pinned result downloads', () => {
     });
   });
 
-  it.each(['missing member', 'access denial', 'account change'])('does not reuse either selection after %s', async change => {
+  const cancelledSelection = async (view = <HandoffWorkbench run={run} />) => {
+    function Results() {
+      return useAuth().loading ? null : view;
+    }
     const user = userEvent.setup();
     const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('cancelled');
     const page = { generation_id: 'gen-current', artifacts: [signalFile, file], next_cursor: null };
     runs.listRunArtifacts.mockResolvedValue(page);
-    const { rerender } = renderWithProviders(<HandoffWorkbench run={run} />);
+    renderWithProviders(<AuthProvider><Results /></AuthProvider>);
     await user.click(await screen.findByLabelText('Select matching files'));
     await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
     expect(screen.getByRole('button', { name: 'Retry same ZIP' })).toHaveAccessibleDescription('Original ZIP · samples/S1/signal.bw · run/counts.tsv');
+    return { page, zip };
+  };
+
+  const expectCleared = async () => {
+    await waitFor(() => expect(screen.getByLabelText('Select file counts')).not.toBeChecked());
+    expect(screen.queryByRole('button', { name: 'Retry same ZIP' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download selected ZIP' })).toBeDisabled();
+  };
+
+  it.each(['missing member', 'access denial'])('does not reuse either selection after %s', async change => {
+    const { page, zip } = await cancelledSelection();
     if (change === 'missing member') {
       runs.listRunArtifacts.mockResolvedValue({ ...page, artifacts: [file, { ...signalFile, artifact_id: 'other' }] });
       await reconnect();
       await screen.findByLabelText('Select file other');
-    } else if (change === 'access denial') {
+    } else {
       runs.listRunArtifacts.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN', 'denied'));
       await reconnect();
       expect(await screen.findByText(/Results unavailable for this generation/)).toBeVisible();
       expect(screen.queryByRole('button', { name: /Download|Retry same ZIP/ })).not.toBeInTheDocument();
       await reconnect();
-    } else {
-      principal.user_id = 'user-2';
-      rerender(<HandoffWorkbench run={run} />);
     }
-    await waitFor(() => expect(screen.getByLabelText('Select file counts')).not.toBeChecked());
-    expect(screen.queryByRole('button', { name: 'Retry same ZIP' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Download selected ZIP' })).toBeDisabled();
+    await expectCleared();
+    expect(zip).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['account change', 'session error', 'missing ID'])('rechecks a fresh session on reconnect after %s', async change => {
+    const { zip } = await cancelledSelection();
+    expect(fetchSessionState).toHaveBeenCalledTimes(1);
+    let release!: () => void;
+    const late = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(fetchSessionState).mockImplementationOnce(async () => {
+      await late;
+      if (change === 'session error') throw new TypeError('Disconnected');
+      const principal = { user_id: change === 'missing ID' ? '' : 'user-2', username: 'other', role: 'member' };
+      return { ok: true, authenticated: true, principal, setup_required: false };
+    });
+    await reconnect();
+    expect(fetchSessionState).toHaveBeenCalledTimes(2);
+    expect(runs.getRunGenerationHandoff).toHaveBeenCalledTimes(2);
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('Loading result files…')).toBeVisible();
+    expect(screen.queryAllByRole('button', { name: /Download|Retry same ZIP/ })).toHaveLength(0);
+    await act(async () => { release(); });
+    if (change !== 'account change') {
+      expect(await screen.findByText(/Could not verify your session/)).toBeVisible();
+      expect(screen.queryAllByRole('button', { name: /Download|Retry same ZIP/ })).toHaveLength(0);
+      await reconnect();
+    }
+    await expectCleared();
+    expect(zip).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['denial', 'interruption'])('waits for a paused run retry and drops choices on denial (%s)', async cause => {
+    const readRun = vi.fn().mockResolvedValue({ run });
+    function RunDetail() {
+      const detail = useQuery({ queryKey: ['run', run.run_id], queryFn: readRun, retry: 1, retryDelay: 0 });
+      return <>{detail.isPaused && <p>Run check paused</p>}<HandoffWorkbench run={run} /></>;
+    }
+    const { zip } = await cancelledSelection(<RunDetail />);
+    let fail!: (error: Error) => void;
+    readRun.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    await reconnect();
+    expect(await screen.findByText('Loading result files…')).toBeVisible();
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event('offline'));
+        fail(cause === 'denial' ? new ApiError(403, 'FORBIDDEN', 'denied') : new TypeError('Disconnected'));
+      });
+      expect(await screen.findByText('Run check paused')).toBeVisible();
+      expect(readRun).toHaveBeenCalledTimes(2);
+      expect(screen.queryAllByRole('button', { name: /Download|Retry same ZIP/ })).toHaveLength(0);
+    } finally {
+      await act(async () => { window.dispatchEvent(new Event('online')); });
+    }
+    if (cause === 'denial') await expectCleared();
+    else {
+      expect(await screen.findByLabelText('Select file counts')).toBeChecked();
+      expect(screen.getByRole('button', { name: 'Retry same ZIP' })).toBeEnabled();
+    }
+    expect(readRun).toHaveBeenCalledTimes(3);
     expect(zip).toHaveBeenCalledTimes(1);
   });
 

@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useInfiniteQuery, useIsFetching, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { ArrowDown, Copy, Download, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
-import { getRunGenerationHandoff, listRunArtifacts, listRunGenerations, listRunQcMetrics } from '../../api/generated/runs/runs';
+import { fetchSessionState } from '../../api/authClient';
+import { getRun, getRunGenerationHandoff, listRunArtifacts, listRunGenerations, listRunQcMetrics } from '../../api/generated/runs/runs';
 import { getRunBrowserSession, readRunBrowserTrackBytes } from '../../api/generated/viewer/viewer';
 import type {
   BrowserSessionResponse, GenerationSummary, HandoffResponse, RunGenerationsResponse, RunRecord, TrackInventoryItem,
@@ -17,18 +18,34 @@ import { GenerationPinBanner } from '../../components/scientific/GenerationPinBa
 import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
 import { useAgentContext } from '../../app/agent-context';
-import { useAuth } from '../../app/auth';
 import type { DownloadChoices } from './ArchiveActions';
 import { GenerationActions } from './GenerationActions';
 import { countMembership, QualityChecks, type QcFileTarget } from './QualityChecks';
-import { FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
+import { fileAccessError, FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
 import { ResultFiles } from './ResultFiles';
 import { SampleReport } from './SampleReport';
 
 const identityError = 'A response pinned to the wrong generation was rejected.';
 const summaryStyle = 'w-fit cursor-pointer rounded-md py-1 text-sm font-medium text-ink-muted hover:text-ink';
 
+interface ResultAccess {
+  userId?: string;
+  checking: boolean;
+  denied: boolean;
+}
+
 export function HandoffWorkbench({ run }: { run: RunRecord }) {
+  // Share AuthProvider's request, but recheck even a fresh session on reconnect.
+  const session = useQuery({
+    queryKey: ['auth', 'session'], queryFn: fetchSessionState, retry: false,
+    refetchOnMount: false, refetchOnReconnect: 'always',
+  });
+  // Observe the detail page's request, including its retry, without starting another one.
+  const detail = useQuery({
+    queryKey: ['run', run.run_id],
+    queryFn: ({ signal }) => getRun(run.run_id, { signal }),
+    enabled: false,
+  });
   const generations = useQuery({
     queryKey: ['generations', run.run_id],
     queryFn: ({ signal }) => listRunGenerations(run.run_id, { signal }),
@@ -38,11 +55,20 @@ export function HandoffWorkbench({ run }: { run: RunRecord }) {
   if (generations.isError || generations.data.run_id !== run.run_id) {
     return <p role="alert" className="notice notice-error">Generation inventory unavailable for this run.</p>;
   }
-  return <GenerationPicker key={run.run_id} run={run} inventory={generations.data} />;
+  const access: ResultAccess = {
+    // A failed refetch can still carry the previous account in data.
+    userId: session.isSuccess && session.data.ok && session.data.authenticated === true && !session.data.setup_required
+      ? session.data.principal?.user_id : undefined,
+    checking: [session, detail, generations].some(query => query.fetchStatus !== 'idle'),
+    // A denial invalidates the picks even if a paused retry later succeeds.
+    denied: detail.isError || [detail.failureReason, generations.failureReason].some(fileAccessError),
+  };
+  return <GenerationPicker key={run.run_id} run={run} inventory={generations.data} access={access} />;
 }
 
-function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGenerationsResponse }) {
-  const { principal } = useAuth();
+function GenerationPicker({ run, inventory, access }: {
+  run: RunRecord; inventory: RunGenerationsResponse; access: ResultAccess;
+}) {
   const [generationId, select] = useState(inventory.current_generation_id ?? '');
   const generation = inventory.generations.find((entry) => entry.generation_id === generationId);
   const current = inventory.current_generation_id;
@@ -50,6 +76,11 @@ function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGe
     // The first results can arrive after an empty inventory was cached.
     if (!generationId && current) select(current);
   }, [generationId, current]);
+  const { userId } = access;
+  if (typeof userId !== 'string' || !userId.trim()) {
+    if (access.checking) return <p role="status">Checking session…</p>;
+    return <p role="alert" className="notice notice-error">Could not verify your session. Reload to try again.</p>;
+  }
   return (
     <div className="min-w-0 space-y-5 [overflow-wrap:anywhere]" data-testid="handoff-workbench">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -84,7 +115,8 @@ function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGe
         <p role="alert" className="notice notice-error">Manifest digest unavailable for this generation.</p>
       ) : generation ? (
         <PinnedResults
-          key={`${principal?.user_id}/${generationId}/${generation.attempt_id}/${generation.manifest_sha256}`}
+          key={`${userId}/${generationId}/${generation.attempt_id}/${generation.manifest_sha256}`}
+          access={access}
           run={run}
           generation={generation}
           returnToCurrent={current && current !== generationId ? () => select(current) : undefined}
@@ -103,10 +135,11 @@ function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGe
 interface PinProps {
   run: RunRecord;
   generation: GenerationSummary;
+  access: ResultAccess;
   returnToCurrent?: () => void;
 }
 
-function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
+function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
   const choices = useRef<DownloadChoices>({});
   const checks = useRef<HTMLDetailsElement>(null);
   const origin = useRef<HTMLButtonElement | null>(null);
@@ -170,16 +203,13 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   // Pruning can change availability without changing the manifest digest.
   // Do not expose cached actions while refreshing either side of this pin.
   const loaded = bundle.isFetchedAfterMount && files.isFetchedAfterMount;
-  // On reconnect the session, run and generation list can finish last.
-  const checkingAccess = useIsFetching({ predicate: ({ queryKey: [key, id] }) =>
-    (key === 'auth' && id === 'session') || ((key === 'run' || key === 'generations') && id === runId),
-  });
-  const refreshing = !loaded || checkingAccess > 0 || bundle.isRefetching || files.isRefetching;
+  const refreshing = !loaded || access.checking || bundle.fetchStatus !== 'idle' || files.isRefetching || files.isPaused;
   // A failed continuation leaves verified earlier pages intact. Identity and
   // access errors still invalidate the entire view.
   const retryPage = files.isFetchNextPageError && files.error?.message !== identityError &&
     (!(files.error instanceof ApiError) || files.error.status >= 500);
-  const readable = bundle.isSuccess && (files.isSuccess || retryPage) && !invalidFiles && generation.state === 'retained';
+  const readable = !access.denied && bundle.isSuccess && (files.isSuccess || retryPage) &&
+    !invalidFiles && generation.state === 'retained';
   const available = readable && !refreshing;
   // Keep choices through a pending refresh, never across denied access
   // or a missing or incomplete list.
@@ -226,7 +256,10 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
       </p>
     );
   }
-  const actions = loaded && generation.state === 'retained' && <GenerationActions key="actions" run={run} generation={generation} />;
+  // Keep the operation receipt mounted across its own inventory refresh.
+  const actions = loaded && !access.denied && generation.state === 'retained' && (
+    <div key="actions" hidden={refreshing}><GenerationActions run={run} generation={generation} /></div>
+  );
   if (bundle.isPending || files.isPending || refreshing) {
     return <><p role="status" className="text-sm text-ink-muted">Loading result files…</p>{actions}</>;
   }
