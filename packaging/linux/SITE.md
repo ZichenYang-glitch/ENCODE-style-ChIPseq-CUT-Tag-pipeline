@@ -142,6 +142,8 @@
 
 ## 从 Bulk 输入到下载
 
+**已知限制**　重开曾清除过设置的草稿后，修改别项可能让已清除的参数恢复默认值。先用 **Export local copy** 保存副本，修改后对照 **Workflow settings → YAML** 核对参数，确认无误再准备运行。
+
 1. 打开 **Scan files & confirm pairs**，选受控输入目录，点 **Scan & Propose Pairs**。逐项核对配对后点 **Apply Confirmed Pairs**。保留系统填写的文件标识。
 2. 补齐样本表里的文库、lane 和链特异性等字段。点选 `reference_id` 单元格，用 **Choose reference** 选择站点登记的参考修订，在 **Workflow settings** 核对参数。等到 **Draft saved**。
 3. 在 **Review** 核对修改摘要，点 **Prepare run**。检查通过后会保存输入快照、创建运行记录并检查站点。遇到错误可用 **Focus** 定位，修正保存后重新准备。若有待确认的警告，选 **Edit inputs** 修改或 **Continue preparation** 继续。
@@ -172,6 +174,7 @@
 
 ## 无法继续时
 
+- **打包时重连**　留在 **Results**，等账号和文件核对完成。读取中断后，点 **Retry same ZIP** 重新打包仍完整可读的原清单。若显示 **Finalizing ZIP…**，请等写盘结果。保存成功后无需重试。详见[历史任务与下载重试](README.md#历史任务与下载重试)。
 - 只想核对输入或仅有草稿权限时，在 **Review** 展开 **Check without saving a copy**，点 **Check only**。预览不保存快照，也不创建运行。
 - 仅缺创建回执时，保持草稿不变，在原页点 **Retry preparation**。如果随后导入提案明确被拒绝（422）且没有手改，仍可按原快照和创建键重试，无需再保存旧稿。
 - 若同页导入提案或确认配对后也没收到明确回执，先点 **Check Runs first**，再回原页点 **Check draft revision**。没有手改且修订和版本都未变，才会恢复 **Retry preparation**。遇到新修订或 409 时，先用 **Export local copy** 保留编辑，再点 **Load server draft**。采纳成功后旧请求失效。
