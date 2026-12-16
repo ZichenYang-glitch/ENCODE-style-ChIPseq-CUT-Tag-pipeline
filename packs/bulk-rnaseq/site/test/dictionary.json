@@ -1,0 +1,16 @@
+{
+  "version": "1.0.0-alpha.4.test.1.execution.1",
+  "formats": {
+    "source_bytes": {
+      "media_type": "application/octet-stream",
+      "encoding": "identity",
+      "visibility": "public",
+      "entity_level": "sample",
+      "unit": "bytes",
+      "scaling": "none",
+      "reader": "bytes",
+      "columns": []
+    }
+  },
+  "metrics": {}
+}

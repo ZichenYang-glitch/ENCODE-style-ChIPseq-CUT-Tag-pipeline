@@ -57,15 +57,192 @@ def fixture(root, doc, control):
     shutil.copytree(BULK / "upstream", root / "upstream")
 
 
+def check_calls(upstream, coords, modules):
+    # Resolve literal include aliases in this fixed tree. This checks the
+    # module identity, not branch reachability or actual Nextflow trace names.
+    audit = {r["source_file"]: r for r in modules.values()}
+    for name, coordinate in coords.items():
+        workflow, *aliases = name.split(":")
+        assert workflow == "NFCORE_RNASEQ"
+        path = upstream / "main.nf"
+        for alias in aliases:
+            includes = re.findall(r"""include\s*\{(.*?)\}\s*from\s*['"]([^'"]+)""", path.read_text(), re.S)
+            matches = [path.parent / src for keys, src in includes
+                       for key in keys.split(";") if key.split()[-1:] == [alias]]
+            assert len(matches) == 1, (name, alias, path)
+            path = matches[0].resolve()
+            path = path / "main.nf" if path.is_dir() else path.with_suffix(".nf")
+        module = audit[path.relative_to(upstream).as_posix()]
+        assert module["image_coordinates"] == [coordinate], name
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == module["source_file_sha256"], name
+
+
+def execution(root, candidate, binary, git):
+    """Exercise the installed entry and two read-only CLI previews with no history."""
+    kit, dest = root / "kit", root / "execution"
+    examples = kit / "packs/bulk-rnaseq/site"
+    shutil.copytree(BULK / "site", examples, ignore=shutil.ignore_patterns("task_candidate.py", "check_tasks.py", "testdata"))
+    (kit / "helixweave").symlink_to(binary)
+    tool = (examples / "prepare-pack", "--test-execution")
+
+    def run(*command, failure=None):
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        if failure:
+            assert result.returncode == 1 and failure in result.stderr + result.stdout, result
+            return
+        assert result.returncode == 0, result
+        return json.loads(result.stdout)
+
+    def cli(*args, **kw):
+        return run(binary, "pack", *args, "--json", **kw)
+
+    run(*tool, BULK / "upstream", dest, failure="本地检出")
+    assert not dest.exists()
+    report = run(*tool, git, dest)
+    run(*tool, git, dest, failure="已存在")
+    second = root / "second"
+    lock = run(*tool, git, second)["candidate_lock_sha256"]
+    assert lock == report["candidate_lock_sha256"] and not report["ready"]
+    assert report["qc_status"] == "unknown" and "PackLockSHA256" not in report
+    compiled = cli("compile", dest)
+    assert compiled["lock"] == json.loads((dest / "pack.lock.json").read_bytes())
+    assert compiled["pack_id"] == candidate["pack_id"] and report["NextflowProfile"] == "test"
+    contract = compiled["result_contract"]
+    assert contract["schema_version"] == "1.8" and not contract["metrics"]
+    assert contract["source"]["commit"] == candidate["commit"]
+    assert contract["source"]["entry_sha256"] == candidate["sources"]["main.nf"]
+    modes, coords = contract["processes"], report["task_coordinates"]
+    assert modes.keys() == coords.keys() and len(modes) == 68 and len(contract["roles"]) == 23
+    assert report["output_process_count"] == 12 and report["image_coordinates"] == 27
+    assert len(report["image_only"]) == 16 and sum(isinstance(v, dict) for v in modes.values()) == 38
+    assert set(report["image_only"]) == {p for p in modes if modes[p] == "image_only"}
+    assert not any(p.endswith((":RSEQC_TIN", ":SALMON_INDEX")) for p in modes)
+    audit = REPO / "src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json"
+    modules = {r["process"]: r for r in json.loads(audit.read_bytes())["processes"]}
+    check_calls(dest / "upstream", coords, modules)
+    for name, call in candidate["calls"].items():
+        if "test" in call["profiles"]:
+            assert [coords[name]] == modules[call["module"]]["image_coordinates"]
+            if call["tag"] is None or name.endswith((":TXIMETA_TXIMPORT", ":QUANTIFY_BAM_SALMON:SALMON_QUANT")):
+                assert modes[name] == "image_only"
+            elif name.endswith(":FASTQC_FILTERED"):
+                assert modes[name] == "output"
+            else:
+                assert modes[name] == {"auxiliary_tag": "{sample}" if call["scope"] == "sample" else call["tag"]}
+        else:
+            assert name not in modes
+    print("PASS  independent Git preparations, compiled roles, aliases and unresolved tags", lock, flush=True)
+
+    # Only marker strings on disk. Two separate synthetic manifests stand in
+    # for site-selected mappings and an independent coordinate approval.
+    refs, profile = root / "coordinates.json", root / "profile.json"
+    images = {}
+    for coordinate in set(coords.values()):
+        sha = hashlib.sha256(coordinate.encode()).hexdigest()
+        images[coordinate] = dict(Image="example.invalid/fixture@sha256:" + sha, SHA256=sha)
+    tasks = {name: images[c] for name, c in coords.items()}
+    settings = dict(Engine="nextflow", Version="25.10.2", Runtime="docker", Entry=report["Entry"],
+                    IncludeNextflowConfig=report["IncludeNextflowConfig"], NextflowProfile="test", TaskImages=tasks)
+    check = (*tool, dest, "--lock-sha256", lock, "--check-images", profile, refs)
+    refs.write_text(json.dumps(images))
+    profile.write_text(json.dumps(dict(settings, NextflowProfile="")))
+    run(*check, failure="NextflowProfile=test")
+    prep = "NFCORE_RNASEQ:PREPARE_GENOME:BBMAP_BBSPLIT"
+    expected = tasks.pop(prep)
+    profile.write_text(json.dumps(settings))
+    run(*check, failure=prep)
+    tasks[prep] = next(value for value in images.values() if value != expected)
+    profile.write_text(json.dumps(settings))
+    run(*check, failure=prep)
+    tasks[prep] = expected
+    profile.write_text(json.dumps(settings))
+    refs.write_text(json.dumps({k: v for k, v in images.items() if k != coords[prep]}))
+    run(*check, failure=coords[prep])
+    refs.write_text(json.dumps(images))
+    assert run(*check)["mapping_matches"]
+
+    slots = dict(fasta="f.fa", gtf="f.gtf", gff="f.gff", bbsplit_fasta_list="list.csv",
+                 additional_fasta="a.fa", transcript_fasta="t.fa", salmon_index="s.idx", hisat2_index="h.idx")
+    reference = ["reference", dest, "--reference-root", root, "--assembly", "synthetic",
+                 "--name", "fixture", "--version", "ref2", "--metadata", "annotation_style=gencode"]
+    for key, filename in slots.items():
+        (root / filename).write_text(key)
+        reference.extend(["--file", key + "=" + filename])
+    cli(*reference[:-2], failure="hisat2_index")
+    ref = cli(*reference)
+    config, entry = root / "site.json", root / "entry.json"
+    demo = hashlib.sha256((BULK / "pack.lock.json").read_bytes()).hexdigest()
+    run(*tool, dest, "--lock-sha256", demo, "--check-images", profile, refs, failure="test Pack 声明或锁摘要不符")
+    config.write_text(json.dumps(dict(PackDir=str(BULK), PackLockSHA256=demo, ReferenceRevisions=[],
+                                      Reference=ref, Volumes={"reference_root": str(root)})))
+    settings = json.loads((examples / "execution-pack.json").read_bytes())
+    settings.update(PackDir=str(dest), SiteProfile=str(profile), ReferenceRevisions=["ref2"])
+    entry.write_text(json.dumps(settings))
+    preview = ("add-execution", entry, "--config", config, "--version", report["version"], "--lock-sha256", lock)
+    cli(*preview, failure="LOCK_INVALID")
+    settings["PackLockSHA256"] = lock  # synthetic site only
+    entry.write_text(json.dumps(settings))
+    before = [p.read_bytes() for p in (entry, config, profile)]
+    for command, action in [(preview, "add_execution"),
+                            (("import", dest, "--config", config, "--lock-sha256", lock,
+                              "--check-reference", "ref2"), "add")]:
+        result = cli(*command)
+        assert result["ok"] and result["action"] == action and not result["written"], result
+    (root / "f.gtf").write_text("gtX")
+    cli(*preview, failure="REFERENCE_INVALID")
+    (root / "f.gtf").write_text("gtf")
+    assert before == [p.read_bytes() for p in (entry, config, profile)]
+    print("PASS  image checks and two no-write previews, missing slot, wrong lock and drift rejected", flush=True)
+
+    # Minimal counterexamples on the other disposable copy. Keep the
+    # execution Pack and historical drafts untouched.
+    yaml = second / "workflow.yaml"
+    head = yaml.read_text().split("outputs:\n")[0]
+    head = head[:head.index("  processes:")] + head[head.index("  driver:"):]
+    bam = "NFCORE_RNASEQ:RNASEQ:QUANTIFY_BAM_SALMON:"
+    star = "NFCORE_RNASEQ:RNASEQ:ALIGN_STAR:STAR_ALIGN"
+
+    def control(scope, *items):
+        modes = {name: "output" for name, _, _ in items}
+        rules = [dict(process=n, role=r, glob=g, cardinality="one", scope=scope, format_profile="source_bytes")
+                 for n, r, g in items]
+        text = head.replace("engine:\n", "engine:\n  processes: " + json.dumps(modes) + "\n")
+        yaml.write_text(text + "outputs: " + json.dumps(dict(required_anchors=[], artifacts=rules)) +
+                        "\nqc: {dictionary: dictionary.json, sources: []}\n")
+
+    control("sample", (star, "log", "{sample}.Log.final.out"), (bam + "SALMON_QUANT", "quant", "{sample}/quant.sf"))
+    cli("compile", second, failure="overlapping output rules log and quant")
+    # Both calls use the same task-relative name, even though their upstream
+    # publishDir destinations differ. Isolate this from the run tag check.
+    merge = "QUANT_TXIMPORT_SUMMARIZEDEXPERIMENT:TXIMETA_TXIMPORT"
+    matrix = "salmon.merged.gene_counts.tsv"
+    bam_rule = (bam + merge, "bam_matrix", matrix)
+    pseudo_rule = ("NFCORE_RNASEQ:RNASEQ:QUANTIFY_PSEUDO_ALIGNMENT:" + merge, "pseudo_matrix", matrix)
+    assert modes[bam_rule[0]] == modes[pseudo_rule[0]] == "image_only"
+    control("run", pseudo_rule)
+    cli("compile", second)
+    control("run", bam_rule, pseudo_rule)
+    cli("compile", second, failure="overlapping output rules bam_matrix and pseudo_matrix")
+    control("run", bam_rule)
+    cli("compile", second, "--write")
+    print("PASS  TXIMPORT rules compile separately, shared task path rejected:", matrix, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gap", action="store_true", help="compare legacy and explicitly tagged auxiliaries")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gap", action="store_true", help="compare legacy and explicitly tagged auxiliaries")
+    mode.add_argument("--execution", nargs=2, type=Path, metavar=("BINARY", "GIT"),
+                      help="exercise test execution with a local CLI and the pinned offline Git source")
     args = parser.parse_args()
     doc = read_candidate()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "tasks.json").write_text(json.dumps(doc["candidate"]))
-        fixture(root / "tagged", doc, False)
+        if args.execution:
+            execution(root, doc["candidate"], *(p.resolve(strict=True) for p in args.execution))
+        else:
+            fixture(root / "tagged", doc, False)
         shutil.copytree(BULK / "fixtures/reads", root / "reads")
         case = json.loads((BULK / "fixtures/conformance.json").read_bytes())[0]
         inputs = case["inputs"]
@@ -73,7 +250,9 @@ def main():
         inputs["samples"] = inputs["samples"][:3]  # A has two lanes, B one.
         (root / "inputs.json").write_text(json.dumps(inputs))
         pattern = "^TestBulkTaggedAuxiliary$"
-        if not args.gap:
+        if args.execution:
+            pattern = "^TestBulkExecution"
+        elif not args.gap:
             fixture(root / "review", doc, False)
             fixture(root / "control", doc, True)
             pattern = "^TestBulk(TaggedAuxiliary|TaskCandidate)$"

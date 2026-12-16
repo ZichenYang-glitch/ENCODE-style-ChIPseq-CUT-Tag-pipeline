@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
@@ -110,7 +112,14 @@ func compileBulkFixture(t *testing.T, name string, preview map[string]any) (Trac
 	}
 	a, err := pack.Compile(open(filepath.Join(root, name)))
 	traceOK(t, err)
-	if a.ID() != "bulk-rnaseq-test" || a.Version() != "1.0.0-alpha.4.test.1.replay" {
+	version := "1.0.0-alpha.4.test.1.replay"
+	if name == "execution" || name == "second" {
+		version = "1.0.0-alpha.4.test.1.execution.1"
+		if a.GitSource().Commit != "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4" || a.Tables() {
+			t.Fatal("missing upstream or unexpected scientific validation")
+		}
+	}
+	if a.ID() != "bulk-rnaseq-test" || a.Version() != version {
 		t.Fatal("unexpected replay pack")
 	}
 	files := map[string]string{
@@ -130,8 +139,17 @@ func compileBulkFixture(t *testing.T, name string, preview map[string]any) (Trac
 	engine := map[string]any{"input": "plan/samples.csv", "outdir": "results"}
 	f, err := a.AdmitFixture(markers, ref, nil, inputs, engine)
 	traceOK(t, err)
-	params, err := a.Parameters(f.Inputs, f.Slots, engine)
+	layout := pack.PlanFiles{SampleSheet: "plan/samples.csv", Parameters: "plan/params.json"}
+	rendered, _, err := a.RenderPlan(layout, f.Inputs, f.Slots, engine)
 	traceOK(t, err)
+	if sheet := rendered[layout.SampleSheet]; bytes.Count(sheet, []byte("s000001,")) != 2 || bytes.Count(sheet, []byte("s000002,")) != 1 {
+		t.Fatal("native sheet did not preserve lane ownership")
+	}
+	var params map[string]any
+	traceOK(t, json.Unmarshal(rendered[layout.Parameters], &params))
+	if params["gencode"] != true || params["min_mapped_reads"] != float64(5) || params["skip_quantification_merge"] != false {
+		t.Fatal("reference flag or locked defaults changed")
+	}
 	for key, value := range preview {
 		if params[key] != value {
 			t.Fatal("preview differs from admitted parameter", key)
@@ -144,7 +162,7 @@ func compileBulkFixture(t *testing.T, name string, preview map[string]any) (Trac
 	if len(p.Owners) != 2 || len(p.Rows) != 3 || p.ProcessesSHA == "" {
 		t.Fatal("wrong frozen input plan")
 	}
-	plan := TracePlan{Processes: p.Processes, AuxiliaryTags: p.AuxiliaryTags, AuxiliaryOwners: p.AuxiliaryOwners}
+	plan := TracePlan{Source: a.GitSource(), Processes: p.Processes, AuxiliaryTags: p.AuxiliaryTags, AuxiliaryOwners: p.AuxiliaryOwners}
 	for _, r := range p.Tasks {
 		plan.Rules = append(plan.Rules, TraceRule{Process: r.Process, Tag: r.Tag, Role: r.Role, Pattern: r.Pattern, Kind: r.Scope.Kind, Owner: r.Scope.ID, Cardinality: r.Cardinality})
 	}
@@ -269,4 +287,156 @@ func TestBulkTaskCandidate(t *testing.T) {
 		t.Fatal("reuse key crossed workflows")
 	}
 	t.Log("compiled test delta and isolated BAM control, two owners, one synthetic reuse")
+}
+
+func TestBulkExecution(t *testing.T) {
+	c := bulkTasks(t)
+	plan, _ := compileBulkFixture(t, "execution", c.Preview)
+	if len(plan.Rules) != 46 {
+		t.Fatalf("expected 23 file rules per owner, got %d", len(plan.Rules))
+	}
+	d, intent, work := setup(t, "nextflow", "docker")
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("BULK_TASK_FIXTURE"), "profile.json"))
+	traceOK(t, err)
+	var site Site
+	traceOK(t, json.Unmarshal(raw, &site))
+	var trace bytes.Buffer
+	fmt.Fprintln(&trace, strings.ReplaceAll(traceFields, ",", "\t"))
+	link := func(process, tag string) string {
+		return filepath.Join(work, "runs/run/attempts/a1/outputs", process, fmt.Sprintf("%x", tag))
+	}
+	id := 0
+	emit := func(process, tag string, suffixes ...string) {
+		id++
+		hash := pack.Digest([]byte(process + "/" + tag))[:32]
+		dir := "runs/run/cache/work/" + hash[:2] + "/" + hash[2:]
+		fmt.Fprintf(&trace, "%d\t%s/%s\t100\t%s\t%s\tmarker\tCOMPLETED\t0\t100\t110\t121\t21\t8\t12.5\t1000\t1000\t0\t0\t0\t0\t%s\t1\t%s\n",
+			id, hash[:2], hash[2:8], process, tag, site.TaskImages[process].Image, filepath.Join(work, dir))
+		for _, suffix := range suffixes {
+			file := tag + suffix
+			putTrace(t, d.Work, dir+"/"+file, process+"/"+file)
+			tr := link(process, tag)
+			traceOK(t, os.MkdirAll(tr, 0700))
+			traceOK(t, os.Symlink(filepath.Join(work, dir, file), filepath.Join(tr, file)))
+		}
+	}
+
+	// These observations are independent of the compiled rule list. Record
+	// both mates of the two PE samples and reverse the order of the owners.
+	const star = rna + "ALIGN_STAR:STAR_ALIGN"
+	const mark = rna + "BAM_MARKDUPLICATES_PICARD:"
+	const qc = rna + "BAM_QC_RNASEQ:"
+	for _, tag := range []string{"s000002", "s000001"} {
+		emit(star, tag, ".Log.final.out", ".SJ.out.tab")
+		emit(mark+"PICARD_MARKDUPLICATES", tag, ".markdup.sorted.bam")
+		emit(mark+"SAMTOOLS_INDEX", tag, ".markdup.sorted.bam.bai")
+		emit(mark+"BAM_STATS_SAMTOOLS:SAMTOOLS_FLAGSTAT", tag, ".markdup.sorted.bam.flagstat")
+		emit(mark+"BAM_STATS_SAMTOOLS:SAMTOOLS_IDXSTATS", tag, ".markdup.sorted.bam.idxstats")
+		emit(qc+"SUBREAD_FEATURECOUNTS", tag, ".featureCounts.tsv.summary")
+		emit(qc+"BAM_RSEQC:RSEQC_BAMSTAT", tag, ".bam_stat.txt")
+		emit(qc+"BAM_RSEQC:RSEQC_INFEREXPERIMENT", tag, ".infer_experiment.txt")
+		emit(qc+"BAM_RSEQC:RSEQC_READDISTRIBUTION", tag, ".read_distribution.txt")
+		emit(rna+"BEDGRAPH_BEDCLIP_BEDGRAPHTOBIGWIG_COMBINED:UCSC_BEDGRAPHTOBIGWIG", tag, ".bigWig")
+		emit(filter+"FASTQ_FASTQC_UMITOOLS_TRIMGALORE:FASTQC", tag, "_raw_1_fastqc.html", "_raw_1_fastqc.zip", "_raw_2_fastqc.html", "_raw_2_fastqc.zip")
+		emit(filter+"FASTQC_FILTERED", tag, "_filtered_1_fastqc.html", "_filtered_1_fastqc.zip", "_filtered_2_fastqc.html", "_filtered_2_fastqc.zip")
+		emit(filter+"BBMAP_BBSPLIT", tag)
+		emit(pseudoQuant, tag)
+	}
+	emit(prep+"CUSTOM_CATADDITIONALFASTA", "genome_transcriptome")
+	emit(filter+"CAT_FASTQ", "s000001")
+	emit(strand+"SALMON_QUANT", "s000001")
+	emit(rna+"MULTIQC_RNASEQ:MULTIQC", "multiqc_report")
+	emit(rna+"DESEQ2_QC_PSEUDO", "-")
+	rows, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, trace.Bytes(), pack.Digest(trace.Bytes()), true)
+	traceOK(t, err)
+	report := TraceReport{Intent: intent, Tasks: rows}
+	traceOK(t, d.bindOutputs(&report, plan, nil))
+	traceOK(t, report.bindProducers(TraceReport{}))
+	sources := report.Sources()
+	file := "s000001_filtered_2_fastqc.zip"
+	s := sources[file]
+	if len(sources) != 38 || s.Process != filter+"FASTQC_FILTERED" || s.Tag != "s000001" ||
+		s.Evidence.Role != "fastqc_filtered_2_zip" || s.Evidence.SHA != pack.Digest([]byte(s.Process+"/"+file)) {
+		t.Fatal("wrong file attribution", s)
+	}
+	for _, row := range rows {
+		owner := map[string]string{"s000001": "A", "s000002": "B"}[row.Tag]
+		if row.Sample != owner || row.Origin != intent.Attempt {
+			t.Fatal("wrong owner or producer", row.Process, row.Tag)
+		}
+		for name := range row.Files {
+			if sources[name].TaskID != row.ID || !strings.HasPrefix(name, row.Tag) {
+				t.Fatal("wrong task source", name)
+			}
+		}
+	}
+	t.Logf("%d tasks, %d files, %s -> task %s, %s, owner A", len(rows), len(sources), file, s.TaskID, s.Process)
+
+	for _, row := range []TaskEvidence{
+		{Process: prep + "BBMAP_BBSPLIT", Tag: "-"}, {Process: bamQuant, Tag: "s000001"},
+		{Process: "STAR_ALIGN", Tag: "s000001"}, {Process: star, Tag: "A"},
+		{Process: filter + "BBMAP_BBSPLIT", Tag: "s000003"}, {Process: prep + "CUSTOM_CATADDITIONALFASTA", Tag: "-"},
+	} {
+		if _, err := plan.assign([]TaskEvidence{row}, false); err == nil {
+			t.Fatal("admitted unbound selector", row)
+		}
+	}
+	if _, err := plan.assign(rows[1:], true); err == nil {
+		t.Fatal("missing STAR task accepted")
+	}
+	if _, err := plan.assign([]TaskEvidence{rows[0], rows[0]}, false); err == nil {
+		t.Fatal("duplicate sample task accepted")
+	}
+	hit := rows[0]
+	hit.Status, hit.Sample = "CACHED", "A"
+	parent := TraceReport{Tasks: rows[:1]}
+	next := TraceReport{Intent: LaunchIntent{Attempt: "a2"}, Tasks: []TaskEvidence{hit}}
+	if next.bindProducers(parent) == nil {
+		t.Fatal("cross-owner cache hit")
+	}
+	next.Tasks[0].Sample = "B"
+	traceOK(t, next.bindProducers(parent))
+	if next.Tasks[0].Origin != intent.Attempt {
+		t.Fatal("lost original producer")
+	}
+	// A required file disappears, then the correct name links to the other task.
+	name := "s000002.Log.final.out"
+	target := filepath.Join(link(star, "s000002"), name)
+	traceOK(t, os.Remove(target))
+	if d.bindOutputs(&report, plan, nil) == nil {
+		t.Fatal("missing required log accepted")
+	}
+	traceOK(t, os.Symlink(filepath.Join(work, sources["s000001.Log.final.out"].Member), target))
+	if d.bindOutputs(&report, plan, nil) == nil {
+		t.Fatal("accepted other sample's log")
+	}
+	t.Logf("%s tag s000002 rejected missing %s, link to s000001, and cached owner A", star, name)
+}
+
+func TestBulkExecutionLimits(t *testing.T) {
+	p, _ := compileBulkFixture(t, "second", bulkTasks(t).Preview)
+	if len(p.Rules) != 1 || p.Rules[0].Tag != "-" {
+		t.Fatal("revisit fixed output tags")
+	}
+	row := TaskEvidence{Process: p.Rules[0].Process, Tag: "all_samples"}
+	if _, err := p.assign([]TaskEvidence{row}, true); err == nil {
+		t.Fatal("unbound merge tag accepted")
+	}
+	row.Tag = "-"
+	_, err := p.assign([]TaskEvidence{row}, true)
+	traceOK(t, err)
+	// SALMON_QUANT declares a directory. With the same work file, a link
+	// to the directory cannot stand in for a link to the individual file.
+	d, _, work := setup(t, "nextflow", "docker")
+	const name = "s000001/quant.sf"
+	putTrace(t, d.Work, "task/"+name, "marker")
+	traceOK(t, d.Work.EnsureDir("leaf/s000001"))
+	traceOK(t, os.Symlink(filepath.Join(work, "task", name), filepath.Join(work, "leaf", name)))
+	traceOK(t, d.witness("leaf", name, filepath.Join(work, "task")))
+	traceOK(t, d.Work.EnsureDir("dir"))
+	traceOK(t, os.Symlink(filepath.Join(work, "task/s000001"), filepath.Join(work, "dir/s000001")))
+	if d.witness("dir", name, filepath.Join(work, "task")) == nil {
+		t.Fatal("directory publication semantics changed")
+	}
+	t.Logf("%s requires '-' and rejects all_samples. Directory link fails witness for %s", row.Process, name)
 }
