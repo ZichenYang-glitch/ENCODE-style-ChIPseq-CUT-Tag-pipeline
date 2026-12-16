@@ -1,11 +1,17 @@
-import { onlineManager, useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
-import { useRef } from 'react';
+import {
+  CancelledError, onlineManager, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData,
+} from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { useMatch } from 'react-router-dom';
-import type { SessionState } from '../../api/authClient';
+import { fetchSessionState, type SessionState } from '../../api/authClient';
 import { ApiError } from '../../api/fetcher';
 import type { RunListResponse } from '../../api/generated/models';
 import { listRuns } from '../../api/generated/runs/runs';
-import { useAuth } from '../../app/auth';
+import { sessionKey } from '../../app/auth';
+
+function sessionUserId(data: SessionState | undefined) {
+  return data?.ok && data.authenticated && !data.setup_required ? data.principal?.user_id : undefined;
+}
 
 function loadedRuns({ pages }: InfiniteData<RunListResponse>) {
   const runs = pages.flatMap(page => page.runs);
@@ -41,42 +47,73 @@ class RetryablePageError extends Error {
 }
 
 export function useRunInventory() {
-  const { principal } = useAuth();
+  const client = useQueryClient();
+  // Share AuthProvider's query without a second fetch on mount or focus.
+  const session = useQuery({ queryKey: sessionKey, queryFn: fetchSessionState, enabled: false, retry: false });
+  const userId = sessionUserId(session.data);
+
+  useEffect(() => () => {
+    // Keep pages across route changes. On an account switch, a quick return
+    // must start at page one even if this query would still be fresh.
+    if (userId && sessionUserId(client.getQueryData(sessionKey)) !== userId) {
+      client.removeQueries({ queryKey: ['runs', userId], exact: true });
+    }
+  }, [client, userId]);
+
   const onRuns = useMatch('/runs');
   const refresh = useRef({ tick: -1, unchanged: true });
   const query = useInfiniteQuery({
-    queryKey: ['runs', principal?.user_id],
+    queryKey: ['runs', userId],
+    enabled: !!userId && session.isSuccess,
     initialPageParam: undefined as string | undefined,
     queryFn: async context => {
-      const { pageParam: cursor, client, queryKey } = context;
-      // Reconnect can refresh the session mid-poll. Wait for that check
-      // before sending a previous account's cursor with the new cookie.
-      const session = client.getQueryCache().find<SessionState>({ queryKey: ['auth', 'session'] });
-      if (session?.state.fetchStatus === 'fetching') await session.promise;
-      if (session?.state.data?.principal?.user_id !== queryKey[1]) throw new Error('Account changed');
-
+      const { pageParam: cursor, queryKey } = context;
       const cached = client.getQueryState<InfiniteData<RunListResponse>>(queryKey);
+      const index = cached?.data?.pageParams.indexOf(cursor) ?? -1;
+      const more = cached?.fetchMeta?.fetchMore?.direction === 'forward';
+      // A poll can reach a new cursor or revisit an old one after earlier
+      // IDs changed. Only reuse a known page behind an unchanged prefix.
+      const replay = cursor !== undefined && !more;
+      const reusable = replay && index > 0 && refresh.current.unchanged;
+
+      // A poll or a queued click can cross a reconnect between two pages.
+      const check = client.getQueryCache().find<SessionState>({ queryKey: sessionKey });
+      if (check && check.state.fetchStatus !== 'idle') {
+        const { signal } = context;
+        try {
+          await check.promise;
+        } catch (error) {
+          // Stop the waiting fetch without rolling back to a superseded page chain.
+          if (error instanceof CancelledError && !signal.aborted) {
+            void client.cancelQueries({ queryKey, exact: true }, { revert: !replay || reusable });
+          }
+          throw error;
+        }
+        signal.throwIfAborted();
+      }
+      // A failed recheck can leave the previous principal in data.
+      const state = check?.state;
+      if (state?.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated ||
+        !queryKey[1] || sessionUserId(state.data) !== queryKey[1]) {
+        throw new Error('Account not verified');
+      }
+
+      if (!onlineManager.isOnline()) {
+        if (!cached?.data || !reusable) throw new Error('Run visibility changed while offline');
+        if (cached.error) throw cached.error;
+        return cached.data.pages[index];
+      }
       if (cursor === undefined) {
-        refresh.current = { tick: refresh.current.tick + 1, unchanged: true };
+        refresh.current = { tick: cached?.data ? refresh.current.tick + 1 : 0, unchanged: true };
       }
       if (!cached?.data) return listRuns();
 
       const cycle = refresh.current;
-      const { pages, pageParams } = cached.data;
-      const index = pageParams.indexOf(cursor);
-      const more = cached.fetchMeta?.fetchMore?.direction === 'forward';
-      // TanStack replays every loaded page on refetch. A cursor can recur
-      // after earlier IDs or cursors change, so rotate idle pages only
-      // while the entire prefix still matches.
-      if (index > 0) {
-        if (!onlineManager.isOnline()) {
-          if (!cycle.unchanged) throw new Error('Run visibility changed while offline');
-          if (cached.error) throw cached.error;
-          return pages[index];
-        }
+      const { pages } = cached.data;
+      if (reusable) {
         const poll = cycle.tick > 0 && !cached.isInvalidated && !cached.error;
         const idle = index !== cycle.tick % pages.length && !hasActiveRun(pages[index]);
-        if (poll && idle && cycle.unchanged) return pages[index];
+        if (poll && idle) return pages[index];
       }
       try {
         const page = await listRuns(cursor === undefined ? undefined : { cursor }, { signal: context.signal });
@@ -88,7 +125,7 @@ export function useRunInventory() {
         if (cursor === undefined || !canKeep || context.signal.aborted) throw error;
         if (error instanceof ApiError && [401, 403].includes(error.status)) throw error;
         if (more) throw new RetryablePageError('more', error);
-        if (cycle.unchanged && index > 0 && isTransientRefreshError(error)) {
+        if (reusable && isTransientRefreshError(error)) {
           throw new RetryablePageError('refresh', error);
         }
         throw error;
@@ -100,13 +137,14 @@ export function useRunInventory() {
     refetchInterval: ({ state }) => onRuns || state.data?.pages.some(hasActiveRun) ? 15_000 : false,
     retry: false,
   });
+  const checking = session.fetchStatus !== 'idle';
   const failed = query.error instanceof RetryablePageError ? query.error.action : null;
-  const unavailable = query.isError && !failed;
+  const unavailable = !userId || session.isError || (query.isError && !failed);
   return {
-    runs: unavailable ? [] : query.data ?? [],
+    runs: checking || unavailable ? [] : query.data ?? [],
     unavailable,
-    pending: query.isPending,
-    hasMore: !unavailable && query.hasNextPage,
+    pending: checking || (!unavailable && query.isPending),
+    hasMore: !checking && !unavailable && query.hasNextPage,
     fetching: query.isFetching,
     loadingMore: query.isFetchingNextPage,
     failedMore: failed === 'more',
