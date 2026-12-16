@@ -204,7 +204,8 @@ func parseTrace(work string, images map[string]TaskImage, trace []byte, digest s
 		}
 		t := TaskEvidence{ID: fields[0], Process: fields[3], Tag: fields[4], Status: fields[6], Files: map[string]Member{}}
 		ref, ok := images[t.Process]
-		if !ok || ref.Image != fields[20] || !positive.MatchString(t.ID) || ids[t.ID] || !positive.MatchString(fields[2]) || fields[5] == "" || !positive.MatchString(fields[21]) {
+		// The raw digest covers name (field 5), even when the label is empty.
+		if !ok || ref.Image != fields[20] || !positive.MatchString(t.ID) || ids[t.ID] || !positive.MatchString(fields[2]) || !positive.MatchString(fields[21]) {
 			return nil, fs.ErrInvalid
 		}
 		t.Image, ids[t.ID] = ref.SHA256, true
@@ -354,56 +355,72 @@ func (d *Local) readTaskPlan(run, digest string) (TracePlan, error) {
 	return p, nil
 }
 
-func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) error {
+// Return the session for verification on success or for an eligible retry.
+// An empty session with no error means the failed Attempt has history only.
+func (d *Local) checkpoint(i LaunchIntent, r Reconciliation) (string, error) {
 	if !r.Drained || !r.InventoryComplete || r.Scope != i.CleanupScope || r.Exit == nil || d.checkPlan(i, false) != nil || r.Session != d.nextflowSession(i) {
-		return ErrUnknown
+		return "", ErrUnknown
 	}
 	plan, e := d.taskPlan(i.Run, "")
 	if e != nil {
-		return e
+		return "", e
 	}
 	if plan.Source != r.Source || d.checkPrograms(plan) != nil || d.Site.Runtime == "apptainer" && d.checkImages(plan.Processes) != nil {
-		return fs.ErrInvalid
+		return "", fs.ErrInvalid
 	}
 	rows, e := d.taskRows(i, r)
 	if e != nil {
-		return e
+		return "", e
 	}
 	raw, _ := json.Marshal(r)
 	report := TraceReport{Source: r.Source, exit: *r.Exit, Intent: i, Session: r.Session, SHA: r.TraceSHA, Index: r.IndexSHA, Receipt: pack.Digest(raw), Tasks: rows}
-	if *r.Exit != 0 {
-		report.Database, e = d.sessionDB(i.Run, r.Session)
-		if e != nil {
-			return e
-		}
-	}
 	var parent TraceReport
 	if i.Parent != "" {
 		parent, e = d.parent(i)
 		if e != nil || parent.SHA == r.TraceSHA {
-			return fs.ErrInvalid
+			return "", fs.ErrInvalid
 		}
 	}
 	if e = d.bindOutputs(&report, plan, nil); e != nil {
-		return e
+		return "", e
 	}
 	if e = report.bindProducers(parent); e != nil {
-		return e
+		return "", e
 	}
-	report.Seal = report.digest()
-	raw, e = json.Marshal(report)
+	if report.exit != 0 {
+		// Only a future launch needs this database. All consumed cache
+		// hits have already been checked against their actual producers.
+		if db, err := d.sessionDB(i.Run, r.Session); err == nil {
+			report.Database = db
+		}
+	}
+	raw, e = report.sealedBytes()
 	if e != nil || len(raw) > 32<<20 {
-		return fs.ErrInvalid
+		return "", fs.ErrInvalid
 	}
 	name := area(handle(i)) + "/tasks.json"
 	if e = d.DB.Write(name, bytes.NewReader(raw), false); errors.Is(e, fs.ErrExist) {
 		old, err := pack.Read(d.DB, name, int64(len(raw)))
-		if err != nil || !bytes.Equal(old, raw) {
-			return fs.ErrInvalid
+		// A database restored between the first seal and the SQL commit
+		// cannot upgrade the original report. Require exact bytes either way.
+		if err == nil && report.Database != "" && len(old) < len(raw) {
+			report.Database = ""
+			raw, err = report.sealedBytes()
 		}
-		return d.DB.SyncDirectory(path.Dir(name))
+		if err != nil || !bytes.Equal(old, raw) {
+			return "", fs.ErrInvalid
+		}
+		e = d.DB.SyncDirectory(path.Dir(name))
 	}
-	return e
+	if e != nil || report.exit != 0 && report.Database == "" {
+		return "", e
+	}
+	return r.Session, nil
+}
+
+func (v TraceReport) sealedBytes() ([]byte, error) {
+	v.Seal = v.digest()
+	return json.Marshal(v)
 }
 
 // A failed Attempt may have reached only part of the plan. Its observed
@@ -689,7 +706,7 @@ func (d *Local) resumeParent(i LaunchIntent, rehash bool) (TraceReport, error) {
 
 func (d *Local) parent(i LaunchIntent) (TraceReport, error) {
 	v, e := d.report(i.Run, i.Parent, true)
-	if e != nil || v.exit == 0 || v.Intent.Number+1 != i.Number || v.Intent.Envelope != i.Envelope || v.Session != i.Session {
+	if e != nil || v.exit == 0 || !SHA.MatchString(v.Database) || v.Intent.Number+1 != i.Number || v.Intent.Envelope != i.Envelope || v.Session != i.Session {
 		return v, fs.ErrInvalid
 	}
 	return v, nil

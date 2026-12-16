@@ -67,7 +67,7 @@ func TestNextflowProfileResume(t *testing.T) {
 	cold, _, err := d.command(i)
 	traceOK(t, err)
 	traceOK(t, d.stagePlan(i))
-	traceOK(t, d.checkpoint(i, traceFixture(t, d, i, root, 1, "COMPLETED", nil)))
+	checkTraceSession(t, d, i, traceFixture(t, d, i, root, 1, "COMPLETED", nil))
 	for _, other := range []NextflowProfile{"", "alternate"} {
 		d.Site.NextflowProfile = other
 		if d.CheckResume(i, session) == nil {
@@ -138,7 +138,7 @@ func TestResumeArgumentsAndCacheIdentity(t *testing.T) {
 			if engine == "nextflow" {
 				traceOK(t, d.stagePlan(i))
 				r := traceFixture(t, d, i, root, 1, "COMPLETED", nil)
-				traceOK(t, d.checkpoint(i, r))
+				checkTraceSession(t, d, i, r)
 			}
 			i.Parent = i.Attempt
 			i.Attempt = "a2"
@@ -233,7 +233,7 @@ func TestApptainerSelection(t *testing.T) {
 				// Let the shell resolve the same bare name as Nextflow.
 				argv = append(argv[:slices.Index(argv, d.Site.Program)], "/bin/sh", "-c", "apptainer")
 				traceOK(t, d.stagePlan(i))
-				traceOK(t, d.checkpoint(i, traceFixture(t, d, i, root, 42, "COMPLETED", nil)))
+				checkTraceSession(t, d, i, traceFixture(t, d, i, root, 42, "COMPLETED", nil))
 				traceOK(t, d.CheckResume(i, session))
 				d.Site.ApptainerPath = other
 				if d.CheckResume(i, session) == nil {

@@ -325,8 +325,14 @@ func (d *Local) Reconcile(ctx context.Context, i LaunchIntent, h *Handle) (out R
 	// this Attempt. A bad trace never prevents a physical drain.
 	if i.Engine == "nextflow" {
 		defer func() {
-			if err == nil && out.Drained && out.InventoryComplete && d.checkpoint(i, out) != nil {
-				out.Session = ""
+			if err == nil && out.Drained && out.InventoryComplete {
+				// Project only verified evidence. The original drain receipt
+				// retains its session and digests for independent replay.
+				var traceErr error
+				out.Session, traceErr = d.checkpoint(i, out)
+				if traceErr != nil {
+					out.TraceSHA, out.IndexSHA = "", ""
+				}
 			}
 		}()
 	} else if i.Engine == "snakemake" && !d.FileOutputs {

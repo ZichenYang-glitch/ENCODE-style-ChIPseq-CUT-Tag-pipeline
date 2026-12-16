@@ -395,17 +395,56 @@ func TestNextflowTaskProjection(t *testing.T) {
 	checkTraceCopy(t, bin, gen, nil)
 }
 
+func checkPartialTasks(t *testing.T, s serviceTest, id string) {
+	t.Helper()
+	got := s.request("GET", "runs/"+id+"/task-evidence", nil, false, 200)
+	items := got["items"].([]any)
+	if got["complete"] != true || len(got["issues"].([]any)) != 0 || len(items) != 2 ||
+		items[0].(record)["execution"] != "SUCCEEDED" || items[0].(record)["sample_id"] != "A" ||
+		items[1].(record)["execution"] != "FAILED" || items[1].(record)["sample_id"] != "B" || items[1].(record)["exit_status"] != float64(42) {
+		t.Fatal("the two observed tasks must remain visible without JOIN")
+	}
+}
+
+func TestNextflowFailureWithoutResumeDatabase(t *testing.T) {
+	t.Setenv("HELIXWEAVE_TEST_NEXTFLOW", "")
+	s, inputs := traceService(t, buildService(t))
+	defer s.stop()
+	id, st := startTrace(t, s, inputs, "missing-db", "partial-no-db", "failed")
+	path := "runs/" + id
+	if st["resume_eligible"] != false || st["parent_attempt_id"] != nil || st["current_generation_id"] != nil {
+		t.Fatal(st)
+	}
+	checkPartialTasks(t, s, id)
+	s.restart()
+	checkPartialTasks(t, s, id)
+	work := filepath.Join(s.volumes[safefs.Work], path)
+	session := strings.Split(readFixture(t, work, "cache/nfmeta/history"), "\t")[5]
+	db := filepath.Join(work, "cache/nfmeta/cache", session, "db")
+	requireOK(t, os.Rename(db+".saved", db))
+	s.restart()
+	req := record{"schema_version": "run-start-v1", "mode": "resume", "expected_run_revision": st["revision"], "operation_key": "restore", "parent_attempt_id": st["last_attempt_id"], "cache_envelope_sha256": st["cache_envelope_sha256"]}
+	s.request("POST", path+"/start", req, false, 409)
+	now := s.request("GET", path, nil, false, 200)["run"].(record)
+	if now["revision"] != st["revision"] || now["state"] != "failed" || now["resume_eligible"] != false || now["parent_attempt_id"] != nil || now["current_generation_id"] != nil {
+		t.Fatal(now)
+	}
+	checkPartialTasks(t, s, id)
+	ctrl := controlSQL{serviceDB(t, s.volumes[safefs.Database]), t}
+	defer func() { _ = ctrl.Close() }()
+	if ctrl.count("SELECT count(*) FROM run_attempts WHERE state='failed' AND exit_code=42 AND cleanup_state='drained' AND failure_phase IS NULL AND engine_session_id IS NULL") != 1 ||
+		ctrl.count("SELECT count(*) FROM run_generations") != 0 {
+		t.Fatal("missing recovery database changed the execution or publication outcome")
+	}
+}
+
 func TestNextflowPartialTaskProjection(t *testing.T) {
 	t.Setenv("HELIXWEAVE_TEST_NEXTFLOW", "")
 	s, inputs := traceService(t, buildService(t))
 	defer s.stop()
 	id, st := startTrace(t, s, inputs, "partial", "partial", "retryable")
 	s.restart()
-	got := s.request("GET", "runs/"+id+"/task-evidence", nil, false, 200)
-	items := got["items"].([]any)
-	if got["complete"] != true || len(items) != 2 || items[0].(record)["execution"] != "SUCCEEDED" || items[1].(record)["execution"] != "FAILED" || items[1].(record)["sample_id"] != "B" {
-		t.Fatal("the two observed tasks must remain visible without JOIN")
-	}
+	checkPartialTasks(t, s, id)
 	s.stop()
 	dir := filepath.Join(s.volumes[safefs.Database], "locks", id, "executions", st["last_attempt_id"].(string))
 	var v runner.TraceReport

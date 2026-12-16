@@ -334,7 +334,7 @@ func (s Service) Reconcile(ctx context.Context, id string) error {
 				phase := "failed"
 				if a.Intent.Engine == "snakemake" && proof.SnakemakeResume || a.Intent.Engine == "nextflow" && proof.Session != "" {
 					phase = "retryable"
-				} else if a.Intent.Engine == "nextflow" && proof.Exit != nil {
+				} else if a.Intent.Engine == "nextflow" && proof.Exit != nil && proof.TraceSHA == "" {
 					r.Attempt.Failure = "trace"
 				}
 				outcome := "failed"

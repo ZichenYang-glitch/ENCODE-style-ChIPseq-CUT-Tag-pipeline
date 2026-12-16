@@ -119,7 +119,7 @@ func TestNextflowInputDrift(t *testing.T) {
 			}
 			traceOK(t, local.stagePlan(i))
 			r := traceFixture(t, d, i, base, 1, "COMPLETED", nil)
-			traceOK(t, d.checkpoint(i, r)) // also works after losing the invocation-local selection
+			checkTraceSession(t, d, i, r) // also works after losing the invocation-local selection
 			traceOK(t, local.CheckResume(i, session))
 			switch mode {
 			case "source-after-copy":
@@ -188,7 +188,7 @@ func TestNextflowInputReopen(t *testing.T) {
 	}
 	traceOK(t, local.Materialize(i, inputs)) // controller replay before claim
 	traceOK(t, local.stagePlan(i))
-	traceOK(t, local.checkpoint(i, traceFixture(t, d, i, base, 1, "COMPLETED", nil)))
+	checkTraceSession(t, local, i, traceFixture(t, d, i, base, 1, "COMPLETED", nil))
 	traceOK(t, local.CheckResume(i, session))
 	i.Parent, i.Attempt, i.Number, i.Epoch, i.Session = i.Attempt, "a2", 2, 2, session
 	traceOK(t, local.Materialize(i, inputs))

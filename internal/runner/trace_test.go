@@ -22,6 +22,15 @@ func traceOK(t *testing.T, e error) {
 	}
 }
 
+func checkTraceSession(t *testing.T, d *Local, i LaunchIntent, r Reconciliation) {
+	t.Helper()
+	got, err := d.checkpoint(i, r)
+	traceOK(t, err)
+	if got != session {
+		t.Fatal("lost verified session")
+	}
+}
+
 func putTrace(t *testing.T, root *safefs.Root, name string, bytesOrValue any) {
 	t.Helper()
 	var data []byte
@@ -128,7 +137,7 @@ func traceSetup(t *testing.T) (*Local, LaunchIntent, string) {
 func TestTraceIdentifiesThisAttemptsTaskBytes(t *testing.T) {
 	d, i, root := traceSetup(t)
 	r := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
-	traceOK(t, d.checkpoint(i, r))
+	checkTraceSession(t, d, i, r)
 	v, e := d.Trace(i)
 	traceOK(t, e)
 	out := v.Sources()["s000001.txt"]
@@ -216,8 +225,35 @@ func TestTraceRunOutputPaths(t *testing.T) {
 	}
 }
 
+func TestTraceDisplayNameIsNotTaskIdentity(t *testing.T) {
+	for label, name := range map[string]string{"original": "COUNT (s000001)", "renamed": "another label", "empty": ""} {
+		t.Run(label, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			r := traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) { row[5] = name })
+			checkTraceSession(t, d, i, r)
+			v, err := d.Trace(i)
+			traceOK(t, err)
+			rows, err := d.Tasks(i)
+			traceOK(t, err)
+			out := v.Sources()["s000001.txt"]
+			if v.SHA != r.TraceSHA || len(rows) != 1 || rows[0].Sample != "S" || rows[0].Origin != i.Attempt ||
+				out.TaskID != "1" || out.Process != "COUNT" || out.Tag != "s000001" || out.Member != rows[0].dir(i.Run)+"/s000001.txt" ||
+				out.Evidence.SHA != pack.Digest([]byte("task result")) {
+				t.Fatal("display name changed task ownership or output", rows, out)
+			}
+			raw, err := d.attemptTrace(i)
+			traceOK(t, err)
+			changed := strings.Replace(string(raw), "\ts000001\t"+name+"\t", "\ts000001\tedited\t", 1)
+			putTrace(t, d.Work, "runs/run/attempts/a1/trace.tsv", changed)
+			if _, err := d.Tasks(i); err == nil {
+				t.Fatal("post-drain display edit escaped the raw digest")
+			}
+		})
+	}
+}
+
 func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
-	for name, field := range map[string]int{"empty-id": 0, "short-hash": 1, "missing-native": 2, "wrong-process": 3, "wrong-owner": 4, "empty-name": 5, "bad-status": 6, "nonzero": 7, "bad-start": 9, "bad-duration": 11, "bad-cpu": 13, "bad-memory": 14, "missing-resource": 19, "image-drift": 20, "bad-attempt": 21, "wrong-dir": 22} {
+	for name, field := range map[string]int{"empty-id": 0, "short-hash": 1, "missing-native": 2, "wrong-process": 3, "wrong-owner": 4, "bad-status": 6, "nonzero": 7, "bad-start": 9, "bad-duration": 11, "bad-cpu": 13, "bad-memory": 14, "missing-resource": 19, "image-drift": 20, "bad-attempt": 21, "wrong-dir": 22} {
 		t.Run(name, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			r := traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) {
@@ -243,12 +279,12 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 					row[field] = filepath.Join(root, "aa", strings.Repeat("3", 30))
 				}
 			})
-			if d.checkpoint(i, r) == nil {
+			if _, err := d.checkpoint(i, r); err == nil {
 				t.Fatal("invalid evidence accepted")
 			}
 		})
 	}
-	for _, mode := range []string{"cold-hit", "no-workdir", "missing-column", "duplicate", "missing-line", "index-suffix", "cache-flag", "no-output", "raw-drift", "history", "plan", "foreign-task", "link", "truncated", "no-exit", "sif-drift", "entry-drift"} {
+	for _, mode := range []string{"cold-hit", "no-workdir", "missing-column", "missing-name", "duplicate", "missing-line", "index-suffix", "cache-flag", "no-output", "raw-drift", "history", "plan", "foreign-task", "link", "truncated", "no-exit", "sif-drift", "entry-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			status := "COMPLETED"
@@ -265,6 +301,8 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 				s = strings.Replace(s, "workdir", "w", 1)
 			case "missing-column":
 				s = strings.Replace(s, "peak_rss", "rss", 1)
+			case "missing-name":
+				s = strings.NewReplacer("\tname\t", "\t", "\tCOUNT (s000001)\t", "\t").Replace(s)
 			case "duplicate":
 				s += s[strings.Index(s, "\n")+1:]
 			case "missing-line":
@@ -299,7 +337,7 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 			}
 			putTrace(t, d.Work, "runs/run/attempts/a1/trace.tsv", s)
 			putTrace(t, d.Work, "runs/run/cache/nfmeta/cache/"+session+"/index."+runName(i), index)
-			if d.checkpoint(i, r) == nil {
+			if _, err := d.checkpoint(i, r); err == nil {
 				t.Fatal("corrupt evidence accepted")
 			}
 		})
@@ -307,18 +345,21 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 }
 
 func TestTraceResumeRequiresExactPriorSuccess(t *testing.T) {
-	for _, mode := range []string{"matched", "different-task-id", "recomputed", "other-session", "stale-trace", "substitution", "input-drift", "foreign-cache", "lost-prior", "image-drift"} {
+	for _, mode := range []string{"matched", "empty-name", "different-task-id", "recomputed", "other-session", "stale-trace", "substitution", "input-drift", "foreign-cache", "lost-prior", "image-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			p := traceFixture(t, d, i, root, 42, "COMPLETED", nil)
-			traceOK(t, d.checkpoint(i, p))
+			checkTraceSession(t, d, i, p)
 			i.Parent, i.Attempt, i.Session, i.Number, i.Epoch = i.Attempt, "a2", session, 2, 2
 			status := "CACHED"
 			if mode == "recomputed" {
 				status = "COMPLETED"
 			}
 			r := traceFixture(t, d, i, root, 0, status, func(row []string) {
-				if mode == "different-task-id" {
+				switch mode {
+				case "empty-name":
+					row[5] = ""
+				case "different-task-id":
 					row[0] = "5"
 				}
 			})
@@ -341,8 +382,8 @@ func TestTraceResumeRequiresExactPriorSuccess(t *testing.T) {
 			case "image-drift":
 				delete(d.Site.TaskImages, "COUNT")
 			}
-			err := d.checkpoint(i, r)
-			if mode == "matched" || mode == "different-task-id" {
+			_, err := d.checkpoint(i, r)
+			if mode == "matched" || mode == "empty-name" || mode == "different-task-id" {
 				traceOK(t, err)
 				v, e := d.Trace(i)
 				traceOK(t, e)
@@ -438,8 +479,61 @@ func TestTraceRequiresNativePublication(t *testing.T) {
 					}
 				}
 			}
-			if d.checkpoint(i, r) == nil {
+			if _, err := d.checkpoint(i, r); err == nil {
 				t.Fatal("accepted unsupported publication")
+			}
+		})
+	}
+}
+
+func TestFailedRetryWithoutDatabaseRetainsOnlyVerifiedHistory(t *testing.T) {
+	for _, mode := range []string{"matched", "wrong-owner", "missing-parent", "wrong-producer"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			checkTraceSession(t, d, i, traceFixture(t, d, i, root, 42, "COMPLETED", nil))
+			i.Parent, i.Attempt, i.Session, i.Number, i.Epoch = i.Attempt, "a2", session, 2, 2
+			status := "CACHED"
+			if mode == "wrong-producer" {
+				status = "COMPLETED"
+			}
+			r := traceFixture(t, d, i, root, 42, status, func(row []string) {
+				row[5] = ""
+				if mode == "wrong-owner" {
+					row[4] = "s000002"
+				}
+			})
+			if mode == "missing-parent" {
+				traceOK(t, d.DB.Remove("locks/run/executions/a1/tasks.json", false))
+			}
+			db := "runs/run/cache/nfmeta/cache/" + session + "/db"
+			traceOK(t, d.Work.Rename(db, db+".saved"))
+			for _, restored := range []bool{false, true} {
+				if restored {
+					traceOK(t, d.Work.Rename(db+".saved", db))
+				}
+				got, err := d.Reconcile(t.Context(), i, nil)
+				traceOK(t, err)
+				if !got.Drained || got.Exit == nil || *got.Exit != 42 || got.Session != "" || d.CheckResume(i, session) == nil {
+					t.Fatal("lost failed exit or advertised retry")
+				}
+				rows, err := d.Tasks(i)
+				if mode != "matched" {
+					if err == nil || len(rows) != 0 || got.TraceSHA != "" {
+						t.Fatal("invalid task or producer reported as verified")
+					}
+					return
+				}
+				traceOK(t, err)
+				if got.TraceSHA != r.TraceSHA || got.IndexSHA != r.IndexSHA || len(rows) != 1 || rows[0].Origin != "a1" || rows[0].Status != "CACHED" {
+					t.Fatal("lost verified cache hit")
+				}
+				if _, err := d.Trace(i); err == nil {
+					t.Fatal("published a failed attempt")
+				}
+			}
+			i.Parent, i.Attempt, i.Number, i.Epoch = i.Attempt, "a3", 3, 3
+			if _, err := d.parent(i); err == nil {
+				t.Fatal("a restored database made a history-only attempt a parent")
 			}
 		})
 	}
@@ -450,7 +544,7 @@ func TestResumeRequiresDrainedDatabase(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			r := traceFixture(t, d, i, root, 42, "COMPLETED", nil)
-			traceOK(t, d.checkpoint(i, r))
+			checkTraceSession(t, d, i, r)
 			traceOK(t, d.CheckResume(i, session))
 			base := filepath.Join(root, "runs/run/cache/nfmeta/cache", session, "db")
 			log := filepath.Join(base, "000003.log")
@@ -473,6 +567,9 @@ func TestResumeRequiresDrainedDatabase(t *testing.T) {
 			if d.CheckResume(i, session) == nil {
 				t.Fatal("accepted replaced database")
 			}
+			if _, err := d.checkpoint(i, r); err == nil {
+				t.Fatal("downgraded a conflicting database receipt to missing evidence")
+			}
 			i.Parent, i.Attempt, i.Session, i.Number, i.Epoch = i.Attempt, "a2", session, 2, 2
 			if _, _, e := d.command(i); e == nil {
 				t.Fatal("launch skipped database check")
@@ -492,7 +589,7 @@ func TestResumeFollowsProducerChain(t *testing.T) {
 			status = "CACHED"
 		}
 		r := traceFixture(t, d, i, root, 42, status, func(row []string) { row[0] = id[1:] })
-		traceOK(t, d.checkpoint(i, r))
+		checkTraceSession(t, d, i, r)
 	}
 	traceOK(t, d.CheckResume(i, session))
 	next := i
@@ -589,7 +686,7 @@ func TestTaskProjectionUsesDrainEvidence(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			r := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
-			traceOK(t, d.checkpoint(i, r))
+			checkTraceSession(t, d, i, r)
 			v, e := d.Trace(i)
 			traceOK(t, e)
 			traceOK(t, d.Work.Rename("runs/run/cache", "runs/run/retired"))

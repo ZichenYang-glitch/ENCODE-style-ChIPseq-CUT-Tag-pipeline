@@ -71,6 +71,9 @@ db.mkdir(parents=True,exist_ok=True)
 (db/'000003.log').write_text(name)
 (db/'LOCK').touch()
 fault=Path('fault').read_text() if Path('fault').exists() else ""
+if fault=="partial-no-db":
+ db.rename(idx/'db.saved')
+ fault="partial"
 failed=Path('interrupt').exists() or fault=="partial" or fault=="image-only-failed"
 with (meta/'history').open('a') as f:
  print('date','1s',name,'ERR' if failed else 'OK','-',session,'cmd',sep='\t',file=f)
