@@ -4,10 +4,12 @@
 
 ## 用本站已确认的设置准备独立测试站点
 
-适用于已适配的标准 Nextflow 执行包和已有 Docker 的环境。先选可信的本站配置作为模板，确认默认项的环境和计划文件布局可供测试使用。把下面的路径、参考修订和具名配置换成本次获准的值。核准文件是管理员在 Pack **之外独立留存**的原始锁文件。请勿临时复制待装包的锁来充当核准。
+**官方 test 首先缺的是本次执行版独立核准的部署锁。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。要查看未决项，请保留制备输出。现有 16 项 `image_only` 仍不能接收实际任务，QC 未判定。不要直接运行该候选。输入、源码与生产核对稿都不能转换成执行包。
+
+以下示例适用于已适配的标准 Nextflow 执行包和已有 Docker 的环境。先选可信的本站配置作为模板，确认默认项的环境和计划文件布局可供测试使用。把下面的路径、参考修订和具名配置换成本次获准的值。核准文件是管理员在 Pack **之外独立留存**的原始锁文件。请勿临时复制待装包的锁来充当核准。
 
 ```sh
-./helixweave init '../test site' --pack ../installed --config ../local/site.json \
+./helixweave init '../test site' --pack ../test-pack --config ../local/site.json \
   --approval ../approved/test.lock.json --reference ref2 --nextflow-profile test
 ```
 
@@ -18,6 +20,8 @@
 - 只复用模板默认项的环境、兼容计划和同名进程的固定镜像候选。仅复用 `ScanRoots.intake` 和明确选中的参考，不复制原站点账号、其他流程或历史结果。可用 `--input-dir`、`--reference-dir`、`--runtime docker` 明确指定本次设置。旧输入或参考目录已不存在时，用对应选项指定新位置，草稿目录须另选。请避开 `demo-state/`。
 - 缺一个镜像时加 `--image 'COUNT=registry.example/count@sha256:…'`，用管理员核准的完整 Docker 引用替换示例。同名进程的镜像只作候选，核对摘要后再写出。可重复指定不同进程。缺环境字段时，`--profile ../changes.json` 只需提供对应的运行配置字段，例如 `{"Endpoint":"test-node"}`。
 - `missing` 中仍有缺项时按 `next` 补齐后重试。**写出成功仅表示生成草稿，始终为 `ready=false`。** 按 `next` 单独运行 `doctor` 检查卷和隔离。镜像实物、服务与实际运行条件留给启动和预检。请保留原站点及已有草稿，写入中断后另选新目录。
+
+对已获准且任务归属完整的合成包，检查成功后可在同一目录用 `./start-site --bootstrap alice '../test site/site.json'` [首次登录](#预览配置与首次登录)。登录后确认草稿，在 **Review** 点 **Prepare run**。预检到 **Ready to start**（`planned`）即停止，不点 **Start run**。已有账号重启时省略 `--bootstrap alice`。从包外操作时使用本包程序的路径，保留预览时的工作目录和相对路径。
 
 ## 已有站点
 

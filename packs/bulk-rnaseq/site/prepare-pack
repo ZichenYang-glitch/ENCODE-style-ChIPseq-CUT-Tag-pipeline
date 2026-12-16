@@ -33,12 +33,16 @@ def field(text, key):
     return values[0]
 
 
-def git_declaration(text, review):
+def versioned(text, suffix):
     version = field(text, "version")
+    separator = "." if "-" in version or "+" in version else "+"
+    return re.sub(r'^version: .+$', f'version: "{version}{separator}{suffix}"', text, flags=re.MULTILINE)
+
+
+def git_declaration(text, suffix):
     release, revision = field(text, "  release"), field(text, "  revision")
     entry = field(text, "  entrypoint")
-    suffix = ("." if "-" in version or "+" in version else "+") + review
-    text = re.sub(r'^version: .+$', f'version: "{version}{suffix}"', text, flags=re.MULTILINE)
+    text = versioned(text, suffix)
     text, count = re.subn(r'^upstream:$', 'upstream:\n  git_root: upstream', text, flags=re.MULTILINE)
     if count != 1:
         sys.exit("请恢复随包的 workflow.yaml。")
@@ -51,7 +55,7 @@ def declaration():
         sys.exit("请使用生产声明，不能混用官方 test 配置。")
     # The compiler measures the entire declaration, including the inventory identity.
     text = f"# production inventory sha256 {inventory_sha}\n" + text
-    return git_declaration(text, "production.2")
+    return git_declaration("review_only: true\n" + text, "production.3")
 
 
 def checkout(installed, root, release, revision, *, exact_root=False):
@@ -297,7 +301,7 @@ def main():
         print("test 执行声明已编译，ready=false。请按 image_only 核对未决标签。站点另需独立核准锁、八槽参考、"
               "输入、离线环境和 task_coordinates 对应的 TaskImages。QC 未判定。", file=sys.stderr)
         return
-    print("请核对 production-images.json。候选锁待独立核准。仅锁镜像的进程不可接收任务，不可启用生产。", file=sys.stderr)
+    print("请核对 production-images.json。本副本声明 review_only，仅供核对。执行版须另行制备和独立核准。", file=sys.stderr)
 
 
 if __name__ == "__main__":

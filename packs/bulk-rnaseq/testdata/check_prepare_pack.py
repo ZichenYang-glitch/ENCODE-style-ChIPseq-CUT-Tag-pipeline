@@ -214,7 +214,7 @@ def check(binary, root):
     assert "版本或提交不符" in prepare(dest).stderr and not dest.exists()
     pin(pinned, "9.0.1")
     other = json.loads(prepare("other", success=True).stdout)
-    assert other["version"] == "2.0.0+production.2" and other["upstream_release"] == "9.0.1"
+    assert other["version"] == "2.0.0+production.3" and other["upstream_release"] == "9.0.1"
     variant = json.loads(subprocess.check_output([binary, "pack", "compile", root / "other", "--json"]))
     modes = variant["result_contract"]["processes"]
     assert modes["STAR_ALIGN"] == "image_only" and modes["FASTQC"] == "output"
@@ -247,10 +247,11 @@ def check(binary, root):
     assert (report["process_count"], report["image_coordinates"], report["output_process_count"]) == (56, 34, 6)
     assert digest(dest / "workflow.yaml") == json.loads((dest / "pack.lock.json").read_text())["files"]["workflow.yaml"]
     assert digest(inventory) in (dest / "workflow.yaml").read_text()
+    assert (dest / "workflow.yaml").read_text().splitlines().count("review_only: true") == 1
     assert digest(dest / "workbench.schema.json") == digest(control / "workbench.schema.json")
     assert "独立核准" in result.stderr and "PackLockSHA256" not in report
     assert report["PackDir"] == str(dest) and report["Entry"] == str(dest / "upstream" / entry.name)
-    assert report["version"] == "1.0.0-alpha.4.production.2"
+    assert report["version"] == "1.0.0-alpha.4.production.3"
     assert report["commit"] == pinned and report["entry_sha256"] == expected
     assert report["candidate_lock_sha256"] == lock and digest(Path(report["Entry"])) == expected
     assert (dest / "upstream/.git/HEAD").read_text().strip() == pinned
@@ -302,7 +303,7 @@ def check(binary, root):
         else:
             assert "recorded Nextflow receipt differs" in result.stdout, result.stdout
     print("PASS  production inputs 5/5, demo recording rejected, new lock reproducible")
-    print("Synthetic fixture commit", pinned, "production.1 lock", old_locks[1], "production.2 lock", lock)
+    print("Synthetic fixture commit", pinned, "production.1 lock", old_locks[1], "production.3 lock", lock)
     # A fresh local lock cannot promote an image-only name in the fixed declaration.
     example = root / "counterexample"
     shutil.copytree(dest, example)

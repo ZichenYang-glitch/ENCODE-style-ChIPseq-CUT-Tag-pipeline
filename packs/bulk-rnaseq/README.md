@@ -14,7 +14,7 @@
 
 [prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交和入口。运行 `--help` 可查看所需提交。若本地缺少它，请向管理员索取包含该提交和完整文件的离线 Git 仓库，再用同一命令指定新来源。只有打包的 schema、源码压缩包或其他版本都不够。目标已存在时另选目录，保留旧副本和锁供恢复。
 
-工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。生产核对副本版本为 `1.0.0-alpha.4.production.2`。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成锁和表单。标准输出保留版本、提交、入口和候选锁摘要，附生产清单摘要与计数。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow。原 `.production.1`、`.site.1` 和演示锁仅供对应版本使用。升级时用同版工具制备新副本并独立核准新锁。
+工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。生产核对副本版本为 `1.0.0-alpha.4.production.3`，锁定 `review_only: true`。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成锁和表单。标准输出保留版本、提交、入口和候选锁摘要，附生产清单摘要与计数。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow。原 `.production.2`、`.production.1`、`.site.1` 和演示锁仅供对应版本核对。执行版需另制并独立核准。
 
 ### 逐名核对生产镜像
 

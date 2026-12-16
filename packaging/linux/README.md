@@ -4,7 +4,16 @@
 
 ## 首次使用
 
-本包仅供本机合成试用。需要系统 Python 3。两个入口可以独立使用。
+本包仅供本机合成试用。需要系统 Python 3。核对官方 test 执行版还需要 Git 和可信的本地离线源码。请在包外选择新目录。
+
+**准备官方 test 与 Docker 的配置。** 在包根目录执行下列命令。先核对[执行声明与未决任务](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。只有拿到管理员独立核准的执行版锁、本站模板和对应资源后，才按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)预览配置。本版仍有 16 项只锁镜像，未完成真实首跑。
+
+```sh
+./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack
+./helixweave pack compile ../test-pack --json
+```
+
+没有上述材料时，可以独立使用以下入口。
 
 - **只生成配置草稿**　执行 `./helixweave init ../my-site --json`。请选包外尚不存在的目录。已有目录不会被覆盖，写入中断后请保留原目录，排除故障后另选新目录。若要手选后端、输入目录和参考根，请在首次调用时按[站点指南](SITE.md#首次准备-bulk-站点)传入选项。
 - **试用工作台**　按[计数演示](#试用独立计数演示)的环境要求执行 `./start-demo`。演示使用自己的 `demo-state/`，无需先运行 `init`，也不会读取上面的草稿。
@@ -33,7 +42,7 @@
 - **读取中断、取消或保存失败**　同一账号、同一代且原件仍全部可读时，核对 **Original ZIP** 旁的路径，点 **Retry same ZIP** 重新打包原清单。若已改选，新的勾选仍保留，点 **Download selected ZIP** 才会按新勾选下载。原清单缺件时不能重试整包。
 - **正在写盘**　看到 **Finalizing ZIP…** 时保持标签页打开，等保存结果。此时不能再次打包。看到 **ZIP saved to disk.** 就已保存，无需重试。小包若显示 **ZIP sent to browser.**，请在浏览器下载记录中确认保存结果。
 
-**分目录回退**　按 Ctrl+C 停止演示。回到上一版 `75ca4ba5` 原目录执行 `./start-demo`，用原密码登录。各版分别保留安装目录、配置草稿和 `demo-state/`，不要覆盖或共用。上一版打包中途重连后可能无法重试原清单，请先核对下载记录再重新选择文件。
+**分目录回退**　按 Ctrl+C 停止演示。回到上一版 `480011db` 的原目录执行 `./start-demo`，用原密码登录。测试站点先停服，回到旧安装目录，使用旧版自有的配置、Pack、锁和四卷。各版单独保留，新草稿和 `demo-state/` 不要覆盖、混用或迁回旧版。旧核对稿也只供核对。
 
 ## 接入自己的站点
 
@@ -41,7 +50,7 @@
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
 - 已有流程需要[换版](SITE.md#为已有流程换版)时，用 `pack switch-execution` 预览并另存草稿。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
-- `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。本版 Bulk 生产核对副本和官方 `test` 输入草稿均为 `ready=false`，禁止用于建号或启动。
+- `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。本版 Bulk 生产、官方 `test` 输入和源码核对稿均锁定 `review_only: true`，只能核对，禁止用于建号或启动。
 - 已有独立核准的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项都要填写自己的 `PackLockSHA256`。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 

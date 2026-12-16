@@ -170,6 +170,21 @@ func TestInitPackReuse(t *testing.T) {
 	}
 }
 
+func TestInitPackReviewOnly(t *testing.T) {
+	d, _, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	writeFixture(t, dir, "workflow.yaml", "review_only: true\n"+readFixture(t, dir, "workflow.yaml"))
+	writeFixture(t, base, "review.lock", string(lockInputPack(t, dir).Lock()))
+	t.Chdir(base)
+	args := []string{"new", "--pack", dir, "--config", "site.json", "--approval", "review.lock", "--reference", "v2"}
+	for _, call := range [][]string{args, append(args, "--write", "--preview-sha256", pack.Digest(nil))} {
+		result := initCLI(t, []string{"Pack"}, call...)
+		if _, err := os.Stat("new"); !os.IsNotExist(err) || !strings.Contains(result.Next, "review_only") {
+			t.Fatal("review-only Pack offered as an execution draft")
+		}
+	}
+}
+
 func TestInitPackIncompatibleRevision(t *testing.T) {
 	d, _, dir := initFixture(t)
 	base := filepath.Dir(d.SiteProfile)

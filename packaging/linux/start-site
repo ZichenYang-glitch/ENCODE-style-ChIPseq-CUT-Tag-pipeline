@@ -41,12 +41,14 @@ def build_test_pack(examples, pack, installed):
     # Use the packaged helper without invoking its production CLI or inventory.
     tools = runpy.run_path(str(examples / "prepare-pack"))
     header = (examples / "test/inputs.yaml").read_bytes()
-    text = header.decode("utf-8")
+    # Keep the shared template and the separately pinned execution declaration intact.
+    text = "review_only: true\n" + header.decode("utf-8")
     demo = (examples.parent / "workflow.yaml").read_text(encoding="utf-8")
     _, marker, outputs = demo.partition("\noutputs:\n")
     pack.mkdir()
     shutil.copyfile(examples.parent / "dictionary.json", pack / "dictionary.json")
     if installed is None:
+        text = tools["versioned"](text, "input.1")
         (pack / "upstream/assets").mkdir(parents=True)
         for name in ("upstream/LICENSE", "upstream/nextflow_schema.json", "upstream/assets/schema_input.json"):
             shutil.copyfile(examples.parent / name, pack / name)
@@ -55,7 +57,7 @@ def build_test_pack(examples, pack, installed):
         manifest = read(examples / "test/task-candidate.json")
         candidate = manifest["candidate"]
         raw = json.dumps(candidate, sort_keys=True, separators=(",", ":")).encode()
-        text, release, revision, entry = tools["git_declaration"](text, "source.1")
+        text, release, revision, entry = tools["git_declaration"](text, "source.2")
         if (hashlib.sha256(raw).hexdigest() != manifest["candidate_sha256"]
                 or hashlib.sha256(header).hexdigest() != candidate["inputs_sha256"]
                 or (candidate["pack_id"], candidate["profile"], candidate["release"], candidate["commit"])

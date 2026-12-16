@@ -104,6 +104,8 @@ def execution(root, candidate, binary, git):
     lock = run(*tool, git, second)["candidate_lock_sha256"]
     assert lock == report["candidate_lock_sha256"] and not report["ready"]
     assert report["qc_status"] == "unknown" and "PackLockSHA256" not in report
+    assert report["version"] == "1.0.0-alpha.4.test.1.execution.1"
+    assert "review_only" not in (dest / "workflow.yaml").read_text()
     compiled = cli("compile", dest)
     assert compiled["lock"] == json.loads((dest / "pack.lock.json").read_bytes())
     assert compiled["pack_id"] == candidate["pack_id"] and report["NextflowProfile"] == "test"

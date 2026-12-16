@@ -1,10 +1,14 @@
 # HelixWeave Product Roadmap
 
-## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359 / 390 / 399 / 411）
+## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350 / 359 / 390 / 399 / 411 / 443）
 
-**先交可试用的本地整包，再集中验证真实入口。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
+**先打通官方 test 与 Docker 的首次运行。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
 
-**保留已签收的 Linux x86-64 下载。** IRENE-304 核收 `d1f8c903` 的首启、新建运行和驱动暂存。IRENE-306 核收 `49a03be5` 的随包任务、规范和质控文件联动。IRENE-308 核收 `5b4d7dbb`，其中 IRENE-307 的 `pack add-execution` 可为已有站点增加第二个流程。IRENE-206 继续验收 IRENE-246 交付的原包 `5b4d7dbb`。
+**IRENE-443 · 本机合成候选，待独立复核。** 从 IRENE-411 经复核的 `480011db` 接入通用准入（425）、[首站配置复用](../../packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点)（426）、[测试执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)（427）和[同名文件逐任务核验](../architecture/workflow-pack-and-hook-v1-spec.md#s1e-逐任务执行与复用)（438）。在新目录制备，逐项补缺，核对 `next` 后才写出。输入、源码、生产三种核对稿只读。合成同名执行包验到 `planned`，不启动任务。本批不含自动加装、独立的前端及作者工具增量。
+
+**真实 S2 仍为 0/4。** IRENE-206 按候选、安装包和独立核准记录分账。首项外部缺口是站点管理员为本次 test 执行版独立核准的部署锁。开发侧仍须处理 [16 项仅锁镜像的调用](../../packs/bulk-rnaseq/site/test/TEST.md#归属范围与最小反例)。首组先用同一候选在隔离环境核验导入、预检、冷跑和结果归属。另一次运行再验中断恢复、交付和 QC，随后补异机和其余组合。保留 207、208 的正式依赖。
+
+**保留已签收的 Linux x86-64 下载。** IRENE-304 核收 `d1f8c903` 的首启、新建运行和驱动暂存。IRENE-306 核收 `49a03be5` 的随包任务、规范和质控文件联动。IRENE-308 核收 `5b4d7dbb`，其中 IRENE-307 的 `pack add-execution` 可为已有站点增加第二个流程。IRENE-206 保留 IRENE-246 原包 `5b4d7dbb` 的同机合成记录。
 
 **IRENE-411 · [打包 ZIP 时重连](../../packaging/linux/README.md#历史任务与下载重试)。** Tibo 在 `75ca4ba5` 上集成 IRENE-400 的两笔修复（`be045dd2`，含 IRENE-404，源码经 IRENE-406 独立复核）。读取中断后，工作台确认账号、结果代未变且原件全部可读，才提供原清单的手动重试。新勾选独立保留。写盘结果未定时不能重复打包，保存成功后不再提示取消或重试。Linux x86-64 本机合成候选交 HW-Review 独立复核。旧下载保留，分目录回退。真实 S2 仍为 0/4，IRENE-206 的原验收对象和 IRENE-207、208 的正式依赖不变。
 

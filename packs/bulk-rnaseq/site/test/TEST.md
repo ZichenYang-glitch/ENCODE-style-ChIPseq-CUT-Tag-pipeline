@@ -11,7 +11,7 @@
 cat ../test-site/test-checks.json
 ```
 
-退出 0 只表示编译和写入草稿成功。**此版保持 `ready=false`，禁止建号和启动。** `test-checks.json` 记录制备时尚未绑定或核准的项目。上面的命令只准备输入草稿，未检出上游源码。保留 `site.json` 的审批占位符，勿将候选摘要、演示锁或生产锁填进去。
+输入稿版本为 `1.0.0-alpha.4.test.1.input.1`。与源码、生产核对稿一样，生成时在 `workflow.yaml` 中写入 `review_only: true` 并独立制锁。可只读导入，不能经改名、追加或仅恢复登记取得执行资格。旧稿、旧锁与原始 `inputs.yaml` 请保留。退出 0 只表示编译和写入草稿成功。**此版保持 `ready=false`，禁止建号和启动。** `test-checks.json` 记录制备时尚未绑定或核准的项目。上面的命令只准备输入草稿，未检出上游源码。保留 `site.json` 的审批占位符，勿将候选摘要、演示锁或生产锁填进去。
 
 ## 从可信离线 Git 仓库核对源码
 
@@ -24,7 +24,7 @@ cat ../test-source/test-checks.json
 ```
 
 - 只取指定提交，原仓库的工作区改动不会带入副本。命令不联网，不接受散文件或手填提交。缺少该提交、入口或配置时请恢复同版完整来源，另选新目录重试。
-- 新版本为 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.source.1`。`bulk-test-nextflow.json` 的 `Entry` 指向新副本内的 `pack/upstream/main.nf`。编译器按 Git 提交重建并核对整棵源码树。核对 `test-checks.json` 的 `commit`、`entry_sha256`、`config_sha256` 与随包 `task-candidate.json` 中的提交及 `sources` 摘要。两份配置为 `nextflow.config` 和 `conf/test.config`。此处只比对文件字节。
+- 新版本为 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.source.2`。`bulk-test-nextflow.json` 的 `Entry` 指向新副本内的 `pack/upstream/main.nf`。编译器按 Git 提交重建并核对整棵源码树。核对 `test-checks.json` 的 `commit`、`entry_sha256`、`config_sha256` 与随包 `task-candidate.json` 中的提交及 `sources` 摘要。两份配置为 `nextflow.config` 和 `conf/test.config`。此处只比对文件字节。
 - 独立留存本次 `candidate_lock_sha256`，不能沿用原输入草稿摘要。重新编译时省略 `--write`，对照 `lock` 与 `pack/pack.lock.json`。如需用该副本核对参考，将下文的 `../test-site` 换成 `../test-source`，使用同一副本的独立记录。
 
 ## 制备测试执行包
@@ -36,7 +36,7 @@ cat ../test-source/test-checks.json
 ./helixweave pack compile ../test-pack --json
 ```
 
-在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.1`、提交、入口、候选锁和未决项。编译预览的 `result_contract` 给出完整调用名、模式和文件规则。任务号、工作目录、缓存来源、实测文件摘要在运行后采集。**此版仅能预览和合成回放，仍为 `ready=false`。**
+在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.1`、提交、入口、候选锁和未决项。编译预览的 `result_contract` 给出完整调用名、模式和文件规则。任务号、工作目录、缓存来源、实测文件摘要在运行后采集。**此版仅能预览和合成回放，仍为 `ready=false`。** 执行声明省略 `review_only`。首站用 `helixweave init` 加 `--pack ../test-pack --config ../local/site.json --approval ../approved/test.lock.json --nextflow-profile test` 和选中的参考修订预览，详见安装包根目录的 `SITE.md`。核准锁须来自独立记录。无需先给旧站点加装本包。
 
 ### 站点材料齐备后的只读预览
 
@@ -58,8 +58,8 @@ cat ../test-source/test-checks.json
 - 12 个产物进程每个样本共 23 条规则。STAR 日志和剪接位点、去重后的 BAM 和 BAI、最终 flagstat 和 idxstats、featureCounts 摘要、三份 RSeQC 文本及合并链向 bigWig 各需一件。早期同名统计任务不能代交。原始和过滤后 FastQC 按单端、双端各端的确切 HTML 和 ZIP 名收取可选文件，不能据此证明双端齐全。成功计划仍要求每个样本的产物任务到齐，过滤后缺任务会被拒绝。
 - 38 个辅助调用按样本执行名或固定标签匹配。两处无标签声明的 DESeq2 QC 只匹配 `-`。辅助任务不交文件。文件仅按字节关联，`qc.sources` 和指标为空，`qc_status=unknown`。不推算阈值、QC 或科学等价性。
 - 16 项仍为 `image_only`，理由逐项见摘要。10 项准备任务依赖所选文件名或路径，准备阶段的 BBSplit 和两处 TX2GENE 传空元数据，不能假定标签为 `-`。样本过滤阶段 BBSplit 则有样本标签。
-- 两处 TXIMPORT 的合并标签是 `all_samples`。当前运行级产物计划只生成 `-`，辅助标签不能绑定文件。矩阵成员须另用实际列和冻结映射核验。
-- 两条路径还有同名文件冲突。固定源码 `workflows/rnaseq/main.nf` 的 `QUANTIFY_BAM_SALMON` 和 `QUANTIFY_PSEUDO_ALIGNMENT` 在 test 配置下都传入 `salmon`。`subworkflows/nf-core/quant_tximport_summarizedexperiment/nextflow.config` 第 6–8 行给两者相同的前缀。任务目录中的 `salmon.merged.gene_counts.tsv` 各自单独声明能编译，同时声明则报 `overlapping output rules bam_matrix and pseudo_matrix`。上游发布目录不同，不能把发布目录名拼进任务内路径来绕过冲突。
+- 两处 TXIMPORT 的合并标签是 `all_samples`。通用层现已支持显式 `run_tag` 和 `task_path`。此执行版仍未声明这两项产物，未指定标签的运行级规则只匹配 `-`，辅助标签不能绑定文件。矩阵成员须另用实际列和冻结映射核验。
+- 两条路径若只按相同的交付文件名声明会发生冲突。固定源码 `workflows/rnaseq/main.nf` 的 `QUANTIFY_BAM_SALMON` 和 `QUANTIFY_PSEUDO_ALIGNMENT` 在 test 配置下都传入 `salmon`。`subworkflows/nf-core/quant_tximport_summarizedexperiment/nextflow.config` 第 6–8 行给两者相同的前缀。任务目录中的 `salmon.merged.gene_counts.tsv` 各自单独声明能编译，同时声明则报 `overlapping output rules bam_matrix and pseudo_matrix`。后续专用声明需另起修订，分别核对任务内来源和唯一交付路径。上游发布目录不同，不能把发布目录名拼进任务内路径来绕过冲突。
 - BAM 路径的 Salmon 发布目录。编译器将 `{sample}.Log.final.out` 与 `{sample}/quant.sf` 判为可能重叠。单独验证时，指向目录的链接也不能证明其中每个文件的来源。链向推断和伪比对的同名调用均不能代交。
 
 这些限制影响官方 test 的完整回放。即使站点提供了全部镜像，只要实际记录中出现任一 `image_only` 进程，运行器就会拒收。不要删掉这些任务行或把它们改为辅助任务。

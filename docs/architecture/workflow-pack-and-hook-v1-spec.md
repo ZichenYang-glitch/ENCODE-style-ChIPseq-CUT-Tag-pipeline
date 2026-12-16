@@ -29,13 +29,13 @@ v1 接受单个 UTF-8 YAML 文档，只用 JSON 数据模型。重复键、别�
 | 字段 | 类型与验收 |
 | --- | --- |
 | `api_version, id, version, name, qualification_tier` | 协议常量 `helixweave.io/v1`；小写短名 `^[a-z][a-z0-9-]{0,63}$`；SemVer；显示名；`standard\|qualified`。同一 id/version 只能对应一个锁。 |
-| `review_only` | 仅核对的副本写布尔值 `true`，由声明文件摘要绑定。执行版省略此字段，仍需站点独立核准。 |
+| `review_only` | 仅核对的副本在生成时写布尔值 `true`，另起修订，由声明文件摘要绑定。执行版省略此字段，仍需站点独立核准。 |
 | `upstream` | 对象 `{name, release, revision, license}`，分别为来源、版本、固定提交和 SPDX 标识。Nextflow 可用 `git_root` 指定包内只读源码目录，见下文 S2e。 |
 | `engine` | `{driver, entrypoint, runtime_profile, resume_capability, output_mode?, samplesheet}`。driver 为 `nextflow\|snakemake\|custom`，profile 为部署别名，resume 为 `nextflow\|snakemake\|none` 且须与驱动相容。custom 只用准入的固定程序和参数形状。Nextflow 强制第 5 节的 trace，可用 `processes` 声明完整进程清单，见 S2f。 |
 | `engine.samplesheet` | `{format: csv\|tsv, upstream_schema, expose_columns, path_columns, column_map?, internal_columns?}`。输出按暴露的原生列序。`column_map` 将规范键一对一映射到原生列名，缺省同名。`internal_columns` 仅用于归属、绑定和校验，映射为 null，不写入原生表。拒绝重名、未知列、内外列重叠和未绑定的路径列。 |
 | `schema` | `{upstream_params, sections, locked_params}`。每节 `{id, title, expose, defaults?, overrides?}`，expose 为原生参数名数组，defaults 只给暴露键，overrides 只缩窄枚举/范围。locked_params 是固定、型别正确的机器值。 |
 | `reference` | `{contract, bind_params, bind_flags?}` 或 `null`。注册契约定义槽类型 `file\|directory\|prefix`，`bind_params` 从槽映射到原生参数名。行级 `reference_id` 只选择已准入版本。 |
-| `outputs` | `{required_anchors, artifacts}`。无条件必需的相对路径可列为空数组。每条规则含 `{role, glob, scope, cardinality, format_profile, artifact_role?, inventory_id?, manifest_output_type?, when_config?}`。具体 role 唯一，scope 为 run/sample/experiment。每个适用 owner 的 `one\|optional\|many` 分别为 1、0..1、0..n。format_profile 引用锁定的词典。 |
+| `outputs` | `{required_anchors, artifacts}`。无条件必需的相对路径可列为空数组。每条规则含 `{role, glob, scope, cardinality, format_profile, artifact_role?, inventory_id?, manifest_output_type?, when_config?}`。具体 role 唯一，scope 为 run/sample/experiment。具备显式进程清单的 Nextflow 运行级产物可另设 `run_tag` 和 `task_path`，见 S1e。每个适用 owner 的 `one\|optional\|many` 分别为 1、0..1、0..n。format_profile 引用锁定的词典。 |
 | `qc` | `{dictionary, sources}`。dictionary 是包内版本化 JSON 词典的相对路径，sources 为 `{role, reader, selector}` 数组。reader 限 `tsv`（严格 TSV）或 `multiqc`（白名单表）；selector 为字面表/列名。词典声明样本键、列型、单位、量纲、分母、范围、缺测策略及所引用 format_profile。 |
 | `hooks` | 以第 4 节动词为键，每项 `{interpreter, entry, timeout_s?}`。入口相对 Pack，别名由部署授权。standard 要求空集。 |
 | `handoffs` | 每项 `{profile, required, include_roles}` 或 `{profile, required, include_artifact_roles}`。profile 唯一，选择器择一，后者编译成公开的具体角色集。第 3 节规定成员和缺件行为。 |
@@ -535,7 +535,17 @@ tryCatch(main(), error = function(e) stop_hook(3L))
 
 ### S1e 逐任务执行与复用
 
-Nextflow Pack 使用 `output_mode: files`，每条公开产物规则必须给出精确的 `process`（可含冒号分隔的命名空间）。编译得到词典 1.4，沿用 1.3 的原生计划、条件、owner 和逐规则基数。先展开适用规则，再按 (process, tag) 合并为预期任务。样本 tag 为执行 token，实验用实验 ID，run 用无标签值 `-`。启动前从确认快照和词典重新展开，逐项核对任务归属和规则。即使本地摘要已更新，任务计划不一致也必须在登记 Attempt 前拒绝。同一任务允许多个角色。只接纳本次 Nextflow 实际输出的普通文件。引擎按进程与标签在 Attempt 私有目录以 publishDir 符号链接记录输出，缓存命中也重新记录。核验只比对链接文本与该行完整 workdir 加相对路径，数据经受控根独立打开。暂存输入、未声明的工作文件和任意以点开头的路径分量都不能作为结果，相同字节的独立产物可分别归属。选中分支的每个任务须恰有一条成功行。仅声明可选文件也表示任务必须出现。尚不接纳无声明的辅助进程、同一键的多次执行或重试行。
+Nextflow Pack 使用 `output_mode: files`，每条公开产物规则必须给出精确的 `process`（可含冒号分隔的命名空间）。编译得到词典 1.4，沿用 1.3 的原生计划、条件、owner 和逐规则基数。先展开适用规则，再按 (process, tag) 合并为预期任务。样本 tag 为执行 token，实验用实验 ID，run 默认用无标签值 `-`。启动前从确认快照和词典重新展开，逐项核对任务归属和规则。即使本地摘要已更新，任务计划不一致也必须在登记 Attempt 前拒绝。同一任务允许多个角色。只接纳本次 Nextflow 实际输出的普通文件。引擎按进程与标签在 Attempt 私有目录以 publishDir 符号链接记录输出，缓存命中也重新记录。核验只比对链接文本与该行完整 workdir 加相对路径，数据经受控根独立打开。暂存输入、未声明的工作文件和任意以点开头的路径分量都不能作为结果，相同字节的独立产物可分别归属。选中分支的每个任务须恰有一条成功行。仅声明可选文件也表示任务必须出现。尚不接纳无声明的辅助进程、同一键的多次执行或重试行。
+
+**运行级普通文件（IRENE-438）。** 对 Nextflow `output_mode: files` 且有显式 `engine.processes` 的包，只有 `output` 进程的 `scope: run` 规则可选用以下两个字段，允许单独省略。
+
+```yaml
+- {role: a, process: 'A:STEP', scope: run, run_tag: shared, task_path: counts.tsv, glob: A/counts.tsv, cardinality: one, format_profile: counts-v1}
+- {role: b, process: 'B:STEP', scope: run, run_tag: shared, task_path: counts.tsv, glob: B/counts.tsv, cardinality: one, format_profile: counts-v1}
+```
+
+- `run_tag` 与完整进程名一起确定任务。显式标签匹配 `[A-Za-z0-9][A-Za-z0-9_.-]{0,126}`。十六进制编码后的目录名须在 255 字节内，编译与独立验读均拒绝 128 字符的产物标签。辅助标签沿用 S2f。标签恰好等于样本执行名时仍是运行级任务，矩阵成员由实际列和冻结映射证明。缺列或任务归属冲突时拒收。
+- `glob` 决定交付、锚点和清单路径。来源默认同 `glob`。显式 `task_path` 是任务内的相对路径，此时来源和交付均须为字面量普通文件，基数仅限 `one` 或 `optional`。交付路径全局互斥，同一任务内的来源互斥。两条任务的同名文件即使字节相同，也必须各自核对链接文本并从所属工作目录逐件读取。目录链接不能代替逐件来源。
 
 站点 `TaskImages` 锁定完整的 process 到镜像映射。Docker 用含 digest 的坐标和对应的 SHA-256，Apptainer 用准入的绝对 SIF 路径与文件 SHA-256。引擎在宿主使用站点离线 launcher，任务在站点选定的容器内执行。按 Attempt 独占标签核对 Docker 的实际容器清单，排空后凭终态、工作目录和镜像身份对账，才清除本次实例。只读计划目录在同 Run 保持不变。站点须保证已准入程序、引擎环境与镜像存储不可变。
 
@@ -585,11 +595,13 @@ processes:
 
 显式清单写入词典 1.8 的 `processes` 和原 Attempt 的追踪计划。执行锁 6 的冻结计划用 `processes_sha256` 绑定按进程名排序的紧凑 JSON 对象，保留名称的大小写。沿用 S2e 对可选 Git 来源、表核验及交接证据的约束。离线从词典逐名核对 `trace.images`，从 `trace.tasks` 核对实有任务及每件归属，缺项、重复、错配或版本降级均拒绝。保留 S2e 的同站点历史验读边界和可信 manifest 摘要要求。旧词典与执行锁 1–5 不接收新声明。
 
+S1e 的可选运行级字段仅用于词典 1.8、执行锁 6，参与词典和 Pack 锁摘要。使用时独立修订并重新核准。旧读取器拒绝新字段，省略时保留原序列化。冻结的 `TaskRule` 通过 `run.TaskPlan` 传递标签、交付路径和可选的任务内来源。私有 `TaskEvidence.Files` 按交付路径索引，显式来源保存在 `Member.TaskPath`。恢复按原任务内路径复核文件和缓存生产者。离线按冻结计划和 `source_artifact_ids` 对应每一件。
+
 新旧历史查询均在筛选和分页前核对留存文件记录的路径、角色及逐规则基数。失败任务和辅助任务不得声称交接文件。矛盾时返回 `TRACE_UNAVAILABLE`，不返回部分记录。工作缓存已清理时仍可检查这些关联，不能据此重新证明已清理文件的原始字节。
 
 ### S2g 镜像清单和任务接收权限
 
-已实现，待独立复核。生产核对副本 `1.0.0-alpha.4.production.2` 从随包编译结果读取全部产物规则，按固定清单生成 6 项 `output` 和 50 项 `image_only`。通用入口先核对全部名称和共享镜像摘要，再按镜像去重检查。任务归属、缓存和独立验读沿用 S2f 的显式许可规则。离线测试使用取消的 Docker 客户端调用和合成 SIF 替身，未核验镜像实物。
+生产核对副本 `1.0.0-alpha.4.production.3` 写入 `review_only: true` 并重新制锁。沿用 `.production.2` 的清单， 从随包编译结果读取全部产物规则，按固定清单生成 6 项 `output` 和 50 项 `image_only`。通用入口先核对全部名称和共享镜像摘要，再按镜像去重检查。任务归属、缓存和独立验读沿用 S2f 的显式许可规则。离线测试使用取消的 Docker 客户端调用和合成 SIF 替身，未核验镜像实物。
 
 IRENE-319 的生产核对表包含 56 个进程名，其中 6 个已有产物规则。只用这 6 个名称核对站点会漏掉其他镜像。把其余名称全部声明为 `auxiliary` 又会给未经核实的任务分配执行记录。新增 `engine.processes` 枚举值 `image_only`，用于要求站点锁定镜像、尚无可接收任务的进程。
 
@@ -601,7 +613,7 @@ IRENE-319 的生产核对表包含 56 个进程名，其中 6 个已有产物规
 
 #### 安装入口与服务准入（IRENE-425）
 
-核对模板在 `workflow.yaml` 顶层写 `review_only: true`。该可选字段只接受布尔值 `true`。核对稿可以保留完整的产物、指标和镜像清单，允许编译、核对输入与只读导入，禁止登记为活动或恢复版本。产物非空和清单中存在 `image_only` 均不足以确定用途。执行版本省略该字段，仍需站点独立核准及完整绑定。
+制备入口在生成的 `workflow.yaml` 顶层写 `review_only: true`。该可选字段只接受布尔值 `true`。核对稿可以保留完整的产物、指标和镜像清单，允许编译、核对输入与只读导入。`init --pack` 验锁后在写出前拒绝，禁止登记为活动或恢复版本。产物非空和清单中存在 `image_only` 均不足以确定用途。执行版本省略该字段，仍需站点独立核准及完整绑定。
 
 `pack.lock.json` 已记录整个 `workflow.yaml` 的摘要。增删限制须重新编译，旧锁不能沿用。此改动不改变输入、结果契约或既有执行版本的锁。既有未标记的核对副本缺少可供机器区分的用途信息，应保留原件并按核对模板另制新副本。不能把候选摘要抄入执行配置作为审批。
 
@@ -617,11 +629,22 @@ IRENE-319 的生产核对表包含 56 个进程名，其中 6 个已有产物规
 
 Linux 安装包的 `--bulk-test` 草稿预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`，保留环境摘要和独立锁的核准占位符，镜像表留空。打包时在源码树生成 [任务候选](../../packs/bulk-rnaseq/site/test/TASKS.md)，随包校验。候选只供对照，禁止并入输入锁或授予任务资格。制备不执行上游配置，草稿仍禁止建号和启动。
 
-IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `--test-source 本地仓库`。省略时沿用原输入草稿和锁。指定时只从该可信离线 Git 仓库取随包测试声明固定的提交，在安装包和原仓库之外新建独立副本。沿用 S2e 编译核对整棵检出，声明 `upstream.git_root: upstream`，将 Entry 指向副本内的 `pack/upstream/main.nf`。用随包测试清单的摘要核对输入声明、入口、`nextflow.config` 和 `conf/test.config`，不解析配置。保留 `bulk-rnaseq-test` 身份、输入参数和合成产物规则，版本追加 `.source.1`。`test-checks.json` 记录提交、入口和两份配置的摘要、新候选锁摘要及待核事项，保持 `ready=false`。
+IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `--test-source 本地仓库`。省略时仅生成输入核对稿。指定时只从该可信离线 Git 仓库取随包测试声明固定的提交，在安装包和原仓库之外新建独立副本。沿用 S2e 编译核对整棵检出，声明 `upstream.git_root: upstream`，将 Entry 指向副本内的 `pack/upstream/main.nf`。用随包测试清单的摘要核对输入声明、入口、`nextflow.config` 和 `conf/test.config`，不解析配置。保留 `bulk-rnaseq-test` 身份、输入参数和合成产物规则，版本见下表。`test-checks.json` 记录提交、入口和两份配置的摘要、新候选锁摘要及待核事项，保持 `ready=false`。
 
 `--test-source` 只接受明确指定的工作树根（包括链接工作树）或裸仓库根。禁止从父目录或相邻同名 `.git` 仓库猜取提交。传入工作树的 `.git` 元数据目录时拒绝制备。
 
-仅用临时无任务标记提交验收。核对独立副本能通过入口源码检查，缺少指定提交、散文件、缺件、摘要不符或已有目标均拒绝。副本发生变动时重新编译须拒绝。未核准锁仍在只读预览时被拒，生产制备和原输入草稿不变。源码核对不代表生效配置、站点预检或运行验收。
+仅用临时无任务标记提交验收。核对独立副本能通过入口源码检查，缺少指定提交、散文件、缺件、摘要不符或已有目标均拒绝。副本发生变动时重新编译须拒绝。未核准锁仍在只读预览时被拒，旧副本和共享输入模板不动。源码核对不代表生效配置、站点预检或运行验收。
+
+**IRENE-443 · 按生成件分别制锁。** 完整版本以 `1.0.0-alpha.4` 开头。保留原 `inputs.yaml` 及任务候选的输入摘要。不能用新版覆盖历史目录或复用核对锁。
+
+| 制备入口 | 新版后缀 | 用途 |
+| --- | --- | --- |
+| `--bulk-test` | `.test.1.input.1` | 输入核对，声明 `review_only: true` |
+| 再加 `--test-source` | `.test.1.source.2` | 源码核对，同样只读 |
+| 默认 `prepare-pack` | `.production.3` | 生产核对，同样只读 |
+| `prepare-pack --test-execution` | `.test.1.execution.1` | 保留 427 身份与规则，省略标记，独立核准 |
+
+[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)在 S2f 下按完整进程名分别声明 12 个产物进程、40 个辅助进程和 16 个 `image_only`。后者包括 10 项资源相关标签、3 项空元数据、2 项同名矩阵和 1 项目录发布。遇到这些任务仍拒收。运行级标签不能证明矩阵成员，目录链接不能代替逐件来源。候选保持 `ready=false`，QC 未判定。站点首跑只准备 test 与 Docker 本次所需的核准件，首次预检无需历史任务或结果。
 
 IRENE-331 的 [check-members](../../packs/bulk-rnaseq/site/test/TEST.md) 在默认只读模式下用独立证据核对表内成员和可选的外部视图。匹配退出 0，拒绝退出 1，缺视图退出 3。管理员负责证据来源。此模式不向执行驱动交付额外成员，也不证明真实运行环境的可见性。
 
@@ -781,7 +804,7 @@ S1 的样例只验证通用路径。S2 → S3 → S4 分别记录真实运行、
 
 **S2b · 本地 Nextflow 夹具。** 仅在 `local-fixture` 回放一次冷启动的合成任务，命令不执行 Nextflow、容器或夹具程序。可在 `conformance.json` 的正例中用 `publication` 指向独立的 `{engine,results}` 文件，复用该例的输入和 `plan_files`。与内联结果互斥。`--inputs-only` 不加载该文件，仍拒绝内联引擎和 inventory。完整检查缺引擎证据时必须报告 `publication=unverified`，退出非零。custom 仍执行原有隔离程序。
 
-- `engine.nextflow` 固定 `attempt_id` 与独立采集的 `receipt_sha256`。从夹具根下的 `recording/<attempt_id>/` 读取[版本 1 回执](../../packs/bulk-rnaseq/fixtures/recording/hwtest-6564f4a1666abf99/receipt.json)、脱敏 `trace.tsv`、原始会话索引 `index.bin` 和 `files/<完整任务键>/<相对路径>`。完整检查通过时追加 `publication=pass`，Nextflow 保留此用例名。
+- `engine.nextflow` 固定 `attempt_id` 与独立采集的 `receipt_sha256`。从夹具根下的 `recording/<attempt_id>/` 读取[版本 1 回执](../../packs/bulk-rnaseq/fixtures/recording/hwtest-6564f4a1666abf99/receipt.json)、脱敏 `trace.tsv`、原始会话索引 `index.bin` 和 `files/<完整任务键>/<相对路径>`。该路径和回执 `files` 使用任务内相对路径，核对后才按规则映射到交付路径。`engine.outputs`、预期文件和正式清单使用交付路径，不能据此倒推来源。完整检查通过时追加 `publication=pass`，Nextflow 保留此用例名。
 - 重新准入、渲染两次计划。`inputs_sha256` 取对象 `{case_id,pack,inputs,references,reads,plan,members}` 的 JCS 字节摘要。依次为用例 ID、Pack 锁 SHA-256、确认后的完整输入、已选参考清单、读端路径到 SHA-256 的映射、两份计划文件路径到 SHA-256 的映射、plan 返回的附加成员（未返回时为 null）。排除宿主路径、inode 和时钟。
 - 使用正式 trace 解析器，工作目录前缀固定为 `<attempt_id>/<session_sha256>/cache/work/`。按每条 17 字节的索引核对完整任务键及缓存位。此版限 Docker 摘要坐标、首轮 `COMPLETED`、退出码 0。由确认后的输出计划分配 process/tag 和 owner。逐件核对独立记录的发布目标、任务退出码、镜像、文件大小和摘要。拒绝缺项、重复、未声明的成员、其他尝试和缓存行。每例实测文件总计至多 16 MiB、256 件。
 - 按正式清单顺序对照 `engine.outputs`，原件与 `golden/` 下的预期文件分开读取。用原件执行同一抽取、表格归属核对及 QC，两种传输的结果都须与独立 `results` 一致。夹具不提供校验结论。来源信任以复核过的采集记录及其外部固定摘要为界，单独重写整套记录和基准无法自证来源。通过仅表示声明与合成记录一致，不授予部署、执行、恢复或发布资格。

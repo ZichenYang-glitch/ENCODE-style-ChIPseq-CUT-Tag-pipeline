@@ -125,7 +125,12 @@ def check(binary, root):
     source = pack / "upstream"
     lock = digest(pack / "pack.lock.json")
     assert report["candidate_lock_sha256"] == lock != old["candidate_lock_sha256"]
-    assert report["version"] == old["version"] + ".source.1" and report["ready"] is False
+    assert old["version"] == "1.0.0-alpha.4.test.1.input.1" and old["ready"] is False
+    assert report["version"] == "1.0.0-alpha.4.test.1.source.2" and report["ready"] is False
+    for folder in (draft / "pack", pack):
+        declaration = folder / "workflow.yaml"
+        assert declaration.read_text().splitlines().count("review_only: true") == 1
+        assert digest(declaration) == read(folder / "pack.lock.json")["files"]["workflow.yaml"]
     assert report["pack_id"] == "bulk-rnaseq-test" and report["commit"] == pin
     assert report["config_sha256"] == {name: hashes[name] for name in names[1:]}
     assert report["entry_sha256"] == hashes["main.nf"] and not (source / ".git/objects/info/alternates").exists()

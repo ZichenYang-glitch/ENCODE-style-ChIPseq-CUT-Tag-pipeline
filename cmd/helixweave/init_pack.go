@@ -116,6 +116,10 @@ func initPack(args []string) (siteDraft, error) {
 	r.ID, r.Version, r.Lock = wf.ID(), wf.Version(), wf.LockDigest()
 	r.Action = "draft"
 	r.Hint = "草稿尚未写入，未连接 Docker、建号或启动。"
+	if wf.ReviewOnly() {
+		r.need("Pack", "此包声明 review_only，仅供核对。管理员请用 --pack 和 --approval 选择独立核准的执行版本及对应的锁。")
+		return r, os.ErrInvalid
+	}
 	if wf.Driver() != "nextflow" || wf.Tier() != "standard" {
 		r.need("Pack", "请由 Pack 作者提供无 Hook 的标准 Nextflow 执行包。")
 		return r, os.ErrInvalid
