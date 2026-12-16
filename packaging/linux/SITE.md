@@ -29,7 +29,11 @@
 
 ## 首次准备 Bulk 站点
 
-在安装包外选择一个尚不存在的目录。下面两种方式任选一种，都会生成 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。准备草稿不会安装引擎、创建账号或启动服务。
+**先看制备结果。** 本版 `prepare-pack` 生成的生产核对副本为 `ready=false`。可以预填配置，按 `production-images.json` 核对进程和镜像。映射一致也不能证明任务和结果归属。使用这个副本时，`start-site` 会在建号或启动前停止。请保留已有站点及其独立核准的执行包。
+
+官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test`。请查看新目录的 `test-checks.json` 和[测试输入说明](../../packs/bulk-rnaseq/site/test/TEST.md)。测试草稿仅供核对输入，不能借用生产锁或用于建号。
+
+准备生产配置时，在安装包外选择一个尚不存在的目录。下面两种方式任选一种，都会生成 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。准备草稿不会安装引擎、创建账号或启动服务。
 
 **用两份 JSON 预填。** 使用本站的 Pack 和参考根。为输出选择新文件，在[制备副本](#从已有安装准备-bulk-副本)的 `prepare-pack` 命令末尾加 `> ../pack.json`，在[生成参考声明](#用本地文件生成参考声明)的 `pack reference … --json` 命令末尾加 `> ../reference.json`。两条命令都成功后运行
 

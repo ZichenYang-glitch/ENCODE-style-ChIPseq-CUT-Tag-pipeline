@@ -18,6 +18,8 @@ base = Path(__file__).resolve().parent
 binary = base / "helixweave"
 demo = base / "demo-state"
 test_contract = "rnaseq-test-reference-v1"
+test_notice = "Bulk test 仅供输入核对，禁止建号和启动。请查看草稿目录的 test-checks.json。"
+production_notice = "Bulk 生产副本 ready=false，仅供核对。禁止建号和启动。请查看副本的 production-images.json。"
 
 
 def read(path):
@@ -143,6 +145,10 @@ def prepare(directory, bulk, bulk_test):
         site["Volumes"][role] = str(directory / role)
     write(profile_file, profile)
     write(directory / "site.json", site)
+    if bulk and summary.get("ready") is False:
+        print(f"已在 {directory} 预填 Bulk {summary['version']!r} 和参考 {reference['version']!r} 的草稿。")
+        print(production_notice)
+        return
     print(f"已在 {directory} 准备 Bulk 站点草稿。按 SITE.md 补齐 site.json 和 bulk-nextflow.json 中的 <…>。")
     if bulk:
         print(f"待核准版本为 Bulk {summary['version']!r} 和参考 {reference['version']!r}。")
@@ -171,11 +177,8 @@ def start(path, username):
         sys.exit("请选择站点配置 JSON，首次准备见 ./start-site --help。")
     # Keep the original file for strict decoding and admission by the CLI.
     fields = {key.lower(): value for key, value in site.items()}
-    # A mistaken replacement of the reference must not bootstrap the draft.
-    directory = path.resolve().parent
-    if ((fields.get("reference") or {}).get("contract") == test_contract
-            or (fields.get("packdir") == str(directory / "pack") and (directory / "test-checks.json").is_file())):
-        sys.exit("Bulk test 仅供输入核对，禁止建号和启动。请查看草稿目录的 test-checks.json。")
+    if (fields.get("reference") or {}).get("contract") == test_contract:
+        sys.exit(test_notice)
     for volume in fields.get("volumes", {}).values():
         keep_separate(Path(volume).absolute())
     missing = list(placeholders(site, "site"))
@@ -185,7 +188,20 @@ def start(path, username):
     if username is not None and (not isinstance(lock, str) or not lock.strip()):
         missing.append("site.PackLockSHA256")
     for pack in [site, *(fields.get("executionpacks") or [])]:
-        profile = next((v for k, v in pack.items() if k.lower() == "siteprofile"), None)
+        entry = {key.lower(): value for key, value in pack.items()}
+        folder = entry.get("packdir")
+        if folder and not folder.startswith("<"):
+            # Also check manually added entries, even if their site or
+            # reference changed. A report can veto, never approve, execution.
+            selected = Path(folder).resolve()
+            test_report = selected.parent / "test-checks.json"
+            if selected.name == "pack" and test_report.is_file():
+                if read(test_report).get("pack_id") == "bulk-rnaseq-test":
+                    sys.exit(test_notice)
+            report = selected / "production-images.json"
+            if report.is_file() and read(report).get("ready") is False:
+                sys.exit(production_notice)
+        profile = entry.get("siteprofile")
         if profile and not profile.startswith("<"):
             missing.extend(placeholders(read(Path(profile)), Path(profile).name))
     if missing:

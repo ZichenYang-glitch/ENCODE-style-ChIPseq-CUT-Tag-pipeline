@@ -51,6 +51,7 @@ class PrepareSite(unittest.TestCase):
         # Even extra site or engine settings in the report must not override the templates.
         self.report.write_text(json.dumps(dict(self.summary, PackLockSHA256="b" * 64, Program="other")))
         output = self.launch(*self.prepare, success=True).stdout
+        self.assertIn("--bootstrap", output)
         path = self.dest / "site.json"
         profile_path = self.dest / "bulk-nextflow.json"
         site, profile = (json.loads(p.read_text()) for p in (path, profile_path))
@@ -87,6 +88,49 @@ class PrepareSite(unittest.TestCase):
         original = path.read_bytes()
         self.assertIn("已存在", self.launch(*self.prepare).stderr)
         self.assertEqual(path.read_bytes(), original)
+
+    def test_production_review_is_not_an_execution_approval(self):
+        self.report.write_text(json.dumps(dict(self.summary, ready=False)))
+        pack = Path(self.summary["PackDir"])
+        pack.mkdir()
+        (pack / "production-images.json").write_text(json.dumps({"ready": False, "processes": {}}))
+        output = self.launch(*self.prepare, success=True).stdout
+        self.assertIn("ready=false", output)
+        self.assertIn("production-images.json", output)
+        self.assertNotIn("--bootstrap", output)
+        path = self.dest / "site.json"
+        site = json.loads(path.read_bytes())
+        self.assertEqual(site["PackLockSHA256"], "<approved-pack-lock-sha256>")
+        self.assert_review_stops(pack, "production-images.json")
+        self.assertEqual(list((self.dest / "db_root").iterdir()), [])
+
+    def test_input_draft_in_another_site(self):
+        pack = self.root / "test site/pack"
+        pack.mkdir(parents=True)
+        (pack.parent / "test-checks.json").write_text(json.dumps({"ready": False, "pack_id": "bulk-rnaseq-test"}))
+        self.assert_review_stops(pack, "test-checks.json")
+
+    def test_review_reports_do_not_block_a_separate_execution_pack(self):
+        pack = self.root / "catalog"
+        pack.mkdir()
+        (pack / "production-images.json").write_text(json.dumps({"ready": False}))
+        path = self.root / "other-site.json"
+        path.write_text(json.dumps({"PackDir": str(self.root / "approved"), "PackLockSHA256": "a" * 64,
+                                    "ReadOnlyPacks": [{"PackDir": str(pack)}]}))
+        result = subprocess.run([self.launcher, "--bootstrap", "alice", path], cwd=self.root,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        self.assertTrue((self.root / "invoked").exists(), result.stderr)
+        self.assertIn("账号初始化失败", result.stderr)  # Deliberate stub rejection.
+
+    def assert_review_stops(self, pack, notice):
+        # No placeholders or original reference to prevent auth or serve.
+        path = self.root / "other-site.json"
+        entry = {"PackDir": str(pack), "PackLockSHA256": "a" * 64}
+        for config in (entry, {"PackDir": str(self.root / "other"), "PackLockSHA256": "b" * 64,
+                               "ExecutionPacks": [entry]}):
+            path.write_text(json.dumps(config))
+            for args in [(), ("--bootstrap", "alice")]:
+                self.assertIn(notice, self.launch(*args, path).stderr)
 
     def test_wrong_inputs_do_not_create_a_site(self):
         error = self.launch(self.dest, "--bulk", self.report, self.manifest).stderr
