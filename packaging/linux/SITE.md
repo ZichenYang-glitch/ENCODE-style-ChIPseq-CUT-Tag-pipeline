@@ -68,6 +68,7 @@
 - `--runtime` 接受 `docker` 或 `apptainer`，显式指定始终优先。省略时合看 `PATH` 和服务默认路径。只有一种后端且程序路径符合服务规则时预填。两种都存在时保留 `<docker-or-apptainer>` 供选择。`PATH` 中的相对路径只用于发现程序，不会写入服务配置。缺依赖仍能生成草稿。
 - `--json` 输出同一份报告。`detected` 列出 `PATH` 中可见的程序，`service_executable` 单列按草稿检查程序文件的结果。Docker 使用固定程序路径。选择 Apptainer 时，如服务默认路径未找到程序，请核对预填的 `ApptainerPath` 来自可信安装，所在目录不能由组或其他用户写入，工作卷须允许执行。
 - **草稿生成后仍为 `ready=false`。** 初始化不连接 Docker 服务、不扫描输入或推断参考修订，普通 `nextflow` 不会填入离线启动器 `Program`。按报告中的 `doctor` 命令检查已填卷和进程隔离。按下表补齐 `missing` 列出的字段，核对 `pending` 中的待确认项，再按[预览配置与首次登录](#预览配置与首次登录)核对启动条件。
+- **写入中断时保留原目录。** 若提示某份 JSON 未写完，请先检查磁盘空间和写入权限，排除问题后另选新目录重试。原路径重试不会覆盖已有文件。使用已有配置前，请核对两份文件是否完整。
 
 **用两份 JSON 预填。** 已有本站的 Pack 摘要和参考声明时，为输出选择新文件，在[制备副本](#从已有安装准备-bulk-副本)的 `prepare-pack` 命令末尾加 `> ../pack.json`，在[生成参考声明](#用本地文件生成参考声明)的 `pack reference … --json` 命令末尾加 `> ../reference.json`。两条命令都成功后运行
 
@@ -172,7 +173,9 @@
 ## 无法继续时
 
 - 只想核对输入或仅有草稿权限时，在 **Review** 展开 **Check without saving a copy**，点 **Check only**。预览不保存快照，也不创建运行。
-- 未收到创建回执时，保持草稿不变，在原页点 **Retry preparation**。若已刷新或离开，先用 **Check Runs** 找到已有记录。确认需要另开一条时，再从 **Resume Draft** 进入 **Review** 点 **Prepare run**。
+- 仅缺创建回执时，保持草稿不变，在原页点 **Retry preparation**。如果随后导入提案明确被拒绝（422）且没有手改，仍可按原快照和创建键重试，无需再保存旧稿。
+- 若同页导入提案或确认配对后也没收到明确回执，先点 **Check Runs first**，再回原页点 **Check draft revision**。没有手改且修订和版本都未变，才会恢复 **Retry preparation**。遇到新修订或 409 时，先用 **Export local copy** 保留编辑，再点 **Load server draft**。采纳成功后旧请求失效。
+- 刷新或离开后，先用 **Check Runs** 查找已有记录。找到目标运行时直接打开。确认需要另开一条时，再从 **Resume Draft** 进入 **Review** 点 **Prepare run**。
 - 终端列出字段名时，按上表补齐相应文件中的占位符后重试。端口被占用时，同步更新 `Listen` 与 `Origin`，例如 `127.0.0.1:8070` 和 `http://127.0.0.1:8070`。
 - 提示同一字段有多种拼写时，在 `site.json` 的顶层或提示的 `ExecutionPacks[i]` 中核对重复项。确认获准的值，按模板拼写只保留一项。`ScanRoots` 内的目录名称按原名区分。
 - 缺少 Pack 文件或参考有误时，可用下列命令预览。把四项参数换成站点实际值，查看 `missing`、`hint` 和 `checked_reference`。预览不会改写配置或授予执行权限。

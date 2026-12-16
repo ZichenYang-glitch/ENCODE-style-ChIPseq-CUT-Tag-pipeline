@@ -9,7 +9,7 @@
 - **只生成配置草稿**　执行 `./helixweave init ../my-site --json`。请选包外尚不存在的目录。已有目录不会被覆盖，写入中断后请保留原目录，排除故障后另选新目录。若要手选后端、输入目录和参考根，请在首次调用时按[站点指南](SITE.md#首次准备-bulk-站点)传入选项。
 - **试用工作台**　按[计数演示](#试用独立计数演示)的环境要求执行 `./start-demo`。演示使用自己的 `demo-state/`，无需先运行 `init`，也不会读取上面的草稿。
 
-看到 `ok=true` 只表示两份配置已写入。核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。此时 `ready=false`、`service_checked=false`。按 `missing` 和 `pending` 核对缺项。`next` 中的 `doctor` 命令需另行执行，只检查卷和进程隔离。
+`init` 返回 `ok=true` 只表示两份配置已写入。核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。即使已找到可执行程序，仍是 `ready=false`、`service_checked=false`。按 `missing` 和 `pending` 核对缺项。`next` 中的 `doctor` 命令需另行执行，只检查卷和进程隔离。
 
 ## 导入提案与手工配对
 
@@ -88,7 +88,7 @@ Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两
 2. 在 **Review** 点 **Prepare run**。检查通过后会保存输入快照、创建一条记录并检查站点。等到 **Ready to start** 再点 **Start run**，这一步才会开始计算。
 3. 看到 **Run succeeded** 后点击 **Results → Download counts.tsv**。预期表头为 `fragments`，第二行是 `17`。展开 **File details** 可点 **Download ZIP with manifest**。ZIP 是所选文件的副本，完整结果另存于演示站点内。示例只有运行级计数，页面显示一项归属未知，**Handoff not ready** 是预期状态。下载不会改变它。
 
-只想预览时展开 **Check without saving a copy**，点 **Check only**，不会创建记录。准备时断线，若仍在原页且草稿未改，点 **Retry preparation** 重试原请求。刷新或离开后先用 **Check Runs** 查找已有记录。
+只想预览时展开 **Check without saving a copy**，点 **Check only**，不会创建记录。仅缺创建回执且草稿未改时，可在原页点 **Retry preparation** 重试原请求。如果[导入提案或手工配对](#导入提案与手工配对)的写入结果也不明，请先查运行和草稿修订。刷新或离开后先用 **Check Runs** 查找已有记录。
 
 首次保存后，工作流列表的 **New Run** 变为 **Resume Draft**，搜索与侧栏提示显示 **Open draft**。在终端按 Ctrl+C 停止。下次在原目录执行 `./start-demo`，使用原密码。可找回同版草稿，也可重开原结果页。示例引擎没有任务断点续跑能力。需要全新演示时请在另一个空目录重新解压，保留旧目录。
 
