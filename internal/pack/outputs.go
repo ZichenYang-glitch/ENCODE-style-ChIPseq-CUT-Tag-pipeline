@@ -72,6 +72,16 @@ func disjoint(a, b ArtifactRule) bool {
 	return disjointPaths(a.Glob, b.Glob)
 }
 
+// Each {sample} expands to 's' and sampleDigits digits. Stars and
+// experiment names have no fixed width.
+func componentWidth(pattern string) (int, bool) {
+	if strings.Contains(pattern, "*") || strings.Contains(pattern, "{experiment}") {
+		return 0, false
+	}
+	const delta = 1 + sampleDigits - len("{sample}")
+	return len(pattern) + strings.Count(pattern, "{sample}")*delta, true
+}
+
 func disjointPaths(first, second string) bool {
 	left, right := strings.Split(first, "/"), strings.Split(second, "/")
 	for i := range min(len(left), len(right)) {
@@ -87,6 +97,12 @@ func disjointPaths(first, second string) bool {
 				return true
 			}
 			continue
+		}
+		// Compare widths before ownerPattern turns sample tokens into globs.
+		nx, fixedX := componentWidth(x)
+		ny, fixedY := componentWidth(y)
+		if fixedX && fixedY && nx != ny {
+			return true
 		}
 		// Two dynamic components may still have incompatible ends.
 		x, y = ownerPattern.Replace(x), ownerPattern.Replace(y)
