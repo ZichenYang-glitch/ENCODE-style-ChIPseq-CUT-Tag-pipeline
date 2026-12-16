@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
@@ -217,5 +218,46 @@ func checkCatalogBoundary(t *testing.T, origin string, client *httpapi.Client, s
 		if err == nil || !strings.Contains(err.Error(), "INVALID_REQUEST") {
 			t.Fatal("invalid cursor accepted", cursor, err)
 		}
+	}
+}
+
+func TestMCPListPacksReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		fail       func(http.ResponseWriter)
+	}{
+		{"short body", "SERVICE_UNAVAILABLE", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "128")
+			_, _ = fmt.Fprint(w, `{"workflows":[`)
+		}},
+		{"oversized error", "REQUEST_REJECTED", func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprint(w, strings.Repeat("x", (60<<10)+1))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/auth/session":
+					_, _ = fmt.Fprint(w, `{"scopes":1}`)
+				case "/api/v1/workflows/":
+					// A second request would mask the failure with a valid last page.
+					if reads.Add(1) == 1 {
+						tc.fail(w)
+						return
+					}
+					_, _ = fmt.Fprint(w, `{"workflows":[],"environment":{},"next_cursor":null}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			session := parameterSession(t, serviceTest{origin: server.URL}, "read-only", "hw_pat_v1_test")
+			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_packs", Arguments: record{"cursor": "100"}})
+			if reads.Load() != 1 || result != nil || err == nil || !strings.Contains(err.Error(), tc.code) {
+				t.Fatalf("expected one failed read (%s), got %d reads, result=%v, err=%v", tc.code, reads.Load(), result != nil, err)
+			}
+		})
 	}
 }

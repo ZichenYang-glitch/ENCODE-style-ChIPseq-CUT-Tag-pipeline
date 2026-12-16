@@ -91,16 +91,14 @@ func (c *Client) Call(ctx context.Context, id string, params map[string]string, 
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if e != nil || int64(len(raw)) > limit {
-		return nil, problem{413, "RESPONSE_LIMIT"}
-	}
+	oversized := int64(len(raw)) > limit
 	if res.StatusCode/100 != 2 {
 		// Match public keys exactly so extensions such as "Code" cannot override them.
 		type diagnostic struct {
 			Code string `json:"code"`
 		}
 		var errView diagnostic
-		if jsonv2.Unmarshal(raw, &errView) != nil || !identifier.MatchString(errView.Code) {
+		if e != nil || oversized || jsonv2.Unmarshal(raw, &errView) != nil || !identifier.MatchString(errView.Code) {
 			errView.Code = "REQUEST_REJECTED"
 		}
 		p := problem{res.StatusCode, errView.Code}
@@ -113,6 +111,13 @@ func (c *Client) Call(ctx context.Context, id string, params map[string]string, 
 			}
 		}
 		return nil, p
+	}
+	// Paginated tools retry RESPONSE_LIMIT. A failed read is not a size signal.
+	if e != nil {
+		return nil, unavailable
+	}
+	if oversized {
+		return nil, problem{413, "RESPONSE_LIMIT"}
 	}
 	if !json.Valid(raw) {
 		return nil, unavailable
