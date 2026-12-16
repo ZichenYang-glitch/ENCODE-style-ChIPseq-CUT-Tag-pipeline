@@ -62,6 +62,7 @@ it('keeps a draft conflict distinct from a read-only context when the workbench 
   const props = { input, onEdit: vi.fn(), onReject: vi.fn(), onLocate: vi.fn(), onApplied: vi.fn() };
   const { rerender } = render(<DraftPatchCard {...props} grant={null} />);
   expect(screen.getByRole('alert')).toHaveTextContent('PATCH_CONTEXT_FORBIDDEN');
+  expect(screen.queryByRole('button', { name: 'Back to edit' })).toBeNull();
   rerender(<DraftPatchCard {...props} grant={grant} />);
   expect(screen.getByRole('button', { name: 'Back to edit' })).toBeEnabled();
   await userEvent.click(screen.getByRole('button', { name: 'Apply all to draft' }));

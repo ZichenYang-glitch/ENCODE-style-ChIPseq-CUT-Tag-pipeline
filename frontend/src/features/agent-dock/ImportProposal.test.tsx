@@ -94,6 +94,24 @@ it('preserves pasted formatting and manual edits but discards the previous diff 
   expect(close).not.toHaveBeenCalled();
 });
 
+it('does not let the second click from Back or Preview cancel, reject or apply the proposal', async () => {
+  const { preview, edit, close } = openImport();
+  const source = JSON.stringify(proposal);
+  edit(source);
+  await userEvent.click(preview);
+  await backToEdit(source);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }), { detail: 2 });
+  await userEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reject all' }), { detail: 2 });
+  fireEvent.click(apply(), { detail: 2 });
+  expect(close).not.toHaveBeenCalled();
+  expect(applyPatch).not.toHaveBeenCalled();
+  apply().focus();
+  await userEvent.keyboard('{Enter}');
+  expect(applyPatch).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+});
+
 it('keeps edits on cancellation, rereads the same file and rejects its stale revision', async () => {
   const { picker, editor, preview, edit, close } = openImport();
   const source = JSON.stringify({ ...proposal, base_revision: 1 });
@@ -107,6 +125,7 @@ it('keeps edits on cancellation, rereads the same file and rejects its stale rev
   await screen.findByDisplayValue(source);
   await userEvent.click(preview);
   expect(screen.getByRole('alert')).toHaveTextContent('STALE_OR_INVALID_PATCH');
+  expect(screen.queryByRole('button', { name: 'Back to edit' })).toBeNull();
   expect(apply()).toBeDisabled();
   await userEvent.click(screen.getByRole('button', { name: 'Reject all' }));
   expect(close).toHaveBeenCalledOnce();

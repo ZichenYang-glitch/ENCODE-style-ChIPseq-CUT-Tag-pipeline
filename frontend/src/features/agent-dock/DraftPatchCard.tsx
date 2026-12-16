@@ -77,6 +77,8 @@ export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApp
     [input, grant],
   );
   const review = checked.ok ? checked.diff : null;
+  const canEdit = state === 'previewed' &&
+    (checked.ok || (checked.code !== 'STALE_OR_INVALID_PATCH' && checked.code !== 'PATCH_CONTEXT_FORBIDDEN'));
 
   const locate = state === 'previewed' && grant?.focusCell ? (id: string, column: string) => {
     onLocate();
@@ -158,7 +160,7 @@ export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApp
           <footer className="mt-auto shrink-0 pt-3">
             {checked.ok && <p className="mb-2 flex items-center gap-1.5 text-xs text-ink-muted"><ShieldCheck size={14} aria-hidden /> Draft rev {checked.value.base_revision} only. No run will start.</p>}
             <div className="flex flex-wrap gap-2">
-              {state === 'previewed' && onEdit && (
+              {canEdit && onEdit && (
                 <Button variant="ghost" onClick={onEdit}><ArrowLeft aria-hidden size={15} /> Back to edit</Button>
               )}
               <Button className="min-w-fit flex-1" onClick={onReject}>{state === 'conflict' ? 'Close review' : 'Reject all'}</Button>

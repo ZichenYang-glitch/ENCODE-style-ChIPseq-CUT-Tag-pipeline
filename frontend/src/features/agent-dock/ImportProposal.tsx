@@ -75,7 +75,11 @@ export default function ImportProposal({ close }: { close: () => void }) {
 
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent className="flex max-h-[90dvh] flex-col gap-3">
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-3"
+        onClickCapture={event => {
+          // A second click on Preview or Back can land on a different action after the view changes.
+          if (event.detail > 1) event.stopPropagation();
+        }}>
         <DialogTitle>{input ? 'Review imported proposal' : 'Import proposal'}</DialogTitle>
         <p className="m-0 text-sm text-ink-muted">
           {input ? 'Changes below are calculated from your current draft. Check each value before applying.'
