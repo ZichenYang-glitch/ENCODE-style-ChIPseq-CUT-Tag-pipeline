@@ -394,6 +394,9 @@ describe('conditional clear', () => {
     await user.clear(search);
     expect(screen.getByLabelText('count')).toHaveValue(5);
     expect(change).not.toHaveBeenCalled();
+    rerender(<ConfigEditor schema={schema} value={cleared} onChange={change} />);
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '06' } });
+    expect(change.mock.calls).toStrictEqual([[{ ...cleared, batch: 6 }]]);
   });
 
   it('keeps array operations distinct from edits inside a row', async () => {

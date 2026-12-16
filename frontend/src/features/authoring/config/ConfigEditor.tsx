@@ -225,6 +225,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const hiddenCount = parameters?.filter(item => item.hidden && (showAll || item.status === 'editable')).length;
 
   const container = useRef<HTMLDivElement>(null);
+  const blurredField = useRef<string>();
+  const clearBlur = () => { blurredField.current = undefined; };
   const committed = useRef(value);
   useEffect(() => {
     if (!deepEquals(committed.current, value)) {
@@ -359,7 +361,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
           </ul>
         </nav>
       )}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" onInputCapture={clearBlur}>
         {!parameters && editable === hidden.size ? (
           <div className="empty-state">
             <p className="m-0 text-sm font-medium text-ink">No matching parameters shown.</p>
@@ -384,13 +386,16 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               validator={rjsfValidator}
               liveOmit={false}
               liveValidate="onBlur"
+              onFocus={clearBlur}
+              onBlur={id => { blurredField.current = id; }}
               noHtml5Validate
               showErrorList={false}
               onChange={(event: IChangeEvent, id) => {
                 const data = event.formData as JsonObject;
                 if (parameters) return updateForm(data);
-                // Blur validation can notify onChange with a field ID but no edit.
-                if (deepEquals(formData, data)) return;
+                // Blur can report new errors with unchanged data. Typing the
+                // displayed default (e.g. "04" for 4) is still a real edit.
+                if (id && id === blurredField.current && deepEquals(formData, data)) return;
                 const closed = closeFromDraft(value, formData, data);
                 if (closed) return updateForm(closed);
                 const edited = applyFormEdits(value, formData, data, id);
