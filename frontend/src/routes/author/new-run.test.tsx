@@ -128,9 +128,7 @@ describe('pairing confirmation on a saved draft', () => {
     expect(runs.triggerPreflight).toHaveBeenCalledWith('first', { expected_run_revision: 1 });
   });
 
-  async function submitFirstProposal() {
-    const user = userEvent.setup();
-    api.getIntakeDraft.mockResolvedValue({ ...draft, intake: { bindings: [{ id: 'file-1' }] } });
+  async function scanPairs(user: ReturnType<typeof userEvent.setup>) {
     scans.listIntakeScanRoots.mockResolvedValue({ roots: [{ root_id: 'input', display_name: 'Inputs' }] });
     for (const id of ['first', 'second']) {
       scans.createIntakeScan.mockResolvedValueOnce({
@@ -141,13 +139,76 @@ describe('pairing confirmation on a saved draft', () => {
         },
       });
     }
-    mount();
     await user.click(await screen.findByRole('button', { name: 'Scan files & confirm pairs' }));
     await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }));
     await user.click(button('Scan & Propose Pairs'));
-    await user.click(await screen.findByRole('button', { name: 'Apply Confirmed Pairs' }));
+    await screen.findByRole('button', { name: 'Apply Confirmed Pairs' });
+  }
+
+  async function submitFirstProposal() {
+    const user = userEvent.setup();
+    api.getIntakeDraft.mockResolvedValue({ ...draft, intake: { bindings: [{ id: 'file-1' }] } });
+    mount();
+    await scanPairs(user);
+    await user.click(button('Apply Confirmed Pairs'));
     return user;
   }
+
+  async function interruptPairing(error: Error) {
+    const user = userEvent.setup();
+    api.getIntakeDraft.mockResolvedValue({ ...draft, pairing_confirmation: { scan_id: 'previous' } });
+    api.validateWorkflow.mockResolvedValueOnce(checked);
+    api.createRun.mockRejectedValueOnce(new TypeError('Lost run receipt'));
+    api.putIntakeDraft.mockRejectedValueOnce(error);
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Prepare run'));
+    expect(await screen.findByRole('button', { name: 'Retry preparation' })).toBeEnabled();
+    await user.click(button('Inputs'));
+    await scanPairs(user);
+    await user.click(button('Review'));
+    expect(button('Retry preparation')).toBeDisabled();
+    await user.click(button('Check pairs'));
+    await user.click(button('Apply Confirmed Pairs'));
+    expect(await screen.findByRole('link', { name: 'Check Runs first' })).toBeVisible();
+    expect(screen.queryByText('Retry save')).toBeNull();
+    expect(screen.queryByText('Apply Confirmed Pairs')).toBeNull();
+    await user.click(button('Review'));
+    expect(button('Prepare run')).toBeDisabled();
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
+    return user;
+  }
+
+  it('restores the original retry after checking an interrupted pairing at the same revision', async () => {
+    const user = await interruptPairing(new TypeError('Connection reset'));
+    api.getIntakeDraft.mockRejectedValueOnce(new TypeError('Offline'));
+    await user.click(button('Check draft revision'));
+    expect(button('Prepare run')).toBeDisabled();
+    expect(screen.queryByText('Retry save')).toBeNull();
+    await user.click(button('Retry check'));
+    expect(await screen.findByRole('button', { name: 'Retry preparation' })).toBeEnabled();
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    api.createRun.mockResolvedValueOnce({ run: { ...created.run, state: 'planned' } });
+    await user.click(button('Retry preparation'));
+    await screen.findByText('Run opened');
+    expect(api.createRun).toHaveBeenCalledTimes(2);
+    expect(api.createRun.mock.calls[1]).toEqual(api.createRun.mock.calls[0]);
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('freezes an interrupted pairing when the draft has advanced', async () => {
+    const user = await interruptPairing(new ApiError(504, 'TIMEOUT', 'Gateway timeout'));
+    api.getIntakeDraft.mockResolvedValue({ ...draft, revision: 3, pairing_confirmation: { scan_id: 'first' } });
+    await user.click(button('Check draft revision'));
+    expect(await screen.findByText('Draft conflict · revision 2')).toBeVisible();
+    expect(button('Prepare run')).toBeDisabled();
+    await user.click(button('Load server draft'));
+    await screen.findByText('Draft saved · revision 3');
+    expect(button('Prepare run')).toBeEnabled();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+  });
 
   it('discards a rejected proposal and rescans at the saved revision without a blank retry', async () => {
     api.putIntakeDraft.mockRejectedValueOnce(new ApiError(422, 'INVALID_REQUEST', 'Rejected'))
@@ -172,7 +233,9 @@ describe('pairing confirmation on a saved draft', () => {
     });
   });
 
-  it('keeps a manual edit made during a rejected confirmation and retries only that edit', async () => {
+  it.each([
+    new ApiError(422, 'INVALID_REQUEST', 'Rejected'), new TypeError('Lost reply'),
+  ])('retries only the manual edit made during pairing confirmation (%s)', async failure => {
     let reject!: (error: Error) => void;
     api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
       .mockResolvedValueOnce({ ...draft, config: { threads: 37 }, revision: 3 });
@@ -180,9 +243,10 @@ describe('pairing confirmation on a saved draft', () => {
     await user.click(button('Workflow settings'));
     const threads = await screen.findByRole('spinbutton');
     fireEvent.input(threads, { target: { value: '37' } });
-    await act(async () => reject(new ApiError(422, 'INVALID_REQUEST', 'Rejected')));
+    await act(async () => reject(failure));
     expect(threads).toHaveValue(37);
     expect(button('Scan & Propose Pairs')).toBeDisabled();
+    if (failure instanceof TypeError) expect(screen.getByText(/confirm whether your draft was saved/i)).toBeVisible();
     await user.click(button('Retry save'));
     await screen.findByText('Draft saved · revision 3');
     expect(api.putIntakeDraft.mock.calls[1][1]).toMatchObject({ base_revision: 2, config: { threads: 37 } });
@@ -197,6 +261,145 @@ describe('pairing confirmation on a saved draft', () => {
     expect(button('Apply Confirmed Pairs')).toBeDisabled();
     expect(button('Load server draft')).toBeEnabled();
     expect(screen.queryByText('Retry save')).toBeNull();
+  });
+});
+
+describe('imported proposal receipts', () => {
+  async function applyProposal() {
+    const user = userEvent.setup();
+    api.validateWorkflow.mockResolvedValueOnce(checked);
+    api.createRun.mockRejectedValueOnce(new TypeError('Lost reply'));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    await user.click(button('Prepare run'));
+    await screen.findByRole('button', { name: 'Retry preparation' });
+    await user.click(button('Import proposal'));
+    fireEvent.change(await screen.findByLabelText('Proposal JSON'), { target: { value: JSON.stringify({
+      schema_version: 'intake-patch-v1', proposal_id: 'p1', agent_id: 'local',
+      draft_id: draft.draft_id, base_revision: draft.revision, contract_sha256: draft.contract_sha256,
+      commands: [{ type: 'set_config', path: ['threads'], value: 12 }],
+    }) } });
+    await user.click(button('Preview changes'));
+    await user.click(button('Apply all to draft'));
+    return user;
+  }
+
+  async function viewSettingsAfterLostReply() {
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema,
+      config_schema: {
+        ...schema.config_schema, properties: { ...schema.config_schema.properties, batch: { type: 'integer', default: 4 } },
+      },
+      option_schema: {
+        ...schema.option_schema, properties: { ...schema.option_schema.properties, verbose: { type: 'boolean', default: false } },
+        if: { required: ['verbose'], properties: { verbose: { const: false } } },
+        then: { properties: { debug: { type: 'boolean', default: false } } },
+      },
+    });
+    api.putIntakeDraft.mockRejectedValueOnce(new TypeError('Lost proposal reply'));
+    const user = await applyProposal();
+    await user.click(button('Workflow settings'));
+    expect(await screen.findByLabelText('batch')).toHaveValue(4);
+    expect(screen.getByLabelText('verbose')).not.toBeChecked();
+    return user;
+  }
+
+  it.each([
+    [draft.options, draft.options],
+    [{}, { audited: false, verbose: false }],
+  ])('keeps the original request paused when displaying defaults for options %j', async (options, initial) => {
+    api.getIntakeDraft.mockResolvedValue({ ...draft, options });
+    const user = await viewSettingsAfterLostReply();
+    expect(api.validateWorkflow.mock.calls[0][1].options).toEqual(initial);
+    expect(screen.getByLabelText('debug')).not.toBeChecked();
+    expect(screen.getByRole('link', { name: 'Check Runs first' })).toBeVisible();
+    expect(screen.queryByText('Retry save')).toBeNull();
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
+    await user.click(button('Review'));
+    expect(button('Prepare run')).toBeDisabled();
+    await user.click(button('Check draft revision'));
+    expect(await screen.findByRole('button', { name: 'Retry preparation' })).toBeEnabled();
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    api.createRun.mockResolvedValueOnce({ run: { ...created.run, state: 'planned' } });
+    await user.click(button('Retry preparation'));
+    await screen.findByText('Run opened');
+    expect(api.createRun).toHaveBeenCalledTimes(2);
+    expect(api.createRun.mock.calls[1]).toEqual(api.createRun.mock.calls[0]);
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves an explicitly entered default only on request and leaves untouched options sparse', async () => {
+    const user = await viewSettingsAfterLostReply();
+    fireEvent.input(screen.getByLabelText('batch'), { target: { value: '04' } });
+    expect(screen.queryByText('Check draft revision')).toBeNull();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    await user.click(button('Retry save'));
+    await screen.findByText('Draft saved · revision 3');
+    const body = api.putIntakeDraft.mock.calls[1][1];
+    expect(body.config).toEqual({ ...draft.config, batch: 4 });
+    expect(body.options).toEqual(draft.options);
+    await user.click(button('Review'));
+    expect(button('Prepare run')).toBeEnabled();
+    expect(screen.queryByText('Retry preparation')).toBeNull();
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [draft.config, draft.config],
+    [{}, { threads: 8, batch: 4 }],
+  ])('keeps the rejection after closing review and viewing defaults for config %j', async (config, initial) => {
+    api.getIntakeDraft.mockResolvedValue({ ...draft, config });
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema, config_schema: {
+        ...schema.config_schema, properties: { ...schema.config_schema.properties, batch: { type: 'integer', default: 4 } },
+        if: { required: ['batch'] }, then: { properties: { debug: { type: 'boolean', default: false } } },
+      },
+    });
+    let reject!: (error: Error) => void;
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const user = await applyProposal();
+    expect(api.validateWorkflow.mock.calls[0][1].config).toEqual(initial);
+    await user.click(button('Close dialog'));
+    expect(button('Retry preparation')).toBeDisabled();
+    await act(async () => reject(new ApiError(422, 'INVALID_REQUEST', 'Rejected')));
+    expect(screen.getByText(/proposal was rejected/i)).toBeVisible();
+    expect(screen.getByText('Draft saved · revision 2')).toBeVisible();
+    expect(button('Retry preparation')).toBeEnabled();
+    await user.click(button('Workflow settings'));
+    expect(await screen.findByLabelText('batch')).toHaveValue(4);
+    expect(screen.getByLabelText('debug')).not.toBeChecked();
+    expect(screen.getByText(/proposal was rejected/i)).toBeVisible();
+    expect(api.getIntakeDraft).toHaveBeenCalledTimes(1);
+    await user.click(button('Review'));
+    expect(button('Retry preparation')).toBeEnabled();
+    expect(screen.queryByText('Retry save')).toBeNull();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a truncated proposal reply without rewriting the draft and expires the retry on a newer revision', async () => {
+    api.putIntakeDraft.mockRejectedValueOnce(new SyntaxError('Partial JSON'));
+    const user = await applyProposal();
+    expect(await screen.findByText(/confirm whether the proposal was applied/i)).toHaveTextContent('Check Runs first');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('Retry save')).toBeNull();
+    expect(screen.queryByText('Retry preparation')).toBeNull();
+    expect(button('Prepare run')).toBeDisabled();
+    expect(button('Prepare run')).toHaveAccessibleDescription(/until the draft revision is verified/);
+    api.getIntakeDraft.mockResolvedValue({ ...draft, revision: 3, config: { threads: 12 } });
+    await user.click(button('Check draft revision'));
+    expect(await screen.findByText('Draft conflict · revision 2')).toBeVisible();
+    expect(button('Prepare run')).toBeDisabled();
+    await user.click(button('Load server draft'));
+    await screen.findByText('Draft saved · revision 3');
+    expect(screen.queryByText('Retry preparation')).toBeNull();
+    expect(button('Prepare run')).toBeEnabled();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledTimes(1);
   });
 });
 

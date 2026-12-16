@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, ScanSearch } from 'lucide-react';
-import { ApiError } from '../../../api/fetcher';
 import { createIntakeScan, listIntakeScanRoots } from '../../../api/generated/intake/intake';
 import type { IntakeScanResponse, PairingProposal } from '../../../api/generated/models';
 import { Button } from '../../../components/ui/button';
 import { DigestCopy } from '../../../components/scientific/DigestCopy';
 import { StatusPill } from '../../../components/scientific/StatusPill';
+import { isWriteRejection } from '../model/useIntakeWorkbench';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -170,7 +170,10 @@ export function PairingReconciliation({
                 <Button variant="primary" disabled={blocking || frozen} onClick={() => {
                   setApplyError(false);
                   void onApply(proposal).catch((error) => {
-                    if (error instanceof ApiError && error.status === 422) clear();
+                    // Revision recovery can keep this panel mounted at the same revision.
+                    // Retire only the submitted proposal and let the workbench show recovery.
+                    if (!isWriteRejection(error)) return clear();
+                    if (error.status === 422) clear();
                     setApplyError(true);
                   });
                 }}>

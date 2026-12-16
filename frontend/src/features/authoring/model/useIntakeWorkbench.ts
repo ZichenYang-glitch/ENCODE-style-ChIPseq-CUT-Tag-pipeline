@@ -16,6 +16,7 @@ import type { IntakePatchV1 } from './intakePatch';
 import { localDraftCopy, reviewAgentPatch } from './draftFeedback';
 
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'invalid' | 'error' | 'unconfirmed' | 'conflict';
+type DraftSaveState = SaveState | 'proposal-unconfirmed';
 
 interface LoggedEdit {
   version: number;
@@ -47,6 +48,15 @@ function requestIssues(error: unknown, fallback: string): Issue[] {
     [{ severity: 'error', code: error.code, message: error.message || fallback }];
 }
 
+function proposalNotice(message: string): Issue {
+  return { severity: 'warning', code: 'PROPOSAL_NOT_APPLIED', message };
+}
+
+// A timeout, gateway failure or unreadable reply can follow a committed write.
+export function isWriteRejection(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status !== 408 && error.status < 500;
+}
+
 export function useIntakeWorkbench(workflowId: string) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -69,9 +79,12 @@ export function useIntakeWorkbench(workflowId: string) {
   });
   const [schema, setSchema] = useState<WorkbenchSchema | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<IntakeDraftWorkbenchV1 | null>(null);
+  // Keep the server identity intact. The editable baseline can include first-pass
+  // defaults for empty settings, and precedes any replay of pending edits.
+  const [saved, setSaved] = useState<{ draft: IntakeDraftWorkbenchV1; base: IntakeState } | null>(null);
+  const draft = saved?.draft ?? null;
   const [state, setState] = useState<IntakeState>({ config: {}, options: {}, rows: [], pairing_confirmation: null });
-  const [saveState, setSaveState] = useState<SaveState>('saved');
+  const [saveState, setSaveState] = useState<DraftSaveState>('saved');
   const [revisionCheck, setRevisionCheck] = useState<'paused' | 'checking' | 'failed' | null>(null);
   const revisionBlocked = useRef(false);
   const revisionRequest = useRef<AbortController | null>(null);
@@ -90,7 +103,7 @@ export function useIntakeWorkbench(workflowId: string) {
   const needsConfirmation = Boolean(draft?.requires_pack_confirmation || referenceChanged);
   const stateRef = useRef(state);
   const draftRef = useRef(draft);
-  const saveStateRef = useRef<SaveState>('saved');
+  const saveStateRef = useRef<DraftSaveState>('saved');
   const editVersion = useRef(0);
   const stateVersion = useRef(0);
   const editLogRef = useRef<LoggedEdit[]>([]);
@@ -127,9 +140,11 @@ export function useIntakeWorkbench(workflowId: string) {
     setRevisionCheck(next);
   }, []);
 
-  const setSaveStateSynced = useCallback((next: SaveState) => {
+  const setSaveStateSynced = useCallback((next: DraftSaveState) => {
     // Further edits stay local until the user retries the conditional PUT.
-    if (saveStateRef.current === 'unconfirmed' && next === 'dirty') return;
+    if (next === 'dirty' && (saveStateRef.current === 'unconfirmed' || saveStateRef.current === 'proposal-unconfirmed')) {
+      next = 'unconfirmed';
+    }
     // A late PUT still advances the server revision, but cannot acknowledge
     // text that never made it into its request. Conflicts always take priority.
     if (next !== 'conflict' && next !== 'unconfirmed' && invalidInputsRef.current.size) next = 'invalid';
@@ -165,7 +180,7 @@ export function useIntakeWorkbench(workflowId: string) {
     stateRef.current = next;
     draftRef.current = serverDraft;
     setState(next);
-    setDraft(serverDraft);
+    setSaved({ draft: serverDraft, base: next });
     setSchema(parsedSchema);
     setSchemaError(null);
     setSaveStateSynced('saved');
@@ -237,8 +252,9 @@ export function useIntakeWorkbench(workflowId: string) {
   }, []);
 
   const checkRevision = useCallback(async () => {
-    if (!active.current || !revisionBlocked.current || revisionRequest.current ||
-        document.visibilityState === 'hidden') return;
+    if (!active.current || revisionRequest.current || document.visibilityState === 'hidden') return;
+    if (!revisionBlocked.current && saveStateRef.current !== 'proposal-unconfirmed') return;
+    revisionBlocked.current = true;
     const controller = new AbortController();
     revisionRequest.current = controller;
     setRevisionCheck('checking');
@@ -251,6 +267,15 @@ export function useIntakeWorkbench(workflowId: string) {
       const fresh = await getIntakeDraft(workflowId, { signal: controller.signal, cache: 'no-store' });
       if (controller.signal.aborted || !active.current) return;
       if (sameRevision(current, fresh)) {
+        // A proposal has no local payload to save. A manual edit during this read
+        // has already invalidated the run request and still needs an explicit save.
+        if (saveStateRef.current === 'proposal-unconfirmed') {
+          setSaveStateSynced('saved');
+          setIssues(previous => [
+            proposalNotice(`The server draft is still at revision ${current.revision} without the proposed changes.`),
+            ...previous,
+          ]);
+        }
         revisionBlocked.current = false;
         return setRevisionCheck(null);
       }
@@ -298,7 +323,9 @@ export function useIntakeWorkbench(workflowId: string) {
     if (saveStateRef.current === 'conflict') {
       throw new ApiError(409, 'REVISION_CONFLICT', 'Draft conflict must be resolved by loading the server draft.');
     }
-    if (revisionBlocked.current) throw new Error('Check the draft revision before saving.');
+    if (revisionBlocked.current || saveStateRef.current === 'proposal-unconfirmed') {
+      throw new Error('Check the draft revision before saving.');
+    }
   }, []);
 
   const submitDraftPut = useCallback(async (
@@ -313,11 +340,15 @@ export function useIntakeWorkbench(workflowId: string) {
     if (needsConfirmation && !confirming) {
       throw new Error('Confirm the current pack before editing this draft.');
     }
-    // A rejected pairing leaves the saved draft intact. Keep its retry request
-    // until a new revision is acknowledged, but stop any check in progress.
+    // Patches and pairings leave the saved draft intact until accepted.
+    // Hold the original create request until we know whether the revision changed.
+    const patch = 'proposal_id' in body;
     const pairing = 'sample_rows' in body && body.commands?.length === 1 && body.commands[0].type === 'apply_pairing';
-    if (pairing) cancelCheck();
-    else clearValidation();
+    const proposal = patch || pairing;
+    if (proposal) {
+      cancelCheck();
+      setIssues(previous => previous.filter(issue => issue.code !== 'PROPOSAL_NOT_APPLIED'));
+    } else clearValidation();
     setSaveStateSynced('saving');
     const requestPromise = putIntakeDraft(workflowId, body);
     inFlightPutRef.current = requestPromise;
@@ -331,20 +362,20 @@ export function useIntakeWorkbench(workflowId: string) {
             ('reference_profile_revision_id' in body && response.reference_profile_revision_id !== body.reference_profile_revision_id)))) {
         throw new ApiError(409, 'REVISION_CONFLICT', 'The server returned a different draft, pack or revision.');
       }
-      if (pairing) clearValidation();
+      if (proposal) clearValidation();
       queryClient.setQueryData(['intake-draft', workflowId], response);
       if (confirming && schema) {
         installDraft(response, schema);
         return response;
       }
       draftRef.current = response;
-      setDraft(response);
       const baseFromServer: IntakeState = {
         config: response.config,
         options: response.options,
         rows: response.sample_rows,
         pairing_confirmation: response.pairing_confirmation,
       };
+      setSaved({ draft: response, base: baseFromServer });
       if (stateVersion.current === requestVersion) {
         editLogRef.current = [];
         stateRef.current = baseFromServer;
@@ -361,12 +392,22 @@ export function useIntakeWorkbench(workflowId: string) {
       }
       return response;
     } catch (error) {
-      if (active.current) {
+      if (!active.current) throw error;
+      const unchanged = proposal && stateVersion.current === requestVersion && !invalidInputsRef.current.size;
+      const interruptedProposal = proposal && !isWriteRejection(error);
+      if (unchanged && error instanceof ApiError && error.status === 422) {
+        setSaveStateSynced('saved');
+        // The user may have closed the review before the rejection arrived.
+        if (patch) setIssues(previous => [
+          proposalNotice('The proposal was rejected. Your saved draft is unchanged.'),
+          ...previous,
+        ]);
+      } else if (unchanged && interruptedProposal) {
+        setSaveStateSynced('proposal-unconfirmed');
+      } else {
+        if (proposal) clearValidation();
         if (error instanceof ApiError && error.status === 409) setSaveStateSynced('conflict');
-        else if (error instanceof ApiError && error.status === 422 && stateVersion.current === requestVersion && pairing) {
-          // Pairing starts from a saved draft. Only the proposal was rejected.
-          setSaveStateSynced('saved');
-        } else if ('sample_rows' in body && !body.commands?.length && !(error instanceof ApiError)) {
+        else if (interruptedProposal || (!(error instanceof ApiError) && 'sample_rows' in body && !body.commands?.length)) {
           // A lost or unreadable response can follow a committed draft save.
           setSaveStateSynced('unconfirmed');
         } else {
@@ -509,8 +550,7 @@ export function useIntakeWorkbench(workflowId: string) {
       await navigate(`/runs/${encodeURIComponent(response.run.run_id)}?view=evidence`);
     } catch (error) {
       if (!current()) return;
-      // The server may have committed before a lost reply or a gateway failure.
-      if (!(error instanceof ApiError) || error.status >= 500 || error.status === 408) {
+      if (!isWriteRejection(error)) {
         setPendingRun({ step: 'retry', request });
       } else {
         // A denied retry tells us nothing about the original write. Only a
@@ -590,13 +630,18 @@ export function useIntakeWorkbench(workflowId: string) {
     URL.revokeObjectURL(url);
   }, [workflowId]);
 
+  const proposalUnconfirmed = saveState === 'proposal-unconfirmed';
   return {
     schema, schemaError, draft, state, ready: initialized && Boolean(schema) && !needsConfirmation,
+    configEdited: saved !== null && state.config !== saved.base.config,
+    optionsEdited: saved !== null && state.options !== saved.base.options,
     needsConfirmation, newReference: referenceChanged ? boundReference : undefined,
     loading: !initialized && !schemaError && !schemaQuery.isError && !draftQuery.isError,
     loadError: !initialized && (schemaQuery.isError || draftQuery.isError) ? 'Schema or server draft could not be loaded.' : schemaError,
-    saveState, revisionCheck, checkRevision, invalidInputs, setInvalidInput, issues, validation, validating, creating, review,
-    update, updateMany, updateConfig, updateOptions, replaceState, saveNow, submitReview, cancelCheck, pendingStep: pendingRun?.step,
+    saveState: proposalUnconfirmed ? 'unconfirmed' as const : saveState, proposalUnconfirmed,
+    revisionCheck, checkRevision, invalidInputs, setInvalidInput, issues, validating, creating, review,
+    validation: proposalUnconfirmed ? null : validation, pendingStep: proposalUnconfirmed ? undefined : pendingRun?.step,
+    update, updateMany, updateConfig, updateOptions, replaceState, saveNow, submitReview, cancelCheck,
     applyAgentPatch, applyPairing,
     confirmPack, loadServerDraft, exportLocalCopy,
   };

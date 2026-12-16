@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
 import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
 import { SampleTable, type SampleCellIssue, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
@@ -10,7 +11,10 @@ import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
 import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch } from '../../features/authoring/model/draftFeedback';
 import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
+import { isJsonObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
+import { rjsfValidator } from '../../contracts/schemaContract';
+import type { JsonObject } from '../../contracts/types';
 import type { ConfigFocusRequest } from '../../contracts/validationFeedback';
 import { Button } from '../../components/ui/button';
 import { DraftInputContext } from '../../components/rjsf';
@@ -22,6 +26,21 @@ import { DraftNavigationGuard } from './DraftNavigationGuard';
 const ImportProposal = lazy(() => import('../../features/agent-dock/ImportProposal'));
 const ConfigEditor = lazy(() => import('../../features/authoring/config/ConfigEditor').then(({ ConfigEditor }) => ({ default: ConfigEditor })));
 
+// RJSF emits onChange on mount when it supplies missing defaults. Seed only
+// the form's display so viewing settings leaves the saved draft and retry intact.
+function formValue(schema: RJSFSchema, saved: JsonObject) {
+  // A default can activate another conditional default. Never mount a
+  // form with unstable defaults (e.g. branches that switch back and forth).
+  let value = saved;
+  for (let pass = 0; pass < 64; pass++) {
+    const next = getDefaultFormState(rjsfValidator, schema, value, schema);
+    if (!isJsonObject(next)) return null;
+    if (deepEquals(next, value)) return value;
+    value = next;
+  }
+  return null;
+}
+
 export function NewRunPage() {
   const { workflowId = '' } = useParams();
   return <WorkflowDraft key={workflowId} workflowId={workflowId} />;
@@ -29,7 +48,8 @@ export function NewRunPage() {
 
 function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const workbench = useIntakeWorkbench(workflowId);
-  const { schema, draft, state, saveState, revisionCheck, review, invalidInputs, setInvalidInput, cancelCheck } = workbench;
+  const { schema, draft, state, configEdited, optionsEdited, saveState, proposalUnconfirmed, revisionCheck, review,
+    invalidInputs, setInvalidInput, cancelCheck } = workbench;
   const [step, setStep] = useState<'Inputs' | 'Review'>('Inputs');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -41,6 +61,15 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const [importOpen, setImportOpen] = useState(false);
   const invalidYaml = invalidInputs.has('yaml');
   const invalidNumbers = [...invalidInputs.keys()].some((id) => id !== 'yaml');
+  const showConfig = settingsOpen || invalidInputs.size > 0;
+  const showOptions = settingsOpen || invalidNumbers;
+  // Pass edits through as entered and keep parameter catalogs sparse.
+  const configValue = useMemo(() =>
+    showConfig && schema && !configEdited && !readParameterCatalog(schema.configSchema)
+      ? formValue(schema.configSchema, state.config) : state.config, [showConfig, schema, state.config, configEdited]);
+  const optionsValue = useMemo(() =>
+    showOptions && schema && !optionsEdited
+      ? formValue(schema.optionSchema, state.options) : state.options, [showOptions, schema, state.options, optionsEdited]);
   const [focusTarget, setFocusTarget] = useState<SampleFocusTarget | null>(null);
   const [settingFocus, setSettingFocus] = useState<ConfigFocusRequest | null>(null);
   const focusNonce = useRef(0);
@@ -60,6 +89,11 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   useLayoutEffect(() => {
     if (step === 'Inputs' || pairingPending) cancelCheck();
   }, [step, pairingPending, cancelCheck]);
+
+  // Dismiss the review so the user sees the recovery action for an interrupted proposal.
+  useLayoutEffect(() => {
+    if (unconfirmed) setProposalOpen(false);
+  }, [unconfirmed]);
 
   useLayoutEffect(() => {
     if (!schema || !draft || !workbench.ready) return;
@@ -152,6 +186,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     : !review?.ok || [...intakeIssues, ...localIssues].some((issue) => issue.severity === 'error')
     ? 'Resolve the input issues above before checking.'
     : !state.rows.length ? 'Add records in Inputs to continue.'
+    : proposalUnconfirmed ? 'Preparation is paused until the draft revision is verified.'
     : pendingChanges ? 'The draft must be saved and up to date to continue.' : null;
 
   const focusIssue = (path: string) => {
@@ -223,7 +258,14 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
         </section>
       )}
       {checkError}
-      {(saveState === 'error' || unconfirmed) && !revisionCheck && (
+      {proposalUnconfirmed ? (
+        <section role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-2">
+          <span>We could not confirm whether the proposal was applied.{' '}
+            <Link className="font-medium underline" to="/runs" target="_blank" rel="noopener noreferrer" title="Open Runs in a new tab">Check Runs first</Link>,
+            then check the draft revision.</span>
+          {!revisionCheck && <Button size="sm" onClick={() => void workbench.checkRevision()}>Check draft revision</Button>}
+        </section>
+      ) : (saveState === 'error' || unconfirmed) && !revisionCheck && (
         <section role="alert" className="notice notice-error flex flex-wrap items-center justify-between gap-2">
           <span>{unconfirmed
             ? 'We could not confirm whether your draft was saved. Export a local copy or retry the save.'
@@ -263,15 +305,18 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       <fieldset disabled={locked} hidden={step !== 'Inputs'} className="m-0 min-w-0 space-y-5 border-0 p-0">
         <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
           <div id="workflow-settings" hidden={!settingsOpen} className="space-y-2 rounded-xl border border-border-hairline">
-            {(settingsOpen || invalidInputs.size > 0) && hasConfig && (
+            {(!configValue || !optionsValue) && (
+              <p role="alert" className="notice notice-error">Could not resolve workflow defaults. Your draft is unchanged.</p>
+            )}
+            {showConfig && hasConfig && configValue && (
               <Suspense fallback={<p role="status" className="p-4 text-sm">Loading parameters…</p>}>
-                <ConfigEditor schema={schema.configSchema} value={state.config} onChange={workbench.updateConfig} locked={locked}
+                <ConfigEditor schema={schema.configSchema} value={configValue} onChange={workbench.updateConfig} locked={locked}
                   focus={settingFocus?.path.startsWith('config') ? settingFocus : null} onFocusHandled={() => setSettingFocus(null)} />
               </Suspense>
             )}
-            {(settingsOpen || invalidNumbers) && hasOptions && (
+            {showOptions && hasOptions && optionsValue && (
               <div ref={optionsRef} tabIndex={-1}>
-                <OptionsEditor schema={schema.optionSchema} value={state.options} onChange={workbench.updateOptions} />
+                <OptionsEditor schema={schema.optionSchema} value={optionsValue} onChange={workbench.updateOptions} />
               </div>
             )}
           </div>

@@ -151,25 +151,102 @@ describe('draft revision checks on recovery', () => {
     expect(api.createRun).not.toHaveBeenCalled();
   });
 
-  it('keeps the same retry after a rejected pairing and drops it when the revision advances', async () => {
+  const importedPatch = {
+    schema_version: 'intake-patch-v1' as const, proposal_id: 'p1', agent_id: 'local',
+    draft_id: baseDraft.draft_id, base_revision: 2, contract_sha256: baseDraft.contract_sha256,
+    commands: [{ type: 'set_cell' as const, row_id: 'row-1', column: 'sample', value: 'S2' }],
+  };
+
+  async function prepareWithoutReceipt() {
     const result = await openDraft();
     api.validateWorkflow.mockResolvedValue({ valid: true, issues: [], snapshot_id: 'snap', snapshot_sha256: 'c'.repeat(64) });
     api.createRun.mockRejectedValue(new TypeError('Connection reset'));
-    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(422, 'INVALID_REQUEST', 'Rejected'))
-      .mockResolvedValueOnce({ ...baseDraft, revision: 3 });
-    const proposal = { draft_id: baseDraft.draft_id, base_revision: 2, contract_sha256: baseDraft.contract_sha256,
-      proposal_id: 'p1', proposal_digest: 'd'.repeat(64) };
     await act(() => result.current.submitReview('prepare'));
-    await act(async () => { await expect(result.current.applyPairing(proposal)).rejects.toBeInstanceOf(ApiError); });
     expect(result.current.pendingStep).toBe('retry');
+    return result;
+  }
+
+  it.each(['pairing', 'import'])('keeps the same retry after a rejected %s and drops it when the revision advances', async kind => {
+    const result = await prepareWithoutReceipt();
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(422, 'INVALID_REQUEST', 'Rejected'))
+      .mockResolvedValueOnce({ ...baseDraft, revision: 3, sample_rows: [{ row_id: 'row-1', cells: { sample: 'S2' } }] });
+    const apply = (proposal_id: string) => kind === 'import'
+      ? result.current.applyAgentPatch({ ...importedPatch, proposal_id })
+      : result.current.applyPairing({
+        draft_id: baseDraft.draft_id, base_revision: 2, contract_sha256: baseDraft.contract_sha256,
+        proposal_id, proposal_digest: 'd'.repeat(64),
+      });
+    await act(async () => { await expect(apply('p1')).rejects.toBeInstanceOf(ApiError); });
+    expect(result.current.saveState).toBe('saved');
+    expect(result.current.draft).toEqual(baseDraft);
+    expect(result.current.state.rows).toEqual(baseDraft.sample_rows);
+    expect(result.current.pendingStep).toBe('retry');
+    expect(api.createRun).toHaveBeenCalledTimes(1);
     await act(() => result.current.submitReview('prepare'));
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
     expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
     expect(api.createRun).toHaveBeenCalledTimes(2);
     expect(api.createRun.mock.calls[1]).toEqual(api.createRun.mock.calls[0]);
-    await act(() => result.current.applyPairing({ ...proposal, proposal_id: 'p2' }));
+    await act(() => apply('p2'));
     expect(result.current.draft?.revision).toBe(3);
+    expect(result.current.state.rows[0].cells.sample).toBe('S2');
     expect(result.current.pendingStep).toBeUndefined();
     expect(result.current.validation).toBeNull();
+  });
+
+  it('restores the original request only after verifying an unchanged draft with a lost proposal receipt', async () => {
+    const result = await prepareWithoutReceipt();
+    api.putIntakeDraft.mockRejectedValueOnce(new TypeError('Lost proposal receipt'));
+    await act(async () => { await expect(result.current.applyAgentPatch(importedPatch)).rejects.toThrow('Lost proposal receipt'); });
+    expect(result.current.saveState).toBe('unconfirmed');
+    expect(result.current.pendingStep).toBeUndefined();
+    expect(result.current.validation).toBeNull();
+    await expect(result.current.saveNow()).rejects.toThrow(/revision/);
+    await act(() => result.current.submitReview('prepare'));
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    api.getIntakeDraft.mockRejectedValueOnce(new TypeError('Disconnected'));
+    await act(() => result.current.checkRevision());
+    expect(result.current.revisionCheck).toBe('failed');
+    await act(() => result.current.submitReview('prepare'));
+    await act(() => result.current.checkRevision());
+    expect(api.getIntakeDraft.mock.calls[2][1].cache).toBe('no-store');
+    expect(result.current.saveState).toBe('saved');
+    expect(result.current.issues[0].message).toContain('still at revision 2');
+    expect(result.current.pendingStep).toBe('retry');
+    expect(api.createRun).toHaveBeenCalledTimes(1);
+    await act(() => result.current.submitReview('prepare'));
+    expect(api.createRun).toHaveBeenCalledTimes(2);
+    expect(api.createRun.mock.calls[1]).toEqual(api.createRun.mock.calls[0]);
+    expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps edits made during proposal recovery local until an explicit save', async () => {
+    const result = await prepareWithoutReceipt();
+    api.putIntakeDraft.mockRejectedValueOnce(new ApiError(504, 'TIMEOUT', 'Gateway timeout'))
+      .mockImplementationOnce(async (_, body) => ({ ...baseDraft, ...body, revision: 3 }));
+    await act(async () => { await expect(result.current.applyAgentPatch(importedPatch)).rejects.toBeInstanceOf(ApiError); });
+    let release!: (value: typeof baseDraft) => void;
+    api.getIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await act(async () => { void result.current.checkRevision(); });
+    expect(result.current.revisionCheck).toBe('checking');
+    vi.useFakeTimers();
+    act(() => result.current.updateConfig({ threads: 37 }));
+    await act(async () => release(baseDraft));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(result.current.saveState).toBe('unconfirmed');
+    expect(result.current.pendingStep).toBeUndefined();
+    expect(result.current.state.config).toEqual({ threads: 37 });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    await act(async () => { await result.current.saveNow(); });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
+    const body = api.putIntakeDraft.mock.calls[1][1];
+    expect(body).toMatchObject({ base_revision: 2, config: { threads: 37 }, sample_rows: baseDraft.sample_rows });
+    expect(body).not.toHaveProperty('commands');
+    expect(body).not.toHaveProperty('proposal_id');
+    expect(api.createRun).toHaveBeenCalledTimes(1);
   });
 
   describe('reachable draft with an offline browser hint', () => {
