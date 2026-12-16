@@ -13,7 +13,7 @@
 
 先核对预览中的版本、入口、环境、输入根、参考修订和每个进程的镜像。具名配置只适用于有受控 Git 源和 `nextflow.config` 的包。不需要具名配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。只读预览不会改动文件。确认后在原命令末尾加 `--write`，新目录将包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。
 
-- 只复用模板默认项的环境、兼容计划和同名进程的固定镜像候选。仅复用 `ScanRoots.intake` 和明确选中的参考，不复制原站点账号、其他流程或历史结果。可用 `--input-dir`、`--reference-dir`、`--runtime docker` 明确指定本次设置。
+- 只复用模板默认项的环境、兼容计划和同名进程的固定镜像候选。仅复用 `ScanRoots.intake` 和明确选中的参考，不复制原站点账号、其他流程或历史结果。可用 `--input-dir`、`--reference-dir`、`--runtime docker` 明确指定本次设置。旧输入或参考目录已不存在时，用对应选项指定新位置，草稿目录须另选。请避开 `demo-state/`。
 - 缺一个镜像时加 `--image 'COUNT=registry.example/count@sha256:…'`，用管理员核准的完整 Docker 引用替换示例。同名进程的镜像只作候选，核对摘要后再写出。可重复指定不同进程。缺环境字段时，`--profile ../changes.json` 只需提供对应的运行配置字段，例如 `{"Endpoint":"test-node"}`。
 - `missing` 中仍有缺项时按 `next` 补齐后重试。**写出成功仅表示生成草稿，始终为 `ready=false`。** 按 `next` 单独运行 `doctor` 检查卷和隔离。镜像实物、服务与实际运行条件留给启动和预检。请保留原站点及已有草稿，写入中断后另选新目录。
 

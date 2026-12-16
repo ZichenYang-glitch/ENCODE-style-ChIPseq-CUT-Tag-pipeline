@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -164,8 +165,27 @@ func (r *siteDraft) finish(source, d deployment, args []string, write bool) erro
 		return err
 	}
 	demo := filepath.Join(filepath.Dir(exe), "demo-state")
+	if strings.HasPrefix(r.InputDir+"/", demo+"/") {
+		r.need("ScanRoots.intake", "数据管理员请用 --input-dir 选择 demo-state 外的测试输入目录。")
+	}
+	if strings.HasPrefix(r.ReferenceDir+"/", demo+"/") {
+		r.need("Volumes.reference_root", "参考管理员请用 --reference-dir 选择 demo-state 外的参考目录。")
+	}
+	if len(r.Missing) != 0 {
+		return os.ErrInvalid
+	}
 	if source.PackDir == "" {
 		source.PackDir = d.PackDir
+	}
+	// A replaced resource may no longer exist. Keep protecting all existing
+	// roots and never create the draft at a missing registration's location.
+	if replacedRoot(source.ScanRoots["intake"], r.InputDir, target) {
+		source.ScanRoots = maps.Clone(source.ScanRoots)
+		delete(source.ScanRoots, "intake")
+	}
+	if replacedRoot(source.Volumes[safefs.Reference], r.ReferenceDir, target) {
+		source.Volumes = maps.Clone(source.Volumes)
+		delete(source.Volumes, safefs.Reference)
 	}
 	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) || strings.ContainsAny(target, ",:\r\n") ||
 		strings.HasPrefix(target+"/", demo+"/") || !source.permitsOutput(parent, "") || !d.permitsOutput(parent, "") {
@@ -182,7 +202,7 @@ func (r *siteDraft) finish(source, d deployment, args []string, write bool) erro
 			return err
 		}
 		r.Written = true
-		r.Hint = "草稿已保存，流程尚未就绪。管理员请先检查卷和进程隔离。未连接 Docker、建号或启动，镜像实物和运行条件仍待启动与预检核验。"
+		r.Hint = "草稿已保存，流程尚未就绪。管理员请运行下一条 doctor 命令，只检查卷和进程隔离，不连接 Docker。尚未建号或启动，镜像实物和运行条件仍待启动与预检核验。"
 		doctor := []string{exe, "doctor", "--json"}
 		for _, role := range []safefs.Role{safefs.Database, safefs.Work, safefs.Bundle, safefs.Reference} {
 			doctor = append(doctor, "--"+strings.ReplaceAll(string(role), "_", "-"), d.Volumes[role])
@@ -199,6 +219,21 @@ func (r *siteDraft) finish(source, d deployment, args []string, write bool) erro
 		r.Hint += " 本机未找到服务可用的 Docker 程序，请管理员在启动前补齐。"
 	}
 	return nil
+}
+
+func replacedRoot(old, selected, target string) bool {
+	if selected == "" || old == selected {
+		return false
+	}
+	if old == "" {
+		return true
+	}
+	dir, err := filepath.Abs(old)
+	if err != nil || strings.HasPrefix(dir+"/", target+"/") {
+		return false
+	}
+	_, err = os.Lstat(dir)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func initCommand(args []string) string {
@@ -259,7 +294,7 @@ func (r *siteDraft) environment(source, d deployment, src *safefs.Root, wf *pack
 	if source.PackLockSHA256 != r.Lock {
 		s.IncludeNextflowConfig, s.NextflowProfile = false, ""
 	}
-	if s.Engine != wf.Driver() {
+	if s.Engine != "" && s.Engine != wf.Driver() {
 		r.need("Engine", "管理员请选用已确认的 Nextflow 环境。")
 		return
 	}
@@ -273,13 +308,17 @@ func (r *siteDraft) environment(source, d deployment, src *safefs.Root, wf *pack
 	hasConfig := doc[fieldKey(doc, "Config")] != nil
 	if profile != "" {
 		patch := catalogDocument(profile, s)
-		if patch == nil || s.Engine != wf.Driver() {
+		if patch == nil {
 			r.need("SiteProfile", "管理员请检查 --profile 补充文件的字段和类型。")
 			return
 		}
 		if cfg, ok := patch[fieldKey(patch, "Config")]; ok {
 			hasConfig = cfg != nil
 		}
+	}
+	if s.Engine != wf.Driver() {
+		r.need("Engine", "管理员请用 --profile 补充已核准的 Nextflow 环境字段 Engine。")
+		return
 	}
 	if runtime != "" {
 		s.Runtime = runtime
@@ -391,6 +430,14 @@ func (r *siteDraft) resources(source deployment, d *deployment, wf *pack.AST, in
 	var selected *pack.Reference
 	var err error
 	r.Candidates, selected, err = wf.ReferenceCandidates(source.Reference, source.References, revision)
+	if selected == nil && revision != "" {
+		field := "ReferenceRevisions"
+		if manifest != "" {
+			field = "Reference"
+		}
+		r.need(field, fmt.Sprintf("未找到符合契约 %s 和所列槽位的修订 %q。参考管理员请核对修订号，或改用 --reference-file 指定该修订的核准清单。", r.Contract, revision))
+		return
+	}
 	if err != nil || len(r.Candidates) == 0 {
 		r.need("Reference", "参考管理员请用 --reference-file 提供符合 "+r.Contract+" 和所列槽位的参考声明。")
 		return

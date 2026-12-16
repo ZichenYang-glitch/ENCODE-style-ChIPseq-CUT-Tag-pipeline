@@ -139,9 +139,57 @@ func TestInitPackReuse(t *testing.T) {
 	if params["input"] != got.PlanFiles.SampleSheet || params["outdir"] != "results" || params["fasta"] != "v2.fa" || !bytes.Contains(files[got.PlanFiles.SampleSheet], []byte("S_R1.fq")) {
 		t.Fatalf("draft produced a different plan: %s", files)
 	}
+	row["reference_id"] = "v1"
+	if _, err := wf.AdmitFixture(root, got.Reference, nil, inputs, got.EngineParams); err == nil {
+		t.Fatal("an old sample row was silently rebound")
+	}
 	initCLI(t, []string{"DIR"}, append(args, "--write")...)
 	if readFixture(t, base, "site.json") != before || readFixture(t, base, "current.json") != env || readFixture(t, d.Volumes[safefs.Bundle], "history") != "unchanged" {
 		t.Fatal("changed original site")
+	}
+}
+
+func TestInitPackIncompatibleRevision(t *testing.T) {
+	d, _, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	t.Chdir(base)
+	d.References[1].Contract = "other"
+	writeFixture(t, base, "site.json", d)
+	writeFixture(t, base, "v2.json", d.References[1])
+	args := []string{"new", "--pack", dir, "--config", "site.json", "--approval", "approved.lock.json", "--write"}
+	for _, result := range []siteDraft{
+		initCLI(t, []string{"ReferenceRevisions"}, append(args, "--reference", "v2")...),
+		initCLI(t, []string{"Reference"}, append(args, "--reference-file", "v2.json")...),
+	} {
+		if len(result.Revisions) != 0 || strings.Contains(result.Next, "--reference v1") ||
+			!strings.Contains(result.Next, "v2") || !strings.Contains(result.Next, "ref-v1") || !strings.Contains(result.Next, "--reference-file") {
+			t.Errorf("misleading advice for v2: %s", result.Next)
+		}
+	}
+	if _, err := os.Stat("new"); !os.IsNotExist(err) {
+		t.Fatal("incompatible selection created a draft")
+	}
+}
+
+func TestInitPackReplaceMissingRoots(t *testing.T) {
+	d, _, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	t.Chdir(base)
+	input, refs := d.ScanRoots["intake"], d.Volumes[safefs.Reference]
+	d.ScanRoots["intake"], d.Volumes[safefs.Reference] = filepath.Join(base, "old-input"), filepath.Join(base, "old-refs")
+	writeFixture(t, base, "site.json", d)
+	args := []string{"new", "--pack", dir, "--config", "site.json", "--approval", "approved.lock.json", "--reference", "v2", "--write"}
+	args = append(args, "--input-dir", input)
+	initCLI(t, []string{"Volumes.reference_root"}, args...)
+	args = append(args, "--reference-dir", refs)
+	for _, target := range []string{"old-input", "old-refs", filepath.Join(input, "new"), filepath.Join(refs, "new")} {
+		initCLI(t, []string{"DIR"}, append([]string{target}, args[1:]...)...)
+	}
+	written := initCLI(t, nil, args...)
+	var got deployment
+	requireOK(t, loadConfig(written.Site, &got))
+	if got.ScanRoots["intake"] != input || got.Volumes[safefs.Reference] != refs {
+		t.Fatal("discarded explicitly chosen roots")
 	}
 }
 
@@ -226,6 +274,14 @@ func TestInitPackOverrides(t *testing.T) {
 	initCLI(t, []string{"IncludeNextflowConfig"}, append(args, "--nextflow-profile", "test")...)
 	initCLI(t, []string{"TaskImages.COUNT"}, append(args, "--image", "COUNT=Invalid@sha256:"+profile.TaskImages["COUNT"].SHA256)...)
 	initCLI(t, []string{"Runtime"}, append(args, "--runtime", "apptainer")...)
+	profile.Engine = ""
+	writeFixture(t, base, "current.json", profile)
+	initCLI(t, []string{"Engine"}, args...)
+	writeFixture(t, base, "changes.json", record{"Engine": "nextflow"})
+	if initCLI(t, nil, append(args, "--profile", "changes.json")...).Filled.Engine != "nextflow" {
+		t.Fatal("missing engine setting was not filled")
+	}
+	profile.Engine = "nextflow"
 	profile.Endpoint = ""
 	writeFixture(t, base, "current.json", profile)
 	initCLI(t, []string{"Endpoint"}, args...)
