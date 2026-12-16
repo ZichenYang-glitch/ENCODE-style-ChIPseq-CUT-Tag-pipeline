@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, Play, RotateCcw, Square, X } from 'lucide-react';
 import { cancelRun, getRun, getRunTaskEvidence, startRun } from '../../api/generated/runs/runs';
-import type { RunRecord, TaskEvidenceItem, TaskExecution } from '../../api/generated/models';
+import type { RunRecord, TaskEvidenceItem, TaskEvidenceResponse, TaskExecution } from '../../api/generated/models';
 import { ApiError } from '../../api/fetcher';
 import { runStateToStatus, StatusGlyph, StatusPill, statusTone, type ScientificStatus } from '../../components/scientific/StatusPill';
 import { DigestCopy } from '../../components/scientific/DigestCopy';
@@ -66,6 +66,13 @@ function cancellationError(error: unknown): string {
   return `409 ${error.code} · ${fallback}`;
 }
 
+function taskEvidenceState(page: TaskEvidenceResponse | undefined, hasNextPage: boolean) {
+  if (!page) return 'pending';
+  if (page.issues?.some(issue => issue.code === 'TRACE_UNAVAILABLE')) return 'unavailable';
+  if (hasNextPage) return 'partial';
+  return page.complete ? 'complete' : 'unavailable';
+}
+
 function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return '—';
   if (seconds < 60) return `${seconds}s`;
@@ -101,9 +108,8 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const [execution, setExecution] = useState<TaskExecution | 'ALL'>('ALL');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [filteredOnly, setFilteredOnly] = useState(false);
-  const [selected, setSelected] = useState<TaskEvidenceItem | null>(null);
+  const [selection, setSelection] = useState<TaskEvidenceItem | null>(null);
   const [logOpen, setLogOpen] = useState(false);
-  const canOpenLog = Boolean(attemptId) && selected?.attempt_id === attemptId;
   const [resumeTarget, setResumeTarget] = useState<ResumeTarget | null>(null);
   const [cancelTarget, setCancelTarget] = useState<RunRecord | null>(null);
   const startedInConfirmation = useRef(false);
@@ -138,9 +144,17 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         execution: execution === 'ALL' ? undefined : execution,
         cursor: pageParam,
       }),
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    getNextPageParam: (lastPage) => lastPage.next_cursor || undefined,
     enabled: evidenceEnabled,
   });
+
+  // A later trace failure invalidates the earlier pages for this attempt.
+  const availability = taskEvidenceState(evidence.data?.pages.at(-1), evidence.hasNextPage);
+  const unavailable = availability === 'unavailable';
+  const moreAvailable = availability === 'partial';
+  const pages = unavailable ? undefined : evidence.data?.pages;
+  const selected = !unavailable && selection?.attempt_id === attemptId ? selection : null;
+  const canOpenLog = Boolean(attemptId && selected);
 
   const serverResolvedAttempt = evidence.data?.pages[0]?.attempt_id || '';
   useEffect(() => {
@@ -151,8 +165,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   }, [attemptId, run.active_attempt_id, planes.lastAttemptId, run.parent_attempt_id, serverResolvedAttempt]);
 
   useEffect(() => {
-    setSelected(null);
+    setSelection(null);
     setLogOpen(false);
+  }, [attemptId, unavailable]);
+
+  useEffect(() => {
     setExecution('ALL');
     setUnassignedOnly(false);
     setFilteredOnly(false);
@@ -160,14 +177,14 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
 
   useEffect(() => {
     setGrant({ kind: 'evidence', run_id: run.run_id, attempt_id: attemptId || undefined,
-      task_key: selected?.attempt_id === attemptId ? selected.task_key : undefined });
+      task_key: selected?.task_key });
   }, [run.run_id, attemptId, selected, setGrant]);
   useEffect(() => {
     void queryClient.invalidateQueries({ queryKey: ['runs'] });
   }, [queryClient, run.run_id, run.state]);
   useEffect(() => () => setGrant(null), [setGrant]);
 
-  const allItems = useMemo(() => evidence.data?.pages.flatMap((page) => page.items) ?? [], [evidence.data]);
+  const allItems = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
   const items = useMemo(
     () =>
       allItems.filter(
@@ -352,7 +369,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold tracking-tight">Tasks</h2>
-            <p className="mt-1 text-xs text-ink-muted">Select a task to inspect its status and logs.</p>
+            {!unavailable && <p className="mt-1 text-xs text-ink-muted">Select a task to inspect its status and logs.</p>}
           </div>
           <label className="flex min-w-0 max-w-full items-center gap-2 text-xs font-medium text-ink-muted">
             <span>Attempt</span>
@@ -400,11 +417,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
           </div>
         )}
 
-        {evidence.isError && (
+        {(evidence.isError || unavailable) && (
           <p role="alert" className="notice notice-error m-3">Task evidence unavailable for this attempt.</p>
         )}
 
-        {evidence.data && (
+        {pages && (
           <div className={`panel grid min-w-0 overflow-hidden ${selected ? 'xl:grid-cols-[minmax(0,1fr)_22rem]' : ''}`}>
             <div className="flex min-w-0 flex-col">
               <div className="max-h-[34rem] overflow-auto">
@@ -441,7 +458,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                                 <button key={task.task_key}
                                   type="button"
                                   className={`flex min-w-28 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left font-mono text-[11px] font-medium transition-colors ${cellToneClass(task.execution, selected?.task_key === task.task_key)}`}
-                                  onClick={() => { setSelected(task); setLogOpen(false); }}
+                                  onClick={() => { setSelection(task); setLogOpen(false); }}
                                   aria-label={`${group.label} ${process} ${task.execution}${task.filtered_upstream ? ', explicit filtered upstream' : ''}`}
                                 >
                                   <span className="inline-flex items-center gap-1.5">
@@ -468,17 +485,21 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                   </tbody>
                 </table>
                 {items.length === 0 && (
-                  <div className="empty-state m-4">
-                    <p className="m-0 font-medium text-ink">No evidence matches these filters.</p>
-                    <p className="m-0 text-xs">Missing rows are never inferred as filtered.</p>
+                  <div role="status" className="empty-state m-4">
+                    <p className="m-0 font-medium text-ink">
+                      {moreAvailable ? 'No matches in the tasks loaded so far.' : 'No evidence matches these filters.'}
+                    </p>
+                    <p className="m-0 text-xs">
+                      {moreAvailable ? 'Load more evidence to check the next page.' : 'Missing rows are never inferred as filtered.'}
+                    </p>
                   </div>
                 )}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline bg-surface-inset/35 px-3 py-2 text-xs text-ink-muted">
                 <span className="metric">
-                  {items.length} of {allItems.length} loaded tasks{evidence.hasNextPage ? ' · more available' : ''}
+                  {items.length} of {allItems.length} loaded tasks{moreAvailable ? ' · more available' : ''}
                 </span>
-                {evidence.hasNextPage && (
+                {moreAvailable && (
                   <Button size="sm" disabled={evidence.isFetchingNextPage} onClick={() => void evidence.fetchNextPage()}>
                     {evidence.isFetchingNextPage ? 'Loading more…' : 'Load more evidence'}
                   </Button>
@@ -490,7 +511,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
               <aside className="min-w-0 border-t border-border-hairline bg-surface-inset/30 p-4 xl:border-l xl:border-t-0" aria-label="Task Inspector">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <h3 className="font-semibold">{selected.process}</h3>
-                  <Button variant="ghost" size="icon" aria-label="Close task inspector" onClick={() => { setSelected(null); setLogOpen(false); }}>
+                  <Button variant="ghost" size="icon" aria-label="Close task inspector" onClick={() => { setSelection(null); setLogOpen(false); }}>
                     <X size={15} aria-hidden />
                   </Button>
                 </div>
