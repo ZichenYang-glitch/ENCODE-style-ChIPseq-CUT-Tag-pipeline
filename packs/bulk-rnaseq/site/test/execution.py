@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+SUFFIX = "execution.2"
 PREP = "NFCORE_RNASEQ:PREPARE_GENOME:"
 RNA = "NFCORE_RNASEQ:RNASEQ:"
 FILTER = RNA + "FASTQ_QC_TRIM_FILTER_SETSTRANDEDNESS:"
@@ -42,38 +43,29 @@ def inputs():
 
 def declare(text, inventory):
     modules = {row["process"]: row for row in inventory} | EXTRA
-    entries, processes, pending, roles = [], {}, {}, []
+    entries, coordinates, roles = [], {}, []
 
-    def task(name, module=None, *, tag="{sample}", outputs=None, optional=False, unknown=None):
-        if name in processes:
-            raise ValueError("duplicate test call")
+    # Keep the existing site image bindings. Only file rules define producers.
+    def task(name, module=None, *, outputs=None, optional=False):
+        if name in coordinates:
+            raise ValueError("duplicate test image key")
         source = modules[module or name.split(":")[-1]]
         entries.append(dict(source, process=name))
-        if unknown:
-            processes[name] = "image_only"
-            pending[name] = unknown
-        elif outputs:
-            processes[name] = "output"
-            for role, suffix in outputs.items():
-                roles.append(dict(role=role, process=name, glob="{sample}" + suffix,
-                                  scope="sample", cardinality="optional" if optional else "one",
-                                  format_profile="source_bytes"))
-        else:
-            processes[name] = {"auxiliary_tag": tag} if tag else "auxiliary"
+        coordinates[name] = source["image_coordinate"]
+        for role, suffix in (outputs or {}).items():
+            roles.append(dict(role=role, process=name, glob="{sample}" + suffix,
+                              scope="sample", cardinality="optional" if optional else "one",
+                              format_profile="source_bytes"))
 
     # PREPARE_GENOME takes the GTF branch. It gets an explicit Salmon index,
     # no STAR index, and no contaminant screening or rRNA removal request.
     for slot in ("FASTA", "GTF", "ADDITIONAL_FASTA", "TRANSCRIPT_FASTA"):
-        task(PREP + "GUNZIP_" + slot, "GUNZIP", unknown="archive")
-    task(PREP + "UNTAR_SALMON_INDEX", "UNTAR", unknown="archive")
-    task(PREP + "CUSTOM_GTFFILTER", unknown="gtf.baseName.filtered")
-    task(PREP + "CUSTOM_CATADDITIONALFASTA", tag="genome_transcriptome")
-    task(PREP + "EAUTILS_GTF2BED", unknown="gtf.baseName")
-    for name in ("PREPROCESS_TRANSCRIPTS_FASTA_GENCODE", "SAMTOOLS_FAIDX", "STAR_GENOMEGENERATE"):
-        task(PREP + name, unknown="fasta")
-    task(PREP + "BBMAP_BBSPLIT", unknown="empty_meta")
+        task(PREP + "GUNZIP_" + slot, "GUNZIP")
+    task(PREP + "UNTAR_SALMON_INDEX", "UNTAR")
+    for name in ("CUSTOM_GTFFILTER", "CUSTOM_CATADDITIONALFASTA", "EAUTILS_GTF2BED",
+                 "PREPROCESS_TRANSCRIPTS_FASTA_GENCODE", "SAMTOOLS_FAIDX", "STAR_GENOMEGENERATE", "BBMAP_BBSPLIT"):
+        task(PREP + name)
 
-    # Only tasks actually observed are recorded for auxiliary calls.
     task(FILTER + "CAT_FASTQ")
     for step in ("FQ_LINT", "FQ_LINT_AFTER_TRIMMING", "FQ_LINT_AFTER_BBSPLIT"):
         task(FILTER + step, "FQ_LINT")
@@ -81,7 +73,6 @@ def declare(text, inventory):
     task(trim + "TRIMGALORE")
     task(FILTER + "BBMAP_BBSPLIT")
     # SE and PE have distinct names. Collect only exact observed members.
-    # v1.8 cannot require the layout-specific set or infer a QC measurement.
     for stage, call in (("raw", trim + "FASTQC"), ("filtered", FILTER + "FASTQC_FILTERED")):
         files = {f"fastqc_{stage}{mate}_{ext}": f"_{stage}{mate}_fastqc.{ext}"
                  for mate in ("", "_1", "_2") for ext in ("html", "zip")}
@@ -103,17 +94,16 @@ def declare(text, inventory):
         files = {"markdup_" + kind: ".markdup.sorted.bam." + kind} if kind != "stats" else None
         task(MARK + call, outputs=files)
 
-    # A directory publication cannot witness its children in this runner.
-    # Do not accept a BAM quantification with its two files silently discarded.
-    task(BAM + "SALMON_QUANT", unknown="directory_output={sample}/quant.sf,{sample}/quant.genes.sf")
+    # No directory members or matrices are declared for delivery.
+    task(BAM + "SALMON_QUANT")
     task(PSEUDO + "SALMON_QUANT")
     for parent in (BAM, PSEUDO):
-        task(parent + MERGE + "CUSTOM_TX2GENE", unknown="empty_meta")
-        task(parent + MERGE + "TXIMETA_TXIMPORT", unknown="run_output_tag=all_samples")
+        task(parent + MERGE + "CUSTOM_TX2GENE")
+        task(parent + MERGE + "TXIMETA_TXIMPORT")
         for name in ("SE_GENE_UNIFIED", "SE_TRANSCRIPT_UNIFIED"):
-            task(parent + MERGE + name, "SUMMARIZEDEXPERIMENT_SUMMARIZEDEXPERIMENT", tag="all_samples")
+            task(parent + MERGE + name, "SUMMARIZEDEXPERIMENT_SUMMARIZEDEXPERIMENT")
     for suffix in ("BAM_SALMON", "PSEUDO"):
-        task(RNA + "DESEQ2_QC_" + suffix, "DESEQ2_QC", tag=None)
+        task(RNA + "DESEQ2_QC_" + suffix, "DESEQ2_QC")
 
     task(RNA + "STRINGTIE_STRINGTIE")
     task(QC + "SAMTOOLS_SORT_QUALIMAP", "SAMTOOLS_SORT")
@@ -129,17 +119,14 @@ def declare(text, inventory):
         parent = RNA + "BEDGRAPH_BEDCLIP_BEDGRAPHTOBIGWIG_" + direction + ":"
         task(parent + "UCSC_BEDCLIP")
         task(parent + "UCSC_BEDGRAPHTOBIGWIG", outputs={"combined_bigwig": ".bigWig"} if direction == "COMBINED" else None)
-    task(RNA + "MULTIQC_RNASEQ:MULTIQC", tag="multiqc_report")
+    task(RNA + "MULTIQC_RNASEQ:MULTIQC")
 
     raw = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(raw).hexdigest()
-    lines = ["engine:", "  processes:"]
-    for name, mode in processes.items():
-        lines.append(f"    {json.dumps(name)}: {json.dumps(mode)}")
-    text = f"# test inventory sha256 {digest}\n" + text.replace("\nengine:\n", "\n" + "\n".join(lines) + "\n")
+    images = "".join(f"    - {json.dumps(key)}\n" for key in sorted(coordinates))
+    text = f"# test inventory sha256 {digest}\n" + text.replace("\nengine:\n", "\nengine:\n  internal_images:\n" + images)
     text += "outputs:\n  required_anchors: []\n  artifacts:\n"
     text += "".join("    - " + json.dumps(rule) + "\n" for rule in roles)
     text += "qc:\n  dictionary: dictionary.json\n  sources: []\n"
     return text, entries, dict(inventory_sha256=digest, IncludeNextflowConfig=True, NextflowProfile="test",
-                               task_coordinates={e["process"]: e["image_coordinate"] for e in entries},
-                               image_only=pending, qc_status="unknown")
+                               task_coordinates=coordinates, qc_status="unknown")

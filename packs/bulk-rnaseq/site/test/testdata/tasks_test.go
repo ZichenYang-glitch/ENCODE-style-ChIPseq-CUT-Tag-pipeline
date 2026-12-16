@@ -114,7 +114,7 @@ func compileBulkFixture(t *testing.T, name string, preview map[string]any) (Trac
 	traceOK(t, err)
 	version := "1.0.0-alpha.4.test.1.replay"
 	if name == "execution" || name == "second" {
-		version = "1.0.0-alpha.4.test.1.execution.1"
+		version = "1.0.0-alpha.4.test.1.execution.2"
 		if a.GitSource().Commit != "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4" || a.Tables() {
 			t.Fatal("missing upstream or unexpected scientific validation")
 		}
@@ -162,7 +162,8 @@ func compileBulkFixture(t *testing.T, name string, preview map[string]any) (Trac
 	if len(p.Owners) != 2 || len(p.Rows) != 3 || p.ProcessesSHA == "" {
 		t.Fatal("wrong frozen input plan")
 	}
-	plan := TracePlan{Source: a.GitSource(), Processes: p.Processes, AuxiliaryTags: p.AuxiliaryTags, AuxiliaryOwners: p.AuxiliaryOwners}
+	plan := TracePlan{Source: a.GitSource(), Processes: p.Processes, InternalImages: p.InternalImages,
+		AuxiliaryTags: p.AuxiliaryTags, AuxiliaryOwners: p.AuxiliaryOwners}
 	for _, r := range p.Tasks {
 		plan.Rules = append(plan.Rules, TraceRule{Process: r.Process, Tag: r.Tag, Role: r.Role, Pattern: r.Pattern, Kind: r.Scope.Kind, Owner: r.Scope.ID, Cardinality: r.Cardinality})
 	}
@@ -300,6 +301,10 @@ func TestBulkExecution(t *testing.T) {
 	traceOK(t, err)
 	var site Site
 	traceOK(t, json.Unmarshal(raw, &site))
+	d.Site.TaskImages = site.TaskImages
+	if len(plan.InternalImages) != len(site.TaskImages) || len(plan.AuxiliaryTags)+len(plan.AuxiliaryOwners) != 0 {
+		t.Fatal("wrong image inventory or unexpected auxiliary attribution")
+	}
 	var trace bytes.Buffer
 	fmt.Fprintln(&trace, strings.ReplaceAll(traceFields, ",", "\t"))
 	link := func(process, tag string) string {
@@ -308,7 +313,7 @@ func TestBulkExecution(t *testing.T) {
 	id := 0
 	emit := func(process, tag string, suffixes ...string) {
 		id++
-		hash := pack.Digest([]byte(process + "/" + tag))[:32]
+		hash := pack.Digest(fmt.Appendf(nil, "%d/%s/%s", id, process, tag))[:32]
 		dir := "runs/run/cache/work/" + hash[:2] + "/" + hash[2:]
 		fmt.Fprintf(&trace, "%d\t%s/%s\t100\t%s\t%s\tmarker\tCOMPLETED\t0\t100\t110\t121\t21\t8\t12.5\t1000\t1000\t0\t0\t0\t0\t%s\t1\t%s\n",
 			id, hash[:2], hash[2:8], process, tag, site.TaskImages[process].Image, filepath.Join(work, dir))
@@ -347,8 +352,16 @@ func TestBulkExecution(t *testing.T) {
 	emit(strand+"SALMON_QUANT", "s000001")
 	emit(rna+"MULTIQC_RNASEQ:MULTIQC", "multiqc_report")
 	emit(rna+"DESEQ2_QC_PSEUDO", "-")
+	// These internal observations used to be image_only. Neither a repeated
+	// sample-shaped tag nor an empty tag grants sample or file ownership.
+	emit(prep+"BBMAP_BBSPLIT", "")
+	emit(bamQuant, "s000001")
+	emit(bamQuant, "s000001")
 	rows, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, trace.Bytes(), pack.Digest(trace.Bytes()), true)
 	traceOK(t, err)
+	if len(rows) != id {
+		t.Fatal("lost observed tasks")
+	}
 	report := TraceReport{Intent: intent, Tasks: rows}
 	traceOK(t, d.bindOutputs(&report, plan, nil))
 	traceOK(t, report.bindProducers(TraceReport{}))
@@ -360,7 +373,12 @@ func TestBulkExecution(t *testing.T) {
 		t.Fatal("wrong file attribution", s)
 	}
 	for _, row := range rows {
-		owner := map[string]string{"s000001": "A", "s000002": "B"}[row.Tag]
+		owner := ""
+		if plan.Processes[row.Process] == "output" {
+			owner = map[string]string{"s000001": "A", "s000002": "B"}[row.Tag]
+		} else if plan.Processes[row.Process] != "internal" || len(row.Files) != 0 {
+			t.Fatal("unexpected process or internal file claim", row.Process)
+		}
 		if row.Sample != owner || row.Origin != intent.Attempt {
 			t.Fatal("wrong owner or producer", row.Process, row.Tag)
 		}
@@ -372,14 +390,17 @@ func TestBulkExecution(t *testing.T) {
 	}
 	t.Logf("%d tasks, %d files, %s -> task %s, %s, owner A", len(rows), len(sources), file, s.TaskID, s.Process)
 
-	for _, row := range []TaskEvidence{
-		{Process: prep + "BBMAP_BBSPLIT", Tag: "-"}, {Process: bamQuant, Tag: "s000001"},
-		{Process: "STAR_ALIGN", Tag: "s000001"}, {Process: star, Tag: "A"},
-		{Process: filter + "BBMAP_BBSPLIT", Tag: "s000003"}, {Process: prep + "CUSTOM_CATADDITIONALFASTA", Tag: "-"},
-	} {
+	for _, tag := range []string{"A", "s000003", "-"} {
+		row := rows[0]
+		row.Tag = tag
 		if _, err := plan.assign([]TaskEvidence{row}, false); err == nil {
-			t.Fatal("admitted unbound selector", row)
+			t.Fatal("treated unbound output as internal", tag)
 		}
+	}
+	alias := slices.Clone(rows)
+	alias[0].Process = "STAR_ALIGN"
+	if _, err := plan.assign(alias, true); err == nil {
+		t.Fatal("accepted a short alias for the required producer")
 	}
 	if _, err := plan.assign(rows[1:], true); err == nil {
 		t.Fatal("missing STAR task accepted")

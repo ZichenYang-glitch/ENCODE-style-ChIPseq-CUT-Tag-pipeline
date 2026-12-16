@@ -238,7 +238,7 @@ def main():
                "--check-images bulk-nextflow.json coordinates.json\n"
                "测试版核对时也加 --test-execution。coordinates.json 按制备输出 task_coordinates 的值或生产版\n"
                "production-images.json 的坐标列出独立核准的 Image、SHA256。仅核对映射，不查镜像实物。\n" + approval)
-    parser.add_argument("--test-execution", action="store_true", help="制备或核对 test 执行声明，保留未决归属，不授予站点资格")
+    parser.add_argument("--test-execution", action="store_true", help="制备或核对 test 执行声明，仅交付显式声明的产物，不授予站点资格")
     parser.add_argument("source", type=Path, help="可信的本地 Git 仓库目录，核对时为已制备的 Pack")
     parser.add_argument("destination", type=Path, nargs="?", help="安装包和原仓库之外的新目录，父目录须已存在")
     parser.add_argument("--check-images", nargs=2, type=Path, metavar=("PROFILE", "COORDINATES"),
@@ -248,7 +248,7 @@ def main():
     if args.test_execution:
         templates = pack / "site/test"
         test = runpy.run_path(str(templates / "execution.py"))
-        text, release, revision, entry = git_declaration(test["inputs"](), "execution.1")
+        text, release, revision, entry = git_declaration(test["inputs"](), test["SUFFIX"])
     else:
         templates = pack
         text, release, revision, entry = declaration()
@@ -301,7 +301,7 @@ def main():
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.test_execution:
         print(f"test 执行声明已编译，ready=false。{approval}"
-              "另核对 image_only 未决标签、八槽参考、输入、离线环境和 task_coordinates 对应的 TaskImages。"
+              "另核对八槽参考、输入、离线环境和 task_coordinates 对应的 TaskImages。内部步骤无文件和样本归属。"
               "QC 未判定。", file=sys.stderr)
         return
     print("请核对 production-images.json。本副本声明 review_only，仅供核对。请另行制备执行版，按 SITE.md 完成站点授权。", file=sys.stderr)

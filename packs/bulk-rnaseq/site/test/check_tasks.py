@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,34 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 BULK = HERE.parents[1]
 REPO = BULK.parents[1]
+EXECUTION_VERSION = "1.0.0-alpha.4.test.1.execution.2"
+
+
+def check_declaration():
+    """Check the shipped generator without a CLI binary or upstream checkout."""
+    import yaml
+
+    prep = runpy.run_path(str(HERE.parent / "prepare-pack"))
+    test = runpy.run_path(str(HERE / "execution.py"))
+    header, *_ = prep["git_declaration"](test["inputs"](), test["SUFFIX"])
+    bindings = prep["inventory"]()["entries"]
+    text, entries, report = test["declare"](header, bindings)
+    assert test["declare"](header, bindings) == (text, entries, report)
+    doc = yaml.safe_load(text)
+    dictionary = json.loads((HERE / "dictionary.json").read_bytes())
+    assert doc["version"] == dictionary["version"] == EXECUTION_VERSION
+    assert not dictionary["metrics"] and report["qc_status"] == "unknown" and "image_only" not in report
+    coords = report["task_coordinates"]
+    assert coords == {e["process"]: e["image_coordinate"] for e in entries}
+    assert doc["engine"].pop("internal_images") == sorted(coords)
+    assert doc.pop("qc") == {"dictionary": "dictionary.json", "sources": []}
+    outputs = doc.pop("outputs")
+    assert doc == yaml.safe_load(header)
+    # execution.1 inventory and delivery rules, including optionality and exact paths.
+    assert report["inventory_sha256"] == "0363082d621b20d95f3209014a2c75d69154cd47ee54c5c0602e8a4d4f795da5"
+    raw = json.dumps(outputs, sort_keys=True, separators=(",", ":")).encode()
+    assert hashlib.sha256(raw).hexdigest() == "082f425aa5890aefbe29b8725b9450f3f7bca172bc23e14e52aea18af196a804"
+    print("PASS ", EXECUTION_VERSION, len(coords), "image keys,", len(outputs["artifacts"]), "unchanged roles")
 
 
 def read_candidate():
@@ -104,36 +133,31 @@ def execution(root, candidate, binary, git):
     lock = run(*tool, git, second)["candidate_lock_sha256"]
     assert lock == report["candidate_lock_sha256"] and not report["ready"]
     assert report["qc_status"] == "unknown" and "PackLockSHA256" not in report
-    assert report["version"] == "1.0.0-alpha.4.test.1.execution.1"
+    assert report["version"] == EXECUTION_VERSION and "image_only" not in report
     assert "review_only" not in (dest / "workflow.yaml").read_text()
     compiled = cli("compile", dest)
     assert compiled["lock"] == json.loads((dest / "pack.lock.json").read_bytes())
     assert compiled["pack_id"] == candidate["pack_id"] and report["NextflowProfile"] == "test"
     contract = compiled["result_contract"]
-    assert contract["schema_version"] == "1.8" and not contract["metrics"]
+    assert contract["schema_version"] == "1.10" and not contract["metrics"] and "processes" not in contract
     assert contract["source"]["commit"] == candidate["commit"]
     assert contract["source"]["entry_sha256"] == candidate["sources"]["main.nf"]
-    modes, coords = contract["processes"], report["task_coordinates"]
-    assert modes.keys() == coords.keys() and len(modes) == 68 and len(contract["roles"]) == 23
-    assert report["output_process_count"] == 12 and report["image_coordinates"] == 27
-    assert len(report["image_only"]) == 16 and sum(isinstance(v, dict) for v in modes.values()) == 38
-    assert set(report["image_only"]) == {p for p in modes if modes[p] == "image_only"}
-    assert not any(p.endswith((":RSEQC_TIN", ":SALMON_INDEX")) for p in modes)
+    coords = report["task_coordinates"]
+    producers = {role["process"] for role in contract["roles"].values()}
+    assert sorted(contract["internal_images"]) == sorted(coords) and producers <= coords.keys()
+    assert len(contract["roles"]) == 23 and report["output_process_count"] == len(producers) == 12
+    assert report["process_count"] == len(coords) and report["image_coordinates"] == len(set(coords.values()))
+    assert not any(p.endswith((":RSEQC_TIN", ":SALMON_INDEX")) for p in coords)
     audit = REPO / "src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json"
     modules = {r["process"]: r for r in json.loads(audit.read_bytes())["processes"]}
     check_calls(dest / "upstream", coords, modules)
     for name, call in candidate["calls"].items():
         if "test" in call["profiles"]:
             assert [coords[name]] == modules[call["module"]]["image_coordinates"]
-            if call["tag"] is None or name.endswith((":TXIMETA_TXIMPORT", ":QUANTIFY_BAM_SALMON:SALMON_QUANT")):
-                assert modes[name] == "image_only"
-            elif name.endswith(":FASTQC_FILTERED"):
-                assert modes[name] == "output"
-            else:
-                assert modes[name] == {"auxiliary_tag": "{sample}" if call["scope"] == "sample" else call["tag"]}
+            assert (name in producers) == name.endswith(":FASTQC_FILTERED")
         else:
-            assert name not in modes
-    print("PASS  independent Git preparations, compiled roles, aliases and unresolved tags", lock, flush=True)
+            assert name not in coords
+    print("PASS  independent Git preparations, compiled roles, aliases and internal images", lock, flush=True)
 
     # Only marker strings on disk. Two separate synthetic manifests stand in
     # for site-selected mappings and an independent coordinate approval.
@@ -200,20 +224,17 @@ def execution(root, candidate, binary, git):
     # execution Pack and historical drafts untouched.
     yaml = second / "workflow.yaml"
     head = yaml.read_text().split("outputs:\n")[0]
-    head = head[:head.index("  processes:")] + head[head.index("  driver:"):]
     bam = "NFCORE_RNASEQ:RNASEQ:QUANTIFY_BAM_SALMON:"
     star = "NFCORE_RNASEQ:RNASEQ:ALIGN_STAR:STAR_ALIGN"
 
     def control(scope, *items):
-        modes = {name: "output" for name, _, _ in items}
         rules = [dict(process=n, role=r, glob=g, cardinality="one", scope=scope, format_profile="source_bytes")
                  for n, r, g in items]
-        text = head.replace("engine:\n", "engine:\n  processes: " + json.dumps(modes) + "\n")
-        yaml.write_text(text + "outputs: " + json.dumps(dict(required_anchors=[], artifacts=rules)) +
+        yaml.write_text(head + "outputs: " + json.dumps(dict(required_anchors=[], artifacts=rules)) +
                         "\nqc: {dictionary: dictionary.json, sources: []}\n")
 
     quant = bam + "SALMON_QUANT"
-    assert modes[quant] == "image_only"
+    assert quant in coords and quant not in producers
     control("sample", (star, "log", "{sample}.Log.final.out"), (quant, "quant", "{sample}/quant.sf"))
     roles = cli("compile", second)["result_contract"]["roles"]
     assert {k: (v["process"], v["glob"]) for k, v in roles.items()} == {
@@ -225,7 +246,7 @@ def execution(root, candidate, binary, git):
     matrix = "salmon.merged.gene_counts.tsv"
     bam_rule = (bam + merge, "bam_matrix", matrix)
     pseudo_rule = ("NFCORE_RNASEQ:RNASEQ:QUANTIFY_PSEUDO_ALIGNMENT:" + merge, "pseudo_matrix", matrix)
-    assert modes[bam_rule[0]] == modes[pseudo_rule[0]] == "image_only"
+    assert all(rule[0] in coords and rule[0] not in producers for rule in (bam_rule, pseudo_rule))
     control("run", pseudo_rule)
     cli("compile", second)
     control("run", bam_rule, pseudo_rule)
@@ -238,10 +259,13 @@ def execution(root, candidate, binary, git):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--declaration", action="store_true", help="check the generated test declaration only (PyYAML)")
     mode.add_argument("--gap", action="store_true", help="compare legacy and explicitly tagged auxiliaries")
     mode.add_argument("--execution", nargs=2, type=Path, metavar=("BINARY", "GIT"),
                       help="exercise test execution with a local CLI and the pinned offline Git source")
     args = parser.parse_args()
+    if args.declaration:
+        return check_declaration()
     doc = read_candidate()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

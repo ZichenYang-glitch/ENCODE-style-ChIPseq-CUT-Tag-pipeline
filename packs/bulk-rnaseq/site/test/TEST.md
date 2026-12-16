@@ -1,6 +1,6 @@
 # Bulk 官方 test 的草稿与执行声明
 
-只核对输入或源码时继续使用 `--bulk-test`。要编译实际任务与文件归属，请直接使用下文的 **制备测试执行包**。两条路径都不需要运行历史，锁和目标目录各自独立。
+只核对输入或源码时继续使用 `--bulk-test`。要制备站点镜像清单和交付规则，请直接使用下文的 **制备测试执行包**。两条路径都不需要运行历史，锁和目标目录各自独立。
 
 ## 核对输入草稿
 
@@ -36,7 +36,9 @@ cat ../test-source/test-checks.json
 ./helixweave pack compile ../test-pack --json
 ```
 
-在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.1`、提交、入口、候选锁和未决项。编译预览的 `result_contract` 给出完整调用名、模式和文件规则。任务号、工作目录、缓存来源、实测文件摘要在运行后采集。**此版仅能预览和合成回放，仍为 `ready=false`。** 执行声明省略 `review_only`。
+在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.2`、提交、入口、候选锁和 `task_coordinates`。编译预览的 `result_contract` 应为 `1.10`，用 `roles` 列出交付规则，用 `internal_images` 列出内部步骤可用的镜像键，不含 `processes`。制备不会启动引擎，也不证明现场使用了这些镜像。**执行声明省略 `review_only`，仍为 `ready=false`，现场尚未验收。**
+
+换版须重新核准。保留旧包、原锁和站点配置。旧版 `execution.1` 的 16 项 `image_only` 仍按原锁验读，实际出现时拒收。新版无需为这些步骤补写标签。输入、源码与生产核对稿仍只供核对。
 
 ### 首次授权与其他 Standard Pack 相同
 
@@ -54,26 +56,32 @@ cat ../test-source/test-checks.json
 ```sh
 ./helixweave pack import ../test-pack --config "$site" --lock-sha256 "$approved" --check-reference "$revision" --json
 ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../test-pack --lock-sha256 "$approved" --check-images "$profile" "$coordinates"
-./helixweave pack add-execution "$entry" --config "$site" --lock-sha256 "$approved" --version 1.0.0-alpha.4.test.1.execution.1 --json
+./helixweave pack add-execution "$entry" --config "$site" --lock-sha256 "$approved" --version 1.0.0-alpha.4.test.1.execution.2 --json
 ```
 
-- `$profile` 为独立 Nextflow 配置。使用制备报告中的绝对 `Entry`、`IncludeNextflowConfig=true`、`NextflowProfile=test`，另填站点离线程序、环境摘要、`Runtime` 和逐进程 `TaskImages`。按 `task_coordinates` 的键覆盖 **68** 个调用，包括只锁镜像的项。另由站点在 `$coordinates` 按 **27** 个上游坐标提供独立核准的 `{"Image":"…","SHA256":"…"}`。核对命令检查映射一致性，未查镜像实物。
+- `$profile` 为独立 Nextflow 配置。使用制备报告中的绝对 `Entry`、`IncludeNextflowConfig=true`、`NextflowProfile=test`，另填站点离线程序、环境摘要、`Runtime` 和完整的 `TaskImages`。本修订沿用 `task_coordinates` 的 **68** 个镜像键，含交付进程名。另由站点在 `$coordinates` 按 **27** 个上游坐标提供独立核准的 `{"Image":"…","SHA256":"…"}`。核对命令检查映射一致性，未查镜像实物。
 - `$entry` 用 [执行条目模板](../execution-pack.json) 的副本。保留 `PlanFiles` 和 `EngineParams`，将 `PackDir`、`SiteProfile` 换成本次 Pack 和配置的绝对路径，`ReferenceRevisions` 只列本修订，`PackLockSHA256` 用上述 `$approved`。两种 CLI 预览分别返回 `add`、`add_execution` 和 `written=false`。成功也不授予启动资格。
 
 ### 归属范围与最小反例
 
-固定提交的 `main.nf`、`workflows/rnaseq/main.nf` 和子流程给出调用和别名。模块的 `tag`、`output` 及 `conf/modules/` 的前缀共同确定任务目录内的文件名。按本版结果契约排除含命令行的 stats、Picard 原始指标和 MultiQC 原始报告等。清单覆盖可能调用的分支，不能据此推算运行次数。
+制备工具按 `task_coordinates` 的全部键自动生成 `engine.internal_images`。该列表允许内部步骤复用本站核准的镜像，不能据此推算实际任务数或认领文件。
 
+- 内部步骤可增减、改名、共用标签或没有标签。与已有键同名时须匹配该键的固定镜像，新增名也只能使用列表内的固定镜像。即使两个内部任务都带 `s000001`，两者都没有样本和文件归属。
+- 逐条保留原始执行记录，实际命中缓存时仍需核对来源。公开的执行锁 7 将内部任务统一记为 `tag: "-"` 和 `source_artifact_ids: []`，不能由此推断原始标签为空。
+- 所有产物规则中出现的进程名都保留给交付，含未选分支。即使镜像在列表中，也不能把交付进程的重复标签或额外样本当作内部步骤。文件须匹配任务目录内的确切路径、生产者和样本。
 - 12 个产物进程每个样本共 23 条规则。STAR 日志和剪接位点、去重后的 BAM 和 BAI、最终 flagstat 和 idxstats、featureCounts 摘要、三份 RSeQC 文本及合并链向 bigWig 各需一件。早期同名统计任务不能代交。原始和过滤后 FastQC 按单端、双端各端的确切 HTML 和 ZIP 名收取可选文件，不能据此证明双端齐全。成功计划仍要求每个样本的产物任务到齐，过滤后缺任务会被拒绝。
-- 38 个辅助调用按样本执行名或固定标签匹配。两处无标签声明的 DESeq2 QC 只匹配 `-`。辅助任务不交文件。文件仅按字节关联，`qc.sources` 和指标为空，`qc_status=unknown`。不推算阈值、QC 或科学等价性。
-- 16 项仍为 `image_only`，理由逐项见摘要。10 项准备任务依赖所选文件名或路径，准备阶段的 BBSplit 和两处 TX2GENE 传空元数据，不能假定标签为 `-`。样本过滤阶段 BBSplit 则有样本标签。
-- 两处 TXIMPORT 的合并标签是 `all_samples`。通用层现已支持显式 `run_tag` 和 `task_path`。此执行版仍未声明这两项产物，未指定标签的运行级规则只匹配 `-`，辅助标签不能绑定文件。矩阵成员须另用实际列和冻结映射核验。
-- 两条路径若只按相同的交付文件名声明会发生冲突。固定源码 `workflows/rnaseq/main.nf` 的 `QUANTIFY_BAM_SALMON` 和 `QUANTIFY_PSEUDO_ALIGNMENT` 在 test 配置下都传入 `salmon`。`subworkflows/nf-core/quant_tximport_summarizedexperiment/nextflow.config` 第 6–8 行给两者相同的前缀。任务目录中的 `salmon.merged.gene_counts.tsv` 各自单独声明能编译，同时声明则报 `overlapping output rules bam_matrix and pseudo_matrix`。后续专用声明需另起修订，分别核对任务内来源和唯一交付路径。上游发布目录不同，不能把发布目录名拼进任务内路径来绕过冲突。
-- BAM 路径的 Salmon 发布目录。编译器允许同时声明 `{sample}.Log.final.out` 与 `{sample}/quant.sf`，例如 `s000001.Log.final.out` 不会占用 `s000001` 目录。但指向目录的链接仍不能证明其中每个文件的来源，该调用保留 `image_only`。链向推断和伪比对的同名调用均不能代交。
+- 本版不交付 Salmon 目录成员和合并矩阵。目录链接不能证明其中各文件的来源，两个任务的同名矩阵也不能共用交付路径。新增交付需要另起修订，分别核对任务内来源、唯一交付路径和冻结的成员映射。
+- 文件只按字节关联。排除含命令行的 stats、Picard 原始指标和 MultiQC 原始报告等。`qc.sources` 和指标为空，`qc_status=unknown`。内部步骤不能补齐必需交付或质控证据。不能据此判定 QC 或科学等价性。
 
-这些限制影响官方 test 的完整回放。即使站点提供了全部镜像，只要实际记录中出现任一 `image_only` 进程，运行器就会拒收。不要删掉这些任务行或把它们改为辅助任务。
+### 在源码目录检查声明和合成记录
 
-在源码根目录用本地工具链回放上述边界。测试使用临时合成记录和文件，不启用上游引擎。输入行 A、A、B 生成两个样本执行名。逆序回放时 `s000001_filtered_2_fastqc.zip` 仍须来自 A 的 `FASTQC_FILTERED`。将 B 的 STAR 日志链接指向 A 的工作文件即拒绝，测试输出列明调用、标签和文件。通用运行器此处只返回无效记录错误。
+只检查生成结果时，使用装有 PyYAML 的 Python。此检查不需要上游检出或 Go CLI，核对镜像键、原有交付规则及 QC 声明。
+
+```sh
+python3 -IB packs/bulk-rnaseq/site/test/check_tasks.py --declaration
+```
+
+有配套的 Go 工具链和可信离线仓库时，可在源码根目录回放。测试使用临时合成记录和文件，不启用上游引擎。输入行 A、A、B 生成两个样本执行名。逆序回放时 `s000001_filtered_2_fastqc.zip` 仍须来自 A 的 `FASTQC_FILTERED`。将 B 的 STAR 日志链接指向 A 的工作文件即拒绝，测试输出列明调用、标签和文件。通用运行器此处只返回无效记录错误。
 
 ```sh
 CGO_ENABLED=0 GOPROXY=off go build -trimpath -o ../helixweave ./cmd/helixweave
@@ -144,4 +152,4 @@ GOPROXY=off python3 -IB packs/bulk-rnaseq/site/test/check_tasks.py --execution .
 
 核对安装包中的 [任务候选说明](TASKS.md) 和同目录的 `task-candidate.json`。其中的候选尚不完整，均只锁镜像，未写入输入锁。请勿把这些条目当成可接收的任务。
 
-`TaskImages` 留空。需要独立核定包括 `BBMAP_BBSPLIT` 在内的实际进程选择器、标签、产物和逐进程镜像。Docker 核准固定 digest，Apptainer 核准本地 SIF 路径和文件摘要。生产清单排除了该进程，不能套用。完成上述核对仍需独立站点预检和验收。
+输入与源码核对稿的 `TaskImages` 留空。另行制备执行版时，按该版 `task_coordinates` 核对镜像，按交付规则核对生产者、标签和产物。Docker 核准固定 digest，Apptainer 核准本地 SIF 路径和文件摘要。生产清单排除了 `BBMAP_BBSPLIT`，不能套用。完成上述核对仍需独立站点预检和验收。
