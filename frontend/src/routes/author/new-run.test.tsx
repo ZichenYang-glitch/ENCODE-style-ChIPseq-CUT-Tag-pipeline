@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import { ApiError } from '../../api/fetcher';
 import { AgentProvider, useAgentContext } from '../../app/agent-context';
 import { ThemeProvider } from '../../app/theme';
@@ -400,6 +401,71 @@ describe('imported proposal receipts', () => {
     expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
     expect(api.validateWorkflow).toHaveBeenCalledTimes(1);
     expect(api.createRun).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('saved conditional settings', () => {
+  async function openSettings(group: { enabled: boolean; limit?: number }, otherFields = {}) {
+    const user = userEvent.setup();
+    const properties = {
+      group: { type: 'object', properties: { enabled: { type: 'boolean' }, limit: { type: 'integer', default: 3 } } },
+      count: { type: 'integer' },
+      ...otherFields,
+    };
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: { ...schema.config_schema, properties } });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, revision: 1, config: { group, count: 5 } });
+    api.putIntakeDraft.mockImplementation(async (_, body) => ({ ...draft, ...body, revision: body.base_revision + 1 }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+    expect(await screen.findByLabelText('count')).toHaveValue(5);
+    expect(screen.getByText('Draft saved · revision 1')).toBeVisible();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    return user;
+  }
+
+  async function expectSave(revision: number, config: object) {
+    await screen.findByText(`Draft saved · revision ${revision}`, {}, { timeout: 2000 });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(revision - 1);
+    const body = api.putIntakeDraft.mock.lastCall![1];
+    expect(body.base_revision).toBe(revision - 1);
+    expect(body.config).toStrictEqual(config);
+    expect(parse(body.yaml_text)).toStrictEqual(config);
+  }
+
+  it.each([{ enabled: false }, { enabled: false, limit: 3 }])(
+    'retains the saved fields in %j when editing only count', async group => {
+      await openSettings(group);
+      expect(screen.getByLabelText('limit')).toHaveValue(group.limit ?? null);
+      fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+      await expectSave(2, { group, count: 0 });
+      expect(screen.getByLabelText('limit')).toHaveValue(group.limit ?? null);
+    },
+  );
+
+  it('resolves successive defaults outside a closed section without changing the draft', async () => {
+    const extra = {
+      type: 'object', properties: { batch: { type: 'integer', default: 4 }, debug: { type: 'integer' } },
+      if: { required: ['batch'] }, then: { properties: { debug: { default: 11 } } },
+    };
+    await openSettings({ enabled: false }, { extra });
+    expect(screen.getByLabelText('batch')).toHaveValue(4);
+    expect(screen.getByLabelText('debug')).toHaveValue(11);
+    expect(screen.getByLabelText('limit')).toHaveValue(null);
+  });
+
+  it('keeps undo through the clear receipt and a subsequent save outside the group', async () => {
+    const group = { enabled: true, limit: 7 };
+    const user = await openSettings(group);
+    await user.click(screen.getByLabelText('enabled'));
+    await user.click(button('Clear 1 field(s)'));
+    await expectSave(2, { group: { enabled: false }, count: 5 });
+    expect(screen.getByLabelText('limit')).toHaveValue(null);
+    fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    await expectSave(3, { group: { enabled: false }, count: 0 });
+    await user.click(button('Undo conditional clear'));
+    await expectSave(4, { group, count: 0 });
+    expect(screen.getByLabelText('limit')).toHaveValue(7);
+    expect(screen.getByLabelText('count')).toHaveValue(0);
   });
 });
 

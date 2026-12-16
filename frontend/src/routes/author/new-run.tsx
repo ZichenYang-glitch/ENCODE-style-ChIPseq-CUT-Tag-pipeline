@@ -11,7 +11,7 @@ import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
 import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch } from '../../features/authoring/model/draftFeedback';
 import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
-import { isJsonObject } from '../../contracts/jsonSafety';
+import { isJsonObject, isPlainObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
 import { rjsfValidator } from '../../contracts/schemaContract';
 import type { JsonObject } from '../../contracts/types';
@@ -26,15 +26,28 @@ import { DraftNavigationGuard } from './DraftNavigationGuard';
 const ImportProposal = lazy(() => import('../../features/agent-dock/ImportProposal'));
 const ConfigEditor = lazy(() => import('../../features/authoring/config/ConfigEditor').then(({ ConfigEditor }) => ({ default: ConfigEditor })));
 
+// ConfigEditor owns section defaults when any section is closed. It needs
+// the original keys even in open siblings for clear confirmation and undo.
+function hasSection(value: unknown, match: 'closed' | 'any'): boolean {
+  if (!isPlainObject(value)) return false;
+  return (match === 'closed' ? value.enabled === false : 'enabled' in value) ||
+    Object.values(value).some(child => hasSection(child, match));
+}
+
 // RJSF emits onChange on mount when it supplies missing defaults. Seed only
 // the form's display so viewing settings leaves the saved draft and retry intact.
-function formValue(schema: RJSFSchema, saved: JsonObject) {
+function formValue(schema: RJSFSchema, saved: JsonObject, keepSections = false) {
   // A default can activate another conditional default. Never mount a
   // form with unstable defaults (e.g. branches that switch back and forth).
   let value = saved;
   for (let pass = 0; pass < 64; pass++) {
-    const next = getDefaultFormState(rjsfValidator, schema, value, schema);
-    if (!isJsonObject(next)) return null;
+    const defaults = getDefaultFormState(rjsfValidator, schema, value, schema);
+    if (!isJsonObject(defaults)) return null;
+    // Leave switchable branches (including absent ones) to the editor on
+    // every pass. Other fields can still activate conditional defaults.
+    const next = keepSections
+      ? { ...saved, ...Object.fromEntries(Object.entries(defaults).filter(([, field]) => !hasSection(field, 'any'))) }
+      : defaults;
     if (deepEquals(next, value)) return value;
     value = next;
   }
@@ -64,9 +77,12 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const showConfig = settingsOpen || invalidInputs.size > 0;
   const showOptions = settingsOpen || invalidNumbers;
   // Pass edits through as entered and keep parameter catalogs sparse.
-  const configValue = useMemo(() =>
-    showConfig && schema && !configEdited && !readParameterCatalog(schema.configSchema)
-      ? formValue(schema.configSchema, state.config) : state.config, [showConfig, schema, state.config, configEdited]);
+  const configValue = useMemo(() => {
+    if (!showConfig || !schema || configEdited || readParameterCatalog(schema.configSchema)) return state.config;
+    const keepSections = hasSection(state.config, 'closed');
+    if (keepSections && 'enabled' in state.config) return state.config;
+    return formValue(schema.configSchema, state.config, keepSections);
+  }, [showConfig, schema, state.config, configEdited]);
   const optionsValue = useMemo(() =>
     showOptions && schema && !optionsEdited
       ? formValue(schema.optionSchema, state.options) : state.options, [showOptions, schema, state.options, optionsEdited]);
