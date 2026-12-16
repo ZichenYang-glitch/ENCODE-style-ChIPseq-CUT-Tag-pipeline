@@ -27,6 +27,7 @@
 
 - 在 **Run details → Tasks** 选 **Attempt**，点开任务后再保存网址。刷新、重开或从 **Results** 后退时，会回到该次尝试。若任务还没读到，点 **Load more evidence** 继续查找。只有查到对应记录才显示详情。切换尝试会清掉所选任务，查看历史不会改变 **Resume same Run** 的恢复目标。
 - 在 **Results** 打包时遇到重连，请留在原页。核对账号和文件期间，下载入口暂时收起。重连不会自动下载。换号或切换结果代会清空勾选和重试记录。
+- **单文件 ZIP**　在计数演示中用 **Download ZIP with manifest** 打包后，若遇重连，请重新展开 **File details** 查看 ZIP 状态和可用的重试按钮。单独点 **Download counts.tsv** 只下载原文件。
 - **读取中断、取消或保存失败**　同一账号、同一代且原件仍全部可读时，核对 **Original ZIP** 旁的路径，点 **Retry same ZIP** 重新打包原清单。若已改选，新的勾选仍保留，点 **Download selected ZIP** 才会按新勾选下载。原清单缺件时不能重试整包。
 - **正在写盘**　看到 **Finalizing ZIP…** 时保持标签页打开，等保存结果。此时不能再次打包。看到 **ZIP saved to disk.** 就已保存，无需重试。小包若显示 **ZIP sent to browser.**，请在浏览器下载记录中确认保存结果。
 
