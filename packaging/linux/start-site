@@ -10,6 +10,7 @@ from pathlib import Path
 import shlex
 import shutil
 import socket
+import string
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -20,6 +21,18 @@ demo = base / "demo-state"
 test_contract = "rnaseq-test-reference-v1"
 test_notice = "Bulk test 仅供输入核对，禁止建号和启动。请查看草稿目录的 test-checks.json。"
 production_notice = "Bulk 生产副本 ready=false，仅供核对。禁止建号和启动。请查看副本的 production-images.json。"
+
+# Go's EqualFold matches only two non-ASCII letters to ASCII field names:
+# long s and the Kelvin sign. Full Unicode casefold can expand one letter into several.
+field_fold = str.maketrans(string.ascii_uppercase + "\u017f\u212a", string.ascii_lowercase + "sk")
+
+
+def site_fields(record, label):
+    # Only look up struct fields. Keep nested data keys and the CLI input unchanged.
+    fields = {key.translate(field_fold): value for key, value in record.items()}
+    if len(fields) != len(record):
+        sys.exit(f"{label} 的同一字段有多种拼写，请只保留一种。")
+    return fields
 
 
 def read(path):
@@ -208,15 +221,14 @@ def start(path, username):
     site = read(path)
     if not isinstance(site, dict):
         sys.exit("请选择站点配置 JSON，首次准备见 ./start-site --help。")
-    # Keep the original file for strict decoding and admission by the CLI.
-    fields = {key.lower(): value for key, value in site.items()}
+    fields = site_fields(site, "site")
     for volume in fields.get("volumes", {}).values():
         keep_separate(Path(volume).absolute())
     missing = list(placeholders(site, "site"))
     check_execution(fields, "site", username is not None, missing)
     for index, pack in enumerate(fields.get("executionpacks") or []):
-        entry = {key.lower(): value for key, value in pack.items()}
-        check_execution(entry, f"site.ExecutionPacks[{index}]", username is not None, missing)
+        label = f"site.ExecutionPacks[{index}]"
+        check_execution(site_fields(pack, label), label, username is not None, missing)
     if missing:
         sys.exit("请按 SITE.md 补齐以下字段再启动\n  " + "\n  ".join(missing))
 

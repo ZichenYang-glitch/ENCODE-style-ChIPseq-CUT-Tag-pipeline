@@ -190,6 +190,50 @@ class PrepareSite(unittest.TestCase):
         path.write_text(json.dumps(dict(default, ExecutionPacks=[first, second])))
         self.reaches_stub(path, True)
 
+    def test_folded_execution_list_still_checks_selected_packs(self):
+        default = self.execution(self.root / "default")
+        extra = self.execution(self.root / "extra", "bulk-rnaseq", "2.0.0+production.2")
+        path = self.root / "site.json"
+        path.write_text(json.dumps({**default, "ExecutionPack\u017f": [extra]}))
+        for args in [(), ("--bootstrap", "alice")]:
+            self.assertIn("production-images.json", self.launch(*args, path).stderr)
+        (self.root / "extra/pack.lock.json").unlink()
+        for args in [(), ("--bootstrap", "alice")]:
+            self.assertIn("site.ExecutionPacks[0].PackDir", self.launch(*args, path).stderr)
+
+    def test_folded_approval_names_preserve_data_and_original_json(self):
+        default = self.execution(self.root / "default")
+        first = self.execution(self.root / "first", "first")
+        extra = self.execution(self.root / "extra", "extra")
+        default["PackLoc\u212a\u017fHA256"] = default.pop("PackLockSHA256")
+        approval = extra.pop("PackLockSHA256")
+        site = {**default, "ExecutionPac\u212a\u017f": [first, extra]}
+        path = self.root / "site.json"
+        path.write_text(json.dumps(site))
+        self.assertIn("site.ExecutionPacks[1].PackLockSHA256", self.launch("--bootstrap", "alice", path).stderr)
+        extra["PackLock\u017fHA256"] = approval
+        site["ScanRoots"] = {"S": "one", "\u017f": "<missing>"}
+        path.write_text(json.dumps(site))
+        self.assertIn("site.ScanRoots.\u017f", self.launch("--bootstrap", "alice", path).stderr)
+        site["ScanRoots"]["\u017f"] = "two"
+        original = json.dumps(site, ensure_ascii=False).encode()
+        path.write_bytes(original)
+        self.reaches_stub(path, True)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_two_spellings_cannot_overwrite_an_execution_check(self):
+        default = self.execution(self.root / "default")
+        extra = self.execution(self.root / "extra", "extra")
+        path = self.root / "site.json"
+        for fields, label in [
+            ({"ExecutionPacks": [extra], "ExecutionPack\u017f": []}, "site"),
+            ({"ExecutionPack\u017f": [], "ExecutionPacks": [extra]}, "site"),
+            ({"ExecutionPacks": [{**extra, "PackLock\u017fHA256": ""}]}, "site.ExecutionPacks[0]"),
+        ]:
+            path.write_text(json.dumps({**default, **fields}))
+            for args in [(), ("--bootstrap", "alice")]:
+                self.assertIn(label + " 的同一字段", self.launch(*args, path).stderr)
+
     def assert_review_stops(self, pack, notice):
         # No placeholders or original reference to prevent auth or serve.
         path = self.root / "other-site.json"

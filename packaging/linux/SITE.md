@@ -136,6 +136,7 @@
 - 只想核对输入或仅有草稿权限时，在 **Review** 展开 **Check without saving a copy**，点 **Check only**。预览不保存快照，也不创建运行。
 - 未收到创建回执时，保持草稿不变，在原页点 **Retry preparation**。若已刷新或离开，先用 **Check Runs** 找到已有记录。确认需要另开一条时，再从 **Resume Draft** 进入 **Review** 点 **Prepare run**。
 - 终端列出字段名时，按上表补齐相应文件中的占位符后重试。端口被占用时，同步更新 `Listen` 与 `Origin`，例如 `127.0.0.1:8070` 和 `http://127.0.0.1:8070`。
+- 提示同一字段有多种拼写时，在 `site.json` 的顶层或提示的 `ExecutionPacks[i]` 中核对重复项。确认获准的值，按模板拼写只保留一项。`ScanRoots` 内的目录名称按原名区分。
 - 缺少 Pack 文件或参考有误时，可用下列命令预览。把四项参数换成站点实际值，查看 `missing`、`hint` 和 `checked_reference`。预览不会改写配置或授予执行权限。
 
   ```sh
