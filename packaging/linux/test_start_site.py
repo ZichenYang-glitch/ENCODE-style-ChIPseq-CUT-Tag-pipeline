@@ -93,6 +93,7 @@ class PrepareSite(unittest.TestCase):
         self.report.write_text(json.dumps(dict(self.summary, ready=False)))
         pack = Path(self.summary["PackDir"])
         pack.mkdir()
+        (pack / "pack.lock.json").write_text(json.dumps({"id": "bulk-rnaseq"}))
         (pack / "production-images.json").write_text(json.dumps({"ready": False, "processes": {}}))
         output = self.launch(*self.prepare, success=True).stdout
         self.assertIn("ready=false", output)
@@ -105,17 +106,22 @@ class PrepareSite(unittest.TestCase):
         self.assertEqual(list((self.dest / "db_root").iterdir()), [])
 
     def test_input_draft_in_another_site(self):
-        pack = self.root / "test site/pack"
+        pack = self.root / "renamed input draft"
         pack.mkdir(parents=True)
-        (pack.parent / "test-checks.json").write_text(json.dumps({"ready": False, "pack_id": "bulk-rnaseq-test"}))
+        (pack / "pack.lock.json").write_text(json.dumps({"id": "bulk-rnaseq-test"}))
         self.assert_review_stops(pack, "test-checks.json")
 
     def test_review_reports_do_not_block_a_separate_execution_pack(self):
         pack = self.root / "catalog"
         pack.mkdir()
+        (pack / "pack.lock.json").write_text(json.dumps({"id": "bulk-rnaseq"}))
         (pack / "production-images.json").write_text(json.dumps({"ready": False}))
+        other = self.root / "approved"
+        other.mkdir()
+        (other / "pack.lock.json").write_text(json.dumps({"id": "sample-count"}))
+        (other / "production-images.json").write_text(json.dumps({"ready": False}))
         path = self.root / "other-site.json"
-        path.write_text(json.dumps({"PackDir": str(self.root / "approved"), "PackLockSHA256": "a" * 64,
+        path.write_text(json.dumps({"PackDir": str(other), "PackLockSHA256": "a" * 64,
                                     "ReadOnlyPacks": [{"PackDir": str(pack)}]}))
         result = subprocess.run([self.launcher, "--bootstrap", "alice", path], cwd=self.root,
                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)

@@ -191,15 +191,15 @@ def start(path, username):
         entry = {key.lower(): value for key, value in pack.items()}
         folder = entry.get("packdir")
         if folder and not folder.startswith("<"):
-            # Also check manually added entries, even if their site or
-            # reference changed. A report can veto, never approve, execution.
-            selected = Path(folder).resolve()
-            test_report = selected.parent / "test-checks.json"
-            if selected.name == "pack" and test_report.is_file():
-                if read(test_report).get("pack_id") == "bulk-rnaseq-test":
-                    sys.exit(test_notice)
+            # Use the selected Pack's identity even when its directory or
+            # reference has changed. Approval still belongs to the service.
+            selected = Path(folder)
+            lock = selected / "pack.lock.json"
+            pack_id = read(lock).get("id") if lock.is_file() else None
+            if pack_id == "bulk-rnaseq-test":
+                sys.exit(test_notice)
             report = selected / "production-images.json"
-            if report.is_file() and read(report).get("ready") is False:
+            if pack_id == "bulk-rnaseq" and report.is_file() and read(report).get("ready") is False:
                 sys.exit(production_notice)
         profile = entry.get("siteprofile")
         if profile and not profile.startswith("<"):
