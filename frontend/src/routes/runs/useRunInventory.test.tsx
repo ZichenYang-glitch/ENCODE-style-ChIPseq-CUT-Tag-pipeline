@@ -322,6 +322,155 @@ function holdSession() {
   return resolve;
 }
 
+function holdPage() {
+  let release!: (response: Response) => void;
+  const response = new Promise<Response>(resolve => { release = resolve; });
+  return { response, release };
+}
+
+// Flush the session notification and then the inventory it enables.
+async function settleInventory() {
+  await advance(1);
+  await advance(1);
+}
+
+const pollReads = [root, root + '?cursor=211', root];
+
+async function holdFirstPageOfPoll(...following: Response[]) {
+  vi.useFakeTimers();
+  const poll = holdPage();
+  const inventory = open('/runs', page(['a'], '211'), page(['a2'], null), poll.response, ...following);
+  await advance(1);
+  await act(async () => { await inventory.result.current.loadMore(); });
+  await advance(15_001);
+  expect(inventory.urls()).toEqual(pollReads);
+  return { ...inventory, release: poll.release };
+}
+
+it.each([
+  { cursor: '218', phase: 'offline' },
+  { cursor: '211', phase: 'offline' },
+  { cursor: '218', phase: 'verifying' },
+])('stops a poll between pages when the first page returns cursor $cursor while $phase', async ({ cursor, phase }) => {
+  const { result, ids, urls, release } = await holdFirstPageOfPoll(page(['early-b', 'late-b'], null));
+  const confirm = holdSession();
+  onlineManager.setOnline(false);
+  if (phase === 'verifying') onlineManager.setOnline(true);
+  release(page(['a'], cursor));
+  await advance(2);
+  expect(urls()).toEqual(pollReads);
+  if (phase === 'offline') {
+    expect(ids()).toEqual(cursor === '211' ? ['a', 'a2'] : []);
+    expect(result.current.unavailable).toBe(cursor !== '211');
+    onlineManager.setOnline(true);
+    await advance(2);
+  }
+  expect(result.current).toMatchObject({ runs: [], pending: true, hasMore: false });
+  confirm(account('second'));
+  await settleInventory();
+  expect(ids()).toEqual(['early-b', 'late-b']);
+  expect(urls()).toEqual([...pollReads, root]);
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a changed prefix hidden through a second disconnect until the same account refreshes', async () => {
+  const { result, ids, urls, release } = await holdFirstPageOfPoll(page(['new'], '220'), page(['tail'], null));
+  const interrupted = holdSession();
+  reconnect();
+  release(page(['a'], '218'));
+  await advance(2);
+  onlineManager.setOnline(false);
+  interrupted(account('first'));
+  await advance(2);
+  expect(result.current).toMatchObject({ runs: [], unavailable: true, hasMore: false });
+  const confirm = holdSession();
+  onlineManager.setOnline(true);
+  await advance(2);
+  expect(ids()).toEqual([]);
+  expect(urls()).toEqual(pollReads);
+  confirm(account('first'));
+  await settleInventory();
+  expect(ids()).toEqual(['new', 'tail']);
+  expect(urls()).toEqual([...pollReads, root, root + '?cursor=220']);
+  expect(fetchSessionState).toHaveBeenCalledTimes(2);
+});
+
+it('waits for the current session when the inventory first mounts offline', async () => {
+  vi.useFakeTimers();
+  onlineManager.setOnline(false);
+  const { result, ids, urls } = open('/runs', page(['early-b', 'late-b'], null));
+  await advance(5_000);
+  expect(urls()).toEqual([]);
+  const confirm = holdSession();
+  onlineManager.setOnline(true);
+  await advance(1_000);
+  expect(result.current).toMatchObject({ runs: [], pending: true, hasMore: false });
+  expect(urls()).toEqual([]);
+  confirm(account('second'));
+  await settleInventory();
+  expect(ids()).toEqual(['early-b', 'late-b']);
+  expect(urls()).toEqual([root]);
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+});
+
+it('ignores a late first page from an earlier visit to the same account', async () => {
+  vi.useFakeTimers();
+  const first = holdPage();
+  const { result, ids, urls, session } = open('/runs', first.response, page(['b'], '211'), page(['now'], null));
+  await advance(1);
+  session('second');
+  await settleInventory();
+  expect(ids()).toEqual(['b']);
+  vi.mocked(fetchSessionState).mockResolvedValueOnce(account('first'));
+  reconnect();
+  await settleInventory();
+  expect(ids()).toEqual(['now']);
+  first.release(page(['old'], '210'));
+  await advance(2);
+  expect(ids()).toEqual(['now']);
+  expect(result.current.hasMore).toBe(false);
+  expect(urls()).toEqual([root, root, root]);
+  expect(fetchSessionState).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { history: 'a fresh cursor', prior: [], idsBefore: ['old'], retry: false },
+  { history: 'a failed continuation', prior: [failure(503)], idsBefore: ['old'], retry: true },
+  { history: 'two loaded pages', prior: [page(['old-tail'], null)], idsBefore: ['old', 'old-tail'], retry: false },
+])('starts over on a short account round trip after $history', async ({ prior, idsBefore, retry }) => {
+  vi.useFakeTimers();
+  const current = holdPage();
+  const { result, ids, urls } = open('/runs',
+    page(['old'], '210'), ...prior, page(['other'], '211'), current.response, page(['new-tail'], null));
+  await advance(1);
+  if (prior.length) {
+    await act(async () => { await result.current.loadMore(); });
+    await advance(1);
+  }
+  expect(result.current.failedMore).toBe(retry);
+  expect(ids()).toEqual(idsBefore);
+
+  vi.mocked(fetchSessionState).mockResolvedValueOnce(account('second')).mockResolvedValueOnce(account('first'));
+  reconnect();
+  await settleInventory();
+  expect(ids()).toEqual(['other']);
+  reconnect();
+  await advance(2);
+  expect(result.current).toMatchObject({ runs: [], pending: true, hasMore: false, failedMore: false, failedRefresh: false });
+  const reads = [root, ...prior.map(() => root + '?cursor=210'), root, root];
+  expect(urls()).toEqual(reads);
+
+  current.release(page(['new'], '218'));
+  await advance(2);
+  expect(ids()).toEqual(['new']);
+  expect(urls()).toEqual(reads);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(1);
+  expect(ids()).toEqual(['new', 'new-tail']);
+  expect(urls()).toEqual([...reads, root + '?cursor=218']);
+  expect(fetchSessionState).toHaveBeenCalledTimes(2);
+});
+
 it('starts at the new account’s first page on a reconnect before either query goes stale', async () => {
   vi.useFakeTimers();
   const { result, ids, urls } = open('/runs', page(['a'], '211'), page(['early-b', 'late-b'], null));
