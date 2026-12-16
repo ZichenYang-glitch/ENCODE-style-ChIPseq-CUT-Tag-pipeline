@@ -1,12 +1,16 @@
 # HelixWeave Product Roadmap
 
-## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343）
+## 2026-12-16 · v1.0 交付顺序（IRENE-246 / 299 / 314 / 343 / 350）
 
 **先交可试用的本地整包，再集中验证真实入口。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
 
 **保留已签收的 Linux x86-64 下载。** IRENE-304 核收 `d1f8c903` 的首启、新建运行和驱动暂存。IRENE-306 核收 `49a03be5` 的随包任务、规范和质控文件联动。IRENE-308 核收 `5b4d7dbb`，其中 IRENE-307 的 `pack add-execution` 可为已有站点增加第二个流程。IRENE-206 继续验收 IRENE-246 交付的原包 `5b4d7dbb`。
 
-**IRENE-343 从已签收的 `a049779b` 打包本地工作台。** HW-Design 主笔以下两项，分别经 IRENE-328 和 335 独立复核。Tibo 集成，组合安装包另交 HW-Review 复核。试用时在新目录解压，保留旧包及其 `demo-state/`。按 Ctrl+C 停服后，在旧目录执行 `./start-demo`，用原密码登录。两版状态各自保留。
+**IRENE-350 · 准备运行后没收到回执。** 刷新后先在[审核页](../architecture/frontend-and-agent-plugin-v1-spec.md#web-新建运行)点 **Check Runs**。若前 100 条里没有目标，点 **Load more runs** 继续查找。搜索只覆盖已加载的记录。同名流程请核对 Run ID，再打开 **Run details** 或 **Results**。查找不会创建或启动运行。账号和前页可见范围不变时，已读后页刷新遇到临时断连可点 **Retry**。拒绝访问或换号后不再显示旧记录。
+
+Tibo 在 IRENE-345 已核收的 `0e878df7` 上集成 HW-Design 的 IRENE-321 四笔补丁（末版 `6c17b74e`，IRENE-342 独立复核）。组合安装包另交 HW-Review 复核。截版时 IRENE-337 和 348 尚未签收，留在原单。请在新目录解压试用。回退时按 Ctrl+C 停服，回到 `0e878df7` 原目录执行 `./start-demo`，用原密码登录。两版各自保留 `demo-state/`。
+
+**IRENE-343 从已签收的 `a049779b` 打包本地工作台。** HW-Design 主笔以下两项，分别经 IRENE-328 和 335 独立复核。HW-Review 在 IRENE-345 核收组合包 `0e878df7`。
 
 - IRENE-325（`856e07b3`）· 换选同名[参数文件](../architecture/workflow-library-and-configuration-spec.md#41-保留上游的参数选择)后，只有最后选择的文件可供确认。显式的 `0` 和 `false` 会保留。取消后，迟到的读取不会重开预览或改写草稿。
 - IRENE-333（`31c1fd6e`）· 查看历史任务和日志不改变 **Resume same Run** 的目标。确认框和请求沿用服务端核准的父尝试、修订和缓存摘要。遇到 409 先回读原运行，不自动重发。
