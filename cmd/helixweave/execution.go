@@ -20,6 +20,7 @@ import (
 // of hooks, engine options or reference access from the default workflow.
 type executionSettings struct {
 	localPack
+	PackVersion        string `json:",omitempty"`
 	SiteProfile        string
 	Hooks              hook.Site
 	PlanFiles          pack.PlanFiles
@@ -179,6 +180,9 @@ func (p executionPack) checkExecution(src *safefs.Root, ast *pack.AST, adding bo
 	var site runner.Site
 	if ast.ReviewOnly() {
 		return site, errors.New("PackDir 的 workflow.yaml 声明 review_only，仅供核对。请使用独立核准的执行版本")
+	}
+	if p.PackVersion != "" && p.PackVersion != ast.Version() {
+		return site, errors.New("PackVersion 与核准锁中的版本不一致")
 	}
 	if err := loadSiteConfig(p.SiteProfile, "SiteProfile", &site); err != nil {
 		return site, err

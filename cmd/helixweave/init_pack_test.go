@@ -13,6 +13,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 func initFixture(t *testing.T) (deployment, runner.Site, string) {
@@ -248,6 +249,57 @@ func TestInitPackCandidate(t *testing.T) {
 	}
 }
 
+func TestInitPackAdminIdentity(t *testing.T) {
+	const admin = 1203
+	st := unix.Stat_t{Mode: 0644}
+	if !assignedAdmin(st, []byte("1203\n"), admin, admin) {
+		t.Fatal("rejected designated UID")
+	}
+	if assignedAdmin(st, []byte("1203"), 1204, 1204) || assignedAdmin(st, []byte("1203"), admin, 1204) ||
+		assignedAdmin(st, []byte("1203"), 1204, admin) || assignedAdmin(st, []byte("0"), 0, 0) ||
+		assignedAdmin(st, []byte("1203\n1204"), admin, admin) {
+		t.Fatal("accepted a different caller or ambiguous UID")
+	}
+	for _, bad := range []unix.Stat_t{{Uid: admin, Mode: 0600}, {Mode: 0664}, {Mode: 0646}} {
+		if assignedAdmin(bad, []byte("1203"), admin, admin) {
+			t.Fatal("accepted a user-controlled designation")
+		}
+	}
+}
+
+func TestInitPackLocalAdmin(t *testing.T) {
+	d, _, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	t.Chdir(base)
+	args := []string{"draft", "--pack", dir, "--config", "site.json", "--reference", "v2"}
+	local := append(slices.Clone(args), "--local-admin")
+	r := initCLI(t, nil, local...)
+	c := r.Candidate
+	if r.Written || c == nil || c.Lock != pack.Digest([]byte(readFixture(t, base, "approved.lock.json"))) ||
+		c.ID != r.ID || c.Version != r.Version || c.Lock != r.Lock || c.Upstream == "" || c.Revision == "" ||
+		!slices.Equal(r.Revisions, []string{"v2"}) || len(r.Filled.TaskImages) != 2 || !strings.Contains(r.Next, "--local-admin") {
+		t.Fatalf("incomplete preview: %+v", r)
+	}
+	initCLI(t, []string{"approval"}, initConfirmation(t, args, r)...)
+	initCLI(t, []string{"approval"}, append(local, "--approval", "wrong.lock")...)
+	initCLI(t, []string{"approval"}, append(args, "--approval", "bad", "--approval", "approved.lock.json")...)
+	if got := initCLI(t, []string{}, append(local, "--write")...); got.Code != "PREVIEW_REQUIRED" {
+		t.Fatal("ordinary save supplied approval")
+	}
+	initCLI(t, []string{}, append(initConfirmation(t, local, r), "--json")...)
+	withFile := append(slices.Clone(args), "--approval", "approved.lock.json")
+	if got := initCLI(t, []string{}, initConfirmation(t, withFile, r)...); got.Code != "PREVIEW_CHANGED" {
+		t.Fatal("reused local confirmation in a different mode")
+	}
+	writeFixture(t, dir, c.Entrypoint, "changed")
+	if got := initCLI(t, []string{"Entry"}, local...); got.Candidate != nil {
+		t.Fatal("showed a candidate after its entry changed")
+	}
+	if _, err := os.Stat("draft"); !os.IsNotExist(err) {
+		t.Fatal("wrote without interactive approval")
+	}
+}
+
 func TestInitPackReviewOnly(t *testing.T) {
 	d, _, dir := initFixture(t)
 	base := filepath.Dir(d.SiteProfile)
@@ -257,6 +309,9 @@ func TestInitPackReviewOnly(t *testing.T) {
 	args := []string{"new", "--pack", dir, "--config", "site.json"}
 	if r := initCLI(t, []string{"Pack"}, args...); r.Candidate == nil || !r.Candidate.ReviewOnly || !strings.Contains(r.Next, "review_only") {
 		t.Fatal("inspection did not identify a review-only Pack")
+	}
+	if r := initCLI(t, []string{"Pack"}, append(args, "--local-admin")...); !strings.Contains(r.Next, "review_only") {
+		t.Fatal("local approval offered for a review-only Pack")
 	}
 	args = append(args, "--approval", "review.lock", "--reference", "v2")
 	for _, call := range [][]string{args, append(args, "--write", "--preview-sha256", pack.Digest(nil))} {

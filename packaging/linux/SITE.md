@@ -6,7 +6,7 @@
 
 **官方 test 首先缺的是本次执行版独立核准的部署锁。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。要查看未决项，请保留制备输出。现有 16 项 `image_only` 仍不能接收实际任务，QC 未判定。不要直接运行该候选。输入、源码与生产核对稿都不能转换成执行包。
 
-以下示例适用于已适配的标准 Nextflow 执行包。已有独立核准锁、本站配置和 Docker 环境时，可直接跳到配置预览。
+以下示例适用于已适配的标准 Nextflow 执行包和 Docker 环境。只读核对可单独使用。准备独立站点时，可由实验室指定的管理账号确认一次，也可沿用已有独立核准锁。上面的官方 test 仍按其原验收条件核对。
 
 **先核对候选。** 离线也可操作。只需指定待核对的包，无需先生成站点模板。`../test site` 是将来保存草稿的位置，此时不会创建。即使提供了 `--config`，本步也不读取或验证站点设置。
 
@@ -16,14 +16,29 @@
 
 缺少核准时命令以非零状态退出，显示 `missing: ["approval"]`。请将 `candidate` 中的上游名称和修订、入口、包 ID、版本及锁摘要与包外的可信发布记录逐项比对。执行入口缺失、源码变动或安装锁与表单不匹配时，请先恢复完整版本。若标有 `review_only: true`，请停止，另选执行版。输入核对稿可只含声明，不保证安装了执行入口。
 
-这一步不写文件，也不核准来源。即使与模板同版，创建独立草稿仍须提供管理员在 Pack **之外独立留存**的原始核准锁。请勿临时复制待装包的锁充当核准。
+这一步不写文件，也不核准来源。请勿临时复制待装包的锁充当核准。
+
+### 一次指定实验室管理账号
+
+仅在选择本机确认时需要。由系统管理员在受控主机的 root 终端执行一次。将 `lab-manager` 换成已建立的专用普通账号。固定文件只存一个非零数字 UID，须由 root 所有，组和其他人不可写，不能是链接。
+
+```sh
+uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
+  printf '%s\n' "$uid" | install -o 0 -g 0 -m 0644 /dev/stdin /etc/helixweave-admin.uid
+```
+
+用该专用账号完成后续确认。普通成员和 Agent 使用其他账号，不能切换到该身份或改写系统登记、安装目录和站点配置。工具核对进程的实际与有效 UID，无法区分共用同一 UID 的人和自动化。更换管理员或回收 UID 前应更新或撤销登记。首次站点建号仍在启动阶段单独进行。
+
+### 核对配置并保存
 
 **预览配置。** 用 `--config` 指定可信的本站配置。若从空白草稿开始，先按[首次准备说明](#首次准备-bulk-站点)补齐模板中的参考声明等占位项。确认模板默认项的环境和计划文件布局可供测试使用。把路径、参考修订和具名配置换成本次获准的值。
 
 ```sh
 ./helixweave init '../test site' --pack ../test-pack --config ../local/site.json \
-  --approval ../approved/test.lock.json --reference ref2 --nextflow-profile test
+  --local-admin --reference ref2 --nextflow-profile test
 ```
+
+已有包外独立留存的原始核准锁时，将 `--local-admin` 换成 `--approval ../approved/test.lock.json`。两者不能同时使用。记录不匹配时请核实安装版本和独立记录，不会自动切换确认方式。
 
 先核对预览中的版本、入口、环境、输入根、参考修订和每个进程的镜像。具名配置只适用于有受控 Git 源和 `nextflow.config` 的包。不需要具名配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。
 
@@ -40,7 +55,11 @@
 
 在预览命令末尾加 `--profile ../changes.json` 再运行一次。已有补充文件时更新同一份即可，只填缺项和要改的设置。缺环境字段时也可在文件顶层加上对应字段，例如 `"Endpoint": "test-node"`。只补或覆盖一个镜像时可用 `--image 'COUNT=registry.example/count@sha256:…'`，填写核准的完整引用。该参数优先于补充文件和模板，可对不同进程重复指定。
 
-预览不会改动文件。按 `next` 和 `hint` 补齐所有缺项并核对预览后，在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。仅追加 `--write` 会返回 `PREVIEW_REQUIRED`。如果预览后换了目标路径、所用镜像或参考修订等有效配置，确认会返回 `PREVIEW_CHANGED`，不创建目录。请重新运行上面的预览命令，核对新值。写入成功后，新目录将包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。
+预览不会改动文件。按 `next` 和 `hint` 补齐缺项并核对有效配置。在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。仅追加 `--write` 会返回 `PREVIEW_REQUIRED`。
+
+**本机确认。** 指定账号先将预览中的 `candidate` 与独立可信发布记录逐项比对。确认终端提示的摘要与刚才核对过的 `next` 一致，再输入 `approve 包ID@版本`，例如合成包的 `approve sample-count@1.0.0`。直接回车取消。不能用管道或给写入命令加 `--json`。工具在答复后重新检查包和配置。若显示 `PREVIEW_CHANGED` 或核验失败，不会新建目录。请重新预览。
+
+成功后新目录包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。本机确认将 `PackVersion` 和 `PackLockSHA256` 写入包外的 `site.json`，无需另存一份锁。保留安装目录中的原锁和源码。新字段请使用同版程序读取，旧配置可继续省略版本。
 
 - 只复用模板默认项的环境、兼容计划和同名进程的固定镜像候选。仅复用 `ScanRoots.intake` 和明确选中的参考，不复制原站点账号、其他流程或历史结果。可用 `--input-dir`、`--reference-dir`、`--runtime docker` 明确指定本次设置。旧输入或参考目录已不存在时，用对应选项指定新位置，草稿目录须另选。请避开 `demo-state/`。
 - **写出成功仅表示生成草稿，`ready=false`、`service_checked=false`。** 按 `next` 单独运行 `doctor` 检查卷和隔离。镜像实物、服务与实际运行条件留给启动和预检。请保留原站点及已有草稿，写入中断后另选新目录。

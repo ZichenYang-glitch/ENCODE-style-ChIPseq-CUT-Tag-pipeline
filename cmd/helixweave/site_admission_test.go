@@ -123,6 +123,9 @@ func TestInstalledSiteAdmission(t *testing.T) {
 	bad.PackLockSHA256 = strings.Repeat("0", 64)
 	reject(bad, "PackLockSHA256")
 	bad = base
+	bad.PackVersion = "2.0.0"
+	reject(bad, "PackVersion")
+	bad = base
 	bad.SiteProfile = ""
 	reject(bad, "SiteProfile")
 	missing := profile

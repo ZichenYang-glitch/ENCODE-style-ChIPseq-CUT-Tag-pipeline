@@ -17,8 +17,8 @@ import (
 func initSite(args []string, machine bool) (any, error) {
 	for _, arg := range args {
 		key, _, _ := strings.Cut(arg, "=")
-		if key == "--pack" || key == "--config" || key == "--approval" {
-			return initPack(args)
+		if key == "--pack" || key == "--config" || key == "--approval" || key == "--local-admin" {
+			return initPack(args, machine)
 		}
 	}
 	exe, err := os.Executable()

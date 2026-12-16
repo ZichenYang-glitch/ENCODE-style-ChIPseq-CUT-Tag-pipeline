@@ -21,9 +21,9 @@ import (
 )
 
 const initPackUsage = `helixweave init DIR --pack PACK
-不传 --approval 和 --write 时只核对候选，不读取站点配置，非零退出。
-helixweave init DIR --pack PACK --config site.json --approval approved.lock.json [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
-提供包外独立核准锁后，核对配置预览再执行携带 --write 和 --preview-sha256 的完整 next 命令。`
+仅核对候选，不读取站点配置，非零退出。
+helixweave init DIR --pack PACK --config site.json (--local-admin | --approval approved.lock.json) [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
+--local-admin 由系统指定的 Linux 管理账号对照可信发布记录，在终端确认。已有包外独立核准锁时用 --approval。核对配置预览后再执行完整 next 命令。`
 
 type siteDraft struct {
 	catalogChange
@@ -48,13 +48,21 @@ func (r *siteDraft) need(field, next string) {
 	}
 }
 
-func initPack(args []string) (siteDraft, error) {
+func initPack(args []string, machine bool) (siteDraft, error) {
 	var r siteDraft
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	dir := f.String("pack", "", "")
 	config := f.String("config", "", "")
-	approval := f.String("approval", "", "")
+	var approval, invalid string
+	f.Func("approval", "", func(value string) error {
+		if approval != "" || strings.TrimSpace(value) == "" {
+			invalid = "approval"
+		}
+		approval = value
+		return nil
+	})
+	local := f.Bool("local-admin", false, "")
 	profile := f.String("profile", "", "")
 	runtime := f.String("runtime", "", "")
 	named := f.String("nextflow-profile", "", "")
@@ -79,17 +87,32 @@ func initPack(args []string) (siteDraft, error) {
 		r.Next = initPackUsage
 		return r, os.ErrInvalid
 	}
-	var empty string
 	f.Visit(func(opt *flag.Flag) {
-		if opt.Name != "image" && opt.Name != "preview-sha256" && strings.TrimSpace(opt.Value.String()) == "" {
-			empty = opt.Name
+		if opt.Name != "image" && opt.Name != "approval" && opt.Name != "preview-sha256" && strings.TrimSpace(opt.Value.String()) == "" {
+			invalid = opt.Name
 		}
 	})
-	if empty != "" {
-		r.need(empty, "管理员请为 --"+empty+" 指定有效值。")
+	if invalid != "" {
+		r.need(invalid, "管理员请为 --"+invalid+" 指定一个有效值。")
 		return r, os.ErrInvalid
 	}
-	inspect := *approval == "" && !*write
+	if *local && approval != "" {
+		r.need("approval", "已有独立记录时只用 --approval，不能与 --local-admin 混用。")
+		return r, os.ErrInvalid
+	}
+	// Collect the administrator's decision before re-reading the Pack and
+	// template so changes during the prompt also invalidate the preview.
+	var decision string
+	if *local && *write && *preview != "" {
+		if !machine {
+			decision = localDecision(*preview)
+		}
+		if decision == "" {
+			r.Next = "未确认，未写入。请在交互终端核对预览后执行完整的 next 命令，不加 --json。"
+			return r, os.ErrPermission
+		}
+	}
+	inspect := !*local && approval == "" && !*write
 	var source deployment
 	if !inspect && (*config == "" || catalogDocument(*config, &source) == nil) {
 		r.need("config", "站点管理员请用 --config 指定可信的本站配置，核对字段和参考声明。")
@@ -117,26 +140,36 @@ func initPack(args []string) (siteDraft, error) {
 			r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
 			return r, os.ErrInvalid
 		}
-		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要，再用 --approval 指定包外独立留存的核准锁，用 --config 指定可信的本站配置。")
+		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要。用 --config 指定本站模板，选择 --local-admin 在本机确认，或用 --approval 指定包外独立核准锁。")
 		r.Hint = "候选信息仅供比对，未读取站点配置，未核准、未写入。请勿复制待装包的锁充当核准。"
 		return r, os.ErrInvalid
 	}
-	d.PackLockSHA256, err = initApproval(src, d.PackDir, *approval)
-	if err != nil {
-		r.need("approval", "管理员请用 --approval 指定包外独立留存的核准锁原件，不能用待装包内的文件或链接。")
-		return r, err
-	}
-	wf, err := pack.Load(src, d.PackLockSHA256)
-	if err != nil {
-		r.Next = "管理员请核对 --approval 与安装版本，按核准原件恢复完整 Pack。"
-		err = r.diagnose(src, d.PackLockSHA256)
-		return r, err
+	var wf *pack.AST
+	if *local {
+		wf, err = pack.PreviewInstalled(src)
+		if err != nil {
+			r.need("Pack", "请对照可信发布记录恢复完整的 Pack、安装锁和表单。")
+			return r, err
+		}
+		d.PackVersion, d.PackLockSHA256 = wf.Version(), wf.LockDigest()
+	} else {
+		d.PackLockSHA256, err = initApproval(src, d.PackDir, approval)
+		if err != nil {
+			r.need("approval", "管理员请用 --approval 指定包外独立留存的核准锁原件，不能用待装包内的文件或链接。")
+			return r, err
+		}
+		wf, err = pack.Load(src, d.PackLockSHA256)
+		if err != nil {
+			r.Next = "管理员请核对 --approval 与安装版本，按核准原件恢复完整 Pack。"
+			err = r.diagnose(src, d.PackLockSHA256)
+			return r, err
+		}
 	}
 	r.ID, r.Version, r.Lock = wf.ID(), wf.Version(), wf.LockDigest()
 	r.Action = "draft"
 	r.Hint = "草稿尚未写入，未连接 Docker、建号或启动。"
 	if wf.ReviewOnly() {
-		r.need("Pack", "此包声明 review_only，仅供核对。管理员请用 --pack 和 --approval 选择独立核准的执行版本及对应的锁。")
+		r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
 		return r, os.ErrInvalid
 	}
 	if wf.Driver() != "nextflow" || wf.Tier() != "standard" {
@@ -169,12 +202,15 @@ func initPack(args []string) (siteDraft, error) {
 	if len(r.Missing) != 0 {
 		return r, os.ErrInvalid
 	}
-	err = r.finish(source, d, args, *write, *preview)
+	if *local {
+		r.Candidate = wf.Candidate()
+	}
+	err = r.finish(source, d, args, *write, *local, *preview, decision)
 	r.OK = err == nil
 	return r, err
 }
 
-func (r *siteDraft) finish(source, d deployment, args []string, write bool, preview string) error {
+func (r *siteDraft) finish(source, d deployment, args []string, write, local bool, preview, decision string) error {
 	target, err := filepath.Abs(args[0])
 	if err != nil {
 		return err
@@ -227,6 +263,9 @@ func (r *siteDraft) finish(source, d deployment, args []string, write bool, prev
 	digest := pack.Digest(raw)
 	if !write {
 		r.Hint += " 管理员请核对环境、参考和逐进程镜像，确认后执行完整的 next 命令。"
+		if local {
+			r.Hint += " 尚未核准。指定的 Linux 管理账号须对照独立可信发布记录核对 candidate，并在终端输入 approve 包ID@版本。"
+		}
 		r.Next = initCommand(append(append([]string{exe, "init"}, args...), "--write", "--preview-sha256", digest))
 	} else if preview == "" {
 		r.Next = "管理员请去掉 --write 重新预览，核对后执行完整的 next 命令。"
@@ -234,6 +273,12 @@ func (r *siteDraft) finish(source, d deployment, args []string, write bool, prev
 	} else if preview != digest {
 		r.Next = "管理员请去掉 --write 和 --preview-sha256 参数重新预览，核对后执行新的 next 命令。"
 		return r.fail("PREVIEW_CHANGED", "目标或有效配置与预览不一致，未写入草稿。")
+	} else if local && !localAdmin() {
+		r.need("approval", "请由实验室在 /etc/helixweave-admin.uid 指定的专用 Linux 管理账号确认。")
+		return os.ErrPermission
+	} else if local && decision != "approve "+r.ID+"@"+d.PackVersion {
+		r.Next = "请重新核对可信发布记录中的包 ID、版本与预览内容。"
+		return r.fail("NOT_CONFIRMED", "未确认本次版本，未写入草稿。")
 	} else {
 		if err := writeDraft(parent, target, &d, r.Filled); err != nil {
 			r.need("DIR", "草稿未写完。请保留现场，检查磁盘和权限后另选新目录。")

@@ -48,12 +48,18 @@ type Candidate struct {
 	ReviewOnly bool   `json:"review_only"`
 }
 
-func InspectInstalled(root *safefs.Root) (*Candidate, error) {
+// PreviewInstalled checks consistency for offline configuration only. Admission
+// still requires Load with the independent site lock.
+func PreviewInstalled(root *safefs.Root) (*AST, error) {
 	lock, err := Read(root, "pack.lock.json", MaxCompiledFile)
 	if err != nil {
 		return nil, err
 	}
-	a, err := loadInstalled(root, lock)
+	return loadInstalled(root, lock)
+}
+
+func InspectInstalled(root *safefs.Root) (*Candidate, error) {
+	a, err := PreviewInstalled(root)
 	if err != nil {
 		return nil, err
 	}
@@ -63,10 +69,14 @@ func InspectInstalled(root *safefs.Root) (*Candidate, error) {
 			return nil, err
 		}
 	}
+	return a.Candidate(), nil
+}
+
+func (a *AST) Candidate() *Candidate {
 	return &Candidate{
 		ID: a.ID(), Version: a.Version(), Lock: a.LockDigest(), Upstream: a.Upstream(),
 		Revision: a.Revision(), Entrypoint: a.Entrypoint(), ReviewOnly: a.ReviewOnly(),
-	}, nil
+	}
 }
 
 // CheckEntryDigest verifies a directly pinned entry. Compile already measured
