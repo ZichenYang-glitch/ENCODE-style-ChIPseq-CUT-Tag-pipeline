@@ -232,8 +232,9 @@ func (d *dictionary) decode(raw []byte) bool {
 		if d.traced() != r.Process.present || r.Process.present && !validProcessName(r.Process.value) {
 			return false
 		}
+		// publishDir hex-encodes the entire output tag in one 255-byte component.
 		if (r.RunTag.present || r.TaskPath.present) && (!d.Processes.present || r.Scope != "run") ||
-			r.RunTag.present && !identifier.MatchString(r.RunTag.value) ||
+			r.RunTag.present && (len(r.RunTag.value) > 127 || !identifier.MatchString(r.RunTag.value)) ||
 			r.TaskPath.present && (r.Cardinality == "many" || !validMemberName(r.TaskPath.value, true) || !validMemberName(r.Glob.value, true)) {
 			return false
 		}

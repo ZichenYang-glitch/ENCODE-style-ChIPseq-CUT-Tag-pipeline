@@ -69,12 +69,17 @@ func TestRunOutputPaths(t *testing.T) {
 		strings.Count(raw, `"run_tag":"shared"`) != 2 || !a.Matches("counts", "A/counts.tsv", "") || a.Matches("counts", "counts.tsv", "") {
 		t.Fatal(raw)
 	}
+	put(t, dir, "workflow.yaml", []byte(strings.ReplaceAll(decl, "run_tag: shared", "run_tag: "+strings.Repeat("x", 127))))
+	if _, err := Compile(root); err != nil {
+		t.Fatal(err)
+	}
 	for name, edit := range map[string][2]string{
 		"missing-inventory":  {inventory, ""},
 		"auxiliary":          {"'B:STEP': output", "'B:STEP': auxiliary"},
 		"destination":        {"glob: B/counts.tsv", "glob: A/counts.tsv"},
 		"destination-parent": {"glob: B/counts.tsv", "glob: A"},
 		"tag-token":          {"run_tag: shared", "run_tag: '{sample}'"},
+		"tag-directory":      {"run_tag: shared", "run_tag: " + strings.Repeat("x", 128)},
 		"empty-tag":          {"run_tag: shared", "run_tag: ''"},
 		"empty-source":       {"task_path: counts.tsv", "task_path: ''"},
 		"hidden":             {"task_path: counts.tsv", "task_path: sub/.private"},

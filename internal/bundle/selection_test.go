@@ -330,9 +330,13 @@ func TestRunOutputReadback(t *testing.T) {
 		defaults.Tasks[1].Tag != "s000001" || defaults.Tasks[1].TaskPath != "" {
 		t.Fatal(defaults.Tasks, err)
 	}
+	if _, err := Plan([]byte(strings.ReplaceAll(contract, "s000001", strings.Repeat("x", 127))), []byte(rows)); err != nil {
+		t.Fatal(err)
+	}
 	for _, edit := range [][2]string{
 		{`"counts.tsv"`, `null`}, {`"counts.tsv"`, `".hidden/file"`}, {`"counts.tsv"`, `"*.tsv"`},
 		{`"s000001"`, `null`}, {`"s000001"`, `"{sample}"`}, {"A/counts.tsv", "B/counts.tsv"},
+		{"s000001", strings.Repeat("x", 128)},
 		{`"1.8","required_anchors":[],"processes":{"A:STEP":"output","B:STEP":"output"}`, `"1.4","required_anchors":[]`},
 	} {
 		if _, err := Plan([]byte(strings.Replace(contract, edit[0], edit[1], 1)), []byte(rows)); err == nil {
