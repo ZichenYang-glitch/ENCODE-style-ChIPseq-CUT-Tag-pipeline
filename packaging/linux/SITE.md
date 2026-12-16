@@ -27,6 +27,21 @@
 
 相同条目返回 `unchanged`，不写文件。活动版本冲突、锁未获准或参考不匹配时先修正。仅浏览用 `pack import`。同 ID 的只读登记须另行审核移除，历史锁保留 `RecoveryOnly`。
 
+### 为已有流程换版
+
+同一流程 ID 已有活动版本时，用 `switch-execution`。在单独目录准备新版和对应的运行配置，保留旧版目录及配置。按上节的条目格式写好 `../next-count.json`，只填新版自己的设置。新版省略 `ReferenceRevisions` 或写成 `null` 时不授权任何参考，即使它是默认流程。
+
+以下以 `sample-count` 为例。把 `--workflow` 后的值换成目标 ID，从独立核准记录取得新版的 `approved_version` 和 `approved_lock`。先预览。
+
+```sh
+./helixweave pack switch-execution ../next-count.json --workflow sample-count \
+  --config ../my-site/site.json --version "$approved_version" --lock-sha256 "$approved_lock" --json
+```
+
+核对 `action=switch_execution`、`apply=restart`、`written=false`。新版的 `version`、`lock_sha256` 和 `reference_revisions` 在顶层，旧版的在 `previous`。确认后加 `--out ../my-site/site-next.json` 另存草稿。旧版按原有参考范围保留为 `RecoveryOnly`。原配置和运行中的服务保持不变。
+
+审核草稿后，停服并用 `./start-site ../my-site/site-next.json` 启动，沿用原账号。核对工作台显示的新版本及其他流程。新任务选用新版，旧任务仍按原锁定位。换版不会给工作流增加断点恢复能力。
+
 ## 首次准备 Bulk 站点
 
 在安装包外选择一个尚不存在的目录。下面两种方式任选一种，都会生成 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。准备草稿不会安装引擎、创建账号或启动服务。
@@ -113,6 +128,14 @@
 6. 成功后打开 **Results**，确认选中的结果代，查看 **Quality checks**，再下载所需文件。工作流报告与已经核对的测量项分开显示。核对归属和交接状态，保留这一代的清单摘要。
 
 本候选仅做本地合成验证。真实科学运行、恢复和异机接收仍需在获准环境核对。每个保留缓存的 Bulk 运行需为选中的输入和去重后的参考留一份空间。同一运行恢复复用副本，另开运行需再留一份。另计日志、任务暂存和输出。
+
+### 核对取消对象
+
+点 **Cancel** 后核对修订号和活动尝试，只有点 **Confirm cancellation** 才请求取消。若弹窗提示运行已变化，选择 **Review run** 重新查看状态。修订冲突时请重新核对，`PUBLISH_IN_PROGRESS` 表示已开始发布。遇到断线或无法确认的回执，先查最新状态。只有服务端显示 `cancelled` 才表示取消完成。
+
+### 通过 MCP 续读任务
+
+在只读模式调用 `get_run_evidence`，首次传 `run_id`。后续保持同一 `run_id`，用首屏 `getRunTaskEvidence.attempt_id` 固定尝试，把上一页 `getRunTaskEvidence.next_cursor` 原样传给 `cursor`。例如，首屏返回尝试 `first` 和游标 `"100"` 时，下一次传 `{"run_id":"r","attempt_id":"first","cursor":"100"}`。不要使用运行详情里的游标。任务游标为 `null` 时停止翻页，仍需检查任务证据的 `complete` 和 `issues`。
 
 ### 从质控指标找文件
 

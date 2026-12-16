@@ -246,7 +246,9 @@ a new proposal against the current revision.
 
 ## Apply and verify
 
-- For the example above, restart with `helixweave serve --config site.json`.
+- For the [version switch](#switch-the-active-version), stop the old service
+  and start the reviewed draft with `helixweave serve --config site-next.json`.
+  Keep the original `site.json` and both Pack directories.
   From an authenticated CLI, run `helixweave pack list --json`.
   Expect both IDs and only 2.0.0 for `sample-count`. Check reference selections with
   `helixweave ref list sample-count --json` and `helixweave ref list extra-count --json`.
