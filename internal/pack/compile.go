@@ -30,6 +30,8 @@ type ArtifactRule struct {
 	OutputType                     string      `json:"manifest_output_type,omitempty"`
 	Class                          string      `json:"artifact_role,omitempty"`
 	Process                        string      `json:"process,omitempty"`
+	RunTag                         string      `json:"run_tag,omitempty"`
+	TaskPath                       string      `json:"task_path,omitempty"`
 	Profile                        string      `json:"format_profile"`
 	Matrix                         object      `json:"matrix"`
 	Mapping                        string      `json:"tx2gene_role,omitempty"`
@@ -445,6 +447,12 @@ func (a *AST) compileDictionary(r *resources) error {
 		if traced != (rule.Process != "") {
 			return errors.New("each Nextflow output needs a process selector")
 		}
+		if (rule.RunTag != "" || rule.TaskPath != "") && (!traced || !a.HasProcessInventory() || rule.Scope != "run") {
+			return errors.New("run_tag and task_path require a run output in the Nextflow process inventory")
+		}
+		if rule.TaskPath != "" && (rule.Cardinality == "many" || !literalOutput(rule.TaskPath) || !literalOutput(rule.Glob)) {
+			return errors.New("task_path requires a single literal file and destination")
+		}
 		pattern := strings.ReplaceAll(rule.Glob, "{sample}", "sample")
 		if a.FileOutputs() {
 			pattern = strings.ReplaceAll(pattern, "{experiment}", "experiment")
@@ -570,6 +578,12 @@ func (a *AST) compileDictionary(r *resources) error {
 			role["glob"] = r.Glob
 			if traced {
 				role["process"] = r.Process
+				if r.RunTag != "" {
+					role["run_tag"] = r.RunTag
+				}
+				if r.TaskPath != "" {
+					role["task_path"] = r.TaskPath
+				}
 			}
 			if when := r.condition(); when != nil {
 				a.conditions = append(a.conditions, when)

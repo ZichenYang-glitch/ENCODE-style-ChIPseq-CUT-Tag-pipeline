@@ -356,6 +356,8 @@
               "manifest_output_type": {"$ref":"#/$defs/id"},
               "artifact_role": {"$ref":"#/$defs/class"},
               "process": {"$ref": "#/$defs/process"},
+              "run_tag": {"$ref": "#/$defs/id", "maxLength": 127},
+              "task_path": {"type": "string", "minLength": 1, "maxLength": 4095},
               "matrix": {
                 "type": "object",
                 "properties": {

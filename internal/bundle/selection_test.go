@@ -248,6 +248,115 @@ func TestProcessSelectionIsVersioned(t *testing.T) {
 	}
 }
 
+func readbackLock(processes ...string) (header, TraceLock) {
+	sum := traceDigest("fixture")
+	var h header
+	h.Pack.Lock = sum
+	l := TraceLock{Version: 6, Pack: sum, Run: "run", Attempt: "now"}
+	e, tr := &l.Execution, &l.Trace
+	e.Engine, e.Version, e.Session, e.Mode, e.Executor, e.Site, e.Profile = "nextflow", "test", sum, "local", "local", "test", sum
+	e.Isolation, e.Scope, e.Cleanup, e.Complete, e.Jobs = "subreaper_pgid", "local_controller", "drained", true, []string{}
+	e.Cache.Envelope, e.Cache.Parent, e.Cache.Trace = sum, "prior", traceDigest("prior")
+	tr.Runtime, tr.SHA, tr.Index, tr.Drain = "docker", sum, sum, sum
+	for _, name := range processes {
+		tr.Images = append(tr.Images, ProcessImage{name, sum})
+	}
+	return h, l
+}
+
+func task(id, process, tag string) Task {
+	return Task{ProcessImage: ProcessImage{process, traceDigest("fixture")}, ID: id, Tag: tag, Hash: traceDigest(id)[:32],
+		Status: "COMPLETED", Origin: "now", Exit: new(int), Attempt: 1, Sources: []string{}}
+}
+
+func TestRunOutputReadback(t *testing.T) {
+	const contract = `{"schema_version":"1.8","required_anchors":[],"processes":{"A:STEP":"output","B:STEP":"output"},"roles":{
+		"a":{"process":"A:STEP","scope":"run","run_tag":"s000001","task_path":"counts.tsv","glob":"A/counts.tsv","cardinality":"one"},
+		"b":{"process":"B:STEP","scope":"run","run_tag":"s000001","task_path":"counts.tsv","glob":"B/counts.tsv","cardinality":"one"}}}`
+	const rows = `{"samples":["S"],"owners":[{"sample_id":"S","execution_token":"s000001"}],"selection":{"references":{},"config":{},"members":[]}}`
+	var d dictionary
+	p, err := Plan([]byte(contract), []byte(rows))
+	if err != nil || !d.decode([]byte(contract)) || len(p.Tasks) != 2 || len(p.Members) != 2 {
+		t.Fatal(p, err)
+	}
+	h, l := readbackLock("A:STEP", "B:STEP")
+	h.Run, h.Attempt, h.Reference = l.Run, l.Attempt, json.RawMessage("null")
+	var files []Artifact
+	for i, r := range p.Tasks {
+		if r.Tag != "s000001" || r.Scope != (Scope{Kind: "run"}) || r.TaskPath != "counts.tsv" || r.Pattern != p.Members[i].Path || r.Pattern != r.Process[:1]+"/counts.tsv" {
+			t.Fatal(r)
+		}
+		files = append(files, Artifact{Scope: r.Scope, PruneTarget: PruneTarget{Role: r.Role, ID: r.Role, Path: "results/" + r.Pattern, File: File{SHA256: traceDigest(r.Role), Size: 1}}})
+	}
+	a, b := task("1", "A:STEP", "s000001"), task("2", "B:STEP", "s000001")
+	a.Sources, b.Sources = []string{"a"}, []string{"b"}
+	a.Status, a.Origin = "CACHED", "prior"
+	l.Execution.Cache.Keys = []string{l.ReuseKey(a, map[string]File{"a": files[0].File})}
+	check := func(want bool) {
+		t.Helper()
+		l.Trace.Tasks = []Task{b, a}
+		l.Evidence, err = BindEvidence(l.Run, l.Attempt, l.Receipt(), h.Pack.Lock, p, files)
+		raw, e := json.Marshal(l)
+		if err != nil || e != nil || d.verifyTrace(raw, h, p, files, Manifest{}) != want {
+			t.Fatal("unexpected task ownership", l.Trace.Tasks, err, e)
+		}
+	}
+	check(true)
+	evidence, err := json.Marshal(l.Evidence)
+	if err != nil || !verifyProofs(evidence, h, p, files) {
+		t.Fatal("original proof", err)
+	}
+	changed, err := Plan([]byte(strings.Replace(contract, `"counts.tsv"`, `"other.tsv"`, 1)), []byte(rows))
+	if err != nil || verifyProofs(evidence, h, changed, files) {
+		t.Fatal("source not frozen", err)
+	}
+	a.Sources, b.Sources = b.Sources, a.Sources
+	check(false)
+	a.Sources, b.Sources = b.Sources, a.Sources
+	b.Tag = "-"
+	check(false)
+	b.Tag = a.Tag
+	a.Origin = "other"
+	check(false)
+	a.Origin = "prior"
+	l.Version = 5
+	check(false)
+	// Each option is independent. Missing task_path follows the destination,
+	// and a missing run_tag retains the untagged selector.
+	mixed := strings.Replace(contract, `"run_tag":"s000001",`, "", 1)
+	mixed = strings.Replace(mixed, `"task_path":"counts.tsv","glob":"B/counts.tsv"`, `"glob":"B/counts.tsv"`, 1)
+	defaults, err := Plan([]byte(mixed), []byte(rows))
+	if err != nil || len(defaults.Tasks) != 2 || defaults.Tasks[0].Tag != "-" || defaults.Tasks[0].TaskPath != "counts.tsv" ||
+		defaults.Tasks[1].Tag != "s000001" || defaults.Tasks[1].TaskPath != "" {
+		t.Fatal(defaults.Tasks, err)
+	}
+	if _, err := Plan([]byte(strings.ReplaceAll(contract, "s000001", strings.Repeat("x", 127))), []byte(rows)); err != nil {
+		t.Fatal(err)
+	}
+	for _, edit := range [][2]string{
+		{`"counts.tsv"`, `null`}, {`"counts.tsv"`, `".hidden/file"`}, {`"counts.tsv"`, `"*.tsv"`},
+		{`"s000001"`, `null`}, {`"s000001"`, `"{sample}"`}, {"A/counts.tsv", "B/counts.tsv"},
+		{"s000001", strings.Repeat("x", 128)},
+		{`"1.8","required_anchors":[],"processes":{"A:STEP":"output","B:STEP":"output"}`, `"1.4","required_anchors":[]`},
+	} {
+		if _, err := Plan([]byte(strings.Replace(contract, edit[0], edit[1], 1)), []byte(rows)); err == nil {
+			t.Fatal("accepted", edit)
+		}
+	}
+	single := strings.NewReplacer(`,"B:STEP":"output"`, "", `"process":"B:STEP"`, `"process":"A:STEP"`).Replace(contract)
+	const second = `"scope":"run","run_tag":"s000001","task_path":"counts.tsv","glob":"B/counts.tsv"`
+	for _, other := range []string{
+		second,
+		`"scope":"run","run_tag":"s000001","glob":"*.tsv/child"`,
+		`"scope":"sample","glob":"{sample}.tsv"`,
+	} {
+		rules := strings.Replace(single, second, other, 1)
+		if _, err := Plan([]byte(rules), []byte(rows)); err == nil {
+			t.Fatal("ambiguous task accepted", other)
+		}
+	}
+}
+
 func TestTaggedAuxiliaryReadback(t *testing.T) {
 	const contract = `{"schema_version":"1.8","required_anchors":[],"processes":{
 		"JOIN":"output","PREP":{"auxiliary_tag":"s000001"},"A:STEP":{"auxiliary_tag":"{sample}","when_config":{"filter":true}},
@@ -263,22 +372,8 @@ func TestTaggedAuxiliaryReadback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := traceDigest("fixture")
-	var h header
-	h.Pack.Lock = sum
-	l := TraceLock{Version: 6, Pack: sum, Run: "run", Attempt: "now"}
+	h, l := readbackLock("JOIN", "PREP", "A:STEP", "B:STEP")
 	e, tr := &l.Execution, &l.Trace
-	e.Engine, e.Version, e.Session, e.Mode, e.Executor, e.Site, e.Profile = "nextflow", "test", sum, "local", "local", "test", sum
-	e.Isolation, e.Scope, e.Cleanup, e.Complete, e.Jobs = "subreaper_pgid", "local_controller", "drained", true, []string{}
-	e.Cache.Envelope, e.Cache.Parent, e.Cache.Trace = sum, "prior", traceDigest("prior")
-	tr.Runtime, tr.SHA, tr.Index, tr.Drain = "docker", sum, sum, sum
-	for _, name := range []string{"JOIN", "PREP", "A:STEP", "B:STEP"} {
-		tr.Images = append(tr.Images, ProcessImage{name, sum})
-	}
-	task := func(id, process, tag string) Task {
-		return Task{ProcessImage: ProcessImage{process, sum}, ID: id, Tag: tag, Hash: traceDigest(id)[:32],
-			Status: "COMPLETED", Origin: "now", Exit: new(int), Attempt: 1, Sources: []string{}}
-	}
 	out, fixed := task("1", "JOIN", "-"), task("2", "PREP", "s000001")
 	a, b := task("3", "A:STEP", "s000001"), task("4", "A:STEP", "s000002")
 	a.Status, a.Origin = "CACHED", "prior"

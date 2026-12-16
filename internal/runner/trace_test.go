@@ -50,7 +50,7 @@ func traceInputs(t *testing.T, d *Local) map[string][]byte {
 	d.Site.TaskImages = map[string]TaskImage{"COUNT": ref}
 	site, e := json.Marshal(d.Site)
 	traceOK(t, e)
-	p := TracePlan{Launcher: pack.Digest([]byte("engine")), Entry: pack.Digest([]byte("engine")), Site: pack.Digest(site), Rules: []TraceRule{{"COUNT", "s000001", "item", "s000001.txt", "sample", "S", "one"}}}
+	p := TracePlan{Launcher: pack.Digest([]byte("engine")), Entry: pack.Digest([]byte("engine")), Site: pack.Digest(site), Rules: []TraceRule{{Process: "COUNT", Tag: "s000001", Role: "item", Pattern: "s000001.txt", Kind: "sample", Owner: "S", Cardinality: "one"}}}
 	putTrace(t, d.DB, "locks/run/trace-plan.json", p)
 	return map[string][]byte{"params.json": []byte("{}"), "samples.tsv": []byte("sample\ns000001\n")}
 }
@@ -142,6 +142,77 @@ func TestTraceIdentifiesThisAttemptsTaskBytes(t *testing.T) {
 	i.Mode = "scheduler-native"
 	if _, e = d.Launch(t.Context(), i); e == nil {
 		t.Fatal("remote launch accepted")
+	}
+}
+
+func TestTraceRunOutputPaths(t *testing.T) {
+	d, i, root := setup(t, "nextflow", "apptainer")
+	plan := TracePlan{Processes: pack.ProcessInventory{"A:STEP": "output", "B:STEP": "output"}}
+	var rows []TaskEvidence
+	for n, id := range []string{"A", "B"} {
+		rule := TraceRule{Process: id + ":STEP", Tag: "shared", Kind: "run", Role: id, Pattern: id + "/counts.tsv", TaskPath: "counts.tsv", Cardinality: "one"}
+		plan.Rules = append(plan.Rules, rule)
+		row := TaskEvidence{ID: []string{"1", "2"}[n], Process: rule.Process, Tag: rule.Tag, Status: "COMPLETED", Hash: pack.Digest([]byte(id))[:32], Files: map[string]Member{}}
+		row.workdir = filepath.Join(root, row.dir(i.Run))
+		putTrace(t, d.Work, row.dir(i.Run)+"/counts.tsv", id)
+		dir := filepath.Join(root, "runs/run/attempts/a1/outputs", row.Process, hex.EncodeToString([]byte(row.Tag)))
+		traceOK(t, os.MkdirAll(dir, 0700))
+		traceOK(t, os.Symlink(row.workdir+"/counts.tsv", dir+"/counts.tsv"))
+		rows = append(rows, row)
+	}
+	a, b := rows[0], rows[1]
+	v := TraceReport{Intent: i, Tasks: []TaskEvidence{b, a}}
+	traceOK(t, d.bindOutputs(&v, plan, nil))
+	traceOK(t, v.bindProducers(TraceReport{}))
+	outputs := v.Sources()
+	if len(outputs) != 2 {
+		t.Fatal(outputs)
+	}
+	for n, r := range plan.Rules {
+		row, out := rows[n], outputs[r.Pattern]
+		if out.TaskID != row.ID || out.Process != r.Process || out.Tag != r.Tag || out.Member != row.dir(i.Run)+"/counts.tsv" ||
+			out.Evidence.Path != r.Pattern || out.Evidence.SHA != pack.Digest([]byte(r.Role)) || !row.matchesFiles([]TraceRule{r}, map[string]bool{}) ||
+			taskDestination([]TraceRule{r}, r.TaskPath) != r.Pattern || taskDestination([]TraceRule{r}, r.Pattern) != "" {
+			t.Fatal(r, out)
+		}
+	}
+	a.Status, b.Status = "CACHED", "CACHED"
+	child := TraceReport{Intent: LaunchIntent{CleanupScope: CleanupScope{Attempt: "a2"}}, Tasks: []TaskEvidence{a, b}}
+	traceOK(t, child.bindProducers(v))
+	if len(child.Reused) != 2 || child.Tasks[0].Origin != i.Attempt {
+		t.Fatal(child.Reused)
+	}
+	child.Tasks[0].Hash, child.Tasks[1].Hash = b.Hash, a.Hash
+	if child.bindProducers(v) == nil {
+		t.Fatal("swapped cache sources")
+	}
+	a.Tag = "-"
+	if _, err := plan.assign([]TaskEvidence{a, b}, true); err == nil {
+		t.Fatal("accepted forged tag")
+	}
+	a.Tag = b.Tag
+	m := a.Files["A/counts.tsv"]
+	m.TaskPath = "other.tsv"
+	a.Files["A/counts.tsv"] = m
+	if a.matchesFiles(plan.Rules[:1], map[string]bool{}) || d.bindOutputs(&v, plan, v.Tasks) == nil {
+		t.Fatal("accepted substituted source in saved evidence")
+	}
+	link := filepath.Join(root, "runs/run/attempts/a1/outputs", a.Process, hex.EncodeToString([]byte(a.Tag)), "counts.tsv")
+	traceOK(t, os.Remove(link))
+	if d.bindOutputs(&v, plan, nil) == nil {
+		t.Fatal("accepted missing witness")
+	}
+	for _, target := range []string{b.workdir + "/counts.tsv", a.workdir} {
+		traceOK(t, os.Symlink(target, link))
+		if d.bindOutputs(&v, plan, nil) == nil {
+			t.Fatal("accepted wrong link", target)
+		}
+		traceOK(t, os.Remove(link))
+	}
+	traceOK(t, os.Symlink(a.workdir+"/counts.tsv", link))
+	traceOK(t, os.Remove(a.workdir+"/counts.tsv"))
+	if d.bindOutputs(&v, plan, nil) == nil {
+		t.Fatal("accepted missing file")
 	}
 }
 

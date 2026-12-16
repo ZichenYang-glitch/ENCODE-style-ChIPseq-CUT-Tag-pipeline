@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -36,6 +37,17 @@ type TraceOutput struct {
 // TraceRule is expanded from the locked plan before any command runs.
 type TraceRule struct {
 	Process, Tag, Role, Pattern, Kind, Owner, Cardinality string
+	TaskPath                                              string `json:",omitempty"`
+}
+
+func (r TraceRule) sourcePattern() string { return cmp.Or(r.TaskPath, r.Pattern) }
+
+// Only a literal source can be renamed. A glob preserves each matched path.
+func (r TraceRule) destination(source string) string {
+	if r.TaskPath != "" {
+		return r.Pattern
+	}
+	return source
 }
 
 func (r TraceRule) accepts(count int) bool {
@@ -54,6 +66,7 @@ type TracePlan struct {
 type Member struct {
 	Role, SHA, Stamp string
 	Size             int64
+	TaskPath         string `json:",omitempty"` // Files is keyed by destination
 }
 
 type TaskEvidence struct {
@@ -300,7 +313,7 @@ func (d *Local) members(base, pattern string, budget *int) ([]string, error) {
 	return paths, nil
 }
 
-func (d *Local) measureOutput(name, role string) (Member, error) {
+func (d *Local) measureOutput(name, role, taskPath string) (Member, error) {
 	f, e := d.Work.Read(name)
 	if e != nil {
 		return Member{}, e
@@ -316,7 +329,7 @@ func (d *Local) measureOutput(name, role string) (Member, error) {
 	if e != nil || err != nil || n != before.Size() || pack.FileStamp(before) != pack.FileStamp(after) {
 		return Member{}, fs.ErrInvalid
 	}
-	return Member{role, fmt.Sprintf("%x", h.Sum(nil)), pack.FileStamp(before), n}, nil
+	return Member{role, fmt.Sprintf("%x", h.Sum(nil)), pack.FileStamp(before), n, taskPath}, nil
 }
 
 func (d *Local) taskPlan(run, digest string) (TracePlan, error) {
@@ -461,30 +474,32 @@ func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence
 		base := t.dir(i.Run)
 		prefix := fmt.Sprintf("runs/%s/attempts/%s/outputs/%s/%x", i.Run, i.Attempt, t.Process, t.Tag)
 		for _, rule := range rules {
-			names, err := d.members(prefix, rule.Pattern, &budget)
+			pattern := rule.sourcePattern()
+			names, err := d.members(prefix, pattern, &budget)
 			if err != nil {
 				return err
 			}
 			hits := 0
-			for _, name := range names {
-				if !pack.ReferencePath(name) || seen[name] || len(seen) >= 4096 {
+			for _, source := range names {
+				name := rule.destination(source)
+				if !pack.ReferencePath(source) || !pack.ReferencePath(name) || seen[name] || len(seen) >= 4096 {
 					return fs.ErrInvalid
 				}
-				if err := d.witness(prefix, name, t.workdir); err != nil {
-					if errors.Is(err, fs.ErrNotExist) && !strings.Contains(rule.Pattern, "*") {
+				if err := d.witness(prefix, source, t.workdir); err != nil {
+					if errors.Is(err, fs.ErrNotExist) && !strings.Contains(pattern, "*") {
 						continue
 					}
 					return err
 				}
 				var m Member
 				if saved == nil {
-					m, err = d.measureOutput(base+"/"+name, rule.Role)
+					m, err = d.measureOutput(base+"/"+source, rule.Role, rule.TaskPath)
 					if err != nil {
 						return err
 					}
 				} else {
 					m = saved[n].Files[name]
-					if m.Role != rule.Role || !SHA.MatchString(m.SHA) || m.Size < 0 {
+					if m.Role != rule.Role || m.TaskPath != rule.TaskPath || !SHA.MatchString(m.SHA) || m.Size < 0 {
 						return fs.ErrInvalid
 					}
 				}
@@ -650,14 +665,15 @@ func (d *Local) resumeParent(i LaunchIntent, rehash bool) (TraceReport, error) {
 	}
 	for _, t := range v.Tasks {
 		for file, want := range t.Files {
+			source := t.dir(i.Run) + "/" + cmp.Or(want.TaskPath, file)
 			if rehash {
-				got, e := d.measureOutput(t.dir(i.Run)+"/"+file, want.Role)
+				got, e := d.measureOutput(source, want.Role, want.TaskPath)
 				if e != nil || got != want {
 					return v, fs.ErrInvalid
 				}
 				continue
 			}
-			f, e := d.Work.Read(t.dir(i.Run) + "/" + file)
+			f, e := d.Work.Read(source)
 			if e != nil {
 				return v, e
 			}
@@ -731,7 +747,7 @@ func (t TaskEvidence) matchesFiles(rules []TraceRule, seen map[string]bool) bool
 	for name, m := range t.Files {
 		r, ok := byRole[m.Role]
 		match, _ := path.Match(r.Pattern, name)
-		if !ok || !match || !pack.ReferencePath(name) || strings.Contains("/"+name, "/.") || seen[name] || len(seen) >= 4096 || m.Size < 0 || !SHA.MatchString(m.SHA) {
+		if !ok || !match || m.TaskPath != r.TaskPath || !pack.ReferencePath(name) || strings.Contains("/"+name, "/.") || seen[name] || len(seen) >= 4096 || m.Size < 0 || !SHA.MatchString(m.SHA) {
 			return false
 		}
 		seen[name] = true
@@ -792,7 +808,7 @@ func (v TraceReport) Sources() map[string]TraceOutput {
 	out := map[string]TraceOutput{}
 	for _, t := range v.Tasks {
 		for name, m := range t.Files {
-			out[name] = TraceOutput{t.ID, t.Process, t.Tag, t.dir(v.Intent.Run) + "/" + name, pack.EvidenceSource{Path: name, Role: m.Role, SHA: m.SHA, Size: m.Size}}
+			out[name] = TraceOutput{t.ID, t.Process, t.Tag, t.dir(v.Intent.Run) + "/" + cmp.Or(m.TaskPath, name), pack.EvidenceSource{Path: name, Role: m.Role, SHA: m.SHA, Size: m.Size}}
 		}
 	}
 	return out

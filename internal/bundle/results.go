@@ -170,6 +170,8 @@ type dictionary struct {
 		Cardinality string                 `json:"cardinality"`
 		Profile     string                 `json:"format_profile"`
 		Process     planField[string]      `json:"process,omitempty"`
+		RunTag      planField[string]      `json:"run_tag,omitempty"`
+		TaskPath    planField[string]      `json:"task_path,omitempty"`
 		Glob        planField[string]      `json:"glob,omitempty"`
 		When        planField[scalars]     `json:"when_config,omitempty"`
 		Matrix      planField[*matrixRule] `json:"matrix,omitempty"`
@@ -228,6 +230,12 @@ func (d *dictionary) decode(raw []byte) bool {
 	outputs := map[string]bool{}
 	for _, r := range d.Roles {
 		if d.traced() != r.Process.present || r.Process.present && !validProcessName(r.Process.value) {
+			return false
+		}
+		// publishDir hex-encodes the entire output tag in one 255-byte component.
+		if (r.RunTag.present || r.TaskPath.present) && (!d.Processes.present || r.Scope != "run") ||
+			r.RunTag.present && (len(r.RunTag.value) > 127 || !identifier.MatchString(r.RunTag.value)) ||
+			r.TaskPath.present && (r.Cardinality == "many" || !validMemberName(r.TaskPath.value, true) || !validMemberName(r.Glob.value, true)) {
 			return false
 		}
 		if d.Processes.present {
