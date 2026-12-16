@@ -77,8 +77,7 @@ export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApp
     [input, grant],
   );
   const review = checked.ok ? checked.diff : null;
-  const canEdit = state === 'previewed' &&
-    (checked.ok || (checked.code !== 'STALE_OR_INVALID_PATCH' && checked.code !== 'PATCH_CONTEXT_FORBIDDEN'));
+  const canEdit = state === 'previewed' && (checked.ok || checked.code !== 'PATCH_CONTEXT_FORBIDDEN');
 
   const locate = state === 'previewed' && grant?.focusCell ? (id: string, column: string) => {
     onLocate();

@@ -112,6 +112,30 @@ it('does not let the second click from Back or Preview cancel, reject or apply t
   expect(close).toHaveBeenCalledOnce();
 });
 
+it('ignores the second Preview click on the backdrop when an error shortens the card', async () => {
+  const { preview, edit, close } = openImport();
+  const source = JSON.stringify({ ...proposal, commands: proposal.commands[0] });
+  edit(source);
+  await userEvent.click(preview);
+  expect(screen.getByRole('alert')).toHaveTextContent('STALE_OR_INVALID_PATCH');
+  expect(apply()).toBeDisabled();
+  const backdrop = screen.getByRole('dialog').previousElementSibling!;
+  fireEvent.click(backdrop, { detail: 2 });
+  expect(close).not.toHaveBeenCalled();
+  await backToEdit(source);
+  await userEvent.click(backdrop);
+  expect(close).toHaveBeenCalledOnce();
+  expect(applyPatch).not.toHaveBeenCalled();
+});
+
+it.each([{ draft_id: 'other' }, { contract_sha256: 'other' }])('cannot retarget a malformed proposal for %o', async mismatch => {
+  const { preview, edit } = openImport();
+  edit(JSON.stringify({ ...proposal, commands: proposal.commands[0], ...mismatch }));
+  await userEvent.click(preview);
+  expect(screen.queryByRole('button', { name: 'Back to edit' })).toBeNull();
+  expect(apply()).toBeDisabled();
+});
+
 it('keeps edits on cancellation, rereads the same file and rejects its stale revision', async () => {
   const { picker, editor, preview, edit, close } = openImport();
   const source = JSON.stringify({ ...proposal, base_revision: 1 });

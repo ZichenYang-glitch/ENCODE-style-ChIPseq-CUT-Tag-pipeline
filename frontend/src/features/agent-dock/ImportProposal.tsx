@@ -73,13 +73,14 @@ export default function ImportProposal({ close }: { close: () => void }) {
     setInput(patch);
   }
 
-  return (
+  // STALE_OR_INVALID_PATCH also covers malformed commands. Let the user repair them on the same draft.
+  const draft = grant?.kind === 'draft' ? grant : null;
+  const sameDraft = input && draft && input.draft_id === draft.draft_id &&
+    input.base_revision === draft.revision && input.contract_sha256 === draft.contract_sha256;
+
+  const dialog = (
     <Dialog open onOpenChange={close}>
-      <DialogContent className="flex max-h-[90dvh] flex-col gap-3"
-        onClickCapture={event => {
-          // A second click on Preview or Back can land on a different action after the view changes.
-          if (event.detail > 1) event.stopPropagation();
-        }}>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-3">
         <DialogTitle>{input ? 'Review imported proposal' : 'Import proposal'}</DialogTitle>
         <p className="m-0 text-sm text-ink-muted">
           {input ? 'Changes below are calculated from your current draft. Check each value before applying.'
@@ -87,8 +88,8 @@ export default function ImportProposal({ close }: { close: () => void }) {
         </p>
         {input ? (
           <div className="-m-4 flex min-h-0 flex-col">
-            <DraftPatchCard input={input} grant={grant?.kind === 'draft' ? grant : null}
-              onEdit={() => setInput(null)} onReject={close} onApplied={close} onLocate={close} />
+            <DraftPatchCard input={input} grant={draft} onEdit={sameDraft ? () => setInput(null) : undefined}
+              onReject={close} onApplied={close} onLocate={close} />
           </div>
         ) : (
           <>
@@ -130,5 +131,11 @@ export default function ImportProposal({ close }: { close: () => void }) {
         )}
       </DialogContent>
     </Dialog>
+  );
+  // Capture above the portal so a second Preview or Back click cannot hit a new action or the backdrop.
+  return (
+    <div className="contents" onClickCapture={event => { if (event.detail > 1) event.stopPropagation(); }}>
+      {dialog}
+    </div>
   );
 }
