@@ -53,7 +53,8 @@ func initSite(args []string, machine bool) (any, error) {
 func initTools() map[string]any {
 	detected := map[string]string{}
 	for _, name := range []string{"docker", "apptainer"} {
-		if path, e := exec.LookPath(name); e == nil {
+		// Relative PATH matches count for discovery. The runner still requires an absolute override.
+		if path, err := exec.LookPath(name); err == nil || errors.Is(err, exec.ErrDot) {
 			detected[name] = path
 		}
 	}

@@ -65,7 +65,7 @@
   --reference-dir '../references'
 ```
 
-- `--runtime` 接受 `docker` 或 `apptainer`，显式指定始终优先。省略时合看 `PATH` 和服务默认路径。只有一种后端且程序路径符合服务规则时预填。两种都存在时保留 `<docker-or-apptainer>` 供选择。缺依赖仍能生成草稿。
+- `--runtime` 接受 `docker` 或 `apptainer`，显式指定始终优先。省略时合看 `PATH` 和服务默认路径。只有一种后端且程序路径符合服务规则时预填。两种都存在时保留 `<docker-or-apptainer>` 供选择。`PATH` 中的相对路径只用于发现程序，不会写入服务配置。缺依赖仍能生成草稿。
 - `--json` 输出同一份报告。`detected` 列出 `PATH` 中可见的程序，`service_executable` 单列按草稿检查程序文件的结果。Docker 使用固定程序路径。选择 Apptainer 时，如服务默认路径未找到程序，请核对预填的 `ApptainerPath` 来自可信安装，所在目录不能由组或其他用户写入，工作卷须允许执行。
 - **草稿生成后仍为 `ready=false`。** 初始化不连接 Docker 服务、不扫描输入或推断参考修订，普通 `nextflow` 不会填入离线启动器 `Program`。按报告中的 `doctor` 命令检查已填卷和进程隔离。按下表补齐 `missing` 列出的字段，核对 `pending` 中的待确认项，再按[预览配置与首次登录](#预览配置与首次登录)核对启动条件。
 

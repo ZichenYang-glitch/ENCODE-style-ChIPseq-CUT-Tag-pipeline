@@ -273,9 +273,9 @@ class PrepareSite(unittest.TestCase):
         for name in ("input files", "references"):
             (self.root / name).mkdir()
 
-        def init(*args, success=True):
+        def init(*args, success=True, search_path=tools):
             result = subprocess.run([binary, "init", *args, "--json"], cwd=self.root, timeout=10,
-                                    env={"PATH": str(tools)}, capture_output=True, text=True)
+                                    env={"PATH": str(search_path)}, capture_output=True, text=True)
             self.assertEqual(result.returncode == 0, success, result)
             self.assertFalse((self.root / "invoked").exists())
             report = json.loads(result.stdout)
@@ -312,6 +312,13 @@ class PrepareSite(unittest.TestCase):
         self.assertEqual(set(both["detected"]), {"docker", "apptainer"})
         self.assertNotIn("Runtime", both["filled"])
         self.assertIn("选择", "".join(both["pending"]))
+        relative = init("relative", search_path="./tools")
+        self.assertEqual(set(relative["detected"]), {"docker", "apptainer"})
+        self.assertNotIn("Runtime", relative["filled"])
+        chosen = init("chosen", "--runtime", "apptainer", search_path="./tools")
+        self.assertEqual(chosen["filled"]["Runtime"], "apptainer")
+        self.assertNotIn("ApptainerPath", json.loads(Path(chosen["profile"]).read_bytes()))
+        self.assertEqual(chosen["service_executable"], empty["service_executable"])
 
         self.report.write_text(json.dumps(dict(self.summary, ready=False)))
         report = init(self.dest.name, "--runtime", "apptainer", "--bulk", self.report, self.manifest,
