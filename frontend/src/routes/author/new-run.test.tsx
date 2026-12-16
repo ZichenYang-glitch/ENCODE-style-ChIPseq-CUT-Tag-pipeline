@@ -470,6 +470,20 @@ describe('saved conditional settings', () => {
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
   });
 
+  it('shows the final enum default when another default changes the allowed values', async () => {
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: {
+      ...schema.config_schema,
+      properties: { group: groupSchema, batch: { type: 'integer', default: 4 }, x: { type: 'string', default: 'a' } },
+      if: { required: ['batch'] },
+      then: { properties: { x: { type: 'string', enum: ['b', 'bb'], default: 'b' } } },
+    } });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, config: { group: { enabled: false } } });
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+    expect(await screen.findByLabelText('x')).toHaveValue('b');
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
   it('blocks an unstable form even when the root switch is on and a child is closed', async () => {
     api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: {
       ...schema.config_schema, properties: { enabled: { type: 'boolean' }, group: groupSchema, x: { type: 'string' } },

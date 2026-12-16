@@ -43,17 +43,16 @@ function retainClosedSections(saved: JsonObject, populated: JsonObject): JsonObj
   return result;
 }
 
-// ConfigEditor already fills open fields once. Supply only the keys added
-// in later passes as display defaults, including fields declared only in "then".
-function laterDefaults(first: JsonObject, resolved: JsonObject): RJSFSchema {
+// A later pass can add a field or change its default (e.g. an enum).
+// Only keys absent from the draft are eligible for display defaults.
+function displayDefaults(saved: JsonObject, resolved: JsonObject): RJSFSchema {
   const properties: Record<string, RJSFSchema> = {};
   for (const [key, value] of Object.entries(resolved)) {
-    const initial = first[key];
-    if (initial === undefined) properties[key] = { default: value };
-    else if (isPlainObject(initial) && isPlainObject(value)) {
-      const nested = laterDefaults(initial, value);
+    const original = saved[key];
+    if (isPlainObject(value) && (original === undefined || isPlainObject(original))) {
+      const nested = displayDefaults(original ?? {}, value);
       if (nested.properties) properties[key] = nested;
-    }
+    } else if (original === undefined) properties[key] = { default: value };
   }
   return Object.keys(properties).length ? { properties } : {};
 }
@@ -62,7 +61,6 @@ function laterDefaults(first: JsonObject, resolved: JsonObject): RJSFSchema {
 // the form's display so viewing settings leaves the saved draft and retry intact.
 function formProps(schema: RJSFSchema, saved: JsonObject, kind: 'config' | 'options') {
   let value = saved;
-  let first = saved;
   for (let pass = 0; pass < 64; pass++) {
     const populated = getDefaultFormState(rjsfValidator, schema, value, schema);
     if (!isJsonObject(populated)) return null;
@@ -70,11 +68,11 @@ function formProps(schema: RJSFSchema, saved: JsonObject, kind: 'config' | 'opti
     const next = retained ?? populated;
     if (deepEquals(next, value)) {
       if (!retained) return { schema, value };
-      // Keep the draft intact for YAML, clear confirmation and undo.
-      const displaySchema = pass > 1 ? mergeSchemas(schema, laterDefaults(first, value)) : schema;
+      // ConfigEditor fills open fields once. Seed that pass without changing
+      // the draft used for YAML, clear confirmation and undo.
+      const displaySchema = pass > 1 ? mergeSchemas(schema, displayDefaults(saved, value)) : schema;
       return { schema: displaySchema, value: saved };
     }
-    if (pass === 0) first = next;
     value = next;
   }
   return null;
