@@ -250,7 +250,7 @@ func TestProcessSelectionIsVersioned(t *testing.T) {
 
 func TestTaggedAuxiliaryReadback(t *testing.T) {
 	const contract = `{"schema_version":"1.8","required_anchors":[],"processes":{
-		"JOIN":"output","PREP":{"auxiliary_tag":"build"},"A:STEP":{"auxiliary_tag":"{sample}","when_config":{"filter":true}},
+		"JOIN":"output","PREP":{"auxiliary_tag":"s000001"},"A:STEP":{"auxiliary_tag":"{sample}","when_config":{"filter":true}},
 		"B:STEP":{"auxiliary_tag":"{sample}","when_config":{"filter":false}}},
 		"roles":{"note":{"process":"JOIN","scope":"run","glob":"note.txt","cardinality":"optional"}}}`
 	var d dictionary
@@ -279,7 +279,7 @@ func TestTaggedAuxiliaryReadback(t *testing.T) {
 		return Task{ProcessImage: ProcessImage{process, sum}, ID: id, Tag: tag, Hash: traceDigest(id)[:32],
 			Status: "COMPLETED", Origin: "now", Exit: new(int), Attempt: 1, Sources: []string{}}
 	}
-	out, fixed := task("1", "JOIN", "-"), task("2", "PREP", "build")
+	out, fixed := task("1", "JOIN", "-"), task("2", "PREP", "s000001")
 	a, b := task("3", "A:STEP", "s000001"), task("4", "A:STEP", "s000002")
 	a.Status, a.Origin = "CACHED", "prior"
 	e.Cache.Keys = []string{l.ReuseKey(a, map[string]File{})}
@@ -293,6 +293,7 @@ func TestTaggedAuxiliaryReadback(t *testing.T) {
 		}
 	}
 	check(true, out, fixed, b, a)
+	check(true, out, a, b, fixed)
 	check(true, out, a)
 	check(false, fixed, a)
 	check(false, out, a, task("5", a.Process, a.Tag))
@@ -304,6 +305,9 @@ func TestTaggedAuxiliaryReadback(t *testing.T) {
 	e.Cache.Parent = "another"
 	check(false, out, a)
 	e.Cache.Parent = "prior"
+	a.Process = fixed.Process // Same tag and image, different declaring process.
+	check(false, out, a)
+	a.Process = b.Process
 	a.Tag = b.Tag // A valid token, but the reuse key binds the original one.
 	check(false, out, a)
 }

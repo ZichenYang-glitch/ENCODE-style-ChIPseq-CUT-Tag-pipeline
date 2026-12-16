@@ -196,7 +196,6 @@ type dictionary struct {
 }
 
 var processName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$`)
-var sampleTag = regexp.MustCompile(`^s[0-9]{6}$`)
 
 type taggedAuxiliary struct {
 	Tag  string             `json:"auxiliary_tag"`
@@ -250,7 +249,7 @@ func (d *dictionary) decode(raw []byte) bool {
 		var mode string
 		if raw.Kind() == '{' {
 			var aux taggedAuxiliary
-			if !decodeDocument(raw, &aux) || aux.Tag != "{sample}" && (!identifier.MatchString(aux.Tag) || sampleTag.MatchString(aux.Tag)) ||
+			if !decodeDocument(raw, &aux) || aux.Tag != "{sample}" && !identifier.MatchString(aux.Tag) ||
 				aux.When.present && !validCondition(aux.When.value) {
 				return false
 			}

@@ -570,14 +570,14 @@ func TestTaskProjectionUsesDrainEvidence(t *testing.T) {
 func TestTaggedAuxiliaryAssignment(t *testing.T) {
 	plan := TracePlan{
 		Processes:       pack.ProcessInventory{"JOIN": "output", "PREP": "tagged_auxiliary", "A:STEP": "tagged_auxiliary", "B:STEP": "tagged_auxiliary", "CHECK": "image_only"},
-		AuxiliaryTags:   map[string]string{"PREP": "build", "A:STEP": "{sample}"},
-		AuxiliaryOwners: map[string]map[string]string{"build": {"build": ""}, "{sample}": {"s000001": "A", "s000002": "B"}},
+		AuxiliaryTags:   map[string]string{"PREP": "s000001", "A:STEP": "{sample}"},
+		AuxiliaryOwners: map[string]map[string]string{"s000001": {"s000001": ""}, "{sample}": {"s000001": "A", "s000002": "B"}},
 		Rules:           []TraceRule{{Process: "JOIN", Tag: "-"}},
 	}
 	out := TaskEvidence{Process: "JOIN", Tag: "-"}
 	_, err := plan.assign([]TaskEvidence{out}, true)
 	traceOK(t, err) // Every auxiliary may be skipped.
-	fixed := TaskEvidence{Process: "PREP", Tag: "build"}
+	fixed := TaskEvidence{Process: "PREP", Tag: "s000001"}
 	a := TaskEvidence{Process: "A:STEP", Tag: "s000001", Status: "COMPLETED", Hash: "first", Attempt: 1}
 	b := TaskEvidence{Process: "A:STEP", Tag: "s000002", Status: "COMPLETED", Hash: "second", Attempt: 1}
 	rows := []TaskEvidence{fixed, b, a, out}
@@ -586,8 +586,15 @@ func TestTaggedAuxiliaryAssignment(t *testing.T) {
 	if rows[0].Sample != "" || rows[1].Sample != "B" || rows[2].Sample != "A" || len(matched[0])+len(matched[1])+len(matched[2]) != 0 {
 		t.Fatal("auxiliary claimed a file rule or the wrong owner")
 	}
+	// The same exact tag is run-scoped on PREP and sample-scoped on A:STEP.
+	reversed := []TaskEvidence{a, fixed, out}
+	_, err = plan.assign(reversed, true)
+	traceOK(t, err)
+	if reversed[0].Sample != "A" || reversed[1].Sample != "" {
+		t.Fatal("attribution depended on order")
+	}
 	for _, bad := range [][]TaskEvidence{
-		{a, a}, {fixed, fixed}, {{Process: "PREP", Tag: "Build"}}, {{Process: "PREP", Tag: "-"}},
+		{a, a}, {fixed, fixed}, {{Process: "PREP", Tag: "S000001"}}, {{Process: "PREP", Tag: "-"}},
 		{{Process: "B:STEP", Tag: a.Tag}}, {{Process: "CHECK", Tag: a.Tag}},
 		{{Process: a.Process, Tag: "A"}}, {{Process: a.Process, Tag: "s000003"}},
 	} {

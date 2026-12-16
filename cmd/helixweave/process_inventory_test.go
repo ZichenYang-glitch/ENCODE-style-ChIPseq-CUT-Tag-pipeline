@@ -273,7 +273,7 @@ func TestNextflowInventoryContract(t *testing.T) {
 		"{}", "null", "{PREP: auxiliary}", "{'FLOW:JOIN': auxiliary}", "{'FLOW:JOIN': image_only}",
 		"{'FLOW:JOIN': output, UNUSED: output}", "{'FLOW:JOIN': output, X: any}", "{'FLOW:JOIN': output, '.*': auxiliary}",
 		"{'FLOW:JOIN': output, PREP: output, PREP: auxiliary}", "{'FLOW:JOIN': output, X: image_only, X: auxiliary}",
-		"{'FLOW:JOIN': {auxiliary_tag: prep}}", "{'FLOW:JOIN': output, X: {auxiliary_tag: s000001}}",
+		"{'FLOW:JOIN': {auxiliary_tag: prep}}", "{'FLOW:JOIN': output, X: {auxiliary_tag: '-'}}",
 		"{'FLOW:JOIN': output, X: {auxiliary_tag: prep, when_config: {missing: true}}}",
 	} {
 		writeFixture(t, dir, file, strings.Replace(decl, inventory, bad, 1))
@@ -287,7 +287,7 @@ func TestNextflowInventoryContract(t *testing.T) {
 		record{"FLOW:JOIN": "output", "EXTRA": "output"}, record{"FLOW:JOIN": "output", "bad*": "auxiliary"}, record{"FLOW:JOIN": "output", "X": "any"},
 		json.RawMessage(`{"FLOW:JOIN":"output","X":"image_only","X":"auxiliary"}`),
 		record{"FLOW:JOIN": record{"auxiliary_tag": "prep"}},
-		record{"FLOW:JOIN": "output", "X": record{"auxiliary_tag": "s000001"}},
+		record{"FLOW:JOIN": "output", "X": record{"auxiliary_tag": "-"}},
 		record{"FLOW:JOIN": "output", "X": record{"auxiliary_tag": "prep", "when_config": nil}},
 		record{"FLOW:JOIN": "output", "X": "tagged_auxiliary"},
 	} {
@@ -304,7 +304,7 @@ func TestNextflowInventoryContract(t *testing.T) {
 		t.Fatal("downgraded inventory")
 	}
 
-	const tagged = `{"FLOW:JOIN":"output","PREP":{"auxiliary_tag":"build","when_config":{"unit":"fragments"}},"prep":{"auxiliary_tag":"{sample}"}}`
+	const tagged = `{"FLOW:JOIN":"output","PREP":{"auxiliary_tag":"s000001","when_config":{"unit":"fragments"}},"prep":{"auxiliary_tag":"{sample}"}}`
 	writeFixture(t, dir, file, strings.Replace(decl, inventory, tagged, 1))
 	b := lockInputPack(t, dir)
 	doc, err := b.SampleDocument(record{"samples": []any{record{"sample": "A"}, record{"sample": "A"}, record{"sample": "B"}}})
@@ -317,8 +317,8 @@ func TestNextflowInventoryContract(t *testing.T) {
 	requireOK(t, json.Unmarshal(raw, &plan))
 	if b.LockDigest() == a.LockDigest() || frozen.ProcessesSHA != pack.Digest([]byte(tagged)) ||
 		!maps.Equal(plan.Processes.Names(), want) || plan.Processes["PREP"] != "tagged_auxiliary" || plan.Processes["prep"] != "tagged_auxiliary" ||
-		!maps.Equal(plan.AuxiliaryTags, map[string]string{"PREP": "build", "prep": "{sample}"}) ||
-		!maps.Equal(plan.AuxiliaryOwners["build"], map[string]string{"build": ""}) ||
+		!maps.Equal(plan.AuxiliaryTags, map[string]string{"PREP": "s000001", "prep": "{sample}"}) ||
+		!maps.Equal(plan.AuxiliaryOwners["s000001"], map[string]string{"s000001": ""}) ||
 		!maps.Equal(plan.AuxiliaryOwners["{sample}"], map[string]string{"s000001": "A", "s000002": "B"}) || len(plan.Rules) != 1 {
 		t.Fatal("tagged auxiliaries differ from frozen process or sample inventory")
 	}
