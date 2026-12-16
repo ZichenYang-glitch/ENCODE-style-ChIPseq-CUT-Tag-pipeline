@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryFilters } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertOctagon, Play, RotateCcw, Square, X } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { cancelRun, getRun, getRunTaskEvidence, startRun } from '../../api/generated/runs/runs';
@@ -31,8 +31,6 @@ type ResumeTarget = RunRecord & { parent_attempt_id: string; cache_envelope_sha2
 type StartAction = { mode: 'initial'; target: RunRecord } | { mode: 'resume'; target: ResumeTarget };
 
 const publicId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-
-class EvidenceMismatch extends Error {}
 
 // Eligibility belongs to the server. Only offer a complete start request.
 function hasResumeTarget(run: RunRecord): run is ResumeTarget {
@@ -71,11 +69,35 @@ function cancellationError(error: unknown): string {
   return `409 ${error.code} · ${fallback}`;
 }
 
-function taskEvidenceState(page: TaskEvidenceResponse | undefined) {
-  if (!page) return 'pending';
-  if (page.issues?.some(issue => issue.code === 'TRACE_UNAVAILABLE')) return 'unavailable';
-  if (page.next_cursor) return 'partial';
-  return page.complete ? 'complete' : 'unavailable';
+type EvidenceLoss = 'denied' | 'gone' | 'unavailable';
+type EvidencePage = Pick<TaskEvidenceResponse, 'attempt_id' | 'items' | 'next_cursor'> & { loss?: EvidenceLoss };
+
+async function readEvidencePage(runId: string, attemptId: string, execution: TaskExecution | 'ALL', cursor?: string): Promise<EvidencePage> {
+  const lost = (loss: EvidenceLoss, id = attemptId) => ({ attempt_id: id, items: [], next_cursor: null, loss });
+  let page: TaskEvidenceResponse;
+  try {
+    page = await getRunTaskEvidence(runId, {
+      attempt_id: attemptId || undefined,
+      execution: execution === 'ALL' ? undefined : execution,
+      cursor,
+    });
+  } catch (error) {
+    // A definitive loss must survive a later failed fetch. Leave transient retries to Query.
+    if (error instanceof ApiError) {
+      if (error.status === 401 || error.status === 403) return lost('denied');
+      if (error.status === 404 || error.status === 410) return lost('gone');
+    }
+    throw error;
+  }
+  const { attempt_id, items, next_cursor } = page;
+  if (page.run_id !== runId || (attemptId && attempt_id !== attemptId) ||
+      items.some(item => !attempt_id || item.attempt_id !== attempt_id || !publicId.test(item.task_key))) {
+    return lost('unavailable');
+  }
+  if (page.issues?.some(issue => issue.code === 'TRACE_UNAVAILABLE') || (!next_cursor && !page.complete)) {
+    return lost('unavailable', attempt_id);
+  }
+  return { attempt_id, items, next_cursor };
 }
 
 function formatDuration(seconds: number | null | undefined): string {
@@ -158,52 +180,42 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const evidence = useInfiniteQuery({
     queryKey: [...evidenceScope(attemptId), execution],
     initialPageParam: undefined as string | undefined,
-    queryFn: async (context) => {
-      const page = await getRunTaskEvidence(run.run_id, {
-        attempt_id: attemptId || undefined,
-        execution: execution === 'ALL' ? undefined : execution,
-        cursor: context.pageParam,
-      });
-      if (page.run_id !== run.run_id || (attemptId && page.attempt_id !== attemptId) ||
-          page.items.some(item => !page.attempt_id || item.attempt_id !== page.attempt_id || !publicId.test(item.task_key))) {
-        throw new EvidenceMismatch('Task evidence does not match this run and attempt.');
-      }
-      if (taskEvidenceState(page) === 'unavailable' && !context.signal.aborted) {
-        // An initial lookup can finish after the user has selected the resolved attempt.
-        // In that case even the same filter has a separate explicit query.
-        const affectedAttempt = attemptId || page.attempt_id;
-        const otherFilters: QueryFilters = {
-          queryKey: evidenceScope(affectedAttempt),
-          predicate: query => affectedAttempt !== attemptId || query.queryKey.at(-1) !== execution,
-        };
-        queryClient.removeQueries({ ...otherFilters, type: 'inactive' });
-        // A late page can arrive while another filter is already on screen.
-        void queryClient.cancelQueries(otherFilters);
-        queryClient.setQueriesData(otherFilters, { pages: [page], pageParams: [undefined] });
+    queryFn: async ({ queryKey, pageParam }) => {
+      // Reading the signal would cancel subsequent reads when switching filters.
+      // A late loss still applies unless the original query state has been replaced.
+      const pending = queryClient.getQueryState(queryKey);
+      const page = await readEvidencePage(run.run_id, attemptId, execution, pageParam);
+      if (page.loss && pending && pending === queryClient.getQueryState(queryKey)) {
+        const scope = { queryKey: evidenceScope(page.attempt_id) };
+        // Replace the whole chain, including this continuation and any filter now on screen.
+        void queryClient.cancelQueries(scope);
+        queryClient.setQueriesData(scope, { pages: [page], pageParams: [undefined] });
+        if (page.loss === 'unavailable') {
+          // An initial lookup and the resolved attempt have separate queries even for the same filter.
+          queryClient.removeQueries({
+            ...scope, type: 'inactive',
+            predicate: query => page.attempt_id !== attemptId || query.queryKey.at(-1) !== execution,
+          });
+        } else {
+          // Keep the reason visible while a revisited filter checks again from page one.
+          void queryClient.invalidateQueries({ ...scope, refetchType: 'none' });
+        }
+        queryClient.removeQueries({ queryKey: ['run-log', run.run_id, page.attempt_id] });
       }
       return page;
     },
-    getNextPageParam: (lastPage) => taskEvidenceState(lastPage) === 'partial' ? lastPage.next_cursor : undefined,
+    getNextPageParam: page => page.next_cursor || undefined,
     enabled: evidenceEnabled,
   });
 
-  // A later trace failure invalidates the earlier pages for this attempt.
-  const availability = taskEvidenceState(evidence.data?.pages.at(-1));
-  const failure = evidence.failureReason;
-  const status = failure instanceof ApiError ? failure.status : undefined;
-  const accessDenied = status === 401 || status === 403;
-  const attemptGone = status === 404 || status === 410;
-  const retryPage = evidence.isFetchNextPageError && !(failure instanceof EvidenceMismatch) && (!status || status >= 500);
-  const unavailable = availability === 'unavailable' || accessDenied || attemptGone ||
-    failure instanceof EvidenceMismatch || (evidence.isError && !retryPage);
-  const moreAvailable = availability === 'partial';
+  const loss = evidence.data?.pages.at(-1)?.loss;
+  const accessDenied = loss === 'denied';
+  const attemptGone = loss === 'gone';
+  const status = evidence.failureReason instanceof ApiError ? evidence.failureReason.status : undefined;
+  const retryPage = evidence.isFetchNextPageError && (!status || status >= 500);
+  const unavailable = Boolean(loss) || (evidence.isError && !retryPage);
+  const moreAvailable = evidence.hasNextPage;
   const pages = !evidenceEnabled || unavailable ? undefined : evidence.data?.pages;
-
-  useEffect(() => {
-    if (!accessDenied) return;
-    queryClient.removeQueries({ queryKey: ['task-evidence', run.run_id], type: 'inactive' });
-    queryClient.removeQueries({ queryKey: ['run-log', run.run_id] });
-  }, [accessDenied, queryClient, run.run_id]);
 
   const resolvedAttempt = defaultAttemptId || (!attemptId && !invalidLink && evidence.data?.pages[0]?.attempt_id);
   useEffect(() => {
@@ -253,7 +265,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   // target so the same key cannot silently reopen on a later revision.
   const discardTask = taskKey && !selected && !malformedLink && !lookingForTask &&
     (invalidLink || unavailable || !evidence.isPending);
-  const completeMiss = availability === 'complete' && unfiltered && !unavailable && !invalidLink;
+  const completeMiss = Boolean(pages) && !moreAvailable && unfiltered;
   useEffect(() => {
     if (!selected) setOpenLog(undefined);
     if (!discardTask || !requestedAttempt) return;
