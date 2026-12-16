@@ -56,7 +56,7 @@ def declaration():
     return git_declaration(text, "production.2")
 
 
-def checkout(installed, root, release, revision):
+def checkout(installed, root, release, revision, *, exact_root=False):
     # Do not inherit Git directory overrides, URL rewrites or checkout filters.
     env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "file",
@@ -65,13 +65,27 @@ def checkout(installed, root, release, revision):
     def git(*args):
         subprocess.run(["git", *args], cwd=root, env=env, check=True)
 
+    fetch_options = []
+    if exact_root:
+        # Explicit --git-dir also handles a linked worktree's .git file.
+        # Never let upload-pack guess a sibling named <directory>.git.
+        metadata = installed / ".git"
+        worktree = metadata.exists()
+        if worktree:
+            installed = metadata
+        probe = subprocess.run(["git", "--git-dir", installed, "rev-parse", "--is-bare-repository"],
+                               env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if probe.returncode or probe.stdout != (b"false\n" if worktree else b"true\n"):
+            sys.exit("无法从本地检出，请指定工作树根或裸仓库根目录。")
+        fetch_options.append("--upload-pack=git upload-pack --strict")
+
     root.mkdir()
     try:
         git("init", "-q", "--template=")
         # Keep the commit loose for the Pack compiler's 4096-member tree limit.
         git("-c", "fetch.unpackLimit=4097", "fetch", "-q", "--depth=1",
             "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-            "--", installed, revision)
+            *fetch_options, "--", installed, revision)
         git("checkout", "-q", "--detach", revision, "--")
     except subprocess.CalledProcessError:
         sys.exit(f"无法从本地检出 nf-core/rnaseq {release}（{revision}）。"

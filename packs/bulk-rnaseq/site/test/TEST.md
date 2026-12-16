@@ -11,7 +11,7 @@ cat ../test-site/test-checks.json
 
 ## 从可信离线 Git 仓库核对源码
 
-先在包根目录执行 `sha256sum --quiet -c SHA256SUMS`。安装本地 Git 后，将下面的 `../rnaseq` 换成含随包 `inputs.yaml` 指定提交的可信离线仓库。目标必须在安装包和原仓库之外，不能沿用已有草稿目录。
+先在包根目录执行 `sha256sum --quiet -c SHA256SUMS`。安装本地 Git 后，将下面的 `../rnaseq` 换成含随包 `inputs.yaml` 指定提交的可信离线仓库。请指定工作树根（包括链接工作树）或裸仓库根，勿传工作树内的 `.git` 子目录。工具不会向上查找或补上 `.git` 后缀。目标必须在安装包和原仓库之外，不能沿用已有草稿目录。
 
 ```sh
 ./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq

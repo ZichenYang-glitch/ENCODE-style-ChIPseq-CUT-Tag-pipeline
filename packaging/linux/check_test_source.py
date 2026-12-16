@@ -95,6 +95,16 @@ def check(binary, root):
     loose = root / "loose files"
     shutil.copytree(repo, loose, ignore=shutil.ignore_patterns(".git"))
     assert "本地检出" in prepare(source=loose).stderr and not dest.exists()
+    # A non-strict Git fetch also tries <directory>.git, even when the
+    # requested directory contains only loose files.
+    bare = loose.with_suffix(".git")
+    git("clone", "-q", "--bare", "--no-local", repo, bare)
+    linked = root / "linked"
+    git("worktree", "add", "-q", "--detach", linked, pin)
+    for folder in (loose, repo / "conf", bare / "objects"):
+        assert "本地检出" in prepare(source=folder).stderr and not dest.exists()
+    nested = repo / "nested"
+    assert "本地检出" in prepare(nested, repo / ".git").stderr and not nested.exists()
     template.write_text(text)
     assert "声明" in prepare().stderr and not dest.exists()
     bind(pin)
@@ -130,6 +140,12 @@ def check(binary, root):
     prepare(replay, code=0)
     assert read(replay / "test-checks.json") == report
     assert digest(replay / "pack/pack.lock.json") == lock
+    for origin in (bare, linked):
+        folder = root / (origin.name + " review")
+        prepare(folder, origin, code=0)
+        assert read(folder / "test-checks.json") == report
+        assert digest(folder / "pack/pack.lock.json") == lock
+    print("PASS  explicit worktree, linked worktree and bare roots only, no suffix or parent lookup")
     for args in ((), ("--bootstrap", "alice")):
         assert "禁止建号和启动" in run(start, *args, dest / "site.json", code=1).stderr
     for invalid in (site["PackLockSHA256"], old["candidate_lock_sha256"], digest(bulk / "pack.lock.json")):

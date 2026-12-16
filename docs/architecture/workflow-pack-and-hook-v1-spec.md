@@ -604,6 +604,8 @@ Linux 安装包的 `--bulk-test` 草稿预填 `IncludeNextflowConfig=true` 和 `
 
 IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `--test-source 本地仓库`。省略时沿用原输入草稿和锁。指定时只从该可信离线 Git 仓库取随包测试声明固定的提交，在安装包和原仓库之外新建独立副本。沿用 S2e 编译核对整棵检出，声明 `upstream.git_root: upstream`，将 Entry 指向副本内的 `pack/upstream/main.nf`。用随包测试清单的摘要核对输入声明、入口、`nextflow.config` 和 `conf/test.config`，不解析配置。保留 `bulk-rnaseq-test` 身份、输入参数和合成产物规则，版本追加 `.source.1`。`test-checks.json` 记录提交、入口和两份配置的摘要、新候选锁摘要及待核事项，保持 `ready=false`。
 
+`--test-source` 只接受明确指定的工作树根（包括链接工作树）或裸仓库根。禁止从父目录或相邻同名 `.git` 仓库猜取提交。传入工作树的 `.git` 元数据目录时拒绝制备。
+
 仅用临时无任务标记提交验收。核对独立副本能通过入口源码检查，缺少指定提交、散文件、缺件、摘要不符或已有目标均拒绝。副本发生变动时重新编译须拒绝。未核准锁仍在只读预览时被拒，生产制备和原输入草稿不变。源码核对不代表生效配置、站点预检或运行验收。
 
 IRENE-331 的 [check-members](../../packs/bulk-rnaseq/site/test/TEST.md) 在默认只读模式下用独立证据核对表内成员和可选的外部视图。匹配退出 0，拒绝退出 1，缺视图退出 3。管理员负责证据来源。此模式不向执行驱动交付额外成员，也不证明真实运行环境的可见性。

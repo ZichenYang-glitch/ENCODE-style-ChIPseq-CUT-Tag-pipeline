@@ -85,7 +85,7 @@ def build_test_pack(examples, pack, installed):
             sys.exit("test 声明与随包源码记录不符，请恢复同版安装包。")
         text = text.replace("# Input draft only. No upstream checkout,", "# Source review only. No")
         text = text.replace("(test input draft)", "(test source review)")
-        tools["checkout"](installed, pack / "upstream", release, revision)
+        tools["checkout"](installed, pack / "upstream", release, revision, exact_root=True)
 
     (pack / "workflow.yaml").write_text(text + marker + outputs, encoding="utf-8")
     result = tools["compile_pack"](pack, True)
