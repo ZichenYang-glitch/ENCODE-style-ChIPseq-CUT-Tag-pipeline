@@ -470,18 +470,22 @@ describe('saved conditional settings', () => {
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
   });
 
-  it.each(['base', 'else'])('shows and saves the final enum default when the initial default is in %s', async source => {
+  it.each([
+    { source: 'base', saved: {}, expected: 'b' },
+    { source: 'else', saved: {}, expected: 'b' },
+    { source: 'else', saved: { x: 'bb' }, expected: 'bb' },
+  ])('shows and saves the final enum choice with $source defaults and $saved', async ({ source, saved, expected }) => {
     const group = { enabled: false };
     const x = source === 'base' ? { type: 'string', default: 'a' } : { type: 'string' };
-    await openSettings({ group }, { group: groupSchema, batch: { type: 'integer', default: 4 }, x }, {
+    await openSettings({ group, ...saved }, { group: groupSchema, batch: { type: 'integer', default: 4 }, x }, {
       if: { required: ['batch'] },
       then: { properties: { x: { type: 'string', enum: ['b', 'bb'], default: 'b' } } },
-      ...(source === 'else' && { else: { properties: { x: { type: 'string', default: 'a' } } } }),
+      ...(source === 'else' && { else: { properties: { x: { type: 'string', enum: ['a', 'aa'], default: 'a' } } } }),
     });
     expect(screen.getByLabelText('batch')).toHaveValue(4);
-    expect(screen.getByLabelText('x')).toHaveValue('b');
+    expect(screen.getByLabelText('x')).toHaveValue(expected);
     fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
-    await expectSave(2, { group, count: 0, batch: 4, x: 'b' });
+    await expectSave(2, { group, count: 0, batch: 4, x: expected });
   });
 
   it('blocks an unstable form even when the root switch is on and a child is closed', async () => {

@@ -1,6 +1,6 @@
 import { type ComponentProps, lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
+import { deepEquals, getDefaultFormState, mergeDefaultsWithFormData, type RJSFSchema } from '@rjsf/utils';
 import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
 import { SampleTable, type SampleCellIssue, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
@@ -46,11 +46,23 @@ const DraftConfig = lazy(async () => {
 // the form's display so viewing settings leaves the saved draft and retry intact.
 function formValue(schema: RJSFSchema, saved: JsonObject, preserve?: (saved: JsonObject, populated: JsonObject) => JsonObject) {
   let value = saved;
+  let fillingConfig = !!preserve;
   for (let pass = 0; pass < 64; pass++) {
     const populated = getDefaultFormState(rjsfValidator, schema, value, schema);
     if (!isJsonObject(populated)) return null;
     const next = preserve ? preserve(saved, populated) : populated;
     if (deepEquals(next, value)) return value;
+    if (fillingConfig) {
+      // A provisional enum may reject a saved choice before its controlling
+      // default exists. Fill missing values first, then let RJSF reconcile
+      // any remaining conflicts against the resulting conditions.
+      const filled = mergeDefaultsWithFormData(next, saved, true);
+      if (filled && !deepEquals(filled, value)) {
+        value = filled;
+        continue;
+      }
+      fillingConfig = false;
+    }
     value = next;
   }
   return null;
