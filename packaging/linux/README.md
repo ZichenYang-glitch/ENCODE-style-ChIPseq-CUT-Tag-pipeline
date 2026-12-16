@@ -6,14 +6,16 @@
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
 - 已有流程需要[换版](SITE.md#为已有流程换版)时，用 `pack switch-execution` 预览并另存草稿。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
-- 新建 Bulk 站点时，已有安装摘要和参考清单可用 `./start-site --prepare ../my-site --bulk ../pack.json ../reference.json` 预填草稿。手动填写时省略 `--bulk` 和两个文件名。按[站点指南](SITE.md#首次准备-bulk-站点)核准版本和锁，补齐目录和环境。仅在空站点首次用 `./start-site --bootstrap alice ../my-site/site.json`，将 alice 换为管理员用户名。
+- 有生产摘要和参考清单时，执行 `./start-site --prepare ../my-site --bulk ../pack.json ../reference.json` 预填草稿。手动填写时省略 `--bulk` 和两个文件名。本版 Bulk 生产核对副本和官方 `test` 输入草稿均为 `ready=false`，禁止用于建号或启动。
+- 已有独立核准的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项都要填写自己的 `PackLockSHA256`。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 
 ### 管理员从本地文件准备站点
 
 | 目标 | 在本包根目录使用的入口 | 本版核对范围 |
 | --- | --- | --- |
-| 准备 Bulk 副本 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site` | 从指定提交创建独立副本，输出待核准的锁和入口。已用合成仓库核对。 |
+| 核对 Bulk 生产配置 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site` | 从指定提交准备候选锁和 56 个进程的镜像核对表。 |
+| 核对 Bulk 官方 test 输入 | `./start-site --prepare ../test-site --bulk-test` | 单独生成测试草稿，待核项目见 `test-checks.json`。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
 | 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和下载。限单输入根和单参考版本，不支持恢复。 |
 | 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备和预览。Snakemake 的只读暂存已用合成标记验证，原生流程与真实结果仍待验收。 |

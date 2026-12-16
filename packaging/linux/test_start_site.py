@@ -1,4 +1,5 @@
 """Exercise start-site in a disposable kit. No server or engine is needed."""
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -22,7 +23,7 @@ class PrepareSite(unittest.TestCase):
         self.engine_version = json.loads((source / "site/nextflow.json").read_text())["Version"]
         self.launcher = shutil.copy(linux / "start-site", kit)
         binary = kit / "helixweave"
-        binary.write_text("#!/bin/sh\ntouch invoked\nexit 1\n")
+        binary.write_text('#!/bin/sh\necho "$1 $2" > invoked\nexit 79\n')
         binary.chmod(0o700)
 
         directory = self.root / "new pack"
@@ -47,10 +48,28 @@ class PrepareSite(unittest.TestCase):
         self.assertFalse((self.root / "invoked").exists())
         return result
 
+    def reaches_stub(self, path, bootstrap):
+        args = ["--bootstrap", "alice"] if bootstrap else []
+        result = subprocess.run([self.launcher, *args, path], cwd=self.root,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1 if bootstrap else 79, result.stderr)
+        invoked = self.root / "invoked"
+        self.assertTrue(invoked.exists(), result.stderr)
+        self.assertEqual(invoked.read_text().strip(), "auth bootstrap" if bootstrap else "serve --config")
+        invoked.unlink()
+
+    def execution(self, folder, pack_id="sample-count", version="1.0.0"):
+        folder.mkdir(exist_ok=True)
+        lock = folder / "pack.lock.json"
+        lock.write_text(json.dumps({"id": pack_id, "version": version}))
+        return {"PackDir": str(folder), "PackLockSHA256": hashlib.sha256(lock.read_bytes()).hexdigest()}
+
     def test_bulk_draft(self):
+        self.execution(Path(self.summary["PackDir"]), "bulk-rnaseq", self.summary["version"])
         # Even extra site or engine settings in the report must not override the templates.
         self.report.write_text(json.dumps(dict(self.summary, PackLockSHA256="b" * 64, Program="other")))
         output = self.launch(*self.prepare, success=True).stdout
+        self.assertIn("--bootstrap", output)
         path = self.dest / "site.json"
         profile_path = self.dest / "bulk-nextflow.json"
         site, profile = (json.loads(p.read_text()) for p in (path, profile_path))
@@ -87,6 +106,142 @@ class PrepareSite(unittest.TestCase):
         original = path.read_bytes()
         self.assertIn("已存在", self.launch(*self.prepare).stderr)
         self.assertEqual(path.read_bytes(), original)
+
+    def test_production_review_is_not_an_execution_approval(self):
+        self.report.write_text(json.dumps(dict(self.summary, version="2.0.0+production.2", ready=False)))
+        pack = Path(self.summary["PackDir"])
+        self.execution(pack, "bulk-rnaseq", "2.0.0+production.2")
+        (pack / "production-images.json").write_text(json.dumps({"ready": False, "processes": {}}))
+        output = self.launch(*self.prepare, success=True).stdout
+        self.assertIn("ready=false", output)
+        self.assertIn("production-images.json", output)
+        self.assertNotIn("--bootstrap", output)
+        path = self.dest / "site.json"
+        site = json.loads(path.read_bytes())
+        self.assertEqual(site["PackLockSHA256"], "<approved-pack-lock-sha256>")
+        self.assert_review_stops(pack, "production-images.json")
+        self.assertEqual(list((self.dest / "db_root").iterdir()), [])
+
+    def test_production_identity_survives_missing_or_replaced_report(self):
+        folder = self.root / "relocated"
+        for version in ("1.0.0-alpha.4.production.1", "1.0.0-alpha.4.production.2",
+                        "2.0.0+production.1", "2.0.0+production.2"):
+            with self.subTest(version=version):
+                self.execution(folder, "bulk-rnaseq", version)
+                note = folder / "production-images.json"
+                note.unlink(missing_ok=True)
+                self.assert_review_stops(folder, "production-images.json")
+                note.write_text("{}")
+                self.assert_review_stops(folder, "production-images.json")
+
+    def test_production_version_alone_disables_bootstrap_hint(self):
+        self.report.write_text(json.dumps(dict(self.summary, version="1.0.0-alpha.4.production.1")))
+        output = self.launch(*self.prepare, success=True).stdout
+        self.assertIn("ready=false", output)
+        self.assertNotIn("--bootstrap", output)
+
+    def test_input_draft_in_another_site(self):
+        pack = self.root / "renamed input draft"
+        self.execution(pack, "bulk-rnaseq-test", "1.0.0-alpha.4.test.1")
+        self.assert_review_stops(pack, "test-checks.json")
+
+    def test_missing_lock_stops_before_auth_and_serve(self):
+        pack = self.root / "incomplete"
+        pack.mkdir()
+        self.assert_review_stops(pack, "pack.lock.json")
+        (pack / "pack.lock.json").write_text("{}")
+        self.assert_review_stops(pack, "pack.lock.json")
+
+    def test_review_reports_do_not_block_a_separate_execution_pack(self):
+        pack = self.root / "catalog"
+        self.execution(pack, "bulk-rnaseq", "1.0.0-alpha.4.production.2")
+        (pack / "production-images.json").write_text(json.dumps({"ready": False}))
+        other = self.root / "approved"
+        count = self.execution(other)
+        (other / "production-images.json").write_text(json.dumps({"ready": False}))
+        old = self.root / "old"
+        legacy = self.execution(old, "bulk-rnaseq", "1.0.0-alpha.4.site.1")
+        (old / "production-images.json").write_text(json.dumps({"ready": False}))
+        path = self.root / "other-site.json"
+        unused = {"contract": "rnaseq-test-reference-v1"}
+        for config in (legacy, dict(count, ExecutionPacks=[legacy]),
+                       dict(count, ReferenceRevisions=[], Reference=unused),
+                       dict(count, ReferenceRevisions=[], References=[unused])):
+            path.write_text(json.dumps(dict(config, ReadOnlyPacks=[{"PackDir": str(pack)}])))
+            for bootstrap in (True, False):
+                self.reaches_stub(path, bootstrap)
+
+    def test_each_execution_needs_its_own_bootstrap_approval(self):
+        default = self.execution(self.root / "default")
+        first = self.execution(self.root / "first", "first")
+        second = self.execution(self.root / "second", "second")
+        path = self.root / "site.json"
+        for approval in ({}, {"PackLockSHA256": ""}, {"packlocksha256": " \t "},
+                         {"PackLockSHA256": None}, {"PackLockSHA256": 123},
+                         {"PackLockSHA256": "<approved>"}, {"RecoveryOnly": True}):
+            with self.subTest(approval=approval):
+                extra = dict(PackDir=second["PackDir"], **approval)
+                path.write_text(json.dumps(dict(default, ExecutionPacks=[first, extra])))
+                message = self.launch("--bootstrap", "alice", path).stderr
+                self.assertEqual(message.count("site.ExecutionPacks[1].PackLockSHA256"), 1, message)
+        path.write_text(json.dumps(dict(default, executionpacks=[{"packdir": second["PackDir"]}])))
+        self.assertIn("site.ExecutionPacks[0].PackLockSHA256", self.launch("--bootstrap", "alice", path).stderr)
+        self.reaches_stub(path, False)  # The service validates the supplied digest on ordinary startup.
+        path.write_text(json.dumps(dict(default, ExecutionPacks=[first, second])))
+        self.reaches_stub(path, True)
+
+    def test_folded_execution_list_still_checks_selected_packs(self):
+        default = self.execution(self.root / "default")
+        extra = self.execution(self.root / "extra", "bulk-rnaseq", "2.0.0+production.2")
+        path = self.root / "site.json"
+        path.write_text(json.dumps({**default, "ExecutionPack\u017f": [extra]}))
+        for args in [(), ("--bootstrap", "alice")]:
+            self.assertIn("production-images.json", self.launch(*args, path).stderr)
+        (self.root / "extra/pack.lock.json").unlink()
+        for args in [(), ("--bootstrap", "alice")]:
+            self.assertIn("site.ExecutionPacks[0].PackDir", self.launch(*args, path).stderr)
+
+    def test_folded_approval_names_preserve_data_and_original_json(self):
+        default = self.execution(self.root / "default")
+        first = self.execution(self.root / "first", "first")
+        extra = self.execution(self.root / "extra", "extra")
+        default["PackLoc\u212a\u017fHA256"] = default.pop("PackLockSHA256")
+        approval = extra.pop("PackLockSHA256")
+        site = {**default, "ExecutionPac\u212a\u017f": [first, extra]}
+        path = self.root / "site.json"
+        path.write_text(json.dumps(site))
+        self.assertIn("site.ExecutionPacks[1].PackLockSHA256", self.launch("--bootstrap", "alice", path).stderr)
+        extra["PackLock\u017fHA256"] = approval
+        site["ScanRoots"] = {"S": "one", "\u017f": "<missing>"}
+        path.write_text(json.dumps(site))
+        self.assertIn("site.ScanRoots.\u017f", self.launch("--bootstrap", "alice", path).stderr)
+        site["ScanRoots"]["\u017f"] = "two"
+        original = json.dumps(site, ensure_ascii=False).encode()
+        path.write_bytes(original)
+        self.reaches_stub(path, True)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_two_spellings_cannot_overwrite_an_execution_check(self):
+        default = self.execution(self.root / "default")
+        extra = self.execution(self.root / "extra", "extra")
+        path = self.root / "site.json"
+        for fields, label in [
+            ({"ExecutionPacks": [extra], "ExecutionPack\u017f": []}, "site"),
+            ({"ExecutionPack\u017f": [], "ExecutionPacks": [extra]}, "site"),
+            ({"ExecutionPacks": [{**extra, "PackLock\u017fHA256": ""}]}, "site.ExecutionPacks[0]"),
+        ]:
+            path.write_text(json.dumps({**default, **fields}))
+            for args in [(), ("--bootstrap", "alice")]:
+                self.assertIn(label + " 的同一字段", self.launch(*args, path).stderr)
+
+    def assert_review_stops(self, pack, notice):
+        # No placeholders or original reference to prevent auth or serve.
+        path = self.root / "other-site.json"
+        entry = {"PackDir": str(pack), "PackLockSHA256": "a" * 64}
+        for config in (entry, dict(self.execution(self.root / "other"), ExecutionPacks=[entry])):
+            path.write_text(json.dumps(config))
+            for args in [(), ("--bootstrap", "alice")]:
+                self.assertIn(notice, self.launch(*args, path).stderr)
 
     def test_wrong_inputs_do_not_create_a_site(self):
         error = self.launch(self.dest, "--bulk", self.report, self.manifest).stderr

@@ -1,0 +1,54 @@
+# Input draft only. No upstream checkout, execution approval or result evidence.
+api_version: helixweave.io/v1
+id: bulk-rnaseq-test
+version: "1.0.0-alpha.4.test.1"
+name: Bulk RNA-seq (test input draft)
+qualification_tier: standard
+upstream:
+  name: nf-core/rnaseq
+  release: "3.26.0"
+  revision: e7ca46272c8f9d5ceee3f71759f4ba551d3217a4
+  license: MIT
+engine:
+  driver: nextflow
+  entrypoint: main.nf
+  runtime_profile: offline-rnaseq-test
+  resume_capability: nextflow
+  output_mode: files
+  samplesheet:
+    format: csv
+    upstream_schema: upstream/assets/schema_input.json
+    expose_columns: [sample, fastq_1, fastq_2, strandedness]
+    path_columns: [fastq_1, fastq_2]
+    column_map: {sample_id: sample}
+    internal_columns: [library_id, lane_id, layout, reference_id]
+schema:
+  upstream_params: upstream/nextflow_schema.json
+  sections: []
+  locked_params:
+    # IRENE-270, independent -profile test preview, selected.test
+    skip_bbsplit: false
+    skip_pseudo_alignment: false
+    pseudo_aligner: salmon
+    umitools_bc_pattern: NNNN
+    with_umi: false
+    # Only for the bundled synthetic matrix rules appended below.
+    # These two values have no independent test-profile evidence.
+    min_mapped_reads: 5
+    skip_quantification_merge: false
+reference:
+  contract: rnaseq-test-reference-v1
+  bind_params:
+    additional_fasta: additional_fasta
+    bbsplit_fasta_list: bbsplit_fasta_list
+    fasta: fasta
+    gff: gff
+    gtf: gtf
+    hisat2_index: hisat2_index
+    salmon_index: salmon_index
+    transcript_fasta: transcript_fasta
+  bind_flags:
+    annotation_style: {slot: gtf, param: gencode, true_value: gencode, false_value: ensembl}
+
+# The compiler requires outputs. Keep the existing synthetic roles and QC
+# intact for input conformance. They cannot admit the actual test processes.

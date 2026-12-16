@@ -12,13 +12,39 @@
 
 [prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交和入口。运行 `--help` 可查看所需提交。若本地缺少它，请向管理员索取包含该提交和完整文件的离线 Git 仓库，再用同一命令指定新来源。只有打包的 schema、源码压缩包或其他版本都不够。目标已存在时另选目录，保留旧副本和锁供恢复。
 
-工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区的改动。本站副本沿用 `1.0.0-alpha.4.site.1`，按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 启用 Git 校验，并用随包编译器生成锁和表单。不会修改原安装、预览 Pack 或站点配置，也不会运行 Nextflow。
+工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。生产核对副本版本为 `1.0.0-alpha.4.production.2`。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成锁和表单。标准输出保留版本、提交、入口和候选锁摘要，附生产清单摘要与计数。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow。原 `.production.1`、`.site.1` 和演示锁仅供对应版本使用。升级时用同版工具制备新副本并独立核准新锁。
 
-**核准后再配置。** 标准输出为本站核对用的 JSON。可先对照[上游文件清单](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)中的提交和入口摘要。核实 Pack 版本及 `candidate_lock_sha256` 时，请使用独立批准记录。这次生成的值不能自行授予执行权限。
+### 逐名核对生产镜像
 
-将核准的副本保持只读。首次建站按随包 [SITE.md](../../packaging/linux/SITE.md) 准备草稿，把 `PackDir` 和独立核准的 `PackLockSHA256` 填入 `site.json`，把 `Entry` 填入 `bulk-nextflow.json`。继续核对参考、运行环境和配置。下文的 `pack` 取输出的 `PackDir`。
+**本版可核对完整映射，执行仍受阻。** 按[第 5 节](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#5-docker-与离线-apptainer-双容器后端)和[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)，78 个进程中纳入 56 个，排除 22 个。随包[清单](site/container-inventory-3.26.0.json)逐字节对应[生产原件](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json)，合计 34 个坐标（15 个 Wave、19 个 quay）。即使某次不跑某个分支，镜像表也要有该项。禁止混入官方 `test` 的 `BBMAP_BBSPLIT`。
 
-用 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可在临时目录复验。合成 Git 仓库的当前版本与声明不同时，副本须命中声明提交并通过只读导入预览。缺提交、编译失败或目标已存在时须停止，原件不变。
+1. 请用独立记录核对版本、[提交与入口](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)及 `candidate_lock_sha256`。新锁通过 `workflow.yaml` 原字节绑定清单摘要。将独立留存的锁摘要设为下例的 `lock`。候选摘要不能自行授予执行权限。
+2. 打开副本的 `production-images.json`。按 `processes` 中的精确名称查看上游坐标、模块路径与摘要、`tag_declarations`、`output_roles`。核对表只摘录已验摘要模块中以 `tag` 开头的指令行。空列表表示未找到该行，不能推出实际标签为 `-`。表达式、别名、命名空间和重复任务都需用实际 trace 核实。空角色集也不授予辅助任务权限。
+3. 在私有站点草稿中按后端分别填写 `bulk-nextflow.json` 的 `Runtime` 和 `TaskImages`。另备独立的 `coordinates.json`，键为 34 个完整的 `image_coordinate`，每个值与 `TaskImages` 单项同形，只有 `Image` 和 `SHA256`。Docker 填固定到 `@sha256:…` 的镜像及同一摘要，Apptainer 填本地绝对 `.sif` 路径及文件摘要。用各后端已核准的记录，不能由待查进程表反推。上游标签无法证明实物摘要。
+4. 在安装包根目录只读核对。复编锁与表单、重建核对表，再将 56 个进程逐一与独立记录匹配。工具拒绝缺项、多项、重复键、同数量换名、共享镜像摘要冲突和错误绑定。Apptainer 的 34 个坐标须对应 34 条不同的 SIF 路径。同一坐标的多个进程共用一条路径。
+
+```sh
+./packs/bulk-rnaseq/site/prepare-pack ../bulk-site --lock-sha256 "$lock" \
+  --check-images ../my-site/bulk-nextflow.json ../my-site/coordinates.json
+```
+
+成功只返回映射相符和 `ready=false` 等摘要。这里不查 Docker 守护进程、不读 SIF 实物、不签发审批。下文的 `pack` 取输出的 `PackDir`。仅供草稿核对，待执行契约和站点证据均获准后再按 [SITE.md](../../packaging/linux/SITE.md) 配置。
+
+#### 为什么不能把核对表直接用作执行许可
+
+制备工具按 [S2g](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2g-镜像清单和任务接收权限) 将固定清单与随包编译器读出的产物规则逐名匹配，写入副本的 `workflow.yaml`。在 `engine.processes` 中，6 个有产物规则的进程为 `output`，其余 50 个为 `image_only`。通用入口要求 `TaskImages` 精确覆盖这 56 项，再逐镜像检查。只填下面的 6 项、漏项、换名或添加其他名称都会失败。
+
+| 本版声明 | 任务键要求 | 必需角色及来源 |
+| --- | --- | --- |
+| `CUSTOM_TX2GENE`、`TXIMETA_TXIMPORT` | 各一条 `-` | 共享映射及启用合并时的八张矩阵 |
+| `SALMON_QUANT`、`RSEQC_TIN`、`STAR_ALIGN` | 各按样本执行名 | 两张定量表、TIN 汇总及比对计数 |
+| `MULTIQC` | 一条 `-` | 两张公开投影按样本核对 TIN 汇总和比对计数，四项指标来源见核对表的 `metrics` |
+
+七行合成例有五个样本，对应 18 个任务键和 31 件必需文件。以上 15 个角色保留原有证据要求。原生路径、`mapping_counts.tsv` 和 `star_mapping.tsv` 的同定义公开来源仍待证明。冻结[结果词典](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)另有按阶段、读端或样本判定的产物和 QC 来源，例如原始与剪切后的 FastQC 及 featureCounts 汇总。不能凭镜像表把它们算作已交付，也不能公开原始私有日志。
+
+例如，`FASTQC` 只锁镜像。即使未运行，也须在站点和交付的镜像表中保留它，无需补任务。若实际出现 `FASTQC/-` 或 `FASTQC/s000001`，包括失败和缓存命中，均不能据此确认复用、发布或离线签收。不能改填 `auxiliary` 绕过检查。须另行核准实际进程名、触发条件、标签归属、任务重数和恢复身份。核对副本仍为 `ready=false`。
+
+在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验。源码树内可追加 `--runner` 核对同版审计、筛选和双后端检查。只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
 
 ### 对接已有站点
 

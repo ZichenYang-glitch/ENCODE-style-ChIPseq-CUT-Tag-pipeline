@@ -1,0 +1,58 @@
+# 核对 Bulk 官方 test 的输入草稿
+
+从含此入口的 Linux 包根目录运行。选择包外、父目录已存在且由本站控制的新目录。已有站点和生产用的 `--bulk` 摘要都不用传。
+
+```sh
+./start-site --prepare ../test-site --bulk-test
+cat ../test-site/test-checks.json
+```
+
+退出 0 只表示编译和写入草稿成功。**此版保持 `ready=false`，禁止建号和启动。** `test-checks.json` 记录制备时尚未绑定或核准的项目，不会扫描其他目录。`pack/pack.lock.json` 只覆盖输入草稿引用的文件。保留 `site.json` 的审批占位符，勿将候选摘要、演示锁或生产锁填进去。
+
+## 哪些设置进入了参数文件
+
+- `pack/workflow.yaml` 的五项固定值来自 nf-core/rnaseq 3.26.0 独立预览（IRENE-270）。`skip_bbsplit`、`skip_pseudo_alignment`、`with_umi` 均为 `false`，`pseudo_aligner=salmon`，`umitools_bc_pattern=NNNN`。表单、引擎参数和任意命令行都不能覆盖它们。
+- 编译器要求声明产物。草稿保留随包合成规则及其 `min_mapped_reads=5`、`skip_quantification_merge=false`。这两项也会进入合成计划，尚无官方预览值可对照。六个合成进程不能代表 test 的任务、产物或 QC。
+- `site.json` 中只有 `input` 和 `outdir` 来自 `EngineParams`。前者指向按已确认读段生成的 `plan/samples.csv`。需另行核准每份本地 FASTQ 的字节和样本归属。`gencode` 由已准入 GTF 的 `annotation_style` 派生。
+
+## 单独检查本地参考
+
+用已获准的根目录设置 `root`，按本批次填写名称、修订、组装和注释类型，将等号后的示例文件名换成根内相对路径。以下命令只生成八个普通文件的清单，目录索引须另用完整的 `slots` 和成员清单。
+
+```sh
+./helixweave pack reference ../test-site/pack --reference-root "$root" \
+  --name "$name" --version "$revision" --assembly "$assembly" \
+  --metadata "annotation_style=$style" \
+  --file fasta=genome.fa --file gtf=annotation.gtf --file gff=annotation.gff \
+  --file additional_fasta=extra.fa --file transcript_fasta=transcripts.fa \
+  --file bbsplit_fasta_list=list.csv --file hisat2_index=h.tar.gz \
+  --file salmon_index=s.tar.gz --json
+```
+
+失败时按报错核对缺件。成功时核对 `rnaseq-test-reference-v1`、各成员和闭包摘要。清单只绑定 `list.csv` 自身，不能证明表内引用已核准且在隔离环境可见。`kraken_db` 是否适用仍须按实际分支确认。
+
+## 逐行核对清单（可选，只读）
+
+在包外的 test 草稿 `site.json` 中填入上一步的完整 `Reference`、只含该修订的 `ReferenceRevisions` 和 `Volumes.reference_root` 的绝对路径。保留审批占位符。另由管理员提供可信的 `evidence.json`，包含以下三项。
+
+- `candidate_lock_sha256` 是独立留存的 test 输入候选锁摘要，仅用于核对版本。
+- `reference` 是独立保存的原始 `pack reference` 输出。命令核对整份声明，重读其中的清单，不重验其他七槽。
+- `targets` 以短名为键，每项形如 `{"relative_path":"chosen/one.fa","size_bytes":3,"sha256":"<64 位小写摘要>"}`。路径、大小和摘要须来自独立的目标登记，不能从待验 CSV 或待验副本反推。命令不鉴别凭据来源。
+
+清单采用随包 schema 的两列格式，每行一个短名和一个根内完整路径，无表头，UTF-8 明文，最多 2 MiB。短名按 Pack 标识符书写，忽略大小写和 `-_.` 后也须唯一。按本次实际选择逐件传 `--selected`。
+
+可另给独立的离线视图，按原绝对路径在视图根下存放清单和选中件的副本。例如原件 `$root/chosen/one.fa` 对应 `$view$root/chosen/one.fa`。使用普通文件，不用链接或嵌套挂载。换个挂载入口仍指向同一文件时，核对会拒绝该视图。
+
+```sh
+./packs/bulk-rnaseq/site/test/check-members ../test-site \
+  --reference-root "$root" --evidence ../evidence.json \
+  --selected chosen/one.fa --selected chosen/two.fa --view-root "$view"
+```
+
+退出 `0` 表示清单、选中件和外部视图匹配。`1` 表示核对失败，按槽位、行号和原因定位，行号 `0` 表示整表或草稿问题。省略视图且其余项通过时退出 `3`，可见性未验。八槽准入和执行预检另计。当前 `Reference` 无法把额外目标交给驱动，命令不增加绑定、复制文件或挂载，也不证明真实运行环境可见。
+
+## 仍需解决的执行条件
+
+草稿只含上游 schema。正式部署需另行锁定同提交的完整 Git 检出、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 的 `Profile` 是环境摘要。`IncludeNextflowConfig` 只能引入默认配置，驱动还不能选择上游 `test`。本入口不执行 Nextflow。
+
+`TaskImages` 留空。需要独立核定包括 `BBMAP_BBSPLIT` 在内的实际进程选择器、标签、产物和逐进程镜像。Docker 核准固定 digest，Apptainer 核准本地 SIF 路径和文件摘要。生产清单排除了该进程，不能套用。完成上述核对仍需独立站点预检和验收。

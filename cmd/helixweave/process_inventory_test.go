@@ -15,7 +15,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-const processInventory = "{COUNT: output, JOIN: output, INACTIVE: output, PREP: auxiliary, UNUSED: auxiliary}"
+const processInventory = "{COUNT: output, JOIN: output, INACTIVE: output, PREP: auxiliary, UNUSED: auxiliary, VERIFY: image_only}"
 
 func TestNextflowProcessInventory(t *testing.T) {
 	bin := buildService(t)
@@ -29,11 +29,21 @@ func TestNextflowProcessInventory(t *testing.T) {
 	raw := readFixture(t, gen, "lock.json")
 	requireOK(t, json.Unmarshal([]byte(raw), &l))
 	if l.Version != 6 || l.Execution.Source == nil || l.Execution.Source.Commit != src.Commit || strings.Contains(raw, ".sif") ||
-		len(l.Trace.Images) != 5 || len(l.Trace.Tasks) != 4 || len(l.Evidence.Proofs) != 3 {
+		len(l.Trace.Images) != 6 || len(l.Trace.Tasks) != 4 || len(l.Evidence.Proofs) != 3 {
 		t.Fatal("unexpected source, process, task or file inventory")
 	}
+	var frozen bundle.OutputPlan
+	requireOK(t, json.Unmarshal(l.Evidence.Frozen, &frozen))
+	inventory, err := json.Marshal(pack.ProcessInventory{
+		"COUNT": "output", "INACTIVE": "output", "JOIN": "output",
+		"PREP": "auxiliary", "UNUSED": "auxiliary", "VERIFY": "image_only",
+	})
+	requireOK(t, err)
+	if frozen.ProcessesSHA != pack.Digest(inventory) {
+		t.Fatal("process modes not bound by the frozen plan")
+	}
 	count, join := pack.Digest([]byte("COUNT")), pack.Digest([]byte("JOIN"))
-	want := map[string]string{"COUNT": count, "PREP": count, "INACTIVE": count, "JOIN": join, "UNUSED": join}
+	want := map[string]string{"COUNT": count, "PREP": count, "INACTIVE": count, "JOIN": join, "UNUSED": join, "VERIFY": count}
 	for _, ref := range l.Trace.Images {
 		if ref.Image != want[ref.Process] {
 			t.Fatal("image mapping", ref.Process)
@@ -114,7 +124,11 @@ func TestNextflowProcessInventory(t *testing.T) {
 
 func checkInventoryCopies(t *testing.T, bin, gen, raw string) {
 	t.Helper()
-	for _, change := range []string{"missing-image", "extra-image", "duplicate-image", "wrong-image", "wrong-task-image", "unadmitted", "disabled-output", "aux-claims-file", "nil-sources", "bad-tag", "duplicate-aux", "orphan", "downgrade"} {
+	for _, change := range []string{
+		"missing-image", "missing-image-only", "extra-image", "duplicate-image", "wrong-image", "wrong-task-image",
+		"unadmitted", "disabled-output", "aux-claims-file", "nil-sources", "bad-tag", "duplicate-aux",
+		"image-only", "image-only-tag", "orphan", "downgrade", "wrong-generation",
+	} {
 		t.Run(change, func(t *testing.T) {
 			checkTraceCopy(t, bin, gen, func(dir string) {
 				var v bundle.TraceLock
@@ -124,7 +138,9 @@ func checkInventoryCopies(t *testing.T, bin, gen, raw string) {
 				other := pack.Digest([]byte("JOIN"))
 				switch change {
 				case "missing-image":
-					tr.Images = tr.Images[:4] // UNUSED
+					tr.Images = slices.Delete(tr.Images, 4, 5) // UNUSED
+				case "missing-image-only":
+					tr.Images = tr.Images[:5] // VERIFY
 				case "extra-image":
 					tr.Images = append(tr.Images, bundle.ProcessImage{Process: "OTHER", Image: other})
 				case "duplicate-image":
@@ -147,10 +163,20 @@ func checkInventoryCopies(t *testing.T, bin, gen, raw string) {
 					dup := *aux
 					dup.ID, dup.Hash = "100", strings.Repeat("e", 32)
 					tr.Tasks = append(tr.Tasks, dup)
+				case "image-only", "image-only-tag":
+					// VERIFY shares PREP's admitted image, but no task rights.
+					extra := *aux
+					extra.Process, extra.ID, extra.Hash = "VERIFY", "100", strings.Repeat("e", 32)
+					if change == "image-only-tag" {
+						extra.Tag = "s000001"
+					}
+					tr.Tasks = append(tr.Tasks, extra)
 				case "orphan":
 					tr.Tasks = tr.Tasks[:3] // no JOIN, counts.tsv still present
 				case "downgrade":
 					v.Version = 5
+				case "wrong-generation":
+					v.Generation = "different"
 				}
 				for i, row := range tr.Tasks {
 					tr.Tasks[i].Source = v.TaskSource(row)
@@ -174,13 +200,15 @@ func TestNextflowInventoryAdmission(t *testing.T) {
 	requireOK(t, loadConfig(cfg.SiteProfile, &site))
 	approved := lockInputPack(t, cfg.PackDir).Processes()
 	requireOK(t, site.CheckImages(t.Context(), approved))
-	for _, change := range []string{"missing-unused", "extra", "substitute", "shared-conflict", "wrong-sif"} {
+	for _, change := range []string{"missing-unused", "missing-image-only", "extra", "substitute", "shared-conflict", "wrong-sif"} {
 		t.Run(change, func(t *testing.T) {
 			bad := site
 			m := maps.Clone(site.TaskImages)
 			switch change {
 			case "missing-unused":
 				delete(m, "UNUSED")
+			case "missing-image-only":
+				delete(m, "VERIFY")
 			case "extra":
 				m["EXTRA"] = m["COUNT"]
 			case "substitute":
@@ -200,9 +228,13 @@ func TestNextflowInventoryAdmission(t *testing.T) {
 	}
 	writeFixture(t, filepath.Dir(cfg.SiteProfile), filepath.Base(cfg.SiteProfile), site)
 	s.restart()
-	for _, fault := range []string{"unknown", "aux-image", "aux-tag", "branch", "orphan"} {
+	for _, fault := range []string{"unknown", "aux-image", "aux-tag", "branch", "orphan", "image-only", "image-only-tag", "image-only-failed"} {
 		t.Run(fault, func(t *testing.T) {
-			id, st := startTrace(t, s, inputs, fault, fault, "verification_failed")
+			want := "verification_failed"
+			if fault == "image-only-failed" {
+				want = "failed" // Nonzero exit, no usable checkpoint for a retry.
+			}
+			id, st := startTrace(t, s, inputs, fault, fault, want)
 			if st["current_generation_id"] != nil || st["resume_eligible"] == true {
 				t.Fatal("published or resumable")
 			}
@@ -214,7 +246,7 @@ func TestNextflowInventoryAdmission(t *testing.T) {
 	checkTraceCopy(t, bin, gen, nil)
 	var lock bundle.TraceLock
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, gen, "lock.json")), &lock))
-	if len(lock.Trace.Images) != 5 || len(lock.Trace.Tasks) != 3 {
+	if len(lock.Trace.Images) != 6 || len(lock.Trace.Tasks) != 3 {
 		t.Fatal("synthesized a skipped task")
 	}
 }
@@ -236,14 +268,22 @@ func TestNextflowInventoryContract(t *testing.T) {
 	}
 	contract := a.ResultContract()
 	requireOK(t, bundle.CheckContract(contract))
-	for _, bad := range []string{"{}", "null", "{PREP: auxiliary}", "{'FLOW:JOIN': auxiliary}", "{'FLOW:JOIN': output, UNUSED: output}", "{'FLOW:JOIN': output, X: any}", "{'FLOW:JOIN': output, '.*': auxiliary}", "{'FLOW:JOIN': output, PREP: output, PREP: auxiliary}"} {
+	for _, bad := range []string{
+		"{}", "null", "{PREP: auxiliary}", "{'FLOW:JOIN': auxiliary}", "{'FLOW:JOIN': image_only}",
+		"{'FLOW:JOIN': output, UNUSED: output}", "{'FLOW:JOIN': output, X: any}", "{'FLOW:JOIN': output, '.*': auxiliary}",
+		"{'FLOW:JOIN': output, PREP: output, PREP: auxiliary}", "{'FLOW:JOIN': output, X: image_only, X: auxiliary}",
+	} {
 		writeFixture(t, dir, file, strings.Replace(decl, inventory, bad, 1))
 		compilePack(t, dir, false, "--write")
 		if readFixture(t, dir, "pack.lock.json") != string(a.Lock()) {
 			t.Fatal("invalid inventory changed the lock")
 		}
 	}
-	for _, bad := range []any{nil, record{}, record{"PREP": "auxiliary"}, record{"FLOW:JOIN": "auxiliary"}, record{"FLOW:JOIN": "output", "EXTRA": "output"}, record{"FLOW:JOIN": "output", "bad*": "auxiliary"}, record{"FLOW:JOIN": "output", "X": "any"}} {
+	for _, bad := range []any{
+		nil, record{}, record{"PREP": "auxiliary"}, record{"FLOW:JOIN": "auxiliary"}, record{"FLOW:JOIN": "image_only"},
+		record{"FLOW:JOIN": "output", "EXTRA": "output"}, record{"FLOW:JOIN": "output", "bad*": "auxiliary"}, record{"FLOW:JOIN": "output", "X": "any"},
+		json.RawMessage(`{"FLOW:JOIN":"output","X":"image_only","X":"auxiliary"}`),
+	} {
 		var d record
 		requireOK(t, json.Unmarshal(contract, &d))
 		d["processes"] = bad
@@ -259,15 +299,15 @@ func TestNextflowInventoryContract(t *testing.T) {
 }
 
 func TestNextflowInventoryProcessNames(t *testing.T) {
-	for _, kind := range []string{"auxiliary", "output", "legacy-output"} {
+	for _, kind := range []string{"auxiliary", "image_only", "output", "legacy-output"} {
 		t.Run(kind, func(t *testing.T) {
 			dir, _, _ := observationPack(t, "zero")
 			const file = "workflow.yaml"
 			engine := "driver: nextflow\n  output_mode: files"
 			selector := "FLOW:IDLE"
 			switch kind {
-			case "auxiliary":
-				engine += "\n  processes: {JOIN: output, 'FLOW:IDLE': auxiliary}"
+			case "auxiliary", "image_only":
+				engine += "\n  processes: {JOIN: output, 'FLOW:IDLE': " + kind + "}"
 				selector = "JOIN"
 			case "output":
 				engine += "\n  processes: {'FLOW:IDLE': output}"
@@ -370,4 +410,18 @@ func TestNextflowInventoryResume(t *testing.T) {
 		t.Fatal("missing auxiliary cache provenance")
 	}
 	checkTraceCopy(t, bin, gen, nil)
+	t.Run("image-only-fake-cache", func(t *testing.T) {
+		checkTraceCopy(t, bin, gen, func(dir string) {
+			// Add a plausible hit on the same session and parent. Recompute
+			// the reuse key, receipt, file proofs and outer manifest.
+			hit := lock.Trace.Tasks[slices.IndexFunc(lock.Trace.Tasks, func(row bundle.Task) bool { return row.Process == "PREP" })]
+			hit.Process, hit.ID, hit.Hash = "VERIFY", "100", strings.Repeat("e", 32)
+			lock.Trace.Tasks = append(lock.Trace.Tasks, hit)
+			cache := &lock.Execution.Cache
+			cache.Keys = append(cache.Keys, lock.ReuseKey(hit, map[string]bundle.File{}))
+			raw, err := json.Marshal(lock)
+			requireOK(t, err)
+			writeFixture(t, dir, "lock.json", strings.ReplaceAll(string(raw), lock.Evidence.Receipt, lock.Receipt()))
+		})
+	})
 }

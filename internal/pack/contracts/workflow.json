@@ -115,7 +115,7 @@
           "minProperties": 1,
           "maxProperties": 4096,
           "propertyNames": {"$ref": "#/$defs/process"},
-          "additionalProperties": {"enum": ["output", "auxiliary"]}
+          "additionalProperties": {"enum": ["output", "auxiliary", "image_only"]}
         },
         "entrypoint": {
           "type": "string",

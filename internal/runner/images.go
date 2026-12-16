@@ -40,18 +40,19 @@ func (a *ImageAdmission) CheckTasks(ctx context.Context, s Site, processes map[s
 	if s.Engine != "nextflow" || !ID.MatchString(s.Version) || s.Image != "" || s.ImageSHA != "" || len(processes) == 0 || len(processes) != len(s.TaskImages) {
 		return fs.ErrInvalid
 	}
-	seen := map[string]string{}
+	// Reject even an equal-size substitution before opening a SIF or
+	// contacting the Docker client, regardless of map iteration order.
+	seen := map[string]TaskImage{}
 	for name, ref := range s.TaskImages {
 		if !processes[name] || !selector.MatchString(name) || !SHA.MatchString(ref.SHA256) {
 			return fs.ErrInvalid
 		}
-		if old, ok := seen[ref.Image]; ok {
-			if old != ref.SHA256 {
-				return fs.ErrInvalid
-			}
-			continue
+		if old, ok := seen[ref.Image]; ok && old != ref {
+			return fs.ErrInvalid
 		}
-		seen[ref.Image] = ref.SHA256
+		seen[ref.Image] = ref
+	}
+	for _, ref := range seen {
 		switch s.Runtime {
 		case "docker":
 			if !imageID.MatchString(ref.Image) || !strings.HasSuffix(ref.Image, "@sha256:"+ref.SHA256) {
