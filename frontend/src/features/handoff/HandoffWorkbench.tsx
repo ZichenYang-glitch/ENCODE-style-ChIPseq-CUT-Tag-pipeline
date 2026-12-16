@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { onlineManager, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, Copy, Download, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchSessionState } from '../../api/authClient';
@@ -150,7 +150,30 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
   const [trackUnavailable, setTrackUnavailable] = useState(false);
   const { run_id: runId } = run;
   const { generation_id: generationId, attempt_id: attemptId, manifest_sha256: digest } = generation;
-  const pin = [runId, generationId, attemptId, digest];
+  const pin = useMemo(() => [runId, generationId, attemptId, digest], [runId, generationId, attemptId, digest]);
+  const client = useQueryClient();
+  const [waitingForReconnect, setWaitingForReconnect] = useState(false);
+  useEffect(() => {
+    let interrupted: string[][] = [];
+    return onlineManager.subscribe(online => {
+      if (!online) {
+        // Keep actions suspended even if the previous reply arrives offline.
+        interrupted = [
+          ['auth', 'session'], ['run', runId], ['generations', runId],
+          ['bundle-handoff', ...pin], ['result-files', ...pin],
+        ].filter(key => client.getQueryState(key)?.fetchStatus === 'fetching');
+        setWaitingForReconnect(interrupted.length > 0);
+        return;
+      }
+      // QueryClient's reconnect shares in-flight requests. Replace interrupted
+      // reads first, leaving paused retries to send their next request normally.
+      for (const queryKey of interrupted) {
+        if (client.getQueryState(queryKey)?.fetchStatus === 'paused') continue;
+        void client.refetchQueries({ queryKey, exact: true, type: 'active' }, { cancelRefetch: true });
+      }
+      setWaitingForReconnect(false);
+    });
+  }, [client, runId, pin]);
   // Some endpoints only guarantee generation_id. Check the remaining pin
   // fields when the server includes them in the response.
   const matchesPin = (result: { generation_id: string }) =>
@@ -203,7 +226,8 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
   // Pruning can change availability without changing the manifest digest.
   // Do not expose cached actions while refreshing either side of this pin.
   const loaded = bundle.isFetchedAfterMount && files.isFetchedAfterMount;
-  const refreshing = !loaded || access.checking || bundle.fetchStatus !== 'idle' || files.isRefetching || files.isPaused;
+  const refreshing = !loaded || waitingForReconnect || access.checking ||
+    bundle.fetchStatus !== 'idle' || files.isRefetching || files.isPaused;
   // A failed continuation leaves verified earlier pages intact. Identity and
   // access errors still invalidate the entire view.
   const retryPage = files.isFetchNextPageError && files.error?.message !== identityError &&

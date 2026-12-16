@@ -910,7 +910,7 @@ describe('Pinned result downloads', () => {
     await user.click(await screen.findByLabelText('Select matching files'));
     await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
     expect(screen.getByRole('button', { name: 'Retry same ZIP' })).toHaveAccessibleDescription('Original ZIP · samples/S1/signal.bw · run/counts.tsv');
-    return { page, zip };
+    return { page, zip, user };
   };
 
   const expectCleared = async () => {
@@ -961,6 +961,78 @@ describe('Pinned result downloads', () => {
     }
     await expectCleared();
     expect(zip).toHaveBeenCalledTimes(1);
+  });
+
+  function hold<T>(value: T) {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    return {
+      response: gate.then(() => value),
+      async release() {
+        await act(async () => {
+          release();
+          // Let the query notify React before checking which actions are visible.
+          await new Promise(requestAnimationFrame);
+        });
+      },
+    };
+  }
+
+  it.each(['same account', 'account change', 'reply while offline'])('checks the latest session on overlapping reconnects (%s)', async change => {
+    const { zip } = await cancelledSelection();
+    const auth = vi.mocked(fetchSessionState);
+    const initial = await auth.mock.results[0].value;
+    const first = hold(initial);
+    const second = hold(change === 'same account' ? initial : {
+      ...initial, principal: { user_id: 'user-2', username: 'other', role: 'member' },
+    });
+    auth.mockReturnValueOnce(first.response).mockReturnValueOnce(second.response);
+    await reconnect();
+    await screen.findByText('Loading result files…');
+    if (change === 'reply while offline') {
+      await act(async () => { window.dispatchEvent(new Event('offline')); });
+      try {
+        await first.release();
+        expect(screen.queryAllByRole('button', { name: /Download|Retry same ZIP/ })).toHaveLength(0);
+      } finally {
+        await act(async () => { window.dispatchEvent(new Event('online')); });
+      }
+    } else {
+      await reconnect();
+      await first.release();
+    }
+    expect(auth).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('Loading result files…')).toBeVisible();
+    expect(screen.queryAllByRole('button', { name: /Download|Retry same ZIP/ })).toHaveLength(0);
+    await second.release();
+    if (change !== 'same account') await expectCleared();
+    else {
+      expect(await screen.findByLabelText('Select matching files')).toBeChecked();
+      expect(screen.getByRole('button', { name: 'Retry same ZIP' })).toBeEnabled();
+    }
+    expect(zip).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['handoff', 'file list'])('uses the latest %s on overlapping reconnects even if the old reply arrives last', async source => {
+    const { page, zip, user } = await cancelledSelection();
+    await user.click(screen.getByLabelText('Select file bw'));
+    const old = hold(source === 'handoff' ? pinned : page);
+    const read = source === 'handoff' ? runs.getRunGenerationHandoff : runs.listRunArtifacts;
+    read.mockReturnValueOnce(old.response);
+    await reconnect();
+    await screen.findByText('Loading result files…');
+    read.mockResolvedValueOnce({ ...(source === 'handoff' ? pinned : page), pruned_artifact_ids: ['bw'] });
+    await reconnect();
+    expect(runs.getRunGenerationHandoff).toHaveBeenCalledTimes(3);
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(3);
+    expect(await screen.findByLabelText('Select file bw')).toBeDisabled();
+    await old.release();
+    expect(screen.getByLabelText('Select file bw')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Retry same ZIP' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Select file counts')).toBeChecked();
+    expect(zip).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
+    expect(zip.mock.calls[1][0].files.map(entry => entry.artifact.artifact_id)).toEqual(['counts']);
   });
 
   it.each(['denial', 'interruption'])('waits for a paused run retry and drops choices on denial (%s)', async cause => {
