@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
 import { AgentProvider } from '../../app/agent-context';
@@ -180,7 +181,7 @@ describe('LogReader stream/attempt isolation and cache stability', () => {
     });
 
     const user = userEvent.setup();
-    renderWithStaleCache(<EvidenceWorkbench initialRun={runResponse.run as RunRecord} />);
+    renderWithStaleCache(<MemoryRouter><EvidenceWorkbench initialRun={runResponse.run as RunRecord} /></MemoryRouter>);
 
     // Default Attempt is ATTEMPT_NEW (last_attempt_id).
     await user.click(await screen.findByRole('button', { name: 'UNASSIGNED custom SUCCEEDED' }));

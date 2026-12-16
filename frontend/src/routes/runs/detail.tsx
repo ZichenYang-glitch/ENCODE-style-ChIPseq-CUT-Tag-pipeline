@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { ApiError } from '../../api/fetcher';
 import { getRun } from '../../api/generated/runs/runs';
 import { EvidenceWorkbench } from '../../features/evidence/EvidenceWorkbench';
 import { HandoffWorkbench } from '../../features/handoff/HandoffWorkbench';
@@ -22,6 +23,9 @@ export function RunDetailPage() {
         <p className="m-0 text-xs text-ink-muted">Loading run…</p>
       </div>
     );
+  }
+  if (query.error instanceof ApiError && [401, 403].includes(query.error.status)) {
+    return <p role="alert" className="notice notice-error">You don’t have access to this run.</p>;
   }
   if (query.isError || query.data.run.run_id !== runId) {
     return <p role="alert" className="notice notice-error">This run is unavailable.</p>;
