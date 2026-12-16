@@ -1,17 +1,18 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type MutableRefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Download, FileArchive } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { resultManifest, type ResultEntry } from '../../domain/handoff/resultInventory';
 import { downloadResultZip, ResultZipError } from '../../domain/handoff/resultZip';
-import { formatBytes, hasValidSize } from './ResultFile';
+import { formatBytes } from './ResultFile';
 
 interface ArchiveProps {
   runId: string;
   generationId: string;
+  choices: MutableRefObject<DownloadChoices>;
+  downloadable: ReadonlySet<string>;
   selected: ResultEntry[];
   bigWigs?: ResultEntry[];
   paging?: { busy: boolean; failed: boolean; load: () => void; cancel: () => void };
-  unavailable: ReadonlySet<string>;
   onUnavailable: (id: string) => void;
 }
 
@@ -26,16 +27,36 @@ interface Plan {
   bytes: number;
 }
 
+// Only the current picks and an actionable retry survive a refresh.
+// Both reference existing selections, never a second copy of the inventory.
+export interface DownloadChoices {
+  picked?: ReadonlySet<string>;
+  retry?: ZipRetry;
+}
+
+type ZipRetry =
+  | { state: 'error'; plan: Plan; message: string }
+  | { state: 'cancelled'; plan: Plan };
+
 type Job =
+  | ZipRetry
   | { state: 'packing'; plan: Plan; filesDone: number; bytesDone: number }
   | { state: 'destination'; plan: Plan }
-  | { state: 'error'; plan: Plan; message: string }
-  | { state: 'saved' | 'sent' | 'cancelled'; plan: Plan };
+  | { state: 'saved' | 'sent'; plan: Plan };
 
-export function ArchiveActions({ runId, generationId, selected, bigWigs, paging, unavailable, onUnavailable }: ArchiveProps) {
+export function ArchiveActions({
+  runId, generationId, selected, bigWigs, paging, onUnavailable, choices, downloadable,
+}: ArchiveProps) {
   const active = useRef<AbortController | null>(null);
   const [waiting, setWaiting] = useState(false);
-  const [job, setJob] = useState<Job>();
+  const missing = (file: ResultEntry) => !downloadable.has(file.artifact.artifact_id);
+  const blocked = (files: ResultEntry[]) => files.some(missing);
+  const [job, setJob] = useState<Job | undefined>(() => {
+    const retry = choices.current.retry;
+    return retry && !paging && !blocked(retry.plan.files) ? retry : undefined;
+  });
+  const retry = (job?.state === 'error' || job?.state === 'cancelled') && !blocked(job.plan.files) ? job : undefined;
+  useLayoutEffect(() => { choices.current.retry = retry; }, [choices, retry]);
   const retryDescription = useId();
   useLayoutEffect(() => () => active.current?.abort(), []);
 
@@ -43,17 +64,14 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
   // contains the missing member, including one awaiting a save destination.
   const pending = job?.state === 'packing' || job?.state === 'destination' ? job.plan : undefined;
   useLayoutEffect(() => {
-    if (!pending || !unavailable.size) return;
-    const missing = pending.files.find(({ artifact }) => unavailable.has(artifact.artifact_id));
-    if (!missing) return;
+    const file = pending?.files.find(missing);
+    if (!pending || !file) return;
     active.current?.abort();
-    setJob({ state: 'error', plan: pending, message: unavailableMessage(missing) });
-  }, [pending, unavailable]);
+    setJob({ state: 'error', plan: pending, message: unavailableMessage(file) });
+  }, [pending, downloadable]);
 
   const busy = job?.state === 'packing';
   const finalizing = job?.state === 'packing' && job.filesDone === job.plan.files.length;
-  const blocked = (files: ResultEntry[]) =>
-    files.some(({ artifact }) => unavailable.has(artifact.artifact_id) || !hasValidSize(artifact));
   const incomplete = bigWigs && blocked(bigWigs);
   const start = (files: ResultEntry[], suffix: string) => {
     const id = generationId.replace(/[^A-Za-z0-9_.-]/g, '_');
@@ -153,7 +171,7 @@ export function ArchiveActions({ runId, generationId, selected, bigWigs, paging,
             {job.state === 'packing' && !finalizing && (
               <Button size="sm" onClick={() => active.current?.abort()}>Cancel ZIP</Button>
             )}
-            {(job.state === 'error' || job.state === 'cancelled') && !blocked(job.plan.files) && (
+            {retry && (
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span id={retryDescription} className="min-w-0 [overflow-wrap:anywhere]">
                   Original ZIP · {job.plan.files.slice(0, 2).map((file) => file.path).join(' · ')}

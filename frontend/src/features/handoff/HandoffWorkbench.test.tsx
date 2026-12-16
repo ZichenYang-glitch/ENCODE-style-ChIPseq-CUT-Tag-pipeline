@@ -15,6 +15,8 @@ const runs = vi.hoisted(() => ({
   listRunGenerations: vi.fn(), getRunGenerationHandoff: vi.fn(), listRunArtifacts: vi.fn(), listRunQcMetrics: vi.fn(), downloadRunArtifact: vi.fn(),
 }));
 const viewer = vi.hoisted(() => ({ getRunBrowserSession: vi.fn(), readRunBrowserTrackBytes: vi.fn() }));
+const principal = vi.hoisted(() => ({ user_id: 'user-1' }));
+vi.mock('../../app/auth', () => ({ useAuth: () => ({ principal }) }));
 vi.mock('../../api/generated/runs/runs', () => runs);
 vi.mock('../../api/generated/viewer/viewer', () => viewer);
 
@@ -143,6 +145,7 @@ describe('Pinned result downloads', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    principal.user_id = 'user-1';
     vi.spyOn(artifactDownload, 'saveArtifactBlob').mockImplementation(() => undefined);
     vi.spyOn(canonicalVerify, 'downloadCanonicalBytes').mockImplementation(() => undefined);
     runs.listRunGenerations.mockResolvedValue({ run_id: 'run-1', current_generation_id: 'gen-current', generations });
@@ -841,7 +844,26 @@ describe('Pinned result downloads', () => {
     expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
   });
 
-  it('identifies the original ZIP after a failure even when another sample with the same filename is picked', async () => {
+  const reconnect = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
+  };
+
+  const refreshResults = async () => {
+    let release!: (handoff: typeof pinned) => void;
+    runs.getRunGenerationHandoff.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    await reconnect();
+    expect(await screen.findByText('Loading result files…')).toBeVisible();
+    expect(runs.getRunGenerationHandoff).toHaveBeenCalledTimes(2);
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: /Download|Retry same ZIP/ })).not.toBeInTheDocument();
+    await act(async () => { release(pinned); });
+    await screen.findByRole('region', { name: 'Result files' });
+  };
+
+  it.each([false, true])('keeps the original ZIP separate from a new selection with the same filename (reconnect %s)', async (refresh) => {
     const user = userEvent.setup();
     const zip = vi.spyOn(resultZip, 'downloadResultZip')
       .mockRejectedValueOnce(new resultZip.ResultZipError('Download interrupted.'))
@@ -850,19 +872,62 @@ describe('Pinned result downloads', () => {
     runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [signalFile, second], next_cursor: null });
     renderWithProviders(<HandoffWorkbench run={run} />);
     await user.click(await screen.findByRole('checkbox', { name: 'Select file bw' }));
-    const download = screen.getByRole('button', { name: 'Download selected ZIP' });
-    await user.click(download);
+    const download = () => screen.getByRole('button', { name: 'Download selected ZIP' });
+    await user.click(download());
     await user.click(screen.getByRole('button', { name: 'Clear selection' }));
     await user.click(screen.getByRole('checkbox', { name: 'Select file bw2' }));
+    if (refresh) {
+      await refreshResults();
+      expect(zip).toHaveBeenCalledTimes(1);
+      expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+    }
+    expect(screen.getByLabelText('Select file bw')).not.toBeChecked();
+    expect(screen.getByLabelText('Select file bw2')).toBeChecked();
     const retry = screen.getByRole('button', { name: 'Retry same ZIP' });
     expect(retry).toHaveAccessibleDescription('Original ZIP · samples/S1/signal.bw');
     await user.click(retry);
     expect(screen.queryByText(/Original ZIP/)).not.toBeInTheDocument();
-    await user.click(download);
+    await user.click(download());
     expect(zip.mock.calls.map(([plan]) => plan.files.map(({ artifact }) => artifact.artifact_id))).toEqual([['bw'], ['bw'], ['bw2']]);
+    expect(zip.mock.calls[1][0].manifest).toBe(zip.mock.calls[0][0].manifest);
+    expect(JSON.parse(zip.mock.calls[1][0].manifest).files).toMatchObject([
+      { artifact_id: 'bw', sample_id: 'S1', path: 'samples/S1/signal.bw' },
+    ]);
+    expect(JSON.parse(zip.mock.calls[2][0].manifest)).toMatchObject({
+      run_id: 'run-1', generation_id: 'gen-current', files: [{ artifact_id: 'bw2', sample_id: 'S2', path: 'samples/S2/signal.bw' }],
+    });
   });
 
-  it('cancels, retries the original list after edits, and aborts the retry on generation change', async () => {
+  it.each(['missing member', 'access denial', 'account change'])('does not reuse either selection after %s', async change => {
+    const user = userEvent.setup();
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockResolvedValue('cancelled');
+    const page = { generation_id: 'gen-current', artifacts: [signalFile, file], next_cursor: null };
+    runs.listRunArtifacts.mockResolvedValue(page);
+    const { rerender } = renderWithProviders(<HandoffWorkbench run={run} />);
+    await user.click(await screen.findByLabelText('Select matching files'));
+    await user.click(screen.getByRole('button', { name: 'Download selected ZIP' }));
+    expect(screen.getByRole('button', { name: 'Retry same ZIP' })).toHaveAccessibleDescription('Original ZIP · samples/S1/signal.bw · run/counts.tsv');
+    if (change === 'missing member') {
+      runs.listRunArtifacts.mockResolvedValue({ ...page, artifacts: [file, { ...signalFile, artifact_id: 'other' }] });
+      await reconnect();
+      await screen.findByLabelText('Select file other');
+    } else if (change === 'access denial') {
+      runs.listRunArtifacts.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN', 'denied'));
+      await reconnect();
+      expect(await screen.findByText(/Results unavailable for this generation/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: /Download|Retry same ZIP/ })).not.toBeInTheDocument();
+      await reconnect();
+    } else {
+      principal.user_id = 'user-2';
+      rerender(<HandoffWorkbench run={run} />);
+    }
+    await waitFor(() => expect(screen.getByLabelText('Select file counts')).not.toBeChecked());
+    expect(screen.queryByRole('button', { name: 'Retry same ZIP' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download selected ZIP' })).toBeDisabled();
+    expect(zip).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['generation change', 'reconnect'])('cancels, retries the original list after edits, and aborts the retry on %s', async change => {
     const user = userEvent.setup();
     const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementation(({ signal, onProgress }) => {
       onProgress({ filesDone: 0, bytesDone: 5 });
@@ -877,12 +942,24 @@ describe('Pinned result downloads', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel ZIP' }));
     expect(zip.mock.calls[0][0].signal.aborted).toBe(true);
     await user.click(screen.getByRole('checkbox', { name: 'Select matching files' }));
+    if (change === 'generation change') {
+      await refreshResults();
+      expect(zip).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText('Select matching files')).toBeChecked();
+    }
     await user.click(screen.getByRole('button', { name: 'Retry same ZIP' }));
     expect(zip.mock.calls[1][0].manifest).toBe(zip.mock.calls[0][0].manifest);
     expect(zip.mock.calls[1][0].files.map((item) => item.artifact.artifact_id)).toEqual(['bw']);
-    runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
-    await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
-    expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
+    if (change === 'generation change') {
+      runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
+      await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+      expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
+    } else {
+      await refreshResults();
+      expect(screen.getByLabelText('Select matching files')).toBeChecked();
+      expect(screen.queryByRole('progressbar', { name: 'ZIP progress' })).not.toBeInTheDocument();
+      expect(zip).toHaveBeenCalledTimes(2);
+    }
     expect(zip.mock.calls[1][0].signal.aborted).toBe(true);
     expect(screen.queryByText(/ZIP sent/)).not.toBeInTheDocument();
   });

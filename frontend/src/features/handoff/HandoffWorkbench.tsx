@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useIsFetching, useQuery } from '@tanstack/react-query';
 import { ArrowDown, Copy, Download, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import { getRunGenerationHandoff, listRunArtifacts, listRunGenerations, listRunQcMetrics } from '../../api/generated/runs/runs';
@@ -17,6 +17,8 @@ import { GenerationPinBanner } from '../../components/scientific/GenerationPinBa
 import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
 import { useAgentContext } from '../../app/agent-context';
+import { useAuth } from '../../app/auth';
+import type { DownloadChoices } from './ArchiveActions';
 import { GenerationActions } from './GenerationActions';
 import { countMembership, QualityChecks, type QcFileTarget } from './QualityChecks';
 import { FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
@@ -40,6 +42,7 @@ export function HandoffWorkbench({ run }: { run: RunRecord }) {
 }
 
 function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGenerationsResponse }) {
+  const { principal } = useAuth();
   const [generationId, select] = useState(inventory.current_generation_id ?? '');
   const generation = inventory.generations.find((entry) => entry.generation_id === generationId);
   const current = inventory.current_generation_id;
@@ -81,7 +84,7 @@ function GenerationPicker({ run, inventory }: { run: RunRecord; inventory: RunGe
         <p role="alert" className="notice notice-error">Manifest digest unavailable for this generation.</p>
       ) : generation ? (
         <PinnedResults
-          key={`${generationId}/${generation.attempt_id}/${generation.manifest_sha256}`}
+          key={`${principal?.user_id}/${generationId}/${generation.attempt_id}/${generation.manifest_sha256}`}
           run={run}
           generation={generation}
           returnToCurrent={current && current !== generationId ? () => select(current) : undefined}
@@ -104,6 +107,7 @@ interface PinProps {
 }
 
 function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
+  const choices = useRef<DownloadChoices>({});
   const checks = useRef<HTMLDetailsElement>(null);
   const origin = useRef<HTMLButtonElement | null>(null);
   const destination = useRef<HTMLElement>(null);
@@ -166,12 +170,22 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
   // Pruning can change availability without changing the manifest digest.
   // Do not expose cached actions while refreshing either side of this pin.
   const loaded = bundle.isFetchedAfterMount && files.isFetchedAfterMount;
-  const refreshing = !loaded || bundle.isRefetching || files.isRefetching;
+  // On reconnect the session, run and generation list can finish last.
+  const checkingAccess = useIsFetching({ predicate: ({ queryKey: [key, id] }) =>
+    (key === 'auth' && id === 'session') || ((key === 'run' || key === 'generations') && id === runId),
+  });
+  const refreshing = !loaded || checkingAccess > 0 || bundle.isRefetching || files.isRefetching;
   // A failed continuation leaves verified earlier pages intact. Identity and
   // access errors still invalidate the entire view.
   const retryPage = files.isFetchNextPageError && files.error?.message !== identityError &&
     (!(files.error instanceof ApiError) || files.error.status >= 500);
-  const available = bundle.isSuccess && (files.isSuccess || retryPage) && !refreshing && !invalidFiles && generation.state === 'retained';
+  const readable = bundle.isSuccess && (files.isSuccess || retryPage) && !invalidFiles && generation.state === 'retained';
+  const available = readable && !refreshing;
+  // Keep choices through a pending refresh, never across denied access
+  // or a missing or incomplete list.
+  useLayoutEffect(() => {
+    if (!readable || files.hasNextPage || !artifacts.length) choices.current = {};
+  }, [readable, files.hasNextPage, artifacts.length]);
   useLayoutEffect(() => {
     const section = destination.current;
     const pending = pendingFocus.current;
@@ -298,6 +312,8 @@ function PinnedResults({ run, generation, returnToCurrent }: PinProps) {
       ))}
       {view && quality}
       <ResultFiles
+        choices={choices}
+        downloadable={downloadable}
         target={target}
         sourcePreview={sourceTrack && <TrackLink session={session} track={sourceTrack} />}
         destination={showReport ? undefined : destination}

@@ -1,16 +1,18 @@
-import { type ReactNode, type RefObject, useEffect, useMemo, useState } from 'react';
+import { type MutableRefObject, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import type { RunArtifact, TrackInventoryItem } from '../../api/generated/models';
 import { Button } from '../../components/ui/button';
 import { resultInventory, type ResultEntry } from '../../domain/handoff/resultInventory';
 import { downloadManifestName } from '../../domain/handoff/resultZip';
-import { ArchiveActions, totalBytes } from './ArchiveActions';
+import { ArchiveActions, totalBytes, type DownloadChoices } from './ArchiveActions';
 import type { QcFileTarget } from './QualityChecks';
 import { formatBytes, hasValidSize, ResultFile, useFileDownloads } from './ResultFile';
 
 interface Pin {
   runId: string;
   generationId: string;
+  choices: MutableRefObject<DownloadChoices>;
+  downloadable: ReadonlySet<string>;
   pruned: ReadonlySet<string>;
   unavailable: ReadonlySet<string>;
   onUnavailable: (id: string) => void;
@@ -219,8 +221,13 @@ function BatchFiles({ entries, located, paging, ...pin }: BrowserProps & {
   const [scope, setScope] = useState('');
   const [format, setFormat] = useState('');
   const [visibleGroups, showGroups] = useState(40);
-  const [picked, setPicked] = useState(new Set<string>());
-  const available = (entry: ResultEntry) => hasValidSize(entry.artifact) && !pin.unavailable.has(id(entry));
+  const { choices, downloadable } = pin;
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => {
+    const previous = choices.current.picked;
+    return previous && !paging && [...previous].every(id => downloadable.has(id)) ? previous : new Set<string>();
+  });
+  useLayoutEffect(() => { choices.current.picked = picked; }, [choices, picked]);
+  const available = (entry: ResultEntry) => downloadable.has(id(entry));
   const toggle = (files: ResultEntry[], checked: boolean) => {
     setPicked((previous) => {
       const next = new Set(previous);
@@ -238,6 +245,9 @@ function BatchFiles({ entries, located, paging, ...pin }: BrowserProps & {
     (!needle || [owner, artifact.filename, artifact.artifact_id, artifact.role].some((v) => typeof v === 'string' && v.toLowerCase().includes(needle))));
   const groups = groupFiles(matches);
   const selected = entries.filter((entry) => picked.has(id(entry)));
+  // A fast refetch can replace the inventory without unmounting this list.
+  // Never turn a missing selection into a smaller, downloadable ZIP.
+  if (!paging && selected.length !== picked.size) setPicked(new Set());
   const samples = new Set(selected.filter((item) => item.kind === 'sample').map((item) => item.owner)).size;
   const shown = new Set(matches.map(id));
   const hidden = selected.filter((entry) => !shown.has(id(entry)));
