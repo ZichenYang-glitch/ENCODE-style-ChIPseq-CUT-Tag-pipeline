@@ -71,6 +71,26 @@ func initCLI(t *testing.T, want []string, args ...string) siteDraft {
 	return r
 }
 
+func initConfirmation(t *testing.T, args []string, preview siteDraft) []string {
+	t.Helper()
+	_, digest, ok := strings.Cut(preview.Next, "'--write' '--preview-sha256' '")
+	digest = strings.TrimSuffix(digest, "'")
+	if !ok || !runner.SHA.MatchString(digest) || preview.Written {
+		t.Fatalf("invalid confirmation command: %s", preview.Next)
+	}
+	return append(slices.Clone(args), "--write", "--preview-sha256", digest)
+}
+
+func writeInitPreview(t *testing.T, args ...string) siteDraft {
+	t.Helper()
+	preview := initCLI(t, nil, args...)
+	written := initCLI(t, nil, initConfirmation(t, args, preview)...)
+	if !written.Written {
+		t.Fatal("confirmation did not write the draft")
+	}
+	return written
+}
+
 func TestInitPackReuse(t *testing.T) {
 	d, profile, dir := initFixture(t)
 	base := filepath.Dir(d.SiteProfile)
@@ -94,7 +114,8 @@ func TestInitPackReuse(t *testing.T) {
 	if preview.Filled.Endpoint != "other" || preview.Filled.TaskImages["JOIN"] != profile.TaskImages["JOIN"] || len(preview.Filled.TaskImages) != 2 || preview.Filled.TaskImages["COUNT"].Image != image {
 		t.Fatalf("wrong profile %+v", preview.Filled)
 	}
-	written := initCLI(t, nil, append(args, "--write")...)
+	confirm := initConfirmation(t, args, preview)
+	written := initCLI(t, nil, confirm...)
 	if !written.Written || !strings.Contains(written.Next, "doctor") || !reflect.DeepEqual(written.Filled, preview.Filled) {
 		t.Fatal("preview does not match draft")
 	}
@@ -143,7 +164,7 @@ func TestInitPackReuse(t *testing.T) {
 	if _, err := wf.AdmitFixture(root, got.Reference, nil, inputs, got.EngineParams); err == nil {
 		t.Fatal("an old sample row was silently rebound")
 	}
-	initCLI(t, []string{"DIR"}, append(args, "--write")...)
+	initCLI(t, []string{"DIR"}, confirm...)
 	if readFixture(t, base, "site.json") != before || readFixture(t, base, "current.json") != env || readFixture(t, d.Volumes[safefs.Bundle], "history") != "unchanged" {
 		t.Fatal("changed original site")
 	}
@@ -178,14 +199,14 @@ func TestInitPackReplaceMissingRoots(t *testing.T) {
 	input, refs := d.ScanRoots["intake"], d.Volumes[safefs.Reference]
 	d.ScanRoots["intake"], d.Volumes[safefs.Reference] = filepath.Join(base, "old-input"), filepath.Join(base, "old-refs")
 	writeFixture(t, base, "site.json", d)
-	args := []string{"new", "--pack", dir, "--config", "site.json", "--approval", "approved.lock.json", "--reference", "v2", "--write"}
+	args := []string{"new", "--pack", dir, "--config", "site.json", "--approval", "approved.lock.json", "--reference", "v2"}
 	args = append(args, "--input-dir", input)
-	initCLI(t, []string{"Volumes.reference_root"}, args...)
+	initCLI(t, []string{"Volumes.reference_root"}, append(args, "--write")...)
 	args = append(args, "--reference-dir", refs)
 	for _, target := range []string{"old-input", "old-refs", filepath.Join(input, "new"), filepath.Join(refs, "new")} {
-		initCLI(t, []string{"DIR"}, append([]string{target}, args[1:]...)...)
+		initCLI(t, []string{"DIR"}, append([]string{target, "--write"}, args[1:]...)...)
 	}
-	written := initCLI(t, nil, args...)
+	written := writeInitPreview(t, args...)
 	var got deployment
 	requireOK(t, loadConfig(written.Site, &got))
 	if got.ScanRoots["intake"] != input || got.Volumes[safefs.Reference] != refs {
@@ -232,7 +253,7 @@ func TestInitPackGaps(t *testing.T) {
 	writeFixture(t, d.Volumes[safefs.Reference], "v2.fa", "stale")
 	initCLI(t, []string{"Reference"}, args...)
 	sequenceRef(t, d.Volumes[safefs.Reference], "v2")
-	initCLI(t, nil, args...)
+	writeInitPreview(t, slices.DeleteFunc(args, func(arg string) bool { return arg == "--write" })...)
 }
 
 func TestInitPackReferenceFile(t *testing.T) {
@@ -250,7 +271,7 @@ func TestInitPackReferenceFile(t *testing.T) {
 	other := t.TempDir()
 	ref := sequenceRef(t, other, "v3")
 	writeFixture(t, base, "revision.json", ref)
-	written := initCLI(t, nil, append(args, "--reference-file", "revision.json", "--reference-dir", other, "--write")...)
+	written := writeInitPreview(t, append(args, "--reference-file", "revision.json", "--reference-dir", other)...)
 	var draft deployment
 	requireOK(t, loadConfig(written.Site, &draft))
 	if !reflect.DeepEqual(draft.Reference, ref) || draft.Volumes[safefs.Reference] != other || !slices.Equal(draft.ReferenceRevisions, []string{"v3"}) || draft.ScanRoots["intake"] != d.ScanRoots["intake"] {
@@ -288,7 +309,7 @@ func TestInitPackOverrides(t *testing.T) {
 	writeFixture(t, base, "changes.json", `{"endpoint":"new","Endpoint":"other"}`)
 	initCLI(t, []string{"SiteProfile"}, append(args, "--profile", "changes.json")...)
 	writeFixture(t, base, "changes.json", record{"endpoint": "new", "Config": record{"AllowSubreaper": false}})
-	r := initCLI(t, nil, append(args, "--profile", "changes.json", "--runtime", "docker", "--write")...)
+	r := writeInitPreview(t, append(args, "--profile", "changes.json", "--runtime", "docker")...)
 	if r.Filled.Endpoint != "new" || r.Filled.Config.AllowSubreaper || !strings.Contains(r.Next, "--require-cgroup-v2") {
 		t.Fatalf("lost explicit settings %+v", r)
 	}
@@ -304,10 +325,76 @@ func TestInitPackNoReference(t *testing.T) {
 	base := filepath.Dir(d.SiteProfile)
 	writeFixture(t, base, "other.lock", string(lockInputPack(t, dir).Lock()))
 	t.Chdir(base)
-	written := initCLI(t, nil, "new", "--pack", dir, "--config", "site.json", "--approval", "other.lock", "--write")
+	written := writeInitPreview(t, "new", "--pack", dir, "--config", "site.json", "--approval", "other.lock")
 	var got deployment
 	requireOK(t, loadConfig(written.Site, &got))
 	if got.Reference != nil || got.References != nil || got.ReferenceRevisions == nil || len(got.ReferenceRevisions) != 0 || len(got.ScanRoots) != 0 || len(got.EngineParams) != 0 || len(written.Filled.TaskImages) != 1 || got.Volumes[safefs.Reference] != filepath.Join(base, "new", "reference_root") {
 		t.Fatal("granted unrelated bindings")
+	}
+}
+
+func TestInitPackConfirmation(t *testing.T) {
+	d, profile, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	t.Chdir(base)
+	d.PackLockSHA256 = pack.Digest([]byte(readFixture(t, base, "approved.lock.json")))
+	d.ReferenceRevisions = []string{"v2"}
+	writeFixture(t, base, "site.json", d)
+	args := []string{"draft", "--pack", dir, "--config", "site.json", "--approval", "approved.lock.json"}
+	preview := initCLI(t, nil, args...)
+	confirm := initConfirmation(t, args, preview)
+	join := profile.TaskImages["JOIN"]
+	pinned := append(slices.Clone(args), "--reference", "v2", "--image", "JOIN="+join.Image)
+	pinned[0] = "explicit"
+	explicit := initConfirmation(t, pinned, initCLI(t, nil, pinned...))
+	reject := func(code string, cmd []string) {
+		t.Helper()
+		r := initCLI(t, []string{}, cmd...)
+		if _, err := os.Stat(cmd[0]); !os.IsNotExist(err) || r.Code != code || !strings.Contains(r.Next, "重新预览") {
+			t.Fatalf("expected %s and no draft: %+v", code, r)
+		}
+	}
+	reject("PREVIEW_REQUIRED", append(args, "--write"))
+	reject("PREVIEW_REQUIRED", append(args, "--write", "--preview-sha256="))
+	reject("PREVIEW_CHANGED", append([]string{"other"}, confirm[1:]...))
+	reject("PREVIEW_CHANGED", append(confirm, "--input-dir", t.TempDir()))
+	writeFixture(t, base, "delta.json", record{"Endpoint": "other"})
+	reject("PREVIEW_CHANGED", append(confirm, "--profile", "delta.json"))
+
+	// Re-read actual members first, and also bind a valid replacement manifest
+	// even when its revision and display name have not changed.
+	refs := d.Volumes[safefs.Reference]
+	v2 := d.References[1]
+	writeFixture(t, refs, "v2.fa", readFixture(t, refs, "v1.fa"))
+	initCLI(t, []string{"Reference"}, confirm...)
+	sequenceRef(t, refs, "v2")
+	d.References[1] = namedSequenceRef(t, refs, "v2", "another.fa")
+	d.References[1].Name = v2.Name
+	writeFixture(t, base, "site.json", d)
+	reject("PREVIEW_CHANGED", confirm)
+	d.References[1] = v2
+	writeFixture(t, base, "site.json", d)
+
+	profile.TaskImages["JOIN"] = profile.TaskImages["COUNT"]
+	writeFixture(t, base, "current.json", profile)
+	reject("PREVIEW_CHANGED", confirm)
+	profile.TaskImages["JOIN"] = join
+	writeFixture(t, base, "current.json", profile)
+	d.ReferenceRevisions = []string{"v1"}
+	writeFixture(t, base, "site.json", d)
+	reject("PREVIEW_CHANGED", confirm)
+
+	// Fresh confirmation accepts the new selection. Explicit choices still
+	// match the old preview even after both template defaults have changed.
+	fresh := writeInitPreview(t, args...)
+	if !fresh.Written || !slices.Equal(fresh.Revisions, []string{"v1"}) {
+		t.Fatal("new preview did not select v1")
+	}
+	profile.TaskImages["JOIN"] = profile.TaskImages["COUNT"]
+	delete(profile.TaskImages, "OLD")
+	writeFixture(t, base, "current.json", profile)
+	got := initCLI(t, nil, explicit...)
+	if !got.Written || !slices.Equal(got.Revisions, []string{"v2"}) || !reflect.DeepEqual(got.Filled, preview.Filled) {
+		t.Fatal("lost explicit choices")
 	}
 }

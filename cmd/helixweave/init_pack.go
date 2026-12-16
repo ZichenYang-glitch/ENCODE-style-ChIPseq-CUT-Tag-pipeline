@@ -20,7 +20,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-const initPackUsage = "helixweave init DIR --pack PACK --config site.json --approval approved.lock.json [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR] [--write]"
+const initPackUsage = "helixweave init DIR --pack PACK --config site.json --approval approved.lock.json [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]\n核对预览后执行完整的 next 命令，自动携带 --write 和 --preview-sha256。"
 
 type siteDraft struct {
 	catalogChange
@@ -59,6 +59,7 @@ func initPack(args []string) (siteDraft, error) {
 	revision := f.String("reference", "", "")
 	manifest := f.String("reference-file", "", "")
 	write := f.Bool("write", false, "")
+	preview := f.String("preview-sha256", "", "")
 	images := map[string]string{}
 	f.Func("image", "", func(value string) error {
 		process, image, ok := strings.Cut(value, "=")
@@ -69,13 +70,14 @@ func initPack(args []string) (siteDraft, error) {
 		return nil
 	})
 	if len(args) < 2 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" ||
-		f.Parse(args[1:]) != nil || f.NArg() != 0 || *dir == "" || *config == "" || *manifest != "" && *revision != "" {
+		f.Parse(args[1:]) != nil || f.NArg() != 0 || *dir == "" || *config == "" ||
+		*manifest != "" && *revision != "" || *preview != "" && !*write {
 		r.Next = initPackUsage
 		return r, os.ErrInvalid
 	}
 	var empty string
 	f.Visit(func(opt *flag.Flag) {
-		if opt.Name != "image" && strings.TrimSpace(opt.Value.String()) == "" {
+		if opt.Name != "image" && opt.Name != "preview-sha256" && strings.TrimSpace(opt.Value.String()) == "" {
 			empty = opt.Name
 		}
 	})
@@ -144,12 +146,12 @@ func initPack(args []string) (siteDraft, error) {
 	if len(r.Missing) != 0 {
 		return r, os.ErrInvalid
 	}
-	err = r.finish(source, d, args, *write)
+	err = r.finish(source, d, args, *write, *preview)
 	r.OK = err == nil
 	return r, err
 }
 
-func (r *siteDraft) finish(source, d deployment, args []string, write bool) error {
+func (r *siteDraft) finish(source, d deployment, args []string, write bool, preview string) error {
 	target, err := filepath.Abs(args[0])
 	if err != nil {
 		return err
@@ -193,9 +195,22 @@ func (r *siteDraft) finish(source, d deployment, args []string, write bool) erro
 		return os.ErrInvalid
 	}
 	r.Site = filepath.Join(target, "site.json")
+	// Bind confirmation to the resolved draft, after overrides and file checks.
+	// Unused template entries and the port allocated at write time are excluded.
+	raw, err := json.Marshal([]any{r.Site, d, r.Filled})
+	if err != nil {
+		return err
+	}
+	digest := pack.Digest(raw)
 	if !write {
-		r.Hint += " 管理员请核对环境、参考和逐进程镜像，确认后执行下一条命令。"
-		r.Next = initCommand(append(append([]string{exe, "init"}, args...), "--write"))
+		r.Hint += " 管理员请核对环境、参考和逐进程镜像，确认后执行完整的 next 命令。"
+		r.Next = initCommand(append(append([]string{exe, "init"}, args...), "--write", "--preview-sha256", digest))
+	} else if preview == "" {
+		r.Next = "管理员请去掉 --write 重新预览，核对后执行完整的 next 命令。"
+		return r.fail("PREVIEW_REQUIRED", "缺少预览摘要，未写入草稿。")
+	} else if preview != digest {
+		r.Next = "管理员请去掉 --write 和 --preview-sha256 参数重新预览，核对后执行新的 next 命令。"
+		return r.fail("PREVIEW_CHANGED", "目标或有效配置与预览不一致，未写入草稿。")
 	} else {
 		if err := writeDraft(parent, target, &d, r.Filled); err != nil {
 			r.need("DIR", "草稿未写完。请保留现场，检查磁盘和权限后另选新目录。")
