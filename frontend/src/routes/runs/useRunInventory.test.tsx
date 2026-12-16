@@ -21,9 +21,12 @@ function account(user_id: string) {
   return { authenticated: true, principal: { user_id, username: user_id, role: 'member' } };
 }
 
-function open(route: string, ...pages: (Response | Promise<Response>)[]) {
+function open(route: string, ...pages: (Response | Promise<Response> | Error)[]) {
   const fetch = vi.fn();
-  for (const response of pages) fetch.mockResolvedValueOnce(response);
+  for (const response of pages) {
+    if (response instanceof Error) fetch.mockRejectedValueOnce(response);
+    else fetch.mockResolvedValueOnce(response);
+  }
   vi.stubGlobal('fetch', fetch);
   const client = createTestQueryClient();
   const session = (user_id: string) => client.setQueryData(['auth', 'session'], account(user_id));
@@ -44,7 +47,9 @@ function open(route: string, ...pages: (Response | Promise<Response>)[]) {
 
 const root = '/api/v1/runs';
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-const failure = (status: number) => Response.json({}, { status });
+const reset = 'Failed to fetch';
+const failure = (fault: number | string) =>
+  typeof fault === 'number' ? Response.json({}, { status: fault }) : new TypeError(fault);
 
 it('keeps a first-page failure without data unavailable', async () => {
   const { result, ids, urls } = open('/runs', failure(503));
@@ -52,6 +57,17 @@ it('keeps a first-page failure without data unavailable', async () => {
   expect(ids()).toEqual([]);
   expect(result.current.hasMore).toBe(false);
   expect(urls()).toEqual([root]);
+});
+
+it('hides the previous inventory if the first page disconnects during refresh', async () => {
+  vi.useFakeTimers();
+  const { result, ids, urls } = open('/runs', page(['a'], '37'), failure(reset));
+  await advance(1);
+  expect(ids()).toEqual(['a']);
+  await advance(15_001);
+  expect(ids()).toEqual([]);
+  expect(result.current).toMatchObject({ unavailable: true, failedRefresh: false, hasMore: false });
+  expect(urls()).toEqual([root, root]);
 });
 
 it('keeps the failed continuation visible during a poll and retries only the latest cursor', async () => {
@@ -77,32 +93,61 @@ it('keeps the failed continuation visible during a poll and retries only the lat
   expect(urls()).toEqual([root, root + '?cursor=4711', root, root + '?cursor=4912']);
 });
 
-it.each([null, '8822'])('retries a failed refresh without advancing past the loaded pages (next %s)', async next => {
+it.each([
+  { next: null, faults: [503] },
+  { next: '8822', faults: [503] },
+  { next: '8822', faults: [reset] },
+  { next: null, faults: [503, reset] },
+  { next: null, faults: ['Load failed'] },
+  { next: null, faults: ['NetworkError when attempting to fetch resource.'] },
+])('retries a failed refresh without advancing past the loaded pages ($faults, next $next)', async ({ next, faults }) => {
   vi.useFakeTimers();
   const { result, ids, urls, client } = open('/runs',
     page(['a'], '4711'), page(['b'], next),
-    page(['a'], '4711'), failure(503),
+    ...faults.flatMap(fault => [page(['a'], '4711'), failure(fault)]),
     page(['a'], '4711'), page(['c'], null));
   await advance(1);
   await act(async () => { await result.current.loadMore(); });
   await advance(15_002);
-  expect(ids()).toEqual(['a', 'b']);
-  expect(client.getQueryState(['runs', 'first'])?.status).toBe('error');
-  expect(result.current).toMatchObject({ failedRefresh: true, failedMore: false, hasMore: !!next });
-  await act(async () => { await Promise.all([result.current.retryRefresh(), result.current.retryRefresh()]); });
-  await advance(1);
+  for (let i = 0; i < faults.length; i++) {
+    expect(ids()).toEqual(['a', 'b']);
+    expect(client.getQueryState(['runs', 'first'])?.status).toBe('error');
+    expect(result.current).toMatchObject({ failedRefresh: true, failedMore: false, unavailable: false, hasMore: !!next });
+    await act(async () => { await Promise.all([result.current.retryRefresh(), result.current.retryRefresh()]); });
+    await advance(1);
+  }
   expect(ids()).toEqual(['a', 'c']);
   expect(result.current).toMatchObject({ failedRefresh: false, hasMore: false });
   const pair = [root, root + '?cursor=4711'];
-  expect(urls()).toEqual([...pair, ...pair, ...pair]);
+  expect(urls()).toEqual(Array(faults.length + 2).fill(pair).flat());
 });
 
-it.each([401, 403])('keeps a denied inventory hidden through a later 503 until revalidated (%i)', async status => {
+it.each([
+  { reason: 'abort', response: new DOMException('Cancelled', 'AbortError') },
+  { reason: 'untyped fetch error', response: new Error(reset) },
+  { reason: 'unexpected type error', response: new TypeError('Invalid request') },
+  { reason: 'invalid JSON', response: new Response('{') },
+  { reason: 'malformed page', response: Response.json({ next_cursor: null }) },
+  { reason: 'invalid cursor', response: failure(400) },
+])('does not treat $reason as a transient refresh failure', async ({ response }) => {
+  vi.useFakeTimers();
+  const { result, ids } = open('/runs',
+    page(['a'], '37'), page(['b'], null), page(['a'], '37'), response);
+  await advance(1);
+  await act(async () => { await result.current.loadMore(); });
+  await advance(15_002);
+  expect(ids()).toEqual([]);
+  expect(result.current).toMatchObject({ unavailable: true, failedRefresh: false });
+});
+
+it.each([
+  [401, 503], [403, 503], [401, reset], [403, reset],
+] as const)('keeps a denied inventory hidden until revalidated (%i then %s)', async (status, fault) => {
   vi.useFakeTimers();
   const { result, ids } = open('/runs',
     page(['a'], '37'), page(['b'], null),
     page(['a'], '37'), failure(status),
-    page(['a'], '37'), failure(503),
+    page(['a'], '37'), failure(fault),
     page(['a'], '37'), page(['c'], null));
   await advance(1);
   await act(async () => { await result.current.loadMore(); });
@@ -115,11 +160,13 @@ it.each([401, 403])('keeps a denied inventory hidden through a later 503 until r
   expect(ids()).toEqual(['a', 'c']);
 });
 
-it.each([['a', '82'], ['new', '37']])('does not restore a stale list after the prefix changes to %s / %s', async (id, cursor) => {
+it.each([
+  ['a', '82', 503], ['new', '37', 503], ['a', '82', reset], ['new', '37', reset],
+] as const)('does not restore a stale list after the prefix changes to %s / %s (%s)', async (id, cursor, fault) => {
   vi.useFakeTimers();
   const { result, ids, urls } = open('/runs',
     page(['a'], '37'), page(['private'], null),
-    page([id], cursor), failure(503),
+    page([id], cursor), failure(fault),
     page([id], cursor), page(['visible'], null));
   await advance(1);
   await act(async () => { await result.current.loadMore(); });
@@ -267,8 +314,10 @@ it('isolates the next account even if the previous account’s continuation fini
   await waitFor(() => expect(ids()).toEqual(['a']));
   const continuation = result.current.loadMore();
   await waitFor(() => expect(result.current.loadingMore).toBe(true));
+  const signal = vi.mocked(fetch).mock.calls.at(-1)?.[1]?.signal;
   act(() => { session('second'); });
   await waitFor(() => expect(ids()).toEqual(['b']));
+  expect(signal?.aborted).toBe(true);
   await act(async () => {
     finish(page(['private'], null));
     await continuation;

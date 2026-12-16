@@ -22,6 +22,17 @@ function sameVisibility(previous: RunListResponse | undefined, page: RunListResp
     previous.runs.every((run, i) => run.run_id === page.runs[i].run_id);
 }
 
+function isTransientRefreshError(error: unknown) {
+  if (error instanceof ApiError) return error.status >= 500;
+  // Fetch rejects with TypeError on a reset before headers arrive. Restrict
+  // this to browser network errors so unrelated TypeErrors still hide stale rows.
+  return error instanceof TypeError && [
+    'Failed to fetch',
+    'NetworkError when attempting to fetch resource.',
+    'Load failed',
+  ].includes(error.message);
+}
+
 // A poll replaces TanStack's fetch direction while the previous error is still visible.
 class RetryablePageError extends Error {
   constructor(readonly action: 'more' | 'refresh', readonly cause: unknown) {
@@ -74,10 +85,10 @@ export function useRunInventory() {
       } catch (error) {
         // Never revive a denied or superseded snapshot until a whole refresh succeeds.
         const canKeep = !cached.error || cached.error instanceof RetryablePageError;
-        if (cursor === undefined || !canKeep) throw error;
+        if (cursor === undefined || !canKeep || context.signal.aborted) throw error;
         if (error instanceof ApiError && [401, 403].includes(error.status)) throw error;
         if (more) throw new RetryablePageError('more', error);
-        if (cycle.unchanged && index > 0 && error instanceof ApiError && error.status >= 500) {
+        if (cycle.unchanged && index > 0 && isTransientRefreshError(error)) {
           throw new RetryablePageError('refresh', error);
         }
         throw error;
