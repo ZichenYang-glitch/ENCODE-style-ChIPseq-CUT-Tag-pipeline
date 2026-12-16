@@ -1,0 +1,548 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+const initPackUsage = "helixweave init DIR --pack PACK --config site.json --approval approved.lock.json [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]\n核对预览后执行完整的 next 命令，自动携带 --write 和 --preview-sha256。"
+
+type siteDraft struct {
+	catalogChange
+	Ready          bool           `json:"ready"`
+	ServiceChecked bool           `json:"service_checked"`
+	PlanFiles      pack.PlanFiles `json:"plan_files,omitzero"`
+	EngineParams   map[string]any `json:"engine_params,omitempty"`
+	Filled         runner.Site    `json:"filled,omitzero"`
+	InputDir       string         `json:"input_dir,omitempty"`
+	ReferenceDir   string         `json:"reference_dir,omitempty"`
+	Site           string         `json:"site,omitempty"`
+	Next           string         `json:"next"`
+}
+
+func (r *siteDraft) need(field, next string) {
+	r.Missing = append(r.Missing, field)
+	if r.Next == "" {
+		r.Next = next
+	} else {
+		r.Hint += " " + next
+	}
+}
+
+func initPack(args []string) (siteDraft, error) {
+	var r siteDraft
+	f := flag.NewFlagSet("init", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	dir := f.String("pack", "", "")
+	config := f.String("config", "", "")
+	approval := f.String("approval", "", "")
+	profile := f.String("profile", "", "")
+	runtime := f.String("runtime", "", "")
+	named := f.String("nextflow-profile", "", "")
+	input := f.String("input-dir", "", "")
+	refs := f.String("reference-dir", "", "")
+	revision := f.String("reference", "", "")
+	manifest := f.String("reference-file", "", "")
+	write := f.Bool("write", false, "")
+	preview := f.String("preview-sha256", "", "")
+	images := map[string]string{}
+	f.Func("image", "", func(value string) error {
+		process, image, ok := strings.Cut(value, "=")
+		if !ok || process == "" || image == "" || images[process] != "" {
+			return os.ErrInvalid
+		}
+		images[process] = image
+		return nil
+	})
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" ||
+		f.Parse(args[1:]) != nil || f.NArg() != 0 || *dir == "" || *config == "" ||
+		*manifest != "" && *revision != "" || *preview != "" && !*write {
+		r.Next = initPackUsage
+		return r, os.ErrInvalid
+	}
+	var empty string
+	f.Visit(func(opt *flag.Flag) {
+		if opt.Name != "image" && opt.Name != "preview-sha256" && strings.TrimSpace(opt.Value.String()) == "" {
+			empty = opt.Name
+		}
+	})
+	if empty != "" {
+		r.need(empty, "管理员请为 --"+empty+" 指定有效值。")
+		return r, os.ErrInvalid
+	}
+	var source deployment
+	if catalogDocument(*config, &source) == nil {
+		r.need("config", "站点管理员请用 --config 指定可信的本站配置，核对字段和参考声明。")
+		return r, os.ErrInvalid
+	}
+	var d deployment
+	var err error
+	d.PackDir, err = filepath.Abs(*dir)
+	if err != nil {
+		return r, err
+	}
+	src, err := openReference(d.PackDir)
+	if err != nil {
+		r.need("PackDir", "管理员请用 --pack 指定已安装的执行包目录。")
+		return r, err
+	}
+	defer func() { _ = src.Close() }()
+	d.PackLockSHA256, err = initApproval(src, d.PackDir, *approval)
+	if err != nil {
+		r.need("approval", "管理员请用 --approval 指定包外独立留存的核准锁原件，不能用待装包内的文件或链接。")
+		return r, err
+	}
+	wf, err := pack.Load(src, d.PackLockSHA256)
+	if err != nil {
+		r.Next = "管理员请核对 --approval 与安装版本，按核准原件恢复完整 Pack。"
+		err = r.diagnose(src, d.PackLockSHA256)
+		return r, err
+	}
+	r.ID, r.Version, r.Lock = wf.ID(), wf.Version(), wf.LockDigest()
+	r.Action = "draft"
+	r.Hint = "草稿尚未写入，未连接 Docker、建号或启动。"
+	if wf.Driver() != "nextflow" || wf.Tier() != "standard" {
+		r.need("Pack", "请由 Pack 作者提供无 Hook 的标准 Nextflow 执行包。")
+		return r, os.ErrInvalid
+	}
+
+	// The selected template supplies the two channel names. Filter its
+	// native bindings through the target Pack, never copy arbitrary flags.
+	d.PlanFiles = source.PlanFiles.ForDriver(wf.Driver())
+	var params []struct{ Name, Status string }
+	if err := json.Unmarshal(wf.ParameterCatalog(), &params); err != nil {
+		return r, err
+	}
+	d.EngineParams = map[string]any{}
+	for _, param := range params {
+		if param.Status != "managed" || param.Name != "input" && param.Name != "outdir" {
+			continue
+		}
+		if value, ok := source.EngineParams[param.Name]; ok {
+			d.EngineParams[param.Name] = value
+		}
+	}
+	if wf.CheckPlanLayout(d.PlanFiles, d.EngineParams) != nil {
+		r.need("PlanFiles", "管理员请选用与此 Pack 的 PlanFiles 和 EngineParams 匹配的本站模板。")
+	}
+	r.PlanFiles, r.EngineParams = d.PlanFiles, d.EngineParams
+	r.environment(source, d, src, wf, *profile, *runtime, *named, images)
+	r.resources(source, &d, wf, *input, *refs, *revision, *manifest)
+	if len(r.Missing) != 0 {
+		return r, os.ErrInvalid
+	}
+	err = r.finish(source, d, args, *write, *preview)
+	r.OK = err == nil
+	return r, err
+}
+
+func (r *siteDraft) finish(source, d deployment, args []string, write bool, preview string) error {
+	target, err := filepath.Abs(args[0])
+	if err != nil {
+		return err
+	}
+	parent, err := openRoot(filepath.Dir(target), safefs.Work)
+	if err != nil {
+		r.need("DIR", "管理员请指定已有可访问父目录下的新目录。")
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	demo := filepath.Join(filepath.Dir(exe), "demo-state")
+	if strings.HasPrefix(r.InputDir+"/", demo+"/") {
+		r.need("ScanRoots.intake", "数据管理员请用 --input-dir 选择 demo-state 外的测试输入目录。")
+	}
+	if strings.HasPrefix(r.ReferenceDir+"/", demo+"/") {
+		r.need("Volumes.reference_root", "参考管理员请用 --reference-dir 选择 demo-state 外的参考目录。")
+	}
+	if len(r.Missing) != 0 {
+		return os.ErrInvalid
+	}
+	if source.PackDir == "" {
+		source.PackDir = d.PackDir
+	}
+	// A replaced resource may no longer exist. Keep protecting all existing
+	// roots and never create the draft at a missing registration's location.
+	if replacedRoot(source.ScanRoots["intake"], r.InputDir, target) {
+		source.ScanRoots = maps.Clone(source.ScanRoots)
+		delete(source.ScanRoots, "intake")
+	}
+	if replacedRoot(source.Volumes[safefs.Reference], r.ReferenceDir, target) {
+		source.Volumes = maps.Clone(source.Volumes)
+		delete(source.Volumes, safefs.Reference)
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) || strings.ContainsAny(target, ",:\r\n") ||
+		strings.HasPrefix(target+"/", demo+"/") || !source.permitsOutput(parent, "") || !d.permitsOutput(parent, "") {
+		r.need("DIR", "管理员请在 Pack、现有卷和输入目录之外另选新目录，保留原件。")
+		return os.ErrInvalid
+	}
+	r.Site = filepath.Join(target, "site.json")
+	// Bind confirmation to the resolved draft, after overrides and file checks.
+	// Unused template entries and the port allocated at write time are excluded.
+	raw, err := json.Marshal([]any{r.Site, d, r.Filled})
+	if err != nil {
+		return err
+	}
+	digest := pack.Digest(raw)
+	if !write {
+		r.Hint += " 管理员请核对环境、参考和逐进程镜像，确认后执行完整的 next 命令。"
+		r.Next = initCommand(append(append([]string{exe, "init"}, args...), "--write", "--preview-sha256", digest))
+	} else if preview == "" {
+		r.Next = "管理员请去掉 --write 重新预览，核对后执行完整的 next 命令。"
+		return r.fail("PREVIEW_REQUIRED", "缺少预览摘要，未写入草稿。")
+	} else if preview != digest {
+		r.Next = "管理员请去掉 --write 和 --preview-sha256 参数重新预览，核对后执行新的 next 命令。"
+		return r.fail("PREVIEW_CHANGED", "目标或有效配置与预览不一致，未写入草稿。")
+	} else {
+		if err := writeDraft(parent, target, &d, r.Filled); err != nil {
+			r.need("DIR", "草稿未写完。请保留现场，检查磁盘和权限后另选新目录。")
+			return err
+		}
+		r.Written = true
+		r.Hint = "草稿已保存，流程尚未就绪。管理员请运行下一条 doctor 命令，只检查卷和进程隔离，不连接 Docker。尚未建号或启动，镜像实物和运行条件仍待启动与预检核验。"
+		doctor := []string{exe, "doctor", "--json"}
+		for _, role := range []safefs.Role{safefs.Database, safefs.Work, safefs.Bundle, safefs.Reference} {
+			doctor = append(doctor, "--"+strings.ReplaceAll(string(role), "_", "-"), d.Volumes[role])
+		}
+		if !r.Filled.Config.AllowSubreaper {
+			doctor = append(doctor, "--require-cgroup-v2")
+		}
+		if p := r.Filled.Config.CgroupParent; p != "" {
+			doctor = append(doctor, "--cgroup-parent", p)
+		}
+		r.Next = initCommand(doctor)
+	}
+	if !(runner.Site{Program: runner.DockerProgram}).HostProgramReady() {
+		r.Hint += " 本机未找到服务可用的 Docker 程序，请管理员在启动前补齐。"
+	}
+	return nil
+}
+
+func replacedRoot(old, selected, target string) bool {
+	if selected == "" || old == selected {
+		return false
+	}
+	if old == "" {
+		return true
+	}
+	dir, err := filepath.Abs(old)
+	if err != nil || strings.HasPrefix(dir+"/", target+"/") {
+		return false
+	}
+	_, err = os.Lstat(dir)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func initCommand(args []string) string {
+	quoted := []string{}
+	for _, arg := range args {
+		quoted = append(quoted, "'"+strings.ReplaceAll(arg, "'", "'\\''")+"'")
+	}
+	return strings.Join(quoted, " ")
+}
+
+// The retained bytes identify the exact version. pack.Load verifies the
+// installed lock, sources and generated contract against that digest.
+func initApproval(src *safefs.Root, dir, file string) (string, error) {
+	if file == "" {
+		return "", os.ErrInvalid
+	}
+	root, err := openReference(filepath.Dir(file))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	if src.Contains(root) {
+		return "", os.ErrInvalid
+	}
+	f, err := root.Read(filepath.Base(file))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if lock, err := os.Lstat(filepath.Join(dir, "pack.lock.json")); err == nil && os.SameFile(info, lock) {
+		return "", os.ErrInvalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, pack.MaxCompiledFile+1))
+	if err != nil || len(raw) > pack.MaxCompiledFile {
+		return "", os.ErrInvalid
+	}
+	return pack.Digest(raw), nil
+}
+
+// The runner's full image admission also contacts Docker. Only check
+// declarative Docker pins while preparing an offline draft.
+var initDockerImage = regexp.MustCompile(`^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$`)
+
+// Use only the selected default, never a recovery entry or an arbitrary
+// matching process from another registration.
+func (r *siteDraft) environment(source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, images map[string]string) {
+	s := &r.Filled
+	doc := catalogDocument(source.SiteProfile, s)
+	if doc == nil {
+		r.need("SiteProfile", "管理员请核对所选配置中 SiteProfile 文件的路径和字段。")
+		return
+	}
+	s.Entry = filepath.Join(d.PackDir, wf.Entrypoint())
+	if source.PackLockSHA256 != r.Lock {
+		s.IncludeNextflowConfig, s.NextflowProfile = false, ""
+	}
+	if s.Engine != "" && s.Engine != wf.Driver() {
+		r.need("Engine", "管理员请选用已确认的 Nextflow 环境。")
+		return
+	}
+	if s.Runtime == "apptainer" {
+		s.TaskImages = nil
+	}
+	if !wf.Tables() {
+		s.TableValidator = nil
+	}
+	s.Image, s.ImageSHA, s.ApptainerPath = "", "", ""
+	hasConfig := doc[fieldKey(doc, "Config")] != nil
+	if profile != "" {
+		patch := catalogDocument(profile, s)
+		if patch == nil {
+			r.need("SiteProfile", "管理员请检查 --profile 补充文件的字段和类型。")
+			return
+		}
+		if cfg, ok := patch[fieldKey(patch, "Config")]; ok {
+			hasConfig = cfg != nil
+		}
+	}
+	if s.Engine != wf.Driver() {
+		r.need("Engine", "管理员请用 --profile 补充已核准的 Nextflow 环境字段 Engine。")
+		return
+	}
+	if runtime != "" {
+		s.Runtime = runtime
+	}
+	if named != "" {
+		raw, _ := json.Marshal(named)
+		if s.NextflowProfile.UnmarshalJSON(raw) != nil {
+			r.need("NextflowProfile", "管理员请用 --nextflow-profile 选择一个有效的具名配置。")
+			return
+		}
+		s.IncludeNextflowConfig = true
+	}
+	if s.Runtime != "docker" || s.ApptainerPath != "" || s.Image != "" || s.ImageSHA != "" {
+		r.need("Runtime", "管理员请确认 Docker 环境后指定 --runtime docker。")
+		return
+	}
+
+	if !filepath.IsAbs(s.Program) || !s.HostProgramReady() {
+		r.need("Program", "管理员请通过 --profile 补充获准且可执行的离线启动器 Program 绝对路径。")
+	}
+	if !runner.ID.MatchString(s.Version) {
+		r.need("Version", "管理员请通过 --profile 补充启动器 Version。")
+	}
+	if !runner.ID.MatchString(s.Endpoint) {
+		r.need("Endpoint", "管理员请通过 --profile 补充本站 Endpoint。")
+	}
+	if !runner.SHA.MatchString(s.Profile) {
+		r.need("Profile", "管理员请通过 --profile 提供已核准的环境摘要 Profile。")
+	}
+	if p := s.Config.CgroupParent; !hasConfig || p != "" && !filepath.IsAbs(p) {
+		r.need("Config", "管理员请通过 --profile 提供本站核准的进程隔离 Config。")
+	}
+	if strings.ContainsAny(s.Entry, ",:\r\n") {
+		r.need("Entry", "管理员请选择路径中没有逗号、冒号或换行的安装目录。")
+	} else if err := d.checkEntry(src, wf, *s); err != nil {
+		field := "Entry"
+		switch {
+		case strings.Contains(err.Error(), "validator"):
+			field = "TableValidator"
+		case strings.Contains(err.Error(), "NextflowConfig"):
+			field = "IncludeNextflowConfig"
+		}
+		r.need(field, "管理员请核对 "+field+" 和获准的执行包。"+err.Error())
+	}
+
+	r.images(wf.Processes(), images)
+}
+
+// A name match is a candidate for review. Only startup inspects local images.
+func (r *siteDraft) images(processes map[string]bool, images map[string]string) {
+	s := &r.Filled
+	for _, name := range slices.Sorted(maps.Keys(images)) {
+		image := images[name]
+		if !processes[name] {
+			r.need("TaskImages."+name, "管理员请移除未声明进程的 --image 参数。")
+			continue
+		}
+		if s.TaskImages == nil {
+			s.TaskImages = map[string]runner.TaskImage{}
+		}
+		_, sha, _ := strings.Cut(image, "@sha256:")
+		s.TaskImages[name] = runner.TaskImage{Image: image, SHA256: sha}
+	}
+	maps.DeleteFunc(s.TaskImages, func(name string, _ runner.TaskImage) bool { return !processes[name] })
+	var missing []string
+	for _, name := range slices.Sorted(maps.Keys(processes)) {
+		ref := s.TaskImages[name]
+		if !initDockerImage.MatchString(ref.Image) || !strings.HasSuffix(ref.Image, "@sha256:"+ref.SHA256) {
+			missing = append(missing, "TaskImages."+name)
+		}
+	}
+	if len(missing) > 0 {
+		r.need(missing[0], "镜像管理员请逐项补充核准的 Docker 引用，先加 --image "+strings.TrimPrefix(missing[0], "TaskImages.")+"=仓库@sha256:摘要。")
+		r.Missing = append(r.Missing, missing[1:]...)
+	}
+}
+
+func (r *siteDraft) resources(source deployment, d *deployment, wf *pack.AST, input, refs, revision, manifest string) {
+	d.Volumes = map[safefs.Role]string{}
+	d.ReferenceRevisions = []string{}
+	if len(wf.PathColumns()) != 0 || input != "" {
+		r.InputDir = source.ScanRoots["intake"]
+		if input != "" {
+			r.InputDir, _ = filepath.Abs(input)
+		}
+		if !initResource(source, r.InputDir) {
+			r.need("ScanRoots.intake", "数据管理员请用 --input-dir 指定私有卷之外获准的测试输入目录。")
+		} else {
+			d.ScanRoots = map[string]string{"intake": r.InputDir}
+		}
+	}
+	r.Contract, r.Slots = wf.ReferenceRequirements()
+	if r.Contract == "" {
+		if revision != "" || refs != "" || manifest != "" {
+			r.need("ReferenceRevisions", "此包不使用参考，请去掉参考相关参数。")
+		}
+		return
+	}
+	if manifest != "" {
+		var ref pack.Reference
+		if catalogDocument(manifest, &ref) == nil {
+			r.need("Reference", "参考管理员请用 --reference-file 指定 pack reference 输出的完整清单。")
+			return
+		}
+		source.Reference, source.References, revision = &ref, nil, ref.Version
+	} else if revision == "" && source.PackLockSHA256 == r.Lock && len(source.ReferenceRevisions) == 1 {
+		revision = source.ReferenceRevisions[0]
+	}
+	var selected *pack.Reference
+	var err error
+	r.Candidates, selected, err = wf.ReferenceCandidates(source.Reference, source.References, revision)
+	if selected == nil && revision != "" {
+		field := "ReferenceRevisions"
+		if manifest != "" {
+			field = "Reference"
+		}
+		r.need(field, fmt.Sprintf("未找到符合契约 %s 和所列槽位的修订 %q。参考管理员请核对修订号，或改用 --reference-file 指定该修订的核准清单。", r.Contract, revision))
+		return
+	}
+	if err != nil || len(r.Candidates) == 0 {
+		r.need("Reference", "参考管理员请用 --reference-file 提供符合 "+r.Contract+" 和所列槽位的参考声明。")
+		return
+	}
+	if selected == nil {
+		next := "管理员请用 --reference 选择一个已核准的候选修订。"
+		if len(r.Candidates) == 1 {
+			next = "管理员请核对修订，确认后追加 --reference " + r.Candidates[0].Revision + "。"
+		}
+		r.need("ReferenceRevisions", next)
+		return
+	}
+	r.ReferenceDir = source.Volumes[safefs.Reference]
+	if refs != "" {
+		r.ReferenceDir, _ = filepath.Abs(refs)
+	}
+	d.Volumes[safefs.Reference] = r.ReferenceDir
+	d.Reference, d.ReferenceRevisions = selected, []string{revision}
+	if !initResource(source, r.ReferenceDir) {
+		r.need("Volumes.reference_root", "参考管理员请用 --reference-dir 指定私有卷之外的参考根。")
+		return
+	}
+	if new(catalogChange).checkReferences(*d, wf, d.ReferenceRevisions) != nil {
+		r.need("Reference", "参考管理员请核对修订 "+revision+" 的文件与清单摘要。")
+		return
+	}
+	r.Revisions = d.ReferenceRevisions
+}
+
+// The new service checks its own private volumes. Also keep the selected
+// site's control state, working files and results out of the new scan roots.
+func initResource(source deployment, dir string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	root, err := safefs.Open(safefs.Reference, dir, safefs.Options{})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	for role, path := range source.Volumes {
+		if role == safefs.Reference {
+			continue
+		}
+		private, err := openReference(path)
+		if err != nil {
+			return false
+		}
+		overlap := root.Overlaps(private)
+		_ = private.Close()
+		if overlap {
+			return false
+		}
+	}
+	return true
+}
+
+// Publish site.json last. Each file and directory is exclusive, even if the
+// destination was created by another process after preview.
+func writeDraft(parent *safefs.Root, target string, d *deployment, site runner.Site) error {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	d.Listen = listener.Addr().String()
+	_ = listener.Close()
+	d.Origin = "http://" + d.Listen
+	d.SiteProfile = filepath.Join(target, "profile.json")
+	base := filepath.Base(target)
+	if err := parent.Mkdir(base); err != nil {
+		return err
+	}
+	for _, role := range []safefs.Role{safefs.Database, safefs.Work, safefs.Bundle, safefs.Reference} {
+		if d.Volumes[role] != "" {
+			continue
+		}
+		d.Volumes[role] = filepath.Join(target, string(role))
+		if err := parent.Mkdir(filepath.Join(base, string(role))); err != nil {
+			return err
+		}
+	}
+	write := func(name string, value any) error {
+		data, err := json.MarshalIndent(value, "", "  ")
+		if err != nil {
+			return err
+		}
+		return parent.Write(filepath.Join(base, name), bytes.NewReader(append(data, '\n')), false)
+	}
+	if err := write("profile.json", site); err != nil {
+		return err
+	}
+	return write("site.json", d)
+}

@@ -13,9 +13,14 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 )
 
-// Only the packaged draft parser sees user arguments. It has no start or
-// bootstrap mode. Keep the caller's working directory for relative paths.
+// Keep the packaged template path and its working directory for plain init.
 func initSite(args []string, machine bool) (any, error) {
+	for _, arg := range args {
+		key, _, _ := strings.Cut(arg, "=")
+		if key == "--pack" || key == "--config" || key == "--approval" {
+			return initPack(args)
+		}
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -38,11 +43,13 @@ func initSite(args []string, machine bool) (any, error) {
 		}
 		return nil, errors.New("请解压同版完整 Linux 包，确认 start-site 可执行且已安装系统 Python 3，再运行 helixweave init")
 	}
-	if machine {
-		// argparse renders help before dispatching the draft command.
-		if (slices.Contains(args, "--help") || slices.Contains(args, "-h")) && !json.Valid(raw) {
+	if (slices.Contains(args, "--help") || slices.Contains(args, "-h")) && !json.Valid(raw) {
+		raw = append(raw, "\n已有站点配置可复用时，预览独立测试站点草稿\n"+initPackUsage+"\n"...)
+		if machine {
 			return map[string]string{"help": string(raw)}, nil
 		}
+	}
+	if machine {
 		return json.RawMessage(raw), nil
 	}
 	return string(raw), nil

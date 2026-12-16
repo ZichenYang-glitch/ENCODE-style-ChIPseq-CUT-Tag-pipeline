@@ -9,7 +9,9 @@
 - **只生成配置草稿**　执行 `./helixweave init ../my-site --json`。请选包外尚不存在的目录。已有目录不会被覆盖，写入中断后请保留原目录，排除故障后另选新目录。若要手选后端、输入目录和参考根，请在首次调用时按[站点指南](SITE.md#首次准备-bulk-站点)传入选项。
 - **试用工作台**　按[计数演示](#试用独立计数演示)的环境要求执行 `./start-demo`。演示使用自己的 `demo-state/`，无需先运行 `init`，也不会读取上面的草稿。
 
-`init` 返回 `ok=true` 只表示两份配置已写入。核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。即使已找到可执行程序，仍是 `ready=false`、`service_checked=false`。按 `missing` 和 `pending` 核对缺项。`next` 中的 `doctor` 命令需另行执行，只检查卷和进程隔离。
+上面的空白模板命令成功后，核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。按 `missing` 和 `pending` 核对缺项。
+
+已有站点和独立核准锁时，可[复用本站设置](SITE.md#用本站已确认的设置准备独立测试站点)。`init --pack` 先预览，`ok=true`、`written=false` 表示可以确认。核对后执行 `next` 中的完整命令，检查 `written=true` 和新目录的 `profile.json`。若所用配置有变，请重新预览。两种方式生成的都是草稿，仍为 `ready=false`、`service_checked=false`。保存后另行执行 `next` 中的 `doctor` 命令，只检查卷和进程隔离。
 
 **重开工作台草稿时请先导出副本。** 若曾清除某项设置，重开后修改其他字段可能把已清除的参数按默认值写回。修改前点 **Export local copy**，修改后在 **Workflow settings → YAML** 对照副本，确认参数符合预期再点 **Prepare run**。
 
