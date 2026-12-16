@@ -2,6 +2,21 @@
 
 在 Linux x86-64 解压目录内，用普通用户和系统 Python 3 操作。先运行 `sha256sum --quiet -c SHA256SUMS`。站点配置只取自可信管理员。计数演示仍用 `./start-demo`，请保留它的 `demo-state/`，不要把演示目录用作站点卷。
 
+## 用本站已确认的设置准备独立测试站点
+
+适用于已适配的标准 Nextflow 执行包和已有 Docker 的环境。先选可信的本站配置作为模板，确认默认项的环境和计划文件布局可供测试使用。把下面的路径、参考修订和具名配置换成本次获准的值。核准文件是管理员在 Pack **之外独立留存**的原始锁文件。请勿临时复制待装包的锁来充当核准。
+
+```sh
+./helixweave init '../test site' --pack ../installed --config ../local/site.json \
+  --approval ../approved/test.lock.json --reference ref2 --nextflow-profile test
+```
+
+先核对预览中的版本、入口、环境、输入根、参考修订和每个进程的镜像。具名配置只适用于有受控 Git 源和 `nextflow.config` 的包。不需要具名配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。只读预览不会改动文件。确认后在原命令末尾加 `--write`，新目录将包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。
+
+- 只复用模板默认项的环境、兼容计划和同名进程的固定镜像候选。仅复用 `ScanRoots.intake` 和明确选中的参考，不复制原站点账号、其他流程或历史结果。可用 `--input-dir`、`--reference-dir`、`--runtime docker` 明确指定本次设置。
+- 缺一个镜像时加 `--image 'COUNT=registry.example/count@sha256:…'`，用管理员核准的完整 Docker 引用替换示例。同名进程的镜像只作候选，核对摘要后再写出。可重复指定不同进程。缺环境字段时，`--profile ../changes.json` 只需提供对应的运行配置字段，例如 `{"Endpoint":"test-node"}`。
+- `missing` 中仍有缺项时按 `next` 补齐后重试。**写出成功仅表示生成草稿，始终为 `ready=false`。** 按 `next` 单独运行 `doctor` 检查卷和隔离。镜像实物、服务与实际运行条件留给启动和预检。请保留原站点及已有草稿，写入中断后另选新目录。
+
 ## 已有站点
 
 确认同一站点没有其他服务在运行。把下面的文件名换成自己的部署文件。使用相对路径的旧配置请在原工作目录调用本包的 `start-site`。
