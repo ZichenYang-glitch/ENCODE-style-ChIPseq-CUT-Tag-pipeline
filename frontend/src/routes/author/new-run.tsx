@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
+import { deepEquals, getDefaultFormState, mergeSchemas, type RJSFSchema } from '@rjsf/utils';
 import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
 import { SampleTable, type SampleCellIssue, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
@@ -26,29 +26,55 @@ import { DraftNavigationGuard } from './DraftNavigationGuard';
 const ImportProposal = lazy(() => import('../../features/agent-dock/ImportProposal'));
 const ConfigEditor = lazy(() => import('../../features/authoring/config/ConfigEditor').then(({ ConfigEditor }) => ({ default: ConfigEditor })));
 
-// ConfigEditor owns section defaults when any section is closed. It needs
-// the original keys even in open siblings for clear confirmation and undo.
-function hasSection(value: unknown, match: 'closed' | 'any'): boolean {
-  if (!isPlainObject(value)) return false;
-  return (match === 'closed' ? value.enabled === false : 'enabled' in value) ||
-    Object.values(value).some(child => hasSection(child, match));
+// Match ConfigEditor's closed sections on every pass. A missing field in
+// one of them must not activate a default elsewhere on the next pass.
+function retainClosedSections(saved: JsonObject, populated: JsonObject): JsonObject | undefined {
+  if (saved.enabled === false) return saved;
+  let result: JsonObject | undefined;
+  for (const [key, child] of Object.entries(saved)) {
+    const field = populated[key];
+    if (!isPlainObject(child) || !isPlainObject(field)) continue;
+    const retained = retainClosedSections(child, field);
+    if (retained) {
+      result ??= { ...populated };
+      result[key] = retained;
+    }
+  }
+  return result;
+}
+
+// ConfigEditor already fills open fields once. Supply only the keys added
+// in later passes as display defaults, including fields declared only in "then".
+function laterDefaults(first: JsonObject, resolved: JsonObject): RJSFSchema {
+  const properties: Record<string, RJSFSchema> = {};
+  for (const [key, value] of Object.entries(resolved)) {
+    const initial = first[key];
+    if (initial === undefined) properties[key] = { default: value };
+    else if (isPlainObject(initial) && isPlainObject(value)) {
+      const nested = laterDefaults(initial, value);
+      if (nested.properties) properties[key] = nested;
+    }
+  }
+  return Object.keys(properties).length ? { properties } : {};
 }
 
 // RJSF emits onChange on mount when it supplies missing defaults. Seed only
 // the form's display so viewing settings leaves the saved draft and retry intact.
-function formValue(schema: RJSFSchema, saved: JsonObject, keepSections = false) {
-  // A default can activate another conditional default. Never mount a
-  // form with unstable defaults (e.g. branches that switch back and forth).
+function formProps(schema: RJSFSchema, saved: JsonObject, kind: 'config' | 'options') {
   let value = saved;
+  let first = saved;
   for (let pass = 0; pass < 64; pass++) {
-    const defaults = getDefaultFormState(rjsfValidator, schema, value, schema);
-    if (!isJsonObject(defaults)) return null;
-    // Leave switchable branches (including absent ones) to the editor on
-    // every pass. Other fields can still activate conditional defaults.
-    const next = keepSections
-      ? { ...saved, ...Object.fromEntries(Object.entries(defaults).filter(([, field]) => !hasSection(field, 'any'))) }
-      : defaults;
-    if (deepEquals(next, value)) return value;
+    const populated = getDefaultFormState(rjsfValidator, schema, value, schema);
+    if (!isJsonObject(populated)) return null;
+    const retained = kind === 'config' ? retainClosedSections(saved, populated) : undefined;
+    const next = retained ?? populated;
+    if (deepEquals(next, value)) {
+      if (!retained) return { schema, value };
+      // Keep the draft intact for YAML, clear confirmation and undo.
+      const displaySchema = pass > 1 ? mergeSchemas(schema, laterDefaults(first, value)) : schema;
+      return { schema: displaySchema, value: saved };
+    }
+    if (pass === 0) first = next;
     value = next;
   }
   return null;
@@ -77,15 +103,16 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const showConfig = settingsOpen || invalidInputs.size > 0;
   const showOptions = settingsOpen || invalidNumbers;
   // Pass edits through as entered and keep parameter catalogs sparse.
-  const configValue = useMemo(() => {
-    if (!showConfig || !schema || configEdited || readParameterCatalog(schema.configSchema)) return state.config;
-    const keepSections = hasSection(state.config, 'closed');
-    if (keepSections && 'enabled' in state.config) return state.config;
-    return formValue(schema.configSchema, state.config, keepSections);
+  const configForm = useMemo(() => {
+    if (!schema) return null;
+    const { configSchema } = schema;
+    const value = state.config;
+    if (!showConfig || configEdited || readParameterCatalog(configSchema)) return { schema: configSchema, value };
+    return formProps(configSchema, value, 'config');
   }, [showConfig, schema, state.config, configEdited]);
   const optionsValue = useMemo(() =>
     showOptions && schema && !optionsEdited
-      ? formValue(schema.optionSchema, state.options) : state.options, [showOptions, schema, state.options, optionsEdited]);
+      ? formProps(schema.optionSchema, state.options, 'options')?.value : state.options, [showOptions, schema, state.options, optionsEdited]);
   const [focusTarget, setFocusTarget] = useState<SampleFocusTarget | null>(null);
   const [settingFocus, setSettingFocus] = useState<ConfigFocusRequest | null>(null);
   const focusNonce = useRef(0);
@@ -321,12 +348,12 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       <fieldset disabled={locked} hidden={step !== 'Inputs'} className="m-0 min-w-0 space-y-5 border-0 p-0">
         <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
           <div id="workflow-settings" hidden={!settingsOpen} className="space-y-2 rounded-xl border border-border-hairline">
-            {(!configValue || !optionsValue) && (
+            {(!configForm || !optionsValue) && (
               <p role="alert" className="notice notice-error">Could not resolve workflow defaults. Your draft is unchanged.</p>
             )}
-            {showConfig && hasConfig && configValue && (
+            {showConfig && hasConfig && configForm && (
               <Suspense fallback={<p role="status" className="p-4 text-sm">Loading parameters…</p>}>
-                <ConfigEditor schema={schema.configSchema} value={configValue} onChange={workbench.updateConfig} locked={locked}
+                <ConfigEditor {...configForm} onChange={workbench.updateConfig} locked={locked}
                   focus={settingFocus?.path.startsWith('config') ? settingFocus : null} onFocusHandled={() => setSettingFocus(null)} />
               </Suspense>
             )}

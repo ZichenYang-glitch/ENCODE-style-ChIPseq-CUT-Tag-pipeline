@@ -405,15 +405,17 @@ describe('imported proposal receipts', () => {
 });
 
 describe('saved conditional settings', () => {
-  async function openSettings(group: { enabled: boolean; limit?: number }, otherFields = {}) {
+  const groupSchema = { type: 'object', properties: { enabled: { type: 'boolean' }, limit: { type: 'integer', default: 3 } } };
+  const successive = {
+    type: 'object', properties: { batch: { type: 'integer', default: 4 }, debug: { type: 'integer' } },
+    if: { required: ['batch'] }, then: { properties: { debug: { default: 11 } } },
+  };
+
+  async function openSettings(config: object, fields: object = { group: groupSchema }) {
     const user = userEvent.setup();
-    const properties = {
-      group: { type: 'object', properties: { enabled: { type: 'boolean' }, limit: { type: 'integer', default: 3 } } },
-      count: { type: 'integer' },
-      ...otherFields,
-    };
+    const properties = { count: { type: 'integer' }, ...fields };
     api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: { ...schema.config_schema, properties } });
-    api.getIntakeDraft.mockResolvedValue({ ...draft, revision: 1, config: { group, count: 5 } });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, revision: 1, config: { ...config, count: 5 } });
     api.putIntakeDraft.mockImplementation(async (_, body) => ({ ...draft, ...body, revision: body.base_revision + 1 }));
     mount();
     await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
@@ -434,7 +436,7 @@ describe('saved conditional settings', () => {
 
   it.each([{ enabled: false }, { enabled: false, limit: 3 }])(
     'retains the saved fields in %j when editing only count', async group => {
-      await openSettings(group);
+      await openSettings({ group });
       expect(screen.getByLabelText('limit')).toHaveValue(group.limit ?? null);
       fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
       await expectSave(2, { group, count: 0 });
@@ -442,20 +444,51 @@ describe('saved conditional settings', () => {
     },
   );
 
-  it('resolves successive defaults outside a closed section without changing the draft', async () => {
-    const extra = {
-      type: 'object', properties: { batch: { type: 'integer', default: 4 }, debug: { type: 'integer' } },
-      if: { required: ['batch'] }, then: { properties: { debug: { default: 11 } } },
-    };
-    await openSettings({ enabled: false }, { extra });
+  it.each([
+    { location: 'separate', config: { group: { enabled: false } }, fields: { group: groupSchema, extra: successive } },
+    { location: 'nested', config: { extra: { group: { enabled: false } } }, fields: {
+      extra: { ...successive, properties: { ...successive.properties, group: groupSchema } },
+    } },
+  ])('resolves successive defaults beside a $location closed group without filling it', async ({ config, fields }) => {
+    await openSettings(config, fields);
     expect(screen.getByLabelText('batch')).toHaveValue(4);
     expect(screen.getByLabelText('debug')).toHaveValue(11);
     expect(screen.getByLabelText('limit')).toHaveValue(null);
   });
 
+  it('only lists saved fields when closing an open sibling with successive defaults', async () => {
+    const extra = {
+      ...successive,
+      properties: { ...successive.properties, enabled: { type: 'boolean', title: 'Extra' }, note: { type: 'string' } },
+    };
+    const user = await openSettings({ group: { enabled: false }, extra: { enabled: true, note: 'keep' } },
+      { group: groupSchema, extra });
+    expect(screen.getByLabelText('debug')).toHaveValue(11);
+    await user.click(screen.getByLabelText('Extra'));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getAllByRole('listitem').map(item => item.textContent)).toEqual(['extra.note']);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
+  it('blocks an unstable form even when the root switch is on and a child is closed', async () => {
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: {
+      ...schema.config_schema, properties: { enabled: { type: 'boolean' }, group: groupSchema, x: { type: 'string' } },
+      if: { required: ['x'], properties: { x: { const: 'a' } } },
+      then: { properties: { x: { type: 'string', enum: ['b', 'bb'], default: 'b' } } },
+      else: { properties: { x: { type: 'string', enum: ['a', 'aa'], default: 'a' } } },
+    } });
+    api.getIntakeDraft.mockResolvedValue({ ...draft, config: { enabled: true, group: { enabled: false } } });
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+    expect(screen.getByText('Could not resolve workflow defaults. Your draft is unchanged.')).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Config view mode' })).toBeNull();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
   it('keeps undo through the clear receipt and a subsequent save outside the group', async () => {
     const group = { enabled: true, limit: 7 };
-    const user = await openSettings(group);
+    const user = await openSettings({ group });
     await user.click(screen.getByLabelText('enabled'));
     await user.click(button('Clear 1 field(s)'));
     await expectSave(2, { group: { enabled: false }, count: 5 });
