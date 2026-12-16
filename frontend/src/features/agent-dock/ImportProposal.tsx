@@ -18,6 +18,7 @@ export default function ImportProposal({ close }: { close: () => void }) {
   const [input, setInput] = useState<JsonObject | null>(null);
   const [fileState, setFileState] = useState<'idle' | 'reading' | 'loaded'>('idle');
   const pending = useRef<FileReader | null>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
 
   function cancelRead() {
     const reader = pending.current;
@@ -27,6 +28,7 @@ export default function ImportProposal({ close }: { close: () => void }) {
   }
 
   useEffect(() => cancelRead, []);
+  useEffect(() => { editor.current?.focus(); }, [input]);
 
   function readFile(file: File) {
     cancelRead();
@@ -82,13 +84,13 @@ export default function ImportProposal({ close }: { close: () => void }) {
         {input ? (
           <div className="-m-4 flex min-h-0 flex-col">
             <DraftPatchCard input={input} grant={grant?.kind === 'draft' ? grant : null}
-              onReject={close} onApplied={close} onLocate={close} />
+              onEdit={() => setInput(null)} onReject={close} onApplied={close} onLocate={close} />
           </div>
         ) : (
           <>
             <label className="flex min-h-0 min-w-0 flex-col gap-1 text-sm font-medium">
               Proposal JSON
-              <textarea spellCheck={false} rows={8} value={source}
+              <textarea ref={editor} spellCheck={false} rows={8} value={source}
                 className="min-h-20 resize-y rounded-lg border border-border-hairline bg-surface-inset p-3 font-mono text-xs font-normal"
                 onChange={event => {
                   cancelRead();

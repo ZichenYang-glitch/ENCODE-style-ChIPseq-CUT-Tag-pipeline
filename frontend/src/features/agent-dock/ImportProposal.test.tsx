@@ -39,7 +39,16 @@ function openImport() {
 const jsonFile = (source: BlobPart) => new File([source], 'proposal.json', { type: 'application/json' });
 const apply = () => screen.getByRole('button', { name: 'Apply all to draft' });
 
-it('loads editable text locally and reviews only the commands after explicit preview', async () => {
+async function backToEdit(source: string) {
+  await userEvent.click(screen.getByRole('button', { name: 'Back to edit' }));
+  const editor = screen.getByRole('textbox', { name: 'Proposal JSON' });
+  expect(editor).toHaveFocus();
+  expect(editor).toHaveValue(source);
+  expect(screen.queryByRole('button', { name: 'Apply all to draft' })).toBeNull();
+  return editor;
+}
+
+it('keeps the full file text between reviews and applies only the revised commands', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
   const { picker, editor, preview, close } = openImport();
   const source = JSON.stringify({ requires_human_approval: true, proposal, preview: 'forged' });
@@ -53,15 +62,40 @@ it('loads editable text locally and reviews only the commands after explicit pre
   const card = screen.getByRole('article', { name: 'Draft Patch Card' });
   expect(card).toHaveTextContent('config.count 7 → 0');
   expect(card).not.toHaveTextContent('forged');
+  const returned = await backToEdit(source);
+  const revised = source.replace('"value":0', '"value":12');
+  fireEvent.change(returned, { target: { value: revised } });
+  await userEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
+  expect(screen.getByRole('region', { name: 'Proposed changes' })).toHaveTextContent('config.count 7 → 12');
+  expect(close).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
   expect(applyPatch).not.toHaveBeenCalled();
   await userEvent.click(apply());
   expect(applyPatch).toHaveBeenCalledTimes(1);
-  expect(applyPatch).toHaveBeenCalledWith(proposal);
+  expect(applyPatch).toHaveBeenCalledWith(JSON.parse(revised).proposal);
   expect(close).toHaveBeenCalledOnce();
 });
 
+it('preserves pasted formatting and manual edits but discards the previous diff after an invalid edit', async () => {
+  const { preview, close } = openImport();
+  const source = JSON.stringify(proposal, null, 2) + '\n';
+  await userEvent.paste(source);
+  await userEvent.click(preview);
+  expect(apply()).toBeEnabled();
+  const editor = await backToEdit(source);
+  const invalid = source.replace('"set_config"', '"unknown"');
+  fireEvent.change(editor, { target: { value: invalid } });
+  await userEvent.click(screen.getByRole('button', { name: 'Preview changes' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('AGENT_COMMAND_FORBIDDEN');
+  expect(apply()).toBeDisabled();
+  expect(screen.queryByText('config.count')).toBeNull();
+  await backToEdit(invalid);
+  expect(applyPatch).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});
+
 it('keeps edits on cancellation, rereads the same file and rejects its stale revision', async () => {
-  const { picker, editor, preview, edit } = openImport();
+  const { picker, editor, preview, edit, close } = openImport();
   const source = JSON.stringify({ ...proposal, base_revision: 1 });
   const file = jsonFile(source);
   await userEvent.upload(picker, file);
@@ -75,6 +109,7 @@ it('keeps edits on cancellation, rereads the same file and rejects its stale rev
   expect(screen.getByRole('alert')).toHaveTextContent('STALE_OR_INVALID_PATCH');
   expect(apply()).toBeDisabled();
   await userEvent.click(screen.getByRole('button', { name: 'Reject all' }));
+  expect(close).toHaveBeenCalledOnce();
   expect(applyPatch).not.toHaveBeenCalled();
 });
 

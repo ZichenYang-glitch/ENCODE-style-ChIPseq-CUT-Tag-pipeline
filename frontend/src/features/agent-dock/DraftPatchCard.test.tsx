@@ -29,6 +29,7 @@ it('shows final values first and keeps a failed whole-proposal write disabled', 
   const onReject = vi.fn();
   const onApplied = vi.fn();
   render(<DraftPatchCard input={input} grant={grant} onLocate={vi.fn()} onReject={onReject} onApplied={onApplied} />);
+  expect(screen.queryByRole('button', { name: 'Back to edit' })).toBeNull();
   const records = screen.getByRole('list', { name: 'Final records' });
   expect(records).toHaveTextContent('final');
   expect(records).not.toHaveTextContent('temporary');
@@ -58,13 +59,15 @@ it('keeps a draft conflict distinct from a read-only context when the workbench 
     previewPatch: () => ({ ok: true, value: input, diff: buildPatchReview(input.commands, emptyIntakeState()) }),
     applyPatch: vi.fn().mockRejectedValue(new ApiError(409, 'REVISION_CONFLICT', 'Conflict')),
   };
-  const props = { input, onReject: vi.fn(), onLocate: vi.fn(), onApplied: vi.fn() };
+  const props = { input, onEdit: vi.fn(), onReject: vi.fn(), onLocate: vi.fn(), onApplied: vi.fn() };
   const { rerender } = render(<DraftPatchCard {...props} grant={null} />);
   expect(screen.getByRole('alert')).toHaveTextContent('PATCH_CONTEXT_FORBIDDEN');
   rerender(<DraftPatchCard {...props} grant={grant} />);
+  expect(screen.getByRole('button', { name: 'Back to edit' })).toBeEnabled();
   await userEvent.click(screen.getByRole('button', { name: 'Apply all to draft' }));
   rerender(<DraftPatchCard {...props} grant={{ ...grant, frozen: true }} />);
   expect(screen.getByRole('alert')).toHaveTextContent(/draft conflict.*Load server draft/i);
+  expect(screen.queryByRole('button', { name: 'Back to edit' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Apply all to draft' })).toBeDisabled();
   await userEvent.click(screen.getByRole('button', { name: 'Close review' }));
   expect(props.onReject).toHaveBeenCalledTimes(1);

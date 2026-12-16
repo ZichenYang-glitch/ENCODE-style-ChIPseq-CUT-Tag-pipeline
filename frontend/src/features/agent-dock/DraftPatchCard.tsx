@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Check, FileDiff, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Check, FileDiff, ShieldCheck } from 'lucide-react';
 import { ApiError } from '../../api/fetcher';
 import type { DraftAgentContext } from '../../app/agent-context';
 import { Button } from '../../components/ui/button';
@@ -62,8 +62,9 @@ function OrderedChanges({ changes, locate }: { changes: PatchDiffRow[]; locate?:
   );
 }
 
-export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: {
-  input: unknown; grant: DraftAgentContext | null; onReject: () => void; onLocate: () => void; onApplied: () => void;
+export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApplied }: {
+  input: unknown; grant: DraftAgentContext | null; onEdit?: () => void;
+  onReject: () => void; onLocate: () => void; onApplied: () => void;
 }) {
   const [state, setState] = useState<'previewed' | 'applying' | 'invalid' | 'conflict'>('previewed');
   const card = useRef<HTMLElement>(null);
@@ -156,9 +157,12 @@ export function DraftPatchCard({ input, grant, onReject, onLocate, onApplied }: 
           </div>
           <footer className="mt-auto shrink-0 pt-3">
             {checked.ok && <p className="mb-2 flex items-center gap-1.5 text-xs text-ink-muted"><ShieldCheck size={14} aria-hidden /> Draft rev {checked.value.base_revision} only. No run will start.</p>}
-            <div className="flex gap-2">
-              <Button className="flex-1" onClick={onReject}>{state === 'conflict' ? 'Close review' : 'Reject all'}</Button>
-              <Button className="flex-1 px-2" variant="primary" disabled={!review || state !== 'previewed' || grant?.frozen}
+            <div className="flex flex-wrap gap-2">
+              {state === 'previewed' && onEdit && (
+                <Button variant="ghost" onClick={onEdit}><ArrowLeft aria-hidden size={15} /> Back to edit</Button>
+              )}
+              <Button className="min-w-fit flex-1" onClick={onReject}>{state === 'conflict' ? 'Close review' : 'Reject all'}</Button>
+              <Button className="min-w-fit flex-1 px-2" variant="primary" disabled={!review || state !== 'previewed' || grant?.frozen}
                 onClick={() => void apply()}>
                 <Check aria-hidden size={15} /> Apply all to draft
               </Button>
