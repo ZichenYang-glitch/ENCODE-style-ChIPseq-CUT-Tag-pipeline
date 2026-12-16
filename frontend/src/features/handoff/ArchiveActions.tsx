@@ -56,6 +56,13 @@ export function ArchiveActions({
     const resume = choices.current.resume;
     return resume && !paging && !blocked(resume.plan.files) ? resume : undefined;
   });
+  const actions = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Reveal a revalidated single-file ZIP on mount only. Leave later toggles to the user.
+    if (!job || bigWigs) return;
+    const details = actions.current?.closest('details');
+    if (details) details.open = true;
+  }, []);
   const retry = (job?.state === 'error' || job?.state === 'cancelled') && !blocked(job.plan.files) ? job : undefined;
   const resume = job?.state === 'finalizing' ? job : retry;
   useLayoutEffect(() => { choices.current.resume = resume; }, [choices, resume]);
@@ -160,7 +167,7 @@ export function ArchiveActions({
   }
 
   return (
-    <div className="min-w-0 space-y-2 text-xs max-sm:w-full">
+    <div ref={actions} className="min-w-0 space-y-2 text-xs max-sm:w-full">
       <div className="flex flex-wrap items-center gap-2 max-sm:flex-col max-sm:items-stretch max-sm:[&>button]:min-h-10">
         {bigWigs && bigWigs.length > 0 && (
           <Button size="sm" disabled={busy || incomplete} onClick={() => start(bigWigs, 'bigwig')}>

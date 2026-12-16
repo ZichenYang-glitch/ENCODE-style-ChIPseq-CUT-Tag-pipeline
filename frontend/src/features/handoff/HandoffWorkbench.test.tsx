@@ -863,6 +863,60 @@ describe('Pinned result downloads', () => {
     await screen.findByRole('region', { name: 'Result files' });
   };
 
+  it.each(['original', 'replacement'])('reveals an interrupted single-file ZIP only for the rechecked original (%s)', async member => {
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementationOnce(({ signal }) =>
+      new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+    ).mockResolvedValue('sent');
+    const { user } = await load();
+    const details = () => screen.getByText('File details');
+    expect(details().closest('details')).not.toHaveAttribute('open');
+    await user.click(details());
+    await user.click(screen.getByRole('button', { name: 'Download ZIP with manifest' }));
+    const picker = screen.getByLabelText('Generation pin · never auto-fallback');
+    picker.focus();
+    if (member === 'replacement') {
+      runs.listRunArtifacts.mockResolvedValue({ generation_id: file.generation_id, artifacts: [{ ...file, artifact_id: 'other' }] });
+    }
+    await refreshResults();
+    expect(picker).toHaveFocus();
+    expect(zip.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(zip).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Download counts.tsv' })).toBeEnabled();
+    if (member === 'replacement') {
+      expect(details().closest('details')).not.toHaveAttribute('open');
+      expect(screen.queryAllByText(/ZIP cancelled|Original ZIP|Retry same ZIP/)).toHaveLength(0);
+      return;
+    }
+    expect(screen.getByText('ZIP cancelled.')).toBeVisible();
+    const retry = screen.getByRole('button', { name: 'Retry same ZIP' });
+    expect(retry).toBeVisible();
+    expect(retry).toHaveAccessibleDescription('Original ZIP · run/counts.tsv');
+    await user.click(retry);
+    expect(zip).toHaveBeenCalledTimes(2);
+    expect(zip.mock.calls[1][0].manifest).toBe(zip.mock.calls[0][0].manifest);
+    expect(screen.getByText(/ZIP sent to browser/)).toBeVisible();
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+  });
+
+  it('shows a pending single-file save once and respects a manual collapse when it settles', async () => {
+    const close = hold('saved' as const);
+    const zip = vi.spyOn(resultZip, 'downloadResultZip').mockImplementationOnce(({ onProgress }) => {
+      onProgress({ filesDone: 1, bytesDone: file.size_bytes });
+      return close.response;
+    });
+    const { user } = await load();
+    await user.click(screen.getByText('File details'));
+    await user.click(screen.getByRole('button', { name: 'Download ZIP with manifest' }));
+    await refreshResults();
+    expect(screen.getByText('Finalizing ZIP…')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Download ZIP with manifest' })).toBeDisabled();
+    expect(screen.queryByText('Retry same ZIP')).not.toBeInTheDocument();
+    await user.click(screen.getByText('File details'));
+    await close.release();
+    expect(screen.getByText('ZIP saved to disk.')).not.toBeVisible();
+    expect(zip).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])('keeps the original ZIP separate from a new selection with the same filename (reconnect %s)', async (refresh) => {
     const user = userEvent.setup();
     const zip = vi.spyOn(resultZip, 'downloadResultZip')
