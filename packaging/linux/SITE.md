@@ -46,7 +46,7 @@
 
 **先看制备结果。** 本版 `prepare-pack` 生成的生产核对副本为 `ready=false`。可以预填配置，按 `production-images.json` 核对进程和镜像。映射一致也不能证明任务和结果归属。使用这个副本时，`start-site` 会在建号或启动前停止。请保留已有站点及其独立核准的执行包。
 
-官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test`。查看新目录的 `test-checks.json`、[测试输入说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。草稿已预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
+官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test` 生成输入草稿。已有可信离线 Git 仓库时，用 `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` 在另一新目录核对源码。查看新目录的 `test-checks.json`、[测试输入与源码说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。两种副本均预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
 
 准备生产配置时，在安装包外选择一个尚不存在的目录。下面两种方式任选一种，都会生成 `site.json`、`bulk-nextflow.json` 和私有的控制、工作、结果目录。准备草稿不会安装引擎、创建账号或启动服务。
 

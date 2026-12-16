@@ -1,4 +1,4 @@
-# 核对 Bulk 官方 test 的输入草稿
+# 核对 Bulk 官方 test 的输入和源码
 
 从含此入口的 Linux 包根目录运行。选择包外、父目录已存在且由本站控制的新目录。已有站点和生产用的 `--bulk` 摘要都不用传。
 
@@ -7,7 +7,21 @@
 cat ../test-site/test-checks.json
 ```
 
-退出 0 只表示编译和写入草稿成功。**此版保持 `ready=false`，禁止建号和启动。** `test-checks.json` 记录制备时尚未绑定或核准的项目，不会扫描其他目录。`pack/pack.lock.json` 只覆盖输入草稿引用的文件。保留 `site.json` 的审批占位符，勿将候选摘要、演示锁或生产锁填进去。
+退出 0 只表示编译和写入草稿成功。**此版保持 `ready=false`，禁止建号和启动。** `test-checks.json` 记录制备时尚未绑定或核准的项目。上面的命令只准备输入草稿，未检出上游源码。保留 `site.json` 的审批占位符，勿将候选摘要、演示锁或生产锁填进去。
+
+## 从可信离线 Git 仓库核对源码
+
+先在包根目录执行 `sha256sum --quiet -c SHA256SUMS`。安装本地 Git 后，将下面的 `../rnaseq` 换成含随包 `inputs.yaml` 指定提交的可信离线仓库。目标必须在安装包和原仓库之外，不能沿用已有草稿目录。
+
+```sh
+./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq
+cat ../test-source/test-checks.json
+./helixweave pack compile ../test-source/pack --json
+```
+
+- 只取指定提交，原仓库的工作区改动不会带入副本。命令不联网，不接受散文件或手填提交。缺少该提交、入口或配置时请恢复同版完整来源，另选新目录重试。
+- 新版本为 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.source.1`。`bulk-test-nextflow.json` 的 `Entry` 指向新副本内的 `pack/upstream/main.nf`。编译器按 Git 提交重建并核对整棵源码树。核对 `test-checks.json` 的 `commit`、`entry_sha256`、`config_sha256` 与随包 `task-candidate.json` 中的提交及 `sources` 摘要。两份配置为 `nextflow.config` 和 `conf/test.config`。此处只比对文件字节。
+- 独立留存本次 `candidate_lock_sha256`，不能沿用原输入草稿摘要。重新编译时省略 `--write`，对照 `lock` 与 `pack/pack.lock.json`。如需用该副本核对参考，将下文的 `../test-site` 换成 `../test-source`，使用同一副本的独立记录。
 
 ## 哪些设置进入了参数文件
 
@@ -69,7 +83,7 @@ cat ../test-site/test-checks.json
 
 ## 仍需解决的执行条件
 
-草稿只含上游 schema。正式部署需另行锁定同提交的完整 Git 检出、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 已预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`。`Profile` 仍须填写经核准的环境摘要。制备不解析上游配置，也不执行 Nextflow。切换具名配置前须排空在途任务并保留旧配置，以便核查和恢复原会话。
+正式部署需独立核准源码和部署锁、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 已预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`。`Profile` 仍须填写经核准的环境摘要。制备不解析上游配置，也不执行 Nextflow。切换具名配置前须排空在途任务并保留旧配置，以便核查和恢复原会话。
 
 核对安装包中的 [任务候选说明](TASKS.md) 和同目录的 `task-candidate.json`。其中的候选尚不完整，均只锁镜像，未写入输入锁。请勿把这些条目当成可接收的任务。
 

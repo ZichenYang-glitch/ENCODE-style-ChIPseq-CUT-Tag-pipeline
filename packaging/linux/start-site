@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import shutil
 import socket
@@ -19,7 +20,7 @@ base = Path(__file__).resolve().parent
 binary = base / "helixweave"
 demo = base / "demo-state"
 test_contract = "rnaseq-test-reference-v1"
-test_notice = "Bulk test 仅供输入核对，禁止建号和启动。请查看草稿目录的 test-checks.json。"
+test_notice = "Bulk test 仅供核对，禁止建号和启动。请查看草稿目录的 test-checks.json。"
 production_notice = "Bulk 生产副本 ready=false，仅供核对。禁止建号和启动。请查看副本的 production-images.json。"
 
 # Go's EqualFold matches only two non-ASCII letters to ASCII field names:
@@ -58,27 +59,65 @@ def write(path, doc, *, ensure_ascii=True):
         output.write("\n")
 
 
-def prepare_test(directory, examples, site, profile):
+def build_test_pack(examples, pack, installed):
+    # Use the packaged helper without invoking its production CLI or inventory.
+    tools = runpy.run_path(str(examples / "prepare-pack"))
+    header = (examples / "test/inputs.yaml").read_bytes()
+    text = header.decode("utf-8")
+    demo = (examples.parent / "workflow.yaml").read_text(encoding="utf-8")
+    _, marker, outputs = demo.partition("\noutputs:\n")
+    pack.mkdir()
+    shutil.copyfile(examples.parent / "dictionary.json", pack / "dictionary.json")
+    if installed is None:
+        (pack / "upstream/assets").mkdir(parents=True)
+        for name in ("upstream/LICENSE", "upstream/nextflow_schema.json", "upstream/assets/schema_input.json"):
+            shutil.copyfile(examples.parent / name, pack / name)
+    else:
+        # Only the source pins are relevant here. Do not import any candidate processes.
+        manifest = read(examples / "test/task-candidate.json")
+        candidate = manifest["candidate"]
+        raw = json.dumps(candidate, sort_keys=True, separators=(",", ":")).encode()
+        text, release, revision, entry = tools["git_declaration"](text, "source.1")
+        if (hashlib.sha256(raw).hexdigest() != manifest["candidate_sha256"]
+                or hashlib.sha256(header).hexdigest() != candidate["inputs_sha256"]
+                or (candidate["pack_id"], candidate["profile"], candidate["release"], candidate["commit"])
+                != ("bulk-rnaseq-test", "test", release, revision) or entry != "main.nf"):
+            sys.exit("test 声明与随包源码记录不符，请恢复同版安装包。")
+        text = text.replace("# Input draft only. No upstream checkout,", "# Source review only. No")
+        text = text.replace("(test input draft)", "(test source review)")
+        tools["checkout"](installed, pack / "upstream", release, revision)
+
+    (pack / "workflow.yaml").write_text(text + marker + outputs, encoding="utf-8")
+    result = tools["compile_pack"](pack, True)
+    if installed is None:
+        return result, {}
+    source = result["result_contract"]["source"]
+    expected = candidate["sources"]
+    if result["pack_id"] != "bulk-rnaseq-test" or source["entry_sha256"] != expected[entry]:
+        sys.exit("test 身份或入口摘要与随包记录不符。")
+    configs = {}
+    for name in ("nextflow.config", "conf/test.config"):
+        path = pack / "upstream" / name
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != expected[name]:
+            sys.exit(f"test 源码缺少 {name} 或摘要与随包记录不符。")
+        configs[name] = expected[name]
+    return result, dict(source, upstream_release=release, config_sha256=configs)
+
+
+def prepare_test(directory, examples, site, profile, installed):
     if base in directory.parents:
         sys.exit("请在安装包外另选新目录准备 Bulk test 草稿。")
+    if installed is not None:
+        installed = Path(installed).resolve()
+        if not installed.is_dir():
+            sys.exit("请指定可信的本地离线 Git 仓库目录。")
+        if installed in directory.parents:
+            sys.exit("请在原仓库之外选择新目录。")
     pack = directory / "pack"
     profile_file = directory / "bulk-test-nextflow.json"
     directory.mkdir(mode=0o700)
     try:
-        # Share the native schemas and synthetic result rules, never the
-        # production settings, image inventory or compiled lock.
-        header = (examples / "test/inputs.yaml").read_text(encoding="utf-8")
-        demo_workflow = (examples.parent / "workflow.yaml").read_text(encoding="utf-8")
-        _, marker, outputs = demo_workflow.partition("\noutputs:\n")
-        (pack / "upstream/assets").mkdir(parents=True)
-        for name in ("dictionary.json", "upstream/LICENSE", "upstream/nextflow_schema.json",
-                     "upstream/assets/schema_input.json"):
-            shutil.copyfile(examples.parent / name, pack / name)
-        (pack / "workflow.yaml").write_text(header + marker + outputs, encoding="utf-8")
-        compiled = subprocess.run([binary, "pack", "compile", pack, "--write", "--json"], stdout=subprocess.PIPE)
-        result = json.loads(compiled.stdout or b"{}")
-        if compiled.returncode or not result.get("ok"):
-            sys.exit(f"Bulk test 编译失败（{result.get('error', '无编译结果')}）。请恢复同版安装包。")
+        result, source = build_test_pack(examples, pack, installed)
         lock = hashlib.sha256((pack / "pack.lock.json").read_bytes()).hexdigest()
         slots = sorted(p["name"] for p in result["parameter_catalog"]
                        if p["status"] == "reference" and p["name"] != "gencode")
@@ -86,34 +125,36 @@ def prepare_test(directory, examples, site, profile):
         site.update(PackDir=str(pack), PackLockSHA256="<independent-test-pack-lock-sha256>",
                     SiteProfile=str(profile_file))
         site["Reference"].update(contract=test_contract, members=[])
-        profile.update(Entry="<approved-test-checkout>/main.nf", IncludeNextflowConfig=True,
+        entry = str(pack / "upstream/main.nf") if source else "<approved-test-checkout>/main.nf"
+        profile.update(Entry=entry, IncludeNextflowConfig=True,
                        NextflowProfile="test", TaskImages={})
         pending = [
-            "test 须独立核准部署锁和有效配置。输入候选锁不能授权执行。",
+            f"test 须独立核准部署锁和有效配置。{'源码' if source else '输入'}候选锁不能授权执行。",
             "核对 pack/workflow.yaml 中的五项预览值。min_mapped_reads 和 skip_quantification_merge 仅供合成规则使用。",
             "待核准 input 样本表、逐份本地 FASTQ、参考修订、注释类型和文件摘要。参考槽位 " + ", ".join(slots),
             "另核 bbsplit_fasta_list 内部引用、kraken_db 是否适用、预期结果和 QC。",
             "随包合成产物仅声明 " + ", ".join(selectors) + "。",
             "未绑定 test 完整进程和任务标签（含 BBMAP_BBSPLIT）、逐进程 Docker digest 或本地 SIF 与摘要。",
-            "未绑定完整 Git 检出、离线 Nextflow / JDK / nf-schema、隔离配置和环境摘要 Profile。",
+            "未绑定" + ("" if source else "完整 Git 检出、") + "离线 Nextflow / JDK / nf-schema、隔离配置和环境摘要 Profile。",
             "已预填 NextflowProfile=test。未做原生预览或站点预检，禁止建号和启动。",
         ]
         write(directory / "test-checks.json", dict(
             pack_id=result["pack_id"], version=result["lock"]["version"],
-            candidate_lock_sha256=lock, ready=False, pending=pending), ensure_ascii=False)
+            candidate_lock_sha256=lock, ready=False, pending=pending, **source), ensure_ascii=False)
         write(profile_file, profile)
         write(directory / "site.json", site)
     except BaseException:
         shutil.rmtree(directory)
         raise
 
-    print(f"已在 {directory} 生成 {result['pack_id']} {result['lock']['version']} 输入草稿，ready=false。")
+    kind = "源码核对副本" if source else "输入草稿"
+    print(f"已在 {directory} 生成 {result['pack_id']} {result['lock']['version']} {kind}，ready=false。")
     print(f"候选锁 SHA-256 {lock}。制备时的待核事项见 test-checks.json。")
     print(*pending, sep="\n")
     print("安装包 packs/bulk-rnaseq/site/test/ 下的 TEST.md 说明参考清单，task-candidate.json 仅供对照。")
 
 
-def prepare(directory, bulk, bulk_test):
+def prepare(directory, bulk, bulk_test, test_source):
     examples = base / "packs" / "bulk-rnaseq" / "site"
     site = read(examples / "execution-pack.json")
     profile = read(examples / "nextflow.json")
@@ -157,7 +198,7 @@ def prepare(directory, bulk, bulk_test):
         profile["Entry"] = summary["Entry"]
     profile["TableValidator"]["SHA256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     if bulk_test:
-        return prepare_test(directory, examples, site, profile)
+        return prepare_test(directory, examples, site, profile, test_source)
     directory.mkdir(mode=0o700)
     for role in ("db_root", "work_root", "bundle_root"):
         (directory / role).mkdir()
@@ -265,14 +306,18 @@ def main():
                         help="仅配合 --prepare，依次读取 prepare-pack 和 pack reference 的 JSON 输出")
     preset.add_argument("--bulk-test", action="store_true",
                         help="仅配合 --prepare，在包外生成独立的官方 test 输入草稿，禁止启动")
+    parser.add_argument("--test-source", metavar="DIR",
+                        help="仅配合 --prepare 和 --bulk-test，从可信离线 Git 仓库制备独立源码核对副本")
     args = parser.parse_args()
+    if args.test_source is not None and (not args.bulk_test or not args.test_source.strip()):
+        parser.error("--test-source 须配合 --prepare 和 --bulk-test 并指定本地 Git 仓库目录。")
     if (args.bulk or args.bulk_test) and not args.prepare:
         parser.error("--bulk 和 --bulk-test 仅用于 --prepare 生成新草稿。")
     path = args.path.absolute()
     keep_separate(path.resolve())
     os.umask(0o077)
     if args.prepare:
-        prepare(path.parent.resolve() / path.name, args.bulk, args.bulk_test)
+        prepare(path.parent.resolve() / path.name, args.bulk, args.bulk_test, args.test_source)
     else:
         start(path, args.bootstrap)
 
@@ -284,5 +329,7 @@ if __name__ == "__main__":
         sys.exit("目标已存在。请另选新目录，或直接指定已有的 site.json。")
     except OSError as error:
         sys.exit(f"无法访问 {error.filename}。请按 SITE.md 核对路径和权限。")
+    except KeyError:
+        sys.exit("随包记录或编译结果缺少字段，请恢复同版安装包。")
     except (TypeError, ValueError, AttributeError):
         sys.exit("请按 SITE.md 核对站点配置和 SiteProfile 的字段类型及本机地址。")

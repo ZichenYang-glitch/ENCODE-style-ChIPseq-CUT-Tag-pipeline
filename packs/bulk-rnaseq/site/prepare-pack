@@ -28,28 +28,32 @@ def inventory(release, revision):
     return doc["entries"]
 
 
-def declaration():
-    text = (pack / "workflow.yaml").read_text(encoding="utf-8")
+def field(text, key):
+    values = re.findall(rf'^{key}: "?([\w./+-]+)"?$', text, re.MULTILINE)
+    if len(values) != 1:
+        sys.exit(f"无法读取声明的 {key.strip()}，请恢复同版安装包。")
+    return values[0]
 
-    def field(key):
-        values = re.findall(rf'^{key}: "?([\w./+-]+)"?$', text, re.MULTILINE)
-        if len(values) != 1:
-            sys.exit(f"无法读取 workflow.yaml 的 {key.strip()}，请恢复同版安装包。")
-        return values[0]
 
-    version = field("version")
-    release, revision = field("  release"), field("  revision")
-    entry = field("  entrypoint")
-    suffix = ".production.2" if "-" in version or "+" in version else "+production.2"
+def git_declaration(text, review):
+    version = field(text, "version")
+    release, revision = field(text, "  release"), field(text, "  revision")
+    entry = field(text, "  entrypoint")
+    suffix = ("." if "-" in version or "+" in version else "+") + review
     text = re.sub(r'^version: .+$', f'version: "{version}{suffix}"', text, flags=re.MULTILINE)
     text, count = re.subn(r'^upstream:$', 'upstream:\n  git_root: upstream', text, flags=re.MULTILINE)
     if count != 1:
         sys.exit("请恢复随包的 workflow.yaml。")
-    if field("    skip_bbsplit") != "true" or field("    skip_pseudo_alignment") != "true":
+    return text, release, revision, entry
+
+
+def declaration():
+    text = (pack / "workflow.yaml").read_text(encoding="utf-8")
+    if field(text, "    skip_bbsplit") != "true" or field(text, "    skip_pseudo_alignment") != "true":
         sys.exit("请使用生产声明，不能混用官方 test 配置。")
     # The compiler measures the entire declaration, including the inventory identity.
     text = f"# production inventory sha256 {inventory_sha}\n" + text
-    return text, release, revision, entry
+    return git_declaration(text, "production.2")
 
 
 def checkout(installed, root, release, revision):
@@ -62,8 +66,8 @@ def checkout(installed, root, release, revision):
         subprocess.run(["git", *args], cwd=root, env=env, check=True)
 
     root.mkdir()
-    git("init", "-q", "--template=")
     try:
+        git("init", "-q", "--template=")
         # Keep the commit loose for the Pack compiler's 4096-member tree limit.
         git("-c", "fetch.unpackLimit=4097", "fetch", "-q", "--depth=1",
             "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",

@@ -18,6 +18,7 @@
 | --- | --- | --- |
 | 核对 Bulk 生产配置 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site` | 从指定提交准备候选锁和 56 个进程的镜像核对表。 |
 | 核对 Bulk 官方 test 输入 | `./start-site --prepare ../test-site --bulk-test` | 单独生成测试草稿，待核项目见 `test-checks.json`。 |
+| 核对 Bulk 官方 test 源码 | `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` | 从本地 Git 仓库检出固定提交，核对入口和配置。副本禁止启动。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
 | 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和下载。限单输入根和单参考版本，不支持恢复。 |
 | 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备和预览。Snakemake 的只读暂存已用合成标记验证，原生流程与真实结果仍待验收。 |
