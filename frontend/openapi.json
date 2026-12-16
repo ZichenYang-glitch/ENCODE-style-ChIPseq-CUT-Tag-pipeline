@@ -48,7 +48,7 @@
       "post": { "tags": ["workflows"], "operationId": "createRun", "parameters": [{ "$ref": "#/components/parameters/WorkflowId" }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RunCreateRequestV1" } } } }, "responses": { "200": { "$ref": "#/components/responses/Run" }, "409": { "$ref": "#/components/responses/Error" }, "default": { "$ref": "#/components/responses/Error" } } }
     },
     "/api/v1/runs": {
-      "get": { "tags": ["runs"], "operationId": "listRuns", "responses": { "200": { "$ref": "#/components/responses/RunList" }, "default": { "$ref": "#/components/responses/Error" } } }
+      "get": { "tags": ["runs"], "operationId": "listRuns", "parameters": [{ "$ref": "#/components/parameters/Cursor" }], "responses": { "200": { "$ref": "#/components/responses/RunList" }, "default": { "$ref": "#/components/responses/Error" } } }
     },
     "/api/v1/runs/{run_id}": {
       "get": { "tags": ["runs"], "operationId": "getRun", "parameters": [{ "$ref": "#/components/parameters/RunId" }], "responses": { "200": { "$ref": "#/components/responses/Run" }, "default": { "$ref": "#/components/responses/Error" } } }

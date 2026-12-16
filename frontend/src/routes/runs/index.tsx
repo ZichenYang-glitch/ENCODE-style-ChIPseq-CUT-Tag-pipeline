@@ -1,14 +1,28 @@
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
-import { listRuns } from '../../api/generated/runs/runs';
+import { useLayoutEffect, useRef } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
 import type { RunRecord } from '../../api/generated/models';
 import { runStateToStatus, StatusPill } from '../../components/scientific/StatusPill';
+import { Button } from '../../components/ui/button';
+import type { useRunInventory } from './useRunInventory';
 
 type ExtendedRun = RunRecord & { last_attempt_id?: string | null };
 
 export function RunsPage() {
-  const query = useQuery({ queryKey: ['runs'], queryFn: () => listRuns(), refetchInterval: 15_000 });
-  if (query.isPending) {
+  const inventory = useOutletContext<ReturnType<typeof useRunInventory>>();
+  const { runs, hasMore, loadingMore, failedMore } = inventory;
+  const list = useRef<HTMLUListElement>(null);
+  const nextRow = useRef<number>();
+  useLayoutEffect(() => {
+    if (loadingMore || nextRow.current === undefined) return;
+    const row = list.current?.children[nextRow.current];
+    nextRow.current = undefined;
+    if (row instanceof HTMLElement) {
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'center' });
+    }
+  }, [loadingMore, runs]);
+
+  if (inventory.pending) {
     return (
       <div role="status" className="panel space-y-2.5 p-4">
         <div className="skeleton-bar w-48" />
@@ -17,19 +31,32 @@ export function RunsPage() {
       </div>
     );
   }
-  if (query.isError) return <p role="alert" className="notice notice-error">Run inventory unavailable.</p>;
+  if (inventory.unavailable) return <p role="alert" className="notice notice-error">Run inventory unavailable.</p>;
   return (
     <section className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-2">
+      <header className="sticky top-[var(--bar-height)] z-10 flex flex-wrap items-center justify-between gap-2 bg-surface py-2">
         <h1>Runs</h1>
-        <span className="text-xs text-ink-muted">{query.data.runs.length} {query.data.runs.length === 1 ? 'run' : 'runs'}</span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span role="status" className="text-xs text-ink-muted">
+            {runs.length} {runs.length === 1 ? 'run' : 'runs'}{hasMore && ' loaded'}
+          </span>
+          {failedMore && <span role="alert" className="text-sm text-status-failed">Could not load more runs.</span>}
+          {hasMore && (
+            <Button type="button" size="sm" disabled={inventory.fetching} onClick={() => {
+              nextRow.current = runs.length;
+              void inventory.loadMore();
+            }}>
+              {loadingMore ? 'Loading…' : failedMore ? 'Retry' : 'Load more runs'}
+            </Button>
+          )}
+        </div>
       </header>
-      <ul className="divide-y divide-border-hairline border-y border-border-hairline">
-        {query.data.runs.map((run: ExtendedRun) => {
+      <ul ref={list} className="divide-y divide-border-hairline border-y border-border-hairline">
+        {runs.map((run: ExtendedRun) => {
           const path = `/runs/${encodeURIComponent(run.run_id)}`;
           const attempt = run.active_attempt_id ?? run.last_attempt_id;
           return (
-            <li key={run.run_id} className="flex flex-wrap items-center gap-4 py-5 text-sm">
+            <li key={run.run_id} tabIndex={-1} className="flex flex-wrap items-center gap-4 py-5 text-sm">
               <div className="min-w-0 flex-[1_1_18rem] space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="font-semibold">{run.workflow_id}</h2>
@@ -49,7 +76,7 @@ export function RunsPage() {
           );
         })}
       </ul>
-      {query.data.runs.length === 0 && (
+      {runs.length === 0 && !hasMore && (
         <div className="empty-state m-4">
           <p className="m-0 font-medium text-ink">No runs yet.</p>
           <p className="m-0 text-xs">Launch a validated snapshot from a ready Pack in <Link className="text-accent underline" to="/workflows">Packs</Link>.</p>

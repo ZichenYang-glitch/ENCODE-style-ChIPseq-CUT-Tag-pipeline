@@ -12,12 +12,14 @@ const destinations = [
 ];
 
 export function CommandPalette({
-  workflows = [], recent = [],
+  workflows = [], recent = [], runs = recent, hasMore = false,
   open: controlledOpen,
   onOpenChange,
 }: {
   workflows?: WorkflowListItem[];
   recent?: RunRecord[];
+  runs?: RunRecord[];
+  hasMore?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 } = {}) {
@@ -52,7 +54,7 @@ export function CommandPalette({
       const entry = packEntry(pack);
       return { label: pack.name, hint: `${pack.workflow_id} · ${entry.navigationHint}`, path: entry.href };
     }),
-    ...recent.map(run => ({
+    ...(open && query ? runs : recent).map(run => ({
       label: `${run.workflow_id} · ${run.state}`, hint: run.run_id,
       path: `/runs/${encodeURIComponent(run.run_id)}?view=evidence`,
     })),
@@ -70,7 +72,7 @@ export function CommandPalette({
             autoFocus
             className="w-full border-0 bg-transparent py-3 pr-9 pl-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none"
             aria-label="Search destinations"
-            placeholder="Find a workflow, recent run or page…"
+            placeholder="Find a workflow, run or page…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -81,6 +83,12 @@ export function CommandPalette({
             }}
           />
         </div>
+        {hasMore && (
+          <p className="px-3 pt-2 text-xs text-ink-muted">
+            Search includes only loaded runs.{' '}
+            <button type="button" className="text-accent underline" onClick={() => go('/runs')}>Open Runs</button> to load more.
+          </p>
+        )}
         <ul className="m-0 max-h-[60dvh] list-none space-y-0.5 overflow-y-auto p-2 [overflow-wrap:anywhere]">
           {matches.map((item) => (
             <li key={item.path}>

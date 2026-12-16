@@ -1,15 +1,15 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CircleAlert, Eye, History, Layers, LogOut, Menu, Moon, PanelLeft, Search, Settings, Sparkles, Sun, Workflow } from 'lucide-react';
 import { Link, Outlet, useLocation, useMatch } from 'react-router-dom';
 import { getViewerConfig } from '../api/generated/viewer/viewer';
 import { packEntry } from '../features/packs/PackStatus';
 import type { RunRecord, WorkflowListItem } from '../api/generated/models';
-import { listRuns } from '../api/generated/runs/runs';
 import { listWorkflows } from '../api/generated/workflows/workflows';
 import { runStateToStatus, StatusGlyph, statusTone } from '../components/scientific/StatusPill';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
+import { useRunInventory } from '../routes/runs/useRunInventory';
 import { AgentProvider, useAgentContext } from './agent-context';
 import { useAuth } from './auth';
 import { CommandPalette } from './CommandPalette';
@@ -20,9 +20,10 @@ const AgentDock = lazy(() => import('../features/agent-dock/AgentDock'));
 interface Inventory {
   workflows: (WorkflowListItem & { label: string })[];
   recent: RunRecord[];
+  hasMore: boolean;
 }
 
-function Navigation({ workflows, recent, onNavigate }: Inventory & { onNavigate?: () => void }) {
+function Navigation({ workflows, recent, hasMore, onNavigate }: Inventory & { onNavigate?: () => void }) {
   const { principal, logout } = useAuth();
   const { pathname } = useLocation();
   const selected = useMatch('/workflows/:workflowId/*')?.params.workflowId;
@@ -66,7 +67,7 @@ function Navigation({ workflows, recent, onNavigate }: Inventory & { onNavigate?
             </Link>
           );
         })}
-        {recent.length ? <h2>Recent runs</h2> : null}
+        {recent.length ? <h2>{hasMore ? 'Loaded runs' : 'Recent runs'}</h2> : null}
         {recent.map(run => {
           const path = `/runs/${encodeURIComponent(run.run_id)}`;
           const label = `${run.workflow_id} · ${run.run_id} · ${run.state}`;
@@ -110,18 +111,18 @@ function Workspace({ toggleRail, compact }: { toggleRail: () => void; compact: b
   });
   const selected = useMatch('/workflows/:workflowId/*')?.params.workflowId;
   const catalog = useQuery({ queryKey: ['workflows'], queryFn: () => listWorkflows() });
-  const runs = useQuery({ queryKey: ['runs'], queryFn: () => listRuns(), refetchOnMount: 'always',
-    refetchInterval: (query) => query.state.data?.runs.some(r => r.active_attempt_id) ? 15_000 : false,
-  });
+  const inventory = useRunInventory();
   const workflows = catalog.data?.workflows ?? [];
-  const recent = runs.data?.runs.slice().sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 6) ?? [];
+  const byUpdated = useMemo(() =>
+    inventory.runs.slice().sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)), [inventory.runs]);
   const currentRun = useMatch('/runs/:runId')?.params.runId;
-  const packId = selected ?? runs.data?.runs.find(run => run.run_id === currentRun)?.workflow_id;
+  const packId = selected ?? inventory.runs.find(run => run.run_id === currentRun)?.workflow_id;
   const counts = new Map<string, number>();
   for (const { name } of workflows) counts.set(name, (counts.get(name) ?? 0) + 1);
   const navigation = workflows.map(pack => ({
     ...pack, label: counts.get(pack.name) === 1 ? pack.name : `${pack.workflow_id} · ${pack.name}`,
   }));
+  const rail = { workflows: navigation, recent: byUpdated.slice(0, 6), hasMore: inventory.hasMore };
   const workflow = navigation.find(item => item.workflow_id === packId);
   const label = workflow?.label ?? packId ?? (pathname === '/workflows' ? 'Packs' : pathname.startsWith('/runs') ? 'Runs' : 'System');
   const scope = grant?.kind === 'draft' ? [grant.kind, grant.draft_id, grant.contract_sha256] :
@@ -137,7 +138,7 @@ function Workspace({ toggleRail, compact }: { toggleRail: () => void; compact: b
 
   return (
     <>
-      <aside className="work-rail" id="rail"><Navigation workflows={navigation} recent={recent} /></aside>
+      <aside className="work-rail" id="rail"><Navigation {...rail} /></aside>
       <header className="work-header">
         <Button variant="ghost" size="icon" className="max-[799px]:hidden" aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-controls="rail" aria-expanded={!compact} onClick={toggleRail}><PanelLeft size={17} /></Button>
@@ -157,7 +158,7 @@ function Workspace({ toggleRail, compact }: { toggleRail: () => void; compact: b
         </Button>}
       </header>
       <div className="work-body">
-        <main className="min-w-0 flex-1"><div className="work-page"><Outlet /></div></main>
+        <main className="min-w-0 flex-1"><div className="work-page"><Outlet context={inventory} /></div></main>
         {open && slots.length > 0 && (
           <Suspense fallback={<div role="status" className="p-3 text-ink-muted">Opening agent…</div>}>
             <AgentDock key={JSON.stringify([scope, slots.map(slot => slot.slot_id)])} slots={slots} grant={grant} onClose={() => setOpen(false)} />
@@ -167,10 +168,10 @@ function Workspace({ toggleRail, compact }: { toggleRail: () => void; compact: b
       <Dialog open={menu} onOpenChange={setMenu}>
         <DialogContent className="h-dvh max-h-dvh w-64 justify-self-start rounded-none bg-canvas p-0">
           <DialogTitle className="sr-only">Workspace navigation</DialogTitle>
-          <Navigation workflows={navigation} recent={recent} onNavigate={() => setMenu(false)} />
+          <Navigation {...rail} onNavigate={() => setMenu(false)} />
         </DialogContent>
       </Dialog>
-      <CommandPalette workflows={workflows} recent={recent} open={palette} onOpenChange={setPalette} />
+      <CommandPalette {...rail} runs={byUpdated} open={palette} onOpenChange={setPalette} />
     </>
   );
 }

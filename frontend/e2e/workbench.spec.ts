@@ -326,6 +326,64 @@ test('@author points to Runs after a reload without repeating a lost creation', 
   expect(state.startCount).toBe(0);
 });
 
+test('Runs finds a later run of the same workflow and opens its evidence and results without writing', async ({ page }) => {
+  await mockControlPlane(page);
+  const older = Array.from({ length: 100 }, (_, i) => ({
+    ...run, run_id: `older-${i + 1}`, active_attempt_id: null, updated_at: '2026-12-10T00:00:00Z',
+  }));
+  const requests: string[] = [];
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.method() !== 'GET') writes.push(request.url());
+  });
+  let failOnce = true;
+  const cursor = '9007199254740997';
+  await page.route(/\/api\/v1\/runs(\?.*)?$/, route => {
+    const { search } = new URL(route.request().url());
+    requests.push(search);
+    if (!search) return route.fulfill({ json: { runs: older, next_cursor: cursor } });
+    if (failOnce) {
+      failOnce = false;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    return route.fulfill({ json: { runs: [run], next_cursor: null } });
+  });
+  await page.goto('/runs');
+  const main = page.getByRole('main');
+  const rail = page.getByRole('navigation', { name: 'Workspace' });
+  await expect(main.getByText('100 runs loaded')).toBeVisible();
+  await expect(rail.getByText('Loaded runs')).toBeVisible();
+  await expect(rail.getByText('Recent runs')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Search workspace' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/only loaded runs/)).toBeVisible();
+  await dialog.getByRole('textbox').fill('older-98');
+  await expect(dialog.getByText('older-98')).toBeVisible();
+  await page.keyboard.press('Escape');
+  expect(requests).toEqual(['']);
+
+  await main.getByRole('button', { name: 'Load more runs' }).click();
+  await expect(main.getByRole('alert')).toContainText('Could not load more runs');
+  await expect(main.getByRole('listitem')).toHaveCount(100);
+  await main.getByRole('button', { name: 'Retry' }).press('Enter');
+  const last = main.getByRole('listitem').last();
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+  await expect(last.getByText(run.run_id, { exact: true })).toBeVisible();
+  await expect(main.getByText('101 runs')).toBeVisible();
+  await expect(main.getByRole('button')).toHaveCount(0);
+  await expect(rail.getByRole('link', { name: /pack-1 · run-1/ })).toBeVisible();
+  expect(requests).toEqual(['', '?cursor=' + cursor, '?cursor=' + cursor]);
+  await last.getByRole('link', { name: 'Run details' }).click();
+  await expect(page).toHaveURL(/\/runs\/run-1\?view=evidence$/);
+  await expect(page.getByRole('button', { name: 'UNASSIGNED FQC FAILED' })).toBeVisible();
+  await page.goBack();
+  await last.getByRole('link', { name: 'Results' }).click();
+  await expect(page).toHaveURL(/\/runs\/run-1\?view=handoff$/);
+  await expect(page.getByText('SHA-256 Verified')).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test('record count, conditional column errors and changed settings follow the input schema', async ({ page }) => {
   const state = await mockControlPlane(page);
   await page.route('**/workflows/pack-1/schema', route => route.fulfill({ json: {

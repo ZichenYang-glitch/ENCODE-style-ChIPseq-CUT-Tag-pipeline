@@ -17,6 +17,7 @@ import type {
   ListRunEventsParams,
   ListRunLogsParams,
   ListRunQcMetricsParams,
+  ListRunsParams,
   PreflightRequestV1,
   QcMetricsResponse,
   RunEventsResponse,
@@ -56,17 +57,24 @@ const jsonRequestOptions = <Method extends string>(method: Method, body: unknown
   body: JSON.stringify(body),
 });
 
-export const getListRunsUrl = () => {
+export const getListRunsUrl = (params?: ListRunsParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/runs`
+  return stringifiedParams.length > 0 ? `/api/v1/runs?${stringifiedParams}` : `/api/v1/runs`
 }
 
-export const listRuns = async ( options?: Parameters<typeof fetcher>[1]): Promise<RunListResponse> => {
+export const listRuns = async (params?: ListRunsParams, options?: Parameters<typeof fetcher>[1]): Promise<RunListResponse> => {
 
-  return fetcher<RunListResponse>(getListRunsUrl(),
+  return fetcher<RunListResponse>(getListRunsUrl(params),
   {
     ...options,
     method: 'GET'
