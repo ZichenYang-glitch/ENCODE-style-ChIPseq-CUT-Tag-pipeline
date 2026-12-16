@@ -1,6 +1,6 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/fetcher';
 import type { RunRecord, TaskEvidenceItem } from '../../api/generated/models';
 import { renderWithProviders } from '../../test/test-utils';
@@ -21,6 +21,98 @@ const failed: TaskEvidenceItem = {
   sample_attribution: 'UNASSIGNED', task_hash: 'hash', native_id: '17', exit_status: 137,
   started_at: null, completed_at: null, duration_seconds: null, log_artifact_id: 'log-1', filtered_upstream: false,
 };
+
+describe('Run cancellation', () => {
+  const running: RunRecord = { ...run, state: 'running', revision: 4, resume_eligible: false };
+  const button = (name: string) => screen.getByRole('button', { name });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    api.getRun.mockResolvedValue({ run: running });
+    api.getRunTaskEvidence.mockResolvedValue({ items: [], complete: true });
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  async function openCancellation() {
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={running} />);
+    await user.click(button('Cancel'));
+    expect(api.cancelRun).not.toHaveBeenCalled();
+    return user;
+  }
+
+  async function poll(next: RunRecord) {
+    api.getRun.mockResolvedValue({ run: next });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  }
+
+  it.each([
+    [new ApiError(409, 'REVISION_CONFLICT', 'REVISION_CONFLICT'), /409 REVISION_CONFLICT.*review the latest/i],
+    [new ApiError(409, 'PUBLISH_IN_PROGRESS', 'PUBLISH_IN_PROGRESS'), /409 PUBLISH_IN_PROGRESS.*publication/i],
+    [new ApiError(409, 'OTHER_CONFLICT', 'PUBLISH_IN_PROGRESS'), /409.*could not confirm cancellation/i],
+    [new Error('Connection lost'), /could not confirm cancellation/i],
+  ])('shows the cancellation outcome by the run controls and never resubmits (%s)', async (error, message) => {
+    api.cancelRun.mockRejectedValue(error);
+    const user = await openCancellation();
+    const publishing = error instanceof ApiError && error.code === 'PUBLISH_IN_PROGRESS';
+    const latest: RunRecord = { ...running, revision: 5, state: publishing ? 'publishing' : 'running' };
+    api.getRun.mockResolvedValue({ run: latest });
+    await user.click(button('Confirm cancellation'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getByRole('region', { name: 'Run status' })).toContainElement(alert);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    if (!publishing) expect(alert).not.toHaveTextContent(/publish|publication/i);
+    expect(await screen.findByText('Revision 5')).toBeVisible();
+    expect(screen.getByText(`Run ${latest.state}`)).toBeVisible();
+    await poll(latest);
+    expect(api.cancelRun).toHaveBeenCalledTimes(1);
+    expect(api.cancelRun).toHaveBeenCalledWith(running.run_id, expect.objectContaining({ expected_run_revision: 4 }));
+  });
+
+  it.each([
+    { ...running, revision: 5 },
+    { ...running, active_attempt_id: 'attempt-3' },
+  ])('requires a new confirmation after polling revision $revision and active attempt $active_attempt_id', async (next) => {
+    api.cancelRun.mockResolvedValue({ run: next });
+    const user = await openCancellation();
+    await user.tab();
+    expect(button('Confirm cancellation')).toHaveFocus();
+    await poll(next);
+    const review = await screen.findByRole('button', { name: 'Review run' });
+    expect(review).toHaveFocus();
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent(/run changed/i);
+    expect(screen.queryByRole('button', { name: 'Confirm cancellation' })).toBeNull();
+    await user.click(review);
+    await user.click(button('Cancel'));
+    const current = screen.getByRole('dialog');
+    expect(current).toHaveTextContent(`Revision ${next.revision}`);
+    expect(current).toHaveTextContent(next.active_attempt_id ?? 'None');
+    expect(api.cancelRun).not.toHaveBeenCalled();
+    await user.click(button('Confirm cancellation'));
+    expect(api.cancelRun).toHaveBeenCalledTimes(1);
+    expect(api.cancelRun).toHaveBeenCalledWith(running.run_id, {
+      expected_run_revision: next.revision, reason: 'Researcher confirmed cancellation in Run Console.',
+    });
+  });
+
+  it.each([false, true])('waits for server confirmation of the terminal state (lost reply: %s)', async (lostReply) => {
+    const cancelling: RunRecord = { ...running, state: 'cancelling', revision: 5 };
+    if (lostReply) api.cancelRun.mockRejectedValue(new Error('Connection lost'));
+    else api.cancelRun.mockResolvedValue({ run: cancelling });
+    const user = await openCancellation();
+    api.getRun.mockResolvedValue({ run: cancelling });
+    await user.dblClick(button('Confirm cancellation'));
+    expect(await screen.findByText('Run cancelling')).toBeVisible();
+    expect(screen.queryByText('Run cancelled')).toBeNull();
+    await poll({ ...cancelling, state: 'cancelled', revision: 6, active_attempt_id: null });
+    expect(await screen.findByText('Run cancelled')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(api.cancelRun).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('TaskEvidence two-click diagnosis', () => {
   beforeEach(() => { vi.clearAllMocks(); });

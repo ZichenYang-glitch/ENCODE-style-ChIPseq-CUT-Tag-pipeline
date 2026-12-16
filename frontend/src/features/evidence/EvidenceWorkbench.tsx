@@ -41,6 +41,14 @@ function runActionError(error: unknown, fallback: string | null): string | null 
   return `${error.status} ${detail?.code ?? error.code} · ${detail?.message ?? error.message}`;
 }
 
+function cancellationError(error: unknown): string {
+  const fallback = 'Could not confirm cancellation. Check the latest run status.';
+  if (!(error instanceof ApiError) || error.status !== 409) return fallback;
+  if (error.code === 'PUBLISH_IN_PROGRESS') return '409 PUBLISH_IN_PROGRESS · Publication had already started.';
+  if (error.code === 'REVISION_CONFLICT') return '409 REVISION_CONFLICT · The run changed. Review the latest status and active attempt.';
+  return `409 ${error.code} · ${fallback}`;
+}
+
 function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined) return '—';
   if (seconds < 60) return `${seconds}s`;
@@ -80,7 +88,12 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const [logOpen, setLogOpen] = useState(false);
   const canOpenLog = Boolean(attemptId) && selected?.attempt_id === attemptId;
   const [resumeOpen, setResumeOpen] = useState(false);
-  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<RunRecord | null>(null);
+  const terminal = ['succeeded', 'failed', 'cancelled'].includes(run.state);
+  const cancelTargetChanged = cancelTarget && (
+    cancelTarget.run_id !== run.run_id || cancelTarget.revision !== run.revision ||
+    cancelTarget.active_attempt_id !== run.active_attempt_id || cancelTarget.state !== run.state
+  );
   const [actionError, setActionError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { setGrant } = useAgentContext();
@@ -168,7 +181,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         parent_attempt_id: mode === 'resume' ? attemptId : null,
         cache_envelope_sha256: mode === 'resume' ? run.cache_envelope_sha256 ?? null : null,
       }),
-    onMutate: () => setActionError(null),
+    onMutate: clearActionError,
     onSuccess: async () => { setResumeOpen(false); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
     onError: async (error, mode) => {
       let fallback: string | null = 'Could not confirm the start. Check the run status before retrying.';
@@ -183,15 +196,19 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     },
   });
   const cancel = useMutation({
-    mutationFn: () => cancelRun(run.run_id, { expected_run_revision: run.revision, reason: 'Researcher confirmed cancellation in Run Console.' }),
-    onSuccess: async () => { setCancelOpen(false); setActionError(null); await queryClient.invalidateQueries({ queryKey: ['run', run.run_id] }); },
-    onError: (error) =>
-      setActionError(
-        error instanceof ApiError && error.status === 409
-          ? '409 PUBLISH_IN_PROGRESS · publication is active; cancellation was not retried.'
-          : 'Cancellation failed; no automatic retry was made.',
-      ),
+    retry: false,
+    networkMode: 'always',
+    mutationFn: (target: RunRecord) => cancelRun(target.run_id, {
+      expected_run_revision: target.revision, reason: 'Researcher confirmed cancellation in Run Console.',
+    }),
+    onMutate: () => setActionError(null),
+    onSettled: (_data, _error, target) => queryClient.invalidateQueries({ queryKey: ['run', target.run_id] }),
   });
+
+  function clearActionError() {
+    setActionError(null);
+    if (cancel.isError) cancel.reset();
+  }
 
   const responseAttempts = (reportedAttempts ?? [])
     .map((item) => item.attempt_id)
@@ -225,7 +242,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
           <div className="flex flex-wrap gap-2">
             {run.state === 'created' && !checking && (
               <Button variant="primary" size="sm" aria-describedby="run-guidance" disabled={runQuery.isFetching || preflight.isPending || cancel.isPending}
-                onClick={() => { setActionError(null); preflight.mutate(run); }}>
+                onClick={() => { clearActionError(); preflight.mutate(run); }}>
                 Check readiness
               </Button>
             )}
@@ -240,13 +257,16 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
                 <RotateCcw aria-hidden size={14} /> Resume same Run
               </Button>
             )}
-            {!['succeeded', 'failed', 'cancelled'].includes(run.state) && (
-              <Button size="sm" variant="danger" disabled={cancel.isPending} onClick={() => setCancelOpen(true)}>
-                <Square aria-hidden size={13} /> Cancel
+            {!terminal && (
+              <Button size="sm" variant="danger" disabled={cancel.isPending} onClick={() => setCancelTarget(run)}>
+                <Square aria-hidden size={13} /> {cancel.isPending ? 'Requesting cancellation…' : 'Cancel'}
               </Button>
             )}
           </div>
         </div>
+        {cancel.isError && !terminal && run.state !== 'cancelling' && (
+          <p role="alert" className="notice notice-error m-0">{cancellationError(cancel.error)}</p>
+        )}
         <details className="text-xs text-ink-muted" open={(run.state === 'failed' && !failedBeforeStart) || run.state === 'cancelled'}>
           <summary>Attempts, cache and publication</summary>
           <dl className="mt-3 grid gap-3 md:grid-cols-2 [&_dd]:mt-1 [&_dd]:font-mono [&_dd]:text-ink">
@@ -489,21 +509,34 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
-        <DialogContent>
-          <DialogTitle className="flex items-center gap-2 text-status-failed">
-            <AlertOctagon aria-hidden="true" size={18} />
-            <span>Request Run cancellation</span>
-          </DialogTitle>
-          <DialogDescription className="mt-2 text-sm text-ink-muted">
-            A stop signal is not a cancelled terminal state. The UI will keep reconciling until process-tree cleanup is confirmed. If publication is already active, the server returns <code className="metric-chip">409 PUBLISH_IN_PROGRESS</code>.
-          </DialogDescription>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button onClick={() => setCancelOpen(false)}>Keep running</Button>
-            <Button variant="dangerSolid" disabled={cancel.isPending} onClick={() => cancel.mutate()}>Confirm cancellation</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {cancelTarget && (
+        <Dialog open onOpenChange={() => setCancelTarget(null)}>
+          {/* Refocus the remaining action if polling removes the focused confirmation. */}
+          <DialogContent key={cancelTargetChanged ? 'review' : 'confirm'}>
+            <DialogTitle className="flex items-center gap-2 text-status-failed">
+              <AlertOctagon aria-hidden="true" size={18} />
+              <span>Request Run cancellation</span>
+            </DialogTitle>
+            {cancelTargetChanged ? (
+              <p role="alert" className="notice notice-error mt-3">The run changed. Review the latest status and active attempt, then select Cancel again if needed.</p>
+            ) : (
+              <DialogDescription className="mt-2 text-sm text-ink-muted">
+                <p className="mb-2 break-all">Revision {cancelTarget.revision} · Active attempt {cancelTarget.active_attempt_id ?? 'None'}</p>
+                Cancellation is final only when the server reports the run as cancelled.
+              </DialogDescription>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <Button onClick={() => setCancelTarget(null)}>{cancelTargetChanged ? 'Review run' : 'Keep running'}</Button>
+              {!cancelTargetChanged && (
+                <Button variant="dangerSolid" disabled={cancel.isPending} onClick={() => {
+                  setCancelTarget(null);
+                  cancel.mutate(cancelTarget);
+                }}>Confirm cancellation</Button>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {logOpen && selected && canOpenLog && (
         <LogReader
