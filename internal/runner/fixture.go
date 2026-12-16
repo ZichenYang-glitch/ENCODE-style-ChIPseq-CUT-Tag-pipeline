@@ -66,9 +66,15 @@ func (f FixtureRecording) Replay(root *safefs.Root, inputs string, processes map
 	if err != nil {
 		return nil, err
 	}
+	// Compare raw tags before assignment redacts them. Report a plan
+	// mismatch first so the caller can distinguish it from a bad witness.
+	witnessed := c.matchesTasks(rows)
 	matched, err := plan.assign(rows, true)
 	if err != nil {
 		return nil, errors.New("recorded Nextflow tasks differ from plan")
+	}
+	if !witnessed {
+		return nil, errors.New("recorded Nextflow task witness differs")
 	}
 	return c.outputs(root, base+"files/", rows, matched)
 }
@@ -111,15 +117,18 @@ func (c capture) rows(root *safefs.Root, base string, processes map[string]bool,
 	if err != nil || pack.Digest(index) != c.Index || checkIndex(index, rows) != nil {
 		return nil, errors.New("invalid Nextflow task index")
 	}
-	// Compare the independent witness before assign redacts internal tags.
+	return rows, nil
+}
+
+func (c capture) matchesTasks(rows []TaskEvidence) bool {
 	for _, row := range rows {
 		t := c.Tasks[row.Hash]
 		if row.Status != "COMPLETED" || row.Attempt != 1 || t.ID != row.ID || t.Process != row.Process || t.Tag != row.Tag ||
 			t.Exit == nil || *t.Exit != row.Exit || t.Image != row.imageRef || t.Files == nil {
-			return nil, errors.New("recorded Nextflow task witness differs")
+			return false
 		}
 	}
-	return rows, nil
+	return true
 }
 
 func (c capture) outputs(root *safefs.Root, base string, rows []TaskEvidence, matched [][]TraceRule) (map[string][]byte, error) {
