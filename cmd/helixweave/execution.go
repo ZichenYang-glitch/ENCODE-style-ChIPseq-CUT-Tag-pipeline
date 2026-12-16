@@ -137,7 +137,7 @@ func (p executionPack) load(ctx context.Context, roots map[safefs.Role]*safefs.R
 	defer func() { _ = src.Close() }()
 	ast, e := pack.Load(src, p.PackLockSHA256)
 	if e != nil {
-		return errors.New("PackDir 请核对 pack.lock.json 与独立核准的 PackLockSHA256，并恢复完整的同版 Pack")
+		return errors.New("PackDir 请核对 pack.lock.json 与站点已确认的 PackLockSHA256，并恢复完整的同版 Pack")
 	}
 	site, e := p.checkExecution(src, ast, false)
 	if e != nil {
@@ -179,7 +179,7 @@ func checkHostBinding(site runner.Site) error {
 func (p executionPack) checkExecution(src *safefs.Root, ast *pack.AST, adding bool) (runner.Site, error) {
 	var site runner.Site
 	if ast.ReviewOnly() {
-		return site, errors.New("PackDir 的 workflow.yaml 声明 review_only，仅供核对。请使用独立核准的执行版本")
+		return site, errors.New("PackDir 的 workflow.yaml 声明 review_only，仅供核对。请使用站点已授权的执行版本")
 	}
 	if p.PackVersion != "" && p.PackVersion != ast.Version() {
 		return site, errors.New("PackVersion 与核准锁中的版本不一致")

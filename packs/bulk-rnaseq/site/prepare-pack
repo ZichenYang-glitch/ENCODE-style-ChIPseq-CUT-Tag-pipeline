@@ -226,6 +226,8 @@ def verify(dest, lock, text, entries, files, metadata, test):
 
 def main():
     doc = inventory()
+    approval = "test 执行版首装按 SITE.md 用 init --pack 核对可信发布记录和配置。" \
+               "用 --local-admin 在终端确认，或用 --approval LOCK 复用包外核准原锁，二选一。"
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -235,13 +237,13 @@ def main():
                "核对  ./packs/bulk-rnaseq/site/prepare-pack ../bulk-site --lock-sha256 SHA256 "
                "--check-images bulk-nextflow.json coordinates.json\n"
                "测试版核对时也加 --test-execution。coordinates.json 按制备输出 task_coordinates 的值或生产版\n"
-               "production-images.json 的坐标列出独立核准的 Image、SHA256。仅核对映射，不查镜像实物。")
+               "production-images.json 的坐标列出独立核准的 Image、SHA256。仅核对映射，不查镜像实物。\n" + approval)
     parser.add_argument("--test-execution", action="store_true", help="制备或核对 test 执行声明，保留未决归属，不授予站点资格")
     parser.add_argument("source", type=Path, help="可信的本地 Git 仓库目录，核对时为已制备的 Pack")
     parser.add_argument("destination", type=Path, nargs="?", help="安装包和原仓库之外的新目录，父目录须已存在")
     parser.add_argument("--check-images", nargs=2, type=Path, metavar=("PROFILE", "COORDINATES"),
                         help="用站点配置和独立的逐坐标镜像表核对 TaskImages")
-    parser.add_argument("--lock-sha256", help="核对映射时独立留存的 Pack 锁摘要")
+    parser.add_argument("--lock-sha256", help="核对映射时使用本站已确认的 Pack 锁摘要，不能自动采信候选值")
     args = parser.parse_args()
     if args.test_execution:
         templates = pack / "site/test"
@@ -298,10 +300,11 @@ def main():
 
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.test_execution:
-        print("test 执行声明已编译，ready=false。请按 image_only 核对未决标签。站点另需独立核准锁、八槽参考、"
-              "输入、离线环境和 task_coordinates 对应的 TaskImages。QC 未判定。", file=sys.stderr)
+        print(f"test 执行声明已编译，ready=false。{approval}"
+              "另核对 image_only 未决标签、八槽参考、输入、离线环境和 task_coordinates 对应的 TaskImages。"
+              "QC 未判定。", file=sys.stderr)
         return
-    print("请核对 production-images.json。本副本声明 review_only，仅供核对。执行版须另行制备和独立核准。", file=sys.stderr)
+    print("请核对 production-images.json。本副本声明 review_only，仅供核对。请另行制备执行版，按 SITE.md 完成站点授权。", file=sys.stderr)
 
 
 if __name__ == "__main__":

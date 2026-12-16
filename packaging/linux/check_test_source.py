@@ -124,6 +124,9 @@ def check(binary, root):
     pack = dest / "pack"
     source = pack / "upstream"
     lock = digest(pack / "pack.lock.json")
+    for draft_report in (old, report):
+        notice = " ".join(draft_report["pending"])
+        assert "候选锁不能授权执行" in notice and "--local-admin" in notice and "--approval LOCK" in notice
     assert report["candidate_lock_sha256"] == lock != old["candidate_lock_sha256"]
     assert old["version"] == "1.0.0-alpha.4.test.1.input.1" and old["ready"] is False
     assert report["version"] == "1.0.0-alpha.4.test.1.source.2" and report["ready"] is False

@@ -4,9 +4,9 @@
 
 ## 用本站已确认的设置准备独立测试站点
 
-**官方 test 首先缺的是本次执行版独立核准的部署锁。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。要查看未决项，请保留制备输出。现有 16 项 `image_only` 仍不能接收实际任务，QC 未判定。不要直接运行该候选。输入、源码与生产核对稿都不能转换成执行包。
+**首次授权只需选一种方式。** 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括官方 test 执行版。指定的 Linux 管理账号可用 `--local-admin` 在终端确认，已有包外核准原锁时也可用 `--approval LOCK`。两者互斥。只读核对无需授权。
 
-以下示例适用于已适配的标准 Nextflow 执行包和 Docker 环境。只读核对可单独使用。准备独立站点时，可由实验室指定的管理账号确认一次，也可沿用已有独立核准锁。上面的官方 test 仍按其原验收条件核对。
+**准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。要查看未决项，请保留制备输出。现有 16 项 `image_only` 仍不能接收实际任务，QC 未判定。不要直接运行该候选。输入、源码与生产核对稿都不能转换成执行包。
 
 **先核对候选。** 离线也可操作。只需指定待核对的包，无需先生成站点模板。`../test site` 是将来保存草稿的位置，此时不会创建。即使提供了 `--config`，本步也不读取或验证站点设置。
 
@@ -59,7 +59,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 **本机确认。** 指定账号先将预览中的 `candidate` 与独立可信发布记录逐项比对。确认终端提示的摘要与刚才核对过的 `next` 一致，再输入 `approve 包ID@版本`，例如合成包的 `approve sample-count@1.0.0`。直接回车取消。不能用管道或给写入命令加 `--json`。工具在答复后重新检查包和配置。若显示 `PREVIEW_CHANGED` 或核验失败，不会新建目录。请重新预览。
 
-成功后新目录包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。本机确认将 `PackVersion` 和 `PackLockSHA256` 写入包外的 `site.json`，无需另存一份锁。保留安装目录中的原锁和源码。新字段请使用同版程序读取，旧配置可继续省略版本。
+保存草稿后，新目录包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。本机确认将 `PackVersion` 和 `PackLockSHA256` 写入包外的 `site.json`，无需另存一份锁。保留安装目录中的原锁和源码。后续核对同一执行版时，可从已确认的站点配置取 `PackLockSHA256`。换版或锁定内容变化须重新核准。新字段请使用同版程序读取，旧配置可继续省略版本。
 
 - 只复用模板默认项的环境、兼容计划和同名进程的固定镜像候选。仅复用 `ScanRoots.intake` 和明确选中的参考，不复制原站点账号、其他流程或历史结果。可用 `--input-dir`、`--reference-dir`、`--runtime docker` 明确指定本次设置。旧输入或参考目录已不存在时，用对应选项指定新位置，草稿目录须另选。请避开 `demo-state/`。
 - **写出成功仅表示生成草稿，`ready=false`、`service_checked=false`。** 按 `next` 单独运行 `doctor` 检查卷和隔离。镜像实物、服务与实际运行条件留给启动和预检。请保留原站点及已有草稿，写入中断后另选新目录。
@@ -112,7 +112,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ## 首次准备 Bulk 站点
 
-**先看制备结果。** 本版 `prepare-pack` 生成的生产核对副本为 `ready=false`。可以预填配置，按 `production-images.json` 核对进程和镜像。映射一致也不能证明任务和结果归属。请仅作只读导入，不得用报告中的候选锁代替独立核准。请保留已有站点及其独立核准的执行包。
+**先看制备结果。** 本版 `prepare-pack` 生成的生产核对副本为 `ready=false`。可以预填配置，按 `production-images.json` 核对进程和镜像。映射一致也不能证明任务和结果归属。请仅作只读导入，不得用报告中的候选锁代替站点授权。请保留已有站点及其获准的执行包。
 
 官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test` 生成输入草稿。已有可信离线 Git 仓库时，用 `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` 在另一新目录核对源码。查看新目录的 `test-checks.json`、[测试输入与源码说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。两种副本均预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
 
@@ -144,7 +144,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 ./helixweave init ../my-site --bulk ../pack.json ../reference.json
 ```
 
-核对 `site.json` 中的 `PackDir`、完整 `Reference`、候选 `ReferenceRevisions` 和 `bulk-nextflow.json` 中的 `Entry`。将 `Volumes.reference_root` 指向生成清单时的参考根。按表补齐输入权限和环境，核对版本及 `TableValidator.SHA256`。**按独立核准记录填写 `PackLockSHA256`**，安装摘要的 `candidate_lock_sha256` 仅供比对。
+核对 `site.json` 中的 `PackDir`、完整 `Reference`、候选 `ReferenceRevisions` 和 `bulk-nextflow.json` 中的 `Entry`。将 `Volumes.reference_root` 指向生成清单时的参考根。按表补齐输入权限和环境，核对版本及 `TableValidator.SHA256`。走[首装确认](#用本站已确认的设置准备独立测试站点)时由程序写出 `PackLockSHA256`。手工填写执行配置须使用本站对该版本的核准记录。`candidate_lock_sha256` 仅供比对。
 
 仍可使用 `./start-site --prepare ../my-site` 生成空白模板，或加上同样的 `--bulk` 参数。该入口不探测后端。
 
@@ -152,7 +152,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 | 位置 | 要提供的内容 |
 | --- | --- |
-| `site.json` → `PackDir`、`PackLockSHA256` | 已获准的执行 Pack 目录和独立核准的 `pack.lock.json` 的 SHA-256。Bulk 需要含 nf-core/rnaseq 3.26.0 完整检出的站点副本。随包的只读目录缺少执行入口，合成回执和示例锁不能用作执行许可。 |
+| `site.json` → `PackDir`、`PackLockSHA256` | 已获准的执行 Pack 目录和站点确认的 `pack.lock.json` 的 SHA-256。Bulk 需要含 nf-core/rnaseq 3.26.0 完整检出的站点副本。随包的只读目录缺少执行入口，合成回执和示例锁不能用作执行许可。 |
 | `ScanRoots.intake`、`Volumes.reference_root` | 已授权的本批输入目录和已有参考根。控制、工作、结果、参考四个根不能互相嵌套。扫描目录须避开三个私有卷。使用本地 ext4、XFS 或 Btrfs。每次 Bulk 运行给所选输入和参考另留一份暂存空间。 |
 | `Reference`、`ReferenceRevisions` | 核对或填写完整的参考声明和获准的 `version` 数组。如只有文件，管理员可用下文的 `pack reference` 生成声明。 |
 | `bulk-nextflow.json` | 核对或填写该 Pack 的入口绝对路径 `Entry`。填写离线启动器 `Program`、端点 ID `Endpoint` 和环境摘要 `Profile`。使用站点批准的隔离配置 `Config`、`docker` 或 `apptainer` 运行时、完整的逐进程 `TaskImages` 和本地镜像。每项用实际进程名取代 `<process>`。 |
@@ -169,7 +169,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site
 ```
 
-工具只取随包声明指定的提交，忽略当前工作区改动。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法和 `coordinates.json` 格式。核对只检查映射，不查镜像实物，副本仍不可启用。核对输出的版本、提交和入口摘要。核准后保持副本只读。选择手动填写时，将 `PackDir` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。两种方式都需独立核准锁。
+工具只取随包声明指定的提交，忽略当前工作区改动。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法和 `coordinates.json` 格式。核对只检查映射，不查镜像实物，副本仍不可启用。核对输出的版本、提交和入口摘要。保持核对副本只读。手动预填时，将 `PackDir` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。预填不授予执行资格。请另选执行版按[首站步骤](#用本站已确认的设置准备独立测试站点)授权。
 
 ### 用本地文件生成参考声明
 
@@ -195,7 +195,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 **仅空站点首次启动**，将 `alice` 换成首位管理员的用户名，按提示输入密码。默认项和每个 `ExecutionPacks` 条目（包括仅用于恢复的版本）都要填写各自获准的 `PackLockSHA256`。缺失、留空、为 `null` 或保留占位符时，入口会在建号前指出对应字段。服务在写入首个账号前核验全部执行项的锁和绑定，普通启动执行相同检查。若已完成账号初始化，包括在旧版看到建号成功后服务启动报错，请保留控制目录，核对配置后去掉 `--bootstrap` 重试。
 
-建号和普通启动都需要在每个执行目录找到 `pack.lock.json`。请按提示检查对应的 `PackDir`。遇到 `review_only` 时，该副本只供核对，可用 `pack import` 只读登记。请换用独立核准的执行版本，核对相应的 `SiteProfile`、`PlanFiles`、镜像及参考授权。旧核对副本即使没有该字段也请保留原用途。名称、版本后缀、核对报告和候选锁均不能证明站点核准。
+建号和普通启动都需要在每个执行目录找到 `pack.lock.json`。请按提示检查对应的 `PackDir`。遇到 `review_only` 时，该副本只供核对，可用 `pack import` 只读登记。请换用本站已授权的执行版本，核对相应的 `SiteProfile`、`PlanFiles`、镜像及参考授权。旧核对副本即使没有该字段也请保留原用途。名称、版本后缀、核对报告和候选锁均不能证明站点核准。
 
 ```sh
 ./start-site --bootstrap alice ../my-site/site.json

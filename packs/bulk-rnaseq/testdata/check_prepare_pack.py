@@ -249,7 +249,7 @@ def check(binary, root):
     assert digest(inventory) in (dest / "workflow.yaml").read_text()
     assert (dest / "workflow.yaml").read_text().splitlines().count("review_only: true") == 1
     assert digest(dest / "workbench.schema.json") == digest(control / "workbench.schema.json")
-    assert "独立核准" in result.stderr and "PackLockSHA256" not in report
+    assert "review_only" in result.stderr and "站点授权" in result.stderr and "PackLockSHA256" not in report
     assert report["PackDir"] == str(dest) and report["Entry"] == str(dest / "upstream" / entry.name)
     assert report["version"] == "1.0.0-alpha.4.production.3"
     assert report["commit"] == pinned and report["entry_sha256"] == expected

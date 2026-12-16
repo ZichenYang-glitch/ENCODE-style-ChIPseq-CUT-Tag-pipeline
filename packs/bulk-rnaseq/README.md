@@ -14,7 +14,7 @@
 
 [prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交和入口。运行 `--help` 可查看所需提交。若本地缺少它，请向管理员索取包含该提交和完整文件的离线 Git 仓库，再用同一命令指定新来源。只有打包的 schema、源码压缩包或其他版本都不够。目标已存在时另选目录，保留旧副本和锁供恢复。
 
-工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。生产核对副本版本为 `1.0.0-alpha.4.production.3`，锁定 `review_only: true`。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成锁和表单。标准输出保留版本、提交、入口和候选锁摘要，附生产清单摘要与计数。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow。原 `.production.2`、`.production.1`、`.site.1` 和演示锁仅供对应版本核对。执行版需另制并独立核准。
+工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。生产核对副本版本为 `1.0.0-alpha.4.production.3`，锁定 `review_only: true`。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成锁和表单。标准输出保留版本、提交、入口和候选锁摘要，附生产清单摘要与计数。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow。原 `.production.2`、`.production.1`、`.site.1` 和演示锁仅供对应版本核对。执行版需另制。官方 test 执行版与其他 Standard Pack 共用[首装授权](site/test/TEST.md#首次授权与其他-standard-pack-相同)。
 
 ### 逐名核对生产镜像
 
@@ -273,7 +273,7 @@ mv "$work/pack/fixtures/reads/L01/A_R2.fq.gz" "$work/removed.fq.gz"
 
 ## 资格边界
 
-- [官方 test 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/test.config) 启用 BBSplit（`skip_bbsplit=false`），另含 `pseudo_aligner`、UMI 模式、附加参考及索引等设置。[固定样本表](https://github.com/nf-core/test-datasets/blob/626c8fab639062eade4b10747e919341cbf9b41a/samplesheet/v3.10/samplesheet_test.csv) 的 7 行、5 个样本只用作结构对照。表内文件引用仍指向可变分支。正式验证需单独的离线测试部署锁，冻结每个 FASTQ 实字节、实际 selector、镜像、参考和有效配置，两臂一致。
+- [官方 test 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/test.config) 启用 BBSplit（`skip_bbsplit=false`），另含 `pseudo_aligner`、UMI 模式、附加参考及索引等设置。[固定样本表](https://github.com/nf-core/test-datasets/blob/626c8fab639062eade4b10747e919341cbf9b41a/samplesheet/v3.10/samplesheet_test.csv) 的 7 行、5 个样本只用作结构对照。表内文件引用仍指向可变分支。正式验证须使用获准的测试执行版及其安装锁，冻结每个 FASTQ 实字节、实际 selector、镜像、参考和有效配置，两臂一致。
 - [冻结生产适配器](../../src/encode_pipeline/adapters/bulk_rnaseq/validation.py) 固定 `skip_bbsplit=True`。[进程审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json) 排除 `BBMAP_BBSPLIT`。沿用 [56 个进程、34 个镜像](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json) 的生产锁处理官方数据只能记作“官方数据上的生产配置”。GSE52778 仍走生产资格。原生 schema 允许未压缩的读段路径，冻结生产入口的 gzip 限制未在这里证明。
 - 合成夹具验证注释类型的传递和五个样本均已定量时的矩阵归属。`mapping_counts.tsv` 与 `star_mapping.tsv` 是测试用公开投影。真实站点仍需确认同定义的证据来源、任务选择器、原生注释列和数值精度，特别是 tximport 汇总值与逐样本值的可比性。两张缩放表没有独立的逐值对照，单凭标签无法发现有效样本之间的数值互换。
 - 本版未接入剪切淘汰、缺少逐样本定量文件或全员淘汰的路线。上游进程标签和映射表列数与合成样例有差异，仍待 IRENE-206 在获授权的站点核验，见[转录本来源与边界](fixtures/transcripts/README.md#站点还需核对的来源)。

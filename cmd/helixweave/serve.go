@@ -181,11 +181,11 @@ func serveSite(cfg, static, demo, user string) error {
 		return e
 	}
 	if !runner.SHA.MatchString(d.PackLockSHA256) {
-		return errors.New("site.PackLockSHA256 请填写站点独立核准的锁摘要，禁止建号和启动")
+		return errors.New("site.PackLockSHA256 缺少站点已确认的锁摘要，禁止建号和启动")
 	}
 	for i, p := range d.ExecutionPacks {
 		if !runner.SHA.MatchString(p.PackLockSHA256) {
-			return fmt.Errorf("site.ExecutionPacks[%d].PackLockSHA256 请填写站点独立核准的锁摘要，禁止建号和启动", i)
+			return fmt.Errorf("site.ExecutionPacks[%d].PackLockSHA256 缺少站点已确认的锁摘要，禁止建号和启动", i)
 		}
 	}
 	if demo != "" {

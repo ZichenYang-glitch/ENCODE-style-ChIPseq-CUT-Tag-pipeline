@@ -109,7 +109,8 @@ def prepare_test(directory, examples, site, profile, installed):
         profile.update(Entry=entry, IncludeNextflowConfig=True,
                        NextflowProfile="test", TaskImages={})
         pending = [
-            f"test 须独立核准部署锁和有效配置。{'源码' if source else '输入'}候选锁不能授权执行。",
+            f"{'源码' if source else '输入'}核对稿只读，候选锁不能授权执行。请另选 test 执行版，"
+            "按 SITE.md 用 init --pack 搭配 --local-admin 或 --approval LOCK 完成首次授权。",
             "核对 pack/workflow.yaml 中的五项预览值。min_mapped_reads 和 skip_quantification_merge 仅供合成规则使用。",
             "待核准 input 样本表、逐份本地 FASTQ、参考修订、注释类型和文件摘要。参考槽位 " + ", ".join(slots),
             "另核 bbsplit_fasta_list 内部引用、kraken_db 是否适用、预期结果和 QC。",
@@ -183,7 +184,7 @@ def draft_report(directory, site, profile, summary, probe, pending):
         if summary.get("ready") is False:
             pending.append(production_notice)
         pending.append("核对参考根与制备清单时一致。候选摘要仅供比对，不能用作执行许可。")
-    pending.append("未连接服务。请核对程序摘要，独立核准 Pack 锁、参考修订、离线启动器和镜像。")
+    pending.append("未连接服务。请按 SITE.md 确认执行包，另行核准参考修订、离线启动器和镜像，核对程序摘要。")
     missing = {name: [key[1:] for key in placeholders(doc, "")]
                for name, doc in (("site.json", site), ("bulk-nextflow.json", profile))}
     doctor = [str(binary), "doctor", "--json"]

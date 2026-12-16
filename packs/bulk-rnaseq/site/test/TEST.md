@@ -36,11 +36,20 @@ cat ../test-source/test-checks.json
 ./helixweave pack compile ../test-pack --json
 ```
 
-在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.1`、提交、入口、候选锁和未决项。编译预览的 `result_contract` 给出完整调用名、模式和文件规则。任务号、工作目录、缓存来源、实测文件摘要在运行后采集。**此版仅能预览和合成回放，仍为 `ready=false`。** 执行声明省略 `review_only`。首站用 `helixweave init` 加 `--pack ../test-pack --config ../local/site.json --approval ../approved/test.lock.json --nextflow-profile test` 和选中的参考修订预览，详见安装包根目录的 `SITE.md`。核准锁须来自独立记录。无需先给旧站点加装本包。
+在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.1`、提交、入口、候选锁和未决项。编译预览的 `result_contract` 给出完整调用名、模式和文件规则。任务号、工作目录、缓存来源、实测文件摘要在运行后采集。**此版仅能预览和合成回放，仍为 `ready=false`。** 执行声明省略 `review_only`。
+
+### 首次授权与其他 Standard Pack 相同
+
+在安装包根目录按 `SITE.md` 核对可信发布记录中的来源、修订、入口、版本和锁摘要。先用 `./helixweave init DIR --pack ../test-pack --json` 只读查看候选。该步骤提示缺少 `approval`，不写入。准备好 Docker 站点模板后，加 `--config ../local/site.json --nextflow-profile test` 和选中的参考修订，**任选一种方式**预览。
+
+- `--local-admin` 由实验室指定的 Linux 管理账号核对预览后执行 `next`，在终端确认本次版本。包外 `site.json` 保存 `PackVersion` 和 `PackLockSHA256`，无需另交核准锁。
+- `--approval ../approved/test.lock.json` 复用已有的包外核准原锁。记录不符时停止，不回退到本机确认。
+
+两路都要保留执行包原有的 `pack.lock.json`。不能复制候选锁自行核准。授权后只生成草稿，`ready=false`、`service_checked=false`，无需先给旧站点加装本包。
 
 ### 站点材料齐备后的只读预览
 
-沿用下文八槽参考步骤，将 `../test-site/pack` 换为 `../test-pack`。用独立配置副本 `$site` 提供参考根、参考清单和修订 `$revision`。由站点独立核准执行包锁 `$approved`，勿自动采信制备输出。以下命令均省略 `--write`。
+沿用下文八槽参考步骤，将 `../test-site/pack` 换为 `../test-pack`。用独立配置副本 `$site` 提供参考根、参考清单和修订 `$revision`。`$approved` 使用本站对同一执行版已确认的 `PackLockSHA256`，或已有包外核准原锁的 SHA-256。不要从制备输出自动取值。以下为独立的导入、镜像和追加项核对，均省略 `--write`，无需为首装再次办理授权。
 
 ```sh
 ./helixweave pack import ../test-pack --config "$site" --lock-sha256 "$approved" --check-reference "$revision" --json
@@ -49,7 +58,7 @@ cat ../test-source/test-checks.json
 ```
 
 - `$profile` 为独立 Nextflow 配置。使用制备报告中的绝对 `Entry`、`IncludeNextflowConfig=true`、`NextflowProfile=test`，另填站点离线程序、环境摘要、`Runtime` 和逐进程 `TaskImages`。按 `task_coordinates` 的键覆盖 **68** 个调用，包括只锁镜像的项。另由站点在 `$coordinates` 按 **27** 个上游坐标提供独立核准的 `{"Image":"…","SHA256":"…"}`。核对命令检查映射一致性，未查镜像实物。
-- `$entry` 用 [执行条目模板](../execution-pack.json) 的副本。保留 `PlanFiles` 和 `EngineParams`，将 `PackDir`、`SiteProfile` 换成本次 Pack 和配置的绝对路径，`ReferenceRevisions` 只列本修订，`PackLockSHA256` 用独立核准值。两种 CLI 预览分别返回 `add`、`add_execution` 和 `written=false`。成功也不授予启动资格。
+- `$entry` 用 [执行条目模板](../execution-pack.json) 的副本。保留 `PlanFiles` 和 `EngineParams`，将 `PackDir`、`SiteProfile` 换成本次 Pack 和配置的绝对路径，`ReferenceRevisions` 只列本修订，`PackLockSHA256` 用上述 `$approved`。两种 CLI 预览分别返回 `add`、`add_execution` 和 `written=false`。成功也不授予启动资格。
 
 ### 归属范围与最小反例
 
@@ -131,7 +140,7 @@ GOPROXY=off python3 -IB packs/bulk-rnaseq/site/test/check_tasks.py --execution .
 
 ## 草稿仍需解决的执行条件
 
-正式部署需独立核准源码和部署锁、离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 已预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`。`Profile` 仍须填写经核准的环境摘要。制备不解析上游配置，也不执行 Nextflow。切换具名配置前须排空在途任务并保留旧配置，以便核查和恢复原会话。
+正式部署须按上文核准执行版，并另行核实离线 Nextflow 25.10.2、JDK、nf-schema 2.5.1、隔离配置和预期结果。`bulk-test-nextflow.json` 已预填 `IncludeNextflowConfig=true` 和 `NextflowProfile=test`。`Profile` 仍须填写经核准的环境摘要。制备不解析上游配置，也不执行 Nextflow。切换具名配置前须排空在途任务并保留旧配置，以便核查和恢复原会话。
 
 核对安装包中的 [任务候选说明](TASKS.md) 和同目录的 `task-candidate.json`。其中的候选尚不完整，均只锁镜像，未写入输入锁。请勿把这些条目当成可接收的任务。
 

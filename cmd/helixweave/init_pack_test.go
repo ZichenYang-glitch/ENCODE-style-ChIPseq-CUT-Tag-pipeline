@@ -300,6 +300,34 @@ func TestInitPackLocalAdmin(t *testing.T) {
 	}
 }
 
+// The official test identity must not impose a second authorization on a Standard Pack.
+func TestInitPackStandardApproval(t *testing.T) {
+	d, _, dir := initFixture(t)
+	t.Chdir(filepath.Dir(d.SiteProfile))
+	const id = "bulk-rnaseq-test"
+	const version = "1.0.0-alpha.4.test.1.execution.1"
+	decl := strings.NewReplacer(
+		"id: sample-count", "id: "+id,
+		`version: "1.0.0"`, `version: "`+version+`"`,
+	).Replace(readFixture(t, dir, "workflow.yaml"))
+	writeFixture(t, dir, "workflow.yaml", decl)
+	wf := lockInputPack(t, dir)
+	args := []string{"new", "--pack", dir, "--config", "site.json", "--reference", "v2"}
+	initCLI(t, []string{"approval"}, args...)
+	local := initCLI(t, nil, append(args, "--local-admin")...)
+	if local.ID != id || local.Version != version || local.Lock != wf.LockDigest() || local.Written || strings.Contains(local.Next, "--approval") {
+		t.Fatal("expected a local preview without a separate approval file")
+	}
+	if other := initCLI(t, []string{}, append(args, "--approval", "approved.lock.json")...); other.Code != "LOCK_INVALID" {
+		t.Fatal("accepted the lock of another Pack")
+	}
+	writeFixture(t, filepath.Dir(d.SiteProfile), "test.lock", string(wf.Lock()))
+	saved := writeInitPreview(t, append(args, "--approval", "test.lock")...)
+	if saved.Lock != local.Lock || saved.Ready || saved.ServiceChecked {
+		t.Fatal("both paths must select the same lock without certifying readiness")
+	}
+}
+
 func TestInitPackReviewOnly(t *testing.T) {
 	d, _, dir := initFixture(t)
 	base := filepath.Dir(d.SiteProfile)
