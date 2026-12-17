@@ -20,5 +20,9 @@ export interface WorkflowListItem {
   reference_ready: boolean;
   hooks: WorkflowListItemHooksItem[];
   draft: WorkflowListItemDraft;
+  review_only?: boolean;
+  declared_roles?: string[];
+  /** @minimum 0 */
+  qc_metric_count?: number;
   readiness_reasons?: string[];
 }

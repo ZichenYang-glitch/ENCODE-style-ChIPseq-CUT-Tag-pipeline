@@ -296,6 +296,8 @@ Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexa
 
 所有路径显式固定 `operationId`，使用 Orval fetch mutator、tags-split 和干净全量重生。功能页按需引用 generated module，避免 barrel 把全部操作拉进入口。保留 `downloadRunArtifact`、`readRunBrowserTrackBytes`、`headRunBrowserTrackBytes` 三个 blobFetcher override；删除 Catalog/ArchivedTrack/RegisteredResult overrides。
 
+**本地接入预览（IRENE-465）。** `listWorkflows` 和 `getWorkflow` 以相同的可选字段说明声明范围。`review_only` 来自包声明，独立于站点的 `PACK_READ_ONLY` 登记。`declared_roles` 只列结果角色，`qc_metric_count` 是词典声明的指标数。均不返回文件匹配式、内部路径、镜像、样本或配置值。可选和条件输出须以本次运行实际交付为准。旧响应缺字段时不猜。仅管理员在本机 CLI 确认配置，不新增 HTTP 写入口。
+
 ### 4.1 30 条保留路径 / 33 operations
 
 | # | 方法与路径 | operationId |
