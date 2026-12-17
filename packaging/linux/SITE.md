@@ -82,6 +82,26 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 对已获准且任务归属完整的合成包，检查成功后可在同一目录用 `./start-site --bootstrap alice '../test site/site.json'` [首次登录](#预览配置与首次登录)。登录后确认草稿，在 **Review** 点 **Prepare run**。预检到 **Ready to start**（`planned`）即停止，不点 **Start run**。已有账号重启时省略 `--bootstrap alice`。从包外操作时使用本包程序的路径，保留预览时的工作目录和相对路径。
 
+### 可选：在当前会话使用一次性 systemd 委派
+
+普通账号已有可用 cgroup v2 委派、当前父组可写时，直接按 `next` 检查即可，无需本节。若站点配置未另填固定的 `CgroupParent`，且严格 `doctor` 因默认父组不可写而失败，同时本机有可用的 systemd 用户会话，可将 `next` 中的严格 `doctor` 命令放在一次性用户作用域中执行。它不改动站点配置或授权；作用域退出后临时 cgroup 路径即回收，不能写入 `Config.CgroupParent` 或下次复用。
+
+```sh
+systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
+  ./helixweave doctor --json --require-cgroup-v2 \
+  --db-root ../my-site/db_root --work-root ../my-site/work_root \
+  --bundle-root ../my-site/bundle_root --reference-root ../refs
+```
+
+请把四个卷和参数换成本站 `next` 返回的实际值。确认 `ok=true` 且 `isolation_level` 为 `cgroup_v2`。站点核准后，在同一种一次性作用域中按原方式启动（首次建号同样加 `--bootstrap alice`）：
+
+```sh
+systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
+  ./start-site ../my-site/site.json
+```
+
+若 systemd 用户会话不可用或委派仍未通过，保留原配置并请主机管理员提供可用的 cgroup v2 委派；不要改用放宽隔离的设置。
+
 ## 已有站点
 
 管理员登记版本后，同组成员通过已有 Web 或 CLI 按账号权限使用，无需为每人重做 `init`。管理员保留站点配置和对应安装目录。换版或内容变化时重新核对，旧确认不能沿用。
