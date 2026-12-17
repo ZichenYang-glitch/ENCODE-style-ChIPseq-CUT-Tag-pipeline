@@ -68,12 +68,13 @@ type declaration struct {
 	}
 	Engine struct {
 		Driver, Entrypoint string
-		Processes          object   // mode string or a tagged auxiliary declaration
-		InternalImages     []string `json:"internal_images"`
-		OutputMode         string   `json:"output_mode"`
-		Profile            string   `json:"runtime_profile"`
-		Resume             string   `json:"resume_capability"`
-		Sheet              sheet    `json:"samplesheet"`
+		Processes          object            // mode string or a tagged auxiliary declaration
+		InternalImages     []string          `json:"internal_images"`
+		Coordinates        map[string]string `json:"task_coordinates"`
+		OutputMode         string            `json:"output_mode"`
+		Profile            string            `json:"runtime_profile"`
+		Resume             string            `json:"resume_capability"`
+		Sheet              sheet             `json:"samplesheet"`
 	}
 	Schema struct {
 		Params   string `json:"upstream_params"`
@@ -193,6 +194,9 @@ func (a *AST) HasProcessInventory() bool { return a.decl.Engine.Processes != nil
 // InternalImages lists the site image keys available to non-output tasks.
 func (a *AST) InternalImages() []string { return slices.Clone(a.decl.Engine.InternalImages) }
 
+// TaskCoordinates returns the installation hints covered by the workflow hash.
+func (a *AST) TaskCoordinates() map[string]string { return maps.Clone(a.decl.Engine.Coordinates) }
+
 // Processes is the entire image inventory, independent of this Run's branches.
 func (a *AST) Processes() map[string]bool {
 	names := a.OutputProcesses()
@@ -307,12 +311,7 @@ func CompileForAuthor(root *safefs.Root, write bool, checkContract func([]byte) 
 	return a, nil
 }
 
-func compile(root *safefs.Root, files map[string]string) (*AST, error) {
-	r := resources{root: root, hashes: files}
-	b, e := r.read("workflow.yaml")
-	if e != nil {
-		return nil, e
-	}
+func parseDeclaration(b []byte) (*AST, error) {
 	if !utf8.Valid(b) {
 		return nil, errors.New("invalid workflow encoding")
 	}
@@ -338,6 +337,49 @@ func compile(root *safefs.Root, files map[string]string) (*AST, error) {
 	}
 	a := &AST{scripts: map[string][]byte{}, defaults: object{}}
 	if e = decode(v, &a.decl); e != nil {
+		return nil, e
+	}
+	if coords := a.decl.Engine.Coordinates; coords != nil {
+		keys := a.Processes()
+		if a.Driver() != "nextflow" || a.Tier() != "standard" || a.ReviewOnly() || len(coords) != len(keys) {
+			return nil, errors.New("task_coordinates requires a complete standard Nextflow execution mapping")
+		}
+		for key := range coords {
+			if !keys[key] {
+				return nil, fmt.Errorf("unknown task_coordinates key %s", key)
+			}
+		}
+	}
+	return a, nil
+}
+
+// RegisteredCoordinates reads only the approved declaration when looking for
+// reusable site pins. This does not admit the other Pack or remeasure its Git tree.
+func RegisteredCoordinates(root *safefs.Root, approved string) map[string]string {
+	raw, err := ApprovedLock(root, approved)
+	var lock struct{ Files map[string]string }
+	if err != nil || json.Unmarshal(raw, &lock) != nil {
+		return nil
+	}
+	b, err := Read(root, "workflow.yaml", MaxCompiledFile)
+	if err != nil || Digest(b) != lock.Files["workflow.yaml"] {
+		return nil
+	}
+	a, err := parseDeclaration(b)
+	if err != nil {
+		return nil
+	}
+	return a.TaskCoordinates()
+}
+
+func compile(root *safefs.Root, files map[string]string) (*AST, error) {
+	r := resources{root: root, hashes: files}
+	b, e := r.read("workflow.yaml")
+	if e != nil {
+		return nil, e
+	}
+	a, e := parseDeclaration(b)
+	if e != nil {
 		return nil, e
 	}
 	d := &a.decl

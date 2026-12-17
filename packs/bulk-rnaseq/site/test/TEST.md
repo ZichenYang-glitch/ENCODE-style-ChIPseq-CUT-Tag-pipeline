@@ -36,7 +36,9 @@ cat ../test-source/test-checks.json
 ./helixweave pack compile ../test-pack --json
 ```
 
-在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.2`、提交、入口、候选锁和 `task_coordinates`。编译预览的 `result_contract` 应为 `1.10`，用 `roles` 列出交付规则，用 `internal_images` 列出内部步骤可用的镜像键，不含 `processes`。制备不会启动引擎，也不证明现场使用了这些镜像。**执行声明省略 `review_only`，仍为 `ready=false`，现场尚未验收。**
+在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.2.images.1`、提交、入口、候选锁和 `task_coordinates`。编译预览的 `result_contract` 应为 `1.10`，用 `roles` 列出交付规则，用 `internal_images` 列出内部步骤可用的镜像键，不含 `processes`。制备不会启动引擎，也不证明现场使用了这些镜像。**执行声明省略 `review_only`，仍为 `ready=false`，现场尚未验收。**
+
+新版将同一份上游映射写入受安装锁覆盖的 `workflow.yaml`。首装或增装用本机 Docker 缓存自动生成固定绑定。预览和 `--json` 不下载。离线加 `--offline` 查看缺口，允许联网时才按带 `--online --write` 的提示核对并确认。下方手工表仅供单独核对和导入。
 
 换版须重新核准。保留旧包、原锁和站点配置。旧版 `execution.1` 的 16 项 `image_only` 仍按原锁验读，实际出现时拒收。新版无需为这些步骤补写标签。输入、源码与生产核对稿仍只供核对。
 
@@ -56,7 +58,7 @@ cat ../test-source/test-checks.json
 ```sh
 ./helixweave pack import ../test-pack --config "$site" --lock-sha256 "$approved" --check-reference "$revision" --json
 ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../test-pack --lock-sha256 "$approved" --check-images "$profile" "$coordinates"
-./helixweave pack add-execution "$entry" --config "$site" --lock-sha256 "$approved" --version 1.0.0-alpha.4.test.1.execution.2 --json
+./helixweave pack add-execution "$entry" --config "$site" --lock-sha256 "$approved" --version 1.0.0-alpha.4.test.1.execution.2.images.1 --json
 ```
 
 - `$profile` 为独立 Nextflow 配置。使用制备报告中的绝对 `Entry`、`IncludeNextflowConfig=true`、`NextflowProfile=test`，另填站点离线程序、环境摘要、`Runtime` 和完整的 `TaskImages`。本修订沿用 `task_coordinates` 的 **68** 个镜像键，含交付进程名。另由站点在 `$coordinates` 按 **27** 个上游坐标提供独立核准的 `{"Image":"…","SHA256":"…"}`。核对命令检查映射一致性，未查镜像实物。

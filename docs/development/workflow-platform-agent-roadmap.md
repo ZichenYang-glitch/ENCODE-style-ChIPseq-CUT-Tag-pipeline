@@ -1,5 +1,11 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-17 · P0 安装时准备 Docker 镜像（IRENE-475）
+
+已批准，开发中，待独立验收。基线为 IRENE-471 的 `d8c79f8d`。普通 Bulk 与官方 test 从各自的制备结果生成[随包映射](../architecture/workflow-pack-and-hook-v1-spec.md#安装用的上游镜像映射)。[首装和增装](../architecture/workflow-library-and-configuration-spec.md#安装时准备-docker-镜像)共用本地缓存检查与一次确认。先用隔离替身复验热缓存、共享缺项、失败重试、离线和换版，保留原锁与恢复资料。站点可运行性及实际联网下载另验。
+
+并行工作仍在开发或复核中。IRENE-473 和 474 分别简化 Hi-TrAC 与 ENCODE 的本地配置，IRENE-476 负责普通 Bulk 的交付和 QC，IRENE-477 独立复现首站预检。真实站点授权与实跑仍由 IRENE-206 跟踪。以下各节保留当时的版本和验收范围。
+
 ## 2026-12-17 · P0 普通 Bulk RNA-seq 轻量执行入口（IRENE-471）
 
 普通 Bulk（`bulk-rnaseq`）沿用 [ADR-10](../architecture/platform-overview.md#adr-10-上游内部步骤与交付归属) 和 [S2i](../architecture/workflow-pack-and-hook-v1-spec.md#s2i-标准包的内部步骤)，以独立版本 `1.0.0-alpha.4.execution.1` 和新锁接入默认 `prepare-pack` 入口，不再默认落到只读的 `.production.3`。一次制备后直接走标准 `init --pack` 或 `pack install` 预览与首装确认，复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境（`--include-nextflow-config`），无需借用官方 `test` 配置或八槽参考。历史 `.production.3` 改由 `--production-review` 保留只读，与 `test` 输入和源码核对稿一同保持 `review_only: true` 和原锁不变。

@@ -167,7 +167,7 @@ def check_execution_images(tool, root, dest, lock, old_locks, coords):
     print("PASS  ordinary Bulk execution docker/apptainer image check, config/profile guards and stale locks")
 
 
-def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lock, old_locks, exec_report, old_site, launcher):
+def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lock, old_locks, exec_report, old_site, launcher, legacy):
     def pin(coord, runtime="docker"):
         sha = hashlib.sha256(coord.encode()).hexdigest()
         img = "example.invalid/bulk@sha256:" + sha if runtime == "docker" else "/bulk/" + sha + ".sif"
@@ -215,7 +215,7 @@ def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lo
 
     # Previewing with only the 54-key candidate profile reports exactly 1 missing key and preserves Config.
     preview_one = subprocess.run([
-        binary, "init", str(root / "trial-reuse"), "--pack", str(exec_dir), "--config", str(verified_site),
+        binary, "init", str(root / "trial-reuse"), "--pack", str(legacy), "--config", str(verified_site),
         "--reference", "ref2", "--profile", str(partial_profile), "--json"], capture_output=True, text=True)
     assert preview_one.returncode != 0
     one_doc = json.loads(preview_one.stdout)
@@ -226,7 +226,7 @@ def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lo
     rsem_coord = "community.wave.seqera.io/library/rsem_star:5acb4e8c03239c32"
     rsem_pin = pin(rsem_coord)
     preview_ok = subprocess.run([
-        binary, "init", str(root / "trial-reuse"), "--pack", str(exec_dir), "--config", str(verified_site),
+        binary, "init", str(root / "trial-reuse"), "--pack", str(legacy), "--config", str(verified_site),
         "--reference", "ref2", "--profile", str(partial_profile),
         "--image", "NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA=" + rsem_pin["Image"], "--json"],
         capture_output=True, text=True)
@@ -261,7 +261,7 @@ def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lo
     assert st_reuse["complete"] is True and st_reuse["matched_coordinates"] == 24 and st_reuse["matched_keys"] == 55
     assert st_reuse["missing_coordinates"] == [] and st_reuse["missing_keys"] == []
     full_preview = subprocess.run([
-        binary, "init", str(root / "trial-full"), "--pack", str(exec_dir), "--config", str(verified_site),
+        binary, "init", str(root / "trial-full"), "--pack", str(legacy), "--config", str(verified_site),
         "--reference", "ref2", "--profile", str(full_profile), "--json"], capture_output=True, text=True)
     assert full_preview.returncode == 0 and json.loads(full_preview.stdout)["ok"]
 
@@ -274,7 +274,7 @@ def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lo
     partial_cfg = root / "partial-cfg.json"
     partial_cfg.write_text(json.dumps({"IncludeNextflowConfig": True, "Config": {"AllowSubreaper": False}}))
     cfg_preview = subprocess.run([
-        binary, "init", str(root / "trial-cfg"), "--pack", str(exec_dir), "--config", str(site_full_file),
+        binary, "init", str(root / "trial-cfg"), "--pack", str(legacy), "--config", str(site_full_file),
         "--reference", "ref2", "--profile", str(partial_cfg), "--json"], capture_output=True, text=True)
     assert cfg_preview.returncode == 0
     assert json.loads(cfg_preview.stdout)["filled"]["Config"] == dict(env_doc["Config"], AllowSubreaper=False)
@@ -527,13 +527,13 @@ def check(binary, root):
     prepare_review(pack / "nested")
     prepare_review(installed / "nested")
 
-    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.1).
+    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.1.images.1).
     exec_dir = root / "bulk-exec"
     exec_result = prepare(exec_dir.name, success=True)
     exec_report = json.loads(exec_result.stdout)
     exec_lock = digest(exec_dir / "pack.lock.json")
     assert exec_lock not in (*old_locks, lock)
-    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.1"
+    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.1.images.1"
     assert exec_report["ready"] is False and exec_report["review_only"] is False and exec_report["qc_status"] == "unknown"
     assert exec_report["IncludeNextflowConfig"] is True and "NextflowProfile" not in exec_report
     assert (exec_report["process_count"], exec_report["image_coordinates"], exec_report["output_process_count"]) == (55, 24, 12)
@@ -553,6 +553,20 @@ def check(binary, root):
     assert not any("BBMAP_BBSPLIT" in k for k in exec_contract["internal_images"])
     assert digest(exec_dir / "workbench.schema.json") == digest(dest / "workbench.schema.json")
     check_execution_images(tool, root, exec_dir, exec_lock, (*old_locks, lock), exec_report["task_coordinates"])
+
+    workflow_text = (exec_dir / "workflow.yaml").read_text()
+    coord_line, = [line for line in workflow_text.splitlines() if line.startswith("  task_coordinates: ")]
+    assert json.loads(coord_line.split(": ", 1)[1]) == exec_report["task_coordinates"]
+    assert exec_compiled["lock"]["files"]["workflow.yaml"] == digest(exec_dir / "workflow.yaml")
+    # Reconstruct the previous execution release. Its manual previews must still
+    # work without Docker, even on hosts where the CLI has no daemon access.
+    legacy = root / "legacy-execution"
+    shutil.copytree(exec_dir, legacy)
+    (legacy / "workflow.yaml").write_text(workflow_text.replace(coord_line + "\n", "").replace(".images.1", "", 1))
+    old_exec = json.loads(subprocess.check_output([binary, "pack", "compile", legacy, "--write", "--json"]))
+    assert old_exec["lock"]["version"] == "1.0.0-alpha.4.execution.1"
+    assert digest(legacy / "pack.lock.json") != exec_lock and old_exec["result_contract"] == exec_contract
+    check_execution_images(tool, root, legacy, digest(legacy / "pack.lock.json"), (exec_lock,), exec_report["task_coordinates"])
 
     # Real CLI preview reusing an old Bulk draft with 2-sample PE inputs + 2-file rnaseq-reference-v1.
     reads_dir, refs_dir = root / "reads", root / "refs"
@@ -597,7 +611,7 @@ def check(binary, root):
     }))
     # 1. Incomplete old draft previews cleanly with exact missing fields (not Pack/review_only/DIR).
     gaps = subprocess.run([
-        binary, "init", str(root / "trial-bulk"), "--pack", str(exec_dir), "--config", str(old_site),
+        binary, "init", str(root / "trial-bulk"), "--pack", str(legacy), "--config", str(old_site),
         "--reference", "ref2", "--include-nextflow-config", "--json"], capture_output=True, text=True)
     assert gaps.returncode != 0
     gaps_doc = json.loads(gaps.stdout)
@@ -619,7 +633,7 @@ def check(binary, root):
         "Config": {"AllowSubreaper": True}, "TaskImages": task_images,
     }))
     ready_preview = subprocess.run([
-        binary, "init", str(root / "trial-bulk"), "--pack", str(exec_dir), "--config", str(old_site),
+        binary, "init", str(root / "trial-bulk"), "--pack", str(legacy), "--config", str(old_site),
         "--reference", "ref2", "--include-nextflow-config", "--profile", str(changes), "--json"],
         capture_output=True, text=True)
     assert ready_preview.returncode == 0, ready_preview.stdout + ready_preview.stderr
@@ -630,7 +644,7 @@ def check(binary, root):
     assert "--local-admin" in pdoc["next"] and "--write" in pdoc["next"] and "--preview-sha256" in pdoc["next"]
     assert not (root / "trial-bulk").exists()
     print("PASS  ordinary Bulk execution Pack (55 keys, 24 coords, 18 roles), old-draft reuse and review_only rejection")
-    check_image_reuse(tool, binary, root, installed, dest, exec_dir, exec_lock, (*old_locks, lock), exec_report, old_site, launcher)
+    check_image_reuse(tool, binary, root, installed, dest, exec_dir, exec_lock, (*old_locks, lock), exec_report, old_site, launcher, legacy)
 
     assert snapshot(kit) == preview
     installed.rename(root / "removed source")
@@ -678,6 +692,25 @@ def check(binary, root):
     if "--runner" in sys.argv:
         repo = source.parents[1]
         overlay = root / "overlay.json"
+        # Exercise both selected declarations against the synthetic checkout.
+        # The test version here only exercises mapping and installation, not a source audit.
+        import runpy
+        helper = runpy.run_path(str(tool))
+        test = runpy.run_path(str(source / "site/test/execution.py"))
+        header, *_ = helper["git_declaration"](test["inputs"](), test["SUFFIX"])
+        header = re.sub(r'^  revision: .*$', '  revision: ' + pinned, header, flags=re.M)
+        header = re.sub(r'^  entrypoint: .*$', '  entrypoint: marker.nf', header, flags=re.M)
+        test_text, _, metadata = test["declare"](header, doc["entries"])
+        test_dir = root / "test-exec"
+        shutil.copytree(exec_dir / "upstream", test_dir / "upstream")
+        shutil.copy(source / "site/test/dictionary.json", test_dir)
+        (test_dir / "workflow.yaml").write_text(helper["with_coordinates"](test_text, metadata))
+        subprocess.check_output([binary, "pack", "compile", test_dir, "--write", "--json"])
+        target = repo / "cmd/helixweave/bulk_install_test.go"
+        overlay.write_text(json.dumps({"Replace": {str(target): str(source / "testdata/install_images_test.go")}}))
+        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestPreparedDockerImages$",
+                        "./cmd/helixweave"], cwd=repo, check=True, env=dict(
+                            os.environ, GOPROXY="off", CGO_ENABLED="0", PREPARED_FIXTURES=str(root)))
         target = repo / "internal/runner/bulk_production_test.go"
         overlay.write_text(json.dumps({"Replace": {str(target): str(source / "testdata/production_test.go")}}))
         subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulk(ProductionReview|OrdinaryExecution)$",

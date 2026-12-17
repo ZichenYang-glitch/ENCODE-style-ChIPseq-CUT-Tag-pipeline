@@ -21,11 +21,12 @@ import (
 
 const initPackUsage = `helixweave init DIR --pack PACK
 仅核对候选，不读取站点配置，非零退出。
-helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--include-nextflow-config] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
+helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--include-nextflow-config] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--offline | --online] [--input-dir DIR] [--reference-dir DIR]
 指定 --config 后默认预览本机确认，不写入。指定的 Linux 管理账号核对可信发布记录和配置后，执行含 --local-admin 的完整 next 命令，在终端确认。已有包外核准原锁时才改用 --approval。`
 
 type siteDraft struct {
-	Images []installImage `json:"images,omitempty"`
+	Platform string         `json:"platform,omitempty"`
+	Images   []installImage `json:"images,omitempty"`
 	catalogChange
 	Candidate      *pack.Candidate `json:"candidate,omitempty"`
 	Ready          bool            `json:"ready"`
@@ -37,6 +38,7 @@ type siteDraft struct {
 	ReferenceDir   string          `json:"reference_dir,omitempty"`
 	Site           string          `json:"site,omitempty"`
 	Next           string          `json:"next"`
+	imageSources   map[string][]string
 }
 
 func (r *siteDraft) need(field, next string) {
@@ -48,7 +50,7 @@ func (r *siteDraft) need(field, next string) {
 	}
 }
 
-func preparePack(args []string, machine, install bool) (siteDraft, error) {
+func (session *installSession) prepare(args []string, machine, install bool) (siteDraft, error) {
 	var r siteDraft
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -82,6 +84,8 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	includeCfg := f.Bool("include-nextflow-config", false, "")
 	named := f.String("nextflow-profile", "", "")
 	revision := f.String("reference", "", "")
+	f.BoolVar(&session.online, "online", false, "")
+	f.BoolVar(&session.offline, "offline", false, "")
 	write := f.Bool("write", false, "")
 	preview := f.String("preview-sha256", "", "")
 	images := map[string]string{}
@@ -95,12 +99,12 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	})
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" ||
 		f.Parse(args[1:]) != nil || f.NArg() != 0 || dir == "" ||
-		manifest != "" && *revision != "" || *preview != "" && !*write {
+		session.online && session.offline || manifest != "" && *revision != "" || *preview != "" && !*write {
 		r.Next = usage
 		return r, os.ErrInvalid
 	}
-	if install && machine && *write {
-		r.Next = "pack install --json 只读。核对预览后在终端执行完整的 next 命令，不加 --json。"
+	if machine && *write {
+		r.Next = "安装命令的 --json 只读。核对预览后在终端执行完整的 next 命令，不加 --json。"
 		return r, os.ErrPermission
 	}
 	// Default only the preview. Saving still requires an explicit choice in next.
@@ -128,18 +132,6 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	if *local && approval != "" {
 		r.need("approval", "已有独立记录时只用 --approval，不能与 --local-admin 混用。")
 		return r, os.ErrInvalid
-	}
-	// Collect the administrator's decision before re-reading the Pack and
-	// template so changes during the prompt also invalidate the preview.
-	var decision string
-	if *local && *write && *preview != "" {
-		if !machine {
-			decision = localDecision(*preview)
-		}
-		if decision == "" {
-			r.Next = "未确认，未写入。请在交互终端核对预览后执行完整的 next 命令，不加 --json。"
-			return r, os.ErrPermission
-		}
 	}
 	inspect := !install && !*local && approval == "" && !*write
 	var source deployment
@@ -202,11 +194,12 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	if *local || install {
 		d.PackVersion = r.Version
 	}
+	coords := wf.TaskCoordinates()
 	if install {
 		r.Candidate = wf.Candidate()
 	} else {
 		r.Action = "draft"
-		r.Hint = "草稿尚未写入，未连接 Docker、建号或启动。"
+		r.Hint = "草稿尚未写入，未建号或启动。"
 	}
 	if wf.ReviewOnly() {
 		r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
@@ -257,7 +250,11 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	}
 	r.PlanFiles, r.EngineParams = d.PlanFiles, d.EngineParams
 	oldProfile, oldInclude := r.Filled.NextflowProfile, r.Filled.IncludeNextflowConfig
-	r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install)
+	session.processes = wf.Processes()
+	r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install, coords != nil)
+	if coords != nil && r.Filled.Runtime == "docker" && r.Filled.Engine == "nextflow" && !slices.Contains(r.Missing, "SiteProfile") {
+		r.planImages(session, source, coords)
+	}
 	if prior := change.prior; prior != nil && *revision == "" {
 		d.ReferenceRevisions = prior.ReferenceRevisions
 		r.Revisions = prior.ReferenceRevisions
@@ -268,23 +265,23 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 		return r, os.ErrInvalid
 	}
 	if install {
-		err = r.install(change, d, args, *write, *local, *preview, decision)
+		err = r.install(change, d, args, *write, *local, *preview, session)
 		if err != nil {
 			r.Action, r.Apply = "", ""
 		} else if r.Action == "switch_execution" && (oldProfile != r.Filled.NextflowProfile || oldInclude != r.Filled.IncludeNextflowConfig) {
 			r.Hint += fmt.Sprintf(" 换版设置变更，NextflowProfile %q → %q，IncludeNextflowConfig %t → %t。", oldProfile, r.Filled.NextflowProfile, oldInclude, r.Filled.IncludeNextflowConfig)
 		}
 	} else {
-		if *local {
+		if *local || coords != nil {
 			r.Candidate = wf.Candidate()
 		}
-		err = r.finish(source, d, args, *write, *local, *preview, decision)
+		err = r.finish(source, d, args, *write, *local, *preview, session)
 	}
 	r.OK = err == nil
 	return r, err
 }
 
-func (r *siteDraft) finish(source, d deployment, args []string, write, local bool, preview, decision string) error {
+func (r *siteDraft) finish(source, d deployment, args []string, write, local bool, preview string, session *installSession) error {
 	target, err := filepath.Abs(args[0])
 	if err != nil {
 		return err
@@ -335,7 +332,7 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 		return err
 	}
 	digest := pack.Digest(raw)
-	if err := r.confirm(append([]string{exe, "init"}, args...), digest, write, local, preview, decision); err != nil {
+	if err := r.confirm(append([]string{exe, "init"}, args...), digest, write, local, preview, session); err != nil {
 		return err
 	}
 	if write {
@@ -363,8 +360,15 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 	return nil
 }
 
-func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, preview, decision string) error {
+func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, preview string, session *installSession) error {
+	digest = r.imageDigest(digest)
 	if !write {
+		if r.hasGaps() {
+			if !session.online {
+				cmd = append(cmd, "--online")
+			}
+			r.Hint += " 允许联网时才执行带 --online 的命令，核对解析结果后按摘要补缺。离线请加 --offline 重新预览。"
+		}
 		r.Hint += " 管理员请核对环境、参考和镜像绑定，确认后执行完整的 next 命令。"
 		if local {
 			r.Hint += " 尚未核准。指定的 Linux 管理账号须对照独立可信发布记录核对 candidate，并在终端输入 approve 包ID@版本。"
@@ -376,12 +380,12 @@ func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, prev
 	} else if preview != digest {
 		r.Next = "管理员请去掉 --write 和 --preview-sha256 参数重新预览，核对后执行新的 next 命令。"
 		return r.fail("PREVIEW_CHANGED", "目标或有效配置与预览不一致，未写入草稿。")
-	} else if local && !localAdmin() {
+	} else if local && !session.admin() {
 		r.need("approval", "请由实验室在 /etc/helixweave-admin.uid 指定的专用 Linux 管理账号确认。")
 		return os.ErrPermission
-	} else if local && decision != "approve "+r.ID+"@"+r.Version {
-		r.Next = "请重新核对可信发布记录中的包 ID、版本与预览内容。"
-		return r.fail("NOT_CONFIRMED", "未确认本次版本，未写入草稿。")
+	}
+	if write {
+		return r.applyImages(session, local, preview)
 	}
 	return nil
 }
@@ -444,10 +448,14 @@ func initApproval(src *safefs.Root, dir, file string) (string, error) {
 
 // Use only the selected default, never a recovery entry or an arbitrary
 // matching process from another registration.
-func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, includeSet, includeCfg bool, images map[string]string, install bool) {
+func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, includeSet, includeCfg bool, images map[string]string, install, mapped bool) {
 	s := &r.Filled
 	var pins map[string]runner.TaskImage
 	fullProfile := install && (doc == nil || s.Engine != "" && s.Engine != wf.Driver() || s.Runtime != "docker") && profile != ""
+	// A mapped Pack can only inherit verified coordinates, never matching names.
+	if mapped {
+		s.TaskImages = nil
+	}
 	if fullProfile {
 		*s = runner.Site{}
 		doc = catalogDocument(profile, s)
@@ -547,14 +555,14 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 	}
 
 	processes := wf.Processes()
-	r.images(processes, images)
-	if install {
+	r.images(processes, images, mapped)
+	if install && !mapped {
 		r.imageSummary(pins, processes)
 	}
 }
 
-// A name match is a candidate for review. Only startup inspects local images.
-func (r *siteDraft) images(processes map[string]bool, images map[string]string) {
+// Apply explicit per-key overrides before the optional coordinate lookup.
+func (r *siteDraft) images(processes map[string]bool, images map[string]string, mapped bool) {
 	s := &r.Filled
 	for _, name := range slices.Sorted(maps.Keys(images)) {
 		image := images[name]
@@ -565,10 +573,12 @@ func (r *siteDraft) images(processes map[string]bool, images map[string]string) 
 		if s.TaskImages == nil {
 			s.TaskImages = map[string]runner.TaskImage{}
 		}
-		_, sha, _ := strings.Cut(image, "@sha256:")
-		s.TaskImages[name] = runner.TaskImage{Image: image, SHA256: sha}
+		s.TaskImages[name] = runner.DockerPin(image)
 	}
 	maps.DeleteFunc(s.TaskImages, func(name string, _ runner.TaskImage) bool { return !processes[name] })
+	if mapped {
+		return
+	}
 	var missing []string
 	for _, name := range slices.Sorted(maps.Keys(processes)) {
 		ref := s.TaskImages[name]

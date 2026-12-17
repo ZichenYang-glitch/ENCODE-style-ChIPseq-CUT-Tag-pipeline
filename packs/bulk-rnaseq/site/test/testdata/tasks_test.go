@@ -114,7 +114,7 @@ func compileBulkFixture(t *testing.T, name string, preview map[string]any) (Trac
 	traceOK(t, err)
 	version := "1.0.0-alpha.4.test.1.replay"
 	if name == "execution" || name == "second" {
-		version = "1.0.0-alpha.4.test.1.execution.2"
+		version = "1.0.0-alpha.4.test.1.execution.2.images.1"
 		if a.GitSource().Commit != "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4" || a.Tables() {
 			t.Fatal("missing upstream or unexpected scientific validation")
 		}
