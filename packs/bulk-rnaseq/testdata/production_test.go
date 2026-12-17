@@ -214,7 +214,7 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	defer root.Close()
 	a, err := pack.Load(root, pack.Digest(rawLock))
 	traceOK(t, err)
-	if a.ID() != "bulk-rnaseq" || a.Version() != "1.0.0-alpha.4.execution.1.images.1" || a.ReviewOnly() || a.Tables() || len(a.TaskCoordinates()) != 55 {
+	if a.ID() != "bulk-rnaseq" || a.Version() != "1.0.0-alpha.4.execution.2.images.1" || a.ReviewOnly() || a.Tables() || len(a.TaskCoordinates()) != 55 {
 		t.Fatalf("unexpected ordinary Bulk Pack: id=%s version=%s review=%v tables=%v", a.ID(), a.Version(), a.ReviewOnly(), a.Tables())
 	}
 
@@ -290,7 +290,11 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 			id, hash[:2], hash[2:8], process, tag, img, filepath.Join(work, wdir))
 		for _, suffix := range suffixes {
 			file := tag + suffix
-			putTrace(t, d.Work, wdir+"/"+file, process+"/"+file)
+			body := process + "/" + file
+			if suffix == ".summary.txt" {
+				body = "Bam_file\tTIN(mean)\tTIN(median)\tTIN(stdev)\n" + tag + ".markdup.sorted.bam\t72.125\t74.50\t8.25\n"
+			}
+			putTrace(t, d.Work, wdir+"/"+file, body)
 			tr := link(process, tag)
 			traceOK(t, os.MkdirAll(tr, 0700))
 			traceOK(t, os.Symlink(filepath.Join(work, wdir, file), filepath.Join(tr, file)))

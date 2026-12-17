@@ -113,6 +113,7 @@ func (d dictionary) legacyRecords(docs map[string][]byte) bool {
 }
 
 type column struct {
+	ScoreMax    planField[uint32]         `json:"score_max,omitempty"`
 	Header      planField[*integerHeader] `json:"header_integer,omitempty"`
 	Quantity    planField[string]         `json:"quantity,omitempty"`
 	Numerator   planField[string]         `json:"numerator,omitempty"`
@@ -123,6 +124,7 @@ type column struct {
 }
 
 type format struct {
+	FileRole   planField[string] `json:"sample_file_role,omitempty"`
 	BlankIndex planField[bool]   `json:"blank_sample_index,omitempty"`
 	ScoreMin   planField[string] `json:"score_min_param,omitempty"`
 	Media      string            `json:"media_type"`
@@ -212,7 +214,7 @@ func validProcessName(name string) bool {
 }
 
 func (d *dictionary) decode(raw []byte) bool {
-	if !decodeDocument(raw, d) || !d.validTables() || !d.validDelivery() {
+	if !decodeDocument(raw, d) || !d.validTables() || !d.validDelivery() || !d.validSampleScores() {
 		return false
 	}
 	if d.Processes.present != (d.Version == "1.8") || d.InternalImages.present != (d.Version == "1.10") {
@@ -329,6 +331,14 @@ func (f format) row(line string) (map[string]string, error) {
 		if _, dup := row[col.Name]; dup || col.Name == "" || !slices.Contains([]string{"string", "integer", "decimal"}, col.Type) {
 			return nil, errEvidence
 		}
+		if col.ScoreMax.present {
+			score, ok := boundedScore(v, col.ScoreMax.value)
+			if !ok {
+				return nil, errEvidence
+			}
+			row[col.Name] = score
+			continue
+		}
 		syntax := decimal
 		if f.BlankIndex.value && col.Type == "decimal" {
 			syntax = indexedDecimal
@@ -408,7 +418,12 @@ func (f format) table(root *safefs.Root, name string, a Artifact, b binding, pla
 			return e
 		}
 		id := a.Scope.ID
-		if b.column != "" {
+		if f.FileRole.present {
+			file := plan.fixed[row[b.column]]
+			if file.Role != f.FileRole.value || file.Owner != id {
+				return errEvidence
+			}
+		} else if b.column != "" {
 			owner, ok := tokens[row[b.column]]
 			if !ok || id != "" && id != owner {
 				return errEvidence
