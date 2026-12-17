@@ -353,10 +353,7 @@ describe('imported proposal receipts', () => {
     expect(api.createRun).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    [draft.config, draft.config],
-    [{}, { threads: 8, batch: 4 }],
-  ])('keeps the rejection after closing review and viewing defaults for config %j', async (config, initial) => {
+  it.each([draft.config, {}])('keeps the rejection after closing review and viewing defaults for config %j', async config => {
     api.getIntakeDraft.mockResolvedValue({ ...draft, config });
     api.getWorkflowSchema.mockResolvedValue({
       ...schema, config_schema: {
@@ -367,7 +364,7 @@ describe('imported proposal receipts', () => {
     let reject!: (error: Error) => void;
     api.putIntakeDraft.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
     const user = await applyProposal();
-    expect(api.validateWorkflow.mock.calls[0][1].config).toEqual(initial);
+    expect(api.validateWorkflow.mock.calls[0][1].config).toEqual(config);
     await user.click(button('Close dialog'));
     expect(button('Retry preparation')).toBeDisabled();
     await act(async () => reject(new ApiError(422, 'INVALID_REQUEST', 'Rejected')));
@@ -789,7 +786,7 @@ describe('workflow-driven draft', () => {
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
   });
 
-  it('populates empty drafts as before when the workflow has no parameter catalog', async () => {
+  it('displays ordinary defaults without marking a saved empty draft as changed', async () => {
     const user = userEvent.setup();
     api.getIntakeDraft.mockResolvedValue({ ...draft, config: {}, options: {} });
     mount();
@@ -797,6 +794,8 @@ describe('workflow-driven draft', () => {
     expect(await screen.findByRole('spinbutton')).toHaveValue(8);
     expect(screen.queryByLabelText('Changed settings')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Parameter file' })).toBeNull();
+    await user.click(button('YAML'));
+    expect((await screen.findByLabelText('Config YAML editor') as HTMLTextAreaElement).value.trim()).toBe('{}');
     expect(api.putIntakeDraft).not.toHaveBeenCalled();
   });
 

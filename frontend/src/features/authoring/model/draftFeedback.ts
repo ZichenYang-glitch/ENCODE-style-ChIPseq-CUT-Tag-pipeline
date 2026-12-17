@@ -203,7 +203,7 @@ export function changedSettings(
     const id = `${prefix}_${key}`;
     const nested = isPlainObject(value[key]) || Array.isArray(value[key]);
     const blocked = invalid.has(id) || (nested && invalidIds.some(field => field.startsWith(id + '_')));
-    if (!blocked && (sparse ? !Object.prototype.hasOwnProperty.call(value, key) : deepEquals(value[key], defaults[key]))) return [];
+    if (!blocked && (!Object.prototype.hasOwnProperty.call(value, key) || (!sparse && deepEquals(value[key], defaults[key])))) return [];
     const definition = sparse ? parameterDetails(schema, key) : schema.properties?.[key];
     const label = isPlainObject(definition) && typeof definition.title === 'string' ? definition.title : key;
     const explicitDefault = sparse && isPlainObject(definition) && deepEquals(value[key], definition.default);
