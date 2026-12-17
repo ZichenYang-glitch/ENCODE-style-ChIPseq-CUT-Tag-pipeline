@@ -26,7 +26,7 @@
 
 `ok=true`、`written=false` 表示可以确认配置。核对后执行 `next` 中的完整命令，检查 `written=true` 和新目录的 `profile.json`。若所用配置有变，请重新预览。生成的草稿仍为 `ready=false`、`service_checked=false`。保存后另行执行 `next` 中的 `doctor` 命令，只检查卷和进程隔离。
 
-**重开工作台草稿时请先导出副本。** 若曾清除某项设置，重开后修改其他字段可能把已清除的参数按默认值写回。修改前点 **Export local copy**，修改后在 **Workflow settings → YAML** 对照副本，确认参数符合预期再点 **Prepare run**。
+**重开草稿。** 在 **Workflow settings** 编辑时，表单可能显示上游的默认值。改动其他字段不会把已清除的选项写回草稿。要确认将要提交的内容，请打开 **YAML** 查看。手动填写的默认值、数字 `0` 和开关 `false` 都会保留。
 
 ## 导入提案与手工配对
 
@@ -44,11 +44,11 @@
 
 - 在 **Run details → Tasks** 选 **Attempt**，点开任务后再保存网址。刷新、重开或从 **Results** 后退时，会回到该次尝试。若任务还没读到，点 **Load more evidence** 继续查找。只有查到对应记录才显示详情。切换尝试会清掉所选任务，查看历史不会改变 **Resume same Run** 的恢复目标。
 - 在 **Results** 打包时遇到重连，请留在原页。核对账号和文件期间，下载入口暂时收起。重连不会自动下载。换号或切换结果代会清空勾选和重试记录。
-- **单文件 ZIP**　在计数演示中用 **Download ZIP with manifest** 打包后，若遇重连，请重新展开 **File details** 查看 ZIP 状态和可用的重试按钮。单独点 **Download counts.tsv** 只下载原文件。
+- **单文件 ZIP**　在计数演示中点 **Download ZIP with manifest**。若连接中断，重连核对通过后 **File details** 会自动展开一次。先查看保存状态，需要时再手动重试。单独点 **Download counts.tsv** 只下载原文件。
 - **读取中断、取消或保存失败**　同一账号、同一代且原件仍全部可读时，核对 **Original ZIP** 旁的路径，点 **Retry same ZIP** 重新打包原清单。若已改选，新的勾选仍保留，点 **Download selected ZIP** 才会按新勾选下载。原清单缺件时不能重试整包。
 - **正在写盘**　看到 **Finalizing ZIP…** 时保持标签页打开，等保存结果。此时不能再次打包。看到 **ZIP saved to disk.** 就已保存，无需重试。小包若显示 **ZIP sent to browser.**，请在浏览器下载记录中确认保存结果。
 
-**分目录回退**　按 Ctrl+C 停止演示。回到上一版 `480011db` 的原目录执行 `./start-demo`，用原密码登录。测试站点先停服，回到旧安装目录，使用旧版自有的配置、Pack、锁和四卷。各版单独保留，新草稿和 `demo-state/` 不要覆盖、混用或迁回旧版。旧核对稿也只供核对。
+**分目录回退**　按 Ctrl+C 停止演示。回到上一版 `f28c57b7` 的原目录执行 `./start-demo`，用原密码登录。测试站点先停服，回到旧安装目录，使用旧版自有的配置、Pack、锁和四卷。各版单独保留，新草稿和 `demo-state/` 不要覆盖、混用或迁回旧版。旧核对稿也只供核对。
 
 ## 接入自己的站点
 
@@ -126,6 +126,8 @@ Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两
 2. 有提示菜单时，选 `reuse_settings_replace_inputs`，填 `workflow_id=sample-count`。只有工具时，加载本包的 `skills/helixweave-author/`，或把 `skills/helixweave-author/SKILL.md` 的正文交给客户端。两种入口共用同一份任务说明。
 3. 可以向客户端提出这样的请求。“请保留 sample-count 草稿的设置，把全部输入换成 C（fragments 为 9）和 D（fragments 为 10）。列出差异，返回可导入的提案，先不要保存或运行。”
 4. 回到同一草稿，选 **Import proposal**，粘贴返回的 `proposal` JSON，点 **Preview changes**。应看到移除 A、B，新增 C、D。需要修改时点 **Back to edit**，在保留的原文上修改，再次预览会重新计算差异。**Reject all** 保留原稿，**Apply all to draft** 才保存。草稿已变时请按新修订重新提案。准备和启动仍需分别确认。
+
+查询工作流目录时，先调用 `list_packs` 并传入 `{}`。若返回的 `next_cursor` 为字符串，下次将它原样放进 `cursor`，直到 `next_cursor` 为 `null`。换账号或目录更新后请从头读取。每页的 `environment` 都描述默认工作流。终端执行 `pack list` 仍一次列出完整目录。
 
 包内带有任务说明和 MCP 服务。模型与客户端由用户自行选择和配置。演示时只用合成资料。
 

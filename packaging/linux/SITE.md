@@ -240,7 +240,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ## 从 Bulk 输入到下载
 
-**已知限制**　重开曾清除过设置的草稿后，修改别项可能让已清除的参数恢复默认值。先用 **Export local copy** 保存副本，修改后对照 **Workflow settings → YAML** 核对参数，确认无误再准备运行。
+**重开草稿。** 表单会展示部分上游默认值。请在 **Workflow settings → YAML** 核对实际保存的参数。未填写或已清除的选项仍为缺省，主动填写的默认值会保留。
 
 1. 打开 **Scan files & confirm pairs**，选受控输入目录，点 **Scan & Propose Pairs**。逐项核对配对后点 **Apply Confirmed Pairs**。保留系统填写的文件标识。
 2. 补齐样本表里的文库、lane 和链特异性等字段。点选 `reference_id` 单元格，用 **Choose reference** 选择站点登记的参考修订，在 **Workflow settings** 核对参数。等到 **Draft saved**。
