@@ -355,9 +355,53 @@ class PrepareSite(unittest.TestCase):
 
     def test_empty_template(self):
         self.launch("--prepare", self.dest, success=True)
-        site = json.loads((self.dest / "site.json").read_text())
+        path = self.dest / "site.json"
+        original = path.read_bytes()
+        site = json.loads(original)
         self.assertEqual(site["PackDir"], "<approved-bulk-pack-directory>")
         self.assertEqual(site["ReferenceRevisions"], ["<approved-revision>"])
+        self.assertEqual(site["Reference"]["members"], [])
+        # A valid external manifest must reach preview instead of failing to parse the template.
+        pack = self.repo / "packs/bulk-rnaseq"
+        reads, refs = self.root / "reads", self.root / "refs"
+        reads.mkdir()
+        refs.mkdir()
+        for member in self.reference["members"]:
+            shutil.copy(pack / "fixtures" / member["relative_path"], refs)
+        preview = self.root / "preview site"
+
+        def init(*extra, manifest=self.manifest):
+            args = [self.binary, "init", preview, "--pack", pack, "--config", path,
+                    "--reference-dir", refs, "--input-dir", reads, "--json", *extra]
+            if manifest is not None:
+                args += ["--reference-file", manifest]
+            result = subprocess.run(args, cwd=self.root, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(preview.exists())
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list((self.root / "db_root").iterdir()), [])
+            report = json.loads(result.stdout)
+            self.assertFalse(report["ok"])
+            self.assertFalse(report["written"])
+            self.assertFalse(report["ready"])
+            self.assertFalse(report["service_checked"])
+            return report
+
+        valid = init("--runtime", "docker")
+        self.assertNotIn("config", valid["missing"])
+        self.assertNotIn("Reference", valid["missing"])
+        self.assertEqual(valid["reference_revisions"], [self.reference["version"]])
+        self.assertTrue(any(field.startswith("TaskImages.") for field in valid["missing"]))
+        self.assertIn("未连接 Docker", valid["hint"])
+        missing = init(manifest=None)
+        self.assertNotIn("config", missing["missing"])
+        self.assertIn("Reference", missing["missing"])
+        invalid = self.root / "invalid-ref.json"
+        invalid.write_text("{")
+        broken = init(manifest=invalid)
+        self.assertNotIn("config", broken["missing"])
+        self.assertIn("Reference", broken["missing"])
+        self.assertIn("完整清单", broken["hint"])
 
     def test_init_in_disposable_kit(self):
         binary = Path(self.launcher).with_name("helixweave")

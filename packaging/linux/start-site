@@ -240,7 +240,7 @@ def prepare(directory, args):
         ReferenceRevisions=["<approved-revision>"],
         Reference={"name": "<name>", "version": "<approved-revision>",
                    "assembly": "<assembly>", "contract": "rnaseq-reference-v1",
-                   "closure_sha256": "<closure-sha256>", "members": "<approved-member-list>"},
+                   "closure_sha256": "<closure-sha256>", "members": []},
         ExecutionPacks=[], ReadOnlyPacks=[],
     )
     profile.update(
