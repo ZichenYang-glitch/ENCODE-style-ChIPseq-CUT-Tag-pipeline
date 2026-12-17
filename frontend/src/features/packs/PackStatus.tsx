@@ -4,7 +4,9 @@ import { StatusPill } from '../../components/scientific/StatusPill';
 
 export function packEntry(pack: WorkflowListItem) {
   const details = `/workflows/${encodeURIComponent(pack.workflow_id)}`;
-  const readOnly = pack.readiness_reasons?.includes('PACK_READ_ONLY') === true;
+  // PACK_READ_ONLY alone does not tell us whether the Pack forbids execution.
+  const reviewOnly = 'review_only' in pack && typeof pack.review_only === 'boolean' ? pack.review_only : undefined;
+  const readOnly = reviewOnly === true || pack.readiness_reasons?.includes('PACK_READ_ONLY') === true;
   const canRun = pack.ready && !readOnly;
   const status = readOnly ? 'Read only' : canRun ? 'Ready' : 'Needs setup';
   const draftAction = pack.draft ? 'Resume Draft' : 'New Run';
@@ -12,7 +14,7 @@ export function packEntry(pack: WorkflowListItem) {
   // Search and the sidebar can still have the pre-save catalog summary.
   const navigationHint = `${status} · v${pack.version} · ${canRun ? 'Open draft' : action}`;
   const setup = canRun || readOnly ? null : setupMessage(pack);
-  return { details, href: canRun ? details + '/new-run' : details, readOnly, canRun, status, action, draftAction, navigationHint, setup };
+  return { details, href: canRun ? details + '/new-run' : details, readOnly, reviewOnly, canRun, status, action, draftAction, navigationHint, setup };
 }
 
 export function readinessReason(code: string) {
@@ -24,13 +26,48 @@ export function readinessReason(code: string) {
 }
 
 function setupMessage(pack: WorkflowListItem) {
-  const reasons = pack.readiness_reasons?.map(code => readinessReason(code) ?? `Setup check failed (${code}).`) ?? [];
-  if (!reasons.length) {
-    if (pack.offline_ready === false) reasons.push('Offline assets are missing.');
-    if (pack.reference_ready === false) reasons.push('Required reference data is unavailable.');
-  }
+  const codes = new Set(pack.readiness_reasons);
+  if (pack.offline_ready === false) codes.add('RUNTIME_UNAVAILABLE');
+  if (pack.reference_ready === false) codes.add('REFERENCE_UNAVAILABLE');
+  const reasons = Array.from(codes, code => readinessReason(code) ?? `Setup check failed (${code}).`);
   const message = reasons.join(' ') || 'This workflow is unavailable.';
   return `${message} Contact your site administrator.`;
+}
+
+export function PackGuidance({ entry }: { entry: ReturnType<typeof packEntry> }) {
+  if (entry.canRun) return <>Review inputs in a draft. Start the run separately after preflight.</>;
+  if (entry.setup) return <>{entry.setup}</>;
+  if (entry.reviewOnly) return (
+    <>This Pack is for review and cannot run. Inspect inputs here or ask your administrator for a separate execution version.</>
+  );
+  return (
+    <>
+      {entry.reviewOnly === false ? 'The site lists this Pack for preview only.' : 'Input preview only.'}
+      {' '}You can inspect parameters, but drafts and runs are disabled.
+      <details className="mt-1 text-xs">
+        <summary>Administrator preview with <code>pack install</code></summary>
+        <div className="mt-1.5 space-y-1.5 border-l border-border-hairline pl-3">
+          {entry.reviewOnly === undefined && <p>Review-only Packs require a separate execution version.</p>}
+          <p>For Standard Nextflow on Docker, preview the change using an execution Pack.</p>
+          <code className="block font-medium">pack install PACK --config SITE</code>
+          <p>The preview is read only. Only a site administrator can approve the change in the terminal.</p>
+        </div>
+      </details>
+    </>
+  );
+}
+
+export function DeclaredOutputs({ workflow }: { workflow: WorkflowListItem }) {
+  // Only public role names are suitable here. A hook or tier says nothing about delivery.
+  const roles = 'delivery_roles' in workflow ? workflow.delivery_roles : undefined;
+  const listed = Array.isArray(roles) && roles.length > 0 &&
+    roles.every(role => typeof role === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(role));
+  return (
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      <dt className="text-ink-muted">Declared outputs</dt>
+      <dd className="mt-0.5">{listed ? roles.join(', ') : 'Not listed here. Check the Pack declaration.'}</dd>
+    </div>
+  );
 }
 
 export function PackStatus({ entry }: { entry: ReturnType<typeof packEntry> }) {

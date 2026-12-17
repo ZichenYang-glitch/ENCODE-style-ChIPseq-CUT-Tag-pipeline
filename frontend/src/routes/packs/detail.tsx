@@ -10,7 +10,7 @@ import { isPlainObject } from '../../contracts/jsonSafety';
 import type { Parameter } from '../../contracts/parameterCatalog';
 import { CompatibleReferences } from '../../features/packs/CompatibleReferences';
 import { EnvironmentStrip } from '../../features/packs/EnvironmentStrip';
-import { packEntry, PackStatus } from '../../features/packs/PackStatus';
+import { DeclaredOutputs, packEntry, PackGuidance, PackStatus } from '../../features/packs/PackStatus';
 import { matchesParameter, parameterQuery, parameterReasons, ParameterSearch, projectedParameters } from '../../features/packs/parameterView';
 
 function fieldLabels(schema: unknown, parameters?: Parameter[] | null) {
@@ -153,9 +153,9 @@ export function PackDetailPage() {
         </PanelHeader>
         <div className="grid gap-4 p-4 @2xl:grid-cols-[minmax(0,1fr)_18rem]">
           <div key={`${workflowId}:${workflow.version}`} className="min-w-0 space-y-3">
-            {!entry.canRun && (
+            {entry.canRun ? <p className="text-[13px]"><PackGuidance entry={entry} /></p> : (
               <div className={entry.readOnly ? 'notice' : 'notice notice-warning'} role={entry.setup ? 'alert' : undefined} id="setup-message">
-                {entry.setup ?? 'This site offers this version for preview only. You can inspect inputs, but drafts and runs are disabled.'}
+                <PackGuidance entry={entry} />
                 <p className="m-0 mt-1">
                   <Link className="font-medium text-accent underline underline-offset-2" to="/workflows">Choose another workflow</Link>
                   {' '}and turn on <strong>Ready only</strong> to find one you can run.
@@ -168,7 +168,8 @@ export function PackDetailPage() {
             {!entry.readOnly && <EnvironmentStrip environment={environment} workflowId={workflow.workflow_id} />}
           </div>
           <dl className="m-0 space-y-2 self-start rounded-md border border-border-hairline bg-surface-inset/35 p-3 text-xs">
-            <div><dt className="text-ink-muted">Upstream</dt><dd className="mt-0.5 font-medium text-ink">{workflow.upstream}</dd></div>
+            <DeclaredOutputs workflow={workflow} />
+            {workflow.upstream && <div><dt className="text-ink-muted">Upstream</dt><dd className="mt-0.5 font-medium text-ink">{workflow.upstream}</dd></div>}
             <div><dt className="text-ink-muted">Engine</dt><dd className="mt-0.5 metric text-ink">{workflow.engine}</dd></div>
             <div><dt className="text-ink-muted">Qualified hooks</dt><dd className="mt-0.5 metric text-ink">{workflow.hooks.join(', ') || 'None'}</dd></div>
             <div><dt className="text-ink-muted">Tier</dt><dd className="mt-0.5 font-medium text-ink">Tier {workflow.tier}</dd></div>

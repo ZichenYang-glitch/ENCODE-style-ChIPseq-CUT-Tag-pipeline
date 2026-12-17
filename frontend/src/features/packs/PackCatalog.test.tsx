@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { WorkflowListResponse } from '../../api/generated/models';
@@ -34,12 +34,41 @@ const data: WorkflowListResponse = {
 };
 
 describe('PackCatalog readiness controls', () => {
-  it('offers inspection without missing-asset warnings or draft actions for read-only Packs', () => {
+  it('keeps a legacy preview neutral when the catalog omits the Pack restriction and outputs', async () => {
     const pack = { ...data.workflows[0], readiness_reasons: ['PACK_READ_ONLY'] };
     renderWithProviders(<PackCatalog data={{ ...data, workflows: [pack] }} />);
     expect(screen.getByRole('link', { name: 'Inspect Pack' })).toHaveAttribute('href', '/workflows/pack-unready');
     expect(screen.getByText('Read only')).toBeVisible();
     expect(screen.queryByText(/^(Blocked|Missing assets|PACK_READ_ONLY|New Run)$/)).toBeNull();
+    expect(screen.queryByLabelText('Environment readiness')).toBeNull();
+    await userEvent.click(screen.getByText(/Administrator preview/));
+    expect(screen.getByText(/Review-only Packs require a separate execution version/)).toBeVisible();
+    expect(screen.getByText('pack install PACK --config SITE')).toBeVisible();
+    expect(screen.queryByText(/The site lists this Pack|This Pack is for review/)).toBeNull();
+    await userEvent.click(screen.getByText(/pack-unready · Tier/));
+    expect(screen.getByText(/Not listed here/)).toBeVisible();
+  });
+
+  it('distinguishes a catalog restriction from a Pack prohibition without offering either a draft', async () => {
+    const catalog = { ...data.workflows[0], name: 'Count', review_only: false, readiness_reasons: ['PACK_READ_ONLY'],
+      delivery_roles: ['sample_count', 'total'] };
+    const review = { ...catalog, workflow_id: 'review', review_only: true, ready: true, readiness_reasons: [],
+      draft: { sample_count: 7, updated_at: '2026-12-16' }, delivery_roles: ['hidden', '/private/path'] };
+    renderWithProviders(<PackCatalog data={{ ...data, workflows: [catalog, review] }} />);
+    const [site, pack] = screen.getAllByRole('article').map(article => within(article));
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 2 ready');
+    expect(site.getByText(/The site lists this Pack for preview only/)).toBeVisible();
+    await userEvent.click(site.getByText(/Administrator preview/));
+    expect(site.getByText('pack install PACK --config SITE')).toBeVisible();
+    expect(pack.getByText(/This Pack is for review and cannot run/)).toHaveTextContent('separate execution version');
+    expect(pack.queryByText(/pack install|7 records/)).toBeNull();
+    expect(screen.getAllByRole('link', { name: 'Inspect Pack' })).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: /New Run|Resume Draft/ })).toBeNull();
+    await userEvent.click(site.getByText(/pack-unready · Tier/));
+    await userEvent.click(pack.getByText(/review · Tier/));
+    expect(site.getByText('sample_count, total')).toBeVisible();
+    expect(pack.getByText(/Not listed here/)).toBeVisible();
+    expect(pack.queryByText(/hidden|private|sample_count/)).toBeNull();
   });
 
   it('offers only inspection for an unready Pack and keeps the underlying checks accessible', async () => {
@@ -61,10 +90,15 @@ describe('PackCatalog readiness controls', () => {
     renderWithProviders(<PackCatalog data={{ ...data, workflows: [first, second, view] }} />);
     expect(screen.getByRole('status')).toHaveTextContent('1 of 3 ready');
     expect(screen.getByText(/Required reference data is unavailable/)).toHaveTextContent('Process isolation is unavailable');
+    const blocked = screen.getAllByRole('article')[0];
+    expect(blocked).toHaveTextContent('The workflow runtime is unavailable.');
+    expect(blocked.textContent?.match(/Required reference data is unavailable/g)).toHaveLength(1);
     expect(screen.getByLabelText('Environment readiness')).toHaveTextContent('Environment for pack-unready');
     await userEvent.click(screen.getByRole('switch', { name: 'Ready only' }));
     expect(screen.getByRole('status')).toHaveTextContent('1 of 1 ready');
     expect(screen.getByRole('article')).toHaveTextContent('2 records');
+    expect(screen.getByRole('article')).toHaveTextContent('Start the run separately after preflight');
+    expect(screen.queryByText(/pack install/)).toBeNull();
     expect(screen.getByRole('link', { name: 'Resume Draft' })).toHaveAttribute('href', '/workflows/other/new-run');
     expect(screen.getByLabelText('Environment readiness')).toHaveTextContent('Environment for pack-unready');
   });

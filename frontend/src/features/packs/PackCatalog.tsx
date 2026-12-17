@@ -4,14 +4,15 @@ import { ArrowRight, Search } from 'lucide-react';
 import type { WorkflowListResponse } from '../../api/generated/models';
 import { StatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
-import { packEntry, PackStatus } from './PackStatus';
+import { DeclaredOutputs, packEntry, PackGuidance, PackStatus } from './PackStatus';
 import { EnvironmentStrip } from './EnvironmentStrip';
 
 export function PackCatalog({ data }: { data: WorkflowListResponse }) {
   const [query, setQuery] = useState('');
   const [tier, setTier] = useState('all');
   const [readyOnly, setReadyOnly] = useState(false);
-  const workflows = data.workflows.map(workflow => ({ workflow, entry: packEntry(workflow) })).filter(
+  const catalog = data.workflows.map(workflow => ({ workflow, entry: packEntry(workflow) }));
+  const workflows = catalog.filter(
     ({ workflow, entry }) => (tier === 'all' || workflow.tier === Number(tier)) &&
       (!readyOnly || entry.canRun) &&
       `${workflow.name} ${workflow.workflow_id}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -24,9 +25,7 @@ export function PackCatalog({ data }: { data: WorkflowListResponse }) {
         <h1>Choose a workflow</h1>
         {workflows.length > 0 && (
           <p className="mt-1 text-sm text-ink-muted" role="status">
-            {readyCount} of {workflows.length} ready. {readyCount
-              ? 'Enter and review inputs in a draft before starting a run.'
-              : 'You can still inspect the input requirements.'}
+            {readyCount} of {workflows.length} ready. You can inspect input requirements for every workflow.
           </p>
         )}
       </header>
@@ -51,26 +50,26 @@ export function PackCatalog({ data }: { data: WorkflowListResponse }) {
       <div className="divide-y divide-border-hairline border-y border-border-hairline">
         {workflows.map(({ workflow, entry }) => (
           <article key={workflow.workflow_id} className="flex flex-wrap items-center justify-between gap-3 py-5">
-            <div className="flex min-w-0 flex-[1_1_22rem] flex-col items-start gap-1.5">
+            <div className="flex min-w-0 flex-[1_1_22rem] flex-col items-start gap-1.5 [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-[17px] font-semibold tracking-tight">{workflow.name}</h2>
                 <code className="metric text-ink-muted">v{workflow.version}</code>
                 <PackStatus entry={entry} />
               </div>
-              {workflow.draft && (
+              {workflow.draft && !entry.readOnly && (
                 <p className="text-[13px]">
                   Draft · <strong className="font-mono">{workflow.draft.sample_count}</strong> {workflow.draft.sample_count === 1 ? 'record' : 'records'}
                   <span className="ml-2 text-xs text-ink-muted">Updated {workflow.draft.updated_at}</span>
                 </p>
               )}
-              {entry.readOnly && <p className="text-[13px] text-ink-muted">Inspect inputs and parameters. Runs are disabled here.</p>}
-              {entry.setup && <p className="text-[13px]">{entry.setup}</p>}
-              <details className="text-[13px]">
-                <summary>{workflow.workflow_id} · Tier {workflow.tier} {workflow.tier === 1 ? 'Standard' : 'Qualified'}</summary>
+              <div className="text-[13px]"><PackGuidance entry={entry} /></div>
+              <details className="max-w-full text-[13px]">
+                <summary>{workflow.workflow_id} · Tier {workflow.tier} {workflow.tier === 1 ? 'Standard' : 'Qualified'} · Pack details and outputs</summary>
                 <dl className="mt-3 flex flex-wrap gap-x-7 gap-y-3 text-xs [&_dt]:mb-1 [&_dt]:text-ink-muted">
                   <div><dt>Engine</dt><dd>{workflow.engine}</dd></div>
                   {workflow.upstream && <div><dt>Upstream</dt><dd>{workflow.upstream}</dd></div>}
                   <div><dt>Hooks</dt><dd>{workflow.hooks.join(', ') || 'None'}</dd></div>
+                  <DeclaredOutputs workflow={workflow} />
                   {!entry.readOnly && <>
                     <div><dt>Offline</dt><dd><StatusPill status={workflow.offline_ready ? 'READY' : 'FAILED'} label={workflow.offline_ready ? 'Ready' : 'Missing assets'} /></dd></div>
                     <div><dt>Reference</dt><dd><StatusPill status={workflow.reference_ready ? 'READY' : 'FAILED'} label={workflow.reference_ready ? 'Available' : 'Missing'} /></dd></div>
@@ -93,7 +92,9 @@ export function PackCatalog({ data }: { data: WorkflowListResponse }) {
         {workflows.length === 0 && <p className="empty-state">No workflows match these filters.</p>}
       </div>
       {/* listWorkflows reports the environment of the first (default) workflow. */}
-      <EnvironmentStrip environment={data.environment} workflowId={data.workflows.length > 1 ? data.workflows[0].workflow_id : undefined} />
+      {catalog[0] && !catalog[0].entry.readOnly && (
+        <EnvironmentStrip environment={data.environment} workflowId={catalog.length > 1 ? catalog[0].workflow.workflow_id : undefined} />
+      )}
     </div>
   );
 }
