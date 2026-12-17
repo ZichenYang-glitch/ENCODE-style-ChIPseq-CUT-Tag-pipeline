@@ -196,6 +196,9 @@ func (r siteDraft) installText() string {
 	var b strings.Builder
 	if r.ID != "" {
 		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "unchanged": "已登记"}[r.Action]
+		if !r.OK {
+			action = "未应用"
+		}
 		fmt.Fprintf(&b, "%s  %s@%s\n", action, r.ID, r.Version)
 		if r.Previous != nil {
 			fmt.Fprintf(&b, "原登记  %s  %s  参考 %v\n", r.Previous.Version, r.Previous.Lock, r.Previous.Revisions)

@@ -197,8 +197,12 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	if *local || install {
 		d.PackVersion = r.Version
 	}
-	r.Action = "draft"
-	r.Hint = "草稿尚未写入，未连接 Docker、建号或启动。"
+	if install {
+		r.Candidate = wf.Candidate()
+	} else {
+		r.Action = "draft"
+		r.Hint = "草稿尚未写入，未连接 Docker、建号或启动。"
+	}
 	if wf.ReviewOnly() {
 		r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
 		return r, os.ErrInvalid
@@ -212,7 +216,6 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	change := installation{source: source, doc: doc, config: config, out: out}
 	var env map[string]any
 	if install {
-		r.Candidate = wf.Candidate()
 		template, env = change.template(&r)
 	} else {
 		env = catalogDocument(source.SiteProfile, &r.Filled)
@@ -255,6 +258,9 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	}
 	if install {
 		err = r.install(change, d, args, *write, *local, *preview, decision)
+		if err != nil {
+			r.Action, r.Apply = "", ""
+		}
 	} else {
 		if *local {
 			r.Candidate = wf.Candidate()
@@ -428,7 +434,8 @@ func initApproval(src *safefs.Root, dir, file string) (string, error) {
 func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, images map[string]string, install bool) {
 	s := &r.Filled
 	var pins map[string]runner.TaskImage
-	if install && doc == nil && profile != "" {
+	fullProfile := install && (doc == nil || s.Engine != "" && s.Engine != wf.Driver() || s.Runtime != "docker") && profile != ""
+	if fullProfile {
 		*s = runner.Site{}
 		doc = catalogDocument(profile, s)
 		profile = ""
@@ -440,7 +447,7 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 		return
 	}
 	s.Entry = filepath.Join(d.PackDir, wf.Entrypoint())
-	if source.PackLockSHA256 != r.Lock {
+	if !fullProfile && source.PackLockSHA256 != r.Lock {
 		s.IncludeNextflowConfig, s.NextflowProfile = false, ""
 	}
 	if s.Engine != "" && s.Engine != wf.Driver() {

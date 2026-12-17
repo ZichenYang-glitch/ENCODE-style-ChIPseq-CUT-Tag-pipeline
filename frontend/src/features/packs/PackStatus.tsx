@@ -49,7 +49,9 @@ export function PackGuidance({ entry }: { entry: ReturnType<typeof packEntry> })
         <summary>Administrator preview with <code>pack install</code></summary>
         <div className="mt-1.5 space-y-1.5 border-l border-border-hairline pl-3">
           {entry.reviewOnly === undefined && <p>Review-only Packs require a separate execution version.</p>}
-          <p>For Standard Nextflow on Docker, preview the change using an execution Pack.</p>
+          <p>{entry.reviewOnly === false
+            ? 'On a Docker site, preview enabling this Pack with its current directory.'
+            : 'For Standard Nextflow on Docker, preview the change using an execution Pack.'}</p>
           <code className="block font-medium">helixweave pack install PACK --config SITE</code>
           <p>The preview is read only. Only a site administrator can approve the change in the terminal.</p>
         </div>
@@ -66,7 +68,7 @@ export function DeclaredOutputs({ workflow }: { workflow: WorkflowListItem }) {
   return (
     <div className="min-w-0 [overflow-wrap:anywhere]">
       <dt className="text-ink-muted">Declared outputs</dt>
-      <dd className="mt-0.5">{listed ? roles.join(', ') : 'Not listed here. Check the Pack declaration.'}</dd>
+      <dd className="mt-0.5">{listed ? roles.join(', ') : roles?.length === 0 ? 'No public outputs declared.' : 'Not listed here. Check the Pack declaration.'}</dd>
       {metrics !== undefined && (
         <dd className="mt-1 text-ink-muted">{metrics === 0 ? 'No structured QC metrics declared' : `${metrics} QC metric${metrics === 1 ? '' : 's'} declared`}</dd>
       )}

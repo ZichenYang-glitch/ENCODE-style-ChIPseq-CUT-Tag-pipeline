@@ -60,6 +60,7 @@ describe('PackCatalog readiness controls', () => {
     expect(site.getByText(/The site lists this Pack for preview only/)).toBeVisible();
     await userEvent.click(site.getByText(/Administrator preview/));
     expect(site.getByText('helixweave pack install PACK --config SITE')).toBeVisible();
+    expect(site.getByText(/this Pack with its current directory/)).toBeVisible();
     expect(pack.getByText(/This Pack is for review and cannot run/)).toHaveTextContent('separate execution version');
     expect(pack.queryByText(/pack install|7 records/)).toBeNull();
     expect(screen.getAllByRole('link', { name: 'Inspect Pack' })).toHaveLength(2);
@@ -73,9 +74,10 @@ describe('PackCatalog readiness controls', () => {
   });
 
   it('omits the Nextflow install command for other drivers', () => {
-    const pack = { ...data.workflows[0], review_only: false, readiness_reasons: ['PACK_READ_ONLY'] };
+    const pack = { ...data.workflows[0], review_only: false, declared_roles: [], readiness_reasons: ['PACK_READ_ONLY'] };
     renderWithProviders(<PackCatalog data={{ ...data, workflows: [pack] }} />);
     expect(screen.getByText(/compatible execution version/)).toBeVisible();
+    expect(screen.getByText('No public outputs declared.')).toBeInTheDocument();
     expect(screen.queryByText(/pack install/)).toBeNull();
   });
 

@@ -44,6 +44,9 @@ func packInstall(t *testing.T, ok bool, args ...string) siteDraft {
 	t.Helper()
 	data, err := command(append([]string{"pack", "install"}, args...), false)
 	r := data.(siteDraft)
+	if !ok && (r.Action != "" || r.Apply != "" || strings.Contains(r.installText(), "已登记  ") || strings.Contains(r.Hint, "草稿尚未写入")) {
+		t.Fatalf("error reported as a change: %s", r.installText())
+	}
 	if (err == nil) != ok || r.OK != ok || r.Ready || r.ServiceChecked || !ok && r.Written {
 		t.Fatalf("install %v: %v %+v", args, err, r)
 	}
@@ -124,7 +127,9 @@ func TestPackInstallAddAndPromote(t *testing.T) {
 func TestPackInstallSwitchAndRecovery(t *testing.T) {
 	d, cfg := countSite(t)
 	b, lockB := installCounter(t, "second-count", "1.0.0")
-	writeFixture(t, filepath.Dir(cfg), "other.json", record{"Endpoint": "other-site"})
+	sha := pack.Digest([]byte("separate-pin"))
+	other := runner.TaskImage{Image: "example.invalid/other@sha256:" + sha, SHA256: sha}
+	writeFixture(t, filepath.Dir(cfg), "other.json", record{"Endpoint": "other-site", "TaskImages": map[string]runner.TaskImage{"JOIN": other}})
 	first := saveInstall(t, "add_execution", b.PackDir, "--config", cfg, "--approval", lockB, "--reference", "v2", "--profile", filepath.Join(filepath.Dir(cfg), "other.json"))
 	site := filepath.Join(filepath.Dir(first.ExecutionPacks[0].SiteProfile), "site.json")
 	for _, old := range first.executions() {
@@ -139,6 +144,9 @@ func TestPackInstallSwitchAndRecovery(t *testing.T) {
 		sw := packInstall(t, true, args...)
 		var original runner.Site
 		requireOK(t, loadConfig(old.SiteProfile, &original))
+		if sw.Filled.TaskImages["JOIN"] != original.TaskImages["JOIN"] {
+			t.Fatal("reused a different workflow's pin")
+		}
 		if sw.Filled.Endpoint != original.Endpoint {
 			t.Fatalf("%s inherited %s instead of %s", id.ID, sw.Filled.Endpoint, original.Endpoint)
 		}
