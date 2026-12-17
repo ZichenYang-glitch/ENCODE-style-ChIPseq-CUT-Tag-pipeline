@@ -35,7 +35,7 @@ const data: WorkflowListResponse = {
 
 describe('PackCatalog readiness controls', () => {
   it('keeps a legacy preview neutral when the catalog omits the Pack restriction and outputs', async () => {
-    const pack = { ...data.workflows[0], readiness_reasons: ['PACK_READ_ONLY'] };
+    const pack = { ...data.workflows[0], engine: 'nextflow', readiness_reasons: ['PACK_READ_ONLY'] };
     renderWithProviders(<PackCatalog data={{ ...data, workflows: [pack] }} />);
     expect(screen.getByRole('link', { name: 'Inspect Pack' })).toHaveAttribute('href', '/workflows/pack-unready');
     expect(screen.getByText('Read only')).toBeVisible();
@@ -43,23 +43,23 @@ describe('PackCatalog readiness controls', () => {
     expect(screen.queryByLabelText('Environment readiness')).toBeNull();
     await userEvent.click(screen.getByText(/Administrator preview/));
     expect(screen.getByText(/Review-only Packs require a separate execution version/)).toBeVisible();
-    expect(screen.getByText('pack install PACK --config SITE')).toBeVisible();
+    expect(screen.getByText('helixweave pack install PACK --config SITE')).toBeVisible();
     expect(screen.queryByText(/The site lists this Pack|This Pack is for review/)).toBeNull();
     await userEvent.click(screen.getByText(/pack-unready · Tier/));
     expect(screen.getByText(/Not listed here/)).toBeVisible();
   });
 
   it('distinguishes a catalog restriction from a Pack prohibition without offering either a draft', async () => {
-    const catalog = { ...data.workflows[0], name: 'Count', review_only: false, readiness_reasons: ['PACK_READ_ONLY'],
-      delivery_roles: ['sample_count', 'total'] };
+    const catalog = { ...data.workflows[0], name: 'Count', engine: 'nextflow', review_only: false, qc_metric_count: 0, readiness_reasons: ['PACK_READ_ONLY'],
+      declared_roles: ['sample_count', 'total'] };
     const review = { ...catalog, workflow_id: 'review', review_only: true, ready: true, readiness_reasons: [],
-      draft: { sample_count: 7, updated_at: '2026-12-16' }, delivery_roles: ['hidden', '/private/path'] };
+      draft: { sample_count: 7, updated_at: '2026-12-16' }, declared_roles: ['hidden', '/private/path'] };
     renderWithProviders(<PackCatalog data={{ ...data, workflows: [catalog, review] }} />);
     const [site, pack] = screen.getAllByRole('article').map(article => within(article));
     expect(screen.getByRole('status')).toHaveTextContent('0 of 2 ready');
     expect(site.getByText(/The site lists this Pack for preview only/)).toBeVisible();
     await userEvent.click(site.getByText(/Administrator preview/));
-    expect(site.getByText('pack install PACK --config SITE')).toBeVisible();
+    expect(site.getByText('helixweave pack install PACK --config SITE')).toBeVisible();
     expect(pack.getByText(/This Pack is for review and cannot run/)).toHaveTextContent('separate execution version');
     expect(pack.queryByText(/pack install|7 records/)).toBeNull();
     expect(screen.getAllByRole('link', { name: 'Inspect Pack' })).toHaveLength(2);
@@ -67,8 +67,16 @@ describe('PackCatalog readiness controls', () => {
     await userEvent.click(site.getByText(/pack-unready · Tier/));
     await userEvent.click(pack.getByText(/review · Tier/));
     expect(site.getByText('sample_count, total')).toBeVisible();
+    expect(site.getByText('No structured QC metrics declared')).toBeVisible();
     expect(pack.getByText(/Not listed here/)).toBeVisible();
     expect(pack.queryByText(/hidden|private|sample_count/)).toBeNull();
+  });
+
+  it('omits the Nextflow install command for other drivers', () => {
+    const pack = { ...data.workflows[0], review_only: false, readiness_reasons: ['PACK_READ_ONLY'] };
+    renderWithProviders(<PackCatalog data={{ ...data, workflows: [pack] }} />);
+    expect(screen.getByText(/compatible execution version/)).toBeVisible();
+    expect(screen.queryByText(/pack install/)).toBeNull();
   });
 
   it('offers only inspection for an unready Pack and keeps the underlying checks accessible', async () => {

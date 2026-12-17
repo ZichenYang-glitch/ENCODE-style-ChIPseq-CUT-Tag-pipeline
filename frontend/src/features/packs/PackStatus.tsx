@@ -5,7 +5,8 @@ import { StatusPill } from '../../components/scientific/StatusPill';
 export function packEntry(pack: WorkflowListItem) {
   const details = `/workflows/${encodeURIComponent(pack.workflow_id)}`;
   // PACK_READ_ONLY alone does not tell us whether the Pack forbids execution.
-  const reviewOnly = 'review_only' in pack && typeof pack.review_only === 'boolean' ? pack.review_only : undefined;
+  const reviewOnly = pack.review_only;
+  const installable = pack.engine === 'nextflow' && pack.tier === 1;
   const readOnly = reviewOnly === true || pack.readiness_reasons?.includes('PACK_READ_ONLY') === true;
   const canRun = pack.ready && !readOnly;
   const status = readOnly ? 'Read only' : canRun ? 'Ready' : 'Needs setup';
@@ -14,7 +15,7 @@ export function packEntry(pack: WorkflowListItem) {
   // Search and the sidebar can still have the pre-save catalog summary.
   const navigationHint = `${status} · v${pack.version} · ${canRun ? 'Open draft' : action}`;
   const setup = canRun || readOnly ? null : setupMessage(pack);
-  return { details, href: canRun ? details + '/new-run' : details, readOnly, reviewOnly, canRun, status, action, draftAction, navigationHint, setup };
+  return { details, href: canRun ? details + '/new-run' : details, readOnly, reviewOnly, installable, canRun, status, action, draftAction, navigationHint, setup };
 }
 
 export function readinessReason(code: string) {
@@ -44,28 +45,31 @@ export function PackGuidance({ entry }: { entry: ReturnType<typeof packEntry> })
     <>
       {entry.reviewOnly === false ? 'The site lists this Pack for preview only.' : 'Input preview only.'}
       {' '}You can inspect parameters, but drafts and runs are disabled.
-      <details className="mt-1 text-xs">
+      {entry.installable ? <details className="mt-1 text-xs">
         <summary>Administrator preview with <code>pack install</code></summary>
         <div className="mt-1.5 space-y-1.5 border-l border-border-hairline pl-3">
           {entry.reviewOnly === undefined && <p>Review-only Packs require a separate execution version.</p>}
           <p>For Standard Nextflow on Docker, preview the change using an execution Pack.</p>
-          <code className="block font-medium">pack install PACK --config SITE</code>
+          <code className="block font-medium">helixweave pack install PACK --config SITE</code>
           <p>The preview is read only. Only a site administrator can approve the change in the terminal.</p>
         </div>
-      </details>
+      </details> : <> Ask your administrator about a compatible execution version.</>}
     </>
   );
 }
 
 export function DeclaredOutputs({ workflow }: { workflow: WorkflowListItem }) {
   // Only public role names are suitable here. A hook or tier says nothing about delivery.
-  const roles = 'delivery_roles' in workflow ? workflow.delivery_roles : undefined;
+  const { declared_roles: roles, qc_metric_count: metrics } = workflow;
   const listed = Array.isArray(roles) && roles.length > 0 &&
     roles.every(role => typeof role === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(role));
   return (
     <div className="min-w-0 [overflow-wrap:anywhere]">
       <dt className="text-ink-muted">Declared outputs</dt>
       <dd className="mt-0.5">{listed ? roles.join(', ') : 'Not listed here. Check the Pack declaration.'}</dd>
+      {metrics !== undefined && (
+        <dd className="mt-1 text-ink-muted">{metrics === 0 ? 'No structured QC metrics declared' : `${metrics} QC metric${metrics === 1 ? '' : 's'} declared`}</dd>
+      )}
     </div>
   );
 }

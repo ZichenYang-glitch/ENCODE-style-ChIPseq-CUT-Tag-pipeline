@@ -163,7 +163,7 @@ test('@packs a catalog preview shows declared outputs without fetching a draft o
   await mockControlPlane(page);
   const preview = { ...workflow, workflow_id: 'count-preview', name: 'Count preview', draft: null,
     ready: false, offline_ready: false, reference_ready: false, readiness_reasons: ['PACK_READ_ONLY'],
-    review_only: false, delivery_roles: ['sample_count', 'total'] };
+    engine: 'nextflow', review_only: false, qc_metric_count: 0, declared_roles: ['sample_count', 'total'] };
   await page.route('**/api/v1/workflows/', route => route.fulfill({ json: { workflows: [workflow, preview], environment } }));
   await page.route('**/api/v1/workflows/count-preview', route => route.fulfill({ json: { workflow: preview, environment } }));
   const writesOrDrafts: string[] = [];
@@ -175,13 +175,14 @@ test('@packs a catalog preview shows declared outputs without fetching a draft o
   await page.goto('/workflows');
   const row = page.getByRole('article').filter({ hasText: 'Count preview' });
   await row.getByText(/Administrator preview/).click();
-  await expect(row.getByText('pack install PACK --config SITE')).toBeVisible();
+  await expect(row.getByText('helixweave pack install PACK --config SITE')).toBeVisible();
   await row.getByText(/count-preview · Tier/).click();
   await expect(row.getByText('sample_count, total')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await row.getByRole('link', { name: 'Inspect Pack' }).click();
   await expect(page.getByText('Parameters and sample columns')).toBeVisible();
   await expect(page.getByText('sample_count, total')).toBeVisible();
+  await expect(page.getByText('No structured QC metrics declared')).toBeVisible();
   await page.getByText(/Administrator preview/).click();
   await expect(page.getByText(/Only a site administrator can approve/)).toBeVisible();
   await expect(page.getByRole('link', { name: /New Run|Resume Draft/ })).toHaveCount(0);

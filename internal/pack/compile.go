@@ -107,6 +107,7 @@ type declaration struct {
 	}
 }
 type AST struct {
+	publicRoles                          []string
 	git                                  GitSource
 	decl                                 declaration
 	scripts                              map[string][]byte
@@ -172,11 +173,7 @@ func (a *AST) Rule(role string) (ArtifactRule, bool) {
 // DeclaredResults describes potential outputs, never publication or QC status.
 // Do not project file locations, selectors or task names to the catalog.
 func (a *AST) DeclaredResults() ([]string, int) {
-	roles := make([]string, 0, len(a.decl.Outputs.Artifacts))
-	for _, rule := range a.decl.Outputs.Artifacts {
-		roles = append(roles, rule.Role)
-	}
-	return roles, len(a.dictionary.Metrics)
+	return slices.Clone(a.publicRoles), len(a.dictionary.Metrics)
 }
 
 // ProcessInventory binds each admitted name to its role in the workflow.
@@ -581,12 +578,14 @@ func (a *AST) compileDictionary(r *resources) error {
 		}
 	}
 	rolesOut, formatsOut := object{}, object{}
+	a.publicRoles = []string{}
 	raw := asObject(v)
 	for _, r := range d.Outputs.Artifacts {
 		f := a.dictionary.Formats[r.Profile]
 		if f.Visibility != "public" {
 			continue
 		}
+		a.publicRoles = append(a.publicRoles, r.Role)
 		role := object{"scope": r.Scope, "cardinality": r.Cardinality, "format_profile": r.Profile, "artifact_role": nil}
 		if r.Class != "" {
 			role["artifact_role"] = r.Class
