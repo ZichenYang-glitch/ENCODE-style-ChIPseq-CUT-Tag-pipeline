@@ -39,7 +39,7 @@ func TestScaffoldAuthorDraft(t *testing.T) {
 	t.Setenv("SCAFFOLD_MARKER", marker)
 	requireOK(t, os.WriteFile(filepath.Join(src, "main.nf"), []byte(entry), 0700))
 	args := []string{src, "--out", out}
-	result, err := scaffoldCommand(args)
+	result, err := command(append([]string{"pack", "scaffold"}, args...), true)
 	requireOK(t, err)
 	report := result.(record)
 	digest := pack.Digest([]byte(schema))

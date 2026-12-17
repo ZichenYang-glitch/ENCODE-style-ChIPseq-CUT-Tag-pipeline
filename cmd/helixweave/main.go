@@ -118,6 +118,8 @@ func command(args []string, machine bool) (any, error) {
 		return map[string]string{"version": version, "revision": revision, "go": runtime.Version()}, nil
 	case len(args) > 0 && args[0] == "serve":
 		return nil, serve(args[1:])
+	case len(args) > 1 && args[0] == "pack" && args[1] == "scaffold":
+		return scaffoldCommand(args[2:])
 	case len(args) > 1 && args[0] == "pack" && args[1] == "install":
 		return preparePack(args[2:], machine, true)
 	case len(args) > 1 && args[0] == "pack" && slices.Contains([]string{"import", "disable", "add-execution", "switch-execution"}, args[1]):
