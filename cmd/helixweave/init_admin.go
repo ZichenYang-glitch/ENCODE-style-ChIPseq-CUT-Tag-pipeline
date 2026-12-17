@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The lab assigns one dedicated account in the host's protected /etc.
+// The lab designates one account in the host's protected /etc (existing non-root allowed).
 // Never take the path or the caller's UID from the invocation.
 func localAdmin() bool {
 	f, err := os.OpenFile("/etc/helixweave-admin.uid", os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)

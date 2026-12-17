@@ -22,7 +22,7 @@ import (
 const initPackUsage = `helixweave init DIR --pack PACK
 仅核对候选，不读取站点配置，非零退出。
 helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--include-nextflow-config] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--offline | --online] [--input-dir DIR] [--reference-dir DIR]
-指定 --config 后默认预览本机确认，不写入。指定的 Linux 管理账号核对可信发布记录和配置后，执行含 --local-admin 的完整 next 命令，在终端确认。已有包外核准原锁时才改用 --approval。`
+指定 --config 后默认预览本机确认，不写入。指定的 Linux 管理账号（可沿用维护人已有非 root 账号）核对可信发布记录和配置后，执行含 --local-admin 的完整 next 命令，在终端确认。已有包外核准原锁时才改用 --approval。`
 
 type siteDraft struct {
 	Platform string         `json:"platform,omitempty"`
@@ -374,7 +374,7 @@ func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, prev
 		}
 		r.Hint += " 管理员请核对环境、参考和镜像绑定，确认后执行完整的 next 命令。"
 		if local {
-			r.Hint += " 尚未核准。指定的 Linux 管理账号须对照独立可信发布记录核对 candidate，并在终端输入 approve 包ID@版本。"
+			r.Hint += " 尚未核准。指定的 Linux 管理账号（可沿用维护人已有非 root 账号）须对照独立可信发布记录核对 candidate，并在终端输入 approve 包ID@版本。"
 		}
 		r.Next = initCommand(append(cmd, "--write", "--preview-sha256", digest))
 	} else if preview == "" {
@@ -384,7 +384,7 @@ func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, prev
 		r.Next = "管理员请去掉 --write 和 --preview-sha256 参数重新预览，核对后执行新的 next 命令。"
 		return r.fail("PREVIEW_CHANGED", "目标或有效配置与预览不一致，未写入草稿。")
 	} else if local && !session.admin() {
-		r.need("approval", "请由实验室在 /etc/helixweave-admin.uid 指定的专用 Linux 管理账号确认。")
+		r.need("approval", "请由实验室在 /etc/helixweave-admin.uid 指定的 Linux 管理账号确认（可沿用维护人已有非 root 账号）。")
 		return os.ErrPermission
 	}
 	if write {
