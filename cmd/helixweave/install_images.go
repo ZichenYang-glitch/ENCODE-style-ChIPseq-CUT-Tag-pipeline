@@ -40,10 +40,15 @@ func (s installSession) run(args []string, machine, install bool) (siteDraft, er
 	return r, err
 }
 
+type sitePin struct {
+	pin     runner.TaskImage
+	sources []string
+}
+
 // Same-lock pins are authoritative even after an explicit mirror override.
 // For other active locks only the exact upstream coordinate is reusable.
-func (r *siteDraft) sitePins(source deployment, keys map[string]bool, coords map[string]string) (map[string]runner.TaskImage, error) {
-	pins := map[string]runner.TaskImage{}
+func (r *siteDraft) sitePins(source deployment, keys map[string]bool, coords map[string]string) (map[string]sitePin, error) {
+	pins := map[string]sitePin{}
 	for _, entry := range source.executions() {
 		if entry.RecoveryOnly || !runner.SHA.MatchString(entry.PackLockSHA256) {
 			continue
@@ -56,7 +61,7 @@ func (r *siteDraft) sitePins(source deployment, keys map[string]bool, coords map
 			if _, err := site.TaskBindings(keys); err != nil {
 				return nil, err
 			}
-			same := map[string]runner.TaskImage{}
+			same := map[string]sitePin{}
 			for key, coord := range coords {
 				pin := site.TaskImages[key]
 				if explicit, ok := r.Filled.TaskImages[key]; ok && pin != explicit {
@@ -65,10 +70,10 @@ func (r *siteDraft) sitePins(source deployment, keys map[string]bool, coords map
 				if fixed := runner.DockerPin(coord); fixed.DockerPinned() && fixed != pin {
 					return nil, os.ErrInvalid
 				}
-				if prev, ok := same[coord]; ok && prev != pin {
+				if prev, ok := same[coord]; ok && prev.pin != pin {
 					return nil, os.ErrInvalid
 				}
-				same[coord] = pin
+				same[coord] = sitePin{pin: pin, sources: []string{r.Lock}}
 			}
 			return same, nil
 		}
@@ -78,16 +83,18 @@ func (r *siteDraft) sitePins(source deployment, keys map[string]bool, coords map
 		}
 		old := pack.RegisteredCoordinates(src, entry.PackLockSHA256)
 		_ = src.Close()
-		for key, coord := range old {
+		for _, key := range slices.Sorted(maps.Keys(old)) {
+			coord := old[key]
 			pin := site.TaskImages[key]
 			if !pin.RepositoryMatch(coord) {
 				continue
 			}
-			if prev, ok := pins[coord]; ok && prev != pin {
+			prev, ok := pins[coord]
+			if ok && prev.pin != pin {
 				// Conflicting active approvals require an explicit choice.
 				pin = runner.TaskImage{}
 			}
-			pins[coord] = pin
+			pins[coord] = sitePin{pin: pin, sources: append(prev.sources, entry.PackLockSHA256+":"+key)}
 		}
 	}
 	return pins, nil
@@ -117,16 +124,24 @@ func (r *siteDraft) planImages(s *installSession, source deployment, coords map[
 		}
 	}
 	r.Filled.TaskImages = map[string]runner.TaskImage{}
+	// Bind only the selected sources. A local tag can yield the same pin
+	// after a non-default registration stops supplying it.
+	r.imageSources = map[string][]string{}
 	ids := map[runner.TaskImage]string{}
 	for _, coord := range slices.Sorted(maps.Keys(groups)) {
-		pin, known := registered[coord]
+		prior, known := registered[coord]
+		pin := prior.pin
 		if fixed := runner.DockerPin(coord); fixed.DockerPinned() {
 			pin = fixed
 		} else if override, ok := overrides[coord]; ok {
 			pin = override
-		} else if known && pin.Image == "" {
-			r.need(coord, "站点有多个固定版本，请用 --image 显式选择。")
-			return
+			r.imageSources[coord] = []string{"override"}
+		} else if known {
+			if pin.Image == "" {
+				r.need(coord, "站点有多个固定版本，请用 --image 显式选择。")
+				return
+			}
+			r.imageSources[coord] = prior.sources
 		}
 		var tagID string
 		if pin.Image == "" {
@@ -204,13 +219,15 @@ func (r *siteDraft) applyImages(s *installSession, local bool, preview string) e
 			r.Next = "若允许联网，请执行预览中带 --online 的完整命令。离线请先导入缺少的镜像。"
 			return os.ErrPermission
 		}
-		images := r.Images
-		r.Images = nil
+		// Keep the complete local inventory for diagnostics until every
+		// resolution and the resulting task bindings have been checked.
+		resolved := siteDraft{Filled: r.Filled}
+		resolved.Filled.TaskImages = make(map[string]runner.TaskImage, len(s.processes))
 		if s.approved == "" {
 			s.resolved = map[string]runner.TaskImage{}
 		}
 		fmt.Fprintf(&detail, "目标平台 %s\n", r.Platform)
-		for _, img := range images {
+		for _, img := range r.Images {
 			pin := runner.DockerPin(img.Image)
 			if !pin.DockerPinned() {
 				prompt = true
@@ -227,13 +244,14 @@ func (r *siteDraft) applyImages(s *installSession, local bool, preview string) e
 				fmt.Fprintf(&detail, "补回固定镜像 %s\n", pin.Image)
 			}
 			for _, key := range img.Keys {
-				r.Filled.TaskImages[key] = pin
+				resolved.Filled.TaskImages[key] = pin
 			}
-			r.addImage(pin.Image, img.Status, img.Keys, img.Coordinates...)
+			resolved.addImage(pin.Image, img.Status, img.Keys, img.Coordinates...)
 		}
-		if _, err := r.Filled.TaskBindings(s.processes); err != nil {
+		if _, err := resolved.Filled.TaskBindings(s.processes); err != nil {
 			return r.imageError("TaskImages")
 		}
+		r.Images, r.Filled.TaskImages = resolved.Images, resolved.Filled.TaskImages
 	}
 	final := r.imageDigest(preview)
 	if prompt && s.approved == "" {
@@ -270,6 +288,6 @@ func (r siteDraft) imageDigest(base string) string {
 	if r.Platform == "" {
 		return base
 	}
-	data, _ := json.Marshal([]any{base, r.Platform, r.Images})
+	data, _ := json.Marshal([]any{base, r.Platform, r.Images, r.imageSources})
 	return pack.Digest(data)
 }

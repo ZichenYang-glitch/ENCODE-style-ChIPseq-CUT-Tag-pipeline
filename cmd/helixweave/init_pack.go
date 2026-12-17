@@ -38,6 +38,7 @@ type siteDraft struct {
 	ReferenceDir   string          `json:"reference_dir,omitempty"`
 	Site           string          `json:"site,omitempty"`
 	Next           string          `json:"next"`
+	imageSources   map[string][]string
 }
 
 func (r *siteDraft) need(field, next string) {

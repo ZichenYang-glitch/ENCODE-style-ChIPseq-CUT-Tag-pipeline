@@ -30,6 +30,37 @@ func TestDockerManifestLayouts(t *testing.T) {
 	}
 }
 
+func TestDockerTaggedChildManifest(t *testing.T) {
+	const tag = "registry.example:4321/a/b:1.2"
+	digest := "sha256:" + strings.Repeat("a", 64)
+	other := "sha256:" + strings.Repeat("b", 64)
+	child := func(ref, digest string) string {
+		return fmt.Sprintf(`{"Ref":%q,"Descriptor":{"digest":%q,"platform":{"os":"linux","architecture":%q}}}`, ref, digest, runtime.GOARCH)
+	}
+	valid := child(tag+"@"+digest, digest)
+	for name, children := range map[string]string{
+		"exact":      valid,
+		"repository": child("registry.example:4321/a/c:1.2@"+digest, digest),
+		"tag":        child(tag+"0@"+digest, digest),
+		"digest":     child(tag+"@"+other, digest),
+		"ambiguous":  valid + "," + child(tag+"@"+other, other),
+	} {
+		t.Run(name, func(t *testing.T) {
+			docker := DockerImages{Command: func(context.Context, ...string) (string, error) {
+				return "[" + children + "]", nil
+			}}
+			got, err := docker.Resolve(tag)
+			if name == "exact" {
+				if err != nil || got != DockerPin("registry.example:4321/a/b@"+digest) {
+					t.Fatal(got, err)
+				}
+			} else if err == nil || got.Image != "" {
+				t.Fatal("accepted inconsistent child manifest", got, err)
+			}
+		})
+	}
+}
+
 func TestDockerCacheIdentityAndPullVerification(t *testing.T) {
 	const tag = "registry.example/thing:tag"
 	pin := "registry.example/thing@sha256:" + strings.Repeat("a", 64)

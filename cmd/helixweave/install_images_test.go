@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -152,7 +154,9 @@ func TestDockerFirstInstall(t *testing.T) {
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	f.manifests[sharedTag] = "[" + manifest(sharedTag, fixturePin(sharedTag), "other") + "," + manifest(fixturePin(sharedTag), fixturePin(sharedTag), runtime.GOARCH) + "]"
+	pin := fixturePin(sharedTag)
+	_, digest, _ := strings.Cut(pin, "@")
+	f.manifests[sharedTag] = "[" + manifest(sharedTag, pin, "other") + "," + manifest(sharedTag+"@"+digest, pin, runtime.GOARCH) + "]"
 	saved := f.run(false, false, true, confirm...)
 	if !saved.Written || !slices.Equal(f.queries, []string{sharedTag}) || !slices.Equal(f.pulls, []string{fixturePin(sharedTag)}) || len(f.prompts) != 1 || !strings.Contains(f.prompts[0], fixturePin(sharedTag)) || !strings.Contains(f.prompts[0], runner.DockerPlatform) {
 		t.Fatal(saved, f)
@@ -231,6 +235,70 @@ func TestDockerInstallAndSwitch(t *testing.T) {
 		requireOK(t, root.Close())
 		if p.RecoveryOnly && site.TaskImages["JOIN"].Image != fixturePin(joinTag) {
 			t.Fatal("recovery pin drift")
+		}
+	}
+}
+
+func TestDockerReuseSourceChange(t *testing.T) {
+	_, cfg := countSite(t)
+	dir, lock := mappedCounter(t, "mapped", "1.0.0", sharedTag, joinTag)
+	args := []string{dir, "--config", cfg, "--reference", "v1", "--approval", lock}
+	f := newDockerFixture(t, sharedTag, joinTag)
+	first := f.run(true, true, true, args...)
+	saved := f.run(true, false, true, initConfirmation(t, args, first)...)
+	profile := filepath.Join(filepath.Dir(saved.Site), "profile.json")
+	var active runner.Site
+	requireOK(t, loadConfig(profile, &active))
+
+	// The non-default registration supplies the shared pin. A second missing
+	// image must not be pulled if the first pin loses that source at the prompt.
+	const next = "registry.example/lab/join:2"
+	incoming, _ := mappedCounter(t, "incoming", "1.0.0", sharedTag, next)
+	add := []string{incoming, "--config", saved.Site, "--reference", "v1", "--local-admin"}
+	f.lookups = nil
+	preview := f.run(true, true, true, add...)
+	if slices.Contains(f.lookups, sharedTag) || preview.Filled.TaskImages["PREP"].Image != fixturePin(sharedTag) {
+		t.Fatal(f.lookups, preview.Images)
+	}
+	f.decision = "approve incoming@1.0.0"
+	f.duringPrompt = func() {
+		mirror := runner.DockerPin(fixturePin("mirror.invalid/lab/count:1"))
+		active.TaskImages["PREP"], active.TaskImages["STAGE:COUNT"] = mirror, mirror
+		writeFixture(t, filepath.Dir(profile), "profile.json", active)
+		f.lookups = nil
+	}
+	got := f.run(true, false, false, onlineConfirmation(t, add, preview)...)
+	if got.Code != "PREVIEW_CHANGED" || !slices.Contains(f.lookups, sharedTag) ||
+		!maps.Equal(got.Filled.TaskImages, preview.Filled.TaskImages) || len(f.pulls) != 0 {
+		t.Fatal(got.Code, got.Images, f.lookups, f.pulls)
+	}
+	if _, err := os.Stat(filepath.Dir(preview.Site)); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestDockerManifestFailureKeepsPreview(t *testing.T) {
+	_, cfg := countSite(t)
+	dir, lock := mappedCounter(t, "mapped", "1.0.0", sharedTag, joinTag)
+	args := []string{dir, "--config", cfg, "--reference", "v1", "--approval", lock}
+	for _, tc := range []struct {
+		fail, summary string
+		cached        []string
+	}{
+		{sharedTag, "共 2 个，复用 1 个，待补 1 个", []string{joinTag}},
+		{joinTag, "共 2 个，复用 0 个，待补 2 个", nil},
+	} {
+		f := newDockerFixture(t, tc.cached...)
+		f.manifests[tc.fail] = "[]"
+		preview := f.run(true, true, true, args...)
+		got := f.run(true, false, false, onlineConfirmation(t, args, preview)...)
+		if got.Code != "IMAGE_UNAVAILABLE" || len(f.prompts)+len(f.pulls) != 0 ||
+			!reflect.DeepEqual(got.Images, preview.Images) || !maps.Equal(got.Filled.TaskImages, preview.Filled.TaskImages) ||
+			!strings.Contains(got.installText(), tc.summary) {
+			t.Fatal(tc.fail, got.installText(), got.Images)
+		}
+		if _, err := os.Stat(filepath.Dir(preview.Site)); !os.IsNotExist(err) {
+			t.Fatal(err)
 		}
 	}
 }

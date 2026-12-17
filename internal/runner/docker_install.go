@@ -137,7 +137,12 @@ func (d DockerImages) Resolve(tag string) (TaskImage, error) {
 			continue
 		}
 		candidate := DockerPin(repo + "@" + d.Digest)
-		if !candidate.RepositoryMatch(tag) || m.Ref != tag && m.Ref != candidate.Image || pin.Image != "" && pin != candidate {
+		// Docker may retain the queried tag on a multi-platform child.
+		// Match the entire reference, but always return the untagged pin.
+		if m.Ref != tag && m.Ref != candidate.Image && m.Ref != tag+"@"+d.Digest {
+			return TaskImage{}, invalid
+		}
+		if !candidate.RepositoryMatch(tag) || pin.Image != "" && pin != candidate {
 			return TaskImage{}, invalid
 		}
 		pin = candidate
