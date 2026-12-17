@@ -88,10 +88,27 @@ Standard Nextflow 文件交付模板。例如在合成计数源码目录旁执�
 没有识别到声明时，`schema_source` 为 `manual`，可直接编辑空模板 `upstream/params.json`。
 普通参数值文件不能代替声明。候选文件 JSON 无效、键重复、超过 2 MiB 或使用符号链接时会报错。
 
+**核对样本表提示。** 例如，参数声明中的可见字段 `input` 指向本地文件。
+
+```json
+{"type":"string","format":"file-path","schema":"assets/table.json"}
+```
+
+若表定义里有普通字符串列 `label` 和标为 `file-path` 的列 `document`，命令的 JSON 输出会包含以下提示。
+
+```json
+{"samplesheet_hint":{"source":"assets/table.json","columns":["document","label"],"path_columns":["document"]}}
+```
+
+`source` 相对源码根目录。`columns` 按名称排序，填写 `expose_columns` 时请按实际表头排序。
+`path_columns` 只列出支持的 `file-path` 或 `path` 声明。名为 `file_path` 的普通字符串仍是普通列。
+隐藏或有歧义的列不列出。没有可靠提示时，命令省略 `samplesheet_hint`，按原表手填即可。
+提示不会写入映射，也不会代替后面的编译检查。
+
 **再按 `missing` 补齐草稿。**
 
 1. 在 `workflow.yaml` 填包身份、上游版本、许可证、固定修订、实际入口和运行环境。
-   自行准备受信任的入口及依赖。生成器只复制参数声明，不跟随引用。
+   自行准备受信任的入口及依赖。生成器可离线读取本地引用作提示，只复制参数声明。
    请核对原生 JSON Schema 的方言（Draft 7 或 2020-12），把所需的本地引用文件放到对应相对位置。
 2. 用原生行约束补齐或替换 `upstream/sample.json`，填写表格格式、列顺序和路径列。
    例如合成计数用[样本行声明](../../packs/sample-count/upstream/sample.json)、

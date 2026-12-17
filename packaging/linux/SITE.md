@@ -108,6 +108,8 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 **仅有上游目录。** 运行 `./helixweave pack scaffold ../source --out ../author-draft`，在源码目录之外新建草稿。按顺序识别 `nextflow_schema.json`、`params.schema.json`、`params.json` 等参数声明，原样保留字段与默认值。未识别时手动填写模板。作者须确认入口、输入、可编辑参数、必要参考、主结果和归属。可以先交付主结果，保留词典与空指标集合。已有必需 QC 仍须兑现。补齐后先按提示编译预览，再验证并准备执行包。草稿不能直接启动。
 
+**样本表提示。** 在上面的 `pack scaffold` 命令末尾加 `--json`。当可见的 `input.schema` 明确指向本地表定义时，查看 `samplesheet_hint.source`（相对源码根目录）、`columns`（按名称排序）和 `path_columns`（明确标为文件路径的列）。提示不写入草稿。请准备好源表定义和引用，按实际表头核对列序和映射。遇到隐藏或有歧义的列，或没有返回 `samplesheet_hint`，依照上游说明手动填写。
+
 **其他驱动或已有手工执行条目。** 以下保留原来的高级用法。
 
 准备好 `../second.json`。文件内容是一个 `ExecutionPacks` 条目，填该流程自己的 `PackDir`、`PackLockSHA256` 和 `SiteProfile`，路径用绝对路径。按需提供 `Hooks`、`PlanFiles`、`EngineParams`、`Outputs`。若需要参考，用 `ReferenceRevisions` 明列本站已登记且获准的修订。省略时不挂载。不要传入另一份站点配置。
