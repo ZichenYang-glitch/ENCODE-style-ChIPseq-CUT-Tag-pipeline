@@ -58,6 +58,79 @@ class GateTests(unittest.TestCase):
             check=True,
         )
 
+    def put_fake_helixweave(self):
+        self.put(
+            "cmd/helixweave/main.go",
+            """package main
+
+import (
+\t"encoding/json"
+\t"fmt"
+\t"os"
+\t"path/filepath"
+)
+
+func main() {
+\targs := os.Args[1:]
+\tif len(args) < 3 || args[0] != "pack" {
+\t\tfmt.Fprintln(os.Stderr, "unexpected command")
+\t\tos.Exit(2)
+\t}
+\tdir := args[2]
+\tif args[1] == "compile" {
+\t\tif _, err := os.Stat(filepath.Join(dir, "compile-fail")); err == nil {
+\t\t\tfmt.Println(`{"ok":false,"error":"compile failed"}`)
+\t\t\tos.Exit(1)
+\t\t}
+\t\treturn
+\t}
+\tif args[1] != "conformance" {
+\t\tos.Exit(2)
+\t}
+\traw, err := os.ReadFile(filepath.Join(dir, "report.json"))
+\tif err != nil {
+\t\tfmt.Fprintln(os.Stderr, err)
+\t\tos.Exit(2)
+\t}
+\tos.Stdout.Write(raw)
+\tvar report struct {
+\t\tOK bool `json:"ok"`
+\t}
+\tif json.Unmarshal(raw, &report) != nil {
+\t\tos.Exit(2)
+\t}
+\tif !report.OK {
+\t\tos.Exit(1)
+\t}
+}
+""",
+        )
+
+    def put_fault_suite(self, skip=False):
+        self.put(
+            "ci/fault-matrix.yaml",
+            json.dumps(
+                {
+                    "package": "example.org/app/internal/run",
+                    "tests": ["TestC1", "TestFaultMatrix/C2"],
+                }
+            ),
+        )
+        body = 't.Skip("fault")' if skip else ""
+        self.put(
+            "internal/run/fault_test.go",
+            "//go:build faultinject\n\npackage run\nimport \"testing\"\n"
+            f"func TestC1(t *testing.T) {{{body}}}\n"
+            'func TestFaultMatrix(t *testing.T) {\n\tt.Run("C2", func(t *testing.T) {})\n}\n',
+        )
+
+    def put_pack(self, name, report=None, text=None):
+        self.put(f"packs/{name}/workflow.yaml", "pack\n")
+        self.put(
+            f"packs/{name}/report.json",
+            text if text is not None else json.dumps(report),
+        )
+
     def test_valid_packages_and_base_delta(self):
         self.put("internal/pack/pack.go", "package pack\n")
         self.put(
@@ -314,6 +387,101 @@ class GateTests(unittest.TestCase):
             pack_and_fault("HEAD")
         with self.assertRaisesRegex(SystemExit, "suite is missing"):
             pack_and_fault()
+
+    def test_pack_and_fault_success(self):
+        self.put_fake_helixweave()
+        self.put_fault_suite()
+        self.put_pack(
+            "demo",
+            {
+                "pack_id": "demo",
+                "ok": True,
+                "cases": [
+                    {"case_id": "locked-compile", "status": "pass", "issues": []},
+                    {"case_id": "publication", "status": "pass", "issues": []},
+                ],
+            },
+        )
+        self.commit_base()
+        with redirect_stdout(StringIO()) as log:
+            pack_and_fault()
+        self.assertIn("Pack packs/demo: passed", log.getvalue())
+        self.assertIn("Passed 2 required fault tests with zero skips", log.getvalue())
+
+    def test_pack_and_fault_reports_every_pack_and_runs_faults(self):
+        self.put_fake_helixweave()
+        self.put_fault_suite()
+        self.put_pack(
+            "a-failed",
+            {
+                "pack_id": "a-failed",
+                "ok": False,
+                "cases": [
+                    {"case_id": "locked-compile", "status": "pass", "issues": []},
+                    {"case_id": "chip-idr", "status": "fail", "issues": ["fixture mismatch"]},
+                ],
+            },
+        )
+        self.put_pack(
+            "b-unverified",
+            {
+                "pack_id": "b-unverified",
+                "ok": False,
+                "cases": [
+                    {
+                        "case_id": "publication",
+                        "status": "unverified",
+                        "issues": ["no passing engine result fixture"],
+                    },
+                ],
+            },
+        )
+        self.put_pack("c-compile")
+        self.put("packs/c-compile/compile-fail", "boom\n")
+        self.put_pack("d-report", text="not json\n")
+        self.put_pack(
+            "e-passed",
+            {
+                "pack_id": "e-passed",
+                "ok": True,
+                "cases": [{"case_id": "locked-compile", "status": "pass", "issues": []}],
+            },
+        )
+        self.commit_base()
+        with redirect_stdout(StringIO()) as log, self.assertRaises(SystemExit) as error:
+            pack_and_fault()
+        output = log.getvalue()
+        for expected in [
+            "Pack packs/a-failed: did not pass conformance",
+            "chip-idr: fail: fixture mismatch",
+            "Pack packs/b-unverified: did not pass conformance",
+            "publication: unverified: no passing engine result fixture",
+            'pack compile failed (exit 1): {"ok":false,"error":"compile failed"}',
+            "invalid conformance report (exit 2): not json",
+            "Pack packs/e-passed: passed",
+            "Passed 2 required fault tests with zero skips",
+        ]:
+            self.assertIn(expected, output)
+        for name in ("packs/a-failed", "packs/b-unverified", "packs/c-compile", "packs/d-report"):
+            self.assertIn(name, str(error.exception))
+        self.assertNotIn("packs/e-passed", str(error.exception))
+
+    def test_pack_and_fault_reports_fault_failure(self):
+        self.put_fake_helixweave()
+        self.put_fault_suite(skip=True)
+        self.put_pack(
+            "demo",
+            {
+                "pack_id": "demo",
+                "ok": True,
+                "cases": [{"case_id": "locked-compile", "status": "pass", "issues": []}],
+            },
+        )
+        self.commit_base()
+        with redirect_stdout(StringIO()) as log:
+            with self.assertRaisesRegex(SystemExit, "Fault suite skip: TestC1"):
+                pack_and_fault()
+        self.assertIn("Pack packs/demo: passed", log.getvalue())
 
     def test_sqlc_configs_and_binding_drift(self):
         configs = [

@@ -65,12 +65,68 @@ def fault_results(lines):
     print(f"Passed {len(matrix['tests'])} required fault tests with zero skips")
 
 
+def pack_conformance(binary, decl):
+    def diagnostic(result):
+        return "\n".join(
+            stream.strip()
+            for stream in (result.stdout, result.stderr)
+            if stream.strip()
+        )
+
+    compiled = subprocess.run(
+        [binary, "pack", "compile", decl.parent], capture_output=True, text=True
+    )
+    if compiled.returncode:
+        return False, [
+            f"pack compile failed (exit {compiled.returncode}): "
+            f"{diagnostic(compiled)}"
+        ]
+    result = subprocess.run(
+        [binary, "pack", "conformance", decl.parent, "--json"],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        report = None
+    if not (
+        isinstance(report, dict)
+        and isinstance(report.get("ok"), bool)
+        and isinstance(report.get("cases"), list)
+    ):
+        return False, [
+            f"invalid conformance report (exit {result.returncode}): "
+            f"{diagnostic(result)}"
+        ]
+    cases = report["cases"]
+    problems = []
+    for case in cases:
+        if isinstance(case, dict) and case.get("status") == "pass":
+            continue
+        if isinstance(case, dict):
+            reasons = "; ".join(str(issue) for issue in case.get("issues", []))
+            problem = f"{case.get('case_id')}: {case.get('status')}"
+            problems.append(f"{problem}: {reasons}" if reasons else problem)
+        else:
+            problems.append(f"invalid case: {case!r}")
+    passed = len(cases) - len(problems)
+    if problems or not cases or report["ok"] is not True or result.returncode != 0:
+        if not problems:
+            problems.append(
+                f"ok={report['ok']}, exit={result.returncode}, cases={len(cases)}"
+            )
+        return False, [f"{passed}/{len(cases)} cases passed"] + problems
+    return True, [f"{passed}/{len(cases)} cases passed"]
+
+
 def pack_and_fault(base=None):
     packs = tracked("packs/**/workflow.yaml")
     pack_files = tracked("packs/**")
     for p in pack_files:
         if not any(d.parent in (p, *p.parents) for d in packs) and p.suffix != ".md":
             raise SystemExit(f"Pack file without a workflow.yaml: {p}")
+    failures = []
     with TemporaryDirectory() as temp:
         if packs:
             binary = Path(temp, "helixweave")
@@ -79,17 +135,15 @@ def pack_and_fault(base=None):
                 check=True,
             )
             for decl in packs:
-                subprocess.run([binary, "pack", "compile", decl.parent], check=True)
-                result = subprocess.check_output(
-                    [binary, "pack", "conformance", decl.parent, "--json"]
+                ok, details = pack_conformance(binary, decl)
+                print(
+                    f"Pack {decl.parent}: "
+                    + ("passed" if ok else "did not pass conformance")
                 )
-                report = json.loads(result)
-                if (
-                    report["ok"] is not True
-                    or not report["cases"]
-                    or any(case["status"] != "pass" for case in report["cases"])
-                ):
-                    raise SystemExit(f"Pack did not pass conformance: {decl}")
+                for detail in details:
+                    print(f"  {detail}")
+                if not ok:
+                    failures.append(f"{decl.parent}: " + "; ".join(details))
             clean_generation()
         else:
             print("Unverified: no Go Pack declarations in this revision")
@@ -120,6 +174,8 @@ def pack_and_fault(base=None):
                 fault_results(stream)
         else:
             raise SystemExit("Required faultinject suite is missing")
+    if failures:
+        raise SystemExit("Packs did not pass conformance:\n" + "\n".join(failures))
 
 
 def browser_ready():
