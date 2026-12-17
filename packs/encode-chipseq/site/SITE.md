@@ -16,7 +16,8 @@ python3 packs/encode-chipseq/site/prepare.py --helixweave ./helixweave \
 ```
 
 - 准备工具要求 `workflow/Snakefile` 和 `scripts/make_manifest.py` 两个本地入口。它会生成独立的执行副本和 `pack.lock.json`，比对表单及公开结果契约，再打印待审的部署片段。未提供可复用 Snakemake 环境时，保留 `"SiteProfile": "<approved-snakemake-profile>"` 占位预览并显式输出 `"Missing": ["SiteProfile"]`。它不会安装软件、启动任务、修改站点或覆盖目标目录。
-- 参考沿用 `encode-preview-v1` 的 `index` 前缀槽和同一套六个成员。修订 ID 必须与样本的 `reference_id`、原生 `genome_resources` 中的键一致。只提取该键下的配置，包括 `effective_genome_size`。资源相对路径以检出根为基准。`analysis` 和 `copies` 仍要求对应黑名单，缺失时不自动切换分支。
+- 参考沿用 `encode-preview-v1` 的 `index` 前缀槽和同一套六个成员。修订 ID 必须与样本的 `reference_id`、原生 `genome_resources` 中的键一致。资源相对路径以检出根为基准。`analysis` 和 `copies` 仍要求对应黑名单，缺失时不自动切换分支。
+- 工具只提取所选修订。按原生 0.4.1 配置，`effective_genome_size` 必填，取正整数、`hs` 或 `mm`。可选字段包括四个路径字符串 `blacklist`、`chrom_sizes`、`gtf`、`reference_fasta` 和不含空名或重复名的 `organelle_chroms` 字符串列表。若 YAML 有重复键、所选修订夹带其他字段（例如旧样本或运行记录）或字段类型不符，制备会停止。
 - 对照独立审批记录复核输出的锁摘要和副本中的 `workflow/native.json`。锁通过入口绑定这份文件，运行时核对交付规则与两个原生入口的 SHA-256。依赖的规则、Python 模块、分析工具和站点资源仍须由站点核准并保持只读。换版或迁移时重建副本并重新审核。
 
 ### 复用已确认的 Snakemake 环境
@@ -36,7 +37,8 @@ python3 packs/encode-chipseq/site/prepare.py --helixweave ./helixweave \
   --profile-out "$new_profile" --entry-out "$entry_json" "$destination"
 ```
 
-- **复用与绑定边界**：新 `SiteProfile` 默认写入 `<destination>.profile.json`（可用 `--profile-out` 指定安装包、原检出、Pack、站点卷与扫描根之外的新文件），始终把 `Entry` 绑定到新副本的 `<destination>/workflow/Snakefile`，只保留获准的 Snakemake 字段（剔除 `TableValidator`，拒绝含 Nextflow 专有字段、占位值 `<...>`、缺项或错引擎的配置）。原 `site.json` 与原 `SiteProfile` 仅只读核对，绝不原地修改或覆盖。
+- **自动选择环境**　仅从活动项复用。工具核对其 `PackDir` 下的 `pack.lock.json` 与登记的 `PackLockSHA256`。Snakemake 来源缺少登记或摘要不符时停止。若有多个活动 Snakemake 项（包括已有的 ENCODE），去掉旧入口和无关字段后环境必须一致。存在冲突时用 `--profile` 明确提供已确认兼容的配置。
+- **复用与绑定边界**　工具将新 `SiteProfile` 默认写入 `<destination>.profile.json`，可用 `--profile-out` 改名。`Entry` 指向新副本的 `<destination>/workflow/Snakefile`。只保留获准的 Snakemake 字段，剔除 `TableValidator`，拒绝含 Nextflow 专有字段、占位值 `<...>`、缺项或错引擎的配置。原 `site.json` 与原 `SiteProfile` 仅读取。副本、环境文件和片段均应保存在安装包、原检出、已登记 Pack、站点卷与扫描根之外。若站点登记了相对路径，请在启动站点时所用的工作目录运行制备工具，确保指向同一目录。
 - **参考与换副本校验**：提供 `--site` 时，按 `encode-preview-v1` 与 `index` 前缀槽核对站点 `Reference`/`References`；省略 `--reference` 仅在站点恰有唯一兼容修订时自动选用，0 个或多个兼容修订均拒绝猜测；显式 `--reference` 与站点或 `genome_resources` 冲突时失败退出，不指到错误修订。站点若已登记活动或仅恢复用 `encode-chipseq`，换副本切换时须用 `--version` 指定与现有登记不同的合法 SemVer 版本（不可使用预览版 `1.0.0-alpha.2`），以免触发 `VERSION_CONFLICT`。
 - **不继承与缺项规则**：绝不继承其他工作流的 Nextflow/custom 配置、`RecoveryOnly` 历史项、`ReadOnlyPacks`、旧样本、`ScanRoots`、站点卷路径或运行记录。仅传 `--site` 而站点内无活动 Snakemake 环境（且未指定 `--profile-out`/`--entry-out`）时，仍校验参考并保留原占位预览及 `"Missing": ["SiteProfile"]`。发生多个冲突活动 Snakemake 环境、字段缺项、错配或输出路径冲突时均失败退出且不残留半成品目录或文件。
 - **使用现有入口审核（不自动启用）**：复核锁摘要与 `workflow/native.json` 后，按独立审批记录运行现有离线审核入口，不直接改写现役 `site.json`：
