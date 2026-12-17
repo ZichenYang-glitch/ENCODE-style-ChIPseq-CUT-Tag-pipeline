@@ -86,18 +86,24 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 普通账号已有可用 cgroup v2 委派、当前父组可写时，直接按 `next` 检查即可，无需本节。若站点配置未另填固定的 `CgroupParent`，且严格 `doctor` 因默认父组不可写而失败，同时本机有可用的 systemd 用户会话，可将 `next` 中的严格 `doctor` 命令放在一次性用户作用域中执行。它不改动站点配置或授权；作用域退出后临时 cgroup 路径即回收，不能写入 `Config.CgroupParent` 或下次复用。
 
+实际检查时，将四个卷参数换成 `next` 给出的规范绝对路径；不要在卷参数中保留 `..` 等路径段，否则会报 `invalid argument`。若按同级目录做本机检查（假设站点目录为同级的 `../my-site`、参考目录为 `../refs`），可在解压后的套件目录先解析实际位置：
+
 ```sh
+base=$(cd .. && pwd -P) &&
 systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
   ./helixweave doctor --json --require-cgroup-v2 \
-  --db-root ../my-site/db_root --work-root ../my-site/work_root \
-  --bundle-root ../my-site/bundle_root --reference-root ../refs
+  --db-root "$base/my-site/db_root" \
+  --work-root "$base/my-site/work_root" \
+  --bundle-root "$base/my-site/bundle_root" \
+  --reference-root "$base/refs"
 ```
 
-请把四个卷和参数换成本站 `next` 返回的实际值。确认 `ok=true` 且 `isolation_level` 为 `cgroup_v2`。站点核准后，在同一种一次性作用域中按原方式启动（首次建号同样加 `--bootstrap alice`）：
+确认 `ok=true` 且 `isolation_level` 为 `cgroup_v2`。站点核准后，在同一种一次性作用域中按原方式启动（首次建号同样加 `--bootstrap alice`）：
 
 ```sh
+base=$(cd .. && pwd -P) &&
 systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
-  ./start-site ../my-site/site.json
+  ./start-site "$base/my-site/site.json"
 ```
 
 若 systemd 用户会话不可用或委派仍未通过，保留原配置并请主机管理员提供可用的 cgroup v2 委派；不要改用放宽隔离的设置。
