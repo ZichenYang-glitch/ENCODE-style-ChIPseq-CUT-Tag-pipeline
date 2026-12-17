@@ -90,7 +90,7 @@ func catalogMember(t *testing.T, db *sqlite.Store, user string, first, last, cou
 }
 
 func TestMCPListPacks(t *testing.T) {
-	const label = "本地项目分批计数与质控汇总标准工作流（多批次数据联合处理及复核）"
+	const label = "分批计数与质控汇总"
 	for _, tc := range []struct {
 		name, label string
 		n           int
@@ -146,6 +146,9 @@ func TestMCPListPacks(t *testing.T) {
 				for _, item := range items {
 					seen++
 					row := item.(record)
+					if row["review_only"] != false || row["qc_metric_count"] != float64(1) || !reflect.DeepEqual(row["declared_roles"], []any{"counts"}) {
+						t.Fatal("missing pack declarations on page", seen, row)
+					}
 					if row["workflow_id"] != catalogID(seen) || row["name"] != tc.label || row["draft"].(record)["sample_count"] != float64(12) {
 						t.Fatal("wrong workflow or draft", seen)
 					}
