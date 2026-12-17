@@ -203,6 +203,8 @@ func workflowInfo(wf *pack.AST, contract string, site Environment, roots int, dr
 		tier = 2
 	}
 	item := object{"workflow_id": wf.ID(), "pack_id": wf.ID(), "name": wf.Name(), "version": wf.Version(), "upstream": wf.Upstream(), "engine": wf.Driver(), "qualification_tier": wf.Tier(), "tier": tier, "ready": len(reasons) == 0, "offline_ready": site.Offline, "reference_ready": site.Reference, "hooks": hooks, "draft": draft, "readiness_reasons": reasons, "contract_sha256": contract}
+	item["review_only"] = wf.ReviewOnly()
+	item["declared_roles"], item["qc_metric_count"] = wf.DeclaredResults()
 	return item, env
 }
 

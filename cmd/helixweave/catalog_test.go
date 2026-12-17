@@ -166,6 +166,9 @@ func TestPackCatalogConcurrentReads(t *testing.T) {
 					item["workflow_id"] != tc.id || item["pack_id"] != tc.id || item["name"] != tc.name || item["version"] != tc.version || item["contract_sha256"] != lock.Contract {
 					t.Fatalf("crossed catalog entries: %v", detail)
 				}
+				if item["review_only"] != false || !reflect.DeepEqual(item["declared_roles"], []any{"counts"}) || item["qc_metric_count"] != float64(1) {
+					t.Fatalf("incorrect Pack declaration for %s: %v", tc.id, item)
+				}
 				if i == 1 && (item["ready"] != false || item["offline_ready"] != false || item["reference_ready"] != false || item["draft"] != nil ||
 					!reflect.DeepEqual(item["readiness_reasons"], []any{"PACK_READ_ONLY"}) || len(item["hooks"].([]any)) != 0 || env["intake_root_count"] != float64(0) ||
 					env["container_ready"] != float64(0) || env["isolation_level"] != "unavailable" || env["reference_ready"] != false) {

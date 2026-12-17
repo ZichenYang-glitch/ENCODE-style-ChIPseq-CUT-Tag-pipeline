@@ -169,6 +169,16 @@ func (a *AST) Rule(role string) (ArtifactRule, bool) {
 	return ArtifactRule{}, false
 }
 
+// DeclaredResults describes potential outputs, never publication or QC status.
+// Do not project file locations, selectors or task names to the catalog.
+func (a *AST) DeclaredResults() ([]string, int) {
+	roles := make([]string, 0, len(a.decl.Outputs.Artifacts))
+	for _, rule := range a.decl.Outputs.Artifacts {
+		roles = append(roles, rule.Role)
+	}
+	return roles, len(a.dictionary.Metrics)
+}
+
 // ProcessInventory binds each admitted name to its role in the workflow.
 type ProcessInventory map[string]string
 
