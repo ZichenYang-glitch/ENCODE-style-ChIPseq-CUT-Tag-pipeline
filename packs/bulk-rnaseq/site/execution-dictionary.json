@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-alpha.4.execution.1",
+  "version": "1.0.0-alpha.4.execution.2",
   "formats": {
     "source_bytes": {
       "media_type": "application/octet-stream",
@@ -10,7 +10,24 @@
       "scaling": "none",
       "reader": "bytes",
       "columns": []
+    },
+    "tin": {
+      "media_type": "text/tab-separated-values", "encoding": "identity", "visibility": "public",
+      "entity_level": "sample", "unit": "row", "scaling": "none", "reader": "tsv",
+      "sample_file_role": "markdup_bam",
+      "columns": [
+        {"name": "Bam_file", "type": "string", "unit": "id"},
+        {"name": "TIN(mean)", "type": "decimal", "unit": "score", "score_max": 100},
+        {"name": "TIN(median)", "type": "decimal", "unit": "score", "score_max": 100},
+        {"name": "TIN(stdev)", "type": "decimal", "unit": "score", "score_max": 50}
+      ]
     }
   },
-  "metrics": {}
+  "metrics": {
+    "rseqc.tin.median_score": {
+      "source_role": "tin_summary", "selector": "rseqc_tin", "scope": "sample",
+      "owner_column": "Bam_file", "value_column": "TIN(median)", "quantity": "tin_median",
+      "unit": "score", "denominator": null, "missing_policy": "required"
+    }
+  }
 }

@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 
-SUFFIX = "execution.1"
+SUFFIX = "execution.2"
 PREP = "NFCORE_RNASEQ:PREPARE_GENOME:"
 RNA = "NFCORE_RNASEQ:RNASEQ:"
 FILTER = RNA + "FASTQ_QC_TRIM_FILTER_SETSTRANDEDNESS:"
@@ -77,7 +77,7 @@ def declare(text, inventory, *, extra=None):
         for role, suffix in (outputs or {}).items():
             roles.append(dict(role=role, process=name, glob="{sample}" + suffix,
                               scope="sample", cardinality="optional" if optional else "one",
-                              format_profile="source_bytes"))
+                              format_profile="tin" if role == "tin_summary" else "source_bytes"))
 
     # PREPARE_GENOME with rnaseq-reference-v1 (fasta + gtf only, skip_bbsplit=true,
     # remove_ribo_rna=false, aligner=star_salmon, skip_pseudo_alignment=true).
@@ -154,6 +154,7 @@ def declare(text, inventory, *, extra=None):
     text = f"# execution inventory sha256 {digest}\n" + text.replace("\nengine:\n", "\nengine:\n  internal_images:\n" + images)
     text += "outputs:\n  required_anchors: []\n  artifacts:\n"
     text += "".join("    - " + json.dumps(rule) + "\n" for rule in roles)
-    text += "qc:\n  dictionary: dictionary.json\n  sources: []\n"
+    text += ("qc:\n  dictionary: dictionary.json\n  sources:\n"
+             "    - {role: tin_summary, reader: tsv, selector: rseqc_tin}\n")
     return text, entries, dict(inventory_sha256=digest, IncludeNextflowConfig=True,
                                task_coordinates=coordinates, qc_status="unknown", review_only=False)

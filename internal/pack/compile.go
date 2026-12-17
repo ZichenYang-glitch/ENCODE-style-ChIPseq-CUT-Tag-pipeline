@@ -122,6 +122,7 @@ type AST struct {
 	engineKeys                           map[string]bool
 	flagKeys                             map[string]bool
 	selection, tables, multiQC, delivery bool
+	sampleScores                         bool
 	formats                              map[string]fileFormat
 	lockDigest                           string
 	lock, projection, resultContract     []byte
@@ -284,7 +285,7 @@ func CompileForAuthor(root *safefs.Root, write bool, checkContract func([]byte) 
 	if err != nil {
 		return nil, err
 	}
-	if a.Tables() {
+	if a.Tables() || a.sampleScores {
 		if err := checkContract(a.ResultContract()); err != nil {
 			return nil, err
 		}
@@ -388,9 +389,11 @@ type Format struct {
 	Encoding, Unit, Scaling, Reader, Visibility string
 	Entity                                      string `json:"entity_level"`
 	BlankIndex                                  bool   `json:"blank_sample_index"`
+	SampleFileRole                              string `json:"sample_file_role"`
 	ScoreMin                                    string `json:"score_min_param"`
 	Columns                                     []struct {
 		Name, Type, Unit, Quantity, Numerator, Denominator string
+		ScoreMax                                           uint32                                  `json:"score_max"`
 		Header                                             *struct{ Prefix, Param, Suffix string } `json:"header_integer"`
 	}
 }
@@ -515,8 +518,10 @@ func (a *AST) compileDictionary(r *resources) error {
 			a.tables, a.selection = true, true
 			a.multiQC = a.multiQC || f.Reader == "multiqc"
 		}
+		a.sampleScores = a.sampleScores || f.SampleFileRole != ""
 		seen := map[string]bool{}
 		for i, c := range f.Columns {
+			a.sampleScores = a.sampleScores || c.ScoreMax != 0
 			if c.Header != nil {
 				if !f.BlankIndex || i == 0 {
 					return errors.New("integer header requires an indexed sample table")

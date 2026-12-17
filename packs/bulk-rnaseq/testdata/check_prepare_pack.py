@@ -527,13 +527,14 @@ def check(binary, root):
     prepare_review(pack / "nested")
     prepare_review(installed / "nested")
 
-    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.1).
+    # Exercise the default ordinary Bulk execution Pack.
     exec_dir = root / "bulk-exec"
     exec_result = prepare(exec_dir.name, success=True)
     exec_report = json.loads(exec_result.stdout)
     exec_lock = digest(exec_dir / "pack.lock.json")
     assert exec_lock not in (*old_locks, lock)
-    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.1"
+    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.2"
+    assert json.loads((exec_dir / "dictionary.json").read_bytes())["version"] == exec_report["version"]
     assert exec_report["ready"] is False and exec_report["review_only"] is False and exec_report["qc_status"] == "unknown"
     assert exec_report["IncludeNextflowConfig"] is True and "NextflowProfile" not in exec_report
     assert (exec_report["process_count"], exec_report["image_coordinates"], exec_report["output_process_count"]) == (55, 24, 12)
@@ -545,13 +546,33 @@ def check(binary, root):
     assert exec_second["candidate_lock_sha256"] == exec_lock
     exec_compiled = json.loads(subprocess.check_output([binary, "pack", "compile", exec_dir, "--json"]))
     exec_contract = exec_compiled["result_contract"]
-    assert exec_contract["schema_version"] == "1.10" and "processes" not in exec_contract and not exec_contract["metrics"]
+    assert exec_contract["schema_version"] == "1.10" and "processes" not in exec_contract and "validation" not in exec_contract
+    assert list(exec_contract["metrics"]) == ["rseqc.tin.median_score"]
+    assert exec_contract["roles"]["tin_summary"]["format_profile"] == "tin"
+    assert exec_contract["formats"]["tin"]["sample_file_role"] == "markdup_bam"
+    assert sum(r["format_profile"] == "source_bytes" for r in exec_contract["roles"].values()) == 17
+    assert not any("TXIMETA_TXIMPORT" in r["process"] for r in exec_contract["roles"].values())
     assert sorted(exec_contract["internal_images"]) == sorted(exec_report["task_coordinates"])
     assert len(exec_contract["roles"]) == 18 and "tin_summary" in exec_contract["roles"]
     assert not any("filtered" in k for k in exec_contract["roles"])
     assert "NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA" in exec_contract["internal_images"]
     assert not any("BBMAP_BBSPLIT" in k for k in exec_contract["internal_images"])
     assert digest(exec_dir / "workbench.schema.json") == digest(dest / "workbench.schema.json")
+    inputs = subprocess.check_output([binary, "pack", "conformance", exec_dir, "--fixtures", source / "fixtures",
+                                      "--inputs-only", "--json"])
+    assert [item["status"] for item in json.loads(inputs)["cases"]] == ["pass"] * 5
+    # A replacement lock must not bless an optional file as sample evidence.
+    invalid = root / "invalid-score-source"
+    shutil.copytree(exec_dir, invalid)
+    dictionary = invalid / "dictionary.json"
+    changed = json.loads(dictionary.read_bytes())
+    changed["formats"]["tin"]["sample_file_role"] = "fastqc_raw_html"
+    dictionary.write_text(json.dumps(changed))
+    before_invalid = snapshot(invalid)
+    rejected = subprocess.run([binary, "pack", "compile", invalid, "--write", "--json"], capture_output=True)
+    assert rejected.returncode == 1 and b"invalid result evidence" in rejected.stdout
+    assert snapshot(invalid) == before_invalid
+    print("PASS  ordinary inputs 5/5, TIN source bound to mandatory sample file, invalid update preserves lock")
     check_execution_images(tool, root, exec_dir, exec_lock, (*old_locks, lock), exec_report["task_coordinates"])
 
     # Real CLI preview reusing an old Bulk draft with 2-sample PE inputs + 2-file rnaseq-reference-v1.
@@ -679,10 +700,15 @@ def check(binary, root):
         repo = source.parents[1]
         overlay = root / "overlay.json"
         target = repo / "internal/runner/bulk_production_test.go"
-        overlay.write_text(json.dumps({"Replace": {str(target): str(source / "testdata/production_test.go")}}))
-        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulk(ProductionReview|OrdinaryExecution)$",
-                        "./internal/runner"], cwd=repo, check=True, env=dict(
+        results = repo / "internal/bundle/bulk_results_test.go"
+        contract = root / "bulk-results.json"
+        contract.write_text(json.dumps(exec_contract))
+        overlay.write_text(json.dumps({"Replace": {str(target): str(source / "testdata/production_test.go"),
+                                                   str(results): str(source / "testdata/results_test.go")}}))
+        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulk(ProductionReview|OrdinaryExecution|TIN|Matrix)$",
+                        "./internal/runner", "./internal/bundle"], cwd=repo, check=True, env=dict(
                             os.environ, GOPROXY="off", CGO_ENABLED="0", PRODUCTION_REVIEW_FIXTURE=str(dest),
+                            BULK_RESULT_CONTRACT=str(contract),
                             BULK_EXECUTION_FIXTURE=str(exec_dir), BULK_EXECUTION_PROFILE=str(changes),
                             BULK_REVIEW_INPUTS=str(source / "fixtures")))
     print("PASS  pinned offline checkout, independent Pack, import preview, failure and overwrite guards")

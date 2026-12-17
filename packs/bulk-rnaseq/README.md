@@ -76,7 +76,7 @@
 
 普通执行版 `.execution.2` 报告每个样本的转录本完整性指数中位数。结果中的来源 ID 指向可下载的 `{sample}.summary.txt`。样本名按确认时的执行编号反查。以 `s000001` 为例，原表的 `Bam_file` 只能是该样本同批交付的 `s000001.markdup.sorted.bam`。缺任一必交文件、换成另一份 BAM 名、表头不符、缺值、多行或分数越界均阻止交付。
 
-[nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。
+[nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。工作台可在 **Quality checks** 下用 **Metric source** 定位原件。未交付矩阵时，**Membership** 显示 `unknown`，样本归属见 **Scope**。
 
 [同版 tximport 模板](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r) 的基因计数表以 `gene_id, gene_name` 开头，转录本计数表以 `tx, gene_id` 开头，后接样本执行编号。两种未缩放计数的单位都是 `estimated_count`，允许小数。双样本测试单独核对列和值一起换序、只换表头、缺列和高精度值。恢复交付需要逐文件见证相应的独立定量来源，并能精确比较原始矩阵小数。目录链接和运行级字节均不能代替。
 
@@ -92,7 +92,7 @@
 
 原 `.production.3`、`.production.2`、`.production.1`、`.site.1` 和随包合成演示锁均保留原用途，不能与 `.execution.2` 混用。保留已制备的普通 `.execution.1` 和原锁，旧版 TIN 仍只交付字节。新版本须另行制备和确认。
 
-在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验普通 Bulk 执行版与历史 `--production-review` 核对稿。源码树内可追加 `--runner` 核对同版审计、S2i 归属回放、筛选和双后端检查。只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
+在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验普通 Bulk 执行版与历史 `--production-review` 核对稿。源码树内可追加 `--runner` 核对同版审计、S2i 归属回放、TIN 交付与离线验读、矩阵反例和双后端检查。只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
 
 ### 对接已有站点
 

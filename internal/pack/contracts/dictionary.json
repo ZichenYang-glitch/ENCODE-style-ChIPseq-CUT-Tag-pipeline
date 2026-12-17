@@ -65,6 +65,7 @@
             ]
           },
           "blank_sample_index": {"const":true},
+          "sample_file_role": {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"},
           "score_min_param": {"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]{0,127}$"},
           "columns": {
             "type": "array",
@@ -77,6 +78,7 @@
               ],
               "properties": {
                 "quantity": {"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"},
+                "score_max": {"type":"integer","minimum":1,"maximum":4294967295},
                 "numerator": {"type":"string","minLength":1},
                 "denominator": {"type":"string","minLength":1},
                 "header_integer": {
