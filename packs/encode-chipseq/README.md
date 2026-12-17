@@ -2,7 +2,7 @@
 
 `encode-chipseq` 在演示站点仍为只读，**不能发起运行或下载真实结果**。下方的单项下载检查只在隔离测试站点使用合成数据。在新集成预览的工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
 
-管理员可按[站点接入说明](site/SITE.md)从已核准的原生检出准备独立的 `1.0.0-alpha.3` 副本。它直接复用本包的交付规则，无需修改 Snakefile 或加载测试代码。宿主已用合成标记核对 Snakemake 文件型任务的只读暂存。**保留演示只读，真实站点验收前仅制备和预览副本。**
+管理员可按[站点接入说明](site/SITE.md)从已核准的原生检出准备独立的 `1.0.0-alpha.3`（或换版指定的合法 SemVer）副本，并在已有获准兼容 Snakemake 环境时复用本地配置生成与新副本绑定的 `SiteProfile` 及可供 `pack add-execution` / `pack switch-execution` 审核的片段。它直接复用本包的交付规则，无需修改 Snakefile 或加载测试代码。宿主已用合成标记核对 Snakemake 文件型任务的只读暂存。**保留演示只读，真实站点验收前仅制备和预览副本。**
 
 ## 先看两个合成例子
 
@@ -62,7 +62,7 @@ CGO_ENABLED=0 go test -count=1 -v -overlay="$p/testdata/overlay.json" \
 python3 -B "$p/testdata/test_native.py" -v
 ```
 
-用安装了 PyYAML 的 Python 和本地 Snakemake 单独复验站点入口。此项不使用 Go overlay。在隔离目录用最小替身生成四份标记原表，调用原生清单工具，核对含对照的计划、分支、原始字节和旧件拒收。再把同一配置交给未修改的原生入口干跑。缺少或改变入口、缺少输入也应停止。
+用安装了 PyYAML 的 Python 和本地 Snakemake 单独复验站点入口。此项不使用 Go overlay。在隔离目录用最小替身生成四份标记原表，调用原生清单工具，核对含对照的计划、分支、原始字节和旧件拒收。再把同一配置交给未修改的原生入口干跑。缺少或改变入口、缺少输入也应停止。同一套件也用隔离合成站点对照手填与复用的 Snakemake `SiteProfile`、换副本重绑定与 `pack add-execution` / `pack switch-execution` 离线审核、缺项预览以及各类错配/冲突拒收（不含真实原生环境或真实样本执行）。
 
 ```sh
 HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" \
