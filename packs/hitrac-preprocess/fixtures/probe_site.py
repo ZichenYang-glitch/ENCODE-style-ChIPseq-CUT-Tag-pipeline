@@ -84,24 +84,70 @@ def prepare(cli, root):
     entry = root / "tracPre2.py"
     entry.write_text("COLUMNS = " + repr(columns) + "\n" + RECORDER)
     target = root / "site"
+    approved = root / "approved cli" / "helixweave"
+    approved.parent.mkdir()
+    shutil.copyfile(cli, approved)
+    approved.chmod(0o700)
+    manual = hashlib.sha256(Path(cli).read_bytes()).hexdigest()
     args = [sys.executable, "-B", source / "site/prepare.py", source / "../site", "--entry", entry,
             "--python", sys.executable, "--reads", reads, "--reference-root", refs,
-            "--reference", reference, "--allow-subreaper", "--runtime-sha256", "1" * 64,
-            "--validator-sha256", hashlib.sha256(Path(cli).read_bytes()).hexdigest(),
-            "--lock-sha256"]
+            "--reference", reference, "--allow-subreaper", "--runtime-sha256", "1" * 64]
 
     def lock():
         return hashlib.sha256((source / "pack.lock.json").read_bytes()).hexdigest()
 
-    denied = subprocess.run([*args, lock()], capture_output=True, timeout=10)
-    require(denied.returncode and b"locked tracPre2.py" in denied.stderr and not target.exists(),
-            "real Pack accepted a substitute")
+    def run_prepare(*validator):
+        return subprocess.run([*args, *validator, "--lock-sha256", lock()],
+                              capture_output=True, timeout=15)
+
+    for option in (("--validator-sha256", manual), ("--helixweave", approved)):
+        denied = run_prepare(*option)
+        require(denied.returncode and b"locked tracPre2.py" in denied.stderr and not target.exists(),
+                "real Pack accepted a substitute")
     # Only the disposable source copy trusts this unique recording entry.
     workflow = source / "workflow.yaml"
     workflow.write_text(workflow.read_text().replace(PIN, hashlib.sha256(entry.read_bytes()).hexdigest()))
     probe = command(cli, "pack", "compile", source, "--write", "--json")
     require(probe["result_contract"] == base["result_contract"], "result contract drift")
-    command(*args, lock())
+    conflict = run_prepare("--validator-sha256", manual, "--helixweave", approved)
+    require(conflict.returncode and b"not allowed with argument" in conflict.stderr and
+            not target.exists(), "accepted two helixweave sources")
+    empty = run_prepare()
+    require(empty.returncode and b"--validator-sha256" in empty.stderr and
+            b"--helixweave" in empty.stderr and not target.exists(),
+            "accepted missing helixweave source")
+    locked = source / "pack.lock.json"
+    locked.chmod(0o644)
+    empty = root / "empty helixweave"
+    empty.write_bytes(b"")
+    empty.chmod(0o700)
+    for invalid, reason in ((root / "missing-helixweave", b"regular"),
+                            (root, b"regular"),
+                            (locked, b"not executable"),
+                            (empty, b"empty")):
+        rejected = run_prepare("--helixweave", invalid)
+        require(rejected.returncode and b"--helixweave" in rejected.stderr and
+                str(invalid).encode() in rejected.stderr and reason in rejected.stderr and
+                not target.exists(), "accepted invalid helixweave file")
+    marker = root / "trap-executed"
+    trap = root / "trap bin" / "helixweave"
+    trap.parent.mkdir()
+    trap.write_text("#!/bin/sh\n: > " + json.dumps(str(marker)) + "\n")
+    trap.chmod(0o700)
+    trap_digest = hashlib.sha256(trap.read_bytes()).hexdigest()
+    command(*args, "--helixweave", trap, "--lock-sha256", lock())
+    require(not marker.exists() and
+            json.loads((target / "profile.json").read_bytes())["TableValidator"]["SHA256"] == trap_digest,
+            "--helixweave was executed or its digest differed")
+    shutil.rmtree(target)
+    command(*args, "--validator-sha256", manual, "--lock-sha256", lock())
+    manual_profile = (target / "profile.json").read_bytes()
+    shutil.rmtree(target)
+    command(*args, "--helixweave", approved, "--lock-sha256", lock())
+    require((target / "profile.json").read_bytes() == manual_profile and
+            json.loads(manual_profile)["TableValidator"] == {
+                "ID": "helixweave-tables", "Version": "1", "SHA256": manual},
+            "--helixweave changed the validator record")
     require(not (target / "pack/fixtures").exists(), "site contains example outputs")
     cfg = target / "site.json"
     checked = command(cli, "pack", "import", target / "pack", "--config", cfg,

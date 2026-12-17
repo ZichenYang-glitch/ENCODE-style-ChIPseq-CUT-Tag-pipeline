@@ -29,7 +29,19 @@ def prepare(args):
     require(python.is_file() and os.access(python, os.X_OK) and ":" not in str(python),
             "invalid runtime interpreter")
     require(re.fullmatch("[0-9a-f]{64}", args.runtime_sha256), "invalid runtime digest")
-    require(re.fullmatch("[0-9a-f]{64}", args.validator_sha256), "invalid helixweave digest")
+    if args.helixweave is not None:
+        path = args.helixweave
+        require(path.is_file(), f"--helixweave must name an approved regular helixweave file: {path}")
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            raise ValueError(f"cannot read --helixweave file {path}: {error}") from error
+        require(os.access(path, os.X_OK), f"--helixweave file is not executable: {path}")
+        require(data, f"--helixweave file is empty: {path}")
+        validator = sha(data)
+    else:
+        validator = args.validator_sha256
+        require(re.fullmatch("[0-9a-f]{64}", validator), "invalid helixweave digest")
     runtime = dict(python=str(python), python_sha256=sha(python.read_bytes()),
                    entry_sha256=sha(script), runtime_sha256=args.runtime_sha256)
 
@@ -53,7 +65,7 @@ def prepare(args):
     config = {"AllowSubreaper": True} if args.allow_subreaper else {"CgroupParent": args.cgroup_parent}
     profile = dict(Engine="custom", Version="0.0.5", Runtime="local", Endpoint="hitrac-local",
                    Program=str(root / "hitrac.py"), Entry=str(pack / ENTRY), Config=config,
-                   TableValidator=dict(ID="helixweave-tables", Version="1", SHA256=args.validator_sha256))
+                   TableValidator=dict(ID="helixweave-tables", Version="1", SHA256=validator))
     profile["Profile"] = profile_digest(site, runtime, profile)
 
     root.mkdir(mode=0o700)
@@ -81,7 +93,10 @@ if __name__ == "__main__":
     for flag in ("entry", "python", "reads", "reference-root", "reference"):
         parser.add_argument("--" + flag, type=Path, required=True)
     parser.add_argument("--lock-sha256", required=True)
-    parser.add_argument("--validator-sha256", required=True, help="approved helixweave SHA-256")
+    validator = parser.add_mutually_exclusive_group(required=True)
+    validator.add_argument("--validator-sha256", help="approved helixweave SHA-256")
+    validator.add_argument("--helixweave", type=Path,
+                           help="approved local helixweave file; hash its bytes without executing it")
     parser.add_argument("--runtime-sha256", required=True, help="approved offline runtime identity")
     isolation = parser.add_mutually_exclusive_group(required=True)
     isolation.add_argument("--cgroup-parent")

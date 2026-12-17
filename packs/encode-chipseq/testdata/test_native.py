@@ -38,10 +38,36 @@ def fixture_plan(name):
     return bind_plan(params, FIXTURES / f"{name}.tsv")
 
 
+def stage_fixture_tree(folder):
+    """Populate a temp cwd, or reuse the host's read-only staged inputs.
+
+    Delivery runs start from an Attempt directory where the host already
+    staged declared inputs read-only. Never overwrite that tree or ignore a
+    conflict: reuse it only when each staged file matches the fixture bytes.
+    """
+    source = FIXTURES / folder
+    target = Path(folder)
+    if target.is_symlink():
+        raise FileExistsError(f"staged input is a symlink: {target}")
+    if not target.exists():
+        shutil.copytree(source, target)
+        return
+    if not target.is_dir():
+        raise FileExistsError(f"staged input is not a directory: {target}")
+    for path in target.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"staged input is a symlink: {path}")
+        if path.is_dir():
+            continue
+        expected = source / path.relative_to(target)
+        if not expected.is_file() or path.read_bytes() != expected.read_bytes():
+            raise ValueError(f"staged input differs from fixture: {path}")
+
+
 def bind_plan(params, sheet):
     prefix = params.pop("bowtie2_index")
     for folder in ("reads", "index"):
-        shutil.copytree(FIXTURES / folder, folder)
+        stage_fixture_tree(folder)
     with sheet.open() as src, open("samples.tsv", "w") as dst:
         rows = csv.reader(src, delimiter="\t")
         writer = csv.writer(dst, delimiter="\t", lineterminator="\n")
