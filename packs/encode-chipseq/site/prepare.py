@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import yaml
@@ -638,8 +639,6 @@ def prepare(args):
             if entry_out is not None:
                 write_exclusive_json(entry_out, candidate)
                 created_files.append(entry_out)
-        else:
-            candidate["Missing"] = ["SiteProfile"]
     except BaseException:
         for path in created_files:
             try:
@@ -650,6 +649,9 @@ def prepare(args):
             shutil.rmtree(dest, ignore_errors=True)
         raise
 
+    if reused_profile is None:
+        print("Missing: SiteProfile. Supply an approved Snakemake environment via --site or --profile.",
+              file=sys.stderr)
     print(json.dumps(candidate, indent=2))
 
 

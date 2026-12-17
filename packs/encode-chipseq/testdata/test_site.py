@@ -56,14 +56,16 @@ class Site(unittest.TestCase):
     def call(self, argv, failure=None, cwd=None):
         process = subprocess.run(
             argv, cwd=cwd or self.attempt, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
         )
         if failure:
-            self.assertNotEqual(process.returncode, 0, process.stdout)
-            self.assertIn(failure, process.stdout)
+            self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)
+            self.assertIn(failure, process.stdout + process.stderr)
         else:
-            self.assertEqual(process.returncode, 0, process.stdout)
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            if argv == self.prepare:
+                self.assertIn("Missing: SiteProfile", process.stderr)
         return process.stdout
 
     def test_delivery(self):
@@ -71,7 +73,7 @@ class Site(unittest.TestCase):
         digest = hashlib.sha256((self.pack / "pack.lock.json").read_bytes()).hexdigest()
         self.assertEqual(candidate["PackLockSHA256"], digest)
         self.assertEqual(candidate["SiteProfile"], "<approved-snakemake-profile>")
-        self.assertEqual(candidate["Missing"], ["SiteProfile"])
+        self.assertNotIn("Missing", candidate)
         self.assertFalse((self.pack.parent / f"{self.pack.name}.profile.json").exists())
         self.assertFalse((self.pack / "testdata").exists())
         for folder in ("reads", "index"):
@@ -284,8 +286,14 @@ class SiteReuse(unittest.TestCase):
             self.assertIn(expect_fail, proc.stderr + proc.stdout)
             return proc
         self.assertEqual(proc.returncode, 0, f"stdout={proc.stdout}\nstderr={proc.stderr}")
-        self.assertEqual(proc.stderr, "")
-        return json.loads(proc.stdout)
+        entry = json.loads(proc.stdout)
+        self.assertEqual(set(entry), {"PackDir", "PackLockSHA256", "SiteProfile", "ReferenceRevisions", "EngineParams"})
+        if entry["SiteProfile"] == "<approved-snakemake-profile>":
+            self.assertIn("Missing: SiteProfile", proc.stderr)
+            self.assertIn("--profile", proc.stderr)
+        else:
+            self.assertEqual(proc.stderr, "")
+        return entry
 
     def run_hw(self, *args, expect_ok=True):
         proc = subprocess.run(
@@ -308,7 +316,7 @@ class SiteReuse(unittest.TestCase):
         self.assertEqual(plain["SiteProfile"], "<approved-snakemake-profile>")
         self.assertEqual(plain["ReferenceRevisions"], ["toy1"])
         self.assertEqual(plain["EngineParams"], {"outdir": "results"})
-        self.assertEqual(plain["Missing"], ["SiteProfile"])
+        self.assertNotIn("Missing", plain)
         self.assertFalse((self.root / "plain-pack.profile.json").exists())
 
         # 2. Site with Nextflow + custom + RecoveryOnly Snakemake never inherits any of them.
@@ -354,7 +362,7 @@ class SiteReuse(unittest.TestCase):
         preview = self.run_prepare(preview_dest, extra_args=["--site", site], reference=None)
         self.assertEqual(preview["SiteProfile"], "<approved-snakemake-profile>")
         self.assertEqual(preview["ReferenceRevisions"], ["toy1"])
-        self.assertEqual(preview["Missing"], ["SiteProfile"])
+        self.assertNotIn("Missing", preview)
         self.assertFalse((self.root / "site-preview-only.profile.json").exists())
         self.assertEqual(site.read_bytes(), site_before)
 
@@ -489,13 +497,8 @@ class SiteReuse(unittest.TestCase):
         self.assertEqual(manual_raw["SiteProfile"], "<approved-snakemake-profile>")
         manual_profile_data = dict(self.base_snakemake_profile, Entry=str(manual_dest / "workflow/Snakefile"))
         manual_profile = self.write_json(self.root / "manual.profile.json", manual_profile_data)
-        manual_entry_data = {
-            "PackDir": manual_raw["PackDir"],
-            "PackLockSHA256": manual_raw["PackLockSHA256"],
-            "SiteProfile": str(manual_profile),
-            "ReferenceRevisions": manual_raw["ReferenceRevisions"],
-            "EngineParams": manual_raw["EngineParams"],
-        }
+        # Keep every other field exactly as emitted by the old preview command.
+        manual_entry_data = dict(manual_raw, SiteProfile=str(manual_profile))
         manual_entry = self.write_json(self.root / "manual.entry.json", manual_entry_data)
 
         # Reused path: infer unique encode-preview-v1 reference & active Snakemake env from --site.
