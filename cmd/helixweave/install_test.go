@@ -210,6 +210,28 @@ func TestPackInstallConfirmation(t *testing.T) {
 	}
 }
 
+func TestPackInstallSourceChange(t *testing.T) {
+	d, cfg := countSite(t)
+	b, lock := installCounter(t, "sample-count", "2.0.0")
+	var env runner.Site
+	requireOK(t, loadConfig(d.SiteProfile, &env))
+	sha := pack.Digest([]byte("join"))
+	env.TaskImages["JOIN"] = runner.TaskImage{Image: "example.invalid/join@sha256:" + sha, SHA256: sha}
+	writeFixture(t, filepath.Dir(cfg), "current.json", env)
+	args := []string{b.PackDir, "--config", cfg, "--approval", lock, "--reference", "v2", "--image", "JOIN=" + env.TaskImages["JOIN"].Image}
+	before := packInstall(t, true, args...)
+	env.TaskImages["JOIN"] = env.TaskImages["COUNT"]
+	writeFixture(t, filepath.Dir(cfg), "current.json", env)
+	after := packInstall(t, true, args...)
+	if len(before.Images) != 2 || len(after.Images) != 2 || before.Images[1].Status != "reuse" ||
+		after.Images[1].Status != "confirm" || before.Next == after.Next {
+		t.Fatal("source change masked by the explicit image")
+	}
+	if r := packInstall(t, false, initConfirmation(t, args, before)...); r.Code != "PREVIEW_CHANGED" {
+		t.Fatal(r.Code)
+	}
+}
+
 func TestPackInstallConflictsAndGaps(t *testing.T) {
 	d, cfg := countSite(t)
 	b, _ := installCounter(t, "sample-count", "1.0.0")
@@ -238,6 +260,7 @@ func TestPackInstallExplicitEnvironment(t *testing.T) {
 	base := filepath.Dir(cfg)
 	profile := d.SiteProfile
 	d.SiteProfile = filepath.Join(base, "other.json")
+	d.PlanFiles = pack.PlanFiles{SampleSheet: "plan/samples.tsv"}
 	d.ScanRoots = map[string]string{"lab": d.ScanRoots["intake"]}
 	writeFixture(t, base, "other.json", record{"Engine": "custom"})
 	writeFixture(t, base, "site.json", d)
@@ -246,6 +269,9 @@ func TestPackInstallExplicitEnvironment(t *testing.T) {
 		t.Fatal("borrowed an incompatible environment")
 	}
 	r := packInstall(t, true, append(args, "--profile", profile)...)
+	if r.PlanFiles != (pack.PlanFiles{}).ForDriver("nextflow") {
+		t.Fatal("inherited a different driver's layout", r.PlanFiles)
+	}
 	if len(r.Images) != 1 || r.Images[0].Status != "confirm" {
 		t.Fatal("treated a new pin as approved")
 	}

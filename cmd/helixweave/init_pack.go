@@ -217,6 +217,11 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	var env map[string]any
 	if install {
 		template, env = change.template(&r)
+		// Bind the selected source before an override can mask a change.
+		change.sourceProfile = env
+		if env == nil || r.Filled.Engine != wf.Driver() {
+			template.PlanFiles, template.EngineParams = pack.PlanFiles{}, nil
+		}
 	} else {
 		env = catalogDocument(source.SiteProfile, &r.Filled)
 	}
@@ -246,6 +251,7 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 		r.need("PlanFiles", "管理员请选用与此 Pack 的 PlanFiles 和 EngineParams 匹配的本站模板。")
 	}
 	r.PlanFiles, r.EngineParams = d.PlanFiles, d.EngineParams
+	oldProfile, oldInclude := r.Filled.NextflowProfile, r.Filled.IncludeNextflowConfig
 	r.environment(env, template, d, src, wf, *profile, *runtime, *named, images, install)
 	if prior := change.prior; prior != nil && *revision == "" {
 		d.ReferenceRevisions = prior.ReferenceRevisions
@@ -260,6 +266,8 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 		err = r.install(change, d, args, *write, *local, *preview, decision)
 		if err != nil {
 			r.Action, r.Apply = "", ""
+		} else if r.Action == "switch_execution" && (oldProfile != r.Filled.NextflowProfile || oldInclude != r.Filled.IncludeNextflowConfig) {
+			r.Hint += fmt.Sprintf(" 换版设置变更，NextflowProfile %q → %q，IncludeNextflowConfig %t → %t。", oldProfile, r.Filled.NextflowProfile, oldInclude, r.Filled.IncludeNextflowConfig)
 		}
 	} else {
 		if *local {

@@ -27,11 +27,11 @@ type installImage struct {
 
 // Retain only this preview's lock identities for the catalog planner.
 type installation struct {
-	source      deployment
-	doc         map[string]any
-	config, out string
-	prior       *executionPack
-	known       map[localPack]catalogLock
+	source             deployment
+	doc, sourceProfile map[string]any
+	config, out        string
+	prior              *executionPack
+	known              map[localPack]catalogLock
 }
 
 // A version switch starts with that workflow's environment. For additions
@@ -168,7 +168,7 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 		return os.ErrInvalid
 	}
 	r.Site = filepath.Join(target, "site.json")
-	raw, err = json.Marshal([]any{c.source, c.doc, r.Filled, r.Action, local})
+	raw, err = json.Marshal([]any{c.source, c.doc, c.sourceProfile, r.Filled, r.Action, local})
 	if err != nil {
 		return err
 	}
