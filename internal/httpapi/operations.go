@@ -71,7 +71,10 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 			return nil, auth.ErrForbidden
 		}
 		disabled, ok := m["disabled"].(bool)
-		if op == "set_account_status" && (!ok || !exact(m, "disabled")) || op == "create_member_account" && (!exact(m, "username", "password") || !identifier.MatchString(str(m["username"]))) || op == "reset_account_password" && !exact(m, "password") {
+		if op == "set_account_status" && (!ok || !exact(m, "disabled")) ||
+			op == "create_member_account" && (!exact(m, "username", "password") || !auth.ValidUsername(str(m["username"]))) ||
+			op == "reset_account_password" && !exact(m, "password") ||
+			op == "revoke_account_sessions" && len(m) != 0 {
 			return nil, invalid
 		}
 		return s.Store.Accounts(ctx, p, op, r.PathValue("user_id"), str(m["username"]), str(m["password"]), !disabled)

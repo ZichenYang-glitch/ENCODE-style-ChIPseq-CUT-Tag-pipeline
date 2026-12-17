@@ -47,7 +47,17 @@ type Store struct {
 
 // Open borrows an admitted db_root directory FD. Its private child files and the
 // exclusive controller lock share that directory identity throughout the session.
-func Open(ctx context.Context, dir *os.File) (_ *Store, err error) {
+func Open(ctx context.Context, dir *os.File) (*Store, error) {
+	return openStore(ctx, dir, false)
+}
+
+// OpenMaintenance takes the same exclusive lock, without creating a site or
+// reaping reader pins during an offline account change.
+func OpenMaintenance(ctx context.Context, dir *os.File) (*Store, error) {
+	return openStore(ctx, dir, true)
+}
+
+func openStore(ctx context.Context, dir *os.File, maintenance bool) (_ *Store, err error) {
 	if dir == nil {
 		return nil, fs.ErrInvalid
 	}
@@ -74,7 +84,11 @@ func Open(ctx context.Context, dir *os.File) (_ *Store, err error) {
 		}
 		return f, nil
 	}
-	s.lock, err = open("control.lock", unix.O_RDWR|unix.O_CREAT)
+	create := unix.O_CREAT
+	if maintenance {
+		create = 0
+	}
+	s.lock, err = open("control.lock", unix.O_RDWR|create)
 	if err != nil {
 		return nil, err
 	}
@@ -84,10 +98,10 @@ func Open(ctx context.Context, dir *os.File) (_ *Store, err error) {
 	for _, name := range []string{"control.sqlite", "control.sqlite-wal", "control.sqlite-shm", "control.sqlite-journal"} {
 		flags := unix.O_RDWR
 		if name == "control.sqlite" {
-			flags |= unix.O_CREAT
+			flags |= create
 		}
 		f, e := open(name, flags)
-		if errors.Is(e, fs.ErrNotExist) {
+		if name != "control.sqlite" && errors.Is(e, fs.ErrNotExist) {
 			continue
 		}
 		if e != nil {
@@ -98,7 +112,7 @@ func Open(ctx context.Context, dir *os.File) (_ *Store, err error) {
 		}
 	}
 	dsn := fmt.Sprintf("file:/proc/self/fd/%d/control.sqlite?_pragma=busy_timeout(30000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)", s.directory.Fd())
-	s.db, err = sql.Open("sqlite", dsn)
+	s.db, err = sql.Open("sqlite", dsn+"&mode=rw")
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +121,7 @@ func Open(ctx context.Context, dir *os.File) (_ *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.initialize(ctx); err != nil {
+	if err = s.initialize(ctx, maintenance); err != nil {
 		return nil, err
 	}
 	s.reader, err = sql.Open("sqlite", dsn+"&mode=ro&_pragma=query_only(1)")
@@ -124,8 +138,10 @@ func Open(ctx context.Context, dir *os.File) (_ *Store, err error) {
 			return nil, errors.New("read connection settings mismatch")
 		}
 	}
-	if err = s.startReaders(ctx); err != nil {
-		return nil, err
+	if !maintenance {
+		if err = s.startReaders(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -177,7 +193,7 @@ func schemaRows(ctx context.Context, db DBTX) ([]string, error) {
 	}
 	return result, rows.Err()
 }
-func (s *Store) initialize(ctx context.Context) error {
+func (s *Store) initialize(ctx context.Context, maintenance bool) error {
 
 	var version int
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
@@ -188,6 +204,9 @@ func (s *Store) initialize(ctx context.Context) error {
 		return err
 	}
 	empty := version == 0 && len(actual) == 0
+	if empty && maintenance {
+		return errors.New("uninitialized control database")
+	}
 	if !empty {
 		if version != 1 {
 			return errors.New("unsupported control database version")

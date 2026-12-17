@@ -7,10 +7,16 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"regexp"
 	"strings"
 )
 
 var ErrPassword = errors.New("password length outside accepted bounds")
+
+var loginName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+// ValidUsername applies to new accounts. Legacy bootstrap names must still be addressable.
+func ValidUsername(name string) bool { return loginName.MatchString(name) }
 
 const hashFormat = "pbkdf2-sha256-600000"
 
