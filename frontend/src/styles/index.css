@@ -171,9 +171,12 @@
   .button-primary {
     @apply inline-flex min-h-9 items-center justify-center gap-1.5 rounded-[9px] bg-accent px-3 py-1 text-[13px] font-medium text-accent-ink transition-colors hover:bg-accent-hover;
   }
-  .button-secondary {
+  .button-secondary, .rjsf .btn[title] {
     @apply inline-flex min-h-8 items-center justify-center gap-1.5 rounded-[9px] bg-surface-inset px-3 text-[13px] font-medium text-ink hover:bg-surface-hover;
   }
+  /* RJSF ships empty Bootstrap icons. Use its translated labels for row actions. */
+  .rjsf .btn[title] { @apply mb-1 mr-1; }
+  .rjsf .btn[title]::before { content: attr(title); }
   .input {
     @apply min-h-9 w-full max-w-full rounded-[9px] border border-transparent bg-surface-inset px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-muted transition-colors;
   }

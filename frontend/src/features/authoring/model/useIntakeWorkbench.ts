@@ -166,9 +166,11 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [clearValidation, setSaveStateSynced]);
 
   const installDraft = useCallback((serverDraft: IntakeDraftWorkbenchV1, parsedSchema: WorkbenchSchema) => {
+    // A saved empty config can mean the user cleared the last parameter.
+    const seedConfig = serverDraft.revision === 0 && !Object.keys(serverDraft.config).length &&
+      !readParameterCatalog(parsedSchema.configSchema);
     const next: IntakeState = {
-      config: Object.keys(serverDraft.config).length || readParameterCatalog(parsedSchema.configSchema)
-        ? serverDraft.config : createDefaultObject(parsedSchema.configSchema),
+      config: seedConfig ? createDefaultObject(parsedSchema.configSchema) : serverDraft.config,
       options: Object.keys(serverDraft.options).length > 0 ? serverDraft.options : createDefaultObject(parsedSchema.optionSchema),
       rows: serverDraft.sample_rows,
       pairing_confirmation: serverDraft.pairing_confirmation,

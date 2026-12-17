@@ -525,6 +525,18 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    { revision: 0, expected: { threads: 8 } },
+    { revision: 2, expected: {} },
+  ])('initializes ordinary defaults only for new drafts (revision $revision)', async ({ revision, expected }) => {
+    api.getWorkflowSchema.mockResolvedValue(schemaResponse);
+    api.getIntakeDraft.mockResolvedValueOnce({ ...baseDraft, revision, config: {}, yaml_text: '{}\n' });
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.state.config).toEqual(expected);
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
   it('sends flat PutIntakeDraftRequestV1, freezes all submit paths on 409 until loadServerDraft, and sends IntakePatchV1 directly', async () => {
     api.getWorkflowSchema.mockResolvedValue(schemaResponse);
     api.getIntakeDraft
