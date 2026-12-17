@@ -374,6 +374,91 @@ class SiteReuse(unittest.TestCase):
         )
         self.assertFalse(fail_dest.exists())
 
+    def test_only_selected_native_resources_are_bound(self):
+        profile = self.write_json(self.root / "source.json", self.base_snakemake_profile)
+        args = ["--profile", profile]
+        invalid = [
+            ("genome_resources: {}\ngenome_resources: {toy1: {effective_genome_size: 100}}", "duplicate"),
+            ("genome_resources:\n  toy1: {effective_genome_size: 100}\n  toy1: {effective_genome_size: 200}", "duplicate"),
+            ("genome_resources: {toy1: {effective_genome_size: 100, effective_genome_size: 200}}", "duplicate"),
+            ("genome_resources: {toy1: {effective_genome_size: 100, samples: /private/old}}", "unknown"),
+            ("genome_resources: {toy1: {effective_genome_size: 100, previous_run: /private/old}}", "unknown"),
+            ("genome_resources: {toy1: {effective_genome_size: {samples: /private/old}}}", "effective_genome_size"),
+            ("genome_resources: {toy1: {effective_genome_size: true}}", "effective_genome_size"),
+            ("genome_resources: {toy1: {effective_genome_size: 100, gtf: [/private/old]}}", "gtf"),
+            ("genome_resources: {toy1: {effective_genome_size: 100, organelle_chroms: [[/private/old]]}}",
+             "organelle_chroms"),
+        ]
+        for i, (config, error) in enumerate(invalid):
+            with self.subTest(config=config):
+                dest = self.root / f"bad-resource-{i}"
+                entry = self.root / f"entry-{i}.json"
+                self.resources.write_text(config)
+                result = self.run_prepare(dest, [*args, "--entry-out", entry], expect_fail=error)
+                self.assertNotIn("/private/old", result.stderr + result.stdout)
+                self.assertFalse(dest.exists() or entry.exists() or dest.with_suffix(".profile.json").exists())
+
+        self.resources.write_text(
+            "samples: /private/old\n"
+            "genome_resources:\n"
+            "  toy2: &base {effective_genome_size: mm, blacklist: toy.bed, chrom_sizes: ''}\n"
+            "  toy1: {<<: *base, effective_genome_size: hs, organelle_chroms: [chrM, MT], "
+            "gtf: toy.gtf, reference_fasta: toy.fa}\n"
+        )
+        dest = self.root / "resources-pack"
+        self.run_prepare(dest, args)
+        binding = json.loads((dest / "workflow/native.json").read_text())
+        self.assertEqual(binding["genome_resources"], {"toy1": {
+            "effective_genome_size": "hs", "organelle_chroms": ["chrM", "MT"],
+            "blacklist": str(self.checkout / "toy.bed"), "chrom_sizes": "",
+            "gtf": str(self.checkout / "toy.gtf"), "reference_fasta": str(self.checkout / "toy.fa"),
+        }})
+
+    def test_auto_reuse_requires_confirmed_source_and_one_environment(self):
+        other, lock = self.make_mock_pack("other", "another-workflow")
+        profile = self.write_json(self.root / "other.json", dict(
+            self.base_snakemake_profile, Entry=str(other / "workflow/Snakefile"), Profile="7" * 64,
+        ))
+        registered = dict(PackDir=str(other), PackLockSHA256=lock, SiteProfile=str(profile))
+        missing = {k: v for k, v in registered.items() if k != "PackLockSHA256"}
+        for i, item in enumerate([missing, dict(registered, PackDir=""),
+                                  dict(registered, PackLockSHA256="<approval>"),
+                                  dict(registered, PackLockSHA256="0" * 64)]):
+            with self.subTest(source=i):
+                dest = self.root / f"bad-source-{i}"
+                site = self.make_site(execution_packs=[item])
+                self.run_prepare(dest, ["--site", site], expect_fail="PackLockSHA256")
+                self.assertFalse(dest.exists())
+
+        seed = self.write_json(self.root / "seed.json", self.base_snakemake_profile)
+        dest = self.root / "new-copy"
+        active = self.run_prepare(self.root / "active", ["--profile", seed])
+        site = self.make_site(execution_packs=[active, registered])
+        args = ["--site", site, "--version", "1.0.0-alpha.4"]
+        self.run_prepare(dest, args, expect_fail="specify --profile")
+        self.assertFalse(dest.exists())
+        out = self.run_prepare(dest, [*args, "--profile", profile])
+        bound = json.loads(Path(out["SiteProfile"]).read_text())
+        self.assertEqual(bound["Profile"], "7" * 64)
+        self.assertEqual(bound["Entry"], str(dest / "workflow/Snakefile"))
+
+    def test_relative_site_roots_protect_all_outputs(self):
+        profile = self.write_json(self.root / "source.json", self.base_snakemake_profile)
+        site = self.make_site()
+        doc = json.loads(site.read_text())
+        work = Path(self.volumes["work_root"])
+        doc["Volumes"]["work_root"] = os.path.relpath(work)
+        doc["ScanRoots"]["intake"] = os.path.relpath(self.intake)
+        self.write_json(site, doc)
+        args = ["--site", site, "--profile", profile]
+        dest = self.root / "new-copy"
+        self.run_prepare(self.intake / "copy", args, expect_fail="must stay outside")
+        self.run_prepare(dest, [*args, "--entry-out", work / "entry.json"], expect_fail="must stay outside")
+        self.run_prepare(dest, [*args, "--profile-out", self.intake / "p.json"], expect_fail="must stay outside")
+        self.assertFalse(dest.exists())
+        self.assertEqual(list(work.iterdir()), [])
+        self.assertEqual(list(self.intake.iterdir()), [self.intake / "secret_sample.fq"])
+
     def test_manual_vs_reused_profile_and_site_add_execution(self):
         other_pack, other_lock = self.make_mock_pack("other-smk", "other-snakemake", "1.0.0")
         source_profile_data = dict(

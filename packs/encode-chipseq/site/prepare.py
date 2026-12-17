@@ -51,14 +51,62 @@ def unique_pairs(pairs):
     return obj
 
 
-def load_json_object(path, label):
+def load_json_object(path, label, expected_sha=None):
     try:
-        data = json.loads(path.read_bytes().decode("utf-8"), object_pairs_hook=unique_pairs)
+        raw = path.read_bytes()
+        if expected_sha and hashlib.sha256(raw).hexdigest() != expected_sha:
+            raise ValueError("PackLockSHA256 mismatch")
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         raise ValueError(f"cannot read {label} {path}: {error}") from error
     if not isinstance(data, dict):
         raise ValueError(f"{label} must be a JSON object: {path}")
     return data
+
+
+class ConfigLoader(yaml.SafeLoader):
+    def compose_mapping_node(self, anchor):
+        # Check explicit keys before PyYAML expands << merges. A local
+        # override of an inherited default is a valid, unambiguous choice.
+        node = super().compose_mapping_node(anchor)
+        keys = [(key.tag, key.value) for key, _ in node.value if isinstance(key, yaml.ScalarNode)]
+        if len(set(keys)) != len(keys):
+            raise ValueError("duplicate YAML keys in --config")
+        return node
+
+
+def selected_resources(path, reference, native):
+    try:
+        config = yaml.load(path.read_text(), Loader=ConfigLoader)
+    except (UnicodeError, yaml.YAMLError):
+        raise ValueError("invalid YAML in --config") from None
+    resources = config.get("genome_resources") if isinstance(config, dict) else None
+    resource = resources.get(reference) if isinstance(resources, dict) else None
+    if not isinstance(resource, dict) or "effective_genome_size" not in resource:
+        raise ValueError(f"missing genome_resources for the selected reference {reference!r}")
+
+    # Match the 0.4.1 resource schema without importing or running the checkout.
+    paths = ("blacklist", "chrom_sizes", "gtf", "reference_fasta")
+    if resource.keys() - {*paths, "effective_genome_size", "organelle_chroms"}:
+        raise ValueError("unknown fields in selected genome_resources")
+    size = resource["effective_genome_size"]
+    if size not in ("hs", "mm") and not (type(size) is int and size > 0):
+        raise ValueError("genome_resources.effective_genome_size must be hs, mm or a positive integer")
+    chroms = resource.get("organelle_chroms", [])
+    if (not isinstance(chroms, list) or not all(isinstance(c, str) and c.strip() for c in chroms)
+            or len(set(chroms)) != len(chroms)):
+        raise ValueError("genome_resources.organelle_chroms must list unique, non-empty names")
+    selected = dict(resource)
+    for key in paths:
+        value = resource.get(key, "")
+        if not isinstance(value, str) or has_forbidden_chars(value):
+            raise ValueError(f"invalid genome_resources.{key} path")
+        if value:
+            try:
+                selected[key] = str((native / value).resolve())
+            except (OSError, RuntimeError, ValueError):
+                raise ValueError(f"cannot resolve genome_resources.{key} path") from None
+    return selected
 
 
 def fold_keys(obj, label):
@@ -309,11 +357,11 @@ def inspect_site(site_path, target_version, requested_reference, explicit_profil
     protected_files = {resolved_site}
 
     def add_root(value):
-        if isinstance(value, str) and os.path.isabs(value) and not is_placeholder(value):
+        if isinstance(value, str) and value and not is_placeholder(value):
             protected_roots.append(Path(value).resolve(strict=False))
 
     def add_file(value):
-        if isinstance(value, str) and os.path.isabs(value) and not is_placeholder(value):
+        if isinstance(value, str) and value and not is_placeholder(value):
             protected_files.add(Path(value).resolve(strict=False))
 
     for group_key in ("volumes", "scanroots"):
@@ -350,8 +398,7 @@ def inspect_site(site_path, target_version, requested_reference, explicit_profil
             entries.append((rec, folded))
 
     active_encode_count = 0
-    active_encode_profiles = []
-    active_snakemake_profiles = []
+    reused_profile = None
     for recovery_only, entry in entries:
         pack_dir = entry.get("packdir")
         pack_lock = entry.get("packlocksha256")
@@ -366,15 +413,14 @@ def inspect_site(site_path, target_version, requested_reference, explicit_profil
         add_root(pack_dir)
         add_file(profile_val)
 
-        pack_id = None
-        if isinstance(pack_dir, str) and pack_dir and not is_placeholder(pack_dir):
+        pack_id = pack_ver = None
+        if is_placeholder(pack_lock):
+            pack_lock = None
+        if pack_dir and not is_placeholder(pack_dir):
             lock_path = Path(pack_dir) / "pack.lock.json"
             if not lock_path.is_file() or lock_path.is_symlink():
                 raise ValueError(f"cannot read pack.lock.json in registered PackDir {pack_dir}")
-            if isinstance(pack_lock, str) and pack_lock and not is_placeholder(pack_lock):
-                if digest(lock_path) != pack_lock:
-                    raise ValueError(f"PackLockSHA256 mismatch for registered PackDir {pack_dir}")
-            lock_doc = load_json_object(lock_path, "registered pack.lock.json")
+            lock_doc = load_json_object(lock_path, "registered pack.lock.json", pack_lock)
             pack_id = lock_doc.get("id")
             pack_ver = lock_doc.get("version")
             if pack_id == "encode-chipseq":
@@ -388,37 +434,25 @@ def inspect_site(site_path, target_version, requested_reference, explicit_profil
 
         if recovery_only or explicit_profile is not None:
             continue
-        if pack_id == "encode-chipseq":
-            if not isinstance(profile_val, str) or not os.path.isabs(profile_val) or is_placeholder(profile_val):
+        if not profile_val or is_placeholder(profile_val):
+            if pack_id == "encode-chipseq":
                 raise ValueError(f"active encode-chipseq entry in {resolved_site} has invalid SiteProfile path")
-            active_encode_profiles.append(Path(profile_val))
-        elif isinstance(profile_val, str) and profile_val and not is_placeholder(profile_val):
-            if not os.path.isabs(profile_val):
-                raise ValueError(f"active entry in {resolved_site} must use an absolute SiteProfile path")
-            sp_path = Path(profile_val)
-            raw_doc = load_json_object(sp_path, "site SiteProfile")
-            if fold_keys(raw_doc, f"SiteProfile ({sp_path})").get("engine") == "snakemake":
-                active_snakemake_profiles.append((sp_path, raw_doc))
+            continue
+        if not os.path.isabs(profile_val):
+            raise ValueError(f"active entry in {resolved_site} must use an absolute SiteProfile path")
+        sp_path = Path(profile_val)
+        raw_doc = load_json_object(sp_path, "site SiteProfile")
+        if pack_id != "encode-chipseq" and fold_keys(raw_doc, "SiteProfile").get("engine") != "snakemake":
+            continue
+        if not pack_lock or not all(isinstance(v, str) and v for v in (pack_id, pack_ver)):
+            raise ValueError("automatic Snakemake reuse requires a registered PackDir and PackLockSHA256")
+        profile = validate_snakemake_profile(sp_path, raw_doc=raw_doc)
+        if reused_profile is not None and profile != reused_profile:
+            raise ValueError("multiple conflicting active Snakemake profiles; specify --profile explicitly")
+        reused_profile = profile
 
     if active_encode_count > 1:
         raise ValueError(f"multiple active encode-chipseq entries in {resolved_site}")
-
-    reused_profile = None
-    if explicit_profile is None:
-        if len(active_encode_profiles) == 1:
-            reused_profile = validate_snakemake_profile(active_encode_profiles[0])
-        elif active_snakemake_profiles:
-            validated = [
-                validate_snakemake_profile(sp_path, raw_doc=raw_doc)
-                for sp_path, raw_doc in active_snakemake_profiles
-            ]
-            first = validated[0]
-            if any(item != first for item in validated[1:]):
-                raise ValueError(
-                    f"multiple conflicting active Snakemake profiles in {resolved_site}; "
-                    "specify --profile explicitly"
-                )
-            reused_profile = first
 
     return reference, reused_profile, protected_roots, protected_files
 
@@ -542,17 +576,7 @@ def prepare(args):
         if args.entry_out is not None:
             raise ValueError("--entry-out requires a reusable Snakemake profile via --profile or --site")
 
-    # Only this revision's resources come from the site. Never merge the
-    # checkout's analysis defaults, sample paths or tool parameters.
-    config = yaml.safe_load(args.config.read_text())
-    resources = config.get("genome_resources") if isinstance(config, dict) else None
-    resource = resources.get(reference) if isinstance(resources, dict) else None
-    if not isinstance(resource, dict) or not resource.get("effective_genome_size"):
-        raise ValueError(f"missing genome_resources for the selected reference {reference!r}")
-    resource = dict(resource)
-    for key in ("blacklist", "chrom_sizes", "gtf", "reference_fasta"):
-        if resource.get(key):
-            resource[key] = str((native / resource[key]).resolve())
+    resource = selected_resources(args.config, reference, native)
 
     delivery = PACK / declaration["engine"]["entrypoint"]
     delivery_digest = digest(delivery)
