@@ -32,8 +32,24 @@
 普通 Bulk `1.0.0-alpha.4.execution.1` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
 
 1. 用独立发布记录核对版本、[提交与入口](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)及 `candidate_lock_sha256`。将本站已确认的锁摘要设为下例的 `lock`（候选摘要不能自行授予执行权限）。
-2. 按制备输出的 `task_coordinates`（55 个键、24 个坐标）在私有配置中填写 `Runtime`、`IncludeNextflowConfig=true`（不填 `NextflowProfile`）和完整的 `TaskImages`。另备独立的 `coordinates.json`，按 24 个上游坐标列出独立核准的 `{"Image":"…","SHA256":"…"}`。Docker 填 `@sha256:…` 固定引用及同一摘要，Apptainer 填本地绝对 `.sif` 路径及文件摘要，24 个坐标须对应 24 条不同路径。
-3. 在安装包根目录只读核对：
+2. **按坐标复用已有镜像绑定（可选）。** 若本站已有经核对的逐坐标镜像表（如旧版 `.production.3` 的 34 坐标 `coordinates.json`）或旧站点配置及对应坐标对照表（`production-images.json` 或制备摘要），可在制备普通 Bulk 时直接生成可供 `init --pack` / `pack install` 使用的候选 `--profile` 文件（含 `IncludeNextflowConfig=true` 与命中的 `TaskImages`），无需手填全部 55 个完整进程键：
+
+   ```sh
+   # 制备时从已有逐坐标表生成候选 --profile（可重复 --coordinates 叠加新坐标）
+   ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack \
+     --coordinates ../previous-coordinates.json \
+     --candidate-profile ../bulk-images.json > ../bulk-summary.json
+
+   # 或从旧站点配置与对应坐标表提取（也支持对已制备 Pack 配 --lock-sha256 单独生成）
+   ./packs/bulk-rnaseq/site/prepare-pack ../bulk-pack --lock-sha256 "$lock" \
+     --reuse-profile ../old-site/bulk-nextflow.json ../old-pack/production-images.json \
+     --candidate-profile ../bulk-images.json
+   ```
+
+   工具仅按上游 `image_coordinate` 精确匹配，**禁止按短进程名猜配**；旧版 `.production.3` 的 34 个坐标可覆盖新版 24 个坐标中的 23 个（55 个键中的 54 个），输出会点明剩余缺失坐标与键（如新增的 `MAKE_TRANSCRIPTS_FASTA`），只需用 `--image` 或第二份 `--coordinates` 补齐缺失项即可预览。共享镜像不一致、坐标或摘要冲突、容器类型混用或 Apptainer 不同坐标共用 `.sif` 路径时拒绝生成。候选文件不覆盖已有文件、不自动核准、不修改站点配置。
+
+3. 按制备输出的 `task_coordinates`（55 个键、24 个坐标）确认私有配置中的 `Runtime`、`IncludeNextflowConfig=true`（不填 `NextflowProfile`）和完整的 `TaskImages`。另备独立的 24 坐标 `coordinates.json`，列出独立核准的 `{"Image":"…","SHA256":"…"}`。Docker 填 `@sha256:…` 固定引用及同一摘要，Apptainer 填本地绝对 `.sif` 路径及文件摘要，24 个坐标须对应 24 条不同路径。
+4. 在安装包根目录只读核对：
 
 ```sh
 ./packs/bulk-rnaseq/site/prepare-pack ../bulk-pack --lock-sha256 "$lock" \

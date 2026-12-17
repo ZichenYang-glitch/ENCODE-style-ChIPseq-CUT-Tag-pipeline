@@ -117,7 +117,7 @@ Web 管理员在 **System** 创建普通成员、启用或停用账号、重置�
 
 完整执行包通常返回非零退出码和 `missing: ["approval"]`。这是提示尚未确认。将 `candidate` 中的来源、修订、入口、包 ID、版本和锁摘要与可信发布记录逐项比对。发现 `review_only` 或内容不符就停下。不要把候选锁复制出来充当授权依据。
 
-**第二步，预览目标站点。** 加上准备好的 `--config` 就会默认使用本机确认。普通 Bulk 执行版加 `--include-nextflow-config` 并复用 `rnaseq-reference-v1` 的参考修订；官方 test 加 `--nextflow-profile test` 与八槽参考修订。需要补充环境或镜像时，按 `SITE.md` 的“核对配置并保存”追加参数。
+**第二步，预览目标站点。** 加上准备好的 `--config` 就会默认使用本机确认。普通 Bulk 执行版加 `--include-nextflow-config` 并复用 `rnaseq-reference-v1` 的参考修订；已有经核对的坐标镜像表时，可用 `prepare-pack` 的 `--coordinates` / `--reuse-profile` 与 `--candidate-profile` 按坐标生成候选 `--profile`，只补缺失项即可预览。官方 test 加 `--nextflow-profile test` 与八槽参考修订。需要补充环境或镜像时，按 `SITE.md` 的“核对配置并保存”追加参数。
 
 ```sh
 ./helixweave init ../trial-site --pack ../exec-pack --config ../local/site.json --json

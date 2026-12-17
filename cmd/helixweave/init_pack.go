@@ -476,14 +476,19 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 	s.Image, s.ImageSHA, s.ApptainerPath = "", "", ""
 	hasConfig := doc[fieldKey(doc, "Config")] != nil
 	if profile != "" {
-		var overlay runner.Site
-		patch := catalogDocument(profile, &overlay)
-		if patch == nil || catalogDocument(profile, s) == nil {
+		placeholder := s.Config.CgroupParent == "<delegated-cgroup>"
+		patch := catalogDocument(profile, s)
+		if patch == nil {
 			r.need("SiteProfile", "管理员请检查 --profile 补充文件的字段和类型。")
 			return
 		}
 		if cfg, ok := patch[fieldKey(patch, "Config")]; ok {
-			s.Config, hasConfig = overlay.Config, cfg != nil
+			hasConfig = cfg != nil
+			if cfgMap, ok := cfg.(map[string]any); ok && placeholder {
+				if _, hasParent := cfgMap[fieldKey(cfgMap, "CgroupParent")]; !hasParent {
+					s.Config.CgroupParent = ""
+				}
+			}
 		}
 	}
 	if s.Engine != wf.Driver() {

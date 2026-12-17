@@ -163,6 +163,210 @@ def unique(pairs):
     return obj
 
 
+def load_json_object(path, label):
+    try:
+        doc = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        sys.exit(f"无法解析{label}：{path}。")
+    if not isinstance(doc, dict):
+        sys.exit(f"{label}须为 JSON 对象：{path}。")
+    return doc
+
+
+def validate_pin(ref, label, runtime=None):
+    if not isinstance(ref, dict) or set(ref) != {"Image", "SHA256"}:
+        sys.exit(f"{label} 的镜像记录须只包含 Image 和 SHA256。")
+    image, sha = ref["Image"], ref["SHA256"]
+    if not isinstance(sha, str) or not re.fullmatch("[0-9a-f]{64}", sha) or not isinstance(image, str):
+        sys.exit(f"{label} 的镜像摘要无效。")
+    if runtime in (None, "docker") and re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:" + sha, image):
+        return "docker", image, sha
+    if runtime in (None, "apptainer") and (
+        re.fullmatch(r"/[a-zA-Z0-9_./-]+\.sif", image)
+        and not image.startswith("//")
+        and os.path.normpath(image) == image
+    ):
+        return "apptainer", image, sha
+    if runtime == "docker":
+        sys.exit(f"{label} 的 Docker 引用未固定到对应摘要。")
+    if runtime == "apptainer":
+        sys.exit(f"{label} 的 SIF 路径无效。")
+    sys.exit(f"{label} 的镜像引用须为固定 @sha256: 摘要的 Docker 引用或绝对 .sif 路径。")
+
+
+def load_coordinate_map(path):
+    doc = load_json_object(path, "进程与镜像坐标对照表")
+    mapping = {}
+    if isinstance(doc.get("processes"), dict):
+        for proc, row in doc["processes"].items():
+            coord = row.get("image_coordinate") if isinstance(row, dict) else None
+            if not isinstance(proc, str) or not proc.strip() or not isinstance(coord, str) or not coord.strip():
+                sys.exit(f"进程与镜像坐标对照表项无效：{path}。")
+            mapping[proc] = coord
+    elif isinstance(doc.get("task_coordinates"), dict):
+        for proc, coord in doc["task_coordinates"].items():
+            if not isinstance(proc, str) or not proc.strip() or not isinstance(coord, str) or not coord.strip():
+                sys.exit(f"进程与镜像坐标对照表项无效：{path}。")
+            mapping[proc] = coord
+    else:
+        sys.exit(f"无法从 {path} 读取进程与镜像坐标对照表（仅支持 production-images.json 或含 task_coordinates 的制备摘要）。")
+    if not mapping:
+        sys.exit(f"进程与镜像坐标对照表为空：{path}。")
+    return mapping
+
+
+def record_coordinate(bound, runtime, seen_images, coordinate, ref, source):
+    if not isinstance(coordinate, str) or not coordinate.strip():
+        sys.exit(f"{source} 中存在空镜像坐标。")
+    ref_runtime, image, sha = validate_pin(ref, f"{source} 的坐标 {coordinate}")
+    if runtime is None:
+        runtime = ref_runtime
+    elif runtime != ref_runtime:
+        sys.exit(f"坐标 {coordinate} 的容器类型（{ref_runtime}）与已有输入（{runtime}）冲突。")
+    clean = {"Image": image, "SHA256": sha}
+    if coordinate in bound and bound[coordinate] != clean:
+        sys.exit(f"坐标 {coordinate} 存在冲突的镜像绑定：{bound[coordinate]['Image']} 与 {image}。")
+    if image in seen_images and seen_images[image] != sha:
+        sys.exit(f"镜像 {image} 在不同记录中对应了冲突摘要。")
+    bound[coordinate] = clean
+    seen_images[image] = sha
+    return runtime
+
+
+def extract_profile_coordinates(profile_path, map_path):
+    site = load_json_object(profile_path, "旧站点配置")
+    if len({k.lower() for k in site}) != len(site):
+        sys.exit(f"旧站点配置存在重复字段：{profile_path}。")
+    fields = {k.lower(): v for k, v in site.items()}
+    if fields.get("engine") != "nextflow" or fields.get("image", "") != "" or fields.get("imagesha", "") != "":
+        sys.exit(f"旧站点配置须为逐进程设置镜像的 Nextflow 配置：{profile_path}。")
+    runtime, tasks = fields.get("runtime"), fields.get("taskimages")
+    if runtime not in ("docker", "apptainer") or not isinstance(tasks, dict) or not tasks:
+        sys.exit(f"旧站点配置缺少有效的 Runtime 或 TaskImages：{profile_path}。")
+    coord_map = load_coordinate_map(map_path)
+    unknown = sorted(tasks.keys() - coord_map.keys())
+    if unknown:
+        sys.exit(f"旧站点配置包含未在 {map_path.name} 声明坐标的进程键（禁止按短名猜配）：{', '.join(unknown[:5])}。")
+    by_coord = {}
+    for proc, coord in coord_map.items():
+        by_coord.setdefault(coord, []).append(proc)
+    extracted = {}
+    for coord, procs in sorted(by_coord.items()):
+        present = [p for p in procs if p in tasks]
+        if not present:
+            continue
+        missing = sorted(set(procs) - set(present))
+        if missing:
+            sys.exit(f"共享镜像坐标 {coord} 在旧站点配置中绑定不完整，缺少进程：{', '.join(missing)}。")
+        first_proc = present[0]
+        _, first_img, first_sha = validate_pin(tasks[first_proc], f"{profile_path.name} 的进程 {first_proc}", runtime)
+        first_ref = {"Image": first_img, "SHA256": first_sha}
+        for proc in present[1:]:
+            _, img, sha = validate_pin(tasks[proc], f"{profile_path.name} 的进程 {proc}", runtime)
+            if (img, sha) != (first_img, first_sha):
+                sys.exit(f"共享镜像坐标 {coord} 在旧站点配置中存在冲突：{first_proc}（{first_img}）与 {proc}（{img}）。")
+        extracted[coord] = first_ref
+    return runtime, extracted
+
+
+def build_candidate_profile(entries, coord_files, profile_pairs):
+    # Match strictly by verified upstream image_coordinate. Never guess by short process names.
+    bound = {}
+    seen_images = {}
+    runtime = None
+    for profile_path, map_path in profile_pairs:
+        prof_runtime, extracted = extract_profile_coordinates(profile_path, map_path)
+        if runtime is None:
+            runtime = prof_runtime
+        elif runtime != prof_runtime:
+            sys.exit(f"{profile_path} 的容器类型（{prof_runtime}）与已有输入（{runtime}）冲突。")
+        for coord, ref in sorted(extracted.items()):
+            runtime = record_coordinate(bound, runtime, seen_images, coord, ref, str(profile_path))
+    for coord_path in coord_files:
+        table = load_json_object(coord_path, "独立镜像坐标表")
+        if not table:
+            sys.exit(f"独立镜像坐标表为空：{coord_path}。")
+        for coord, ref in sorted(table.items()):
+            runtime = record_coordinate(bound, runtime, seen_images, coord, ref, str(coord_path))
+    if runtime == "apptainer":
+        by_path = {}
+        for coord, ref in sorted(bound.items()):
+            other = by_path.setdefault(ref["Image"], coord)
+            if other != coord:
+                sys.exit(f"不同镜像坐标须使用不同的 SIF 路径：{other} 与 {coord} 共用了 {ref['Image']}。")
+
+    needed = {}
+    for item in entries:
+        needed.setdefault(item["image_coordinate"], []).append(item["process"])
+    task_images = {}
+    matched_coords = []
+    missing_coords = []
+    missing_keys = []
+    for coord in sorted(needed):
+        procs = sorted(needed[coord])
+        if coord in bound:
+            matched_coords.append(coord)
+            for proc in procs:
+                task_images[proc] = bound[coord]
+        else:
+            missing_coords.append({"image_coordinate": coord, "processes": procs})
+            missing_keys.extend(procs)
+    if not matched_coords:
+        sys.exit("未匹配到任何普通 Bulk 镜像坐标（禁止按短名猜配）。请提供按上游镜像坐标索引的对照表或旧站点配置与坐标映射。")
+    candidate = {
+        "IncludeNextflowConfig": True,
+        "TaskImages": dict(sorted(task_images.items())),
+    }
+    info = {
+        "runtime": runtime,
+        "complete": not missing_coords,
+        "matched_coordinates": len(matched_coords),
+        "total_coordinates": len(needed),
+        "matched_keys": len(task_images),
+        "total_keys": len(entries),
+        "missing_coordinates": missing_coords,
+        "missing_keys": sorted(missing_keys),
+        "unused_coordinates": sorted(bound.keys() - needed.keys()),
+        "ready": False,
+    }
+    return candidate, info
+
+
+def resolve_candidate_path(path, forbidden_roots):
+    out = path.parent.resolve(strict=True) / path.name
+    if any(root == out or root in out.parents for root in forbidden_roots):
+        sys.exit("候选镜像配置文件须位于安装包、原仓库和 Pack 目录之外。")
+    if out.exists() or out.is_symlink():
+        sys.exit("候选镜像配置文件已存在，未覆盖。请另选新文件名。")
+    return out
+
+
+def write_exclusive_json(path, doc):
+    data = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+    except BaseException:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def reuse_notice(info):
+    if info["complete"]:
+        return (f"已按坐标生成候选 --profile 映射（{info['matched_coordinates']}/{info['total_coordinates']} 坐标、"
+                f"{info['matched_keys']}/{info['total_keys']} 键，ready=false）。"
+                "仍须用 --check-images 核对，并由指定 Linux 管理员按 next 确认换版。")
+    missing_names = ", ".join(info["missing_keys"])
+    return (f"已按坐标生成部分候选 --profile 映射（{info['matched_coordinates']}/{info['total_coordinates']} 坐标、"
+            f"{info['matched_keys']}/{info['total_keys']} 键，ready=false）。"
+            f"仍缺 {len(info['missing_coordinates'])} 个坐标（{len(info['missing_keys'])} 个键：{missing_names}），"
+            "请补齐缺失坐标或用 --image 覆盖后预览，并用 --check-images 核对与按 next 确认换版。")
+
+
 def check_images(profile, refs, entries, mode):
     # SiteProfile uses process names. Compare against an independently
     # supplied TaskImage per upstream coordinate, including shared images.
@@ -208,7 +412,7 @@ def check_images(profile, refs, entries, mode):
     return runtime
 
 
-def verify(dest, lock, text, entries, files, metadata, mode):
+def verify_pack(dest, lock, text, entries, mode):
     label = {"test_execution": "test", "production_review": "生产", "execution": "普通 Bulk"}[mode]
     write_table = mode == "production_review"
     raw = (dest / "pack.lock.json").read_bytes()
@@ -223,6 +427,11 @@ def verify(dest, lock, text, entries, files, metadata, mode):
     audit = review(entries, dest, result["result_contract"], write_table)
     if write_table and (dest / "production-images.json").read_bytes() != audit:
         sys.exit("生产进程核对表与锁定声明不符。")
+    return result
+
+
+def verify(dest, lock, text, entries, files, metadata, mode):
+    result = verify_pack(dest, lock, text, entries, mode)
     runtime = check_images(*files, entries, mode)
     print(json.dumps({**summary(entries, result["result_contract"], metadata), "runtime": runtime, "mapping_matches": True}))
 
@@ -236,20 +445,31 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=f"从本机准备普通 Bulk 执行版、历史生产核对稿或官方 test 执行版。需要 nf-core/rnaseq {doc['release']}（{doc['commit']}）。",
         epilog="普通 Bulk  ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack\n"
+               "复用镜像   ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack "
+               "--coordinates ../previous.json --candidate-profile ../bulk-images.json\n"
+               "旧表复用   ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack "
+               "--reuse-profile ../old-site/bulk-nextflow.json ../old-pack/production-images.json "
+               "--candidate-profile ../bulk-images.json\n"
                "历史核对   ./packs/bulk-rnaseq/site/prepare-pack --production-review ../rnaseq ../bulk-review\n"
                "官方 test  ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack\n"
                "核对镜像   ./packs/bulk-rnaseq/site/prepare-pack ../bulk-pack --lock-sha256 SHA256 "
                "--check-images bulk-nextflow.json coordinates.json\n"
                "核对历史稿或测试版时加上对应模式参数。coordinates.json 按制备输出 task_coordinates 的值或历史稿\n"
-               "production-images.json 的坐标列出独立核准的 Image、SHA256。仅核对映射，不查镜像实物。\n" + approval)
+               "production-images.json 的坐标列出独立核准的 Image、SHA256。仅核对或生成待审核映射，不查镜像实物，不按短名猜配。\n" + approval)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--production-review", action="store_true", help="制备或核对历史生产核对稿（review_only: true，生成 production-images.json）")
     modes.add_argument("--test-execution", action="store_true", help="制备或核对官方 test 执行声明，仅交付显式声明的产物，不授予站点资格")
-    parser.add_argument("source", type=Path, help="可信的本地 Git 仓库目录，核对时为已制备的 Pack")
+    parser.add_argument("source", type=Path, help="可信的本地 Git 仓库目录，核对或复用已有 Pack 时为已制备的 Pack")
     parser.add_argument("destination", type=Path, nargs="?", help="安装包和原仓库之外的新目录，父目录须已存在")
     parser.add_argument("--check-images", nargs=2, type=Path, metavar=("PROFILE", "COORDINATES"),
                         help="用站点配置和独立的逐坐标镜像表核对 TaskImages")
-    parser.add_argument("--lock-sha256", help="核对映射时使用本站已确认的 Pack 锁摘要，不能自动采信候选值")
+    parser.add_argument("--coordinates", action="append", default=[], type=Path, metavar="COORDINATES",
+                        help="按上游镜像坐标列出已核对 Image、SHA256 的 JSON 文件（可重复指定），供生成候选 --profile")
+    parser.add_argument("--reuse-profile", action="append", default=[], nargs=2, type=Path, metavar=("PROFILE", "MAP"),
+                        help="从旧站点配置和对应的坐标映射表（production-images.json 或制备摘要）按坐标提取已核对镜像（可重复指定）")
+    parser.add_argument("--candidate-profile", type=Path, metavar="OUT",
+                        help="将按坐标生成的候选 --profile 映射写入新 JSON 文件（仅普通 Bulk，含 IncludeNextflowConfig 与 TaskImages）")
+    parser.add_argument("--lock-sha256", help="核对映射或基于已制备 Pack 生成候选映射时使用本站已确认的 Pack 锁摘要，不能自动采信候选值")
     args = parser.parse_args()
     if args.test_execution:
         mode = "test_execution"
@@ -273,10 +493,32 @@ def main():
     else:
         text = declare_processes(text, entries)
         metadata = {"inventory_sha256": inventory_sha}
+    reuse_requested = bool(args.candidate_profile or args.coordinates or args.reuse_profile)
+    if reuse_requested:
+        if mode != "execution":
+            parser.error("候选镜像映射仅用于普通 Bulk 执行版，不能与 --production-review 或 --test-execution 同时使用。")
+        if args.check_images:
+            parser.error("--check-images 不能与候选镜像映射参数同时使用。")
+        if not args.candidate_profile or not (args.coordinates or args.reuse_profile):
+            parser.error("生成候选镜像映射须同时提供 --candidate-profile 和至少一个 --coordinates 或 --reuse-profile。")
     if args.check_images:
         if args.destination or not args.lock_sha256:
             parser.error("核对时请提供已制备的 Pack 和 --lock-sha256，省略新目录。")
         verify(args.source.resolve(strict=True), args.lock_sha256, text, entries, args.check_images, metadata, mode)
+        return
+    if reuse_requested and not args.destination:
+        if not args.lock_sha256:
+            parser.error("基于已制备 Pack 生成候选镜像映射时请提供 --lock-sha256，或提供本地 Git 仓库和新目录以随制备生成。")
+        existing = args.source.resolve(strict=True)
+        out = resolve_candidate_path(args.candidate_profile, (base, existing))
+        candidate, reuse_info = build_candidate_profile(entries, args.coordinates, args.reuse_profile)
+        result = verify_pack(existing, args.lock_sha256, text, entries, mode)
+        os.umask(0o077)
+        write_exclusive_json(out, candidate)
+        reuse_info["profile_path"] = str(out)
+        print(json.dumps({**summary(entries, result["result_contract"], metadata), "image_reuse": reuse_info},
+                         ensure_ascii=False, indent=2))
+        print(reuse_notice(reuse_info), file=sys.stderr)
         return
     if not args.destination or args.lock_sha256 is not None:
         parser.error("制备时请提供本地 Git 仓库和新目录。")
@@ -286,6 +528,10 @@ def main():
         sys.exit(f"请指定含 nf-core/rnaseq {release}（{revision}）的本地离线 Git 仓库目录。")
     if installed in dest.parents or base in dest.parents:
         sys.exit("请在原仓库和安装包之外选择新目录。")
+    candidate, reuse_info, candidate_out = None, None, None
+    if reuse_requested:
+        candidate_out = resolve_candidate_path(args.candidate_profile, (base, installed, dest))
+        candidate, reuse_info = build_candidate_profile(entries, args.coordinates, args.reuse_profile)
 
     os.umask(0o077)
     dest.mkdir()
@@ -307,6 +553,10 @@ def main():
             "entry_sha256": source["entry_sha256"],
             "candidate_lock_sha256": hashlib.sha256((dest / "pack.lock.json").read_bytes()).hexdigest(),
         }
+        if candidate is not None:
+            write_exclusive_json(candidate_out, candidate)
+            reuse_info["profile_path"] = str(candidate_out)
+            report["image_reuse"] = reuse_info
     except BaseException:
         # Only remove the private directory created by this invocation.
         shutil.rmtree(dest)
@@ -319,9 +569,10 @@ def main():
               "QC 未判定。", file=sys.stderr)
         return
     if mode == "execution":
+        extra_msg = (" " + reuse_notice(reuse_info)) if reuse_info is not None else ""
         print(f"普通 Bulk 执行声明已编译，ready=false。{approval}"
               "预览时加 --include-nextflow-config 并复用 rnaseq-reference-v1 参考、输入目录和兼容站点环境，"
-              "另核对 task_coordinates 对应的 TaskImages。内部步骤无文件和样本归属，合并矩阵与 QC 未判定。", file=sys.stderr)
+              f"另核对 task_coordinates 对应的 TaskImages。内部步骤无文件和样本归属，合并矩阵与 QC 未判定。{extra_msg}", file=sys.stderr)
         return
     print("请核对 production-images.json。本副本声明 review_only，仅供核对。请另行制备执行版，按 SITE.md 完成站点授权。", file=sys.stderr)
 

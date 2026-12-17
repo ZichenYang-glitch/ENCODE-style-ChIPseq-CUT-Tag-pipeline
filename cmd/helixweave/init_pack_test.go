@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
@@ -685,4 +686,79 @@ func TestInitPackIncludeNextflowConfigAndOldDraft(t *testing.T) {
 	}
 	// A Pack without upstream.git_root must reject --include-nextflow-config.
 	initCLI(t, []string{"IncludeNextflowConfig"}, "plain-draft", "--pack", plain, "--config", "site.json", "--reference", "v2", "--profile", "clear-cfg.json", "--include-nextflow-config")
+	// Keeping the placeholder explicitly in --profile or omitting Config must still fail.
+	writeFixture(t, base, "keep-placeholder.json", record{"Config": record{"CgroupParent": "<delegated-cgroup>", "AllowSubreaper": true}})
+	initCLI(t, []string{"Config"}, "bad-placeholder", "--pack", dir, "--config", "site.json", "--reference", "v2", "--profile", "keep-placeholder.json")
+	writeFixture(t, base, "no-cfg.json", record{"IncludeNextflowConfig": true})
+	initCLI(t, []string{"Config"}, "missing-cfg", "--pack", dir, "--config", "site.json", "--reference", "v2", "--profile", "no-cfg.json")
+}
+
+func TestInitAndInstallConfigFieldMerge(t *testing.T) {
+	d, cfg := countSite(t)
+	dir := filepath.Dir(cfg)
+	var site runner.Site
+	requireOK(t, loadConfig(d.SiteProfile, &site))
+	site.Config.CgroupParent = "/review/isolated"
+	site.Config.Grace = 5 * time.Second
+	site.Config.AllowSubreaper = true
+	writeFixture(t, dir, filepath.Base(d.SiteProfile), site)
+	target, _ := installCounter(t, "extra-count", "1.0.0")
+
+	cases := []struct {
+		name  string
+		patch record
+		want  runner.Site
+	}{
+		{
+			name:  "grace_only",
+			patch: record{"Grace": int64(7 * time.Second)},
+			want:  runner.Site{Config: site.Config},
+		},
+		{
+			name:  "subreaper_zero",
+			patch: record{"AllowSubreaper": false},
+			want:  runner.Site{Config: site.Config},
+		},
+		{
+			name:  "cgroup_zero",
+			patch: record{"CgroupParent": ""},
+			want:  runner.Site{Config: site.Config},
+		},
+		{
+			name:  "grace_zero",
+			patch: record{"Grace": 0},
+			want:  runner.Site{Config: site.Config},
+		},
+	}
+	cases[0].want.Config.Grace = 7 * time.Second
+	cases[1].want.Config.AllowSubreaper = false
+	cases[2].want.Config.CgroupParent = ""
+	cases[3].want.Config.Grace = 0
+
+	for _, tc := range cases {
+		writeFixture(t, dir, "delta.json", record{"Config": tc.patch})
+		args := []string{target.PackDir, "--config", cfg, "--profile", filepath.Join(dir, "delta.json"), "--reference", "v2"}
+		t.Run(tc.name+"/init", func(t *testing.T) {
+			r := initCLI(t, nil, append([]string{filepath.Join(dir, "draft"), "--pack"}, args...)...)
+			if r.Written || r.Filled.Config != tc.want.Config {
+				t.Errorf("written=%v got %+v, want %+v", r.Written, r.Filled.Config, tc.want.Config)
+			}
+		})
+		t.Run(tc.name+"/install", func(t *testing.T) {
+			r := packInstall(t, true, args...)
+			if r.Written || r.Filled.Config != tc.want.Config {
+				t.Errorf("written=%v got %+v, want %+v", r.Written, r.Filled.Config, tc.want.Config)
+			}
+		})
+	}
+
+	// A non-placeholder invalid CgroupParent must never be silently cleared.
+	site.Config.CgroupParent = "relative/cgroup"
+	writeFixture(t, dir, filepath.Base(d.SiteProfile), site)
+	writeFixture(t, dir, "delta.json", record{"Config": record{"AllowSubreaper": true}})
+	args := []string{target.PackDir, "--config", cfg, "--profile", filepath.Join(dir, "delta.json"), "--reference", "v2"}
+	initCLI(t, []string{"Config"}, append([]string{filepath.Join(dir, "bad-draft"), "--pack"}, args...)...)
+	if r := packInstall(t, false, args...); !slices.Contains(r.Missing, "Config") {
+		t.Fatalf("expected Config error for non-placeholder invalid parent, got %+v", r)
+	}
 }

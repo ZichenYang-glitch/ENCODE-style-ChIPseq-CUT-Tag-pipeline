@@ -62,7 +62,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 }
 ```
 
-在预览命令末尾加 `--profile ../changes.json` 再运行一次。已有补充文件时更新同一份即可，只填缺项和要改的设置。缺环境字段时也可在文件顶层加上对应字段，例如 `"Endpoint": "test-node"`。只补或覆盖一个镜像时可用 `--image 'COUNT=registry.example/count@sha256:…'`，填写核准的完整引用。该参数优先于补充文件和模板，可对不同进程重复指定。
+在预览命令末尾加 `--profile ../changes.json` 再运行一次。已有补充文件时更新同一份即可，只填缺项和要改的设置。局部修改 `Config` 时按字段合并，未指定的有效 `CgroupParent`、`AllowSubreaper`、`Grace` 会保留，显式给出的零值（如 `""`、`false`、`0`）按新值生效；仅当模板仍为占位符 `<delegated-cgroup>` 且补充的 `Config` 省略 `CgroupParent` 时才清空该占位值。缺环境字段时也可在文件顶层加上对应字段，例如 `"Endpoint": "test-node"`。只补或覆盖一个镜像时可用 `--image 'COUNT=registry.example/count@sha256:…'`，填写核准的完整引用。该参数优先于补充文件和模板，可对不同进程重复指定。
 
 预览不会改动文件。按 `next` 和 `hint` 补齐缺项并核对有效配置。在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。只在预览命令末尾追加 `--write` 不能保存，保存时必须明确确认方式和本次预览摘要。
 
@@ -228,7 +228,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json
 ```
 
-工具只取随包声明指定的提交，忽略当前工作区改动。默认生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.1`（按 S2i 声明 55 个进程键、24 个镜像坐标与 12 个交付进程、每样本 18 条规则，未含合并矩阵与结构化 QC，保持 `ready=false`）。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法、`--production-review`（保留历史 `.production.3` 只读核对稿）和 `--test-execution`。核对只检查映射，不查镜像实物。制备完成后按[首站步骤](#用本站已确认的设置准备独立测试站点)加 `--include-nextflow-config` 预览并由指定管理员确认。
+工具只取随包声明指定的提交，忽略当前工作区改动。默认生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.1`（按 S2i 声明 55 个进程键、24 个镜像坐标与 12 个交付进程、每样本 18 条规则，未含合并矩阵与结构化 QC，保持 `ready=false`）。已有经核对的逐坐标镜像表或旧站点配置与坐标映射时，可在制备时加 `--coordinates` / `--reuse-profile` 与 `--candidate-profile ../bulk-images.json` 按坐标生成待核对的候选 `--profile`（仅补缺失坐标，冲突或短名猜配拒绝，不自动核准）。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法、`--production-review`（保留历史 `.production.3` 只读核对稿）和 `--test-execution`。核对只检查映射，不查镜像实物。制备完成后按[首站步骤](#用本站已确认的设置准备独立测试站点)加 `--include-nextflow-config`（或使用生成的 `--profile`）预览并由指定管理员确认。
 
 ### 用本地文件生成参考声明
 

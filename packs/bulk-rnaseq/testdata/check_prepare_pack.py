@@ -167,6 +167,190 @@ def check_execution_images(tool, root, dest, lock, old_locks, coords):
     print("PASS  ordinary Bulk execution docker/apptainer image check, config/profile guards and stale locks")
 
 
+def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lock, old_locks, exec_report, old_site, launcher):
+    def pin(coord, runtime="docker"):
+        sha = hashlib.sha256(coord.encode()).hexdigest()
+        img = "example.invalid/bulk@sha256:" + sha if runtime == "docker" else "/bulk/" + sha + ".sif"
+        return {"Image": img, "SHA256": sha}
+
+    old_table = json.loads((old_pack / "production-images.json").read_bytes())["processes"]
+    old_coords = {row["image_coordinate"]: pin(row["image_coordinate"]) for row in old_table.values()}
+    prev_coords_file = root / "prev-coordinates.json"
+    prev_coords_file.write_text(json.dumps(old_coords))
+
+    # Verified legacy site config (.production.3 short-name TaskImages + valid Config).
+    site_doc = json.loads(old_site.read_bytes())
+    env_doc = json.loads(Path(site_doc["SiteProfile"]).read_bytes())
+    env_doc.update(Program=str(launcher), Endpoint="lab-node", Profile="b" * 64,
+                   Config={"CgroupParent": str(root / "delegated"), "AllowSubreaper": True, "Grace": 5000000000},
+                   TaskImages={proc: old_coords[row["image_coordinate"]] for proc, row in old_table.items()})
+    verified_env = root / "verified-old-env.json"
+    verified_env.write_text(json.dumps(env_doc))
+    verified_site = root / "verified-old-site.json"
+    verified_site.write_text(json.dumps({**site_doc, "PackDir": str(old_pack), "SiteProfile": str(verified_env)}))
+
+    # 1. Preparation-time coordinate reuse from the 34-coordinate .production.3 table covers 23/24 coords (54/55 keys).
+    partial_profile = root / "reuse-partial.json"
+    reused_pack = root / "bulk-exec-reused"
+    prep = subprocess.run([tool, installed.name, reused_pack.name,
+                           "--coordinates", str(prev_coords_file),
+                           "--candidate-profile", str(partial_profile)],
+                          cwd=root, capture_output=True, text=True)
+    assert prep.returncode == 0, prep.stderr
+    prep_doc = json.loads(prep.stdout)
+    assert prep_doc["candidate_lock_sha256"] == exec_lock
+    reuse = prep_doc["image_reuse"]
+    assert reuse["runtime"] == "docker" and reuse["complete"] is False and reuse["ready"] is False
+    assert (reuse["matched_coordinates"], reuse["total_coordinates"]) == (23, 24)
+    assert (reuse["matched_keys"], reuse["total_keys"]) == (54, 55)
+    assert reuse["missing_keys"] == ["NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA"]
+    assert reuse["missing_coordinates"] == [{
+        "image_coordinate": "community.wave.seqera.io/library/rsem_star:5acb4e8c03239c32",
+        "processes": ["NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA"],
+    }]
+    assert len(reuse["unused_coordinates"]) == 11
+    cand = json.loads(partial_profile.read_bytes())
+    assert set(cand) == {"IncludeNextflowConfig", "TaskImages"} and cand["IncludeNextflowConfig"] is True
+    assert len(cand["TaskImages"]) == 54 and "NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA" not in cand["TaskImages"]
+
+    # Previewing with only the 54-key candidate profile reports exactly 1 missing key and preserves Config.
+    preview_one = subprocess.run([
+        binary, "init", str(root / "trial-reuse"), "--pack", str(exec_dir), "--config", str(verified_site),
+        "--reference", "ref2", "--profile", str(partial_profile), "--json"], capture_output=True, text=True)
+    assert preview_one.returncode != 0
+    one_doc = json.loads(preview_one.stdout)
+    assert one_doc["missing"] == ["TaskImages.NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA"]
+    assert one_doc["filled"]["Config"] == env_doc["Config"] and not one_doc["written"] and not one_doc["ready"]
+
+    # Supplying only the 1 new coordinate via --image reaches pending local-admin confirmation and passes --check-images.
+    rsem_coord = "community.wave.seqera.io/library/rsem_star:5acb4e8c03239c32"
+    rsem_pin = pin(rsem_coord)
+    preview_ok = subprocess.run([
+        binary, "init", str(root / "trial-reuse"), "--pack", str(exec_dir), "--config", str(verified_site),
+        "--reference", "ref2", "--profile", str(partial_profile),
+        "--image", "NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA=" + rsem_pin["Image"], "--json"],
+        capture_output=True, text=True)
+    assert preview_ok.returncode == 0, preview_ok.stdout + preview_ok.stderr
+    ok_doc = json.loads(preview_ok.stdout)
+    assert ok_doc["ok"] and not ok_doc["written"] and not ok_doc["ready"]
+    assert ok_doc["filled"]["Config"] == env_doc["Config"]
+    assert "--local-admin" in ok_doc["next"] and "--preview-sha256" in ok_doc["next"]
+    assert not (root / "trial-reuse").exists()
+    checked_profile = root / "reused-filled.json"
+    checked_profile.write_text(json.dumps(ok_doc["filled"]))
+    coords_24 = {c: pin(c) for c in sorted(set(exec_report["task_coordinates"].values()))}
+    coords_24_file = root / "coords-24.json"
+    coords_24_file.write_text(json.dumps(coords_24))
+    verified = json.loads(subprocess.check_output([
+        tool, exec_dir, "--lock-sha256", exec_lock, "--check-images", checked_profile, coords_24_file]))
+    assert verified["mapping_matches"] is True and verified["runtime"] == "docker"
+
+    # 2. Standalone reuse on an already-prepared Pack using --reuse-profile + 1 new coordinate file -> 24/24 complete.
+    extra_coord = root / "new-rsem.json"
+    extra_coord.write_text(json.dumps({rsem_coord: rsem_pin}))
+    full_profile = root / "reuse-full.json"
+    exec_before = snapshot(exec_dir)
+    standalone = subprocess.run([
+        tool, exec_dir, "--lock-sha256", exec_lock,
+        "--reuse-profile", str(verified_env), str(old_pack / "production-images.json"),
+        "--coordinates", str(extra_coord), "--candidate-profile", str(full_profile)],
+        capture_output=True, text=True)
+    assert standalone.returncode == 0, standalone.stderr
+    assert snapshot(exec_dir) == exec_before
+    st_reuse = json.loads(standalone.stdout)["image_reuse"]
+    assert st_reuse["complete"] is True and st_reuse["matched_coordinates"] == 24 and st_reuse["matched_keys"] == 55
+    assert st_reuse["missing_coordinates"] == [] and st_reuse["missing_keys"] == []
+    full_preview = subprocess.run([
+        binary, "init", str(root / "trial-full"), "--pack", str(exec_dir), "--config", str(verified_site),
+        "--reference", "ref2", "--profile", str(full_profile), "--json"], capture_output=True, text=True)
+    assert full_preview.returncode == 0 and json.loads(full_preview.stdout)["ok"]
+
+    # 3. Partial Config patch preserves unmodified CgroupParent and Grace while applying AllowSubreaper=false.
+    env_full = dict(env_doc, TaskImages=json.loads(full_profile.read_bytes())["TaskImages"])
+    env_full_file = root / "verified-full-env.json"
+    env_full_file.write_text(json.dumps(env_full))
+    site_full_file = root / "verified-full-site.json"
+    site_full_file.write_text(json.dumps({**site_doc, "PackDir": str(old_pack), "SiteProfile": str(env_full_file)}))
+    partial_cfg = root / "partial-cfg.json"
+    partial_cfg.write_text(json.dumps({"IncludeNextflowConfig": True, "Config": {"AllowSubreaper": False}}))
+    cfg_preview = subprocess.run([
+        binary, "init", str(root / "trial-cfg"), "--pack", str(exec_dir), "--config", str(site_full_file),
+        "--reference", "ref2", "--profile", str(partial_cfg), "--json"], capture_output=True, text=True)
+    assert cfg_preview.returncode == 0
+    assert json.loads(cfg_preview.stdout)["filled"]["Config"] == dict(env_doc["Config"], AllowSubreaper=False)
+
+    # 4. Fail-closed checks: no short-name guessing, conflicts, shared-image mismatch, Apptainer SIF collision, overwrite.
+    def expect_fail(args, needle, out_file=None):
+        res = subprocess.run([tool, *args], cwd=root, capture_output=True, text=True)
+        assert res.returncode != 0 and not res.stdout and "Traceback" not in res.stderr, res.stdout + res.stderr
+        assert needle in res.stderr, f"expected {needle!r} in {res.stderr!r}"
+        if out_file is not None:
+            assert not out_file.exists()
+
+    short_only = root / "short-only.json"
+    short_only.write_text(json.dumps({"FASTQC": pin("quay.io/biocontainers/fastqc:0.12.1--hdfd78af_0")}))
+    expect_fail([exec_dir, "--lock-sha256", exec_lock, "--coordinates", short_only,
+                 "--candidate-profile", root / "out-short.json"], "禁止按短名猜配", root / "out-short.json")
+
+    first_coord = next(iter(old_coords))
+    conflict_coord = root / "conflict-coord.json"
+    conflict_coord.write_text(json.dumps({first_coord: pin("conflict:" + first_coord)}))
+    expect_fail([exec_dir, "--lock-sha256", exec_lock, "--coordinates", prev_coords_file,
+                 "--coordinates", conflict_coord, "--candidate-profile", root / "out-conflict.json"],
+                "冲突", root / "out-conflict.json")
+
+    # Shared-image conflict in old profile (SAMTOOLS_SORT vs SAMTOOLS_INDEX share one coordinate).
+    bad_shared_env = root / "bad-shared-env.json"
+    bad_tasks = dict(env_doc["TaskImages"], SAMTOOLS_INDEX=pin("different-samtools"))
+    bad_shared_env.write_text(json.dumps({**env_doc, "TaskImages": bad_tasks}))
+    expect_fail([exec_dir, "--lock-sha256", exec_lock,
+                 "--reuse-profile", bad_shared_env, old_pack / "production-images.json",
+                 "--candidate-profile", root / "out-shared.json"], "共享镜像坐标", root / "out-shared.json")
+
+    # Incomplete shared-image binding in old profile.
+    incomplete_shared_env = root / "incomplete-shared-env.json"
+    inc_tasks = dict(env_doc["TaskImages"])
+    inc_tasks.pop("SAMTOOLS_INDEX")
+    incomplete_shared_env.write_text(json.dumps({**env_doc, "TaskImages": inc_tasks}))
+    expect_fail([exec_dir, "--lock-sha256", exec_lock,
+                 "--reuse-profile", incomplete_shared_env, old_pack / "production-images.json",
+                 "--candidate-profile", root / "out-inc.json"], "绑定不完整", root / "out-inc.json")
+
+    # Old short-name profile paired with new full-name task_coordinates must refuse short-name guessing.
+    exec_summary = root / "exec-summary.json"
+    exec_summary.write_text(json.dumps(exec_report))
+    expect_fail([exec_dir, "--lock-sha256", exec_lock,
+                 "--reuse-profile", verified_env, exec_summary,
+                 "--candidate-profile", root / "out-mismatch.json"], "禁止按短名猜配", root / "out-mismatch.json")
+
+    # Apptainer: valid reuse works; duplicate .sif path across distinct coordinates fails; mixed runtime fails.
+    app_coords = {c: pin(c, "apptainer") for c in old_coords}
+    app_file = root / "app-coords.json"
+    app_file.write_text(json.dumps(app_coords))
+    app_out = root / "reuse-app.json"
+    app_res = subprocess.run([tool, exec_dir, "--lock-sha256", exec_lock, "--coordinates", app_file,
+                              "--candidate-profile", app_out], capture_output=True, text=True)
+    assert app_res.returncode == 0 and json.loads(app_res.stdout)["image_reuse"]["runtime"] == "apptainer"
+    c1, c2 = list(app_coords)[:2]
+    dup_sif = root / "dup-sif.json"
+    dup_sif.write_text(json.dumps({**app_coords, c2: app_coords[c1]}))
+    expect_fail([exec_dir, "--lock-sha256", exec_lock, "--coordinates", dup_sif,
+                 "--candidate-profile", root / "out-sif.json"], "不同的 SIF 路径", root / "out-sif.json")
+    expect_fail([exec_dir, "--lock-sha256", exec_lock, "--coordinates", app_file, "--coordinates", extra_coord,
+                 "--candidate-profile", root / "out-mixed.json"], "冲突", root / "out-mixed.json")
+
+    # Refuses overwriting existing candidate profile, rejects stale locks, and rejects non-execution modes.
+    before_bytes = partial_profile.read_bytes()
+    expect_fail([exec_dir, "--lock-sha256", exec_lock, "--coordinates", prev_coords_file,
+                 "--candidate-profile", partial_profile], "已存在")
+    assert partial_profile.read_bytes() == before_bytes
+    expect_fail([exec_dir, "--lock-sha256", old_locks[0], "--coordinates", prev_coords_file,
+                 "--candidate-profile", root / "out-stale.json"], "锁摘要不符", root / "out-stale.json")
+    expect_fail(["--production-review", installed.name, "bad-review-reuse", "--coordinates", prev_coords_file,
+                 "--candidate-profile", root / "out-review.json"], "仅用于普通 Bulk", root / "out-review.json")
+    print("PASS  coordinate-based image reuse (23/24 -> 54/55 + 1 new key, reuse-profile, conflict/no-guess/SIF/Config guards)")
+
+
 def check(binary, root):
     source = Path(__file__).resolve().parents[1]
     kit = root / "test kit"
@@ -446,6 +630,7 @@ def check(binary, root):
     assert "--local-admin" in pdoc["next"] and "--write" in pdoc["next"] and "--preview-sha256" in pdoc["next"]
     assert not (root / "trial-bulk").exists()
     print("PASS  ordinary Bulk execution Pack (55 keys, 24 coords, 18 roles), old-draft reuse and review_only rejection")
+    check_image_reuse(tool, binary, root, installed, dest, exec_dir, exec_lock, (*old_locks, lock), exec_report, old_site, launcher)
 
     assert snapshot(kit) == preview
     installed.rename(root / "removed source")
