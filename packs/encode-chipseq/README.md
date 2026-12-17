@@ -58,7 +58,7 @@ CGO_ENABLED=0 go build -trimpath -o "$work/helixweave" ./cmd/helixweave
 "$work/helixweave" pack compile "$p" --json > "$work/compiled.json"
 "$work/helixweave" pack conformance "$p" --inputs-only --json
 CGO_ENABLED=0 go test -count=1 -v -overlay="$p/testdata/overlay.json" \
-  -run '^TestEncode(Preview|ReadOnly|NamedOutputGap)$' ./cmd/helixweave
+  -run '^TestEncode(Preview|ReadOnly|NamedOutputGap|Publication)$' ./cmd/helixweave
 python3 -B "$p/testdata/test_native.py" -v
 ```
 
@@ -72,6 +72,7 @@ HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakem
 - 输入检查应有三项通过，含核锁和两个样本表摘要。Go 测试通过只添加测试文件的 overlay 复用现有 CLI 夹具，在临时回环站点验证只读导入和接口，另核对两次计划渲染、配置和表格。完整 `pack conformance` 尚无 Snakemake 结果回放，省略 `--inputs-only` 时应退出 1 并报告 `publication=unverified`。
 - [原生用例](testdata/test_native.py)仅在临时目录把这两份预览的索引前缀补入行，补上 `samples` 和合成 `genome_resources`，再调用仓库的配置检查、样本检查和清单生成函数。普通输入检查不做这些补充，也不保证任意自选配置符合分组、IDR 或参考资源要求。预览文件不可直接交给 [Snakefile](../../workflow/Snakefile)。
 - `TestEncodeNamedOutputGap` 单独替换格式，复现 `invalid public output pattern`。具名模式要求每条产物声明引用公开格式，原有四条可选规则引用的 FRiP 和清单都是私有格式。它们保留在字典中，移出交付列表。Snakemake 暂不支持 `inventory_id` 和 `manifest_output_type` 声明，清单对应关系由[交付规则](workflow/Snakefile)核对。
+- `testdata/probe_publication.py` 复用 `test_native.py` 的合成生产者和现有 `{engine, results}` 声明，核对 `fixtures/golden/qc/`、`fixtures/publication.json` 与结果契约及合成原字节一致；同时复现完整检查仍为 3/4 且 `publication=unverified`，给临时副本加内联引擎报 `unsupported fixture driver`，外部 `publication` 引用报 `invalid publication fixture reference`。运行 `python3 -B "$p/testdata/probe_publication.py" "$work/helixweave"`。同一 overlay 的 `TestEncodePublication` 用宿主严格读取器、计划、来源清单和 `lifecycle.Observe` 复验这些材料，并覆盖缺表、未声明文件、串样、空指标、原字节和预期篡改。
 - [Python 项目](../../pyproject.toml)版本为 0.4.1。包内 `upstream.revision` 锁定交付入口的 SHA-256。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](../../workflow/schemas/config.schema.json)和[样本约定](../../workflow/schemas/samples.schema.yaml)的封闭子集。参考检查固定为 `strict`。Pack 不包含分析生产规则、引擎或站点运行锁。
 
 如需复现早期宿主故障用例，另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。下方测试专用的临时生产规则不参与站点副本生成和运行。

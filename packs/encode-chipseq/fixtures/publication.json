@@ -1,0 +1,96 @@
+{
+  "engine": {
+    "outputs": [
+      {
+        "output": "qc/s000001.mito_fraction.tsv",
+        "role": "mito_fraction",
+        "artifact_id": "mito_fraction.s000001",
+        "golden": "golden/qc/s000001.mito_fraction.tsv"
+      },
+      {
+        "output": "qc/s000002.mito_fraction.tsv",
+        "role": "mito_fraction",
+        "artifact_id": "mito_fraction.s000002",
+        "golden": "golden/qc/s000002.mito_fraction.tsv"
+      },
+      {
+        "output": "qc/s000003.mito_fraction.tsv",
+        "role": "mito_fraction",
+        "artifact_id": "mito_fraction.s000003",
+        "golden": "golden/qc/s000003.mito_fraction.tsv"
+      },
+      {
+        "output": "qc/s000004.mito_fraction.tsv",
+        "role": "mito_fraction",
+        "artifact_id": "mito_fraction.s000004",
+        "golden": "golden/qc/s000004.mito_fraction.tsv"
+      }
+    ]
+  },
+  "results": {
+    "extract": {
+      "artifacts": [
+        {
+          "output_type": "mito_fraction",
+          "relative_path": "results/qc/s000001.mito_fraction.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "mito_fraction",
+          "relative_path": "results/qc/s000002.mito_fraction.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "mito_fraction",
+          "relative_path": "results/qc/s000003.mito_fraction.tsv",
+          "mime_type": "text/tab-separated-values"
+        },
+        {
+          "output_type": "mito_fraction",
+          "relative_path": "results/qc/s000004.mito_fraction.tsv",
+          "mime_type": "text/tab-separated-values"
+        }
+      ]
+    },
+    "qc": {
+      "metrics": [
+        {
+          "name": "pre_duplicate_mapped_reads",
+          "display_name": "Pre_duplicate_mapped_reads",
+          "scope": "sample",
+          "unit": "count",
+          "sample_id": "Input",
+          "source_artifact_id": "mito_fraction.s000004",
+          "value": "23"
+        },
+        {
+          "name": "pre_duplicate_mapped_reads",
+          "display_name": "Pre_duplicate_mapped_reads",
+          "scope": "sample",
+          "unit": "count",
+          "sample_id": "S",
+          "source_artifact_id": "mito_fraction.s000001",
+          "value": "20"
+        },
+        {
+          "name": "pre_duplicate_mapped_reads",
+          "display_name": "Pre_duplicate_mapped_reads",
+          "scope": "sample",
+          "unit": "count",
+          "sample_id": "S1",
+          "source_artifact_id": "mito_fraction.s000002",
+          "value": "0"
+        },
+        {
+          "name": "pre_duplicate_mapped_reads",
+          "display_name": "Pre_duplicate_mapped_reads",
+          "scope": "sample",
+          "unit": "count",
+          "sample_id": "S2",
+          "source_artifact_id": "mito_fraction.s000003",
+          "value": "22"
+        }
+      ]
+    }
+  }
+}

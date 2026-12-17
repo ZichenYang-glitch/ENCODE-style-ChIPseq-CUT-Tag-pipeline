@@ -45,7 +45,7 @@ helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 
 已有获准入口和配套环境的管理员可按[本机站点指南](site/SITE.md)准备独立执行副本并预览封存计划。以下限制针对随包只读目录。
 
 - [声明](workflow.yaml)锁定 cLoops2 v0.0.5 的 `scripts/tracPre2.py` 文件摘要。此包没有引擎或站点运行环境。通用 custom 驱动按固定程序和入口启动，独立站点用启动器把计划交给原脚本。仍需获准的入口和依赖、真实参考、逐对读段及 PET 来源核验。`resume_capability: none`。
-- 原包的完整 `pack conformance` 仍非零退出并报告 `publication: unverified`。两种 BEDPE 的展示轨道按需准备。预处理缺少 `cloops2_ixy`、`called_loop_anchors` 和 `balanced_contact_matrix`，`hitrac-cloops2-loop-v1` 保持 `blocked`。没有 loop 或 domain 调用结果。
+- 原包的完整 `pack conformance` 仍非零退出并报告 `publication: unverified`。只读包不含锁定的上游入口，结果回放只能用同结果契约的临时合成入口验证；直接给原包内联结果夹具会因入口缺失或摘要不符被拒。两种 BEDPE 的展示轨道按需准备。预处理缺少 `cloops2_ixy`、`called_loop_anchors` 和 `balanced_contact_matrix`，`hitrac-cloops2-loop-v1` 保持 `blocked`。没有 loop 或 domain 调用结果。
 
 ## 复验宿主能读取的范围
 
@@ -64,9 +64,14 @@ python3 -B packs/hitrac-preprocess/fixtures/probe_qc.py helixweave
 | 对照 | 宿主结果 |
 | --- | --- |
 | `native`、`reverse`、`default` | 原行序、整行换序、默认阈值 10 与表头相符，均读回同样 4 项。 |
+| `unpublished` | 仅互换未声明的 cis 比例，仍只发布 4 项计数，不宣称已核过比例。 |
+| `no-engine` | 临时副本只保留输入检查时，完整检查退出 1 并报告 `publication: unverified`，不把输入通过当作已发布。 |
 | `tokens`、`borrow`、`missing` | 只交换标识、互换 noBg 计数或缺必填值，均拒绝整批。 |
 | `bedpe-only`、`stale-mapq` | 只删去一个 all 记录，或计划为 10 而表头仍为 17，均拒绝。 |
 | `named`、`detached` | 补上 `sample` 的旧副本替换原表时表头不符。交换原表两项 cis 比例并另留旧副本时，文件清单不符。 |
-| `unpublished` | 仅互换未声明的 cis 比例，仍只发布 4 项计数，不宣称已核过比例。 |
+| `no-summary`、`no-bedpe` | 省略必需的运行级汇总或样本级 noBg 文件时，文件清单不符。 |
+| `qc-expect`、`extract-expect`、`golden-bytes` | 改错预期 QC、抽取产物或独立原字节时，分别拒绝发布。 |
+
+脚本还会复验原包仍为 2/3（只缺 `publication`），并复现只读包内联夹具的两种拒绝：锁定的上游入口不在包内，或补入合成入口后摘要不符。真实引擎回放所需的入口契约由宿主后续决定。
 
 同样的计数不能证明等长文件内的 PET 确实来自对应读段。真实运行、参考边界、逐对来源及完整 QC 仍需独立验收。
