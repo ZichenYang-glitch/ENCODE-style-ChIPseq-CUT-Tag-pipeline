@@ -16,13 +16,14 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--json]
+const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--offline | --online] [--json]
 预览本站的增装、只读转执行或换版。默认不写入。核对后由管理员执行 next 命令，--json 始终只读。`
 
 type installImage struct {
-	Image  string   `json:"image,omitempty"`
-	Keys   []string `json:"keys"`
-	Status string   `json:"status"`
+	Coordinates []string `json:"coordinates,omitempty"`
+	Image       string   `json:"image,omitempty"`
+	Keys        []string `json:"keys"`
+	Status      string   `json:"status"`
 }
 
 // Retain only this preview's lock identities for the catalog planner.
@@ -92,27 +93,20 @@ func (r *siteDraft) imageSummary(pins map[string]runner.TaskImage, keys map[stri
 	for _, pin := range pins {
 		seen[pin] = true
 	}
-	index := map[runner.TaskImage]int{}
 	for _, key := range slices.Sorted(maps.Keys(keys)) {
 		pin := r.Filled.TaskImages[key]
-		i, ok := index[pin]
-		if !ok {
-			status := "confirm"
-			if seen[pin] {
-				status = "reuse"
-			}
-			if !pin.DockerPinned() {
-				status = "missing"
-			}
-			i = len(r.Images)
-			index[pin] = i
-			r.Images = append(r.Images, installImage{Image: pin.Image, Status: status})
+		status := "confirm"
+		if seen[pin] {
+			status = "reuse"
 		}
-		r.Images[i].Keys = append(r.Images[i].Keys, key)
+		if !pin.DockerPinned() {
+			status = "missing"
+		}
+		r.addImage(pin.Image, status, []string{key})
 	}
 }
 
-func (r *siteDraft) install(c installation, d deployment, args []string, write, local bool, preview, decision string) error {
+func (r *siteDraft) install(c installation, d deployment, args []string, write, local bool, preview string, session *installSession) error {
 	out := c.out
 	if out == "" {
 		out = filepath.Join(filepath.Dir(c.config), "site-"+r.Lock[:12])
@@ -149,6 +143,17 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 	}
 	if r.Action == "unchanged" {
 		r.Site, r.Hint, r.Next = c.config, "此版本已在配置中启用，未写入。", "无需重启。运行就绪情况以站点预检为准。"
+		if r.hasGaps() {
+			raw, err := json.Marshal([]any{c.config, c.doc, r.Filled, local})
+			if err != nil {
+				return err
+			}
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			return r.confirm(append([]string{exe, "pack", "install"}, args...), pack.Digest(raw), write, local, preview, session)
+		}
 		return nil
 	}
 	parent, err := openRoot(filepath.Dir(target), safefs.Work)
@@ -173,7 +178,7 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 		return err
 	}
 	r.Hint = "确认后只写新配置。现有站点保持运行，排空活动任务后再切换。"
-	if err := r.confirm(append([]string{exe, "pack", "install"}, args...), pack.Digest(raw), write, local, preview, decision); err != nil || !write {
+	if err := r.confirm(append([]string{exe, "pack", "install"}, args...), pack.Digest(raw), write, local, preview, session); err != nil || !write {
 		return err
 	}
 	base := filepath.Base(target)
@@ -195,7 +200,7 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 func (r siteDraft) installText() string {
 	var b strings.Builder
 	if r.ID != "" {
-		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "unchanged": "已登记"}[r.Action]
+		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "unchanged": "已登记", "draft": "首装草稿"}[r.Action]
 		if !r.OK {
 			action = "未应用"
 		}
@@ -215,9 +220,34 @@ func (r siteDraft) installText() string {
 			fmt.Fprintln(&b, "Nextflow config  upstream/nextflow.config")
 		}
 	}
-	for _, img := range r.Images {
-		label := map[string]string{"reuse": "复用", "confirm": "待核对", "missing": "待补齐"}[img.Status]
-		fmt.Fprintf(&b, "镜像  %s  %s  %s\n", label, strings.Join(img.Keys, ", "), img.Image)
+	if r.Platform != "" {
+		missing, pulled := 0, 0
+		for _, img := range r.Images {
+			if img.Status == "missing" {
+				missing++
+			}
+			if img.Status == "pulled" {
+				pulled++
+			}
+		}
+		fmt.Fprintf(&b, "镜像  %s  共 %d 个，复用 %d 个，待补 %d 个，已下载 %d 个。用 --json 预览详情。\n", r.Platform, len(r.Images), len(r.Images)-missing-pulled, missing, pulled)
+		for _, img := range r.Images {
+			if img.Status == "missing" && !slices.Contains(r.Missing, img.Image) {
+				fmt.Fprintln(&b, "待补 ", img.Image)
+			}
+		}
+		if r.InputDir != "" {
+			fmt.Fprintln(&b, "输入 ", r.InputDir)
+		}
+		if r.ReferenceDir != "" {
+			fmt.Fprintln(&b, "参考目录 ", r.ReferenceDir)
+		}
+		fmt.Fprintf(&b, "written=%t  ready=false  service_checked=false\n", r.Written)
+	} else {
+		for _, img := range r.Images {
+			label := map[string]string{"reuse": "复用", "confirm": "待核对", "missing": "待补齐"}[img.Status]
+			fmt.Fprintf(&b, "镜像  %s  %s  %s\n", label, strings.Join(img.Keys, ", "), img.Image)
+		}
 	}
 	if len(r.Revisions) > 0 {
 		fmt.Fprintln(&b, "参考 ", strings.Join(r.Revisions, ", "))

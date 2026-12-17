@@ -34,7 +34,7 @@ func assignedAdmin(st unix.Stat_t, raw []byte, uid, euid int) bool {
 		strings.TrimSuffix(string(raw), "\n") == strconv.Itoa(uid)
 }
 
-func localDecision(preview string) string {
+func localDecision(preview, detail string) string {
 	if !runner.SHA.MatchString(preview) {
 		return ""
 	}
@@ -46,7 +46,7 @@ func localDecision(preview string) string {
 		return ""
 	}
 	defer func() { _ = tty.Close() }()
-	if _, err := fmt.Fprintf(tty, "预览摘要 %s\n确认已对照独立可信发布记录核对来源、修订、入口、锁摘要及本次配置，请输入 approve 包ID@版本，直接回车取消。\n> ", preview); err != nil {
+	if _, err := fmt.Fprintf(tty, "预览摘要 %s\n%s确认已对照独立可信发布记录核对来源、修订、入口、锁摘要及本次配置，请输入 approve 包ID@版本，直接回车取消。\n> ", preview, detail); err != nil {
 		return ""
 	}
 	line, err := bufio.NewReader(tty).ReadSlice('\n')

@@ -30,6 +30,10 @@ def check_declaration():
     doc = yaml.safe_load(text)
     dictionary = json.loads((HERE / "dictionary.json").read_bytes())
     assert doc["version"] == dictionary["version"] == EXECUTION_VERSION
+    mapped = yaml.safe_load(prep["with_coordinates"](text, report))
+    assert mapped.pop("version") == EXECUTION_VERSION + ".images.1"
+    assert mapped["engine"].pop("task_coordinates") == report["task_coordinates"]
+    assert mapped == {k: v for k, v in doc.items() if k != "version"}
     assert not dictionary["metrics"] and report["qc_status"] == "unknown" and "image_only" not in report
     coords = report["task_coordinates"]
     assert coords == {e["process"]: e["image_coordinate"] for e in entries}
@@ -133,7 +137,7 @@ def execution(root, candidate, binary, git):
     lock = run(*tool, git, second)["candidate_lock_sha256"]
     assert lock == report["candidate_lock_sha256"] and not report["ready"]
     assert report["qc_status"] == "unknown" and "PackLockSHA256" not in report
-    assert report["version"] == EXECUTION_VERSION and "image_only" not in report
+    assert report["version"] == EXECUTION_VERSION + ".images.1" and "image_only" not in report
     assert "review_only" not in (dest / "workflow.yaml").read_text()
     compiled = cli("compile", dest)
     assert compiled["lock"] == json.loads((dest / "pack.lock.json").read_bytes())

@@ -117,6 +117,8 @@ func TestInitPackReuse(t *testing.T) {
 		t.Fatalf("wrong profile %+v", preview.Filled)
 	}
 	confirm := initConfirmation(t, args, preview)
+	initCLI(t, []string{}, confirm...)
+	confirm = slices.DeleteFunc(confirm, func(a string) bool { return a == "--json" })
 	written := initCLI(t, nil, confirm...)
 	if !written.Written || !strings.Contains(written.Next, "doctor") || !reflect.DeepEqual(written.Filled, preview.Filled) {
 		t.Fatal("preview does not match draft")

@@ -214,7 +214,7 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	defer root.Close()
 	a, err := pack.Load(root, pack.Digest(rawLock))
 	traceOK(t, err)
-	if a.ID() != "bulk-rnaseq" || a.Version() != "1.0.0-alpha.4.execution.1" || a.ReviewOnly() || a.Tables() {
+	if a.ID() != "bulk-rnaseq" || a.Version() != "1.0.0-alpha.4.execution.1.images.1" || a.ReviewOnly() || a.Tables() || len(a.TaskCoordinates()) != 55 {
 		t.Fatalf("unexpected ordinary Bulk Pack: id=%s version=%s review=%v tables=%v", a.ID(), a.Version(), a.ReviewOnly(), a.Tables())
 	}
 
