@@ -53,7 +53,13 @@ func scaffoldCommand(args []string) (any, error) {
 		digest := pack.Digest(params)
 		result["schema_sha256"] = digest
 		origin = name + " SHA-256 " + digest
-		hint = "已原样复制参数声明，未展开引用或开放参数。"
+		hint = "已原样复制参数声明，未复制引用或开放参数。"
+		if sheet := pack.HintSampleSheet(src, name, digest); sheet != nil {
+			result["samplesheet_hint"] = sheet
+			hint += "样本表提示仅供核对，请自行准备表定义和引用，按实际表头确认列序和映射。"
+		} else {
+			hint += "未取得明确的本地样本表列，请核对 input.schema 或手动填写。"
+		}
 	}
 	result["upstream_params"] = path
 	result["hint"] = hint + "请先补齐 workflow.yaml 和样本输入，核对参数、参考、主结果、生产进程、归属和必需 QC，再执行 next 预览。"
@@ -83,7 +89,7 @@ func scaffoldCommand(args []string) (any, error) {
 }
 
 // Reuse the native document intact, including grouped definitions, constraints
-// and exact defaults. Only pack compile resolves references and checks bindings.
+// and exact defaults. Hints never change the copied document or bind fields.
 func scaffoldParams(src *safefs.Root) (string, []byte, error) {
 	for _, name := range []string{"nextflow_schema.json", "params.schema.json", "params.json"} {
 		data, err := pack.Read(src, name, pack.MaxCompiledFile)
