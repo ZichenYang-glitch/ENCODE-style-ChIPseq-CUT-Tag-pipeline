@@ -96,7 +96,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 | 缺环境或镜像 | 追加 `--profile changes.json` 补充配置，单项也可用 `--image 'KEY=仓库地址@sha256:摘要'`。无唯一兼容环境时提供完整的 Nextflow + Docker 配置。按需指定 `--nextflow-profile NAME`。 |
 | 多个参考候选 | 追加 `--reference REV`，将 REV 换成允许本次使用的修订。唯一兼容项会列在预览中，确认前核对。无兼容项时先在站点登记。 |
 | `add_execution` / `promote_execution` | 增装，或把只读登记和执行项一起切换。若包声明 `review_only: true`，须另取执行版。 |
-| `switch_execution` | 优先沿用该流程自己的活动环境，重新核对具名配置、新旧版本和两份参考范围。旧配置保留在 `RecoveryOnly` 供原任务恢复。不得把新版文件写进旧目录。 |
+| `switch_execution` | 优先沿用该流程自己的活动环境。换版默认清除具名配置并关闭随包配置，预览会提示差异。确认新版支持原配置时可加 `--nextflow-profile NAME`，再核对新旧版本和两份参考范围。旧配置保留在 `RecoveryOnly` 供原任务恢复。不得把新版文件写进旧目录。 |
 | `unchanged` | 所选配置已登记同一版本与设置。不会创建新目录，无需为本次操作重启。 |
 | `VERSION_CONFLICT` | 检查同版本异锁、同锁异设置或仅供恢复的历史登记。不要覆盖原包或改写历史锁。 |
 
