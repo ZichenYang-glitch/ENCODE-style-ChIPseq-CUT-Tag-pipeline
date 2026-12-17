@@ -8,9 +8,14 @@
 
 本包仅供本机合成试用。需要系统 Python 3。核对官方 test 执行版还需要 Git 和可信的本地离线源码。请在包外选择新目录。
 
-**准备官方 test 与 Docker 的配置。** 在包根目录执行下列命令。先核对[执行声明与交付范围](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。执行版按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)与其他 Standard Pack 共用首次授权。内部步骤可复用已选定的核准镜像，无需逐个配置样本标签。可先只读核对，有本站模板后再预览配置。正式实验室首跑仍待验证。
+**准备普通 Bulk 或官方 test 执行包。** 在包根目录按需选择其一执行。两者都按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)与其他 Standard Pack 共用首次授权，内部步骤依 S2i 复用已选定的核准镜像，无需逐个配置样本标签。普通 Bulk 默认复用 `rnaseq-reference-v1` 与现有输入目录，预览时加 `--include-nextflow-config`；官方 test 另用八槽参考与 `--nextflow-profile test`（见[测试执行说明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)）。正式实验室首跑仍待验证。
 
 ```sh
+# 普通 Bulk 执行版（默认，1.0.0-alpha.4.execution.1）
+./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack
+./helixweave pack compile ../bulk-pack --json
+
+# 官方 test 执行版（1.0.0-alpha.4.test.1.execution.2）
 ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack
 ./helixweave pack compile ../test-pack --json
 ```
@@ -56,7 +61,7 @@
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
 - 在已有 Docker 站点[增装或换版](SITE.md#给已有站点增加一个执行流程)时，用 `./helixweave pack install PACK --config SITE` 预览 Standard Nextflow 执行包。只有上游目录时，用 `./helixweave pack scaffold SOURCE --out NEWDIR` 生成作者草稿。已有手工条目也可用 [`pack switch-execution`](SITE.md#为已有流程换版)。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
-- `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。本版 Bulk 生产、官方 `test` 输入和源码核对稿均锁定 `review_only: true`，只能核对，禁止用于建号或启动。
+- `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。历史 Bulk 生产核对稿（`--production-review`）、官方 `test` 输入和源码核对稿均锁定 `review_only: true`，只能核对，禁止用于建号或启动。
 - 已有站点授权的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项各有独立的 `PackLockSHA256`，使用 `pack install` 可自动填写。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 
@@ -64,12 +69,13 @@
 
 | 目标 | 在本包根目录使用的入口 | 本版核对范围 |
 | --- | --- | --- |
-| 核对 Bulk 生产配置 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site` | 从指定提交准备候选锁和 56 个进程的镜像核对表。 |
-| 核对 Bulk 官方 test 输入 | `./start-site --prepare ../test-site --bulk-test` | 单独生成测试草稿，待核项目见 `test-checks.json`。 |
-| 核对 Bulk 官方 test 源码 | `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` | 从本地 Git 仓库检出固定提交，核对入口和配置。副本禁止启动。 |
+| 准备普通 Bulk 执行包 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack` | 从固定提交制备 `1.0.0-alpha.4.execution.1`（S2i、55 键、24 坐标、12 进程/18 规则，复用 `rnaseq-reference-v1`）；接 `init --pack … --include-nextflow-config` 预览。合并矩阵与结构化 QC 未证实。 |
+| 核对历史 Bulk 生产稿 | `./packs/bulk-rnaseq/site/prepare-pack --production-review ../rnaseq ../bulk-review` | 保留历史 `.production.3`（`review_only: true`）与 56 进程 `production-images.json` 对照，禁止启动。 |
+| 准备 Bulk 官方 test 执行包 | `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` | 见 [TEST.md](../../packs/bulk-rnaseq/site/test/TEST.md)，制备 `.test.1.execution.2`（68 键、27 坐标、八槽参考、`NextflowProfile=test`）；下一步待真实镜像与实跑验收。 |
+| 核对 Bulk 官方 test 输入/源码 | `./start-site --prepare ../test-site --bulk-test`（可加 `--test-source ../rnaseq`） | 单独生成只读测试核对稿，待核项目见 `test-checks.json`，禁止启动。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
-| 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和下载。限单输入根和单参考版本，不支持恢复。 |
-| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备和预览。Snakemake 的只读暂存已用合成标记验证，原生流程与真实结果仍待验收。 |
+| 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和 5 件下载。限单输入根和单参考版本，不支持恢复；下一步待真实容器运行与结果验收。 |
+| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备、预览和 Snakemake 合成只读暂存；下一步待原生流程、真实容器与结果规则验收。 |
 
 三条科学流程均未在本版实跑。站点工具不会改变演示权限。若只想试一次从提交到下载的完整操作，请使用下方计数演示。
 

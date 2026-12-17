@@ -1,5 +1,13 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-17 · P0 普通 Bulk RNA-seq 轻量执行入口（IRENE-471）
+
+普通 Bulk（`bulk-rnaseq`）沿用 [ADR-10](../architecture/platform-overview.md#adr-10-上游内部步骤与交付归属) 和 [S2i](../architecture/workflow-pack-and-hook-v1-spec.md#s2i-标准包的内部步骤)，以独立版本 `1.0.0-alpha.4.execution.1` 和新锁接入默认 `prepare-pack` 入口，不再默认落到只读的 `.production.3`。一次制备后直接走标准 `init --pack` 或 `pack install` 预览与首装确认，复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境（`--include-nextflow-config`），无需借用官方 `test` 配置或八槽参考。历史 `.production.3` 改由 `--production-review` 保留只读，与 `test` 输入和源码核对稿一同保持 `review_only: true` 和原锁不变。
+
+对照固定提交 `nf-core/rnaseq 3.26.0`（`e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）的真实入口与模块配置，本版显式声明 12 个交付进程、每样本 18 条文件规则（含 `RSEQC_TIN` 的 `{sample}.summary.txt`，按字节归属），以及 55 个进程键、24 个上游镜像坐标（补齐缺 `transcript_fasta` 时必经的 `MAKE_TRANSCRIPTS_FASTA` 与 `strandedness=auto` 所需的 `SALMON_INDEX`）。原生上游不存在随包合成夹具的 `mapping_counts.tsv` 与 `star_mapping.tsv`；`SALMON_QUANT` 和 `MULTIQC` 为目录输出且当前逐件见证拒绝目录链接；`CUSTOM_TX2GENE` 无样本元数据且默认三列与两列读取器不符；`TXIMETA_TXIMPORT` 合并矩阵尚无原生浮点兼容和成员证人支撑。因此本版不把合并矩阵和结构化 QC 标作完整，保持 `qc_status=unknown`、`ready=false`，真实容器与科学运行仍待现场单独验收。
+
+其余三项现状与下一步（详见各包指南）：**官方 test**（[TEST.md](../../packs/bulk-rnaseq/site/test/TEST.md)）已具备 `.test.1.execution.2`（S2i、68 键、27 坐标、八槽参考与 `NextflowProfile=test`），下一步是在 IRENE-206 补齐真实 Docker 镜像、离线启动器与实跑验收；**Hi-TrAC**（[SITE.md](../../packs/hitrac-preprocess/site/SITE.md)）已用替身验证建站、人工预览与 5 件合成下载，下一步是真实上游容器运行与结果核验（仍不支持恢复）；**ENCODE**（[SITE.md](../../packs/encode-chipseq/site/SITE.md)）仅覆盖副本制备、只读预览与 Snakemake 合成暂存，下一步是原生流程、真实容器和结果规则验收。
+
 ## 2026-12-17 · P0 实验室管理员交接（IRENE-468）
 
 维护者已批准，待本地独立验收。按 [ADR-09](../architecture/platform-overview.md#adr-09-本地实验室部署与首次授权) 分开 Linux 维护人与 Web 账号。管理员通过 System 管普通成员。由已登记维护人在维护窗口[任免 Web 管理员](../architecture/workflow-library-and-configuration-spec.md#42-权限与兼容性)。不改变首装、重启、日常登录和获准工作流的使用方式。

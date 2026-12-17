@@ -4,9 +4,11 @@
 
 ## 用本站已确认的设置准备独立测试站点
 
-**首装默认由本机管理账号确认。** 只想体验或使用工作台，请看[中文使用手册](GUIDE.md)。 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括官方 test 执行版。加 `--config SITE` 即可预览。保存时由指定的 Linux 管理账号按 `next` 中的 `--local-admin` 命令在终端确认。仅当已有包外核准原锁时才显式指定 `--approval LOCK`。两者互斥。只读核对无需授权。
+**首装默认由本机管理账号确认。** 只想体验或使用工作台，请看[中文使用手册](GUIDE.md)。 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括普通 Bulk 执行版与官方 test 执行版。加 `--config SITE` 即可预览。保存时由指定的 Linux 管理账号按 `next` 中的 `--local-admin` 命令在终端确认。仅当已有包外核准原锁时才显式指定 `--approval LOCK`。两者互斥。只读核对无需授权。
 
-**准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射。新执行版按声明的角色收取文件。内部步骤保留任务记录，无需补填样本标签。QC 未判定，正式环境仍须核准和预检。输入、源码与生产核对稿保持只读。
+**准备普通 Bulk 执行版（默认）。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json` 从可信离线 Git 制备 `bulk-rnaseq 1.0.0-alpha.4.execution.1`。直接复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境，预览时加 `--include-nextflow-config` 启用同一检出中的 `upstream/nextflow.config`，无需借用 `NextflowProfile=test` 或八槽参考。本版按 S2i 声明 12 个交付进程、每样本 18 条 `source_bytes` 规则（含 `RSEQC_TIN` 的 `{sample}.summary.txt`）及 55 个进程键、24 个镜像坐标；合并矩阵与结构化 QC 未证实，保持 `qc_status=unknown`、`ready=false`。历史生产核对稿 `.production.3` 改由 `--production-review` 保留只读。
+
+**准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射，预览时加 `--nextflow-profile test`。新执行版按声明的角色收取文件。内部步骤保留任务记录，无需补填样本标签。QC 未判定，正式环境仍须核准和预检。输入、源码与历史生产核对稿保持只读。
 
 **镜像的选择。** 新版 Standard Nextflow Pack 的 `engine.internal_images` 列出允许内部计算使用的 `TaskImages` 键。站点需要配置这些键和全部交付进程，同一个键只填一次。已提供同名绑定的步骤必须使用指定镜像。其他内部步骤可使用清单内的固定镜像引用。镜像有变化时重新核准相关配置。旧版 `engine.processes` 和 `image_only` 的含义不变。
 
@@ -33,16 +35,21 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ### 核对配置并保存
 
-**预览配置。** 用 `--config` 指定可信的本站配置。若从空白草稿开始，先按[首次准备说明](#首次准备-bulk-站点)补齐模板中的参考声明等占位项。确认模板默认项的环境和计划文件布局可供测试使用。把路径、参考修订和具名配置换成本次获准的值。
+**预览配置。** 用 `--config` 指定可信的本站配置。若从空白草稿开始，先按[首次准备说明](#首次准备-bulk-站点)补齐模板中的参考声明等占位项（或复用已填好的旧 Bulk 草稿）。确认模板默认项的环境和计划文件布局可供使用。普通 Bulk 使用 `--include-nextflow-config` 并指定 `rnaseq-reference-v1` 的参考修订；官方 `test` 改用 `--nextflow-profile test` 与八槽参考修订。
 
 ```sh
+# 普通 Bulk（复用 rnaseq-reference-v1 与已有输入/环境）
+./helixweave init '../bulk site' --pack ../bulk-pack --config ../local/site.json \
+  --reference ref2 --include-nextflow-config
+
+# 官方 test（独立八槽参考与 test 配置）
 ./helixweave init '../test site' --pack ../test-pack --config ../local/site.json \
   --reference ref2 --nextflow-profile test
 ```
 
-已有包外独立留存的原始核准锁时，在上面的预览命令后加 `--approval ../approved/test.lock.json`。两者不能同时使用。记录不匹配时请核实安装版本和独立记录，不会自动切换确认方式。
+已有包外独立留存的原始核准锁时，在上面的预览命令后加 `--approval ../approved/pack.lock.json`。两者不能同时使用。记录不匹配时请核实安装版本和独立记录，不会自动切换确认方式。
 
-先核对预览中的版本、入口、环境、输入根、参考修订和每个进程的镜像。具名配置只适用于有受控 Git 源和 `nextflow.config` 的包。不需要具名配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。
+先核对预览中的版本、入口、环境、输入根、参考修订和每个进程的镜像。`--include-nextflow-config` 和 `--nextflow-profile` 只适用于有受控 Git 源和 `nextflow.config` 的包；普通 Bulk 只需前者，不要把 `test` profile 混入普通 Bulk。不需要随包配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。
 
 若 `missing` 同时列出 `TaskImages.COUNT` 和 `TaskImages.JOIN`，请镜像管理员在同一份补充文件中按进程名填齐两项。下面以 `../changes.json` 为例。请将 `Image` 换成核准的完整 Docker 引用，`SHA256` 只填该引用中 `@sha256:` 后的 64 位小写十六进制摘要。
 
@@ -113,10 +120,10 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 | 看到的内容 | 需要做的事 |
 | --- | --- |
 | 可复用的镜像 | 逐一核对键与固定引用。清单按镜像身份合并，实物可用性留给服务检查。 |
-| 缺环境或镜像 | 追加 `--profile changes.json` 补充配置，单项也可用 `--image 'KEY=仓库地址@sha256:摘要'`。无唯一兼容环境时提供完整的 Nextflow + Docker 配置。按需指定 `--nextflow-profile NAME`。 |
+| 缺环境或镜像 | 追加 `--profile changes.json` 补充配置，单项也可用 `--image 'KEY=仓库地址@sha256:摘要'`。无唯一兼容环境时提供完整的 Nextflow + Docker 配置。普通 Bulk 按需加 `--include-nextflow-config`，具名配置用 `--nextflow-profile NAME`。 |
 | 多个参考候选 | 追加 `--reference REV`，将 REV 换成允许本次使用的修订。唯一兼容项会列在预览中，确认前核对。无兼容项时先在站点登记。 |
 | `add_execution` / `promote_execution` | 增装，或把只读登记和执行项一起切换。若包声明 `review_only: true`，须另取执行版。 |
-| `switch_execution` | 优先沿用该流程自己的活动环境。换版默认清除具名配置并关闭随包配置，预览会提示差异。确认新版支持原配置时可加 `--nextflow-profile NAME`，再核对新旧版本和两份参考范围。旧配置保留在 `RecoveryOnly` 供原任务恢复。不得把新版文件写进旧目录。 |
+| `switch_execution` | 优先沿用该流程自己的活动环境。换版默认清除具名配置并关闭随包配置，预览会提示差异。确认新版需要上游默认配置时加 `--include-nextflow-config`，需要具名配置时加 `--nextflow-profile NAME`，再核对新旧版本和两份参考范围。旧配置保留在 `RecoveryOnly` 供原任务恢复。不得把新版文件写进旧目录。 |
 | `unchanged` | 所选配置已登记同一版本与设置。不会创建新目录，无需为本次操作重启。 |
 | `VERSION_CONFLICT` | 检查同版本异锁、同锁异设置或仅供恢复的历史登记。不要覆盖原包或改写历史锁。 |
 
@@ -164,7 +171,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ## 首次准备 Bulk 站点
 
-**先看制备结果。** 本版 `prepare-pack` 生成的生产核对副本为 `ready=false`。可以预填配置，按 `production-images.json` 核对进程和镜像。映射一致也不能证明任务和结果归属。请仅作只读导入，不得用报告中的候选锁代替站点授权。请保留已有站点及其获准的执行包。
+**先看制备结果。** 本版默认 `prepare-pack` 生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.1`（`ready=false`、无 `review_only`），可直接用 `helixweave init --pack` 预览并复用已有 `rnaseq-reference-v1` 参考与输入目录；若只需对照历史生产核对稿 `.production.3`（`review_only: true`、`production-images.json`），显式加 `--production-review`，该核对稿仍只能只读导入、禁止建号或启动。制备报告中的候选锁仅供比对，不能代替站点授权。请保留已有站点及其获准的执行包。
 
 官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test` 生成输入草稿。已有可信离线 Git 仓库时，用 `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` 在另一新目录核对源码。查看新目录的 `test-checks.json`、[测试输入与源码说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。两种副本均预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
 
@@ -215,13 +222,13 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ### 从已有安装准备 Bulk 副本
 
-在安装包根目录，用系统 Python 3 和 Git 从可信的本地 nf-core/rnaseq 仓库创建副本。把第一个参数换成仓库路径。第二个参数应是安装包和原仓库之外的新目录，父目录须已存在并由本站控制。
+在安装包根目录，用系统 Python 3 和 Git 从可信的本地 nf-core/rnaseq 仓库制备普通 Bulk 执行包。把第一个参数换成仓库路径（工作树根或裸仓库根）。第二个参数应是安装包和原仓库之外的新目录，父目录须已存在并由本站控制。
 
 ```sh
-./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site
+./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json
 ```
 
-工具只取随包声明指定的提交，忽略当前工作区改动。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法和 `coordinates.json` 格式。核对只检查映射，不查镜像实物，副本仍不可启用。核对输出的版本、提交和入口摘要。保持核对副本只读。手动预填时，将 `PackDir` 填入 `site.json`，将 `Entry` 填入 `bulk-nextflow.json`。预填不授予执行资格。请另选执行版按[首站步骤](#用本站已确认的设置准备独立测试站点)授权。
+工具只取随包声明指定的提交，忽略当前工作区改动。默认生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.1`（按 S2i 声明 55 个进程键、24 个镜像坐标与 12 个交付进程、每样本 18 条规则，未含合并矩阵与结构化 QC，保持 `ready=false`）。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法、`--production-review`（保留历史 `.production.3` 只读核对稿）和 `--test-execution`。核对只检查映射，不查镜像实物。制备完成后按[首站步骤](#用本站已确认的设置准备独立测试站点)加 `--include-nextflow-config` 预览并由指定管理员确认。
 
 ### 用本地文件生成参考声明
 

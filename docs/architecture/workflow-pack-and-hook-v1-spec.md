@@ -657,10 +657,17 @@ IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `-
 | --- | --- | --- |
 | `--bulk-test` | `.test.1.input.1` | 输入核对，声明 `review_only: true` |
 | 再加 `--test-source` | `.test.1.source.2` | 源码核对，同样只读 |
-| 默认 `prepare-pack` | `.production.3` | 生产核对，同样只读 |
-| `prepare-pack --test-execution` | `.test.1.execution.2` | 按 S2i 声明交付和内部镜像，按 Standard 首装授权 |
+| 默认 `prepare-pack` | `.execution.1` | 普通 Bulk，按 S2i 声明交付和内部镜像，复用 `rnaseq-reference-v1` |
+| `prepare-pack --production-review` | `.production.3` | 历史生产核对稿，保留 `review_only: true` 和原 56 项 `processes` |
+| `prepare-pack --test-execution` | `.test.1.execution.2` | 官方 test，按 S2i 声明交付和内部镜像，按 Standard 首装授权 |
 
-**IRENE-461、IRENE-462 · 首装授权。** 官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
+**IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（`bulk-rnaseq 1.0.0-alpha.4.execution.1`）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
+
+普通 Bulk 执行版沿用随包 `packs/bulk-rnaseq/workflow.yaml` 的样本表列、可读阈值、17 项固定参数（含 `aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`rseqc_modules=…,tin`）及双槽参考契约 `rnaseq-reference-v1`（`fasta`、`gtf` 与 `annotation_style` 派生的 `gencode`），不借用 `NextflowProfile=test` 或八槽参考。经逐文件核对 `nf-core/rnaseq 3.26.0`（`e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）的真实工作流与模块配置，本版以词典 `1.10` 声明：
+
+- **内部镜像键（55 项，24 个上游坐标）。** 覆盖普通 Bulk 固定参数与双槽参考下可达的完整调用路径，含缺 `transcript_fasta` 时由 `PREPARE_GENOME` 调用的 `MAKE_TRANSCRIPTS_FASTA`（`modules/nf-core/rsem/preparereference/main.nf`，已载入同版审计），以及 `strandedness=auto` 且无预建索引时调用的 `SALMON_INDEX`。不纳入 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对及 `STRINGTIE_STRINGTIE`。
+- **交付规则（12 个进程，每样本 18 条 `source_bytes` 规则）。** 逐样本收取 STAR 日志与剪接位点、去重后的 BAM/BAI 与最终 flagstat/idxstats、featureCounts biotype 汇总、四份 RSeQC 文本（`bam_stat`、`infer_experiment`、`read_distribution` 与 `RSEQC_TIN` 的 `{sample}.summary.txt`）、合并链向 bigWig，以及原始 FastQC 的 6 项可选 HTML/ZIP。早期同名统计任务不能代交，成功计划仍要求各样本必交产物齐全。
+- **未证实与不兼容项保持未交付。** 随包合成夹具中的 `mapping_counts.tsv`、`star_mapping.tsv` 在真实上游不存在；`SALMON_QUANT` 与 `MULTIQC` 声明目录输出，当前逐件发布见证拒绝目录链接；`CUSTOM_TX2GENE` 传入空元数据且默认三列，与两列 `tx2gene` 读取器不符；`TXIMETA_TXIMPORT` 虽仅单路运行且标签为 `all_samples`，但运行级字节标签无法证明样本列成员，且 R 输出的常规浮点精度超出当前 `matrix` 读取器的 12 位精确往返检查；`RSEQC_TIN` 原表含 BAM 文件名及尾零格式，不冒充结构化 QC。上述各项保留在内部步骤中，`qc.sources` 与指标为空，`qc_status=unknown`，候选保持 `ready=false`。
 
 原 `.test.1.execution.1` 按完整进程名分别声明 12 个产物进程、40 个辅助进程和 16 个 `image_only`。后者包括 10 项资源相关标签、3 项空元数据、2 项同名矩阵和 1 项目录发布。原版遇到这些任务仍拒收。
 
