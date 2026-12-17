@@ -33,9 +33,12 @@ def prepare(args):
         path = args.helixweave
         require(path.is_file(), f"--helixweave must name an approved regular helixweave file: {path}")
         try:
-            validator = sha(path.read_bytes())
+            data = path.read_bytes()
         except OSError as error:
             raise ValueError(f"cannot read --helixweave file {path}: {error}") from error
+        require(os.access(path, os.X_OK), f"--helixweave file is not executable: {path}")
+        require(data, f"--helixweave file is empty: {path}")
+        validator = sha(data)
     else:
         validator = args.validator_sha256
         require(re.fullmatch("[0-9a-f]{64}", validator), "invalid helixweave digest")

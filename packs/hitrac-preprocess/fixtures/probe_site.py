@@ -116,11 +116,19 @@ def prepare(cli, root):
     require(empty.returncode and b"--validator-sha256" in empty.stderr and
             b"--helixweave" in empty.stderr and not target.exists(),
             "accepted missing helixweave source")
-    for invalid in (root / "missing-helixweave", root):
+    locked = source / "pack.lock.json"
+    locked.chmod(0o644)
+    empty = root / "empty helixweave"
+    empty.write_bytes(b"")
+    empty.chmod(0o700)
+    for invalid, reason in ((root / "missing-helixweave", b"regular"),
+                            (root, b"regular"),
+                            (locked, b"not executable"),
+                            (empty, b"empty")):
         rejected = run_prepare("--helixweave", invalid)
         require(rejected.returncode and b"--helixweave" in rejected.stderr and
-                str(invalid).encode() in rejected.stderr and not target.exists(),
-                "accepted invalid helixweave file")
+                str(invalid).encode() in rejected.stderr and reason in rejected.stderr and
+                not target.exists(), "accepted invalid helixweave file")
     marker = root / "trap-executed"
     trap = root / "trap bin" / "helixweave"
     trap.parent.mkdir()
