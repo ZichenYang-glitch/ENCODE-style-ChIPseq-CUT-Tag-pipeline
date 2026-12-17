@@ -25,15 +25,37 @@ type installImage struct {
 	Status string   `json:"status"`
 }
 
-// Prefer the exact active version on replay. Otherwise the default environment
-// wins. Only a unique compatible alternative may replace an incompatible default.
-// Never borrow a recovery profile, a reference grant or an unrelated entrypoint.
-func (r *siteDraft) installTemplate(source deployment) (deployment, *executionPack, map[string]any) {
+// Retain only this preview's lock identities for the catalog planner.
+type installation struct {
+	source      deployment
+	doc         map[string]any
+	config, out string
+	prior       *executionPack
+	known       map[localPack]catalogLock
+}
+
+// A version switch starts with that workflow's environment. For additions
+// use the default, or a single compatible alternative. Never use history.
+func (c *installation) template(r *siteDraft) (deployment, map[string]any) {
+	source := c.source
 	entries := source.executions()
+	c.known = make(map[localPack]catalogLock)
 	for _, p := range entries {
-		if !p.RecoveryOnly && p.PackLockSHA256 == r.Lock {
+		if p.RecoveryOnly {
+			continue
+		}
+		lock, err := p.identity()
+		if err != nil {
+			r.need("PackDir", "请先恢复站点已核准的包目录和锁。")
+			return source, nil
+		}
+		c.known[p.localPack] = lock
+		if lock.ID == r.ID {
+			if p.PackLockSHA256 == r.Lock {
+				c.prior = &p
+			}
 			source.executionSettings = p.executionSettings
-			return source, &p, catalogDocument(p.SiteProfile, &r.Filled)
+			return source, catalogDocument(p.SiteProfile, &r.Filled)
 		}
 	}
 	var env map[string]any
@@ -54,13 +76,13 @@ func (r *siteDraft) installTemplate(source deployment) (deployment, *executionPa
 			}
 		} else if chosen.SiteProfile != p.SiteProfile {
 			r.Filled = runner.Site{}
-			return source, nil, nil
+			return source, nil
 		}
 	}
 	if chosen != nil {
 		source.executionSettings = chosen.executionSettings
 	}
-	return source, nil, env
+	return source, env
 }
 
 // One pinned image can supply several keys. Even an exact match here only
@@ -90,16 +112,17 @@ func (r *siteDraft) imageSummary(pins map[string]runner.TaskImage, keys map[stri
 	}
 }
 
-func (r *siteDraft) install(source deployment, doc map[string]any, d deployment, prior *executionPack, config, out string, args []string, write, local bool, preview, decision string) error {
+func (r *siteDraft) install(c installation, d deployment, args []string, write, local bool, preview, decision string) error {
+	out := c.out
 	if out == "" {
-		out = filepath.Join(filepath.Dir(config), "site-"+r.Lock[:12])
+		out = filepath.Join(filepath.Dir(c.config), "site-"+r.Lock[:12])
 	}
 	target, err := filepath.Abs(out)
 	if err != nil {
 		return err
 	}
 	d.SiteProfile = filepath.Join(target, "profile.json")
-	if prior != nil {
+	if prior := c.prior; prior != nil {
 		// A generated filename is not a new execution setting. Compare actual
 		// bindings, including any overrides, before reusing the registered entry.
 		var active runner.Site
@@ -120,12 +143,12 @@ func (r *siteDraft) install(source deployment, doc map[string]any, d deployment,
 	if err := json.Unmarshal(raw, &entry); err != nil {
 		return err
 	}
-	if err := r.plan(source, executionPack{executionSettings: d.executionSettings}, doc, entry, "", true); err != nil {
+	if err := r.plan(c.source, executionPack{executionSettings: d.executionSettings}, c.doc, entry, "", c.known); err != nil {
 		r.Next = "请核对站点登记和版本。同版本不能替换已核准的锁。"
 		return err
 	}
 	if r.Action == "unchanged" {
-		r.Site, r.Hint, r.Next = config, "此版本已在配置中启用，未写入。", "无需重启。运行就绪情况以站点预检为准。"
+		r.Site, r.Hint, r.Next = c.config, "此版本已在配置中启用，未写入。", "无需重启。运行就绪情况以站点预检为准。"
 		return nil
 	}
 	parent, err := openRoot(filepath.Dir(target), safefs.Work)
@@ -140,12 +163,12 @@ func (r *siteDraft) install(source deployment, doc map[string]any, d deployment,
 	}
 	demo := filepath.Join(filepath.Dir(exe), "demo-state")
 	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) || strings.ContainsAny(target, ",:\r\n") ||
-		strings.HasPrefix(target+"/", demo+"/") || !source.permitsOutput(parent, d.PackDir) {
+		strings.HasPrefix(target+"/", demo+"/") || !c.source.permitsOutput(parent, d.PackDir) {
 		r.need("DIR", "请用 --out 在 Pack、站点卷和输入目录之外指定新目录，保留原件。")
 		return os.ErrInvalid
 	}
 	r.Site = filepath.Join(target, "site.json")
-	raw, err = json.Marshal([]any{source, doc, r.Filled, r.Action, local})
+	raw, err = json.Marshal([]any{c.source, c.doc, r.Filled, r.Action, local})
 	if err != nil {
 		return err
 	}
@@ -157,7 +180,7 @@ func (r *siteDraft) install(source deployment, doc map[string]any, d deployment,
 	if err := parent.Mkdir(base); err != nil {
 		return err
 	}
-	if err := writeSiteFiles(parent, base, r.Filled, doc); err != nil {
+	if err := writeSiteFiles(parent, base, r.Filled, c.doc); err != nil {
 		r.need("DIR", "新配置未写完。原配置仍可用，请检查磁盘和权限后另选目录。")
 		return err
 	}

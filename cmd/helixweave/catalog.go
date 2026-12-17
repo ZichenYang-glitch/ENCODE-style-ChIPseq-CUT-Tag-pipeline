@@ -49,16 +49,13 @@ func (r *catalogChange) fail(code, hint string) error {
 	return errors.New(code)
 }
 
-type catalogLock struct {
-	ID, Version string
-	Files       map[string]string
-}
+type catalogLock struct{ ID, Version string }
 
 // Consult the approved file list only on failure. The successful path
 // opens and validates the incoming Pack once.
 func (r *catalogChange) diagnose(root *safefs.Root, approved string) error {
 	raw, err := pack.ApprovedLock(root, approved)
-	var lock catalogLock
+	var lock struct{ Files map[string]string }
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		r.Missing = []string{"pack.lock.json"}
@@ -196,7 +193,7 @@ func catalogCommand(args []string) (any, error) {
 			return r, err
 		}
 	}
-	err := r.plan(d, candidate, doc, entry, switchID, false)
+	err := r.plan(d, candidate, doc, entry, switchID, nil)
 	if err == nil && *out != "" && r.Action != "unchanged" {
 		err = r.output(d, candidate.PackDir, doc, *out)
 	}
@@ -296,7 +293,8 @@ func (r *catalogChange) checkReferences(d deployment, wf *pack.AST, revisions []
 
 // Existing registrations need only their approved identity. A switch must
 // match the requested active ID and avoid every lock retained for recovery.
-func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry map[string]any, switchID string, install bool) error {
+func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry map[string]any, switchID string, known map[localPack]catalogLock) error {
+	install := known != nil
 	if switchID != "" && r.ID != switchID {
 		return r.fail("PACK_ID_MISMATCH", "Check --workflow against the approved Pack ID.")
 	}
@@ -311,9 +309,13 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 	var previous catalogVersion
 	executions := d.executions()
 	for pos, p := range executions {
-		lock, err := p.identity()
-		if err != nil {
-			return invalid()
+		lock, ok := known[p.localPack]
+		if !ok {
+			var err error
+			lock, err = p.identity()
+			if err != nil {
+				return invalid()
+			}
 		}
 		if lock.ID != r.ID {
 			continue

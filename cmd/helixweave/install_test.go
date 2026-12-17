@@ -124,7 +124,8 @@ func TestPackInstallAddAndPromote(t *testing.T) {
 func TestPackInstallSwitchAndRecovery(t *testing.T) {
 	d, cfg := countSite(t)
 	b, lockB := installCounter(t, "second-count", "1.0.0")
-	first := saveInstall(t, "add_execution", b.PackDir, "--config", cfg, "--approval", lockB, "--reference", "v2")
+	writeFixture(t, filepath.Dir(cfg), "other.json", record{"Endpoint": "other-site"})
+	first := saveInstall(t, "add_execution", b.PackDir, "--config", cfg, "--approval", lockB, "--reference", "v2", "--profile", filepath.Join(filepath.Dir(cfg), "other.json"))
 	site := filepath.Join(filepath.Dir(first.ExecutionPacks[0].SiteProfile), "site.json")
 	for _, old := range first.executions() {
 		id, err := old.identity()
@@ -136,6 +137,11 @@ func TestPackInstallSwitchAndRecovery(t *testing.T) {
 		}
 		args = append(args, "--reference", "v1")
 		sw := packInstall(t, true, args...)
+		var original runner.Site
+		requireOK(t, loadConfig(old.SiteProfile, &original))
+		if sw.Filled.Endpoint != original.Endpoint {
+			t.Fatalf("%s inherited %s instead of %s", id.ID, sw.Filled.Endpoint, original.Endpoint)
+		}
 		if sw.Previous == nil || sw.Previous.Lock != old.PackLockSHA256 || !slices.Equal(sw.Previous.Revisions, old.ReferenceRevisions) {
 			t.Fatal("lost previous identity")
 		}

@@ -209,11 +209,11 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	}
 
 	template := source
-	var prior *executionPack
+	change := installation{source: source, doc: doc, config: config, out: out}
 	var env map[string]any
 	if install {
 		r.Candidate = wf.Candidate()
-		template, prior, env = r.installTemplate(source)
+		template, env = change.template(&r)
 	} else {
 		env = catalogDocument(source.SiteProfile, &r.Filled)
 	}
@@ -244,7 +244,7 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	}
 	r.PlanFiles, r.EngineParams = d.PlanFiles, d.EngineParams
 	r.environment(env, template, d, src, wf, *profile, *runtime, *named, images, install)
-	if prior != nil && *revision == "" {
+	if prior := change.prior; prior != nil && *revision == "" {
 		d.ReferenceRevisions = prior.ReferenceRevisions
 		r.Revisions = prior.ReferenceRevisions
 	} else {
@@ -254,7 +254,7 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 		return r, os.ErrInvalid
 	}
 	if install {
-		err = r.install(source, doc, d, prior, config, out, args, *write, *local, *preview, decision)
+		err = r.install(change, d, args, *write, *local, *preview, decision)
 	} else {
 		if *local {
 			r.Candidate = wf.Candidate()
