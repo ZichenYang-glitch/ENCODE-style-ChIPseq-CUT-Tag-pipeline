@@ -1,4 +1,4 @@
-import Form, { type IChangeEvent } from '@rjsf/core';
+import Form, { getDefaultRegistry, type IChangeEvent } from '@rjsf/core';
 import { DraftInputContext, workbenchRjsf } from '../../../components/rjsf';
 import { GripVertical, RotateCcw } from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -15,7 +15,7 @@ import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDra
 import type { JsonObject, JsonValue } from '../../../contracts/types';
 import {
   deepEquals, enumOptionsIsSelected, getChangedFields, mergeDefaultsWithFormData, retrieveSchema,
-  type ObjectFieldTemplateProps, type RJSFSchema,
+  type ArrayFieldItemButtonsTemplateProps, type ObjectFieldTemplateProps, type RJSFSchema,
 } from '@rjsf/utils';
 import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
@@ -128,34 +128,62 @@ function withOpenDefaults(schema: RJSFSchema, draft: JsonObject): JsonObject | n
   return null;
 }
 
-// RJSF returns the displayed form and may also replace sibling defaults on a
-// branch switch. Apply changes under the edited field to the sparse draft.
+// The form includes suggestions. First take the actual input, even if its
+// value equals a suggestion. Then take only changes caused by switching
+// branches, leaving the edited field (including an explicit clear) alone.
 function applyFormEdits(
-  draft: JsonObject, displayed: JsonObject, data: JsonObject, changedId?: string, parentId = 'root',
+  draft: JsonObject, displayed: JsonObject, data: JsonObject,
+  edit: { target?: string; skip?: string }, parentId = 'root',
 ): JsonObject {
   const edited = { ...draft };
-  const target = changedId === parentId ? undefined : changedId;
-  for (const key of getChangedFields(displayed, data)) {
+  const target = edit.target === parentId ? undefined : edit.target;
+  const keys = target ? Object.keys({ ...displayed, ...data }) : getChangedFields(displayed, data);
+  for (const key of keys) {
     const id = `${parentId}_${key}`;
+    if (id === edit.skip && !Array.isArray(data[key])) continue;
     const before = displayed[key], after = data[key], saved = draft[key];
     // Keys may contain underscores. Only containers can match an ancestor ID.
     const nested = isPlainObject(after) || Array.isArray(after);
     if (target && target !== id && !(nested && target.startsWith(`${id}_`))) continue;
     if (after === undefined) delete edited[key];
     else if (isPlainObject(before) && isPlainObject(after)) {
-      edited[key] = applyFormEdits(objectOrEmpty(saved), before, after, target, id);
-    } else if (Array.isArray(before) && Array.isArray(after) && target && target !== id) {
-      // A child edit has an indexed ID. Add/remove/reorder replace the array
-      // itself and must keep RJSF's new ordering instead of matching by index.
+      edited[key] = applyFormEdits(objectOrEmpty(saved), before, after, edit, id);
+    } else if (Array.isArray(before) && Array.isArray(after)) {
       edited[key] = after.map((row, index) => {
         const previous = before[index], input = Array.isArray(saved) ? saved[index] : undefined;
         const rowId = `${id}_${index}`;
-        if (input !== undefined && target !== rowId && !target.startsWith(`${rowId}_`)) return input;
+        if (input !== undefined && target && target !== id && target !== rowId && !target.startsWith(`${rowId}_`)) return input;
         if (!isPlainObject(previous) || !isPlainObject(row)) return row;
-        return applyFormEdits(objectOrEmpty(input), previous, row, target, rowId);
+        return applyFormEdits(objectOrEmpty(input), previous, row, edit, rowId);
       });
     } else edited[key] = after;
   }
+  return edited;
+}
+
+// Two displayed rows can be identical even when only one stores its default.
+// Keep the original row index for moves/removals instead of guessing by value.
+const RowButtons = getDefaultRegistry().templates.ArrayFieldItemButtonsTemplate;
+function DraftRowButtons(props: ArrayFieldItemButtonsTemplateProps) {
+  const { fieldPathId, registry, index } = props;
+  const record = (action: typeof props.onRemoveItem, to?: number): typeof action => event => {
+    registry.formContext.rowEdit.current = { path: fieldPathId.path, to };
+    action(event);
+  };
+  return <RowButtons {...props} onRemoveItem={record(props.onRemoveItem)}
+    onMoveUpItem={record(props.onMoveUpItem, index - 1)} onMoveDownItem={record(props.onMoveDownItem, index + 1)} />;
+}
+type RowEdit = { path: (string | number)[]; to?: number };
+
+function editRows(draft: JsonObject, { path, to }: RowEdit) {
+  const edited = structuredClone(draft);
+  let rows: JsonValue = edited;
+  for (const key of path.slice(0, -1)) {
+    rows = Array.isArray(rows) ? rows[Number(key)] : objectOrEmpty(rows)[key];
+  }
+  if (!Array.isArray(rows)) return;
+  const [row] = rows.splice(Number(path.at(-1)), 1);
+  if (to !== undefined) rows.splice(to, 0, row);
   return edited;
 }
 
@@ -225,6 +253,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const hiddenCount = parameters?.filter(item => item.hidden && (showAll || item.status === 'editable')).length;
 
   const container = useRef<HTMLDivElement>(null);
+  const rowEdit = useRef<RowEdit>();
   const blurredField = useRef<string>();
   const clearBlur = () => { blurredField.current = undefined; };
   const committed = useRef(value);
@@ -379,7 +408,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               schema={schema}
               widgets={parameters ? catalogWidgets : workbenchRjsf.widgets}
               uiSchema={{ 'ui:ObjectFieldTemplate': parameters ? ParameterCatalog : FilteredParameters }}
-              formContext={parameters ? undefined : { hidden }}
+              templates={parameters ? workbenchRjsf.templates : { ...workbenchRjsf.templates, ArrayFieldItemButtonsTemplate: DraftRowButtons }}
+              formContext={parameters ? undefined : { hidden, rowEdit }}
               experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' }}
               formData={formData}
               disabled={locked || Boolean(yamlError || pending)}
@@ -392,16 +422,20 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               showErrorList={false}
               onChange={(event: IChangeEvent, id) => {
                 const data = event.formData as JsonObject;
-                if (parameters) return updateForm(data);
                 // Blur can report new errors with unchanged data. Typing the
                 // displayed default (e.g. "04" for 4) is still a real edit.
                 if (id && id === blurredField.current && deepEquals(formData, data)) return;
+                if (parameters) return updateForm(data);
+                const operation = rowEdit.current;
+                rowEdit.current = undefined;
+                const rows = operation && editRows(value, operation);
+                if (rows) return updateForm(rows);
                 const closed = closeFromDraft(value, formData, data);
                 if (closed) return updateForm(closed);
-                const edited = applyFormEdits(value, formData, data, id);
+                const edited = applyFormEdits(value, formData, data, { target: id });
                 const next = withOpenDefaults(schema, edited);
                 if (!next) return setUnstableEdit(true);
-                updateForm(next);
+                updateForm(applyFormEdits(edited, formData, next, { skip: id }));
               }}
             >
               <span />
@@ -440,7 +474,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               });
               setInvalidInput('yaml');
               setYamlText(text);
-              updateForm(parsed.value, true);
+              // Match the plain JSON objects returned on a save receipt.
+              updateForm(structuredClone(parsed.value), true);
             }}
           />
         </Suspense>

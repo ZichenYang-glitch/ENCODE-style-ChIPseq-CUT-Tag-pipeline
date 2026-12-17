@@ -421,7 +421,7 @@ describe('saved conditional settings', () => {
     const properties = { count: { type: 'integer' }, ...fields };
     api.getWorkflowSchema.mockResolvedValue({ ...schema, config_schema: { ...schema.config_schema, properties, ...conditions } });
     api.getIntakeDraft.mockResolvedValue({ ...draft, revision: 1, config: { ...config, count: 5 } });
-    api.putIntakeDraft.mockImplementation(async (_, body) => ({ ...draft, ...body, revision: body.base_revision + 1 }));
+    api.putIntakeDraft.mockImplementation(async (_, body) => JSON.parse(JSON.stringify({ ...draft, ...body, revision: body.base_revision + 1 })));
     mount();
     await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
     expect(await screen.findByLabelText('count')).toHaveValue(5);
@@ -438,6 +438,15 @@ describe('saved conditional settings', () => {
     expect(body.config).toStrictEqual(config);
     expect(parse(body.yaml_text)).toStrictEqual(config);
   }
+
+  it('saves the input field alone and keeps a deliberate re-entry of the displayed default', async () => {
+    await openSettings({}, { limit: { type: 'integer', default: 5 } });
+    expect(screen.getByLabelText('limit')).toHaveValue(5);
+    fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
+    await expectSave(2, { count: 0 });
+    fireEvent.input(screen.getByLabelText('limit'), { target: { value: '05' } });
+    await expectSave(3, { count: 0, limit: 5 });
+  });
 
   it.each([{ enabled: false }, { enabled: false, limit: 3 }])(
     'retains the saved fields in %j when editing only count', async group => {
@@ -479,7 +488,7 @@ describe('saved conditional settings', () => {
     { source: 'base', saved: {}, expected: 'b' },
     { source: 'else', saved: {}, expected: 'b' },
     { source: 'else', saved: { x: 'bb' }, expected: 'bb' },
-  ])('shows and saves the final enum choice with $source defaults and $saved', async ({ source, saved, expected }) => {
+  ])('shows the final enum choice and preserves only the saved value with $source defaults and $saved', async ({ source, saved, expected }) => {
     const group = { enabled: false };
     const x = source === 'base' ? { type: 'string', default: 'a' } : { type: 'string' };
     await openSettings({ group, ...saved }, { group: groupSchema, batch: { type: 'integer', default: 4 }, x }, {
@@ -490,7 +499,8 @@ describe('saved conditional settings', () => {
     expect(screen.getByLabelText('batch')).toHaveValue(4);
     expect(screen.getByLabelText('x')).toHaveValue(expected);
     fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
-    await expectSave(2, { group, count: 0, batch: 4, x: expected });
+    await expectSave(2, { group, count: 0, ...saved });
+    expect(screen.getByLabelText('x')).toHaveValue(expected);
   });
 
   const conditionalExtra = {
@@ -505,7 +515,7 @@ describe('saved conditional settings', () => {
     { choice: { default: 'b' }, saved: {}, expected: { x: 'b' } },
     { choice: {}, saved: {}, expected: {} },
     { choice: {}, saved: { x: 'bb' }, expected: { x: 'bb' } },
-  ])('saves the active allOf choice with $choice and $saved', async ({ choice, saved, expected }) => {
+  ])('keeps an implicit allOf choice display-only with $choice and $saved', async ({ choice, saved, expected }) => {
     const group = { enabled: false, limit: 3 };
     const extra = {
       ...conditionalExtra,
@@ -515,7 +525,7 @@ describe('saved conditional settings', () => {
     await openSettings({ group, extra: { enabled: true, ...saved } }, { group: groupSchema, extra });
     expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
     fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
-    await expectSave(2, { group, count: 0, extra: { enabled: true, batch: 4, ...expected } });
+    await expectSave(2, { group, count: 0, extra: { enabled: true, ...saved } });
     expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
   });
 
@@ -552,7 +562,7 @@ describe('saved conditional settings', () => {
     if (switching) fireEvent.input(screen.getByLabelText('batch'), { target: { value: '4' } });
     else fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
     expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
-    await expectSave(2, { group, count: switching ? 5 : 0, extra: { ...stored, batch: 4, ...expected } });
+    await expectSave(2, { group, count: switching ? 5 : 0, extra: switching ? { ...stored, batch: 4, ...expected } : stored });
     expect(screen.getByLabelText('x')).toHaveValue(expected.x ?? '');
   });
 
@@ -588,7 +598,7 @@ describe('saved conditional settings', () => {
       expect(api.putIntakeDraft).not.toHaveBeenCalled();
       fireEvent.input(screen.getAllByLabelText('batch')[1], { target: { value: '4' } });
       const resolved = { batch: 4, ...expected };
-      const config = { count: 5, extra: [first, resolved, { ...resolved, zero: 0, flag: false }, stored] };
+      const config = { count: 5, extra: [first, resolved, original[2], stored] };
       expect(selections()).toEqual(['aa', expected.x ?? '', expected.x ?? '', 'a']);
       await expectSave(2, config);
       fireEvent.input(screen.getAllByLabelText('batch')[3], { target: { value: '4' } });
@@ -596,6 +606,17 @@ describe('saved conditional settings', () => {
       expect(selections()).toEqual(['aa', expected.x ?? '', expected.x ?? '', 'a']);
     },
   );
+
+  it('resolves matching rows the same way regardless of which one is edited first', async () => {
+    const extra = [{ batch: 6 }, { batch: 6 }];
+    await openSettings({ extra }, { extra: { type: 'array', items: sharedChoices({ default: 'b' }) } });
+    const changed = { batch: 4, x: 'b' };
+    fireEvent.input(screen.getAllByLabelText('batch')[1], { target: { value: '4' } });
+    await expectSave(2, { count: 5, extra: [extra[0], changed] });
+    fireEvent.input(screen.getAllByLabelText('batch')[0], { target: { value: '4' } });
+    await expectSave(3, { count: 5, extra: [changed, changed] });
+    for (const field of screen.getAllByLabelText('x')) expect(field).toHaveValue('b');
+  });
 
   it('omits an invalidated optional choice until the user picks a new one', async () => {
     const group = { enabled: false };
@@ -618,13 +639,13 @@ describe('saved conditional settings', () => {
   });
 
   it.each([{ saved: {}, expected: 'b' }, { saved: { x: 'bb' }, expected: 'bb' }])(
-    'shows and sends the active sibling choice when only count changes with $saved', async ({ saved, expected }) => {
+    'keeps the active sibling choice sparse when only count changes with $saved', async ({ saved, expected }) => {
       const group = { enabled: false };
       await openSettings({ group, extra: { enabled: true, ...saved } }, { group: groupSchema, extra: conditionalExtra });
       expect(screen.getByLabelText('batch')).toHaveValue(4);
       expect(screen.getByLabelText('x')).toHaveValue(expected);
       fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
-      await expectSave(2, { group, count: 0, extra: { enabled: true, batch: 4, x: expected } });
+      await expectSave(2, { group, count: 0, extra: { enabled: true, ...saved } });
       expect(screen.getByLabelText('x')).toHaveValue(expected);
     },
   );
@@ -690,6 +711,22 @@ describe('saved conditional settings', () => {
     expect(body.base_revision).toBe(1);
     expect(body.config).toStrictEqual({ group, count: 5, batch: 5 });
     expect(parse(body.yaml_text)).toStrictEqual(body.config);
+  });
+
+  it('retains YAML formatting and undo after a JSON save receipt', async () => {
+    const group = { enabled: true, limit: 7 };
+    const user = await openSettings({ group });
+    await user.click(screen.getByLabelText('enabled'));
+    await user.click(button('Clear 1 field(s)'));
+    await expectSave(2, { group: { enabled: false }, count: 5 });
+    await user.click(button('YAML'));
+    const yaml = await screen.findByLabelText('Config YAML editor');
+    const text = 'group: {enabled: false}\ncount: 0 # note';
+    fireEvent.change(yaml, { target: { value: text } });
+    await expectSave(3, { group: { enabled: false }, count: 0 });
+    expect(yaml).toHaveValue(text);
+    await user.click(button('Undo conditional clear'));
+    await expectSave(4, { group, count: 0 });
   });
 
   it('keeps undo through the clear receipt and a subsequent save outside the group', async () => {

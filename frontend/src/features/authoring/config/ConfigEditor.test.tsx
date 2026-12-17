@@ -29,6 +29,17 @@ const schema: RJSFSchema = {
 };
 
 describe('upstream parameter catalog', () => {
+  it('validates an invalid saved catalog value on blur without reporting a change', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const invalid: RJSFSchema = { ...schema, properties: { count: { type: 'integer', minimum: 4 } } };
+    render(<ConfigEditor schema={invalid} value={{ count: 2 }} onChange={change} />);
+    await user.click(screen.getByLabelText('count'));
+    await user.tab();
+    expect(screen.getByRole('alert')).toHaveTextContent('must be >= 4');
+    expect(change).not.toHaveBeenCalled();
+  });
+
   it('writes only explicit choices, including false, zero and selections equal to defaults', async () => {
     const user = userEvent.setup();
     const change = vi.fn();
@@ -266,7 +277,7 @@ describe('conditional clear', () => {
     expect(screen.queryByText('Undo conditional clear')).toBeNull();
   });
 
-  it('keeps a closed group sparse on mount while initializing an open sibling', () => {
+  it('shows defaults for the open sibling without storing them on unrelated edits', () => {
     const change = vi.fn();
     const schema = { ...withDefault, properties: { ...withDefault.properties, other: withDefault.properties.group } };
     render(<ConfigEditor schema={schema} value={{ ...cleared, other: { enabled: true } }} onChange={change} />);
@@ -274,7 +285,7 @@ describe('conditional clear', () => {
     expect(closed).toHaveValue(null);
     expect(open).toHaveValue(3);
     fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
-    expect(change).toHaveBeenLastCalledWith({ ...cleared, count: 0, other: { enabled: true, limit: 3 } });
+    expect(change).toHaveBeenLastCalledWith({ ...cleared, count: 0, other: { enabled: true } });
   });
 
   const choices: RJSFSchema = {
@@ -325,7 +336,7 @@ describe('conditional clear', () => {
       expect(change).not.toHaveBeenCalled();
       fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
       expect(change.mock.calls).toStrictEqual([[{
-        ...original, count: 0, extra: { ...original.extra, batch: 4, debug: 11, x: expected },
+        ...original, count: 0,
       }]]);
     },
   );
@@ -334,7 +345,7 @@ describe('conditional clear', () => {
     { source: 'display', saved: {}, expected: 'b' },
     { source: 'stored', saved: { x: 'a' }, expected: 'a' },
     { source: 'manual', saved: { x: 'aa' }, expected: 'a' },
-    { source: 'whole form', saved: {}, expected: 'a' },
+    { source: 'whole form', saved: {}, expected: 'b' },
   ])('reconciles a shared root choice from $source when the control changes', async ({ source, saved, expected }) => {
     const change = vi.fn();
     const schema: RJSFSchema = {
@@ -354,7 +365,7 @@ describe('conditional clear', () => {
     if (source === 'whole form') fireEvent.input(screen.getByLabelText('count'), { target: { value: '0' } });
     const draft = { ...cleared, count: source === 'whole form' ? 0 : 5 };
     if (source === 'manual' || source === 'whole form') {
-      expect(change.mock.calls).toStrictEqual([[{ ...draft, x_batch: 6, x: 'a' }]]);
+      expect(change.mock.calls).toStrictEqual([[{ ...draft, x_batch: 6, ...(source === 'manual' && { x: 'a' }) }]]);
       change.mockClear();
     }
     fireEvent.input(screen.getByLabelText('x_batch'), { target: { value: '4' } });
@@ -399,6 +410,25 @@ describe('conditional clear', () => {
     expect(change.mock.calls).toStrictEqual([[{ ...cleared, batch: 6 }]]);
   });
 
+  it('moves or removes the saved row when an omitted and an explicit value look identical', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const schema: RJSFSchema = { type: 'object', properties: {
+      rows: { type: 'array', items: { type: 'object', properties: { n: { type: 'integer', default: 0 } } } },
+    } };
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ rows: [{}, { n: 0 }] });
+      return <ConfigEditor schema={schema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+    render(<Draft />);
+    await user.click(screen.getAllByTitle('Move down')[0]);
+    await user.click(screen.getAllByTitle('Remove')[0]);
+    await user.click(screen.getByTitle('Add'));
+    expect(change.mock.calls).toStrictEqual([
+      [{ rows: [{ n: 0 }, {}] }], [{ rows: [{}] }], [{ rows: [{}, { n: 0 }] }],
+    ]);
+  });
+
   it('keeps array operations distinct from edits inside a row', async () => {
     const user = userEvent.setup();
     const change = vi.fn();
@@ -429,7 +459,7 @@ describe('conditional clear', () => {
     expect(change).not.toHaveBeenCalled();
     fireEvent.input(screen.getByLabelText('batch'), { target: { value: '5' } });
     expect(screen.queryByText('Unstable defaults')).toBeNull();
-    expect(change.mock.calls).toStrictEqual([[{ ...cleared, batch: 5, x: 'a' }]]);
+    expect(change.mock.calls).toStrictEqual([[{ ...cleared, batch: 5 }]]);
   });
 
   it.each<{ group?: JsonObject; defaultOn?: boolean; paths: string[] }>([
