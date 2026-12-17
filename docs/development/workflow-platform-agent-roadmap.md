@@ -1,5 +1,11 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-17 · P0 实验室管理员交接（IRENE-468）
+
+维护者已批准，待本地独立验收。按 [ADR-09](../architecture/platform-overview.md#adr-09-本地实验室部署与首次授权) 分开 Linux 维护人与 Web 账号。管理员通过 System 管普通成员。由已登记维护人在维护窗口[任免 Web 管理员](../architecture/workflow-library-and-configuration-spec.md#42-权限与兼容性)。不改变首装、重启、日常登录和获准工作流的使用方式。
+
+同版 Linux 包须核对正常交接、唯一管理员失联且无人接任、同级与本人保护、最后一人、登记与占锁拒绝、旧站兼容和成员管理。仅用临时合成站点，交接前后的历史归属和访问规则保持不变。
+
 ## 2026-12-17 · 统一候选的优先顺序（IRENE-466）
 
 [本地接入](../architecture/workflow-library-and-configuration-spec.md#34-从本地目录接入)已在 IRENE-465 的 `f28c57b7` 通过软件复核。优先把分开验收的改动放进同一份 Linux 安装包。以下顺序与 IRENE-206 首组站点核对并行，实际通过范围以各自的记录为准。

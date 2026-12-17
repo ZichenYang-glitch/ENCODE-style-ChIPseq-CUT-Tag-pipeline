@@ -302,6 +302,8 @@ Track 状态沿用 S2/S3：`ready`、`deferred`、`source_too_large`、`unindexa
 
 **本地接入预览（IRENE-465）。** `listWorkflows` 和 `getWorkflow` 以相同的可选字段说明声明范围。`review_only` 来自包声明，独立于站点的 `PACK_READ_ONLY` 登记。`declared_roles` 只列结果角色，`qc_metric_count` 是词典声明的指标数。均不返回文件匹配式、内部路径、镜像、样本或配置值。可选和条件输出须以本次运行实际交付为准。旧响应缺字段时不猜。仅管理员在本机 CLI 确认配置，不新增 HTTP 写入口。
 
+**System 成员管理（IRENE-468）。** 仅已登录的 Web Admin 在 System 看到一处成员区，按当前会话的 `principal.role` 判定。Member 不加载管理列表。复用下表第 5–8 项和原有 CSRF 防护。新建只接受用户名与密码。仅 `role=member` 行提供启用、停用、重置密码和撤销会话。管理员行（含本人和已停用管理员）没有处置操作。本人仍可正常退出。服务端在同一写事务核对操作者与目标角色，拒绝对管理员的上述操作（403），包括使用过期页面提交。停用、重置或撤销均使该成员旧会话与令牌失效。无 Web、HTTP、Bearer 或 Agent 任免入口。见[本机交接](workflow-library-and-configuration-spec.md#42-权限与兼容性)。
+
 ### 4.1 30 条保留路径 / 33 operations
 
 | # | 方法与路径 | operationId |
