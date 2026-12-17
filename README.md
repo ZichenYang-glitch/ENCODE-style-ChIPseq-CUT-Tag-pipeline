@@ -14,7 +14,7 @@ cd HelixWeave-candidate-*-linux-amd64 &&
 sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 ```
 
-The [Chinese user guide](packaging/linux/GUIDE.md) covers your first demo, lab setup, daily work and troubleshooting.
+The [Chinese user guide](packaging/linux/GUIDE.md) covers your first demo, lab setup, daily work and troubleshooting. Web admins manage ordinary members in **System**. For [administrator handover](packaging/linux/SITE.md#交接-web-管理员), the designated Linux maintainer appoints a successor, waits for them to sign in, then removes the former admin’s role.
 
 For executable Standard Nextflow Packs on Docker, including the official test execution Pack, [preview first-install settings](packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点) with `./helixweave init DIR --pack PACK --config SITE`. The default preview asks the designated lab account to confirm the generated `--local-admin` command interactively. Only supply `--approval LOCK` to reuse a previously approved external lock. Approval saves a draft. Site readiness and execution still require separate checks.
 
