@@ -74,6 +74,12 @@ func run(args []string, out io.Writer) int {
 	machine := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
 	data, err := command(args, machine)
+	if preview, ok := data.(siteDraft); ok && !machine && args[0] == "pack" {
+		if _, e := io.WriteString(out, preview.installText()); e != nil {
+			return 1
+		}
+		return httpapi.ExitCode(err)
+	}
 	if data == nil && err != nil {
 		data = map[string]any{"ok": false, "error": auth.NewRedactor(nil, nil).Text(err.Error())}
 	}
@@ -112,6 +118,8 @@ func command(args []string, machine bool) (any, error) {
 		return map[string]string{"version": version, "revision": revision, "go": runtime.Version()}, nil
 	case len(args) > 0 && args[0] == "serve":
 		return nil, serve(args[1:])
+	case len(args) > 1 && args[0] == "pack" && args[1] == "install":
+		return preparePack(args[2:], machine, true)
 	case len(args) > 1 && args[0] == "pack" && slices.Contains([]string{"import", "disable", "add-execution", "switch-execution"}, args[1]):
 		return catalogCommand(args[1:])
 	case len(args) > 1 && args[0] == "pack" && (args[1] == "compile" || args[1] == "conformance" || args[1] == "reference"):

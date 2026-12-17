@@ -28,6 +28,11 @@ type TaskImage struct{ Image, SHA256 string }
 var selector = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)*$`)
 var sifPath = regexp.MustCompile(`^/[a-zA-Z0-9_./-]+\.sif$`)
 
+// DockerPinned checks the declared image without contacting the daemon.
+func (t TaskImage) DockerPinned() bool {
+	return imageID.MatchString(t.Image) && strings.HasSuffix(t.Image, "@sha256:"+t.SHA256)
+}
+
 // ImageAdmission shares successful SIF measurements during one serial site load.
 // Execution always starts a fresh check, even for a previously admitted Site.
 type ImageAdmission struct{ sifs map[string]fileStamp }
@@ -57,7 +62,7 @@ func (s Site) TaskBindings(processes map[string]bool) (map[string]TaskImage, err
 		}
 		switch s.Runtime {
 		case "docker":
-			if !imageID.MatchString(ref.Image) || !strings.HasSuffix(ref.Image, "@sha256:"+ref.SHA256) {
+			if !ref.DockerPinned() {
 				return nil, fs.ErrInvalid
 			}
 		case "apptainer":

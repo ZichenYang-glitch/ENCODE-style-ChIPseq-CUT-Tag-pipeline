@@ -1,0 +1,238 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+)
+
+// A real configured default and independent, offline count installations.
+// Unlike a fresh site template, all retained registrations must resolve.
+func countSite(t *testing.T) (deployment, string) {
+	t.Helper()
+	d, profile, dir := initFixture(t)
+	d.localPack = localPack{dir, lockInputPack(t, dir).LockDigest()}
+	d.ExecutionPacks = nil
+	profile.Entry = filepath.Join(dir, "upstream/count.py")
+	delete(profile.TaskImages, "OLD")
+	profile.TaskImages["JOIN"] = profile.TaskImages["COUNT"]
+	base := filepath.Dir(d.SiteProfile)
+	writeFixture(t, base, "current.json", profile)
+	writeFixture(t, base, "site.json", d)
+	return d, filepath.Join(base, "site.json")
+}
+
+func installCounter(t *testing.T, id, version string) (localPack, string) {
+	t.Helper()
+	d, _, dir := initFixture(t)
+	decl := strings.NewReplacer("id: sample-count", "id: "+id, `version: "1.0.0"`, `version: "`+version+`"`).Replace(readFixture(t, dir, "workflow.yaml"))
+	writeFixture(t, dir, "workflow.yaml", decl)
+	wf := lockInputPack(t, dir)
+	base := filepath.Dir(d.SiteProfile)
+	writeFixture(t, base, "external.lock", string(wf.Lock()))
+	return localPack{dir, wf.LockDigest()}, filepath.Join(base, "external.lock")
+}
+
+func packInstall(t *testing.T, ok bool, args ...string) siteDraft {
+	t.Helper()
+	data, err := command(append([]string{"pack", "install"}, args...), false)
+	r := data.(siteDraft)
+	if (err == nil) != ok || r.OK != ok || r.Ready || r.ServiceChecked || !ok && r.Written {
+		t.Fatalf("install %v: %v %+v", args, err, r)
+	}
+	return r
+}
+
+func saveInstall(t *testing.T, action string, args ...string) deployment {
+	t.Helper()
+	preview := packInstall(t, true, args...)
+	if preview.Action != action || preview.Apply != "restart" || preview.Written || preview.Next == "" {
+		t.Fatalf("invalid preview %+v", preview)
+	}
+	saved := packInstall(t, true, initConfirmation(t, args, preview)...)
+	if !saved.Written || saved.Site != preview.Site || !strings.Contains(saved.Next, "serve") {
+		t.Fatalf("invalid draft %+v", saved)
+	}
+	var got deployment
+	requireOK(t, loadSiteConfig(saved.Site, "site", &got))
+	// The existing admission path can read the generated settings and pins.
+	for _, p := range got.executions() {
+		src, err := openReference(p.PackDir)
+		requireOK(t, err)
+		wf, err := pack.Load(src, p.PackLockSHA256)
+		requireOK(t, err)
+		site, err := p.checkExecution(src, wf, true)
+		requireOK(t, err)
+		_, err = site.TaskBindings(wf.Processes())
+		requireOK(t, err)
+		requireOK(t, src.Close())
+	}
+	if again := packInstall(t, true, args[0], "--config", saved.Site); again.Action != "unchanged" || again.Written || again.Apply != "none" || again.Site != saved.Site {
+		t.Fatalf("not idempotent %+v", again)
+	}
+	return got
+}
+
+func TestPackInstallAddAndPromote(t *testing.T) {
+	d, cfg := countSite(t)
+	dir := filepath.Dir(cfg)
+	item, lock := installCounter(t, "second-count", "1.0.0")
+	args := []string{item.PackDir, "--config", cfg}
+	missing := packInstall(t, false, args...)
+	if len(missing.Candidates) != 2 || !slices.Equal(missing.Missing, []string{"ReferenceRevisions"}) || !strings.Contains(missing.Next, "--reference") {
+		t.Fatal("inherited another workflow's reference")
+	}
+	args = append(args, "--reference", "v2")
+	local := packInstall(t, true, args...)
+	if local.Action != "add_execution" || local.Candidate == nil || !strings.Contains(local.Next, "--local-admin") || len(local.Images) != 1 || len(local.Images[0].Keys) != 2 || local.Images[0].Status != "reuse" {
+		t.Fatalf("missing local preview %+v", local)
+	}
+	var buf bytes.Buffer
+	if run(append([]string{"pack", "install", "--json"}, args...), &buf) != 0 || !bytes.Contains(buf.Bytes(), []byte(`"action":"add_execution"`)) {
+		t.Fatalf("no machine preview %s", &buf)
+	}
+	buf.Reset()
+	if run(append([]string{"pack", "install"}, args...), &buf) != 0 || !strings.Contains(buf.String(), local.Next) || !strings.Contains(buf.String(), "复用") {
+		t.Fatal("human preview is not directly usable")
+	}
+	args = append(args, "--approval", lock)
+	d.ReadOnlyPacks = []localPack{item}
+	writeFixture(t, dir, "site.json", d)
+	original := readFixture(t, dir, "site.json")
+	change := packInstall(t, true, args...)
+	if change.Action != "promote_execution" || change.Previous == nil || change.Previous.Lock != item.PackLockSHA256 {
+		t.Fatalf("read-only removal invisible %+v", change)
+	}
+	got := saveInstall(t, "promote_execution", args...)
+	if len(got.ReadOnlyPacks) != 0 || len(got.ExecutionPacks) != 1 || got.ExecutionPacks[0].localPack != item || !slices.Equal(got.ExecutionPacks[0].ReferenceRevisions, []string{"v2"}) {
+		t.Fatal("new execution or grants incorrect")
+	}
+	got.ExecutionPacks, got.ReadOnlyPacks = nil, nil
+	d.ReadOnlyPacks = nil
+	if !reflect.DeepEqual(d, got) || readFixture(t, dir, "site.json") != original {
+		t.Fatal("modified unrelated settings or original file")
+	}
+}
+
+func TestPackInstallSwitchAndRecovery(t *testing.T) {
+	d, cfg := countSite(t)
+	b, lockB := installCounter(t, "second-count", "1.0.0")
+	first := saveInstall(t, "add_execution", b.PackDir, "--config", cfg, "--approval", lockB, "--reference", "v2")
+	site := filepath.Join(filepath.Dir(first.ExecutionPacks[0].SiteProfile), "site.json")
+	for _, old := range first.executions() {
+		id, err := old.identity()
+		requireOK(t, err)
+		next, lock := installCounter(t, id.ID, "2.0.0")
+		args := []string{next.PackDir, "--config", site, "--approval", lock}
+		if r := packInstall(t, false, args...); !slices.Contains(r.Missing, "ReferenceRevisions") {
+			t.Fatal("silently inherited the original grant")
+		}
+		args = append(args, "--reference", "v1")
+		sw := packInstall(t, true, args...)
+		if sw.Previous == nil || sw.Previous.Lock != old.PackLockSHA256 || !slices.Equal(sw.Previous.Revisions, old.ReferenceRevisions) {
+			t.Fatal("lost previous identity")
+		}
+		got := saveInstall(t, "switch_execution", args...)
+		old.RecoveryOnly = true
+		if len(got.ExecutionPacks) != 2 || !reflect.DeepEqual(got.ExecutionPacks[1], old) {
+			t.Fatal("lost recovery permissions")
+		}
+		if id.ID == "sample-count" && got.ExecutionPacks[0].localPack != b || id.ID == "second-count" && got.localPack != d.localPack {
+			t.Fatal("replaced the wrong workflow")
+		}
+		r := packInstall(t, false, old.PackDir, "--config", sw.Site, "--reference", old.ReferenceRevisions[0])
+		if r.Code != "VERSION_CONFLICT" {
+			t.Fatal(r.Code)
+		}
+	}
+}
+
+func TestPackInstallConfirmation(t *testing.T) {
+	d, cfg := countSite(t)
+	b, lock := installCounter(t, "second-count", "1.0.0")
+	d.References = d.References[:1]
+	base := filepath.Dir(cfg)
+	writeFixture(t, base, "site.json", d)
+	t.Chdir(base)
+	args := []string{b.PackDir, "--approval", lock}
+	preview := packInstall(t, true, args...)
+	if !slices.Equal(preview.Revisions, []string{"v1"}) {
+		t.Fatal("unique candidate not visible")
+	}
+	confirm := initConfirmation(t, args, preview)
+	var out bytes.Buffer
+	if run(append([]string{"pack", "install", "--json"}, confirm...), &out) == 0 || !bytes.Contains(out.Bytes(), []byte("只读")) {
+		t.Fatal("machine write")
+	}
+	for _, v := range [][]string{
+		{b.PackDir, "--approval", filepath.Join(b.PackDir, "pack.lock.json")},
+		{b.PackDir, "--approval", "approved.lock.json"},
+		{b.PackDir, "--local-admin=false"},
+		{b.PackDir, "--out", filepath.Join(d.PackDir, "nested")},
+		{b.PackDir, "--out", base},
+		{b.PackDir, "--write"},
+	} {
+		packInstall(t, false, v...)
+	}
+	d.SlotID = "new-slot"
+	writeFixture(t, base, "site.json", d)
+	if r := packInstall(t, false, confirm...); r.Code != "PREVIEW_CHANGED" {
+		t.Fatal(r.Code)
+	}
+	if _, err := os.Stat(filepath.Dir(preview.Site)); !os.IsNotExist(err) {
+		t.Fatal("wrote before confirmation")
+	}
+	writeFixture(t, b.PackDir, "workflow.yaml", "review_only: true\n"+readFixture(t, b.PackDir, "workflow.yaml"))
+	lockInputPack(t, b.PackDir)
+	if r := packInstall(t, false, b.PackDir); !strings.Contains(r.Next, "review_only") {
+		t.Fatal("promoted review-only draft")
+	}
+}
+
+func TestPackInstallConflictsAndGaps(t *testing.T) {
+	d, cfg := countSite(t)
+	b, _ := installCounter(t, "sample-count", "1.0.0")
+	writeFixture(t, b.PackDir, "workflow.yaml", readFixture(t, b.PackDir, "workflow.yaml")+"\n")
+	lockInputPack(t, b.PackDir)
+	if r := packInstall(t, false, b.PackDir, "--config", cfg, "--reference", "v1"); r.Code != "VERSION_CONFLICT" {
+		t.Fatal(r.Code)
+	}
+	alt := "example.invalid/changed@sha256:" + pack.Digest([]byte("other"))
+	if r := packInstall(t, false, d.PackDir, "--config", cfg, "--image", "JOIN="+alt); r.Code != "VERSION_CONFLICT" {
+		t.Fatal(r.Code)
+	}
+	var env runner.Site
+	requireOK(t, loadConfig(d.SiteProfile, &env))
+	env.TaskImages = nil
+	writeFixture(t, filepath.Dir(cfg), "current.json", env)
+	r := packInstall(t, false, b.PackDir, "--config", cfg)
+	if !slices.Equal(r.Missing, []string{"TaskImages.COUNT", "TaskImages.JOIN", "ReferenceRevisions"}) || len(r.Images) != 1 || r.Images[0].Status != "missing" {
+		t.Fatal(r.Missing, r.Images)
+	}
+}
+
+func TestPackInstallExplicitEnvironment(t *testing.T) {
+	d, cfg := countSite(t)
+	b, _ := installCounter(t, "second-count", "1.0.0")
+	base := filepath.Dir(cfg)
+	profile := d.SiteProfile
+	d.SiteProfile = filepath.Join(base, "other.json")
+	d.ScanRoots = map[string]string{"lab": d.ScanRoots["intake"]}
+	writeFixture(t, base, "other.json", record{"Engine": "custom"})
+	writeFixture(t, base, "site.json", d)
+	args := []string{b.PackDir, "--config", cfg, "--reference", "v1"}
+	if r := packInstall(t, false, args...); !slices.Contains(r.Missing, "SiteProfile") {
+		t.Fatal("borrowed an incompatible environment")
+	}
+	r := packInstall(t, true, append(args, "--profile", profile)...)
+	if len(r.Images) != 1 || r.Images[0].Status != "confirm" {
+		t.Fatal("treated a new pin as approved")
+	}
+}

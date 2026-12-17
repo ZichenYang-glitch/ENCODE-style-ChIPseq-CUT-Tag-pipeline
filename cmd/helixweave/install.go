@@ -1,0 +1,218 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
+	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+)
+
+const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--json]
+预览本站的增装、只读转执行或换版。默认不写入。核对后由管理员执行 next 命令，--json 始终只读。`
+
+type installImage struct {
+	Image  string   `json:"image,omitempty"`
+	Keys   []string `json:"keys"`
+	Status string   `json:"status"`
+}
+
+// Prefer the exact active version on replay. Otherwise the default environment
+// wins. Only a unique compatible alternative may replace an incompatible default.
+// Never borrow a recovery profile, a reference grant or an unrelated entrypoint.
+func (r *siteDraft) installTemplate(source deployment) (deployment, *executionPack, map[string]any) {
+	entries := source.executions()
+	for _, p := range entries {
+		if !p.RecoveryOnly && p.PackLockSHA256 == r.Lock {
+			source.executionSettings = p.executionSettings
+			return source, &p, catalogDocument(p.SiteProfile, &r.Filled)
+		}
+	}
+	var env map[string]any
+	var chosen *executionPack
+	for i, p := range entries {
+		if p.RecoveryOnly {
+			continue
+		}
+		var site runner.Site
+		doc := catalogDocument(p.SiteProfile, &site)
+		if doc == nil || site.Engine != "nextflow" || site.Runtime != "docker" {
+			continue
+		}
+		if chosen == nil {
+			chosen, env, r.Filled = &entries[i], doc, site
+			if i == 0 {
+				break
+			}
+		} else if chosen.SiteProfile != p.SiteProfile {
+			r.Filled = runner.Site{}
+			return source, nil, nil
+		}
+	}
+	if chosen != nil {
+		source.executionSettings = chosen.executionSettings
+	}
+	return source, nil, env
+}
+
+// One pinned image can supply several keys. Even an exact match here only
+// describes the reviewed configuration. Startup still verifies local images.
+func (r *siteDraft) imageSummary(pins map[string]runner.TaskImage, keys map[string]bool) {
+	seen := map[runner.TaskImage]bool{}
+	for _, pin := range pins {
+		seen[pin] = true
+	}
+	index := map[runner.TaskImage]int{}
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		pin := r.Filled.TaskImages[key]
+		i, ok := index[pin]
+		if !ok {
+			status := "confirm"
+			if seen[pin] {
+				status = "reuse"
+			}
+			if !pin.DockerPinned() {
+				status = "missing"
+			}
+			i = len(r.Images)
+			index[pin] = i
+			r.Images = append(r.Images, installImage{Image: pin.Image, Status: status})
+		}
+		r.Images[i].Keys = append(r.Images[i].Keys, key)
+	}
+}
+
+func (r *siteDraft) install(source deployment, doc map[string]any, d deployment, prior *executionPack, config, out string, args []string, write, local bool, preview, decision string) error {
+	if out == "" {
+		out = filepath.Join(filepath.Dir(config), "site-"+r.Lock[:12])
+	}
+	target, err := filepath.Abs(out)
+	if err != nil {
+		return err
+	}
+	d.SiteProfile = filepath.Join(target, "profile.json")
+	if prior != nil {
+		// A generated filename is not a new execution setting. Compare actual
+		// bindings, including any overrides, before reusing the registered entry.
+		var active runner.Site
+		if catalogDocument(prior.SiteProfile, &active) == nil || !reflect.DeepEqual(active, r.Filled) ||
+			d.PackDir != prior.PackDir || !slices.Equal(d.ReferenceRevisions, prior.ReferenceRevisions) ||
+			prior.PackVersion != "" && prior.PackVersion != r.Version {
+			r.Next = "请核对目录、环境和参考权限。"
+			return r.fail("VERSION_CONFLICT", "同一版本与锁已登记了不同的执行设置。")
+		}
+		d.executionSettings = prior.executionSettings
+	}
+	// Preserve unrelated site fields and exact numbers, as in catalog edits.
+	raw, err := json.Marshal(d.executionSettings)
+	if err != nil {
+		return err
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return err
+	}
+	if err := r.plan(source, executionPack{executionSettings: d.executionSettings}, doc, entry, "", true); err != nil {
+		r.Next = "请核对站点登记和版本。同版本不能替换已核准的锁。"
+		return err
+	}
+	if r.Action == "unchanged" {
+		r.Site, r.Hint, r.Next = config, "此版本已在配置中启用，未写入。", "无需重启。运行就绪情况以站点预检为准。"
+		return nil
+	}
+	parent, err := openRoot(filepath.Dir(target), safefs.Work)
+	if err != nil {
+		r.need("DIR", "管理员请用 --out 指定已有父目录下的新目录。")
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	demo := filepath.Join(filepath.Dir(exe), "demo-state")
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) || strings.ContainsAny(target, ",:\r\n") ||
+		strings.HasPrefix(target+"/", demo+"/") || !source.permitsOutput(parent, d.PackDir) {
+		r.need("DIR", "请用 --out 在 Pack、站点卷和输入目录之外指定新目录，保留原件。")
+		return os.ErrInvalid
+	}
+	r.Site = filepath.Join(target, "site.json")
+	raw, err = json.Marshal([]any{source, doc, r.Filled, r.Action, local})
+	if err != nil {
+		return err
+	}
+	r.Hint = "确认后只写新配置。现有站点保持运行，排空活动任务后再切换。"
+	if err := r.confirm(append([]string{exe, "pack", "install"}, args...), pack.Digest(raw), write, local, preview, decision); err != nil || !write {
+		return err
+	}
+	base := filepath.Base(target)
+	if err := parent.Mkdir(base); err != nil {
+		return err
+	}
+	if err := writeSiteFiles(parent, base, r.Filled, doc); err != nil {
+		r.need("DIR", "新配置未写完。原配置仍可用，请检查磁盘和权限后另选目录。")
+		return err
+	}
+	r.Written = true
+	r.Hint = "新配置已保存，尚未加载。请排空活动任务并停止原服务。需要回退时用原配置启动。"
+	r.Next = initCommand([]string{exe, "serve", "--config", r.Site})
+	return nil
+}
+
+// Keep the shell command directly copyable. --json retains the full structured
+// preview for tools, including the per-key image bindings.
+func (r siteDraft) installText() string {
+	var b strings.Builder
+	if r.ID != "" {
+		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "unchanged": "已登记"}[r.Action]
+		fmt.Fprintf(&b, "%s  %s@%s\n", action, r.ID, r.Version)
+		if r.Previous != nil {
+			fmt.Fprintf(&b, "原登记  %s  %s  参考 %v\n", r.Previous.Version, r.Previous.Lock, r.Previous.Revisions)
+		}
+		if c := r.Candidate; c != nil {
+			fmt.Fprintf(&b, "来源  %s  %s  入口 %s\n锁    %s\n", c.Upstream, c.Revision, c.Entrypoint, c.Lock)
+		}
+	}
+	if s := r.Filled; s.Engine != "" {
+		fmt.Fprintf(&b, "环境  %s / %s  %s  %s  %s\n环境摘要  %s\n", s.Engine, s.Runtime, s.Endpoint, s.Version, s.Program, s.Profile)
+		if s.NextflowProfile != "" {
+			fmt.Fprintln(&b, "Nextflow profile ", s.NextflowProfile)
+		}
+	}
+	for _, img := range r.Images {
+		label := map[string]string{"reuse": "复用", "confirm": "待核对", "missing": "待补齐"}[img.Status]
+		fmt.Fprintf(&b, "镜像  %s  %s  %s\n", label, strings.Join(img.Keys, ", "), img.Image)
+	}
+	if len(r.Revisions) > 0 {
+		fmt.Fprintln(&b, "参考 ", strings.Join(r.Revisions, ", "))
+	} else {
+		for _, c := range r.Candidates {
+			fmt.Fprintf(&b, "候选  %s  --reference %s\n", c.Name, c.Revision)
+		}
+	}
+	if len(r.Missing) > 0 {
+		fmt.Fprintln(&b, "缺项 ", strings.Join(r.Missing, ", "))
+	}
+	if r.Site != "" {
+		fmt.Fprintln(&b, "配置 ", r.Site)
+	}
+	if r.Apply == "restart" {
+		fmt.Fprintln(&b, "生效  需计划重启一次，启动后再检查就绪状态。")
+	}
+	if r.Code != "" {
+		fmt.Fprintln(&b, r.Code)
+	}
+	if r.Hint != "" {
+		fmt.Fprintln(&b, r.Hint)
+	}
+	fmt.Fprintln(&b, r.Next)
+	return b.String()
+}

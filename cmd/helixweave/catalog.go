@@ -196,7 +196,7 @@ func catalogCommand(args []string) (any, error) {
 			return r, err
 		}
 	}
-	err := r.plan(d, candidate, doc, entry, switchID)
+	err := r.plan(d, candidate, doc, entry, switchID, false)
 	if err == nil && *out != "" && r.Action != "unchanged" {
 		err = r.output(d, candidate.PackDir, doc, *out)
 	}
@@ -296,7 +296,7 @@ func (r *catalogChange) checkReferences(d deployment, wf *pack.AST, revisions []
 
 // Existing registrations need only their approved identity. A switch must
 // match the requested active ID and avoid every lock retained for recovery.
-func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry map[string]any, switchID string) error {
+func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry map[string]any, switchID string, install bool) error {
 	if switchID != "" && r.ID != switchID {
 		return r.fail("PACK_ID_MISMATCH", "Check --workflow against the approved Pack ID.")
 	}
@@ -331,7 +331,7 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 			// Look for an exact recovery lock before rejecting the import.
 			sameVersion = sameVersion || lock.Version == r.Version
 			if !p.RecoveryOnly {
-				if switchID != "" && active >= 0 {
+				if (install || switchID != "") && active >= 0 {
 					return invalid()
 				}
 				active = pos
@@ -354,11 +354,15 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 	if sameVersion {
 		return conflict()
 	}
+	if install && active >= 0 {
+		switchID = r.ID
+	}
 	if active >= 0 && switchID == "" {
 		return r.fail("ACTIVE_PACK", "An active workflow cannot be replaced by another registration.")
 	}
 	key := fieldKey(doc, "ReadOnlyPacks")
 	entries, _ := doc[key].([]any)
+readonly:
 	for i, p := range d.ReadOnlyPacks {
 		lock, err := p.identity()
 		if err != nil {
@@ -372,6 +376,13 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 			r.Version, r.Lock = lock.Version, p.PackLockSHA256
 			r.Action, r.Apply = "remove", "reload"
 			doc[key] = slices.Delete(entries, i, i+1)
+		case install && active < 0:
+			if lock.Version == r.Version && p.PackLockSHA256 != r.Lock {
+				return conflict()
+			}
+			r.Previous = &catalogVersion{Version: lock.Version, Lock: p.PackLockSHA256}
+			doc[key] = slices.Delete(entries, i, i+1)
+			break readonly
 		case entry != nil:
 			return r.fail("READ_ONLY_PACK", "Review and remove the read-only registration separately before adding execution.")
 		case p.PackLockSHA256 == r.Lock:
@@ -398,6 +409,9 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 			return nil
 		}
 		r.Action = "add_execution"
+		if r.Previous != nil {
+			r.Action = "promote_execution"
+		}
 		doc[key] = append(entries, entry)
 		if d.ReferenceRevisions == nil {
 			r.DefaultRevisions = executions[0].ReferenceRevisions
