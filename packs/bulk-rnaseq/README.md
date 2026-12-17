@@ -13,7 +13,7 @@
 ./helixweave pack compile ../bulk-pack --json
 ```
 
-[prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交、固定参数和双槽参考声明，按 [execution.py](site/execution.py) 生成普通 Bulk 执行版 `bulk-rnaseq 1.0.0-alpha.4.execution.1`。运行 `--help` 可查看所需提交。若本地缺少该提交，请向管理员索取包含固定提交和完整文件的离线 Git 仓库后重试。目标已存在时另选目录，保留旧副本和锁供恢复。
+[prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交、固定参数和双槽参考声明，按 [execution.py](site/execution.py) 生成普通 Bulk 执行版 `bulk-rnaseq 1.0.0-alpha.4.execution.2`。运行 `--help` 可查看所需提交。若本地缺少该提交，请向管理员索取包含固定提交和完整文件的离线 Git 仓库后重试。目标已存在时另选目录，保留旧副本和锁供恢复。
 
 工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成独立安装锁和表单，结果契约采用 [S2i](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2i-标准包的内部步骤)（`schema_version: 1.10`、`internal_images`、无 `review_only`）。标准输出保留版本、提交、入口、候选锁摘要和 `task_coordinates`。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow，保持 `ready=false`。
 
@@ -29,7 +29,7 @@
 
 ### 核对普通 Bulk 镜像与交付范围
 
-普通 Bulk `1.0.0-alpha.4.execution.1` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
+普通 Bulk `1.0.0-alpha.4.execution.2` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
 
 1. 用独立发布记录核对版本、[提交与入口](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)及 `candidate_lock_sha256`。将本站已确认的锁摘要设为下例的 `lock`（候选摘要不能自行授予执行权限）。
 2. **按坐标复用已有镜像绑定（可选）。** 若本站已有经核对的逐坐标镜像表（如旧版 `.production.3` 的 34 坐标 `coordinates.json`）或旧站点配置及对应坐标对照表（`production-images.json` 或制备摘要），可在制备普通 Bulk 时直接生成可供 `init --pack` / `pack install` 使用的候选 `--profile` 文件（含 `IncludeNextflowConfig=true` 与命中的 `TaskImages`），无需手填全部 55 个完整进程键：
@@ -60,17 +60,25 @@
 
 #### 实际交付范围与上游不匹配说明
 
-按固定提交 `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4` 的真实流程和模块配置，本版只把可逐件见证且归属明确的任务内文件纳入交付，共 **12 个交付进程、每样本 18 条 `source_bytes` 规则**；其余步骤依 S2i 记为内部步骤，可增减、改名或共用标签，但不能认领样本文件或填补 QC：
+按固定提交 `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4` 的真实流程和模块配置，本版只把可逐件见证且归属明确的任务内文件纳入交付，共 **12 个交付进程，每样本 17 条 `source_bytes` 规则和 1 条 TIN 原表规则**；其余步骤依 S2i 记为内部步骤，可增减、改名或共用标签，但不能认领样本文件或填补 QC：
 
 | 类别 | 本版处理 | 上游事实与边界 |
 | --- | --- | --- |
-| 必交逐样本产物（11 个进程、12 件/样本） | 纳入交付（`source_bytes`） | `STAR_ALIGN`（`{sample}.Log.final.out`、`{sample}.SJ.out.tab`）、`PICARD_MARKDUPLICATES`（`{sample}.markdup.sorted.bam`）、去重后 `SAMTOOLS_INDEX` / `SAMTOOLS_FLAGSTAT` / `SAMTOOLS_IDXSTATS`、`SUBREAD_FEATURECOUNTS`（`{sample}.featureCounts.tsv.summary`）、`RSEQC_BAMSTAT` / `RSEQC_INFEREXPERIMENT` / `RSEQC_READDISTRIBUTION` / `RSEQC_TIN`（`{sample}.summary.txt`）、合并链向 `UCSC_BEDGRAPHTOBIGWIG`（`{sample}.bigWig`）。早期同名统计不能代交，成功计划要求每样本到齐。 |
+| 必交逐样本产物（11 个进程、12 件/样本） | 11 件按字节交付，TIN 按 TSV 原件交付 | `STAR_ALIGN`（`{sample}.Log.final.out`、`{sample}.SJ.out.tab`）、`PICARD_MARKDUPLICATES`（`{sample}.markdup.sorted.bam`）、去重后 `SAMTOOLS_INDEX` / `SAMTOOLS_FLAGSTAT` / `SAMTOOLS_IDXSTATS`、`SUBREAD_FEATURECOUNTS`（`{sample}.featureCounts.tsv.summary`）、`RSEQC_BAMSTAT` / `RSEQC_INFEREXPERIMENT` / `RSEQC_READDISTRIBUTION` / `RSEQC_TIN`（`{sample}.summary.txt`）、合并链向 `UCSC_BEDGRAPHTOBIGWIG`（`{sample}.bigWig`）。早期同名统计不能代交，成功计划要求每样本到齐。 |
 | 原始 FastQC（1 个进程、6 项可选/样本） | 纳入交付（`optional`） | `FASTQ_FASTQC_UMITOOLS_TRIMGALORE:FASTQC` 按单端/双端收取 `{sample}_raw{,_1,_2}_fastqc.{html,zip}`。因 `skip_bbsplit=true` 且 `remove_ribo_rna=false`，上游不执行 `FASTQC_FILTERED`。 |
 | `mapping_counts.tsv`、`star_mapping.tsv` | 不纳入 | 仅存在于随包合成夹具，真实上游 `STAR_ALIGN` 与 `MULTIQC` 不产出这两张投影表。 |
 | `SALMON_QUANT` 与 `MULTIQC` 子文件 | 保留为内部步骤 | 上游分别以目录 `path("${prefix}")` 与 `path("*_data")` 发布，当前逐件见证拒绝目录链接；`*.html` 亦不公开。 |
 | `CUSTOM_TX2GENE` | 保留为内部步骤 | 上游传入空元数据且默认 `gtf_extra_attributes=gene_name` 写三列，与当前两列 `tx2gene` 读取器不符。 |
-| `TXIMETA_TXIMPORT` 合并矩阵 | 保留为内部步骤 | 虽单路执行且标签为 `all_samples`，但运行级字节标签不能证明矩阵样本列成员，且 R 写出的浮点精度超出当前 `matrix` 读取器的 12 位精确往返检查。 |
-| 结构化 QC 指标 | 留空（`qc_status=unknown`） | `RSEQC_TIN` 原表按字节交付（含 BAM 文件名与尾零数值，不冒充结构化表），`multiqc_rseqc_tin.txt` 位于目录输出中；本版不做 QC 判定或科学等价宣称。 |
+| `TXIMETA_TXIMPORT` 合并矩阵 | 保留为内部步骤 | `all_samples` 只指明整批任务。没有逐样本独立定量文件时，现有读取器无法识别只交换两列表头或只换数值的错误，也会拒绝无法在 12 位小数内精确表示的 R 输出。 |
+| 样本 QC | `rseqc.tin.median_score` | 取本样本 `RSEQC_TIN` 原件中的 `TIN(median)`，单位为 `score`。制备时仍为 `qc_status=unknown`。 |
+
+#### 核对样本 TIN 和原件
+
+普通执行版 `.execution.2` 报告每个样本的转录本完整性指数中位数。结果中的来源 ID 指向可下载的 `{sample}.summary.txt`。样本名按确认时的执行编号反查。以 `s000001` 为例，原表的 `Bam_file` 只能是该样本同批交付的 `s000001.markdup.sorted.bam`。缺任一必交文件、换成另一份 BAM 名、表头不符、缺值、多行或分数越界均阻止交付。
+
+[nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。
+
+[同版 tximport 模板](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r) 的基因计数表以 `gene_id, gene_name` 开头，转录本计数表以 `tx, gene_id` 开头，后接样本执行编号。两种未缩放计数的单位都是 `estimated_count`，允许小数。双样本测试单独核对列和值一起换序、只换表头、缺列和高精度值。恢复交付需要逐文件见证相应的独立定量来源，并能精确比较原始矩阵小数。目录链接和运行级字节均不能代替。
 
 ### 历史生产核对稿（只读，保留原锁）
 
@@ -82,7 +90,7 @@
   --check-images ../my-site/bulk-nextflow.json ../my-site/coordinates-34.json
 ```
 
-原 `.production.3`、`.production.2`、`.production.1`、`.site.1` 和随包合成演示锁均保留原用途，不能与 `.execution.1` 混用。
+原 `.production.3`、`.production.2`、`.production.1`、`.site.1` 和随包合成演示锁均保留原用途，不能与 `.execution.2` 混用。保留已制备的普通 `.execution.1` 和原锁，旧版 TIN 仍只交付字节。新版本须另行制备和确认。
 
 在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验普通 Bulk 执行版与历史 `--production-review` 核对稿。源码树内可追加 `--runner` 核对同版审计、S2i 归属回放、筛选和双后端检查。只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
 
@@ -91,7 +99,7 @@
 - [执行包示例](site/execution-pack.json) 对应 `site.json` 的一个 `ExecutionPacks` 条目，默认包则放在顶层。替换路径、独立批准的站点副本锁摘要和参考修订。`ref2` 仅用于[七行样例](fixtures/conformance.json)。`EngineParams.input` 与 `PlanFiles.samplesheet` 在本例中同为 `plan/samples.csv`。
 - [Nextflow 设置片段](site/nextflow.json) 合入该条目指向的私有 `SiteProfile`。`Program` 和 `Version` 指本站离线 Nextflow 启动器及其版本。`Entry` 必须是 `PackDir/upstream/main.nf` 的规范绝对路径。填入新环境的 `Profile` 和实际 HelixWeave 二进制摘要。端点、隔离、容器后端和 `TaskImages` 由站点提供。先做[断网预览](#断网预览)。
 - 示例的 `IncludeNextflowConfig` 显式启用同一检出中的 `upstream/nextflow.config`。驱动用独占的 `-C` 配置先引入上游默认值，再写入站点规则。省略开关时只使用站点规则。无需复制上游参数表，不加载用户目录或启动目录的配置，也不启用 `test` profile。
-- 站点要审核该版配置及其引用，离线提供 `nf-schema@2.5.1`，并逐进程核准镜像、隔离与发布规则。普通 Bulk 执行版 `1.0.0-alpha.4.execution.1` 不使用结构化矩阵校验（`init --pack` / `pack install` 会自动省略 `TableValidator`），仅按 12 个交付进程的 18 条 `source_bytes` 规则归属；随包合成目录与历史 `.production.3` 中的 6 个进程仅描述合成夹具。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)或 `pack install` 切换并重启，保留旧锁和原 `SiteProfile` 供 `RecoveryOnly` 使用。
+- 站点要审核该版配置及其引用，离线提供 `nf-schema@2.5.1`，并逐进程核准镜像、隔离与发布规则。普通 Bulk 执行版 `1.0.0-alpha.4.execution.2` 不使用结构化矩阵校验（`init --pack` / `pack install` 会自动省略 `TableValidator`），按 12 个交付进程的 18 条规则归属并核对单样本 TIN；随包合成目录与历史 `.production.3` 中的 6 个进程仅描述合成夹具。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)或 `pack install` 切换并重启，保留旧锁和原 `SiteProfile` 供 `RecoveryOnly` 使用。
 
 ### 断网预览
 
