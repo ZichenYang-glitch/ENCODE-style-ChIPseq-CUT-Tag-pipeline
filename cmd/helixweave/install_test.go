@@ -276,3 +276,48 @@ func TestPackInstallExplicitEnvironment(t *testing.T) {
 		t.Fatal("treated a new pin as approved")
 	}
 }
+
+func TestPackInstallIncludeNextflowConfig(t *testing.T) {
+	_, cfg := countSite(t)
+	_, _, dir := initFixture(t)
+	up := filepath.Join(dir, "upstream")
+	writeFixture(t, up, "nextflow.config", "params.example = 1\n")
+	gitFixture(t, up, "init", "-q", "-b", "fixture")
+	gitFixture(t, up, "add", ".")
+	gitFixture(t, up, "commit", "-qm", "synthetic")
+	commit := gitFixture(t, up, "rev-parse", "HEAD")
+	oldRev := pack.Digest([]byte(readFixture(t, up, "count.py")))
+	decl := strings.NewReplacer(
+		"id: sample-count", "id: bulk-git",
+		"revision: "+oldRev, "git_root: upstream\n  revision: "+commit,
+		"entrypoint: upstream/count.py", "entrypoint: count.py",
+	).Replace(readFixture(t, dir, "workflow.yaml"))
+	writeFixture(t, dir, "workflow.yaml", decl)
+	wf := lockInputPack(t, dir)
+	lock := filepath.Join(filepath.Dir(cfg), "bulk-git.lock")
+	writeFixture(t, filepath.Dir(cfg), "bulk-git.lock", string(wf.Lock()))
+
+	args := []string{dir, "--config", cfg, "--approval", lock, "--reference", "v2", "--include-nextflow-config"}
+	preview := packInstall(t, true, args...)
+	if !preview.Filled.IncludeNextflowConfig || preview.Filled.NextflowProfile != "" || !strings.Contains(preview.installText(), "upstream/nextflow.config") {
+		t.Fatalf("missing IncludeNextflowConfig in preview: %+v\n%s", preview.Filled, preview.installText())
+	}
+	added := saveInstall(t, "add_execution", args...)
+	nextSite := filepath.Join(filepath.Dir(added.ExecutionPacks[0].SiteProfile), "site.json")
+
+	// Switching versions without --include-nextflow-config resets it to false and reports the diff.
+	decl2 := strings.Replace(decl, `version: "1.0.0"`, `version: "2.0.0"`, 1)
+	dir2 := t.TempDir()
+	requireOK(t, os.CopyFS(dir2, os.DirFS(dir)))
+	writeFixture(t, dir2, "workflow.yaml", decl2)
+	wf2 := lockInputPack(t, dir2)
+	writeFixture(t, filepath.Dir(cfg), "bulk-git-v2.lock", string(wf2.Lock()))
+	swOff := packInstall(t, true, dir2, "--config", nextSite, "--approval", filepath.Join(filepath.Dir(cfg), "bulk-git-v2.lock"), "--reference", "v2")
+	if swOff.Filled.IncludeNextflowConfig || !strings.Contains(swOff.Hint, "IncludeNextflowConfig true → false") {
+		t.Fatalf("did not reset or report IncludeNextflowConfig change: %+v", swOff)
+	}
+	swOn := packInstall(t, true, dir2, "--config", nextSite, "--approval", filepath.Join(filepath.Dir(cfg), "bulk-git-v2.lock"), "--reference", "v2", "--include-nextflow-config")
+	if !swOn.Filled.IncludeNextflowConfig || strings.Contains(swOn.Hint, "换版设置变更") {
+		t.Fatalf("did not retain IncludeNextflowConfig when explicitly enabled: %+v", swOn)
+	}
+}

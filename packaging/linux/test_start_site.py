@@ -191,6 +191,17 @@ class PrepareSite(unittest.TestCase):
         self.assertNotIn("production-images.json", output)
         self.assertNotIn("--bootstrap", output)
 
+    def test_bulk_execution_summary_uses_execution_notice(self):
+        self.report.write_text(json.dumps(dict(
+            self.summary, version="1.0.0-alpha.4.execution.1", ready=False, review_only=False)))
+        output = self.launch(*self.prepare, success=True).stdout
+        self.assertIn("ready=false", output)
+        self.assertIn("task_coordinates", output)
+        self.assertNotIn("production-images.json", output)
+        self.assertNotIn("--bootstrap", output)
+        site = json.loads((self.dest / "site.json").read_bytes())
+        self.assertEqual(site["PackLockSHA256"], "<approved-pack-lock-sha256>")
+
     def test_renamed_review_keeps_outputs_and_read_only_import(self):
         folder = self.root / "other"
         preview = self.execution(folder, "other")

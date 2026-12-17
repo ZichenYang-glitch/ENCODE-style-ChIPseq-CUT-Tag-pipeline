@@ -16,7 +16,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--json]
+const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--json]
 预览本站的增装、只读转执行或换版。默认不写入。核对后由管理员执行 next 命令，--json 始终只读。`
 
 type installImage struct {
@@ -211,6 +211,8 @@ func (r siteDraft) installText() string {
 		fmt.Fprintf(&b, "环境  %s / %s  %s  %s  %s\n环境摘要  %s\n", s.Engine, s.Runtime, s.Endpoint, s.Version, s.Program, s.Profile)
 		if s.NextflowProfile != "" {
 			fmt.Fprintln(&b, "Nextflow profile ", s.NextflowProfile)
+		} else if s.IncludeNextflowConfig {
+			fmt.Fprintln(&b, "Nextflow config  upstream/nextflow.config")
 		}
 	}
 	for _, img := range r.Images {

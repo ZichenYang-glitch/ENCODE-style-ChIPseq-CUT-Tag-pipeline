@@ -119,7 +119,7 @@ def declare_processes(text, entries):
     return text.replace("\nengine:\n", "\n" + "\n".join(lines) + "\n")
 
 
-def review(entries, dest, contract, test=False):
+def review(entries, dest, contract, write_table=False):
     # Read only after the compiler has proved the Git tree.
     modules = {}
     for item in entries:
@@ -128,7 +128,7 @@ def review(entries, dest, contract, test=False):
             modules[path] = (dest / "upstream" / path).read_bytes()
         if hashlib.sha256(modules[path]).hexdigest() != item["source_file_sha256"]:
             sys.exit(f"进程 {item['process']} 的模块摘要与清单不符。")
-    if test:
+    if not write_table:
         return
 
     # The production review also shows lexical tags, never observed tasks.
@@ -163,15 +163,17 @@ def unique(pairs):
     return obj
 
 
-def check_images(profile, refs, entries, test=False):
+def check_images(profile, refs, entries, mode):
     # SiteProfile uses process names. Compare against an independently
     # supplied TaskImage per upstream coordinate, including shared images.
     site, images = (json.loads(p.read_bytes(), object_pairs_hook=unique) for p in (profile, refs))
     if not isinstance(site, dict) or len({k.lower() for k in site}) != len(site):
         sys.exit("站点配置无效或存在重复字段。")
     fields = {k.lower(): v for k, v in site.items()}
-    if test and (fields.get("nextflowprofile") != "test" or fields.get("includenextflowconfig") is not True):
+    if mode == "test_execution" and (fields.get("nextflowprofile") != "test" or fields.get("includenextflowconfig") is not True):
         sys.exit("请指定 NextflowProfile=test 和 IncludeNextflowConfig=true。")
+    if mode == "execution" and (fields.get("includenextflowconfig") is not True or fields.get("nextflowprofile") not in (None, "")):
+        sys.exit("普通 Bulk 执行版须启用 IncludeNextflowConfig=true，且不能设置 NextflowProfile。")
     if fields.get("engine") != "nextflow" or fields.get("image", "") != "" or fields.get("imagesha", "") != "":
         sys.exit("需要逐进程设置镜像的 Nextflow 配置。")
     runtime, tasks = fields.get("runtime"), fields.get("taskimages")
@@ -206,8 +208,9 @@ def check_images(profile, refs, entries, test=False):
     return runtime
 
 
-def verify(dest, lock, text, entries, files, metadata, test):
-    label = "test" if test else "生产"
+def verify(dest, lock, text, entries, files, metadata, mode):
+    label = {"test_execution": "test", "production_review": "生产", "execution": "普通 Bulk"}[mode]
+    write_table = mode == "production_review"
     raw = (dest / "pack.lock.json").read_bytes()
     if (hashlib.sha256(raw).hexdigest() != lock or
             (dest / "workflow.yaml").read_bytes() != text.encode()):
@@ -217,28 +220,31 @@ def verify(dest, lock, text, entries, files, metadata, test):
     if (result["lock"] != json.loads(raw, object_pairs_hook=unique) or
             hashlib.sha256(schema).hexdigest() != result["lock"]["contract_sha256"]):
         sys.exit(f"编译结果与{label} Pack 锁不符。")
-    audit = review(entries, dest, result["result_contract"], test)
-    if not test and (dest / "production-images.json").read_bytes() != audit:
+    audit = review(entries, dest, result["result_contract"], write_table)
+    if write_table and (dest / "production-images.json").read_bytes() != audit:
         sys.exit("生产进程核对表与锁定声明不符。")
-    runtime = check_images(*files, entries, test)
+    runtime = check_images(*files, entries, mode)
     print(json.dumps({**summary(entries, result["result_contract"], metadata), "runtime": runtime, "mapping_matches": True}))
 
 
 def main():
     doc = inventory()
-    approval = "test 执行版首装按 SITE.md 用 init --pack 核对可信发布记录和配置。" \
+    approval = "执行版首装按 SITE.md 用 init --pack 核对可信发布记录和配置。" \
                "指定 --config 后默认预览本机确认，按 next 用 --local-admin 在终端确认。仅在已有包外核准原锁时加 --approval LOCK。"
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description=f"从本机准备 Bulk 生产核对副本或独立的官方 test 执行声明。需要 nf-core/rnaseq {doc['release']}（{doc['commit']}）。",
-        epilog="示例  ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-site\n"
-               "测试  ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack\n"
-               "核对  ./packs/bulk-rnaseq/site/prepare-pack ../bulk-site --lock-sha256 SHA256 "
+        description=f"从本机准备普通 Bulk 执行版、历史生产核对稿或官方 test 执行版。需要 nf-core/rnaseq {doc['release']}（{doc['commit']}）。",
+        epilog="普通 Bulk  ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack\n"
+               "历史核对   ./packs/bulk-rnaseq/site/prepare-pack --production-review ../rnaseq ../bulk-review\n"
+               "官方 test  ./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack\n"
+               "核对镜像   ./packs/bulk-rnaseq/site/prepare-pack ../bulk-pack --lock-sha256 SHA256 "
                "--check-images bulk-nextflow.json coordinates.json\n"
-               "测试版核对时也加 --test-execution。coordinates.json 按制备输出 task_coordinates 的值或生产版\n"
+               "核对历史稿或测试版时加上对应模式参数。coordinates.json 按制备输出 task_coordinates 的值或历史稿\n"
                "production-images.json 的坐标列出独立核准的 Image、SHA256。仅核对映射，不查镜像实物。\n" + approval)
-    parser.add_argument("--test-execution", action="store_true", help="制备或核对 test 执行声明，仅交付显式声明的产物，不授予站点资格")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--production-review", action="store_true", help="制备或核对历史生产核对稿（review_only: true，生成 production-images.json）")
+    modes.add_argument("--test-execution", action="store_true", help="制备或核对官方 test 执行声明，仅交付显式声明的产物，不授予站点资格")
     parser.add_argument("source", type=Path, help="可信的本地 Git 仓库目录，核对时为已制备的 Pack")
     parser.add_argument("destination", type=Path, nargs="?", help="安装包和原仓库之外的新目录，父目录须已存在")
     parser.add_argument("--check-images", nargs=2, type=Path, metavar=("PROFILE", "COORDINATES"),
@@ -246,24 +252,31 @@ def main():
     parser.add_argument("--lock-sha256", help="核对映射时使用本站已确认的 Pack 锁摘要，不能自动采信候选值")
     args = parser.parse_args()
     if args.test_execution:
-        templates = pack / "site/test"
-        test = runpy.run_path(str(templates / "execution.py"))
-        text, release, revision, entry = git_declaration(test["inputs"](), test["SUFFIX"])
-    else:
-        templates = pack
+        mode = "test_execution"
+        dictionary_src = pack / "site/test/dictionary.json"
+        builder = runpy.run_path(str(pack / "site/test/execution.py"))
+        text, release, revision, entry = git_declaration(builder["inputs"](), builder["SUFFIX"])
+    elif args.production_review:
+        mode = "production_review"
+        dictionary_src = pack / "dictionary.json"
         text, release, revision, entry = declaration()
+    else:
+        mode = "execution"
+        dictionary_src = pack / "site/execution-dictionary.json"
+        builder = runpy.run_path(str(pack / "site/execution.py"))
+        text, release, revision, entry = git_declaration(builder["inputs"](pack), builder["SUFFIX"])
     if (release, revision) != (doc["release"], doc["commit"]):
         sys.exit("生产镜像清单与上游版本或提交不符。")
     entries = doc["entries"]
-    if args.test_execution:
-        text, entries, metadata = test["declare"](text, entries)
+    if mode in ("execution", "test_execution"):
+        text, entries, metadata = builder["declare"](text, entries)
     else:
         text = declare_processes(text, entries)
         metadata = {"inventory_sha256": inventory_sha}
     if args.check_images:
         if args.destination or not args.lock_sha256:
             parser.error("核对时请提供已制备的 Pack 和 --lock-sha256，省略新目录。")
-        verify(args.source.resolve(strict=True), args.lock_sha256, text, entries, args.check_images, metadata, args.test_execution)
+        verify(args.source.resolve(strict=True), args.lock_sha256, text, entries, args.check_images, metadata, mode)
         return
     if not args.destination or args.lock_sha256 is not None:
         parser.error("制备时请提供本地 Git 仓库和新目录。")
@@ -277,12 +290,13 @@ def main():
     os.umask(0o077)
     dest.mkdir()
     try:
-        checkout(installed, dest / "upstream", release, revision, exact_root=args.test_execution)
-        shutil.copyfile(templates / "dictionary.json", dest / "dictionary.json")
+        checkout(installed, dest / "upstream", release, revision, exact_root=(mode != "production_review"))
+        shutil.copyfile(dictionary_src, dest / "dictionary.json")
         (dest / "workflow.yaml").write_text(text, encoding="utf-8")
         result = compile_pack(dest, True)
-        audit = review(entries, dest, result["result_contract"], args.test_execution)
-        if not args.test_execution:
+        write_table = mode == "production_review"
+        audit = review(entries, dest, result["result_contract"], write_table)
+        if write_table:
             (dest / "production-images.json").write_bytes(audit)
         source = result["result_contract"]["source"]
         report = {
@@ -299,10 +313,15 @@ def main():
         raise
 
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if args.test_execution:
+    if mode == "test_execution":
         print(f"test 执行声明已编译，ready=false。{approval}"
               "另核对八槽参考、输入、离线环境和 task_coordinates 对应的 TaskImages。内部步骤无文件和样本归属。"
               "QC 未判定。", file=sys.stderr)
+        return
+    if mode == "execution":
+        print(f"普通 Bulk 执行声明已编译，ready=false。{approval}"
+              "预览时加 --include-nextflow-config 并复用 rnaseq-reference-v1 参考、输入目录和兼容站点环境，"
+              "另核对 task_coordinates 对应的 TaskImages。内部步骤无文件和样本归属，合并矩阵与 QC 未判定。", file=sys.stderr)
         return
     print("请核对 production-images.json。本副本声明 review_only，仅供核对。请另行制备执行版，按 SITE.md 完成站点授权。", file=sys.stderr)
 

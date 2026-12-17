@@ -21,7 +21,7 @@ import (
 
 const initPackUsage = `helixweave init DIR --pack PACK
 仅核对候选，不读取站点配置，非零退出。
-helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
+helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--include-nextflow-config] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--input-dir DIR] [--reference-dir DIR]
 指定 --config 后默认预览本机确认，不写入。指定的 Linux 管理账号核对可信发布记录和配置后，执行含 --local-admin 的完整 next 命令，在终端确认。已有包外核准原锁时才改用 --approval。`
 
 type siteDraft struct {
@@ -79,6 +79,7 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	local := f.Bool("local-admin", false, "")
 	profile := f.String("profile", "", "")
 	runtime := f.String("runtime", "", "")
+	includeCfg := f.Bool("include-nextflow-config", false, "")
 	named := f.String("nextflow-profile", "", "")
 	revision := f.String("reference", "", "")
 	write := f.Bool("write", false, "")
@@ -104,9 +105,13 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	}
 	// Default only the preview. Saving still requires an explicit choice in next.
 	defaultLocal := config != "" && approval == "" && !*write
+	includeSet := false
 	f.Visit(func(opt *flag.Flag) {
 		if opt.Name == "local-admin" {
 			defaultLocal = false
+		}
+		if opt.Name == "include-nextflow-config" {
+			includeSet = true
 		}
 		if opt.Name != "image" && opt.Name != "approval" && opt.Name != "preview-sha256" && strings.TrimSpace(opt.Value.String()) == "" {
 			invalid = opt.Name
@@ -252,7 +257,7 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	}
 	r.PlanFiles, r.EngineParams = d.PlanFiles, d.EngineParams
 	oldProfile, oldInclude := r.Filled.NextflowProfile, r.Filled.IncludeNextflowConfig
-	r.environment(env, template, d, src, wf, *profile, *runtime, *named, images, install)
+	r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install)
 	if prior := change.prior; prior != nil && *revision == "" {
 		d.ReferenceRevisions = prior.ReferenceRevisions
 		r.Revisions = prior.ReferenceRevisions
@@ -304,11 +309,11 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 	if len(r.Missing) != 0 {
 		return os.ErrInvalid
 	}
-	if source.PackDir == "" {
-		source.PackDir = d.PackDir
-	}
 	// A replaced resource may no longer exist. Keep protecting all existing
 	// roots and never create the draft at a missing registration's location.
+	if replacedRoot(source.PackDir, d.PackDir, target) {
+		source.PackDir = d.PackDir
+	}
 	if replacedRoot(source.ScanRoots["intake"], r.InputDir, target) {
 		source.ScanRoots = maps.Clone(source.ScanRoots)
 		delete(source.ScanRoots, "intake")
@@ -439,7 +444,7 @@ func initApproval(src *safefs.Root, dir, file string) (string, error) {
 
 // Use only the selected default, never a recovery entry or an arbitrary
 // matching process from another registration.
-func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, images map[string]string, install bool) {
+func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, includeSet, includeCfg bool, images map[string]string, install bool) {
 	s := &r.Filled
 	var pins map[string]runner.TaskImage
 	fullProfile := install && (doc == nil || s.Engine != "" && s.Engine != wf.Driver() || s.Runtime != "docker") && profile != ""
@@ -471,13 +476,14 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 	s.Image, s.ImageSHA, s.ApptainerPath = "", "", ""
 	hasConfig := doc[fieldKey(doc, "Config")] != nil
 	if profile != "" {
-		patch := catalogDocument(profile, s)
-		if patch == nil {
+		var overlay runner.Site
+		patch := catalogDocument(profile, &overlay)
+		if patch == nil || catalogDocument(profile, s) == nil {
 			r.need("SiteProfile", "管理员请检查 --profile 补充文件的字段和类型。")
 			return
 		}
 		if cfg, ok := patch[fieldKey(patch, "Config")]; ok {
-			hasConfig = cfg != nil
+			s.Config, hasConfig = overlay.Config, cfg != nil
 		}
 	}
 	if s.Engine != wf.Driver() {
@@ -486,6 +492,13 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 	}
 	if runtime != "" {
 		s.Runtime = runtime
+	}
+	if includeSet {
+		if !includeCfg && named != "" {
+			r.need("IncludeNextflowConfig", "使用 --nextflow-profile 时不能关闭 --include-nextflow-config。")
+			return
+		}
+		s.IncludeNextflowConfig = includeCfg
 	}
 	if named != "" {
 		raw, _ := json.Marshal(named)

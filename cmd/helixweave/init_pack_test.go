@@ -632,3 +632,57 @@ func TestInitPackConfirmation(t *testing.T) {
 		t.Fatal("lost explicit choices")
 	}
 }
+
+func TestInitPackIncludeNextflowConfigAndOldDraft(t *testing.T) {
+	d, _, dir := initFixture(t)
+	_, _, plain := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	// Convert the fixture Pack into a Git-backed Pack with nextflow.config.
+	up := filepath.Join(dir, "upstream")
+	writeFixture(t, up, "nextflow.config", "params.example = 1\n")
+	gitFixture(t, up, "init", "-q", "-b", "fixture")
+	gitFixture(t, up, "add", ".")
+	gitFixture(t, up, "commit", "-qm", "synthetic")
+	commit := gitFixture(t, up, "rev-parse", "HEAD")
+	decl := readFixture(t, dir, "workflow.yaml")
+	oldRev := pack.Digest([]byte(readFixture(t, up, "count.py")))
+	decl = strings.NewReplacer(
+		"revision: "+oldRev, "git_root: upstream\n  revision: "+commit,
+		"entrypoint: upstream/count.py", "entrypoint: count.py",
+	).Replace(decl)
+	writeFixture(t, dir, "workflow.yaml", decl)
+	wf := lockInputPack(t, dir)
+	writeFixture(t, base, "approved.lock.json", string(wf.Lock()))
+
+	// Simulate an old Bulk draft whose PackDir and Config.CgroupParent are still
+	// uncreated template placeholders, with valid Reference and ScanRoots.
+	var oldEnv runner.Site
+	requireOK(t, loadConfig(d.SiteProfile, &oldEnv))
+	oldEnv.Config.CgroupParent = "<delegated-cgroup>"
+	writeFixture(t, base, "current.json", oldEnv)
+	writeFixture(t, base, "clear-cfg.json", record{"Config": record{"AllowSubreaper": true}})
+	d.PackDir = "<approved-bulk-pack-directory>"
+	d.PackLockSHA256 = "<approved-pack-lock-sha256>"
+	d.ExecutionPacks = nil
+	writeFixture(t, base, "site.json", d)
+	t.Chdir(base)
+
+	args := []string{"bulk-draft", "--pack", dir, "--config", "site.json", "--reference", "v2", "--approval", "approved.lock.json", "--profile", "clear-cfg.json"}
+	// Without --include-nextflow-config, a new lock keeps IncludeNextflowConfig false.
+	off := initCLI(t, nil, args...)
+	if off.Filled.IncludeNextflowConfig || off.Filled.NextflowProfile != "" {
+		t.Fatalf("unexpected default IncludeNextflowConfig: %+v", off.Filled)
+	}
+	// Contradictory flags must fail closed.
+	initCLI(t, []string{"IncludeNextflowConfig"}, append(slices.Clone(args), "--include-nextflow-config=false", "--nextflow-profile", "test")...)
+	// Explicit --include-nextflow-config enables upstream/nextflow.config without naming a profile.
+	onArgs := append(slices.Clone(args), "--include-nextflow-config")
+	written := writeInitPreview(t, onArgs...)
+	var got runner.Site
+	requireOK(t, loadConfig(filepath.Join(filepath.Dir(written.Site), "profile.json"), &got))
+	if !got.IncludeNextflowConfig || got.NextflowProfile != "" || got.Entry != filepath.Join(dir, "upstream/count.py") {
+		t.Fatalf("unexpected profile: %+v", got)
+	}
+	// A Pack without upstream.git_root must reject --include-nextflow-config.
+	initCLI(t, []string{"IncludeNextflowConfig"}, "plain-draft", "--pack", plain, "--config", "site.json", "--reference", "v2", "--profile", "clear-cfg.json", "--include-nextflow-config")
+}

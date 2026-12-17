@@ -17,6 +17,7 @@ binary = base / "helixweave"
 demo = base / "demo-state"
 test_contract = "rnaseq-test-reference-v1"
 production_notice = "Bulk 生产副本 ready=false，仅供核对。禁止建号和启动。请查看副本的 production-images.json。"
+execution_notice = "Bulk 执行版 ready=false。请按 SITE.md 用 init --pack 核对可信发布记录和配置，并按 task_coordinates 核对 TaskImages。"
 
 
 def read(path):
@@ -182,7 +183,7 @@ def draft_report(directory, site, profile, summary, probe, pending):
         filled.update(PackDir=site["PackDir"], Entry=profile["Entry"], PackVersion=summary["version"],
                       ReferenceRevisions=site["ReferenceRevisions"])
         if summary.get("ready") is False:
-            pending.append(production_notice)
+            pending.append(execution_notice if summary.get("review_only") is False else production_notice)
         pending.append("核对参考根与制备清单时一致。候选摘要仅供比对，不能用作执行许可。")
     pending.append("未连接服务。请按 SITE.md 确认执行包，另行核准参考修订、离线启动器和镜像，核对程序摘要。")
     missing = {name: [key[1:] for key in placeholders(doc, "")]

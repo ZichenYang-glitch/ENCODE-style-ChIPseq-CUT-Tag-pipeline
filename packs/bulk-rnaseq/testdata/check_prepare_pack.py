@@ -48,7 +48,16 @@ def check_inventory(source, inventory):
         assert proof["image_coordinates"] == [row["image_coordinate"]]
         assert proof["source_file"] == row["source_file"]
         assert files[row["source_file"]] == row["source_file_sha256"] == proof["source_file_sha256"]
-    print("PASS  pinned source manifest, 56 included, 22 excluded, 34 coordinates")
+    # Also verify the audited RSEM_PREPAREREFERENCE entry used by ordinary Bulk execution.
+    import runpy
+    exe = runpy.run_path(str(source / "site/execution.py"))
+    by_proc = {r["process"]: r for r in audit["processes"]}
+    for proc, extra in exe["EXTRA"].items():
+        proof = by_proc[proc]
+        assert proof["image_coordinates"] == [extra["image_coordinate"]]
+        assert proof["source_file"] == extra["source_file"]
+        assert files[extra["source_file"]] == extra["source_file_sha256"] == proof["source_file_sha256"]
+    print("PASS  pinned source manifest, 56 included, 22 excluded, 34 coordinates, audited MAKE_TRANSCRIPTS_FASTA")
 
 
 def check_images(tool, root, dest, lock, old_locks, entries):
@@ -68,7 +77,7 @@ def check_images(tool, root, dest, lock, old_locks, entries):
                 data = data.replace('"FASTQC":', '"FASTQC": {}, "FASTQC":')
             profile.write_text(data)
             refs.write_text(json.dumps(expected))
-            result = subprocess.run([tool, dest, "--lock-sha256", key, "--check-images", profile, refs],
+            result = subprocess.run([tool, "--production-review", dest, "--lock-sha256", key, "--check-images", profile, refs],
                                     capture_output=True, text=True)
             assert (result.returncode == 0) == success, result.stderr
             if success:
@@ -118,6 +127,46 @@ def check_images(tool, root, dest, lock, old_locks, entries):
               "wrong image or SHA, missing coordinate and all three old locks")
 
 
+def check_execution_images(tool, root, dest, lock, old_locks, coords):
+    profile, refs = root / "exec-profile.json", root / "exec-coordinates.json"
+    for runtime in ("docker", "apptainer"):
+        images = {}
+        for coordinate in sorted(set(coords.values())):
+            sha = hashlib.sha256(coordinate.encode()).hexdigest()
+            image = "example.invalid/exec@sha256:" + sha if runtime == "docker" else "/exec/" + sha + ".sif"
+            images[coordinate] = {"Image": image, "SHA256": sha}
+        tasks = {name: images[coord] for name, coord in coords.items()}
+
+        def run_check(mapping, *, include_cfg=True, nf_profile=None, expected=images, key=lock, success=False):
+            payload = {"Engine": "nextflow", "Runtime": runtime, "IncludeNextflowConfig": include_cfg, "TaskImages": mapping}
+            if nf_profile is not None:
+                payload["NextflowProfile"] = nf_profile
+            profile.write_text(json.dumps(payload))
+            refs.write_text(json.dumps(expected))
+            result = subprocess.run([tool, dest, "--lock-sha256", key, "--check-images", profile, refs],
+                                    capture_output=True, text=True)
+            assert (result.returncode == 0) == success, result.stderr
+            if success:
+                report = json.loads(result.stdout)
+                assert report["runtime"] == runtime and report["mapping_matches"] and not report["ready"]
+                assert (report["process_count"], report["image_coordinates"], report["output_process_count"]) == (55, 24, 12)
+            else:
+                assert not result.stdout and "Traceback" not in result.stderr
+            return result.stderr
+
+        assert "IncludeNextflowConfig=true" in run_check(tasks, include_cfg=False)
+        assert "NextflowProfile" in run_check(tasks, nf_profile="test")
+        for key in ("NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA",
+                    "NFCORE_RNASEQ:RNASEQ:FASTQ_QC_TRIM_FILTER_SETSTRANDEDNESS:FASTQ_SUBSAMPLE_FQ_SALMON:SALMON_INDEX"):
+            missing = tasks.copy()
+            missing.pop(key)
+            assert key in run_check(missing)
+        for stale in old_locks:
+            run_check(tasks, key=stale)
+        run_check(tasks, success=True)
+    print("PASS  ordinary Bulk execution docker/apptainer image check, config/profile guards and stale locks")
+
+
 def check(binary, root):
     source = Path(__file__).resolve().parents[1]
     kit = root / "test kit"
@@ -125,6 +174,8 @@ def check(binary, root):
     tool = pack / "site" / "prepare-pack"
     tool.parent.mkdir(parents=True)
     shutil.copy(source / "site" / tool.name, tool)
+    for extra_file in ("execution.py", "execution-dictionary.json", "execution-pack.json", "nextflow.json"):
+        shutil.copy(source / "site" / extra_file, tool.parent / extra_file)
     origin = source / "site/container-inventory-3.26.0.json"
     if "--runner" in sys.argv:
         check_inventory(source, origin)
@@ -159,6 +210,14 @@ def check(binary, root):
         tag = '    tag "$meta.id"\n' if row["process"] in ("FASTQC", "STAR_ALIGN", "SALMON_QUANT") else ""
         module.write_text("process " + row["process"] + " {\n" + tag + "}\n")
         row["source_file_sha256"] = digest(module)
+    # Also create the audited RSEM_PREPAREREFERENCE module in the disposable Git repo.
+    rsem = installed / "modules/nf-core/rsem/preparereference/main.nf"
+    rsem.parent.mkdir(parents=True, exist_ok=True)
+    rsem.write_text("process RSEM_PREPAREREFERENCE {\n    tag \"$fasta\"\n}\n")
+    rsem_sha = digest(rsem)
+    exec_py = tool.parent / "execution.py"
+    exec_py.write_text(exec_py.read_text().replace(
+        "34d4e58cd468cff3d74643b06ba71ac2ffb05b42ac12d4f545bddbc806f3e39f", rsem_sha))
     expected = digest(entry)
     git("add", ".")
     git("commit", "-qm", "required checkout")
@@ -182,16 +241,19 @@ def check(binary, root):
     entry.write_text("// uncommitted\n")
     before = snapshot(installed)
 
-    def prepare(path, success=False):
-        result = subprocess.run([tool, installed.name, path], cwd=root, capture_output=True, text=True)
+    def prepare(path, success=False, extra_args=()):
+        result = subprocess.run([tool, *extra_args, installed.name, path], cwd=root, capture_output=True, text=True)
         assert (result.returncode == 0) == success, result.stderr
         assert snapshot(installed) == before
         if not success:
             assert not result.stdout and "Traceback" not in result.stderr
         return result
 
+    def prepare_review(path, success=False):
+        return prepare(path, success=success, extra_args=("--production-review",))
+
     # The unmodified Pack's real upstream commit is absent in this repository.
-    missing = prepare(dest)
+    missing = prepare_review(dest)
     assert "离线 Git" in missing.stderr and not dest.exists()
     template = tool.read_text()
 
@@ -205,15 +267,15 @@ def check(binary, root):
 
     pin(incomplete)
     workflow.write_text(text.replace(pinned, incomplete))
-    assert "upstream commit or source tree mismatch" in prepare(dest).stderr and not dest.exists()
+    assert "upstream commit or source tree mismatch" in prepare_review(dest).stderr and not dest.exists()
 
     updated = re.sub(r'^version: .*$', 'version: "2.0.0"', text, flags=re.M)
     # In this alternate synthetic release the same role names a different producer.
     updated = updated.replace("process: STAR_ALIGN", "process: FASTQC")
     workflow.write_text(re.sub(r'^  release: .*$', '  release: "9.0.1"', updated, flags=re.M))
-    assert "版本或提交不符" in prepare(dest).stderr and not dest.exists()
+    assert "版本或提交不符" in prepare_review(dest).stderr and not dest.exists()
     pin(pinned, "9.0.1")
-    other = json.loads(prepare("other", success=True).stdout)
+    other = json.loads(prepare_review("other", success=True).stdout)
     assert other["version"] == "2.0.0+production.3" and other["upstream_release"] == "9.0.1"
     variant = json.loads(subprocess.check_output([binary, "pack", "compile", root / "other", "--json"]))
     modes = variant["result_contract"]["processes"]
@@ -222,16 +284,17 @@ def check(binary, root):
     workflow.write_text(text)
     pin(pinned)
     inventory.write_bytes(inventory.read_bytes() + b" ")
-    assert "清单摘要不符" in prepare(dest).stderr and not dest.exists()
+    assert "清单摘要不符" in prepare_review(dest).stderr and not dest.exists()
     first = doc["entries"][0]
     sha = first["source_file_sha256"]
     first["source_file_sha256"] = "0" * 64
     pin(pinned)
-    assert "模块摘要" in prepare(dest).stderr and not dest.exists()
+    assert "模块摘要" in prepare_review(dest).stderr and not dest.exists()
     first["source_file_sha256"] = sha
     pin(pinned)
     workflow.write_text(text.replace("skip_bbsplit: true", "skip_bbsplit: false"))
-    assert "不能混用" in prepare(dest).stderr and not dest.exists()
+    assert "不能混用" in prepare_review(dest).stderr and not dest.exists()
+    assert "不能混用" in prepare("bad-exec").stderr and not (root / "bad-exec").exists()
     workflow.write_text(text)
     preview = snapshot(kit)
     # Rebuild production.1 (no explicit inventory) on the same fixture.
@@ -240,7 +303,7 @@ def check(binary, root):
     old = json.loads(subprocess.check_output([binary, "pack", "compile", control, "--write", "--json"]))
     assert old["result_contract"]["schema_version"] == "1.7" and "processes" not in old["result_contract"]
     old_locks = (old_lock, digest(control / "pack.lock.json"), digest(pack / "pack.lock.json"))
-    result = prepare(dest.name, success=True)
+    result = prepare_review(dest.name, success=True)
     report = json.loads(result.stdout)
     lock = digest(dest / "pack.lock.json")
     assert lock not in old_locks and report["ready"] is False and report["inventory_sha256"] == digest(inventory)
@@ -274,11 +337,116 @@ def check(binary, root):
     saved = snapshot(dest)
     check_images(tool, root, dest, lock, old_locks, doc["entries"])
     assert snapshot(dest) == saved
-    independent = json.loads(prepare("second", success=True).stdout)
+    independent = json.loads(prepare_review("second", success=True).stdout)
     assert independent["candidate_lock_sha256"] == lock
-    assert "已存在" in prepare(dest).stderr and snapshot(dest) == saved
-    prepare(pack / "nested")
-    prepare(installed / "nested")
+    assert "已存在" in prepare_review(dest).stderr and snapshot(dest) == saved
+    prepare_review(pack / "nested")
+    prepare_review(installed / "nested")
+
+    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.1).
+    exec_dir = root / "bulk-exec"
+    exec_result = prepare(exec_dir.name, success=True)
+    exec_report = json.loads(exec_result.stdout)
+    exec_lock = digest(exec_dir / "pack.lock.json")
+    assert exec_lock not in (*old_locks, lock)
+    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.1"
+    assert exec_report["ready"] is False and exec_report["review_only"] is False and exec_report["qc_status"] == "unknown"
+    assert exec_report["IncludeNextflowConfig"] is True and "NextflowProfile" not in exec_report
+    assert (exec_report["process_count"], exec_report["image_coordinates"], exec_report["output_process_count"]) == (55, 24, 12)
+    assert "review_only" not in (exec_dir / "workflow.yaml").read_text()
+    assert not (exec_dir / "production-images.json").exists()
+    assert "IncludeNextflowConfig" not in exec_result.stderr or "--include-nextflow-config" in exec_result.stderr
+    assert exec_report["candidate_lock_sha256"] == exec_lock
+    exec_second = json.loads(prepare("bulk-exec-second", success=True).stdout)
+    assert exec_second["candidate_lock_sha256"] == exec_lock
+    exec_compiled = json.loads(subprocess.check_output([binary, "pack", "compile", exec_dir, "--json"]))
+    exec_contract = exec_compiled["result_contract"]
+    assert exec_contract["schema_version"] == "1.10" and "processes" not in exec_contract and not exec_contract["metrics"]
+    assert sorted(exec_contract["internal_images"]) == sorted(exec_report["task_coordinates"])
+    assert len(exec_contract["roles"]) == 18 and "tin_summary" in exec_contract["roles"]
+    assert not any("filtered" in k for k in exec_contract["roles"])
+    assert "NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA" in exec_contract["internal_images"]
+    assert not any("BBMAP_BBSPLIT" in k for k in exec_contract["internal_images"])
+    assert digest(exec_dir / "workbench.schema.json") == digest(dest / "workbench.schema.json")
+    check_execution_images(tool, root, exec_dir, exec_lock, (*old_locks, lock), exec_report["task_coordinates"])
+
+    # Real CLI preview reusing an old Bulk draft with 2-sample PE inputs + 2-file rnaseq-reference-v1.
+    reads_dir, refs_dir = root / "reads", root / "refs"
+    reads_dir.mkdir()
+    refs_dir.mkdir()
+    for name in ("A_R1.fastq.gz", "A_R2.fastq.gz", "B_R1.fastq.gz", "B_R2.fastq.gz"):
+        (reads_dir / name).write_text("synthetic " + name)
+    (refs_dir / "genome.fa").write_text(">chr1\nACGT\n")
+    (refs_dir / "genes.gtf").write_text("chr1\tsynth\texon\t1\t4\t.\t+\t.\tgene_id \"G1\"; transcript_id \"T1\";\n")
+    ref_manifest = json.loads(subprocess.check_output([
+        binary, "pack", "reference", exec_dir, "--reference-root", refs_dir,
+        "--name", "synth", "--version", "ref2", "--assembly", "synth",
+        "--file", "fasta=genome.fa", "--file", "gtf=genes.gtf",
+        "--metadata", "annotation_style=gencode", "--json"]))
+    assert ref_manifest["contract"] == "rnaseq-reference-v1" and len(ref_manifest["members"]) == 2
+    old_draft = root / "old-draft"
+    old_draft.mkdir()
+    for sub in ("db_root", "work_root", "bundle_root"):
+        (old_draft / sub).mkdir()
+    launcher = root / "offline-nextflow"
+    launcher.write_text("#!/bin/sh\nexit 0\n")
+    launcher.chmod(0o700)
+    old_profile = old_draft / "bulk-nextflow.json"
+    old_profile.write_text(json.dumps({
+        "Engine": "nextflow", "Version": "25.10.2", "Entry": str(dest / "upstream" / entry.name),
+        "IncludeNextflowConfig": True, "Runtime": "docker",
+        "Program": "<offline-nextflow-launcher>", "Endpoint": "<site-endpoint-id>",
+        "Profile": "<site-profile-sha256>", "Config": {"CgroupParent": "<delegated-cgroup>"},
+        "TaskImages": {"<process>": {"Image": "<image>", "SHA256": "<image-sha256>"}},
+    }))
+    old_site = old_draft / "site.json"
+    old_site.write_text(json.dumps({
+        "Listen": "127.0.0.1:0", "Origin": "http://127.0.0.1:0",
+        "Volumes": {"db_root": str(old_draft / "db_root"), "work_root": str(old_draft / "work_root"),
+                    "bundle_root": str(old_draft / "bundle_root"), "reference_root": str(refs_dir)},
+        "ScanRoots": {"intake": str(reads_dir)},
+        "PackDir": "<approved-bulk-pack-directory>", "PackLockSHA256": "<approved-pack-lock-sha256>",
+        "SiteProfile": str(old_profile),
+        "PlanFiles": {"SampleSheet": "plan/samples.csv", "Parameters": "plan/params.json"},
+        "EngineParams": {"input": "plan/samples.csv", "outdir": "results"},
+        "ReferenceRevisions": ["ref2"], "Reference": ref_manifest,
+    }))
+    # 1. Incomplete old draft previews cleanly with exact missing fields (not Pack/review_only/DIR).
+    gaps = subprocess.run([
+        binary, "init", str(root / "trial-bulk"), "--pack", str(exec_dir), "--config", str(old_site),
+        "--reference", "ref2", "--include-nextflow-config", "--json"], capture_output=True, text=True)
+    assert gaps.returncode != 0
+    gaps_doc = json.loads(gaps.stdout)
+    assert "Pack" not in gaps_doc["missing"] and "DIR" not in gaps_doc["missing"]
+    assert "Program" in gaps_doc["missing"] and "TaskImages.NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA" in gaps_doc["missing"]
+    # 2. Historical production.3 draft is still rejected as review_only.
+    rej = subprocess.run([
+        binary, "init", str(root / "trial-review"), "--pack", str(dest), "--config", str(old_site),
+        "--reference", "ref2", "--json"], capture_output=True, text=True)
+    assert rej.returncode != 0 and json.loads(rej.stdout)["missing"] == ["Pack"] and "review_only" in json.loads(rej.stdout)["next"]
+    # 3. With environment + TaskImages supplied via --profile, reaches pending local-admin confirmation.
+    task_images = {}
+    for proc, coord in exec_report["task_coordinates"].items():
+        s = hashlib.sha256(coord.encode()).hexdigest()
+        task_images[proc] = {"Image": "example.invalid/bulk@sha256:" + s, "SHA256": s}
+    changes = root / "changes.json"
+    changes.write_text(json.dumps({
+        "Program": str(launcher), "Endpoint": "lab-node", "Profile": "b" * 64,
+        "Config": {"AllowSubreaper": True}, "TaskImages": task_images,
+    }))
+    ready_preview = subprocess.run([
+        binary, "init", str(root / "trial-bulk"), "--pack", str(exec_dir), "--config", str(old_site),
+        "--reference", "ref2", "--include-nextflow-config", "--profile", str(changes), "--json"],
+        capture_output=True, text=True)
+    assert ready_preview.returncode == 0, ready_preview.stdout + ready_preview.stderr
+    pdoc = json.loads(ready_preview.stdout)
+    assert pdoc["ok"] and not pdoc["written"] and not pdoc["ready"]
+    assert pdoc["filled"]["IncludeNextflowConfig"] is True and pdoc["filled"].get("NextflowProfile", "") == ""
+    assert pdoc["reference_revisions"] == ["ref2"] and pdoc["input_dir"] == str(reads_dir) and pdoc["reference_dir"] == str(refs_dir)
+    assert "--local-admin" in pdoc["next"] and "--write" in pdoc["next"] and "--preview-sha256" in pdoc["next"]
+    assert not (root / "trial-bulk").exists()
+    print("PASS  ordinary Bulk execution Pack (55 keys, 24 coords, 18 roles), old-draft reuse and review_only rejection")
+
     assert snapshot(kit) == preview
     installed.rename(root / "removed source")
 
@@ -317,7 +485,7 @@ def check(binary, root):
             assert result.returncode == 1 and "FASTQC conflicts with output rules" in result.stdout
         else:
             assert result.returncode == 0 and json.loads(result.stdout)["result_contract"]["schema_version"] == "1.8"
-            check = subprocess.run([tool, example, "--lock-sha256", digest(example / "pack.lock.json"),
+            check = subprocess.run([tool, "--production-review", example, "--lock-sha256", digest(example / "pack.lock.json"),
                                     "--check-images", root / "profile.json", root / "coordinates.json"],
                                    capture_output=True, text=True)
             assert check.returncode != 0 and "生产 Pack 声明或锁摘要不符" in check.stderr
@@ -327,9 +495,10 @@ def check(binary, root):
         overlay = root / "overlay.json"
         target = repo / "internal/runner/bulk_production_test.go"
         overlay.write_text(json.dumps({"Replace": {str(target): str(source / "testdata/production_test.go")}}))
-        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulkProductionReview$",
+        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulk(ProductionReview|OrdinaryExecution)$",
                         "./internal/runner"], cwd=repo, check=True, env=dict(
                             os.environ, GOPROXY="off", CGO_ENABLED="0", PRODUCTION_REVIEW_FIXTURE=str(dest),
+                            BULK_EXECUTION_FIXTURE=str(exec_dir), BULK_EXECUTION_PROFILE=str(changes),
                             BULK_REVIEW_INPUTS=str(source / "fixtures")))
     print("PASS  pinned offline checkout, independent Pack, import preview, failure and overwrite guards")
 
