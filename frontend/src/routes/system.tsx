@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { listWorkflows } from '../api/generated/workflows/workflows';
+import { MembersPanel } from '../features/members/MembersPanel';
 import { EnvironmentStrip } from '../features/packs/EnvironmentStrip';
 import { Panel, PanelHeader } from '../components/ui/panel';
 import { useAuth } from '../app/auth';
@@ -17,6 +18,7 @@ export function SystemPage() {
           <p className="m-0 text-xs text-ink-muted">Loading doctor projection…</p>
         </div>
       )}
+      {principal?.role === 'admin' && <MembersPanel key={principal.user_id} adminId={principal.user_id} />}
       <Panel>
         <PanelHeader title="System · local control plane" />
         <dl className="m-0 grid gap-3 p-4 text-sm sm:grid-cols-2">

@@ -135,6 +135,101 @@ async function mockControlPlane(page: Page, agent = false, options: {
   return state;
 }
 
+test('@system signing out hides the admin list and a member never reloads it', async ({ page }) => {
+  await mockControlPlane(page);
+  let principal: { user_id: string; username: string; role: string } | null =
+    { user_id: 'a1', username: 'lab-admin', role: 'admin' };
+  const requestingRoles = new Set<string | undefined>();
+  await page.route('**/api/v1/auth/accounts**', route => {
+    requestingRoles.add(principal?.role);
+    return route.fulfill({ json: { accounts: [principal] } });
+  });
+  await page.route('**/api/v1/auth/logout', route => {
+    principal = null;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/v1/auth/login', route => {
+    principal = { user_id: 'm1', username: 'scientist', role: 'member' };
+    return route.fulfill({ json: { ok: true, principal } });
+  });
+  await page.route('**/api/v1/auth/session', route => route.fulfill({
+    json: { ok: true, authenticated: !!principal, setup_required: false, principal },
+  }));
+  await page.goto('/system');
+  const panel = page.getByRole('region', { name: 'Members' });
+  await expect(panel.getByText('lab-admin')).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(panel).toHaveCount(0);
+  await page.getByLabel('Username').fill('scientist');
+  await page.getByLabel('Password').fill('synthetic-login');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByText('scientist · member')).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  expect([...requestingRoles]).toEqual(['admin']);
+});
+
+test('@system admins manage members with scoped actions and confirmations', async ({ page, context, baseURL }) => {
+  await mockControlPlane(page);
+  const principal = { user_id: 'a1', username: 'lab-admin', role: 'admin' };
+  const accounts = [
+    principal,
+    { user_id: 'a2', username: 'peer', role: 'admin' },
+    { user_id: 'a3', username: 'former', role: 'admin', disabled: true },
+  ];
+  const member = { user_id: 'm1', username: 'new-member', role: 'member', disabled: false };
+  const writes: unknown[] = [];
+  await context.addCookies([{ name: 'helixweave_csrf', value: 'test-csrf', url: baseURL }]);
+  await page.route('**/api/v1/auth/session', route => route.fulfill({
+    json: { ok: true, authenticated: true, setup_required: false, principal },
+  }));
+  await page.route('**/api/v1/auth/accounts**', route => {
+    const request = route.request();
+    if (request.method() === 'GET') return route.fulfill({ json: { accounts } });
+    const path = new URL(request.url()).pathname;
+    const body = request.postDataJSON();
+    writes.push([request.method(), path, body, request.headers()['x-csrf-token']]);
+    if (path.endsWith('/accounts')) {
+      accounts.push(member);
+      return route.fulfill({ json: { accounts } });
+    }
+    if (path.endsWith('/status')) member.disabled = body.disabled;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/system');
+  const panel = page.getByRole('region', { name: 'Members' });
+  await expect(panel.getByRole('listitem')).toHaveCount(3);
+  await expect(panel.getByRole('listitem').getByRole('button')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Create member' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Username').fill(member.username);
+  await dialog.getByLabel('New password').fill('synthetic-first');
+  await dialog.getByRole('button', { name: 'Create member' }).click();
+  const actions = panel.getByRole('group', { name: 'Actions for new-member' });
+  await expect(actions).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Switch to Dark Room' }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await actions.getByRole('button', { name: 'Disable' }).click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(writes).toHaveLength(1);
+  for (const name of ['Disable', 'Enable', 'Reset password', 'Revoke sessions']) {
+    await actions.getByRole('button', { name }).click();
+    await expect(dialog.getByRole('heading')).toContainText(member.username);
+    if (name === 'Reset password') await dialog.getByLabel('New password').fill('synthetic-next');
+    await dialog.getByRole('button', { name }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  const root = '/api/v1/auth/accounts';
+  expect(writes).toEqual([
+    ['POST', root, { username: member.username, password: 'synthetic-first' }, 'test-csrf'],
+    ['POST', root + '/m1/status', { disabled: true }, 'test-csrf'],
+    ['POST', root + '/m1/status', { disabled: false }, 'test-csrf'],
+    ['POST', root + '/m1/password', { password: 'synthetic-next' }, 'test-csrf'],
+    ['POST', root + '/m1/sessions/revoke', null, 'test-csrf'],
+  ]);
+});
+
 test('@packs catalog exposes readiness and both themes without legacy navigation', async ({ page }) => {
   await mockControlPlane(page);
   await page.goto('/workflows');

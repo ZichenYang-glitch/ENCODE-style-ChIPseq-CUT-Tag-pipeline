@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchSessionState, login as loginRequest, logout as logoutRequest, type AuthPrincipal } from '../api/authClient';
+import { fetchSessionState, login as loginRequest, logout as logoutRequest, type AuthPrincipal, type SessionState } from '../api/authClient';
 
 export interface AuthContextValue {
   loading: boolean;
@@ -35,6 +35,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
   const logout = useCallback(async () => {
     await logoutRequest();
+    // Clearing the cache alone leaves mounted views showing the last principal.
+    queryClient.setQueryData<SessionState>(sessionKey, {
+      ok: true, setup_required: false, authenticated: false, principal: null,
+    });
     queryClient.clear();
   }, [queryClient]);
   const value = useMemo<AuthContextValue>(() => ({
