@@ -11,7 +11,7 @@
 **准备普通 Bulk 或官方 test 执行包。** 在包根目录按需选择其一执行。两者都按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)与其他 Standard Pack 共用首次授权，内部步骤依 S2i 复用已选定的核准镜像，无需逐个配置样本标签。普通 Bulk 默认复用 `rnaseq-reference-v1` 与现有输入目录，预览时加 `--include-nextflow-config`；官方 test 另用八槽参考与 `--nextflow-profile test`（见[测试执行说明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)）。正式实验室首跑仍待验证。
 
 ```sh
-# 普通 Bulk 执行版（默认，1.0.0-alpha.4.execution.1.images.1）
+# 普通 Bulk 执行版（默认，1.0.0-alpha.4.execution.2.images.1）
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack
 ./helixweave pack compile ../bulk-pack --json
 
@@ -71,7 +71,7 @@
 
 | 目标 | 在本包根目录使用的入口 | 本版核对范围 |
 | --- | --- | --- |
-| 准备普通 Bulk 执行包 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack` | 从固定提交制备 `1.0.0-alpha.4.execution.1.images.1`（S2i、55 键、24 坐标、12 进程/18 规则，复用 `rnaseq-reference-v1`）；接 `init --pack … --include-nextflow-config` 预览。合并矩阵与结构化 QC 未证实。 |
+| 准备普通 Bulk 执行包 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack` | 从固定提交制备 `1.0.0-alpha.4.execution.2.images.1`（S2i、55 键、24 坐标、12 进程/17 条字节规则+1 条 TIN 原表，复用 `rnaseq-reference-v1`）；接 `init --pack … --include-nextflow-config` 预览。合并矩阵未交付，提供单样本 `rseqc.tin.median_score`。 |
 | 核对历史 Bulk 生产稿 | `./packs/bulk-rnaseq/site/prepare-pack --production-review ../rnaseq ../bulk-review` | 保留历史 `.production.3`（`review_only: true`）与 56 进程 `production-images.json` 对照，禁止启动。 |
 | 准备 Bulk 官方 test 执行包 | `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` | 见 [TEST.md](../../packs/bulk-rnaseq/site/test/TEST.md)，制备 `.test.1.execution.2.images.1`（68 键、27 坐标、八槽参考、`NextflowProfile=test`）；下一步待真实镜像与实跑验收。 |
 | 核对 Bulk 官方 test 输入/源码 | `./start-site --prepare ../test-site --bulk-test`（可加 `--test-source ../rnaseq`） | 单独生成只读测试核对稿，待核项目见 `test-checks.json`，禁止启动。 |

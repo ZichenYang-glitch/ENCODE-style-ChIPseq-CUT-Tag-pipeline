@@ -193,7 +193,7 @@ class PrepareSite(unittest.TestCase):
 
     def test_bulk_execution_summary_uses_execution_notice(self):
         self.report.write_text(json.dumps(dict(
-            self.summary, version="1.0.0-alpha.4.execution.1", ready=False, review_only=False)))
+            self.summary, version="1.0.0-alpha.4.execution.2.images.1", ready=False, review_only=False)))
         output = self.launch(*self.prepare, success=True).stdout
         self.assertIn("ready=false", output)
         self.assertIn("task_coordinates", output)
