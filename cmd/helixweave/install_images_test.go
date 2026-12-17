@@ -144,6 +144,9 @@ func TestDockerFirstInstall(t *testing.T) {
 	if !slices.Equal(f.lookups, []string{sharedTag, joinTag, fixturePin(joinTag)}) {
 		t.Fatal(f.lookups)
 	}
+	if !strings.Contains(r.Hint, "预览只查本机 Docker") || strings.Contains(r.Hint, "未连接 Docker") {
+		t.Fatal(r.Hint)
+	}
 	confirm := onlineConfirmation(t, args, r)
 	f.run(false, true, false, confirm...)
 	f.run(false, false, false, initConfirmation(t, args, r)...)

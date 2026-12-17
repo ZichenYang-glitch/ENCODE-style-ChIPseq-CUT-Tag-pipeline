@@ -200,6 +200,9 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	} else {
 		r.Action = "draft"
 		r.Hint = "草稿尚未写入，未建号或启动。"
+		if coords == nil {
+			r.Hint += " 未连接 Docker。"
+		}
 	}
 	if wf.ReviewOnly() {
 		r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
