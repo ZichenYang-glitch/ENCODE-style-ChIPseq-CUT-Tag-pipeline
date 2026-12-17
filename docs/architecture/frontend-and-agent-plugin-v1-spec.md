@@ -155,6 +155,8 @@ RJSF 固定 `liveOmit=false`、`liveValidate='onBlur'`，完整文档和可见�
 3. 重新开启只按 Schema default 初始化，不自动恢复旧科学值。
 4. Agent 不能向当前不可见字段注入值，也不能借 `STATE_DELTA` 绕过清除确认。
 
+**重开与撤销（IRENE-466）。** 重开草稿时，表单为展示而生成的默认值不得在改动别项时写回。显式选择的默认值、零和关闭状态仍需保存。撤销只还原对应开关与清除的字段，保留当次和之后的其他编辑。切换同层或数组内枚举按实际选择提交，过滤与失焦不算编辑。以保存请求、重读后的草稿、YAML 和导出为准。输入法组合期间的确认、取消与光标键留给输入法，不能触发跳转、关闭对话框或丢失原文。
+
 ### 3.4 服务端草稿、S3 投影与统一 reducer
 
 S3 §3 的 `IntakeDraft`（`draft_id/revision/pack_id/source/bindings/rows/issues`）是科学绑定记录和唯一持久主权。本规范的 `IntakeDraftWorkbenchV1` 是同一草稿的 HTTP 工作台投影，不创建第二份草稿。v1 的 HTTP 路径参数 `workflow_id` 与 S3 `pack_id` 是同一个 Pack ID，响应和请求必须逐字相等；不接受隐式映射或一对多别名：
@@ -274,6 +276,8 @@ QC、Artifacts、Handoff、Tracks 共用 `(run_id,attempt_id,generation_id,manif
 **离线交接（IRENE-206）。** 已加载且身份一致的留存代可展示一条可复制命令 `helixweave bundle verify . --manifest-sha256 <digest> --json`，在完整一代的根目录运行。只代入所选代的 64 位小写十六进制 `manifest_sha256`。切换代不能复用旧值。明示单个 bundle.json 与选集 ZIP 均不足以离线复验。摘要无效、已知缺件或回收时不提供该命令。复制不可用时仍可手工选取文本。沿用既有结果接口、权限与 QC 语义，不发送请求也不执行命令。
 
 结果下载沿用当前代的 `listRunArtifacts` 和 `downloadRunArtifact`。批量选择按封存清单中的样本、实验、运行归属分组，未知归属单列。筛选改变可见范围，保留已有勾选。“全部 BigWig”遍历完整分页，依据清单中的格式或同代同产物的原生轨道识别文件，包含实验和运行级产物。缺少明确格式时保留单文件下载和手选入口。切换代会取消进行中的读取并清空勾选。
+
+单文件 ZIP 因重连中断时，通过原账号、结果代和原件核对后，直接显示中断状态和原清单重试入口。写盘结果未定时不可重复发起，已完成的保存不提示重试。
 
 打包失败或取消后，若可重试，在重试按钮旁显示原 ZIP 内前两个文件的相对路径和其余文件数。改选其他样本后，重试仍使用原清单，按新勾选下载需点击“Download selected ZIP”。原清单已知缺件或切换代后不可重试。
 
@@ -428,7 +432,7 @@ interface AgentSlotDescriptor {
 
 | Tool | 最低模式 | 映射与边界 |
 | --- | --- | --- |
-| `list_packs` | read-only | `GET /workflows/`；Tier、引擎和离线就绪态。 |
+| `list_packs` | read-only | `GET /workflows/`。从空参数开始，将响应顶层 `next_cursor` 原样作为 `cursor`，至空值为止。仅续读当前账号的稳定目录，目录或账号变化后从首页重新读取。每页保留默认环境、公开交付声明及当前账号可读的草稿摘要。仅超出响应预算时缩小页长，读取失败直接报错。未传分页参数的 HTTP 与 CLI 保持原有完整清单和响应形状。 |
 | `get_pack_contract` | read-only | 按 `workflow_id` 返回详情、Schema、契约摘要和获准参考资源。可选 `cursor` 取自同一工作流的 `listCompatibleReferenceProfiles.next_cursor`，只翻参考资源页。切换工作流时从首页开始。单页包装后超过 MCP 消息上限时仅缩小参考页重取，使用实际返回的游标。 |
 | `scan_intake_files` | read-only | `GET/POST /intake-scans`；root、prefix、cursor，仅 opaque ref 和有界元数据。 |
 | `get_intake_draft` | read-only | `GET .../intake-draft`；含 revision/contract SHA。 |

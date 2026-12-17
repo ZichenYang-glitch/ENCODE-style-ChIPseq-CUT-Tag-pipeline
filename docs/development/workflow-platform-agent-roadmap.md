@@ -1,5 +1,13 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-17 · 统一候选的优先顺序（IRENE-466）
+
+[本地接入](../architecture/workflow-library-and-configuration-spec.md#34-从本地目录接入)已在 IRENE-465 的 `f28c57b7` 通过软件复核。优先把分开验收的改动放进同一份 Linux 安装包。以下顺序与 IRENE-206 首组站点核对并行，实际通过范围以各自的记录为准。
+
+1. 在[编辑器](../architecture/frontend-and-agent-plugin-v1-spec.md#33-条件字段fulldocument--visibilityprojection)重开草稿并修改其他设置，已清除的字段须保持缺省，显式默认值、零和关闭状态须保留。核对 IRENE-398、410、449 的累计改动和 444 的输入法选字。
+2. 在仅有一个结果文件时，原 ZIP 因断线中断也能看见重试入口（428）。MCP 大目录可跨页续读（432），保留原有只读权限和 465 新增的公开交付说明。作者仍从 `pack scaffold` 起草，按已有本地声明提示可核对的样本表列（440）。
+3. 在同一提交上核对工作台、MCP、安装包和合成计数。接着按 IRENE-206、207、208 的实际证据验收恢复与离线交接、多包隔离和配置委派。未获站点授权前，现场状态保持单列。
+
 ## 2026-12-17 · 从本地目录接入工作流（IRENE-465）
 
 维护者已批准 IRENE-463 第三轮方案。依据 [ADR-11](../architecture/platform-overview.md#adr-11-本地工作流接入) 和[工作流与资源配置 §3.4](../architecture/workflow-library-and-configuration-spec.md#34-从本地目录接入)，按以下顺序交付。每步以独立工作树、合成计数和本地候选复核为界。
