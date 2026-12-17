@@ -12,18 +12,18 @@
 
 在安装包根目录操作。先按随包指南核验安装包。需要支持非特权用户和挂载命名空间、只读计划挂载的 Linux、本机 `/usr/bin/python3` 和允许执行程序的私有站点目录。准备好以下站点资源。
 
-- `entry` 指向核准的原脚本。版本由 Pack 的 `workflow.yaml` 锁定，不能用另一个同名脚本代替。将本站核准的 `pack.lock.json`、离线环境清单和本版 `helixweave` 的 SHA-256 分别赋给 `pack_sha`、`runtime_sha`、`validator_sha`。
+- `entry` 指向核准的原脚本。版本由 Pack 的 `workflow.yaml` 锁定，不能用另一个同名脚本代替。将本站核准的 `pack.lock.json`、离线环境清单和已获准的本机 HelixWeave 可执行文件分别赋给 `pack_sha`、`runtime_sha`、`helixweave`。`helixweave` 使用显式路径（可包含空格）；制备工具只在计算摘要时读取它，不在 `PATH` 或默认路径中查找，也不执行它。
 - `python` 是该离线环境的解释器。站点负责核准其依赖及工具，包括 cLoops2、Biopython、pandas、joblib、Bowtie2、samtools、bamToBed 和 gzip。入口以 `-I -B` 调用，工具查找顺序为解释器所在目录、`/usr/bin`、`/bin`。环境摘要记录站点声明，启动器另核对解释器、入口和自身的字节，无法凭摘要代验整套依赖。
 - `reads` 是本批输入根，`refs` 是参考根。二者应在站点目录外，整个运行期间只读且不可替换。每样本一对已合并 lane 的 `.fastq.gz` 或 `.fq.gz`，按 R1、R2 命名。每次运行给所选读段、六件索引各留一份暂存空间，另计中间产物、原件和结果副本。
 - `ref_json` 是已有的单份参考声明 JSON。使用 `hitrac-reference-v1`，含 `name`、`version`、`assembly`、`slots`、`members`、`closure_sha256`。槽位 `fasta` 为文件，`bowtie2_index` 为前缀。成员用参考根内的相对路径，索引后缀为 `.1.bt2` 至 `.4.bt2`、`.rev.1.bt2` 和 `.rev.2.bt2`。仅接受短索引，宿主负责核验整份闭包。
 
-以下使用本站委派的 `cgroup`。仅在站点明确批准进程组隔离时，可将 `--cgroup-parent "$cgroup"` 换成 `--allow-subreaper`。不要复用演示目录或已存在的目录。
+以下使用本站委派的 `cgroup`。仅在站点明确批准进程组隔离时，可将 `--cgroup-parent "$cgroup"` 换成 `--allow-subreaper`。不要复用演示目录或已存在的目录。`--helixweave "$helixweave"` 由制备工具计算该文件的 SHA-256 并填入现有 `TableValidator.SHA256`；原有的 `--validator-sha256 "$validator_sha"` 仍可直接传入已核对的 64 位小写摘要。两种来源互斥，同一次调用只能二选一；换用手填摘要时将下例的 `--helixweave "$helixweave"` 换为 `--validator-sha256 "$validator_sha"`。文件无效或同时给出两个来源时直接报错，不创建目标目录。
 
 ```sh
 s=../my-hitrac
 python3 -B packs/hitrac-preprocess/site/prepare.py "$s" \
   --entry "$entry" --python "$python" --runtime-sha256 "$runtime_sha" \
-  --lock-sha256 "$pack_sha" --validator-sha256 "$validator_sha" \
+  --lock-sha256 "$pack_sha" --helixweave "$helixweave" \
   --reads "$reads" --reference-root "$refs" --reference "$ref_json" \
   --cgroup-parent "$cgroup"
 ```
@@ -50,6 +50,6 @@ python3 -B packs/hitrac-preprocess/site/prepare.py "$s" \
 python3 -B packs/hitrac-preprocess/fixtures/probe_site.py ./helixweave
 ```
 
-此检查在临时目录给记录调用的替身单独编锁。两条输入的样本名仅差一个尾空格。替身把随机标记写进模拟下载件，汇总逆序，按样本读回 5/3 和 7/4。第二次送达 `mapq=0, p=8`，替身故意缺交汇总，预期失败且没有结果代。原 Pack 必须拒绝替身。
+此检查在临时目录给记录调用的替身单独编锁。它分别用手填摘要和路径含空格的 `--helixweave` 制备站点，核对两者产生相同的 `TableValidator` 记录，并确认传入文件不会被执行；来源冲突或无效文件应报错且不留下目标目录。两条输入的样本名仅差一个尾空格。替身把随机标记写进模拟下载件，汇总逆序，按样本读回 5/3 和 7/4。第二次送达 `mapq=0, p=8`，替身故意缺交汇总，预期失败且没有结果代。原 Pack 必须拒绝替身。
 
 仅核验本机计划交接与合成结果归属。未运行真实脚本或容器，未验证依赖闭包、逐对读段及 PET 来源、其余 13 列或异机交接。原表必须通过已有 TSV 校验，例如 `mapping ratio` 写成 `1.0` 会导致当前宿主拒绝整批发布。启动器不改写数值。
