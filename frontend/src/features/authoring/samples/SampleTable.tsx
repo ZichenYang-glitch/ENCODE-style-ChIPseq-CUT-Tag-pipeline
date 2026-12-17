@@ -139,6 +139,7 @@ function ReferencePicker({ source, record, trigger, onChoose }: {
     trigger.current?.focus();
   }
   function dismiss(event: KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
     if (open && event.key === 'Escape') { event.preventDefault(); close(); }
   }
   return (
@@ -247,6 +248,7 @@ export function SampleTable({
   });
 
   const handleKey = useCallback((event: KeyboardEvent<HTMLInputElement>, rowId: string, column: string) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.altKey && event.key === 'ArrowDown' && referenceTrigger.current) {
       event.preventDefault();
       referenceTrigger.current.focus();

@@ -50,6 +50,47 @@ describe('draft reference selection', () => {
   }
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it.each([
+    ['ArrowDown', 'S0 Sample', 'S1 Sample'],
+    ['ArrowUp', 'S1 Sample', 'S0 Sample'],
+    ['ArrowRight', 'S0 Sample', 'S0 Reference'],
+    ['ArrowLeft', 'S0 Reference', 'S0 Sample'],
+  ])('leaves %s to the IME and resumes cell navigation after composition', async (key, from, to) => {
+    const { user, props } = setup();
+    const cell = screen.getByLabelText<HTMLInputElement>(`Sample ${from}`);
+    await user.click(cell);
+    const caret = key === 'ArrowLeft' ? 0 : cell.value.length;
+    cell.setSelectionRange(caret, caret);
+    fireEvent.compositionStart(cell);
+    expect(fireEvent.keyDown(cell, { key, isComposing: true })).toBe(true);
+    expect(cell).toHaveFocus();
+    expect(cell.selectionStart).toBe(caret);
+    fireEvent.compositionEnd(cell);
+    await user.keyboard(`{${key}}`);
+    expect(screen.getByLabelText(`Sample ${to}`)).toHaveFocus();
+    expect(props.onEdit).not.toHaveBeenCalled();
+  });
+
+  it('keeps the reference filter and focus on composing Escape', async () => {
+    const { user, props, request } = setup();
+    request.mockResolvedValueOnce(Response.json({ profiles: [available] }));
+    await user.click(screen.getByLabelText('Sample S0 Reference'));
+    const trigger = screen.getByRole('button', choose);
+    await user.click(trigger);
+    const filter = await screen.findByRole('searchbox', { name: 'Filter loaded references' });
+    await user.type(filter, '参考');
+    fireEvent.compositionStart(filter);
+    expect(fireEvent.keyDown(filter, { key: 'Escape', isComposing: true })).toBe(true);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(filter).toHaveFocus();
+    expect(filter).toHaveValue('参考');
+    fireEvent.compositionEnd(filter);
+    await user.keyboard('{Escape}');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+    expect(props.onEdit).not.toHaveBeenCalled();
+  });
+
   it('selects one exact revision across pages by keyboard and edits only the sorted target', async () => {
     const { user, props, request } = setup();
     request.mockResolvedValueOnce(Response.json({
@@ -63,9 +104,14 @@ describe('draft reference selection', () => {
     await user.click(screen.getByLabelText('Sample S1 Sample'));
     expect(screen.queryByRole('button', choose)).toBeNull();
     await user.keyboard('{ArrowRight}');
-    expect(screen.getByLabelText('Sample S1 Reference')).toHaveFocus();
+    const cell = screen.getByLabelText('Sample S1 Reference');
+    expect(cell).toHaveFocus();
+    fireEvent.compositionStart(cell);
+    expect(fireEvent.keyDown(cell, { key: 'ArrowDown', altKey: true, isComposing: true })).toBe(true);
+    expect(cell).toHaveFocus();
     expect(screen.getByRole('button', choose)).toHaveAttribute('aria-expanded', 'false');
     expect(request).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(cell);
     await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
     expect(await screen.findByText('Unavailable')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Use revision rev-a' })).toBeNull();

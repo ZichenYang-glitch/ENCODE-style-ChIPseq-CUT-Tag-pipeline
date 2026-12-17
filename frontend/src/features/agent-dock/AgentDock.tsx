@@ -163,6 +163,7 @@ export default function AgentDock({ slots, grant, onClose }: { slots: AgentSlotD
       className="agent-pane"
       style={{ width }}
       onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === 'Escape' && !showContext) onClose();
         if (event.key === 'Tab' && event.currentTarget.getAttribute('aria-modal') === 'true' && !showContext) {
           const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
