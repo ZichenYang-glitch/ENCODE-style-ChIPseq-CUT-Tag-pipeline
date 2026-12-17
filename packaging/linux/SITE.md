@@ -82,6 +82,34 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ### 给已有站点增加一个执行流程
 
+**已有 Standard Nextflow 执行包、站点使用 Docker。** 用原站点的工作目录打开本机终端。以下示例假设站点 A 的配置在 `../my-site/site.json`，准备增加的已适配执行包在 `../count-b`。把两个路径换成本机实际位置。首装仍用上面的 `init`。
+
+```sh
+./helixweave pack install ../count-b --config ../my-site/site.json
+```
+
+这一步不下载、不写入、不启动。省略 `--config` 时读取当前目录的 `site.json`。核对包 ID、版本、来源、入口、锁、执行环境和参考范围。常见情况按下表处理。
+
+| 看到的内容 | 需要做的事 |
+| --- | --- |
+| 可复用的镜像 | 逐一核对键与固定引用。清单按镜像身份合并，实物可用性留给服务检查。 |
+| 缺环境或镜像 | 追加 `--profile changes.json` 补充配置，单项也可用 `--image 'KEY=仓库地址@sha256:摘要'`。无唯一兼容环境时提供完整的 Nextflow + Docker 配置。按需指定 `--nextflow-profile NAME`。 |
+| 多个参考候选 | 追加 `--reference REV`，将 REV 换成允许本次使用的修订。唯一兼容项会列在预览中，确认前核对。无兼容项时先在站点登记。 |
+| `add_execution` / `promote_execution` | 增装，或把只读登记和执行项一起切换。若包声明 `review_only: true`，须另取执行版。 |
+| `switch_execution` | 核对新旧版本和两份参考范围。旧配置保留在 `RecoveryOnly` 供原任务恢复。不得把新版文件写进旧目录。 |
+| `unchanged` | 所选配置已登记同一版本与设置。不会创建新目录，无需为本次操作重启。 |
+| `VERSION_CONFLICT` | 检查同版本异锁、同锁异设置或仅供恢复的历史登记。不要覆盖原包或改写历史锁。 |
+
+**保存和生效。** 如需指定新目录，预览时加 `--out ../site-with-b`。默认在原配置所在目录下新建以 `site-` 加锁摘要前缀命名的子目录。选择站点卷、输入目录、安装包和演示目录以外的位置。用指定账号对照可信发布记录，核对后执行输出末行的完整命令，在交互终端输入 `approve 包ID@版本`。已有独立留存的核准原锁时，预览时也可改用 `--approval LOCK`。不能使用包内的锁，不能混用两种方式。配置变化导致 `PREVIEW_CHANGED` 时，请重新预览。
+
+新目录只有 `profile.json`、`site.json`，与原站点共用原卷和输入目录。不要并行启动两个服务。保留原配置、所有已登记的包和环境文件。排空任务、停原服务，从原工作目录用新配置启动一次，例如 `./start-site ../site-with-b/site.json`。核对 A 和 B 的版本及预检状态。加载失败时停新服务，再按原方式启动原配置。若已产生新版任务，保留其执行登记和恢复资料后再切回。切换配置不会回滚数据库或结果。
+
+**只读协助。** 命令末尾加 `--json` 可供本机工具读取动作、缺项和 `next`。只把必要的差异交给获准的助手，预览包含本站路径和环境信息。`pack install --json` 禁止写入，Web 和 Agent 不能替管理员确认。检查到 `written=true` 也只表示保存成功。就绪情况看实际加载与预检。
+
+**仅有上游目录。** 运行 `./helixweave pack scaffold ../source --out ../author-draft`，在源码目录之外新建草稿。按顺序识别 `nextflow_schema.json`、`params.schema.json`、`params.json` 等参数声明，原样保留字段与默认值。未识别时手动填写模板。作者须确认入口、输入、可编辑参数、必要参考、主结果和归属。可以先交付主结果，保留词典与空指标集合。已有必需 QC 仍须兑现。补齐后先按提示编译预览，再验证并准备执行包。草稿不能直接启动。
+
+**其他驱动或已有手工执行条目。** 以下保留原来的高级用法。
+
 准备好 `../second.json`。文件内容是一个 `ExecutionPacks` 条目，填该流程自己的 `PackDir`、`PackLockSHA256` 和 `SiteProfile`，路径用绝对路径。按需提供 `Hooks`、`PlanFiles`、`EngineParams`、`Outputs`。若需要参考，用 `ReferenceRevisions` 明列本站已登记且获准的修订。省略时不挂载。不要传入另一份站点配置。
 
 从管理员独立核准记录取得 Pack 版本 `approved_version` 与锁摘要 `approved_lock`。不要从制备摘要自动取值。先预览
@@ -95,11 +123,11 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 离线预览会核对镜像映射和摘要格式。请在启动前按提示补齐本站的 `Profile`、`Endpoint`、`Version`、`Runtime` 和程序绝对路径 `Program`。Nextflow 按 Pack 声明的镜像键填写 `TaskImages`。其他引擎使用单个容器时，Docker 的 `Image` 须含固定摘要，Apptainer 需要本地 SIF 绝对路径 `Image` 及对应的 `ImageSHA`。
 
-相同条目返回 `unchanged`，不写文件。活动版本冲突、锁未获准或参考不匹配时先修正。仅浏览用 `pack import`。同 ID 的只读登记须另行审核移除，历史锁保留 `RecoveryOnly`。
+相同条目返回 `unchanged`，不写文件。活动版本冲突、锁未获准或参考不匹配时先修正。仅浏览用 `pack import`。使用此高级命令时，同 ID 的只读登记须另行审核移除，历史锁保留 `RecoveryOnly`。
 
 ### 为已有流程换版
 
-同一流程 ID 已有活动版本时，用 `switch-execution`。在单独目录准备新版和对应的运行配置，保留旧版目录及配置。按上节的条目格式写好 `../next-count.json`，只填新版自己的设置。新版省略 `ReferenceRevisions` 或写成 `null` 时不授权任何参考，即使它是默认流程。
+优先用上节的 `pack install` 预览兼容执行包的换版。若已有手工执行条目，用 `switch-execution`。在单独目录准备新版和对应的运行配置，保留旧版目录及配置。按上节的条目格式写好 `../next-count.json`，只填新版自己的设置。新版省略 `ReferenceRevisions` 或写成 `null` 时不授权任何参考，即使它是默认流程。
 
 以下以 `sample-count` 为例。把 `--workflow` 后的值换成目标 ID，从独立核准记录取得新版的 `approved_version` 和 `approved_lock`。先预览。
 

@@ -55,9 +55,9 @@
 **本候选仅供[本机合成演示](#试用独立计数演示)，请勿启用真实站点。** 重新联网时，请等当前账号确认后再查看或续读 Runs。若已换号，清单从新账号的首页开始。切换账号后仍请刷新旧标签页并核对身份，尤其是未断线时。以下站点入口供核对配置。
 
 - 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
-- 已有流程需要[换版](SITE.md#为已有流程换版)时，用 `pack switch-execution` 预览并另存草稿。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
+- 在已有 Docker 站点[增装或换版](SITE.md#给已有站点增加一个执行流程)时，用 `./helixweave pack install PACK --config SITE` 预览 Standard Nextflow 执行包。只有上游目录时，用 `./helixweave pack scaffold SOURCE --out NEWDIR` 生成作者草稿。已有手工条目也可用 [`pack switch-execution`](SITE.md#为已有流程换版)。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
 - `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。本版 Bulk 生产、官方 `test` 输入和源码核对稿均锁定 `review_only: true`，只能核对，禁止用于建号或启动。
-- 已有站点授权的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项都要填写自己的 `PackLockSHA256`。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
+- 已有站点授权的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项各有独立的 `PackLockSHA256`，使用 `pack install` 可自动填写。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 
 ### 管理员从本地文件准备站点
