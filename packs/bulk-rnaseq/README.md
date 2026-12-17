@@ -64,7 +64,7 @@
 
 | 类别 | 本版处理 | 上游事实与边界 |
 | --- | --- | --- |
-| 必交逐样本产物（11 个进程、12 件/样本） | 11 件按字节交付，TIN 按 TSV 原件交付 | `STAR_ALIGN`（`{sample}.Log.final.out`、`{sample}.SJ.out.tab`）、`PICARD_MARKDUPLICATES`（`{sample}.markdup.sorted.bam`）、去重后 `SAMTOOLS_INDEX` / `SAMTOOLS_FLAGSTAT` / `SAMTOOLS_IDXSTATS`、`SUBREAD_FEATURECOUNTS`（`{sample}.featureCounts.tsv.summary`）、`RSEQC_BAMSTAT` / `RSEQC_INFEREXPERIMENT` / `RSEQC_READDISTRIBUTION` / `RSEQC_TIN`（`{sample}.summary.txt`）、合并链向 `UCSC_BEDGRAPHTOBIGWIG`（`{sample}.bigWig`）。早期同名统计不能代交，成功计划要求每样本到齐。 |
+| 必交逐样本产物（11 个进程、12 件/样本） | 11 件按字节交付，TIN 按 TSV 原件交付 | `STAR_ALIGN`（`{sample}.Log.final.out`、`{sample}.SJ.out.tab`）、`PICARD_MARKDUPLICATES`（`{sample}.markdup.sorted.bam`）、对应的 `SAMTOOLS_INDEX` / `SAMTOOLS_FLAGSTAT` / `SAMTOOLS_IDXSTATS`、`SUBREAD_FEATURECOUNTS`（`{sample}.featureCounts.tsv.summary`）、`RSEQC_BAMSTAT` / `RSEQC_INFEREXPERIMENT` / `RSEQC_READDISTRIBUTION` / `RSEQC_TIN`（`{sample}.summary.txt`）、合并链向 `UCSC_BEDGRAPHTOBIGWIG`（`{sample}.bigWig`）。早期同名统计不能代交，成功计划要求每样本到齐。 |
 | 原始 FastQC（1 个进程、6 项可选/样本） | 纳入交付（`optional`） | `FASTQ_FASTQC_UMITOOLS_TRIMGALORE:FASTQC` 按单端/双端收取 `{sample}_raw{,_1,_2}_fastqc.{html,zip}`。因 `skip_bbsplit=true` 且 `remove_ribo_rna=false`，上游不执行 `FASTQC_FILTERED`。 |
 | `mapping_counts.tsv`、`star_mapping.tsv` | 不纳入 | 仅存在于随包合成夹具，真实上游 `STAR_ALIGN` 与 `MULTIQC` 不产出这两张投影表。 |
 | `SALMON_QUANT` 与 `MULTIQC` 子文件 | 保留为内部步骤 | 上游分别以目录 `path("${prefix}")` 与 `path("*_data")` 发布，当前逐件见证拒绝目录链接；`*.html` 亦不公开。 |
@@ -74,9 +74,11 @@
 
 #### 核对样本 TIN 和原件
 
-普通执行版 `.execution.2` 报告每个样本的转录本完整性指数中位数。结果中的来源 ID 指向可下载的 `{sample}.summary.txt`。样本名按确认时的执行编号反查。以 `s000001` 为例，原表的 `Bam_file` 只能是该样本同批交付的 `s000001.markdup.sorted.bam`。缺任一必交文件、换成另一份 BAM 名、表头不符、缺值、多行或分数越界均阻止交付。
+普通执行版 `.execution.2` 报告每个样本的转录本完整性指数中位数。结果中的来源 ID 指向可下载的 `{sample}.summary.txt`。样本名按确认时的执行编号反查。以 `s000001` 为例，原表的 `Bam_file` 只能是该样本同批交付的 `s000001.markdup.sorted.bam`。[该版 Picard 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/modules/markduplicates.config#L1-L4) 指定 `REMOVE_DUPLICATES false`，BAM 保留已标记的重复读段。缺任一必交文件、换成另一份 BAM 名、表头不符、缺值、多行或分数越界均阻止交付。
 
-[nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。工作台可在 **Quality checks** 下用 **Metric source** 定位原件。未交付矩阵时，**Membership** 显示 `unknown`，样本归属见 **Scope**。
+[nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。
+
+在工作台打开 **Results → Quality checks**，按 **Scope** 确认样本。点同一行的 **Metric source** 定位原件，再点 **Download** 下载。本版未交付合并矩阵，**Membership** 显示 `unknown`，**Current handoff** 显示 `Blocked`。仍可下载核验通过的单样本文件。
 
 [同版 tximport 模板](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r) 的基因计数表以 `gene_id, gene_name` 开头，转录本计数表以 `tx, gene_id` 开头，后接样本执行编号。两种未缩放计数的单位都是 `estimated_count`，允许小数。双样本测试单独核对列和值一起换序、只换表头、缺列和高精度值。恢复交付需要逐文件见证相应的独立定量来源，并能精确比较原始矩阵小数。目录链接和运行级字节均不能代替。
 
@@ -190,11 +192,13 @@
 
 ## 逐样本交付契约
 
-`1.0.0-alpha.4` 保留两种必交的逐样本定量文件。每个样本的 `SALMON_QUANT` 任务产生 `star_salmon/{sample}/quant.sf` 和 `star_salmon/{sample}/quant.genes.sf`。七行输入只对应五个样本，多个 lane 共用一个执行名。转录本表和基因表分别匹配共享 `tx2gene` 的两列，`NumReads` 保留小数。缺一张表、绑定到另一任务或引用未知 ID 均无法通过完整复验。旧记录仍应搭配原来的 Pack 锁使用。
+以下逐样本定量和汇总矩阵仅适用于随包合成示例 `1.0.0-alpha.4`。普通执行版的交付范围见[核对样本 TIN 和原件](#核对样本-tin-和原件)。
+
+合成示例包含两种必交的逐样本定量文件。每个样本的 `SALMON_QUANT` 任务产生 `star_salmon/{sample}/quant.sf` 和 `star_salmon/{sample}/quant.genes.sf`。七行输入只对应五个样本，多个 lane 共用一个执行名。转录本表和基因表分别匹配共享 `tx2gene` 的两列，`NumReads` 保留小数。缺一张表、绑定到另一任务或引用未知 ID 均无法通过完整复验。旧记录仍应搭配原来的 Pack 锁使用。
 
 ## 查看汇总矩阵的样本归属
 
-本版在 `skip_quantification_merge=false` 时要求五张基因矩阵和三张转录本矩阵。文件后缀和注释列来自[3.26.0 写表脚本](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r)。基因矩阵以 `gene_id`、`gene_name` 开头，转录本矩阵以 `tx`、`gene_id` 开头。两类表都保留原始 ID，从第三列起按本表的执行名确定样本。按 `samples.json` 的 `owners` 回查，多个 lane 只对应一个样本。
+随包合成示例在 `skip_quantification_merge=false` 时要求五张基因矩阵和三张转录本矩阵。文件后缀和注释列来自[3.26.0 写表脚本](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r)。基因矩阵以 `gene_id`、`gene_name` 开头，转录本矩阵以 `tx`、`gene_id` 开头。两类表都保留原始 ID，从第三列起按本表的执行名确定样本。按 `samples.json` 的 `owners` 回查，多个 lane 只对应一个样本。
 
 | `star_salmon/salmon.merged.*.tsv` 的后缀 | 单位与缩放 | 本例的逐列核对 |
 | --- | --- | --- |
