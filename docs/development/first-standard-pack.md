@@ -73,6 +73,50 @@ sed 's/"value": "17"/"value": "99"/' first-count/fixtures/conformance.json > wro
   的 SHA-256。`custom` 驱动沿用默认样本表路径。将 `counts.tsv` 绑定到运行级角色 `counts`，
   由 [结果词典](../../packs/sample-count/dictionary.json) 定义列、类型和单位，宿主据此读表，无需再写 QC 代码。
 
+## 从本地上游目录生成作者草稿
+
+只有上游源码时，用 `helixweave pack scaffold SOURCE --out NEWDIR` 生成零 Hook 的
+Standard Nextflow 文件交付模板。例如在合成计数源码目录旁执行
+`helixweave pack scaffold counts-src --out counts-draft --json`。
+请选源码树外、父目录已存在的新目录。已有目录即使为空也不会覆盖。
+`ok=true` 表示草稿已写出，`ready=false`。命令不运行源码、不扫描结果、不生成锁，也不登记站点。
+
+**先核对参数来源。** 命令在源码根目录依次查看 `nextflow_schema.json`、`params.schema.json`、
+`params.json`，取首份带 `properties` 对象或非空 `allOf` 数组的对象声明。
+原件按原文件名复制到 `upstream/`，保留分组、约束、`0` 和 `false` 等显式默认值。
+输出的 `schema_source`、`schema_sha256` 和 `workflow.yaml` 注释记录原文件名与摘要。
+没有识别到声明时，`schema_source` 为 `manual`，可直接编辑空模板 `upstream/params.json`。
+普通参数值文件不能代替声明。候选文件 JSON 无效、键重复、超过 2 MiB 或使用符号链接时会报错。
+
+**再按 `missing` 补齐草稿。**
+
+1. 在 `workflow.yaml` 填包身份、上游版本、许可证、固定修订、实际入口和运行环境。
+   自行准备受信任的入口及依赖。生成器只复制参数声明，不跟随引用。
+   请核对原生 JSON Schema 的方言（Draft 7 或 2020-12），把所需的本地引用文件放到对应相对位置。
+2. 用原生行约束补齐或替换 `upstream/sample.json`，填写表格格式、列顺序和路径列。
+   例如合成计数用[样本行声明](../../packs/sample-count/upstream/sample.json)、
+   `format: tsv`、`expose_columns: [sample, fragments]`。按实际需要绑定参考资源。
+3. 草稿默认不开放参数。若确认要让用户编辑 `limit`、`verbose` 并沿用两个上游默认值，
+   将 `schema.sections` 里的空列表改为
+   `[{id: count, title: Counting, expose: [limit, verbose], defaults: {limit: 0, verbose: false}}]`。
+   固定值放入 `locked_params`。只有上游的 `default` 注解不会让宿主自动传值。
+4. 在 `outputs.artifacts` 填写主结果、生产进程和归属。假设 `COUNT` 为每个样本各交一份表，
+   可填下面这条规则。只有整次运行共用一份表时才选 `scope: run` 并改用固定路径。
+
+```yaml
+- role: counts
+  process: COUNT
+  glob: "{sample}.tsv"
+  scope: sample
+  cardinality: one
+  format_profile: opaque
+```
+
+`dictionary.json` 中的 `opaque` 仅交付文件原件。请确认是否有必需 QC。
+没有结构化指标时保留 `qc.sources: []` 和 `"metrics": {}`，需要时另填格式、来源和指标。
+补完后按 `next` 执行 `helixweave pack compile counts-draft` 预览。
+核对参数目录和结果契约后，再加 `--write` 并用独立的合成夹具做一致性检查。
+
 ## 允许 Nextflow 调整内部步骤
 
 对接 Standard Nextflow 文件交付包时，先在 `outputs.artifacts` 声明需要交给用户的文件、生产进程和归属。例如 `COUNT` 分别产生 A、B 两份文件，`JOIN` 产生汇总表。若内部计算只用 `COUNT` 的核准镜像，在现有的 `engine` 段中增加一行即可。
