@@ -3,7 +3,7 @@ import type { Issue } from '../../api/generated/models';
 import { Button } from '../ui/button';
 import { StatusGlyph, statusTone } from './StatusPill';
 
-export function IssueLink({ issue, onFocus }: { issue: Issue; onFocus: (path: string) => void }) {
+export function IssueLink({ issue, onFocus }: { issue: Issue & { details?: string | null }; onFocus: (path: string) => void }) {
   const status = issue.severity === 'error' ? 'FAILED' : 'FILTERED';
   return (
     <li className="flex items-start gap-2.5 py-2 text-xs">
@@ -25,6 +25,14 @@ export function IssueLink({ issue, onFocus }: { issue: Issue; onFocus: (path: st
             </>
           )}
         </p>
+        {issue.details && (
+          <details className="pt-0.5 text-[11px] text-ink-muted">
+            <summary className="cursor-pointer select-none hover:text-ink">Technical details</summary>
+            <code className="mt-0.5 block break-all rounded bg-surface-inset px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
+              {issue.details}
+            </code>
+          </details>
+        )}
       </div>
       {issue.path && (
         <Button size="sm" variant="secondary" onClick={() => onFocus(issue.path as string)} aria-label={`Focus ${issue.path}`}>

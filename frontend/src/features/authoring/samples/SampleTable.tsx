@@ -20,7 +20,13 @@ import { recordSummary, sampleIdentity } from './recordSummary';
 
 export interface SampleCellEdit { row_id: string; column: string; value: string }
 export interface SampleFocusTarget { row_id: string; column: string; nonce: number }
-export interface SampleCellIssue { severity: 'error' | 'warning'; message: string; code: string }
+export interface SampleCellIssue {
+  severity: 'error' | 'warning';
+  message: string;
+  code: string;
+  hint?: string | null;
+  details?: string | null;
+}
 
 interface ActiveSampleCell {
   row_id: string;
@@ -70,6 +76,7 @@ function SampleDataCell({ row, column, table }: CellContext<DraftSampleRow, unkn
   const sample = meta.identity && row.original.cells[meta.identity];
   const label = sample ? `Sample ${sample}` : `Record ${meta.recordNumbers.get(row.id)}`;
   const issue = meta.cellIssues?.get(`${row.original.row_id}:${sampleColumn.key}`);
+  const issueText = issue ? [issue.message, issue.hint].filter(Boolean).join(' ') : undefined;
   const isNumeric = sampleColumn.kind !== 'string';
 
   return (
@@ -89,7 +96,7 @@ function SampleDataCell({ row, column, table }: CellContext<DraftSampleRow, unkn
         value={value}
         readOnly={sampleColumn.readOnly}
         placeholder={value === '' && sampleColumn.kind === 'string' && !sampleColumn.required ? '<"">' : undefined}
-        title={issue ? `${issue.code}: ${issue.message}` : sampleColumn.description ?? value}
+        title={issueText ?? sampleColumn.description ?? value}
         aria-required={sampleColumn.required}
         aria-label={`${label} ${sampleColumn.label}`}
         aria-readonly={sampleColumn.readOnly}
@@ -103,7 +110,7 @@ function SampleDataCell({ row, column, table }: CellContext<DraftSampleRow, unkn
       {issue && (
         <span
           className={`pointer-events-none absolute right-1.5 flex items-center ${issue.severity === 'error' ? 'text-status-failed' : 'text-status-filtered'}`}
-          title={`${issue.code}: ${issue.message}`}
+          title={issueText}
         >
           <StatusGlyph status={issue.severity === 'error' ? 'FAILED' : 'FILTERED'} />
         </span>
@@ -178,6 +185,7 @@ export function SampleTable({
   focusTarget,
   onFocusHandled,
   cellIssues,
+  showGuidance = true,
 }: {
   rows: DraftSampleRow[];
   columns: SampleColumn[];
@@ -193,6 +201,7 @@ export function SampleTable({
   focusTarget?: SampleFocusTarget | null;
   onFocusHandled?: () => void;
   cellIssues?: Map<string, SampleCellIssue>;
+  showGuidance?: boolean;
 }) {
   const [filter, setFilter] = useState('');
   const [descending, setDescending] = useState(false);
@@ -267,6 +276,14 @@ export function SampleTable({
   const canEdit = Boolean(activeRow && activeColumn && !activeColumn.readOnly && visibleRows.includes(activeRow));
   const changingCell = focusTarget && (focusTarget.row_id !== activeRow?.row_id || focusTarget.column !== activeColumn?.key);
 
+  const activeIssue = activeRow && activeColumn ? cellIssues?.get(`${activeRow.row_id}:${activeColumn.key}`) : undefined;
+  const showActiveGuidance = Boolean(
+    showGuidance &&
+    canEdit &&
+    activeRow &&
+    activeColumn &&
+    (activeIssue || activeColumn.enumValues?.length || (activeColumn.key === 'reference_id' && referenceSource)),
+  );
   const issueCount = cellIssues?.size ?? 0;
 
   const focusCell = useCallback((rowId: string, column: string, attempts = 3) => {
@@ -499,6 +516,58 @@ export function SampleTable({
           </div>
         )}
       </div>
+      {showActiveGuidance && activeRow && activeColumn && (
+        <section aria-label="Active cell guidance" className="mt-2 rounded-xl border border-border-hairline bg-surface-inset/35 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <span className="font-medium text-ink">
+                Record {recordNumbers.get(activeRow.row_id)} · {activeColumn.label}
+                {activeColumn.label !== activeColumn.key && ` (${activeColumn.key})`}
+              </span>
+              {activeIssue && (
+                <span className={activeIssue.severity === 'error' ? 'ml-2 text-status-failed' : 'ml-2 text-status-filtered'}>
+                  {activeIssue.message}
+                  {activeIssue.hint && ` ${activeIssue.hint}`}
+                </span>
+              )}
+              {!activeIssue && activeColumn.key === 'reference_id' && referenceSource && (
+                <span className="ml-2 text-ink-muted">
+                  Click Choose reference (Alt + ↓) above to pick an authorized, available revision.
+                </span>
+              )}
+              {!activeIssue && activeColumn.key === 'strandedness' && activeColumn.enumValues?.includes('auto') && (
+                <span className="ml-2 text-ink-muted">
+                  Select a declared option, or choose auto to let the pipeline infer strand direction.
+                </span>
+              )}
+            </div>
+          </div>
+          {activeColumn.enumValues && activeColumn.enumValues.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {activeColumn.enumValues.map((option) => (
+                <Button
+                  key={option}
+                  type="button"
+                  size="sm"
+                  variant={activeValue === option ? 'primary' : 'secondary'}
+                  aria-pressed={activeValue === option}
+                  onClick={() => onEdit({ row_id: activeRow.row_id, column: activeColumn.key, value: option })}
+                >
+                  {activeColumn.key === 'strandedness' && option === 'auto' ? 'auto (auto-detect)' : option}
+                </Button>
+              ))}
+            </div>
+          )}
+          {activeIssue?.details && (
+            <details className="mt-1.5 text-[11px] text-ink-muted">
+              <summary className="cursor-pointer select-none hover:text-ink">Technical details</summary>
+              <code className="mt-0.5 block break-all rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
+                {activeIssue.details}
+              </code>
+            </details>
+          )}
+        </section>
+      )}
 
       {fillScope === 'selected' && selectedIds.length > 0 && (
         <EditSelected

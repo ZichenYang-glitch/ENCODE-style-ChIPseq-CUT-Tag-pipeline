@@ -4,21 +4,125 @@ import type { RawValidationError } from '../../../contracts/cspSafeValidator';
 import { buildDraftReview, type DraftReviewResult, type InvalidInput } from '../../../contracts/draft';
 import { isPlainObject } from '../../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../../contracts/parameterCatalog';
-import { createDefaultObject, parameterDetails, rjsfValidator, type WorkbenchSchema } from '../../../contracts/schemaContract';
+import { createDefaultObject, parameterDetails, rjsfValidator, type SampleColumn, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
 import type { DraftSampleRow, JsonObject, JsonValue, SampleTransportRow } from '../../../contracts/types';
 import { buildPatchReview, validateIntakePatch, type PatchValidation } from './intakePatch';
 import { applyIntakeCommand, areDraftRowsSafe, type IntakeState } from './intakeReducer';
 
-function schemaIssues(scope: 'config' | 'options' | 'samples', schema: RJSFSchema, value: unknown): Issue[] {
+export type WorkbenchIssue = Issue & { details?: string | null };
+
+function formatSampleSchemaIssue(
+  rowNumber: number,
+  fieldKey: string,
+  cellValue: unknown,
+  column: SampleColumn | undefined,
+  keyword: string,
+  params: Record<string, unknown>,
+  rawMessage: string,
+): WorkbenchIssue {
+  const path = `samples[${rowNumber - 1}].${fieldKey}`;
+  const fieldName = column && column.label !== column.key ? `${column.label} (${column.key})` : fieldKey;
+  const label = `Record ${rowNumber} · ${fieldName}`;
+  const isEmpty = cellValue === '' || cellValue === undefined;
+
+  if (keyword === 'pattern') {
+    const pattern = typeof params.pattern === 'string' ? params.pattern : undefined;
+    const details = pattern ? `Pattern: ${pattern}` : undefined;
+    if (isEmpty) {
+      const hint = fieldKey === 'reference_id'
+        ? 'Focus this cell and click Choose reference, or enter an available reference revision.'
+        : fieldKey === 'fastq_1' || fieldKey === 'fastq_2'
+          ? 'Scan files & confirm pairs or enter a valid read filename.'
+          : column?.description
+            ? `${column.description} Focus this cell to enter a value.`
+            : fieldKey === 'library_id' || fieldKey === 'lane_id'
+              ? 'Focus this cell to enter a local identifier.'
+              : 'Focus this cell to enter a value.';
+      return { severity: 'error', path, code: keyword, message: `${label} is required.`, hint, ...(details ? { details } : {}) };
+    }
+    const hint = column?.description
+      ? `${column.description} Update this value in the sample table.`
+      : 'Update this value to match the required format.';
+    return { severity: 'error', path, code: keyword, message: `${label} has an unsupported format.`, hint, ...(details ? { details } : {}) };
+  }
+
+  if (keyword === 'enum') {
+    const allowed = Array.isArray(params.allowedValues)
+      ? params.allowedValues.map(String)
+      : column?.enumValues ?? [];
+    const choiceText = allowed.length ? allowed.join(', ') : '';
+    const details = choiceText ? `Allowed values: ${choiceText}` : undefined;
+    if (isEmpty) {
+      const hint = fieldKey === 'strandedness' && allowed.includes('auto')
+        ? `Choose one of: ${choiceText} (use auto to detect strandedness from reads).`
+        : choiceText
+          ? `Choose one of: ${choiceText}.`
+          : 'Focus this cell to select an allowed option.';
+      return { severity: 'error', path, code: keyword, message: `${label} is required.`, hint, ...(details ? { details } : {}) };
+    }
+    return {
+      severity: 'error',
+      path,
+      code: keyword,
+      message: allowed.length && allowed.length <= 6
+        ? `${label} must be one of: ${choiceText}.`
+        : `${label} must be an allowed option.`,
+      ...(choiceText ? { hint: `Choose one of: ${choiceText}.` } : {}),
+      ...(details ? { details } : {}),
+    };
+  }
+
+  if (keyword === 'minLength' && isEmpty) {
+    const limit = typeof params.limit === 'number' ? params.limit : undefined;
+    const hint = fieldKey === 'fastq_1' || fieldKey === 'fastq_2'
+      ? 'Scan files & confirm pairs or enter a valid read filename.'
+      : 'Focus this cell to enter a value.';
+    return {
+      severity: 'error',
+      path,
+      code: keyword,
+      message: `${label} is required.`,
+      hint,
+      ...(limit !== undefined ? { details: `Minimum length: ${limit}` } : {}),
+    };
+  }
+
+  if (keyword === 'required') {
+    return {
+      severity: 'error',
+      path,
+      code: keyword,
+      message: `${label} ${rawMessage}.`,
+      hint: 'Focus this cell to enter a value.',
+    };
+  }
+
+  return { severity: 'error', path, code: keyword, message: `${label} ${rawMessage}.` };
+}
+
+function schemaIssues(
+  scope: 'config' | 'options' | 'samples',
+  schema: RJSFSchema,
+  value: unknown,
+  sampleColumns?: readonly SampleColumn[],
+): WorkbenchIssue[] {
   const result = rjsfValidator.rawValidation<RawValidationError>(schema, value);
   if (result.validationError) {
     return [{ severity: 'error', path: scope, code: 'SCHEMA_ERROR', message: `Could not check ${scope}.` }];
   }
+  const byKey = sampleColumns ? new Map(sampleColumns.map((column) => [column.key, column])) : undefined;
   return (result.errors ?? []).map(({ instancePath, params, message, keyword }) => {
     const parts = instancePath.split('/').slice(1).map((key) => key.replace(/~1/g, '/').replace(/~0/g, '~'));
     if (typeof params.missingProperty === 'string') parts.push(params.missingProperty);
     const record = scope === 'samples' ? parts.shift() : undefined;
+    if (scope === 'samples' && record !== undefined && parts.length === 1 && Array.isArray(value)) {
+      const rowIndex = Number(record);
+      const fieldKey = parts[0];
+      const row = value[rowIndex];
+      const cellValue = isPlainObject(row) ? row[fieldKey] : undefined;
+      return formatSampleSchemaIssue(rowIndex + 1, fieldKey, cellValue, byKey?.get(fieldKey), keyword, params, message);
+    }
     const section = record === undefined ? scope : `samples[${record}]`;
     const path = [section, ...parts].join('.');
     const label = record === undefined ? path : `Record ${Number(record) + 1}${parts.length ? ` · ${parts.join('.')}` : ''}`;
@@ -50,15 +154,15 @@ function schemaSamples(samples: SampleTransportRow[], rows: DraftSampleRow[], dr
   });
 }
 
-export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, review: DraftReviewResult, draft: IntakeDraftWorkbenchV1) {
-  const issues = [
+export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, review: DraftReviewResult, draft: IntakeDraftWorkbenchV1): WorkbenchIssue[] {
+  const issues: WorkbenchIssue[] = [
     ...schemaIssues('config', schema.configSchema, state.config),
     ...schemaIssues('options', schema.optionSchema, state.options),
   ];
   if (review.ok) {
     if (state.rows.length > 0) {
       const samples = schemaSamples(review.payload.samples, state.rows, draft);
-      issues.push(...schemaIssues('samples', schema.sampleSchema, samples));
+      issues.push(...schemaIssues('samples', schema.sampleSchema, samples, schema.sampleColumns));
     }
   } else if (review.code === 'DRAFT_SAMPLE_INVALID') {
     const { row, column, code } = review.issue;
@@ -100,7 +204,7 @@ export function recordImportIssue(
   if (!review.ok) return review.message;
   const { sampleSchema } = schema;
   const batch = replace ? sampleSchema : { type: 'array' as const, items: sampleSchema.items, $defs: sampleSchema.$defs };
-  return schemaIssues('samples', batch, review.payload.samples)[0]?.message;
+  return schemaIssues('samples', batch, review.payload.samples, schema.sampleColumns)[0]?.message;
 }
 
 export type PatchReview = PatchValidation & { diff?: Omit<ReturnType<typeof buildPatchReview>, 'next'> };
@@ -132,7 +236,7 @@ export function reviewAgentPatch(
   if (!review.ok) return review;
   const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
     schemaIssues('options', schema.optionSchema, next.options)[0] ??
-    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft))[0];
+    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft), schema.sampleColumns)[0];
   if (issue) return { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message };
   if (!preview) return checked;
   const { next: _, ...diff } = preview;
