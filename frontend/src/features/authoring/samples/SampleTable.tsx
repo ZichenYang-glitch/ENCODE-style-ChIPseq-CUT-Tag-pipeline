@@ -15,6 +15,7 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import { StatusGlyph } from '../../../components/scientific/StatusPill';
 import { ReferenceList, type ReferenceSource } from '../../packs/CompatibleReferences';
+import { EditSelected } from './EditSelected';
 import { recordSummary, sampleIdentity } from './recordSummary';
 
 export interface SampleCellEdit { row_id: string; column: string; value: string }
@@ -196,7 +197,8 @@ export function SampleTable({
   const [filter, setFilter] = useState('');
   const [descending, setDescending] = useState(false);
   const [activeCell, setActiveCell] = useState<ActiveSampleCell | null>(null);
-  const [fillOpen, setFillOpen] = useState(false);
+  const [fillScope, setFillScope] = useState<'visible' | 'selected' | null>(null);
+  const [selected, setSelected] = useState(() => new Set<string>());
   const scrollRef = useRef<HTMLDivElement>(null);
   const referenceTrigger = useRef<HTMLButtonElement>(null);
 
@@ -216,6 +218,42 @@ export function SampleTable({
       return descending ? -result : result;
     });
   }, [rows, filter, descending, identity, activeCell]);
+
+  // Selection follows records across sorting and virtualization. Drop filtered or removed IDs permanently.
+  const selectedIds = useMemo(
+    () => visibleRows.filter(row => selected.has(row.row_id)).map(row => row.row_id),
+    [visibleRows, selected],
+  );
+  useEffect(() => {
+    if (selectedIds.length !== selected.size) {
+      setSelected(new Set(selectedIds));
+      setFillScope(null);
+    }
+  }, [selectedIds, selected.size]);
+
+  const selectable = columns.some(column => !column.readOnly);
+  function selectionBox(rowId?: string) {
+    if (!selectable) return null;
+    const all = rowId === undefined;
+    const label = all ? `Select all ${visibleRows.length} visible records for editing` : `Select record ${recordNumbers.get(rowId)} for editing`;
+    return (
+      <label className="flex size-7 shrink-0 cursor-pointer items-center justify-center" title={label}>
+        <input type="checkbox" className="size-4 appearance-auto p-0 accent-accent before:hidden max-sm:size-5"
+          aria-label={label} disabled={!visibleRows.length}
+          checked={all ? selectedIds.length > 0 && selectedIds.length === visibleRows.length : selected.has(rowId)}
+          ref={node => { if (node && all) node.indeterminate = selectedIds.length > 0 && selectedIds.length < visibleRows.length; }}
+          onChange={event => {
+            const checked = event.target.checked;
+            if (all) return setSelected(new Set(checked ? visibleRows.map(row => row.row_id) : []));
+            const next = new Set(selected);
+            if (checked) next.add(rowId);
+            else next.delete(rowId);
+            setSelected(next);
+          }}
+        />
+      </label>
+    );
+  }
 
   const activeRow = useMemo(
     () => (activeCell ? rows.find((row) => row.row_id === activeCell.row_id) ?? null : null),
@@ -352,7 +390,7 @@ export function SampleTable({
   const minColumnRem = columns.length <= 2 ? 6 : 10;
   const cellLayout = (index: number, header = false) => {
     const edge = header ? 'bg-surface-inset' : 'bg-surface';
-    if (index === 0) return `sticky left-0 z-10 w-12 flex-none justify-center ${edge}`;
+    if (index === 0) return `sticky left-0 z-10 w-[4.5rem] flex-none justify-start !px-1 ${edge}`;
     if (index === columns.length + 1) return `sticky right-0 z-10 w-10 flex-none justify-center !px-1 ${edge}`;
     return `min-w-0 flex-1 ${header ? '!px-2' : '!p-0'}`;
   };
@@ -386,7 +424,16 @@ export function SampleTable({
         </div>
         {identity && <Button size="sm" variant="ghost" onClick={() => { setActiveCell(null); setDescending(!descending); }}>Sort sample {descending ? '↓' : '↑'}</Button>}
         {filter && <span className="text-xs text-ink-muted">{visibleRows.length} visible</span>}
-        <Button className="ml-auto" size="sm" variant="ghost" disabled={!canEdit} onClick={() => setFillOpen(true)}><ArrowDown aria-hidden="true" size={14} /> Fill down</Button>
+        {selectedIds.length ? (
+          <div className="ml-auto flex flex-wrap items-center gap-1">
+            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear selection</Button>
+            <Button size="sm" variant="primary" onClick={() => setFillScope('selected')}>Edit selected</Button>
+          </div>
+        ) : (
+          <Button className="ml-auto" size="sm" variant="ghost" disabled={!canEdit} onClick={() => setFillScope('visible')}>
+            <ArrowDown aria-hidden="true" size={14} /> Fill down
+          </Button>
+        )}
         {referenceSource && !changingCell && canEdit && activeRow && activeColumn?.key === 'reference_id' && (
           <ReferencePicker
             key={JSON.stringify([referenceSource.workflow_id, referenceSource.version, activeRow.row_id])}
@@ -396,8 +443,14 @@ export function SampleTable({
         )}
       </div>
 
-      <div ref={scrollRef} className="max-h-[clamp(16rem,53dvh,38rem)] overflow-auto scroll-pl-12 scroll-pr-10 rounded-xl border border-border-hairline bg-surface" role="region" aria-label="Virtual sample sheet" tabIndex={0}>
-        <table className="data-table relative block w-full" style={{ minWidth: `${5.5 + minColumnRem * columns.length}rem` }}>
+      {selectable && rows.length > 0 && (
+        <p role="status" className="mb-2 mt-0 text-xs text-ink-muted">
+          <strong className="font-medium text-ink tnum">{selectedIds.length} of {visibleRows.length} selected for editing</strong>
+          {' · '}All records stay in this run.
+        </p>
+      )}
+      <div ref={scrollRef} className="max-h-[clamp(16rem,53dvh,38rem)] overflow-auto scroll-pl-[4.5rem] scroll-pr-10 rounded-xl border border-border-hairline bg-surface" role="region" aria-label="Virtual sample sheet" tabIndex={0}>
+        <table className="data-table relative block w-full" style={{ minWidth: `${7 + minColumnRem * columns.length}rem` }}>
           <thead className="sticky top-0 z-20 block shadow-[0_1px_0_0_var(--hw-border)]">
             {table.getHeaderGroups().map((group) => (
               <tr key={group.id} className="flex w-full bg-surface-inset">
@@ -406,6 +459,7 @@ export function SampleTable({
                     key={header.id}
                     className={`flex h-auto min-h-10 items-center py-1.5 ${cellLayout(index, true)}`}
                   >
+                    {index === 0 && selectionBox()}
                     {flexRender(header.column.columnDef.header, header.getContext())}
                   </th>
                 ))}
@@ -420,7 +474,8 @@ export function SampleTable({
                 <tr
                   key={row.id}
                   data-row-id={row.original.row_id}
-                  className="absolute top-0 left-0 flex w-full border-b border-border-hairline last:border-b-0 hover:bg-surface-inset/60"
+                  aria-selected={selected.has(row.id)}
+                  className="absolute top-0 left-0 flex w-full border-b border-border-hairline last:border-b-0 hover:bg-surface-inset/60 aria-selected:bg-surface-selected"
                   style={{ transform: `translateY(${virtualRow.start}px)`, height: `${virtualRow.size}px` }}
                 >
                   {cells.map((cell, index) => (
@@ -428,6 +483,7 @@ export function SampleTable({
                       key={cell.id}
                       className={`!h-full !border-b-0 flex items-center ${cellLayout(index)}`}
                     >
+                      {index === 0 && selectionBox(row.id)}
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}
                     </td>
                   ))}
@@ -444,7 +500,20 @@ export function SampleTable({
         )}
       </div>
 
-      <Dialog open={fillOpen} onOpenChange={setFillOpen}>
+      {fillScope === 'selected' && selectedIds.length > 0 && (
+        <EditSelected
+          columns={columns.filter(column => !column.readOnly)}
+          initialColumn={canEdit ? activeColumn?.key : undefined}
+          rows={rows}
+          records={selectedIds.map(id => recordNumbers.get(id)!)}
+          onClose={() => setFillScope(null)}
+          onApply={(column, value) => {
+            onFillDown(selectedIds, column, value);
+            setFillScope(null);
+          }}
+        />
+      )}
+      <Dialog open={fillScope === 'visible'} onOpenChange={() => setFillScope(null)}>
         <DialogContent>
           <DialogTitle>Fill down {activeColumn?.key ?? activeCell?.column}</DialogTitle>
           <DialogDescription className="mt-2 text-sm text-ink-muted">
@@ -452,7 +521,7 @@ export function SampleTable({
             <strong className="metric text-ink">{visibleRows.length}</strong> visible record(s). This replaces the entire visible column and can invalidate pairing confirmation.
           </DialogDescription>
           <div className="mt-4 flex justify-end gap-2">
-            <Button onClick={() => setFillOpen(false)}>Cancel</Button>
+            <Button onClick={() => setFillScope(null)}>Cancel</Button>
             <Button
               variant="primary"
               disabled={!canEdit}
@@ -461,7 +530,7 @@ export function SampleTable({
                   const liveValue = activeRow.cells[activeColumn.key] ?? '';
                   onFillDown(visibleRows.map((row) => row.row_id), activeColumn.key, liveValue);
                 }
-                setFillOpen(false);
+                setFillScope(null);
               }}
             >
               Apply to {visibleRows.length} row(s)

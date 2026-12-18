@@ -49,14 +49,14 @@ const failedTask = {
 };
 
 async function mockControlPlane(page: Page, agent = false, options: {
-  interrupt?: boolean; waitForAgent?: Promise<void>; invalidLayout?: boolean; emptyConfig?: boolean;
+  interrupt?: boolean; waitForAgent?: Promise<void>; invalidLayout?: boolean; emptyConfig?: boolean; sampleRows?: typeof rows;
 } = {}) {
   let draft = {
     schema_version: 'intake-draft-workbench-v1', draft_id: 'draft-1', workflow_id: 'pack-1', pack_id: 'pack-1',
     revision: 0, contract_sha256: 'a'.repeat(64), updated_at: '2026-12-11T00:00:00Z',
     config: options.emptyConfig ? {} : { threads: 8 }, options: { strict_inputs: false },
     yaml_text: options.emptyConfig ? '{}\n' : 'threads: 8\n',
-    reference_profile_revision_id: null, sample_rows: rows, intake: {}, pairing_confirmation: null,
+    reference_profile_revision_id: null, sample_rows: options.sampleRows ?? rows, intake: {}, pairing_confirmation: null,
   };
   const state = { putCount: 0, createCount: 0, startCount: 0, agentCount: 0, validationModes: [] as string[], putBodies: [] as unknown[], agentContexts: [] as unknown[] };
   await page.route('**/api/v1/**', async (route) => {
@@ -1433,4 +1433,58 @@ test('a draft conflict freezes snapshot submission until the server draft is rel
   await expect(page.getByText(/409 REVISION\/CONTRACT CONFLICT/)).toBeVisible();
   await page.getByRole('button', { name: /Review/ }).click();
   await expect(page.getByRole('button', { name: 'Prepare run' })).toBeDisabled({ timeout: 1500 });
+});
+
+test('@author edits independent replicate columns across virtual windows on a narrow screen', async ({ page }) => {
+  const sampleRows = rows.map(row => ({ ...row, cells: { ...row.cells, bio: '1', tech: '01' } }));
+  const state = await mockControlPlane(page, false, { sampleRows });
+  const { items } = schema.sample_schema;
+  await page.route('**/workflows/pack-1/schema', route => route.fulfill({ json: {
+    ...schema, sample_schema: { ...schema.sample_schema, items: { ...items, properties: {
+      bio: { type: 'integer', title: 'Biological replicate' },
+      tech: { type: 'string', title: 'Technical replicate', enum: ['01', '02'] },
+      ...items.properties,
+    } } },
+  } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/workflows/pack-1/new-run');
+  const sheet = page.getByLabel('Virtual sample sheet');
+  const record = (n: number) => sheet.getByLabel(`Select record ${n} for editing`);
+  await record(41).press('Space');
+  await sheet.evaluate(el => { el.scrollTop = el.scrollHeight; el.scrollLeft = el.scrollWidth; });
+  await expect(record(41)).toHaveCount(0);
+  await sheet.scrollIntoViewIfNeeded();
+  await expect(record(96)).toBeInViewport({ ratio: 1 });
+  await record(96).check();
+  const edit = page.getByRole('button', { name: 'Edit selected' });
+  const dialog = page.getByRole('dialog');
+  await edit.press('Enter');
+  await expect(dialog.getByLabel('Column')).toBeFocused();
+  await expect(dialog).toContainText('Records #41, #96');
+  await dialog.getByLabel('Column').selectOption('bio');
+  await dialog.getByLabel('Value · integer').fill('3');
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeFocused();
+  expect(state.putCount).toBe(0);
+
+  await edit.click();
+  await dialog.getByLabel('Column').selectOption('bio');
+  await dialog.getByLabel('Value · integer').fill('3');
+  await dialog.getByRole('button', { name: 'Apply to 2 records' }).click();
+  await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+  expect(state.putBodies[0]).toHaveProperty('sample_rows', sampleRows.map(row =>
+    ['row-40', 'row-95'].includes(row.row_id) ? { ...row, cells: { ...row.cells, bio: '3' } } : row));
+  await sheet.evaluate(el => { el.scrollTop = 0; el.scrollLeft = 0; });
+  await expect(record(41)).toBeChecked();
+  await edit.click();
+  await dialog.getByLabel('Column').selectOption('tech');
+  await dialog.getByLabel('Value · string').selectOption({ label: '02' });
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByRole('button', { name: 'Apply to 2 records' }).press('Enter');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(state.putBodies.at(-1)).toHaveProperty('sample_rows', sampleRows.map(row =>
+    ['row-40', 'row-95'].includes(row.row_id) ? { ...row, cells: { ...row.cells, bio: '3', tech: '02' } } : row));
+  expect(state.validationModes).toEqual([]);
+  expect(state.createCount).toBe(0);
 });

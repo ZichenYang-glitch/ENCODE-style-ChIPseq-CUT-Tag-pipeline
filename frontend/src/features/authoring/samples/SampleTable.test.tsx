@@ -314,3 +314,72 @@ describe('virtual sample sheet', () => {
     expect(savedSnapshots.at(-1)?.every((row) => row.cells.fragments === '129345')).toBe(true);
   });
 });
+
+describe('editing selected records', () => {
+  const records = ['Alpha', 'Beta', 'Alpine', 'Delta'].map((sample, index) => ({
+    row_id: `id-${index}`, cells: { sample, tag: index === 1 ? '007' : 'A' },
+  }));
+  const fields = [{ ...columns[0], readOnly: true }, { ...columns[1], key: 'tag', label: 'Tag' }];
+  const pick = (record: number) => screen.getByLabelText(`Select record ${record} for editing`);
+  const button = (name: string) => screen.getByRole('button', { name });
+
+  it('keeps checked IDs through sorting, drops hidden IDs and selects only matching records', async () => {
+    const user = userEvent.setup();
+    const onFillDown = vi.fn();
+    render(<SampleTable rows={records} columns={fields} onEdit={vi.fn()} onAdd={vi.fn()} onRemove={vi.fn()} onFillDown={onFillDown} />);
+    await user.click(pick(1));
+    await user.click(pick(4));
+    await user.click(button('Sort sample ↑'));
+    expect(pick(1)).toBeChecked();
+    expect(pick(4)).toBeChecked();
+    const filter = screen.getByLabelText('Filter records');
+    await user.type(filter, 'Al');
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 selected for editing');
+    const all = screen.getByLabelText('Select all 2 visible records for editing');
+    expect(all).toBePartiallyChecked();
+    await user.click(all);
+    expect(all).toBeChecked();
+    await user.click(screen.getByLabelText('Sample Alpha Tag'));
+    await user.click(button('Edit selected'));
+    expect(screen.getByLabelText('Column')).toHaveValue('tag');
+    expect(screen.getAllByRole('option').map(item => item.textContent)).toEqual(['Choose a column', 'Tag · tag']);
+    const input = screen.getByLabelText('Value · string') as HTMLInputElement;
+    expect(Array.from(input.list!.options, item => item.value)).toEqual(['A', '007']);
+    await user.type(input, '007');
+    await user.click(button('Apply to 2 records'));
+    expect(onFillDown).toHaveBeenCalledTimes(1);
+    expect(onFillDown).toHaveBeenCalledWith(['id-2', 'id-0'], 'tag', '007');
+    await user.clear(filter);
+    expect(pick(4)).not.toBeChecked();
+    expect(pick(2)).not.toBeChecked();
+    await user.click(button('Clear selection'));
+    expect(button('Fill down')).toBeEnabled();
+  });
+
+  it('resets the pending value on a column change and cancels without touching the draft', async () => {
+    const user = userEvent.setup();
+    const onFillDown = vi.fn();
+    const onEdit = vi.fn();
+    const props = {
+      columns: [...fields, { ...fields[1], key: 'count', kind: 'integer' as const, label: 'Count' }],
+      onEdit, onAdd: vi.fn(), onRemove: vi.fn(), onFillDown,
+    };
+    const { rerender } = render(<SampleTable {...props} rows={records} />);
+    await user.click(pick(2));
+    await user.click(button('Edit selected'));
+    const column = screen.getByLabelText('Column');
+    await user.selectOptions(column, 'count');
+    await user.type(screen.getByLabelText('Value · integer'), '1.5');
+    expect(screen.getByRole('alert')).toHaveTextContent('requires an integer');
+    expect(button('Apply to 1 record')).toBeDisabled();
+    await user.selectOptions(column, 'tag');
+    expect(screen.getByLabelText('Value · string')).toHaveValue('');
+    await user.type(screen.getByLabelText('Value · string'), 'new');
+    await user.click(button('Cancel'));
+    expect(button('Edit selected')).toHaveFocus();
+    await act(async () => rerender(<SampleTable {...props} rows={records.slice(2)} />));
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 2 selected');
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(onFillDown).not.toHaveBeenCalled();
+  });
+});
