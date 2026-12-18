@@ -259,8 +259,12 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		r.planImages(session, source, coords)
 	}
 	if prior := change.prior; prior != nil && *revision == "" {
+		r.Contract, r.Slots = wf.ReferenceRequirements()
 		d.ReferenceRevisions = prior.ReferenceRevisions
 		r.Revisions = prior.ReferenceRevisions
+		if len(r.Revisions) > 0 && new(catalogChange).checkReferences(source, wf, r.Revisions) != nil {
+			r.need("Reference", "请恢复该版本已绑定的参考修订、文件与清单。")
+		}
 	} else {
 		r.resources(template, &d, wf, input, refs, *revision, manifest, install)
 	}
@@ -271,6 +275,8 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		err = r.install(change, d, args, *write, *local, *preview, session)
 		if err != nil {
 			r.Action, r.Apply = "", ""
+		} else if r.Contract != "" && len(r.Revisions) == 0 {
+			r.Hint += pendingReferenceHint
 		} else if r.Action == "switch_execution" && (oldProfile != r.Filled.NextflowProfile || oldInclude != r.Filled.IncludeNextflowConfig) {
 			r.Hint += fmt.Sprintf(" 换版设置变更，NextflowProfile %q → %q，IncludeNextflowConfig %t → %t。", oldProfile, r.Filled.NextflowProfile, oldInclude, r.Filled.IncludeNextflowConfig)
 		}
@@ -639,14 +645,20 @@ func (r *siteDraft) resources(source deployment, d *deployment, wf *pack.AST, in
 	var err error
 	r.Candidates, selected, err = wf.ReferenceCandidates(source.Reference, source.References, revision)
 	if install {
-		if revision == "" && len(r.Candidates) == 1 {
-			revision = r.Candidates[0].Revision
-		} else if selected == nil {
+		if err != nil {
+			r.need("Reference", "请核对站点参考清单和修订号是否唯一。")
+			return
+		}
+		if revision == "" {
+			// A matching declaration is not a grant, even for a unique candidate.
+			return
+		}
+		if selected == nil {
 			r.need("ReferenceRevisions", "请用 --reference 指定兼容修订。没有候选时请先在站点登记符合契约的参考。")
 			return
 		}
 		d.ReferenceRevisions = []string{revision}
-		if err != nil || new(catalogChange).checkReferences(source, wf, d.ReferenceRevisions) != nil {
+		if new(catalogChange).checkReferences(source, wf, d.ReferenceRevisions) != nil {
 			r.need("Reference", "请核对站点参考卷、修订 "+revision+" 的文件与清单。")
 			return
 		}

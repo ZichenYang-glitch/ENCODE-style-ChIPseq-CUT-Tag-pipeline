@@ -205,9 +205,20 @@ will become the default. The following rules apply to the resulting site file.
 | `["v1"]` | Only `v1` | Only `v1` |
 
 The counters above accept no references. If the site declares any, set
-`"ReferenceRevisions": []` on the default counter. An executable Pack declaring
-a reference needs at least one revision. Multiple revisions require per-row
-`reference_id`.
+`"ReferenceRevisions": []` on the default counter.
+
+For a **new workflow**, omit `--reference` on `pack install` or leave the
+selection empty on `pack add-execution` to grant no revisions. Even a single
+matching candidate needs explicit selection. A workflow requiring a reference
+then reports `REFERENCE_UNAVAILABLE`. You can save a manual draft, but cannot
+issue a run snapshot. Switching an active workflow to such a version is blocked.
+
+To finish setup, register the compatible manifest in the site registry if
+needed, set only this entry's `ReferenceRevisions` (for example `["v1"]`),
+and restart the service. Keep the same Pack and image pins. Confirm the fixed
+revision on the saved draft, or fill in `reference_id` for each row in a
+per-row Pack. Only per-row Packs can select multiple revisions. A named
+revision that fails verification still blocks startup.
 
 In `TestExecutionPacksReferences`, modified counters select `["v1"]` for
 `sample-count` and `["v1", "v2"]` for `extra-count`. Each startup reads compatible

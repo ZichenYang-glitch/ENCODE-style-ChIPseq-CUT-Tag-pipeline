@@ -81,6 +81,19 @@ describe('PackCatalog readiness controls', () => {
     expect(screen.queryByText(/pack install/)).toBeNull();
   });
 
+  it('allows drafting while only the reference is missing, without counting the workflow as ready', async () => {
+    const pending = { ...data.workflows[0], offline_ready: true, readiness_reasons: ['REFERENCE_UNAVAILABLE'] };
+    const saved = { ...pending, workflow_id: 'saved', draft: { sample_count: 2, updated_at: '2026-12-15' } };
+    const blocked = { ...pending, workflow_id: 'blocked', readiness_reasons: ['REFERENCE_UNAVAILABLE', 'ISOLATION_UNAVAILABLE'] };
+    renderWithProviders(<PackCatalog data={{ ...data, workflows: [pending, saved, blocked] }} />);
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 3 ready');
+    expect(screen.getByRole('link', { name: 'Start a draft' })).toHaveAttribute('href', '/workflows/pack-unready/new-run');
+    expect(screen.getByRole('link', { name: 'Resume draft' })).toHaveAttribute('href', '/workflows/saved/new-run');
+    expect(screen.getAllByText(/register and bind a compatible reference/)).toHaveLength(2);
+    await userEvent.click(screen.getByRole('switch', { name: 'Ready only' }));
+    expect(screen.queryByRole('article')).toBeNull();
+  });
+
   it('offers only inspection for an unready Pack and keeps the underlying checks accessible', async () => {
     renderWithProviders(<PackCatalog data={data} />);
     expect(screen.getByRole('link', { name: 'Inspect Readiness' })).toHaveAttribute('href', '/workflows/pack-unready');

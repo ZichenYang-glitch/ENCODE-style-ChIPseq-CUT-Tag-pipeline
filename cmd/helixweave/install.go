@@ -138,11 +138,18 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 		return err
 	}
 	if err := r.plan(c.source, executionPack{executionSettings: d.executionSettings}, c.doc, entry, "", c.known); err != nil {
-		r.Next = "请核对站点登记和版本。同版本不能替换已核准的锁。"
+		if r.Code == "REFERENCE_INVALID" {
+			r.Next = "请用 --reference 指定已登记的兼容修订后重新预览。"
+		} else {
+			r.Next = "请核对站点登记和版本。同版本不能替换已核准的锁。"
+		}
 		return err
 	}
 	if r.Action == "unchanged" {
 		r.Site, r.Hint, r.Next = c.config, "此版本已在配置中启用，未写入。", "无需重启。运行就绪情况以站点预检为准。"
+		if r.Contract != "" && len(r.Revisions) == 0 {
+			r.Next = "请在站点配置中补齐参考，无需重新安装。"
+		}
 		if r.hasGaps() {
 			raw, err := json.Marshal([]any{c.config, c.doc, r.Filled, local})
 			if err != nil {

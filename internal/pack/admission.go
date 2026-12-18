@@ -109,17 +109,22 @@ func (a *AST) Register(root *safefs.Root, single *Reference, refs []*Reference) 
 	return r.Register(a, nil)
 }
 
+// ReferenceReady requires a verified grant for a Pack declaring a reference.
+func (a *AST) ReferenceReady(s InputSources) bool {
+	return a.decl.Reference == nil || len(s.registered) > 0
+}
+
 // Register exposes only the requested revisions. Nil selects all revisions
-// in deployment order. An explicit empty slice selects none.
+// in deployment order. An explicit empty slice permits drafting without a grant.
 func (r *ReferenceRegistry) Register(a *AST, versions []string) (InputSources, error) {
 	if versions == nil {
 		versions = r.versions
+		if a != nil && a.decl.Reference != nil && len(versions) == 0 {
+			return InputSources{}, errors.New("no reference revision selected. Set ReferenceRevisions to the required Version IDs from Reference or References")
+		}
 	}
 	if a == nil || a.decl.Reference == nil && len(versions) > 0 {
 		return InputSources{}, errClosure
-	}
-	if a.decl.Reference != nil && len(versions) == 0 {
-		return InputSources{}, errors.New("no reference revision selected. Set ReferenceRevisions to the required Version IDs from Reference or References")
 	}
 	single := a.cells["reference_id"] == nil
 	if single && len(versions) > 1 {

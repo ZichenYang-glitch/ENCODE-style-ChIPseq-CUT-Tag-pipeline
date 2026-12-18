@@ -386,7 +386,7 @@ func environment(ctx context.Context, site runner.Site, work safefs.Mount, ast *
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	exe, err := os.Executable()
-	env := httpapi.Environment{Isolation: "unavailable", Cleanup: "local_controller", Reference: true}
+	env := httpapi.Environment{Isolation: "unavailable", Cleanup: "local_controller"}
 	if err == nil {
 		report, e := proctree.Run(ctx, site.Config, []string{exe, "__probe"}, nil, io.Discard, io.Discard)
 		if e == nil && !report.Residual && report.ExitCode == 0 {

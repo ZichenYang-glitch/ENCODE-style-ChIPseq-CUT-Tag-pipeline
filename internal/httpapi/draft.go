@@ -178,6 +178,11 @@ func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confir
 	if len(d.bindings) > 0 && !d.paired(inputs) {
 		return pack.Confirmation{}, []object{issue("PAIRING_CONFIRMATION_REQUIRED", "samples")}, nil
 	}
+	if !s.Workflow.ReferenceReady(s.InputSources) {
+		missing := issue("REFERENCE_UNAVAILABLE", "environment")
+		missing["message"] = "Ask the site administrator to register and bind a compatible reference revision to this workflow before preparing a run."
+		return pack.Confirmation{}, []object{missing}, nil
+	}
 	c, e := s.Workflow.Admit(s.InputSources, inputs, d.bindings)
 	if e != nil {
 		return c, []object{issue("INVALID_INPUTS", "inputs")}, nil

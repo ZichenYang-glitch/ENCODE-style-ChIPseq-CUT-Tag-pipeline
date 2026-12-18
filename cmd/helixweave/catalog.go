@@ -250,6 +250,8 @@ func (r *catalogChange) inspect(p executionPack, d deployment, check, version st
 	return nil
 }
 
+const pendingReferenceHint = " 待补参考，可先保存草稿。运行前请管理员登记兼容修订，在此流程的 ReferenceRevisions 中指定修订号并重启服务。"
+
 func (r *catalogChange) checkExecution(p executionPack, d deployment, src *safefs.Root, wf *pack.AST) error {
 	site, err := p.checkExecution(src, wf, true)
 	if err != nil {
@@ -262,6 +264,9 @@ func (r *catalogChange) checkExecution(p executionPack, d deployment, src *safef
 	}
 	if err := checkHostBinding(site); err != nil {
 		r.Hint = "启动前请补齐站点绑定。" + err.Error()
+	}
+	if r.Contract != "" && len(p.ReferenceRevisions) == 0 {
+		r.Hint += pendingReferenceHint
 	}
 	return r.checkReferences(d, wf, p.ReferenceRevisions)
 }
@@ -404,6 +409,10 @@ readonly:
 		if switchID != "" {
 			if active < 0 {
 				return r.fail("PACK_NOT_FOUND", "Select an active workflow ID at this site.")
+			}
+			if r.Contract != "" && len(candidate.ReferenceRevisions) == 0 {
+				r.Missing = append(r.Missing, "ReferenceRevisions")
+				return r.fail("REFERENCE_INVALID", "换版前请指定兼容修订，保留当前可用版本。")
 			}
 			r.Action, r.Previous = "switch_execution", &previous
 			old := replaceExecution(doc, entries, active, entry, previous.Revisions)

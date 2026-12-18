@@ -217,9 +217,12 @@ func TestExecutionPacksReferences(t *testing.T) {
 	}
 	d.ReferenceRevisions = []string{"v1"}
 	requireOK(t, os.Rename(s.write(d), s.cfg))
-	if s.start() == nil {
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	if items := s.request("GET", "workflows/extra-count/reference-profiles", nil, false, 200)["profiles"].([]any); len(items) != 0 {
 		t.Fatal("additional Pack implicitly received the site's references")
 	}
+	s.stop()
 	d.ExecutionPacks[0].ReferenceRevisions = []string{"v1", "v2"}
 	requireOK(t, os.Rename(s.write(d), s.cfg))
 	s.restart()

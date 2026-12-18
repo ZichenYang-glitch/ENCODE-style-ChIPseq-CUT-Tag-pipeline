@@ -40,7 +40,8 @@ func (v *Versions) match(id string, snap Snapshot) (*Executor, error) {
 		return nil, ErrStale
 	}
 	x := v.ByLock[key.Lock]
-	if x == nil {
+	// Leave interrupted runs untouched until their reference grants return.
+	if x == nil || !x.Workflow.ReferenceReady(x.Sources) {
 		return nil, ErrPackUnavailable
 	}
 	if x.Workflow.ID() != snap.Workflow {
