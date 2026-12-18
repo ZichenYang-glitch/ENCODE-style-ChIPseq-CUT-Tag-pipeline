@@ -1,4 +1,5 @@
 import { Eye } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { WorkflowListItem } from '../../api/generated/models';
 import { StatusPill } from '../../components/scientific/StatusPill';
 
@@ -9,13 +10,16 @@ export function packEntry(pack: WorkflowListItem) {
   const installable = pack.engine === 'nextflow' && pack.tier === 1;
   const readOnly = reviewOnly === true || pack.readiness_reasons?.includes('PACK_READ_ONLY') === true;
   const canRun = pack.ready && !readOnly;
-  const status = readOnly ? 'Read only' : canRun ? 'Ready' : 'Needs setup';
-  const draftAction = pack.draft ? 'Resume Draft' : 'New Run';
+  const pendingReference = !canRun && !readOnly && pack.offline_ready && pack.reference_ready === false &&
+    pack.readiness_reasons?.length === 1 && pack.readiness_reasons[0] === 'REFERENCE_UNAVAILABLE';
+  const status = readOnly ? 'Read only' : canRun ? 'Ready' : pendingReference ? 'Needs reference' : 'Needs setup';
+  const draftAction = pack.draft && !pendingReference ? 'Resume Draft' : 'New Run';
   const action = canRun ? draftAction : readOnly ? 'Inspect Pack' : 'Inspect Readiness';
   // Search and the sidebar can still have the pre-save catalog summary.
   const navigationHint = `${status} · v${pack.version} · ${canRun ? 'Open draft' : action}`;
   const setup = canRun || readOnly ? null : setupMessage(pack);
-  return { details, href: canRun ? details + '/new-run' : details, readOnly, reviewOnly, installable, canRun, status, action, draftAction, navigationHint, setup };
+  const draftLink = pendingReference ? (pack.draft ? 'Resume draft' : 'Start a draft') : null;
+  return { details, draftLink, href: canRun ? details + '/new-run' : details, readOnly, reviewOnly, installable, canRun, status, action, draftAction, navigationHint, setup };
 }
 
 export function readinessReason(code: string) {
@@ -37,6 +41,14 @@ function setupMessage(pack: WorkflowListItem) {
 
 export function PackGuidance({ entry }: { entry: ReturnType<typeof packEntry> }) {
   if (entry.canRun) return <>Review inputs in a draft. Start the run separately after preflight.</>;
+  if (entry.draftLink) return (
+    <>
+      <Link className="font-medium text-accent underline" to={entry.details + '/new-run'}>
+        {entry.draftLink}
+      </Link>
+      {' '}and save your inputs now. Before preparing a run, ask your site administrator to register and bind a compatible reference revision to this workflow.
+    </>
+  );
   if (entry.setup) return <>{entry.setup}</>;
   if (entry.reviewOnly) return (
     <>This Pack is for review and cannot run. Inspect inputs here or ask your administrator for a separate execution version.</>

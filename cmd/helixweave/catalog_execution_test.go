@@ -85,7 +85,7 @@ func TestCatalogAddExecution(t *testing.T) {
 		t.Fatal(preview)
 	}
 	out := filepath.Join(t.TempDir(), "next.json")
-	for _, ids := range [][]string{nil, {}, {"missing"}, {"v2", "v2"}} {
+	for _, ids := range [][]string{{"missing"}, {"v2", "v2"}} {
 		unapproved := maps.Clone(settings)
 		unapproved["ReferenceRevisions"] = ids
 		bad := slices.Clone(args)
@@ -207,6 +207,9 @@ func TestCatalogSwitchExecution(t *testing.T) {
 	nextExtra := catalogCounterVersion(t, referenceCounter(t, "extra-count", false).PackDir, "3.0.0")
 	withRef := settings(nextExtra)
 	withRef["PlanFiles"], withRef["ReferenceRevisions"] = pack.PlanFiles{Parameters: "plan/extra.json"}, []string{"v2"}
+	pending := maps.Clone(withRef)
+	delete(pending, "ReferenceRevisions")
+	catalogCLI(t, source, "REFERENCE_INVALID", "switch-execution", save(pending), "--workflow", "extra-count", "--version", "3.0.0", "--lock-sha256", nextExtra.PackLockSHA256)
 	one := stage(source, "extra-count", withRef, catalogVersion{"2.0.0", second.PackLockSHA256, []string{}},
 		catalogVersion{"3.0.0", nextExtra.PackLockSHA256, []string{"v2"}})
 	extra["recoveryonly"] = true
@@ -402,4 +405,129 @@ func TestCatalogExecutionBoundaries(t *testing.T) {
 			t.Fatal("unexpected writes to", role)
 		}
 	}
+}
+
+// Save the second workflow before the site's first reference exists. Only
+// the fixture counter publishes a result. The second stops at preflight.
+func TestCatalogPendingReference(t *testing.T) {
+	dir, _, _ := observationPack(t, "zero")
+	s := startService(t, t.Context(), buildService(t), dir, 4)
+	defer s.stop()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	var d deployment
+	requireOK(t, loadConfig(s.cfg, &d))
+	first := counterRun{wf: "sample-count", lock: d.PackLockSHA256, count: 8}
+	first.plan(t, s, false)
+	s.request("POST", "runs/"+first.id+"/start", initialTrace(), false, 200)
+	generation := waitTrace(t, s, first.id, "succeeded")["current_generation_id"].(string)
+	before := first.handoff(t, s, generation)
+
+	second := counterExecutionPack(t, s, d, referenceCounter(t, "extra-count", false))
+	second.PlanFiles = pack.PlanFiles{SampleSheet: "plan/second.tsv", Parameters: "plan/second.json"}
+	out := filepath.Join(t.TempDir(), "candidate.json")
+	add := catalogCLI(t, s.cfg, "", "add-execution", s.write(second), "--version", "1.0.0", "--lock-sha256", second.PackLockSHA256, "--out", out)
+	if !add.Written || !strings.Contains(add.Hint, "ReferenceRevisions") {
+		t.Fatal(add)
+	}
+	requireOK(t, loadConfig(out, &d))
+	if d.ReferenceRevisions == nil || d.ExecutionPacks[0].ReferenceRevisions == nil {
+		t.Fatal("the saved site must pin both empty grants before the registry grows")
+	}
+	s.stop()
+	requireOK(t, os.Rename(out, s.cfg))
+	s.restart()
+	const api = "workflows/extra-count/"
+	const path = api + "intake-draft"
+	checkFirst := func() {
+		t.Helper()
+		if s.request("GET", "workflows/sample-count", nil, false, 200)["workflow"].(record)["ready"] != true ||
+			!reflect.DeepEqual(first.draft, s.request("GET", countAPI+"intake-draft", nil, true, 200)) ||
+			!reflect.DeepEqual(before, first.handoff(t, s, generation)) {
+			t.Fatal("first workflow, draft or publication changed")
+		}
+	}
+	checkFirst()
+	info := s.request("GET", "workflows/extra-count", nil, false, 200)
+	w := info["workflow"].(record)
+	if w["ready"] != false || w["reference_ready"] != false || info["environment"].(record)["reference_ready"] != false ||
+		!reflect.DeepEqual(w["readiness_reasons"], []any{"REFERENCE_UNAVAILABLE"}) {
+		t.Fatal(info)
+	}
+	put := editing(s.request("GET", path, nil, true, 200))
+	put["sample_rows"] = []record{{"row_id": "r", "cells": record{"sample": "B", "fragments": "19"}}}
+	saved := s.request("PUT", path, put, true, 200)
+	validate := func(draft record, status int) record {
+		t.Helper()
+		body := editing(draft)
+		body["mode"], body["samples"] = "issue_snapshot", []record{{"sample": "B", "fragments": 19}}
+		return s.request("POST", api+"validate", body, false, status)
+	}
+	blocked := validate(saved, 200)
+	if blocked["valid"] != false || blocked["snapshot_id"] != nil || blocked["issues"].([]any)[0].(record)["code"] != "REFERENCE_UNAVAILABLE" {
+		t.Fatal(blocked)
+	}
+
+	s.stop()
+	d.Reference = sequenceRef(t, s.volumes[safefs.Reference], "v1")
+	d.ExecutionPacks[0].ReferenceRevisions = []string{"absent"}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	if s.start() == nil {
+		t.Fatal("an unknown explicit revision was treated as pending")
+	}
+	d.ExecutionPacks[0].ReferenceRevisions = []string{"v1"}
+	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	checkFirst()
+	if s.request("GET", "workflows/extra-count", nil, false, 200)["workflow"].(record)["ready"] != true ||
+		!reflect.DeepEqual(saved, s.request("GET", path, nil, true, 200)) {
+		t.Fatal("expected the original draft and a ready workflow")
+	}
+	validate(saved, 409)
+	confirm := record{"draft_id": saved["draft_id"], "base_revision": saved["revision"], "contract_sha256": saved["contract_sha256"],
+		"confirm_pack_lock_sha256": second.PackLockSHA256, "reference_profile_revision_id": "v1"}
+	fixed := s.request("PUT", path, confirm, true, 200)
+	if !reflect.DeepEqual(fixed["sample_rows"], saved["sample_rows"]) || fixed["reference_profile_revision_id"] != "v1" {
+		t.Fatal(fixed)
+	}
+	issue := func(key string) record {
+		snap := validate(fixed, 200)
+		return record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": key}
+	}
+	create, unused := issue("second"), issue("unused")
+	run := s.request("POST", api+"runs", create, false, 200)["run"].(record)
+	// Withdrawing the grant must neither advance this Run nor replace its
+	// snapshot. Reinstating the exact revision lets the same Run proceed.
+	preflight := "runs/" + run["run_id"].(string) + "/preflight"
+	request := record{"expected_run_revision": run["revision"]}
+	for _, grants := range [][]string{{}, {"v1"}} {
+		s.stop()
+		d.ExecutionPacks[0].ReferenceRevisions = grants
+		requireOK(t, os.Rename(s.write(d), s.cfg))
+		s.restart()
+		if len(grants) == 0 {
+			if receipt := s.request("POST", api+"runs", create, false, 200)["run"]; !reflect.DeepEqual(receipt, run) {
+				t.Fatal("lost existing receipt")
+			}
+			s.request("POST", api+"runs", unused, false, 409)
+			const hint = "Ask the site administrator to restore this run's original reference binding, then retry."
+			detail := record{"code": "REFERENCE_UNAVAILABLE", "severity": "error", "message": hint}
+			blocked := s.request("POST", preflight, request, false, 409)
+			if blocked["code"] != "SNAPSHOT_STALE" || !reflect.DeepEqual(blocked["issues"], []any{
+				record{"code": "SNAPSHOT_STALE", "severity": "error", "message": "SNAPSHOT_STALE"}, detail,
+			}) {
+				t.Fatalf("wrong recovery advice for a withdrawn reference: %v", blocked)
+			}
+			retry := s.cli("", "run", "submit", "extra-count", "--operation-key", "second",
+				"--snapshot-id", create["snapshot_id"].(string), "--confirm-snapshot", create["snapshot_sha256"].(string))
+			if retry["error"] != "SNAPSHOT_STALE" || !reflect.DeepEqual(retry["issues"], []any{detail}) {
+				t.Fatal(retry)
+			}
+		} else {
+			resumed := s.request("POST", preflight, request, false, 200)["run"].(record)
+			if resumed["run_id"] != run["run_id"] || resumed["state"] != "planned" {
+				t.Fatal(resumed)
+			}
+		}
+	}
+	checkFirst()
 }

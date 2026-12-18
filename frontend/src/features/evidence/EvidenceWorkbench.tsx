@@ -48,7 +48,7 @@ function readRunPlanes(run: RunRecord) {
 
 function runActionError(error: unknown, fallback: string | null): string | null {
   if (!(error instanceof ApiError)) return fallback;
-  const detail = error.issues.find((issue) => issue.code === 'PACK_VERSION_UNAVAILABLE');
+  const detail = error.issues.find((issue) => issue.code === 'PACK_VERSION_UNAVAILABLE' || issue.code === 'REFERENCE_UNAVAILABLE');
   return `${error.status} ${detail?.code ?? error.code} · ${detail?.message ?? error.message}`;
 }
 
@@ -60,7 +60,7 @@ function cancellationError(error: unknown): string {
   return `409 ${error.code} · ${fallback}`;
 }
 
-type EvidenceLoss = 'denied' | 'gone' | 'unavailable';
+type EvidenceLoss = 'denied' | 'gone' | 'trace_unavailable' | 'unavailable';
 type EvidencePage = Pick<TaskEvidenceResponse, 'attempt_id' | 'items' | 'next_cursor'> & { loss?: EvidenceLoss };
 
 async function readEvidencePage(runId: string, attemptId: string, execution: TaskExecution | 'ALL', cursor?: string): Promise<EvidencePage> {
@@ -85,7 +85,10 @@ async function readEvidencePage(runId: string, attemptId: string, execution: Tas
       items.some(item => !attempt_id || item.attempt_id !== attempt_id || !publicId.test(item.task_key))) {
     return lost('unavailable');
   }
-  if (page.issues?.some(issue => issue.code === 'TRACE_UNAVAILABLE') || (!next_cursor && !page.complete)) {
+  if (page.issues?.some(issue => issue.code === 'TRACE_UNAVAILABLE')) {
+    return lost('trace_unavailable', attempt_id);
+  }
+  if (!next_cursor && !page.complete) {
     return lost('unavailable', attempt_id);
   }
   return { attempt_id, items, next_cursor };
@@ -183,7 +186,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
         // Replace the whole chain, including this continuation and any filter now on screen.
         void queryClient.cancelQueries(scope);
         queryClient.setQueriesData(scope, { pages: [page], pageParams: [undefined] });
-        if (page.loss === 'unavailable') {
+        if (page.loss === 'unavailable' || page.loss === 'trace_unavailable') {
           // An initial lookup and the resolved attempt have separate queries even for the same filter.
           queryClient.removeQueries({
             ...scope, type: 'inactive',
@@ -206,7 +209,14 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   const attemptGone = loss === 'gone';
   const status = evidence.failureReason instanceof ApiError ? evidence.failureReason.status : undefined;
   const retryPage = evidence.isFetchNextPageError && (!status || status >= 500);
-  const unavailable = Boolean(loss) || (evidence.isError && !retryPage);
+  const requestError = evidence.isError && !retryPage;
+  const unavailable = Boolean(loss) || requestError;
+  const waitingForEvidence =
+    loss === 'trace_unavailable' &&
+    !evidence.isError &&
+    Boolean(run.active_attempt_id) &&
+    attemptId === run.active_attempt_id &&
+    ['queued', 'running', 'cancelling', 'reconciling'].includes(run.state);
   const moreAvailable = evidence.hasNextPage;
   // A refetch retains the previous pages in Query. Only pagination can keep them on screen.
   const loadingTasks = evidence.isPending || evidence.isRefetching;
@@ -228,6 +238,15 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   }, [queryClient, run.run_id, run.state]);
 
   const allItems = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
+  // Show a count only from a complete, unfiltered read of a confirmed non-empty Attempt.
+  const failedCount =
+    pages &&
+    !moreAvailable &&
+    execution === 'ALL' &&
+    Boolean(attemptId) &&
+    pages.every((page) => page.attempt_id === attemptId)
+      ? allItems.filter((item) => item.execution === 'FAILED').length
+      : null;
   const items = useMemo(
     () =>
       allItems.filter(
@@ -468,12 +487,15 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
           </label>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label="Task filters" className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant={execution === 'ALL' ? 'primary' : 'secondary'} aria-pressed={execution === 'ALL'} onClick={() => setExecution('ALL')}>
             All tasks
           </Button>
           <Button size="sm" variant={execution === 'FAILED' ? 'primary' : 'secondary'} aria-pressed={execution === 'FAILED'} onClick={() => setExecution('FAILED')}>
-            <StatusGlyph status="FAILED" className={execution === 'FAILED' ? undefined : statusTone('FAILED')} /> FAILED
+            {failedCount !== null && failedCount > 0 && (
+              <StatusGlyph status="FAILED" className={execution === 'FAILED' ? undefined : statusTone('FAILED')} />
+            )}
+            {failedCount === null ? 'Show failed' : `Failed (${failedCount})`}
           </Button>
           <select className="input h-8 w-36 text-xs" aria-label="Execution status" value={execution}
             onChange={event => setExecution(event.target.value as TaskExecution | 'ALL')}>
@@ -496,7 +518,11 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
           </div>
         )}
 
-        {unavailable && (
+        {waitingForEvidence ? (
+          <p role="status" className="notice m-0">
+            Waiting for task report. Task evidence will appear once the active attempt finishes.
+          </p>
+        ) : unavailable && (
           <p role="alert" className="notice notice-error m-3">
             {accessDenied ? 'You don’t have access to task evidence for this attempt.'
               : attemptGone ? 'This attempt is no longer available for this run.'

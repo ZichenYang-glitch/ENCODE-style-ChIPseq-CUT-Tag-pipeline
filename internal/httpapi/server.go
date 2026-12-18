@@ -350,19 +350,36 @@ func reject(w http.ResponseWriter, e error) {
 		}
 	}
 	// Keep the original public conflict and first issue for older clients.
-	missing := errors.Is(e, run.ErrPackUnavailable)
-	if missing {
-		p = problem{409, run.ErrStale.Error()}
+	var detail object
+	for _, d := range runBindingIssues {
+		if errors.Is(e, d.cause) {
+			p = problem{409, run.ErrStale.Error()}
+			detail = d.public()
+			break
+		}
 	}
 	issues := []object{{"code": p.code, "message": p.code, "severity": "error"}}
-	if missing {
-		issues = append(issues, packVersionIssue())
+	if detail != nil {
+		issues = append(issues, detail)
 	}
 	send(w, p.status, object{"ok": false, "code": p.code, "issues": issues})
 }
-func packVersionIssue() object {
-	return object{"code": run.ErrPackUnavailable.Error(), "message": "Ask the site administrator to restore the original workflow version, then retry.", "severity": "error"}
+
+type runBindingIssue struct {
+	cause   error
+	message string
 }
+
+// The CLI uses the same allowlist and never echoes remote diagnostic text.
+var runBindingIssues = []runBindingIssue{
+	{run.ErrPackUnavailable, "Ask the site administrator to restore the original workflow version, then retry."},
+	{run.ErrReferenceUnavailable, "Ask the site administrator to restore this run's original reference binding, then retry."},
+}
+
+func (d runBindingIssue) public() object {
+	return object{"code": d.cause.Error(), "message": d.message, "severity": "error"}
+}
+
 func principal(p auth.Principal) run.Principal {
 	return run.Principal{User: p.UserID, Session: p.SessionID, Scopes: uint8(p.Scopes)}
 }

@@ -63,8 +63,12 @@ func TestReferenceRegistry(t *testing.T) {
 		if err != nil || empty.Reference != nil || len(empty.References) != 0 {
 			t.Fatal("empty selection inherited references", err)
 		}
-		if _, err := r.Register(multi, []string{}); err == nil || !strings.Contains(err.Error(), "Set ReferenceRevisions") {
-			t.Fatal("missing selection needs a configuration hint", err)
+		pending, err := r.Register(multi, []string{})
+		if err != nil || multi.ReferenceReady(pending) || !multi.ReferenceReady(all) || len(pending.References) != 0 {
+			t.Fatal("empty selection must grant no revisions", err)
+		}
+		if _, err := multi.Register(root, nil, nil); err == nil {
+			t.Fatal("implicit registration without required references")
 		}
 		for _, ids := range [][]string{{"v1", "v1"}, {"v1", "missing"}} {
 			if _, err := r.Register(multi, ids); !errors.Is(err, errClosure) {

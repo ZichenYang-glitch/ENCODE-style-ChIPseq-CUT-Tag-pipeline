@@ -9,7 +9,15 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 )
 
-var ErrPackUnavailable = errors.New("PACK_VERSION_UNAVAILABLE")
+var (
+	ErrPackUnavailable      = errors.New("PACK_VERSION_UNAVAILABLE")
+	ErrReferenceUnavailable = errors.New("REFERENCE_UNAVAILABLE")
+)
+
+// Both conditions pause recovery without changing the interrupted Run.
+func executorUnavailable(err error) bool {
+	return errors.Is(err, ErrPackUnavailable) || errors.Is(err, ErrReferenceUnavailable)
+}
 
 // Versions is frozen for the lifetime of serve. A read-only catalog entry
 // never grants execution rights. Only Poll owns the active Run cache.
@@ -45,6 +53,9 @@ func (v *Versions) match(id string, snap Snapshot) (*Executor, error) {
 	}
 	if x.Workflow.ID() != snap.Workflow {
 		return nil, ErrStale
+	}
+	if !x.Workflow.ReferenceReady(x.Sources) {
+		return nil, ErrReferenceUnavailable
 	}
 	return x, nil
 }

@@ -88,8 +88,8 @@ func TestPackInstallAddAndPromote(t *testing.T) {
 	dir := filepath.Dir(cfg)
 	item, lock := installCounter(t, "second-count", "1.0.0")
 	args := []string{item.PackDir, "--config", cfg}
-	missing := packInstall(t, false, args...)
-	if len(missing.Candidates) != 2 || !slices.Equal(missing.Missing, []string{"ReferenceRevisions"}) || !strings.Contains(missing.Next, "--reference") {
+	pending := packInstall(t, true, args...)
+	if len(pending.Candidates) != 2 || len(pending.Revisions) != 0 || !strings.Contains(pending.Hint, "ReferenceRevisions") {
 		t.Fatal("inherited another workflow's reference")
 	}
 	args = append(args, "--reference", "v2")
@@ -177,8 +177,8 @@ func TestPackInstallConfirmation(t *testing.T) {
 	t.Chdir(base)
 	args := []string{b.PackDir, "--approval", lock}
 	preview := packInstall(t, true, args...)
-	if !slices.Equal(preview.Revisions, []string{"v1"}) {
-		t.Fatal("unique candidate not visible")
+	if len(preview.Candidates) != 1 || preview.Candidates[0].Revision != "v1" || len(preview.Revisions) != 0 {
+		t.Fatal("a unique candidate should be visible without granting access")
 	}
 	confirm := initConfirmation(t, args, preview)
 	var out bytes.Buffer
@@ -249,7 +249,7 @@ func TestPackInstallConflictsAndGaps(t *testing.T) {
 	env.TaskImages = nil
 	writeFixture(t, filepath.Dir(cfg), "current.json", env)
 	r := packInstall(t, false, b.PackDir, "--config", cfg)
-	if !slices.Equal(r.Missing, []string{"TaskImages.COUNT", "TaskImages.JOIN", "ReferenceRevisions"}) || len(r.Images) != 1 || r.Images[0].Status != "missing" {
+	if !slices.Equal(r.Missing, []string{"TaskImages.COUNT", "TaskImages.JOIN"}) || len(r.Images) != 1 || r.Images[0].Status != "missing" {
 		t.Fatal(r.Missing, r.Images)
 	}
 }
@@ -323,5 +323,33 @@ func TestPackInstallIncludeNextflowConfig(t *testing.T) {
 	swOn := packInstall(t, true, dir2, "--config", nextSite, "--approval", filepath.Join(filepath.Dir(cfg), "bulk-git-v2.lock"), "--reference", "v2", "--include-nextflow-config")
 	if !swOn.Filled.IncludeNextflowConfig || strings.Contains(swOn.Hint, "换版设置变更") {
 		t.Fatalf("did not retain IncludeNextflowConfig when explicitly enabled: %+v", swOn)
+	}
+}
+
+func TestPackInstallPendingReference(t *testing.T) {
+	d, cfg := countSite(t)
+	d.References = d.References[:1]
+	writeFixture(t, filepath.Dir(cfg), "site.json", d)
+	b, lock := installCounter(t, "second-count", "1.0.0")
+	args := []string{b.PackDir, "--config", cfg, "--approval", lock}
+	if r := packInstall(t, false, append(args, "--reference", "v2")...); !slices.Contains(r.Missing, "ReferenceRevisions") {
+		t.Fatal("unknown explicit selection accepted as pending")
+	}
+	got := saveInstall(t, "add_execution", args...)
+	second := got.ExecutionPacks[0]
+	if !reflect.DeepEqual(got.executionSettings, d.executionSettings) || second.ReferenceRevisions == nil || len(second.ReferenceRevisions) != 0 {
+		t.Fatal("incorrect grants", got)
+	}
+	site := filepath.Join(filepath.Dir(second.SiteProfile), "site.json")
+	if r := packInstall(t, true, b.PackDir, "--config", site); !strings.Contains(r.Hint, "待补参考") || r.Action != "unchanged" {
+		t.Fatal(r)
+	}
+	if r := packInstall(t, false, b.PackDir, "--config", site, "--reference", "v1"); r.Code != "VERSION_CONFLICT" {
+		t.Fatal("repeat install changed permissions", r)
+	}
+	d.References[0].ClosureSHA256 = pack.Digest([]byte("changed"))
+	writeFixture(t, filepath.Dir(cfg), "site.json", d)
+	if r := packInstall(t, false, d.PackDir, "--config", cfg); !slices.Contains(r.Missing, "Reference") {
+		t.Fatal("damaged existing binding reported as unchanged", r)
 	}
 }

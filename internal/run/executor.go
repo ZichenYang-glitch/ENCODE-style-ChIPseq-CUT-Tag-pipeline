@@ -345,7 +345,7 @@ func (x *Executor) Poll(ctx context.Context) error {
 			if !seen {
 				var err error
 				target, err = v.resolve(ctx, id)
-				if err != nil && !errors.Is(err, ErrPackUnavailable) {
+				if err != nil && !executorUnavailable(err) {
 					e = errors.Join(e, err)
 					continue
 				}
@@ -372,7 +372,7 @@ func (x *Executor) RestorePlans(ctx context.Context, interrupted map[string]Snap
 	var errs []error
 	for id, snap := range interrupted {
 		target, err := x.version(id, snap)
-		if errors.Is(err, ErrPackUnavailable) {
+		if executorUnavailable(err) {
 			continue
 		}
 		phase := "failed"

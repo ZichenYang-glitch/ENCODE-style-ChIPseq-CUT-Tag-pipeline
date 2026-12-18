@@ -22,9 +22,12 @@ type Client struct {
 }
 
 // Preserve the public error code and exit status for all callers.
-type missingPackVersion struct{ problem }
+type missingRunBinding struct {
+	problem
+	issue runBindingIssue
+}
 
-func (e missingPackVersion) Unwrap() error { return e.problem }
+func (e missingRunBinding) Unwrap() error { return e.problem }
 
 func NewClient(origin, token string) (*Client, error) {
 	u, e := url.Parse(origin)
@@ -106,8 +109,12 @@ func (c *Client) Call(ctx context.Context, id string, params map[string]string, 
 			var details struct {
 				Issues []diagnostic `json:"issues"`
 			}
-			if jsonv2.Unmarshal(raw, &details) == nil && slices.Contains(details.Issues, diagnostic{run.ErrPackUnavailable.Error()}) {
-				return nil, missingPackVersion{p}
+			if jsonv2.Unmarshal(raw, &details) == nil {
+				for _, d := range runBindingIssues {
+					if slices.Contains(details.Issues, diagnostic{d.cause.Error()}) {
+						return nil, missingRunBinding{p, d}
+					}
+				}
 			}
 		}
 		return nil, p
