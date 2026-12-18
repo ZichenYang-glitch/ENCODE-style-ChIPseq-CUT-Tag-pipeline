@@ -1,0 +1,352 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, type Page, test } from '@playwright/test';
+
+const captureDir = process.env.PAIRING_CAPTURE_DIR;
+const contractSha = 'b'.repeat(64);
+const digestSha = 'c'.repeat(64);
+
+const environment = {
+  container_ready: 1,
+  container_total: 1,
+  isolation_level: 'cgroup_v2',
+  cleanup_scope: 'local_controller',
+  reference_ready: true,
+  intake_root_count: 1,
+  issues: [],
+};
+
+const workflow = {
+  workflow_id: 'synth-bulk-like',
+  name: 'Synthetic Bulk-like RNA-seq',
+  version: '1.0.0',
+  upstream: 'Synthetic Upstream 1.0',
+  engine: 'nextflow',
+  tier: 1,
+  ready: true,
+  offline_ready: true,
+  reference_ready: true,
+  hooks: [],
+  draft: null,
+  readiness_reasons: [],
+};
+
+function makeBulkLikeSchema(strandednessEnum: string[]) {
+  return {
+    schema_version: '1.0.0',
+    schema_dialect: 'https://json-schema.org/draft/2020-12/schema',
+    contract_sha256: contractSha,
+    coverage: { config: 'projected', samples: 'projected', options: 'projected' },
+    authoring_modes: { config: ['schema_form', 'yaml'], samples: ['tsv_upload', 'inline_table'], options: ['schema_form'] },
+    input_modes: { config: ['object'], samples: ['inline_rows'], options: ['object'] },
+    limits: {
+      max_request_bytes: 2_097_152,
+      max_sample_rows: 2_000,
+      max_sample_columns: 64,
+      max_sample_column_name_length: 128,
+      max_sample_cell_length: 4_096,
+    },
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        min_trimmed_reads: { type: 'integer', minimum: 1, default: 10000 },
+      },
+    },
+    option_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    },
+    sample_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'array',
+      minItems: 1,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sample_id', 'fastq_1', 'strandedness', 'library_id', 'lane_id', 'layout', 'reference_id'],
+        properties: {
+          sample_id: { type: 'string', pattern: '^[A-Za-z0-9_. -]{1,255}$' },
+          fastq_1: { type: 'string', minLength: 1, pattern: '^([\\S\\s]*\\/)?[^\\s\\/]+\\.f(ast)?q(\\.gz)?$' },
+          fastq_2: {
+            type: 'string',
+            anyOf: [
+              { type: 'string', minLength: 1, pattern: '^([\\S\\s]*\\/)?[^\\s\\/]+\\.f(ast)?q(\\.gz)?$' },
+              { const: '' },
+            ],
+          },
+          strandedness: { type: 'string', enum: strandednessEnum },
+          library_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+          lane_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+          layout: { type: 'string', enum: ['SE', 'PE'] },
+          reference_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+        },
+      },
+    },
+  };
+}
+
+async function setupBulkMock(page: Page, options: {
+  strandednessEnum: string[];
+  profiles: Array<{ reference_profile_revision_id: string; name: string; ready: boolean }>;
+}) {
+  let draft = {
+    schema_version: 'intake-draft-workbench-v1',
+    draft_id: 'draft-synth-1',
+    workflow_id: workflow.workflow_id,
+    pack_id: workflow.workflow_id,
+    revision: 0,
+    contract_sha256: contractSha,
+    updated_at: '2026-12-18T10:00:00Z',
+    config: { min_trimmed_reads: 10000 },
+    options: {},
+    yaml_text: 'min_trimmed_reads: 10000\n',
+    reference_profile_revision_id: null as string | null,
+    sample_rows: [] as Array<{ row_id: string; cells: Record<string, string> }>,
+    intake: {} as Record<string, unknown>,
+    pairing_confirmation: null as Record<string, unknown> | null,
+  };
+
+  const telemetry = { putCount: 0, createCount: 0, scanCount: 0, putBodies: [] as unknown[] };
+  const schema = makeBulkLikeSchema(options.strandednessEnum);
+  const confirmation = {
+    scan_id: 'scan-synth-1',
+    pairing_proposal_id: 'prop-synth-1',
+    confirmed_at: '2026-12-18T10:01:00Z',
+    proposal_digest: digestSha,
+  };
+  const bindings = [
+    { id: 'file-r1', kind: 'local', relative_path: 'batch-01/SYNTH1_R1.fastq.gz' },
+    { id: 'file-r2', kind: 'local', relative_path: 'batch-01/SYNTH1_R2.fastq.gz' },
+  ];
+
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const method = request.method();
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+    if (path === '/api/v1/auth/session') {
+      return json({ ok: true, setup_required: false, authenticated: true, principal: { user_id: 'u1', username: 'researcher', role: 'member' } });
+    }
+    if (path === '/api/v1/viewer-config') return json({ viewer_url: '/viewer.html', agent_slots: [] });
+    if (path === '/api/v1/workflows/') return json({ workflows: [workflow], environment });
+    if (path === `/api/v1/workflows/${workflow.workflow_id}`) return json({ workflow, environment });
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/schema`) return json(schema);
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/reference-profiles`) {
+      return json({ profiles: options.profiles, next_cursor: null, complete: true });
+    }
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/intake-draft` && method === 'GET') {
+      return json(draft);
+    }
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/intake-draft` && method === 'PUT') {
+      telemetry.putCount += 1;
+      const body = request.postDataJSON();
+      telemetry.putBodies.push(body);
+      if (Array.isArray(body.commands)) {
+        const applyCmd = body.commands.find((c: { type: string }) => c.type === 'apply_pairing');
+        if (applyCmd) {
+          draft = {
+            ...draft,
+            revision: draft.revision + 1,
+            sample_rows: [{
+              row_id: `scan-${applyCmd.pairing_proposal_id}-0`,
+              cells: { sample_id: 'SYNTH1', fastq_1: 'file-r1', fastq_2: 'file-r2', layout: 'PE' },
+            }],
+            intake: { bindings },
+            pairing_confirmation: confirmation,
+            updated_at: '2026-12-18T10:01:00Z',
+          };
+        }
+      } else {
+        // Mirror Go draft.go samePair: keep pairing_confirmation on initial fill of empty library_id/lane_id.
+        const preserved = draft.pairing_confirmation && draft.sample_rows.every((before, idx) => {
+          const after = body.sample_rows[idx];
+          if (!after || before.row_id !== after.row_id) return false;
+          for (const key of ['sample', 'sample_id', 'library_id', 'lane_id', 'layout', 'fastq_1', 'fastq_2']) {
+            if (((before.cells[key] ?? '') !== '' || key === 'fastq_1' || key === 'fastq_2') &&
+              (before.cells[key] ?? '') !== (after.cells[key] ?? '')) {
+              return false;
+            }
+          }
+          return true;
+        });
+        draft = {
+          ...draft,
+          config: body.config,
+          options: body.options,
+          sample_rows: body.sample_rows,
+          yaml_text: body.yaml_text ?? draft.yaml_text,
+          pairing_confirmation: preserved ? draft.pairing_confirmation : null,
+          revision: draft.revision + 1,
+          updated_at: '2026-12-18T10:01:05Z',
+        };
+      }
+      return json(draft);
+    }
+    if (path === '/api/v1/intake-scans' && method === 'GET') {
+      return json({ roots: [{ root_id: 'intake', display_name: 'Lab FASTQ Root' }] });
+    }
+    if (path === '/api/v1/intake-scans' && method === 'POST') {
+      telemetry.scanCount += 1;
+      const body = request.postDataJSON();
+      return json({
+        scan_id: 'scan-synth-1',
+        next_cursor: null,
+        files: [
+          { file_ref: 'file-r1', display_path: `${body.prefix ?? 'batch-01'}/SYNTH1_R1.fastq.gz`, size_bytes: 2048, mtime: '2026-12-18T09:00:00Z' },
+          { file_ref: 'file-r2', display_path: `${body.prefix ?? 'batch-01'}/SYNTH1_R2.fastq.gz`, size_bytes: 2048, mtime: '2026-12-18T09:00:00Z' },
+        ],
+        pairing_proposal: {
+          schema_version: 'pairing-proposal-v1',
+          proposal_id: 'prop-synth-1',
+          scan_id: 'scan-synth-1',
+          draft_id: draft.draft_id,
+          base_revision: draft.revision,
+          contract_sha256: contractSha,
+          entries: [{
+            operation: 'add',
+            row_id: null,
+            cells: { sample_id: 'SYNTH1', fastq_1: 'file-r1', fastq_2: 'file-r2', layout: 'PE' },
+          }],
+          issues: [],
+          created_at: '2026-12-18T10:00:00Z',
+          expires_at: '2026-12-18T10:05:00Z',
+          proposal_digest: digestSha,
+        },
+      });
+    }
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/runs` && method === 'POST') {
+      telemetry.createCount += 1;
+      return json({ run: { run_id: 'unexpected' } });
+    }
+    return json({ ok: false, issues: [{ code: 'UNEXPECTED_E2E_REQUEST', message: `${method} ${path}`, severity: 'error' }] }, 404);
+  });
+
+  return { telemetry, readDraft: () => draft };
+}
+
+async function capture(page: Page, filename: string) {
+  if (!captureDir) return;
+  mkdirSync(captureDir, { recursive: true });
+  await page.screenshot({ path: join(captureDir, filename), fullPage: true });
+}
+
+async function expectNoOverflow(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
+test('single-row paired sample gets editable grounded completions, preserves pairing on save and reopen, and creates zero runs', async ({ page }) => {
+  const { telemetry, readDraft } = await setupBulkMock(page, {
+    strandednessEnum: ['forward', 'reverse', 'unstranded', 'auto'],
+    profiles: [
+      { reference_profile_revision_id: 'GRCh38-synth-v1', name: 'Synthetic GRCh38', ready: true },
+      { reference_profile_revision_id: 'GRCh38-pending', name: 'Unready GRCh38', ready: false },
+    ],
+  });
+
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await expect(page.getByRole('heading', { name: 'Input draft' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Scan files & confirm pairs' }).click();
+  await page.getByLabel('Controlled intake root').selectOption('intake');
+  await page.getByLabel('Subfolder (optional)').fill('batch-01');
+  await page.getByRole('button', { name: 'Scan & Propose Pairs' }).click();
+
+  const suggestions = page.getByRole('region', { name: 'Suggested draft completions' });
+  await expect(suggestions).toBeVisible();
+  await expect(suggestions.getByLabel(/^library_id/)).toHaveValue('local-lib-1');
+  await expect(suggestions.getByLabel(/^lane_id/)).toHaveValue('local-lane-1');
+  await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('GRCh38-synth-v1');
+  await expect(suggestions.getByLabel(/^strandedness/)).toHaveValue('auto');
+  await expect(suggestions).toContainText('Local ID · editable');
+  await expect(suggestions).toContainText('Single available reference');
+  await expectNoOverflow(page);
+  await capture(page, '01-single-row-completion-preview.png');
+
+  // Override one suggested field before confirming.
+  await suggestions.getByLabel(/^library_id/).fill('synth-lib-01');
+  await page.getByRole('button', { name: 'Apply Confirmed Pairs' }).click();
+
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  await expect(page.getByText(/Pairing confirmed/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Input issues' })).toHaveCount(0);
+  await expect(page.getByLabel('Sample SYNTH1 library_id')).toHaveValue('synth-lib-01');
+  await expect(page.getByLabel('Sample SYNTH1 lane_id')).toHaveValue('local-lane-1');
+  await expect(page.getByLabel('Sample SYNTH1 reference_id')).toHaveValue('GRCh38-synth-v1');
+  await expect(page.getByLabel('Sample SYNTH1 strandedness')).toHaveValue('auto');
+  await expectNoOverflow(page);
+  await capture(page, '02-single-row-saved-zero-errors.png');
+
+  // Verify narrow mobile viewport (390x844) without horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectNoOverflow(page);
+  await capture(page, '03-single-row-narrow-390.png');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Reopen the page and confirm explicit values, pairing confirmation, and zero runs.
+  await page.reload();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  await expect(page.getByText(/Pairing confirmed/)).toBeVisible();
+  await expect(page.getByLabel('Sample SYNTH1 library_id')).toHaveValue('synth-lib-01');
+  await expect(page.getByLabel('Sample SYNTH1 lane_id')).toHaveValue('local-lane-1');
+  await expect(page.getByLabel('Sample SYNTH1 reference_id')).toHaveValue('GRCh38-synth-v1');
+  await expect(page.getByLabel('Sample SYNTH1 strandedness')).toHaveValue('auto');
+  expect(telemetry.scanCount).toBe(1);
+  expect(telemetry.putCount).toBe(2);
+  expect(telemetry.createCount).toBe(0);
+  expect(readDraft().pairing_confirmation).not.toBeNull();
+});
+
+test('control path leaves ambiguous reference and non-auto strandedness explicit and tucks technical regex in details', async ({ page }) => {
+  const { telemetry } = await setupBulkMock(page, {
+    strandednessEnum: ['forward', 'reverse', 'unstranded'],
+    profiles: [
+      { reference_profile_revision_id: 'GRCh38-v1', name: 'Human GRCh38', ready: true },
+      { reference_profile_revision_id: 'GRCm39-v1', name: 'Mouse GRCm39', ready: true },
+    ],
+  });
+
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Scan files & confirm pairs' }).click();
+  await page.getByLabel('Controlled intake root').selectOption('intake');
+  await page.getByRole('button', { name: 'Scan & Propose Pairs' }).click();
+
+  const suggestions = page.getByRole('region', { name: 'Suggested draft completions' });
+  await expect(suggestions).toBeVisible();
+  await expect(suggestions.getByLabel(/^strandedness/)).toHaveValue('');
+  await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('');
+  await expect(suggestions).toContainText('2 compatible ready references are available');
+  await expect(suggestions).toContainText('No default or auto option is declared');
+
+  // Skip local IDs as well to observe all four required empty-field prompts in the sample table.
+  await page.getByRole('button', { name: 'Skip all suggestions' }).click();
+  await page.getByRole('button', { name: 'Apply Confirmed Pairs' }).click();
+
+  const issues = page.getByRole('region', { name: 'Input issues' });
+  await expect(issues).toBeVisible();
+  await expect(issues).toContainText('Record 1 · library_id is required.');
+  await expect(issues).toContainText('Record 1 · lane_id is required.');
+  await expect(issues).toContainText('Record 1 · reference_id is required.');
+  await expect(issues).toContainText('Record 1 · strandedness is required.');
+  await expect(issues).not.toContainText('must match pattern');
+  const libraryIssue = issues.locator('li', { hasText: 'samples[0].library_id' });
+  await expect(libraryIssue.locator('details')).not.toHaveAttribute('open', '');
+  await capture(page, '04-cannot-auto-decide-control.png');
+
+  // Expand Technical details on a pattern-constrained field to confirm the regex remains accessible on demand.
+  await libraryIssue.getByText('Technical details').click();
+  await expect(libraryIssue.locator('details[open] code')).toContainText('Pattern: ^[A-Za-z0-9]');
+
+  // Focus strandedness and choose an explicit option via active-cell quick-select.
+  await page.getByRole('button', { name: 'Focus samples[0].strandedness' }).click();
+  await expect(page.getByLabel('Sample SYNTH1 strandedness')).toBeFocused();
+  await page.getByRole('region', { name: 'Active cell guidance' }).getByRole('button', { name: 'reverse' }).click();
+  await expect(page.getByLabel('Sample SYNTH1 strandedness')).toHaveValue('reverse');
+  expect(telemetry.createCount).toBe(0);
+});

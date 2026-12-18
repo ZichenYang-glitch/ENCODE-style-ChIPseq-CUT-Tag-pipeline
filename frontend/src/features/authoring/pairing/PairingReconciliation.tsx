@@ -1,12 +1,23 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import type { RJSFSchema } from '@rjsf/utils';
 import { Check, ScanSearch } from 'lucide-react';
 import { createIntakeScan, listIntakeScanRoots } from '../../../api/generated/intake/intake';
 import type { PairingProposal } from '../../../api/generated/models';
+import { PLATFORM_AUTHORING_LIMITS, type SampleColumn } from '../../../contracts/schemaContract';
+import type { DraftSampleRow } from '../../../contracts/types';
 import { Button } from '../../../components/ui/button';
 import { DigestCopy } from '../../../components/scientific/DigestCopy';
 import { StatusPill } from '../../../components/scientific/StatusPill';
 import { isWriteRejection } from '../model/useIntakeWorkbench';
+import {
+  buildPairingCompletionPlan,
+  fetchCompatibleReferenceSummary,
+  needsReferenceResolution,
+  validateCompletionCell,
+  type CompletionField,
+  type ReferenceLookupState,
+} from './pairingCompletion';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -26,6 +37,10 @@ export function PairingReconciliation({
   revision,
   contractSha256,
   frozen = false,
+  sampleColumns,
+  sampleSchema,
+  existingRows,
+  maxCellLength = PLATFORM_AUTHORING_LIMITS.max_sample_cell_length,
   onApply,
   onProposal,
 }: {
@@ -34,13 +49,19 @@ export function PairingReconciliation({
   revision: number;
   contractSha256: string;
   frozen?: boolean;
-  onApply: (proposal: PairingProposal) => Promise<void>;
+  sampleColumns?: SampleColumn[];
+  sampleSchema?: RJSFSchema;
+  existingRows?: DraftSampleRow[];
+  maxCellLength?: number;
+  onApply: (proposal: PairingProposal, completions?: Record<string, string>) => Promise<void>;
   onProposal: (revision: number | null) => void;
 }) {
   const roots = useQuery({ queryKey: ['intake-roots', workflowId], queryFn: ({ signal }) => listIntakeScanRoots({ signal }) });
   const [rootId, setRootId] = useState('');
   const [prefix, setPrefix] = useState('');
   const [applyError, setApplyError] = useState(false);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [skipped, setSkipped] = useState<Record<string, boolean>>({});
   const root = roots.data?.roots.find((item) => item.root_id === rootId);
   const invalidPrefix = prefix !== '' && (!prefix.trim() || prefix.includes('\\') ||
     prefix.split('/').some((part) => !part || part === '.' || part === '..'));
@@ -63,11 +84,78 @@ export function PairingReconciliation({
     scan.reset();
     onProposal(null);
     setApplyError(false);
+    setEdits({});
+    setSkipped({});
   };
   const result = scan.data;
   const proposal = result?.pairing_proposal;
   const blocking = proposal?.issues.some((issue) => issue.severity === 'error') ?? false;
   const canScan = root && !invalidPrefix && !scan.isPending && !frozen;
+  const shouldLookupReferences = useMemo(
+    () => needsReferenceResolution(proposal ?? undefined, sampleColumns, existingRows),
+    [proposal, sampleColumns, existingRows],
+  );
+  const referenceQuery = useQuery({
+    queryKey: ['pairing-compatible-references', workflowId, contractSha256],
+    queryFn: ({ signal }) => fetchCompatibleReferenceSummary(workflowId, signal),
+    enabled: shouldLookupReferences,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const referenceState: ReferenceLookupState = !shouldLookupReferences
+    ? { status: 'idle' }
+    : referenceQuery.isPending || referenceQuery.isFetching
+      ? { status: 'loading' }
+      : referenceQuery.isError
+        ? { status: 'error' }
+        : (referenceQuery.data ?? { status: 'error' });
+
+  const completionPlan = useMemo(
+    () => buildPairingCompletionPlan({
+      proposal: proposal ?? undefined,
+      sampleColumns,
+      sampleSchema,
+      existingRows,
+      referenceState,
+      maxCellLength,
+    }),
+    [proposal, sampleColumns, sampleSchema, existingRows, referenceState, maxCellLength],
+  );
+
+  const fieldValue = (field: CompletionField) => {
+    if (skipped[field.key]) return '';
+    if (Object.prototype.hasOwnProperty.call(edits, field.key)) return edits[field.key];
+    return field.suggestedValue ?? '';
+  };
+
+  const completionValidation = useMemo(() => {
+    const errors = new Map<string, { message: string; details?: string }>();
+    const accepted: Record<string, string> = {};
+    for (const field of completionPlan.fields) {
+      if (field.inputMode === 'readonly_note') continue;
+      const value = skipped[field.key]
+        ? ''
+        : Object.prototype.hasOwnProperty.call(edits, field.key)
+          ? edits[field.key]
+          : (field.suggestedValue ?? '');
+      if (value === '') continue;
+      const check = validateCompletionCell(field.column, sampleSchema, value, maxCellLength);
+      if (!check.ok) {
+        errors.set(field.key, { message: check.message, details: check.details });
+      } else {
+        accepted[field.key] = value;
+      }
+    }
+    return { errors, accepted };
+  }, [completionPlan.fields, edits, skipped, sampleSchema, maxCellLength]);
+
+  const suggestedFields = completionPlan.fields.filter((field) => field.suggestedValue !== null);
+  const anySuggestedActive = suggestedFields.some((field) => fieldValue(field) !== '');
+  const anySuggestedModifiedOrSkipped = suggestedFields.some(
+    (field) => Boolean(skipped[field.key]) || Object.prototype.hasOwnProperty.call(edits, field.key),
+  );
+  const hasCompletionErrors = completionValidation.errors.size > 0;
 
   return (
     <section className="panel flex h-full flex-col overflow-hidden">
@@ -177,6 +265,169 @@ export function PairingReconciliation({
                     </li>
                   ))}
                 </ul>
+                {!blocking && completionPlan.reason && (
+                  <p role="status" className="notice m-0 text-xs">{completionPlan.reason}</p>
+                )}
+                {!blocking && completionPlan.eligible && completionPlan.fields.length > 0 && (
+                  <section aria-label="Suggested draft completions" className="rounded-md border border-border-hairline bg-surface-inset/30 p-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <h4 className="m-0 text-xs font-semibold text-ink">Suggested draft completions · review before applying</h4>
+                        <p className="m-0 mt-0.5 text-[11px] text-ink-muted">
+                          Fills empty fields on this new paired record after confirming pairs. Existing records and confirmed files stay unchanged.
+                        </p>
+                      </div>
+                      {suggestedFields.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {anySuggestedActive && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={frozen}
+                              onClick={() => {
+                                const nextSkipped: Record<string, boolean> = { ...skipped };
+                                for (const field of suggestedFields) nextSkipped[field.key] = true;
+                                setSkipped(nextSkipped);
+                              }}
+                            >
+                              Skip all suggestions
+                            </Button>
+                          )}
+                          {anySuggestedModifiedOrSkipped && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={frozen}
+                              onClick={() => {
+                                const nextEdits = { ...edits };
+                                const nextSkipped = { ...skipped };
+                                for (const field of suggestedFields) {
+                                  delete nextEdits[field.key];
+                                  delete nextSkipped[field.key];
+                                }
+                                setEdits(nextEdits);
+                                setSkipped(nextSkipped);
+                              }}
+                            >
+                              Restore suggestions
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <ul className="m-0 mt-2.5 list-none space-y-2 p-0">
+                      {completionPlan.fields.map((field) => {
+                        const value = fieldValue(field);
+                        const isSkipped = Boolean(skipped[field.key]);
+                        const issue = completionValidation.errors.get(field.key);
+                        const inputId = `pairing-completion-${field.key}`;
+                        const hintId = `pairing-completion-hint-${field.key}`;
+                        const canSkipOrToggle = field.inputMode !== 'readonly_note' && (field.suggestedValue !== null || value !== '' || isSkipped);
+
+                        return (
+                          <li key={field.key} className="rounded border border-border-hairline bg-surface p-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <label htmlFor={field.inputMode !== 'readonly_note' ? inputId : undefined} className="font-medium text-ink">
+                                  {field.label}
+                                  {field.required && <span aria-label="required"> *</span>}
+                                </label>
+                                <span className="metric-chip">{field.badge}</span>
+                              </div>
+                              {canSkipOrToggle && (
+                                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-ink-muted">
+                                  <input
+                                    type="checkbox"
+                                    className="size-4 shrink-0 appearance-auto p-0 accent-accent before:hidden"
+                                    aria-label={`Include ${field.key}`}
+                                    disabled={frozen}
+                                    checked={!isSkipped && value !== ''}
+                                    onChange={(event) => {
+                                      const checked = event.target.checked;
+                                      setSkipped((prev) => ({ ...prev, [field.key]: !checked }));
+                                      if (checked && edits[field.key] === '' && field.suggestedValue !== null) {
+                                        setEdits((prev) => {
+                                          const copy = { ...prev };
+                                          delete copy[field.key];
+                                          return copy;
+                                        });
+                                      }
+                                    }}
+                                  />
+                                  <span>{isSkipped || value === '' ? 'Skipped' : 'Include'}</span>
+                                </label>
+                              )}
+                            </div>
+
+                            {field.inputMode === 'select' && field.options && (
+                              <select
+                                id={inputId}
+                                className="input mt-1.5 font-mono text-xs"
+                                disabled={frozen || isSkipped}
+                                value={value}
+                                aria-describedby={hintId}
+                                aria-invalid={issue ? true : undefined}
+                                onChange={(event) => {
+                                  const next = event.target.value;
+                                  setSkipped((prev) => ({ ...prev, [field.key]: false }));
+                                  setEdits((prev) => ({ ...prev, [field.key]: next }));
+                                }}
+                              >
+                                <option value="">Leave blank for now</option>
+                                {field.options.map((option) => (
+                                  <option key={option} value={option}>
+                                    {field.optionLabels?.[option] ?? (field.key === 'strandedness' && option === 'auto' ? 'auto (auto-detect)' : option)}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                            {field.inputMode === 'text' && (
+                              <input
+                                id={inputId}
+                                type="text"
+                                className="input mt-1.5 font-mono text-xs"
+                                disabled={frozen || isSkipped}
+                                value={value}
+                                placeholder={isSkipped ? 'Skipped — leave blank for sample table' : 'Leave blank or enter value'}
+                                autoComplete="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                aria-describedby={hintId}
+                                aria-invalid={issue ? true : undefined}
+                                onChange={(event) => {
+                                  const next = event.target.value;
+                                  setSkipped((prev) => ({ ...prev, [field.key]: false }));
+                                  setEdits((prev) => ({ ...prev, [field.key]: next }));
+                                }}
+                              />
+                            )}
+
+                            <p id={hintId} className="m-0 mt-1 text-[11px] text-ink-muted [overflow-wrap:anywhere]">
+                              {field.hint}
+                            </p>
+
+                            {issue && (
+                              <div role="alert" className="mt-1.5 text-[11px] text-status-failed">
+                                <p className="m-0 font-medium">{issue.message}</p>
+                                {issue.details && (
+                                  <details className="mt-1 text-ink-muted">
+                                    <summary className="cursor-pointer select-none hover:text-ink">Technical details</summary>
+                                    <code className="mt-0.5 block break-all rounded bg-surface-inset px-1.5 py-0.5 font-mono text-[11px]">
+                                      {issue.details}
+                                    </code>
+                                  </details>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
                 {proposal.issues.length > 0 && (
                   <ul className="notice notice-warning mb-0 mt-2 pl-5 text-xs">
                     {proposal.issues.map((issue, index) => (
@@ -184,9 +435,13 @@ export function PairingReconciliation({
                     ))}
                   </ul>
                 )}
-                <Button className="justify-self-start" variant="primary" disabled={blocking || frozen} onClick={() => {
+                <Button className="justify-self-start" variant="primary" disabled={blocking || frozen || hasCompletionErrors} onClick={() => {
                   setApplyError(false);
-                  void onApply(proposal).catch((error) => {
+                  const accepted = Object.keys(completionValidation.accepted).length > 0
+                    ? completionValidation.accepted
+                    : undefined;
+                  const promise = accepted ? onApply(proposal, accepted) : onApply(proposal);
+                  void promise.catch((error) => {
                     // Revision recovery can keep this panel mounted at the same revision.
                     // Retire only the submitted proposal and let the workbench show recovery.
                     if (!isWriteRejection(error)) return clear();
@@ -196,6 +451,9 @@ export function PairingReconciliation({
                 }}>
                   <Check aria-hidden="true" size={14} /> Apply Confirmed Pairs
                 </Button>
+                {hasCompletionErrors && (
+                  <p role="alert" className="m-0 text-xs text-status-failed">Fix or clear the highlighted completion value before applying pairs.</p>
+                )}
                 {blocking && (
                   <p className="m-0 text-xs text-status-failed">Resolve pairing conflicts before confirmation. Draft remains unchanged.</p>
                 )}

@@ -51,18 +51,40 @@ function clearAtPath(document: JsonObject, path: string[]): JsonObject {
   return result;
 }
 
+const PAIRING_IDENTITY_COLUMNS = new Set([
+  'sample',
+  'sample_id',
+  'library_id',
+  'lane_id',
+  'layout',
+  'fastq_1',
+  'fastq_2',
+]);
+
 export function applyIntakeCommand(state: IntakeState, command: IntakeCommand): IntakeState {
   switch (command.type) {
     case 'set_config':
       return { ...state, config: setAtPath(state.config, command.path, command.value) };
-    case 'set_cell':
+    case 'set_cell': {
+      let preservesPairing = Boolean(state.pairing_confirmation);
+      const rows = state.rows.map((row) => {
+        if (row.row_id !== command.row_id) return row;
+        const prevValue = row.cells[command.column] ?? '';
+        if (
+          prevValue !== command.value &&
+          PAIRING_IDENTITY_COLUMNS.has(command.column) &&
+          (prevValue !== '' || command.column === 'fastq_1' || command.column === 'fastq_2')
+        ) {
+          preservesPairing = false;
+        }
+        return { ...row, cells: { ...row.cells, [command.column]: command.value } };
+      });
       return {
         ...state,
-        rows: state.rows.map((row) => row.row_id === command.row_id
-          ? { ...row, cells: { ...row.cells, [command.column]: command.value } }
-          : row),
-        pairing_confirmation: null,
+        rows,
+        pairing_confirmation: preservesPairing ? state.pairing_confirmation : null,
       };
+    }
     case 'add_rows':
       return { ...state, rows: [...state.rows, ...structuredClone(command.rows)] };
     case 'remove_rows': {

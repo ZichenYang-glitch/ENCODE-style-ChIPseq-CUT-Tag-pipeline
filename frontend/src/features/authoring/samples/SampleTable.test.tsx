@@ -382,4 +382,54 @@ describe('editing selected records', () => {
     expect(onEdit).not.toHaveBeenCalled();
     expect(onFillDown).not.toHaveBeenCalled();
   });
+
+  it('shows active cell guidance with enum quick-select and keeps technical regex in details', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    const guidedColumns: SampleColumn[] = [
+      { key: 'sample_id', label: 'sample_id', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+      { key: 'library_id', label: 'library_id', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+      { key: 'strandedness', label: 'strandedness', description: null, required: true, kind: 'string', enumValues: ['forward', 'reverse', 'unstranded', 'auto'], defaultValue: '', readOnly: false },
+    ];
+    const guidedRows: DraftSampleRow[] = [
+      { row_id: 'row-1', cells: { sample_id: 'S1', library_id: '', strandedness: '' } },
+    ];
+    const issues = new Map<string, SampleCellIssue>([
+      ['row-1:library_id', {
+        severity: 'error',
+        code: 'pattern',
+        message: 'Record 1 · library_id is required.',
+        hint: 'Focus this cell to enter a local identifier.',
+        details: 'Pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$',
+      }],
+      ['row-1:strandedness', {
+        severity: 'error',
+        code: 'enum',
+        message: 'Record 1 · strandedness is required.',
+        hint: 'Choose one of: forward, reverse, unstranded, auto (use auto to detect strandedness from reads).',
+      }],
+    ]);
+
+    render(
+      <SampleTable
+        rows={guidedRows}
+        columns={guidedColumns}
+        cellIssues={issues}
+        onEdit={onEdit}
+        onAdd={vi.fn()}
+        onRemove={vi.fn()}
+        onFillDown={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByLabelText('Sample S1 library_id'));
+    const guidance = screen.getByRole('region', { name: 'Active cell guidance' });
+    expect(guidance).toHaveTextContent('Record 1 · library_id is required.');
+    expect(guidance).toHaveTextContent('Focus this cell to enter a local identifier.');
+    expect(guidance.querySelector('details')).not.toHaveAttribute('open');
+
+    await user.click(screen.getByLabelText('Sample S1 strandedness'));
+    await user.click(screen.getByRole('button', { name: 'auto (auto-detect)' }));
+    expect(onEdit).toHaveBeenCalledWith({ row_id: 'row-1', column: 'strandedness', value: 'auto' });
+  });
 });

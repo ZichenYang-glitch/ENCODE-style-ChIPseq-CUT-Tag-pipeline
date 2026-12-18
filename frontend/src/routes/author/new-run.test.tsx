@@ -1,5 +1,5 @@
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +13,7 @@ import { NewRunPage } from './new-run';
 
 const api = vi.hoisted(() => ({
   getWorkflowSchema: vi.fn(), getIntakeDraft: vi.fn(), putIntakeDraft: vi.fn(),
-  validateWorkflow: vi.fn(), createRun: vi.fn(),
+  validateWorkflow: vi.fn(), createRun: vi.fn(), listCompatibleReferenceProfiles: vi.fn(),
 }));
 vi.mock('../../api/generated/workflows/workflows', () => api);
 const runs = vi.hoisted(() => ({ triggerPreflight: vi.fn() }));
@@ -83,6 +83,7 @@ function mount() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  onlineManager.setOnline(true);
   api.getWorkflowSchema.mockResolvedValue(schema);
   api.getIntakeDraft.mockResolvedValue(draft);
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(416);
@@ -1367,5 +1368,178 @@ describe('workflow-driven draft', () => {
     expect(runs.triggerPreflight).not.toHaveBeenCalled();
     expect(router.state.location.pathname).toBe('/workflows/two/new-run');
     expect(button('Inputs')).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe('single-row pairing completion and friendly validation', () => {
+  const bulkSchema = {
+    ...schema,
+    sample_schema: {
+      $schema: SUPPORTED_SCHEMA_DIALECT,
+      type: 'array',
+      minItems: 1,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sample_id', 'fastq_1', 'strandedness', 'library_id', 'lane_id', 'layout', 'reference_id'],
+        properties: {
+          sample_id: { type: 'string', pattern: '^[A-Za-z0-9_. -]{1,255}$' },
+          fastq_1: { type: 'string', minLength: 1, pattern: '^([\\S\\s]*\\/)?[^\\s\\/]+\\.f(ast)?q(\\.gz)?$' },
+          fastq_2: { type: 'string', anyOf: [{ minLength: 1, pattern: '^([\\S\\s]*\\/)?[^\\s\\/]+\\.f(ast)?q(\\.gz)?$' }, { const: '' }] },
+          strandedness: { type: 'string', enum: ['forward', 'reverse', 'unstranded', 'auto'] },
+          library_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+          lane_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+          layout: { type: 'string', enum: ['SE', 'PE'] },
+          reference_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+        },
+      },
+    },
+  };
+
+  it('completes a single unambiguous paired sample cleanly and retains explicit values and pairing on reopen', async () => {
+    const user = userEvent.setup();
+    let serverDraft = {
+      ...draft,
+      revision: 0,
+      sample_rows: [] as Array<{ row_id: string; cells: Record<string, string> }>,
+      intake: {},
+      pairing_confirmation: null as Record<string, unknown> | null,
+    };
+    const confirmation = {
+      scan_id: 'scan-bulk',
+      pairing_proposal_id: 'prop-bulk',
+      confirmed_at: '2026-12-18T10:00:00Z',
+      proposal_digest: 'b'.repeat(64),
+    };
+    const bindings = [
+      { id: 'f1', kind: 'local', relative_path: 'S1_R1.fastq.gz' },
+      { id: 'f2', kind: 'local', relative_path: 'S1_R2.fastq.gz' },
+    ];
+    api.getWorkflowSchema.mockResolvedValue(bulkSchema);
+    api.getIntakeDraft.mockImplementation(async () => structuredClone(serverDraft));
+    api.putIntakeDraft.mockImplementation(async (_wf: string, body: Record<string, unknown>) => {
+      if (Array.isArray(body.commands)) {
+        serverDraft = {
+          ...serverDraft,
+          revision: serverDraft.revision + 1,
+          sample_rows: [{ row_id: 'scan-prop-bulk-0', cells: { sample_id: 'S1', fastq_1: 'f1', fastq_2: 'f2', layout: 'PE' } }],
+          intake: { bindings },
+          pairing_confirmation: confirmation,
+        };
+      } else {
+        serverDraft = {
+          ...serverDraft,
+          revision: serverDraft.revision + 1,
+          sample_rows: body.sample_rows as typeof serverDraft.sample_rows,
+        };
+      }
+      return structuredClone(serverDraft);
+    });
+    api.listCompatibleReferenceProfiles.mockResolvedValue({
+      profiles: [{ reference_profile_revision_id: 'GRCh38-v1', name: 'Human GRCh38', ready: true }],
+      next_cursor: null,
+      complete: true,
+    });
+    scans.listIntakeScanRoots.mockResolvedValue({ roots: [{ root_id: 'input', display_name: 'Inputs' }] });
+    scans.createIntakeScan.mockResolvedValue({
+      scan_id: 'scan-bulk',
+      files: [
+        { file_ref: 'f1', display_path: 'S1_R1.fastq.gz', size_bytes: 120, mtime: '2026-12-18T00:00:00Z' },
+        { file_ref: 'f2', display_path: 'S1_R2.fastq.gz', size_bytes: 120, mtime: '2026-12-18T00:00:00Z' },
+      ],
+      pairing_proposal: {
+        schema_version: 'pairing-proposal-v1',
+        scan_id: 'scan-bulk',
+        proposal_id: 'prop-bulk',
+        draft_id: serverDraft.draft_id,
+        base_revision: 0,
+        contract_sha256: serverDraft.contract_sha256,
+        proposal_digest: 'b'.repeat(64),
+        created_at: '2026-12-18T00:00:00Z',
+        expires_at: '2026-12-18T00:05:00Z',
+        issues: [],
+        entries: [{ operation: 'add', row_id: null, cells: { sample_id: 'S1', fastq_1: 'f1', fastq_2: 'f2', layout: 'PE' } }],
+      },
+    });
+
+    const firstRender = mount();
+    await user.click(await screen.findByRole('button', { name: 'Scan files & confirm pairs' }, { timeout: 3000 }));
+    await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }, { timeout: 3000 }));
+    await user.click(button('Scan & Propose Pairs'));
+    await screen.findByRole('heading', { name: /Suggested draft completions/ }, { timeout: 3000 });
+
+    const libInput = screen.getByLabelText(/^library_id/);
+    await waitFor(() => expect(screen.getByLabelText(/^reference_id/)).toHaveValue('GRCh38-v1'));
+    await user.clear(libInput);
+    await user.type(libInput, 'lab-lib-01');
+    await user.click(button('Apply Confirmed Pairs'));
+
+    expect(await screen.findByText('Draft saved · revision 2', {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Input issues' })).toBeNull();
+    expect(screen.getByText(/Pairing confirmed/)).toBeVisible();
+    expect(screen.getByLabelText('Sample S1 library_id')).toHaveValue('lab-lib-01');
+    expect(screen.getByLabelText('Sample S1 lane_id')).toHaveValue('local-lane-1');
+    expect(screen.getByLabelText('Sample S1 reference_id')).toHaveValue('GRCh38-v1');
+    expect(screen.getByLabelText('Sample S1 strandedness')).toHaveValue('auto');
+    expect(api.createRun).not.toHaveBeenCalled();
+
+    // Reopen fresh route against saved server draft.
+    await act(() => firstRender.navigate('/runs/other'));
+    cleanup();
+    mount();
+    expect(await screen.findByText('Draft saved · revision 2', {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.getByText(/Pairing confirmed/)).toBeVisible();
+    expect(screen.getByLabelText('Sample S1 library_id')).toHaveValue('lab-lib-01');
+    expect(screen.getByLabelText('Sample S1 lane_id')).toHaveValue('local-lane-1');
+    expect(screen.getByLabelText('Sample S1 reference_id')).toHaveValue('GRCh38-v1');
+    expect(screen.getByLabelText('Sample S1 strandedness')).toHaveValue('auto');
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+
+  it('shows field name and next step with regex tucked in details when completions cannot be auto-decided', async () => {
+    const user = userEvent.setup();
+    const noAutoSchema = {
+      ...bulkSchema,
+      sample_schema: {
+        ...bulkSchema.sample_schema,
+        items: {
+          ...bulkSchema.sample_schema.items,
+          properties: {
+            ...bulkSchema.sample_schema.items.properties,
+            strandedness: { type: 'string', enum: ['forward', 'reverse', 'unstranded'] },
+          },
+        },
+      },
+    };
+    api.getWorkflowSchema.mockResolvedValue(noAutoSchema);
+    api.getIntakeDraft.mockResolvedValue({
+      ...draft,
+      revision: 1,
+      sample_rows: [{
+        row_id: 'scan-p1-0',
+        cells: { sample_id: 'S1', fastq_1: 'f1', fastq_2: 'f2', layout: 'PE' },
+      }],
+      intake: {
+        bindings: [
+          { id: 'f1', kind: 'local', relative_path: 'S1_R1.fastq.gz' },
+          { id: 'f2', kind: 'local', relative_path: 'S1_R2.fastq.gz' },
+        ],
+      },
+      pairing_confirmation: { scan_id: 's1', confirmed_at: '2026-12-18T10:00:00Z' },
+    });
+
+    mount();
+    expect(await screen.findByText('Record 1 · library_id is required.')).toBeVisible();
+    expect(screen.getByText('Record 1 · lane_id is required.')).toBeVisible();
+    expect(screen.getByText('Record 1 · reference_id is required.')).toBeVisible();
+    expect(screen.getByText('Record 1 · strandedness is required.')).toBeVisible();
+    expect(screen.queryByText(/must match pattern/)).toBeNull();
+    expect(screen.getAllByText('Technical details').length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText(/Focus this cell and click Choose reference/)).toBeVisible();
+
+    await user.click(button('Focus samples[0].strandedness'));
+    await waitFor(() => expect(screen.getByLabelText('Sample S1 strandedness')).toHaveFocus());
+    expect(screen.getByRole('button', { name: 'reverse' })).toBeVisible();
+    expect(api.createRun).not.toHaveBeenCalled();
   });
 });

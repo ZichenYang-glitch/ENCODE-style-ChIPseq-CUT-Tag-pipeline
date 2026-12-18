@@ -1,13 +1,20 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { RJSFSchema } from '@rjsf/utils';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createIntakeScan, listIntakeScanRoots } from '../../../api/generated/intake/intake';
 import type { IntakeScanResponse } from '../../../api/generated/models';
+import { listCompatibleReferenceProfiles } from '../../../api/generated/workflows/workflows';
+import type { SampleColumn } from '../../../contracts/schemaContract';
 import { renderWithProviders } from '../../../test/test-utils';
 import { PairingReconciliation } from './PairingReconciliation';
 
 vi.mock('../../../api/generated/intake/intake');
+vi.mock('../../../api/generated/workflows/workflows', () => ({
+  listCompatibleReferenceProfiles: vi.fn(),
+}));
 const scan = vi.mocked(createIntakeScan);
+const listRefs = vi.mocked(listCompatibleReferenceProfiles);
 const draft = { draft_id: 'draft', base_revision: 2, contract_sha256: 'a'.repeat(64) };
 const batch = 'project-a/batch-01';
 const other = 'project-a/batch-02';
@@ -119,4 +126,150 @@ it('discards an in-flight scan even if the user switches back to the same root w
   expect(onProposal).not.toHaveBeenCalledWith(2);
   expect(screen.queryByText(apply)).toBeNull();
   expect(submit).toBeEnabled();
+});
+
+const bulkCols: SampleColumn[] = [
+  { key: 'sample_id', label: 'sample_id', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+  { key: 'fastq_1', label: 'fastq_1', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+  { key: 'fastq_2', label: 'fastq_2', description: null, required: false, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+  { key: 'strandedness', label: 'strandedness', description: null, required: true, kind: 'string', enumValues: ['forward', 'reverse', 'unstranded', 'auto'], defaultValue: '', readOnly: false },
+  { key: 'library_id', label: 'library_id', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+  { key: 'lane_id', label: 'lane_id', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+  { key: 'layout', label: 'layout', description: null, required: true, kind: 'string', enumValues: ['SE', 'PE'], defaultValue: '', readOnly: false },
+  { key: 'reference_id', label: 'reference_id', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+];
+
+const bulkSchema: RJSFSchema = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      library_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+      lane_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+      reference_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+      strandedness: { type: 'string', enum: ['forward', 'reverse', 'unstranded', 'auto'] },
+    },
+  },
+};
+
+function bulkScanResponse(id: string): IntakeScanResponse {
+  return {
+    scan_id: id,
+    next_cursor: null,
+    files: [
+      { file_ref: 'f1', display_path: 'S1_R1.fastq.gz', size_bytes: 100, mtime: '2026-12-18T00:00:00Z' },
+      { file_ref: 'f2', display_path: 'S1_R2.fastq.gz', size_bytes: 100, mtime: '2026-12-18T00:00:00Z' },
+    ],
+    pairing_proposal: {
+      ...draft,
+      schema_version: 'pairing-proposal-v1',
+      scan_id: id,
+      proposal_id: id,
+      proposal_digest: 'b'.repeat(64),
+      created_at: '2026-12-18T00:00:00Z',
+      expires_at: '2026-12-18T00:05:00Z',
+      issues: [],
+      entries: [{ operation: 'add', row_id: null, cells: { sample_id: 'S1', fastq_1: 'f1', fastq_2: 'f2', layout: 'PE' } }],
+    },
+  };
+}
+
+it('previews, allows editing/skipping, validates, and passes completions without altering the sealed proposal', async () => {
+  const user = userEvent.setup();
+  const onApply = vi.fn().mockResolvedValue(undefined);
+  const scanRes = bulkScanResponse('bulk-1');
+  const snapshotBefore = structuredClone(scanRes.pairing_proposal);
+  scan.mockResolvedValueOnce(scanRes);
+  listRefs.mockResolvedValueOnce({
+    profiles: [{ reference_profile_revision_id: 'GRCh38-v1', name: 'Human GRCh38', ready: true }],
+    next_cursor: null,
+    complete: true,
+  });
+
+  renderWithProviders(
+    <PairingReconciliation
+      workflowId="bulk"
+      draftId={draft.draft_id}
+      revision={draft.base_revision}
+      contractSha256={draft.contract_sha256}
+      sampleColumns={bulkCols}
+      sampleSchema={bulkSchema}
+      existingRows={[]}
+      onProposal={vi.fn()}
+      onApply={onApply}
+    />,
+  );
+  await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }));
+  await user.click(screen.getByRole('button', { name: 'Scan & Propose Pairs' }));
+  await screen.findByRole('heading', { name: /Suggested draft completions/ });
+
+  const libInput = screen.getByLabelText(/^library_id/);
+  const laneInput = screen.getByLabelText(/^lane_id/);
+  const refInput = screen.getByLabelText(/^reference_id/);
+  const strandSelect = screen.getByLabelText(/^strandedness/);
+  await waitFor(() => expect(refInput).toHaveValue('GRCh38-v1'));
+  expect(libInput).toHaveValue('local-lib-1');
+  expect(laneInput).toHaveValue('local-lane-1');
+  expect(strandSelect).toHaveValue('auto');
+
+  // Invalid format blocks apply and keeps regex inside Technical details.
+  await user.clear(libInput);
+  await user.type(libInput, 'bad lib');
+  expect(screen.getByRole('button', { name: apply })).toBeDisabled();
+  expect(screen.getByText('library_id has an unsupported format.')).toBeVisible();
+  expect(screen.getByText('Technical details')).toBeVisible();
+
+  await user.clear(libInput);
+  await user.type(libInput, 'lib-custom');
+  await user.selectOptions(strandSelect, 'reverse');
+  await user.click(screen.getByLabelText('Include lane_id'));
+  expect(laneInput).toBeDisabled();
+  expect(screen.getByRole('button', { name: apply })).toBeEnabled();
+
+  await user.click(screen.getByRole('button', { name: apply }));
+  expect(onApply).toHaveBeenCalledWith(snapshotBefore, {
+    strandedness: 'reverse',
+    library_id: 'lib-custom',
+    reference_id: 'GRCh38-v1',
+  });
+  expect(scanRes.pairing_proposal).toEqual(snapshotBefore);
+});
+
+it('can skip all and restore suggestions, and stays neutral when references are missing or multiple', async () => {
+  const user = userEvent.setup();
+  const onApply = vi.fn().mockResolvedValue(undefined);
+  scan.mockResolvedValueOnce(bulkScanResponse('bulk-2'));
+  listRefs.mockResolvedValueOnce({
+    profiles: [
+      { reference_profile_revision_id: 'ref-a', name: 'Ref A', ready: true },
+      { reference_profile_revision_id: 'ref-b', name: 'Ref B', ready: true },
+    ],
+    next_cursor: null,
+    complete: true,
+  });
+
+  renderWithProviders(
+    <PairingReconciliation
+      workflowId="bulk"
+      draftId={draft.draft_id}
+      revision={draft.base_revision}
+      contractSha256={draft.contract_sha256}
+      sampleColumns={bulkCols}
+      sampleSchema={bulkSchema}
+      existingRows={[]}
+      onProposal={vi.fn()}
+      onApply={onApply}
+    />,
+  );
+  await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }));
+  await user.click(screen.getByRole('button', { name: 'Scan & Propose Pairs' }));
+  await screen.findByText(/2 compatible ready references are available/);
+
+  const refSelect = screen.getByLabelText(/^reference_id/);
+  expect(refSelect).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: 'Skip all suggestions' }));
+  expect(screen.getByLabelText(/^library_id/)).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: apply }));
+  expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ proposal_id: 'bulk-2' }));
+  expect(onApply.mock.calls[0]).toHaveLength(1);
 });

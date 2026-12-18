@@ -9,7 +9,7 @@ import { describeRecord, displayColumns, recordSummary, sampleIdentity } from '.
 import { PairingReconciliation } from '../../features/authoring/pairing/PairingReconciliation';
 import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
-import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch } from '../../features/authoring/model/draftFeedback';
+import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch, type WorkbenchIssue } from '../../features/authoring/model/draftFeedback';
 import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
 import { isJsonObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
@@ -121,7 +121,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const localIssues = useMemo(() => schema && review && draft ? draftFeedback(schema, state, review, draft) : [], [schema, state, review, draft]);
   const projected = draft && state.rows === draft.sample_rows ? draft : null;
   const intakeIssues = useMemo(() => projected ? intakeFeedback(projected) : [], [projected]);
-  const issues = useMemo(() => [...intakeIssues, ...localIssues, ...workbench.issues], [intakeIssues, localIssues, workbench.issues]);
+  const issues: WorkbenchIssue[] = useMemo(() => [...intakeIssues, ...localIssues, ...workbench.issues], [intakeIssues, localIssues, workbench.issues]);
   const cellIssues = useMemo(() => {
     const map = new Map<string, SampleCellIssue>();
     for (const issue of issues) {
@@ -131,7 +131,9 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       if (!row) continue;
       const key = `${row.row_id}:${match[2]}`;
       const severity = issue.severity === 'error' ? 'error' : 'warning';
-      if (!map.has(key) || severity === 'error') map.set(key, { severity, message: issue.message, code: issue.code });
+      if (!map.has(key) || severity === 'error') {
+        map.set(key, { severity, message: issue.message, code: issue.code, hint: issue.hint, details: issue.details });
+      }
     }
     return map;
   }, [issues, state.rows]);
@@ -326,6 +328,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           focusTarget={focusTarget}
           onFocusHandled={() => setFocusTarget(null)}
           cellIssues={cellIssues}
+          showGuidance={step === 'Inputs'}
           onImport={() => setImportOpen(true)}
           onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })}
           onAdd={() => {
@@ -364,6 +367,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
               <div hidden={!pairingOpen}>
                 <PairingReconciliation key={draft.revision} workflowId={workflowId} draftId={draft.draft_id}
                   revision={draft.revision} contractSha256={draft.contract_sha256} frozen={pendingChanges}
+                  sampleColumns={schema.sampleColumns} sampleSchema={schema.sampleSchema}
+                  existingRows={state.rows} maxCellLength={schema.limits.max_sample_cell_length}
                   onProposal={setProposedRevision} onApply={workbench.applyPairing} />
               </div>
             )}

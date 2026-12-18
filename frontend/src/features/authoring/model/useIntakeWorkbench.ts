@@ -585,16 +585,51 @@ export function useIntakeWorkbench(workflowId: string) {
     await submitDraftPut(checked.value as unknown as ApiIntakePatchV1, requestVersion);
   }, [awaitInFlightPut, schema, submitDraftPut, assertWritable]);
 
-  const applyPairing = useCallback(async (proposal: Pick<PairingProposal, 'proposal_id' | 'proposal_digest'> &
-    Partial<Pick<PairingProposal, 'draft_id' | 'contract_sha256' | 'base_revision'>>) => {
+  const applyPairing = useCallback(async (
+    proposal: Pick<PairingProposal, 'proposal_id' | 'proposal_digest'> &
+      Partial<Pick<PairingProposal, 'draft_id' | 'contract_sha256' | 'base_revision' | 'entries'>>,
+    completions?: Record<string, string>,
+  ) => {
     const current = draftRef.current;
     if (!active.current || saveStateRef.current !== 'saved' || !current ||
         proposal.draft_id !== current.draft_id || proposal.contract_sha256 !== current.contract_sha256 ||
         proposal.base_revision !== current.revision) {
       throw new ApiError(409, 'REVISION_CONFLICT', 'Review a new proposal for the saved draft.');
     }
-    await saveNow(stateRef.current, [{ type: 'apply_pairing', pairing_proposal_id: proposal.proposal_id, proposal_digest: proposal.proposal_digest }]);
-  }, [saveNow]);
+    const previousRowIds = new Set(stateRef.current.rows.map((row) => row.row_id));
+    const pairedDraft = await saveNow(stateRef.current, [{
+      type: 'apply_pairing',
+      pairing_proposal_id: proposal.proposal_id,
+      proposal_digest: proposal.proposal_digest,
+    }]);
+    if (!active.current || !completions) return;
+    const pending = Object.entries(completions).filter(([, value]) => value !== '');
+    if (pending.length === 0) return;
+
+    const entry = proposal.entries?.length === 1 ? proposal.entries[0] : undefined;
+    const expectedRowId = entry?.operation === 'replace' && entry.row_id
+      ? entry.row_id
+      : `scan-${proposal.proposal_id}-0`;
+    const targetRow =
+      pairedDraft.sample_rows.find((row) => row.row_id === expectedRowId) ??
+      (() => {
+        const added = pairedDraft.sample_rows.filter((row) => !previousRowIds.has(row.row_id));
+        return added.length === 1 ? added[0] : undefined;
+      })();
+    if (!targetRow) return;
+
+    const readOnlyKeys = new Set((schema?.sampleColumns ?? []).filter((column) => column.readOnly).map((column) => column.key));
+    const declaredKeys = new Set((schema?.sampleColumns ?? []).map((column) => column.key));
+    const commands: IntakeCommand[] = [];
+    for (const [column, value] of pending) {
+      if (!declaredKeys.has(column) || readOnlyKeys.has(column)) continue;
+      if ((targetRow.cells[column] ?? '') !== '') continue;
+      commands.push({ type: 'set_cell', row_id: targetRow.row_id, column, value });
+    }
+    if (commands.length === 0) return;
+    updateMany(commands);
+    await saveNow().catch(() => undefined);
+  }, [saveNow, schema, updateMany]);
 
   const loadServerDraft = useCallback(async () => {
     const pausesAtStart = pauseCount.current;

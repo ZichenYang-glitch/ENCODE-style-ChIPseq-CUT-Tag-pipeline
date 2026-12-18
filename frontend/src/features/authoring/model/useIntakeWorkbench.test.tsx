@@ -1063,4 +1063,128 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     expect(await screen.findByLabelText('Sample S001 fragments')).toHaveValue('12345');
     expect(screen.getByLabelText('Sample S002 fragments')).toHaveValue('12345');
   });
+
+  it('applies sealed pairing first and saves completion values onto empty cells without breaking pairing_confirmation', async () => {
+    const bulkSchema = {
+      ...schemaResponse,
+      sample_schema: {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          required: ['sample_id', 'fastq_1', 'strandedness', 'library_id', 'lane_id', 'layout', 'reference_id'],
+          additionalProperties: false,
+          properties: {
+            sample_id: { type: 'string', pattern: '^[A-Za-z0-9_. -]{1,255}$' },
+            fastq_1: { type: 'string', minLength: 1 },
+            fastq_2: { type: 'string', anyOf: [{ type: 'string', minLength: 1 }, { const: '' }] },
+            strandedness: { type: 'string', enum: ['forward', 'reverse', 'unstranded', 'auto'] },
+            library_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+            lane_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+            layout: { type: 'string', enum: ['SE', 'PE'] },
+            reference_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+          },
+        },
+      },
+    };
+    const emptyDraft = {
+      ...baseDraft,
+      revision: 0,
+      sample_rows: [],
+      intake: {},
+      pairing_confirmation: null,
+    };
+    const confirmation = {
+      scan_id: 'scan-1',
+      pairing_proposal_id: 'prop-1',
+      confirmed_at: '2026-12-18T10:00:00Z',
+      proposal_digest: 'd'.repeat(64),
+    };
+    api.getWorkflowSchema.mockResolvedValueOnce(bulkSchema);
+    api.getIntakeDraft.mockResolvedValueOnce(emptyDraft);
+    api.putIntakeDraft
+      .mockResolvedValueOnce({
+        ...emptyDraft,
+        revision: 1,
+        sample_rows: [{
+          row_id: 'scan-prop-1-0',
+          cells: { sample_id: 'S1', fastq_1: 'f1', fastq_2: 'f2', layout: 'PE' },
+        }],
+        intake: {
+          bindings: [
+            { id: 'f1', kind: 'local', relative_path: 'S1_R1.fastq.gz' },
+            { id: 'f2', kind: 'local', relative_path: 'S1_R2.fastq.gz' },
+          ],
+        },
+        pairing_confirmation: confirmation,
+      })
+      .mockImplementationOnce(async (_wf, body) => ({
+        ...emptyDraft,
+        revision: 2,
+        config: body.config,
+        options: body.options,
+        sample_rows: body.sample_rows,
+        intake: {
+          bindings: [
+            { id: 'f1', kind: 'local', relative_path: 'S1_R1.fastq.gz' },
+            { id: 'f2', kind: 'local', relative_path: 'S1_R2.fastq.gz' },
+          ],
+        },
+        pairing_confirmation: confirmation,
+      }));
+
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    await act(async () => {
+      await result.current.applyPairing(
+        {
+          proposal_id: 'prop-1',
+          proposal_digest: 'd'.repeat(64),
+          draft_id: emptyDraft.draft_id,
+          contract_sha256: emptyDraft.contract_sha256,
+          base_revision: 0,
+        },
+        {
+          library_id: 'local-lib-1',
+          lane_id: 'local-lane-1',
+          reference_id: 'GRCh38-v1',
+          strandedness: 'auto',
+          sample_id: 'SHOULD_NOT_OVERWRITE',
+        },
+      );
+    });
+
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(2);
+    expect(api.putIntakeDraft.mock.calls[0][1]).toMatchObject({
+      base_revision: 0,
+      commands: [{ type: 'apply_pairing', pairing_proposal_id: 'prop-1', proposal_digest: 'd'.repeat(64) }],
+    });
+    expect(api.putIntakeDraft.mock.calls[1][1]).toMatchObject({
+      base_revision: 1,
+      sample_rows: [{
+        row_id: 'scan-prop-1-0',
+        cells: {
+          sample_id: 'S1',
+          fastq_1: 'f1',
+          fastq_2: 'f2',
+          layout: 'PE',
+          library_id: 'local-lib-1',
+          lane_id: 'local-lane-1',
+          reference_id: 'GRCh38-v1',
+          strandedness: 'auto',
+        },
+      }],
+    });
+    expect(api.putIntakeDraft.mock.calls[1][1]).not.toHaveProperty('commands');
+    expect(result.current.saveState).toBe('saved');
+    expect(result.current.state.pairing_confirmation).toEqual(confirmation);
+
+    // Subsequent edit of strandedness preserves pairing_confirmation locally too.
+    act(() => {
+      result.current.update({ type: 'set_cell', row_id: 'scan-prop-1-0', column: 'strandedness', value: 'reverse' });
+    });
+    expect(result.current.state.pairing_confirmation).toEqual(confirmation);
+  });
 });
