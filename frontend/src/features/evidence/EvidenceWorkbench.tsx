@@ -216,7 +216,7 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
     !evidence.isError &&
     Boolean(run.active_attempt_id) &&
     attemptId === run.active_attempt_id &&
-    ['queued', 'running', 'cancelling', 'reconciling', 'verifying'].includes(run.state);
+    ['queued', 'running', 'cancelling', 'reconciling'].includes(run.state);
   const moreAvailable = evidence.hasNextPage;
   // A refetch retains the previous pages in Query. Only pagination can keep them on screen.
   const loadingTasks = evidence.isPending || evidence.isRefetching;
@@ -238,10 +238,15 @@ export function EvidenceWorkbench({ initialRun }: { initialRun: RunRecord }) {
   }, [queryClient, run.run_id, run.state]);
 
   const allItems = useMemo(() => pages?.flatMap((page) => page.items) ?? [], [pages]);
-  // Show a count only from a complete, non-subset read of the current Attempt.
-  const failedCount = pages && !moreAvailable && (execution === 'ALL' || execution === 'FAILED')
-    ? allItems.filter((item) => item.execution === 'FAILED').length
-    : null;
+  // Show a count only from a complete, unfiltered read of a confirmed non-empty Attempt.
+  const failedCount =
+    pages &&
+    !moreAvailable &&
+    execution === 'ALL' &&
+    Boolean(attemptId) &&
+    pages.every((page) => page.attempt_id === attemptId)
+      ? allItems.filter((item) => item.execution === 'FAILED').length
+      : null;
   const items = useMemo(
     () =>
       allItems.filter(

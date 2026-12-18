@@ -1447,11 +1447,57 @@ describe('Task evidence waiting state and failed filter semantics', () => {
     expect(screen.getByRole('button', { name: 'Show failed' }).querySelector('svg')).toBeNull();
     expect(screen.queryByText('Failed (0)')).toBeNull();
 
-    // Paginated FAILED view also refuses to show the partial page length as total.
+    // Filtered FAILED subset keeps Show failed without a red cross even when complete=true.
     await user.click(screen.getByRole('button', { name: 'Show failed' }));
     await screen.findByText(/1 of 1 loaded tasks · more available/);
     expect(screen.getByRole('button', { name: 'Show failed' }).querySelector('svg')).toBeNull();
     expect(screen.queryByText('Failed (1)')).toBeNull();
+  });
+
+  it.each([
+    { label: '0 failed items', items: [] },
+    { label: '1 failed item', items: [failed] },
+  ])('keeps Show failed without a red cross when clicking from an incomplete All tasks list to a complete FAILED subset ($label)', async ({ items }) => {
+    const completed = {
+      ...activeRun, state: 'failed' as const, revision: 6, active_attempt_id: null, last_attempt_id: 'attempt-2',
+    } as RunRecord;
+    api.getRun.mockResolvedValue({ run: completed });
+    api.getRunTaskEvidence
+      .mockResolvedValueOnce({
+        run_id: completed.run_id, attempt_id: 'attempt-2', items: [succeededItem(1)], next_cursor: '1', complete: false, issues: [],
+      })
+      .mockResolvedValueOnce({
+        run_id: completed.run_id, attempt_id: 'attempt-2', items, next_cursor: null, complete: true, issues: [],
+      });
+
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={completed} />);
+    const showFailed = await screen.findByRole('button', { name: 'Show failed' });
+    expect(showFailed.querySelector('svg')).toBeNull();
+    await user.click(showFailed);
+    await screen.findByText(items.length ? '1 of 1 loaded tasks' : 'No evidence matches these filters.');
+    const activeShowFailed = screen.getByRole('button', { name: 'Show failed' });
+    expect(activeShowFailed).toHaveAttribute('aria-pressed', 'true');
+    expect(activeShowFailed.querySelector('svg')).toBeNull();
+    expect(screen.queryByText(/Failed \(/)).toBeNull();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps Show failed without Failed (0) when a cancelled run has no attempt yet', async () => {
+    const cancelledNoAttempt = {
+      ...activeRun, state: 'cancelled' as const, active_attempt_id: null, parent_attempt_id: null,
+    } as RunRecord;
+    api.getRun.mockResolvedValue({ run: cancelledNoAttempt, attempts: [] });
+    api.getRunTaskEvidence.mockResolvedValueOnce({
+      run_id: cancelledNoAttempt.run_id, attempt_id: '', items: [], next_cursor: null, complete: true, issues: [],
+    });
+
+    renderWithProviders(<EvidenceWorkbench initialRun={cancelledNoAttempt} />);
+    expect(await screen.findByText('No evidence matches these filters.')).toBeVisible();
+    expect(screen.getByLabelText('Attempt')).toHaveValue('');
+    const showFailed = screen.getByRole('button', { name: 'Show failed' });
+    expect(showFailed.querySelector('svg')).toBeNull();
+    expect(screen.queryByText('Failed (0)')).toBeNull();
   });
 
   it('never masks historical attempts, finished runs, access denials, gone attempts, or request errors as waiting', async () => {
@@ -1488,17 +1534,22 @@ describe('Task evidence waiting state and failed filter semantics', () => {
     expect(screen.queryByText(/Waiting for task report/)).toBeNull();
   });
 
-  it.each(['succeeded', 'failed', 'cancelled', 'retryable', 'verification_failed'] as const)(
-    'shows Task evidence unavailable alert instead of waiting when %s run still lacks trace',
+  it.each(['verifying', 'succeeded', 'failed', 'cancelled', 'retryable', 'verification_failed'] as const)(
+    'shows Task evidence unavailable alert instead of waiting when %s run lacks trace',
     async (state) => {
-      const finished: RunRecord = {
-        ...activeRun, state, active_attempt_id: null,
-        last_attempt_id: 'attempt-2', parent_attempt_id: state === 'retryable' ? 'attempt-2' : 'attempt-1',
+      const target: RunRecord = {
+        ...activeRun, state,
+        active_attempt_id: state === 'verifying' ? 'attempt-2' : null,
+        last_attempt_id: 'attempt-2',
+        parent_attempt_id: state === 'retryable' ? 'attempt-2' : 'attempt-1',
       } as RunRecord;
-      api.getRun.mockResolvedValue({ run: finished });
+      api.getRun.mockResolvedValue({ run: target });
       api.getRunTaskEvidence.mockResolvedValueOnce(missingTrace('attempt-2'));
 
-      renderWithProviders(<EvidenceWorkbench initialRun={finished} />);
+      renderWithProviders(<EvidenceWorkbench initialRun={target} />);
+      if (state === 'verifying') {
+        expect(screen.getByText('Verifying results')).toBeVisible();
+      }
       expect(await screen.findByRole('alert')).toHaveTextContent('Task evidence unavailable for this attempt.');
       expect(screen.queryByText(/Waiting for task report/)).toBeNull();
       expect(screen.getByRole('button', { name: 'Show failed' }).querySelector('svg')).toBeNull();

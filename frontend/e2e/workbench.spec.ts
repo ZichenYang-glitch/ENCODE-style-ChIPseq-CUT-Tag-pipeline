@@ -767,6 +767,80 @@ test('@evidence shows neutral waiting notice and Show failed while queued, then 
   await expect(page.getByRole('button', { name: 'S1 FQC SUCCEEDED' })).toBeVisible();
 });
 
+test('@evidence enforces review gates on cancelled-without-attempt, verifying-trace, and filtered FAILED subsets', async ({ page }) => {
+  await mockControlPlane(page);
+
+  await page.route('**/api/v1/runs/run-cancelled-empty', (route) => route.fulfill({
+    json: {
+      run: {
+        ...run, run_id: 'run-cancelled-empty', state: 'cancelled', revision: 6,
+        active_attempt_id: null, parent_attempt_id: null, resume_eligible: false,
+      },
+      attempts: [],
+    },
+  }));
+  await page.route('**/api/v1/runs/run-cancelled-empty/task-evidence*', (route) => route.fulfill({
+    json: { run_id: 'run-cancelled-empty', attempt_id: '', items: [], next_cursor: null, complete: true, issues: [] },
+  }));
+  await page.goto('/runs/run-cancelled-empty?view=evidence');
+  await expect(page.getByText('Run cancelled')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show failed', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Failed (0)', exact: true })).toHaveCount(0);
+
+  await page.route('**/api/v1/runs/run-verifying-trace', (route) => route.fulfill({
+    json: {
+      run: {
+        ...run, run_id: 'run-verifying-trace', state: 'verifying', revision: 6,
+        active_attempt_id: 'attempt-2', parent_attempt_id: 'attempt-1', resume_eligible: false,
+      },
+      attempts: [{ attempt_id: 'attempt-2' }],
+    },
+  }));
+  await page.route('**/api/v1/runs/run-verifying-trace/task-evidence*', (route) => route.fulfill({
+    json: {
+      run_id: 'run-verifying-trace', attempt_id: 'attempt-2', items: [], next_cursor: null, complete: false,
+      issues: [{ code: 'TRACE_UNAVAILABLE', severity: 'error', message: 'Missing trace' }],
+    },
+  }));
+  await page.goto('/runs/run-verifying-trace?view=evidence');
+  await expect(page.getByText('Verifying results')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText('Task evidence unavailable for this attempt.');
+  await expect(page.getByText(/Waiting for task report/)).toHaveCount(0);
+
+  await page.route('**/api/v1/runs/run-subset-failed', (route) => route.fulfill({
+    json: {
+      run: {
+        ...run, run_id: 'run-subset-failed', state: 'failed', revision: 6,
+        active_attempt_id: null, last_attempt_id: 'attempt-2', parent_attempt_id: 'attempt-1', resume_eligible: false,
+      },
+      attempts: [{ attempt_id: 'attempt-2' }],
+    },
+  }));
+  await page.route('**/api/v1/runs/run-subset-failed/task-evidence*', (route) => {
+    const exec = new URL(route.request().url()).searchParams.get('execution');
+    if (exec === 'FAILED') {
+      return route.fulfill({
+        json: { run_id: 'run-subset-failed', attempt_id: 'attempt-2', items: [failedTask], next_cursor: null, complete: true, issues: [] },
+      });
+    }
+    return route.fulfill({
+      json: {
+        run_id: 'run-subset-failed', attempt_id: 'attempt-2',
+        items: [{ ...failedTask, task_key: 'task-ok', execution: 'SUCCEEDED', exit_status: 0, sample_id: 'S1', sample_attribution: 'TAG' }],
+        next_cursor: '1', complete: false, issues: [],
+      },
+    });
+  });
+  await page.goto('/runs/run-subset-failed?view=evidence');
+  await expect(page.getByRole('button', { name: 'S1 FQC SUCCEEDED' })).toBeVisible();
+  const showFailed = page.getByRole('button', { name: 'Show failed', exact: true });
+  await showFailed.click();
+  await expect(page.getByRole('button', { name: 'UNASSIGNED FQC FAILED' })).toBeVisible();
+  await expect(showFailed).toHaveAttribute('aria-pressed', 'true');
+  await expect(showFailed.locator('svg')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Failed \(/ })).toHaveCount(0);
+});
+
 test('@handoff verifies canonical bytes and retains a 410 historical tombstone', async ({ page }) => {
   await mockControlPlane(page);
   await page.goto('/runs/run-1?view=handoff');
