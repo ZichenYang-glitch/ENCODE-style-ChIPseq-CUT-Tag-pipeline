@@ -6,7 +6,7 @@ import { badNumberText, guardNumberInput } from './numberInput';
 
 export const DraftInputContext = createContext<{
   invalidInputs: ReadonlyMap<string, InvalidInput>;
-  setInvalidInput: (id: string, input?: InvalidInput) => void;
+  setInvalidInput: (id: string, input?: InvalidInput, path?: readonly string[]) => void;
 }>({ invalidInputs: new Map(), setInvalidInput: () => undefined });
 
 function TextWidget({ id, value, required, disabled, readonly, autofocus, onChange, onBlur, onFocus, schema }: WidgetProps) {

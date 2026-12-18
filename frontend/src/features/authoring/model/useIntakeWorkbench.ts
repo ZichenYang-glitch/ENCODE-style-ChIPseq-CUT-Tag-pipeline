@@ -91,6 +91,8 @@ export function useIntakeWorkbench(workflowId: string) {
   const pauseCount = useRef(0);
   const [invalidInputs, setInvalidInputs] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
   const invalidInputsRef = useRef(invalidInputs);
+  const [invalidInputPaths, setInvalidInputPaths] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
+  const invalidInputPathsRef = useRef(invalidInputPaths);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [validation, setValidation] = useState<ValidationResponseV1 | null>(null);
   const [pendingRun, setPendingRun] = useState<PendingRun | null>(null);
@@ -153,14 +155,23 @@ export function useIntakeWorkbench(workflowId: string) {
     setSaveState(next);
   }, [resetRevisionCheck]);
 
-  const setInvalidInput = useCallback((id: string, input?: InvalidInput) => {
+  const setInvalidInput = useCallback((id: string, input?: InvalidInput, path?: readonly string[]) => {
     if (!active.current || creatingRef.current || saveStateRef.current === 'conflict') return;
     if (!input && !invalidInputsRef.current.has(id)) return;
     const next = new Map(invalidInputsRef.current);
-    if (input) next.set(id, input);
-    else next.delete(id);
+    const nextPaths = new Map(invalidInputPathsRef.current);
+    if (input) {
+      next.set(id, input);
+      if (path?.length) nextPaths.set(id, path);
+      else nextPaths.delete(id);
+    } else {
+      next.delete(id);
+      nextPaths.delete(id);
+    }
     invalidInputsRef.current = next;
+    invalidInputPathsRef.current = nextPaths;
     setInvalidInputs(next);
+    setInvalidInputPaths(nextPaths);
     clearValidation();
     setSaveStateSynced('dirty');
   }, [clearValidation, setSaveStateSynced]);
@@ -177,7 +188,9 @@ export function useIntakeWorkbench(workflowId: string) {
     };
     editLogRef.current = [];
     invalidInputsRef.current = new Map();
+    invalidInputPathsRef.current = new Map();
     setInvalidInputs(invalidInputsRef.current);
+    setInvalidInputPaths(invalidInputPathsRef.current);
     clearValidation();
     stateRef.current = next;
     draftRef.current = serverDraft;
@@ -622,7 +635,12 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [workflowId, schemaQuery, draftQuery, installDraft, needsConfirmation, resetRevisionCheck, checkRevision]);
 
   const exportLocalCopy = useCallback(() => {
-    const backup = localDraftCopy(draftRef.current, stateRef.current, invalidInputsRef.current);
+    const backup = localDraftCopy(
+      draftRef.current,
+      stateRef.current,
+      invalidInputsRef.current,
+      invalidInputPathsRef.current,
+    );
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -641,7 +659,7 @@ export function useIntakeWorkbench(workflowId: string) {
     loading: !initialized && !schemaError && !schemaQuery.isError && !draftQuery.isError,
     loadError: !initialized && (schemaQuery.isError || draftQuery.isError) ? 'Schema or server draft could not be loaded.' : schemaError,
     saveState: proposalUnconfirmed ? 'unconfirmed' as const : saveState, proposalUnconfirmed,
-    revisionCheck, checkRevision, invalidInputs, setInvalidInput, issues, validating, creating, review,
+    revisionCheck, checkRevision, invalidInputs, invalidInputPaths, setInvalidInput, issues, validating, creating, review,
     validation: proposalUnconfirmed ? null : validation, pendingStep: proposalUnconfirmed ? undefined : pendingRun?.step,
     update, updateMany, updateConfig, updateOptions, replaceState, saveNow, submitReview, cancelCheck,
     applyAgentPatch, applyPairing,

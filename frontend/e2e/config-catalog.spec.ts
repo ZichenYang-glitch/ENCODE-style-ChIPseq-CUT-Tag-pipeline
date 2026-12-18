@@ -375,9 +375,12 @@ test('keeps sibling invalid input isolated when resetting a prefix-matching para
   }
 
   async function exportLocalCopy() {
+    await page.getByRole('button', { name: 'Export local copy' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+    await expect(dialog).toBeVisible();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Export local copy' }).click(),
+      dialog.getByRole('button', { name: 'Export anyway' }).click(),
     ]);
     return JSON.parse(await readFile(await download.path(), 'utf8'));
   }
@@ -435,9 +438,12 @@ test('keeps sibling invalid input isolated when resetting a prefix-matching para
 
 test('keeps sibling invalid input isolated when removing undeclared, fixed, or enum YAML object overrides', async ({ page }) => {
   async function exportLocalCopy() {
+    await page.getByRole('button', { name: 'Export local copy' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+    await expect(dialog).toBeVisible();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Export local copy' }).click(),
+      dialog.getByRole('button', { name: 'Export anyway' }).click(),
     ]);
     return JSON.parse(await readFile(await download.path(), 'utf8'));
   }
@@ -519,9 +525,12 @@ test('keeps sibling invalid input isolated when removing undeclared, fixed, or e
 
 test('isolates invalid inputs bidirectionally between nested properties and concatenated siblings', async ({ page }) => {
   async function exportLocalCopy() {
+    await page.getByRole('button', { name: 'Export local copy' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+    await expect(dialog).toBeVisible();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Export local copy' }).click(),
+      dialog.getByRole('button', { name: 'Export anyway' }).click(),
     ]);
     return JSON.parse(await readFile(await download.path(), 'utf8'));
   }
@@ -789,4 +798,99 @@ test('isolates invalid inputs bidirectionally between nested properties and conc
   await page.keyboard.type('12');
   await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
   expect(telemetry.putConfigs.at(-1)).toEqual({ count: { limit: 12 }, count_limit: 3 });
+});
+
+test('warns before exporting local copy when an invalid sibling input is present and preserves valid nested edits', async ({ page }, testInfo) => {
+  const bothIntSchema = {
+    ...schema,
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      title: 'Pipeline parameters',
+      additionalProperties: false,
+      properties: {
+        count: {
+          type: 'object',
+          title: 'Count settings',
+          properties: { limit: { type: 'integer', title: 'Nested limit', minimum: 1 } },
+        },
+        count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    },
+  };
+  const telemetry = await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 9 }, bothIntSchema);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const countRow = page.locator('[data-catalog-param="count"]');
+  const flatRow = page.locator('[data-catalog-param="count_limit"]');
+  const nestedInput = countRow.locator('input');
+  const flatInput = flatRow.locator('input');
+
+  // Change saved count.limit from 7 -> 8, then enter invalid 3.5 into sibling count_limit.
+  await nestedInput.click();
+  await nestedInput.press('ControlOrMeta+a');
+  await page.keyboard.type('8');
+  await flatInput.click();
+  await flatInput.press('ControlOrMeta+a');
+  await page.keyboard.type('3.5');
+  await flatInput.press('Tab');
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+
+  await expect(page.getByLabel('Changed settings')).toContainText('Count settings = {"limit":8}');
+  await expect(page.getByLabel('Changed settings')).toContainText('Count limit = Invalid input (not saved)');
+  await expect(page.getByRole('button', { name: 'Export JSON' })).toBeDisabled();
+
+  // Clicking Export local copy opens a lightweight warning instead of silently omitting/reverting edits.
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Count limit (count_limit)');
+  await expect(dialog).toContainText('"3.5"');
+  await expect(dialog).toContainText('keeps the last saved value (9)');
+  await page.screenshot({ path: testInfo.outputPath('export-warning-missing-edits.png'), fullPage: false });
+
+  // Export anyway preserves count.limit=8 (never 7) alongside saved count_limit=9 and raw invalid input.
+  const [warnedDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Export anyway' }).click(),
+  ]);
+  const warnedCopy = JSON.parse(await readFile(await warnedDownload.path(), 'utf8'));
+  expect(warnedCopy.workbench.config).toEqual({ count: { limit: 8 }, count_limit: 9 });
+  expect(warnedCopy.invalid_inputs).toEqual({ root_count_limit: '3.5' });
+
+  // Review setting focuses the offending input directly while keeping current edits intact.
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  await page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' })
+    .getByRole('button', { name: 'Review setting' }).click();
+  await expect(flatInput).toBeFocused();
+  await expect(nestedInput).toHaveValue('8');
+  await expect(flatInput).toHaveValue('3.5');
+
+  // Fix count_limit to 12, save, verify direct error-free export and persistence on reload.
+  await flatInput.press('ControlOrMeta+a');
+  await page.keyboard.type('12');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(telemetry.putConfigs.at(-1)).toEqual({ count: { limit: 8 }, count_limit: 12 });
+
+  const [cleanDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Export local copy' }).click(),
+  ]);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const cleanCopy = JSON.parse(await readFile(await cleanDownload.path(), 'utf8'));
+  expect(cleanCopy.workbench.config).toEqual({ count: { limit: 8 }, count_limit: 12 });
+  expect(cleanCopy.invalid_inputs).toBeUndefined();
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  await expect(page.locator('[data-catalog-param="count"] input')).toHaveValue('8');
+  await expect(page.locator('[data-catalog-param="count_limit"] input')).toHaveValue('12');
 });

@@ -28,6 +28,8 @@ export function DraftNavigationGuard({ saveState, revisionCheck, invalidYaml, ex
   let description = 'This draft has unsaved changes. You can export a copy before leaving.';
   if (invalidYaml) {
     description = 'Correct the YAML before leaving to keep your changes.';
+  } else if (saveState === 'invalid') {
+    description = 'This draft has unsaved changes. Invalid settings keep their last saved values in an exported copy (with raw text in invalid_inputs).';
   } else if (unconfirmed) {
     description = 'We could not confirm whether your draft was saved. You can export a copy before leaving.';
   } else if (saveState === 'dirty' && revisionCheck) {

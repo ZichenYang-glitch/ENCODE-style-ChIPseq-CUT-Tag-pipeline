@@ -89,6 +89,48 @@ function allowsNumericTextInput(node: unknown, rootSchema: RJSFSchema, dynamicFa
   );
 }
 
+function inspectSchemaNodeStructure(node: unknown, rootSchema: RJSFSchema) {
+  const branches = isPlainObject(node) ? resolvedNodeSchemas(node, rootSchema) : [];
+  const propMap = new Map<string, unknown>();
+  for (const branch of branches) {
+    if (!isPlainObject(branch.properties)) continue;
+    for (const [prop, def] of Object.entries(branch.properties)) {
+      if (!['__proto__', 'prototype', 'constructor'].includes(prop) && !propMap.has(prop)) {
+        propMap.set(prop, def);
+      }
+    }
+  }
+  const arrayBranches = branches.filter(
+    b => b.type === 'array' || (Array.isArray(b.type) && b.type.includes('array')) || 'items' in b || 'prefixItems' in b,
+  );
+  const objectBranches = branches.filter(
+    b => b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object')) ||
+      isPlainObject(b.properties) || isPlainObject(b.patternProperties) ||
+      b.additionalProperties === true || isPlainObject(b.additionalProperties),
+  );
+  const hasDynamicObjectProps = objectBranches.some(
+    b => b.additionalProperties === true || isPlainObject(b.additionalProperties) ||
+      isPlainObject(b.patternProperties) ||
+      ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
+        b.additionalProperties !== false && !isPlainObject(b.properties)),
+  );
+  const fallbackSchema = hasDynamicObjectProps
+    ? objectBranches.map(b => (isPlainObject(b.additionalProperties) ? b.additionalProperties : undefined)).find(Boolean)
+    : undefined;
+  const allowsUntypedAdditional = hasDynamicObjectProps && objectBranches.some(
+    b => b.additionalProperties === true ||
+      ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
+        b.additionalProperties !== false && b.additionalProperties === undefined && !isPlainObject(b.properties)),
+  );
+  const arrayItemSchema = (idx: number) => {
+    const prefixSchema = arrayBranches
+      .map(b => (Array.isArray(b.prefixItems) ? b.prefixItems[idx] : undefined))
+      .find(item => item !== undefined);
+    return prefixSchema ?? arrayBranches.map(b => b.items).find(item => item !== undefined);
+  };
+  return { propMap, arrayBranches, hasDynamicObjectProps, fallbackSchema, allowsUntypedAdditional, arrayItemSchema };
+}
+
 // Resolve RJSF field IDs using runtime row ownership when available and
 // falling back to editable numeric leaf schemas so colliding IDs like
 // nested `count.limit` and sibling `count_limit` stay isolated.
@@ -120,31 +162,8 @@ export function fieldInvalidInputIds(
     const candidates = keys.filter(key => key.startsWith(childPrefix));
     if (candidates.length === 0) return;
 
-    const branches = isPlainObject(node) ? resolvedNodeSchemas(node, rootSchema) : [];
-    const propMap = new Map<string, unknown>();
-    for (const branch of branches) {
-      if (!isPlainObject(branch.properties)) continue;
-      for (const [prop, def] of Object.entries(branch.properties)) {
-        if (!['__proto__', 'prototype', 'constructor'].includes(prop) && !propMap.has(prop)) {
-          propMap.set(prop, def);
-        }
-      }
-    }
-
-    const arrayBranches = branches.filter(
-      b => b.type === 'array' || (Array.isArray(b.type) && b.type.includes('array')) || 'items' in b || 'prefixItems' in b,
-    );
-    const objectBranches = branches.filter(
-      b => b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object')) ||
-        isPlainObject(b.properties) || isPlainObject(b.patternProperties) ||
-        b.additionalProperties === true || isPlainObject(b.additionalProperties),
-    );
-    const hasDynamicObjectProps = objectBranches.some(
-      b => b.additionalProperties === true || isPlainObject(b.additionalProperties) ||
-        isPlainObject(b.patternProperties) ||
-        ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
-          b.additionalProperties !== false && !isPlainObject(b.properties)),
-    );
+    const { propMap, arrayBranches, hasDynamicObjectProps, fallbackSchema, allowsUntypedAdditional, arrayItemSchema } =
+      inspectSchemaNodeStructure(node, rootSchema);
 
     if (arrayBranches.length > 0) {
       const indices = new Set<number>(Array.isArray(val) ? val.map((_, idx) => idx) : []);
@@ -154,11 +173,7 @@ export function fieldInvalidInputIds(
         if (match) indices.add(Number(match[1]));
       }
       for (const idx of indices) {
-        const prefixSchema = arrayBranches
-          .map(b => (Array.isArray(b.prefixItems) ? b.prefixItems[idx] : undefined))
-          .find(item => item !== undefined);
-        const itemSchema = prefixSchema ?? arrayBranches.map(b => b.items).find(item => item !== undefined);
-        collect(itemSchema, Array.isArray(val) ? val[idx] : undefined, `${id}_${idx}`, false, visited);
+        collect(arrayItemSchema(idx), Array.isArray(val) ? val[idx] : undefined, `${id}_${idx}`, false, visited);
       }
     }
 
@@ -168,14 +183,6 @@ export function fieldInvalidInputIds(
     }
 
     if (hasDynamicObjectProps) {
-      const fallbackSchema = objectBranches
-        .map(b => (isPlainObject(b.additionalProperties) ? b.additionalProperties : undefined))
-        .find(Boolean);
-      const allowsUntypedAdditional = objectBranches.some(
-        b => b.additionalProperties === true ||
-          ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
-            b.additionalProperties !== false && b.additionalProperties === undefined && !isPlainObject(b.properties)),
-      );
       if (isPlainObject(val)) {
         for (const key of Object.keys(val)) {
           if (['__proto__', 'prototype', 'constructor'].includes(key) || propMap.has(key)) continue;
@@ -196,6 +203,90 @@ export function fieldInvalidInputIds(
 
   collect(fieldSchema, fieldValue, rootId);
   return [...matched];
+}
+
+/**
+ * Resolve an RJSF widget ID within a catalog parameter row to its exact
+ * `['config', ...segments]` path without splitting underscore-containing keys.
+ */
+export function resolveCatalogInputPath(
+  rootSchema: RJSFSchema,
+  fieldSchema: unknown,
+  name: string,
+  fieldValue: JsonValue | undefined,
+  rawId: string,
+): string[] {
+  const rootId = `root_${name}`;
+  if (rawId === rootId) return ['config', name];
+  if (!rawId.startsWith(`${rootId}_`) || !isPlainObject(fieldSchema)) return ['config', name];
+
+  function resolve(
+    node: unknown,
+    val: JsonValue | undefined,
+    rest: string,
+    visited = new Set<string>(),
+  ): string[] | null {
+    if (!rest) return [];
+    const visitKey = `${rest}:${visited.size}`;
+    if (visited.has(visitKey)) return null;
+    if (node === undefined) return [rest];
+    if (!isPlainObject(node)) return null;
+
+    const { propMap, arrayBranches, hasDynamicObjectProps, fallbackSchema, allowsUntypedAdditional, arrayItemSchema } =
+      inspectSchemaNodeStructure(node, rootSchema);
+
+    for (const [childKey, childSchema] of propMap) {
+      if (rest === childKey && allowsNumericTextInput(childSchema, rootSchema, false)) {
+        return [childKey];
+      }
+      if (rest.startsWith(`${childKey}_`)) {
+        const nextVisited = new Set(visited);
+        nextVisited.add(visitKey);
+        const childVal = isPlainObject(val) ? val[childKey] : undefined;
+        const sub = resolve(childSchema, childVal, rest.slice(childKey.length + 1), nextVisited);
+        if (sub) return [childKey, ...sub];
+      }
+    }
+    for (const [childKey] of propMap) {
+      if (rest === childKey) return [childKey];
+    }
+
+    if (arrayBranches.length > 0) {
+      const match = /^(\d+)(?:_(.*))?$/.exec(rest);
+      if (match) {
+        const idx = Number(match[1]);
+        const subRest = match[2];
+        if (subRest === undefined) return [String(idx)];
+        const nextVisited = new Set(visited);
+        nextVisited.add(visitKey);
+        const sub = resolve(arrayItemSchema(idx), Array.isArray(val) ? val[idx] : undefined, subRest, nextVisited);
+        if (sub) return [String(idx), ...sub];
+      }
+    }
+
+    if (hasDynamicObjectProps) {
+      if (isPlainObject(val)) {
+        for (const key of Object.keys(val)) {
+          if (['__proto__', 'prototype', 'constructor'].includes(key) || propMap.has(key)) continue;
+          if (rest === key) return [key];
+          if (rest.startsWith(`${key}_`)) {
+            const nextVisited = new Set(visited);
+            nextVisited.add(visitKey);
+            const sub = resolve(fallbackSchema, val[key], rest.slice(key.length + 1), nextVisited);
+            if (sub) return [key, ...sub];
+          }
+        }
+      }
+      if (fallbackSchema ? allowsNumericTextInput(fallbackSchema, rootSchema, false) : allowsUntypedAdditional) {
+        return [rest];
+      }
+    }
+
+    return null;
+  }
+
+  const subPath = resolve(fieldSchema, fieldValue, rawId.slice(rootId.length + 1));
+  return subPath ? ['config', name, ...subPath] : ['config', name];
 }
 
 function scalarExamples(field: unknown, details: RJSFSchema | undefined, rootSchema: RJSFSchema): JsonValue[] {

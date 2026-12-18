@@ -23,6 +23,7 @@ import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
 import {
   fieldInvalidInputIds, isCatalogParameterPriority, ParameterCatalog, ParameterViewContext, parametersForView,
+  resolveCatalogInputPath,
 } from './ParameterCatalog';
 import { ParameterFileActions } from './ParameterFileActions';
 
@@ -344,7 +345,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     const targetMap = ownedMap ?? new Map<string, { outerKey: string; input: InvalidInput }>();
     targetMap.set(rawId, { outerKey, input });
     if (!ownedMap) rowInvalidEntries.current.set(ownerName, targetMap);
-    setInvalidInput(outerKey, input);
+    const path = resolveCatalogInputPath(schema, schema.properties?.[ownerName], ownerName, value[ownerName], rawId);
+    setInvalidInput(outerKey, input, path);
   };
   const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
@@ -385,7 +387,16 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     }
   }, [value]);
   useEffect(() => {
-    if (!focus || !container.current || yamlError) return;
+    if (!focus || !container.current) return;
+    if (yamlError) {
+      if (focus.path === 'config') {
+        const yamlInput = container.current.querySelector<HTMLElement>('.hw-yaml-editor .cm-content, [aria-label="Config YAML editor"]');
+        yamlInput?.focus();
+        yamlInput?.scrollIntoView?.({ block: 'center' });
+        onFocusHandled?.();
+      }
+      return;
+    }
     const key = configIssueLocation(schema, focus.path)?.segments[0];
     const targetParam = key ? parameters?.find(item => item.name === key) : undefined;
     const reveal = !includeHidden && Boolean(targetParam?.hidden);
@@ -402,7 +413,16 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
       setMode('form');
       return;
     }
-    focusConfigIssue(container.current, schema, focus.path);
+    const rowScope = parameters && key
+      ? Array.from(container.current.querySelectorAll<HTMLElement>('[data-catalog-param]'))
+          .find(node => node.dataset.catalogParam === key)
+      : undefined;
+    if (rowScope) {
+      for (let parent = rowScope.parentElement; parent && parent !== container.current; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+      }
+    }
+    focusConfigIssue(rowScope ?? container.current, schema, focus.path);
     onFocusHandled?.();
   }, [focus, onFocusHandled, schema, mode, search, coreOnly, focusOnly, yamlError, parameters, includeHidden, includeReadOnly, value, unownedInvalidInputs, rowInvalidInputs]);
 
