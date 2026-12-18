@@ -432,3 +432,87 @@ test('keeps sibling invalid input isolated when resetting a prefix-matching para
   await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
   expect(exampleTelemetry.putConfigs.at(-1)).toEqual({ count: 4, size: 10 });
 });
+
+test('keeps sibling invalid input isolated when removing undeclared, fixed, or enum YAML object overrides', async ({ page }) => {
+  async function exportLocalCopy() {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export local copy' }).click(),
+    ]);
+    return JSON.parse(await readFile(await download.path(), 'utf8'));
+  }
+
+  for (const [variant, actionName] of [
+    ['undeclared', 'Remove count'],
+    ['fixed', 'Remove count override'],
+    ['enum', 'Reset count to default'],
+  ] as const) {
+    const variantSchema = {
+      ...schema,
+      config_schema: {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'object',
+        title: 'Pipeline parameters',
+        additionalProperties: variant === 'undeclared',
+        properties: {
+          count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+          ...(variant === 'enum' ? { count: { type: 'string', title: 'Count mode', enum: ['auto', 'fast'], default: 'auto' } } : {}),
+        },
+        'x-helixweave-parameters': [
+          ...(variant === 'fixed' ? [{ name: 'count', group: 'Execution', status: 'fixed' }] : []),
+          ...(variant === 'enum' ? [{ name: 'count', group: 'Execution', status: 'editable' }] : []),
+          { name: 'count_limit', group: 'Execution', status: 'editable' },
+        ],
+      },
+    };
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    const telemetry = await setupCatalogDraft(page, { count_limit: 7 }, variantSchema);
+    await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+    await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+    await page.getByRole('button', { name: 'Split', exact: true }).click();
+    const yamlEditor = page.locator('.hw-yaml-editor .cm-content');
+    await expect(yamlEditor).toBeVisible();
+    await yamlEditor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('count_limit: 7\ncount:\n  limit: 11\n');
+    await page.getByRole('button', { name: 'Form', exact: true }).click();
+
+    const limitInput = page.locator('#root_count_limit');
+    await limitInput.click();
+    await limitInput.press('ControlOrMeta+a');
+    await page.keyboard.type('2.5');
+    await limitInput.press('Tab');
+
+    const limitRow = page.locator('[data-catalog-param="count_limit"]');
+    await expect(limitRow).toContainText('Invalid input');
+    await expect(limitRow.getByRole('alert')).toContainText('whole number');
+    await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+    expect(telemetry.putCount).toBe(0);
+
+    const beforeRemoveCopy = await exportLocalCopy();
+    expect(beforeRemoveCopy.workbench.config.count_limit).toBe(7);
+    expect(beforeRemoveCopy.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+    await page.getByRole('button', { name: actionName }).click();
+    await expect(limitInput).toHaveValue('2.5');
+    await expect(limitRow).toContainText('Invalid input');
+    await expect(limitRow.getByRole('alert')).toContainText('whole number');
+    await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+    await page.waitForTimeout(800);
+    expect(telemetry.putCount).toBe(0);
+
+    const afterRemoveCopy = await exportLocalCopy();
+    expect(afterRemoveCopy.workbench.config).toEqual({ count_limit: 7 });
+    expect(afterRemoveCopy.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+    // Only replacing the invalid field with a valid integer saves, and never writes intermediate 2.
+    await limitInput.click();
+    await limitInput.press('ControlOrMeta+a');
+    await page.keyboard.type('12');
+    await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+    expect(telemetry.putCount).toBe(1);
+    expect(telemetry.putConfigs.at(-1)).toEqual({ count_limit: 12 });
+  }
+});

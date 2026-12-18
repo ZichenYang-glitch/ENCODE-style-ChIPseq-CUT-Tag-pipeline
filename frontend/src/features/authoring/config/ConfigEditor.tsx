@@ -404,9 +404,9 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const updateCatalogField = (name: string, nextFieldValue: JsonValue | undefined, resetControl = false, focusField = false) => {
     if (formDisabled) return;
     if (focusField) pendingCatalogFocus.current = name;
-    const field = Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name)
-      ? schema.properties?.[name]
-      : undefined;
+    const isEditableCatalogField = (!parameters || parameters.some(item => item.name === name && item.status === 'editable')) &&
+      Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name);
+    const field = isEditableCatalogField ? schema.properties?.[name] : undefined;
     for (const key of fieldInvalidInputIds(schema, field, name, value[name], invalidInputs)) {
       setInvalidInput(key);
     }

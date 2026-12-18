@@ -78,8 +78,8 @@ function resolvedNodeSchemas(node: unknown, rootSchema: RJSFSchema, seen = new S
   return out;
 }
 
-// Resolve RJSF field IDs from the parameter's schema/value structure instead of
-// "_" prefixes so sibling fields like `count` and `count_limit` never collide.
+// Resolve RJSF field IDs strictly from editable schema structure so undeclared,
+// read-only, or malformed object overrides cannot claim a sibling control's errors.
 export function fieldInvalidInputIds(
   rootSchema: RJSFSchema,
   fieldSchema: unknown,
@@ -87,18 +87,18 @@ export function fieldInvalidInputIds(
   fieldValue: JsonValue | undefined,
   invalidInputs: ReadonlyMap<string, InvalidInput>,
 ): string[] {
-  if (invalidInputs.size === 0) return [];
+  if (invalidInputs.size === 0 || !isPlainObject(fieldSchema)) return [];
   const rootId = `root_${name}`;
   const siblingIds = Object.keys(rootSchema.properties ?? {})
     .filter(prop => prop !== name)
     .map(prop => `root_${prop}`);
-  const siblingIdSet = new Set(siblingIds);
-  const isSiblingId = (id: string) => siblingIds.some(sibling => id === sibling || id.startsWith(`${sibling}_`));
+  const nestedSiblings = siblingIds.filter(sibling => sibling.startsWith(`${rootId}_`));
+  const isSiblingId = (id: string) => nestedSiblings.some(sibling => id === sibling || id.startsWith(`${sibling}_`));
   const keys = [...invalidInputs.keys()];
   const matched = new Set<string>();
 
   function collect(node: unknown, val: JsonValue | undefined, id: string, visited = new Set<string>()) {
-    if (visited.has(id)) return;
+    if (visited.has(id) || !isPlainObject(node)) return;
     visited.add(id);
     if (invalidInputs.has(id)) matched.add(id);
 
@@ -120,11 +120,19 @@ export function fieldInvalidInputIds(
     const arrayBranches = branches.filter(
       b => b.type === 'array' || (Array.isArray(b.type) && b.type.includes('array')) || 'items' in b || 'prefixItems' in b,
     );
-    const dynamicObjBranches = branches.filter(
-      b => (b.additionalProperties !== undefined && b.additionalProperties !== false) || isPlainObject(b.patternProperties),
+    const objectBranches = branches.filter(
+      b => b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object')) ||
+        isPlainObject(b.properties) || isPlainObject(b.patternProperties) ||
+        b.additionalProperties === true || isPlainObject(b.additionalProperties),
+    );
+    const hasDynamicObjectProps = objectBranches.some(
+      b => b.additionalProperties === true || isPlainObject(b.additionalProperties) ||
+        isPlainObject(b.patternProperties) ||
+        ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
+          b.additionalProperties !== false && !isPlainObject(b.properties)),
     );
 
-    if (Array.isArray(val) || arrayBranches.length > 0) {
+    if (arrayBranches.length > 0) {
       const indices = new Set<number>(Array.isArray(val) ? val.map((_, idx) => idx) : []);
       for (const candidate of candidates) {
         if (isSiblingId(candidate)) continue;
@@ -140,23 +148,22 @@ export function fieldInvalidInputIds(
       }
     }
 
-    const objKeys = new Set<string>(propMap.keys());
-    if (isPlainObject(val)) {
-      for (const key of Object.keys(val)) {
-        if (!['__proto__', 'prototype', 'constructor'].includes(key)) objKeys.add(key);
-      }
-    }
-    const fallbackSchema = dynamicObjBranches
-      .map(b => (isPlainObject(b.additionalProperties) ? b.additionalProperties : undefined))
-      .find(Boolean);
-    for (const childKey of objKeys) {
-      const childId = `${id}_${childKey}`;
-      const declaredOrPresent = propMap.has(childKey) || (isPlainObject(val) && Object.prototype.hasOwnProperty.call(val, childKey));
-      if (siblingIdSet.has(childId) && !declaredOrPresent) continue;
-      collect(propMap.has(childKey) ? propMap.get(childKey) : fallbackSchema, isPlainObject(val) ? val[childKey] : undefined, childId, visited);
+    for (const [childKey, childSchema] of propMap) {
+      const childVal = isPlainObject(val) ? val[childKey] : undefined;
+      collect(childSchema, childVal, `${id}_${childKey}`, visited);
     }
 
-    if (dynamicObjBranches.length > 0) {
+    if (hasDynamicObjectProps) {
+      const fallbackSchema = objectBranches
+        .map(b => (isPlainObject(b.additionalProperties) ? b.additionalProperties : undefined))
+        .find(Boolean);
+      if (isPlainObject(val)) {
+        for (const key of Object.keys(val)) {
+          if (['__proto__', 'prototype', 'constructor'].includes(key) || propMap.has(key)) continue;
+          const childId = `${id}_${key}`;
+          if (!isSiblingId(childId)) collect(fallbackSchema, val[key], childId, visited);
+        }
+      }
       for (const candidate of candidates) {
         if (!matched.has(candidate) && !isSiblingId(candidate)) matched.add(candidate);
       }
@@ -214,7 +221,9 @@ export function inspectCatalogParameter(
   const currentValue = hasValue ? formData![name] : undefined;
   const hasDefault = editable && details?.default !== undefined;
   const defaultValue = hasDefault ? details!.default : undefined;
-  const hasInvalidInput = fieldInvalidInputIds(schema, field, name, currentValue, invalidInputs).length > 0;
+  const hasInvalidInput = editable
+    ? fieldInvalidInputIds(schema, field, name, currentValue, invalidInputs).length > 0
+    : false;
   const isSchemaInvalid = !editable
     ? hasValue
     : Boolean(hasValue && isPlainObject(field) && !rjsfValidator.isValid(field, currentValue, schema));

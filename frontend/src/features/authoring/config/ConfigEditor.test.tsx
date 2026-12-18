@@ -527,11 +527,70 @@ describe('upstream parameter catalog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('whole number');
   });
 
+  it('keeps sibling invalid input intact when removing undeclared, read-only, or scalar YAML object overrides', async () => {
+    const user = userEvent.setup();
+    const setInvalidSpy = vi.fn();
+    const makeSchema = (variant: 'undeclared' | 'fixed' | 'enum'): RJSFSchema => ({
+      type: 'object',
+      additionalProperties: variant === 'undeclared',
+      properties: {
+        count_limit: { type: 'integer' },
+        ...(variant === 'enum' ? { count: { type: 'string', enum: ['auto', 'fast'], default: 'auto' } } : {}),
+      },
+      'x-helixweave-parameters': [
+        ...(variant === 'fixed' ? [{ name: 'count', group: 'Execution', status: 'fixed' }] : []),
+        ...(variant === 'enum' ? [{ name: 'count', group: 'Execution', status: 'editable' }] : []),
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    });
+
+    for (const [variant, buttonName] of [
+      ['undeclared', 'Remove count'],
+      ['fixed', 'Remove count override'],
+      ['enum', 'Reset count to default'],
+    ] as const) {
+      const caseSchema = makeSchema(variant);
+      function Draft() {
+        const [value, setValue] = useState<JsonObject>({ count: { limit: 11 }, count_limit: 7 });
+        const invalidRef = useRef<ReadonlyMap<string, InvalidInput>>(new Map());
+        const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
+        const setInvalidInput = (id: string, input?: InvalidInput) => {
+          setInvalidSpy(id, input);
+          if (!input && !invalidRef.current.has(id)) return;
+          const next = new Map(invalidRef.current);
+          if (input) next.set(id, input);
+          else next.delete(id);
+          invalidRef.current = next;
+          setInvalidMap(next);
+        };
+        return (
+          <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+            <ConfigEditor schema={caseSchema} value={value} onChange={setValue} />
+          </DraftInputContext.Provider>
+        );
+      }
+
+      const { unmount } = render(<Draft />);
+      fireEvent.input(screen.getByLabelText('count_limit'), { target: { value: '1.5' } });
+      expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+
+      setInvalidSpy.mockClear();
+      await user.click(screen.getByRole('button', { name: buttonName }));
+      expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+      expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+      expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+      unmount();
+    }
+  });
+
   it('resolves invalid input IDs by schema structure instead of underscore prefixes', () => {
     const nestedSchema: RJSFSchema = {
       type: 'object',
       properties: {
         count: { type: 'object', properties: { min: { type: 'integer' } } },
+        count_scalar: { type: 'integer' },
+        count_enum: { type: 'string', enum: ['auto', 'fast'] },
+        count_dynamic: { type: 'object', additionalProperties: { type: 'integer' } },
         count_limit: { type: 'integer' },
         tiers: { type: 'array', items: { type: 'integer' } },
         tiers_note: { type: 'string' },
@@ -539,12 +598,19 @@ describe('upstream parameter catalog', () => {
     };
     const invalid = new Map<string, InvalidInput>([
       ['root_count_min', { text: '1e', message: 'Incomplete' }],
+      ['root_count_scalar_0', { text: '9.5', message: 'Whole number' }],
+      ['root_count_enum_limit', { text: '2.5', message: 'Whole number' }],
+      ['root_count_dynamic_custom', { text: '4.5', message: 'Whole number' }],
       ['root_count_limit', { text: '2.5', message: 'Whole number' }],
       ['root_tiers_0', { text: '3.5', message: 'Whole number' }],
       ['root_tiers_note', { text: 'bad', message: 'Invalid' }],
     ]);
 
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count, 'count', { min: 1 }, invalid)).toEqual(['root_count_min']);
+    expect(fieldInvalidInputIds(nestedSchema, undefined, 'count', { limit: 11 } as unknown as JsonObject, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_scalar, 'count_scalar', [11] as unknown as JsonObject, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_enum, 'count_enum', { limit: 11 } as unknown as JsonObject, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_dynamic, 'count_dynamic', { custom: 1, count_limit: 7 } as unknown as JsonObject, invalid)).toEqual(['root_count_dynamic_custom']);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_limit, 'count_limit', 7, invalid)).toEqual(['root_count_limit']);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers, 'tiers', [2], invalid)).toEqual(['root_tiers_0']);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers_note, 'tiers_note', 'ok', invalid)).toEqual(['root_tiers_note']);
