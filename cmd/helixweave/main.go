@@ -74,8 +74,14 @@ func run(args []string, out io.Writer) int {
 	machine := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
 	data, err := command(args, machine)
-	if preview, ok := data.(siteDraft); ok && !machine && (args[0] == "pack" || preview.Platform != "") {
+	if preview, ok := data.(siteDraft); ok && !machine && len(args) > 0 && (args[0] == "pack" || preview.Platform != "") {
 		if _, e := io.WriteString(out, preview.installText()); e != nil {
+			return 1
+		}
+		return httpapi.ExitCode(err)
+	}
+	if view, ok := data.(textRenderer); ok && !machine {
+		if _, e := io.WriteString(out, view.renderText()); e != nil {
 			return 1
 		}
 		return httpapi.ExitCode(err)
@@ -120,6 +126,10 @@ func command(args []string, machine bool) (any, error) {
 		return nil, serve(args[1:])
 	case len(args) > 1 && args[0] == "pack" && args[1] == "scaffold":
 		return scaffoldCommand(args[2:])
+	case len(args) > 1 && args[0] == "pack" && args[1] == "search":
+		return packSearchCommand(args[2:])
+	case len(args) > 1 && args[0] == "pack" && args[1] == "refresh":
+		return packRefreshCommand(args[2:])
 	case len(args) > 1 && args[0] == "pack" && args[1] == "install":
 		return preparePack(args[2:], machine, true)
 	case len(args) > 1 && args[0] == "pack" && slices.Contains([]string{"import", "disable", "add-execution", "switch-execution"}, args[1]):

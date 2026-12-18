@@ -1,5 +1,13 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-18 · Workflow 发现与离线目录搜索（IRENE-503）
+
+本轮新增 CLI 流程发现入口 `helixweave pack search <词> [--json]` 与显式目录刷新入口 `helixweave pack refresh [--json]`，衔接 [IRENE-207](../architecture/workflow-library-and-configuration-spec.md#32-多工作流站点irene-207)、[IRENE-497](../architecture/workflow-library-and-configuration-spec.md#4-agent手填和找不到资源时的处理) 与 [ADR-12](../architecture/platform-overview.md#adr-12-流程发现与离线目录索引)。
+
+- **四层状态边界。** **发现**只读展示候选和可用下一步；**已安装**指 Pack 已登记到本站（含 `ReadOnlyPacks` 与 `ExecutionPacks`）；**已启用**指位于默认或活动执行项、可供成员建草稿和查看表单（缺失运行时、隔离或参考时仍可发现和填表，`ready=false`）；**准备运行**指完成输入校验签发快照、绑定参考并 `createRun` / 预检。**Reference 独立于流程**，`pack search` 与 `pack refresh` 不要求预先准备或读取站点参考。
+- **已实现范围。** 保留 `pack list` 原义与 36 paths / 41 operations 契约；`pack search` 复用 `listWorkflows` 本站可见列表与权限，并读取本地轻量索引中的 [nf-core](https://nf-co.re/pipelines.json) 与 [Snakemake 目录](https://raw.githubusercontent.com/snakemake/snakemake-workflow-catalog/main/data.json) 元数据，普通搜索不联网；单源失败或未刷新时仍返回其余结果，区分 `ok`、`no_match`、`unrefreshed` 与 `unreachable`；本地优先且不合并同名不同来源或不同版本；纯上游源码候选不误报 `installable`。
+- **后续项（本轮不做）。** Web 工作台发现页面（界面另行衔接）、自动适配或自动下载安装社区源码/镜像、独立参考下载器（如 `genomepy`）、受信任外部 Pack 市场索引与常驻后台拉取服务均留待后续单独排期。
+
 ## 2026-12-17 · P0 安装时准备 Docker 镜像与普通 Bulk 样本 QC（IRENE-475、IRENE-476、IRENE-480）
 
 已批准，开发中，待独立验收。基线为 IRENE-471 的 `d8c79f8d`。普通 Bulk 与官方 test 从各自的制备结果生成[随包映射](../architecture/workflow-pack-and-hook-v1-spec.md#安装用的上游镜像映射)。[首装和增装](../architecture/workflow-library-and-configuration-spec.md#安装时准备-docker-镜像)共用本地缓存检查与一次确认。IRENE-480 合并两条已签收增量：普通 Bulk 制备 `1.0.0-alpha.4.execution.2.images.1`（结果词典仍为 `.execution.2`），一次制备同时携带 55 键镜像映射和单样本 TIN 中位数原件；旧 `.execution.1` 保留原锁和原字节读取。先用隔离替身复验热缓存、共享缺项、失败重试、离线和换版，保留原锁与恢复资料。站点可运行性及实际联网下载另验。

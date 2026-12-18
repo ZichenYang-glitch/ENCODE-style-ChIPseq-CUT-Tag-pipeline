@@ -396,7 +396,7 @@ interface AgentSlotDescriptor {
 
 | 能力 | 命令面 |
 | --- | --- |
-| 发现 | `doctor --json`、`pack list --json`、`pack schema <pack_id> --json`、`ref list <pack_id> --json` |
+| 发现 | `doctor --json`、`pack list --json`、`pack search <词> --json`、`pack refresh --json`、`pack schema <pack_id> --json`、`ref list <pack_id> --json` |
 | 本地首次配置 | Linux 包的 [`init <新目录> --json`](workflow-library-and-configuration-spec.md#3-管理员准备成员复用) 在本机生成私有草稿。成功时 `ok=true`、`ready=false`。只在本地 CLI 返回配置路径、`filled`、`detected`、`pending` 和 `next`，不经站点 API 或 MCP。 |
 | 扫描/草稿 | `intake roots --json`、`intake scan --root <root_id> [--cursor <c>] --json`、`draft get <pack_id> --json`、`draft put <pack_id> --if-revision <rev> --contract-sha256 <sha256> --file <draft.json> --json` |
 | 校验 | `validate <pack_id> --file <req.json> --json` 默认 shadow；显式 `validate <pack_id> --file <req.json> --issue-snapshot --if-revision <rev> --contract-sha256 <sha256> --json` 才签发快照 |
