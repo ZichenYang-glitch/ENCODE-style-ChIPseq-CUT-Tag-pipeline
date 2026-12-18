@@ -392,7 +392,7 @@ describe('Task evidence availability', () => {
     api.getRunTaskEvidence.mockResolvedValueOnce(all).mockResolvedValueOnce({ ...emptyPage, items });
     const user = renderCachedWorkbench();
     await screen.findByText(/more available/);
-    await user.click(button('FAILED'));
+    await user.click(button('Show failed'));
     await screen.findByText(items.length ? '1 of 1 loaded tasks' : noMatch);
     return user;
   }
@@ -542,7 +542,7 @@ describe('Task evidence availability', () => {
       await user.click(await screen.findByRole('button', { name: 'Load more evidence' }));
       await screen.findByText(/selected task was not found/);
       expect(search()).toBe('?view=evidence&attempt=A1');
-      await user.click(button('FAILED'));
+      await user.click(button('Failed (1)'));
       const cell = await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' });
       expect(grant()).toBe('');
       expect(screen.queryByLabelText('Task Inspector')).toBeNull();
@@ -648,7 +648,7 @@ describe('Task evidence availability', () => {
       await user.selectOptions(screen.getByLabelText('Execution status'), 'SUCCEEDED');
       expect(await screen.findByRole('alert')).toHaveTextContent(/don’t have access/);
       await waitFor(expectWithdrawn);
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       await user.click(await screen.findByRole('button', { name: 'UNASSIGNED FQC FAILED' }));
       expect(grant()).toBe('119');
 
@@ -670,7 +670,7 @@ describe('Task evidence availability', () => {
         .mockImplementationOnce(async () => { await gate; return partial; })
         .mockImplementationOnce(async () => { await gate; throw new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'); });
       await act(async () => { void client.refetchQueries({ queryKey: ['task-evidence'] }); });
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       await screen.findByText('Loading tasks…');
       // Settle both reads together so the denial follows the first page before the next fetch.
       await act(async () => { release(); });
@@ -685,7 +685,7 @@ describe('Task evidence availability', () => {
       api.getRunTaskEvidence.mockResolvedValueOnce(page).mockResolvedValueOnce(partial);
       const finish = delayEvidenceRead();
       api.getRunTaskEvidence.mockRejectedValue(new ApiError(503, 'UNAVAILABLE', 'Try later'));
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       await screen.findByText('1 of 1 loaded tasks');
       await user.click(button('All tasks'));
       await waitFor(() => expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(5));
@@ -697,7 +697,7 @@ describe('Task evidence availability', () => {
       await finish(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'));
       expect(await screen.findByRole('alert')).toHaveTextContent(/don’t have access/);
       await waitFor(expectWithdrawn);
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       await waitFor(() => expect(client.isFetching()).toBe(0));
       expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(7);
       expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith('run-1', { attempt_id: 'A1', execution: 'FAILED', cursor: undefined });
@@ -730,7 +730,7 @@ describe('Task evidence availability', () => {
     async function continueAfterVisitingFailed(client: QueryClient) {
       const user = open(link, client);
       await screen.findByLabelText('Task Inspector');
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       await screen.findByText('1 of 1 loaded tasks');
       await user.click(button('All tasks'));
       await user.click(button('Load more evidence'));
@@ -749,7 +749,7 @@ describe('Task evidence availability', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(message);
       await waitFor(expectWithdrawn);
       expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(3);
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       expectWithdrawn();
       expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith('run-1', { attempt_id: 'A1', execution: 'FAILED', cursor: undefined });
       await waitFor(() => expect(client.isFetching()).toBe(0));
@@ -762,7 +762,7 @@ describe('Task evidence availability', () => {
       api.getRunTaskEvidence.mockResolvedValueOnce(loaded).mockResolvedValueOnce(page);
       const finish = delayEvidenceRead();
       const user = await continueAfterVisitingFailed(evidenceClient());
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       expect(screen.getByLabelText('Task Inspector')).toHaveTextContent('23');
       expect(grant()).toBe('17');
       await finish(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'));
@@ -775,14 +775,14 @@ describe('Task evidence availability', () => {
       await user.click(button('All tasks'));
       await screen.findByText(/more available/);
       expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith('run-1', { attempt_id: 'A1', execution: undefined, cursor: undefined });
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       await screen.findByText('1 of 1 loaded tasks');
       expect(screen.queryByLabelText('Task Inspector')).toBeNull();
       expect(grant()).toBe('');
       await user.click(button('All tasks'));
       await user.click(button('UNASSIGNED FQC FAILED'));
       await user.click(button('Load more evidence'));
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       expect(grant()).toBe('17');
       await finishAgain(new ApiError(404, 'NOT_FOUND', 'Missing attempt'));
       expect(await screen.findByRole('alert')).toHaveTextContent(/attempt is no longer available/);
@@ -813,7 +813,7 @@ describe('Task evidence availability', () => {
       api.getRunTaskEvidence.mockResolvedValueOnce({ ...page, items: [{ ...task, task_key: '18', exit_status: 42 }] });
       const user = open(link, evidenceClient());
       await user.click(await screen.findByRole('button', { name: 'Load more evidence' }));
-      await user.click(button('FAILED'));
+      await user.click(button('Show failed'));
       await screen.findByText('Loading tasks…');
       await finishMore(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'));
       await waitFor(expectWithdrawn);
@@ -858,7 +858,7 @@ describe('Task evidence availability', () => {
     await screen.findByRole('button', { name: 'S1 Earlier FAILED' });
     await user.selectOptions(attempt, failed.attempt_id);
     await screen.findByText(/more available/);
-    await user.click(button('FAILED'));
+    await user.click(button('Show failed'));
     await screen.findByText('1 of 1 loaded tasks');
     await user.click(button('All tasks'));
     await user.click(await screen.findByRole('button', { name: 'S1 FQC FAILED' }));
@@ -872,7 +872,7 @@ describe('Task evidence availability', () => {
     await user.selectOptions(attempt, failed.attempt_id);
     await expectUnavailable();
     expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(4);
-    await user.click(button('FAILED'));
+    await user.click(button('Show failed'));
     await expectUnavailable();
     expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(5);
     expect(api.getRunTaskEvidence).toHaveBeenLastCalledWith(run.run_id, {
@@ -949,9 +949,10 @@ describe('Task evidence availability', () => {
     await user.click(button('All tasks'));
     await user.click(button('Load more evidence'));
     await expectUnavailable();
+    await expectUnavailable();
     expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(3);
     expect(screen.getByTestId('granted-task')).toBeEmptyDOMElement();
-    await user.click(button('FAILED'));
+    await user.click(button('Show failed'));
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByText(/loaded tasks/)).toBeNull();
     expect(screen.queryByText(noMatch)).toBeNull();
@@ -977,7 +978,7 @@ describe('Task evidence availability', () => {
     const finish = delayEvidenceRead();
     await user.click(button('All tasks'));
     await user.click(button('Load more evidence'));
-    await user.click(button('FAILED'));
+    await user.click(button('Show failed'));
     await user.click(button('S1 FQC FAILED'));
     expect(screen.getByText('TAG · S1')).toBeVisible();
     await finish(missing);
@@ -1014,7 +1015,7 @@ describe('Task evidence availability', () => {
     await user.click(button('Load more evidence'));
     if (outcome === 'success') await screen.findByText('2 of 2 loaded tasks');
     else await screen.findByRole('alert');
-    await user.click(button('FAILED'));
+    await user.click(button(outcome === 'success' ? 'Failed (2)' : 'Show failed'));
     expect(screen.getByText('1 of 1 loaded tasks')).toBeVisible();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(outcome === 'success' ? 3 : 4);
@@ -1040,7 +1041,7 @@ describe('Task evidence availability', () => {
     const user = userEvent.setup();
     renderWithProviders(<EvidenceWorkbench initialRun={run} />);
     await expectUnavailable();
-    await user.click(button('FAILED'));
+    await user.click(button('Show failed'));
     expect(await screen.findByText(noMatch)).toBeVisible();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2);
@@ -1301,7 +1302,7 @@ describe('TaskEvidence two-click diagnosis', () => {
     expect(await screen.findByRole('button', { name: 'S1 FQC SUCCEEDED' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Load more evidence' }));
     expect(await screen.findByRole('button', { name: 'S2 FQC FAILED' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'FAILED' }));
+    await user.click(screen.getByRole('button', { name: 'Failed (1)' }));
     await waitFor(() => expect(api.getRunTaskEvidence).toHaveBeenCalledWith('run-1', expect.objectContaining({ execution: 'FAILED' })));
     expect(await screen.findByRole('button', { name: 'S2 FQC FAILED' })).toBeInTheDocument();
   });
@@ -1342,4 +1343,165 @@ describe('TaskEvidence two-click diagnosis', () => {
     expect(Array.from(select.options).map((opt) => opt.value)).toContain('attempt-first-ok');
     expect(await screen.findByRole('button', { name: 'UNASSIGNED custom SUCCEEDED' })).toBeInTheDocument();
   });
+});
+
+describe('Task evidence waiting state and failed filter semantics', () => {
+  const activeRun: RunRecord = {
+    ...run, state: 'queued', revision: 4, active_attempt_id: 'attempt-2',
+    parent_attempt_id: 'attempt-1', resume_eligible: false,
+  };
+  const missingTrace = (attempt_id: string): TaskEvidenceResponse => ({
+    run_id: activeRun.run_id, attempt_id, items: [], next_cursor: null, complete: false,
+    issues: [{ code: 'TRACE_UNAVAILABLE', severity: 'error', message: 'Missing trace' }],
+  });
+  const succeededItem = (index: number): TaskEvidenceItem => ({
+    ...failed, task_key: `task-${index}`, sample_id: `S${index}`, sample_attribution: 'TAG',
+    execution: 'SUCCEEDED', exit_status: 0, log_artifact_id: null,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.getRun.mockReset();
+    api.getRunTaskEvidence.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(['queued', 'running'] as const)(
+    'shows a neutral waiting notice and Show failed without a red cross while %s active attempt has no trace yet, then updates on poll',
+    async (state) => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      const current = { ...activeRun, state };
+      const completed = {
+        ...current, state: 'succeeded' as const, revision: 5,
+        active_attempt_id: null, last_attempt_id: 'attempt-2', current_generation_id: 'gen-2',
+      };
+      const items = Array.from({ length: 9 }, (_, i) => succeededItem(i + 1));
+      api.getRun.mockResolvedValue({ run: current });
+      api.getRunTaskEvidence.mockResolvedValueOnce(missingTrace('attempt-2')).mockResolvedValueOnce({
+        run_id: current.run_id, attempt_id: 'attempt-2', items, next_cursor: null, complete: true, issues: [],
+      });
+
+      renderWithProviders(<EvidenceWorkbench initialRun={current} />);
+      const waiting = await screen.findByText(/Waiting for task report/);
+      expect(waiting).toHaveAttribute('role', 'status');
+      expect(waiting).toHaveClass('notice');
+      expect(waiting).not.toHaveClass('notice-error');
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      const failedButton = screen.getByRole('button', { name: 'Show failed' });
+      expect(failedButton).toHaveAttribute('aria-pressed', 'false');
+      expect(failedButton.querySelector('svg')).toBeNull();
+      expect(screen.queryByText(/Failed \(0\)/)).toBeNull();
+      expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(1);
+
+      api.getRun.mockResolvedValue({ run: completed });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(await screen.findByText('Results published')).toBeVisible();
+      expect(await screen.findByRole('button', { name: 'S1 FQC SUCCEEDED' })).toBeVisible();
+      expect(screen.queryByText(/Waiting for task report/)).toBeNull();
+      const zeroFailed = screen.getByRole('button', { name: 'Failed (0)' });
+      expect(zeroFailed.querySelector('svg')).toBeNull();
+      expect(zeroFailed).not.toHaveClass('text-status-failed');
+      expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('distinguishes failed counts from incomplete pages, filtered subsets, and real failures without extra requests', async () => {
+    const completed = {
+      ...activeRun, state: 'failed' as const, revision: 6, active_attempt_id: null, last_attempt_id: 'attempt-2',
+    } as RunRecord;
+    const page1 = [succeededItem(1), succeededItem(2)];
+    api.getRun.mockResolvedValue({ run: completed });
+    api.getRunTaskEvidence
+      .mockResolvedValueOnce({
+        run_id: completed.run_id, attempt_id: 'attempt-2', items: page1, next_cursor: '2', complete: false, issues: [],
+      })
+      .mockResolvedValueOnce({
+        run_id: completed.run_id, attempt_id: 'attempt-2', items: [failed], next_cursor: null, complete: true, issues: [],
+      })
+      .mockResolvedValueOnce({
+        run_id: completed.run_id, attempt_id: 'attempt-2', items: page1, next_cursor: null, complete: true, issues: [],
+      })
+      .mockResolvedValueOnce({
+        run_id: completed.run_id, attempt_id: 'attempt-2', items: [failed], next_cursor: '1', complete: false, issues: [],
+      });
+
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={completed} />);
+    await screen.findByRole('button', { name: 'S1 FQC SUCCEEDED' });
+    // Incomplete pagination never guesses Failed (0) or uses the current page size.
+    expect(screen.getByRole('button', { name: 'Show failed' }).querySelector('svg')).toBeNull();
+    expect(api.getRunTaskEvidence).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Load more evidence' }));
+    const oneFailed = await screen.findByRole('button', { name: 'Failed (1)' });
+    expect(oneFailed.querySelector('svg')).not.toBeNull();
+    expect(screen.getByText('Run failed')).toBeVisible();
+
+    // Selecting another execution status only loads a subset, so failed count stays unknown.
+    await user.selectOptions(screen.getByLabelText('Execution status'), 'SUCCEEDED');
+    await screen.findByText('2 of 2 loaded tasks');
+    expect(screen.getByRole('button', { name: 'Show failed' }).querySelector('svg')).toBeNull();
+    expect(screen.queryByText('Failed (0)')).toBeNull();
+
+    // Paginated FAILED view also refuses to show the partial page length as total.
+    await user.click(screen.getByRole('button', { name: 'Show failed' }));
+    await screen.findByText(/1 of 1 loaded tasks · more available/);
+    expect(screen.getByRole('button', { name: 'Show failed' }).querySelector('svg')).toBeNull();
+    expect(screen.queryByText('Failed (1)')).toBeNull();
+  });
+
+  it('never masks historical attempts, finished runs, access denials, gone attempts, or request errors as waiting', async () => {
+    const running: RunRecord = { ...activeRun, state: 'running' };
+    api.getRun.mockResolvedValue({ run: running, attempts: [{ attempt_id: 'attempt-1' }, { attempt_id: 'attempt-2' }] });
+    api.getRunTaskEvidence
+      .mockResolvedValueOnce(missingTrace('attempt-2'))
+      .mockResolvedValueOnce(missingTrace('attempt-1'))
+      .mockRejectedValueOnce(new ApiError(403, 'SCOPE_INSUFFICIENT', 'Access denied'))
+      .mockRejectedValueOnce(new ApiError(404, 'NOT_FOUND', 'Missing attempt'))
+      .mockRejectedValueOnce(new ApiError(500, 'INTERNAL', 'Server error'));
+
+    const user = userEvent.setup();
+    renderWithProviders(<EvidenceWorkbench initialRun={running} />);
+    expect(await screen.findByText(/Waiting for task report/)).toBeVisible();
+
+    // Historical attempt while active attempt is running must show unavailable alert.
+    await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Task evidence unavailable for this attempt.');
+    expect(screen.queryByText(/Waiting for task report/)).toBeNull();
+
+    // Access denial (403) on active attempt after switching back.
+    await user.selectOptions(screen.getByLabelText('Attempt'), 'attempt-2');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/don’t have access/);
+    expect(screen.queryByText(/Waiting for task report/)).toBeNull();
+
+    // Gone attempt (404) when switching filter.
+    await user.click(screen.getByRole('button', { name: 'Show failed' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/attempt is no longer available/);
+
+    // Request error (500) on status filter.
+    await user.selectOptions(screen.getByLabelText('Execution status'), 'RUNNING');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Task evidence unavailable for this attempt.');
+    expect(screen.queryByText(/Waiting for task report/)).toBeNull();
+  });
+
+  it.each(['succeeded', 'failed', 'cancelled', 'retryable', 'verification_failed'] as const)(
+    'shows Task evidence unavailable alert instead of waiting when %s run still lacks trace',
+    async (state) => {
+      const finished: RunRecord = {
+        ...activeRun, state, active_attempt_id: null,
+        last_attempt_id: 'attempt-2', parent_attempt_id: state === 'retryable' ? 'attempt-2' : 'attempt-1',
+      } as RunRecord;
+      api.getRun.mockResolvedValue({ run: finished });
+      api.getRunTaskEvidence.mockResolvedValueOnce(missingTrace('attempt-2'));
+
+      renderWithProviders(<EvidenceWorkbench initialRun={finished} />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Task evidence unavailable for this attempt.');
+      expect(screen.queryByText(/Waiting for task report/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Show failed' }).querySelector('svg')).toBeNull();
+    },
+  );
 });
