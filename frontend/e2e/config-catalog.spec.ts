@@ -516,3 +516,179 @@ test('keeps sibling invalid input isolated when removing undeclared, fixed, or e
     expect(telemetry.putConfigs.at(-1)).toEqual({ count_limit: 12 });
   }
 });
+
+test('isolates invalid inputs bidirectionally between nested properties and concatenated siblings', async ({ page }) => {
+  async function exportLocalCopy() {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export local copy' }).click(),
+    ]);
+    return JSON.parse(await readFile(await download.path(), 'utf8'));
+  }
+
+  // 1. Nested enum count.limit + top-level integer count_limit -> Clear count keeps count_limit error.
+  const nestedEnumSchema = {
+    ...schema,
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      title: 'Pipeline parameters',
+      additionalProperties: false,
+      properties: {
+        count: {
+          type: 'object',
+          title: 'Count settings',
+          properties: { limit: { type: 'string', title: 'Limit mode', enum: ['red', 'blue'] } },
+        },
+        count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    },
+  };
+  let telemetry = await setupCatalogDraft(page, { count: { limit: 'blue' }, count_limit: 7 }, nestedEnumSchema);
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const flatRow1 = page.locator('[data-catalog-param="count_limit"]');
+  const countRow1 = page.locator('[data-catalog-param="count"]');
+  const flatInput1 = flatRow1.locator('input');
+  await flatInput1.click();
+  await flatInput1.press('ControlOrMeta+a');
+  await page.keyboard.type('2.5');
+  await flatInput1.press('Tab');
+  await expect(flatRow1).toContainText('Invalid input');
+  await expect(countRow1).not.toContainText('Invalid input');
+  expect(telemetry.putCount).toBe(0);
+
+  await page.getByRole('button', { name: 'Clear count', exact: true }).click();
+  await expect(flatInput1).toHaveValue('2.5');
+  await expect(flatRow1).toContainText('Invalid input');
+  await expect(flatRow1.getByRole('alert')).toContainText('whole number');
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+  const copy1 = await exportLocalCopy();
+  expect(copy1.workbench.config).toEqual({ count_limit: 7 });
+  expect(copy1.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+  await flatInput1.click();
+  await flatInput1.press('ControlOrMeta+a');
+  await page.keyboard.type('12');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(telemetry.putConfigs.at(-1)).toEqual({ count_limit: 12 });
+
+  // 2. Swapped: nested integer count.limit + top-level enum count_limit -> Reset count_limit keeps count error.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const nestedIntSchema = {
+    ...schema,
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      title: 'Pipeline parameters',
+      additionalProperties: false,
+      properties: {
+        count: {
+          type: 'object',
+          title: 'Count settings',
+          properties: { limit: { type: 'integer', title: 'Nested limit', minimum: 1 } },
+        },
+        count_limit: { type: 'string', title: 'Limit mode', enum: ['red', 'blue'], default: 'red' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    },
+  };
+  telemetry = await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 'blue' }, nestedIntSchema);
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const countRow2 = page.locator('[data-catalog-param="count"]');
+  const flatRow2 = page.locator('[data-catalog-param="count_limit"]');
+  const nestedInput2 = countRow2.locator('input');
+  await nestedInput2.click();
+  await nestedInput2.press('ControlOrMeta+a');
+  await page.keyboard.type('2.5');
+  await nestedInput2.press('Tab');
+  await expect(countRow2).toContainText('Invalid input');
+  await expect(flatRow2).not.toContainText('Invalid input');
+  expect(telemetry.putCount).toBe(0);
+
+  await page.getByRole('button', { name: 'Reset count_limit to default', exact: true }).click();
+  await expect(nestedInput2).toHaveValue('2.5');
+  await expect(countRow2).toContainText('Invalid input');
+  await expect(countRow2.getByRole('alert')).toContainText('whole number');
+  await expect(flatRow2).toContainText('Using default');
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+  const copy2 = await exportLocalCopy();
+  expect(copy2.workbench.config.count).toEqual({ limit: 7 });
+  expect(copy2.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+  await nestedInput2.click();
+  await nestedInput2.press('ControlOrMeta+a');
+  await page.keyboard.type('12');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(telemetry.putConfigs.at(-1)).toEqual({ count: { limit: 12 } });
+
+  // 3. Both nested integer count.limit and top-level integer count_limit -> row attribution isolates both.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const bothIntSchema = {
+    ...schema,
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      title: 'Pipeline parameters',
+      additionalProperties: false,
+      properties: {
+        count: {
+          type: 'object',
+          title: 'Count settings',
+          properties: { limit: { type: 'integer', title: 'Nested limit', minimum: 1 } },
+        },
+        count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    },
+  };
+  telemetry = await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 9 }, bothIntSchema);
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const countRow3 = page.locator('[data-catalog-param="count"]');
+  const flatRow3 = page.locator('[data-catalog-param="count_limit"]');
+  const nestedInput3 = countRow3.locator('input');
+  const flatInput3 = flatRow3.locator('input');
+  await flatInput3.click();
+  await flatInput3.press('ControlOrMeta+a');
+  await page.keyboard.type('2.5');
+  await flatInput3.press('Tab');
+  await expect(flatRow3).toContainText('Invalid input');
+  await expect(countRow3).not.toContainText('Invalid input');
+  await expect(nestedInput3).toHaveValue('7');
+
+  await page.getByRole('button', { name: 'Clear count', exact: true }).click();
+  await expect(flatInput3).toHaveValue('2.5');
+  await expect(flatRow3).toContainText('Invalid input');
+  await expect(flatRow3.getByRole('alert')).toContainText('whole number');
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+  const copy3 = await exportLocalCopy();
+  expect(copy3.workbench.config).toEqual({ count_limit: 9 });
+  expect(copy3.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+  await flatInput3.click();
+  await flatInput3.press('ControlOrMeta+a');
+  await page.keyboard.type('12');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(telemetry.putConfigs.at(-1)).toEqual({ count_limit: 12 });
+});

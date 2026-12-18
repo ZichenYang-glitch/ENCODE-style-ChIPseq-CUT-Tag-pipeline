@@ -12,6 +12,7 @@ import { isJsonObject, isPlainObject } from '../../../contracts/jsonSafety';
 import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
+import type { InvalidInput } from '../../../contracts/draft';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
 import {
   deepEquals, enumOptionsIsSelected, getChangedFields, mergeDefaultsWithFormData, retrieveSchema,
@@ -223,6 +224,30 @@ function sectionAt(config: JsonObject, path: string[]) {
   return section;
 }
 
+function findCatalogControl(container: HTMLElement, name: string): HTMLElement | null {
+  const row = Array.from(container.querySelectorAll<HTMLElement>('[data-catalog-param]'))
+    .find(node => node.dataset.catalogParam === name);
+  const id = `root_${name}`;
+  const scope = row ?? container;
+  return Array.from(scope.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id) ?? null;
+}
+
+function focusCatalogElement(container: HTMLElement, element: HTMLElement) {
+  for (let parent = element.parentElement; parent && parent !== container; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  const target = element.tagName === 'FIELDSET'
+    ? element.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')
+      ?? element.querySelector<HTMLElement>(':scope > legend')
+      ?? element
+    : element;
+  if (!target.matches('input, select, textarea, button, a[href], [contenteditable="true"]')) {
+    target.tabIndex = -1;
+  }
+  target.focus();
+  target.scrollIntoView?.({ block: 'center' });
+}
+
 export function ConfigEditor({ schema, value, defaultsError, onChange, focus, onFocusHandled, locked = false }: {
   schema: RJSFSchema;
   value: JsonObject;
@@ -237,6 +262,31 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const { invalidInputs, setInvalidInput } = useContext(DraftInputContext);
   const yamlError = invalidInputs.get('yaml');
   const invalidForm = [...invalidInputs.keys()].some((id) => id.startsWith('root_'));
+  const invalidInputOwners = useRef<Map<string, string>>(new Map());
+  const activeInvalidOwners = useMemo(() => {
+    const owners = new Map<string, string>();
+    for (const id of invalidInputs.keys()) {
+      const owner = invalidInputOwners.current.get(id);
+      if (owner) owners.set(id, owner);
+    }
+    return owners;
+  }, [invalidInputs]);
+  useEffect(() => {
+    for (const key of invalidInputOwners.current.keys()) {
+      if (!invalidInputs.has(key)) invalidInputOwners.current.delete(key);
+    }
+  }, [invalidInputs]);
+  const setRowInvalidInput = (ownerName: string, id: string, input?: InvalidInput) => {
+    if (input !== undefined) {
+      invalidInputOwners.current.set(id, ownerName);
+      setInvalidInput(id, input);
+      return;
+    }
+    const existingOwner = invalidInputOwners.current.get(id);
+    if (existingOwner && existingOwner !== ownerName) return;
+    invalidInputOwners.current.delete(id);
+    setInvalidInput(id);
+  };
   const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
   const [undo, setUndo] = useState<ClearedField[] | null>(null);
@@ -258,7 +308,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const hiddenCount = parameters?.filter(item =>
     item.hidden &&
     (showAll || item.status === 'editable') &&
-    !isCatalogParameterPriority(item, schema, value, invalidInputs),
+    !isCatalogParameterPriority(item, schema, value, invalidInputs, activeInvalidOwners),
   ).length ?? 0;
 
   const container = useRef<HTMLDivElement>(null);
@@ -281,7 +331,9 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     const targetParam = key ? parameters?.find(item => item.name === key) : undefined;
     const reveal = !includeHidden && Boolean(targetParam?.hidden);
     const revealUpstream = !includeReadOnly && Boolean(targetParam && targetParam.status !== 'editable');
-    const clearFocusFilter = focusOnly && Boolean(targetParam && !isCatalogParameterPriority(targetParam, schema, value, invalidInputs));
+    const clearFocusFilter = focusOnly && Boolean(
+      targetParam && !isCatalogParameterPriority(targetParam, schema, value, invalidInputs, activeInvalidOwners),
+    );
     if (search || coreOnly || clearFocusFilter || mode === 'yaml' || reveal || revealUpstream) {
       setSearch('');
       setCoreOnly(false);
@@ -300,16 +352,16 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     if (!name || !container.current) return;
     pendingCatalogFocus.current = null;
     const targetParam = parameters?.find(item => item.name === name);
-    const priority = targetParam ? isCatalogParameterPriority(targetParam, schema, value, invalidInputs) : false;
+    const priority = targetParam ? isCatalogParameterPriority(targetParam, schema, value, invalidInputs, activeInvalidOwners) : false;
     const controlVisible = Boolean(
       targetParam &&
       targetParam.status === 'editable' &&
       (query || !targetParam.hidden || showHidden || priority) &&
       (!focusOnly || priority),
     );
-    const control = controlVisible ? document.getElementById(`root_${name}`) : null;
+    const control = controlVisible ? findCatalogControl(container.current, name) : null;
     if (control && !control.matches(':disabled')) {
-      focusConfigIssue(container.current, schema, `config.${name}`);
+      focusCatalogElement(container.current, control);
       return;
     }
     const fallback = container.current.querySelector<HTMLElement>('[data-catalog-summary]')
@@ -407,7 +459,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     const isEditableCatalogField = (!parameters || parameters.some(item => item.name === name && item.status === 'editable')) &&
       Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name);
     const field = isEditableCatalogField ? schema.properties?.[name] : undefined;
-    for (const key of fieldInvalidInputIds(schema, field, name, value[name], invalidInputs)) {
+    for (const key of fieldInvalidInputIds(schema, field, name, value[name], invalidInputs, invalidInputOwners.current)) {
+      invalidInputOwners.current.delete(key);
       setInvalidInput(key);
     }
     if (resetControl) {
@@ -421,9 +474,9 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
 
   const jumpToCatalogField = (name: string) => {
     if (!container.current) return;
-    const control = document.getElementById(`root_${name}`);
-    if (control) {
-      focusConfigIssue(container.current, schema, `config.${name}`);
+    const control = findCatalogControl(container.current, name);
+    if (control && !control.matches(':disabled')) {
+      focusCatalogElement(container.current, control);
       return;
     }
     const row = Array.from(container.current.querySelectorAll<HTMLElement>('[data-catalog-param]'))
@@ -485,6 +538,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
             focusOnly,
             disabled: formDisabled,
             resetCounts,
+            invalidInputOwners: activeInvalidOwners,
+            onSetInvalidInput: setRowInvalidInput,
             onUpdateField: updateCatalogField,
             onJumpToField: jumpToCatalogField,
             onShowAllEditable: () => setFocusOnly(false),

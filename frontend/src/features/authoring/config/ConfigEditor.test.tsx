@@ -583,37 +583,156 @@ describe('upstream parameter catalog', () => {
     }
   });
 
+  it('isolates bidirectional collisions between nested parameter paths and concatenated top-level keys', async () => {
+    const user = userEvent.setup();
+    const setInvalidSpy = vi.fn();
+
+    function renderScenario(
+      caseSchema: RJSFSchema,
+      initialValue: JsonObject,
+    ) {
+      function Draft() {
+        const [value, setValue] = useState<JsonObject>(initialValue);
+        const invalidRef = useRef<ReadonlyMap<string, InvalidInput>>(new Map());
+        const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
+        const setInvalidInput = (id: string, input?: InvalidInput) => {
+          setInvalidSpy(id, input);
+          if (!input && !invalidRef.current.has(id)) return;
+          const next = new Map(invalidRef.current);
+          if (input) next.set(id, input);
+          else next.delete(id);
+          invalidRef.current = next;
+          setInvalidMap(next);
+        };
+        return (
+          <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+            <ConfigEditor schema={caseSchema} value={value} onChange={setValue} />
+          </DraftInputContext.Provider>
+        );
+      }
+      return render(<Draft />);
+    }
+
+    // 1. Nested enum count.limit + top-level integer count_limit -> Clear count keeps count_limit error.
+    const nestedEnumSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'object', properties: { limit: { type: 'string', enum: ['red', 'blue'] } } },
+        count_limit: { type: 'integer' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    let view = renderScenario(nestedEnumSchema, { count: { limit: 'blue' }, count_limit: 7 });
+    const countRow1 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow1 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(flatRow1).getByRole('spinbutton'), { target: { value: '1.5' } });
+    expect(flatRow1).toHaveTextContent('Invalid input');
+    expect(countRow1).not.toHaveTextContent('Invalid input');
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Clear count' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(flatRow1).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    view.unmount();
+
+    // 2. Nested integer count.limit + top-level enum count_limit -> Reset count_limit keeps count error.
+    const nestedIntSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'object', properties: { limit: { type: 'integer' } } },
+        count_limit: { type: 'string', enum: ['red', 'blue'], default: 'red' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    view = renderScenario(nestedIntSchema, { count: { limit: 7 }, count_limit: 'blue' });
+    const countRow2 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow2 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(countRow2).getByRole('spinbutton'), { target: { value: '1.5' } });
+    expect(countRow2).toHaveTextContent('Invalid input');
+    expect(flatRow2).not.toHaveTextContent('Invalid input');
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Reset count_limit to default' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(countRow2).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    view.unmount();
+
+    // 3. Both count.limit and count_limit integers -> row scope keeps error and clear isolated.
+    const bothIntSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'object', properties: { limit: { type: 'integer' } } },
+        count_limit: { type: 'integer' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    view = renderScenario(bothIntSchema, { count: { limit: 7 }, count_limit: 9 });
+    const countRow3 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow3 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(flatRow3).getByRole('spinbutton'), { target: { value: '1.5' } });
+    expect(flatRow3).toHaveTextContent('Invalid input');
+    expect(countRow3).not.toHaveTextContent('Invalid input');
+    expect(within(countRow3).getByRole('spinbutton')).toHaveValue(7);
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Clear count' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(flatRow3).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    view.unmount();
+  });
+
   it('resolves invalid input IDs by schema structure instead of underscore prefixes', () => {
     const nestedSchema: RJSFSchema = {
       type: 'object',
       properties: {
         count: { type: 'object', properties: { min: { type: 'integer' } } },
+        count_nested_enum: { type: 'object', properties: { limit: { type: 'string', enum: ['red', 'blue'] } } },
+        count_nested_enum_limit: { type: 'integer' },
         count_scalar: { type: 'integer' },
         count_enum: { type: 'string', enum: ['auto', 'fast'] },
         count_dynamic: { type: 'object', additionalProperties: { type: 'integer' } },
         count_limit: { type: 'integer' },
         tiers: { type: 'array', items: { type: 'integer' } },
-        tiers_note: { type: 'string' },
+        tiers_note: { type: 'integer' },
       },
     };
     const invalid = new Map<string, InvalidInput>([
       ['root_count_min', { text: '1e', message: 'Incomplete' }],
+      ['root_count_nested_enum_limit', { text: '2.5', message: 'Whole number' }],
       ['root_count_scalar_0', { text: '9.5', message: 'Whole number' }],
       ['root_count_enum_limit', { text: '2.5', message: 'Whole number' }],
       ['root_count_dynamic_custom', { text: '4.5', message: 'Whole number' }],
       ['root_count_limit', { text: '2.5', message: 'Whole number' }],
       ['root_tiers_0', { text: '3.5', message: 'Whole number' }],
-      ['root_tiers_note', { text: 'bad', message: 'Invalid' }],
+      ['root_tiers_note', { text: '5.5', message: 'Whole number' }],
     ]);
 
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count, 'count', { min: 1 }, invalid)).toEqual(['root_count_min']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_nested_enum, 'count_nested_enum', { limit: 'blue' }, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_nested_enum_limit, 'count_nested_enum_limit', 7, invalid)).toEqual(['root_count_nested_enum_limit']);
     expect(fieldInvalidInputIds(nestedSchema, undefined, 'count', { limit: 11 } as unknown as JsonObject, invalid)).toEqual([]);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_scalar, 'count_scalar', [11] as unknown as JsonObject, invalid)).toEqual([]);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_enum, 'count_enum', { limit: 11 } as unknown as JsonObject, invalid)).toEqual([]);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_dynamic, 'count_dynamic', { custom: 1, count_limit: 7 } as unknown as JsonObject, invalid)).toEqual(['root_count_dynamic_custom']);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_limit, 'count_limit', 7, invalid)).toEqual(['root_count_limit']);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers, 'tiers', [2], invalid)).toEqual(['root_tiers_0']);
-    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers_note, 'tiers_note', 'ok', invalid)).toEqual(['root_tiers_note']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers_note, 'tiers_note', 1, invalid)).toEqual(['root_tiers_note']);
+
+    const owners = new Map<string, string>([['root_count_limit', 'count_limit']]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count, 'count', { limit: 1 }, invalid, owners)).toEqual(['root_count_min']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_limit, 'count_limit', 7, invalid, owners)).toEqual(['root_count_limit']);
   });
 });
 
