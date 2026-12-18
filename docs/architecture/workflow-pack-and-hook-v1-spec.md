@@ -121,6 +121,8 @@ hooks: {}
 
 `file-path`、`directory-path`、`path` 和 `exists` 只可用于受控位置。参考的 `text/plain` 检测前 512 字节的 MIME（gzip 先解压取样），平台的 `text/csv` 要求实际生成并验证 CSV。原生 `input` 的 `schema` 指声明绑定的本地样本契约，禁止外部读取。站点提供引擎参数时，确认、重放和 conformance 按同一组获准值核对原生 schema，受控快照的确认摘要绑定这组值。未提供引擎参数时，输入校验可用平台相对路径预览必填 `input`、`outdir`。占位值不能填入执行计划。绑定参考槽的计划必须通过站点批准的参数文件交付全部参考参数。计划成员遵循执行器的单段文件名规则，不得覆盖 `envelope` 或 `nextflow.config`。有参考槽、站点引擎参数或生效的可配置参数（含默认值）时，若只有样本表通道，完整 conformance 拒绝，预检返回 409，计划文件和 Attempt 均不创建。仅使用 Pack 锁定常量的旧入口可以只交样本表。预约前再次检查布局和参数文件。不能表示的多参考计划也在预检拒绝。
 
+**Nextflow 启动目录（IRENE-495，设计已定，待实现）。** 驱动在每次启动和恢复前准备好受控的启动目录。Nextflow Pack 可在 `schema.locked_params` 中用字面量 `"."` 指向该目录，仅适用于原生格式为 `directory-path` 的参数。编译时按原值匹配，保留原生校验和参数所有权规则。不得将 `"./"`、其他相对路径、绝对路径或 URL 作为目录常量。该规则不适用于 `file-path`、`path`、表单默认值或 `EngineParams`，不扩展参考槽、挂载或运行时参数接口。
+
 部署用单个 `Reference` 或逐行选择的 `References` 数组，二者互斥。版本 ID 在登记集合内唯一。复合登记增加 `slots` 对象，以槽名为键，值为 `{kind,relative_path}`。成员按槽名和相对路径升序排列，目录精确覆盖所有普通文件，前缀取同一前缀下 1–4、rev.1–2 六件同族 bt2 或 bt2l。旧登记无 `slots` 时每槽只允许一个文件。快照按样本首次使用顺序收录所选版本和完整成员，行内 ID 仍保留。实验和对照不得错绑参考。
 
 **文件槽的附属成员（S2h）。** 显式声明 `slots` 时，每个 `file` 槽须有且仅有一个与槽路径相同的主文件。管理员可在有序的 `members` 中为同槽逐件登记 `companion: true` 的普通文件。只有主文件提供原生参数路径、接受槽的格式检查并可携带 `metadata`。附属文件同样核对路径、大小、SHA-256 和文件身份，随所选修订进入参考闭包和确认快照。驱动建立只读启动视图时将其作为选中输入交付。缺少主文件、出现多个主文件或附属文件带有元数据时拒绝登记。无 `slots` 的旧登记、目录槽和前缀槽不接受附属文件。省略该标记时原有成员的编码和摘要不变。
@@ -660,6 +662,10 @@ IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `-
 | 默认 `prepare-pack` | `.execution.2.images.1` | 普通 Bulk，按 S2i 声明交付和内部镜像，复用 `rnaseq-reference-v1`；结果词典 `.execution.2` |
 | `prepare-pack --production-review` | `.production.3` | 历史生产核对稿，保留 `review_only: true` 和原 56 项 `processes` |
 | `prepare-pack --test-execution` | `.test.1.execution.2.images.1` | 官方 test，按 S2i 声明交付和内部镜像，按 Standard 首装授权 |
+
+**普通 Bulk 离线启动（IRENE-495，待实现）。** 下一版默认 `prepare-pack` 仅在普通执行声明中锁定 `pipelines_testdata_base_path: "."`。这样 nf-schema 校验未使用的测试目录时只需访问本地启动目录。用新版本和新锁制备，保留原有双槽参考、结果词典和镜像映射。旧 `.execution.2` 与 `.execution.2.images.1` 仍按原声明、原锁核对和恢复。随包基础示例、生产核对稿和官方 test 均保持原样。
+
+验收时用同一组合成输入比较新旧执行包。新包的 `plan/params.json` 只增加上述一项，样本表和驱动配置字节一致，上游参数校验保持开启。重新编译应得到同一新锁。替换目录值后重放须拒绝。
 
 **IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（`bulk-rnaseq 1.0.0-alpha.4.execution.2.images.1`，结果词典 `1.0.0-alpha.4.execution.2`）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
 
