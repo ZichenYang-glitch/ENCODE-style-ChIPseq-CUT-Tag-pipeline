@@ -87,7 +87,7 @@ func (a *AST) compileFiles(f fields, sheetID string) error {
 			a.formats[bound[k]] = file
 		// A Nextflow locked directory-path may name only the prepared launch directory.
 		case spelling(k) == "bowtie2index" || file.kind != "" &&
-			!(a.Driver() == "nextflow" && file.kind == "directory-path" && a.decl.Schema.Locked[k] == "."):
+			(a.Driver() != "nextflow" || file.kind != "directory-path" || a.decl.Schema.Locked[k] != "."):
 			return fmt.Errorf("UPSTREAM_PARAMETER_CONFLICT: %s requires a bound slot", k)
 		}
 	}

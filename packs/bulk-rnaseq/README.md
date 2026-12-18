@@ -92,7 +92,7 @@
   --check-images ../my-site/bulk-nextflow.json ../my-site/coordinates-34.json
 ```
 
-原 `.production.3`、`.production.2`、`.production.1`、`.site.1` 和随包合成演示锁均保留原用途，不能与 `.execution.3.images.1` 混用。保留已制备的普通 `.execution.1`、`.execution.2`、`.execution.2.images.1` 和原锁，旧版 TIN 仍只交付字节。新包保持结果词典 `.execution.2`，以 `.images.1` 后缀使用独立版本与锁，须另行制备和确认。
+原 `.production.3`、`.production.2`、`.production.1`、`.site.1` 和随包合成演示锁均保留原用途，不能与 `.execution.3.images.1` 混用。保留已制备的普通 `.execution.1`、`.execution.2`、`.execution.2.images.1` 和原锁；`.execution.1` 的 TIN 仍只交付字节。新包保持结果词典 `.execution.2`，以 `.images.1` 后缀使用独立版本与锁，须另行制备和确认。
 
 在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验普通 Bulk 执行版与历史 `--production-review` 核对稿。源码树内可追加 `--runner` 核对同版审计、S2i 归属回放、TIN 交付与离线验读、矩阵反例和双后端检查。只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
 

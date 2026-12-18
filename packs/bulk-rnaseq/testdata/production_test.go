@@ -252,6 +252,9 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	if params["pipelines_testdata_base_path"] != "." || len(params) != 25 || params["validate_params"] != nil {
 		t.Fatalf("ordinary Bulk params must add only the local testdata base: %+v", params)
 	}
+	if err := a.CheckPlanFiles(layout, admitted.Inputs, admitted.Slots, engine, rendered); err != nil {
+		t.Fatalf("unchanged plan failed replay: %v", err)
+	}
 	extraEngine := maps.Clone(engine)
 	extraEngine["pipelines_testdata_base_path"] = "plan"
 	if _, _, err := a.RenderPlan(layout, admitted.Inputs, admitted.Slots, extraEngine); err == nil || !strings.Contains(err.Error(), "unexpected engine key") {
@@ -309,11 +312,24 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 
 	rawProfile, err := os.ReadFile(os.Getenv("BULK_EXECUTION_PROFILE"))
 	traceOK(t, err)
+	src, err := filepath.Abs("../../packs/bulk-rnaseq")
+	traceOK(t, err)
+	rawTemplate, err := os.ReadFile(filepath.Join(src, "site/nextflow.json"))
+	traceOK(t, err)
 	var site Site
+	traceOK(t, json.Unmarshal(rawTemplate, &site))
 	traceOK(t, json.Unmarshal(rawProfile, &site))
+	site.Runtime = "docker"
+	if site.Engine != "nextflow" || site.Version != "25.10.2" || !site.IncludeNextflowConfig || site.NextflowProfile != "" {
+		t.Fatalf("unexpected ordinary Bulk site profile: %+v", site)
+	}
 	driverConfig := site.nextflowConfig(a.OutputProcesses())
-	if bytes.Contains(driverConfig, []byte("validate_params")) {
-		t.Fatal("driver config disabled parameter validation")
+	if !bytes.HasPrefix(driverConfig, []byte("includeConfig \"${projectDir}/nextflow.config\"\n")) ||
+		!bytes.Contains(driverConfig, []byte("docker.enabled=true\n")) ||
+		bytes.Contains(driverConfig, []byte("apptainer.enabled=true")) ||
+		bytes.Contains(driverConfig, []byte("pipelines_testdata_base_path")) ||
+		bytes.Contains(driverConfig, []byte("validate_params")) {
+		t.Fatalf("unexpected ordinary Docker driver config: %s", driverConfig)
 	}
 	if legacyOutputs != nil && !bytes.Equal(driverConfig, site.nextflowConfig(legacyOutputs)) {
 		t.Fatal("driver config changed between legacy and new execution packs")
