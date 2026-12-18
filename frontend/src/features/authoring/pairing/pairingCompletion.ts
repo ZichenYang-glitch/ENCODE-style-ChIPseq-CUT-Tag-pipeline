@@ -210,7 +210,7 @@ export function needsReferenceResolution(
     return false;
   }
   const refColumn = sampleColumns.find((col) => col.key === 'reference_id' && !col.readOnly);
-  if (!refColumn || refColumn.defaultValue !== '') return false;
+  if (!refColumn) return false;
   const existingRow = entry.operation === 'replace' && entry.row_id
     ? existingRows.find((row) => row.row_id === entry.row_id)
     : undefined;
@@ -265,55 +265,8 @@ export function buildPairingCompletionPlan({
 
     const label = column.label !== column.key ? `${column.label} (${column.key})` : column.key;
 
-    if (column.defaultValue !== '' && validateCompletionCell(column, sampleSchema, column.defaultValue, maxCellLength).ok) {
-      fields.push({
-        key: column.key,
-        label,
-        column,
-        kind: 'declared_default',
-        badge: 'Declared default',
-        suggestedValue: column.defaultValue,
-        inputMode: column.enumValues ? 'select' : 'text',
-        options: column.enumValues ?? undefined,
-        hint: 'Uses the default option declared by this workflow. You can change or skip it.',
-        required: column.required,
-      });
-      continue;
-    }
-
-    if (column.key === 'strandedness') {
-      if (column.enumValues?.includes('auto') && validateCompletionCell(column, sampleSchema, 'auto', maxCellLength).ok) {
-        fields.push({
-          key: column.key,
-          label,
-          column,
-          kind: 'auto_detect',
-          badge: 'Auto-detect (auto)',
-          suggestedValue: 'auto',
-          inputMode: 'select',
-          options: column.enumValues,
-          hint: 'Supported auto-detection option; actual strand direction (forward/reverse/unstranded) is not guessed.',
-          required: column.required,
-        });
-      } else if (column.required || column.enumValues?.length) {
-        fields.push({
-          key: column.key,
-          label,
-          column,
-          kind: 'needs_choice',
-          badge: 'Needs choice',
-          suggestedValue: null,
-          inputMode: column.enumValues ? 'select' : 'text',
-          options: column.enumValues ?? undefined,
-          hint: column.enumValues
-            ? 'No default or auto option is declared. Choose a strand direction or fill it later in the sample table.'
-            : 'No default option is declared. Enter strandedness or fill it later in the sample table.',
-          required: column.required,
-        });
-      }
-      continue;
-    }
-
+    // Reference revisions must always be grounded in the site's compatible ready list,
+    // never suggested directly from schema defaults.
     if (column.key === 'reference_id') {
       if (referenceState.status === 'loading' || referenceState.status === 'idle') {
         fields.push({
@@ -398,6 +351,55 @@ export function buildPairingCompletionPlan({
           suggestedValue: null,
           inputMode: 'readonly_note',
           hint: 'Could not check site references right now. Apply pairs now and select reference_id later in the sample table.',
+          required: column.required,
+        });
+      }
+      continue;
+    }
+
+    if (column.defaultValue !== '' && validateCompletionCell(column, sampleSchema, column.defaultValue, maxCellLength).ok) {
+      fields.push({
+        key: column.key,
+        label,
+        column,
+        kind: 'declared_default',
+        badge: 'Declared default',
+        suggestedValue: column.defaultValue,
+        inputMode: column.enumValues ? 'select' : 'text',
+        options: column.enumValues ?? undefined,
+        hint: 'Uses the default option declared by this workflow. You can change or skip it.',
+        required: column.required,
+      });
+      continue;
+    }
+
+    if (column.key === 'strandedness') {
+      if (column.enumValues?.includes('auto') && validateCompletionCell(column, sampleSchema, 'auto', maxCellLength).ok) {
+        fields.push({
+          key: column.key,
+          label,
+          column,
+          kind: 'auto_detect',
+          badge: 'Auto-detect (auto)',
+          suggestedValue: 'auto',
+          inputMode: 'select',
+          options: column.enumValues,
+          hint: 'Supported auto-detection option; actual strand direction (forward/reverse/unstranded) is not guessed.',
+          required: column.required,
+        });
+      } else if (column.required || column.enumValues?.length) {
+        fields.push({
+          key: column.key,
+          label,
+          column,
+          kind: 'needs_choice',
+          badge: 'Needs choice',
+          suggestedValue: null,
+          inputMode: column.enumValues ? 'select' : 'text',
+          options: column.enumValues ?? undefined,
+          hint: column.enumValues
+            ? 'No default or auto option is declared. Choose a strand direction or fill it later in the sample table.'
+            : 'No default option is declared. Enter strandedness or fill it later in the sample table.',
           required: column.required,
         });
       }

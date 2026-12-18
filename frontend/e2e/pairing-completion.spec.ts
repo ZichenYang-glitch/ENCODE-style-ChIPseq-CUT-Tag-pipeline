@@ -31,7 +31,7 @@ const workflow = {
   readiness_reasons: [],
 };
 
-function makeBulkLikeSchema(strandednessEnum: string[]) {
+function makeBulkLikeSchema(strandednessEnum: string[], referenceDefault?: string) {
   return {
     schema_version: '1.0.0',
     schema_dialect: 'https://json-schema.org/draft/2020-12/schema',
@@ -82,7 +82,11 @@ function makeBulkLikeSchema(strandednessEnum: string[]) {
           library_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
           lane_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
           layout: { type: 'string', enum: ['SE', 'PE'] },
-          reference_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' },
+          reference_id: {
+            type: 'string',
+            pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$',
+            ...(referenceDefault ? { default: referenceDefault } : {}),
+          },
         },
       },
     },
@@ -92,6 +96,8 @@ function makeBulkLikeSchema(strandednessEnum: string[]) {
 async function setupBulkMock(page: Page, options: {
   strandednessEnum: string[];
   profiles: Array<{ reference_profile_revision_id: string; name: string; ready: boolean }>;
+  referenceDefault?: string;
+  referenceGate?: Promise<void>;
 }) {
   let draft = {
     schema_version: 'intake-draft-workbench-v1',
@@ -110,8 +116,8 @@ async function setupBulkMock(page: Page, options: {
     pairing_confirmation: null as Record<string, unknown> | null,
   };
 
-  const telemetry = { putCount: 0, createCount: 0, scanCount: 0, putBodies: [] as unknown[] };
-  const schema = makeBulkLikeSchema(options.strandednessEnum);
+  const telemetry = { putCount: 0, createCount: 0, scanCount: 0, refCount: 0, putBodies: [] as unknown[] };
+  const schema = makeBulkLikeSchema(options.strandednessEnum, options.referenceDefault);
   const confirmation = {
     scan_id: 'scan-synth-1',
     pairing_proposal_id: 'prop-synth-1',
@@ -138,6 +144,8 @@ async function setupBulkMock(page: Page, options: {
     if (path === `/api/v1/workflows/${workflow.workflow_id}`) return json({ workflow, environment });
     if (path === `/api/v1/workflows/${workflow.workflow_id}/schema`) return json(schema);
     if (path === `/api/v1/workflows/${workflow.workflow_id}/reference-profiles`) {
+      telemetry.refCount += 1;
+      if (options.referenceGate) await options.referenceGate;
       return json({ profiles: options.profiles, next_cursor: null, complete: true });
     }
     if (path === `/api/v1/workflows/${workflow.workflow_id}/intake-draft` && method === 'GET') {
@@ -348,5 +356,70 @@ test('control path leaves ambiguous reference and non-auto strandedness explicit
   await expect(page.getByLabel('Sample SYNTH1 strandedness')).toBeFocused();
   await page.getByRole('region', { name: 'Active cell guidance' }).getByRole('button', { name: 'reverse' }).click();
   await expect(page.getByLabel('Sample SYNTH1 strandedness')).toHaveValue('reverse');
+  expect(telemetry.createCount).toBe(0);
+});
+
+test('skip-all preserves skipped reference even when compatible reference arrives late', async ({ page }) => {
+  let releaseRefs!: () => void;
+  const referenceGate = new Promise<void>((resolve) => { releaseRefs = resolve; });
+  const { telemetry, readDraft } = await setupBulkMock(page, {
+    strandednessEnum: ['forward', 'reverse', 'unstranded', 'auto'],
+    profiles: [{ reference_profile_revision_id: 'ref2', name: 'Synthetic Ref2', ready: true }],
+    referenceGate,
+  });
+
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Scan files & confirm pairs' }).click();
+  await page.getByLabel('Controlled intake root').selectOption('intake');
+  await page.getByRole('button', { name: 'Scan & Propose Pairs' }).click();
+
+  const suggestions = page.getByRole('region', { name: 'Suggested draft completions' });
+  await expect(suggestions.getByText('Checking…')).toBeVisible();
+  await page.getByRole('button', { name: 'Skip all suggestions' }).click();
+
+  releaseRefs();
+  await expect(suggestions.getByText(/Only compatible ready reference on this site: Synthetic Ref2/)).toBeVisible();
+  await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('');
+  await expect(suggestions.getByLabel(/^reference_id/)).toBeDisabled();
+  await expect(suggestions.getByLabel('Include reference_id')).not.toBeChecked();
+
+  await page.getByRole('button', { name: 'Apply Confirmed Pairs' }).click();
+  await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+  expect(telemetry.putCount).toBe(1);
+  expect(readDraft().sample_rows[0]?.cells.reference_id ?? '').toBe('');
+
+  await page.reload();
+  await expect(page.getByText('Draft saved · revision 1')).toBeVisible();
+  await expect(page.getByLabel('Sample SYNTH1 library_id')).toHaveValue('');
+  await expect(page.getByLabel('Sample SYNTH1 lane_id')).toHaveValue('');
+  await expect(page.getByLabel('Sample SYNTH1 strandedness')).toHaveValue('');
+  expect(readDraft().sample_rows[0]?.cells.reference_id ?? '').toBe('');
+  expect(telemetry.createCount).toBe(0);
+});
+
+test('reference_id schema default never bypasses site compatible reference verification', async ({ page }) => {
+  const { telemetry, readDraft } = await setupBulkMock(page, {
+    strandednessEnum: ['forward', 'reverse', 'unstranded', 'auto'],
+    profiles: [{ reference_profile_revision_id: 'ref2', name: 'Synthetic Ref2', ready: true }],
+    referenceDefault: 'unlisted-v7',
+  });
+
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Scan files & confirm pairs' }).click();
+  await page.getByLabel('Controlled intake root').selectOption('intake');
+  await page.getByRole('button', { name: 'Scan & Propose Pairs' }).click();
+
+  const suggestions = page.getByRole('region', { name: 'Suggested draft completions' });
+  await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('ref2');
+  expect(telemetry.refCount).toBe(1);
+
+  await page.getByRole('button', { name: 'Apply Confirmed Pairs' }).click();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  await expect(page.getByLabel('Sample SYNTH1 reference_id')).toHaveValue('ref2');
+
+  await page.reload();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  await expect(page.getByLabel('Sample SYNTH1 reference_id')).toHaveValue('ref2');
+  expect(readDraft().sample_rows[0]?.cells.reference_id).toBe('ref2');
   expect(telemetry.createCount).toBe(0);
 });

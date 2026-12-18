@@ -62,6 +62,7 @@ export function PairingReconciliation({
   const [applyError, setApplyError] = useState(false);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [skipped, setSkipped] = useState<Record<string, boolean>>({});
+  const [skipAll, setSkipAll] = useState(false);
   const root = roots.data?.roots.find((item) => item.root_id === rootId);
   const invalidPrefix = prefix !== '' && (!prefix.trim() || prefix.includes('\\') ||
     prefix.split('/').some((part) => !part || part === '.' || part === '..'));
@@ -86,6 +87,7 @@ export function PairingReconciliation({
     setApplyError(false);
     setEdits({});
     setSkipped({});
+    setSkipAll(false);
   };
   const result = scan.data;
   const proposal = result?.pairing_proposal;
@@ -123,8 +125,10 @@ export function PairingReconciliation({
     [proposal, sampleColumns, sampleSchema, existingRows, referenceState, maxCellLength],
   );
 
+  const isFieldSkipped = (key: string) => (skipAll ? skipped[key] !== false : Boolean(skipped[key]));
+
   const fieldValue = (field: CompletionField) => {
-    if (skipped[field.key]) return '';
+    if (isFieldSkipped(field.key)) return '';
     if (Object.prototype.hasOwnProperty.call(edits, field.key)) return edits[field.key];
     return field.suggestedValue ?? '';
   };
@@ -134,7 +138,8 @@ export function PairingReconciliation({
     const accepted: Record<string, string> = {};
     for (const field of completionPlan.fields) {
       if (field.inputMode === 'readonly_note') continue;
-      const value = skipped[field.key]
+      const isSkipped = skipAll ? skipped[field.key] !== false : Boolean(skipped[field.key]);
+      const value = isSkipped
         ? ''
         : Object.prototype.hasOwnProperty.call(edits, field.key)
           ? edits[field.key]
@@ -148,13 +153,15 @@ export function PairingReconciliation({
       }
     }
     return { errors, accepted };
-  }, [completionPlan.fields, edits, skipped, sampleSchema, maxCellLength]);
+  }, [completionPlan.fields, edits, skipped, skipAll, sampleSchema, maxCellLength]);
 
   const suggestedFields = completionPlan.fields.filter((field) => field.suggestedValue !== null);
   const anySuggestedActive = suggestedFields.some((field) => fieldValue(field) !== '');
-  const anySuggestedModifiedOrSkipped = suggestedFields.some(
-    (field) => Boolean(skipped[field.key]) || Object.prototype.hasOwnProperty.call(edits, field.key),
-  );
+  const anySuggestedModifiedOrSkipped =
+    skipAll ||
+    completionPlan.fields.some(
+      (field) => isFieldSkipped(field.key) || Object.prototype.hasOwnProperty.call(edits, field.key),
+    );
   const hasCompletionErrors = completionValidation.errors.size > 0;
 
   return (
@@ -277,7 +284,7 @@ export function PairingReconciliation({
                           Fills empty fields on this new paired record after confirming pairs. Existing records and confirmed files stay unchanged.
                         </p>
                       </div>
-                      {suggestedFields.length > 0 && (
+                      {(suggestedFields.length > 0 || anySuggestedModifiedOrSkipped) && (
                         <div className="flex flex-wrap gap-1.5">
                           {anySuggestedActive && (
                             <Button
@@ -286,9 +293,8 @@ export function PairingReconciliation({
                               variant="ghost"
                               disabled={frozen}
                               onClick={() => {
-                                const nextSkipped: Record<string, boolean> = { ...skipped };
-                                for (const field of suggestedFields) nextSkipped[field.key] = true;
-                                setSkipped(nextSkipped);
+                                setSkipAll(true);
+                                setSkipped({});
                               }}
                             >
                               Skip all suggestions
@@ -301,9 +307,10 @@ export function PairingReconciliation({
                               variant="ghost"
                               disabled={frozen}
                               onClick={() => {
+                                setSkipAll(false);
                                 const nextEdits = { ...edits };
                                 const nextSkipped = { ...skipped };
-                                for (const field of suggestedFields) {
+                                for (const field of completionPlan.fields) {
                                   delete nextEdits[field.key];
                                   delete nextSkipped[field.key];
                                 }
@@ -320,7 +327,7 @@ export function PairingReconciliation({
                     <ul className="m-0 mt-2.5 list-none space-y-2 p-0">
                       {completionPlan.fields.map((field) => {
                         const value = fieldValue(field);
-                        const isSkipped = Boolean(skipped[field.key]);
+                        const isSkipped = isFieldSkipped(field.key);
                         const issue = completionValidation.errors.get(field.key);
                         const inputId = `pairing-completion-${field.key}`;
                         const hintId = `pairing-completion-hint-${field.key}`;

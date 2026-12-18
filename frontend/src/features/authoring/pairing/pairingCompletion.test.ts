@@ -324,4 +324,50 @@ describe('buildPairingCompletionPlan', () => {
       details: 'Pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$',
     });
   });
+
+  it('always grounds reference_id in compatible ready site profiles even when schema declares a default', () => {
+    const defaultedColumns = bulkColumns.map((col) =>
+      col.key === 'reference_id' ? { ...col, defaultValue: 'unlisted-v7' } : col,
+    );
+    const defaultedSchema: RJSFSchema = {
+      ...bulkSampleSchema,
+      items: {
+        ...(bulkSampleSchema.items as Record<string, unknown>),
+        properties: {
+          ...((bulkSampleSchema.items as { properties: Record<string, unknown> }).properties),
+          reference_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$', default: 'unlisted-v7' },
+        },
+      },
+    };
+    const proposal = makeProposal();
+    expect(needsReferenceResolution(proposal, defaultedColumns, [])).toBe(true);
+
+    const nonePlan = buildPairingCompletionPlan({
+      proposal,
+      sampleColumns: defaultedColumns,
+      sampleSchema: defaultedSchema,
+      existingRows: [],
+      referenceState: { status: 'none_available', unavailableCount: 0 },
+    });
+    expect(nonePlan.fields.find((f) => f.key === 'reference_id')).toMatchObject({
+      kind: 'none_available',
+      suggestedValue: null,
+    });
+
+    const singlePlan = buildPairingCompletionPlan({
+      proposal,
+      sampleColumns: defaultedColumns,
+      sampleSchema: defaultedSchema,
+      existingRows: [],
+      referenceState: {
+        status: 'ready_single',
+        profile: { reference_profile_revision_id: 'ref2', name: 'Synthetic Ref2', ready: true },
+        unavailableCount: 0,
+      },
+    });
+    expect(singlePlan.fields.find((f) => f.key === 'reference_id')).toMatchObject({
+      kind: 'single_reference',
+      suggestedValue: 'ref2',
+    });
+  });
 });

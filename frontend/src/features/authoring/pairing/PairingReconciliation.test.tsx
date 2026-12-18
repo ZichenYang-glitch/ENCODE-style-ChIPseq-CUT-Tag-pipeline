@@ -273,3 +273,101 @@ it('can skip all and restore suggestions, and stays neutral when references are 
   expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ proposal_id: 'bulk-2' }));
   expect(onApply.mock.calls[0]).toHaveLength(1);
 });
+
+it('keeps Skip all suggestions active when the compatible reference reply arrives later, unless restored', async () => {
+  const user = userEvent.setup();
+  const onApply = vi.fn().mockResolvedValue(undefined);
+  scan.mockResolvedValueOnce(bulkScanResponse('bulk-late-ref'));
+  let resolveRefs!: (value: {
+    profiles: Array<{ reference_profile_revision_id: string; name: string; ready: boolean }>;
+    next_cursor: string | null;
+    complete: boolean;
+  }) => void;
+  listRefs.mockImplementationOnce(() => new Promise((resolve) => { resolveRefs = resolve; }));
+
+  renderWithProviders(
+    <PairingReconciliation
+      workflowId="bulk"
+      draftId={draft.draft_id}
+      revision={draft.base_revision}
+      contractSha256={draft.contract_sha256}
+      sampleColumns={bulkCols}
+      sampleSchema={bulkSchema}
+      existingRows={[]}
+      onProposal={vi.fn()}
+      onApply={onApply}
+    />,
+  );
+  await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }));
+  await user.click(screen.getByRole('button', { name: 'Scan & Propose Pairs' }));
+  await screen.findByText('Checking…');
+
+  await user.click(screen.getByRole('button', { name: 'Skip all suggestions' }));
+
+  await act(async () => {
+    resolveRefs({
+      profiles: [{ reference_profile_revision_id: 'ref2', name: 'Synthetic Ref2', ready: true }],
+      next_cursor: null,
+      complete: true,
+    });
+  });
+
+  await screen.findByText(/Only compatible ready reference on this site: Synthetic Ref2/);
+  const refInput = screen.getByLabelText(/^reference_id/);
+  expect(refInput).toHaveValue('');
+  expect(refInput).toBeDisabled();
+  expect(screen.getByLabelText('Include reference_id')).not.toBeChecked();
+
+  await user.click(screen.getByRole('button', { name: apply }));
+  expect(onApply).toHaveBeenCalledTimes(1);
+  expect(onApply.mock.calls[0]).toHaveLength(1);
+
+  await user.click(screen.getByRole('button', { name: 'Restore suggestions' }));
+  expect(refInput).toBeEnabled();
+  expect(refInput).toHaveValue('ref2');
+});
+
+it('queries site references even when schema defines reference_id.default and never uses an unlisted default', async () => {
+  const user = userEvent.setup();
+  const onApply = vi.fn().mockResolvedValue(undefined);
+  scan.mockResolvedValueOnce(bulkScanResponse('bulk-default-ref'));
+  listRefs.mockResolvedValueOnce({
+    profiles: [{ reference_profile_revision_id: 'ref2', name: 'Synthetic Ref2', ready: true }],
+    next_cursor: null,
+    complete: true,
+  });
+
+  const defaultedCols = bulkCols.map((col) =>
+    col.key === 'reference_id' ? { ...col, defaultValue: 'unlisted-v7' } : col,
+  );
+  const defaultedSchema: RJSFSchema = {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        ...(bulkSchema.items as { properties: Record<string, unknown> }).properties,
+        reference_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$', default: 'unlisted-v7' },
+      },
+    },
+  };
+
+  renderWithProviders(
+    <PairingReconciliation
+      workflowId="bulk"
+      draftId={draft.draft_id}
+      revision={draft.base_revision}
+      contractSha256={draft.contract_sha256}
+      sampleColumns={defaultedCols}
+      sampleSchema={defaultedSchema}
+      existingRows={[]}
+      onProposal={vi.fn()}
+      onApply={onApply}
+    />,
+  );
+  await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }));
+  await user.click(screen.getByRole('button', { name: 'Scan & Propose Pairs' }));
+  const refInput = await screen.findByLabelText(/^reference_id/);
+  await waitFor(() => expect(refInput).toHaveValue('ref2'));
+  expect(listRefs).toHaveBeenCalledTimes(1);
+  expect(screen.queryByDisplayValue('unlisted-v7')).toBeNull();
+});
