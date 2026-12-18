@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -18,6 +19,8 @@ import (
 type installSession struct {
 	docker          runner.DockerImages
 	admin           func() bool
+	terminal        io.ReadWriter
+	confirmInstall  func(string) bool
 	decide          func(string, string) string
 	offline, online bool
 	processes       map[string]bool
@@ -29,11 +32,20 @@ var errRecheck = errors.New("recheck installation after terminal confirmation")
 
 func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	session := installSession{admin: localAdmin, decide: localDecision}
+	if install && !machine {
+		if tty := adminTerminal(); tty != nil {
+			defer func() { _ = tty.Close() }()
+			session.terminal = tty
+		}
+	}
 	return session.run(args, machine, install)
 }
 
 func (s installSession) run(args []string, machine, install bool) (siteDraft, error) {
 	r, err := s.prepare(args, machine, install)
+	if err == nil && install && !machine && s.terminal != nil && !r.Written {
+		return s.offerInstall(args, r)
+	}
 	if err == errRecheck {
 		return s.prepare(args, machine, install)
 	}
@@ -258,7 +270,13 @@ func (r *siteDraft) applyImages(s *installSession, local bool, preview string) e
 		if len(s.resolved) > 0 {
 			fmt.Fprintf(&detail, "含本次解析结果的确认摘要 %s\n", final)
 		}
-		if s.decide(preview, detail.String()) != "approve "+r.ID+"@"+r.Version {
+		var confirmed bool
+		if s.confirmInstall != nil {
+			confirmed = s.confirmInstall(detail.String())
+		} else {
+			confirmed = s.decide(preview, detail.String()) == "approve "+r.ID+"@"+r.Version
+		}
+		if !confirmed {
 			r.Next = "请在交互终端核对可信发布记录、版本和本次配置后重试。"
 			return r.fail("NOT_CONFIRMED", "未确认本次版本，未下载或写入。")
 		}

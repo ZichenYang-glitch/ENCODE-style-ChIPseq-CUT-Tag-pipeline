@@ -316,6 +316,10 @@ func TestPackInstallIncludeNextflowConfig(t *testing.T) {
 	if swOff.Filled.IncludeNextflowConfig || !strings.Contains(swOff.Hint, "IncludeNextflowConfig true → false") {
 		t.Fatalf("did not reset or report IncludeNextflowConfig change: %+v", swOff)
 	}
+	_, prompt := newDockerFixture(t).interact(func() bool { return true }, "\n", false, false, dir2, "--config", nextSite, "--reference", "v2")
+	if !strings.Contains(prompt, "IncludeNextflowConfig true → false") || !strings.Contains(prompt, "原登记") || strings.Contains(prompt, "approve") {
+		t.Fatalf("interactive switch lost the preview: %s", prompt)
+	}
 	swOn := packInstall(t, true, dir2, "--config", nextSite, "--approval", filepath.Join(filepath.Dir(cfg), "bulk-git-v2.lock"), "--reference", "v2", "--include-nextflow-config")
 	if !swOn.Filled.IncludeNextflowConfig || strings.Contains(swOn.Hint, "换版设置变更") {
 		t.Fatalf("did not retain IncludeNextflowConfig when explicitly enabled: %+v", swOn)
