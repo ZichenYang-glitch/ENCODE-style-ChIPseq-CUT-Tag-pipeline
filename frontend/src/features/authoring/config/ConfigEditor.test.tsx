@@ -8,6 +8,17 @@ import type { JsonObject } from '../../../contracts/types';
 import { parseConfigYaml } from '../../../contracts/yamlDraft';
 import { ConfigEditor } from './ConfigEditor';
 
+vi.mock('./ConfigYamlEditor', () => ({
+  default: ({ value, readOnly, onChange }: { value: string; readOnly: boolean; onChange: (text: string) => void }) => (
+    <textarea
+      aria-label="Config YAML editor"
+      value={value}
+      readOnly={readOnly}
+      onChange={event => onChange(event.target.value)}
+    />
+  ),
+}));
+
 const schema: RJSFSchema = {
   type: 'object', additionalProperties: false,
   properties: {
@@ -105,7 +116,11 @@ describe('upstream parameter catalog', () => {
     const change = vi.fn();
     render(<ConfigEditor schema={schema} value={{ mode: 'one', count: 0, advanced: true }} onChange={change} />);
     expect(screen.getByRole('spinbutton', { name: 'count' })).toHaveValue(0);
-    expect(screen.queryByLabelText('advanced')).toBeNull();
+    expect(screen.getByLabelText('advanced')).toHaveValue('true');
+    expect(screen.getByLabelText('advanced').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('other').closest('li')).toHaveTextContent('Not set');
     expect(screen.getByLabelText('other')).toBeVisible();
     expect(screen.queryByText('--locked')).toBeNull();
     expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Default "one"');
@@ -118,7 +133,7 @@ describe('upstream parameter catalog', () => {
     expect(screen.getByText('--input').closest('li')).toHaveTextContent('Managed by the site');
     expect(screen.getByText('--index').closest('li')).toHaveTextContent('Supplied by the reference profile');
     expect(screen.getByText('--metadata_only').closest('li')).toHaveTextContent('Not exposed by this Pack');
-    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getAllByRole('combobox')).toHaveLength(2);
     expect(screen.queryByText('--future')).toBeNull();
     await user.click(screen.getByLabelText(/Show hidden/));
     expect(screen.getByLabelText('advanced')).toHaveValue('true');
@@ -159,7 +174,7 @@ describe('upstream parameter catalog', () => {
 
   it('reveals a hidden issue through search and a collapsed group', async () => {
     const user = userEvent.setup();
-    const props = { schema, value: { count: 5, advanced: false }, onChange: vi.fn() };
+    const props = { schema, value: { advanced: false }, onChange: vi.fn() };
     const { rerender } = render(<ConfigEditor {...props} />);
     expect(screen.getByLabelText('advanced')).toHaveValue('false');
     expect(screen.queryByRole('spinbutton')).toBeNull();
@@ -197,6 +212,253 @@ describe('upstream parameter catalog', () => {
     await user.click(screen.getByRole('button', { name: 'Undo conditional clear' }));
     expect(change).toHaveBeenLastCalledWith({ ...initial, mode: 'two' });
     expect(change).toHaveBeenCalledTimes(3);
+  });
+
+  it('surfaces required, attention and set parameters first without hiding explicit defaults or writing on view toggles', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const focusedSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['req_param', 'req_hidden'],
+      properties: {
+        req_param: { type: 'string', title: 'Required name' },
+        req_hidden: { type: 'integer', default: 10 },
+        mode: { allOf: [{ type: 'string', title: 'Method', enum: ['one', 'two', 'three'], default: 'one' }, { enum: ['one', 'two'] }] },
+        count: { type: 'integer', minimum: 0, default: 0 },
+        advanced: { type: 'boolean', default: true },
+        optional_untouched: { type: 'string', default: 'keep' },
+        hidden_untouched: { type: 'integer', default: 9 },
+      },
+      'x-helixweave-parameters': [
+        { name: 'req_param', group: 'Core', status: 'editable' },
+        { name: 'req_hidden', group: 'Tuning', status: 'editable', hidden: true },
+        { name: 'mode', group: 'Processing', status: 'editable', choices: ['one', 'two', 'three'] },
+        { name: 'count', group: 'Processing', status: 'editable' },
+        { name: 'advanced', group: 'Tuning', status: 'editable', hidden: true },
+        { name: 'optional_untouched', group: 'Optional', status: 'editable' },
+        { name: 'hidden_untouched', group: 'Tuning', status: 'editable', hidden: true },
+      ],
+    };
+
+    render(<ConfigEditor schema={focusedSchema} value={{ mode: 'three', count: 0, advanced: true }} onChange={change} />);
+    const summary = screen.getByRole('region', { name: 'Parameter summary' });
+    expect(summary).toHaveTextContent('3 need attention');
+    expect(summary).toHaveTextContent('2 required');
+    expect(summary).toHaveTextContent('3 set by you');
+    expect(summary).toHaveTextContent('2 explicit default');
+    expect(screen.getByLabelText(/^req_hidden/)).toBeVisible();
+    expect(screen.getByLabelText('advanced')).toHaveValue('true');
+    expect(screen.queryByLabelText('hidden_untouched')).toBeNull();
+    expect(screen.getByLabelText('optional_untouched')).toBeVisible();
+    expect(screen.getByLabelText('optional_untouched').closest('li')).toHaveTextContent('Using default');
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Invalid value');
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Saved value "three"');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByLabelText('advanced').closest('li')).toHaveTextContent('Explicit default');
+
+    await user.click(screen.getByLabelText('Required & set only'));
+    expect(screen.queryByLabelText('optional_untouched')).toBeNull();
+    expect(screen.getByLabelText(/^Required name/)).toBeVisible();
+    expect(screen.getByLabelText('advanced')).toBeVisible();
+
+    await user.click(screen.getByLabelText(/Show hidden/));
+    expect(screen.queryByLabelText('hidden_untouched')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show all editable' }));
+    expect(screen.getByLabelText('optional_untouched')).toBeVisible();
+    expect(screen.getByLabelText('hidden_untouched')).toBeVisible();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('supports single-item reset, clear, use-default and controlled override removal while preserving unrelated values', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const resetSchema: RJSFSchema = {
+      ...schema,
+      required: ['req_with_default'],
+      properties: {
+        ...schema.properties,
+        req_with_default: { type: 'integer', default: 4 },
+      },
+      'x-helixweave-parameters': [
+        ...(schema['x-helixweave-parameters'] as Record<string, unknown>[]),
+        { name: 'req_with_default', group: 'Processing', status: 'editable' },
+      ],
+    };
+
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({
+        mode: 'two',
+        count: 0,
+        advanced: true,
+        other: 'keep',
+        locked: 'left',
+        stale_extra: 42,
+      });
+      return <ConfigEditor schema={resetSchema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+
+    render(<Draft />);
+    const summary = screen.getByRole('region', { name: 'Parameter summary' });
+    expect(summary).toHaveTextContent('3 need attention');
+    expect(screen.getByText('--locked').closest('li')).toHaveTextContent('Read-only override');
+    expect(summary).toHaveTextContent('Undeclared key stale_extra = 42');
+
+    await user.click(screen.getByRole('button', { name: 'Remove stale_extra' }));
+    expect(change).toHaveBeenLastCalledWith({
+      mode: 'two', count: 0, advanced: true, other: 'keep', locked: 'left',
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Remove locked override' }));
+    expect(change).toHaveBeenLastCalledWith({
+      mode: 'two', count: 0, advanced: true, other: 'keep',
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Use default for req_with_default' }));
+    expect(change).toHaveBeenLastCalledWith({
+      mode: 'two', count: 0, advanced: true, other: 'keep', req_with_default: 4,
+    });
+    expect(screen.getByLabelText(/^req_with_default/)).toHaveValue(4);
+
+    await user.click(screen.getByRole('button', { name: 'Reset mode to default' }));
+    expect(change).toHaveBeenLastCalledWith({
+      count: 0, advanced: true, other: 'keep', req_with_default: 4,
+    });
+    expect(screen.getByLabelText('Method')).toHaveFocus();
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Using default');
+
+    await user.click(screen.getByRole('button', { name: 'Clear other' }));
+    expect(change).toHaveBeenLastCalledWith({
+      count: 0, advanced: true, req_with_default: 4,
+    });
+    expect(screen.getByLabelText('other')).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Reset advanced to default' }));
+    expect(change).toHaveBeenLastCalledWith({ count: 0, req_with_default: 4 });
+    expect(screen.queryByLabelText('advanced')).toBeNull();
+    expect(summary).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Reset count to default' }));
+    expect(change).toHaveBeenLastCalledWith({ req_with_default: 4 });
+
+    fireEvent.input(screen.getByLabelText(/^req_with_default/), { target: { value: '9' } });
+    expect(change).toHaveBeenLastCalledWith({ req_with_default: 9 });
+    await user.click(screen.getByRole('button', { name: 'Reset req_with_default to default' }));
+    expect(change).toHaveBeenLastCalledWith({ req_with_default: 4 });
+    expect(screen.getByLabelText(/^req_with_default/)).toHaveValue(4);
+  });
+
+  it('clears an invalid draft input via single-item reset and supports valid example chips and keyboard jump', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const exampleSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        threads: { type: 'integer', minimum: 1, default: 8, examples: [4, 0, 16] },
+        aligner: { type: 'string', examples: ['star', 'hisat2'] },
+      },
+      'x-helixweave-parameters': [
+        { name: 'threads', group: 'Execution', status: 'editable' },
+        { name: 'aligner', group: 'Alignment', status: 'editable' },
+      ],
+    };
+
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ aligner: 'star' });
+      const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, { text: string; message: string }>>(new Map());
+      const setInvalidInput = (id: string, input?: { text: string; message: string }) => {
+        setInvalidMap(previous => {
+          const next = new Map(previous);
+          if (input) next.set(id, input);
+          else next.delete(id);
+          return next;
+        });
+      };
+      return (
+        <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+          <ConfigEditor schema={exampleSchema} value={value} onChange={next => { setValue(next); change(next); }} />
+        </DraftInputContext.Provider>
+      );
+    }
+
+    render(<Draft />);
+    expect(screen.getByRole('button', { name: '4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '16' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '0' })).toBeNull();
+
+    await user.click(screen.getByText('Alignment'));
+    expect(screen.getByLabelText('aligner')).not.toBeVisible();
+    const jumpAligner = screen.getByRole('group', { name: 'Jump to priority parameters' })
+      .querySelector('button');
+    expect(jumpAligner).not.toBeNull();
+    await user.click(jumpAligner!);
+    expect(screen.getByLabelText('aligner')).toBeVisible();
+    expect(screen.getByLabelText('aligner')).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: '16' }));
+    expect(change).toHaveBeenLastCalledWith({ aligner: 'star', threads: 16 });
+    fireEvent.input(screen.getByLabelText('threads'), { target: { value: '9007199254740993' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('safe integer');
+    expect(screen.getByLabelText('threads').closest('li')).toHaveTextContent('Invalid input');
+    await user.click(screen.getByRole('button', { name: 'Reset threads to default' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText('threads')).toHaveValue(null);
+    expect(change).toHaveBeenLastCalledWith({ aligner: 'star' });
+  });
+
+  it('disables single-item reset and example buttons when locked and clears focus filter on external focus request', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const exampleSchema: RJSFSchema = {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        other: { type: 'string', examples: ['fast'] },
+      },
+    };
+    const { rerender } = render(
+      <ConfigEditor schema={exampleSchema} value={{ mode: 'two' }} onChange={change} locked />,
+    );
+    expect(screen.getByRole('button', { name: 'Reset mode to default' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'fast' })).toBeDisabled();
+
+    rerender(<ConfigEditor schema={exampleSchema} value={{ mode: 'two' }} onChange={change} />);
+    await user.click(screen.getByLabelText('Required & set only'));
+    expect(screen.queryByLabelText('other')).toBeNull();
+    rerender(
+      <ConfigEditor
+        schema={exampleSchema}
+        value={{ mode: 'two' }}
+        onChange={change}
+        focus={{ path: 'config.other', sequence: 1 }}
+      />,
+    );
+    expect(screen.getByLabelText('other')).toBeVisible();
+    expect(screen.getByLabelText('other')).toHaveFocus();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('shares explicit defaults, zero and false across Form, YAML and Split without dropping unrelated selections', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ mode: 'one', count: 0, advanced: false });
+      return <ConfigEditor schema={schema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+    render(<Draft />);
+    await user.click(screen.getByRole('button', { name: 'Split' }));
+    const editor = await screen.findByLabelText('Config YAML editor');
+    expect(editor).toHaveValue('advanced: false\ncount: 0\nmode: one\n');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset count to default' }));
+    expect(change).toHaveBeenLastCalledWith({ mode: 'one', advanced: false });
+    expect(editor).toHaveValue('advanced: false\nmode: one\n');
+    fireEvent.change(editor, { target: { value: 'mode: two\ncount: 5\nadvanced: false\n' } });
+    expect(change).toHaveBeenLastCalledWith({ mode: 'two', count: 5, advanced: false });
+    await user.click(screen.getByRole('button', { name: 'Form' }));
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByLabelText('advanced').closest('li')).toHaveTextContent('Modified');
   });
 });
 

@@ -1,0 +1,331 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const environment = {
+  container_ready: 1,
+  container_total: 1,
+  isolation_level: 'cgroup_v2',
+  cleanup_scope: 'local_controller',
+  reference_ready: true,
+  intake_root_count: 1,
+  issues: [],
+};
+
+const workflow = {
+  workflow_id: 'pack-catalog',
+  name: 'Catalog Parameter Pack',
+  version: '1.0.0',
+  upstream: 'Synthetic Upstream 1.0',
+  engine: 'local',
+  tier: 1,
+  ready: true,
+  offline_ready: true,
+  reference_ready: true,
+  hooks: ['validate'],
+  draft: { sample_count: 1, updated_at: '2026-12-18T00:00:00Z' },
+  readiness_reasons: [],
+};
+
+const contractSha = 'a'.repeat(64);
+
+const schema = {
+  schema_version: '1.1.0',
+  schema_dialect: 'https://json-schema.org/draft/2020-12/schema',
+  contract_sha256: contractSha,
+  coverage: { config: 'partial', samples: 'complete', options: 'complete' },
+  authoring_modes: { config: ['schema_form', 'yaml'], samples: ['tsv_upload', 'inline_table'], options: ['schema_form'] },
+  input_modes: { config: ['object'], samples: ['inline_rows'], options: ['object'] },
+  limits: {
+    max_request_bytes: 2_097_152,
+    max_sample_rows: 2_000,
+    max_sample_columns: 64,
+    max_sample_column_name_length: 128,
+    max_sample_cell_length: 4_096,
+  },
+  config_schema: {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object',
+    title: 'Pipeline parameters',
+    required: ['strandedness'],
+    additionalProperties: false,
+    properties: {
+      strandedness: {
+        type: 'string',
+        title: 'Library strandedness',
+        enum: ['auto', 'forward', 'reverse'],
+      },
+      aligner: {
+        allOf: [
+          { type: 'string', title: 'Alignment engine', enum: ['star_salmon', 'hisat2', 'legacy_rsem'], default: 'star_salmon' },
+          { enum: ['star_salmon', 'hisat2'] },
+        ],
+      },
+      min_trimmed_reads: {
+        type: 'integer',
+        title: 'Minimum trimmed reads',
+        minimum: 0,
+        default: 10000,
+        examples: [0, 1000, 10000],
+      },
+      skip_trimming: {
+        type: 'boolean',
+        title: 'Skip adapter trimming',
+        default: false,
+      },
+      extra_threads: {
+        type: 'integer',
+        title: 'Extra worker threads',
+        minimum: 1,
+        maximum: 64,
+        default: 4,
+        examples: [2, 8],
+      },
+      save_reference: {
+        type: 'boolean',
+        title: 'Save intermediate reference',
+        default: true,
+      },
+      unconfigured_hidden: {
+        type: 'string',
+        title: 'Hidden debug tag',
+        default: 'omit',
+      },
+    },
+    'x-helixweave-parameters': [
+      { name: 'strandedness', group: 'Core options', status: 'editable' },
+      { name: 'aligner', group: 'Core options', status: 'editable', choices: ['star_salmon', 'hisat2', 'legacy_rsem'] },
+      { name: 'min_trimmed_reads', group: 'Read trimming', status: 'editable' },
+      { name: 'skip_trimming', group: 'Read trimming', status: 'editable' },
+      { name: 'extra_threads', group: 'Tuning', status: 'editable', hidden: true },
+      { name: 'save_reference', group: 'Tuning', status: 'editable', hidden: true },
+      { name: 'unconfigured_hidden', group: 'Tuning', status: 'editable', hidden: true },
+      { name: 'locked_mode', group: 'Site & controlled', status: 'fixed', choices: ['standard', 'strict'] },
+      { name: 'input', group: 'Site & controlled', status: 'managed' },
+      { name: 'genome_index', group: 'Site & controlled', status: 'reference' },
+      { name: 'unmapped_flag', group: 'Site & controlled', status: 'unmapped', hidden: true },
+    ],
+  },
+  option_schema: {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object',
+    properties: {},
+    additionalProperties: false,
+  },
+  sample_schema: {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'array',
+    minItems: 1,
+    maxItems: 2_000,
+    items: {
+      type: 'object',
+      required: ['sample'],
+      additionalProperties: false,
+      properties: { sample: { type: 'string', minLength: 1 } },
+    },
+  },
+};
+
+async function setupCatalogDraft(page: Page, initialConfig: Record<string, unknown>) {
+  let draft = {
+    schema_version: 'intake-draft-workbench-v1',
+    draft_id: 'draft-catalog-1',
+    workflow_id: workflow.workflow_id,
+    pack_id: workflow.workflow_id,
+    revision: 1,
+    contract_sha256: contractSha,
+    updated_at: '2026-12-18T00:00:00Z',
+    config: initialConfig,
+    options: {},
+    yaml_text: '',
+    reference_profile_revision_id: null,
+    sample_rows: [{ row_id: 'row-1', cells: { sample: 'SYN-01' } }],
+    intake: {},
+    pairing_confirmation: null,
+  };
+  const telemetry = { putCount: 0, putConfigs: [] as Record<string, unknown>[], createCount: 0 };
+
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const method = request.method();
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+    if (path === '/api/v1/auth/session') {
+      return json({
+        ok: true,
+        setup_required: false,
+        authenticated: true,
+        principal: { user_id: 'user-1', username: 'researcher', role: 'member' },
+      });
+    }
+    if (path === '/api/v1/viewer-config') return json({ viewer_url: '/viewer.html', agent_slots: [] });
+    if (path === `/api/v1/workflows/${workflow.workflow_id}`) return json({ workflow, environment });
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/schema`) return json(schema);
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/intake-draft` && method === 'GET') return json(draft);
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/intake-draft` && method === 'PUT') {
+      telemetry.putCount += 1;
+      const body = request.postDataJSON();
+      if (body.schema_version === 'intake-patch-v1') {
+        const nextConfig = { ...draft.config };
+        for (const command of body.commands) {
+          if (command.type === 'set_config' && Array.isArray(command.path) && command.path.length === 1) {
+            nextConfig[command.path[0]] = command.value;
+          }
+        }
+        draft = { ...draft, config: nextConfig, revision: draft.revision + 1 };
+      } else {
+        draft = { ...draft, config: body.config, yaml_text: body.yaml_text ?? draft.yaml_text, revision: draft.revision + 1 };
+      }
+      telemetry.putConfigs.push(draft.config);
+      return json(draft);
+    }
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/runs` && method === 'POST') {
+      telemetry.createCount += 1;
+      return json({ ok: false }, 500);
+    }
+    return json({ ok: false, issues: [] }, 404);
+  });
+
+  return telemetry;
+}
+
+test('highlights required and set parameters, resets single items, and syncs Form, Split YAML and Agent proposal without stray writes', async ({ page }, testInfo) => {
+  const telemetry = await setupCatalogDraft(page, {
+    aligner: 'star_salmon',
+    min_trimmed_reads: 0,
+    skip_trimming: false,
+    save_reference: true,
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const summary = page.getByRole('region', { name: 'Parameter summary' });
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText('1 needs attention');
+  await expect(summary).toContainText('1 required');
+  await expect(summary).toContainText('4 set by you');
+  await expect(summary).toContainText('1 modified, 3 explicit default');
+  await expect(page.locator('#root_save_reference')).toHaveValue('true');
+  await expect(page.locator('#root_unconfigured_hidden')).toHaveCount(0);
+
+  // Toggling view filters, searching, and expanding controls must not write to the draft.
+  await page.getByLabel('Required & set only').check();
+  await expect(page.locator('#root_extra_threads')).toHaveCount(0);
+  await page.getByLabel('Required & set only').uncheck();
+  await page.getByLabel('All upstream').check();
+  await expect(page.getByText('--locked_mode')).toBeVisible();
+  await expect(page.getByText('Fixed by this Pack')).toBeVisible();
+  await page.getByLabel(/Show hidden/).check();
+  await expect(page.locator('#root_unconfigured_hidden')).toBeVisible();
+  await expect(page.getByText('--unmapped_flag')).toBeVisible();
+  await page.getByLabel(/Show hidden/).uncheck();
+  await page.getByLabel('All upstream').uncheck();
+  await page.getByLabel('Parameter search').fill('--locked_mode');
+  await expect(page.getByText('Fixed by this Pack')).toBeVisible();
+  await page.getByLabel('Parameter search').clear();
+  expect(telemetry.putCount).toBe(0);
+
+  await page.screenshot({ path: testInfo.outputPath('catalog-desktop-lab-day.png'), fullPage: false });
+
+  // Direct selection for required field without typing, then single-item reset of aligner.
+  await page.locator('#root_strandedness').selectOption('auto');
+  await page.getByRole('button', { name: 'Reset aligner to default' }).click();
+  await expect(page.getByText('--aligner').locator('..').locator('..')).toContainText('Using default');
+  await expect(page.locator('#root_min_trimmed_reads')).toHaveValue('0');
+  await expect(page.locator('#root_skip_trimming')).toHaveValue('false');
+  await expect(page.locator('#root_save_reference')).toHaveValue('true');
+
+  // Split mode shares state with real CodeMirror YAML and supports single-item reset of hidden explicit default.
+  await page.getByRole('button', { name: 'Split', exact: true }).click();
+  const yaml = page.locator('.hw-yaml-editor .cm-content');
+  await expect(yaml).toContainText('min_trimmed_reads: 0');
+  await expect(yaml).toContainText('skip_trimming: false');
+  await expect(yaml).toContainText('save_reference: true');
+  await page.getByRole('button', { name: 'Reset save_reference to default' }).click();
+  await expect(yaml).not.toContainText('save_reference');
+  await expect(yaml).toContainText('min_trimmed_reads: 0');
+  await expect(yaml).toContainText('skip_trimming: false');
+  await expect(page.getByText(/Draft saved · revision [1-9]/)).toBeVisible();
+
+  // Switch back to Form and import a synthetic Agent proposal for an advanced parameter without dropping 0/false.
+  await page.getByRole('button', { name: 'Form', exact: true }).click();
+  const revisionText = await page.getByText(/Draft saved · revision \d+/).textContent();
+  const currentRevision = Number(revisionText?.match(/revision (\d+)/)?.[1] ?? 1);
+  await page.getByRole('button', { name: 'Import proposal' }).click();
+  await page.getByLabel('Proposal JSON').fill(JSON.stringify({
+    schema_version: 'intake-patch-v1',
+    proposal_id: 'prop-1',
+    agent_id: 'synthetic-agent',
+    draft_id: 'draft-catalog-1',
+    base_revision: currentRevision,
+    contract_sha256: contractSha,
+    commands: [{ type: 'set_config', path: ['extra_threads'], value: 8 }],
+  }));
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await page.getByRole('button', { name: 'Apply all to draft' }).click();
+  await expect(page.locator('#root_extra_threads')).toHaveValue('8');
+  await expect(page.locator('#root_min_trimmed_reads')).toHaveValue('0');
+  await expect(page.locator('#root_skip_trimming')).toHaveValue('false');
+  expect(telemetry.putConfigs.at(-1)).toEqual({
+    strandedness: 'auto',
+    min_trimmed_reads: 0,
+    skip_trimming: false,
+    extra_threads: 8,
+  });
+  expect(telemetry.createCount).toBe(0);
+});
+
+test('exposes invalid and controlled overrides, supports keyboard jump and reset, and fits narrow 390px and Dark Room', async ({ page }, testInfo) => {
+  const telemetry = await setupCatalogDraft(page, {
+    strandedness: 'forward',
+    aligner: 'legacy_rsem',
+    locked_mode: 'standard',
+    stale_unknown: 99,
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const summary = page.getByRole('region', { name: 'Parameter summary' });
+  await expect(summary).toContainText('3 need attention');
+  await expect(summary).toContainText('Undeclared key stale_unknown = 99');
+  await expect(page.getByText('Saved value "legacy_rsem"')).toBeVisible();
+  await expect(page.locator('[data-catalog-param="locked_mode"]').getByText('Read-only override', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.locator('[data-catalog-param="aligner"]').evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: testInfo.outputPath('catalog-narrow-390-lab-day.png'), fullPage: false });
+
+  // Collapse Core options with keyboard, then jump from summary chip and reset aligner via keyboard.
+  const coreSummary = page.locator('summary').filter({ hasText: 'Core options' });
+  await coreSummary.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#root_aligner')).toBeHidden();
+
+  await summary.getByRole('button', { name: /Alignment engine/ }).click();
+  await expect(page.locator('#root_aligner')).toBeVisible();
+  await expect(page.locator('#root_aligner')).toBeFocused();
+
+  await page.getByRole('button', { name: 'Reset aligner to default' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#root_aligner')).toBeFocused();
+  await expect(page.getByText('Saved value "legacy_rsem"')).toHaveCount(0);
+
+  // Remove controlled and undeclared overrides cleanly.
+  await page.getByRole('button', { name: 'Remove locked_mode override' }).click();
+  await page.getByRole('button', { name: 'Remove stale_unknown' }).click();
+  await expect(page.getByText('Read-only override')).toHaveCount(0);
+  await expect(page.getByText('Undeclared key stale_unknown')).toHaveCount(0);
+  await expect(page.getByText(/Draft saved · revision [1-9]/)).toBeVisible();
+  expect(telemetry.putConfigs.at(-1)).toEqual({ strandedness: 'forward' });
+
+  // Verify Dark Room theme at desktop 1440px.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Switch to Dark Room' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark-room');
+  await expect(summary.locator('button').first()).toHaveCSS('background-color', 'rgb(30, 30, 31)');
+  await page.getByRole('heading', { name: 'Parameters', exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('catalog-desktop-dark-room.png'), fullPage: false, animations: 'disabled' });
+});

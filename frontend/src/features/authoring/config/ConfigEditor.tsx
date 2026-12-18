@@ -20,7 +20,7 @@ import {
 import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
-import { ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
+import { isCatalogParameterPriority, ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
 import { ParameterFileActions } from './ParameterFileActions';
 
 const ConfigYamlEditor = lazy(() => import('./ConfigYamlEditor'));
@@ -241,20 +241,28 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const [unstableEdit, setUnstableEdit] = useState(false);
   const clearDisabled = locked || invalidInputs.size > 0;
   const [coreOnly, setCoreOnly] = useState(false);
+  const [focusOnly, setFocusOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [includeReadOnly, setIncludeReadOnly] = useState(false);
   const [includeHidden, setIncludeHidden] = useState(false);
+  const [resetCounts, setResetCounts] = useState<Record<string, number>>({});
   const parameters = useMemo(() => parametersForView(schema), [schema]);
   const editable = Object.keys(schema.properties ?? {}).length;
+  const hasCatalogKeys = Boolean(parameters && Object.keys(value).length > 0);
   const readOnly = Boolean(parameters && !editable && !Object.keys(value).length);
   const query = parameterQuery(search);
   const showAll = includeReadOnly || !editable || Boolean(query);
   const showHidden = includeHidden || Boolean(query);
-  const hiddenCount = parameters?.filter(item => item.hidden && (showAll || item.status === 'editable')).length;
+  const hiddenCount = parameters?.filter(item =>
+    item.hidden &&
+    (showAll || item.status === 'editable') &&
+    !isCatalogParameterPriority(item, schema, value, invalidInputs),
+  ).length ?? 0;
 
   const container = useRef<HTMLDivElement>(null);
   const rowEdit = useRef<RowEdit>();
   const blurredField = useRef<string>();
+  const pendingCatalogFocus = useRef<string | null>(null);
   const clearBlur = () => { blurredField.current = undefined; };
   const committed = useRef(value);
   useEffect(() => {
@@ -268,17 +276,44 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   useEffect(() => {
     if (!focus || !container.current || yamlError) return;
     const key = configIssueLocation(schema, focus.path)?.segments[0];
-    const reveal = !includeHidden && parameters?.some(item => item.name === key && item.hidden);
-    if (search || coreOnly || mode === 'yaml' || reveal) {
+    const targetParam = key ? parameters?.find(item => item.name === key) : undefined;
+    const reveal = !includeHidden && Boolean(targetParam?.hidden);
+    const revealUpstream = !includeReadOnly && Boolean(targetParam && targetParam.status !== 'editable');
+    const clearFocusFilter = focusOnly && Boolean(targetParam && !isCatalogParameterPriority(targetParam, schema, value, invalidInputs));
+    if (search || coreOnly || clearFocusFilter || mode === 'yaml' || reveal || revealUpstream) {
       setSearch('');
       setCoreOnly(false);
+      if (clearFocusFilter) setFocusOnly(false);
       if (reveal) setIncludeHidden(true);
+      if (revealUpstream) setIncludeReadOnly(true);
       setMode('form');
       return;
     }
     focusConfigIssue(container.current, schema, focus.path);
     onFocusHandled?.();
-  }, [focus, onFocusHandled, schema, mode, search, coreOnly, yamlError, parameters, includeHidden]);
+  }, [focus, onFocusHandled, schema, mode, search, coreOnly, focusOnly, yamlError, parameters, includeHidden, includeReadOnly, value, invalidInputs]);
+
+  useEffect(() => {
+    const name = pendingCatalogFocus.current;
+    if (!name || !container.current) return;
+    pendingCatalogFocus.current = null;
+    const targetParam = parameters?.find(item => item.name === name);
+    const priority = targetParam ? isCatalogParameterPriority(targetParam, schema, value, invalidInputs) : false;
+    const controlVisible = Boolean(
+      targetParam &&
+      targetParam.status === 'editable' &&
+      (query || !targetParam.hidden || showHidden || priority) &&
+      (!focusOnly || priority),
+    );
+    const control = controlVisible ? document.getElementById(`root_${name}`) : null;
+    if (control && !control.matches(':disabled')) {
+      focusConfigIssue(container.current, schema, `config.${name}`);
+      return;
+    }
+    const fallback = container.current.querySelector<HTMLElement>('[data-catalog-summary]')
+      ?? container.current.querySelector<HTMLElement>('input[type="search"]');
+    fallback?.focus();
+  }, [value, resetCounts, invalidInputs, schema, parameters, query, showHidden, focusOnly]);
 
   // YAML, conditional clear and undo always read the original draft.
   const formData = useMemo(() => parameters ? value : withOpenDefaults(schema, value), [parameters, schema, value]);
@@ -362,6 +397,43 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     }
   };
 
+  const formDisabled = locked || Boolean(yamlError || pending);
+
+  const updateCatalogField = (name: string, nextFieldValue: JsonValue | undefined, resetControl = false, focusField = false) => {
+    if (formDisabled) return;
+    if (focusField) pendingCatalogFocus.current = name;
+    setInvalidInput(`root_${name}`);
+    for (const key of invalidInputs.keys()) {
+      if (key.startsWith(`root_${name}_`)) setInvalidInput(key);
+    }
+    if (resetControl) {
+      setResetCounts(previous => ({ ...previous, [name]: (previous[name] ?? 0) + 1 }));
+    }
+    const next = { ...value };
+    if (nextFieldValue === undefined) delete next[name];
+    else next[name] = structuredClone(nextFieldValue);
+    if (!deepEquals(next, value)) updateForm(next);
+  };
+
+  const jumpToCatalogField = (name: string) => {
+    if (!container.current) return;
+    const control = document.getElementById(`root_${name}`);
+    if (control) {
+      focusConfigIssue(container.current, schema, `config.${name}`);
+      return;
+    }
+    const row = Array.from(container.current.querySelectorAll<HTMLElement>('[data-catalog-param]'))
+      .find(node => node.dataset.catalogParam === name);
+    if (!row) return;
+    for (let parent = row.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    const target = row.querySelector<HTMLElement>('button:not(:disabled)') ?? row;
+    if (!target.matches('input, select, textarea, button, a[href], [contenteditable="true"]')) target.tabIndex = -1;
+    target.focus();
+    target.scrollIntoView?.({ block: 'center' });
+  };
+
   const form = (
     <div className="flex min-w-0 gap-3 pr-1">
       {outlineEntries.length >= 4 && mode !== 'yaml' && (
@@ -401,7 +473,18 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
             </p>
           </div>
         ) : (
-          <ParameterViewContext.Provider value={parameters ? { parameters, query, showAll, showHidden } : null}>
+          <ParameterViewContext.Provider value={parameters ? {
+            parameters,
+            query,
+            showAll,
+            showHidden,
+            focusOnly,
+            disabled: formDisabled,
+            resetCounts,
+            onUpdateField: updateCatalogField,
+            onJumpToField: jumpToCatalogField,
+            onShowAllEditable: () => setFocusOnly(false),
+          } : null}>
             <Form
               {...workbenchRjsf}
               className="rjsf"
@@ -412,7 +495,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               formContext={parameters ? undefined : { hidden, rowEdit }}
               experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' }}
               formData={formData}
-              disabled={locked || Boolean(yamlError || pending)}
+              disabled={formDisabled}
               validator={rjsfValidator}
               liveOmit={false}
               liveValidate="onBlur"
@@ -512,11 +595,18 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
         </p>
       </PanelHeader>
       <div className="flex flex-wrap items-end gap-2.5 border-b border-border-hairline bg-surface-inset/25 px-3.5 py-2.5">
-        <div className="min-w-52 flex-1" hidden={Boolean(parameters && mode === 'yaml')}>
+        <div className="min-w-44 flex-1" hidden={Boolean(parameters && mode === 'yaml')}>
           <ParameterSearch value={search} onChange={setSearch} catalog={!!parameters} />
         </div>
         {parameters ? mode !== 'yaml' && (
           <>
+            {(editable > 0 || hasCatalogKeys) && (
+              <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
+                <input type="checkbox" className="accent-accent" checked={focusOnly} disabled={!!query}
+                  onChange={event => setFocusOnly(event.target.checked)} />
+                Required &amp; set only
+              </label>
+            )}
             {editable > 0 && editable < parameters.length && (
               <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
                 <input type="checkbox" className="accent-accent" checked={showAll} disabled={!!query}
@@ -524,11 +614,11 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
                 All upstream
               </label>
             )}
-            {!!hiddenCount && (
+            {(showHidden || hiddenCount > 0) && (
               <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
                 <input type="checkbox" className="accent-accent" checked={showHidden} disabled={!!query}
                   onChange={event => setIncludeHidden(event.target.checked)} />
-                Show hidden ({hiddenCount})
+                {hiddenCount > 0 ? `Show hidden (${hiddenCount})` : 'Show hidden'}
               </label>
             )}
           </>
