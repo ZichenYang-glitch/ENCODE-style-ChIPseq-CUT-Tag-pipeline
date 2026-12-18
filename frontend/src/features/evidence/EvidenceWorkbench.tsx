@@ -48,7 +48,7 @@ function readRunPlanes(run: RunRecord) {
 
 function runActionError(error: unknown, fallback: string | null): string | null {
   if (!(error instanceof ApiError)) return fallback;
-  const detail = error.issues.find((issue) => issue.code === 'PACK_VERSION_UNAVAILABLE');
+  const detail = error.issues.find((issue) => issue.code === 'PACK_VERSION_UNAVAILABLE' || issue.code === 'REFERENCE_UNAVAILABLE');
   return `${error.status} ${detail?.code ?? error.code} · ${detail?.message ?? error.message}`;
 }
 

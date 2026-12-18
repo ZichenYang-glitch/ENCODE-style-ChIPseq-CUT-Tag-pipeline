@@ -315,10 +315,15 @@ lock require a sealed plan matching the snapshot digest. If an old version is
 unregistered, other workflows can still proceed.
 
 If preflight or start returns HTTP `409 SNAPSHOT_STALE`, check `issues[].code`
-for `PACK_VERSION_UNAVAILABLE`. The same diagnostic appears in the output of
-`run submit` (during preflight or start) and `run start`, including with
-`--json`. The CLI keeps `ok: false`, `error: "SNAPSHOT_STALE"` and exit code 4.
-If the diagnostic is absent, check the snapshot or sealed plan first.
+for `REFERENCE_UNAVAILABLE` or `PACK_VERSION_UNAVAILABLE`. The same diagnostic
+appears in the output of `run submit` (during preflight or start) and
+`run start`, including with `--json`. The CLI keeps `ok: false`,
+`error: "SNAPSHOT_STALE"` and exit code 4. If neither diagnostic is present,
+check the snapshot or sealed plan first.
+
+When `REFERENCE_UNAVAILABLE` is present, the workflow version is installed.
+Ask the site administrator to restore the Run's original reference binding
+in `ReferenceRevisions`, restart the service and retry the same Run.
 
 When `PACK_VERSION_UNAVAILABLE` is present, restore the original Pack, profile
 and settings under `ExecutionPacks` with `"RecoveryOnly": true`. Restart and

@@ -290,7 +290,7 @@ func (s Service) Reconcile(ctx context.Context, id string) error {
 		switch {
 		case err == nil:
 			s.Driver = x.Local
-		case errors.Is(err, ErrPackUnavailable):
+		case executorUnavailable(err):
 			offline = true
 		case errors.Is(err, ErrStale):
 			return nil

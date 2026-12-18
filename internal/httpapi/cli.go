@@ -215,8 +215,8 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 			raw, e = c.Call(ctx, op, params, body, 4<<20)
 		}
 		if e != nil {
-			if _, missing := e.(missingPackVersion); missing {
-				return object{"ok": false, "error": e.Error(), "issues": []object{packVersionIssue()}}, e
+			if missing, ok := e.(missingRunBinding); ok {
+				return object{"ok": false, "error": e.Error(), "issues": []object{missing.issue.public()}}, e
 			}
 			return nil, e
 		}

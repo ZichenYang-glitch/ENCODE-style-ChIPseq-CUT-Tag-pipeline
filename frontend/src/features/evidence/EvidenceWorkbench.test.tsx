@@ -1176,20 +1176,23 @@ describe('TaskEvidence two-click diagnosis', () => {
     ]);
   });
 
-  it('waits for a manual check on an existing run and retries only after the user resolves a missing version', async () => {
+  it.each([
+    ['PACK_VERSION_UNAVAILABLE', 'Restore the original workflow version.'],
+    ['REFERENCE_UNAVAILABLE', "Restore this run's original reference binding."],
+  ])('waits for a manual check and retry after %s', async (code, message) => {
     const created: RunRecord = { ...run, state: 'created', active_attempt_id: null, parent_attempt_id: null, resume_eligible: false };
     const planned = { ...created, state: 'planned', revision: 5 };
     api.getRun.mockResolvedValue({ run: created, attempts: [] });
     api.triggerPreflight.mockRejectedValueOnce(new ApiError(409, 'SNAPSHOT_STALE', 'SNAPSHOT_STALE', [
       { code: 'SNAPSHOT_STALE', message: 'SNAPSHOT_STALE' },
-      { code: 'PACK_VERSION_UNAVAILABLE', message: 'Restore the original workflow version.' },
+      { code, message },
     ]));
     const user = userEvent.setup();
     renderWithProviders(<EvidenceWorkbench initialRun={created} />);
     const check = () => screen.getByRole('button', { name: 'Check readiness' });
     expect(api.triggerPreflight).not.toHaveBeenCalled();
     await user.click(check());
-    expect(await screen.findByText(/Restore the original workflow version/)).toBeVisible();
+    expect(await screen.findByText(`409 ${code} · ${message}`)).toBeVisible();
     expect(api.triggerPreflight).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Start run' })).toBeNull();
     api.triggerPreflight.mockResolvedValueOnce({ run: planned });

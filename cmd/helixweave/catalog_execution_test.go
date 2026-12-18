@@ -411,7 +411,7 @@ func TestCatalogExecutionBoundaries(t *testing.T) {
 // the fixture counter publishes a result. The second stops at preflight.
 func TestCatalogPendingReference(t *testing.T) {
 	dir, _, _ := observationPack(t, "zero")
-	s := startService(t, t.Context(), buildService(t), dir, 0)
+	s := startService(t, t.Context(), buildService(t), dir, 4)
 	defer s.stop()
 	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 	var d deployment
@@ -509,9 +509,24 @@ func TestCatalogPendingReference(t *testing.T) {
 				t.Fatal("lost existing receipt")
 			}
 			s.request("POST", api+"runs", unused, false, 409)
-			s.request("POST", preflight, request, false, 409)
+			const hint = "Ask the site administrator to restore this run's original reference binding, then retry."
+			detail := record{"code": "REFERENCE_UNAVAILABLE", "severity": "error", "message": hint}
+			blocked := s.request("POST", preflight, request, false, 409)
+			if blocked["code"] != "SNAPSHOT_STALE" || !reflect.DeepEqual(blocked["issues"], []any{
+				record{"code": "SNAPSHOT_STALE", "severity": "error", "message": "SNAPSHOT_STALE"}, detail,
+			}) {
+				t.Fatalf("wrong recovery advice for a withdrawn reference: %v", blocked)
+			}
+			retry := s.cli("", "run", "submit", "extra-count", "--operation-key", "second",
+				"--snapshot-id", create["snapshot_id"].(string), "--confirm-snapshot", create["snapshot_sha256"].(string))
+			if retry["error"] != "SNAPSHOT_STALE" || !reflect.DeepEqual(retry["issues"], []any{detail}) {
+				t.Fatal(retry)
+			}
 		} else {
-			s.request("POST", preflight, request, false, 200)
+			resumed := s.request("POST", preflight, request, false, 200)["run"].(record)
+			if resumed["run_id"] != run["run_id"] || resumed["state"] != "planned" {
+				t.Fatal(resumed)
+			}
 		}
 	}
 	checkFirst()
