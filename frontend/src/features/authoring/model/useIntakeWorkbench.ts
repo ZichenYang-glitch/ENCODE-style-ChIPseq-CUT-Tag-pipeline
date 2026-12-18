@@ -159,15 +159,18 @@ export function useIntakeWorkbench(workflowId: string) {
     if (!active.current || creatingRef.current || saveStateRef.current === 'conflict') return;
     let targetId = id;
     if (path?.length) {
+      let matchedId: string | undefined;
       for (const [existingId, existingPath] of invalidInputPathsRef.current) {
         if (existingPath.length === path.length && existingPath.every((part, i) => part === path[i])) {
-          targetId = existingId;
+          matchedId = existingId;
           break;
         }
       }
-      if (input && targetId === id && invalidInputsRef.current.has(id)) {
-        const existingPath = invalidInputPathsRef.current.get(id);
-        if (!existingPath || existingPath.length !== path.length || existingPath.some((part, i) => part !== path[i])) {
+      if (matchedId) {
+        targetId = matchedId;
+      } else {
+        if (!input) return;
+        if (invalidInputsRef.current.has(id)) {
           let index = 1;
           while (invalidInputsRef.current.has(`${id}_#${index}`)) index += 1;
           targetId = `${id}_#${index}`;

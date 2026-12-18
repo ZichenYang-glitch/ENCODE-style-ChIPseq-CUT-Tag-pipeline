@@ -299,8 +299,9 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, fo
   const setRowInvalidInput = (ownerName: string, rawId: string, input?: InvalidInput, path?: readonly string[]) => {
     const ownedMap = rowInvalidEntries.current.get(ownerName);
     const entryKey = path?.length ? JSON.stringify(path) : rawId;
-    const existing = ownedMap?.get(entryKey) ?? ownedMap?.get(rawId) ??
-      (ownedMap ? [...ownedMap.values()].find(item => item.outerKey === rawId) : undefined);
+    const existing = path?.length
+      ? ownedMap?.get(entryKey)
+      : (ownedMap?.get(rawId) ?? (ownedMap ? [...ownedMap.values()].find(item => item.outerKey === rawId) : undefined));
     if (input === undefined) {
       if (existing) {
         for (const [k, item] of ownedMap!) {
@@ -310,6 +311,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, fo
         setInvalidInput(existing.outerKey, undefined, path ?? existing.path);
         return;
       }
+      if (path?.length) return;
       // Static pre-seeded invalidInputs without a recorded owner still clear for
       // this row if unowned and structurally claimed by this parameter.
       const unownedEntry = unownedInvalidInputs.get(rawId);

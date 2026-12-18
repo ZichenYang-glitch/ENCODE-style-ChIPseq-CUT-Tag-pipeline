@@ -966,6 +966,27 @@ test('isolates same-group nested and underscore siblings, non-catalog schemas, a
   expect(forwardCopy.workbench.config).toEqual({ tuning: { count: { limit: 8 }, count_limit: 9 } });
   expect(forwardCopy.invalid_inputs).toEqual({ root_tuning_count_limit: '3.5' });
 
+  // Continue editing tuning.count.limit from 8 -> 10 while tuning.count_limit still holds 3.5:
+  // must NOT truncate tuning.count_limit to 3 or auto-save, and second export must yield 10/9 + "3.5".
+  await nestedInGroup.click();
+  await nestedInGroup.press('ControlOrMeta+a');
+  await page.keyboard.type('10');
+  await page.waitForTimeout(1200);
+  expect(telemetry.putCount).toBe(0);
+  await expect(flatInGroup).toHaveValue('3.5');
+  await expect(page.locator('[data-field-path=\'["tuning","count_limit"]\']')).toContainText('whole number');
+
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+  await expect(dialog).toContainText('Count limit (tuning.count_limit)');
+  const [groupSecondDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Export anyway' }).click(),
+  ]);
+  const secondCopy = JSON.parse(await readFile(await groupSecondDownload.path(), 'utf8'));
+  expect(secondCopy.workbench.config).toEqual({ tuning: { count: { limit: 10 }, count_limit: 9 } });
+  expect(secondCopy.invalid_inputs).toEqual({ root_tuning_count_limit: '3.5' });
+
   await page.getByRole('button', { name: 'Export local copy' }).click();
   await page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' })
     .getByRole('button', { name: 'Review setting' }).click();
@@ -987,13 +1008,13 @@ test('isolates same-group nested and underscore siblings, non-catalog schemas, a
   await page.getByRole('button', { name: 'Export local copy' }).click();
   dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
   await expect(dialog).toContainText('Nested limit (tuning.count.limit)');
-  await expect(dialog).toContainText('keeps the last saved value (8)');
+  await expect(dialog).toContainText('keeps the last saved value (10)');
   const [groupReverseDownload] = await Promise.all([
     page.waitForEvent('download'),
     dialog.getByRole('button', { name: 'Export anyway' }).click(),
   ]);
   const reverseCopy = JSON.parse(await readFile(await groupReverseDownload.path(), 'utf8'));
-  expect(reverseCopy.workbench.config).toEqual({ tuning: { count: { limit: 8 }, count_limit: 5 } });
+  expect(reverseCopy.workbench.config).toEqual({ tuning: { count: { limit: 10 }, count_limit: 5 } });
   await page.getByRole('button', { name: 'Export local copy' }).click();
   await page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' })
     .getByRole('button', { name: 'Review setting' }).click();
@@ -1033,7 +1054,7 @@ test('isolates same-group nested and underscore siblings, non-catalog schemas, a
       },
     },
   };
-  await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 9 }, nonCatalogSchema);
+  const plainTelemetry = await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 9 }, nonCatalogSchema);
   await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
   await page.getByRole('button', { name: 'Workflow settings' }).click();
   const plainNested = page.locator('[data-field-path=\'["count","limit"]\'] input');
@@ -1054,6 +1075,25 @@ test('isolates same-group nested and underscore siblings, non-catalog schemas, a
   ]);
   const plainCopy = JSON.parse(await readFile(await plainDownload.path(), 'utf8'));
   expect(plainCopy.workbench.config).toEqual({ count: { limit: 8 }, count_limit: 9 });
+
+  // Continue editing plainNested 8 -> 10 while plainFlat still holds 3.5: must stay invalid with zero PUTs and export 10/9.
+  await plainNested.click();
+  await plainNested.press('ControlOrMeta+a');
+  await page.keyboard.type('10');
+  await page.waitForTimeout(1200);
+  expect(plainTelemetry.putCount).toBe(0);
+  await expect(plainFlat).toHaveValue('3.5');
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+  await expect(dialog).toContainText('Count limit (count_limit)');
+  const [plainSecondDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Export anyway' }).click(),
+  ]);
+  const plainSecondCopy = JSON.parse(await readFile(await plainSecondDownload.path(), 'utf8'));
+  expect(plainSecondCopy.workbench.config).toEqual({ count: { limit: 10 }, count_limit: 9 });
+  expect(plainSecondCopy.invalid_inputs).toEqual({ root_count_limit: '3.5' });
+
   await page.getByRole('button', { name: 'Export local copy' }).click();
   await page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' })
     .getByRole('button', { name: 'Review setting' }).click();

@@ -1465,13 +1465,24 @@ describe('local copy export confirmation and collision preservation', () => {
       expect(exported.workbench).toMatchObject({ config: { count: { limit: 8 }, count_limit: 9 } });
       expect(exported.invalid_inputs).toEqual({ root_count_limit: '3.5' });
 
+      // Continue editing valid count.limit 8 -> 10 while count_limit holds 3.5: zero PUTs, keeps 3.5 and exports 10/9.
+      fireEvent.input(countInput, { target: { value: '10' } });
+      expect(flatInput).toHaveValue(3.5);
+      expect(api.putIntakeDraft).not.toHaveBeenCalled();
+      await user.click(button('Export local copy'));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Export anyway' }));
+      expect(blobs).toHaveLength(3);
+      const continued = await readCapturedBlob(blobs[2]);
+      expect(continued.workbench).toMatchObject({ config: { count: { limit: 10 }, count_limit: 9 } });
+      expect(continued.invalid_inputs).toEqual({ root_count_limit: '3.5' });
+
       // Collapse settings, click Export local copy, then Review setting -> re-opens and focuses count_limit.
       await user.click(button('Workflow settings'));
       await user.click(button('Export local copy'));
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Review setting' }));
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(flatInput).toHaveFocus();
-      expect(countInput).toHaveValue(8);
+      expect(countInput).toHaveValue(10);
       expect(flatInput).toHaveValue(3.5);
 
       // Fix count_limit to 12, save, and verify clean direct export.
@@ -1479,8 +1490,8 @@ describe('local copy export confirmation and collision preservation', () => {
       await screen.findByText('Draft saved · revision 3', {}, { timeout: 2000 });
       await user.click(button('Export local copy'));
       expect(screen.queryByRole('dialog')).toBeNull();
-      expect(blobs).toHaveLength(3);
-      expect((await readCapturedBlob(blobs[2])).workbench).toMatchObject({ config: { count: { limit: 8 }, count_limit: 12 } });
+      expect(blobs).toHaveLength(4);
+      expect((await readCapturedBlob(blobs[3])).workbench).toMatchObject({ config: { count: { limit: 10 }, count_limit: 12 } });
     } finally {
       clickSpy.mockRestore();
       URL.createObjectURL = origCreate;
