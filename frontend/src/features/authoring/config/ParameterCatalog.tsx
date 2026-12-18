@@ -98,7 +98,6 @@ export function fieldInvalidInputIds(
   name: string,
   fieldValue: JsonValue | undefined,
   invalidInputs: ReadonlyMap<string, InvalidInput>,
-  invalidInputOwners?: ReadonlyMap<string, string>,
 ): string[] {
   if (invalidInputs.size === 0 || !isPlainObject(fieldSchema)) return [];
   const rootId = `root_${name}`;
@@ -110,24 +109,15 @@ export function fieldInvalidInputIds(
   const keys = [...invalidInputs.keys()];
   const matched = new Set<string>();
 
-  for (const [id, owner] of invalidInputOwners ?? []) {
-    if (owner === name && invalidInputs.has(id)) matched.add(id);
-  }
-
-  function hasUnownedInvalidInput(id: string): boolean {
-    if (!invalidInputs.has(id)) return false;
-    return invalidInputOwners?.get(id) === undefined;
-  }
-
   function collect(node: unknown, val: JsonValue | undefined, id: string, dynamicFallback = false, visited = new Set<string>()) {
     if (visited.has(id) || (!isPlainObject(node) && !dynamicFallback)) return;
     visited.add(id);
-    if (hasUnownedInvalidInput(id) && allowsNumericTextInput(node, rootSchema, dynamicFallback)) {
+    if (invalidInputs.has(id) && allowsNumericTextInput(node, rootSchema, dynamicFallback)) {
       matched.add(id);
     }
 
     const childPrefix = `${id}_`;
-    const candidates = keys.filter(key => key.startsWith(childPrefix) && invalidInputOwners?.get(key) === undefined);
+    const candidates = keys.filter(key => key.startsWith(childPrefix));
     if (candidates.length === 0) return;
 
     const branches = isPlainObject(node) ? resolvedNodeSchemas(node, rootSchema) : [];
@@ -245,8 +235,8 @@ export function inspectCatalogParameter(
   item: CatalogParameter,
   schema: RJSFSchema,
   formData: JsonObject | undefined,
-  invalidInputs: ReadonlyMap<string, InvalidInput>,
-  invalidInputOwners?: ReadonlyMap<string, string>,
+  unownedInvalidInputs: ReadonlyMap<string, InvalidInput>,
+  rowOwnedInputs?: ReadonlyMap<string, InvalidInput>,
 ): CatalogParameterInspection {
   const { name, status, details } = item;
   const editable = status === 'editable';
@@ -257,7 +247,8 @@ export function inspectCatalogParameter(
   const hasDefault = editable && details?.default !== undefined;
   const defaultValue = hasDefault ? details!.default : undefined;
   const hasInvalidInput = editable
-    ? fieldInvalidInputIds(schema, field, name, currentValue, invalidInputs, invalidInputOwners).length > 0
+    ? Boolean(rowOwnedInputs && rowOwnedInputs.size > 0) ||
+      fieldInvalidInputIds(schema, field, name, currentValue, unownedInvalidInputs).length > 0
     : false;
   const isSchemaInvalid = !editable
     ? hasValue
@@ -299,10 +290,10 @@ export function isCatalogParameterPriority(
   item: CatalogParameter,
   schema: RJSFSchema,
   formData: JsonObject | undefined,
-  invalidInputs: ReadonlyMap<string, InvalidInput>,
-  invalidInputOwners?: ReadonlyMap<string, string>,
+  unownedInvalidInputs: ReadonlyMap<string, InvalidInput>,
+  rowOwnedInputs?: ReadonlyMap<string, InvalidInput>,
 ): boolean {
-  return inspectCatalogParameter(item, schema, formData, invalidInputs, invalidInputOwners).isPriority;
+  return inspectCatalogParameter(item, schema, formData, unownedInvalidInputs, rowOwnedInputs).isPriority;
 }
 
 export function formatCatalogValue(value: JsonValue | undefined): string {
@@ -342,7 +333,8 @@ interface ParameterView {
   focusOnly: boolean;
   disabled: boolean;
   resetCounts: Readonly<Record<string, number>>;
-  invalidInputOwners?: ReadonlyMap<string, string>;
+  rowInvalidInputs?: ReadonlyMap<string, ReadonlyMap<string, InvalidInput>>;
+  unownedInvalidInputs?: ReadonlyMap<string, InvalidInput>;
   onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput) => void;
   onUpdateField: (name: string, nextValue: JsonValue | undefined, resetControl?: boolean, focusField?: boolean) => void;
   onJumpToField: (name: string) => void;
@@ -355,7 +347,8 @@ function CatalogRowInputScope({
   schema,
   fieldSchema,
   fieldValue,
-  invalidInputOwners,
+  rowOwnedInputs,
+  unownedInvalidInputs,
   onSetInvalidInput,
   children,
 }: {
@@ -363,24 +356,31 @@ function CatalogRowInputScope({
   schema: RJSFSchema;
   fieldSchema: unknown;
   fieldValue: JsonValue | undefined;
-  invalidInputOwners?: ReadonlyMap<string, string>;
+  rowOwnedInputs?: ReadonlyMap<string, InvalidInput>;
+  unownedInvalidInputs?: ReadonlyMap<string, InvalidInput>;
   onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput) => void;
   children: ReactNode;
 }) {
   const outer = useContext(DraftInputContext);
+  const fallbackSource = unownedInvalidInputs ?? outer.invalidInputs;
   const value = useMemo(() => {
-    const ownedIds = new Set(fieldInvalidInputIds(schema, fieldSchema, name, fieldValue, outer.invalidInputs, invalidInputOwners));
-    const hasForeign = [...outer.invalidInputs.keys()].some(id => !ownedIds.has(id));
-    const scopedInputs = hasForeign
-      ? new Map([...outer.invalidInputs].filter(([id]) => ownedIds.has(id)))
-      : outer.invalidInputs;
+    const owned = new Map<string, InvalidInput>();
+    for (const id of fieldInvalidInputIds(schema, fieldSchema, name, fieldValue, fallbackSource)) {
+      const input = fallbackSource.get(id);
+      if (input) owned.set(id, input);
+    }
+    if (rowOwnedInputs) {
+      for (const [rawId, input] of rowOwnedInputs) owned.set(rawId, input);
+    }
+    const matchesOuter = owned.size === outer.invalidInputs.size &&
+      [...owned.entries()].every(([id, input]) => outer.invalidInputs.get(id) === input);
     return {
-      invalidInputs: scopedInputs,
+      invalidInputs: matchesOuter ? outer.invalidInputs : owned,
       setInvalidInput: onSetInvalidInput
         ? (id: string, input?: InvalidInput) => onSetInvalidInput(name, id, input)
         : outer.setInvalidInput,
     };
-  }, [name, schema, fieldSchema, fieldValue, outer.invalidInputs, outer.setInvalidInput, invalidInputOwners, onSetInvalidInput]);
+  }, [name, schema, fieldSchema, fieldValue, rowOwnedInputs, fallbackSource, outer.invalidInputs, outer.setInvalidInput, onSetInvalidInput]);
 
   return <DraftInputContext.Provider value={value}>{children}</DraftInputContext.Provider>;
 }
@@ -390,10 +390,11 @@ function CatalogRowInputScope({
 export function ParameterCatalog({ properties, schema, formData, description }: ObjectFieldTemplateProps) {
   const {
     parameters, query, showAll, showHidden, focusOnly, disabled,
-    resetCounts, invalidInputOwners, onSetInvalidInput,
+    resetCounts, rowInvalidInputs, unownedInvalidInputs, onSetInvalidInput,
     onUpdateField, onJumpToField, onShowAllEditable,
   } = useContext(ParameterViewContext)!;
   const { invalidInputs } = useContext(DraftInputContext);
+  const fallbackInputs = unownedInvalidInputs ?? invalidInputs;
   const controls = new Map(properties.map(field => [field.name, field.content]));
   const draft = isPlainObject(formData) ? (formData as JsonObject) : undefined;
   const knownNames = new Set(parameters.map(item => item.name));
@@ -401,7 +402,9 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
     ? Object.keys(draft).filter(key => !knownNames.has(key) && draft[key] !== undefined)
     : [];
 
-  const inspected = parameters.map(item => inspectCatalogParameter(item, schema, draft, invalidInputs, invalidInputOwners));
+  const inspected = parameters.map(item =>
+    inspectCatalogParameter(item, schema, draft, fallbackInputs, rowInvalidInputs?.get(item.name)),
+  );
   const priorityItems = inspected.filter(entry => entry.isPriority);
   const editableCount = inspected.filter(entry => entry.editable).length;
   const requiredCount = inspected.filter(entry => entry.isRequired).length;
@@ -661,7 +664,8 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
                         schema={schema}
                         fieldSchema={schema.properties?.[name]}
                         fieldValue={currentValue}
-                        invalidInputOwners={invalidInputOwners}
+                        rowOwnedInputs={rowInvalidInputs?.get(name)}
+                        unownedInvalidInputs={fallbackInputs}
                         onSetInvalidInput={onSetInvalidInput}
                       >
                         <div key={resetCounts[name] ?? 0} className="mt-1">

@@ -691,6 +691,43 @@ describe('upstream parameter catalog', () => {
     expect(flatRow3).toHaveTextContent('Invalid input');
     expect(screen.getByRole('alert')).toHaveTextContent('whole number');
     view.unmount();
+
+    // 4. Simultaneous dual invalid inputs on colliding IDs (both orders) stay independent.
+    view = renderScenario(bothIntSchema, { count: { limit: 7 }, count_limit: 9 });
+    const countRow4 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow4 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(flatRow4).getByRole('spinbutton'), { target: { value: '2.5' } });
+    fireEvent.input(within(countRow4).getByRole('spinbutton'), { target: { value: '3.5' } });
+    expect(flatRow4).toHaveTextContent('Invalid input');
+    expect(countRow4).toHaveTextContent('Invalid input');
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Clear count' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(flatRow4).toHaveTextContent('Invalid input');
+    expect(within(flatRow4).getByRole('alert')).toHaveTextContent('whole number');
+    expect(countRow4).not.toHaveTextContent('Invalid input');
+    view.unmount();
+
+    // Reverse order: nested count.limit enters 3.5 first, then flat count_limit enters 2.5.
+    const bothIntWithDefault: RJSFSchema = {
+      ...bothIntSchema,
+      properties: {
+        ...bothIntSchema.properties,
+        count_limit: { type: 'integer', default: 5 },
+      },
+    };
+    view = renderScenario(bothIntWithDefault, { count: { limit: 7 }, count_limit: 9 });
+    const countRow5 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow5 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(countRow5).getByRole('spinbutton'), { target: { value: '3.5' } });
+    fireEvent.input(within(flatRow5).getByRole('spinbutton'), { target: { value: '2.5' } });
+    expect(countRow5).toHaveTextContent('Invalid input');
+    expect(flatRow5).toHaveTextContent('Invalid input');
+    await user.click(screen.getByRole('button', { name: 'Reset count_limit to default' }));
+    expect(countRow5).toHaveTextContent('Invalid input');
+    expect(within(countRow5).getByRole('alert')).toHaveTextContent('whole number');
+    expect(flatRow5).not.toHaveTextContent('Invalid input');
+    view.unmount();
   });
 
   it('resolves invalid input IDs by schema structure instead of underscore prefixes', () => {
@@ -729,10 +766,6 @@ describe('upstream parameter catalog', () => {
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_limit, 'count_limit', 7, invalid)).toEqual(['root_count_limit']);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers, 'tiers', [2], invalid)).toEqual(['root_tiers_0']);
     expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers_note, 'tiers_note', 1, invalid)).toEqual(['root_tiers_note']);
-
-    const owners = new Map<string, string>([['root_count_limit', 'count_limit']]);
-    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count, 'count', { limit: 1 }, invalid, owners)).toEqual(['root_count_min']);
-    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_limit, 'count_limit', 7, invalid, owners)).toEqual(['root_count_limit']);
   });
 });
 

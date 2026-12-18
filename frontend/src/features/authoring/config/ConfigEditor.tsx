@@ -262,30 +262,89 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const { invalidInputs, setInvalidInput } = useContext(DraftInputContext);
   const yamlError = invalidInputs.get('yaml');
   const invalidForm = [...invalidInputs.keys()].some((id) => id.startsWith('root_'));
-  const invalidInputOwners = useRef<Map<string, string>>(new Map());
-  const activeInvalidOwners = useMemo(() => {
-    const owners = new Map<string, string>();
-    for (const id of invalidInputs.keys()) {
-      const owner = invalidInputOwners.current.get(id);
-      if (owner) owners.set(id, owner);
+  const rowInvalidEntries = useRef<Map<string, Map<string, { outerKey: string; input: InvalidInput }>>>(new Map());
+  const { rowInvalidInputs, unownedInvalidInputs } = useMemo(() => {
+    const byRow = new Map<string, Map<string, InvalidInput>>();
+    const claimedOuterKeys = new Set<string>();
+    for (const [owner, entries] of rowInvalidEntries.current) {
+      const activeForRow = new Map<string, InvalidInput>();
+      for (const [rawId, entry] of entries) {
+        const current = invalidInputs.get(entry.outerKey);
+        if (current !== undefined) {
+          activeForRow.set(rawId, current);
+          claimedOuterKeys.add(entry.outerKey);
+        }
+      }
+      if (activeForRow.size > 0) byRow.set(owner, activeForRow);
     }
-    return owners;
+    const unowned = new Map<string, InvalidInput>();
+    for (const [id, input] of invalidInputs) {
+      if (!claimedOuterKeys.has(id)) unowned.set(id, input);
+    }
+    return { rowInvalidInputs: byRow, unownedInvalidInputs: unowned };
   }, [invalidInputs]);
   useEffect(() => {
-    for (const key of invalidInputOwners.current.keys()) {
-      if (!invalidInputs.has(key)) invalidInputOwners.current.delete(key);
+    for (const [owner, entries] of rowInvalidEntries.current) {
+      for (const [rawId, entry] of entries) {
+        if (!invalidInputs.has(entry.outerKey)) entries.delete(rawId);
+      }
+      if (entries.size === 0) rowInvalidEntries.current.delete(owner);
     }
   }, [invalidInputs]);
-  const setRowInvalidInput = (ownerName: string, id: string, input?: InvalidInput) => {
-    if (input !== undefined) {
-      invalidInputOwners.current.set(id, ownerName);
-      setInvalidInput(id, input);
+  const setRowInvalidInput = (ownerName: string, rawId: string, input?: InvalidInput) => {
+    const ownedMap = rowInvalidEntries.current.get(ownerName);
+    const existing = ownedMap?.get(rawId);
+    if (input === undefined) {
+      if (existing) {
+        ownedMap!.delete(rawId);
+        if (ownedMap!.size === 0) rowInvalidEntries.current.delete(ownerName);
+        setInvalidInput(existing.outerKey);
+        return;
+      }
+      // Static pre-seeded invalidInputs without a recorded owner still clear for
+      // this row if unowned and structurally claimed by this parameter.
+      const unownedEntry = unownedInvalidInputs.get(rawId);
+      const isEditableField = (!parameters || parameters.some(item => item.name === ownerName && item.status === 'editable')) &&
+        Object.prototype.hasOwnProperty.call(schema.properties ?? {}, ownerName);
+      const field = isEditableField ? schema.properties?.[ownerName] : undefined;
+      if (unownedEntry && fieldInvalidInputIds(schema, field, ownerName, value[ownerName], unownedInvalidInputs).includes(rawId)) {
+        setInvalidInput(rawId);
+      }
       return;
     }
-    const existingOwner = invalidInputOwners.current.get(id);
-    if (existingOwner && existingOwner !== ownerName) return;
-    invalidInputOwners.current.delete(id);
-    setInvalidInput(id);
+
+    let outerKey = existing?.outerKey;
+    if (!outerKey) {
+      const usedOuter = new Set<string>(invalidInputs.keys());
+      const claimedByOther = new Set<string>();
+      for (const [otherOwner, entries] of rowInvalidEntries.current) {
+        for (const entry of entries.values()) {
+          usedOuter.add(entry.outerKey);
+          if (otherOwner !== ownerName) claimedByOther.add(entry.outerKey);
+        }
+      }
+      const siblingRootIds = new Set(
+        Object.keys(schema.properties ?? {}).filter(k => k !== ownerName).map(k => `root_${k}`),
+      );
+      const rawCollides = rawId !== `root_${ownerName}` &&
+        (siblingRootIds.has(rawId) || claimedByOther.has(rawId) || usedOuter.has(rawId));
+      if (!rawCollides && !claimedByOther.has(rawId)) {
+        outerKey = rawId;
+      } else {
+        const ownerRoot = `root_${ownerName}`;
+        if (!usedOuter.has(ownerRoot) && !siblingRootIds.has(ownerRoot) && !claimedByOther.has(ownerRoot)) {
+          outerKey = ownerRoot;
+        } else {
+          let index = 1;
+          while (usedOuter.has(`${ownerRoot}_#${index}`) || claimedByOther.has(`${ownerRoot}_#${index}`)) index += 1;
+          outerKey = `${ownerRoot}_#${index}`;
+        }
+      }
+    }
+    const targetMap = ownedMap ?? new Map<string, { outerKey: string; input: InvalidInput }>();
+    targetMap.set(rawId, { outerKey, input });
+    if (!ownedMap) rowInvalidEntries.current.set(ownerName, targetMap);
+    setInvalidInput(outerKey, input);
   };
   const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
@@ -308,7 +367,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const hiddenCount = parameters?.filter(item =>
     item.hidden &&
     (showAll || item.status === 'editable') &&
-    !isCatalogParameterPriority(item, schema, value, invalidInputs, activeInvalidOwners),
+    !isCatalogParameterPriority(item, schema, value, unownedInvalidInputs, rowInvalidInputs.get(item.name)),
   ).length ?? 0;
 
   const container = useRef<HTMLDivElement>(null);
@@ -332,7 +391,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     const reveal = !includeHidden && Boolean(targetParam?.hidden);
     const revealUpstream = !includeReadOnly && Boolean(targetParam && targetParam.status !== 'editable');
     const clearFocusFilter = focusOnly && Boolean(
-      targetParam && !isCatalogParameterPriority(targetParam, schema, value, invalidInputs, activeInvalidOwners),
+      targetParam && !isCatalogParameterPriority(targetParam, schema, value, unownedInvalidInputs, rowInvalidInputs.get(targetParam.name)),
     );
     if (search || coreOnly || clearFocusFilter || mode === 'yaml' || reveal || revealUpstream) {
       setSearch('');
@@ -345,14 +404,16 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     }
     focusConfigIssue(container.current, schema, focus.path);
     onFocusHandled?.();
-  }, [focus, onFocusHandled, schema, mode, search, coreOnly, focusOnly, yamlError, parameters, includeHidden, includeReadOnly, value, invalidInputs]);
+  }, [focus, onFocusHandled, schema, mode, search, coreOnly, focusOnly, yamlError, parameters, includeHidden, includeReadOnly, value, unownedInvalidInputs, rowInvalidInputs]);
 
   useEffect(() => {
     const name = pendingCatalogFocus.current;
     if (!name || !container.current) return;
     pendingCatalogFocus.current = null;
     const targetParam = parameters?.find(item => item.name === name);
-    const priority = targetParam ? isCatalogParameterPriority(targetParam, schema, value, invalidInputs, activeInvalidOwners) : false;
+    const priority = targetParam
+      ? isCatalogParameterPriority(targetParam, schema, value, unownedInvalidInputs, rowInvalidInputs.get(targetParam.name))
+      : false;
     const controlVisible = Boolean(
       targetParam &&
       targetParam.status === 'editable' &&
@@ -367,7 +428,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     const fallback = container.current.querySelector<HTMLElement>('[data-catalog-summary]')
       ?? container.current.querySelector<HTMLElement>('input[type="search"]');
     fallback?.focus();
-  }, [value, resetCounts, invalidInputs, schema, parameters, query, showHidden, focusOnly]);
+  }, [value, resetCounts, unownedInvalidInputs, rowInvalidInputs, schema, parameters, query, showHidden, focusOnly]);
 
   // YAML, conditional clear and undo always read the original draft.
   const formData = useMemo(() => parameters ? value : withOpenDefaults(schema, value), [parameters, schema, value]);
@@ -456,11 +517,17 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const updateCatalogField = (name: string, nextFieldValue: JsonValue | undefined, resetControl = false, focusField = false) => {
     if (formDisabled) return;
     if (focusField) pendingCatalogFocus.current = name;
+    const ownedMap = rowInvalidEntries.current.get(name);
+    if (ownedMap) {
+      for (const entry of ownedMap.values()) {
+        setInvalidInput(entry.outerKey);
+      }
+      rowInvalidEntries.current.delete(name);
+    }
     const isEditableCatalogField = (!parameters || parameters.some(item => item.name === name && item.status === 'editable')) &&
       Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name);
     const field = isEditableCatalogField ? schema.properties?.[name] : undefined;
-    for (const key of fieldInvalidInputIds(schema, field, name, value[name], invalidInputs, invalidInputOwners.current)) {
-      invalidInputOwners.current.delete(key);
+    for (const key of fieldInvalidInputIds(schema, field, name, value[name], unownedInvalidInputs)) {
       setInvalidInput(key);
     }
     if (resetControl) {
@@ -538,7 +605,8 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
             focusOnly,
             disabled: formDisabled,
             resetCounts,
-            invalidInputOwners: activeInvalidOwners,
+            rowInvalidInputs,
+            unownedInvalidInputs,
             onSetInvalidInput: setRowInvalidInput,
             onUpdateField: updateCatalogField,
             onJumpToField: jumpToCatalogField,

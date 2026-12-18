@@ -627,8 +627,8 @@ test('isolates invalid inputs bidirectionally between nested properties and conc
   await page.waitForTimeout(800);
   expect(telemetry.putCount).toBe(0);
   const copy2 = await exportLocalCopy();
-  expect(copy2.workbench.config.count).toEqual({ limit: 7 });
-  expect(copy2.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+  expect(copy2.workbench.config).toEqual({ count: { limit: 7 } });
+  expect(copy2.invalid_inputs).toEqual({ root_count: '2.5' });
 
   await nestedInput2.click();
   await nestedInput2.press('ControlOrMeta+a');
@@ -691,4 +691,102 @@ test('isolates invalid inputs bidirectionally between nested properties and conc
   await page.keyboard.type('12');
   await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
   expect(telemetry.putConfigs.at(-1)).toEqual({ count_limit: 12 });
+
+  // 4. Simultaneous dual invalid inputs (both directions) preserve first error & block save until both clear.
+  const bothIntDefaultSchema = {
+    ...bothIntSchema,
+    config_schema: {
+      ...bothIntSchema.config_schema,
+      properties: {
+        ...bothIntSchema.config_schema.properties,
+        count_limit: { type: 'integer', title: 'Count limit', minimum: 1, default: 5 },
+      },
+    },
+  };
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  telemetry = await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 9 }, bothIntDefaultSchema);
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const cRowA = page.locator('[data-catalog-param="count"]');
+  const fRowA = page.locator('[data-catalog-param="count_limit"]');
+  const cInA = cRowA.locator('input');
+  const fInA = fRowA.locator('input');
+  await fInA.click();
+  await fInA.press('ControlOrMeta+a');
+  await page.keyboard.type('2.5');
+  await fInA.press('Tab');
+  await cInA.click();
+  await cInA.press('ControlOrMeta+a');
+  await page.keyboard.type('3.5');
+  await cInA.press('Tab');
+  await expect(fRowA).toContainText('Invalid input');
+  await expect(cRowA).toContainText('Invalid input');
+  expect(telemetry.putCount).toBe(0);
+
+  await page.getByRole('button', { name: 'Clear count', exact: true }).click();
+  await expect(fInA).toHaveValue('2.5');
+  await expect(fRowA).toContainText('Invalid input');
+  await expect(fRowA.getByRole('alert')).toContainText('whole number');
+  await expect(cRowA).not.toContainText('Invalid input');
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+  const dualCopyA = await exportLocalCopy();
+  expect(dualCopyA.workbench.config).toEqual({ count_limit: 9 });
+  expect(dualCopyA.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+  await fInA.click();
+  await fInA.press('ControlOrMeta+a');
+  await page.keyboard.type('12');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(telemetry.putConfigs.at(-1)).toEqual({ count_limit: 12 });
+
+  // Reverse order: nested 3.5 first, top-level 2.5 second -> Reset count_limit & typing valid 3 still keep nested 3.5.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  telemetry = await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 9 }, bothIntDefaultSchema);
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const cRowB = page.locator('[data-catalog-param="count"]');
+  const fRowB = page.locator('[data-catalog-param="count_limit"]');
+  const cInB = cRowB.locator('input');
+  const fInB = fRowB.locator('input');
+  await cInB.click();
+  await cInB.press('ControlOrMeta+a');
+  await page.keyboard.type('3.5');
+  await cInB.press('Tab');
+  await fInB.click();
+  await fInB.press('ControlOrMeta+a');
+  await page.keyboard.type('2.5');
+  await fInB.press('Tab');
+  await expect(cRowB).toContainText('Invalid input');
+  await expect(fRowB).toContainText('Invalid input');
+
+  await page.getByRole('button', { name: 'Reset count_limit to default', exact: true }).click();
+  await expect(cInB).toHaveValue('3.5');
+  await expect(cRowB).toContainText('Invalid input');
+  await expect(cRowB.getByRole('alert')).toContainText('whole number');
+  await expect(fRowB).toContainText('Using default');
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+
+  // Typing a valid 3 into top-level count_limit while nested count.limit still has 3.5 also must NOT save.
+  await fInB.click();
+  await page.keyboard.type('3');
+  await fInB.press('Tab');
+  await expect(cInB).toHaveValue('3.5');
+  await expect(cRowB).toContainText('Invalid input');
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+  const dualCopyB = await exportLocalCopy();
+  expect(dualCopyB.workbench.config).toEqual({ count: { limit: 7 }, count_limit: 3 });
+  expect(dualCopyB.invalid_inputs).toEqual({ root_count: '3.5' });
+
+  await cInB.click();
+  await cInB.press('ControlOrMeta+a');
+  await page.keyboard.type('12');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(telemetry.putConfigs.at(-1)).toEqual({ count: { limit: 12 }, count_limit: 3 });
 });
