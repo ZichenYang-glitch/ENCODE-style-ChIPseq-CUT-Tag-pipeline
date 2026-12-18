@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, ScanSearch } from 'lucide-react';
 import { createIntakeScan, listIntakeScanRoots } from '../../../api/generated/intake/intake';
-import type { IntakeScanResponse, PairingProposal } from '../../../api/generated/models';
+import type { PairingProposal } from '../../../api/generated/models';
 import { Button } from '../../../components/ui/button';
 import { DigestCopy } from '../../../components/scientific/DigestCopy';
 import { StatusPill } from '../../../components/scientific/StatusPill';
@@ -39,16 +39,17 @@ export function PairingReconciliation({
 }) {
   const roots = useQuery({ queryKey: ['intake-roots', workflowId], queryFn: ({ signal }) => listIntakeScanRoots({ signal }) });
   const [rootId, setRootId] = useState('');
-  const [result, setResult] = useState<IntakeScanResponse | null>(null);
+  const [prefix, setPrefix] = useState('');
   const [applyError, setApplyError] = useState(false);
-  const clear = () => {
-    onProposal(null);
-    setResult(null);
-    setApplyError(false);
-  };
+  const root = roots.data?.roots.find((item) => item.root_id === rootId);
+  const invalidPrefix = prefix !== '' && (!prefix.trim() || prefix.includes('\\') ||
+    prefix.split('/').some((part) => !part || part === '.' || part === '..'));
   const scan = useMutation({
     mutationFn: async () => {
-      const response = await createIntakeScan({ root_id: rootId, draft_id: draftId, base_revision: revision, contract_sha256: contractSha256 });
+      const response = await createIntakeScan({
+        root_id: rootId, ...(prefix && { prefix }),
+        draft_id: draftId, base_revision: revision, contract_sha256: contractSha256,
+      });
       const item = response.pairing_proposal;
       if (item && (response.scan_id !== item.scan_id || item.draft_id !== draftId ||
           item.base_revision !== revision || item.contract_sha256 !== contractSha256)) {
@@ -57,55 +58,71 @@ export function PairingReconciliation({
       return response;
     },
   });
+  const clear = () => {
+    // Detach the observer so a late scan cannot publish its result or notify the draft.
+    scan.reset();
+    onProposal(null);
+    setApplyError(false);
+  };
+  const result = scan.data;
   const proposal = result?.pairing_proposal;
   const blocking = proposal?.issues.some((issue) => issue.severity === 'error') ?? false;
+  const canScan = root && !invalidPrefix && !scan.isPending && !frozen;
 
   return (
     <section className="panel flex h-full flex-col overflow-hidden">
       <header className="panel-header">
         <div>
           <h2 className="panel-title">File pairing</h2>
-          <p className="m-0 text-xs text-ink-muted">Check proposed changes before applying them to this draft.</p>
+          <p className="m-0 text-xs text-ink-muted">Scan a folder and its subfolders. Only confirmed pairs enter this draft.</p>
         </div>
         {proposal && (
           <StatusPill
             status={blocking ? 'FAILED' : 'READY'}
-            label={blocking ? 'Pairing Blocked' : `${proposal.entries.length} Proposal(s)`}
+            label={blocking ? 'Pairing Blocked' : `${proposal.entries.length} proposed ${proposal.entries.length === 1 ? 'change' : 'changes'}`}
           />
         )}
       </header>
-      <div className="flex flex-wrap items-end gap-2 border-b border-border-hairline bg-surface-inset/25 p-3">
-        <div className="min-w-48 flex-1">
+      <form className="flex flex-wrap items-end gap-3 border-b border-border-hairline bg-surface-inset/25 p-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canScan) return;
+          clear();
+          scan.mutate(undefined, { onSuccess: (response) => {
+            onProposal(response.pairing_proposal ? revision : null);
+          } });
+        }}>
+        <div className="min-w-0 grow basis-48">
           <label className="label" htmlFor="scan-root">Controlled intake root</label>
-          <select id="scan-root" className="input" value={rootId} disabled={scan.isPending} onChange={(event) => { clear(); setRootId(event.target.value); }}>
+          <select id="scan-root" className="input" value={rootId} disabled={frozen} onChange={(event) => { clear(); setRootId(event.target.value); }}>
             <option value="">Select a root…</option>
             {roots.data?.roots.map((root) => (
               <option key={root.root_id} value={root.root_id}>{root.display_name}</option>
             ))}
           </select>
         </div>
-        <Button variant="primary" disabled={!rootId || scan.isPending || frozen} onClick={() => {
-          clear();
-          // Per-call callbacks only run while this revision is still mounted.
-          scan.mutate(undefined, { onSuccess: (response) => {
-            setResult(response);
-            onProposal(response.pairing_proposal ? revision : null);
-          } });
-        }}>
+        <div className="min-w-0 grow basis-64">
+          <label className="label" htmlFor="scan-prefix">Subfolder (optional)</label>
+          <input id="scan-prefix" className="input" value={prefix} disabled={!root || frozen}
+            autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="project-a/batch-01"
+            aria-describedby="scan-scope" aria-invalid={invalidPrefix}
+            onChange={(event) => { clear(); setPrefix(event.target.value); }} />
+        </div>
+        <Button type="submit" variant="primary" disabled={!canScan}>
           <ScanSearch aria-hidden="true" size={14} />
           {scan.isPending ? 'Scanning…' : 'Scan & Propose Pairs'}
         </Button>
-      </div>
+        <p id="scan-scope" className="m-0 min-w-0 basis-full text-xs text-ink-muted [overflow-wrap:anywhere]">
+          {!root ? 'Select a root, then enter a relative subfolder or leave it blank to scan the entire root.'
+            : invalidPrefix ? <span role="alert" className="text-status-failed">Enter folder names separated by a single /, like project-a/batch-01. Leave blank to scan the entire root.</span>
+            : <>Scan scope · <strong className="text-ink">{root.display_name}</strong> / {prefix
+              ? <code className="whitespace-pre-wrap text-ink">{prefix}</code> : 'Entire root'}</>}
+        </p>
+      </form>
       {roots.isError && <p role="alert" className="notice notice-error m-3">Unable to load the available scan roots.</p>}
       {roots.data?.roots.length === 0 && <p role="status" className="notice m-3">No controlled scan roots are available.</p>}
-      {scan.isError && <p role="alert" className="notice notice-error m-3">No current proposal was returned. Try scanning again.</p>}
+      {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed. Check the selected root and relative subfolder, then try again.</p>}
       {applyError && <p role="alert" className="notice notice-error m-3">Pairing could not be confirmed. Check the saved draft and scan again.</p>}
-      {!result && !scan.isError && (
-        <div className="empty-state m-3 flex-1">
-          <p className="m-0 text-xs font-medium text-ink">Select a controlled intake root to scan root-relative FASTQ assets.</p>
-          <p className="m-0 text-[11px]">Proposed pairs enter the draft only after clicking Apply Confirmed Pairs.</p>
-        </div>
-      )}
       {result && (
         <div className="grid gap-3 p-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="min-w-0">
@@ -115,7 +132,7 @@ export function PairingReconciliation({
                 <thead>
                   <tr>
                     <th>Display path</th>
-                    <th className="text-right">Size</th>
+                    <th className="whitespace-nowrap text-right">Size</th>
                     <th>Modified</th>
                   </tr>
                 </thead>
@@ -126,7 +143,7 @@ export function PairingReconciliation({
                         <span className="font-mono text-xs text-ink">{file.display_path}</span>
                         <span className="block font-mono text-[10px] text-ink-muted">{file.file_ref}</span>
                       </td>
-                      <td className="metric text-right" title={`${file.size_bytes} bytes`}>{formatBytes(file.size_bytes)}</td>
+                      <td className="metric whitespace-nowrap text-right" title={`${file.size_bytes} bytes`}>{formatBytes(file.size_bytes)}</td>
                       <td className="metric text-ink-muted">{file.mtime}</td>
                     </tr>
                   ))}
@@ -138,7 +155,7 @@ export function PairingReconciliation({
           <div className="min-w-0">
             <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">Proposed changes · human confirmation required</h3>
             {proposal ? (
-              <div className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2.5">
                 <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-hairline bg-surface-inset/50 px-2.5 py-1.5 text-xs text-ink-muted">
                   <span>Proposal <code className="metric-chip">{proposal.proposal_id}</code></span>
                   <span aria-hidden="true">·</span>
@@ -167,7 +184,7 @@ export function PairingReconciliation({
                     ))}
                   </ul>
                 )}
-                <Button variant="primary" disabled={blocking || frozen} onClick={() => {
+                <Button className="justify-self-start" variant="primary" disabled={blocking || frozen} onClick={() => {
                   setApplyError(false);
                   void onApply(proposal).catch((error) => {
                     // Revision recovery can keep this panel mounted at the same revision.
