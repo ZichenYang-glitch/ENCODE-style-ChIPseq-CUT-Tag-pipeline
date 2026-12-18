@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
 import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
@@ -11,13 +11,16 @@ import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
 import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch } from '../../features/authoring/model/draftFeedback';
 import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
-import { isJsonObject } from '../../contracts/jsonSafety';
+import type { IntakeDraftWorkbenchV1 } from '../../api/generated/models';
+import type { InvalidInput } from '../../contracts/draft';
+import { isJsonObject, isPlainObject } from '../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../contracts/parameterCatalog';
-import { rjsfValidator } from '../../contracts/schemaContract';
-import type { JsonObject } from '../../contracts/types';
-import type { ConfigFocusRequest } from '../../contracts/validationFeedback';
+import { parameterDetails, rjsfValidator, type WorkbenchSchema } from '../../contracts/schemaContract';
+import type { JsonObject, JsonValue } from '../../contracts/types';
+import { configIssueLocation, type ConfigFocusRequest } from '../../contracts/validationFeedback';
 import { Button } from '../../components/ui/button';
-import { DraftInputContext } from '../../components/rjsf';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
+import { DraftInputContext, focusFieldByPath } from '../../components/rjsf';
 import { IssueLink } from '../../components/scientific/IssueLink';
 import { useAgentContext } from '../../app/agent-context';
 import { DraftPackConfirmation } from './DraftPackConfirmation';
@@ -28,6 +31,101 @@ const defaultsError = <p role="alert" className="notice notice-error">Could not 
 
 const DraftConfig = lazy(() => import('../../features/authoring/config/ConfigEditor')
   .then(({ ConfigEditor }) => ({ default: ConfigEditor })));
+
+type SettingFocus = ConfigFocusRequest & { elementId?: string; segments?: readonly string[] };
+
+interface ExportOmission {
+  id: string;
+  label: string;
+  detail: string;
+  focusPath: string;
+  segments?: readonly string[];
+  focusElementId?: string;
+}
+
+function schemaNodeAtPath(schema: RJSFSchema, segments: readonly string[]): RJSFSchema | undefined {
+  let node: unknown = schema;
+  for (let i = 0; i < segments.length; i++) {
+    if (!isPlainObject(node)) return undefined;
+    const key = segments[i];
+    if (i === 0) {
+      const details = parameterDetails(schema, key);
+      if (details) {
+        node = details;
+        continue;
+      }
+    }
+    if (isPlainObject(node.properties) && Object.prototype.hasOwnProperty.call(node.properties, key)) {
+      node = node.properties[key];
+    } else if (Array.isArray(node.prefixItems) && /^\d+$/.test(key) && isPlainObject(node.prefixItems[Number(key)])) {
+      node = node.prefixItems[Number(key)];
+    } else if (isPlainObject(node.items) && /^\d+$/.test(key)) {
+      node = node.items;
+    } else if (isPlainObject(node.additionalProperties)) {
+      node = node.additionalProperties;
+    } else {
+      return undefined;
+    }
+  }
+  return isPlainObject(node) ? (node as RJSFSchema) : undefined;
+}
+
+function savedValueAtPath(draft: IntakeDraftWorkbenchV1, path: readonly string[]): JsonValue | undefined {
+  let current: unknown = path[0] === 'options' ? draft.options : draft.config;
+  for (const segment of path.slice(1)) {
+    if (Array.isArray(current)) current = current[Number(segment)];
+    else if (isPlainObject(current) && Object.prototype.hasOwnProperty.call(current, segment)) current = current[segment];
+    else return undefined;
+  }
+  return current as JsonValue | undefined;
+}
+
+function describeExportOmissions(
+  schema: WorkbenchSchema,
+  draft: IntakeDraftWorkbenchV1,
+  invalidInputs: ReadonlyMap<string, InvalidInput>,
+  invalidInputPaths: ReadonlyMap<string, readonly string[]>,
+): ExportOmission[] {
+  const items: ExportOmission[] = [];
+  for (const [id, input] of invalidInputs) {
+    if (id === 'yaml') {
+      items.push({
+        id,
+        label: 'Config YAML',
+        detail: 'Unsaved YAML changes are omitted from workbench.config; the copy keeps the last saved config alongside the raw YAML text in invalid_inputs.',
+        focusPath: 'config',
+      });
+      continue;
+    }
+    const explicitPath = invalidInputPaths.get(id);
+    const scope = explicitPath?.[0] === 'options' || (!explicitPath && id.startsWith('options_')) ? 'options' : 'config';
+    const rootSchema = scope === 'options' ? schema.optionSchema : schema.configSchema;
+    let segments = explicitPath?.slice(1);
+    if (!segments?.length) {
+      const rawKey = id.replace(/^(?:root|options)_/, '');
+      const located = scope === 'config' ? configIssueLocation(rootSchema, `config.${rawKey}`) : null;
+      segments = located?.segments.length ? located.segments : [rawKey];
+    }
+    const path = [scope, ...segments];
+    const node = schemaNodeAtPath(rootSchema, segments);
+    const rawName = segments.join('.');
+    const title = typeof node?.title === 'string' && node.title ? node.title : undefined;
+    const label = title && title !== rawName ? `${title} (${rawName})` : rawName;
+    const saved = explicitPath?.length || segments.length === 1 ? savedValueAtPath(draft, path) : undefined;
+    const fallbackNote = saved !== undefined
+      ? `keeps the last saved value (${JSON.stringify(saved)})`
+      : 'omits this setting from the exported config';
+    items.push({
+      id,
+      label,
+      detail: `Invalid input "${input.text}" cannot be saved; the copy ${fallbackNote} and stores the typed text in invalid_inputs.`,
+      focusPath: path.join('.'),
+      segments: explicitPath?.length ? segments : undefined,
+      focusElementId: explicitPath?.length ? undefined : id,
+    });
+  }
+  return items;
+}
 
 // Resolve options before mounting RJSF so viewing settings leaves the draft unchanged.
 function optionFormValue(schema: RJSFSchema, saved: JsonObject) {
@@ -49,7 +147,7 @@ export function NewRunPage() {
 function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const workbench = useIntakeWorkbench(workflowId);
   const { schema, draft, state, optionsEdited, saveState, proposalUnconfirmed, revisionCheck, review,
-    invalidInputs, setInvalidInput, cancelCheck } = workbench;
+    invalidInputs, invalidInputPaths, setInvalidInput, cancelCheck } = workbench;
   const [step, setStep] = useState<'Inputs' | 'Review'>('Inputs');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -59,6 +157,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const pairingRef = useRef<HTMLDivElement>(null);
   const [proposalOpen, setProposalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [exportWarningOpen, setExportWarningOpen] = useState(false);
   const invalidYaml = invalidInputs.has('yaml');
   const invalidNumbers = [...invalidInputs.keys()].some((id) => id !== 'yaml');
   const showConfig = settingsOpen || invalidInputs.size > 0;
@@ -67,7 +166,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     showOptions && schema && !optionsEdited
       ? optionFormValue(schema.optionSchema, state.options) : state.options, [showOptions, schema, state.options, optionsEdited]);
   const [focusTarget, setFocusTarget] = useState<SampleFocusTarget | null>(null);
-  const [settingFocus, setSettingFocus] = useState<ConfigFocusRequest | null>(null);
+  const [settingFocus, setSettingFocus] = useState<SettingFocus | null>(null);
   const focusNonce = useRef(0);
   const optionsRef = useRef<HTMLDivElement>(null);
   const { setGrant } = useAgentContext();
@@ -103,9 +202,13 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     return () => setGrant(null);
   }, [schema, draft, state, workbench.ready, pendingChanges, workbench.applyAgentPatch, setGrant, focusCell]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!settingFocus?.path.startsWith('options') || !optionsRef.current) return;
-    const id = settingFocus.path.replace(/\./g, '_');
+    if (settingFocus.segments?.length && focusFieldByPath(optionsRef.current, settingFocus.segments)) {
+      setSettingFocus(null);
+      return;
+    }
+    const id = settingFocus.elementId ?? settingFocus.path.replace(/\./g, '_');
     const element = Array.from(optionsRef.current.querySelectorAll<HTMLElement>('[id]')).find((node) => node.id === id);
     const target = element ?? optionsRef.current;
     target.focus();
@@ -115,9 +218,12 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
 
   const columns = useMemo(() => schema ? displayColumns(schema.sampleColumns) : [], [schema]);
   const changes = useMemo(() => schema ? [
-    ...changedSettings('config', schema.configSchema, state.config, invalidInputs),
-    ...changedSettings('options', schema.optionSchema, state.options, invalidInputs),
-  ] : [], [schema, state.config, state.options, invalidInputs]);
+    ...changedSettings('config', schema.configSchema, state.config, invalidInputs, invalidInputPaths),
+    ...changedSettings('options', schema.optionSchema, state.options, invalidInputs, invalidInputPaths),
+  ] : [], [schema, state.config, state.options, invalidInputs, invalidInputPaths]);
+  const exportOmissions = useMemo(() => schema && draft && invalidInputs.size > 0
+    ? describeExportOmissions(schema, draft, invalidInputs, invalidInputPaths)
+    : [], [schema, draft, invalidInputs, invalidInputPaths]);
   const localIssues = useMemo(() => schema && review && draft ? draftFeedback(schema, state, review, draft) : [], [schema, state, review, draft]);
   const projected = draft && state.rows === draft.sample_rows ? draft : null;
   const intakeIssues = useMemo(() => projected ? intakeFeedback(projected) : [], [projected]);
@@ -185,11 +291,11 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     : proposalUnconfirmed ? 'Preparation is paused until the draft revision is verified.'
     : pendingChanges ? 'The draft must be saved and up to date to continue.' : null;
 
-  const focusIssue = (path: string) => {
+  const focusIssue = (path: string, elementId?: string, segments?: readonly string[]) => {
     setStep('Inputs');
     if (path.startsWith('config') || path.startsWith('options')) {
       setSettingsOpen(true);
-      setSettingFocus({ path, sequence: ++focusNonce.current });
+      setSettingFocus({ path, sequence: ++focusNonce.current, elementId, segments });
       return;
     }
     const sample = /^samples\[(\d+)](?:\.(.+))?$/.exec(path);
@@ -197,6 +303,17 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     const column = columns.find((item) => item.key === sample?.[2]) ?? columns[0];
     if (row) focusCell(row.row_id, column.key);
     if (needsPairing && path === 'samples') showPairing();
+  };
+
+  const handleExportLocalCopy = () => {
+    if (invalidInputs.size > 0) setExportWarningOpen(true);
+    else workbench.exportLocalCopy();
+  };
+
+  const reviewInvalidSetting = () => {
+    const first = exportOmissions[0];
+    setExportWarningOpen(false);
+    if (first) focusIssue(first.focusPath, first.focusElementId, first.segments);
   };
 
   return (
@@ -219,7 +336,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           <Button variant="ghost" size="sm" disabled={pendingChanges || !workbench.ready} onClick={() => setProposalOpen(true)}>
             Import proposal
           </Button>
-          <Button variant="ghost" size="sm" onClick={workbench.exportLocalCopy}>
+          <Button variant="ghost" size="sm" onClick={handleExportLocalCopy}>
             <Download aria-hidden="true" size={14} /> Export local copy
           </Button>
           {(hasConfig || hasOptions) && (
@@ -235,6 +352,35 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           <ImportProposal close={() => setProposalOpen(false)} />
         </Suspense>
       )}
+      <Dialog open={exportWarningOpen && invalidInputs.size > 0} onOpenChange={setExportWarningOpen}>
+        <DialogContent>
+          <DialogTitle>Some edits may be missing from this copy.</DialogTitle>
+          <DialogDescription className="mt-2 text-sm text-ink-muted">
+            Valid edits stay in this local copy, while settings with invalid input keep their last saved values
+            (with your typed text in <code>invalid_inputs</code>) and cannot be saved until fixed.
+          </DialogDescription>
+          <ul className="m-0 mt-3 max-h-48 list-none divide-y divide-border-hairline overflow-auto p-0 text-sm [overflow-wrap:anywhere]">
+            {exportOmissions.map((item) => (
+              <li key={item.id} className="py-2">
+                <span className="font-medium text-ink">{item.label}</span>
+                <span className="block text-xs text-ink-muted">{item.detail}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <Button type="button" onClick={() => setExportWarningOpen(false)}>Cancel</Button>
+            <Button type="button" variant="ghost" onClick={() => {
+              workbench.exportLocalCopy();
+              setExportWarningOpen(false);
+            }}>
+              Export anyway
+            </Button>
+            <Button type="button" variant="primary" onClick={reviewInvalidSetting}>
+              Review setting
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       <dl id="draft-details" hidden={!detailsOpen} className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-xl bg-surface-inset p-3 text-xs text-ink-muted">
         <dt>Draft ID</dt><dd className="m-0 font-mono">{draft.draft_id}</dd>
         <dt>Contract SHA-256</dt><dd className="m-0 font-mono">{draft.contract_sha256}</dd>
@@ -299,14 +445,16 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       )}
 
       <fieldset disabled={locked} hidden={step !== 'Inputs'} className="m-0 min-w-0 space-y-5 border-0 p-0">
-        <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+        <DraftInputContext.Provider value={{ invalidInputs, invalidInputPaths, setInvalidInput }}>
           <div id="workflow-settings" hidden={!settingsOpen} className="space-y-2 rounded-xl border border-border-hairline">
             {!optionsValue && defaultsError}
             {showConfig && hasConfig && (
               <Suspense fallback={<p role="status" className="p-4 text-sm">Loading parameters…</p>}>
                 <DraftConfig schema={schema.configSchema} value={state.config} defaultsError={optionsValue && defaultsError}
                   onChange={workbench.updateConfig} locked={locked}
-                  focus={settingFocus?.path.startsWith('config') ? settingFocus : null} onFocusHandled={() => setSettingFocus(null)} />
+                  focus={settingFocus?.path.startsWith('config') ? settingFocus : null}
+                  focusSegments={settingFocus?.path.startsWith('config') ? settingFocus.segments : null}
+                  onFocusHandled={() => setSettingFocus(null)} />
               </Suspense>
             )}
             {showOptions && hasOptions && optionsValue && (

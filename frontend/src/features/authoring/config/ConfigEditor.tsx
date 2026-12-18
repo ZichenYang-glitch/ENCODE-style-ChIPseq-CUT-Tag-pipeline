@@ -1,5 +1,5 @@
 import Form, { getDefaultRegistry, type IChangeEvent } from '@rjsf/core';
-import { DraftInputContext, workbenchRjsf } from '../../../components/rjsf';
+import { DraftInputContext, focusFieldByPath, workbenchRjsf } from '../../../components/rjsf';
 import { GripVertical, RotateCcw } from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Panel as ResizablePanel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
@@ -248,12 +248,13 @@ function focusCatalogElement(container: HTMLElement, element: HTMLElement) {
   target.scrollIntoView?.({ block: 'center' });
 }
 
-export function ConfigEditor({ schema, value, defaultsError, onChange, focus, onFocusHandled, locked = false }: {
+export function ConfigEditor({ schema, value, defaultsError, onChange, focus, focusSegments, onFocusHandled, locked = false }: {
   schema: RJSFSchema;
   value: JsonObject;
   defaultsError?: ReactNode;
   onChange: (value: JsonObject) => void;
   focus?: ConfigFocusRequest | null;
+  focusSegments?: readonly string[] | null;
   onFocusHandled?: () => void;
   locked?: boolean;
 }) {
@@ -262,45 +263,55 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const { invalidInputs, setInvalidInput } = useContext(DraftInputContext);
   const yamlError = invalidInputs.get('yaml');
   const invalidForm = [...invalidInputs.keys()].some((id) => id.startsWith('root_'));
-  const rowInvalidEntries = useRef<Map<string, Map<string, { outerKey: string; input: InvalidInput }>>>(new Map());
-  const { rowInvalidInputs, unownedInvalidInputs } = useMemo(() => {
+  const rowInvalidEntries = useRef<Map<string, Map<string, { outerKey: string; input: InvalidInput; path?: readonly string[] }>>>(new Map());
+  const { rowInvalidInputs, rowInvalidPaths, unownedInvalidInputs } = useMemo(() => {
     const byRow = new Map<string, Map<string, InvalidInput>>();
+    const byRowPaths = new Map<string, Map<string, readonly string[]>>();
     const claimedOuterKeys = new Set<string>();
     for (const [owner, entries] of rowInvalidEntries.current) {
       const activeForRow = new Map<string, InvalidInput>();
-      for (const [rawId, entry] of entries) {
+      const pathsForRow = new Map<string, readonly string[]>();
+      for (const entry of entries.values()) {
         const current = invalidInputs.get(entry.outerKey);
         if (current !== undefined) {
-          activeForRow.set(rawId, current);
+          activeForRow.set(entry.outerKey, current);
+          if (entry.path?.length) pathsForRow.set(entry.outerKey, entry.path);
           claimedOuterKeys.add(entry.outerKey);
         }
       }
       if (activeForRow.size > 0) byRow.set(owner, activeForRow);
+      if (pathsForRow.size > 0) byRowPaths.set(owner, pathsForRow);
     }
     const unowned = new Map<string, InvalidInput>();
     for (const [id, input] of invalidInputs) {
       if (!claimedOuterKeys.has(id)) unowned.set(id, input);
     }
-    return { rowInvalidInputs: byRow, unownedInvalidInputs: unowned };
+    return { rowInvalidInputs: byRow, rowInvalidPaths: byRowPaths, unownedInvalidInputs: unowned };
   }, [invalidInputs]);
   useEffect(() => {
     for (const [owner, entries] of rowInvalidEntries.current) {
-      for (const [rawId, entry] of entries) {
-        if (!invalidInputs.has(entry.outerKey)) entries.delete(rawId);
+      for (const [entryKey, entry] of entries) {
+        if (!invalidInputs.has(entry.outerKey)) entries.delete(entryKey);
       }
       if (entries.size === 0) rowInvalidEntries.current.delete(owner);
     }
   }, [invalidInputs]);
-  const setRowInvalidInput = (ownerName: string, rawId: string, input?: InvalidInput) => {
+  const setRowInvalidInput = (ownerName: string, rawId: string, input?: InvalidInput, path?: readonly string[]) => {
     const ownedMap = rowInvalidEntries.current.get(ownerName);
-    const existing = ownedMap?.get(rawId);
+    const entryKey = path?.length ? JSON.stringify(path) : rawId;
+    const existing = path?.length
+      ? ownedMap?.get(entryKey)
+      : (ownedMap?.get(rawId) ?? (ownedMap ? [...ownedMap.values()].find(item => item.outerKey === rawId) : undefined));
     if (input === undefined) {
       if (existing) {
-        ownedMap!.delete(rawId);
+        for (const [k, item] of ownedMap!) {
+          if (item === existing) ownedMap!.delete(k);
+        }
         if (ownedMap!.size === 0) rowInvalidEntries.current.delete(ownerName);
-        setInvalidInput(existing.outerKey);
+        setInvalidInput(existing.outerKey, undefined, path ?? existing.path);
         return;
       }
+      if (path?.length) return;
       // Static pre-seeded invalidInputs without a recorded owner still clear for
       // this row if unowned and structurally claimed by this parameter.
       const unownedEntry = unownedInvalidInputs.get(rawId);
@@ -318,9 +329,9 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
       const usedOuter = new Set<string>(invalidInputs.keys());
       const claimedByOther = new Set<string>();
       for (const [otherOwner, entries] of rowInvalidEntries.current) {
-        for (const entry of entries.values()) {
+        for (const [otherKey, entry] of entries) {
           usedOuter.add(entry.outerKey);
-          if (otherOwner !== ownerName) claimedByOther.add(entry.outerKey);
+          if (otherOwner !== ownerName || otherKey !== entryKey) claimedByOther.add(entry.outerKey);
         }
       }
       const siblingRootIds = new Set(
@@ -341,10 +352,11 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
         }
       }
     }
-    const targetMap = ownedMap ?? new Map<string, { outerKey: string; input: InvalidInput }>();
-    targetMap.set(rawId, { outerKey, input });
+    const targetMap = ownedMap ?? new Map<string, { outerKey: string; input: InvalidInput; path?: readonly string[] }>();
+    const resolvedPath = path?.length ? path : ['config', ownerName];
+    targetMap.set(entryKey, { outerKey, input, path: resolvedPath });
     if (!ownedMap) rowInvalidEntries.current.set(ownerName, targetMap);
-    setInvalidInput(outerKey, input);
+    setInvalidInput(outerKey, input, resolvedPath);
   };
   const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
@@ -385,8 +397,18 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     }
   }, [value]);
   useEffect(() => {
-    if (!focus || !container.current || yamlError) return;
-    const key = configIssueLocation(schema, focus.path)?.segments[0];
+    if (!focus || !container.current) return;
+    if (yamlError) {
+      if (focus.path === 'config') {
+        const yamlInput = container.current.querySelector<HTMLElement>('.hw-yaml-editor .cm-content, [aria-label="Config YAML editor"]');
+        yamlInput?.focus();
+        yamlInput?.scrollIntoView?.({ block: 'center' });
+        onFocusHandled?.();
+      }
+      return;
+    }
+    const segments = focusSegments?.length ? focusSegments : configIssueLocation(schema, focus.path)?.segments;
+    const key = segments?.[0];
     const targetParam = key ? parameters?.find(item => item.name === key) : undefined;
     const reveal = !includeHidden && Boolean(targetParam?.hidden);
     const revealUpstream = !includeReadOnly && Boolean(targetParam && targetParam.status !== 'editable');
@@ -402,9 +424,20 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
       setMode('form');
       return;
     }
-    focusConfigIssue(container.current, schema, focus.path);
+    const rowScope = parameters && key
+      ? Array.from(container.current.querySelectorAll<HTMLElement>('[data-catalog-param]'))
+          .find(node => node.dataset.catalogParam === key)
+      : undefined;
+    if (rowScope) {
+      for (let parent = rowScope.parentElement; parent && parent !== container.current; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+      }
+    }
+    if (!segments?.length || !focusFieldByPath(rowScope ?? container.current, segments)) {
+      focusConfigIssue(rowScope ?? container.current, schema, focus.path);
+    }
     onFocusHandled?.();
-  }, [focus, onFocusHandled, schema, mode, search, coreOnly, focusOnly, yamlError, parameters, includeHidden, includeReadOnly, value, unownedInvalidInputs, rowInvalidInputs]);
+  }, [focus, focusSegments, onFocusHandled, schema, mode, search, coreOnly, focusOnly, yamlError, parameters, includeHidden, includeReadOnly, value, unownedInvalidInputs, rowInvalidInputs]);
 
   useEffect(() => {
     const name = pendingCatalogFocus.current;
@@ -606,6 +639,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
             disabled: formDisabled,
             resetCounts,
             rowInvalidInputs,
+            rowInvalidPaths,
             unownedInvalidInputs,
             onSetInvalidInput: setRowInvalidInput,
             onUpdateField: updateCatalogField,

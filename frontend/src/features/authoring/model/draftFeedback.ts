@@ -160,49 +160,95 @@ export function intakeFeedback(draft: IntakeDraftWorkbenchV1): Issue[] {
   return feedback;
 }
 
+function samePath(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((part, i) => part === b[i]);
+}
+
+function hasPathPrefix(path: readonly string[], prefix: readonly string[]) {
+  return path.length >= prefix.length && prefix.every((part, i) => path[i] === part);
+}
+
 // The last parseable edit may only be a prefix. Preserve saved values at
 // invalid fields and keep the original text separately for manual recovery.
 export function localDraftCopy(
-  identity: IntakeDraftWorkbenchV1 | null, state: IntakeState, invalid: ReadonlyMap<string, InvalidInput>,
+  identity: IntakeDraftWorkbenchV1 | null,
+  state: IntakeState,
+  invalid: ReadonlyMap<string, InvalidInput>,
+  invalidPaths?: ReadonlyMap<string, readonly string[]>,
 ) {
   if (!invalid.size) return { identity, workbench: state };
-  function restore(id: string, current: JsonValue, saved?: JsonValue): JsonValue | undefined {
-    if (invalid.has(id)) return saved;
+  const pathed: (readonly string[])[] = [];
+  const unpathed = new Set<string>();
+  for (const id of invalid.keys()) {
+    const path = invalidPaths?.get(id);
+    if (path?.length) pathed.push(path);
+    else unpathed.add(id);
+  }
+  const isInvalidAt = (id: string, path: readonly string[]) =>
+    unpathed.has(id) || pathed.some(item => samePath(item, path));
+  const hasInvalidInside = (id: string, path: readonly string[]) =>
+    unpathed.has(id) || pathed.some(item => hasPathPrefix(item, path));
+
+  function restore(id: string, current: JsonValue, saved: JsonValue | undefined, path: readonly string[]): JsonValue | undefined {
+    if (isInvalidAt(id, path)) return saved;
     if (Array.isArray(current)) {
-      return current.map((item, i) => restore(`${id}_${i}`, item, Array.isArray(saved) ? saved[i] : undefined) ?? null);
+      return current.map((item, i) =>
+        restore(`${id}_${i}`, item, Array.isArray(saved) ? saved[i] : undefined, [...path, String(i)]) ?? null);
     }
     if (!isPlainObject(current)) return current;
-    // Build RJSF ids from keys. Splitting ids on "_" would split field names.
+    // Build RJSF ids from keys for unpathed entries; pathed entries resolve collisions directly.
     const previous = isPlainObject(saved) ? saved as JsonObject : {};
-    const keys = new Set([...Object.keys(current), ...Object.keys(previous).filter(key => invalid.has(`${id}_${key}`))]);
-    return Object.fromEntries([...keys].flatMap(key => {
-      const next = restore(`${id}_${key}`, current[key], previous[key]);
-      return next === undefined ? [] : [[key, next]];
-    }));
+    const keys = new Set([
+      ...Object.keys(current),
+      ...Object.keys(previous).filter(key => hasInvalidInside(`${id}_${key}`, [...path, key])),
+    ]);
+    const entries = [...keys].flatMap(key => {
+      const next = restore(`${id}_${key}`, current[key], previous[key], [...path, key]);
+      return next === undefined ? [] : [[key, next] as const];
+    });
+    if (entries.length === 0 && Object.keys(current).length > 0 && !isPlainObject(saved)) {
+      return undefined;
+    }
+    return Object.fromEntries(entries);
   }
   const workbench = {
     ...state,
-    config: invalid.has('yaml') ? identity?.config ?? {} : restore('root', state.config, identity?.config),
-    options: restore('options', state.options, identity?.options),
+    config: invalid.has('yaml') ? identity?.config ?? {} : restore('root', state.config, identity?.config, ['config']),
+    options: restore('options', state.options, identity?.options, ['options']),
   };
   const invalid_inputs = Object.fromEntries([...invalid].map(([id, input]) => [id, input.text]));
   return { identity, workbench, invalid_inputs };
 }
 
 export function changedSettings(
-  scope: 'config' | 'options', schema: RJSFSchema, value: JsonObject, invalid: ReadonlyMap<string, InvalidInput>,
+  scope: 'config' | 'options',
+  schema: RJSFSchema,
+  value: JsonObject,
+  invalid: ReadonlyMap<string, InvalidInput>,
+  invalidPaths?: ReadonlyMap<string, readonly string[]>,
 ) {
   const unsaved = 'Invalid input (not saved)';
   if (scope === 'config' && invalid.has('yaml')) return [{ path: scope, label: 'YAML', value: unsaved }];
   const prefix = scope === 'config' ? 'root' : 'options';
-  const invalidIds = [...invalid.keys()];
+  const unpathedIds: string[] = [];
+  const pathedKeys = new Set<string>();
+  for (const id of invalid.keys()) {
+    const path = invalidPaths?.get(id);
+    if (path?.length) {
+      if (path[0] === scope && path[1]) pathedKeys.add(path[1]);
+    } else {
+      unpathedIds.push(id);
+    }
+  }
   const sparse = scope === 'config' && readParameterCatalog(schema) !== null;
   const defaults = sparse ? {} : createDefaultObject(schema);
   const keys = new Set([...Object.keys(value), ...Object.keys(defaults), ...Object.keys(schema.properties ?? {})]);
   return [...keys].flatMap((key) => {
     const id = `${prefix}_${key}`;
     const nested = isPlainObject(value[key]) || Array.isArray(value[key]);
-    const blocked = invalid.has(id) || (nested && invalidIds.some(field => field.startsWith(id + '_')));
+    const blocked = pathedKeys.has(key) ||
+      unpathedIds.includes(id) ||
+      (nested && unpathedIds.some(field => field.startsWith(id + '_')));
     if (!blocked && (!Object.prototype.hasOwnProperty.call(value, key) || (!sparse && deepEquals(value[key], defaults[key])))) return [];
     const definition = sparse ? parameterDetails(schema, key) : schema.properties?.[key];
     const label = isPlainObject(definition) && typeof definition.title === 'string' ? definition.title : key;

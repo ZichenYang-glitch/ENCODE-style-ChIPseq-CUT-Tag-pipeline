@@ -89,6 +89,48 @@ function allowsNumericTextInput(node: unknown, rootSchema: RJSFSchema, dynamicFa
   );
 }
 
+function inspectSchemaNodeStructure(node: unknown, rootSchema: RJSFSchema) {
+  const branches = isPlainObject(node) ? resolvedNodeSchemas(node, rootSchema) : [];
+  const propMap = new Map<string, unknown>();
+  for (const branch of branches) {
+    if (!isPlainObject(branch.properties)) continue;
+    for (const [prop, def] of Object.entries(branch.properties)) {
+      if (!['__proto__', 'prototype', 'constructor'].includes(prop) && !propMap.has(prop)) {
+        propMap.set(prop, def);
+      }
+    }
+  }
+  const arrayBranches = branches.filter(
+    b => b.type === 'array' || (Array.isArray(b.type) && b.type.includes('array')) || 'items' in b || 'prefixItems' in b,
+  );
+  const objectBranches = branches.filter(
+    b => b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object')) ||
+      isPlainObject(b.properties) || isPlainObject(b.patternProperties) ||
+      b.additionalProperties === true || isPlainObject(b.additionalProperties),
+  );
+  const hasDynamicObjectProps = objectBranches.some(
+    b => b.additionalProperties === true || isPlainObject(b.additionalProperties) ||
+      isPlainObject(b.patternProperties) ||
+      ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
+        b.additionalProperties !== false && !isPlainObject(b.properties)),
+  );
+  const fallbackSchema = hasDynamicObjectProps
+    ? objectBranches.map(b => (isPlainObject(b.additionalProperties) ? b.additionalProperties : undefined)).find(Boolean)
+    : undefined;
+  const allowsUntypedAdditional = hasDynamicObjectProps && objectBranches.some(
+    b => b.additionalProperties === true ||
+      ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
+        b.additionalProperties !== false && b.additionalProperties === undefined && !isPlainObject(b.properties)),
+  );
+  const arrayItemSchema = (idx: number) => {
+    const prefixSchema = arrayBranches
+      .map(b => (Array.isArray(b.prefixItems) ? b.prefixItems[idx] : undefined))
+      .find(item => item !== undefined);
+    return prefixSchema ?? arrayBranches.map(b => b.items).find(item => item !== undefined);
+  };
+  return { propMap, arrayBranches, hasDynamicObjectProps, fallbackSchema, allowsUntypedAdditional, arrayItemSchema };
+}
+
 // Resolve RJSF field IDs using runtime row ownership when available and
 // falling back to editable numeric leaf schemas so colliding IDs like
 // nested `count.limit` and sibling `count_limit` stay isolated.
@@ -120,31 +162,8 @@ export function fieldInvalidInputIds(
     const candidates = keys.filter(key => key.startsWith(childPrefix));
     if (candidates.length === 0) return;
 
-    const branches = isPlainObject(node) ? resolvedNodeSchemas(node, rootSchema) : [];
-    const propMap = new Map<string, unknown>();
-    for (const branch of branches) {
-      if (!isPlainObject(branch.properties)) continue;
-      for (const [prop, def] of Object.entries(branch.properties)) {
-        if (!['__proto__', 'prototype', 'constructor'].includes(prop) && !propMap.has(prop)) {
-          propMap.set(prop, def);
-        }
-      }
-    }
-
-    const arrayBranches = branches.filter(
-      b => b.type === 'array' || (Array.isArray(b.type) && b.type.includes('array')) || 'items' in b || 'prefixItems' in b,
-    );
-    const objectBranches = branches.filter(
-      b => b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object')) ||
-        isPlainObject(b.properties) || isPlainObject(b.patternProperties) ||
-        b.additionalProperties === true || isPlainObject(b.additionalProperties),
-    );
-    const hasDynamicObjectProps = objectBranches.some(
-      b => b.additionalProperties === true || isPlainObject(b.additionalProperties) ||
-        isPlainObject(b.patternProperties) ||
-        ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
-          b.additionalProperties !== false && !isPlainObject(b.properties)),
-    );
+    const { propMap, arrayBranches, hasDynamicObjectProps, fallbackSchema, allowsUntypedAdditional, arrayItemSchema } =
+      inspectSchemaNodeStructure(node, rootSchema);
 
     if (arrayBranches.length > 0) {
       const indices = new Set<number>(Array.isArray(val) ? val.map((_, idx) => idx) : []);
@@ -154,11 +173,7 @@ export function fieldInvalidInputIds(
         if (match) indices.add(Number(match[1]));
       }
       for (const idx of indices) {
-        const prefixSchema = arrayBranches
-          .map(b => (Array.isArray(b.prefixItems) ? b.prefixItems[idx] : undefined))
-          .find(item => item !== undefined);
-        const itemSchema = prefixSchema ?? arrayBranches.map(b => b.items).find(item => item !== undefined);
-        collect(itemSchema, Array.isArray(val) ? val[idx] : undefined, `${id}_${idx}`, false, visited);
+        collect(arrayItemSchema(idx), Array.isArray(val) ? val[idx] : undefined, `${id}_${idx}`, false, visited);
       }
     }
 
@@ -168,14 +183,6 @@ export function fieldInvalidInputIds(
     }
 
     if (hasDynamicObjectProps) {
-      const fallbackSchema = objectBranches
-        .map(b => (isPlainObject(b.additionalProperties) ? b.additionalProperties : undefined))
-        .find(Boolean);
-      const allowsUntypedAdditional = objectBranches.some(
-        b => b.additionalProperties === true ||
-          ((b.type === 'object' || (Array.isArray(b.type) && b.type.includes('object'))) &&
-            b.additionalProperties !== false && b.additionalProperties === undefined && !isPlainObject(b.properties)),
-      );
       if (isPlainObject(val)) {
         for (const key of Object.keys(val)) {
           if (['__proto__', 'prototype', 'constructor'].includes(key) || propMap.has(key)) continue;
@@ -334,8 +341,9 @@ interface ParameterView {
   disabled: boolean;
   resetCounts: Readonly<Record<string, number>>;
   rowInvalidInputs?: ReadonlyMap<string, ReadonlyMap<string, InvalidInput>>;
+  rowInvalidPaths?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
   unownedInvalidInputs?: ReadonlyMap<string, InvalidInput>;
-  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput) => void;
+  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput, path?: readonly string[]) => void;
   onUpdateField: (name: string, nextValue: JsonValue | undefined, resetControl?: boolean, focusField?: boolean) => void;
   onJumpToField: (name: string) => void;
   onShowAllEditable: () => void;
@@ -348,6 +356,7 @@ function CatalogRowInputScope({
   fieldSchema,
   fieldValue,
   rowOwnedInputs,
+  rowOwnedPaths,
   unownedInvalidInputs,
   onSetInvalidInput,
   children,
@@ -357,30 +366,40 @@ function CatalogRowInputScope({
   fieldSchema: unknown;
   fieldValue: JsonValue | undefined;
   rowOwnedInputs?: ReadonlyMap<string, InvalidInput>;
+  rowOwnedPaths?: ReadonlyMap<string, readonly string[]>;
   unownedInvalidInputs?: ReadonlyMap<string, InvalidInput>;
-  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput) => void;
+  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput, path?: readonly string[]) => void;
   children: ReactNode;
 }) {
   const outer = useContext(DraftInputContext);
   const fallbackSource = unownedInvalidInputs ?? outer.invalidInputs;
   const value = useMemo(() => {
     const owned = new Map<string, InvalidInput>();
+    const ownedPaths = new Map<string, readonly string[]>();
     for (const id of fieldInvalidInputIds(schema, fieldSchema, name, fieldValue, fallbackSource)) {
       const input = fallbackSource.get(id);
-      if (input) owned.set(id, input);
+      if (input) {
+        owned.set(id, input);
+        const path = outer.invalidInputPaths?.get(id);
+        if (path) ownedPaths.set(id, path);
+      }
     }
     if (rowOwnedInputs) {
-      for (const [rawId, input] of rowOwnedInputs) owned.set(rawId, input);
+      for (const [key, input] of rowOwnedInputs) owned.set(key, input);
+    }
+    if (rowOwnedPaths) {
+      for (const [key, path] of rowOwnedPaths) ownedPaths.set(key, path);
     }
     const matchesOuter = owned.size === outer.invalidInputs.size &&
       [...owned.entries()].every(([id, input]) => outer.invalidInputs.get(id) === input);
     return {
       invalidInputs: matchesOuter ? outer.invalidInputs : owned,
+      invalidInputPaths: ownedPaths.size > 0 ? ownedPaths : outer.invalidInputPaths,
       setInvalidInput: onSetInvalidInput
-        ? (id: string, input?: InvalidInput) => onSetInvalidInput(name, id, input)
+        ? (id: string, input?: InvalidInput, path?: readonly string[]) => onSetInvalidInput(name, id, input, path)
         : outer.setInvalidInput,
     };
-  }, [name, schema, fieldSchema, fieldValue, rowOwnedInputs, fallbackSource, outer.invalidInputs, outer.setInvalidInput, onSetInvalidInput]);
+  }, [name, schema, fieldSchema, fieldValue, rowOwnedInputs, rowOwnedPaths, fallbackSource, outer.invalidInputs, outer.invalidInputPaths, outer.setInvalidInput, onSetInvalidInput]);
 
   return <DraftInputContext.Provider value={value}>{children}</DraftInputContext.Provider>;
 }
@@ -390,7 +409,7 @@ function CatalogRowInputScope({
 export function ParameterCatalog({ properties, schema, formData, description }: ObjectFieldTemplateProps) {
   const {
     parameters, query, showAll, showHidden, focusOnly, disabled,
-    resetCounts, rowInvalidInputs, unownedInvalidInputs, onSetInvalidInput,
+    resetCounts, rowInvalidInputs, rowInvalidPaths, unownedInvalidInputs, onSetInvalidInput,
     onUpdateField, onJumpToField, onShowAllEditable,
   } = useContext(ParameterViewContext)!;
   const { invalidInputs } = useContext(DraftInputContext);
@@ -665,6 +684,7 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
                         fieldSchema={schema.properties?.[name]}
                         fieldValue={currentValue}
                         rowOwnedInputs={rowInvalidInputs?.get(name)}
+                        rowOwnedPaths={rowInvalidPaths?.get(name)}
                         unownedInvalidInputs={fallbackInputs}
                         onSetInvalidInput={onSetInvalidInput}
                       >

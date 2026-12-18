@@ -1369,3 +1369,211 @@ describe('workflow-driven draft', () => {
     expect(button('Inputs')).toHaveAttribute('aria-current', 'page');
   });
 });
+
+describe('local copy export confirmation and collision preservation', () => {
+  const collidingSchema = {
+    ...schema,
+    config_schema: {
+      $schema: SUPPORTED_SCHEMA_DIALECT,
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: {
+          type: 'object',
+          title: 'Count settings',
+          properties: { limit: { type: 'integer', title: 'Nested limit', minimum: 1 } },
+        },
+        count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    },
+  };
+  const collidingDraft = {
+    ...draft,
+    config: { count: { limit: 7 }, count_limit: 9 },
+  };
+
+  async function readCapturedBlob(blob: Blob): Promise<Record<string, unknown>> {
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsText(blob);
+    });
+    return JSON.parse(text) as Record<string, unknown>;
+  }
+
+  it('exports immediately when there are no invalid inputs, and warns with jump + preserved edits when an input is invalid', async () => {
+    const user = userEvent.setup();
+    const blobs: Blob[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((obj: Blob | MediaSource) => {
+      if (obj instanceof Blob) blobs.push(obj);
+      return 'blob:mock';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    try {
+      api.getWorkflowSchema.mockResolvedValue(collidingSchema);
+      api.getIntakeDraft.mockResolvedValue(collidingDraft);
+      api.putIntakeDraft.mockImplementation(async (_, body) => ({ ...collidingDraft, config: body.config, revision: 3 }));
+      mount();
+
+      // Clean export completes immediately without any dialog.
+      await user.click(await screen.findByRole('button', { name: 'Export local copy' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(blobs).toHaveLength(1);
+      expect((await readCapturedBlob(blobs[0])).workbench).toMatchObject({ config: { count: { limit: 7 }, count_limit: 9 } });
+
+      // Edit count.limit 7 -> 8, then enter invalid 3.5 into count_limit before autosave.
+      await user.click(button('Workflow settings'));
+      const countRow = document.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+      const flatRow = document.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+      const countInput = within(countRow).getByRole('spinbutton');
+      const flatInput = within(flatRow).getByRole('spinbutton');
+      fireEvent.input(countInput, { target: { value: '8' } });
+      fireEvent.input(flatInput, { target: { value: '3.5' } });
+      expect(screen.getByLabelText('Changed settings')).toHaveTextContent('Count settings = {"limit":8}');
+      expect(screen.getByLabelText('Changed settings')).toHaveTextContent('Count limit = Invalid input (not saved)');
+      expect(button('Export JSON')).toBeDisabled();
+
+      // Clicking Export local copy opens confirmation instead of downloading silently.
+      await user.click(button('Export local copy'));
+      const dialog = screen.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+      expect(dialog).toHaveTextContent('Count limit (count_limit)');
+      expect(dialog).toHaveTextContent('"3.5"');
+      expect(dialog).toHaveTextContent('keeps the last saved value (9)');
+      expect(blobs).toHaveLength(1);
+
+      // Cancel keeps edits intact without downloading.
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(blobs).toHaveLength(1);
+      expect(countInput).toHaveValue(8);
+      expect(flatInput).toHaveValue(3.5);
+
+      // Export anyway downloads with count.limit=8 preserved (not 7) and raw text recorded.
+      await user.click(button('Export local copy'));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Export anyway' }));
+      expect(blobs).toHaveLength(2);
+      const exported = await readCapturedBlob(blobs[1]);
+      expect(exported.workbench).toMatchObject({ config: { count: { limit: 8 }, count_limit: 9 } });
+      expect(exported.invalid_inputs).toEqual({ root_count_limit: '3.5' });
+
+      // Continue editing valid count.limit 8 -> 10 while count_limit holds 3.5: zero PUTs, keeps 3.5 and exports 10/9.
+      fireEvent.input(countInput, { target: { value: '10' } });
+      expect(flatInput).toHaveValue(3.5);
+      expect(api.putIntakeDraft).not.toHaveBeenCalled();
+      await user.click(button('Export local copy'));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Export anyway' }));
+      expect(blobs).toHaveLength(3);
+      const continued = await readCapturedBlob(blobs[2]);
+      expect(continued.workbench).toMatchObject({ config: { count: { limit: 10 }, count_limit: 9 } });
+      expect(continued.invalid_inputs).toEqual({ root_count_limit: '3.5' });
+
+      // Collapse settings, click Export local copy, then Review setting -> re-opens and focuses count_limit.
+      await user.click(button('Workflow settings'));
+      await user.click(button('Export local copy'));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Review setting' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(flatInput).toHaveFocus();
+      expect(countInput).toHaveValue(10);
+      expect(flatInput).toHaveValue(3.5);
+
+      // Fix count_limit to 12, save, and verify clean direct export.
+      fireEvent.input(flatInput, { target: { value: '12' } });
+      await screen.findByText('Draft saved · revision 3', {}, { timeout: 2000 });
+      await user.click(button('Export local copy'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(blobs).toHaveLength(4);
+      expect((await readCapturedBlob(blobs[3])).workbench).toMatchObject({ config: { count: { limit: 10 }, count_limit: 12 } });
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  it('isolates same-group nested/underscore siblings, non-catalog nested fields, array items, and execution options on export and focus', async () => {
+    const user = userEvent.setup();
+    const blobs: Blob[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((obj: Blob | MediaSource) => {
+      if (obj instanceof Blob) blobs.push(obj);
+      return 'blob:mock';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    try {
+      // 1. Non-catalog schema with nested count.limit (no count_limit sibling) + execution option capacity & levels array.
+      const nonCatalogSchema = {
+        ...schema,
+        config_schema: {
+          $schema: SUPPORTED_SCHEMA_DIALECT,
+          type: 'object',
+          properties: {
+            count: { type: 'object', properties: { limit: { type: 'integer' } } },
+          },
+        },
+        option_schema: {
+          $schema: SUPPORTED_SCHEMA_DIALECT,
+          type: 'object',
+          properties: {
+            capacity: { type: 'integer', title: 'Capacity' },
+            levels: { type: 'array', items: { type: 'integer' } },
+          },
+        },
+      };
+      api.getWorkflowSchema.mockResolvedValue(nonCatalogSchema);
+      api.getIntakeDraft.mockResolvedValue({
+        ...draft,
+        config: { count: { limit: 7 } },
+        options: { capacity: 4, levels: [10, 20] },
+      });
+      const firstMount = mount();
+      await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+
+      const nonCatalogLimit = document.querySelector<HTMLInputElement>('[data-field-path=\'["count","limit"]\'] input')!;
+      fireEvent.input(nonCatalogLimit, { target: { value: '3.5' } });
+      await user.click(button('Export local copy'));
+      let dialog = screen.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+      expect(dialog).toHaveTextContent('count.limit');
+      expect(dialog).not.toHaveTextContent('count_limit');
+      expect(dialog).toHaveTextContent('keeps the last saved value (7)');
+      await user.click(within(dialog).getByRole('button', { name: 'Review setting' }));
+      expect(nonCatalogLimit).toHaveFocus();
+
+      // Fix count.limit, then test execution option capacity and array item focus.
+      fireEvent.input(nonCatalogLimit, { target: { value: '8' } });
+      const capacityInput = document.querySelector<HTMLInputElement>('[data-field-path=\'["capacity"]\'] input')!;
+      fireEvent.input(capacityInput, { target: { value: '3.5' } });
+      await user.click(button('Workflow settings'));
+      await user.click(button('Export local copy'));
+      dialog = screen.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+      expect(dialog).toHaveTextContent('Capacity (capacity)');
+      await user.click(within(dialog).getByRole('button', { name: 'Review setting' }));
+      expect(capacityInput).toHaveFocus();
+
+      fireEvent.input(capacityInput, { target: { value: '6' } });
+      const level1Input = document.querySelector<HTMLInputElement>('[data-field-path=\'["levels","1"]\'] input')!;
+      fireEvent.input(level1Input, { target: { value: '2.5' } });
+      await user.click(button('Export local copy'));
+      dialog = screen.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+      expect(dialog).toHaveTextContent('levels.1');
+      await user.click(within(dialog).getByRole('button', { name: 'Review setting' }));
+      expect(level1Input).toHaveFocus();
+      expect(firstMount).toBeDefined();
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+});

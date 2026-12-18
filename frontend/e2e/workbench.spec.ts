@@ -1239,8 +1239,11 @@ for (const mode of ['Form', 'YAML']) {
     const summary = page.getByLabel('Changed settings');
     await expect(summary).toContainText('Invalid input (not saved)');
     await expect(summary).not.toContainText('900719925474099');
+    await page.getByRole('button', { name: 'Export local copy' }).click();
+    const exportDialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+    await expect(exportDialog).toBeVisible();
     const [download] = await Promise.all([
-      page.waitForEvent('download'), page.getByRole('button', { name: 'Export local copy' }).click(),
+      page.waitForEvent('download'), exportDialog.getByRole('button', { name: 'Export anyway' }).click(),
     ]);
     const copy = JSON.parse(await readFile(await download.path(), 'utf8'));
     expect(copy.workbench.config).toEqual({ threads: 8 });

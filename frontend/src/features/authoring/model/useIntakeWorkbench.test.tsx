@@ -109,6 +109,62 @@ describe('unsaved number recovery', () => {
       { path: 'config', label: 'YAML', value: 'Invalid input (not saved)' },
     ]);
   });
+
+  it('disambiguates colliding nested and underscore keys via invalidInputPaths without reverting valid edits', () => {
+    const collidingSaved = {
+      ...baseDraft,
+      config: { count: { limit: 7, other: 1 }, count_limit: 9 },
+    };
+    const collidingLocal = {
+      config: { count: { limit: 8, other: 2 }, count_limit: 9 },
+      options: {},
+      rows: baseDraft.sample_rows,
+      pairing_confirmation: null,
+    };
+    const flatInvalid = new Map([['root_count_limit', { text: '3.5', message: 'Whole number' }]]);
+    const flatPaths = new Map<string, readonly string[]>([['root_count_limit', ['config', 'count_limit']]]);
+    const collidingSchema = {
+      type: 'object' as const,
+      properties: {
+        count: { type: 'object' as const, title: 'Count settings', properties: { limit: { type: 'integer' as const }, other: { type: 'integer' as const } } },
+        count_limit: { type: 'integer' as const, title: 'Count limit' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+
+    // Edited count.limit=8 stays intact when sibling count_limit is invalid.
+    expect(localDraftCopy(collidingSaved, collidingLocal, flatInvalid, flatPaths)).toEqual({
+      identity: collidingSaved,
+      workbench: { ...collidingLocal, config: { count: { limit: 8, other: 2 }, count_limit: 9 } },
+      invalid_inputs: { root_count_limit: '3.5' },
+    });
+    expect(changedSettings('config', collidingSchema, collidingLocal.config, flatInvalid, flatPaths).map(x => [x.path, x.value])).toEqual([
+      ['config.count', '{"limit":8,"other":2}'],
+      ['config.count_limit', 'Invalid input (not saved)'],
+    ]);
+
+    // Reverse: nested count.limit invalid (re-keyed to root_count) preserves count.other=2 and count_limit=8.
+    const nestedLocal = {
+      config: { count: { limit: 3, other: 2 }, count_limit: 8 },
+      options: {},
+      rows: baseDraft.sample_rows,
+      pairing_confirmation: null,
+    };
+    const nestedInvalid = new Map([['root_count', { text: '3.5', message: 'Whole number' }]]);
+    const nestedPaths = new Map<string, readonly string[]>([['root_count', ['config', 'count', 'limit']]]);
+    expect(localDraftCopy(collidingSaved, nestedLocal, nestedInvalid, nestedPaths)).toEqual({
+      identity: collidingSaved,
+      workbench: { ...nestedLocal, config: { count: { limit: 7, other: 2 }, count_limit: 8 } },
+      invalid_inputs: { root_count: '3.5' },
+    });
+    expect(changedSettings('config', collidingSchema, nestedLocal.config, nestedInvalid, nestedPaths).map(x => [x.path, x.value])).toEqual([
+      ['config.count', 'Invalid input (not saved)'],
+      ['config.count_limit', '8'],
+    ]);
+  });
 });
 
 describe('draft revision checks on recovery', () => {
