@@ -3,7 +3,8 @@ import hashlib
 import json
 import re
 
-SUFFIX = "execution.2"
+SUFFIX = "execution.3"
+LEGACY_SUFFIXES = ("execution.2",)
 PREP = "NFCORE_RNASEQ:PREPARE_GENOME:"
 RNA = "NFCORE_RNASEQ:RNASEQ:"
 FILTER = RNA + "FASTQ_QC_TRIM_FILTER_SETSTRANDEDNESS:"
@@ -62,7 +63,7 @@ def inputs(pack_dir):
     return "\n".join(lines) + "\n"
 
 
-def declare(text, inventory, *, extra=None):
+def declare(text, inventory, *, extra=None, lock_testdata=True):
     modules = {row["process"]: row for row in inventory} | (EXTRA if extra is None else extra)
     entries, coordinates, roles = [], {}, []
 
@@ -150,6 +151,10 @@ def declare(text, inventory, *, extra=None):
 
     raw = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(raw).hexdigest()
+    if lock_testdata:
+        if text.count("\n  locked_params:\n") != 1 or "pipelines_testdata_base_path" in text:
+            raise ValueError("unexpected locked_params declaration")
+        text = text.replace("\n  locked_params:\n", '\n  locked_params:\n    pipelines_testdata_base_path: "."\n', 1)
     images = "".join(f"    - {json.dumps(key)}\n" for key in sorted(coordinates))
     text = f"# execution inventory sha256 {digest}\n" + text.replace("\nengine:\n", "\nengine:\n  internal_images:\n" + images)
     text += "outputs:\n  required_anchors: []\n  artifacts:\n"

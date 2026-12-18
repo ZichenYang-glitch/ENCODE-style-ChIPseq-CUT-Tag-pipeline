@@ -121,7 +121,7 @@ hooks: {}
 
 `file-path`、`directory-path`、`path` 和 `exists` 只可用于受控位置。参考的 `text/plain` 检测前 512 字节的 MIME（gzip 先解压取样），平台的 `text/csv` 要求实际生成并验证 CSV。原生 `input` 的 `schema` 指声明绑定的本地样本契约，禁止外部读取。站点提供引擎参数时，确认、重放和 conformance 按同一组获准值核对原生 schema，受控快照的确认摘要绑定这组值。未提供引擎参数时，输入校验可用平台相对路径预览必填 `input`、`outdir`。占位值不能填入执行计划。绑定参考槽的计划必须通过站点批准的参数文件交付全部参考参数。计划成员遵循执行器的单段文件名规则，不得覆盖 `envelope` 或 `nextflow.config`。有参考槽、站点引擎参数或生效的可配置参数（含默认值）时，若只有样本表通道，完整 conformance 拒绝，预检返回 409，计划文件和 Attempt 均不创建。仅使用 Pack 锁定常量的旧入口可以只交样本表。预约前再次检查布局和参数文件。不能表示的多参考计划也在预检拒绝。
 
-**Nextflow 启动目录（IRENE-495，设计已定，待实现）。** 驱动在每次启动和恢复前准备好受控的启动目录。Nextflow Pack 可在 `schema.locked_params` 中用字面量 `"."` 指向该目录，仅适用于原生格式为 `directory-path` 的参数。编译时按原值匹配，保留原生校验和参数所有权规则。不得将 `"./"`、其他相对路径、绝对路径或 URL 作为目录常量。该规则不适用于 `file-path`、`path`、表单默认值或 `EngineParams`，不扩展参考槽、挂载或运行时参数接口。
+**Nextflow 启动目录（IRENE-495）。** 驱动在每次启动和恢复前准备好受控的启动目录。Nextflow Pack 可在 `schema.locked_params` 中用字面量 `"."` 指向该目录，仅适用于原生格式为 `directory-path` 的参数。编译时按原值匹配，保留原生校验和参数所有权规则。不得将 `"./"`、其他相对路径、绝对路径或 URL 作为目录常量。该规则不适用于 `file-path`、`path`、表单默认值或 `EngineParams`，不扩展参考槽、挂载或运行时参数接口。
 
 部署用单个 `Reference` 或逐行选择的 `References` 数组，二者互斥。版本 ID 在登记集合内唯一。复合登记增加 `slots` 对象，以槽名为键，值为 `{kind,relative_path}`。成员按槽名和相对路径升序排列，目录精确覆盖所有普通文件，前缀取同一前缀下 1–4、rev.1–2 六件同族 bt2 或 bt2l。旧登记无 `slots` 时每槽只允许一个文件。快照按样本首次使用顺序收录所选版本和完整成员，行内 ID 仍保留。实验和对照不得错绑参考。
 
@@ -659,17 +659,17 @@ IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `-
 | --- | --- | --- |
 | `--bulk-test` | `.test.1.input.1` | 输入核对，声明 `review_only: true` |
 | 再加 `--test-source` | `.test.1.source.2` | 源码核对，同样只读 |
-| 默认 `prepare-pack` | `.execution.2.images.1` | 普通 Bulk，按 S2i 声明交付和内部镜像，复用 `rnaseq-reference-v1`；结果词典 `.execution.2` |
+| 默认 `prepare-pack` | `.execution.3.images.1` | 普通 Bulk，按 S2i 声明交付和内部镜像，复用 `rnaseq-reference-v1`；结果词典 `.execution.2` |
 | `prepare-pack --production-review` | `.production.3` | 历史生产核对稿，保留 `review_only: true` 和原 56 项 `processes` |
 | `prepare-pack --test-execution` | `.test.1.execution.2.images.1` | 官方 test，按 S2i 声明交付和内部镜像，按 Standard 首装授权 |
 
-**普通 Bulk 离线启动（IRENE-495，待实现）。** 下一版默认 `prepare-pack` 仅在普通执行声明中锁定 `pipelines_testdata_base_path: "."`。这样 nf-schema 校验未使用的测试目录时只需访问本地启动目录。用新版本和新锁制备，保留原有双槽参考、结果词典和镜像映射。旧 `.execution.2` 与 `.execution.2.images.1` 仍按原声明、原锁核对和恢复。随包基础示例、生产核对稿和官方 test 均保持原样。
+**普通 Bulk 离线启动（IRENE-495）。** 默认 `prepare-pack` 在普通执行声明 `1.0.0-alpha.4.execution.3.images.1` 中仅锁定 `pipelines_testdata_base_path: "."`。这样 nf-schema 校验未使用的测试目录时只需访问本地启动目录。保留原有双槽参考、结果词典和镜像映射及各自新锁；旧 `.execution.2` 与 `.execution.2.images.1` 仍按原声明、原锁核对和恢复。随包基础示例、生产核对稿和官方 test 均保持原样。
 
 验收时用同一组合成输入比较新旧执行包。新包的 `plan/params.json` 只增加上述一项，样本表和驱动配置字节一致，上游参数校验保持开启。重新编译应得到同一新锁。替换目录值后重放须拒绝。
 
-**IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（`bulk-rnaseq 1.0.0-alpha.4.execution.2.images.1`，结果词典 `1.0.0-alpha.4.execution.2`）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
+**IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（当前 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`，结果词典 `1.0.0-alpha.4.execution.2`；旧 `.execution.2` 与 `.execution.2.images.1` 保留）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
 
-普通 Bulk 执行版沿用随包 `packs/bulk-rnaseq/workflow.yaml` 的样本表列、可读阈值、17 项固定参数（含 `aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`rseqc_modules=…,tin`）及双槽参考契约 `rnaseq-reference-v1`（`fasta`、`gtf` 与 `annotation_style` 派生的 `gencode`），不借用 `NextflowProfile=test` 或八槽参考。经逐文件核对 `nf-core/rnaseq 3.26.0`（`e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）的真实工作流与模块配置，本版以词典 `1.10` 声明：
+普通 Bulk 执行版沿用随包 `packs/bulk-rnaseq/workflow.yaml` 的样本表列、可读阈值、17 项固定参数（含 `aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`rseqc_modules=…,tin`）及双槽参考契约 `rnaseq-reference-v1`（`fasta`、`gtf` 与 `annotation_style` 派生的 `gencode`），并由普通执行声明追加本地目录固定参数 `pipelines_testdata_base_path=.`，不借用 `NextflowProfile=test` 或八槽参考。经逐文件核对 `nf-core/rnaseq 3.26.0`（`e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）的真实工作流与模块配置，本版以词典 `1.10` 声明：
 
 - **内部镜像键（55 项，24 个上游坐标）。** 覆盖普通 Bulk 固定参数与双槽参考下可达的完整调用路径，含缺 `transcript_fasta` 时由 `PREPARE_GENOME` 调用的 `MAKE_TRANSCRIPTS_FASTA`（`modules/nf-core/rsem/preparereference/main.nf`，已载入同版审计），以及 `strandedness=auto` 且无预建索引时调用的 `SALMON_INDEX`。不纳入 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对及 `STRINGTIE_STRINGTIE`。制备普通 Bulk 时（或对已制备 Pack 配 `--lock-sha256`）可通过 `--coordinates` / `--reuse-profile` 与 `--candidate-profile` 按已有坐标与固定摘要生成可供 `--profile` 直接使用的候选映射，显式报告缺失坐标与键，冲突、共享镜像不一致或短名猜配均拒绝，仍保留 `--check-images` 核对与换版确认。
 - **交付规则（12 个进程，每样本 17 条 `source_bytes` 和 1 条 `tsv` 规则）。** 逐样本收取 STAR 日志与剪接位点、Picard 输出的 BAM（保留已标记的重复读段）、对应的 BAI 与最终 flagstat/idxstats、featureCounts biotype 汇总、四份 RSeQC 文本（`bam_stat`、`infer_experiment`、`read_distribution` 与 `RSEQC_TIN` 的 `{sample}.summary.txt`）、合并链向 bigWig，以及原始 FastQC 的 6 项可选 HTML/ZIP。早期同名统计任务不能代交，成功计划仍要求各样本必交产物齐全。
@@ -708,7 +708,7 @@ IRENE-320 的输入草稿有八个参考槽。`bbsplit_fasta_list` 的文件摘�
 
 **IRENE-475，已批准，待复核。** Standard Nextflow 执行包可在 `workflow.yaml` 的 `engine.task_coordinates` 声明一份非空映射。键集须与全部交付进程和已声明镜像键的并集完全相同，保留命名空间。值使用带仓库主机名与完整路径的 Docker 引用，显式给出标签或 `@sha256:` 加 64 位小写十六进制摘要。拒绝空值、重复键、缺项、额外项和动态表达式。多个键可共用同一引用。
 
-制备工具只从所选配置已经核实的映射生成此字段。普通 Bulk 和官方 test 各用自己的 `task_coordinates`，结果词典版本不变，成品版本在原执行声明后加 `.images.1`（如 `.execution.2.images.1`、`.test.1.execution.2.images.1`）。不扫描运行分支，不按短名补全。映射由现有锁的 `files["workflow.yaml"]` 覆盖，不另发镜像锁。报告可显示同一份生成结果，安装时只读已验锁的包。此字段不改变结果契约、站点权限或任务归属，也不批准标签指向的内容。省略时旧锁、手工绑定和运行记录继续有效。详见[安装确认](workflow-library-and-configuration-spec.md#安装时准备-docker-镜像)。
+制备工具只从所选配置已经核实的映射生成此字段。普通 Bulk 和官方 test 各用自己的 `task_coordinates`，结果词典版本不变，成品版本在原执行声明后加 `.images.1`（如 `.execution.3.images.1`、`.test.1.execution.2.images.1`）。不扫描运行分支，不按短名补全。映射由现有锁的 `files["workflow.yaml"]` 覆盖，不另发镜像锁。报告可显示同一份生成结果，安装时只读已验锁的包。此字段不改变结果契约、站点权限或任务归属，也不批准标签指向的内容。省略时旧锁、手工绑定和运行记录继续有效。详见[安装确认](workflow-library-and-configuration-spec.md#安装时准备-docker-镜像)。
 
 ### 部署资格
 

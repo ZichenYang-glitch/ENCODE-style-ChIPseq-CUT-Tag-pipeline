@@ -214,7 +214,7 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	defer root.Close()
 	a, err := pack.Load(root, pack.Digest(rawLock))
 	traceOK(t, err)
-	if a.ID() != "bulk-rnaseq" || a.Version() != "1.0.0-alpha.4.execution.2.images.1" || a.ReviewOnly() || a.Tables() || len(a.TaskCoordinates()) != 55 {
+	if a.ID() != "bulk-rnaseq" || a.Version() != "1.0.0-alpha.4.execution.3.images.1" || a.ReviewOnly() || a.Tables() || len(a.TaskCoordinates()) != 55 {
 		t.Fatalf("unexpected ordinary Bulk Pack: id=%s version=%s review=%v tables=%v", a.ID(), a.Version(), a.ReviewOnly(), a.Tables())
 	}
 
@@ -239,14 +239,61 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 		"options": map[string]any{},
 	}
 	engine := map[string]any{"input": "plan/samples.csv", "outdir": "results"}
+	layout := pack.PlanFiles{SampleSheet: "plan/samples.csv", Parameters: "plan/params.json"}
 	admitted, err := a.AdmitFixture(resRoot, ref, nil, inputs, engine)
 	traceOK(t, err)
-	rendered, _, err := a.RenderPlan(pack.PlanFiles{SampleSheet: "plan/samples.csv", Parameters: "plan/params.json"}, admitted.Inputs, admitted.Slots, engine)
+	rendered, _, err := a.RenderPlan(layout, admitted.Inputs, admitted.Slots, engine)
 	traceOK(t, err)
 	var params map[string]any
 	traceOK(t, json.Unmarshal(rendered["plan/params.json"], &params))
 	if params["gencode"] != true || params["skip_bbsplit"] != true || params["skip_pseudo_alignment"] != true || params["aligner"] != "star_salmon" || !strings.Contains(params["rseqc_modules"].(string), "tin") {
 		t.Fatalf("unexpected rendered params: %+v", params)
+	}
+	if params["pipelines_testdata_base_path"] != "." || len(params) != 25 || params["validate_params"] != nil {
+		t.Fatalf("ordinary Bulk params must add only the local testdata base: %+v", params)
+	}
+	extraEngine := maps.Clone(engine)
+	extraEngine["pipelines_testdata_base_path"] = "plan"
+	if _, _, err := a.RenderPlan(layout, admitted.Inputs, admitted.Slots, extraEngine); err == nil || !strings.Contains(err.Error(), "unexpected engine key") {
+		t.Fatalf("EngineParams accepted pipelines_testdata_base_path: %v", err)
+	}
+	changed := maps.Clone(params)
+	changed["pipelines_testdata_base_path"] = "plan"
+	changedRaw, err := json.Marshal(changed)
+	traceOK(t, err)
+	changedFiles := maps.Clone(rendered)
+	changedFiles["plan/params.json"] = changedRaw
+	if a.CheckPlanFiles(layout, admitted.Inputs, admitted.Slots, engine, changedFiles) == nil {
+		t.Fatal("replay accepted a replaced locked testdata directory")
+	}
+	var legacyOutputs map[string]bool
+	if legacyDir := os.Getenv("BULK_EXECUTION_LEGACY"); legacyDir != "" {
+		rawLegacyLock, err := os.ReadFile(filepath.Join(legacyDir, "pack.lock.json"))
+		traceOK(t, err)
+		legacyRoot, err := safefs.Open(safefs.Reference, legacyDir, safefs.Options{})
+		traceOK(t, err)
+		defer legacyRoot.Close()
+		legacy, err := pack.Load(legacyRoot, pack.Digest(rawLegacyLock))
+		traceOK(t, err)
+		if legacy.Version() != "1.0.0-alpha.4.execution.2.images.1" || !bytes.Equal(legacy.ResultContract(), a.ResultContract()) ||
+			!maps.Equal(legacy.TaskCoordinates(), a.TaskCoordinates()) || !maps.Equal(legacy.OutputProcesses(), a.OutputProcesses()) {
+			t.Fatal("legacy execution pack changed contract, mapping or output processes")
+		}
+		legacyOutputs = legacy.OutputProcesses()
+		oldAdmitted, err := legacy.AdmitFixture(resRoot, ref, nil, inputs, engine)
+		traceOK(t, err)
+		oldRendered, _, err := legacy.RenderPlan(layout, oldAdmitted.Inputs, oldAdmitted.Slots, engine)
+		traceOK(t, err)
+		var oldParams map[string]any
+		traceOK(t, json.Unmarshal(oldRendered["plan/params.json"], &oldParams))
+		if len(oldParams) != 24 || oldParams["pipelines_testdata_base_path"] != nil {
+			t.Fatalf("unexpected legacy params: %+v", oldParams)
+		}
+		want := maps.Clone(oldParams)
+		want["pipelines_testdata_base_path"] = "."
+		if !pack.EqualJSON(params, want) || !bytes.Equal(rendered["plan/samples.csv"], oldRendered["plan/samples.csv"]) {
+			t.Fatal("new execution pack changed inputs beyond the locked testdata directory")
+		}
 	}
 	doc, err := a.PlanDocument(admitted.Inputs, admitted.References, nil)
 	traceOK(t, err)
@@ -264,6 +311,13 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	traceOK(t, err)
 	var site Site
 	traceOK(t, json.Unmarshal(rawProfile, &site))
+	driverConfig := site.nextflowConfig(a.OutputProcesses())
+	if bytes.Contains(driverConfig, []byte("validate_params")) {
+		t.Fatal("driver config disabled parameter validation")
+	}
+	if legacyOutputs != nil && !bytes.Equal(driverConfig, site.nextflowConfig(legacyOutputs)) {
+		t.Fatal("driver config changed between legacy and new execution packs")
+	}
 	d, intent, work := setup(t, "nextflow", "docker")
 	d.Site.TaskImages = site.TaskImages
 

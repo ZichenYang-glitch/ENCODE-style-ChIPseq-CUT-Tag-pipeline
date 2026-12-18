@@ -527,15 +527,19 @@ def check(binary, root):
     prepare_review(pack / "nested")
     prepare_review(installed / "nested")
 
-    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.2.images.1).
+    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.3.images.1).
     # The result dictionary stays on execution.2; the mapping suffix adds a distinct lock.
     exec_dir = root / "bulk-exec"
     exec_result = prepare(exec_dir.name, success=True)
     exec_report = json.loads(exec_result.stdout)
     exec_lock = digest(exec_dir / "pack.lock.json")
     assert exec_lock not in (*old_locks, lock)
-    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.2.images.1"
+    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.3.images.1"
     assert json.loads((exec_dir / "dictionary.json").read_bytes())["version"] == "1.0.0-alpha.4.execution.2"
+    workflow_text = (exec_dir / "workflow.yaml").read_text()
+    locked_line = '    pipelines_testdata_base_path: "."\n'
+    assert workflow_text.count(locked_line) == 1
+    assert "locked_params:\n" + locked_line in workflow_text
     assert exec_report["ready"] is False and exec_report["review_only"] is False and exec_report["qc_status"] == "unknown"
     assert exec_report["IncludeNextflowConfig"] is True and "NextflowProfile" not in exec_report
     assert (exec_report["process_count"], exec_report["image_coordinates"], exec_report["output_process_count"]) == (55, 24, 12)
@@ -559,6 +563,8 @@ def check(binary, root):
     assert "NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA" in exec_contract["internal_images"]
     assert not any("BBMAP_BBSPLIT" in k for k in exec_contract["internal_images"])
     assert digest(exec_dir / "workbench.schema.json") == digest(dest / "workbench.schema.json")
+    subprocess.check_output([binary, "pack", "compile", exec_dir, "--write", "--json"])
+    assert digest(exec_dir / "pack.lock.json") == exec_lock
     inputs = subprocess.check_output([binary, "pack", "conformance", exec_dir, "--fixtures", source / "fixtures",
                                       "--inputs-only", "--json"])
     assert [item["status"] for item in json.loads(inputs)["cases"]] == ["pass"] * 5
@@ -573,22 +579,45 @@ def check(binary, root):
     rejected = subprocess.run([binary, "pack", "compile", invalid, "--write", "--json"], capture_output=True)
     assert rejected.returncode == 1 and b"invalid result evidence" in rejected.stdout
     assert snapshot(invalid) == before_invalid
-    print("PASS  ordinary inputs 5/5, TIN source bound to mandatory sample file, invalid update preserves lock")
+    # The new declaration only accepts the exact dot literal for a locked directory-path.
+    replaced = root / "replaced-testdata-directory"
+    shutil.copytree(exec_dir, replaced)
+    (replaced / "workflow.yaml").write_text(workflow_text.replace(locked_line, '    pipelines_testdata_base_path: "./"\n', 1))
+    before_replaced = snapshot(replaced)
+    rejected = subprocess.run([binary, "pack", "compile", replaced, "--write", "--json"], capture_output=True)
+    assert rejected.returncode == 1 and b"requires a bound slot" in rejected.stdout
+    assert snapshot(replaced) == before_replaced
+    print("PASS  ordinary inputs 5/5, locked local testdata directory, TIN source bound to mandatory sample file, invalid update preserves lock")
     check_execution_images(tool, root, exec_dir, exec_lock, (*old_locks, lock), exec_report["task_coordinates"])
 
-    workflow_text = (exec_dir / "workflow.yaml").read_text()
     coord_line, = [line for line in workflow_text.splitlines() if line.startswith("  task_coordinates: ")]
     assert json.loads(coord_line.split(": ", 1)[1]) == exec_report["task_coordinates"]
     assert exec_compiled["lock"]["files"]["workflow.yaml"] == digest(exec_dir / "workflow.yaml")
-    # Reconstruct the previous execution release. Its manual previews must still
-    # work without Docker, even on hosts where the CLI has no daemon access.
+    # Reconstruct both previous execution releases. Their declarations omit the
+    # new locked parameter and remain checkable with their original locks.
+    legacy_images = root / "legacy-execution-images"
+    legacy_images_text = workflow_text.replace(locked_line, "", 1).replace(".execution.3.images.1", ".execution.2.images.1", 1)
+    assert legacy_images_text != workflow_text
+    shutil.copytree(exec_dir, legacy_images)
+    (legacy_images / "workflow.yaml").write_text(legacy_images_text)
+    old_images = json.loads(subprocess.check_output([binary, "pack", "compile", legacy_images, "--write", "--json"]))
+    old_images_lock = digest(legacy_images / "pack.lock.json")
+    assert old_images["lock"]["version"] == "1.0.0-alpha.4.execution.2.images.1"
+    assert old_images_lock not in (exec_lock,) and old_images["result_contract"] == exec_contract
+    check_execution_images(tool, root, legacy_images, old_images_lock, (exec_lock,), exec_report["task_coordinates"])
     legacy = root / "legacy-execution"
     shutil.copytree(exec_dir, legacy)
-    (legacy / "workflow.yaml").write_text(workflow_text.replace(coord_line + "\n", "").replace(".images.1", "", 1))
+    legacy_text = legacy_images_text.replace(coord_line + "\n", "").replace(".execution.2.images.1", ".execution.2", 1)
+    (legacy / "workflow.yaml").write_text(legacy_text)
     old_exec = json.loads(subprocess.check_output([binary, "pack", "compile", legacy, "--write", "--json"]))
+    legacy_lock = digest(legacy / "pack.lock.json")
     assert old_exec["lock"]["version"] == "1.0.0-alpha.4.execution.2"
-    assert digest(legacy / "pack.lock.json") != exec_lock and old_exec["result_contract"] == exec_contract
-    check_execution_images(tool, root, legacy, digest(legacy / "pack.lock.json"), (exec_lock,), exec_report["task_coordinates"])
+    assert legacy_lock not in (exec_lock, old_images_lock) and old_exec["result_contract"] == exec_contract
+    check_execution_images(tool, root, legacy, legacy_lock, (exec_lock, old_images_lock), exec_report["task_coordinates"])
+    for old_dir in (legacy_images, legacy):
+        old_inputs = subprocess.check_output([binary, "pack", "conformance", old_dir, "--fixtures", source / "fixtures",
+                                              "--inputs-only", "--json"])
+        assert [item["status"] for item in json.loads(old_inputs)["cases"]] == ["pass"] * 5
 
     # Real CLI preview reusing an old Bulk draft with 2-sample PE inputs + 2-file rnaseq-reference-v1.
     reads_dir, refs_dir = root / "reads", root / "refs"
@@ -744,6 +773,7 @@ def check(binary, root):
                             os.environ, GOPROXY="off", CGO_ENABLED="0", PRODUCTION_REVIEW_FIXTURE=str(dest),
                             BULK_RESULT_CONTRACT=str(contract),
                             BULK_EXECUTION_FIXTURE=str(exec_dir), BULK_EXECUTION_PROFILE=str(changes),
+                            BULK_EXECUTION_LEGACY=str(legacy_images),
                             BULK_REVIEW_INPUTS=str(source / "fixtures")))
     print("PASS  pinned offline checkout, independent Pack, import preview, failure and overwrite guards")
 

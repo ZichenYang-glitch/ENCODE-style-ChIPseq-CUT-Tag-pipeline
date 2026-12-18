@@ -6,7 +6,7 @@
 
 **首装默认由本机管理账号确认。** 只想体验或使用工作台，请看[中文使用手册](GUIDE.md)。 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括普通 Bulk 执行版与官方 test 执行版。加 `--config SITE` 即可预览。保存时由指定的 Linux 管理账号（可沿用维护人已有的非 root 账号）按 `next` 中的 `--local-admin` 命令在终端确认。仅当已有包外核准原锁时才显式指定 `--approval LOCK`。两者互斥。只读核对无需授权。
 
-**准备普通 Bulk 执行版（默认）。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json` 从可信离线 Git 制备 `bulk-rnaseq 1.0.0-alpha.4.execution.2.images.1`。直接复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境，预览时加 `--include-nextflow-config` 启用同一检出中的 `upstream/nextflow.config`，无需借用 `NextflowProfile=test` 或八槽参考。本版按 S2i 声明 12 个交付进程、每样本 17 条 `source_bytes` 规则和 1 条 TIN 原表（`RSEQC_TIN` 的 `{sample}.summary.txt`）及 55 个进程键、24 个镜像坐标；单样本 QC 提供 `rseqc.tin.median_score`，合并矩阵未交付，保持 `qc_status=unknown`、`ready=false`。历史生产核对稿 `.production.3` 改由 `--production-review` 保留只读。
+**准备普通 Bulk 执行版（默认）。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json` 从可信离线 Git 制备 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`。直接复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境，预览时加 `--include-nextflow-config` 启用同一检出中的 `upstream/nextflow.config`，无需借用 `NextflowProfile=test` 或八槽参考。本版按 S2i 声明 12 个交付进程、每样本 17 条 `source_bytes` 规则和 1 条 TIN 原表（`RSEQC_TIN` 的 `{sample}.summary.txt`）及 55 个进程键、24 个镜像坐标；单样本 QC 提供 `rseqc.tin.median_score`，合并矩阵未交付，保持 `qc_status=unknown`、`ready=false`。历史生产核对稿 `.production.3` 改由 `--production-review` 保留只读。
 
 **准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射，预览时加 `--nextflow-profile test`。新执行版按声明的角色收取文件。内部步骤保留任务记录，无需补填样本标签。QC 未判定，正式环境仍须核准和预检。输入、源码与历史生产核对稿保持只读。
 
@@ -204,7 +204,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 
 ## 首次准备 Bulk 站点
 
-**先看制备结果。** 本版默认 `prepare-pack` 生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.2.images.1`（`ready=false`、无 `review_only`），可直接用 `helixweave init --pack` 预览并复用已有 `rnaseq-reference-v1` 参考与输入目录；若只需对照历史生产核对稿 `.production.3`（`review_only: true`、`production-images.json`），显式加 `--production-review`，该核对稿仍只能只读导入、禁止建号或启动。制备报告中的候选锁仅供比对，不能代替站点授权。请保留已有站点及其获准的执行包。
+**先看制备结果。** 本版默认 `prepare-pack` 生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.3.images.1`（`ready=false`、无 `review_only`），可直接用 `helixweave init --pack` 预览并复用已有 `rnaseq-reference-v1` 参考与输入目录；若只需对照历史生产核对稿 `.production.3`（`review_only: true`、`production-images.json`），显式加 `--production-review`，该核对稿仍只能只读导入、禁止建号或启动。制备报告中的候选锁仅供比对，不能代替站点授权。请保留已有站点及其获准的执行包。
 
 官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test` 生成输入草稿。已有可信离线 Git 仓库时，用 `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` 在另一新目录核对源码。查看新目录的 `test-checks.json`、[测试输入与源码说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。两种副本均预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
 
@@ -261,7 +261,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json
 ```
 
-工具只取随包声明指定的提交，忽略当前工作区改动。默认生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.2.images.1`（按 S2i 声明 55 个进程键、24 个镜像坐标与 12 个交付进程、每样本 17 条 `source_bytes` 规则与 1 条 TIN 原表，未含合并矩阵，单样本 TIN 指标为 `rseqc.tin.median_score`，保持 `ready=false`）。已有经核对的逐坐标镜像表或旧站点配置与坐标映射时，可在制备时加 `--coordinates` / `--reuse-profile` 与 `--candidate-profile ../bulk-images.json` 按坐标生成待核对的候选 `--profile`（仅补缺失坐标，冲突或短名猜配拒绝，不自动核准）。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法、`--production-review`（保留历史 `.production.3` 只读核对稿）和 `--test-execution`。核对只检查映射，不查镜像实物。制备完成后按[首站步骤](#用本站已确认的设置准备独立测试站点)加 `--include-nextflow-config`（或使用生成的 `--profile`）预览并由指定管理员确认。
+工具只取随包声明指定的提交，忽略当前工作区改动。默认生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.3.images.1`（按 S2i 声明 55 个进程键、24 个镜像坐标与 12 个交付进程、每样本 17 条 `source_bytes` 规则与 1 条 TIN 原表，未含合并矩阵，单样本 TIN 指标为 `rseqc.tin.median_score`，保持 `ready=false`）。已有经核对的逐坐标镜像表或旧站点配置与坐标映射时，可在制备时加 `--coordinates` / `--reuse-profile` 与 `--candidate-profile ../bulk-images.json` 按坐标生成待核对的候选 `--profile`（仅补缺失坐标，冲突或短名猜配拒绝，不自动核准）。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法、`--production-review`（保留历史 `.production.3` 只读核对稿）和 `--test-execution`。核对只检查映射，不查镜像实物。制备完成后按[首站步骤](#用本站已确认的设置准备独立测试站点)加 `--include-nextflow-config`（或使用生成的 `--profile`）预览并由指定管理员确认。
 
 ### 用本地文件生成参考声明
 

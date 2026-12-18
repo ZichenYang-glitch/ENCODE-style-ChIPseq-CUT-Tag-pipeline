@@ -85,7 +85,9 @@ func (a *AST) compileFiles(f fields, sheetID string) error {
 				return fmt.Errorf("unsupported reference binding %s", k)
 			}
 			a.formats[bound[k]] = file
-		case file.kind != "" || spelling(k) == "bowtie2index":
+		// A Nextflow locked directory-path may name only the prepared launch directory.
+		case spelling(k) == "bowtie2index" || file.kind != "" &&
+			!(a.Driver() == "nextflow" && file.kind == "directory-path" && a.decl.Schema.Locked[k] == "."):
 			return fmt.Errorf("UPSTREAM_PARAMETER_CONFLICT: %s requires a bound slot", k)
 		}
 	}

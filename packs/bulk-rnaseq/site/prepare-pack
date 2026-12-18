@@ -496,8 +496,23 @@ def main():
     entries = doc["entries"]
     if mode in ("execution", "test_execution"):
         text, entries, metadata = builder["declare"](text, entries)
-        # Existing installations may still be checked against the original declaration.
-        if args.destination or (args.source / "workflow.yaml").read_bytes() != text.encode():
+        # Existing installations may still be checked against their original declarations.
+        source_workflow = None if args.destination else (args.source / "workflow.yaml").read_bytes()
+        if mode == "execution" and source_workflow is not None and source_workflow not in (
+                text.encode(), with_coordinates(text, metadata).encode()):
+            for suffix in builder.get("LEGACY_SUFFIXES", ()):
+                header, *_ = git_declaration(builder["inputs"](pack), suffix)
+                legacy, _, legacy_metadata = builder["declare"](header, doc["entries"], lock_testdata=False)
+                if source_workflow == legacy.encode():
+                    text = legacy
+                    break
+                legacy = with_coordinates(legacy, legacy_metadata)
+                if source_workflow == legacy.encode():
+                    text = legacy
+                    break
+            else:
+                text = with_coordinates(text, metadata)
+        elif source_workflow is None or source_workflow != text.encode():
             text = with_coordinates(text, metadata)
     else:
         text = declare_processes(text, entries)
