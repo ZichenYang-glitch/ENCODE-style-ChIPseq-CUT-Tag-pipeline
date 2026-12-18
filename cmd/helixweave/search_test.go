@@ -231,7 +231,7 @@ func TestPackRefreshAndSearchEndToEnd(t *testing.T) {
 	var jsonRep pack.SearchReport
 	requireOK(t, json.Unmarshal(jsonOut.Bytes(), &jsonRep))
 	txt := textOut.String()
-	for _, want := range []string{"bulk-rnaseq", "rnaseq-ro", "nf-core/rnaseq", "3.28.0", "1.0.0-alpha.4", "enabled_unready", "installed_readonly", "installable=false", "pack scaffold", "snakemake-workflows/rna-seq-star-deseq2", "unversioned"} {
+	for _, want := range []string{"bulk-rnaseq", "rnaseq-ro", "nf-core/rnaseq", "pack_version=1.0.0-alpha.4", "upstream_version=3.28.0", "upstream_versions=3.28.0,3.26.0", "3.26.0", "enabled_unready", "installed_readonly", "installable=false", "pack scaffold", "snakemake-workflows/rna-seq-star-deseq2", "unversioned"} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("text output missing %q:\n%s", want, txt)
 		}
@@ -390,5 +390,69 @@ func TestPackSearchValidationAndAuthIsolation(t *testing.T) {
 	requireOK(t, json.Unmarshal(out.Bytes(), &rep))
 	if len(rep.Sources) != 1 || rep.Sources[0].Source != pack.SourceNFCore || !slices.Equal([]string{rep.Results[0].ID}, []string{"nf-core/rnaseq"}) {
 		t.Fatalf("unexpected filtered search result: %+v", rep)
+	}
+}
+
+func TestPackRefreshInvalidPayloadPreservesCache(t *testing.T) {
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	nfSeed := pack.CatalogIndex{
+		SchemaVersion: pack.CatalogIndexSchema,
+		Source:        pack.SourceNFCore,
+		RefreshedAt:   time.Now().UTC().Format(time.RFC3339),
+		Entries:       []pack.CatalogEntry{{Source: pack.SourceNFCore, ID: "nf-core/rnaseq", Name: "rnaseq", FullName: "nf-core/rnaseq", Engine: "nextflow", Version: "3.28.0"}},
+	}
+	smSeed := pack.CatalogIndex{
+		SchemaVersion: pack.CatalogIndexSchema,
+		Source:        pack.SourceSnakemake,
+		RefreshedAt:   time.Now().UTC().Format(time.RFC3339),
+		Entries:       []pack.CatalogEntry{{Source: pack.SourceSnakemake, ID: "lab/saved-smk", Name: "saved-smk", FullName: "lab/saved-smk", Engine: "snakemake", Version: "v1.0.0"}},
+	}
+	requireOK(t, writeCachedCatalog(cacheDir, pack.SourceNFCore, nfSeed))
+	requireOK(t, writeCachedCatalog(cacheDir, pack.SourceSnakemake, smSeed))
+	smBefore, err := os.ReadFile(filepath.Join(cacheDir, "snakemake.json"))
+	requireOK(t, err)
+
+	nfOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"remote_workflows":[{"name":"atacseq","full_name":"nf-core/atacseq","releases":[{"tag_name":"2.1.2"}]}]}`)
+	}))
+	defer nfOK.Close()
+	smBad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `[{"topics":["rnaseq"]}]`)
+	}))
+	defer smBad.Close()
+
+	var out bytes.Buffer
+	if code := run([]string{"pack", "refresh", "--cache-dir", cacheDir, "--nf-core-url", nfOK.URL, "--snakemake-url", smBad.URL, "--json"}, &out); code == 0 {
+		t.Fatalf("expected non-zero exit when non-empty catalog has no identifiable workflows: %s", out.String())
+	}
+	var refRep refreshReport
+	requireOK(t, json.Unmarshal(out.Bytes(), &refRep))
+	if refRep.OK || refRep.Sources[0].Status != "refreshed" || refRep.Sources[1].Status != "unreachable" || refRep.Sources[1].Code != "INVALID_CATALOG" {
+		t.Fatalf("unexpected invalid catalog refresh report: %+v", refRep)
+	}
+	smAfter, err := os.ReadFile(filepath.Join(cacheDir, "snakemake.json"))
+	requireOK(t, err)
+	if !bytes.Equal(smBefore, smAfter) {
+		t.Fatal("invalid HTTP 200 catalog overwrote prior valid cache")
+	}
+
+	out.Reset()
+	nfBad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"remote_workflows":[{"topics":["rnaseq"]}]}`)
+	}))
+	defer nfBad.Close()
+	nfBefore, err := os.ReadFile(filepath.Join(cacheDir, "nf-core.json"))
+	requireOK(t, err)
+	smOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `[{"full_name":"lab/saved-smk","latest_release":"v2.0.0"}]`)
+	}))
+	defer smOK.Close()
+	if code := run([]string{"pack", "refresh", "--cache-dir", cacheDir, "--nf-core-url", nfBad.URL, "--snakemake-url", smOK.URL, "--json"}, &out); code == 0 {
+		t.Fatalf("expected non-zero exit when nf-core non-empty payload has no identifiable entries: %s", out.String())
+	}
+	nfAfter, err := os.ReadFile(filepath.Join(cacheDir, "nf-core.json"))
+	requireOK(t, err)
+	if !bytes.Equal(nfBefore, nfAfter) {
+		t.Fatal("invalid nf-core HTTP 200 payload overwrote prior valid cache")
 	}
 }

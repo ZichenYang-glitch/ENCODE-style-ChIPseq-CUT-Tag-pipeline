@@ -2,6 +2,7 @@ package pack
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -184,5 +185,87 @@ func TestSearchCatalogPartialAndInvalidCatalogs(t *testing.T) {
 	}
 	if rep.Sources[0].Status != "unrefreshed" || rep.Sources[1].Status != "unrefreshed" || rep.Sources[2].Status != "unreachable" {
 		t.Fatalf("unexpected source statuses: %+v", rep.Sources)
+	}
+}
+
+func TestSearchCatalogReviewRegressions(t *testing.T) {
+	// 1. Repository upstream association preserves full namespace and separators.
+	smIdx, err := ParseSnakemakeCatalog([]byte(`[
+		{"full_name": "lab/rna-seq", "latest_release": "v2"},
+		{"full_name": "lab/rnaseq", "latest_release": "v5"}
+	]`), DefaultSnakemakeCatalogURL, "2026-12-18T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := []SiteWorkflow{
+		{
+			WorkflowID: "lab-rna",
+			Name:       "RNA-seq",
+			Version:    "1.0.0",
+			Upstream:   "lab/rna-seq",
+			Engine:     "snakemake",
+			Tier:       1,
+			Ready:      true,
+		},
+		{
+			WorkflowID:       "sample-count",
+			Name:             "Sample fragment count",
+			Version:          "1.0.0",
+			Upstream:         "sample-count-fixture",
+			Engine:           "custom",
+			Tier:             2,
+			ReviewOnly:       false,
+			ReadinessReasons: []string{"PACK_READ_ONLY"},
+		},
+	}
+	exactRep := SearchCatalog(SearchInput{
+		Query:     "lab/rnaseq",
+		SiteOK:    true,
+		SiteFlows: site,
+		Catalogs:  map[string]CatalogIndex{SourceSnakemake: smIdx},
+		Selected:  []string{SourceSite, SourceSnakemake},
+	})
+	if exactRep.Total != 1 || exactRep.Results[0].ID != "lab/rnaseq" || exactRep.Results[0].SiteStatus != "not_installed" || len(exactRep.Results[0].SiteMatches) != 0 {
+		t.Fatalf("lab/rnaseq falsely associated with lab/rna-seq: %+v", exactRep.Results)
+	}
+	hyphenRep := SearchCatalog(SearchInput{
+		Query:     "lab/rna-seq",
+		SiteOK:    true,
+		SiteFlows: site,
+		Catalogs:  map[string]CatalogIndex{SourceSnakemake: smIdx},
+		Selected:  []string{SourceSite, SourceSnakemake},
+	})
+	if hyphenRep.Total != 2 || hyphenRep.Results[1].ID != "lab/rna-seq" || hyphenRep.Results[1].SiteStatus != "site_adapted" || len(hyphenRep.Results[1].SiteMatches) != 1 {
+		t.Fatalf("expected lab/rna-seq site_adapted match: %+v", hyphenRep.Results)
+	}
+
+	// 2. Custom/non-Tier1 PACK_READ_ONLY guides admin through pack disable before pack add-execution.
+	roRep := SearchCatalog(SearchInput{
+		Query:     "sample-count",
+		SiteOK:    true,
+		SiteFlows: site,
+		Selected:  []string{SourceSite},
+	})
+	if roRep.Total != 1 || roRep.Results[0].SiteStatus != "installed_readonly" {
+		t.Fatalf("unexpected read-only hit: %+v", roRep)
+	}
+	steps := roRep.Results[0].NextSteps
+	if len(steps) < 3 || !strings.Contains(steps[1], "pack disable sample-count") || !strings.Contains(steps[1], "--out") ||
+		!strings.Contains(steps[2], "pack add-execution") || !strings.Contains(steps[2], "--config <new-site.json>") {
+		t.Fatalf("read-only next steps missing disable-before-add-execution guidance: %v", steps)
+	}
+
+	// 3. Non-empty community payloads containing zero identifiable workflow entries fail validation.
+	if _, err := ParseNFCoreCatalog([]byte(`{"remote_workflows":[{"topics":["rnaseq"]}]}`), DefaultNFCoreCatalogURL, "now"); err == nil {
+		t.Fatal("expected ParseNFCoreCatalog error for unidentified non-empty remote_workflows")
+	}
+	for _, badSM := range []string{
+		`[{"topics":["rnaseq"]}]`,
+		`[{"name":"rnaseq","topics":["rnaseq"]}]`,
+		`{"workflows":[{"topics":["rnaseq"]}]}`,
+	} {
+		if _, err := ParseSnakemakeCatalog([]byte(badSM), DefaultSnakemakeCatalogURL, "now"); err == nil {
+			t.Fatalf("expected ParseSnakemakeCatalog error for %s", badSM)
+		}
 	}
 }

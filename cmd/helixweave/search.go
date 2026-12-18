@@ -67,11 +67,18 @@ func (v searchView) renderText() string {
 			if ver == "" {
 				ver = "unversioned"
 			}
-			fmt.Fprintf(&b, "  %d. [%s] %s  name=%q  version=%s  engine=%s  kind=%s  site_status=%s  installable=%t\n",
-				i+1, hit.Source, hit.ID, hit.Name, ver, hit.Engine, hit.Kind, hit.SiteStatus, hit.Installable)
+			verLabel := "upstream_version"
+			if hit.Source == pack.SourceSite {
+				verLabel = "pack_version"
+			}
+			fmt.Fprintf(&b, "  %d. [%s] %s  name=%q  %s=%s  engine=%s  kind=%s  site_status=%s  installable=%t\n",
+				i+1, hit.Source, hit.ID, hit.Name, verLabel, ver, hit.Engine, hit.Kind, hit.SiteStatus, hit.Installable)
 			var meta []string
 			if hit.Upstream != "" && hit.Upstream != hit.ID {
 				meta = append(meta, "upstream="+hit.Upstream)
+			}
+			if len(hit.Versions) > 1 || (len(hit.Versions) == 1 && hit.Versions[0] != hit.Version) {
+				meta = append(meta, "upstream_versions="+strings.Join(hit.Versions, ","))
 			}
 			if len(hit.ReadinessReasons) > 0 {
 				meta = append(meta, "reasons="+strings.Join(hit.ReadinessReasons, ","))
@@ -91,7 +98,7 @@ func (v searchView) renderText() string {
 			if len(hit.SiteMatches) > 0 {
 				var sm []string
 				for _, m := range hit.SiteMatches {
-					sm = append(sm, fmt.Sprintf("%s@%s(%s)", m.WorkflowID, m.Version, m.SiteStatus))
+					sm = append(sm, fmt.Sprintf("%s(pack_version=%s,site_status=%s)", m.WorkflowID, m.Version, m.SiteStatus))
 				}
 				meta = append(meta, "site_matches="+strings.Join(sm, ","))
 			}

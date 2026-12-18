@@ -190,6 +190,9 @@ func ParseNFCoreCatalog(raw []byte, catalogURL, refreshedAt string) (CatalogInde
 			Stars:       item.Stars,
 		})
 	}
+	if len(payload.RemoteWorkflows) > 0 && len(entries) == 0 {
+		return CatalogIndex{}, errors.New("nf-core catalog contains no identifiable workflow entries")
+	}
 	return CatalogIndex{
 		SchemaVersion: CatalogIndexSchema,
 		Source:        SourceNFCore,
@@ -249,8 +252,8 @@ func ParseSnakemakeCatalog(raw []byte, catalogURL, refreshedAt string) (CatalogI
 				name = full
 			}
 		}
-		id := cmp.Or(full, name)
-		if id == "" || name == "" {
+		id := full
+		if id == "" || !strings.Contains(id, "/") || name == "" {
 			continue
 		}
 		version := extractSnakemakeVersion(item.LatestRelease, item.Releases, item.TagName, item.Version)
@@ -273,6 +276,9 @@ func ParseSnakemakeCatalog(raw []byte, catalogURL, refreshedAt string) (CatalogI
 			Archived:     item.Archived,
 			Stars:        max(item.Stars, item.StargazersCount),
 		})
+	}
+	if len(items) > 0 && len(entries) == 0 {
+		return CatalogIndex{}, errors.New("snakemake catalog contains no identifiable workflow entries")
 	}
 	return CatalogIndex{
 		SchemaVersion: CatalogIndexSchema,
@@ -379,6 +385,20 @@ func safeRepoURL(raw, fullName string) string {
 		return "https://github.com/" + fullName
 	}
 	return ""
+}
+
+// canonicalRepoKey normalizes repo case and GitHub URL/suffix wrappers while
+// preserving full owner namespace and hyphens/underscores/dots for upstream matching.
+func canonicalRepoKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	lower = strings.TrimPrefix(lower, "https://github.com/")
+	lower = strings.TrimPrefix(lower, "http://github.com/")
+	lower = strings.TrimSuffix(lower, ".git")
+	return strings.Trim(lower, "/")
 }
 
 // ValidateSearchQuery checks query length and control characters before matching.
@@ -551,8 +571,7 @@ func SearchCatalog(in SearchInput) SearchReport {
 		for _, w := range in.SiteFlows {
 			hit := buildSiteHit(w)
 			if w.Upstream != "" {
-				_, key := NormalizeSearch(w.Upstream)
-				if key != "" {
+				if key := canonicalRepoKey(w.Upstream); key != "" {
 					siteByUpstream[key] = append(siteByUpstream[key], SiteMatch{
 						WorkflowID: hit.ID,
 						Version:    hit.Version,
@@ -708,7 +727,10 @@ func buildSiteHit(w SiteWorkflow) SearchHit {
 		} else if w.Engine == "nextflow" && w.Tier == 1 {
 			hit.NextSteps = append(hit.NextSteps, "Enable on site (admin): helixweave pack install <PACK_DIR> --config <site.json>")
 		} else {
-			hit.NextSteps = append(hit.NextSteps, "Enable on site (admin): helixweave pack add-execution <entry.json> --config <site.json> --version <ver> --lock-sha256 <sha256>")
+			hit.NextSteps = append(hit.NextSteps,
+				fmt.Sprintf("Read-only registration cannot be promoted directly by add-execution (READ_ONLY_PACK); review and remove it first: helixweave pack disable %s --config <site.json> --out <new-site.json>", id),
+				"Then preview or add execution against the updated config: helixweave pack add-execution <entry.json> --config <new-site.json> --version <ver> --lock-sha256 <sha256>",
+			)
 		}
 	case w.Ready:
 		hit.SiteStatus = "enabled_ready"
@@ -766,8 +788,8 @@ func buildCommunityHit(entry CatalogEntry, siteOK bool, siteByUpstream map[strin
 	case !siteOK:
 		hit.SiteStatus = "unknown"
 	default:
-		_, key := NormalizeSearch(cmp.Or(entry.FullName, entry.ID))
-		if matches := siteByUpstream[key]; len(matches) > 0 {
+		key := canonicalRepoKey(cmp.Or(entry.FullName, entry.ID))
+		if matches := siteByUpstream[key]; key != "" && len(matches) > 0 {
 			hit.SiteStatus = "site_adapted"
 			hit.SiteMatches = slices.Clone(matches)
 		} else {
