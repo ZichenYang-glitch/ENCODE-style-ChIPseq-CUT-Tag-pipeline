@@ -156,7 +156,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 | --- | --- |
 | 可复用的镜像 | 带映射的包按[镜像准备](#镜像准备)检查缓存，旧包核对固定引用。启动时仍会核验。 |
 | 缺环境或镜像 | 追加 `--profile changes.json` 补充配置，单项也可用 `--image 'KEY=仓库地址@sha256:摘要'`。无唯一兼容环境时提供完整的 Nextflow + Docker 配置。普通 Bulk 按需加 `--include-nextflow-config`，具名配置用 `--nextflow-profile NAME`。 |
-| 多个参考候选 | 追加 `--reference REV`，将 REV 换成允许本次使用的修订。唯一兼容项会列在预览中，确认前核对。无兼容项时先在站点登记。 |
+| 待补参考 | 增装需要参考的流程时，即使只有一个兼容候选，也须用 `--reference REV` 明确授权。暂不选择也可增装并保存草稿，但不能创建运行快照。管理员可稍后登记兼容参考，在该执行项的 `ReferenceRevisions` 中列出获准修订，排空任务后重启，无需重装。活动流程换版前须补齐必需参考。 |
 | `add_execution` / `promote_execution` | 增装，或把只读登记和执行项一起切换。若包声明 `review_only: true`，须另取执行版。 |
 | `switch_execution` | 优先沿用该流程自己的活动环境。换版默认清除具名配置并关闭随包配置，预览会提示差异。确认新版需要上游默认配置时加 `--include-nextflow-config`，需要具名配置时加 `--nextflow-profile NAME`，再核对新旧版本和两份参考范围。旧配置保留在 `RecoveryOnly` 供原任务恢复。不得把新版文件写进旧目录。 |
 | `unchanged` | 所选配置已登记同一版本与设置。镜像齐全时免确认。缺镜像时可用 `--online` 确认补回原摘要。两种情况都不写配置，无需重启。 |
