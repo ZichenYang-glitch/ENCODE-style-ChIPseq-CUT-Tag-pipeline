@@ -95,12 +95,17 @@ func TestPackRefreshAndSearchEndToEnd(t *testing.T) {
 	site := startSearchSiteFixture(t)
 	cacheDir := filepath.Join(t.TempDir(), "catalog-cache")
 
+	checkUserAgent := func(ua string) {
+		t.Helper()
+		version, ok := strings.CutPrefix(ua, "HelixWeave/")
+		if !ok || version == "" || strings.ContainsAny(version, " /") {
+			t.Errorf("expected only application and version in User-Agent, got %q", ua)
+		}
+	}
 	var nfHits, smHits atomic.Int32
 	nfServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		nfHits.Add(1)
-		if !strings.HasPrefix(r.Header.Get("User-Agent"), "HelixWeave/") {
-			t.Errorf("unexpected User-Agent: %q", r.Header.Get("User-Agent"))
-		}
+		checkUserAgent(r.UserAgent())
 		if r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 			t.Errorf("leaked query or credentials to nf-core: query=%q auth=%q", r.URL.RawQuery, r.Header.Get("Authorization"))
 		}
@@ -135,9 +140,7 @@ func TestPackRefreshAndSearchEndToEnd(t *testing.T) {
 
 	smServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		smHits.Add(1)
-		if !strings.HasPrefix(r.Header.Get("User-Agent"), "HelixWeave/") {
-			t.Errorf("unexpected User-Agent: %q", r.Header.Get("User-Agent"))
-		}
+		checkUserAgent(r.UserAgent())
 		if r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 			t.Errorf("leaked query or credentials to snakemake: query=%q auth=%q", r.URL.RawQuery, r.Header.Get("Authorization"))
 		}

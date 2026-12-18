@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -600,5 +599,5 @@ func helixWeaveUserAgent() string {
 			ver = v
 		}
 	}
-	return fmt.Sprintf("HelixWeave/%s (%s/%s)", ver, runtime.GOOS, runtime.GOARCH)
+	return "HelixWeave/" + ver
 }
