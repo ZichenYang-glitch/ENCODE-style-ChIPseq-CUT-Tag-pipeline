@@ -371,3 +371,58 @@ it('queries site references even when schema defines reference_id.default and ne
   expect(listRefs).toHaveBeenCalledTimes(1);
   expect(screen.queryByDisplayValue('unlisted-v7')).toBeNull();
 });
+
+it('preserves manually selected reference across Skip all suggestions and Restore suggestions when multiple references exist', async () => {
+  const user = userEvent.setup();
+  const onApply = vi.fn().mockResolvedValue(undefined);
+  scan.mockResolvedValueOnce(bulkScanResponse('bulk-multi-manual-ref'));
+  listRefs.mockResolvedValueOnce({
+    profiles: [
+      { reference_profile_revision_id: 'ref2', name: 'Synthetic Ref2', ready: true },
+      { reference_profile_revision_id: 'ref3', name: 'Synthetic Ref3', ready: true },
+    ],
+    next_cursor: null,
+    complete: true,
+  });
+
+  renderWithProviders(
+    <PairingReconciliation
+      workflowId="bulk"
+      draftId={draft.draft_id}
+      revision={draft.base_revision}
+      contractSha256={draft.contract_sha256}
+      sampleColumns={bulkCols}
+      sampleSchema={bulkSchema}
+      existingRows={[]}
+      onProposal={vi.fn()}
+      onApply={onApply}
+    />,
+  );
+  await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Inputs' }));
+  await user.click(screen.getByRole('button', { name: 'Scan & Propose Pairs' }));
+  await screen.findByText(/2 compatible ready references are available/);
+
+  const refSelect = screen.getByLabelText(/^reference_id/);
+  await user.selectOptions(refSelect, 'ref3');
+  expect(refSelect).toHaveValue('ref3');
+
+  // Skip one suggested field, then Restore suggestions: manual ref3 must remain selected.
+  await user.click(screen.getByLabelText('Include lane_id'));
+  expect(screen.getByLabelText(/^lane_id/)).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Restore suggestions' }));
+  expect(screen.getByLabelText(/^lane_id/)).toHaveValue('local-lane-1');
+  expect(refSelect).toHaveValue('ref3');
+
+  // Skip all suggestions: suggested fields become skipped while manual ref3 stays selected and enabled.
+  await user.click(screen.getByRole('button', { name: 'Skip all suggestions' }));
+  expect(screen.getByLabelText(/^lane_id/)).toBeDisabled();
+  expect(screen.getByLabelText(/^library_id/)).toBeDisabled();
+  expect(screen.getByLabelText(/^strandedness/)).toBeDisabled();
+  expect(refSelect).toBeEnabled();
+  expect(refSelect).toHaveValue('ref3');
+
+  await user.click(screen.getByRole('button', { name: apply }));
+  expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ proposal_id: 'bulk-multi-manual-ref' }), {
+    reference_id: 'ref3',
+  });
+});

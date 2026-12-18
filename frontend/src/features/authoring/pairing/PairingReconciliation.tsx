@@ -19,6 +19,17 @@ import {
   type ReferenceLookupState,
 } from './pairingCompletion';
 
+function isCompletionFieldSkipped(
+  field: CompletionField,
+  skipAll: boolean,
+  skipped: Record<string, boolean>,
+): boolean {
+  if (Object.prototype.hasOwnProperty.call(skipped, field.key)) {
+    return Boolean(skipped[field.key]);
+  }
+  return skipAll && field.suggestedValue !== null;
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ['KiB', 'MiB', 'GiB', 'TiB'];
@@ -125,10 +136,10 @@ export function PairingReconciliation({
     [proposal, sampleColumns, sampleSchema, existingRows, referenceState, maxCellLength],
   );
 
-  const isFieldSkipped = (key: string) => (skipAll ? skipped[key] !== false : Boolean(skipped[key]));
+  const isFieldSkipped = (field: CompletionField) => isCompletionFieldSkipped(field, skipAll, skipped);
 
   const fieldValue = (field: CompletionField) => {
-    if (isFieldSkipped(field.key)) return '';
+    if (isFieldSkipped(field)) return '';
     if (Object.prototype.hasOwnProperty.call(edits, field.key)) return edits[field.key];
     return field.suggestedValue ?? '';
   };
@@ -138,7 +149,7 @@ export function PairingReconciliation({
     const accepted: Record<string, string> = {};
     for (const field of completionPlan.fields) {
       if (field.inputMode === 'readonly_note') continue;
-      const isSkipped = skipAll ? skipped[field.key] !== false : Boolean(skipped[field.key]);
+      const isSkipped = isCompletionFieldSkipped(field, skipAll, skipped);
       const value = isSkipped
         ? ''
         : Object.prototype.hasOwnProperty.call(edits, field.key)
@@ -159,8 +170,8 @@ export function PairingReconciliation({
   const anySuggestedActive = suggestedFields.some((field) => fieldValue(field) !== '');
   const anySuggestedModifiedOrSkipped =
     skipAll ||
-    completionPlan.fields.some(
-      (field) => isFieldSkipped(field.key) || Object.prototype.hasOwnProperty.call(edits, field.key),
+    suggestedFields.some(
+      (field) => isFieldSkipped(field) || Object.prototype.hasOwnProperty.call(edits, field.key),
     );
   const hasCompletionErrors = completionValidation.errors.size > 0;
 
@@ -294,7 +305,11 @@ export function PairingReconciliation({
                               disabled={frozen}
                               onClick={() => {
                                 setSkipAll(true);
-                                setSkipped({});
+                                setSkipped((prev) => {
+                                  const next = { ...prev };
+                                  for (const field of suggestedFields) delete next[field.key];
+                                  return next;
+                                });
                               }}
                             >
                               Skip all suggestions
@@ -308,14 +323,16 @@ export function PairingReconciliation({
                               disabled={frozen}
                               onClick={() => {
                                 setSkipAll(false);
-                                const nextEdits = { ...edits };
-                                const nextSkipped = { ...skipped };
-                                for (const field of completionPlan.fields) {
-                                  delete nextEdits[field.key];
-                                  delete nextSkipped[field.key];
-                                }
-                                setEdits(nextEdits);
-                                setSkipped(nextSkipped);
+                                setEdits((prev) => {
+                                  const next = { ...prev };
+                                  for (const field of suggestedFields) delete next[field.key];
+                                  return next;
+                                });
+                                setSkipped((prev) => {
+                                  const next = { ...prev };
+                                  for (const field of suggestedFields) delete next[field.key];
+                                  return next;
+                                });
                               }}
                             >
                               Restore suggestions
@@ -327,7 +344,7 @@ export function PairingReconciliation({
                     <ul className="m-0 mt-2.5 list-none space-y-2 p-0">
                       {completionPlan.fields.map((field) => {
                         const value = fieldValue(field);
-                        const isSkipped = isFieldSkipped(field.key);
+                        const isSkipped = isFieldSkipped(field);
                         const issue = completionValidation.errors.get(field.key);
                         const inputId = `pairing-completion-${field.key}`;
                         const hintId = `pairing-completion-hint-${field.key}`;

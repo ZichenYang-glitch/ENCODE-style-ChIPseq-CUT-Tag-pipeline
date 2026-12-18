@@ -423,3 +423,49 @@ test('reference_id schema default never bypasses site compatible reference verif
   expect(readDraft().sample_rows[0]?.cells.reference_id).toBe('ref2');
   expect(telemetry.createCount).toBe(0);
 });
+
+test('preserve manually selected reference across Skip all suggestions and Restore suggestions in multi-reference workflows', async ({ page }) => {
+  const { telemetry, readDraft } = await setupBulkMock(page, {
+    strandednessEnum: ['forward', 'reverse', 'unstranded', 'auto'],
+    profiles: [
+      { reference_profile_revision_id: 'ref2', name: 'Synthetic Ref2', ready: true },
+      { reference_profile_revision_id: 'ref3', name: 'Synthetic Ref3', ready: true },
+    ],
+  });
+
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Scan files & confirm pairs' }).click();
+  await page.getByLabel('Controlled intake root').selectOption('intake');
+  await page.getByRole('button', { name: 'Scan & Propose Pairs' }).click();
+
+  const suggestions = page.getByRole('region', { name: 'Suggested draft completions' });
+  await expect(suggestions).toContainText('2 compatible ready references are available');
+  await suggestions.getByLabel(/^reference_id/).selectOption('ref3');
+  await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('ref3');
+
+  // Uncheck lane_id and Restore suggestions -> lane_id restores, hand-picked ref3 stays.
+  await suggestions.getByLabel('Include lane_id').click();
+  await page.getByRole('button', { name: 'Restore suggestions' }).click();
+  await expect(suggestions.getByLabel(/^lane_id/)).toHaveValue('local-lane-1');
+  await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('ref3');
+
+  // Skip all suggestions -> suggested fields skip while hand-picked ref3 stays selected and submits.
+  await page.getByRole('button', { name: 'Skip all suggestions' }).click();
+  await expect(suggestions.getByLabel(/^lane_id/)).toBeDisabled();
+  await expect(suggestions.getByLabel(/^library_id/)).toBeDisabled();
+  await expect(suggestions.getByLabel(/^strandedness/)).toBeDisabled();
+  await expect(suggestions.getByLabel(/^reference_id/)).toBeEnabled();
+  await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('ref3');
+
+  await page.getByRole('button', { name: 'Apply Confirmed Pairs' }).click();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  await expect(page.getByLabel('Sample SYNTH1 reference_id')).toHaveValue('ref3');
+
+  await page.reload();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  await expect(page.getByLabel('Sample SYNTH1 reference_id')).toHaveValue('ref3');
+  await expect(page.getByLabel('Sample SYNTH1 lane_id')).toHaveValue('');
+  expect(readDraft().sample_rows[0]?.cells.reference_id).toBe('ref3');
+  expect(readDraft().sample_rows[0]?.cells.lane_id ?? '').toBe('');
+  expect(telemetry.createCount).toBe(0);
+});
