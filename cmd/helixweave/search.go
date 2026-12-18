@@ -249,7 +249,7 @@ func packRefreshCommand(args []string) (any, error) {
 	httpClient := newCatalogHTTPClient()
 
 	for _, src := range selected {
-		raw, fetchErr := fetchCatalogBytes(context.Background(), httpClient, urls[src], ua)
+		raw, fetchErr := fetchCatalogBytes(context.Background(), httpClient, urls[src], ua, catalogDownloadLimit(src))
 		if fetchErr != nil {
 			failed = true
 			rep.OK = false
@@ -496,6 +496,10 @@ func writeCachedCatalog(cacheDir, source string, idx pack.CatalogIndex) error {
 	if err != nil {
 		return err
 	}
+	// Never replace a usable index with one readCachedCatalog would reject.
+	if len(data)+1 > maxCatalogBytes {
+		return errors.New("catalog index exceeded size limit")
+	}
 	tmp, err := os.CreateTemp(cacheDir, ".tmp-"+source+"-*.json")
 	if err != nil {
 		return err
@@ -564,7 +568,15 @@ func newCatalogHTTPClient() *http.Client {
 	}
 }
 
-func fetchCatalogBytes(ctx context.Context, client *http.Client, targetURL, userAgent string) ([]byte, error) {
+func catalogDownloadLimit(source string) int64 {
+	// Snakemake includes rich metadata (e.g. rule graphs) omitted from our index.
+	if source == pack.SourceSnakemake {
+		return 96 << 20
+	}
+	return maxCatalogBytes
+}
+
+func fetchCatalogBytes(ctx context.Context, client *http.Client, targetURL, userAgent string, limit int64) ([]byte, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
@@ -581,11 +593,11 @@ func fetchCatalogBytes(ctx context.Context, client *http.Client, targetURL, user
 	if res.StatusCode != http.StatusOK {
 		return nil, errors.New("catalog endpoint returned HTTP " + strconv.Itoa(res.StatusCode))
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxCatalogBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
 		return nil, errors.New("failed reading catalog response")
 	}
-	if int64(len(raw)) > maxCatalogBytes {
+	if int64(len(raw)) > limit {
 		return nil, errors.New("catalog payload exceeded size limit")
 	}
 	return raw, nil

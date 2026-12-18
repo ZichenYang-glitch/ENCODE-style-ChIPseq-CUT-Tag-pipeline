@@ -1,6 +1,7 @@
 package pack
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -223,8 +224,7 @@ func ParseSnakemakeCatalog(raw []byte, catalogURL, refreshedAt string) (CatalogI
 		Version         string           `json:"version"`
 	}
 	var items []rawEntry
-	trimmed := strings.TrimSpace(string(raw))
-	if strings.HasPrefix(trimmed, "[") {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {
 		if err := json.Unmarshal(raw, &items); err != nil {
 			return CatalogIndex{}, errors.New("invalid snakemake catalog array")
 		}

@@ -289,6 +289,32 @@ func TestPackRefreshAndSearchEndToEnd(t *testing.T) {
 	}
 }
 
+func TestPackRefreshSnakemakeDownloadLimit(t *testing.T) {
+	// Size of the public data.json observed on 2026-12-18, before indexing.
+	const snapshotBytes = 64_566_516
+	if catalogDownloadLimit(pack.SourceSnakemake) < snapshotBytes || catalogDownloadLimit(pack.SourceNFCore) != 32<<20 || maxCatalogBytes != 32<<20 {
+		t.Fatal("only the Snakemake download should admit the larger snapshot")
+	}
+
+	// Exercise the inclusive bound with a small body, including ignored metadata.
+	const body = `[{"full_name":"demo/small","latest_release":"v1","rulegraph":"graph"}]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+	fetch := func(limit int64) ([]byte, error) {
+		return fetchCatalogBytes(t.Context(), server.Client(), server.URL, helixWeaveUserAgent(), limit)
+	}
+	raw, err := fetch(int64(len(body)))
+	requireOK(t, err)
+	if string(raw) != body {
+		t.Fatal("catalog at the limit was truncated")
+	}
+	if _, err := fetch(int64(len(body)) - 1); err == nil {
+		t.Fatal("accepted oversized catalog")
+	}
+}
+
 func TestPackRefreshPartialFailurePreservesPriorCache(t *testing.T) {
 	cacheDir := filepath.Join(t.TempDir(), "cache")
 	prior := pack.CatalogIndex{
