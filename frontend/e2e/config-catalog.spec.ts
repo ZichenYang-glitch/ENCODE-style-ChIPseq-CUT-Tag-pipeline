@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { expect, type Page, test } from '@playwright/test';
 
 const environment = {
   container_ready: 1,
@@ -124,7 +125,11 @@ const schema = {
   },
 };
 
-async function setupCatalogDraft(page: Page, initialConfig: Record<string, unknown>) {
+async function setupCatalogDraft(
+  page: Page,
+  initialConfig: Record<string, unknown>,
+  catalogSchema: Record<string, unknown> = schema,
+) {
   let draft = {
     schema_version: 'intake-draft-workbench-v1',
     draft_id: 'draft-catalog-1',
@@ -160,7 +165,7 @@ async function setupCatalogDraft(page: Page, initialConfig: Record<string, unkno
     }
     if (path === '/api/v1/viewer-config') return json({ viewer_url: '/viewer.html', agent_slots: [] });
     if (path === `/api/v1/workflows/${workflow.workflow_id}`) return json({ workflow, environment });
-    if (path === `/api/v1/workflows/${workflow.workflow_id}/schema`) return json(schema);
+    if (path === `/api/v1/workflows/${workflow.workflow_id}/schema`) return json(catalogSchema);
     if (path === `/api/v1/workflows/${workflow.workflow_id}/intake-draft` && method === 'GET') return json(draft);
     if (path === `/api/v1/workflows/${workflow.workflow_id}/intake-draft` && method === 'PUT') {
       telemetry.putCount += 1;
@@ -328,4 +333,102 @@ test('exposes invalid and controlled overrides, supports keyboard jump and reset
   await expect(summary.locator('button').first()).toHaveCSS('background-color', 'rgb(30, 30, 31)');
   await page.getByRole('heading', { name: 'Parameters', exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('catalog-desktop-dark-room.png'), fullPage: false, animations: 'disabled' });
+});
+
+test('keeps sibling invalid input isolated when resetting a prefix-matching parameter or choosing an example', async ({ page }) => {
+  const siblingSchema = {
+    ...schema,
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      title: 'Pipeline parameters',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'integer', title: 'Count', minimum: 1, default: 1, examples: [1, 4] },
+        count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+        size: { type: 'integer', title: 'Batch size', default: 5 },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+        { name: 'size', group: 'Execution', status: 'editable' },
+      ],
+    },
+  };
+
+  async function enterInvalidCountLimit() {
+    await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+    await page.getByRole('button', { name: 'Workflow settings' }).click();
+    const limitInput = page.locator('#root_count_limit');
+    await limitInput.click();
+    await limitInput.press('ControlOrMeta+a');
+    await page.keyboard.type('2.5', { delay: 12 });
+    await limitInput.press('Tab');
+
+    const limitRow = page.locator('[data-catalog-param="count_limit"]');
+    const countRow = page.locator('[data-catalog-param="count"]');
+    await expect(limitRow).toContainText('Invalid input');
+    await expect(limitRow.getByRole('alert')).toContainText('whole number');
+    await expect(countRow).toContainText('Modified');
+    await expect(countRow).not.toContainText('Invalid input');
+    await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  }
+
+  async function exportLocalCopy() {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Export local copy' }).click(),
+    ]);
+    return JSON.parse(await readFile(await download.path(), 'utf8'));
+  }
+
+  // Path 1: Resetting `count` via keyboard must not clear `root_count_limit` or flush `count_limit=2`.
+  const resetTelemetry = await setupCatalogDraft(page, { count: 3, count_limit: 7, size: 10 }, siblingSchema);
+  await enterInvalidCountLimit();
+  const initialCopy = await exportLocalCopy();
+  expect(initialCopy.workbench.config.count_limit).toBe(7);
+  expect(initialCopy.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+  expect(resetTelemetry.putCount).toBe(0);
+
+  await page.getByRole('button', { name: 'Reset count to default' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#root_count')).toBeFocused();
+  await expect(page.locator('[data-catalog-param="count"]')).toContainText('Using default');
+  await expect(page.locator('[data-catalog-param="count"]')).not.toContainText('Invalid input');
+  await expect(page.locator('#root_count_limit')).toHaveValue('2.5');
+  await expect(page.locator('[data-catalog-param="count_limit"]')).toContainText('Invalid input');
+  await expect(page.locator('[data-catalog-param="count_limit"]').getByRole('alert')).toContainText('whole number');
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  await page.waitForTimeout(800);
+  expect(resetTelemetry.putCount).toBe(0);
+
+  const afterResetCopy = await exportLocalCopy();
+  expect(afterResetCopy.workbench.config).toEqual({ count_limit: 7, size: 10 });
+  expect(afterResetCopy.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+  // Path 2: Selecting an example on `count` must likewise keep `root_count_limit` isolated until corrected.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const exampleTelemetry = await setupCatalogDraft(page, { count: 3, count_limit: 7, size: 10 }, siblingSchema);
+  await enterInvalidCountLimit();
+  await page.locator('[data-catalog-param="count"]').getByRole('button', { name: '4', exact: true }).click();
+  await expect(page.locator('#root_count')).toHaveValue('4');
+  await expect(page.locator('[data-catalog-param="count"]')).toContainText('Modified');
+  await expect(page.locator('[data-catalog-param="count"]')).not.toContainText('Invalid input');
+  await expect(page.locator('#root_count_limit')).toHaveValue('2.5');
+  await expect(page.locator('[data-catalog-param="count_limit"]')).toContainText('Invalid input');
+  await expect(page.locator('[data-catalog-param="count_limit"]').getByRole('alert')).toContainText('whole number');
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeDisabled();
+  await page.waitForTimeout(800);
+  expect(exampleTelemetry.putCount).toBe(0);
+
+  const afterExampleCopy = await exportLocalCopy();
+  expect(afterExampleCopy.workbench.config).toEqual({ count: 4, count_limit: 7, size: 10 });
+  expect(afterExampleCopy.invalid_inputs).toEqual({ root_count_limit: '2.5' });
+
+  // Clearing the offending parameter unlocks YAML and saves without ever persisting `count_limit: 2`.
+  await page.getByRole('button', { name: 'Clear count_limit' }).click();
+  await expect(page.locator('[data-catalog-param="count_limit"]').getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'YAML', exact: true })).toBeEnabled();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  expect(exampleTelemetry.putConfigs.at(-1)).toEqual({ count: 4, size: 10 });
 });

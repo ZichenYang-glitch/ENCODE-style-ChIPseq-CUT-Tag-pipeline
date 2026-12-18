@@ -20,7 +20,9 @@ import {
 import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
-import { isCatalogParameterPriority, ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
+import {
+  fieldInvalidInputIds, isCatalogParameterPriority, ParameterCatalog, ParameterViewContext, parametersForView,
+} from './ParameterCatalog';
 import { ParameterFileActions } from './ParameterFileActions';
 
 const ConfigYamlEditor = lazy(() => import('./ConfigYamlEditor'));
@@ -402,9 +404,11 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const updateCatalogField = (name: string, nextFieldValue: JsonValue | undefined, resetControl = false, focusField = false) => {
     if (formDisabled) return;
     if (focusField) pendingCatalogFocus.current = name;
-    setInvalidInput(`root_${name}`);
-    for (const key of invalidInputs.keys()) {
-      if (key.startsWith(`root_${name}_`)) setInvalidInput(key);
+    const field = Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name)
+      ? schema.properties?.[name]
+      : undefined;
+    for (const key of fieldInvalidInputIds(schema, field, name, value[name], invalidInputs)) {
+      setInvalidInput(key);
     }
     if (resetControl) {
       setResetCounts(previous => ({ ...previous, [name]: (previous[name] ?? 0) + 1 }));

@@ -49,13 +49,122 @@ function hasOwnDefined(object: JsonObject | undefined, key: string): boolean {
   return Boolean(object && Object.prototype.hasOwnProperty.call(object, key) && object[key] !== undefined);
 }
 
-function hasFieldInvalidInput(invalidInputs: ReadonlyMap<string, InvalidInput>, name: string): boolean {
-  const prefix = `root_${name}`;
-  if (invalidInputs.has(prefix)) return true;
-  for (const key of invalidInputs.keys()) {
-    if (key.startsWith(`${prefix}_`)) return true;
+function resolvedNodeSchemas(node: unknown, rootSchema: RJSFSchema, seen = new Set<object>()): RJSFSchema[] {
+  if (!isPlainObject(node) || seen.has(node)) return [];
+  seen.add(node);
+  const out: RJSFSchema[] = [];
+  if (typeof node.$ref === 'string' && node.$ref.startsWith('#/')) {
+    const parts = node.$ref.slice(2).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
+    let target: unknown = rootSchema;
+    for (const part of parts) {
+      if (!isPlainObject(target) || !Object.prototype.hasOwnProperty.call(target, part)) {
+        target = undefined;
+        break;
+      }
+      target = target[part];
+    }
+    out.push(...resolvedNodeSchemas(target, rootSchema, seen));
   }
-  return false;
+  out.push(node as RJSFSchema);
+  for (const combiner of ['allOf', 'anyOf', 'oneOf'] as const) {
+    const list = node[combiner];
+    if (Array.isArray(list)) {
+      for (const branch of list) out.push(...resolvedNodeSchemas(branch, rootSchema, seen));
+    }
+  }
+  for (const conditional of ['then', 'else'] as const) {
+    if (node[conditional] !== undefined) out.push(...resolvedNodeSchemas(node[conditional], rootSchema, seen));
+  }
+  return out;
+}
+
+// Resolve RJSF field IDs from the parameter's schema/value structure instead of
+// "_" prefixes so sibling fields like `count` and `count_limit` never collide.
+export function fieldInvalidInputIds(
+  rootSchema: RJSFSchema,
+  fieldSchema: unknown,
+  name: string,
+  fieldValue: JsonValue | undefined,
+  invalidInputs: ReadonlyMap<string, InvalidInput>,
+): string[] {
+  if (invalidInputs.size === 0) return [];
+  const rootId = `root_${name}`;
+  const siblingIds = Object.keys(rootSchema.properties ?? {})
+    .filter(prop => prop !== name)
+    .map(prop => `root_${prop}`);
+  const siblingIdSet = new Set(siblingIds);
+  const isSiblingId = (id: string) => siblingIds.some(sibling => id === sibling || id.startsWith(`${sibling}_`));
+  const keys = [...invalidInputs.keys()];
+  const matched = new Set<string>();
+
+  function collect(node: unknown, val: JsonValue | undefined, id: string, visited = new Set<string>()) {
+    if (visited.has(id)) return;
+    visited.add(id);
+    if (invalidInputs.has(id)) matched.add(id);
+
+    const childPrefix = `${id}_`;
+    const candidates = keys.filter(key => key.startsWith(childPrefix));
+    if (candidates.length === 0) return;
+
+    const branches = resolvedNodeSchemas(node, rootSchema);
+    const propMap = new Map<string, unknown>();
+    for (const branch of branches) {
+      if (!isPlainObject(branch.properties)) continue;
+      for (const [prop, def] of Object.entries(branch.properties)) {
+        if (!['__proto__', 'prototype', 'constructor'].includes(prop) && !propMap.has(prop)) {
+          propMap.set(prop, def);
+        }
+      }
+    }
+
+    const arrayBranches = branches.filter(
+      b => b.type === 'array' || (Array.isArray(b.type) && b.type.includes('array')) || 'items' in b || 'prefixItems' in b,
+    );
+    const dynamicObjBranches = branches.filter(
+      b => (b.additionalProperties !== undefined && b.additionalProperties !== false) || isPlainObject(b.patternProperties),
+    );
+
+    if (Array.isArray(val) || arrayBranches.length > 0) {
+      const indices = new Set<number>(Array.isArray(val) ? val.map((_, idx) => idx) : []);
+      for (const candidate of candidates) {
+        if (isSiblingId(candidate)) continue;
+        const match = /^(\d+)(?:_|$)/.exec(candidate.slice(childPrefix.length));
+        if (match) indices.add(Number(match[1]));
+      }
+      for (const idx of indices) {
+        const prefixSchema = arrayBranches
+          .map(b => (Array.isArray(b.prefixItems) ? b.prefixItems[idx] : undefined))
+          .find(item => item !== undefined);
+        const itemSchema = prefixSchema ?? arrayBranches.map(b => b.items).find(item => item !== undefined);
+        collect(itemSchema, Array.isArray(val) ? val[idx] : undefined, `${id}_${idx}`, visited);
+      }
+    }
+
+    const objKeys = new Set<string>(propMap.keys());
+    if (isPlainObject(val)) {
+      for (const key of Object.keys(val)) {
+        if (!['__proto__', 'prototype', 'constructor'].includes(key)) objKeys.add(key);
+      }
+    }
+    const fallbackSchema = dynamicObjBranches
+      .map(b => (isPlainObject(b.additionalProperties) ? b.additionalProperties : undefined))
+      .find(Boolean);
+    for (const childKey of objKeys) {
+      const childId = `${id}_${childKey}`;
+      const declaredOrPresent = propMap.has(childKey) || (isPlainObject(val) && Object.prototype.hasOwnProperty.call(val, childKey));
+      if (siblingIdSet.has(childId) && !declaredOrPresent) continue;
+      collect(propMap.has(childKey) ? propMap.get(childKey) : fallbackSchema, isPlainObject(val) ? val[childKey] : undefined, childId, visited);
+    }
+
+    if (dynamicObjBranches.length > 0) {
+      for (const candidate of candidates) {
+        if (!matched.has(candidate) && !isSiblingId(candidate)) matched.add(candidate);
+      }
+    }
+  }
+
+  collect(fieldSchema, fieldValue, rootId);
+  return [...matched];
 }
 
 function scalarExamples(field: unknown, details: RJSFSchema | undefined, rootSchema: RJSFSchema): JsonValue[] {
@@ -105,7 +214,7 @@ export function inspectCatalogParameter(
   const currentValue = hasValue ? formData![name] : undefined;
   const hasDefault = editable && details?.default !== undefined;
   const defaultValue = hasDefault ? details!.default : undefined;
-  const hasInvalidInput = hasFieldInvalidInput(invalidInputs, name);
+  const hasInvalidInput = fieldInvalidInputIds(schema, field, name, currentValue, invalidInputs).length > 0;
   const isSchemaInvalid = !editable
     ? hasValue
     : Boolean(hasValue && isPlainObject(field) && !rjsfValidator.isValid(field, currentValue, schema));

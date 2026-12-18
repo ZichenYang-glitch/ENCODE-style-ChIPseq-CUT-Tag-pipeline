@@ -1,12 +1,14 @@
 import type { RJSFSchema } from '@rjsf/utils';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { DraftInputContext } from '../../../components/rjsf';
+import type { InvalidInput } from '../../../contracts/draft';
 import type { JsonObject } from '../../../contracts/types';
 import { parseConfigYaml } from '../../../contracts/yamlDraft';
 import { ConfigEditor } from './ConfigEditor';
+import { fieldInvalidInputIds } from './ParameterCatalog';
 
 vi.mock('./ConfigYamlEditor', () => ({
   default: ({ value, readOnly, onChange }: { value: string; readOnly: boolean; onChange: (text: string) => void }) => (
@@ -459,6 +461,93 @@ describe('upstream parameter catalog', () => {
     expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Modified');
     expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Explicit default');
     expect(screen.getByLabelText('advanced').closest('li')).toHaveTextContent('Modified');
+  });
+
+  it('isolates invalid input state across underscore-prefixed siblings on reset and example selection', async () => {
+    const user = userEvent.setup();
+    const siblingSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'integer', default: 1, examples: [1, 4] },
+        count_limit: { type: 'integer' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    const setInvalidSpy = vi.fn();
+
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ count: 3, count_limit: 7 });
+      const invalidRef = useRef<ReadonlyMap<string, InvalidInput>>(new Map());
+      const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
+      const setInvalidInput = (id: string, input?: InvalidInput) => {
+        setInvalidSpy(id, input);
+        if (!input && !invalidRef.current.has(id)) return;
+        const next = new Map(invalidRef.current);
+        if (input) next.set(id, input);
+        else next.delete(id);
+        invalidRef.current = next;
+        setInvalidMap(next);
+      };
+      return (
+        <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+          <ConfigEditor schema={siblingSchema} value={value} onChange={setValue} />
+        </DraftInputContext.Provider>
+      );
+    }
+
+    const { unmount } = render(<Draft />);
+    fireEvent.input(screen.getByLabelText('count_limit'), { target: { value: '1.5' } });
+    expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('count').closest('li')).not.toHaveTextContent('Invalid input');
+    expect(screen.getByRole('region', { name: 'Parameter summary' })).toHaveTextContent('1 needs attention');
+
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Reset count to default' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(screen.getByLabelText('count')).toHaveFocus();
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Using default');
+    expect(screen.getByLabelText('count').closest('li')).not.toHaveTextContent('Invalid input');
+    expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    unmount();
+
+    render(<Draft />);
+    fireEvent.input(screen.getByLabelText('count_limit'), { target: { value: '1.5' } });
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: '4' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('count').closest('li')).not.toHaveTextContent('Invalid input');
+    expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+  });
+
+  it('resolves invalid input IDs by schema structure instead of underscore prefixes', () => {
+    const nestedSchema: RJSFSchema = {
+      type: 'object',
+      properties: {
+        count: { type: 'object', properties: { min: { type: 'integer' } } },
+        count_limit: { type: 'integer' },
+        tiers: { type: 'array', items: { type: 'integer' } },
+        tiers_note: { type: 'string' },
+      },
+    };
+    const invalid = new Map<string, InvalidInput>([
+      ['root_count_min', { text: '1e', message: 'Incomplete' }],
+      ['root_count_limit', { text: '2.5', message: 'Whole number' }],
+      ['root_tiers_0', { text: '3.5', message: 'Whole number' }],
+      ['root_tiers_note', { text: 'bad', message: 'Invalid' }],
+    ]);
+
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count, 'count', { min: 1 }, invalid)).toEqual(['root_count_min']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_limit, 'count_limit', 7, invalid)).toEqual(['root_count_limit']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers, 'tiers', [2], invalid)).toEqual(['root_tiers_0']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers_note, 'tiers_note', 'ok', invalid)).toEqual(['root_tiers_note']);
   });
 });
 
