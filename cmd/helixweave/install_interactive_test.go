@@ -35,6 +35,15 @@ func (f *dockerFixture) interact(admin func() bool, answer string, machine, ok b
 	return r, tty.String()
 }
 
+func TestPackInstallHelp(t *testing.T) {
+	usage := packInstall(t, false, "--help").installText()
+	for _, want := range []string{"[y/N]", "回车取消", "--json 始终只读", "确认后只拉取缺项"} {
+		if !strings.Contains(usage, want) {
+			t.Fatalf("missing %q in help: %s", want, usage)
+		}
+	}
+}
+
 func TestInteractiveInstall(t *testing.T) {
 	d, cfg := countSite(t)
 	dir, _ := mappedCounter(t, "mapped", "1.0.0", sharedTag, joinTag)
@@ -45,8 +54,9 @@ func TestInteractiveInstall(t *testing.T) {
 	requireOK(t, os.Rename(dir, "B"))
 	admin := func() bool { return true }
 	f := newDockerFixture(t, sharedTag, joinTag)
+	preview, _ := f.interact(admin, "", true, true, "./B")
 	saved, prompt := f.interact(admin, "y\n", false, true, "./B")
-	for _, want := range []string{"增装", "mapped@1.0.0", "来源", "入口", saved.Lock, "参考  v1", "复用 2 个", saved.Site, "[y/N]"} {
+	for _, want := range []string{"增装", "mapped@1.0.0", "来源", "入口", saved.Lock, "确认后只写新配置", "复用 2 个", saved.Site, "[y/N]"} {
 		if want == "" || !strings.Contains(prompt, want) {
 			t.Fatalf("missing %q: %s", want, prompt)
 		}
@@ -59,6 +69,19 @@ func TestInteractiveInstall(t *testing.T) {
 	requireOK(t, loadSiteConfig(saved.Site, "site", &candidate))
 	if len(candidate.ExecutionPacks) != 1 || candidate.ExecutionPacks[0].PackDir != filepath.Join(filepath.Dir(cfg), "B") {
 		t.Fatal(candidate.ExecutionPacks)
+	}
+	// A unique candidate is not necessarily selected. Follow the planner's
+	// grants, and show any pending reference before the operator decides.
+	granted := candidate.ExecutionPacks[0].ReferenceRevisions
+	if !slices.Equal(granted, preview.Revisions) || len(preview.Candidates) != 1 || preview.Candidates[0].Revision != "v1" {
+		t.Fatal(granted, preview.Revisions, preview.Candidates)
+	}
+	if len(granted) == 0 {
+		if !strings.Contains(prompt, "待补参考") || !strings.Contains(prompt, "--reference v1") || strings.Contains(prompt, "参考  v1") {
+			t.Fatal(prompt)
+		}
+	} else if !slices.Equal(granted, []string{"v1"}) || !strings.Contains(prompt, "参考  v1") || strings.Contains(prompt, "待补参考") {
+		t.Fatal(granted, prompt)
 	}
 	args := []string{"./B", "--config", saved.Site, "--online"}
 	again, prompt := f.interact(admin, "y\n", false, true, args...)
@@ -131,6 +154,9 @@ func TestInteractiveInstallOnline(t *testing.T) {
 	}
 	f.duringPrompt, f.queries = nil, nil
 	saved, prompt := f.interact(admin, "y\n", false, true, online...)
+	if !strings.Contains(prompt, "参考  v2") || strings.Contains(prompt, "待补参考") {
+		t.Fatal(prompt)
+	}
 	if !saved.Written || strings.Count(prompt, "[y/N]") != 1 || !slices.Equal(f.queries, []string{sharedTag}) || !slices.Equal(f.pulls, []string{fixturePin(sharedTag)}) {
 		t.Fatal(saved, prompt, f)
 	}

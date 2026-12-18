@@ -107,12 +107,15 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		r.Next = "安装命令的 --json 只读。核对预览后在终端执行完整的 next 命令，不加 --json。"
 		return r, os.ErrPermission
 	}
-	// Default only the preview. Saving still requires an explicit choice in next.
+	// Explicit approval and write flags retain the two-command flow.
 	defaultLocal := config != "" && approval == "" && !*write
-	includeSet := false
+	includeSet, writeSet := false, false
 	f.Visit(func(opt *flag.Flag) {
 		if opt.Name == "local-admin" {
 			defaultLocal = false
+		}
+		if opt.Name == "write" {
+			writeSet = true
 		}
 		if opt.Name == "include-nextflow-config" {
 			includeSet = true
@@ -125,9 +128,12 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		r.need(invalid, "管理员请为 --"+invalid+" 指定一个有效值。")
 		return r, os.ErrInvalid
 	}
+	session.interactive = install && defaultLocal && !writeSet && !machine && session.terminal != nil && session.admin()
 	if defaultLocal {
 		*local = true
-		args = append(args, "--local-admin")
+		if !session.interactive {
+			args = append(args, "--local-admin")
+		}
 	}
 	if *local && approval != "" {
 		r.need("approval", "已有独立记录时只用 --approval，不能与 --local-admin 混用。")
@@ -365,6 +371,17 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 
 func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, preview string, session *installSession) error {
 	digest = r.imageDigest(digest)
+	if !write && session.interactive {
+		// Keep the planner's hints intact. Only the two-command path needs
+		// instructions for copying next and typing the approval phrase.
+		if r.hasGaps() && !session.online {
+			r.Hint += " 请先导入缺少的镜像。允许联网查询和补缺时，可用 --online 重新预览并确认。"
+			r.Next = initCommand(append(cmd, "--online"))
+		} else {
+			session.preview = digest
+		}
+		return nil
+	}
 	if !write {
 		if r.hasGaps() {
 			if !session.online {

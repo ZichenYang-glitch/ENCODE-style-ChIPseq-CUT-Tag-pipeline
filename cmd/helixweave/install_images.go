@@ -20,7 +20,8 @@ type installSession struct {
 	docker          runner.DockerImages
 	admin           func() bool
 	terminal        io.ReadWriter
-	confirmInstall  func(string) bool
+	interactive     bool
+	preview         string
 	decide          func(string, string) string
 	offline, online bool
 	processes       map[string]bool
@@ -43,11 +44,21 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 
 func (s installSession) run(args []string, machine, install bool) (siteDraft, error) {
 	r, err := s.prepare(args, machine, install)
-	if err == nil && install && !machine && s.terminal != nil && !r.Written {
-		return s.offerInstall(args, r)
+	if err == nil && s.preview != "" {
+		// Local approval stops before Ensure. Reopen the inputs through
+		// the normal write path to recheck identity, settings and pins.
+		err = r.applyImages(&s, true, s.preview)
+		if err != errRecheck {
+			r.OK, r.Action, r.Apply = false, "", ""
+			return r, err
+		}
+		args = append(slices.Clone(args), "--local-admin", "--write", "--preview-sha256", s.preview)
 	}
 	if err == errRecheck {
-		return s.prepare(args, machine, install)
+		r, err = s.prepare(args, machine, install)
+		if s.preview != "" && r.Code == "PREVIEW_CHANGED" {
+			r.Next = "请重新运行原安装命令并核对变化。"
+		}
 	}
 	return r, err
 }
@@ -271,8 +282,8 @@ func (r *siteDraft) applyImages(s *installSession, local bool, preview string) e
 			fmt.Fprintf(&detail, "含本次解析结果的确认摘要 %s\n", final)
 		}
 		var confirmed bool
-		if s.confirmInstall != nil {
-			confirmed = s.confirmInstall(detail.String())
+		if s.interactive {
+			confirmed = r.confirmInstall(s.terminal, preview, detail.String())
 		} else {
 			confirmed = s.decide(preview, detail.String()) == "approve "+r.ID+"@"+r.Version
 		}
