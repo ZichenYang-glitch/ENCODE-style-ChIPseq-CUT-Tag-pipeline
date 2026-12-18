@@ -166,7 +166,7 @@ Go 读取站点和执行项的结构字段名时，沿用逐字符大小写匹�
 
 ## 4. Agent、手填和找不到资源时的处理
 
-1. **发现。** 先查用户有权使用的本站资源。需要扩展时再查实验室、官方或显式配置的来源。优先显示匹配精确标识和版本的兼容项，分开标明已启用、待补齐、可安装、需适配及不兼容的原因。区分无结果和来源不可达。
+1. **发现。** 先查用户有权使用的本站资源，再查本地缓存的社区目录（`nf-core` 与 Snakemake 目录），详见[§4.3 流程发现与目录索引](#43-流程发现与目录索引irene-503)。普通搜索不联网，优先显示本地已启用/已安装条目，分开标明来源、版本、本站状态与可用下一步；区分无匹配、未刷新和来源不可达。Reference 独立于流程，发现与搜索不要求准备或读取参考。
 2. **补齐。** Workflow 可从现有 Pack、本地目录、离线包或指定仓库导入。原始仓库先生成适配草稿，再由作者补全映射并验证。Reference 可原地登记、离线导入或按来源与版本获取。下载显示来源、版本、大小和已复用项。网络获取只发生在获授权的准备阶段，执行时保持离线。搜索失败保留已填内容，始终提供手动入口。
 3. **配置。** 表单、YAML、CLI 和 Agent 复用同一草稿契约。首项委派限[保留设置并更换输入](frontend-and-agent-plugin-v1-spec.md#保留设置并更换输入)。外部提案由用户整份审核。过期时保留人工修改，切换 Pack 后不应用原提案。模型离线时仍可手填。
 4. **确认。** 采纳提案只保存草稿。Web 准备时检查已保存的修订、签发快照、创建 Run 并预检，就绪后由用户启动。草稿、资源或版本变化后重新确认受影响的选择。模型建议不授予执行权限。显式授权的提交另见[执行工具](frontend-and-agent-plugin-v1-spec.md#显式执行)。
@@ -201,6 +201,16 @@ Go 读取站点和执行项的结构字段名时，沿用逐字符大小写匹�
 **资源权限目标。** 成员使用共享资源，管理自己的任务并按授权访问他人任务。CLI 与 Agent 权限取调用者授权、令牌范围和工具模式的交集。永久删除继续遵守人工授权、排空、占用与审计规则。管理员代查全站任务仍待另行验收。
 
 **落地前的契约差异。** 当前任务读取仍按归属与 ACL 判定。启用全站管理能力前应统一核对列表、详情、日志、文件和分段读取，保留撤权效果。先以站点配置验证多 Pack 路径，旧单 Pack 部署按单项读取。若新增写接口、扩展身份或持久化字段，先在对应 v1 专题规范中列出兼容和迁移方案，再同步实现及生成客户端。本草案不增加现有 SPA 的 36 条路径、41 个操作或新插件类别。
+
+### 4.3 流程发现与目录索引（IRENE-503）
+
+**CLI 入口与既有命令分工。** `helixweave pack list [--json]` 保留原义，只查询当前认证站点可见工作流并原样输出。新增 `helixweave pack search <词> [--source all|site|nf-core|snakemake] [--offline] [--cache-dir DIR] [--limit N] [--json]` 与显式刷新入口 `helixweave pack refresh [--source all|nf-core|snakemake] [--cache-dir DIR] [--nf-core-url URL] [--snakemake-url URL] [--json]`。两者不修改站点配置、草稿、参考、镜像或运行状态，也不引入常驻服务或新的 HTTP/OpenAPI 路径。
+
+1. **刷新边界与隐私。** 仅 `pack refresh` 联网获取社区公开元数据（[nf-core](https://nf-co.re/pipelines.json) 与 [Snakemake 目录](https://raw.githubusercontent.com/snakemake/snakemake-workflow-catalog/main/data.json)，自定义 URL 仅限 `https://` 或本机回环测试 `http://` 且禁止内嵌凭据）。请求携带真实 `HelixWeave/<version>` 应用标识，不发送搜索词、站点配置、路径或 `HELIXWEAVE_TOKEN`。解析后原子写入本地轻量索引（`catalog-index-v1`）；任一来源获取或校验失败时保留既有有效缓存并报告 `unreachable`。
+2. **离线搜索与局部失败容错。** `pack search` 对社区来源只读本地索引，绝不主动联网。若配置了 `HELIXWEAVE_URL`（且未传 `--offline`），复用与 `pack list` 相同的认证客户端调用 `listWorkflows` 获取当前账号可见列表与权限（本地过滤，不向社区发送查询词）。任一来源为 `unrefreshed`（未配置站点、未刷新缓存或 `--offline` 跳过）或 `unreachable`（站点连接/鉴权失败或缓存损坏）时，仍返回其余来源结果，并将来源状态明确区分为 `ok`、`no_match`、`unrefreshed` 与 `unreachable`。
+3. **匹配、排序与同名异版保留。** 按工作流 ID、名称、仓库标识（`upstream` / `full_name`）、标签（`topics`）、声明产物角色与描述匹配，规范化大小写与分隔符以兼顾 `RNA-seq` 与 `rnaseq`、`ChIP-seq` 与 `chipseq` 等写法。结果严格**本地优先**（`site` 已启用就绪 > `site` 已启用未就绪 > `site` 只读目录 > 社区条目），并按 `(source, id, version)` 保持独立条目，不合并同名不同来源，也不混淆本站 Pack 版本与上游发布版本。
+4. **可安装判定与下一步指引。** 仅当存在确定适配 Pack 与版本/锁依据时才标记可安装；纯上游源码候选（`nf-core`、`snakemake`）固定标记 `installable: false`（`kind: upstream_source`），只提供查看上游仓库或本地手动适配入口（`pack scaffold` → `pack compile` → `init --pack` / `pack install` / `pack add-execution`）。Reference 保持独立，搜索时不要求配置或校验参考卷；仅提示缺少参考的已启用流程可使用 `ref list` 或站点补登。无匹配时给出本地与自建流程已有入口（`pack scaffold`、`pack compile`、`init`、`pack install`、`pack import`）。文本与 `--json` 输出共享同一结构与语义。
+5. **已实现与后续项。** 本轮交付 CLI 文本/JSON 查询、显式刷新与本地轻量索引；工作台发现界面、自动安装或适配社区源码、外部 Pack 市场索引与参考下载器暂未纳入。
 
 ## 5. 验收用例
 
