@@ -17,7 +17,9 @@ import (
 )
 
 const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--offline | --online] [--json]
-预览本站的增装、只读转执行或换版。默认不写入。核对后由管理员执行 next 命令，--json 始终只读。`
+已有站点增装、只读转执行或换版。指定的本机管理账号在交互终端核对预览后输入 y 确认 [y/N]，回车取消。
+仅保存新配置，排空任务后用新配置重启。--online 允许确认前查询镜像清单，确认后只拉取缺项。
+--json 始终只读。非交互默认只预览。显式 --local-admin 或 --approval 仍按 next 分两步操作。`
 
 type installImage struct {
 	Coordinates []string `json:"coordinates,omitempty"`

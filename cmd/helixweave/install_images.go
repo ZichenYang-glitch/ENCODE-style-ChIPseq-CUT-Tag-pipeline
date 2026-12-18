@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -18,6 +19,9 @@ import (
 type installSession struct {
 	docker          runner.DockerImages
 	admin           func() bool
+	terminal        io.ReadWriter
+	interactive     bool
+	preview         string
 	decide          func(string, string) string
 	offline, online bool
 	processes       map[string]bool
@@ -29,13 +33,32 @@ var errRecheck = errors.New("recheck installation after terminal confirmation")
 
 func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	session := installSession{admin: localAdmin, decide: localDecision}
+	if install && !machine {
+		if tty := adminTerminal(); tty != nil {
+			defer func() { _ = tty.Close() }()
+			session.terminal = tty
+		}
+	}
 	return session.run(args, machine, install)
 }
 
 func (s installSession) run(args []string, machine, install bool) (siteDraft, error) {
 	r, err := s.prepare(args, machine, install)
+	if err == nil && s.preview != "" {
+		// Local approval stops before Ensure. Reopen the inputs through
+		// the normal write path to recheck identity, settings and pins.
+		err = r.applyImages(&s, true, s.preview)
+		if err != errRecheck {
+			r.OK, r.Action, r.Apply = false, "", ""
+			return r, err
+		}
+		args = append(slices.Clone(args), "--local-admin", "--write", "--preview-sha256", s.preview)
+	}
 	if err == errRecheck {
-		return s.prepare(args, machine, install)
+		r, err = s.prepare(args, machine, install)
+		if s.preview != "" && r.Code == "PREVIEW_CHANGED" {
+			r.Next = "请重新运行原安装命令并核对变化。"
+		}
 	}
 	return r, err
 }
@@ -258,7 +281,13 @@ func (r *siteDraft) applyImages(s *installSession, local bool, preview string) e
 		if len(s.resolved) > 0 {
 			fmt.Fprintf(&detail, "含本次解析结果的确认摘要 %s\n", final)
 		}
-		if s.decide(preview, detail.String()) != "approve "+r.ID+"@"+r.Version {
+		var confirmed bool
+		if s.interactive {
+			confirmed = r.confirmInstall(s.terminal, preview, detail.String())
+		} else {
+			confirmed = s.decide(preview, detail.String()) == "approve "+r.ID+"@"+r.Version
+		}
+		if !confirmed {
 			r.Next = "请在交互终端核对可信发布记录、版本和本次配置后重试。"
 			return r.fail("NOT_CONFIRMED", "未确认本次版本，未下载或写入。")
 		}

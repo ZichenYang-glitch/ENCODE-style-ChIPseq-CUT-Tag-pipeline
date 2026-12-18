@@ -38,15 +38,27 @@ func localDecision(preview, detail string) string {
 	if !runner.SHA.MatchString(preview) {
 		return ""
 	}
-	if _, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), unix.TCGETS); err != nil {
-		return ""
-	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
+	tty := adminTerminal()
+	if tty == nil {
 		return ""
 	}
 	defer func() { _ = tty.Close() }()
-	if _, err := fmt.Fprintf(tty, "预览摘要 %s\n%s确认已对照独立可信发布记录核对来源、修订、入口、锁摘要及本次配置，请输入 approve 包ID@版本，直接回车取消。\n> ", preview, detail); err != nil {
+	return terminalLine(tty, fmt.Sprintf("预览摘要 %s\n%s确认已对照独立可信发布记录核对来源、修订、入口、锁摘要及本次配置，请输入 approve 包ID@版本，直接回车取消。", preview, detail))
+}
+
+func adminTerminal() *os.File {
+	if _, err := unix.IoctlGetTermios(int(os.Stdin.Fd()), unix.TCGETS); err != nil {
+		return nil
+	}
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil
+	}
+	return tty
+}
+
+func terminalLine(tty io.ReadWriter, prompt string) string {
+	if _, err := fmt.Fprint(tty, prompt, "\n> "); err != nil {
 		return ""
 	}
 	line, err := bufio.NewReader(tty).ReadSlice('\n')
