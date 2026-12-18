@@ -894,3 +894,168 @@ test('warns before exporting local copy when an invalid sibling input is present
   await expect(page.locator('[data-catalog-param="count"] input')).toHaveValue('8');
   await expect(page.locator('[data-catalog-param="count_limit"] input')).toHaveValue('12');
 });
+
+test('isolates same-group nested and underscore siblings, non-catalog schemas, and execution options on export and focus', async ({ page }) => {
+  // 1. Single catalog item `tuning` containing both `count.limit` and `count_limit`.
+  const singleGroupSchema = {
+    ...schema,
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      title: 'Pipeline parameters',
+      additionalProperties: false,
+      properties: {
+        tuning: {
+          type: 'object',
+          title: 'Tuning',
+          properties: {
+            count: {
+              type: 'object',
+              title: 'Count settings',
+              properties: { limit: { type: 'integer', title: 'Nested limit', minimum: 1 } },
+            },
+            count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+          },
+        },
+      },
+      'x-helixweave-parameters': [
+        { name: 'tuning', group: 'Execution', status: 'editable' },
+      ],
+    },
+    option_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: {
+        capacity: { type: 'integer', title: 'Capacity' },
+        levels: { type: 'array', items: { type: 'integer' } },
+      },
+      additionalProperties: false,
+    },
+  };
+  const telemetry = await setupCatalogDraft(page, { tuning: { count: { limit: 7 }, count_limit: 9 } }, singleGroupSchema);
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+
+  const nestedInGroup = page.locator('[data-field-path=\'["tuning","count","limit"]\'] input');
+  const flatInGroup = page.locator('[data-field-path=\'["tuning","count_limit"]\'] input');
+
+  // Forward direction: edit tuning.count.limit 7 -> 8, immediately type 3.5 key-by-key into tuning.count_limit.
+  await nestedInGroup.click();
+  await nestedInGroup.press('ControlOrMeta+a');
+  await page.keyboard.type('8');
+  await flatInGroup.click();
+  await flatInGroup.press('ControlOrMeta+a');
+  await page.keyboard.type('3.5');
+  await flatInGroup.press('Tab');
+  await page.waitForTimeout(800);
+  expect(telemetry.putCount).toBe(0);
+
+  await expect(nestedInGroup).toHaveValue('8');
+  await expect(page.locator('[data-field-path=\'["tuning","count","limit"]\']')).not.toContainText('Invalid');
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+  await expect(dialog).toContainText('Count limit (tuning.count_limit)');
+  await expect(dialog).not.toContainText('tuning.count.limit');
+  await expect(dialog).toContainText('keeps the last saved value (9)');
+
+  const [groupForwardDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Export anyway' }).click(),
+  ]);
+  const forwardCopy = JSON.parse(await readFile(await groupForwardDownload.path(), 'utf8'));
+  expect(forwardCopy.workbench.config).toEqual({ tuning: { count: { limit: 8 }, count_limit: 9 } });
+  expect(forwardCopy.invalid_inputs).toEqual({ root_tuning_count_limit: '3.5' });
+
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  await page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' })
+    .getByRole('button', { name: 'Review setting' }).click();
+  await expect(flatInGroup).toBeFocused();
+
+  // Fix tuning.count_limit to 12, save, then test reverse direction: edit tuning.count_limit -> 5, type 3.5 into tuning.count.limit.
+  await flatInGroup.press('ControlOrMeta+a');
+  await page.keyboard.type('12');
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  await flatInGroup.click();
+  await flatInGroup.press('ControlOrMeta+a');
+  await page.keyboard.type('5');
+  await nestedInGroup.click();
+  await nestedInGroup.press('ControlOrMeta+a');
+  await page.keyboard.type('3.5');
+  await nestedInGroup.press('Tab');
+  await page.waitForTimeout(800);
+
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+  await expect(dialog).toContainText('Nested limit (tuning.count.limit)');
+  await expect(dialog).toContainText('keeps the last saved value (8)');
+  const [groupReverseDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Export anyway' }).click(),
+  ]);
+  const reverseCopy = JSON.parse(await readFile(await groupReverseDownload.path(), 'utf8'));
+  expect(reverseCopy.workbench.config).toEqual({ tuning: { count: { limit: 8 }, count_limit: 5 } });
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  await page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' })
+    .getByRole('button', { name: 'Review setting' }).click();
+  await expect(nestedInGroup).toBeFocused();
+
+  // Fix nested back to 8, test execution option capacity focus when settings panel was collapsed.
+  await nestedInGroup.press('ControlOrMeta+a');
+  await page.keyboard.type('8');
+  await expect(page.getByText('Draft saved · revision 3')).toBeVisible();
+  const capacityInput = page.locator('[data-field-path=\'["capacity"]\'] input');
+  await capacityInput.click();
+  await page.keyboard.type('3.5');
+  await capacityInput.press('Tab');
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+  await expect(dialog).toContainText('Capacity (capacity)');
+  await dialog.getByRole('button', { name: 'Review setting' }).click();
+  await expect(capacityInput).toBeFocused();
+
+  // 2. Non-catalog schema (no x-helixweave-parameters) preserves count.limit=8 while count_limit is 3.5.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const nonCatalogSchema = {
+    ...schema,
+    config_schema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      title: 'Pipeline parameters',
+      additionalProperties: false,
+      properties: {
+        count: {
+          type: 'object',
+          title: 'Count settings',
+          properties: { limit: { type: 'integer', title: 'Nested limit', minimum: 1 } },
+        },
+        count_limit: { type: 'integer', title: 'Count limit', minimum: 1 },
+      },
+    },
+  };
+  await setupCatalogDraft(page, { count: { limit: 7 }, count_limit: 9 }, nonCatalogSchema);
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  const plainNested = page.locator('[data-field-path=\'["count","limit"]\'] input');
+  const plainFlat = page.locator('[data-field-path=\'["count_limit"]\'] input');
+  await plainNested.click();
+  await plainNested.press('ControlOrMeta+a');
+  await page.keyboard.type('8');
+  await plainFlat.click();
+  await plainFlat.press('ControlOrMeta+a');
+  await page.keyboard.type('3.5');
+  await plainFlat.press('Tab');
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  dialog = page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+  await expect(dialog).toContainText('Count limit (count_limit)');
+  const [plainDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByRole('button', { name: 'Export anyway' }).click(),
+  ]);
+  const plainCopy = JSON.parse(await readFile(await plainDownload.path(), 'utf8'));
+  expect(plainCopy.workbench.config).toEqual({ count: { limit: 8 }, count_limit: 9 });
+  await page.getByRole('button', { name: 'Export local copy' }).click();
+  await page.getByRole('dialog', { name: 'Some edits may be missing from this copy.' })
+    .getByRole('button', { name: 'Review setting' }).click();
+  await expect(plainFlat).toBeFocused();
+});

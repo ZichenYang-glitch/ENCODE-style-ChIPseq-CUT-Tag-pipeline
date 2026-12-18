@@ -157,16 +157,33 @@ export function useIntakeWorkbench(workflowId: string) {
 
   const setInvalidInput = useCallback((id: string, input?: InvalidInput, path?: readonly string[]) => {
     if (!active.current || creatingRef.current || saveStateRef.current === 'conflict') return;
-    if (!input && !invalidInputsRef.current.has(id)) return;
+    let targetId = id;
+    if (path?.length) {
+      for (const [existingId, existingPath] of invalidInputPathsRef.current) {
+        if (existingPath.length === path.length && existingPath.every((part, i) => part === path[i])) {
+          targetId = existingId;
+          break;
+        }
+      }
+      if (input && targetId === id && invalidInputsRef.current.has(id)) {
+        const existingPath = invalidInputPathsRef.current.get(id);
+        if (!existingPath || existingPath.length !== path.length || existingPath.some((part, i) => part !== path[i])) {
+          let index = 1;
+          while (invalidInputsRef.current.has(`${id}_#${index}`)) index += 1;
+          targetId = `${id}_#${index}`;
+        }
+      }
+    }
+    if (!input && !invalidInputsRef.current.has(targetId)) return;
     const next = new Map(invalidInputsRef.current);
     const nextPaths = new Map(invalidInputPathsRef.current);
     if (input) {
-      next.set(id, input);
-      if (path?.length) nextPaths.set(id, path);
-      else nextPaths.delete(id);
+      next.set(targetId, input);
+      if (path?.length) nextPaths.set(targetId, path);
+      else nextPaths.delete(targetId);
     } else {
-      next.delete(id);
-      nextPaths.delete(id);
+      next.delete(targetId);
+      nextPaths.delete(targetId);
     }
     invalidInputsRef.current = next;
     invalidInputPathsRef.current = nextPaths;

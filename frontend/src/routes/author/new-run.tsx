@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
 import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
@@ -20,7 +20,7 @@ import type { JsonObject, JsonValue } from '../../contracts/types';
 import { configIssueLocation, type ConfigFocusRequest } from '../../contracts/validationFeedback';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
-import { DraftInputContext } from '../../components/rjsf';
+import { DraftInputContext, focusFieldByPath } from '../../components/rjsf';
 import { IssueLink } from '../../components/scientific/IssueLink';
 import { useAgentContext } from '../../app/agent-context';
 import { DraftPackConfirmation } from './DraftPackConfirmation';
@@ -32,13 +32,14 @@ const defaultsError = <p role="alert" className="notice notice-error">Could not 
 const DraftConfig = lazy(() => import('../../features/authoring/config/ConfigEditor')
   .then(({ ConfigEditor }) => ({ default: ConfigEditor })));
 
-type SettingFocus = ConfigFocusRequest & { elementId?: string };
+type SettingFocus = ConfigFocusRequest & { elementId?: string; segments?: readonly string[] };
 
 interface ExportOmission {
   id: string;
   label: string;
   detail: string;
   focusPath: string;
+  segments?: readonly string[];
   focusElementId?: string;
 }
 
@@ -56,8 +57,12 @@ function schemaNodeAtPath(schema: RJSFSchema, segments: readonly string[]): RJSF
     }
     if (isPlainObject(node.properties) && Object.prototype.hasOwnProperty.call(node.properties, key)) {
       node = node.properties[key];
-    } else if (isPlainObject(node.items)) {
+    } else if (Array.isArray(node.prefixItems) && /^\d+$/.test(key) && isPlainObject(node.prefixItems[Number(key)])) {
+      node = node.prefixItems[Number(key)];
+    } else if (isPlainObject(node.items) && /^\d+$/.test(key)) {
       node = node.items;
+    } else if (isPlainObject(node.additionalProperties)) {
+      node = node.additionalProperties;
     } else {
       return undefined;
     }
@@ -115,6 +120,7 @@ function describeExportOmissions(
       label,
       detail: `Invalid input "${input.text}" cannot be saved; the copy ${fallbackNote} and stores the typed text in invalid_inputs.`,
       focusPath: path.join('.'),
+      segments: explicitPath?.length ? segments : undefined,
       focusElementId: explicitPath?.length ? undefined : id,
     });
   }
@@ -196,8 +202,12 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     return () => setGrant(null);
   }, [schema, draft, state, workbench.ready, pendingChanges, workbench.applyAgentPatch, setGrant, focusCell]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!settingFocus?.path.startsWith('options') || !optionsRef.current) return;
+    if (settingFocus.segments?.length && focusFieldByPath(optionsRef.current, settingFocus.segments)) {
+      setSettingFocus(null);
+      return;
+    }
     const id = settingFocus.elementId ?? settingFocus.path.replace(/\./g, '_');
     const element = Array.from(optionsRef.current.querySelectorAll<HTMLElement>('[id]')).find((node) => node.id === id);
     const target = element ?? optionsRef.current;
@@ -281,11 +291,11 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     : proposalUnconfirmed ? 'Preparation is paused until the draft revision is verified.'
     : pendingChanges ? 'The draft must be saved and up to date to continue.' : null;
 
-  const focusIssue = (path: string, elementId?: string) => {
+  const focusIssue = (path: string, elementId?: string, segments?: readonly string[]) => {
     setStep('Inputs');
     if (path.startsWith('config') || path.startsWith('options')) {
       setSettingsOpen(true);
-      setSettingFocus({ path, sequence: ++focusNonce.current, elementId });
+      setSettingFocus({ path, sequence: ++focusNonce.current, elementId, segments });
       return;
     }
     const sample = /^samples\[(\d+)](?:\.(.+))?$/.exec(path);
@@ -303,7 +313,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const reviewInvalidSetting = () => {
     const first = exportOmissions[0];
     setExportWarningOpen(false);
-    if (first) focusIssue(first.focusPath, first.focusElementId);
+    if (first) focusIssue(first.focusPath, first.focusElementId, first.segments);
   };
 
   return (
@@ -435,14 +445,16 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       )}
 
       <fieldset disabled={locked} hidden={step !== 'Inputs'} className="m-0 min-w-0 space-y-5 border-0 p-0">
-        <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+        <DraftInputContext.Provider value={{ invalidInputs, invalidInputPaths, setInvalidInput }}>
           <div id="workflow-settings" hidden={!settingsOpen} className="space-y-2 rounded-xl border border-border-hairline">
             {!optionsValue && defaultsError}
             {showConfig && hasConfig && (
               <Suspense fallback={<p role="status" className="p-4 text-sm">Loading parameters…</p>}>
                 <DraftConfig schema={schema.configSchema} value={state.config} defaultsError={optionsValue && defaultsError}
                   onChange={workbench.updateConfig} locked={locked}
-                  focus={settingFocus?.path.startsWith('config') ? settingFocus : null} onFocusHandled={() => setSettingFocus(null)} />
+                  focus={settingFocus?.path.startsWith('config') ? settingFocus : null}
+                  focusSegments={settingFocus?.path.startsWith('config') ? settingFocus.segments : null}
+                  onFocusHandled={() => setSettingFocus(null)} />
               </Suspense>
             )}
             {showOptions && hasOptions && optionsValue && (

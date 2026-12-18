@@ -4,15 +4,67 @@ import type { InvalidInput } from '../../contracts/draft';
 import { isExactJsonNumber } from '../../contracts/jsonSafety';
 import { badNumberText, guardNumberInput } from './numberInput';
 
+const FieldPathContext = createContext<readonly (string | number)[] | null>(null);
+
+function samePath(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((part, i) => part === b[i]);
+}
+
+/**
+ * Focus the interactive control inside the rendered RJSF field whose
+ * `fieldPathId.path` matches `segments`, opening any collapsed `<details>`.
+ */
+export function focusFieldByPath(container: HTMLElement, segments: readonly string[]): boolean {
+  if (segments.length === 0) return false;
+  const targetPath = JSON.stringify(segments);
+  const wrapper = Array.from(container.querySelectorAll<HTMLElement>('[data-field-path]'))
+    .find((node) => node.dataset.fieldPath === targetPath);
+  if (!wrapper) return false;
+  for (let parent: HTMLElement | null = wrapper; parent && parent !== container; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  const control = wrapper.querySelector<HTMLElement>(
+    'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)',
+  );
+  const target = control ?? wrapper;
+  if (!target.matches('input, select, textarea, button, a[href], [contenteditable="true"]')) {
+    target.tabIndex = -1;
+  }
+  target.focus();
+  target.scrollIntoView?.({ block: 'center' });
+  return true;
+}
+
 export const DraftInputContext = createContext<{
   invalidInputs: ReadonlyMap<string, InvalidInput>;
+  invalidInputPaths?: ReadonlyMap<string, readonly string[]>;
   setInvalidInput: (id: string, input?: InvalidInput, path?: readonly string[]) => void;
 }>({ invalidInputs: new Map(), setInvalidInput: () => undefined });
 
 function TextWidget({ id, value, required, disabled, readonly, autofocus, onChange, onBlur, onFocus, schema }: WidgetProps) {
   const numeric = schema.type === 'number' || schema.type === 'integer';
-  const { invalidInputs, setInvalidInput } = useContext(DraftInputContext);
-  const invalid = invalidInputs.get(id);
+  const fieldPath = useContext(FieldPathContext);
+  const scope = id === 'options' || id.startsWith('options_') ? 'options' : 'config';
+  const fullPath = fieldPath ? [scope, ...fieldPath.map(String)] : undefined;
+  const { invalidInputs, invalidInputPaths, setInvalidInput } = useContext(DraftInputContext);
+  let invalidKey: string | undefined;
+  let invalid: InvalidInput | undefined;
+  if (fullPath && invalidInputPaths) {
+    for (const [key, entryPath] of invalidInputPaths) {
+      if (samePath(entryPath, fullPath)) {
+        invalidKey = key;
+        invalid = invalidInputs.get(key);
+        break;
+      }
+    }
+    if (!invalid && invalidInputs.has(id) && !invalidInputPaths.has(id)) {
+      invalidKey = id;
+      invalid = invalidInputs.get(id);
+    }
+  } else {
+    invalid = invalidInputs.get(id);
+    invalidKey = invalid ? id : undefined;
+  }
   const control = useRef<HTMLInputElement>(null);
   const caret = useRef<number | null>(null);
   const [editingText, setEditingText] = useState(() => invalid?.editor ? invalid.text : undefined);
@@ -29,10 +81,10 @@ function TextWidget({ id, value, required, disabled, readonly, autofocus, onChan
     const number = text === '' ? undefined : Number(text);
     if (editor === 'badInput' || (number !== undefined &&
         (!isExactJsonNumber(text, number) || (integer && !Number.isInteger(number))))) {
-      setInvalidInput(id, { text, message, editor });
+      setInvalidInput(invalidKey ?? id, { text, message, editor }, fullPath);
       return;
     }
-    setInvalidInput(id);
+    setInvalidInput(invalidKey ?? id, undefined, fullPath);
     onChange(number);
   }
 
@@ -150,7 +202,7 @@ function FieldErrorTemplate({ fieldPathId, errors = [] }: FieldErrorProps) {
   );
 }
 
-function FieldTemplate({ id, label, required, description, errors, children, displayLabel, schema, rawErrors }: FieldTemplateProps) {
+function FieldTemplate({ id, fieldPathId, label, required, description, errors, children, displayLabel, schema, rawErrors }: FieldTemplateProps) {
   const isBoolean = schema.type === 'boolean';
   const hasErrors = Boolean(rawErrors && rawErrors.length > 0);
   const resolvedLabel = label || (typeof schema.title === 'string' ? schema.title : '');
@@ -158,29 +210,32 @@ function FieldTemplate({ id, label, required, description, errors, children, dis
     <div
       className={`mb-3.5 ${hasErrors ? 'rounded-md border border-status-failed/60 bg-status-failed/5 p-2.5' : ''}`}
       data-field={id}
+      data-field-path={JSON.stringify(fieldPathId.path.map(String))}
     >
-      {isBoolean ? (
-        <label
-          htmlFor={id}
-          className="flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md border border-border-hairline bg-surface-inset/60 px-2.5 py-1.5 text-sm font-medium text-ink transition-colors hover:border-border-strong"
-        >
-          {children}
-          <span className="leading-snug">
-            {resolvedLabel}
-            {required && <span className="text-status-failed"> *</span>}
-          </span>
-        </label>
-      ) : (
-        <>
-          {displayLabel && (
-            <label htmlFor={id} className="mb-1 block text-xs font-medium text-ink-muted">
-              {label}
+      <FieldPathContext.Provider value={fieldPathId.path}>
+        {isBoolean ? (
+          <label
+            htmlFor={id}
+            className="flex min-h-8 cursor-pointer items-center gap-2.5 rounded-md border border-border-hairline bg-surface-inset/60 px-2.5 py-1.5 text-sm font-medium text-ink transition-colors hover:border-border-strong"
+          >
+            {children}
+            <span className="leading-snug">
+              {resolvedLabel}
               {required && <span className="text-status-failed"> *</span>}
-            </label>
-          )}
-          {children}
-        </>
-      )}
+            </span>
+          </label>
+        ) : (
+          <>
+            {displayLabel && (
+              <label htmlFor={id} className="mb-1 block text-xs font-medium text-ink-muted">
+                {label}
+                {required && <span className="text-status-failed"> *</span>}
+              </label>
+            )}
+            {children}
+          </>
+        )}
+      </FieldPathContext.Provider>
       {description}
       {errors}
     </div>

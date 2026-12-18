@@ -205,90 +205,6 @@ export function fieldInvalidInputIds(
   return [...matched];
 }
 
-/**
- * Resolve an RJSF widget ID within a catalog parameter row to its exact
- * `['config', ...segments]` path without splitting underscore-containing keys.
- */
-export function resolveCatalogInputPath(
-  rootSchema: RJSFSchema,
-  fieldSchema: unknown,
-  name: string,
-  fieldValue: JsonValue | undefined,
-  rawId: string,
-): string[] {
-  const rootId = `root_${name}`;
-  if (rawId === rootId) return ['config', name];
-  if (!rawId.startsWith(`${rootId}_`) || !isPlainObject(fieldSchema)) return ['config', name];
-
-  function resolve(
-    node: unknown,
-    val: JsonValue | undefined,
-    rest: string,
-    visited = new Set<string>(),
-  ): string[] | null {
-    if (!rest) return [];
-    const visitKey = `${rest}:${visited.size}`;
-    if (visited.has(visitKey)) return null;
-    if (node === undefined) return [rest];
-    if (!isPlainObject(node)) return null;
-
-    const { propMap, arrayBranches, hasDynamicObjectProps, fallbackSchema, allowsUntypedAdditional, arrayItemSchema } =
-      inspectSchemaNodeStructure(node, rootSchema);
-
-    for (const [childKey, childSchema] of propMap) {
-      if (rest === childKey && allowsNumericTextInput(childSchema, rootSchema, false)) {
-        return [childKey];
-      }
-      if (rest.startsWith(`${childKey}_`)) {
-        const nextVisited = new Set(visited);
-        nextVisited.add(visitKey);
-        const childVal = isPlainObject(val) ? val[childKey] : undefined;
-        const sub = resolve(childSchema, childVal, rest.slice(childKey.length + 1), nextVisited);
-        if (sub) return [childKey, ...sub];
-      }
-    }
-    for (const [childKey] of propMap) {
-      if (rest === childKey) return [childKey];
-    }
-
-    if (arrayBranches.length > 0) {
-      const match = /^(\d+)(?:_(.*))?$/.exec(rest);
-      if (match) {
-        const idx = Number(match[1]);
-        const subRest = match[2];
-        if (subRest === undefined) return [String(idx)];
-        const nextVisited = new Set(visited);
-        nextVisited.add(visitKey);
-        const sub = resolve(arrayItemSchema(idx), Array.isArray(val) ? val[idx] : undefined, subRest, nextVisited);
-        if (sub) return [String(idx), ...sub];
-      }
-    }
-
-    if (hasDynamicObjectProps) {
-      if (isPlainObject(val)) {
-        for (const key of Object.keys(val)) {
-          if (['__proto__', 'prototype', 'constructor'].includes(key) || propMap.has(key)) continue;
-          if (rest === key) return [key];
-          if (rest.startsWith(`${key}_`)) {
-            const nextVisited = new Set(visited);
-            nextVisited.add(visitKey);
-            const sub = resolve(fallbackSchema, val[key], rest.slice(key.length + 1), nextVisited);
-            if (sub) return [key, ...sub];
-          }
-        }
-      }
-      if (fallbackSchema ? allowsNumericTextInput(fallbackSchema, rootSchema, false) : allowsUntypedAdditional) {
-        return [rest];
-      }
-    }
-
-    return null;
-  }
-
-  const subPath = resolve(fieldSchema, fieldValue, rawId.slice(rootId.length + 1));
-  return subPath ? ['config', name, ...subPath] : ['config', name];
-}
-
 function scalarExamples(field: unknown, details: RJSFSchema | undefined, rootSchema: RJSFSchema): JsonValue[] {
   if (!isPlainObject(field) || Array.isArray(field.enum) || field.type === 'boolean') return [];
   if (Array.isArray(details?.enum) || details?.type === 'boolean' || !Array.isArray(details?.examples)) return [];
@@ -425,8 +341,9 @@ interface ParameterView {
   disabled: boolean;
   resetCounts: Readonly<Record<string, number>>;
   rowInvalidInputs?: ReadonlyMap<string, ReadonlyMap<string, InvalidInput>>;
+  rowInvalidPaths?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
   unownedInvalidInputs?: ReadonlyMap<string, InvalidInput>;
-  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput) => void;
+  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput, path?: readonly string[]) => void;
   onUpdateField: (name: string, nextValue: JsonValue | undefined, resetControl?: boolean, focusField?: boolean) => void;
   onJumpToField: (name: string) => void;
   onShowAllEditable: () => void;
@@ -439,6 +356,7 @@ function CatalogRowInputScope({
   fieldSchema,
   fieldValue,
   rowOwnedInputs,
+  rowOwnedPaths,
   unownedInvalidInputs,
   onSetInvalidInput,
   children,
@@ -448,30 +366,40 @@ function CatalogRowInputScope({
   fieldSchema: unknown;
   fieldValue: JsonValue | undefined;
   rowOwnedInputs?: ReadonlyMap<string, InvalidInput>;
+  rowOwnedPaths?: ReadonlyMap<string, readonly string[]>;
   unownedInvalidInputs?: ReadonlyMap<string, InvalidInput>;
-  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput) => void;
+  onSetInvalidInput?: (ownerName: string, id: string, input?: InvalidInput, path?: readonly string[]) => void;
   children: ReactNode;
 }) {
   const outer = useContext(DraftInputContext);
   const fallbackSource = unownedInvalidInputs ?? outer.invalidInputs;
   const value = useMemo(() => {
     const owned = new Map<string, InvalidInput>();
+    const ownedPaths = new Map<string, readonly string[]>();
     for (const id of fieldInvalidInputIds(schema, fieldSchema, name, fieldValue, fallbackSource)) {
       const input = fallbackSource.get(id);
-      if (input) owned.set(id, input);
+      if (input) {
+        owned.set(id, input);
+        const path = outer.invalidInputPaths?.get(id);
+        if (path) ownedPaths.set(id, path);
+      }
     }
     if (rowOwnedInputs) {
-      for (const [rawId, input] of rowOwnedInputs) owned.set(rawId, input);
+      for (const [key, input] of rowOwnedInputs) owned.set(key, input);
+    }
+    if (rowOwnedPaths) {
+      for (const [key, path] of rowOwnedPaths) ownedPaths.set(key, path);
     }
     const matchesOuter = owned.size === outer.invalidInputs.size &&
       [...owned.entries()].every(([id, input]) => outer.invalidInputs.get(id) === input);
     return {
       invalidInputs: matchesOuter ? outer.invalidInputs : owned,
+      invalidInputPaths: ownedPaths.size > 0 ? ownedPaths : outer.invalidInputPaths,
       setInvalidInput: onSetInvalidInput
-        ? (id: string, input?: InvalidInput) => onSetInvalidInput(name, id, input)
+        ? (id: string, input?: InvalidInput, path?: readonly string[]) => onSetInvalidInput(name, id, input, path)
         : outer.setInvalidInput,
     };
-  }, [name, schema, fieldSchema, fieldValue, rowOwnedInputs, fallbackSource, outer.invalidInputs, outer.setInvalidInput, onSetInvalidInput]);
+  }, [name, schema, fieldSchema, fieldValue, rowOwnedInputs, rowOwnedPaths, fallbackSource, outer.invalidInputs, outer.invalidInputPaths, outer.setInvalidInput, onSetInvalidInput]);
 
   return <DraftInputContext.Provider value={value}>{children}</DraftInputContext.Provider>;
 }
@@ -481,7 +409,7 @@ function CatalogRowInputScope({
 export function ParameterCatalog({ properties, schema, formData, description }: ObjectFieldTemplateProps) {
   const {
     parameters, query, showAll, showHidden, focusOnly, disabled,
-    resetCounts, rowInvalidInputs, unownedInvalidInputs, onSetInvalidInput,
+    resetCounts, rowInvalidInputs, rowInvalidPaths, unownedInvalidInputs, onSetInvalidInput,
     onUpdateField, onJumpToField, onShowAllEditable,
   } = useContext(ParameterViewContext)!;
   const { invalidInputs } = useContext(DraftInputContext);
@@ -756,6 +684,7 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
                         fieldSchema={schema.properties?.[name]}
                         fieldValue={currentValue}
                         rowOwnedInputs={rowInvalidInputs?.get(name)}
+                        rowOwnedPaths={rowInvalidPaths?.get(name)}
                         unownedInvalidInputs={fallbackInputs}
                         onSetInvalidInput={onSetInvalidInput}
                       >

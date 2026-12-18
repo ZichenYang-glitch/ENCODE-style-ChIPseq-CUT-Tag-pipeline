@@ -1487,4 +1487,82 @@ describe('local copy export confirmation and collision preservation', () => {
       URL.revokeObjectURL = origRevoke;
     }
   });
+
+  it('isolates same-group nested/underscore siblings, non-catalog nested fields, array items, and execution options on export and focus', async () => {
+    const user = userEvent.setup();
+    const blobs: Blob[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((obj: Blob | MediaSource) => {
+      if (obj instanceof Blob) blobs.push(obj);
+      return 'blob:mock';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    try {
+      // 1. Non-catalog schema with nested count.limit (no count_limit sibling) + execution option capacity & levels array.
+      const nonCatalogSchema = {
+        ...schema,
+        config_schema: {
+          $schema: SUPPORTED_SCHEMA_DIALECT,
+          type: 'object',
+          properties: {
+            count: { type: 'object', properties: { limit: { type: 'integer' } } },
+          },
+        },
+        option_schema: {
+          $schema: SUPPORTED_SCHEMA_DIALECT,
+          type: 'object',
+          properties: {
+            capacity: { type: 'integer', title: 'Capacity' },
+            levels: { type: 'array', items: { type: 'integer' } },
+          },
+        },
+      };
+      api.getWorkflowSchema.mockResolvedValue(nonCatalogSchema);
+      api.getIntakeDraft.mockResolvedValue({
+        ...draft,
+        config: { count: { limit: 7 } },
+        options: { capacity: 4, levels: [10, 20] },
+      });
+      const firstMount = mount();
+      await user.click(await screen.findByRole('button', { name: 'Workflow settings' }));
+
+      const nonCatalogLimit = document.querySelector<HTMLInputElement>('[data-field-path=\'["count","limit"]\'] input')!;
+      fireEvent.input(nonCatalogLimit, { target: { value: '3.5' } });
+      await user.click(button('Export local copy'));
+      let dialog = screen.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+      expect(dialog).toHaveTextContent('count.limit');
+      expect(dialog).not.toHaveTextContent('count_limit');
+      expect(dialog).toHaveTextContent('keeps the last saved value (7)');
+      await user.click(within(dialog).getByRole('button', { name: 'Review setting' }));
+      expect(nonCatalogLimit).toHaveFocus();
+
+      // Fix count.limit, then test execution option capacity and array item focus.
+      fireEvent.input(nonCatalogLimit, { target: { value: '8' } });
+      const capacityInput = document.querySelector<HTMLInputElement>('[data-field-path=\'["capacity"]\'] input')!;
+      fireEvent.input(capacityInput, { target: { value: '3.5' } });
+      await user.click(button('Workflow settings'));
+      await user.click(button('Export local copy'));
+      dialog = screen.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+      expect(dialog).toHaveTextContent('Capacity (capacity)');
+      await user.click(within(dialog).getByRole('button', { name: 'Review setting' }));
+      expect(capacityInput).toHaveFocus();
+
+      fireEvent.input(capacityInput, { target: { value: '6' } });
+      const level1Input = document.querySelector<HTMLInputElement>('[data-field-path=\'["levels","1"]\'] input')!;
+      fireEvent.input(level1Input, { target: { value: '2.5' } });
+      await user.click(button('Export local copy'));
+      dialog = screen.getByRole('dialog', { name: 'Some edits may be missing from this copy.' });
+      expect(dialog).toHaveTextContent('levels.1');
+      await user.click(within(dialog).getByRole('button', { name: 'Review setting' }));
+      expect(level1Input).toHaveFocus();
+      expect(firstMount).toBeDefined();
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
 });
