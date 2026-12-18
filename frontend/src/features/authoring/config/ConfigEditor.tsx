@@ -12,6 +12,7 @@ import { isJsonObject, isPlainObject } from '../../../contracts/jsonSafety';
 import { rjsfValidator } from '../../../contracts/schemaContract';
 import { clearConditionalFields, conditionalFieldsToClear } from '../../../contracts/sectionSwitches';
 import { parseConfigYaml, stringifyConfigYaml } from '../../../contracts/yamlDraft';
+import type { InvalidInput } from '../../../contracts/draft';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
 import {
   deepEquals, enumOptionsIsSelected, getChangedFields, mergeDefaultsWithFormData, retrieveSchema,
@@ -20,7 +21,9 @@ import {
 import { computeDefaults } from '@rjsf/utils/lib/schema/getDefaultFormState.js';
 import { configIssueLocation, focusConfigIssue, type ConfigFocusRequest } from '../../../contracts/validationFeedback';
 import { parameterQuery, ParameterSearch } from '../../packs/parameterView';
-import { ParameterCatalog, ParameterViewContext, parametersForView } from './ParameterCatalog';
+import {
+  fieldInvalidInputIds, isCatalogParameterPriority, ParameterCatalog, ParameterViewContext, parametersForView,
+} from './ParameterCatalog';
 import { ParameterFileActions } from './ParameterFileActions';
 
 const ConfigYamlEditor = lazy(() => import('./ConfigYamlEditor'));
@@ -221,6 +224,30 @@ function sectionAt(config: JsonObject, path: string[]) {
   return section;
 }
 
+function findCatalogControl(container: HTMLElement, name: string): HTMLElement | null {
+  const row = Array.from(container.querySelectorAll<HTMLElement>('[data-catalog-param]'))
+    .find(node => node.dataset.catalogParam === name);
+  const id = `root_${name}`;
+  const scope = row ?? container;
+  return Array.from(scope.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id) ?? null;
+}
+
+function focusCatalogElement(container: HTMLElement, element: HTMLElement) {
+  for (let parent = element.parentElement; parent && parent !== container; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  const target = element.tagName === 'FIELDSET'
+    ? element.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')
+      ?? element.querySelector<HTMLElement>(':scope > legend')
+      ?? element
+    : element;
+  if (!target.matches('input, select, textarea, button, a[href], [contenteditable="true"]')) {
+    target.tabIndex = -1;
+  }
+  target.focus();
+  target.scrollIntoView?.({ block: 'center' });
+}
+
 export function ConfigEditor({ schema, value, defaultsError, onChange, focus, onFocusHandled, locked = false }: {
   schema: RJSFSchema;
   value: JsonObject;
@@ -235,26 +262,118 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   const { invalidInputs, setInvalidInput } = useContext(DraftInputContext);
   const yamlError = invalidInputs.get('yaml');
   const invalidForm = [...invalidInputs.keys()].some((id) => id.startsWith('root_'));
+  const rowInvalidEntries = useRef<Map<string, Map<string, { outerKey: string; input: InvalidInput }>>>(new Map());
+  const { rowInvalidInputs, unownedInvalidInputs } = useMemo(() => {
+    const byRow = new Map<string, Map<string, InvalidInput>>();
+    const claimedOuterKeys = new Set<string>();
+    for (const [owner, entries] of rowInvalidEntries.current) {
+      const activeForRow = new Map<string, InvalidInput>();
+      for (const [rawId, entry] of entries) {
+        const current = invalidInputs.get(entry.outerKey);
+        if (current !== undefined) {
+          activeForRow.set(rawId, current);
+          claimedOuterKeys.add(entry.outerKey);
+        }
+      }
+      if (activeForRow.size > 0) byRow.set(owner, activeForRow);
+    }
+    const unowned = new Map<string, InvalidInput>();
+    for (const [id, input] of invalidInputs) {
+      if (!claimedOuterKeys.has(id)) unowned.set(id, input);
+    }
+    return { rowInvalidInputs: byRow, unownedInvalidInputs: unowned };
+  }, [invalidInputs]);
+  useEffect(() => {
+    for (const [owner, entries] of rowInvalidEntries.current) {
+      for (const [rawId, entry] of entries) {
+        if (!invalidInputs.has(entry.outerKey)) entries.delete(rawId);
+      }
+      if (entries.size === 0) rowInvalidEntries.current.delete(owner);
+    }
+  }, [invalidInputs]);
+  const setRowInvalidInput = (ownerName: string, rawId: string, input?: InvalidInput) => {
+    const ownedMap = rowInvalidEntries.current.get(ownerName);
+    const existing = ownedMap?.get(rawId);
+    if (input === undefined) {
+      if (existing) {
+        ownedMap!.delete(rawId);
+        if (ownedMap!.size === 0) rowInvalidEntries.current.delete(ownerName);
+        setInvalidInput(existing.outerKey);
+        return;
+      }
+      // Static pre-seeded invalidInputs without a recorded owner still clear for
+      // this row if unowned and structurally claimed by this parameter.
+      const unownedEntry = unownedInvalidInputs.get(rawId);
+      const isEditableField = (!parameters || parameters.some(item => item.name === ownerName && item.status === 'editable')) &&
+        Object.prototype.hasOwnProperty.call(schema.properties ?? {}, ownerName);
+      const field = isEditableField ? schema.properties?.[ownerName] : undefined;
+      if (unownedEntry && fieldInvalidInputIds(schema, field, ownerName, value[ownerName], unownedInvalidInputs).includes(rawId)) {
+        setInvalidInput(rawId);
+      }
+      return;
+    }
+
+    let outerKey = existing?.outerKey;
+    if (!outerKey) {
+      const usedOuter = new Set<string>(invalidInputs.keys());
+      const claimedByOther = new Set<string>();
+      for (const [otherOwner, entries] of rowInvalidEntries.current) {
+        for (const entry of entries.values()) {
+          usedOuter.add(entry.outerKey);
+          if (otherOwner !== ownerName) claimedByOther.add(entry.outerKey);
+        }
+      }
+      const siblingRootIds = new Set(
+        Object.keys(schema.properties ?? {}).filter(k => k !== ownerName).map(k => `root_${k}`),
+      );
+      const rawCollides = rawId !== `root_${ownerName}` &&
+        (siblingRootIds.has(rawId) || claimedByOther.has(rawId) || usedOuter.has(rawId));
+      if (!rawCollides && !claimedByOther.has(rawId)) {
+        outerKey = rawId;
+      } else {
+        const ownerRoot = `root_${ownerName}`;
+        if (!usedOuter.has(ownerRoot) && !siblingRootIds.has(ownerRoot) && !claimedByOther.has(ownerRoot)) {
+          outerKey = ownerRoot;
+        } else {
+          let index = 1;
+          while (usedOuter.has(`${ownerRoot}_#${index}`) || claimedByOther.has(`${ownerRoot}_#${index}`)) index += 1;
+          outerKey = `${ownerRoot}_#${index}`;
+        }
+      }
+    }
+    const targetMap = ownedMap ?? new Map<string, { outerKey: string; input: InvalidInput }>();
+    targetMap.set(rawId, { outerKey, input });
+    if (!ownedMap) rowInvalidEntries.current.set(ownerName, targetMap);
+    setInvalidInput(outerKey, input);
+  };
   const editorText = yamlError?.text ?? yamlText;
   const [pending, setPending] = useState<{ value: JsonObject; paths: string[][] } | null>(null);
   const [undo, setUndo] = useState<ClearedField[] | null>(null);
   const [unstableEdit, setUnstableEdit] = useState(false);
   const clearDisabled = locked || invalidInputs.size > 0;
   const [coreOnly, setCoreOnly] = useState(false);
+  const [focusOnly, setFocusOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [includeReadOnly, setIncludeReadOnly] = useState(false);
   const [includeHidden, setIncludeHidden] = useState(false);
+  const [resetCounts, setResetCounts] = useState<Record<string, number>>({});
   const parameters = useMemo(() => parametersForView(schema), [schema]);
   const editable = Object.keys(schema.properties ?? {}).length;
+  const hasCatalogKeys = Boolean(parameters && Object.keys(value).length > 0);
   const readOnly = Boolean(parameters && !editable && !Object.keys(value).length);
   const query = parameterQuery(search);
   const showAll = includeReadOnly || !editable || Boolean(query);
   const showHidden = includeHidden || Boolean(query);
-  const hiddenCount = parameters?.filter(item => item.hidden && (showAll || item.status === 'editable')).length;
+  const hiddenCount = parameters?.filter(item =>
+    item.hidden &&
+    (showAll || item.status === 'editable') &&
+    !isCatalogParameterPriority(item, schema, value, unownedInvalidInputs, rowInvalidInputs.get(item.name)),
+  ).length ?? 0;
 
   const container = useRef<HTMLDivElement>(null);
   const rowEdit = useRef<RowEdit>();
   const blurredField = useRef<string>();
+  const pendingCatalogFocus = useRef<string | null>(null);
   const clearBlur = () => { blurredField.current = undefined; };
   const committed = useRef(value);
   useEffect(() => {
@@ -268,17 +387,48 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
   useEffect(() => {
     if (!focus || !container.current || yamlError) return;
     const key = configIssueLocation(schema, focus.path)?.segments[0];
-    const reveal = !includeHidden && parameters?.some(item => item.name === key && item.hidden);
-    if (search || coreOnly || mode === 'yaml' || reveal) {
+    const targetParam = key ? parameters?.find(item => item.name === key) : undefined;
+    const reveal = !includeHidden && Boolean(targetParam?.hidden);
+    const revealUpstream = !includeReadOnly && Boolean(targetParam && targetParam.status !== 'editable');
+    const clearFocusFilter = focusOnly && Boolean(
+      targetParam && !isCatalogParameterPriority(targetParam, schema, value, unownedInvalidInputs, rowInvalidInputs.get(targetParam.name)),
+    );
+    if (search || coreOnly || clearFocusFilter || mode === 'yaml' || reveal || revealUpstream) {
       setSearch('');
       setCoreOnly(false);
+      if (clearFocusFilter) setFocusOnly(false);
       if (reveal) setIncludeHidden(true);
+      if (revealUpstream) setIncludeReadOnly(true);
       setMode('form');
       return;
     }
     focusConfigIssue(container.current, schema, focus.path);
     onFocusHandled?.();
-  }, [focus, onFocusHandled, schema, mode, search, coreOnly, yamlError, parameters, includeHidden]);
+  }, [focus, onFocusHandled, schema, mode, search, coreOnly, focusOnly, yamlError, parameters, includeHidden, includeReadOnly, value, unownedInvalidInputs, rowInvalidInputs]);
+
+  useEffect(() => {
+    const name = pendingCatalogFocus.current;
+    if (!name || !container.current) return;
+    pendingCatalogFocus.current = null;
+    const targetParam = parameters?.find(item => item.name === name);
+    const priority = targetParam
+      ? isCatalogParameterPriority(targetParam, schema, value, unownedInvalidInputs, rowInvalidInputs.get(targetParam.name))
+      : false;
+    const controlVisible = Boolean(
+      targetParam &&
+      targetParam.status === 'editable' &&
+      (query || !targetParam.hidden || showHidden || priority) &&
+      (!focusOnly || priority),
+    );
+    const control = controlVisible ? findCatalogControl(container.current, name) : null;
+    if (control && !control.matches(':disabled')) {
+      focusCatalogElement(container.current, control);
+      return;
+    }
+    const fallback = container.current.querySelector<HTMLElement>('[data-catalog-summary]')
+      ?? container.current.querySelector<HTMLElement>('input[type="search"]');
+    fallback?.focus();
+  }, [value, resetCounts, unownedInvalidInputs, rowInvalidInputs, schema, parameters, query, showHidden, focusOnly]);
 
   // YAML, conditional clear and undo always read the original draft.
   const formData = useMemo(() => parameters ? value : withOpenDefaults(schema, value), [parameters, schema, value]);
@@ -362,6 +512,52 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
     }
   };
 
+  const formDisabled = locked || Boolean(yamlError || pending);
+
+  const updateCatalogField = (name: string, nextFieldValue: JsonValue | undefined, resetControl = false, focusField = false) => {
+    if (formDisabled) return;
+    if (focusField) pendingCatalogFocus.current = name;
+    const ownedMap = rowInvalidEntries.current.get(name);
+    if (ownedMap) {
+      for (const entry of ownedMap.values()) {
+        setInvalidInput(entry.outerKey);
+      }
+      rowInvalidEntries.current.delete(name);
+    }
+    const isEditableCatalogField = (!parameters || parameters.some(item => item.name === name && item.status === 'editable')) &&
+      Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name);
+    const field = isEditableCatalogField ? schema.properties?.[name] : undefined;
+    for (const key of fieldInvalidInputIds(schema, field, name, value[name], unownedInvalidInputs)) {
+      setInvalidInput(key);
+    }
+    if (resetControl) {
+      setResetCounts(previous => ({ ...previous, [name]: (previous[name] ?? 0) + 1 }));
+    }
+    const next = { ...value };
+    if (nextFieldValue === undefined) delete next[name];
+    else next[name] = structuredClone(nextFieldValue);
+    if (!deepEquals(next, value)) updateForm(next);
+  };
+
+  const jumpToCatalogField = (name: string) => {
+    if (!container.current) return;
+    const control = findCatalogControl(container.current, name);
+    if (control && !control.matches(':disabled')) {
+      focusCatalogElement(container.current, control);
+      return;
+    }
+    const row = Array.from(container.current.querySelectorAll<HTMLElement>('[data-catalog-param]'))
+      .find(node => node.dataset.catalogParam === name);
+    if (!row) return;
+    for (let parent = row.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    const target = row.querySelector<HTMLElement>('button:not(:disabled)') ?? row;
+    if (!target.matches('input, select, textarea, button, a[href], [contenteditable="true"]')) target.tabIndex = -1;
+    target.focus();
+    target.scrollIntoView?.({ block: 'center' });
+  };
+
   const form = (
     <div className="flex min-w-0 gap-3 pr-1">
       {outlineEntries.length >= 4 && mode !== 'yaml' && (
@@ -401,7 +597,21 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
             </p>
           </div>
         ) : (
-          <ParameterViewContext.Provider value={parameters ? { parameters, query, showAll, showHidden } : null}>
+          <ParameterViewContext.Provider value={parameters ? {
+            parameters,
+            query,
+            showAll,
+            showHidden,
+            focusOnly,
+            disabled: formDisabled,
+            resetCounts,
+            rowInvalidInputs,
+            unownedInvalidInputs,
+            onSetInvalidInput: setRowInvalidInput,
+            onUpdateField: updateCatalogField,
+            onJumpToField: jumpToCatalogField,
+            onShowAllEditable: () => setFocusOnly(false),
+          } : null}>
             <Form
               {...workbenchRjsf}
               className="rjsf"
@@ -412,7 +622,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
               formContext={parameters ? undefined : { hidden, rowEdit }}
               experimental_defaultFormStateBehavior={{ emptyObjectFields: 'skipDefaults', constAsDefaults: 'never' }}
               formData={formData}
-              disabled={locked || Boolean(yamlError || pending)}
+              disabled={formDisabled}
               validator={rjsfValidator}
               liveOmit={false}
               liveValidate="onBlur"
@@ -512,11 +722,18 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
         </p>
       </PanelHeader>
       <div className="flex flex-wrap items-end gap-2.5 border-b border-border-hairline bg-surface-inset/25 px-3.5 py-2.5">
-        <div className="min-w-52 flex-1" hidden={Boolean(parameters && mode === 'yaml')}>
+        <div className="min-w-44 flex-1" hidden={Boolean(parameters && mode === 'yaml')}>
           <ParameterSearch value={search} onChange={setSearch} catalog={!!parameters} />
         </div>
         {parameters ? mode !== 'yaml' && (
           <>
+            {(editable > 0 || hasCatalogKeys) && (
+              <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
+                <input type="checkbox" className="accent-accent" checked={focusOnly} disabled={!!query}
+                  onChange={event => setFocusOnly(event.target.checked)} />
+                Required &amp; set only
+              </label>
+            )}
             {editable > 0 && editable < parameters.length && (
               <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
                 <input type="checkbox" className="accent-accent" checked={showAll} disabled={!!query}
@@ -524,11 +741,11 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, on
                 All upstream
               </label>
             )}
-            {!!hiddenCount && (
+            {(showHidden || hiddenCount > 0) && (
               <label className="flex min-h-8 items-center gap-2 text-xs font-medium">
                 <input type="checkbox" className="accent-accent" checked={showHidden} disabled={!!query}
                   onChange={event => setIncludeHidden(event.target.checked)} />
-                Show hidden ({hiddenCount})
+                {hiddenCount > 0 ? `Show hidden (${hiddenCount})` : 'Show hidden'}
               </label>
             )}
           </>

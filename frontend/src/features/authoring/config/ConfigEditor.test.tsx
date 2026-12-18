@@ -1,12 +1,25 @@
 import type { RJSFSchema } from '@rjsf/utils';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { DraftInputContext } from '../../../components/rjsf';
+import type { InvalidInput } from '../../../contracts/draft';
 import type { JsonObject } from '../../../contracts/types';
 import { parseConfigYaml } from '../../../contracts/yamlDraft';
 import { ConfigEditor } from './ConfigEditor';
+import { fieldInvalidInputIds } from './ParameterCatalog';
+
+vi.mock('./ConfigYamlEditor', () => ({
+  default: ({ value, readOnly, onChange }: { value: string; readOnly: boolean; onChange: (text: string) => void }) => (
+    <textarea
+      aria-label="Config YAML editor"
+      value={value}
+      readOnly={readOnly}
+      onChange={event => onChange(event.target.value)}
+    />
+  ),
+}));
 
 const schema: RJSFSchema = {
   type: 'object', additionalProperties: false,
@@ -105,7 +118,11 @@ describe('upstream parameter catalog', () => {
     const change = vi.fn();
     render(<ConfigEditor schema={schema} value={{ mode: 'one', count: 0, advanced: true }} onChange={change} />);
     expect(screen.getByRole('spinbutton', { name: 'count' })).toHaveValue(0);
-    expect(screen.queryByLabelText('advanced')).toBeNull();
+    expect(screen.getByLabelText('advanced')).toHaveValue('true');
+    expect(screen.getByLabelText('advanced').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('other').closest('li')).toHaveTextContent('Not set');
     expect(screen.getByLabelText('other')).toBeVisible();
     expect(screen.queryByText('--locked')).toBeNull();
     expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Default "one"');
@@ -118,7 +135,7 @@ describe('upstream parameter catalog', () => {
     expect(screen.getByText('--input').closest('li')).toHaveTextContent('Managed by the site');
     expect(screen.getByText('--index').closest('li')).toHaveTextContent('Supplied by the reference profile');
     expect(screen.getByText('--metadata_only').closest('li')).toHaveTextContent('Not exposed by this Pack');
-    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getAllByRole('combobox')).toHaveLength(2);
     expect(screen.queryByText('--future')).toBeNull();
     await user.click(screen.getByLabelText(/Show hidden/));
     expect(screen.getByLabelText('advanced')).toHaveValue('true');
@@ -159,7 +176,7 @@ describe('upstream parameter catalog', () => {
 
   it('reveals a hidden issue through search and a collapsed group', async () => {
     const user = userEvent.setup();
-    const props = { schema, value: { count: 5, advanced: false }, onChange: vi.fn() };
+    const props = { schema, value: { advanced: false }, onChange: vi.fn() };
     const { rerender } = render(<ConfigEditor {...props} />);
     expect(screen.getByLabelText('advanced')).toHaveValue('false');
     expect(screen.queryByRole('spinbutton')).toBeNull();
@@ -197,6 +214,558 @@ describe('upstream parameter catalog', () => {
     await user.click(screen.getByRole('button', { name: 'Undo conditional clear' }));
     expect(change).toHaveBeenLastCalledWith({ ...initial, mode: 'two' });
     expect(change).toHaveBeenCalledTimes(3);
+  });
+
+  it('surfaces required, attention and set parameters first without hiding explicit defaults or writing on view toggles', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const focusedSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['req_param', 'req_hidden'],
+      properties: {
+        req_param: { type: 'string', title: 'Required name' },
+        req_hidden: { type: 'integer', default: 10 },
+        mode: { allOf: [{ type: 'string', title: 'Method', enum: ['one', 'two', 'three'], default: 'one' }, { enum: ['one', 'two'] }] },
+        count: { type: 'integer', minimum: 0, default: 0 },
+        advanced: { type: 'boolean', default: true },
+        optional_untouched: { type: 'string', default: 'keep' },
+        hidden_untouched: { type: 'integer', default: 9 },
+      },
+      'x-helixweave-parameters': [
+        { name: 'req_param', group: 'Core', status: 'editable' },
+        { name: 'req_hidden', group: 'Tuning', status: 'editable', hidden: true },
+        { name: 'mode', group: 'Processing', status: 'editable', choices: ['one', 'two', 'three'] },
+        { name: 'count', group: 'Processing', status: 'editable' },
+        { name: 'advanced', group: 'Tuning', status: 'editable', hidden: true },
+        { name: 'optional_untouched', group: 'Optional', status: 'editable' },
+        { name: 'hidden_untouched', group: 'Tuning', status: 'editable', hidden: true },
+      ],
+    };
+
+    render(<ConfigEditor schema={focusedSchema} value={{ mode: 'three', count: 0, advanced: true }} onChange={change} />);
+    const summary = screen.getByRole('region', { name: 'Parameter summary' });
+    expect(summary).toHaveTextContent('3 need attention');
+    expect(summary).toHaveTextContent('2 required');
+    expect(summary).toHaveTextContent('3 set by you');
+    expect(summary).toHaveTextContent('2 explicit default');
+    expect(screen.getByLabelText(/^req_hidden/)).toBeVisible();
+    expect(screen.getByLabelText('advanced')).toHaveValue('true');
+    expect(screen.queryByLabelText('hidden_untouched')).toBeNull();
+    expect(screen.getByLabelText('optional_untouched')).toBeVisible();
+    expect(screen.getByLabelText('optional_untouched').closest('li')).toHaveTextContent('Using default');
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Invalid value');
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Saved value "three"');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByLabelText('advanced').closest('li')).toHaveTextContent('Explicit default');
+
+    await user.click(screen.getByLabelText('Required & set only'));
+    expect(screen.queryByLabelText('optional_untouched')).toBeNull();
+    expect(screen.getByLabelText(/^Required name/)).toBeVisible();
+    expect(screen.getByLabelText('advanced')).toBeVisible();
+
+    await user.click(screen.getByLabelText(/Show hidden/));
+    expect(screen.queryByLabelText('hidden_untouched')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show all editable' }));
+    expect(screen.getByLabelText('optional_untouched')).toBeVisible();
+    expect(screen.getByLabelText('hidden_untouched')).toBeVisible();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('supports single-item reset, clear, use-default and controlled override removal while preserving unrelated values', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const resetSchema: RJSFSchema = {
+      ...schema,
+      required: ['req_with_default'],
+      properties: {
+        ...schema.properties,
+        req_with_default: { type: 'integer', default: 4 },
+      },
+      'x-helixweave-parameters': [
+        ...(schema['x-helixweave-parameters'] as Record<string, unknown>[]),
+        { name: 'req_with_default', group: 'Processing', status: 'editable' },
+      ],
+    };
+
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({
+        mode: 'two',
+        count: 0,
+        advanced: true,
+        other: 'keep',
+        locked: 'left',
+        stale_extra: 42,
+      });
+      return <ConfigEditor schema={resetSchema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+
+    render(<Draft />);
+    const summary = screen.getByRole('region', { name: 'Parameter summary' });
+    expect(summary).toHaveTextContent('3 need attention');
+    expect(screen.getByText('--locked').closest('li')).toHaveTextContent('Read-only override');
+    expect(summary).toHaveTextContent('Undeclared key stale_extra = 42');
+
+    await user.click(screen.getByRole('button', { name: 'Remove stale_extra' }));
+    expect(change).toHaveBeenLastCalledWith({
+      mode: 'two', count: 0, advanced: true, other: 'keep', locked: 'left',
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Remove locked override' }));
+    expect(change).toHaveBeenLastCalledWith({
+      mode: 'two', count: 0, advanced: true, other: 'keep',
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Use default for req_with_default' }));
+    expect(change).toHaveBeenLastCalledWith({
+      mode: 'two', count: 0, advanced: true, other: 'keep', req_with_default: 4,
+    });
+    expect(screen.getByLabelText(/^req_with_default/)).toHaveValue(4);
+
+    await user.click(screen.getByRole('button', { name: 'Reset mode to default' }));
+    expect(change).toHaveBeenLastCalledWith({
+      count: 0, advanced: true, other: 'keep', req_with_default: 4,
+    });
+    expect(screen.getByLabelText('Method')).toHaveFocus();
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Using default');
+
+    await user.click(screen.getByRole('button', { name: 'Clear other' }));
+    expect(change).toHaveBeenLastCalledWith({
+      count: 0, advanced: true, req_with_default: 4,
+    });
+    expect(screen.getByLabelText('other')).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Reset advanced to default' }));
+    expect(change).toHaveBeenLastCalledWith({ count: 0, req_with_default: 4 });
+    expect(screen.queryByLabelText('advanced')).toBeNull();
+    expect(summary).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Reset count to default' }));
+    expect(change).toHaveBeenLastCalledWith({ req_with_default: 4 });
+
+    fireEvent.input(screen.getByLabelText(/^req_with_default/), { target: { value: '9' } });
+    expect(change).toHaveBeenLastCalledWith({ req_with_default: 9 });
+    await user.click(screen.getByRole('button', { name: 'Reset req_with_default to default' }));
+    expect(change).toHaveBeenLastCalledWith({ req_with_default: 4 });
+    expect(screen.getByLabelText(/^req_with_default/)).toHaveValue(4);
+  });
+
+  it('clears an invalid draft input via single-item reset and supports valid example chips and keyboard jump', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const exampleSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        threads: { type: 'integer', minimum: 1, default: 8, examples: [4, 0, 16] },
+        aligner: { type: 'string', examples: ['star', 'hisat2'] },
+      },
+      'x-helixweave-parameters': [
+        { name: 'threads', group: 'Execution', status: 'editable' },
+        { name: 'aligner', group: 'Alignment', status: 'editable' },
+      ],
+    };
+
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ aligner: 'star' });
+      const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, { text: string; message: string }>>(new Map());
+      const setInvalidInput = (id: string, input?: { text: string; message: string }) => {
+        setInvalidMap(previous => {
+          const next = new Map(previous);
+          if (input) next.set(id, input);
+          else next.delete(id);
+          return next;
+        });
+      };
+      return (
+        <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+          <ConfigEditor schema={exampleSchema} value={value} onChange={next => { setValue(next); change(next); }} />
+        </DraftInputContext.Provider>
+      );
+    }
+
+    render(<Draft />);
+    expect(screen.getByRole('button', { name: '4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '16' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '0' })).toBeNull();
+
+    await user.click(screen.getByText('Alignment'));
+    expect(screen.getByLabelText('aligner')).not.toBeVisible();
+    const jumpAligner = screen.getByRole('group', { name: 'Jump to priority parameters' })
+      .querySelector('button');
+    expect(jumpAligner).not.toBeNull();
+    await user.click(jumpAligner!);
+    expect(screen.getByLabelText('aligner')).toBeVisible();
+    expect(screen.getByLabelText('aligner')).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: '16' }));
+    expect(change).toHaveBeenLastCalledWith({ aligner: 'star', threads: 16 });
+    fireEvent.input(screen.getByLabelText('threads'), { target: { value: '9007199254740993' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('safe integer');
+    expect(screen.getByLabelText('threads').closest('li')).toHaveTextContent('Invalid input');
+    await user.click(screen.getByRole('button', { name: 'Reset threads to default' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText('threads')).toHaveValue(null);
+    expect(change).toHaveBeenLastCalledWith({ aligner: 'star' });
+  });
+
+  it('disables single-item reset and example buttons when locked and clears focus filter on external focus request', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    const exampleSchema: RJSFSchema = {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        other: { type: 'string', examples: ['fast'] },
+      },
+    };
+    const { rerender } = render(
+      <ConfigEditor schema={exampleSchema} value={{ mode: 'two' }} onChange={change} locked />,
+    );
+    expect(screen.getByRole('button', { name: 'Reset mode to default' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'fast' })).toBeDisabled();
+
+    rerender(<ConfigEditor schema={exampleSchema} value={{ mode: 'two' }} onChange={change} />);
+    await user.click(screen.getByLabelText('Required & set only'));
+    expect(screen.queryByLabelText('other')).toBeNull();
+    rerender(
+      <ConfigEditor
+        schema={exampleSchema}
+        value={{ mode: 'two' }}
+        onChange={change}
+        focus={{ path: 'config.other', sequence: 1 }}
+      />,
+    );
+    expect(screen.getByLabelText('other')).toBeVisible();
+    expect(screen.getByLabelText('other')).toHaveFocus();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('shares explicit defaults, zero and false across Form, YAML and Split without dropping unrelated selections', async () => {
+    const user = userEvent.setup();
+    const change = vi.fn();
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ mode: 'one', count: 0, advanced: false });
+      return <ConfigEditor schema={schema} value={value} onChange={next => { setValue(next); change(next); }} />;
+    }
+    render(<Draft />);
+    await user.click(screen.getByRole('button', { name: 'Split' }));
+    const editor = await screen.findByLabelText('Config YAML editor');
+    expect(editor).toHaveValue('advanced: false\ncount: 0\nmode: one\n');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset count to default' }));
+    expect(change).toHaveBeenLastCalledWith({ mode: 'one', advanced: false });
+    expect(editor).toHaveValue('advanced: false\nmode: one\n');
+    fireEvent.change(editor, { target: { value: 'mode: two\ncount: 5\nadvanced: false\n' } });
+    expect(change).toHaveBeenLastCalledWith({ mode: 'two', count: 5, advanced: false });
+    await user.click(screen.getByRole('button', { name: 'Form' }));
+    expect(screen.getByText('--mode').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Explicit default');
+    expect(screen.getByLabelText('advanced').closest('li')).toHaveTextContent('Modified');
+  });
+
+  it('isolates invalid input state across underscore-prefixed siblings on reset and example selection', async () => {
+    const user = userEvent.setup();
+    const siblingSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'integer', default: 1, examples: [1, 4] },
+        count_limit: { type: 'integer' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    const setInvalidSpy = vi.fn();
+
+    function Draft() {
+      const [value, setValue] = useState<JsonObject>({ count: 3, count_limit: 7 });
+      const invalidRef = useRef<ReadonlyMap<string, InvalidInput>>(new Map());
+      const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
+      const setInvalidInput = (id: string, input?: InvalidInput) => {
+        setInvalidSpy(id, input);
+        if (!input && !invalidRef.current.has(id)) return;
+        const next = new Map(invalidRef.current);
+        if (input) next.set(id, input);
+        else next.delete(id);
+        invalidRef.current = next;
+        setInvalidMap(next);
+      };
+      return (
+        <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+          <ConfigEditor schema={siblingSchema} value={value} onChange={setValue} />
+        </DraftInputContext.Provider>
+      );
+    }
+
+    const { unmount } = render(<Draft />);
+    fireEvent.input(screen.getByLabelText('count_limit'), { target: { value: '1.5' } });
+    expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('count').closest('li')).not.toHaveTextContent('Invalid input');
+    expect(screen.getByRole('region', { name: 'Parameter summary' })).toHaveTextContent('1 needs attention');
+
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Reset count to default' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(screen.getByLabelText('count')).toHaveFocus();
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Using default');
+    expect(screen.getByLabelText('count').closest('li')).not.toHaveTextContent('Invalid input');
+    expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    unmount();
+
+    render(<Draft />);
+    fireEvent.input(screen.getByLabelText('count_limit'), { target: { value: '1.5' } });
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: '4' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(screen.getByLabelText('count').closest('li')).toHaveTextContent('Modified');
+    expect(screen.getByLabelText('count').closest('li')).not.toHaveTextContent('Invalid input');
+    expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+  });
+
+  it('keeps sibling invalid input intact when removing undeclared, read-only, or scalar YAML object overrides', async () => {
+    const user = userEvent.setup();
+    const setInvalidSpy = vi.fn();
+    const makeSchema = (variant: 'undeclared' | 'fixed' | 'enum'): RJSFSchema => ({
+      type: 'object',
+      additionalProperties: variant === 'undeclared',
+      properties: {
+        count_limit: { type: 'integer' },
+        ...(variant === 'enum' ? { count: { type: 'string', enum: ['auto', 'fast'], default: 'auto' } } : {}),
+      },
+      'x-helixweave-parameters': [
+        ...(variant === 'fixed' ? [{ name: 'count', group: 'Execution', status: 'fixed' }] : []),
+        ...(variant === 'enum' ? [{ name: 'count', group: 'Execution', status: 'editable' }] : []),
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    });
+
+    for (const [variant, buttonName] of [
+      ['undeclared', 'Remove count'],
+      ['fixed', 'Remove count override'],
+      ['enum', 'Reset count to default'],
+    ] as const) {
+      const caseSchema = makeSchema(variant);
+      function Draft() {
+        const [value, setValue] = useState<JsonObject>({ count: { limit: 11 }, count_limit: 7 });
+        const invalidRef = useRef<ReadonlyMap<string, InvalidInput>>(new Map());
+        const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
+        const setInvalidInput = (id: string, input?: InvalidInput) => {
+          setInvalidSpy(id, input);
+          if (!input && !invalidRef.current.has(id)) return;
+          const next = new Map(invalidRef.current);
+          if (input) next.set(id, input);
+          else next.delete(id);
+          invalidRef.current = next;
+          setInvalidMap(next);
+        };
+        return (
+          <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+            <ConfigEditor schema={caseSchema} value={value} onChange={setValue} />
+          </DraftInputContext.Provider>
+        );
+      }
+
+      const { unmount } = render(<Draft />);
+      fireEvent.input(screen.getByLabelText('count_limit'), { target: { value: '1.5' } });
+      expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+
+      setInvalidSpy.mockClear();
+      await user.click(screen.getByRole('button', { name: buttonName }));
+      expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+      expect(screen.getByLabelText('count_limit').closest('li')).toHaveTextContent('Invalid input');
+      expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+      unmount();
+    }
+  });
+
+  it('isolates bidirectional collisions between nested parameter paths and concatenated top-level keys', async () => {
+    const user = userEvent.setup();
+    const setInvalidSpy = vi.fn();
+
+    function renderScenario(
+      caseSchema: RJSFSchema,
+      initialValue: JsonObject,
+    ) {
+      function Draft() {
+        const [value, setValue] = useState<JsonObject>(initialValue);
+        const invalidRef = useRef<ReadonlyMap<string, InvalidInput>>(new Map());
+        const [invalidInputs, setInvalidMap] = useState<ReadonlyMap<string, InvalidInput>>(new Map());
+        const setInvalidInput = (id: string, input?: InvalidInput) => {
+          setInvalidSpy(id, input);
+          if (!input && !invalidRef.current.has(id)) return;
+          const next = new Map(invalidRef.current);
+          if (input) next.set(id, input);
+          else next.delete(id);
+          invalidRef.current = next;
+          setInvalidMap(next);
+        };
+        return (
+          <DraftInputContext.Provider value={{ invalidInputs, setInvalidInput }}>
+            <ConfigEditor schema={caseSchema} value={value} onChange={setValue} />
+          </DraftInputContext.Provider>
+        );
+      }
+      return render(<Draft />);
+    }
+
+    // 1. Nested enum count.limit + top-level integer count_limit -> Clear count keeps count_limit error.
+    const nestedEnumSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'object', properties: { limit: { type: 'string', enum: ['red', 'blue'] } } },
+        count_limit: { type: 'integer' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    let view = renderScenario(nestedEnumSchema, { count: { limit: 'blue' }, count_limit: 7 });
+    const countRow1 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow1 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(flatRow1).getByRole('spinbutton'), { target: { value: '1.5' } });
+    expect(flatRow1).toHaveTextContent('Invalid input');
+    expect(countRow1).not.toHaveTextContent('Invalid input');
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Clear count' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(flatRow1).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    view.unmount();
+
+    // 2. Nested integer count.limit + top-level enum count_limit -> Reset count_limit keeps count error.
+    const nestedIntSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'object', properties: { limit: { type: 'integer' } } },
+        count_limit: { type: 'string', enum: ['red', 'blue'], default: 'red' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    view = renderScenario(nestedIntSchema, { count: { limit: 7 }, count_limit: 'blue' });
+    const countRow2 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow2 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(countRow2).getByRole('spinbutton'), { target: { value: '1.5' } });
+    expect(countRow2).toHaveTextContent('Invalid input');
+    expect(flatRow2).not.toHaveTextContent('Invalid input');
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Reset count_limit to default' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(countRow2).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    view.unmount();
+
+    // 3. Both count.limit and count_limit integers -> row scope keeps error and clear isolated.
+    const bothIntSchema: RJSFSchema = {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        count: { type: 'object', properties: { limit: { type: 'integer' } } },
+        count_limit: { type: 'integer' },
+      },
+      'x-helixweave-parameters': [
+        { name: 'count', group: 'Execution', status: 'editable' },
+        { name: 'count_limit', group: 'Execution', status: 'editable' },
+      ],
+    };
+    view = renderScenario(bothIntSchema, { count: { limit: 7 }, count_limit: 9 });
+    const countRow3 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow3 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(flatRow3).getByRole('spinbutton'), { target: { value: '1.5' } });
+    expect(flatRow3).toHaveTextContent('Invalid input');
+    expect(countRow3).not.toHaveTextContent('Invalid input');
+    expect(within(countRow3).getByRole('spinbutton')).toHaveValue(7);
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Clear count' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(flatRow3).toHaveTextContent('Invalid input');
+    expect(screen.getByRole('alert')).toHaveTextContent('whole number');
+    view.unmount();
+
+    // 4. Simultaneous dual invalid inputs on colliding IDs (both orders) stay independent.
+    view = renderScenario(bothIntSchema, { count: { limit: 7 }, count_limit: 9 });
+    const countRow4 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow4 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(flatRow4).getByRole('spinbutton'), { target: { value: '2.5' } });
+    fireEvent.input(within(countRow4).getByRole('spinbutton'), { target: { value: '3.5' } });
+    expect(flatRow4).toHaveTextContent('Invalid input');
+    expect(countRow4).toHaveTextContent('Invalid input');
+    setInvalidSpy.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Clear count' }));
+    expect(setInvalidSpy).not.toHaveBeenCalledWith('root_count_limit', undefined);
+    expect(flatRow4).toHaveTextContent('Invalid input');
+    expect(within(flatRow4).getByRole('alert')).toHaveTextContent('whole number');
+    expect(countRow4).not.toHaveTextContent('Invalid input');
+    view.unmount();
+
+    // Reverse order: nested count.limit enters 3.5 first, then flat count_limit enters 2.5.
+    const bothIntWithDefault: RJSFSchema = {
+      ...bothIntSchema,
+      properties: {
+        ...bothIntSchema.properties,
+        count_limit: { type: 'integer', default: 5 },
+      },
+    };
+    view = renderScenario(bothIntWithDefault, { count: { limit: 7 }, count_limit: 9 });
+    const countRow5 = view.container.querySelector<HTMLElement>('[data-catalog-param="count"]')!;
+    const flatRow5 = view.container.querySelector<HTMLElement>('[data-catalog-param="count_limit"]')!;
+    fireEvent.input(within(countRow5).getByRole('spinbutton'), { target: { value: '3.5' } });
+    fireEvent.input(within(flatRow5).getByRole('spinbutton'), { target: { value: '2.5' } });
+    expect(countRow5).toHaveTextContent('Invalid input');
+    expect(flatRow5).toHaveTextContent('Invalid input');
+    await user.click(screen.getByRole('button', { name: 'Reset count_limit to default' }));
+    expect(countRow5).toHaveTextContent('Invalid input');
+    expect(within(countRow5).getByRole('alert')).toHaveTextContent('whole number');
+    expect(flatRow5).not.toHaveTextContent('Invalid input');
+    view.unmount();
+  });
+
+  it('resolves invalid input IDs by schema structure instead of underscore prefixes', () => {
+    const nestedSchema: RJSFSchema = {
+      type: 'object',
+      properties: {
+        count: { type: 'object', properties: { min: { type: 'integer' } } },
+        count_nested_enum: { type: 'object', properties: { limit: { type: 'string', enum: ['red', 'blue'] } } },
+        count_nested_enum_limit: { type: 'integer' },
+        count_scalar: { type: 'integer' },
+        count_enum: { type: 'string', enum: ['auto', 'fast'] },
+        count_dynamic: { type: 'object', additionalProperties: { type: 'integer' } },
+        count_limit: { type: 'integer' },
+        tiers: { type: 'array', items: { type: 'integer' } },
+        tiers_note: { type: 'integer' },
+      },
+    };
+    const invalid = new Map<string, InvalidInput>([
+      ['root_count_min', { text: '1e', message: 'Incomplete' }],
+      ['root_count_nested_enum_limit', { text: '2.5', message: 'Whole number' }],
+      ['root_count_scalar_0', { text: '9.5', message: 'Whole number' }],
+      ['root_count_enum_limit', { text: '2.5', message: 'Whole number' }],
+      ['root_count_dynamic_custom', { text: '4.5', message: 'Whole number' }],
+      ['root_count_limit', { text: '2.5', message: 'Whole number' }],
+      ['root_tiers_0', { text: '3.5', message: 'Whole number' }],
+      ['root_tiers_note', { text: '5.5', message: 'Whole number' }],
+    ]);
+
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count, 'count', { min: 1 }, invalid)).toEqual(['root_count_min']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_nested_enum, 'count_nested_enum', { limit: 'blue' }, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_nested_enum_limit, 'count_nested_enum_limit', 7, invalid)).toEqual(['root_count_nested_enum_limit']);
+    expect(fieldInvalidInputIds(nestedSchema, undefined, 'count', { limit: 11 } as unknown as JsonObject, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_scalar, 'count_scalar', [11] as unknown as JsonObject, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_enum, 'count_enum', { limit: 11 } as unknown as JsonObject, invalid)).toEqual([]);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_dynamic, 'count_dynamic', { custom: 1, count_limit: 7 } as unknown as JsonObject, invalid)).toEqual(['root_count_dynamic_custom']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.count_limit, 'count_limit', 7, invalid)).toEqual(['root_count_limit']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers, 'tiers', [2], invalid)).toEqual(['root_tiers_0']);
+    expect(fieldInvalidInputIds(nestedSchema, nestedSchema.properties!.tiers_note, 'tiers_note', 1, invalid)).toEqual(['root_tiers_note']);
   });
 });
 
