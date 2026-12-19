@@ -86,7 +86,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 | 核对 Bulk 官方 test 输入/源码 | `./start-site --prepare ../test-site --bulk-test`（可加 `--test-source ../rnaseq`） | 单独生成只读测试核对稿，待核项目见 `test-checks.json`，禁止启动。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
 | 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 隔离站点实测原版执行、样本归属、5 件下载和 QC 展示。**禁止定量使用**，限单输入根和单参考版本，不支持同次续跑。 |
-| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 隔离站点实测人源 ChIP-seq 小样及重启后同代复读。未验真实 CUT&Tag，不支持同次续跑。 |
+| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 另行核准执行副本。隔离站点人源 ChIP-seq 和公开 CUT&Tag 小样已验下载与重启复读，不支持同次续跑。 |
 
 **已有实测范围。** 此前实验室站点通过 Web 启动过一次普通 Bulk + Docker。52 项全部完成，退出码 0。同一次尝试发布的 22 件文件均存在、非空、大小与清单相符。该记录只覆盖当次计算和发布，未核验文件内容、科研质量、恢复或异机交接。它与下方 31 件合成回放分开记录，不能据此判定本候选或其他站点已经实跑通过。官方 test、Hi-TrAC 和 ENCODE 仍待真实站点验收。
 
@@ -109,7 +109,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 | --- | --- |
 | Bulk RNA-seq | `1.0.0-alpha.4` 保留 31 件合成回执。站点驱动为每次运行暂存一份选中的只读输入和参考。离线启动器修复了 Java 21 下的任务缓存读写。旧运行缺失的缓存无法补齐。逐行基因映射和两张缩放表的缩放值未独立核验。 |
 | Hi-TrAC preprocessing · Not for quantitative use | `1.0.0-alpha.4` 在目录和管理员预览中提示限制。原版曾把同一条错误配对计入两项总数。可查原表 15 项、核对文件归属和下载。**禁止将 BEDPE、计数和衍生指标用于定量或下游分析。** 原件不含提示，转交请附此限制。S3 科学等价未通过。 |
-| ENCODE-style ChIP-seq / CUT&Tag | `1.0.0-alpha.2` 隔离实测只验证两份 `mito_fraction` 原件下载和对应计数。完成后替换拒收仅验证了可信本机进程和 ext4。清单、日志和其他中间文件保持私有。MultiQC 首屏改动随源码交付。演示不运行该工作流，不生成该报告。SEACR 相关结果未签收。 |
+| ENCODE-style ChIP-seq / CUT&Tag | 演示包 `1.0.0-alpha.2` 只读。执行副本 `1.0.0-alpha.4` 在 **Results** 按样本提供 CPM BigWig、峰文件、质控选列表和细胞器表，CUT&Tag 另有片段长度表。核对样本和实交峰数，零峰可交空文件。原汇总、清单和日志保持私有。未交付 MultiQC、IDR、共识或 SEACR。 |
 
 在本目录执行 `./helixweave pack conformance packs/bulk-rnaseq --json`，应看到 6 项合成检查通过。当前回执为 `hwtest-e642685ac26e4ccf`。旧版 28 件回执只供追溯，不能与新锁混用。
 

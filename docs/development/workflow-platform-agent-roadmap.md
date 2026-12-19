@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 工作台与 CLI | 从 **Workflows** 选择本站流程，从 **Runs** 查执行记录和结果。可映射 TSV 表头、检索和复用样本、扫描目录配对、重开草稿和整表换批。`pack search` 可查流程目录。计数演示下载的 `counts.tsv` 合计为 17，候选以 **Whole-run download only** 区分整批下载和下游交接阻塞 | 候选同版复核、正式站点切换及视觉确认 |
 | [普通 Bulk RNA-seq](../../packs/bulk-rnaseq/README.md) | 此前实验室 Web 首跑使用 Docker，52 项完成，失败、忽略、缓存均为 0，引擎退出 0。发布指针对应同一运行和尝试，清单 22/22 件存在、非空且大小相符 | 仅记录一次执行与发布。未核验内容、科研 QC、恢复或异机交接。无需重跑本例。官方 test、其他后端和当前候选的现场验证分别记录 |
-| [ENCODE](../../packs/encode-chipseq/site/SITE.md) | 隔离站点原入口跑通人源 ChIP-seq 小样，两份 `mito_fraction` 下载、对应计数及重启后同代复读通过 | 未验真实 CUT&Tag。不支持同次续跑。随包演示只读，`publication=unverified` |
+| [ENCODE](../../packs/encode-chipseq/site/SITE.md) | IRENE-523 隔离站点执行副本 `1.0.0-alpha.4`，无对照人源 ChIP-seq 两份共 8 件，公开 CUT&Tag 窄峰和宽峰各 5 件。授权下载和重启后同代复读 18/18。仅窄峰 CUT&Tag 有非空峰 | 真实 ChIP-seq 非空峰、对照、容器和 S4 科学等价待验。不支持同次续跑。演示包仍为 `alpha.2` 只读，`publication=unverified` |
 | [Hi-TrAC](../../packs/hitrac-preprocess/site/SITE.md) | 隔离站点原版执行、5 件下载、QC 展示通过。每样本 15 项中核对两项计数 | 首组同一条错误记录计入两项总数。禁止将 BEDPE、计数和衍生指标用于定量或下游分析。S3 科学等价未通过，IRENE-529 上游提案未接入。不支持同次续跑。随包演示只读，`publication=unverified` |
 
 ### 候选版操作路径
