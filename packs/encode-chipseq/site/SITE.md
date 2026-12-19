@@ -2,7 +2,18 @@
 
 此入口只交付每个活动样本的 `mito_fraction` v2 原表和 `pre_duplicate_mapped_reads`。演示目录继续只读。站点副本使用独立的入口和锁，需管理员另行核准。没有原生流程时不能执行。
 
-**当前限制**　本版驱动的文件型任务在明确启动后才为本次尝试只读暂存所选输入和参考成员。每次尝试须预留这些文件的副本空间。该能力仅通过本机合成替身核验。站点验收前请仅准备和复核副本，不提交真实计算。遇到缺件请核对本次计划和已核准的文件，勿挂整个输入根或手动拷入同名文件。
+**适用范围**　本机 Linux 隔离站点已用 Snakemake 8.30.0 和两份人源 ChIP-seq 双端小样核对单项交付。每次明确启动后，驱动才为本次尝试只读暂存所选输入和参考成员。每次须预留这些文件的副本空间。遇到缺件请核对本次计划和已核准的文件，勿挂整个输入根或手动拷入同名文件。正式站点、容器、完整科学等价和 CUT&Tag 真实样本仍待验收。
+
+## 首次登记索引
+
+已有匹配的 `encode-preview-v1` 修订时跳过此步。通用 `pack reference` 仅处理单文件槽。管理员可在安装包根目录用 Python 3.10+ 和 PyYAML 为现有 Bowtie2 前缀生成待审核的 `Reference`。将 `reference_root` 设为站点参考根，`prefix` 填根内相对前缀，例如 `index/GRCh38`，不附加 `.1.bt2`。修订 ID 须对应所用组装和原生配置。
+
+```sh
+python3 -B packs/encode-chipseq/site/reference.py --reference-root "$reference_root" \
+  --prefix "$prefix" --name "$name" --version "$revision" --assembly "$assembly"
+```
+
+工具只读六个同前缀、同为 `.bt2` 或同为 `.bt2l` 的文件，缺件、混用或链接会停止。只在退出 0 时取完整 JSON。对照可信记录核对六个文件的大小、SHA-256、组装与来源。摘要能标识这组文件，不能判断索引是否适用于样本。审核后在独立配置中使用该 `Reference`，多修订时加入 `References` 数组。保持其他流程的授权范围。工具不会修改站点或授予访问权限，服务启动时仍逐件核验。
 
 ## 准备一个副本
 
@@ -23,17 +34,20 @@ python3 packs/encode-chipseq/site/prepare.py --helixweave ./helixweave \
 
 ### 复用已确认的 Snakemake 环境
 
-站点管理员已有获准的 Snakemake 运行配置（`Engine=snakemake`，已补齐 `Version`、`Runtime`、`Program`、`Endpoint`、`Profile`、`Config` 及对应容器字段）时，可通过 `--site` 和/或 `--profile` 复用本地环境，直接生成绑定到新副本 `workflow/Snakefile` 的独立 `SiteProfile` 文件，并输出可直接交给现有 `pack add-execution` 或 `pack switch-execution` 入口审核的 `ExecutionPacks` 片段（省去手抄 `SiteProfile` 路径、手工复制并改写 `Entry`、手核 `ReferenceRevisions` 与拼装片段）：
+已有获准的运行配置时，可通过 `--site` 或 `--profile` 生成与副本入口绑定的 `SiteProfile` 和待审核的 `ExecutionPacks` 条目。本机环境使用 `Engine=snakemake`、`Runtime=local`。填写实际的 `Version`、`Program`（Snakemake 可执行文件绝对路径）、`Endpoint`、`Profile`（已核准的 64 位小写十六进制摘要）和进程隔离设置 `Config`。
+
+**工具在独立环境中时**，将 `tools_bin` 设为已核准环境的 `bin`，`conda_bin` 设为含 `conda` 的 `condabin`。按需重复传入 `--tool-dir`。服务不会继承终端激活的环境，也不从旧副本推断这些目录。所有目录必须是管理员控制的绝对目录，避开数据卷、扫描根和 Pack。只在系统路径已经具备依赖时省略这两个参数。
 
 ```sh
-# 已有站点配置且站点内存在唯一活动 Snakemake 环境与唯一 encode-preview-v1 参考修订时
+# 站点内有唯一活动 Snakemake 环境和兼容参考修订，依赖均在系统路径中
 python3 packs/encode-chipseq/site/prepare.py --helixweave ./helixweave \
   --native "$checkout" --config "$config" \
   --site "$site_json" --entry-out "$entry_json" "$destination"
 
-# 站点尚无 Snakemake 环境（例如仅运行 Bulk Nextflow）或存在多个冲突 Snakemake 环境时，显式指定获准 profile
+# 显式指定本地环境。准备独立首个副本时可省略 --site "$site_json"
 python3 packs/encode-chipseq/site/prepare.py --helixweave ./helixweave \
   --native "$checkout" --config "$config" --reference "$revision" \
+  --tool-dir "$tools_bin" --tool-dir "$conda_bin" \
   --site "$site_json" --profile "$approved_snakemake_profile" \
   --profile-out "$new_profile" --entry-out "$entry_json" "$destination"
 ```
@@ -58,8 +72,14 @@ python3 packs/encode-chipseq/site/prepare.py --helixweave ./helixweave \
 
 ## 运行边界
 
+审核 `workflow/native.json` 中的 `tool_dirs` 及顺序。副本锁绑定目录清单，目录内的工具版本仍由站点核准和维护。仅原生子进程在系统路径前依次搜索这些目录。确认可运行 `python3`、`bowtie2`、`samtools` 和启用剪切时的 `trim_galore`。本机 Snakemake 8.30.0 还会调用 `conda info`。若出现 `missing ENCODE program`、工具目录被重定向或找不到 `conda`，请核对上述设置，按新版本重建、审核副本后另开运行。不会自动激活、安装或更新环境。
+
 站点入口消费本次尝试中的 `plan/params.json`、`plan/samples.tsv` 和按计划相对路径暂存的只读输入。仅允许一个参考修订。保持确认行序、执行标识和对照引用，把审核过的索引前缀补入每行，只从站点配置取对应的 `genome_resources`。不读取其他批次或扫描原目录。缺少输入、入口变更或工作目录已用过时停止。
 
 在本次尝试下为原生 Snakemake 新建独立目录。只请求本批原表，再调用同一检出的原生清单工具。常规清单规则依赖其他分析分支，因此这里的私有清单只用于核对本项。未请求的结果不能据此解释为运行失败或零值。通过原有清单、表格和宿主完成记录检查后才可下载。不支持恢复，SEACR 仍关闭。
 
-在 **Results** 选择本次结果代，按样本核对下载的 `mito_fraction`。质控值取自去重复前 MAPQ 阶段的 `total_mapped_reads`，计量单位是比对记录。比例可能为 `NA`。这里只检查局部交付，不判定分析质量。合成验证未覆盖真实数据、容器或跨机接收。
+## 确认输入与下载
+
+在已授权的执行副本上扫描本批读段目录，确认每行的样本名、单双端、读端配对、实验类型、靶标和峰型。选择已核准的同一参考修订。此次小样使用两份独立的 `chipseq` 双端处理样本，关闭重复分析和 MultiQC，保留默认剪切、MAPQ 30 和 `blacklist_mode=analysis`。确认快照并通过预检后，明确启动才会执行。多流程站点直接调用扫描 API 时，应随 `root_id` 提交当前 ENCODE 草稿的 `draft_id`、`base_revision` 和 `contract_sha256`，只发根标识会收到 422。工作台已携带这些字段。
+
+在 **Results** 选择本次结果代，按样本下载 `mito_fraction`。通过结果的 `scope.id` 对照样本名，表中 `sample` 是本次执行标识。质控值取自去重复前 MAPQ 阶段的 `total_mapped_reads`，计量单位是比对记录。比例可能为 `NA`。这里不判定分析质量。已交付文件在服务重启后可重新读取，失败的计算须另开运行。

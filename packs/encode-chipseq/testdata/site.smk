@@ -1,7 +1,11 @@
 # Replace only the external checkout's producer. A default invocation or
 # a request for result_manifest (which would run the whole DAG) must fail.
 import csv
+import os
 from pathlib import Path
+
+case_dir = Path(workflow.basedir).parents[1]
+assert os.environ["PATH"].split(os.pathsep)[:2] == [str(case_dir / name) for name in ("first bin", "second bin")]
 
 with open(config["samples"], newline="") as stream:
     samples = list(csv.DictReader(stream, delimiter="\t"))

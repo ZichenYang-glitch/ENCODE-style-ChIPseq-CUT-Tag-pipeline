@@ -85,7 +85,10 @@ func TestEncodeDelivery(t *testing.T) {
 				requireOK(t, os.CopyFS(filepath.Join(d.Volumes[safefs.Reference], "index"), os.DirFS(dir+"/fixtures/index")))
 			})
 			defer s.stop()
-			id := planEncode(t, s, c, a)
+			id, owners := planEncode(t, s, c, a)
+			if !slices.IsSorted(owners) {
+				t.Fatal("unexpected fixture scan order")
+			}
 			base := "runs/" + id + "/"
 			launch := filepath.Join(s.volumes[safefs.Work], base, "cache/launch")
 			// Stale sibling output exists even for the successful runs.
@@ -143,7 +146,7 @@ func TestEncodeDelivery(t *testing.T) {
 				t.Fatal("expected one native completion per sample")
 			}
 			gen := st["current_generation_id"].(string)
-			verifyEncodeDownloads(t, s, base, gen, work, c)
+			verifyEncodeDownloads(t, s, base, gen, work, owners, []string{"20", "0", "22", "23"}, c.ID == "chip-idr")
 			g := filepath.Join(s.volumes[safefs.Bundle], base, "generations", gen)
 			requireOK(t, exec.CommandContext(t.Context(), bin, "bundle", "verify", g, "--json").Run())
 			t.Log("bundle verified")
@@ -154,27 +157,35 @@ func TestEncodeDelivery(t *testing.T) {
 const firstReport = "results/qc/s000001.mito_fraction.tsv"
 const oldReport = "schema_version\tsample\torganelle_reads\ttotal_mapped_reads\tfraction\tmode\tstatus\tinput_stage\tmatched_contigs\torganelle_chroms_explicit\n2\ts000001\t0\t99\t0.000000\texclude\tok\tpre_duplicate_mapq_bam\tchrM\tfalse\n"
 
-func planEncode(t *testing.T, s serviceTest, c fixtureCase, a *pack.AST) string {
+func planEncode(t *testing.T, s serviceTest, c fixtureCase, a *pack.AST) (string, []string) {
 	t.Helper()
 	const base = "workflows/encode-chipseq/"
 	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
 	d := s.request("GET", base+"intake-draft", nil, true, 200)
-	proposal := s.request("POST", "intake-scans", record{"root_id": "intake"}, true, 200)["pairing_proposal"].(record)
+	scan := record{"root_id": "intake", "draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"]}
+	proposal := s.request("POST", "intake-scans", scan, true, 200)["pairing_proposal"].(record)
 	put := editing(d)
 	put["sample_rows"] = d["sample_rows"]
 	put["commands"] = []record{{"type": "apply_pairing", "pairing_proposal_id": proposal["proposal_id"], "proposal_digest": proposal["proposal_digest"]}}
 	d = s.request("PUT", base+"intake-draft", put, true, 200)
 	byID := map[string]record{}
-	for _, v := range c.Inputs.(record)["samples"].([]any) {
+	expected := c.Inputs.(record)["samples"].([]any)
+	for _, v := range expected {
 		sample := v.(record)
 		byID[sample["sample_id"].(string)] = sample
 	}
 	var samples, bound []any
 	// Keep the confirmed scan order. Input sorts ahead of S.
 	rows := d["sample_rows"].([]any)
+	if len(rows) == 0 || len(rows) != len(byID) || len(rows) != len(expected) {
+		t.Fatal("scan did not find the expected samples")
+	}
 	for _, v := range rows {
 		cells := v.(record)["cells"].(record)
 		original := byID[cells["sample_id"].(string)]
+		if original == nil {
+			t.Fatal("unexpected sample in scan")
+		}
 		bound = append(bound, original)
 		sample := maps.Clone(original)
 		for k, val := range sample {
@@ -197,23 +208,21 @@ func planEncode(t *testing.T, s serviceTest, c fixtureCase, a *pack.AST) string 
 	sheet, err := a.SampleSheet(inputs)
 	requireOK(t, err)
 	if snap["valid"] != true || snap["samplesheet_sha256"] != pack.Digest(sheet) {
-		t.Fatal(snap)
+		t.Fatal("invalid snapshot or unexpected samplesheet digest")
 	}
 	create := record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "encode"}
 	id := s.request("POST", base+"runs", create, false, 200)["run"].(record)["run_id"].(string)
 	s.request("POST", "runs/"+id+"/preflight", record{"expected_run_revision": 1}, false, 200)
-	return id
+	return id, pack.SampleIDs(inputs)
 }
 
-func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, c fixtureCase) {
+func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, owners, mapped []string, filtered bool) {
 	t.Helper()
 	q := "?generation_id=" + gen
 	items := s.request("GET", base+"artifacts"+q, nil, false, 200)["artifacts"].([]any)
 	view := s.request("GET", base+"qc-metrics"+q, nil, false, 200)
-	owners := pack.SampleIDs(c.Inputs)
-	slices.Sort(owners)
 	if len(items) != len(owners) || len(view["metrics"].([]any)) != len(owners) || view["ready_handoff"] != false {
-		t.Fatal(items, view)
+		t.Fatal("wrong artifact count, metric count or handoff")
 	}
 	values := map[string]record{}
 	for _, v := range view["metrics"].([]any) {
@@ -221,7 +230,7 @@ func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, 
 		values[m["sample_id"].(string)] = m
 	}
 	native := "native/"
-	if c.ID == "chip-idr" {
+	if filtered {
 		native += "analysis_filtered/"
 	}
 	for i, owner := range owners {
@@ -229,7 +238,7 @@ func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, 
 		key := "mito_fraction." + token
 		a := items[i].(record)
 		if a["artifact_id"] != key || a["role"] != "mito_fraction" || !pack.EqualJSON(a["scope"], record{"kind": "sample", "id": owner}) || a["availability"] != "present" {
-			t.Fatal(a)
+			t.Fatal("wrong scope, role or availability", key)
 		}
 		req, err := http.NewRequestWithContext(t.Context(), "GET", s.origin+"/api/v1/"+base+"artifacts/"+key+"/download"+q, nil)
 		requireOK(t, err)
@@ -243,14 +252,19 @@ func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, 
 		if res.StatusCode != 200 || string(data) != expected || a["sha256"] != pack.Digest(data) {
 			t.Fatal("wrong download", key)
 		}
-		metric := values[owner]
-		if metric["source_artifact_id"] != key || metric["metric"] != "pre_duplicate_mapped_reads" || metric["value"] != []string{"20", "0", "22", "23"}[i] {
-			t.Fatal(metric)
+		_, row, _ := strings.Cut(expected, "\n")
+		fields := strings.Split(strings.TrimSuffix(row, "\n"), "\t")
+		if len(fields) != 10 || fields[0] != "2" || fields[1] != token || fields[3] != mapped[i] || fields[7] != "pre_duplicate_mapq_bam" {
+			t.Fatal("wrong native schema, owner, count or stage", key)
 		}
-		if i == 1 && !strings.Contains(expected, "\tNA\t0\tNA\t") {
+		metric := values[owner]
+		if metric["source_artifact_id"] != key || metric["metric"] != "pre_duplicate_mapped_reads" || metric["value"] != mapped[i] {
+			t.Fatal("wrong metric source, name or count", key)
+		}
+		if mapped[i] == "0" && !strings.Contains(expected, "\tNA\t0\tNA\t") {
 			t.Fatal("undefined fraction lost")
 		}
-		t.Log("GET", res.StatusCode, owner, key, metric["value"], a["sha256"])
+		t.Log("GET", res.StatusCode, key, "scope, native bytes, digest and count verified")
 	}
 	for _, private := range []string{"manifest", "frip.s000001", "mito_fraction.s999999"} {
 		s.request("GET", base+"artifacts/"+private+"/download"+q, nil, false, 404)

@@ -37,10 +37,17 @@ class Site(unittest.TestCase):
             "genome_resources: {toy1: {effective_genome_size: 100, blacklist: toy.bed}}\n"
             "mapq: 42\ntrim: true\ncuttag: {seacr: {enabled: true}}\n"
         )
+        # These sentinels must never run. The stand-in checks the PATH
+        # passed to the inner process independently of installed tools.
+        self.tools = [self.root / "first bin", self.root / "second bin"]
+        for folder, name in zip(self.tools, ("bowtie2", "samtools")):
+            folder.mkdir()
+            (folder / name).symlink_to("/usr/bin/false")
         self.prepare = [
             sys.executable, PACK / "site/prepare.py",
             "--helixweave", os.environ["HELIXWEAVE_BIN"],
             "--native", self.checkout, "--config", settings,
+            "--tool-dir", self.tools[0], "--tool-dir", self.tools[1],
             "--reference", "toy1", self.pack,
         ]
         self.attempt = self.root / "attempt"
@@ -140,6 +147,15 @@ class Site(unittest.TestCase):
         self.entry.write_text("raise RuntimeError('changed')\n")
         self.call(self.engine, "changed ENCODE site file")
         self.assertFalse((self.attempt / ".encode").exists())
+
+    def test_redirected_tool_dir(self):
+        self.call(self.prepare)
+        for folder in ("reads", "index"):
+            shutil.copytree(FIXTURES / folder, self.attempt / folder)
+        moved = self.tools[0].rename(self.root / "moved")
+        self.tools[0].symlink_to(moved)
+        self.call(self.engine, "missing or redirected ENCODE tool directory")
+        self.assertFalse((self.attempt / "results").exists())
 
     def test_unstaged(self):
         self.call(self.prepare)
@@ -318,6 +334,7 @@ class SiteReuse(unittest.TestCase):
         self.assertEqual(plain["EngineParams"], {"outdir": "results"})
         self.assertNotIn("Missing", plain)
         self.assertFalse((self.root / "plain-pack.profile.json").exists())
+        self.assertNotIn("tool_dirs", json.loads((plain_dest / "workflow/native.json").read_text()))
 
         # 2. Site with Nextflow + custom + RecoveryOnly Snakemake never inherits any of them.
         nf_pack, nf_lock = self.make_mock_pack("nf-pack", "bulk-rnaseq", "1.0.0")
@@ -449,6 +466,48 @@ class SiteReuse(unittest.TestCase):
         bound = json.loads(Path(out["SiteProfile"]).read_text())
         self.assertEqual(bound["Profile"], "7" * 64)
         self.assertEqual(bound["Entry"], str(dest / "workflow/Snakefile"))
+
+    def test_reference_prefix(self):
+        argv = [sys.executable, PACK / "site/reference.py", "--reference-root", self.volumes["reference_root"],
+                "--name", "synthetic", "--version", "toy1", "--assembly", "toy", "--prefix", "index/toy"]
+
+        def build(ok=True):
+            proc = subprocess.run(argv, capture_output=True, text=True)
+            if ok:
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return json.loads(proc.stdout)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(proc.stdout)
+
+        self.assertEqual(build(), self.encode_ref)
+        index = Path(self.volumes["reference_root"]) / "index"
+        for path in sorted(index.glob("*.bt2")):
+            path.rename(path.with_suffix(".bt2l"))
+            if path.name == "toy.1.bt2":
+                build(False)  # mixed family
+        self.assertTrue(all(m["relative_path"].endswith(".bt2l") for m in build()["members"]))
+        first = index / "toy.1.bt2l"
+        first.unlink()
+        build(False)
+        first.symlink_to(index / "toy.2.bt2l")
+        build(False)
+        argv[-1] = "../index/toy"
+        build(False)
+
+    def test_approved_tool_dirs(self):
+        site = self.make_site()
+        bad = self.root / "bad:path"
+        bad.mkdir()
+        for folder in (bad, Path("."), self.intake, Path(self.volumes["work_root"])):
+            with self.subTest(folder=folder):
+                dest = self.root / "denied"
+                self.run_prepare(dest, ["--site", site, "--tool-dir", folder], expect_fail="--tool-dir")
+                self.assertFalse(dest.exists())
+        tools = self.root / "tools"
+        tools.mkdir()
+        a = self.run_prepare(self.root / "a")
+        b = self.run_prepare(self.root / "b", ["--tool-dir", tools])
+        self.assertNotEqual(a["PackLockSHA256"], b["PackLockSHA256"])
 
     def test_relative_site_roots_protect_all_outputs(self):
         profile = self.write_json(self.root / "source.json", self.base_snakemake_profile)
