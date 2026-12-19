@@ -3,9 +3,9 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import type { WorkbenchSchema } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
-import { parseSampleTsv, type SampleTsvResult } from '../../../domain/samples/sampleTsv';
 import { recordImportIssue } from '../model/draftFeedback';
 import type { IntakeState } from '../model/intakeReducer';
+import { mapImport, readImport } from './columnMapping';
 import { compareRecords, displayColumns } from './recordSummary';
 
 function examples(items: number[] | string[], label?: string) {
@@ -25,11 +25,15 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
   onImport: (rows: DraftSampleRow[], replace: boolean) => void;
 }) {
   const [replaceAll, setReplaceAll] = useState(false);
-  const [preview, setPreview] = useState<{ base: IntakeState; result: SampleTsvResult } | null>(null);
+  const [preview, setPreview] = useState<{ base: IntakeState; source: ReturnType<typeof readImport> } | null>(null);
   const count = state.rows.length;
   const replace = count > 0 && replaceAll;
   const hasPairs = state.pairing_confirmation || (Array.isArray(bindings) && bindings.length > 0);
-  const result = preview?.result;
+  const columns = displayColumns(schema.sampleColumns);
+  const source = preview?.source;
+  const mapping = source && 'targets' in source ? source : null;
+  const ignored = mapping?.targets.filter(target => target === null).length ?? 0;
+  const result = useMemo(() => source && 'targets' in source ? mapImport(source, schema) : source, [source, schema]);
   // A save in flight can change the records underneath an open dialog.
   const stale = preview && preview.base !== state;
   const issue = useMemo(() => {
@@ -55,9 +59,9 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
       <DialogContent>
         <DialogTitle>Import TSV</DialogTitle>
         <DialogDescription className="my-3 text-sm text-ink-muted">
-          Paste a tab-separated table with these column names.
-          <code className="mt-2 block whitespace-pre-wrap rounded-lg bg-surface-inset p-3 text-xs text-ink">
-            {displayColumns(schema.sampleColumns).map((column) => column.key).join('\t')}
+          Paste a tab-separated table. If the headers differ, match them below.
+          <code className="mt-2 block whitespace-pre-wrap rounded-lg bg-surface-inset p-3 text-xs text-ink [overflow-wrap:anywhere]">
+            {columns.map((column) => column.key).join('\t')}
           </code>
         </DialogDescription>
         <label className="label" htmlFor="tsv-import">Table with header</label>
@@ -65,12 +69,46 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
           id="tsv-import"
           aria-invalid={!!issue}
           aria-describedby={issue ? 'tsv-issue' : undefined}
-          className="input min-h-36 font-mono text-xs"
+          wrap="off"
+          className={`input font-mono text-xs [tab-size:10] ${mapping ? 'h-20' : 'min-h-36'}`}
           onChange={event => {
             const text = event.target.value;
-            setPreview(text ? { base: state, result: parseSampleTsv(text, schema) } : null);
+            setPreview(text ? { base: state, source: readImport(text, schema) } : null);
           }}
         />
+        {mapping && preview && (
+          <fieldset className="mt-3 min-w-0 space-y-1.5" disabled={!!stale} aria-describedby={issue ? 'tsv-issue' : undefined}>
+            <legend className="text-sm font-medium">Match columns</legend>
+            <div className="grid grid-cols-[2fr_3fr] gap-3 text-xs text-ink-muted">
+              <span>TSV column</span><span>Workflow field · * required</span>
+            </div>
+            {mapping.headers.map((header, index) => {
+              const target = mapping.targets[index];
+              const name = /[/\\]/.test(header) || !header.trim() ? `Column ${index + 1}` : header;
+              return (
+                <label key={header} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-3">
+                  <span className="whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">{name}</span>
+                  <select className="input min-w-0" aria-label={`Map ${name}`}
+                    value={target === null ? 'ignore' : target ? `field:${target}` : ''}
+                    onChange={event => {
+                      const value = event.target.value;
+                      const targets = [...mapping.targets];
+                      targets[index] = value === 'ignore' ? null : value.slice('field:'.length);
+                      setPreview({ ...preview, source: { ...mapping, targets } });
+                    }}>
+                    <option value="">Choose field</option>
+                    {columns.map(({ key, required }) => (
+                      <option key={key} value={`field:${key}`} disabled={key !== target && mapping.targets.includes(key)}>
+                        {key}{required && ' *'}
+                      </option>
+                    ))}
+                    <option value="ignore">Ignore column</option>
+                  </select>
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
         {count > 0 && (
           <fieldset className="mt-2 flex flex-wrap gap-x-5 text-sm">
             <legend className="sr-only">Import mode</legend>
@@ -86,7 +124,9 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
         )}
         {disabled && <p role="status" className="mt-2 text-sm text-ink-muted">Import is paused until the current draft is saved.</p>}
         {stale && <p role="alert" className="notice notice-warning mt-2">The draft changed. Review the import again before applying it.</p>}
-        {issue && <p id="tsv-issue" role="alert" className="notice notice-error mt-2">{issue}</p>}
+        {issue && <p id="tsv-issue" role="alert" className={mapping?.targets.includes('') ? 'notice mt-2' : 'notice notice-error mt-2'}>
+          {issue}
+        </p>}
         {result?.ok && !stale && !issue && (
           <div role="status" className="mt-2 rounded-lg bg-surface-inset p-3 text-sm">
             {diff ? (
@@ -117,6 +157,7 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
               </strong>
             )}
             <p className="mb-0 mt-1 text-xs text-ink-muted">
+              {ignored > 0 && `${ignored} TSV ${ignored === 1 ? 'column' : 'columns'} ignored. `}
               Workflow settings stay the same.{replace && hasPairs && ' Existing file pairings will be cleared.'}
             </p>
           </div>
