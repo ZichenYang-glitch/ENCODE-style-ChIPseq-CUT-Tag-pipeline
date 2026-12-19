@@ -171,6 +171,65 @@ describe('Pinned result downloads', () => {
   const track = { generation_id: 'gen-current', artifact_id: 'reads', name: 'Reads', format: 'bam', status: 'ready', data_size: 25, index_size: 16 };
   const session = { run_id: 'run-1', generation_id: 'gen-current', session_id: 'session', tracks: [track] };
 
+  it('compares only distinct samples with matching measurements and keeps the raw table before files', async () => {
+    const metric = { sample_id: 'S1', membership: 'published', metric: 'Depth', unit: 'reads', value: '3.100', reason_code: null };
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [
+      metric, { ...metric, sample_id: 'S10', value: 0 }, { ...metric, sample_id: 'S3', unit: 'pairs' },
+      { ...metric, sample_id: 'S4', scope: { kind: 'experiment', id: 'S4' } },
+      { ...metric, sample_id: 'S5', value: null, status: 'missing' },
+      { ...metric, sample_id: 'S6', scope: { kind: 'sample', id: 'S7' } },
+    ] });
+    await load();
+    const summary = within(screen.getByRole('region', { name: 'Sample measurements' }));
+    expect(summary.getByText('3.100')).toBeVisible();
+    expect(summary.getByText('0')).toBeVisible();
+    expect(summary.getByText('Missing')).toBeVisible();
+    expect(summary.queryByText(/S[3467]/)).toBeNull();
+    const table = screen.getByRole('table', { name: 'QC measurements' });
+    expect(table.compareDocumentPosition(screen.getByRole('region', { name: 'Result files' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+  });
+
+  it('does not pick a winner for duplicate sample measurements', async () => {
+    const metric = { sample_id: 'S1', membership: 'published', metric: 'Depth', unit: 'reads', value: '3', reason_code: null };
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [
+      metric, { ...metric, value: '4' }, { ...metric, sample_id: 'S2' },
+    ] });
+    await load();
+    expect(screen.queryByRole('region', { name: 'Sample measurements' })).toBeNull();
+    expect(within(screen.getByRole('table', { name: 'QC measurements' })).getAllByRole('row')).toHaveLength(4);
+  });
+
+  it('offers only a declared, available report when there is no QC and downloads the pinned original on demand', async () => {
+    const report = { ...file, role: 'summary_report', artifact_id: 'summary', filename: 'report.html' };
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [
+      report, { ...file, filename: 'misleading_report.html' },
+      { ...report, artifact_id: 'reclaimed', availability: 'pruned' },
+    ], next_cursor: null });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    const reports = within(await screen.findByRole('region', { name: 'Reports' }));
+    expect(reports.getAllByRole('button')).toHaveLength(1);
+    expect(screen.queryByText(/Quality checks|Matrix membership|Browser tracks/)).toBeNull();
+    expect(document.querySelector('iframe, object, embed')).toBeNull();
+    expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
+    await userEvent.click(reports.getByRole('button', { name: /Download report · report.html/ }));
+    expect(runs.downloadRunArtifact).toHaveBeenCalledWith('run-1', 'summary', { generation_id: 'gen-current' }, expect.anything());
+    expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'report.html');
+  });
+
+  it('withdraws a denied report shortcut while its file group is filtered out', async () => {
+    const report = { ...file, role: 'qc_report', artifact_id: 'summary', filename: 'report.html' };
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [report, file], next_cursor: null });
+    runs.downloadRunArtifact.mockRejectedValueOnce(new ApiError(403, 'FORBIDDEN', 'private diagnostic'));
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    await userEvent.type(await screen.findByLabelText('Search result files'), 'counts');
+    await userEvent.click(screen.getByRole('button', { name: /Download report · report.html/ }));
+    expect(await screen.findByText('Report unavailable · report.html')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Reports' })).toBeNull();
+    expect(screen.queryByText('private diagnostic')).toBeNull();
+    expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
+  });
+
   it('copies only the pinned manifest command without requests or a change to QC readiness', async () => {
     runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, ready_handoff: false });
     const { user } = await load();

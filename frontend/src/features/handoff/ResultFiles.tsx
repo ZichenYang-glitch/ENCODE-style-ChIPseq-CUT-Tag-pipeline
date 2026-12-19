@@ -1,12 +1,13 @@
 import { type MutableRefObject, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import type { RunArtifact, TrackInventoryItem } from '../../api/generated/models';
+import { downloadRunArtifact } from '../../api/generated/runs/runs';
 import { Button } from '../../components/ui/button';
 import { resultInventory, type ResultEntry } from '../../domain/handoff/resultInventory';
 import { downloadManifestName } from '../../domain/handoff/resultZip';
 import { ArchiveActions, totalBytes, type DownloadChoices } from './ArchiveActions';
 import type { QcFileTarget } from './QualityChecks';
-import { formatBytes, hasValidSize, ResultFile, useFileDownloads } from './ResultFile';
+import { FileDownload, formatBytes, hasValidSize, ResultFile, resultFilename, useFileDownloads } from './ResultFile';
 
 interface Pin {
   runId: string;
@@ -32,18 +33,29 @@ interface ResultsProps extends Pin {
   tracks: TrackInventoryItem[];
   more: boolean;
   loadForReport?: boolean;
+  reports: RunArtifact[];
   loadingMore: boolean;
   pageFailed: boolean;
   onLoadMore: () => void;
 }
 
+// A shortcut needs a published report role or format profile. Never run HTML
+// or infer a report from a workflow name, file path or extension.
+export function isReport(file: RunArtifact & { format_profile?: string }) {
+  return [file.role, file.format_profile].some(value =>
+    typeof value === 'string' && /(^|[._-])(report|multiqc)([._-]|$)/i.test(value));
+}
+
 export function ResultFiles({
   target, sourcePreview, destination, onBackToQC, onClearTarget, artifacts, tracks, more, loadForReport,
-  loadingMore, pageFailed, onLoadMore, ...pin
+  loadingMore, pageFailed, onLoadMore, reports, ...pin
 }: ResultsProps) {
   // Reports and QC lookups share the batch picker's paged inventory and retry.
   const [loadAll, setLoadAll] = useState(more && !!loadForReport);
   const downloads = useFileDownloads(pin.unavailable);
+  // A denied shortcut disappears immediately. Keep its error visible even if
+  // the matching file group is collapsed or hidden by the current search.
+  const [deniedReport, setDeniedReport] = useState<string>();
   const collecting = more && (loadAll || !!target) && !pageFailed;
   const entries = useMemo(() => collecting ? [] : resultInventory(artifacts, tracks), [collecting, artifacts, tracks]);
   useEffect(() => {
@@ -65,45 +77,69 @@ export function ResultFiles({
   } : undefined;
 
   return (
-    <section aria-label="Result files" tabIndex={-1} ref={destination} className="min-w-0 scroll-mt-20 space-y-3">
-      {target && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-selected px-3 py-2 text-xs">
-          <span role="status" className="font-medium whitespace-pre-wrap">
-            {target.kind === 'sample' ? `Sample files · ${JSON.stringify(target.id)}` : `Metric source · ${target.metric}`}
-          </span>
-          {sourcePreview}
-          <div className="ml-auto flex flex-wrap gap-1">
-            <Button size="sm" variant="ghost" onClick={onBackToQC}>Back to QC</Button>
-            <Button size="sm" onClick={event => {
-              event.currentTarget.closest('section')?.focus({ preventScroll: true });
-              onClearTarget();
-            }}>Clear QC filter</Button>
-          </div>
-        </div>
-      )}
-      {target && !more && !listed.length && (
-        <p role="status" className="notice">{target.kind === 'sample'
-          ? 'No files are listed for this sample in this generation.'
-          : 'The recorded source is unavailable for this generation.'}</p>
-      )}
-      {batch && <BatchFiles {...pin} downloads={downloads} entries={entries} located={located} paging={paging} />}
-      {!target && !more && !entries.length && !batch && <p className="notice">No result files are listed for this generation.</p>}
-      {(!batch || more) && listed.length > 0 && (
-        <>
-          <ul className="divide-y divide-border-hairline rounded-xl bg-surface-inset/60">
-            {listed.map(({ artifact }) => (
-              <li key={artifact.artifact_id}>
-                <ResultFile {...pin} downloads={downloads} artifact={artifact} single={!more}>
-                  {!more && !pin.pruned.has(artifact.artifact_id) && hasValidSize(artifact) && <ArchiveActions {...pin} selected={entries} />}
-                </ResultFile>
-              </li>
+    <div id="result-files" tabIndex={-1} className="min-w-0 scroll-mt-20 space-y-3">
+      {deniedReport && <p role="alert" className="notice notice-error">Report unavailable · {deniedReport}</p>}
+      {batch && !target && reports.length > 0 && (
+        <section aria-label="Reports" className="space-y-2 pb-3">
+          <h2 className="text-lg font-semibold tracking-tight">Reports</h2>
+          <div className="flex max-h-44 flex-wrap gap-2 overflow-auto">
+            {reports.map(file => (
+              <FileDownload key={file.artifact_id} downloads={downloads} fileKey={file.artifact_id}
+                filename={resultFilename(file)} label={'Download report · ' + resultFilename(file)}
+                qualifier={file.artifact_id} expectedBytes={file.size_bytes}
+                onUnavailable={() => {
+                  setDeniedReport(resultFilename(file));
+                  pin.onUnavailable(file.artifact_id);
+                }}
+                load={signal => downloadRunArtifact(pin.runId, file.artifact_id, { generation_id: pin.generationId }, { signal })} />
             ))}
-          </ul>
-          <p className="text-xs text-ink-muted">Your browser handles each file separately. The server keeps its copy.</p>
-        </>
+          </div>
+        </section>
       )}
-      {more && !collecting && !pageFailed && <Button disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading files…' : 'Load more files'}</Button>}
-    </section>
+      <h2 className="text-lg font-semibold tracking-tight">{!batch && reports.length ? 'Report' : 'Files'}</h2>
+      <section aria-label="Result files" tabIndex={-1} ref={destination} className="min-w-0 scroll-mt-20 space-y-3">
+        {!batch && !target && entries[0]?.kind === 'sample' && (
+          <p className="text-sm font-medium whitespace-pre-wrap">Sample · {JSON.stringify(entries[0].owner)}</p>
+        )}
+        {target && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-surface-selected px-3 py-2 text-xs">
+            <span role="status" className="font-medium whitespace-pre-wrap">
+              {target.kind === 'sample' ? `Sample files · ${JSON.stringify(target.id)}` : `Metric source · ${target.metric}`}
+            </span>
+            {sourcePreview}
+            <div className="ml-auto flex flex-wrap gap-1">
+              <Button size="sm" variant="ghost" onClick={onBackToQC}>Back to QC</Button>
+              <Button size="sm" onClick={event => {
+                event.currentTarget.closest('section')?.focus({ preventScroll: true });
+                onClearTarget();
+              }}>Clear QC filter</Button>
+            </div>
+          </div>
+        )}
+        {target && !more && !listed.length && (
+          <p role="status" className="notice">{target.kind === 'sample'
+            ? 'No files are listed for this sample in this generation.'
+            : 'The recorded source is unavailable for this generation.'}</p>
+        )}
+        {batch && <BatchFiles {...pin} downloads={downloads} entries={entries} located={located} paging={paging} />}
+        {!target && !more && !entries.length && !batch && <p className="notice">No result files are listed for this generation.</p>}
+        {(!batch || more) && listed.length > 0 && (
+          <>
+            <ul className="divide-y divide-border-hairline rounded-xl bg-surface-inset/60">
+              {listed.map(({ artifact }) => (
+                <li key={artifact.artifact_id}>
+                  <ResultFile {...pin} downloads={downloads} artifact={artifact} single={!more}>
+                    {!more && !pin.pruned.has(artifact.artifact_id) && hasValidSize(artifact) && <ArchiveActions {...pin} selected={entries} />}
+                  </ResultFile>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-ink-muted">Your browser handles each file separately. The server keeps its copy.</p>
+          </>
+        )}
+        {more && !collecting && !pageFailed && <Button disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading files…' : 'Load more files'}</Button>}
+      </section>
+    </div>
   );
 }
 
@@ -325,7 +361,7 @@ function BatchFiles({ entries, located, paging, ...pin }: BrowserProps & {
       {!paging && (
         <>
           <p className="text-xs text-ink-muted">
-            {bigWigs.length ? 'All BigWig covers this generation, including files hidden by filters.' : 'No BigWig files identified in this generation.'}
+            {bigWigs.length > 0 && 'All BigWig covers this generation, including files hidden by filters.'}
             {' '}Each ZIP includes a file list.
           </p>
           {selected.length > 0 && <ZipPreview files={selected} remove={(entry) => toggle([entry], false)} />}
