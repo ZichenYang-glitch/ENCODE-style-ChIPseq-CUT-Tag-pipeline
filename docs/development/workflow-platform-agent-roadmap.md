@@ -7,11 +7,13 @@
 | 范围 | 已有证据 | 仍待验证 |
 | --- | --- | --- |
 | 工作台与 CLI | 从 **Workflows** 选择本站流程，从 **Runs** 查执行记录和结果。可映射 TSV 表头、检索和复用样本、扫描目录配对、重开草稿和整表换批。`pack search` 可查流程目录。计数演示下载的 `counts.tsv` 合计为 17，候选以 **Whole-run download only** 区分整批下载和下游交接阻塞 | 候选同版复核、正式站点切换及视觉确认 |
-| [普通 Bulk RNA-seq](../../packs/bulk-rnaseq/README.md) | 此前实验室 Web 首跑使用 Docker，52 项完成，失败、忽略、缓存均为 0，引擎退出 0。发布指针对应同一运行和尝试，清单 22/22 件存在、非空且大小相符 | 仅记录一次执行与发布。未核验内容、科研 QC、恢复或异机交接。无需重跑本例。官方 test、其他后端和当前候选的现场验证分别记录 |
+| [普通 Bulk RNA-seq](../../packs/bulk-rnaseq/README.md) | 实验室 Web 首跑完成 52 项，清单 22 件。另在隔离站用原核准 `.execution.2.images.1` 和 Docker 验证中断恢复，复用 9 项、完成 34 项并发布。独立冷跑 43 项。各 16 件下载与同机离线验读通过（IRENE-524） | [部分字节和内部估计值不同](../../packaging/linux/SITE.md#从-bulk-输入到下载)，矩阵归属未知。未签科学等价、新锁、官方 test、Apptainer、异机交接或本候选现场验证 |
 | [ENCODE](../../packs/encode-chipseq/site/SITE.md) | IRENE-523 隔离站点执行副本 `1.0.0-alpha.4`，无对照人源 ChIP-seq 两份共 8 件，公开 CUT&Tag 窄峰和宽峰各 5 件。授权下载和重启后同代复读 18/18。仅窄峰 CUT&Tag 有非空峰 | 真实 ChIP-seq 非空峰、对照、容器和 S4 科学等价待验。不支持同次续跑。演示包仍为 `alpha.2` 只读，`publication=unverified` |
 | [Hi-TrAC](../../packs/hitrac-preprocess/site/SITE.md) | 隔离站点原版执行、5 件下载、QC 展示通过。每样本 15 项中核对两项计数 | 首组同一条错误记录计入两项总数。禁止将 BEDPE、计数和衍生指标用于定量或下游分析。S3 科学等价未通过，IRENE-529 上游提案未接入。不支持同次续跑。随包演示只读，`publication=unverified` |
 
 ### 候选版操作路径
+
+配对文件换批时先核对提案中移除和保留的原行，向 Agent 核实新文件与样本的对应关系，再手动采纳。旧版中断记录能否续跑以原站点的恢复目标为准。
 
 - **P0 工作台**　从 **Workflows** 浏览并选流程，从 **Runs** 找到运行并打开结果，先看本次已有的 QC、报告和样本，再取文件。无 QC 仍能下载。按[工作台验收目标](../architecture/frontend-and-agent-plugin-v1-spec.md#工作台导航与结果展示)核对桌面和窄屏，视觉另待确认。
 - **P1 外部表头**　从实验室台账导出 TSV → **Import TSV** → 列名不匹配时人工映射，明确忽略多余列 → 审阅后写入草稿。

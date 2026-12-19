@@ -4,7 +4,7 @@ HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86
 
 **中文使用手册**　[离线试用](packaging/linux/GUIDE.md#1--在自己电脑上得到第一个结果) · [管理员首装](packaging/linux/GUIDE.md#5--管理员首次准备站点) · [导入样本表](packaging/linux/GUIDE.md#沿用实验室台账) · [复用样本](packaging/linux/GUIDE.md#查找并复用已保存的样本) · [配对文件](packaging/linux/GUIDE.md#从已有目录配对文件) · [选择参考](packaging/linux/GUIDE.md#选择参考资源) · [故障恢复](packaging/linux/GUIDE.md#3--看懂记录失败和恢复) · [质控与下载](packaging/linux/GUIDE.md#4--读质控下载文件交接结果)
 
-The lab site was upgraded to `64f47f1e` on December 20. The local candidate described here adds revised result labels and demo help. Check the installed revision before following these steps.
+The lab site was upgraded to `64f47f1e` on December 20. The local candidate described here updates file pairing proposals, result labels, demo help and interrupted Docker task recovery. Check the installed revision before following these steps.
 
 ## Use an existing lab site
 
@@ -18,6 +18,8 @@ Sign in at the address provided by your lab. Open **Workflows** to find a workfl
 Use **Sample summary → Download original** for an available sample report, or **Reports and files** to locate other reports. **Downstream handoff blocked** calls for checking missing outputs or sample membership. A file may still be downloadable.
 
 To reuse rows, open **Inputs → Reuse samples**. Search by sample or field value, check the time and row, and expand **Run ID** to verify the source. Choose **Review selection → Confirm and append**. Only your current saved draft for this workflow and your undeleted runs with the same workflow, contract and Pack lock are searchable. Overwritten drafts without a run cannot be recovered. Recheck file pairs and references before preparing a new run.
+
+For a paired-file proposal, review **Remove** and **Keep** before **Apply all to draft**. Ask the agent for the new file assignments. The card cannot show the new file list or final row count.
 
 After an interruption, open **Run details**. If **Resume same Run** is available, check the parent attempt and cache before **Confirm controlled resume**. Changed inputs require a new run.
 
@@ -70,7 +72,7 @@ Only **Sample fragment count** runs in the demo. Turn off **Ready only** and cho
 
 | Pack | What you can check |
 | --- | --- |
-| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | One regular Bulk run submitted through the lab workbench on Docker completed and published a generation. All 22 listed files were present, nonempty and matched the recorded sizes. Content validation, scientific QC and recovery remain unverified. The 31-file alpha.4 recording is a separate synthetic test. |
+| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | The earlier lab run on Docker published 22 files. Separately, an isolated test with the approved `.execution.2.images.1` Pack resumed after an engine interruption. It reused 9 tasks, completed 34 and published a generation. All 16 downloads and same-host offline verification passed. Matrix membership remained unknown. Scientific equivalence, the newer execution lock and cross-host transfer remain unverified. |
 | [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | An isolated site ran the original workflow and served five downloads. QC displayed 15 fields per sample, with two counts checked per sample. One pair lacked R1 support and was included in both totals for the first sample. **Do not use BEDPE, counts or derived metrics for quantitative or downstream analysis.** Include this warning with any forwarded file. Scientific equivalence failed. |
 | [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/site/SITE.md) | The demo stays read-only (alpha.2). On isolated sites, the separately approved alpha.4 execution copy served signal, peaks, QC and organelle tables for two human ChIP-seq samples (8 files), plus fragment lengths for CUT&Tag (5 files each for narrow and broad peaks). Only the narrow CUT&Tag test produced nonempty peaks. These tests used no controls. |
 

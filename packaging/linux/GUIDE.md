@@ -97,7 +97,12 @@ sha256sum --quiet -c SHA256SUMS
 
 遇到错误用 **Focus** 定位。若有警告，点 **Edit inputs** 修改，或核实后点 **Continue preparation**。使用工作台搜索时，可以先用输入法选字，结束输入后再按回车打开结果。
 
-如果用 Agent 辅助填表，先在工作台核对提案和实际改动，确认无误再按上述步骤启动。不要把登录资料、令牌或完整站点配置发给 Agent。
+**核对 Agent 换批提案。** 在原草稿点 **Import proposal → Preview changes**。配对文件提案有两种提示。
+
+- **Replace all sample sheet rows with paired files** 会移除原表所有行。即使样本同名，也要核对新文件。
+- **Add paired files to the sample sheet** 可能保留部分旧行。看 **Remove** 和 **Keep** 下的行数及原行号。每组最多先列三行。
+
+卡片不含新文件清单和最终行数。采纳前向 Agent 索取文件与样本、读端的对应表。对不上就点 **Reject all**。确认后点 **Apply all to draft**，等 **Draft saved**，再检查表格、配对和参考。采纳只更新草稿。不要把登录资料、令牌或完整站点配置发给 Agent。
 
 ## 3  看懂记录、失败和恢复
 
@@ -112,6 +117,8 @@ sha256sum --quiet -c SHA256SUMS
 | **Verifying results** 或 **Verification failed** | 前者还在核对结果。后者表示本次结果没有发布。保留记录，请管理员核对必需文件、归属与来源，不要手工补件 |
 
 **中断后继续。** 仅在出现 **Resume same Run** 时，核对原运行、父尝试和缓存，再点 **Confirm controlled resume**。这会创建新尝试。查看历史尝试不会改变恢复目标。展开 **Attempts, cache and publication** 查看 **Resume unavailable** 原因。缺缓存时仍可看历史。计数演示不支持续跑。若要改输入或参数，请回草稿另建运行。
+
+**普通 Bulk + Docker 的版本差异。** 旧版 `64f47f1e` 遇到引擎中断、任务未写完退出记录时，可能报 `TRACE_UNAVAILABLE`，无法续跑。本候选在容器已排空且退出证据吻合时能识别这类中断。已完成的任务可能命中缓存，中断项须重算。换版不会自动补回旧记录或丢失的缓存。看不到恢复入口时，请保留现场并请管理员[核对恢复条件](SITE.md#从-bulk-输入到下载)。不要用 **Cancel** 模拟中断。
 
 **取消计算。** 点 **Cancel**，核对活动尝试后再点 **Confirm cancellation**。回到运行页确认 **Run cancelled**。如状态已变，先[核对取消对象](SITE.md#核对取消对象)。
 
