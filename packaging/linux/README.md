@@ -4,6 +4,8 @@
 
 第一次使用请从[中文使用手册](GUIDE.md)选择入口。普通成员直接看工作台操作，负责部署的人可查[站点配置](SITE.md)。Web 管理员在 System [管理普通成员](GUIDE.md#管理普通成员)。管理员毕业、离职或失联时，请指定 Linux 维护人[办理交接](SITE.md#交接-web-管理员)。
 
+在 **Workflows** 选流程。从 **Inputs → Import TSV** 导入台账时可以人工映射列名。**Reuse samples** 仅检索本人在当前流程的已保存草稿和本人同流程、同契约、同包锁的未删除运行。未创建运行就被覆盖的旧草稿无法找回。请[核对来源后追加](GUIDE.md#查找并复用已保存的样本)，再经 **Review** 准备并手动启动。从 **Runs** 打开 **Results**，按样本核对 QC、报告和文件。
+
 ## 首次使用
 
 试用请直接运行[本机合成演示](#试用独立计数演示)。有站点账号的成员可直接[登录并准备输入](GUIDE.md#2--在实验室站点准备一次运行)。下方安装步骤供站点维护人使用。需要系统 Python 3。制备 Bulk 执行包还需要 Git 和可信的本地离线源码。请在包外选择新目录。
@@ -65,7 +67,7 @@
 - 在已有 Docker 站点[增装或换版](SITE.md#给已有站点增加一个执行流程)时，用 `./helixweave pack install PACK --config SITE --json` 只读预览 Standard Nextflow 执行包。只有上游目录时，用 `./helixweave pack scaffold SOURCE --out NEWDIR` 生成作者草稿。已有手工条目也可用 [`pack switch-execution`](SITE.md#为已有流程换版)。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
 - `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。历史 Bulk 生产核对稿（`--production-review`）、官方 `test` 输入和源码核对稿均锁定 `review_only: true`，只能核对，禁止用于建号或启动。
 - 已有站点授权的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项各有独立的 `PackLockSHA256`，使用 `pack install` 可自动填写。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
-- 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
+- 登录后在 **Workflows** 选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
 
 ### 管理员从本地文件准备站点
 
@@ -76,8 +78,8 @@
 | 准备 Bulk 官方 test 执行包 | `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` | 见 [TEST.md](../../packs/bulk-rnaseq/site/test/TEST.md)，制备 `.test.1.execution.2.images.1`（68 键、27 坐标、八槽参考、`NextflowProfile=test`）；下一步待真实镜像与实跑验收。 |
 | 核对 Bulk 官方 test 输入/源码 | `./start-site --prepare ../test-site --bulk-test`（可加 `--test-source ../rnaseq`） | 单独生成只读测试核对稿，待核项目见 `test-checks.json`，禁止启动。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
-| 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和 5 件下载。限单输入根和单参考版本，不支持恢复；下一步待真实容器运行与结果验收。 |
-| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备、预览和 Snakemake 合成只读暂存；下一步待原生流程、真实容器与结果规则验收。 |
+| 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 隔离站点实测原版执行、样本归属、5 件下载和 QC 展示。限单输入根和单参考版本，不支持同次续跑。 |
+| 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 隔离站点实测人源 ChIP-seq 小样及重启后同代复读。未验真实 CUT&Tag，不支持同次续跑。 |
 
 **已有实测范围。** 此前实验室站点通过 Web 启动过一次普通 Bulk + Docker。52 项全部完成，退出码 0。同一次尝试发布的 22 件文件均存在、非空、大小与清单相符。该记录只覆盖当次计算和发布，未核验文件内容、科研质量、恢复或异机交接。它与下方 31 件合成回放分开记录，不能据此判定本候选或其他站点已经实跑通过。官方 test、Hi-TrAC 和 ENCODE 仍待真实站点验收。
 
@@ -95,17 +97,17 @@
 
 ## 在演示中选择工作流
 
-打开 **Ready only** 只显示 **Sample fragment count**。关闭开关后，选择标有 **Read only** 的卡片，打开 **Inspect Pack → Parameters and sample columns**。这里列出样本字段、参考提供的输入和可配置项。用 **Parameter search** 按名称或分组查上游参数，例如在 Bulk 搜索 `--aligner`，会看到 **Fixed by this Pack**。要运行示例，点 **Choose another workflow** 返回目录并打开 **Ready only**。只读流程无法创建草稿、启动、恢复或发布结果。
+在 **Workflows** 打开 **Ready only** 只显示 **Sample fragment count**。关闭开关后，选择标有 **Read only** 的卡片，打开 **Inspect Pack → Parameters and sample columns**。这里列出样本字段、参考提供的输入和可配置项。用 **Parameter search** 按名称或分组查上游参数，例如在 Bulk 搜索 `--aligner`，会看到 **Fixed by this Pack**。要运行示例，点 **Choose another workflow** 返回目录并打开 **Ready only**。只读流程无法创建草稿、启动、恢复或发布结果。
 
 | 工作流 | 已检查的范围和限制 |
 | --- | --- |
 | Bulk RNA-seq | `1.0.0-alpha.4` 保留 31 件合成回执。站点驱动为每次运行暂存一份选中的只读输入和参考。离线启动器修复了 Java 21 下的任务缓存读写。旧运行缺失的缓存无法补齐。逐行基因映射和两张缩放表的缩放值未独立核验。 |
-| Hi-TrAC preprocessing | `1.0.0-alpha.2` 支持在匹配结果的 **Results → Quality checks** 查看 5 列概览、展开 3 组共 15 项并下载原表。仅在隔离合成样例中展示过，演示目录没有该流程的运行。只有 `all_pets` 和 `no_bg_pets` 两项计数经核对，其他 13 项沿用工作流原文。真实来源未核验，loop 分析未开放。 |
-| ENCODE-style ChIP-seq / CUT&Tag | `1.0.0-alpha.2` 只在隔离合成站点验证了逐样本 `mito_fraction` 原件下载。完成后替换拒收仅验证了可信本机进程和 ext4。清单、日志和其他中间文件保持私有。MultiQC 首屏改动随源码交付。演示不运行该工作流，不生成该报告。SEACR 相关结果未签收。 |
+| Hi-TrAC preprocessing | `1.0.0-alpha.2` 支持在匹配结果的 **Results → Quality checks** 查看 5 列概览、展开 3 组共 15 项并下载原表。演示目录没有该流程的运行。只有 `all_pets` 和 `no_bg_pets` 两项计数经核对，其他 13 项沿用工作流原文。隔离实测第一组有一条缺 R1 支持的配对记录计入两项总数，定量使用前须复核。S3 科学等价未通过，loop 分析未开放。 |
+| ENCODE-style ChIP-seq / CUT&Tag | `1.0.0-alpha.2` 隔离实测只验证两份 `mito_fraction` 原件下载和对应计数。完成后替换拒收仅验证了可信本机进程和 ext4。清单、日志和其他中间文件保持私有。MultiQC 首屏改动随源码交付。演示不运行该工作流，不生成该报告。SEACR 相关结果未签收。 |
 
 在本目录执行 `./helixweave pack conformance packs/bulk-rnaseq --json`，应看到 6 项合成检查通过。当前回执为 `hwtest-e642685ac26e4ccf`。旧版 28 件回执只供追溯，不能与新锁混用。
 
-Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两者随包提供的合成输入，可单独执行以下命令。去掉 `--inputs-only` 后，完整检查预期拒绝放行。
+上述隔离实测不代表正式站点已验收。随包 Hi-TrAC 和 ENCODE 仍为只读演示（`publication=unverified`）。要在本目录核对两者随包提供的合成输入，可单独执行以下命令。去掉 `--inputs-only` 后，完整检查预期拒绝放行。
 
 ```sh
 ./helixweave pack conformance packs/hitrac-preprocess --inputs-only --json
@@ -120,7 +122,7 @@ Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两
 
 只想预览时展开 **Check without saving a copy**，点 **Check only**，不会创建记录。仅缺创建回执且草稿未改时，可在原页点 **Retry preparation** 重试原请求。如果[导入提案或手工配对](#导入提案与手工配对)的写入结果也不明，请先查运行和草稿修订。刷新或离开后先用 **Check Runs** 查找已有记录。
 
-首次保存后，工作流列表的 **New Run** 变为 **Resume Draft**，搜索与侧栏提示显示 **Open draft**。在终端按 Ctrl+C 停止。下次在原目录执行 `./start-demo`，使用原密码。可找回同版草稿，也可重开原结果页。示例引擎没有任务断点续跑能力。需要全新演示时请在另一个空目录重新解压，保留旧目录。
+首次保存后，工作流列表的 **New Run** 变为 **Resume Draft**。在终端按 Ctrl+C 停止。下次在原目录执行 `./start-demo`，使用原密码。可找回同版草稿，也可重开原结果页。示例引擎没有任务断点续跑能力。需要全新演示时请在另一个空目录重新解压，保留旧目录。
 
 若启动失败，先用 `./helixweave doctor --json` 查看系统支持情况。安装目录的完整路径请避开逗号和冒号。
 

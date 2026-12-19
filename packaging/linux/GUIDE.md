@@ -27,7 +27,7 @@ sha256sum --quiet -c SHA256SUMS
 
 第一条成功时没有输出。若报错请停止并重新取得完整安装包。第二条的 `revision` 开头应为 `@ID@`。首次启动时设置至少 8 位密码，输入时屏幕不显示字符。保持终端打开，在同一台电脑的浏览器里打开终端打印的网址，用 `demo` 登录。
 
-1. 在目录打开 **Ready only**，选择 **Sample fragment count**。点 **New Run**，再点 **Import TSV**。
+1. 在 **Workflows** 打开 **Ready only**，选择 **Sample fragment count**。点 **New Run**，再点 **Import TSV**。
 2. 用文本编辑器打开同目录的 `example.tsv`，复制全部三行，保留表头和制表符。点 **Append records**。等到 **Draft saved**，检查 A 为 8、B 为 9，各出现一次。
 3. 进入 **Review**，点 **Prepare run**。状态显示 **Run planned**，看到 **Ready to start** 提示后点 **Start run**。
 4. 看到 **Results published** 后打开 **Results**，点 **Download counts.tsv**。打开下载件，第一行应为 `fragments`，第二行应为 `17`。
@@ -40,11 +40,11 @@ sha256sum --quiet -c SHA256SUMS
 
 用管理员提供的站点地址及 Web 账号登录。首装管理员的 Linux 身份只用于管理主机。Web 权限由本站分配，别人能打开的流程在你的账号下可能只读。只看到回环地址时，请向管理员取得本站访问方式。
 
-打开 **Packs**，按名称或 ID 找流程。打开 **Ready only** 只看已就绪项，找不到时先关闭筛选。
+打开 **Workflows**，按名称或 ID 找流程。打开 **Ready only** 只看已就绪项，找不到时先关闭筛选。
 
 | 卡片状态 | 下一步 |
 | --- | --- |
-| **Ready** | 点 **New Run** 填表。已有草稿用 **Resume Draft** 重开，工作台搜索中叫 **Open draft** |
+| **Ready** | 点 **New Run** 填表。已有草稿用 **Resume Draft** 重开 |
 | **Needs reference** | 点 **Inspect Readiness**，用 **Start a draft** 或 **Resume draft** 先保存输入。请管理员为该流程补齐参考后再准备运行 |
 | **Needs setup** | 点 **Inspect Readiness**，把缺少的运行环境、参考或隔离条件告知管理员 |
 | **Read only** | 点 **Inspect Pack → Parameters and sample columns** 查看样本列和参数。用 **Parameter search** 查找选项。**Fixed by this Pack** 表示此项不能修改。用 **Choose another workflow** 返回目录 |
@@ -55,9 +55,15 @@ sha256sum --quiet -c SHA256SUMS
 
 实验室可继续用原来的表格、MySQL 或 PostgreSQL 管理样本编号和批次。内置 SQLite 由站点维护，记录账号权限、草稿、输入快照和运行状态。成员无需建库。工作台读取你提供的表格副本，不直连或回写台账。台账更新后，已有草稿和运行不会自动更新。
 
-1. 在 **Inputs → Import TSV** 看本流程的列名。只导出本次所需字段，保留表头和制表符。列名不同时，先在副本中改成页面显示的名称。补齐必填列，删去未声明的列，避免同名列。编号按文本导出，例如 `001` 要保留前导零。`example.tsv` 只适用于计数演示。
-2. 连表头一起粘贴，检查行数和单位。追加用 **Append records**，相同样本不会自动合并。想沿用设置换整批输入时，选 **Replace all**，核对新增、移除和修改，再点 **Replace records**。这会清除旧配对。差异不符就点 **Cancel**。
+1. 在 **Inputs → Import TSV** 看本流程的列名。只导出本次所需字段，保留表头和制表符。补齐必填列，避免同名列。编号按文本导出，例如 `001` 要保留前导零。`example.tsv` 只适用于计数演示。
+2. 连表头一起粘贴，检查行数和单位。若出现 **Match columns**，逐列选择流程字段。以计数演示为例，将 `Lab ID` 对应到 `sample`，将 `Count` 对应到 `fragments`，不用的备注列选 **Ignore column**。映射只用于本次导入。追加用 **Append records**，相同样本不会自动合并。想沿用设置换整批输入时，选 **Replace all**，核对新增、移除和修改，再点 **Replace records**。这会清除旧配对。差异不符就点 **Cancel**。
 3. 等到 **Draft saved**，核对样本和行数。导入只填表，不能在单元格中粘贴本机路径或复制旧草稿的文件标识来绑定文件。
+
+### 查找并复用已保存的样本
+
+1. 打开 **Inputs → Reuse samples**，输入样本名或其他字段值。只能查本人在当前流程的最新已保存草稿，以及本人同流程、同契约、同包锁的未删除运行。若覆盖旧草稿前没有创建运行，就无法找回旧行。
+2. 同名时对照时间、行号和字段，展开 **Run ID** 看完整运行编号。勾选目标行，点 **Review selection** 核对数量和来源。带文件的记录一次最多选同一运行的 20 行。文件发生变化时请重新扫描配对。
+3. 点 **Confirm and append**，等到 **Draft saved**。原运行保持不变，新行追加到现有草稿，不会自动启动。检查文件配对、参考版本和同名冲突后再进入 **Review**。
 
 ### 从已有目录配对文件
 
@@ -94,7 +100,7 @@ sha256sum --quiet -c SHA256SUMS
 
 ## 3  看懂记录、失败和恢复
 
-从 **Runs** 打开目标运行。**Run** 固定输入与设置，**Attempt** 是它的一次执行尝试，**Generation** 是一次已发布的结果版本。先确认停在哪一步。
+从 **Runs** 打开目标运行。已发布的记录直接进入 **Results**，点 **Run details** 查看执行状态。**Run** 固定输入与设置，**Attempt** 是它的一次执行尝试，**Generation** 是一次已发布的结果版本。先确认停在哪一步。
 
 | 看到什么 | 怎样继续 |
 | --- | --- |
@@ -117,6 +123,8 @@ sha256sum --quiet -c SHA256SUMS
 普通 Bulk 执行版的 `rseqc.tin.median_score` 取自该样本 TIN 原表的 `TIN(median)`，单位为 `score`。它只描述这一项测量，不能据此判定整批质量或推断已交付合并矩阵。
 
 **看样本报告。** 提供 **Sample summary** 和 **Download original** 时，可下载原表，区分已核对的 QC 数值与流程报告的其他字段。各流程当前能查看的内容和实测范围见[随包说明](README.md#在演示中选择工作流)。
+
+**隔离实测的范围。** ENCODE 仅核对人源 ChIP-seq 小样的两份 `mito_fraction` 原表、对应计数与重启后同代复读，未验真实 CUT&Tag。Hi-TrAC 原版预处理核过五件下载和 QC 展示。第一组 all 第 507 行和 noBg 第 229 行是同一条缺 R1 支持的配对记录，两项计数均包含它。定量使用前请复核原件，S3 科学等价未通过。两流程均不支持同次续跑。正式站点需单独验收，随包演示仍只读（`publication=unverified`）。
 
 **保存到本机。** 单文件直接点文件旁的下载按钮。需要随附清单时展开 **File details**，选择 **Download ZIP with manifest**。在提供 BigWig 批量下载的结果中先筛选和勾选，展开 **Review selected ZIP contents** 检查完整清单，再点 **Download selected ZIP**。筛选后隐藏的已选文件也会打包。**Download all BigWig** 覆盖所选批次的全部 BigWig，切换批次会清空勾选。只有本次结果实际发布且当前账号可读的文件才会出现。不要把筛选后可见的文件当作整个站点的备份。
 

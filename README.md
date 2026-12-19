@@ -2,16 +2,18 @@
 
 HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86-64 package offers separate entry points for a configured site and a synthetic demo. There is no public v1.0 release yet. With only a source checkout, [try the CLI](#check-from-source).
 
-**中文使用手册**　[离线试用](packaging/linux/GUIDE.md#1--在自己电脑上得到第一个结果) · [管理员首装](packaging/linux/GUIDE.md#5--管理员首次准备站点) · [导入样本表](packaging/linux/GUIDE.md#沿用实验室台账) · [配对文件](packaging/linux/GUIDE.md#从已有目录配对文件) · [选择参考](packaging/linux/GUIDE.md#选择参考资源) · [故障恢复](packaging/linux/GUIDE.md#3--看懂记录失败和恢复) · [质控与下载](packaging/linux/GUIDE.md#4--读质控下载文件交接结果)
+**中文使用手册**　[离线试用](packaging/linux/GUIDE.md#1--在自己电脑上得到第一个结果) · [管理员首装](packaging/linux/GUIDE.md#5--管理员首次准备站点) · [导入样本表](packaging/linux/GUIDE.md#沿用实验室台账) · [复用样本](packaging/linux/GUIDE.md#查找并复用已保存的样本) · [配对文件](packaging/linux/GUIDE.md#从已有目录配对文件) · [选择参考](packaging/linux/GUIDE.md#选择参考资源) · [故障恢复](packaging/linux/GUIDE.md#3--看懂记录失败和恢复) · [质控与下载](packaging/linux/GUIDE.md#4--读质控下载文件交接结果)
 
 ## Use an existing lab site
 
-Sign in at the address provided by your lab. Open **Packs** to find a workflow or **Runs** to inspect an existing result. Members need a Web account with the appropriate permissions. The site manages its own SQLite database. Keep your lab register where it is and export the required columns as TSV. No external database connection is needed.
+Sign in at the address provided by your lab. Open **Workflows** to find a workflow or **Runs** to inspect an existing result. Members need a Web account with the appropriate permissions. The site manages its own SQLite database. Keep your lab register where it is and export the required columns as TSV. No external database connection is needed.
 
-1. On a **Ready** workflow, choose **New Run** or **Resume Draft**. Use **Import TSV** for tabular records. For paired files, start with **Scan files & confirm pairs** on an authorized site directory. Confirming a scan adds rows, so avoid importing the same samples twice.
+1. On a **Ready** workflow, choose **New Run** or **Resume Draft**. In **Inputs → Import TSV**, map unfamiliar headers and select **Ignore column** for unwanted fields. Review before appending or replacing rows. For paired files, start with **Scan files & confirm pairs** on an authorized site directory. Confirming a scan adds rows, so avoid importing the same samples twice.
 2. Check sample and read assignments. For a `reference_id` cell, use **Choose reference** and verify the revision. With **Needs reference** you can save a draft while the administrator binds a compatible revision.
 3. In **Review**, choose **Prepare run** to check inputs, save a snapshot, create a record and check site readiness. Wait for **Ready to start**. Only **Start run** submits computation.
 4. Open **Runs** to check the attempt and task logs. After **Results published**, open **Results**, check the generation and sample, inspect available **Quality checks** and download the files. Publication alone gives no QC verdict.
+
+To reuse rows, open **Inputs → Reuse samples**. Search by sample or field value, check the time and row, and expand **Run ID** to verify the source. Choose **Review selection → Confirm and append**. Only your current saved draft for this workflow and your undeleted runs with the same workflow, contract and Pack lock are searchable. Overwritten drafts without a run cannot be recovered. Recheck file pairs and references before preparing a new run.
 
 For a preview, expand **Check without saving a copy** and choose **Check only**. This creates no run. If the creation reply is lost, use **Retry preparation** on the same page with the draft unchanged. After leaving or reloading, check **Runs** first.
 
@@ -27,7 +29,7 @@ cd HelixWeave-candidate-*-linux-amd64 &&
 sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 ```
 
-Web admins manage ordinary members in **System**. For [administrator handover](packaging/linux/SITE.md#交接-web-管理员), the designated Linux maintainer appoints a successor, waits for them to sign in, then removes the former admin’s role.
+Web admins manage ordinary members in **System** via the settings icon. For [administrator handover](packaging/linux/SITE.md#交接-web-管理员), the designated Linux maintainer appoints a successor, waits for them to sign in, then removes the former admin’s role.
 
 For executable Standard Nextflow Packs on Docker, including the official test execution Pack, [preview first-install settings](packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点) with `./helixweave init DIR --pack PACK --config SITE`. The default preview asks the designated lab account to confirm the generated `--local-admin` command interactively. Only supply `--approval LOCK` to reuse a previously approved external lock. Approval saves a draft. Site readiness and execution still require separate checks.
 
@@ -42,11 +44,11 @@ Use a regular account with system Python 3, user namespaces, Landlock and rootle
 ```
 
 1. Set a password (8+ characters). Open the local URL shown in the terminal and sign in as `demo`.
-2. Turn on **Ready only**. Choose **Sample fragment count → New Run → Import TSV**. Paste the entire contents of `example.tsv`, including the header. Click **Append records** and wait for **Draft saved**.
+2. Open **Workflows** and turn on **Ready only**. Choose **Sample fragment count → New Run → Import TSV**. Paste the entire contents of `example.tsv`, including the header. Click **Append records** and wait for **Draft saved**.
 3. Choose **Review → Prepare run**. Wait for **Ready to start**, then select **Start run**.
 4. After **Results published**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). The run total has no individual sample assignment, so **Handoff not ready** is expected.
 
-After saving, choose **Resume Draft** in the catalog to reopen the inputs. Workspace search and the sidebar tooltip show **Open draft**. Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification. Use a new directory for each version. Check the revision in `version.json` against the archive name.
+After saving, choose **Resume Draft** in the catalog to reopen the inputs. Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification. Use a new directory for each version. Check the revision in `version.json` against the archive name.
 
 ## Check from source
 
@@ -63,9 +65,9 @@ Only **Sample fragment count** runs in the demo. Turn off **Ready only** and cho
 | Pack | What you can check |
 | --- | --- |
 | [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | One regular Bulk run submitted through the lab workbench on Docker completed and published a generation. All 22 listed files were present, nonempty and matched the recorded sizes. Content validation, scientific QC and recovery remain unverified. The 31-file alpha.4 recording is a separate synthetic test. |
-| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Inspect inputs and sample columns. With a matching sealed result, Results → Quality checks shows five summary columns, 15 fields per sample and an original download. Two counts are checked independently. The other 13 fields are workflow-reported. The demo has no such run. |
-| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Inspect fields and configuration mapping. Only the per-sample `mito_fraction` table was tested for download on an isolated synthetic site. Other files stay private. The MultiQC overview is a separate source workflow change. |
+| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | An isolated site ran the original workflow and served five downloads. QC displayed 15 fields per sample, with two counts checked per sample. One pair lacked R1 support and was included in both totals for the first sample. Review before quantitative use. Scientific equivalence remains unconfirmed. |
+| [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Inspect fields and configuration mapping. An isolated human ChIP-seq test verified two `mito_fraction` downloads, their counts and access to the same generation after restart. Real CUT&Tag remains untested. Other files stay private. The MultiQC overview is a separate source workflow change. |
 
-Read-only entries cannot create drafts, start jobs or publish results. Checks for replaced Snakemake files cover trusted local processes on ext4. Real site delivery for Hi-TrAC and ENCODE, recovery and transfer to another machine remain unverified. See the [development targets](docs/development/workflow-platform-agent-roadmap.md#开发中的最短路径) and [local candidate checklist](docs/development/workflow-platform-agent-roadmap.md#本地候选交付检查表).
+Read-only entries cannot create drafts, start jobs or publish results. Checks for replaced Snakemake files cover trusted local processes on ext4. Neither isolated test qualifies a lab deployment. Neither workflow supports same-run resume. Both demo Packs remain read-only with `publication=unverified`. See the [candidate workflow](docs/development/workflow-platform-agent-roadmap.md#候选版操作路径) and [local candidate checklist](docs/development/workflow-platform-agent-roadmap.md#本地候选交付检查表).
 
 [Documentation](docs/README.md) · [Roadmap](docs/development/workflow-platform-agent-roadmap.md) · [Architecture](docs/architecture/platform-overview.md) · [Engineering guidance](AGENTS.md)
