@@ -33,10 +33,10 @@
   color-scheme: light;
   --hw-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --hw-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  --hw-canvas: #f7f7f7; --hw-surface: #ffffff; --hw-inset: #f3f3f3;
-  --hw-elevated: #ffffff; --hw-hover: #eaeaea;
-  --hw-selected: #e9eff7; --hw-border: rgb(15 15 15 / 9%); --hw-border-strong: #808085;
-  --hw-ink: #181818; --hw-muted: #636366; --hw-accent: #1b1b1b; --hw-accent-hover: #39393a; --hw-focus: #326ca2;
+  --hw-canvas: #f7f7f7; --hw-surface: #ffffff; --hw-inset: #f5f7fa;
+  --hw-elevated: #ffffff; --hw-hover: #edf1f6;
+  --hw-selected: #eaf0f8; --hw-border: #e3e8f0; --hw-border-strong: #808085;
+  --hw-ink: #1b202a; --hw-muted: #59657a; --hw-accent: #1b202a; --hw-accent-hover: #39393a; --hw-focus: #3454be;
   --hw-accent-ink: #ffffff;
   --hw-published: #126946; --hw-cached: #24625e; --hw-running: #2e6299;
   --hw-failed: #a73a36; --hw-filtered: #8a4f09; --hw-reconciling: #694d94;
@@ -86,34 +86,19 @@
 
 @layer components {
   .work-shell {
-    --bar-height: 58px;
-    display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
+    --bar-height: 66px;
+    @apply grid min-h-dvh grid-cols-1 bg-surface;
     grid-template-rows: var(--bar-height) 1fr;
-    background: var(--hw-surface);
-    min-height: 100dvh;
-    transition: grid-template-columns .18s ease-out;
   }
-  .work-rail {
-    @apply sticky top-0 row-span-2 min-w-0 bg-canvas border-r border-border-hairline;
-    height: 100dvh;
-  }
-  .rail-inner { @apply flex h-full flex-col gap-1 overflow-hidden px-3 pb-3; }
-  .brand {
-    @apply flex h-[58px] shrink-0 items-center gap-2 px-2 text-lg font-semibold tracking-tight;
-    letter-spacing: -.04em;
-  }
-  .rail-inner nav { @apply flex flex-col gap-1 py-1; }
-  .rail-inner h2 { @apply mx-2.5 mt-5 mb-1.5 text-xs font-medium text-ink-muted; }
-  .nav-link { @apply flex min-h-9 shrink-0 items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-[13px] font-medium transition-colors; }
-  .nav-link svg { flex-shrink: 0; }
-  .nav-link:hover, .nav-link[aria-current] { @apply bg-surface-hover; }
-  .nav-link[aria-current] { @apply font-semibold; }
-  .rail-inner nav a:focus-visible { outline-offset: -2px; }
-  .rail-account { @apply flex shrink-0 items-center justify-between gap-1 border-t border-border-hairline pt-2 pl-2.5 text-[13px] font-medium; }
+  .brand { @apply mr-3 flex shrink-0 items-center gap-2 text-lg font-semibold tracking-[-.04em] sm:mr-12; }
   .work-header {
-    @apply sticky top-0 z-20 flex min-w-0 items-center gap-1.5 border-b border-border-hairline bg-surface px-5 text-[13px] max-sm:px-2;
+    @apply sticky top-0 z-20 flex min-w-0 items-center gap-1 border-b border-border-hairline bg-surface;
+    padding-inline: clamp(14px, 4vw, 70px);
   }
+  .work-header nav a {
+    @apply flex items-center border-b-2 border-transparent pt-0.5 text-sm font-medium text-ink-muted hover:text-ink;
+  }
+  .work-header nav a[aria-current] { @apply border-ink font-semibold text-ink; }
   .work-header button { flex-shrink: 0; }
   .work-body { @apply flex min-w-0; }
   .agent-pane {
@@ -140,17 +125,16 @@
   }
   .work-page h1 { @apply text-[clamp(22px,2.6cqw,30px)] leading-tight font-semibold tracking-tight; }
   .work-page :where(.flex, .grid) > :where(div, article, section, aside, dl) { min-width: 0; }
-  @media (min-width: 800px) {
-    .work-shell[data-compact="true"] { grid-template-columns: 56px minmax(0, 1fr); }
-    [data-compact="true"] .work-rail .rail-inner { padding-inline: 7px; }
-    [data-compact="true"] .work-rail :is(.brand, .nav-link, .rail-account) { justify-content: center; padding-inline: 0; }
-    [data-compact="true"] .work-rail :is(.brand, .nav-link, .rail-account) > span { display: none; }
-    [data-compact="true"] .work-rail h2 { @apply my-2 h-px shrink-0 overflow-hidden bg-border-hairline; }
+  @media (max-width: 639px) {
+    .work-shell { --bar-height: 58px; }
+    .work-header { gap: 0; padding-inline: 10px; }
   }
-  @media (max-width: 799px) {
-    .work-shell { --bar-height: 50px; grid-template-columns: minmax(0, 1fr); }
-    .work-rail { display: none; }
+  @media (max-width: 359px) {
+    .work-header nav { gap: 10px; }
+    .work-header nav a { font-size: 13px; }
+    .work-header .brand { margin-right: 8px; }
   }
+  .run-row { @apply grid-cols-[1fr_1rem] items-center gap-x-3 gap-y-1 @2xl:grid-cols-[minmax(0,2fr)_1fr_1fr_1rem]; }
   .step-tabs { @apply flex flex-wrap items-center gap-x-6 border-b border-border-hairline; }
   .step-tabs > :is(a,button) {
     @apply -mb-px inline-flex min-h-10 items-center gap-1.5 border-b-2 border-transparent px-0.5 py-2 text-sm font-medium text-ink-muted transition-colors;

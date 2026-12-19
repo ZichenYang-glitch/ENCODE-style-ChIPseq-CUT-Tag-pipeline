@@ -1,15 +1,49 @@
-import { useLayoutEffect, useRef } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
-import type { RunRecord } from '../../api/generated/models';
-import { RunStatusPill } from '../../components/scientific/StatusPill';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Activity, ArrowRight, ChevronRight, Plus, Search } from 'lucide-react';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
+import type { WorkflowListItem } from '../../api/generated/models';
+import { runStatus, RunStatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
+import { packEntry } from '../../features/packs/PackStatus';
+import { WorkflowLink } from '../packs/WorkflowLink';
 import type { useRunInventory } from './useRunInventory';
 
-type ExtendedRun = RunRecord & { last_attempt_id?: string | null };
+export type WorkspaceInventory = ReturnType<typeof useRunInventory> & {
+  workflows: WorkflowListItem[];
+  catalogPending: boolean;
+  catalogError: boolean;
+};
+
+function FirstRun({ workflows, catalogPending, catalogError }: WorkspaceInventory) {
+  const ready = workflows.filter(pack => packEntry(pack).canRun);
+  return (
+    <section className="mx-auto max-w-xl space-y-6 pt-6 sm:pt-12">
+      <header>
+        <h1>Start your first run</h1>
+        <p className="mt-2 text-ink-muted">Choose a workflow to review inputs and set up your samples.</p>
+      </header>
+      {catalogPending ? <p role="status">Loading workflows…</p>
+        : catalogError ? <p role="alert" className="notice notice-error">Workflows unavailable.</p>
+        : ready.length ? (
+          <div className="divide-y divide-border-hairline border-y border-border-hairline">
+            {ready.slice(0, 4).map(pack => <WorkflowLink key={pack.workflow_id} workflow={pack} />)}
+          </div>
+        ) : <p className="notice">No workflows are ready. Check availability in Workflows or contact your site administrator.</p>}
+      <Link className="inline-flex items-center gap-2 font-medium text-focus-ring hover:underline" to="/workflows">
+        Browse workflows <ArrowRight size={15} aria-hidden />
+      </Link>
+    </section>
+  );
+}
+
+const date = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 export function RunsPage() {
-  const inventory = useOutletContext<ReturnType<typeof useRunInventory>>();
-  const { runs, hasMore, loadingMore, failedMore, failedRefresh } = inventory;
+  const inventory = useOutletContext<WorkspaceInventory>();
+  const [params] = useSearchParams();
+  const workflow = params.get('workflow');
+  const { runs, hasMore, loadingMore, failedMore, failedRefresh, workflows } = inventory;
+  const [search, setSearch] = useState('');
   const retry = failedMore || failedRefresh;
   const list = useRef<HTMLUListElement>(null);
   const nextRow = useRef<number>();
@@ -23,70 +57,74 @@ export function RunsPage() {
     }
   }, [loadingMore, runs]);
 
-  if (inventory.pending) {
-    return (
-      <div role="status" className="panel space-y-2.5 p-4">
-        <div className="skeleton-bar w-48" />
-        <div className="skeleton-bar h-28 w-full" />
-        <p className="m-0 text-xs text-ink-muted">Loading run inventory…</p>
-      </div>
-    );
-  }
+  if (inventory.pending) return <p role="status" className="text-ink-muted">Loading runs…</p>;
   if (inventory.unavailable) return <p role="alert" className="notice notice-error">Run inventory unavailable.</p>;
+  if (!runs.length && !hasMore && !retry) return <FirstRun {...inventory} />;
+
+  const names = new Map(workflows.map(pack => [pack.workflow_id, pack.name]));
+  const term = search.trim().toLowerCase();
+  const filtered = workflow ? runs.filter(run => run.workflow_id === workflow) : runs;
+  const matches = term ? filtered.filter(run =>
+    [run.workflow_id, run.run_id, names.get(run.workflow_id), runStatus(run).label]
+      .some(value => value?.toLowerCase().includes(term))) : filtered;
   return (
-    <section className="space-y-6">
-      <header className="sticky top-[var(--bar-height)] z-10 flex flex-wrap items-center justify-between gap-2 bg-surface py-2">
-        <h1>Runs</h1>
-        <div className="flex flex-wrap items-center gap-3">
-          <span role="status" className="text-xs text-ink-muted">
-            {runs.length} {runs.length === 1 ? 'run' : 'runs'}{hasMore && ' loaded'}
-          </span>
-          {retry && (
-            <span role="alert" className="text-sm text-status-failed">
-              {failedRefresh ? 'Could not refresh runs. Showing previously loaded runs.' : 'Could not load more runs.'}
-            </span>
-          )}
-          {(hasMore || failedRefresh) && (
-            <Button type="button" size="sm" disabled={inventory.fetching} onClick={failedRefresh ? inventory.retryRefresh : () => {
-              nextRow.current = runs.length;
-              void inventory.loadMore();
-            }}>
-              {loadingMore ? 'Loading…' : retry ? 'Retry' : 'Load more runs'}
-            </Button>
-          )}
-        </div>
+    <section className="space-y-5">
+      <header className="flex flex-wrap items-center gap-3">
+        <h1 className="mr-auto">Runs</h1>
+        <label className="relative max-sm:order-last max-sm:w-full">
+          <Search className="pointer-events-none absolute top-2.5 left-3 text-ink-muted" size={15} aria-hidden />
+          <input type="search" className="input pl-9" aria-label="Find a run" placeholder={hasMore ? 'Find a loaded run' : 'Find a run'}
+            value={search} onChange={event => setSearch(event.target.value)} />
+        </label>
+        <Button asChild variant="primary"><Link to="/workflows"><Plus size={16} aria-hidden />New run</Link></Button>
       </header>
-      <ul ref={list} className="divide-y divide-border-hairline border-y border-border-hairline">
-        {runs.map((run: ExtendedRun) => {
-          const path = `/runs/${encodeURIComponent(run.run_id)}`;
-          const attempt = run.active_attempt_id ?? run.last_attempt_id;
-          return (
-            <li key={run.run_id} tabIndex={-1} className="flex flex-wrap items-center gap-4 py-5 text-sm">
-              <div className="min-w-0 flex-[1_1_18rem] space-y-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="font-semibold">{run.workflow_id}</h2>
-                  <RunStatusPill run={run} />
-                </div>
-                <p className="text-xs text-ink-muted">Run <code>{run.run_id}</code> · Rev {run.revision}</p>
-              </div>
-              <div className="min-w-0 flex-[1_1_16rem] space-y-1 text-xs text-ink-muted">
-                <p>Updated <time dateTime={run.updated_at}>{run.updated_at}</time></p>
-                {attempt && <p>{run.active_attempt_id ? 'Active' : 'Last'} attempt <code>{attempt}</code></p>}
-              </div>
-              <div className="flex items-center gap-4">
-                <Link className="font-medium hover:underline" to={path + '?view=evidence'}>Run details</Link>
-                <Link className="rounded-lg bg-surface-inset px-3 py-2 font-medium hover:bg-surface-hover" to={path + '?view=handoff'}>Results</Link>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {runs.length === 0 && !hasMore && (
-        <div className="empty-state m-4">
-          <p className="m-0 font-medium text-ink">No runs yet.</p>
-          <p className="m-0 text-xs">Launch a validated snapshot from a ready Pack in <Link className="text-accent underline" to="/workflows">Packs</Link>.</p>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+        {workflow && <Link to="/runs" className="text-focus-ring hover:underline">{workflow} · Clear filter</Link>}
+        <span role="status">{(term || workflow) && matches.length + ' of '}{runs.length} {runs.length === 1 ? 'run' : 'runs'}{hasMore && ' loaded'}</span>
+        {retry && <span role="alert" className="text-status-failed">
+          {failedRefresh ? 'Could not refresh runs. Showing previously loaded runs.' : 'Could not load more runs.'}
+        </span>}
+        {(hasMore || failedRefresh) && (
+          <Button type="button" size="sm" disabled={inventory.fetching} onClick={failedRefresh ? inventory.retryRefresh : () => {
+            nextRow.current = matches.length;
+            void inventory.loadMore();
+          }}>
+            {loadingMore ? 'Loading…' : retry ? 'Retry' : 'Load more runs'}
+          </Button>
+        )}
+      </div>
+      <div>
+        <div className="run-row hidden pb-3 text-[13px] text-ink-muted @2xl:grid" aria-hidden>
+          <span>Workflow</span><span>Updated</span><span>Status</span>
         </div>
-      )}
+        <ul ref={list} className="divide-y divide-border-hairline border-y border-border-hairline">
+          {matches.map(run => {
+            const updated = Date.parse(run.updated_at);
+            const published = run.state === 'succeeded';
+            return (
+              <li key={run.run_id} tabIndex={-1}>
+                <Link className="run-row grid py-4 hover:bg-surface-inset"
+                  to={`/runs/${encodeURIComponent(run.run_id)}?view=${published ? 'handoff' : 'evidence'}`}>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Activity size={21} aria-hidden strokeWidth={1.6} className="shrink-0 text-status-running" />
+                    <div className="min-w-0">
+                      <h2 className="text-[15px] font-semibold">{names.get(run.workflow_id) || run.workflow_id}</h2>
+                      <span className="block truncate text-left text-xs text-ink-muted" dir="rtl" title={run.run_id}><bdi>{run.run_id}</bdi></span>
+                    </div>
+                  </div>
+                  <time dateTime={run.updated_at} title={run.updated_at} className="text-[13px] text-ink-muted @max-2xl:pl-[33px]">
+                    {Number.isFinite(updated) ? date.format(updated) : run.updated_at}
+                  </time>
+                  <span className="flex flex-col items-start gap-1 @max-2xl:pl-[33px]"><RunStatusPill run={run} /></span>
+                  <ChevronRight aria-hidden size={16} className="text-ink-muted @max-2xl:col-start-2 @max-2xl:row-span-3 @max-2xl:row-start-1" />
+                  <span className="sr-only">{published ? 'Results' : 'Run details'}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+        {!matches.length && <p className="empty-state">No matching {hasMore && 'loaded '}runs.</p>}
+      </div>
     </section>
   );
 }

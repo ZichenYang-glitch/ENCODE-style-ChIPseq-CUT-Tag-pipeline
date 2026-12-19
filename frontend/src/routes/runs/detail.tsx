@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight } from 'lucide-react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import type { WorkspaceInventory } from './index';
+import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api/fetcher';
 import { getRun } from '../../api/generated/runs/runs';
 import { EvidenceWorkbench } from '../../features/evidence/EvidenceWorkbench';
 import { HandoffWorkbench } from '../../features/handoff/HandoffWorkbench';
 
 export function RunDetailPage() {
+  const inventory = useOutletContext<WorkspaceInventory>();
   const { runId = '' } = useParams();
   const [search] = useSearchParams();
   const view = search.get('view') === 'handoff' ? 'handoff' : 'evidence';
@@ -36,20 +37,20 @@ export function RunDetailPage() {
   return (
     <div className="min-w-0 space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 [overflow-wrap:anywhere]">
-          <h1>{run.workflow_id}</h1>
-          <p className="mt-1 text-xs text-ink-muted">Run <code className="metric">{runId}</code></p>
+        <div>
+          <h1>{inventory.workflows.find(item => item.workflow_id === run.workflow_id)?.name || run.workflow_id}</h1>
+          <details className="mt-1 text-xs text-ink-muted">
+            <summary className="w-fit">Run information</summary>
+            <p className="mt-2">Run <code>{runId}</code> · Revision {run.revision}</p>
+            <p>Workflow <code>{run.workflow_id}</code></p>
+            <p>Updated <time dateTime={run.updated_at}>{run.updated_at}</time></p>
+          </details>
         </div>
-        {view === 'evidence' && run.state === 'succeeded' && (
-          <Link className="button-primary" to={`${base}?view=handoff`}>
-            View result files <ArrowRight aria-hidden="true" size={16} />
-          </Link>
-        )}
+        <nav className="step-tabs" aria-label="Run views">
+          <Link aria-current={view === 'evidence' ? 'page' : undefined} to={`${base}?view=evidence`}>Run details</Link>
+          <Link aria-current={view === 'handoff' ? 'page' : undefined} to={`${base}?view=handoff`}>Results</Link>
+        </nav>
       </header>
-      <nav className="step-tabs" aria-label="Run views">
-        <Link aria-current={view === 'evidence' ? 'page' : undefined} to={`${base}?view=evidence`}>Run details</Link>
-        <Link aria-current={view === 'handoff' ? 'page' : undefined} to={`${base}?view=handoff`}>Results</Link>
-      </nav>
       {view === 'evidence'
         ? <EvidenceWorkbench key={runId} initialRun={run} />
         : <HandoffWorkbench key={runId} run={run} />}

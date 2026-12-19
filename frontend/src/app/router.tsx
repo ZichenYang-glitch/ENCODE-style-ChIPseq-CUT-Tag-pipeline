@@ -16,7 +16,7 @@ function RequireAuth() {
   const { loading, principal } = useAuth();
   const location = useLocation();
   if (loading) return <div role="status" className="grid min-h-screen place-items-center bg-canvas text-ink-muted">Checking session…</div>;
-  if (!principal) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!principal) return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   return <Outlet />;
 }
 
@@ -26,7 +26,7 @@ export const appRoutes: RouteObject[] = [
     element: <RequireAuth />,
     children: [{
       path: '/', element: <AppShell />, children: [
-        { index: true, element: <Navigate to="/workflows" replace /> },
+        { index: true, element: <Navigate to="/runs" replace /> },
         { path: 'workflows', element: <PacksPage /> },
         { path: 'workflows/:workflowId', element: <PackDetailPage /> },
         { path: 'workflows/:workflowId/new-run', element: <Suspense fallback={<p role="status" className="panel p-4">Opening inputs…</p>}><NewRunPage /></Suspense> },

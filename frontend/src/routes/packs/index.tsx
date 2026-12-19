@@ -12,10 +12,16 @@ export function PacksPage() {
           <div className="panel space-y-3 p-4"><div className="skeleton-bar w-48" /><div className="skeleton-bar h-16 w-full" /></div>
           <div className="panel space-y-3 p-4"><div className="skeleton-bar w-48" /><div className="skeleton-bar h-16 w-full" /></div>
         </div>
-        <p className="m-0 text-xs text-ink-muted">Loading Pack inventory and readiness…</p>
+        <p className="m-0 text-xs text-ink-muted">Loading workflows…</p>
       </div>
     );
   }
-  if (query.isError) return <p role="alert" className="notice notice-error">Pack inventory unavailable. No launch action was attempted.</p>;
+  if (query.isError) return <p role="alert" className="notice notice-error">Workflows unavailable.</p>;
+  if (!query.data.workflows.length) return (
+    <section className="space-y-5">
+      <h1>Workflows</h1>
+      <p className="notice">No workflows are listed. Ask your site administrator to register a workflow.</p>
+    </section>
+  );
   return <PackCatalog data={query.data} />;
 }
