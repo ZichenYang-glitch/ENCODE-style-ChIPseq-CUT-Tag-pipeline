@@ -74,11 +74,11 @@ for (const mode of ['native', 'reverse'] as const) {
         if (mode === 'native' && execution_token === 's000001') {
           const identity = table.locator('tr[id] p');
           await expect(identity).toBeHidden();
-          await report.evaluate(el => el.closest('details')!.scrollIntoView({ block: 'start' }));
+          await report.evaluate(el => el.scrollIntoView({ block: 'start' }));
           await capture('expanded');
           await page.getByRole('button', { name: 'Switch to Dark Room' }).click();
           await page.setViewportSize({ width: 390, height: 844 });
-          await report.evaluate(el => el.closest('details')!.scrollIntoView({ block: 'start' }));
+          await report.evaluate(el => el.scrollIntoView({ block: 'start' }));
           await capture('narrow-dark');
           await button.press('PageDown');
           await expect(report.locator('dd').last()).toBeInViewport({ ratio: 1 });
@@ -146,7 +146,7 @@ async function switchGeneration(page: Page, api: string, run_id: string, current
     await page.route(base + url, route => route.fulfill({ json: { ...previous, ...payload } }));
   }
   await page.reload();
-  const picker = page.getByLabel('Generation pin · never auto-fallback');
+  const picker = page.getByLabel('Result version');
   const report = page.getByRole('region', { name: 'Workflow report' });
   const toggle = report.locator('tbody button').first();
   await toggle.click();
