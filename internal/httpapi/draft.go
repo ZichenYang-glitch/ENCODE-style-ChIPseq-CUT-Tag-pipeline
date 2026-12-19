@@ -127,31 +127,39 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 		}
 	} else {
 		// Stage 3 stored normalized inputs with no editing row IDs.
-		samples, ok := m["samples"].([]any)
-		if !ok {
-			return d, invalid
-		}
-		for i, v := range samples {
-			cells := map[string]string{}
-			fields, ok := v.(object)
-			if !ok {
-				return d, invalid
-			}
-			for k, cell := range fields {
-				switch c := cell.(type) {
-				case string:
-					cells[k] = c
-				case json.Number:
-					cells[k] = c.String()
-				default:
-					return d, invalid
-				}
-			}
-			d.Rows = append(d.Rows, row{ID: "row-" + strconv.Itoa(i+1), Cells: cells})
+		d.Rows, e = normalizedRows(m)
+		if e != nil {
+			return d, e
 		}
 	}
 	d.ID, d.Revision, d.Contract = v.SnapshotID, v.Revision, v.Contract
 	return d, nil
+}
+func normalizedRows(m object) ([]row, error) {
+	rows := []row{}
+	samples, ok := m["samples"].([]any)
+	if !ok {
+		return nil, invalid
+	}
+	for i, v := range samples {
+		cells := map[string]string{}
+		fields, ok := v.(object)
+		if !ok {
+			return nil, invalid
+		}
+		for k, cell := range fields {
+			switch c := cell.(type) {
+			case string:
+				cells[k] = c
+			case json.Number:
+				cells[k] = c.String()
+			default:
+				return nil, invalid
+			}
+		}
+		rows = append(rows, row{ID: "row-" + strconv.Itoa(i+1), Cells: cells})
+	}
+	return rows, nil
 }
 func child(m object, k string) object { next, _ := m[k].(object); return next }
 func (s *server) inputs(d draft) (object, error) {

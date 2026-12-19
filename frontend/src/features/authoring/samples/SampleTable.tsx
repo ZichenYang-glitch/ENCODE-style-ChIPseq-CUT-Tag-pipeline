@@ -177,6 +177,7 @@ export function SampleTable({
   description,
   summary,
   maxRows,
+  onReuse,
   onImport,
   onEdit,
   onAdd,
@@ -193,6 +194,7 @@ export function SampleTable({
   description?: string;
   summary?: string;
   maxRows?: number;
+  onReuse?: () => void;
   onImport?: () => void;
   onEdit: (edit: SampleCellEdit) => void;
   onAdd: () => void;
@@ -421,6 +423,7 @@ export function SampleTable({
           {issueCount > 0 && <p className="mb-0 mt-1 text-xs text-status-failed">{issueCount} flagged {issueCount === 1 ? 'cell' : 'cells'}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {onReuse && <Button size="sm" onClick={onReuse}><Search aria-hidden="true" size={14} /> Reuse samples</Button>}
           {onImport && <Button size="sm" onClick={onImport}><Upload aria-hidden="true" size={14} /> Import TSV</Button>}
           <Button size="sm" variant="primary" disabled={maxRows !== undefined && rows.length >= maxRows} onClick={onAdd}>
             <Plus aria-hidden="true" size={14} /> Add row

@@ -34,7 +34,13 @@ type RunReceipt struct {
 	RunID, State string
 	Revision     int64
 }
+type SampleRun struct {
+	ID, Created, Contract string
+	Payload               []byte
+}
+
 type DraftStore interface {
+	VisitSampleRuns(context.Context, Principal, string, string, func(SampleRun) bool) error
 	GetDraft(context.Context, Principal, string, uint8) (Snapshot, error)
 	SaveDraft(context.Context, Principal, DraftInput) (Snapshot, error)
 	IssueSnapshot(context.Context, Principal, SnapshotRequest, json.RawMessage, time.Time) (Snapshot, error)

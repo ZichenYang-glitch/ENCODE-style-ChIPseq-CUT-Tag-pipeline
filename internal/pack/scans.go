@@ -99,14 +99,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	if s.scans == nil {
-		s.scans = map[string]*scanRecord{}
-	}
-	for k, v := range s.scans {
-		if !now.Before(v.expires) {
-			delete(s.scans, k)
-		}
-	}
+	s.expire(now)
 	var v *scanRecord
 	var proposalID string
 	offset := 0
@@ -220,17 +213,38 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		if len(entries) == 0 && len(issues) == 0 {
 			addIssue("NO_COMPATIBLE_READS", "samples")
 		}
-		raw, e := json.Marshal(object{"schema_version": "pairing-proposal-v1", "proposal_id": proposalID, "scan_id": rand.Text(), "draft_id": draft, "base_revision": revision, "contract_sha256": contract, "entries": entries, "issues": issues, "created_at": now.UTC(), "expires_at": v.expires.UTC()})
-		if e != nil {
-			return nil, e
-		}
-		v.proposal, e = jcs.Transform(raw)
-		if e != nil {
-			return nil, e
-		}
-		v.digest = Digest(v.proposal)
-		s.scans[proposalID] = v
+		return s.seal(v, proposalID, entries, issues, now)
 	}
+	return v.page(offset, proposalID)
+}
+
+func (s *Scanner) expire(now time.Time) {
+	if s.scans == nil {
+		s.scans = map[string]*scanRecord{}
+	}
+	for k, v := range s.scans {
+		if !now.Before(v.expires) {
+			delete(s.scans, k)
+		}
+	}
+}
+
+func (s *Scanner) seal(v *scanRecord, proposalID string, entries, issues []object, now time.Time) (object, error) {
+	raw, e := json.Marshal(object{"schema_version": "pairing-proposal-v1", "proposal_id": proposalID, "scan_id": rand.Text(), "draft_id": v.draft, "base_revision": v.revision, "contract_sha256": v.contract, "entries": entries, "issues": issues, "created_at": now.UTC(), "expires_at": v.expires.UTC()})
+	if e != nil {
+		return nil, e
+	}
+	v.proposal, e = jcs.Transform(raw)
+	if e != nil {
+		return nil, e
+	}
+	v.digest = Digest(v.proposal)
+	s.scans[proposalID] = v
+
+	return v.page(0, proposalID)
+}
+
+func (v *scanRecord) page(offset int, proposalID string) (object, error) {
 	end := min(offset+100, len(v.files))
 	var proposal object
 	if e := json.Unmarshal(v.proposal, &proposal); e != nil {
@@ -274,9 +288,10 @@ func (s *Scanner) Confirm(ctx context.Context, user, draft, contract, id, digest
 				if e := ctx.Err(); e != nil {
 					return out, nil, e
 				}
+				expected := b.SHA
 				b, e := s.pin(b)
-				if e != nil {
-					return out, nil, e
+				if e != nil || expected != "" && expected != b.SHA {
+					return out, nil, fs.ErrInvalid
 				}
 				bindings[ref] = b
 			}
