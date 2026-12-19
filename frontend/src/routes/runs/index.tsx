@@ -25,7 +25,7 @@ function FirstRun({ workflows, catalogPending, catalogError }: WorkspaceInventor
       {catalogPending ? <p role="status">Loading workflows…</p>
         : catalogError ? <p role="alert" className="notice notice-error">Workflows unavailable.</p>
         : ready.length ? (
-          <div className="divide-y divide-border-hairline border-y border-border-hairline">
+          <div className="divide-y divide-border-hairline border-y border-border-hairline [&>a]:rounded-none">
             {ready.slice(0, 4).map(pack => <WorkflowLink key={pack.workflow_id} workflow={pack} />)}
           </div>
         ) : <p className="notice">No workflows are ready. Check availability in Workflows or contact your site administrator.</p>}
@@ -62,6 +62,12 @@ export function RunsPage() {
   if (!runs.length && !hasMore && !retry) return <FirstRun {...inventory} />;
 
   const names = new Map(workflows.map(pack => [pack.workflow_id, pack.name]));
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const name of names.values()) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
   const term = search.trim().toLowerCase();
   const filtered = workflow ? runs.filter(run => run.workflow_id === workflow) : runs;
   const matches = term ? filtered.filter(run =>
@@ -99,6 +105,7 @@ export function RunsPage() {
         </div>
         <ul ref={list} className="divide-y divide-border-hairline border-y border-border-hairline">
           {matches.map(run => {
+            const name = names.get(run.workflow_id) || run.workflow_id;
             const updated = Date.parse(run.updated_at);
             const published = run.state === 'succeeded';
             return (
@@ -108,7 +115,8 @@ export function RunsPage() {
                   <div className="flex min-w-0 items-center gap-3">
                     <Activity size={21} aria-hidden strokeWidth={1.6} className="shrink-0 text-status-running" />
                     <div className="min-w-0">
-                      <h2 className="text-[15px] font-semibold">{names.get(run.workflow_id) || run.workflow_id}</h2>
+                      <h2 className="text-[15px] font-semibold">{name}</h2>
+                      {repeated.has(name) && <p className="text-xs text-ink-muted">{run.workflow_id}</p>}
                       <span className="block truncate text-left text-xs text-ink-muted" dir="rtl" title={run.run_id}><bdi>{run.run_id}</bdi></span>
                     </div>
                   </div>

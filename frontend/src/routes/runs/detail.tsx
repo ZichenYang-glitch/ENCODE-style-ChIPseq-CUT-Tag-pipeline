@@ -7,7 +7,7 @@ import { EvidenceWorkbench } from '../../features/evidence/EvidenceWorkbench';
 import { HandoffWorkbench } from '../../features/handoff/HandoffWorkbench';
 
 export function RunDetailPage() {
-  const inventory = useOutletContext<WorkspaceInventory>();
+  const inventory = useOutletContext<WorkspaceInventory | null>();
   const { runId = '' } = useParams();
   const [search] = useSearchParams();
   const view = search.get('view') === 'handoff' ? 'handoff' : 'evidence';
@@ -38,7 +38,7 @@ export function RunDetailPage() {
     <div className="min-w-0 space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1>{inventory.workflows.find(item => item.workflow_id === run.workflow_id)?.name || run.workflow_id}</h1>
+          <h1>{inventory?.workflows.find(item => item.workflow_id === run.workflow_id)?.name || run.workflow_id}</h1>
           <details className="mt-1 text-xs text-ink-muted">
             <summary className="w-fit">Run information</summary>
             <p className="mt-2">Run <code>{runId}</code> · Revision {run.revision}</p>

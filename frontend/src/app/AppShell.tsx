@@ -57,7 +57,7 @@ function Workspace() {
           <Sparkles aria-hidden size={16} /><span className="max-[450px]:sr-only">Agent</span>
         </Button>}
         <NavLink to="/system" title="Site settings and resources" aria-label="Site settings and resources"
-          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-muted hover:bg-surface-inset aria-current:bg-surface-selected aria-current:text-ink">
+          className="grid size-8 shrink-0 place-items-center rounded-lg text-ink-muted hover:bg-surface-inset aria-[current=page]:bg-surface-selected aria-[current=page]:text-ink">
           <Settings aria-hidden size={18} />
         </NavLink>
       </header>

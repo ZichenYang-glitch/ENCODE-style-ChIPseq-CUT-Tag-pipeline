@@ -15,8 +15,7 @@ export function packEntry(pack: WorkflowListItem) {
   const status = readOnly ? 'Read only' : canRun ? 'Ready' : pendingReference ? 'Needs reference' : 'Needs setup';
   const draftAction = pack.draft && !pendingReference ? 'Resume Draft' : 'New Run';
   const action = canRun ? draftAction : readOnly ? 'Inspect Pack' : 'Inspect Readiness';
-  // Search and the sidebar can still have the pre-save catalog summary.
-  const navigationHint = `${status} · v${pack.version} · ${canRun ? 'Open draft' : action}`;
+  const navigationHint = `${status} · v${pack.version}`;
   const setup = canRun || readOnly ? null : setupMessage(pack);
   const draftLink = pendingReference ? (pack.draft ? 'Resume draft' : 'Start a draft') : null;
   return { details, draftLink, href: canRun ? details + '/new-run' : details, readOnly, reviewOnly, installable, canRun, status, action, draftAction, navigationHint, setup };

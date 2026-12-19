@@ -55,7 +55,7 @@ export function CommandPalette({
     ...destinations,
     ...workflows.map(pack => {
       const entry = packEntry(pack);
-      return { label: pack.name, hint: `${pack.workflow_id} · v${pack.version} · ${entry.status}`, path: entry.details };
+      return { label: pack.name, hint: `${pack.workflow_id} · ${entry.navigationHint}`, path: entry.details };
     }),
     ...(open && query ? runs : recent).map(run => ({
       label: `${run.workflow_id} · ${runStatus(run).label}`, hint: run.run_id,
