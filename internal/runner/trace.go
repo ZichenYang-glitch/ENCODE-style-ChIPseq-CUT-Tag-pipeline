@@ -73,6 +73,7 @@ type Member struct {
 type TaskEvidence struct {
 	workdir, imageRef                                     string // private observations rebuilt from the drained trace
 	internal                                              bool   // derived only from the frozen plan
+	exitFromContainer                                     bool   // ABORTED with no exit in the raw trace
 	ID, Hash, Process, Status, Tag, Image, Origin, Sample string
 	Attempt, Exit                                         int
 	Files                                                 map[string]Member
@@ -155,6 +156,9 @@ func (d *Local) taskRows(i LaunchIntent, r Reconciliation, plan TracePlan) ([]Ta
 	}
 	for _, t := range tasks {
 		exit, e := pack.Read(d.Work, t.dir(i.Run)+"/.exitcode", 32)
+		if t.exitFromContainer && errors.Is(e, fs.ErrNotExist) {
+			continue
+		}
 		if e != nil || strings.TrimSpace(string(exit)) != strconv.Itoa(t.Exit) {
 			return nil, fs.ErrInvalid
 		}
@@ -185,7 +189,16 @@ func (d *Local) parseRows(i LaunchIntent, trace []byte, r Reconciliation, plan T
 		}
 		actual[f.Workdir] = f
 	}
-	for _, t := range tasks {
+	for n := range tasks {
+		t := &tasks[n]
+		// Nextflow can be interrupted before its wrapper writes .exitcode.
+		// Only the drained Docker inventory can supply that nonzero exit.
+		if t.exitFromContainer {
+			if d.Site.Runtime != "docker" || actual[t.workdir].Exit <= 0 {
+				return nil, fs.ErrInvalid
+			}
+			t.Exit = actual[t.workdir].Exit
+		}
 		if t.Status != "CACHED" && d.Site.Runtime == "docker" {
 			f, ok := actual[t.workdir]
 			if !ok || f.Image != t.imageRef || f.Exit != t.Exit || f.ImageID != f.ExpectedID || !SHA.MatchString(strings.TrimPrefix(f.ImageID, "sha256:")) {
@@ -239,12 +252,17 @@ func parseTrace(work string, images map[string]TaskImage, trace []byte, digest s
 		}
 		t.Image, t.imageRef, ids[t.ID] = ref.SHA256, ref.Image, true
 		t.Attempt, _ = strconv.Atoi(fields[21])
-		var e error
-		t.Exit, e = strconv.Atoi(fields[7])
+		t.exitFromContainer = t.Status == "ABORTED" && fields[7] == "-"
 		cached := t.Status == "CACHED"
 		failed := t.Status == "FAILED" || t.Status == "ABORTED"
-		if e != nil || t.Exit < 0 || failed != (t.Exit != 0) || !failed && !cached && t.Status != "COMPLETED" ||
-			failed && success || !validResources(fields[8:20], failed) {
+		if !t.exitFromContainer {
+			var e error
+			t.Exit, e = strconv.Atoi(fields[7])
+			if e != nil || t.Exit < 0 || failed != (t.Exit != 0) {
+				return nil, fs.ErrInvalid
+			}
+		}
+		if !failed && !cached && t.Status != "COMPLETED" || failed && success || !validResources(fields[8:20], failed) {
 			return nil, fs.ErrInvalid
 		}
 		rel, ok := strings.CutPrefix(fields[22], work+"/cache/work/")

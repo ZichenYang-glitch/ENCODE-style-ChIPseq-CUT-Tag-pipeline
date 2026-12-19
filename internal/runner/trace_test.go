@@ -440,6 +440,57 @@ func TestTraceDockerInventory(t *testing.T) {
 	}
 }
 
+func TestTraceDockerAbortWithoutExit(t *testing.T) {
+	d, i, root := traceSetup(t)
+	ref := TaskImage{SHA256: strings.Repeat("1", 64)}
+	ref.Image = "local/count@sha256:" + ref.SHA256
+	d.Site.Runtime, d.Site.TaskImages["COUNT"] = "docker", ref
+	dir := filepath.Join(root, "runs/run/cache/work/aa", strings.Repeat("3", 30))
+	config := "sha256:" + strings.Repeat("2", 64)
+	f := containerFact{Workdir: dir, Image: ref.Image, ID: strings.Repeat("3", 64), ImageID: config, ExpectedID: config, Exit: 143}
+	for _, tc := range []struct {
+		status, exit string
+		want         bool
+	}{
+		{"ABORTED", "-", true}, {"ABORTED", "143", false}, {"ABORTED", "", false},
+		{"FAILED", "-", false}, {"COMPLETED", "-", false}, {"CACHED", "-", false},
+	} {
+		r := traceFixture(t, d, i, root, 143, tc.status, func(row []string) {
+			row[7], row[10], row[11] = tc.exit, "-", "-"
+		})
+		r.Containers = []containerFact{f}
+		traceOK(t, os.Remove(filepath.Join(dir, ".exitcode")))
+		rows, err := d.taskRows(i, r, TracePlan{})
+		if (err == nil) != tc.want {
+			t.Fatalf("%s exit %q: %v", tc.status, tc.exit, err)
+		}
+		if !tc.want {
+			continue
+		}
+		if rows[0].Exit != f.Exit || rows[0].Status != "ABORTED" {
+			t.Fatal("lost container exit or abort status")
+		}
+		reject := func(reason string) {
+			t.Helper()
+			if _, e := d.taskRows(i, r, TracePlan{}); e == nil {
+				t.Fatal(reason)
+			}
+		}
+		*r.Exit = 0
+		reject("successful engine")
+		*r.Exit = 143
+		r.Containers[0].Exit = 0
+		reject("successful container")
+		r.Containers = nil
+		reject("missing container")
+		d.Site.Runtime = "apptainer"
+		reject("no independent exit")
+		d.Site.Runtime, r.Containers = "docker", []containerFact{f}
+		traceOK(t, os.WriteFile(filepath.Join(dir, ".exitcode"), []byte("1"), 0600))
+		reject("conflicting task exit")
+	}
+}
+
 func TestTraceSiteClosure(t *testing.T) {
 	d, i, _ := traceSetup(t)
 	want := map[string]bool{"COUNT": true}
