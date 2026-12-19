@@ -4,6 +4,7 @@ import { deepEquals, getDefaultFormState, type RJSFSchema } from '@rjsf/utils';
 import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
 import { SampleTable, type SampleCellIssue, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
+import { ReuseSamples } from '../../features/authoring/samples/ReuseSamples';
 import { ImportRecords } from '../../features/authoring/samples/ImportRecords';
 import { describeRecord, displayColumns, recordSummary, sampleIdentity } from '../../features/authoring/samples/recordSummary';
 import { PairingReconciliation } from '../../features/authoring/pairing/PairingReconciliation';
@@ -156,6 +157,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const pairingPending = proposedRevision === draft?.revision;
   const pairingRef = useRef<HTMLDivElement>(null);
   const [proposalOpen, setProposalOpen] = useState(false);
+  const [reuseOpen, setReuseOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [exportWarningOpen, setExportWarningOpen] = useState(false);
   const invalidYaml = invalidInputs.has('yaml');
@@ -477,6 +479,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           onFocusHandled={() => setFocusTarget(null)}
           cellIssues={cellIssues}
           showGuidance={step === 'Inputs'}
+          onReuse={() => setReuseOpen(true)}
           onImport={() => setImportOpen(true)}
           onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })}
           onAdd={() => {
@@ -489,6 +492,15 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
             workbench.updateMany(rowIds.map((row_id) => ({ type: 'set_cell' as const, row_id, column, value })))
           }
         />
+        {reuseOpen && (
+          <ReuseSamples key={draft.revision} draft={draft} schema={schema} state={state} maxRows={maxRows}
+            paused={pendingChanges || pairingPending} onClose={() => setReuseOpen(false)} onPair={workbench.applyPairing}
+            onAppend={rows => {
+              workbench.update({ type: 'add_rows', rows });
+              setReuseOpen(false);
+              focusCell(rows[0].row_id, columns[0].key);
+            }} />
+        )}
         {importOpen && (
           <ImportRecords key={draft.contract_sha256} schema={schema} state={state} samples={samples} bindings={draft.intake.bindings} maxRows={maxRows}
             appendIssue={saveState === 'error' && review && !review.ok ? review.message : undefined}

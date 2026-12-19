@@ -6,8 +6,12 @@
  */
 import type { IntakeScanResponseFilesItem } from './intakeScanResponseFilesItem.ts';
 import type { PairingProposal } from './pairingProposal.ts';
+import type { SavedSample } from './savedSample.ts';
 
 export interface IntakeScanResponse {
+  saved_samples?: SavedSample[];
+  has_runs?: boolean;
+  incompatible_runs?: boolean;
   scan_id: string;
   files: IntakeScanResponseFilesItem[];
   /** @nullable */

@@ -275,6 +275,12 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 			delete(m, "contract_sha256")
 			delete(m, "base_revision")
 		}
+		if _, query := m["sample_query"]; query || m["sample_run_id"] != nil {
+			if !idGiven {
+				return nil, invalid
+			}
+			return target.savedSamples(ctx, p, d, m)
+		}
 		if str(m["root_id"]) == "" {
 			return nil, invalid
 		}
