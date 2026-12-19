@@ -234,9 +234,14 @@ export function reviewAgentPatch(
   if (copied) return { ok: false, code: 'AGENT_COMMAND_FORBIDDEN', message: copied };
   const review = buildDraftReview(next.config, next.rows, next.options, schema.sampleColumns, max_request_bytes, max_sample_cell_length);
   if (!review.ok) return review;
+  // Only the server can expand a scan. After removing the old batch the
+  // local row count is provisional until the final pairing is confirmed.
+  const pendingPairs = next.rows.length === 0 && checked.value.commands.at(-1)?.type === 'apply_pairing' &&
+    schema.sampleColumns.some(column => column.key === 'fastq_1');
   const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
     schemaIssues('options', schema.optionSchema, next.options)[0] ??
-    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft), schema.sampleColumns)[0];
+    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft), schema.sampleColumns)
+      .find(error => !(pendingPairs && error.path === 'samples' && error.code === 'minItems'));
   if (issue) return { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message };
   if (!preview) return checked;
   const { next: _, ...diff } = preview;

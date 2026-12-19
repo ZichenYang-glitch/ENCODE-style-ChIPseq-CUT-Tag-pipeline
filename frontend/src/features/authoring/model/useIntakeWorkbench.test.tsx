@@ -772,6 +772,38 @@ describe('useIntakeWorkbench contract alignment and conflict freeze', () => {
     expect(api.putIntakeDraft).toHaveBeenCalledWith('pack-1', fixed);
   });
 
+  it('lets the server expand replacement pairs without approving an empty table or invalid settings', async () => {
+    const { sample_schema } = schemaResponse;
+    api.getWorkflowSchema.mockResolvedValue({ ...schemaResponse, sample_schema: {
+      ...sample_schema, minItems: 1, items: { ...sample_schema.items, required: ['sample', 'fastq_1'],
+        properties: { ...sample_schema.items.properties, fastq_1: { type: 'string' } } },
+    } });
+    api.getIntakeDraft.mockResolvedValue({ ...baseDraft, intake: { bindings: [{ id: 'file-old' }] },
+      sample_rows: [{ row_id: 'row-1', cells: { sample: 'S1', fastq_1: 'file-old' } }] });
+    const { result } = renderHook(() => useIntakeWorkbench('pack-1'), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    const remove = { type: 'remove_rows' as const, row_ids: ['row-1'] };
+    const pair = { type: 'apply_pairing' as const, pairing_proposal_id: 'fresh', proposal_digest: 'd'.repeat(64) };
+    const patch = {
+      schema_version: 'intake-patch-v1' as const, proposal_id: 'replace', agent_id: 'local',
+      draft_id: baseDraft.draft_id, contract_sha256: baseDraft.contract_sha256, base_revision: baseDraft.revision,
+      commands: [remove, pair],
+    };
+    const { current } = result;
+    const preview = (commands: unknown[]) => reviewAgentPatch({ ...patch, commands }, current.draft!, current.state, current.schema!);
+    expect(preview([remove])).toMatchObject({ ok: false, code: 'PATCH_SCHEMA_INVALID' });
+    expect(preview([{ type: 'set_config', path: ['threads'], value: 0 }, remove, pair]))
+      .toMatchObject({ ok: false, code: 'PATCH_SCHEMA_INVALID' });
+    expect(preview(patch.commands)).toMatchObject({ ok: true, diff: { removed: 1, total: null } });
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    const rows = [{ row_id: 'scan-fresh-0', cells: { sample: 'S2', fastq_1: 'file-new' } }];
+    api.putIntakeDraft.mockResolvedValueOnce({ ...baseDraft, revision: 3, sample_rows: rows, intake: { bindings: [{ id: 'file-new' }] } });
+    await act(async () => { await current.applyAgentPatch(patch); });
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+    expect(api.putIntakeDraft).toHaveBeenCalledWith('pack-1', patch);
+    expect(result.current.state.rows).toEqual(rows);
+  });
+
   it('rejects an old file copied to a replacement row but allows the original binding to stay in place', async () => {
     const { sample_schema } = schemaResponse;
     api.getWorkflowSchema.mockResolvedValue({ ...schemaResponse, sample_schema: {
