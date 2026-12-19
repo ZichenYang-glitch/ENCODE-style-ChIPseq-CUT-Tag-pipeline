@@ -551,6 +551,16 @@ def prepare(args):
     else:
         reference = args.reference
 
+    tool_dirs = []
+    for path in args.tool_dir:
+        if not path.is_absolute() or not path.is_dir():
+            raise ValueError("--tool-dir must be an absolute existing directory")
+        path = path.resolve(strict=True)
+        if has_forbidden_chars(str(path), (os.pathsep, "\r", "\n")):
+            raise ValueError("invalid --tool-dir")
+        check_not_inside(path, protected_roots, "--tool-dir")
+        tool_dirs.append(str(path))
+    protected_roots.extend(map(Path, tool_dirs))
     dest = resolve_new_destination(args.destination, protected_roots)
     profile_out = None
     entry_out = None
@@ -589,6 +599,8 @@ def prepare(args):
         "genome_resources": {reference: resource},
         "delivery": delivery_digest,
     }
+    if tool_dirs:
+        binding["tool_dirs"] = tool_dirs
     created_dest = False
     created_files = []
     try:
@@ -661,6 +673,8 @@ if __name__ == "__main__":
     parser.add_argument("--helixweave", required=True, type=Path)
     parser.add_argument("--native", required=True, type=Path, help="approved 0.4.1 checkout")
     parser.add_argument("--config", required=True, type=Path, help="site genome_resources YAML")
+    parser.add_argument("--tool-dir", type=Path, action="append", default=[],
+                        help="approved native tool directory to prepend to PATH (repeat in order)")
     parser.add_argument(
         "--reference",
         help="approved reference version and genome key (optional if --site uniquely selects one)",

@@ -1,8 +1,8 @@
-# ENCODE-style ChIP-seq / CUT&Tag 配置预览
+# ENCODE-style ChIP-seq / CUT&Tag 配置预览与单项交付
 
-`encode-chipseq` 在演示站点仍为只读，**不能发起运行或下载真实结果**。下方的单项下载检查只在隔离测试站点使用合成数据。在新集成预览的工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
+`encode-chipseq` 在演示站点仍为只读，**不能发起运行或下载真实结果**。在工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
 
-管理员可按[站点接入说明](site/SITE.md)从已核准的原生检出准备独立的 `1.0.0-alpha.3`（或换版指定的合法 SemVer）副本，并在已有获准兼容 Snakemake 环境时复用本地配置生成与新副本绑定的 `SiteProfile` 及可供 `pack add-execution` / `pack switch-execution` 审核的片段。它直接复用本包的交付规则，无需修改 Snakefile 或加载测试代码。宿主已用合成标记核对 Snakemake 文件型任务的只读暂存。**保留演示只读，真实站点验收前仅制备和预览副本。**
+管理员可按[站点接入说明](site/SITE.md)核对六件索引、配置工具目录，从已核准的原生检出制备独立的 `1.0.0-alpha.3` 副本，换版时指定新的 SemVer。审核后可在授权的本机站点使用。隔离站点已用真实人源 ChIP-seq 小样核对原生 Snakemake、逐样本诊断表和计数下载。范围限下述单项交付，未验正式站点、完整分析等价或 CUT&Tag 真实运行。
 
 ## 先看两个合成例子
 
@@ -85,7 +85,25 @@ HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
 
 [站点测试](testdata/delivery_test.go)从扫描配对、草稿、确认快照和预检进入真实 Snakemake 驱动。只给临时副本追加[合成生产规则](testdata/native.smk)，重锁入口并核对公开结果契约摘要不变。夹具把原生输出根改为私有的 `native/`，用标记文件和合成参考补全配置，用预置计数替代 `idxstats`，调用仓库的 TSV 和清单写入函数。未做比对、峰调用、真实流程等价性验收或正式站点试跑。
 
-检查三个黑名单模式下结果列表、QC、下载原文与摘要及 `bundle verify`。错行、错清单、错分支、错阶段、夹带私有清单、只有旧文件和完成后原地覆盖均应零登记。宿主还核对本次尝试中每个具名文件的写入与完成记录。即便时间戳相同，完成后改写、替换或缺少证据也应整批拒收。独立复验只覆盖可信本机进程与 ext4 上的合成文件，共享卷和真实运行待验。
+检查三个黑名单模式下结果列表、QC、下载原文与摘要及 `bundle verify`。错行、错清单、错分支、错阶段、夹带私有清单、只有旧文件和完成后原地覆盖均应零登记。宿主还核对本次尝试中每个具名文件的写入与完成记录。即便时间戳相同，完成后改写、替换或缺少证据也应整批拒收。故障检查只覆盖可信本机进程与 ext4 上的合成文件，共享卷待验。
+
+### 用获准的小样复验站点
+
+[本机实跑测试](testdata/live_test.go)将启动独立回环服务，使用制备好的执行副本。只在获得执行授权后运行。源码、站点程序和原生检出须同版。准备私有目录 `case_dir`，与正式站点分开。使用本地受支持的文件系统，给临时目录预留输入和索引的副本空间。
+
+- `reference/` 放匹配的索引，`reference.json` 保存[站点指南](site/SITE.md)中只读工具输出并经核对的完整参考对象。
+- `entry.json` 使用同一修订的 `prepare.py --profile … --entry-out …` 输出，先复核锁和本地环境。工具目录由副本指定。复验终端也需要能运行同一环境中的 `samtools`。
+- `intake/reads/` 仅放本次已核准的小样副本。按 `样本名_R1.fastq.gz`、`样本名_R2.fastq.gz` 配对。`inputs.json` 是与[输入示例](fixtures/conformance.json)中单个 `inputs` 对象同形的 JSON。填入实际 `config`、`options` 和 `samples`，路径相对 `intake/`，例如 `reads/A_R1.fastq.gz`。样本名和参考修订必须与文件和登记一致。勿使用合成示例的读段、索引或预期计数。
+
+```sh
+HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_ENCODE_CASE="$case_dir" CGO_ENABLED=0 \
+  go test -count=1 -v -overlay="$p/testdata/live.json" \
+  -run '^TestEncodeSiteDelivery$' ./cmd/helixweave
+```
+
+两个环境变量都用绝对路径。此测试复用现有服务夹具的短超时，适用于单核可快速完成的小样。先在临时站点上通过 `pack add-execution` 增装副本，不向副本追加规则。用 ENCODE 草稿标识、修订和契约摘要发起扫描。确认快照、预检和启动后，检查退出、排空和每件完成回执。按确认顺序将授权下载与原生表逐字节比较，独立用 `samtools view -c -F 4` 从同一阶段 BAM 计数并核对 QC。用 `bundle verify` 核验结果完整性，服务重启后再读同一结果代。这不提供同一运行续跑能力，也不改变合成回放的 `publication=unverified`。
+
+### 只读导入
 
 管理员可用独立复核的锁摘要预览导入。下例不改现有配置。按[本地目录指南](../../docs/development/local-workflow-site.md)在获准的试用站点应用 `ReadOnlyPacks`，再用 `helixweave pack list --json` 和 `helixweave pack schema encode-chipseq --json` 查看。正式验收仍依次为 S2、S3、S4。
 

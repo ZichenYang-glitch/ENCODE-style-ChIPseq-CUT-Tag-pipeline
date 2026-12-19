@@ -2,7 +2,9 @@
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -87,6 +89,24 @@ def native_plan(job):
     (job / "config.json").write_text(json.dumps(params))
 
 
+def native_env():
+    # The runner supplies a system PATH, even for a Snakemake executable
+    # from a dedicated environment. Keep this change local to native jobs.
+    tools = binding.get("tool_dirs", [])
+    for directory in tools:
+        path = Path(directory)
+        if not path.is_dir() or path.resolve() != path:
+            raise ValueError("missing or redirected ENCODE tool directory")
+    path = os.pathsep.join([*tools, os.environ["PATH"]])
+    required = ["python3", "bowtie2", "samtools"]
+    if config["trim"]:
+        required.append("trim_galore")
+    for program in required:
+        if not shutil.which(program, path=path):
+            raise ValueError(f"missing ENCODE program: {program}")
+    return dict(os.environ, PATH=path, PYTHONDONTWRITEBYTECODE="1")
+
+
 rule native_organelle:
     input: "plan/params.json", "plan/samples.tsv"
     output: manifest, list(reports.values())
@@ -96,17 +116,18 @@ rule native_organelle:
         job = Path(".encode")
         job.mkdir()
         native_plan(job)
+        env = native_env()
         subprocess.run([
             sys.executable, "-m", "snakemake", "--snakefile", checkout / "workflow/Snakefile",
             "--workflow-profile", "none", "--configfile", "config.json",
             "--cores", "1", *reports.values(),
-        ], cwd=job, check=True)
+        ], cwd=job, env=env, check=True)
         # The upstream result_manifest DAG target pulls in all analysis
         # branches. Use its standalone writer on the requested subset.
         subprocess.run([
             sys.executable, checkout / "scripts/make_manifest.py",
             "--config", "config.json", "--output", manifest,
-        ], cwd=job, check=True)
+        ], cwd=job, env=env, check=True)
         for name in output:
             source = job / name
             if source.resolve() != source.absolute() or not source.is_file():
