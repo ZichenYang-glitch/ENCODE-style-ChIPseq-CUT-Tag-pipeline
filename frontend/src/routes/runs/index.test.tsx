@@ -32,3 +32,17 @@ it('routes published runs to results and preserves evidence and failure copy in 
   expect(screen.getByRole('listitem')).toHaveTextContent('Results from this run were not published.');
   expect(screen.getByRole('link', { name: /Verification failed/ })).toHaveAttribute('href', '/runs/B?view=evidence');
 });
+
+it('keeps IDs searchable and adds short hints only when the name and displayed time coincide', async () => {
+  open([
+    { ...published, run_id: 'test-run-123456' },
+    { ...published, run_id: 'test-run-654321' },
+    { ...published, run_id: 'test-run-distinct', updated_at: '2026-01-02' },
+  ]);
+  expect(screen.getByRole('list')).not.toHaveTextContent('test-run');
+  expect(screen.getByText('…123456')).toBeVisible();
+  expect(screen.getByText('…654321')).toBeVisible();
+  await userEvent.type(screen.getByRole('searchbox'), 'test-run-distinct');
+  expect(screen.getByRole('listitem')).toHaveTextContent('Atlas');
+  expect(screen.getByRole('link', { name: /Results published/ })).toHaveAttribute('href', '/runs/test-run-distinct?view=handoff');
+});

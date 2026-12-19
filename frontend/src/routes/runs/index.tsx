@@ -5,7 +5,8 @@ import type { WorkflowListItem } from '../../api/generated/models';
 import { runStatus, RunStatusPill } from '../../components/scientific/StatusPill';
 import { Button } from '../../components/ui/button';
 import { packEntry } from '../../features/packs/PackStatus';
-import { WorkflowLink } from '../packs/WorkflowLink';
+import { duplicateHints } from '../../features/packs/listHints';
+import { WorkflowLinks } from '../packs/WorkflowLink';
 import type { useRunInventory } from './useRunInventory';
 
 export type WorkspaceInventory = ReturnType<typeof useRunInventory> & {
@@ -26,7 +27,7 @@ function FirstRun({ workflows, catalogPending, catalogError }: WorkspaceInventor
         : catalogError ? <p role="alert" className="notice notice-error">Workflows unavailable.</p>
         : ready.length ? (
           <div className="divide-y divide-border-hairline border-y border-border-hairline [&>a]:rounded-none">
-            {ready.slice(0, 4).map(pack => <WorkflowLink key={pack.workflow_id} workflow={pack} />)}
+            <WorkflowLinks workflows={ready} limit={4} />
           </div>
         ) : <p className="notice">No workflows are ready. Check availability in Workflows or contact your site administrator.</p>}
       <Link className="inline-flex items-center gap-2 font-medium text-focus-ring hover:underline" to="/workflows">
@@ -62,16 +63,19 @@ export function RunsPage() {
   if (!runs.length && !hasMore && !retry) return <FirstRun {...inventory} />;
 
   const names = new Map(workflows.map(pack => [pack.workflow_id, pack.name]));
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const name of names.values()) {
-    if (seen.has(name)) repeated.add(name);
-    seen.add(name);
-  }
+  const rows = runs.map(run => {
+    const name = names.get(run.workflow_id) || run.workflow_id;
+    const updated = Date.parse(run.updated_at);
+    const time = Number.isFinite(updated) ? date.format(updated) : run.updated_at;
+    return { run, name, time };
+  });
+  const hints = duplicateHints(rows.map(({ run, name, time }) => ({
+    id: run.run_id, label: JSON.stringify([name, time]),
+  })));
   const term = search.trim().toLowerCase();
-  const filtered = workflow ? runs.filter(run => run.workflow_id === workflow) : runs;
-  const matches = term ? filtered.filter(run =>
-    [run.workflow_id, run.run_id, names.get(run.workflow_id), runStatus(run).label]
+  const filtered = workflow ? rows.filter(({ run }) => run.workflow_id === workflow) : rows;
+  const matches = term ? filtered.filter(({ run, name }) =>
+    [run.workflow_id, run.run_id, name, runStatus(run).label]
       .some(value => value?.toLowerCase().includes(term))) : filtered;
   return (
     <section className="space-y-5">
@@ -85,7 +89,7 @@ export function RunsPage() {
         <Button asChild variant="primary"><Link to="/workflows"><Plus size={16} aria-hidden />New run</Link></Button>
       </header>
       <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
-        {workflow && <Link to="/runs" className="text-focus-ring hover:underline">{workflow} · Clear filter</Link>}
+        {workflow && <Link to="/runs" className="text-focus-ring hover:underline">{names.get(workflow) ?? 'Workflow'} · Clear filter</Link>}
         <span role="status">{(term || workflow) && matches.length + ' of '}{runs.length} {runs.length === 1 ? 'run' : 'runs'}{hasMore && ' loaded'}</span>
         {retry && <span role="alert" className="text-status-failed">
           {failedRefresh ? 'Could not refresh runs. Showing previously loaded runs.' : 'Could not load more runs.'}
@@ -104,9 +108,8 @@ export function RunsPage() {
           <span>Workflow</span><span>Updated</span><span>Status</span>
         </div>
         <ul ref={list} className="divide-y divide-border-hairline border-y border-border-hairline">
-          {matches.map(run => {
-            const name = names.get(run.workflow_id) || run.workflow_id;
-            const updated = Date.parse(run.updated_at);
+          {matches.map(({ run, name, time }) => {
+            const hint = hints.get(run.run_id);
             const published = run.state === 'succeeded';
             return (
               <li key={run.run_id} tabIndex={-1}>
@@ -116,12 +119,11 @@ export function RunsPage() {
                     <Activity size={21} aria-hidden strokeWidth={1.6} className="shrink-0 text-status-running" />
                     <div className="min-w-0">
                       <h2 className="text-[15px] font-semibold">{name}</h2>
-                      {repeated.has(name) && <p className="text-xs text-ink-muted">{run.workflow_id}</p>}
-                      <span className="block truncate text-left text-xs text-ink-muted" dir="rtl" title={run.run_id}><bdi>{run.run_id}</bdi></span>
+                      {hint && <span className="text-xs text-ink-muted">{hint}</span>}
                     </div>
                   </div>
                   <time dateTime={run.updated_at} title={run.updated_at} className="text-[13px] text-ink-muted @max-2xl:pl-[33px]">
-                    {Number.isFinite(updated) ? date.format(updated) : run.updated_at}
+                    {time}
                   </time>
                   <span className="flex flex-col items-start gap-1 @max-2xl:pl-[33px]"><RunStatusPill run={run} /></span>
                   <ChevronRight aria-hidden size={16} className="text-ink-muted @max-2xl:col-start-2 @max-2xl:row-span-3 @max-2xl:row-start-1" />

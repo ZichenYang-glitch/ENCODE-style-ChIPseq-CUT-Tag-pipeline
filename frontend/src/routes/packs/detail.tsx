@@ -6,7 +6,7 @@ import type { WorkflowListItem } from '../../api/generated/models';
 import { getWorkflow, getWorkflowSchema } from '../../api/generated/workflows/workflows';
 import { Button } from '../../components/ui/button';
 import type { WorkspaceInventory } from '../runs';
-import { WorkflowLink } from './WorkflowLink';
+import { WorkflowLinks } from './WorkflowLink';
 import { isPlainObject } from '../../contracts/jsonSafety';
 import type { Parameter } from '../../contracts/parameterCatalog';
 import { CompatibleReferences } from '../../features/packs/CompatibleReferences';
@@ -117,7 +117,13 @@ function PackInputs({ workflow }: { workflow: WorkflowListItem }) {
 export function PackDetailPage() {
   const inventory = useOutletContext<WorkspaceInventory | null>();
   const { workflowId = '' } = useParams();
-  const query = useQuery({ queryKey: ['workflow', workflowId], queryFn: () => getWorkflow(workflowId), enabled: Boolean(workflowId) });
+  const query = useQuery({
+    queryKey: ['workflow', workflowId],
+    queryFn: () => getWorkflow(workflowId),
+    enabled: Boolean(workflowId),
+    // A draft may have been saved since the last visit, even inside staleTime.
+    refetchOnMount: 'always',
+  });
   if (query.isPending) {
     return (
       <div role="status" className="mx-auto max-w-6xl space-y-3">
@@ -134,14 +140,14 @@ export function PackDetailPage() {
   return (
     <div className="grid items-start gap-8 @3xl:grid-cols-[28%_minmax(0,1fr)] @4xl:gap-14">
       <nav aria-label="Browse workflows" className="hidden space-y-1 @3xl:block">
-        {inventory?.workflows.map(pack => <WorkflowLink key={pack.workflow_id} workflow={pack} />)}
+        {inventory && <WorkflowLinks workflows={inventory.workflows} />}
       </nav>
       <section className="space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1>{workflow.name}</h1>
             <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-              <code>{workflow.workflow_id}</code> · v{workflow.version} <PackStatus entry={entry} />
+              v{workflow.version} <PackStatus entry={entry} />
             </p>
           </div>
           {entry.canRun ? (
@@ -164,10 +170,11 @@ export function PackDetailPage() {
           <PackInputs workflow={workflow} />
           <CompatibleReferences workflow={workflow} preview={entry.readOnly} />
           <dl className="py-4 text-[13px]"><DeclaredOutputs workflow={workflow} /></dl>
-          {!entry.readOnly && <EnvironmentStrip environment={environment} workflowId={workflow.workflow_id} />}
+          {!entry.readOnly && <EnvironmentStrip environment={environment} workflow={workflow} />}
           <details className="text-[13px]">
             <summary>Workflow details</summary>
             <dl className="mt-2 space-y-2 text-xs [&_dt]:text-ink-muted">
+              <div><dt>Workflow ID</dt><dd>{workflow.workflow_id}</dd></div>
               {workflow.upstream && <div><dt>Upstream</dt><dd>{workflow.upstream}</dd></div>}
               <div><dt>Engine</dt><dd>{workflow.engine}</dd></div>
               <div><dt>Qualified hooks</dt><dd>{workflow.hooks.join(', ') || 'None'}</dd></div>

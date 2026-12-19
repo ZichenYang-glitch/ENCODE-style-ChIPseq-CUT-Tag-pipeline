@@ -1,4 +1,4 @@
-import { WorkflowLink } from './packs/WorkflowLink';
+import { WorkflowLinks } from './packs/WorkflowLink';
 import { LogOut } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { useQuery } from '@tanstack/react-query';
@@ -26,7 +26,7 @@ export function SystemPage() {
               <summary>Reference resources by workflow</summary>
               <p className="my-2 text-[13px] text-ink-muted">Choose a workflow and open Compatible references to check available revisions.</p>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3">
-                {query.data.workflows.map(workflow => <WorkflowLink key={workflow.workflow_id} workflow={workflow} />)}
+                <WorkflowLinks workflows={query.data.workflows} />
               </div>
             </details>
           )}

@@ -1,18 +1,19 @@
-import type { EnvironmentReadiness } from '../../api/generated/models';
+import type { EnvironmentReadiness, WorkflowListItem } from '../../api/generated/models';
 import { StatusPill } from '../../components/scientific/StatusPill';
 import { readinessReason } from './PackStatus';
 
-export function EnvironmentStrip({ environment, workflowId }: { environment: EnvironmentReadiness; workflowId?: string }) {
+export function EnvironmentStrip({ environment, workflow }: { environment: EnvironmentReadiness; workflow?: WorkflowListItem }) {
   const ready = environment.container_ready === environment.container_total && environment.reference_ready &&
     environment.issues.every(issue => issue.severity !== 'error');
   return (
     <details aria-label="Environment readiness" className="text-[13px] open:w-full"
-      open={!workflowId && (environment.issues.length > 0 || !ready)}>
+      open={!workflow && (environment.issues.length > 0 || !ready)}>
       <summary>
-        {workflowId ? <>Environment for <code>{workflowId}</code></> :
+        {workflow ? <>Environment for {workflow.name} · v{workflow.version}</> :
           <StatusPill status={ready ? 'READY' : 'FAILED'} label={ready ? 'Environment Ready' : 'Readiness Blocked'} />}
       </summary>
       <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-3 rounded-xl bg-surface-inset p-4 text-xs [&_dt]:mb-1 [&_dt]:text-ink-muted [&_dd]:font-mono">
+        {workflow && <div><dt>Workflow ID</dt><dd>{workflow.workflow_id}</dd></div>}
         <div><dt>Containers</dt><dd>{environment.container_ready}/{environment.container_total}</dd></div>
         <div><dt>Isolation</dt><dd>{environment.isolation_level}</dd></div>
         <div><dt>Cleanup</dt><dd>{environment.cleanup_scope}</dd></div>
