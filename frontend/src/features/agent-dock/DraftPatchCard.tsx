@@ -5,13 +5,34 @@ import type { DraftAgentContext } from '../../app/agent-context';
 import { Button } from '../../components/ui/button';
 import type { PatchDiffRow } from '../authoring/model/intakePatch';
 
+function PairingSummary({ removed, kept }: { removed: string[]; kept: string[] }) {
+  const rows = (labels: string[]) => (
+    <span className="text-ink-muted">
+      {labels.slice(0, 3).join(', ')}{labels.length > 3 && ` and ${labels.length - 3} more`}
+    </span>
+  );
+  return (
+    <div className="space-y-2 py-2">
+      {removed.length > 0 && (
+        <p><strong>Remove {removed.length} current {removed.length === 1 ? 'row' : 'rows'}</strong> · {rows(removed)}</p>
+      )}
+      {kept.length > 0 && (
+        <p><strong>Keep {kept.length} current {kept.length === 1 ? 'row' : 'rows'}</strong> · {rows(kept)}</p>
+      )}
+      <p className="text-xs leading-relaxed text-ink-muted">
+        This preview doesn’t list the new files or the final row count. Ask your agent for the file list and sample assignments before applying.
+      </p>
+    </div>
+  );
+}
+
 function FieldChange({ field, locate }: { field: PatchDiffRow; locate?: DraftAgentContext['focusCell'] }) {
   const cell = field.cell;
   return (
     <span className="whitespace-pre-wrap">
       {locate && cell ? (
         <button className="min-h-6 rounded text-left text-ink-muted hover:bg-surface-inset hover:text-ink"
-          aria-label={`Locate ${cell.row_id}.${cell.column}`} onClick={() => locate(cell.row_id, cell.column)}>
+          aria-label={`Locate ${cell.label ?? cell.row_id}.${cell.column}`} onClick={() => locate(cell.row_id, cell.column)}>
           {field.target} <ArrowUpRight size={13} aria-hidden className="inline" />
         </button>
       ) : <span className="text-ink-muted">{field.target}</span>}{' '}
@@ -77,6 +98,11 @@ export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApp
     [input, grant],
   );
   const review = checked.ok ? checked.diff : null;
+  const pairing = review?.pairing;
+  const records = review?.records.filter(record => !pairing || record.status !== 'Removed');
+  const title = !pairing ? 'Draft changes'
+    : pairing.removed.length > 0 && !pairing.kept.length ? 'Replace all sample sheet rows with paired files'
+    : 'Add paired files to the sample sheet';
   const canEdit = state === 'previewed' && (checked.ok || checked.code !== 'PATCH_CONTEXT_FORBIDDEN');
 
   const locate = state === 'previewed' && grant?.focusCell ? (id: string, column: string) => {
@@ -100,7 +126,7 @@ export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApp
     <article ref={card} className="m-4 flex min-h-0 flex-1 flex-col text-[13px] [overflow-wrap:anywhere]"
       aria-label="Draft Patch Card">
       <header className="flex shrink-0 items-center gap-2 rounded-t-xl border border-b-0 border-border-hairline bg-surface-inset/70 px-3 py-2.5">
-        <FileDiff size={16} aria-hidden /><h3 className="flex-1 font-semibold">Draft changes</h3>
+        <FileDiff size={16} aria-hidden /><h3 className="flex-1 font-semibold">{title}</h3>
         {review?.total != null && <span className="text-xs text-ink-muted">{review.total} {review.total === 1 ? 'record' : 'records'} after applying</span>}
       </header>
       {state === 'applying' ? (
@@ -119,8 +145,8 @@ export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApp
             {state === 'invalid' && <p role="alert" className="notice notice-error">Could not apply this patch. Check the draft revision and request a new proposal.</p>}
             {review && (
               <>
-                {review.total === null ? (
-                  <p className="py-1 text-xs text-ink-muted">The server determines the final record count when it confirms the pairing.</p>
+                {pairing ? (
+                  <PairingSummary {...pairing} />
                 ) : (
                   <div className="flex flex-wrap gap-x-3 py-1 text-xs font-medium">
                     <span className="text-ink-muted">Operations</span>
@@ -129,12 +155,12 @@ export function DraftPatchCard({ input, grant, onEdit, onReject, onLocate, onApp
                     {review.edits > 0 && <span>{review.edits} {review.edits === 1 ? 'edit' : 'edits'}</span>}
                   </div>
                 )}
-                {review.records.length > 0 && (
+                {records && records.length > 0 && (
                   <ul aria-label="Final records" className="divide-y divide-border-hairline">
-                    {review.records.map(record => (
+                    {records.map(record => (
                       <li key={record.id} className="py-2">
                         <div className="flex items-baseline justify-between gap-2">
-                          <code className="font-medium">{record.id}</code>
+                          <code className="font-medium">{record.label ?? record.id}</code>
                           <span className={`shrink-0 text-xs ${record.status === 'Removed' ? 'text-status-failed' :
                             record.status === 'Added' ? 'text-status-published' : 'text-ink-muted'}`}>{record.status}</span>
                         </div>

@@ -70,7 +70,9 @@ describe('IntakePatchV1 isolation', () => {
     ]);
     expect(review.changes[2].cell).toBeUndefined();
     expect(review.changes[4].before).toBe('intermediate');
-    expect(review.other).toMatchObject([{ target: 'apply_pairing', after: 'proposal' }]);
+    expect(review.other).toEqual([]);
+    expect(review.pairing).toEqual({ kept: ['Row 1'], removed: [] });
+    expect(review.changes.at(-1)).toMatchObject({ target: 'Add to sample sheet', after: 'Rows from paired files' });
   });
 
   it('tracks live IDs and the record limit across commands', () => {

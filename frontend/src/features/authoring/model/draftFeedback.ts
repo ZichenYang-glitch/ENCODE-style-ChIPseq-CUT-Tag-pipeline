@@ -7,6 +7,7 @@ import { readParameterCatalog } from '../../../contracts/parameterCatalog';
 import { createDefaultObject, parameterDetails, rjsfValidator, type SampleColumn, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
 import type { DraftSampleRow, JsonObject, JsonValue, SampleTransportRow } from '../../../contracts/types';
+import { sampleIdentity } from '../samples/recordSummary';
 import { buildPatchReview, validateIntakePatch, type PatchValidation } from './intakePatch';
 import { applyIntakeCommand, areDraftRowsSafe, type IntakeState } from './intakeReducer';
 
@@ -224,7 +225,7 @@ export function reviewAgentPatch(
     allow_patch: true,
   });
   if (!checked.ok) return checked;
-  const preview = mode === 'preview' ? buildPatchReview(checked.value.commands, state) : null;
+  const preview = mode === 'preview' ? buildPatchReview(checked.value.commands, state, sampleIdentity(schema.sampleColumns)) : null;
   const next = preview?.next ?? checked.value.commands.reduce(applyIntakeCommand, state);
   const { max_sample_rows, max_request_bytes, max_sample_cell_length } = schema.limits;
   if (next.rows.length > max_sample_rows) {

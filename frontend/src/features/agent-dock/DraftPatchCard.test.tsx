@@ -6,6 +6,41 @@ import type { DraftAgentContext } from '../../app/agent-context';
 import { buildPatchReview, emptyIntakeState, type IntakePatchV1 } from '../authoring/model/intakePatch';
 import { DraftPatchCard } from './DraftPatchCard';
 
+it.each([
+  { remove: 2, title: 'Replace all sample sheet rows with paired files', summary: ['Remove 2 current rows · Row 1 (A), Row 2'] },
+  { remove: 1, title: 'Add paired files to the sample sheet', summary: ['Remove 1 current row · Row 1 (A)', 'Keep 1 current row · Row 2'] },
+  { remove: 0, title: 'Add paired files to the sample sheet', summary: ['Keep 2 current rows · Row 1 (A), Row 2'] },
+])('explains paired inputs when removing $remove original rows without exposing scan details', async ({ remove, title, summary }) => {
+  const rows = [
+    { row_id: 'scan-original-0', cells: { sample: 'A', fastq_1: 'file-original' } },
+    { row_id: 'scan-original-1', cells: { sample: '/private/name', fastq_1: 'file-second' } },
+  ];
+  const input: IntakePatchV1 = {
+    schema_version: 'intake-patch-v1', proposal_id: 'proposal', agent_id: 'agent', draft_id: 'draft',
+    base_revision: 1, contract_sha256: 'abc',
+    commands: [{ type: 'apply_pairing', pairing_proposal_id: 'pair-secret', proposal_digest: 'a'.repeat(64) }],
+  };
+  if (remove) input.commands.unshift({ type: 'remove_rows', row_ids: rows.slice(0, remove).map(row => row.row_id) });
+  const grant: DraftAgentContext = {
+    kind: 'draft', draft_id: 'draft', revision: 1, contract_sha256: 'abc', rows,
+    previewPatch: () => ({ ok: true, value: input, diff: buildPatchReview(input.commands, { ...emptyIntakeState(), rows }, 'sample') }),
+    applyPatch: vi.fn(),
+  };
+  render(<DraftPatchCard input={input} grant={grant} onLocate={vi.fn()} onReject={vi.fn()} onApplied={vi.fn()} />);
+  expect(screen.getByRole('heading')).toHaveTextContent(title);
+  const card = screen.getByRole('article');
+  for (const line of summary) expect(card).toHaveTextContent(line);
+  expect(card).toHaveTextContent(/Ask your agent for the file list/);
+  expect(card).not.toHaveTextContent(/records after applying/);
+  await userEvent.click(screen.getByText(/changes? in order/));
+  expect(await screen.findByRole('table')).toHaveTextContent('Rows from paired files');
+  expect(card).not.toHaveTextContent(/apply_pairing|pair-secret|scan-original|file-original|file-second|private/);
+  expect(grant.applyPatch).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Apply all to draft' }));
+  expect(grant.applyPatch).toHaveBeenCalledTimes(1);
+  expect(grant.applyPatch).toHaveBeenCalledWith(input);
+});
+
 it('shows final values first and keeps a failed whole-proposal write disabled', async () => {
   const user = userEvent.setup();
   const input: IntakePatchV1 = {

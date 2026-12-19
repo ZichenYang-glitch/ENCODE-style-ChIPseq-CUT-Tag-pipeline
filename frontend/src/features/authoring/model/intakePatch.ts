@@ -87,7 +87,7 @@ export interface PatchDiffRow {
   target: string;
   before?: string;
   after?: string;
-  cell?: { row_id: string; column: string };
+  cell?: { row_id: string; column: string; label?: string };
 }
 
 function describeCells(row: DraftSampleRow) {
@@ -100,10 +100,19 @@ function configValue(config: JsonObject, path: string[]) {
   return value === undefined ? undefined : JSON.stringify(value);
 }
 
-export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeState) {
+export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeState, identity: string | null = null) {
   // A command can affect multiple rows. Later edits see the preceding edits,
   // while navigation can only target cells already in the live draft.
   const live = new Map(state.rows.map(row => [row.row_id, row]));
+  // Use original sheet positions even when names repeat or an edit renames a row.
+  const paired = commands.some(command => command.type === 'apply_pairing');
+  const labels = new Map<string, string>();
+  if (paired) state.rows.forEach(({ row_id, cells }, index) => {
+    const name = identity && cells[identity];
+    const short = name && /^[\p{L}\p{N}_. -]{1,32}$/u.test(name) && name.trim() === name;
+    labels.set(row_id, `Row ${index + 1}${short ? ` (${name})` : ''}`);
+  });
+  const visibleBefore = (value?: string) => paired && value && /[/\\]/.test(value) ? 'Path hidden' : value;
   const touched = new Map<string, Set<string>>();
   const settings = new Map<string, string[]>();
   const other: PatchDiffRow[] = [];
@@ -117,7 +126,7 @@ export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeSt
       return {
         id: `${index}`,
         target: `config.${command.path.join('.')}`,
-        before: configValue(prior.config, command.path),
+        before: visibleBefore(configValue(prior.config, command.path)),
         after: JSON.stringify(command.value),
       };
     }
@@ -127,8 +136,8 @@ export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeSt
       touched.get(row_id)!.add(column);
       return {
         id: `${index}`,
-        target: `${row_id}.${column}`,
-        before: prior.rows.find(row => row.row_id === row_id)?.cells[column],
+        target: `${labels.get(row_id) ?? row_id}.${column}`,
+        before: visibleBefore(prior.rows.find(row => row.row_id === row_id)?.cells[column]),
         after: command.value,
         cell: live.has(row_id) ? { row_id, column } : undefined,
       };
@@ -144,13 +153,13 @@ export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeSt
       removed += command.row_ids.length;
       for (const id of command.row_ids) touched.set(id, new Set());
       const rows = new Map(prior.rows.map(row => [row.row_id, row]));
-      return command.row_ids.map(id => ({
+      return command.row_ids.map(id => paired ? {
+        id: `${index}:${id}`, target: 'Remove from sample sheet', before: labels.get(id) ?? id,
+      } : {
         id: `${index}:${id}`, target: `Remove record · ${id}`, before: describeCells(rows.get(id)!),
-      }));
+      });
     }
-    const pairing = { id: `${index}`, target: command.type, after: command.pairing_proposal_id };
-    other.push(pairing);
-    return pairing;
+    return { id: `${index}`, target: 'Add to sample sheet', after: 'Rows from paired files' };
   });
 
   // Read final values from the same reducer pass as the ordered diff. A new
@@ -162,18 +171,25 @@ export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeSt
     if (!after) return { id, status: before ? 'Removed' : 'Not retained', fields: [] };
     const fields = Array.from(before ? columns : Object.keys(after.cells), column => ({
       id: column, target: column,
-      before: before?.cells[column], after: after.cells[column],
-      cell: before ? { row_id: id, column } : undefined,
+      before: visibleBefore(before?.cells[column]), after: after.cells[column],
+      cell: before ? { row_id: id, column, label: labels.get(id) } : undefined,
     }));
-    const status = !before ? 'Added' : fields.every(field => field.before === field.after) ? 'Unchanged' : 'Edited';
-    return { id, status, fields };
+    const status = !before ? 'Added' : fields.every(field => before.cells[field.id] === field.after) ? 'Unchanged' : 'Edited';
+    return { id, label: labels.get(id), status, fields };
   });
   for (const [id, path] of settings) {
-    other.push({ id, target: `config.${path.join('.')}`, before: configValue(state.config, path), after: configValue(preview.config, path) });
+    other.push({
+      id, target: `config.${path.join('.')}`,
+      before: visibleBefore(configValue(state.config, path)), after: configValue(preview.config, path),
+    });
   }
   // Only the server can expand a pairing proposal into its confirmed records.
-  const total = commands.some(command => command.type === 'apply_pairing') ? null : preview.rows.length;
-  return { next: preview, changes, records, other, added, removed, edits: changes.length - added - removed, total };
+  const pairing = paired ? { removed: [] as string[], kept: [] as string[] } : null;
+  if (pairing) {
+    for (const [id, label] of labels) (final.has(id) ? pairing.kept : pairing.removed).push(label);
+  }
+  const total = paired ? null : preview.rows.length;
+  return { next: preview, changes, records, other, added, removed, edits: changes.length - added - removed, total, pairing };
 }
 
 export function emptyIntakeState(config: JsonObject = {}, options: JsonObject = {}): IntakeState {
