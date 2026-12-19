@@ -8,6 +8,8 @@ v1 的接口都以本地、禁网、已准入的资源为前提。
 
 **G2-S0 修订待复核。** 本文采用 IRENE-148 的裁决 `01a263fb-b596-7ac5-8481-3e204579fe56` 和复核修订 `01a26404-4f42-708c-9866-080cfc2cdca6`。第 7 节区分 `refactor/go-core@14669dad` 的实测行为与 S1 起的验收条件。三条生产路线仍待独立验证。
 
+**当前交付限制（2026-12-20）。** [Hi-TrAC 原版](../../packs/hitrac-preprocess/site/SITE.md#定量未通过)有一条错误配对计入两项总数，S3 科学等价未通过。目录与管理员预览须标明 **Not for quantitative use**。转交原件时附明 BEDPE、计数和衍生指标禁止用于定量及下游分析。保留原始记录和下列验收目标。
+
 ## 1. Workflow Pack 与静态编译
 
 **接入原则（IRENE-248 修订已通过复核）。** 优先复用选定版本的原生配置、已有驱动和 `standard` 零 Hook 声明。逐项落实 `validate / plan / extract / qc`。只有现有声明无法核对跨样本对照关系等具体约束时，才用 `qualified` 补相应 Hook。Hi-TrAC 和 ENCODE 原拟的 Python 四动词可作设计参考，无须每包自写四个函数。

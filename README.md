@@ -4,16 +4,22 @@ HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86
 
 **中文使用手册**　[离线试用](packaging/linux/GUIDE.md#1--在自己电脑上得到第一个结果) · [管理员首装](packaging/linux/GUIDE.md#5--管理员首次准备站点) · [导入样本表](packaging/linux/GUIDE.md#沿用实验室台账) · [复用样本](packaging/linux/GUIDE.md#查找并复用已保存的样本) · [配对文件](packaging/linux/GUIDE.md#从已有目录配对文件) · [选择参考](packaging/linux/GUIDE.md#选择参考资源) · [故障恢复](packaging/linux/GUIDE.md#3--看懂记录失败和恢复) · [质控与下载](packaging/linux/GUIDE.md#4--读质控下载文件交接结果)
 
+The lab site was upgraded to `64f47f1e` on December 20. The local candidate described here adds revised result labels and demo help. Check the installed revision before following these steps.
+
 ## Use an existing lab site
 
 Sign in at the address provided by your lab. Open **Workflows** to find a workflow or **Runs** to inspect an existing result. Members need a Web account with the appropriate permissions. The site manages its own SQLite database. Keep your lab register where it is and export the required columns as TSV. No external database connection is needed.
 
-1. On a **Ready** workflow, choose **New Run** or **Resume Draft**. In **Inputs → Import TSV**, map unfamiliar headers and select **Ignore column** for unwanted fields. Review before appending or replacing rows. For paired files, start with **Scan files & confirm pairs** on an authorized site directory. Confirming a scan adds rows, so avoid importing the same samples twice.
+1. On a **Ready** workflow, choose **New Run** or **Resume Draft**. In **Inputs → Import TSV**, map unfamiliar headers and select **Ignore column** for unwanted fields. To change batches, select **Replace all**, check the differences and choose **Replace records**. Recheck file pairs after replacement. For paired files, start with **Scan files & confirm pairs** on an authorized site directory. Confirming a scan adds rows, so avoid importing the same samples twice.
 2. Check sample and read assignments. For a `reference_id` cell, use **Choose reference** and verify the revision. With **Needs reference** you can save a draft while the administrator binds a compatible revision.
 3. In **Review**, choose **Prepare run** to check inputs, save a snapshot, create a record and check site readiness. Wait for **Ready to start**. Only **Start run** submits computation.
 4. Open **Runs** to check the attempt and task logs. After **Results published**, open **Results**, check the generation and sample, inspect available **Quality checks** and download the files. Publication alone gives no QC verdict.
 
+Use **Sample summary → Download original** for an available sample report, or **Reports and files** to locate other reports. **Downstream handoff blocked** calls for checking missing outputs or sample membership. A file may still be downloadable.
+
 To reuse rows, open **Inputs → Reuse samples**. Search by sample or field value, check the time and row, and expand **Run ID** to verify the source. Choose **Review selection → Confirm and append**. Only your current saved draft for this workflow and your undeleted runs with the same workflow, contract and Pack lock are searchable. Overwritten drafts without a run cannot be recovered. Recheck file pairs and references before preparing a new run.
+
+After an interruption, open **Run details**. If **Resume same Run** is available, check the parent attempt and cache before **Confirm controlled resume**. Changed inputs require a new run.
 
 For a preview, expand **Check without saving a copy** and choose **Check only**. This creates no run. If the creation reply is lost, use **Retry preparation** on the same page with the draft unchanged. After leaving or reloading, check **Runs** first.
 
@@ -46,7 +52,7 @@ Use a regular account with system Python 3, user namespaces, Landlock and rootle
 1. Set a password (8+ characters). Open the local URL shown in the terminal and sign in as `demo`.
 2. Open **Workflows** and turn on **Ready only**. Choose **Sample fragment count → New Run → Import TSV**. Paste the entire contents of `example.tsv`, including the header. Click **Append records** and wait for **Draft saved**.
 3. Choose **Review → Prepare run**. Wait for **Ready to start**, then select **Start run**.
-4. After **Results published**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). The run total has no individual sample assignment, so **Handoff not ready** is expected.
+4. After **Results published**, choose **Results → Download counts.tsv**. Expect the header `fragments` followed by **17** (8 + 9). Reopen it from **Runs**. **Whole-run download only** means this version lists no downstream handoff. The total covers the entire run. **QC details** retains the recorded membership.
 
 After saving, choose **Resume Draft** in the catalog to reopen the inputs. Keep the demo local and use synthetic data only. Press Ctrl+C to stop. The packaged `README.md` covers restarts and offline verification. Use a new directory for each version. Check the revision in `version.json` against the archive name.
 
@@ -65,7 +71,7 @@ Only **Sample fragment count** runs in the demo. Turn off **Ready only** and cho
 | Pack | What you can check |
 | --- | --- |
 | [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | One regular Bulk run submitted through the lab workbench on Docker completed and published a generation. All 22 listed files were present, nonempty and matched the recorded sizes. Content validation, scientific QC and recovery remain unverified. The 31-file alpha.4 recording is a separate synthetic test. |
-| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | An isolated site ran the original workflow and served five downloads. QC displayed 15 fields per sample, with two counts checked per sample. One pair lacked R1 support and was included in both totals for the first sample. Review before quantitative use. Scientific equivalence remains unconfirmed. |
+| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | An isolated site ran the original workflow and served five downloads. QC displayed 15 fields per sample, with two counts checked per sample. One pair lacked R1 support and was included in both totals for the first sample. **Do not use BEDPE, counts or derived metrics for quantitative or downstream analysis.** Include this warning with any forwarded file. Scientific equivalence failed. |
 | [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Inspect fields and configuration mapping. An isolated human ChIP-seq test verified two `mito_fraction` downloads, their counts and access to the same generation after restart. Real CUT&Tag remains untested. Other files stay private. The MultiQC overview is a separate source workflow change. |
 
 Read-only entries cannot create drafts, start jobs or publish results. Checks for replaced Snakemake files cover trusted local processes on ext4. Neither isolated test qualifies a lab deployment. Neither workflow supports same-run resume. Both demo Packs remain read-only with `publication=unverified`. See the [candidate workflow](docs/development/workflow-platform-agent-roadmap.md#候选版操作路径) and [local candidate checklist](docs/development/workflow-platform-agent-roadmap.md#本地候选交付检查表).

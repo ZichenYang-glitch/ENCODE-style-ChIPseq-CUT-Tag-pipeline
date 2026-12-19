@@ -1,6 +1,6 @@
 # HelixWeave 本地候选 · @ID@
 
-面向 Linux x86-64，尚未正式发布 v1.0。按你的目标选择一个入口。
+面向 Linux x86-64，尚未正式发布 v1.0。12 月 20 日实验室入口已换至 `64f47f1e`。本候选更新了演示帮助与结果提示，解压试用不会更新原站点。
 
 ## 首次使用
 
@@ -85,7 +85,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 | 准备 Bulk 官方 test 执行包 | `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` | 见 [TEST.md](../../packs/bulk-rnaseq/site/test/TEST.md)，制备 `.test.1.execution.2.images.1`（68 键、27 坐标、八槽参考、`NextflowProfile=test`）；下一步待真实镜像与实跑验收。 |
 | 核对 Bulk 官方 test 输入/源码 | `./start-site --prepare ../test-site --bulk-test`（可加 `--test-source ../rnaseq`） | 单独生成只读测试核对稿，待核项目见 `test-checks.json`，禁止启动。 |
 | 生成参考清单 | [按文件生成参考声明](SITE.md#用本地文件生成参考声明)中的 `./helixweave pack reference` | 每个槽位一个普通文件。复合索引仍需原清单。 |
-| 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 隔离站点实测原版执行、样本归属、5 件下载和 QC 展示。限单输入根和单参考版本，不支持同次续跑。 |
+| 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 隔离站点实测原版执行、样本归属、5 件下载和 QC 展示。**禁止定量使用**，限单输入根和单参考版本，不支持同次续跑。 |
 | 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 隔离站点实测人源 ChIP-seq 小样及重启后同代复读。未验真实 CUT&Tag，不支持同次续跑。 |
 
 **已有实测范围。** 此前实验室站点通过 Web 启动过一次普通 Bulk + Docker。52 项全部完成，退出码 0。同一次尝试发布的 22 件文件均存在、非空、大小与清单相符。该记录只覆盖当次计算和发布，未核验文件内容、科研质量、恢复或异机交接。它与下方 31 件合成回放分开记录，不能据此判定本候选或其他站点已经实跑通过。官方 test、Hi-TrAC 和 ENCODE 仍待真实站点验收。
@@ -108,7 +108,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 | 工作流 | 已检查的范围和限制 |
 | --- | --- |
 | Bulk RNA-seq | `1.0.0-alpha.4` 保留 31 件合成回执。站点驱动为每次运行暂存一份选中的只读输入和参考。离线启动器修复了 Java 21 下的任务缓存读写。旧运行缺失的缓存无法补齐。逐行基因映射和两张缩放表的缩放值未独立核验。 |
-| Hi-TrAC preprocessing | `1.0.0-alpha.2` 支持在匹配结果的 **Results → Quality checks** 查看 5 列概览、展开 3 组共 15 项并下载原表。演示目录没有该流程的运行。只有 `all_pets` 和 `no_bg_pets` 两项计数经核对，其他 13 项沿用工作流原文。隔离实测第一组有一条缺 R1 支持的配对记录计入两项总数，定量使用前须复核。S3 科学等价未通过，loop 分析未开放。 |
+| Hi-TrAC preprocessing · Not for quantitative use | `1.0.0-alpha.4` 在目录和管理员预览中提示限制。原版曾把同一条错误配对计入两项总数。可查原表 15 项、核对文件归属和下载。**禁止将 BEDPE、计数和衍生指标用于定量或下游分析。** 原件不含提示，转交请附此限制。S3 科学等价未通过。 |
 | ENCODE-style ChIP-seq / CUT&Tag | `1.0.0-alpha.2` 隔离实测只验证两份 `mito_fraction` 原件下载和对应计数。完成后替换拒收仅验证了可信本机进程和 ext4。清单、日志和其他中间文件保持私有。MultiQC 首屏改动随源码交付。演示不运行该工作流，不生成该报告。SEACR 相关结果未签收。 |
 
 在本目录执行 `./helixweave pack conformance packs/bulk-rnaseq --json`，应看到 6 项合成检查通过。当前回执为 `hwtest-e642685ac26e4ccf`。旧版 28 件回执只供追溯，不能与新锁混用。
@@ -124,7 +124,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 
 1. 选择 **Sample fragment count → New Run → Import TSV**。粘贴同目录 `example.tsv` 的全部内容（含表头），点击 **Append records**。等到 **Draft saved**。表中 A 为 8，B 为 9。这个示例的计数单位固定，无需设置其他参数。
 2. 在 **Review** 点 **Prepare run**。检查通过后会保存输入快照、创建一条记录并检查站点。等到 **Ready to start** 再点 **Start run**，这一步才会开始计算。
-3. 看到 **Results published** 后点击 **Results → Download counts.tsv**。预期表头为 `fragments`，第二行是 `17`。展开 **File details** 可点 **Download ZIP with manifest**。ZIP 是所选文件的副本，完整结果另存于演示站点内。示例只有运行级计数，页面显示一项归属未知，**Handoff not ready** 是预期状态。下载不会改变它。
+3. 看到 **Results published** 后点击 **Results → Download counts.tsv**。预期表头为 `fragments`，第二行是 `17`。展开 **File details** 可点 **Download ZIP with manifest**。ZIP 是所选文件的副本，完整结果另存于演示站点内。也可从 **Runs** 重开该结果。点 **1 downloadable file** 定位文件。展开 **Whole-run download only** 可见本代未列下游交接。**Run-level** 表示整批计数，**QC details** 保留原始归属记录。
 
 只想预览时展开 **Check without saving a copy**，点 **Check only**，不会创建记录。仅缺创建回执且草稿未改时，可在原页点 **Retry preparation** 重试原请求。如果[导入提案或手工配对](#导入提案与手工配对)的写入结果也不明，请先查运行和草稿修订。刷新或离开后先用 **Check Runs** 查找已有记录。
 

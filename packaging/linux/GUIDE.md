@@ -33,7 +33,7 @@ sha256sum --quiet -c SHA256SUMS
 3. 进入 **Review**，点 **Prepare run**。状态显示 **Run planned**，看到 **Ready to start** 提示后点 **Start run**。
 4. 看到 **Results published** 后打开 **Results**，点 **Download counts.tsv**。打开下载件，第一行应为 `fragments`，第二行应为 `17`。
 
-> 算出 17 并成功下载，说明这一份演示从输入到结果可以使用。它只产生运行级汇总，出现 **Handoff not ready** 属于预期。实验室站点的执行环境和科研流程仍要分别验证。
+> 算出 17 并成功下载，说明这一份演示从输入到结果可以使用。它只产生运行级汇总，**Whole-run download only** 表示该版本没有列出下游交接。展开 **QC details** 仍可查看原始归属记录。实验室站点的执行环境和科研流程仍要分别验证。
 
 **暂停和再打开。** 在启动窗口按 Ctrl+C。保留原目录及 `demo-state/`，下次在原处运行 `./start-demo`，用原密码登录。从 **Runs** 找回结果。若只是想重新体验，在另一空目录解压。演示状态中有登录信息和结果，请勿分享。
 
@@ -101,7 +101,7 @@ sha256sum --quiet -c SHA256SUMS
 
 ## 3  看懂记录、失败和恢复
 
-从 **Runs** 打开目标运行。已发布的记录直接进入 **Results**，点 **Run details** 查看执行状态。**Run** 固定输入与设置，**Attempt** 是它的一次执行尝试，**Generation** 是一次已发布的结果版本。先确认停在哪一步。
+在 **Runs → Find a run** 按流程名或运行编号查找，搜索只覆盖已加载的记录。找不到时用 **Load more runs** 继续查，核对运行编号后打开。已发布的记录直接进入 **Results**，点 **Run details** 查看执行状态。**Run** 固定输入与设置，**Attempt** 是它的一次执行尝试，**Generation** 是一次已发布的结果版本。先确认停在哪一步。
 
 | 看到什么 | 怎样继续 |
 | --- | --- |
@@ -125,13 +125,15 @@ sha256sum --quiet -c SHA256SUMS
 
 **看样本报告。** 提供 **Sample summary** 和 **Download original** 时，可下载原表，区分已核对的 QC 数值与流程报告的其他字段。各流程当前能查看的内容和实测范围见[随包说明](README.md#在演示中选择工作流)。
 
-**隔离实测的范围。** ENCODE 仅核对人源 ChIP-seq 小样的两份 `mito_fraction` 原表、对应计数与重启后同代复读，未验真实 CUT&Tag。Hi-TrAC 原版预处理核过五件下载和 QC 展示。第一组 all 第 507 行和 noBg 第 229 行是同一条缺 R1 支持的配对记录，两项计数均包含它。定量使用前请复核原件，S3 科学等价未通过。两流程均不支持同次续跑。正式站点需单独验收，随包演示仍只读（`publication=unverified`）。
+**隔离实测的范围。** ENCODE 仅核对人源 ChIP-seq 小样的两份 `mito_fraction` 原表、对应计数与重启后同代复读，未验真实 CUT&Tag。Hi-TrAC 原版预处理核过五件下载和 QC 展示。第一组 all 第 507 行和 noBg 第 229 行是同一条缺 R1 支持的配对记录，两项计数均包含它。**禁止将 Hi-TrAC 的 BEDPE、计数或衍生指标用于定量和下游分析。** S3 科学等价未通过。转交原件时务必附上此限制，文件本身不会添加提示。两流程均不支持同次续跑。正式站点需单独验收，随包演示仍只读（`publication=unverified`）。
+
+有多份报告时点 **Reports and files**，按文件名、样本和区分编号选择 **Download report**。
 
 **保存到本机。** 单文件直接点文件旁的下载按钮。需要随附清单时展开 **File details**，选择 **Download ZIP with manifest**。在提供 BigWig 批量下载的结果中先筛选和勾选，展开 **Review selected ZIP contents** 检查完整清单，再点 **Download selected ZIP**。筛选后隐藏的已选文件也会打包。**Download all BigWig** 覆盖所选批次的全部 BigWig，切换批次会清空勾选。只有本次结果实际发布且当前账号可读的文件才会出现。不要把筛选后可见的文件当作整个站点的备份。
 
 **下载遇到中断。** 保留原页面。**Finalizing ZIP…** 表示仍在写盘，请稍候。单文件 ZIP 重连核对通过后，**File details** 会展开一次，页面不会自动重新下载。核对 **Original ZIP**，同一账号和结果版本的原文件仍可读时，用 **Retry same ZIP**。改变勾选后希望下载新清单，则重新下载所选文件。换账号或切换结果版本会清空选择和重试记录。
 
-**需要交接。** 下载 ZIP 用于带走所选文件。完整交接还要检查来源与归属。出现 **Handoff not ready** 时记录原因，不能用手工补写的归属替代缺失证据。需要[离线核对](README.md#离线核对)时另记本代清单摘要，由管理员提供完整一代的副本。选集 ZIP 无法用来恢复运行。
+**需要交接。** 下载 ZIP 用于带走所选文件。完整交接还要检查来源与归属。看到 **Downstream handoff blocked** 时，记录缺失产物或样本归属问题。**Downstream handoff unconfirmed** 表示尚不能确认。有多个交接目标时展开 **Handoff details** 逐项核对。可下载的文件仍可保存，不能手工补写归属。需要[离线核对](README.md#离线核对)时另记本代清单摘要，由管理员提供完整一代的副本。选集 ZIP 无法用来恢复运行。
 
 ## 管理普通成员
 

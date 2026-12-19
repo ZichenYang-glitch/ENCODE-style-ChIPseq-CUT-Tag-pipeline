@@ -116,6 +116,8 @@ L1 保留并最小升级现有 `schemaContract.ts`、`sampleTsv.ts`、`sampleVal
 
 在同一结果版本内优先展示实际可读的 QC、报告入口和样本，保留文件列表与下载。按已发布内容决定展示项，不依赖流程名，不直接执行产物 HTML。桌面和窄屏均须核对两例。有来源和样本归属的指标可分别[定位出处与样本文件](#从-qc-定位文件)。没有 QC 时仍能取回已发布的文件，不推断质量结论。历史结果、失败原因和符合条件的恢复操作仍可找到。
 
+仅当 QC 明确为非空运行级汇总、`ready_handoff=false`、无矩阵或交接问题、交接列表显式为空，且文件已列全、全属本次运行并至少一件可取时，显示 **Whole-run download only**。保留 **QC details** 中的原始归属。缺字段、分页未完或存在样本归属问题时不得推断为纯汇总。按实际状态显示 **Downstream handoff blocked** 或 **Downstream handoff unconfirmed**，多个目标分别展示。下载不改变交接状态。
+
 ### 3.1 Draft 2020-12 单方言
 
 `helixweave pack compile` 可离线接受 Draft 7 和 2020-12 原生 Schema，输出唯一 Draft 2020-12 `workbench.schema.json`。浏览器 `SUPPORTED_SCHEMA_DIALECT` 不放宽，RJSF 与独立草稿校验共用同一个显式 Ajv2020 适配器及 dialect/options；禁止远程 `$ref`、任意 JS 条件和把 Draft 7 仅改 `$schema` 字符串。锁定 RJSF v6 的真实适配方式如下，这也是对早期设计中错误 RJSF 子路径入口的勘误：
@@ -212,7 +214,7 @@ PairingProposal = {
 
 排序、筛选和虚拟化不改变 `row_id`。更改已确定的行、样本、文库、lane、layout 或读端身份令 `pairing_confirmation` 失效。首次补齐空的元数据保留原配对，任何已确认的读端不得换行或换端。无效身份值保留在编辑单元格，规范投影对应字段留空，不得降为 `pack_fields` 扩展或签发快照。保存使用 500–800 ms debounce、`base_revision + contract_sha256` 条件 PUT；409 冻结自动保存/提交，不得 last-write-wins。“另存副本”明确指**导出本地 JSON/YAML 备份文件**，不创建第二份服务端草稿、不增加 API；随后加载服务端最新稿并人工重放所需编辑，导入时重新校验 file_ref。标签页休眠、断网和 visibility change 后先重查 revision。
 
-手填或提案在同一次保存中移除全部旧行并确认新扫描时，只使用新提案密封的文件绑定。仍有旧行且原配对已失效时，不能用另一批扫描替它们确认。预览不写入，确认失败保留原稿，成功只增加一次修订。
+手填或提案在同一次保存中移除全部旧行并确认新扫描时，只使用新提案密封的文件绑定。仍有旧行且原配对已失效时，不能用另一批扫描替它们确认。仅在文件表暂空且提案最后一步为 `apply_pairing` 时，等服务端核验扫描并展开记录后再判定最少行数。单独删空仍须拦截。预览不写入，确认失败保留原稿，成功只增加一次修订。
 
 #### Web 新建运行
 
