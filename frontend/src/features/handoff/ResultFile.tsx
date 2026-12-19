@@ -139,6 +139,7 @@ interface FileProps {
   generationId: string;
   artifact: RunArtifact;
   single?: boolean;
+  showId?: boolean;
   compact?: boolean;
   pruned: ReadonlySet<string>;
   unavailable: ReadonlySet<string>;
@@ -151,7 +152,7 @@ export function resultFilename({ filename: name, artifact_id: id }: RunArtifact)
   return safeArtifactDownloadFilename(candidate, id);
 }
 
-export function ResultFile({ runId, generationId, artifact, downloads, bigWig, single, compact, pruned, unavailable, onUnavailable, children }: FileProps) {
+export function ResultFile({ runId, generationId, artifact, downloads, bigWig, single, showId, compact, pruned, unavailable, onUnavailable, children }: FileProps) {
   const id = artifact.artifact_id;
   const filename = resultFilename(artifact);
   const isManifestName = filename.toLowerCase() === 'bundle.json';
@@ -168,7 +169,7 @@ export function ResultFile({ runId, generationId, artifact, downloads, bigWig, s
           <p className="text-xs text-ink-muted">
             {artifact.role}{bigWig && ' · BigWig'}
             {valid && <span className="metric" title={`${artifact.size_bytes} bytes`}> · {formatBytes(artifact.size_bytes)}</span>}
-            {!primary && <code className="metric"> · {id}</code>}
+            {!primary && (!compact || showId) && <code className="metric"> · {id}</code>}
           </p>
           <details className="text-xs text-ink-muted">
             <summary className="w-fit cursor-pointer hover:text-ink">File details</summary>

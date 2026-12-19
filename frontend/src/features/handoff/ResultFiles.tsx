@@ -79,6 +79,7 @@ export function ResultFiles({
     if (collecting && !loadingMore) onLoadMore();
   }, [collecting, loadingMore, onLoadMore]);
 
+  if (!more && !entries.length && !target) return null;
   const batch = more || entries.length > 1 || entries[0]?.bigWig || loadAll;
   // Filter only the visible list. Selection, ZIP paths and all BigWig must
   // keep using the full generation, including files outside the QC view.
@@ -139,7 +140,6 @@ export function ResultFiles({
             : 'The recorded source is unavailable for this generation.'}</p>
         )}
         {batch && <BatchFiles {...pin} downloads={downloads} entries={entries} located={located} paging={paging} />}
-        {!target && !more && !entries.length && !batch && <p className="notice">No result files are listed for this generation.</p>}
         {(!batch || more) && listed.length > 0 && (
           <>
             <ul className="divide-y divide-border-hairline rounded-xl bg-surface-inset/60">
@@ -151,7 +151,7 @@ export function ResultFiles({
                 </li>
               ))}
             </ul>
-            <p className="text-xs text-ink-muted">Your browser handles each file separately. The server keeps its copy.</p>
+            {more && <p className="text-xs text-ink-muted">Your browser handles each file separately. The server keeps its copy.</p>}
           </>
         )}
         {more && !collecting && !pageFailed && <Button disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading files…' : 'Load more files'}</Button>}
@@ -203,6 +203,13 @@ function FileGroup({ files, selection, expanded, ...pin }: BrowserProps & {
   files: ResultEntry[]; selection: Selection; expanded: boolean;
 }) {
   const label = scopeLabel(files[0]);
+  const names = new Set<string>();
+  const duplicateNames = new Set<string>();
+  for (const { artifact } of files) {
+    const name = resultFilename(artifact);
+    if (names.has(name)) duplicateNames.add(name);
+    names.add(name);
+  }
   const [open, setOpen] = useState(expanded);
   const [visible, showFiles] = useState(30);
   const Arrow = open ? ChevronDown : ChevronRight;
@@ -226,7 +233,8 @@ function FileGroup({ files, selection, expanded, ...pin }: BrowserProps & {
         {files.slice(0, visible).map((entry) => (
           <li key={id(entry)} className="flex items-start gap-3 px-3 py-3 sm:pl-8">
             <Pick files={[entry]} selection={selection} label={`Select file ${id(entry)}`} />
-            <ResultFile {...pin} compact bigWig={entry.bigWig} artifact={entry.artifact}>
+            <ResultFile {...pin} compact bigWig={entry.bigWig} artifact={entry.artifact}
+              showId={duplicateNames.has(resultFilename(entry.artifact))}>
               <p className="mt-1">ZIP path · <code>{entry.path}</code></p>
             </ResultFile>
           </li>

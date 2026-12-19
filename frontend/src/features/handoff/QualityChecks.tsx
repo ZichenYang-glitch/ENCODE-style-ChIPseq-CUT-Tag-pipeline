@@ -3,12 +3,6 @@ import type { MatrixMembership, QcMetric, RunQcMetricsResponse } from '../../api
 import { comparisons, SampleComparison } from './SampleComparison';
 import { Button } from '../../components/ui/button';
 
-export function countMembership(metrics: QcMetric[]) {
-  const groups = { published: 0, excluded_trim: 0, excluded_mapping: 0, unknown: 0 };
-  for (const metric of metrics) groups[metric.membership] += 1;
-  return groups;
-}
-
 // The server can also pass through these fields from the sealed QC record.
 // A blank sample ID alone says nothing about the scope.
 type Measurement = QcMetric & {
@@ -34,6 +28,25 @@ function scopeInfo({ scope, sample_id, experiment_id }: Measurement) {
   const sampleId = ((scope === undefined && !experiment_id) || kind === 'sample') &&
     typeof id === 'string' && id.trim() && (scopeId === undefined || scopeId === id) ? id : undefined;
   return { kind, id, sample, sampleId };
+}
+
+// Never classify an unscoped or conflicting record as a whole-run result.
+export function measurementSummary(metrics: Measurement[]) {
+  const groups = { published: 0, excluded_trim: 0, excluded_mapping: 0, unknown: 0 };
+  let runCount = 0;
+  let unknownSampleMetrics = 0;
+  for (const metric of metrics) {
+    const { kind, sampleId } = scopeInfo(metric);
+    if (metric.membership === 'unknown') {
+      if (kind === 'run' && !metric.sample_id && !metric.experiment_id) {
+        runCount++;
+        continue;
+      }
+      if (sampleId) unknownSampleMetrics++;
+    }
+    groups[metric.membership]++;
+  }
+  return { groups, runCount, unknownSampleMetrics, runOnly: runCount > 0 && runCount === metrics.length };
 }
 
 function sampleOf(metric: QcMetric) {
@@ -69,24 +82,26 @@ function Cell({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function MeasurementRow({ metric, onLocate, canLocateSource }: { metric: Measurement } & FileActions) {
+function MeasurementRow({ metric, showMembership, showReason, onLocate, canLocateSource }: {
+  metric: Measurement; showMembership: boolean; showReason: boolean;
+} & FileActions) {
   const row = useId();
   const { label, sampleId } = measurementScope(metric);
   const source = measurementSource(metric);
   return (
-    <tr data-membership={metric.membership} className="@max-xl:block @max-xl:py-2">
+    <tr data-sample={sampleId !== undefined ? true : undefined} data-membership={metric.membership} className="@max-xl:block @max-xl:py-2">
       <Cell label="Metric"><span id={row} className="font-medium text-ink">{metric.metric}</span></Cell>
       <Cell label="Value">
         <span className="metric">{metric.value ?? (metric.status === 'not_applicable' ? 'Not applicable' : 'Missing')}</span>
         {metric.value != null && typeof metric.unit === 'string' && <span className="text-ink-muted"> {metric.unit}</span>}
       </Cell>
       <Cell label="Scope"><span id={row + '-scope'}>{label}</span></Cell>
-      <Cell label="Membership">
+      {showMembership && <Cell label="Membership">
         <span className={metric.membership === 'published' ? '' : 'text-status-filtered'}>{metric.membership}</span>
-      </Cell>
-      <Cell label="Reason">
+      </Cell>}
+      {showReason && <Cell label="Reason">
         {metric.reason_code ? <code className="metric">{metric.reason_code}</code> : <span className="text-ink-muted">Not reported</span>}
-      </Cell>
+      </Cell>}
       <td className="@max-xl:block @max-xl:h-auto @max-xl:border-0">
         <div className="flex flex-wrap items-center gap-1.5 py-1">
           {sampleId && (
@@ -111,12 +126,14 @@ interface QualityProps extends FileActions {
   compare: boolean;
   qc: RunQcMetricsResponse;
   matrices: MatrixMembership[] | null;
-  groups: ReturnType<typeof countMembership>;
+  summary: ReturnType<typeof measurementSummary>;
   detailsRef: RefObject<HTMLDetailsElement>;
 }
 
-export function QualityChecks({ qc, matrices, groups, detailsRef, compare, ...actions }: QualityProps) {
+export function QualityChecks({ qc, matrices, summary, detailsRef, compare, ...actions }: QualityProps) {
   const series = useMemo(() => compare ? comparisons(qc.metrics, sampleOf) : [], [compare, qc.metrics]);
+  const { groups, runCount, runOnly } = summary;
+  const showReason = qc.metrics.some(metric => metric.reason_code);
   const needsReview = !matrices || matrices.some(matrix => matrix.unknown.length > 0) ||
     qc.metrics.some(metric => metric.membership !== 'published' || metric.value == null || metric.reason_code);
   return (
@@ -134,26 +151,37 @@ export function QualityChecks({ qc, matrices, groups, detailsRef, compare, ...ac
         ))}
         {qc.metrics.length > 0 && (
           <>
-            <div className="space-y-1 text-xs text-ink-muted">
-              {qc.metrics.length > 1 && <p>Counts are per measurement. A sample can appear more than once.</p>}
+            {!runOnly && qc.metrics.length > 1 && <div className="space-y-1 text-xs text-ink-muted">
+              <p>Counts are per measurement. A sample can appear more than once.</p>
               <p className="flex flex-wrap gap-x-4 gap-y-1 text-ink">
-                <span className="font-medium">Measurement summary</span>
-                <span>Published {groups.published}</span>
-                <span>Excluded at trim {groups.excluded_trim}</span>
-                <span>Excluded at mapping {groups.excluded_mapping}</span>
-                <span>Unknown {groups.unknown}</span>
+                {runCount > 0 && <span>Run-level {runCount}</span>}
+                {groups.published > 0 && <span>Published {groups.published}</span>}
+                {groups.excluded_trim > 0 && <span>Excluded at trim {groups.excluded_trim}</span>}
+                {groups.excluded_mapping > 0 && <span>Excluded at mapping {groups.excluded_mapping}</span>}
+                {groups.unknown > 0 && <span>Unknown {groups.unknown}</span>}
               </p>
-            </div>
+            </div>}
             <div className="max-h-72 overflow-auto rounded-lg border border-border-hairline" tabIndex={0}>
               <table className="data-table table-fixed @max-xl:block" aria-label="QC measurements">
                 <thead className="@max-xl:sr-only @xl:sticky @xl:top-0">
-                  <tr><th>Metric</th><th>Value</th><th>Scope</th><th>Membership</th><th>Reason</th><th className="w-36 @4xl:w-60">Files</th></tr>
+                  <tr>
+                    <th>Metric</th><th>Value</th><th>Scope</th>
+                    {!runOnly && <th>Membership</th>}
+                    {showReason && <th>Reason</th>}
+                    <th className="w-36 @4xl:w-60">Files</th>
+                  </tr>
                 </thead>
                 <tbody className="@max-xl:block @max-xl:divide-y @max-xl:divide-border-hairline">
-                  {qc.metrics.map((metric, i) => <MeasurementRow key={i} metric={metric} {...actions} />)}
+                  {qc.metrics.map((metric, i) => <MeasurementRow key={i} metric={metric} showMembership={!runOnly} showReason={showReason} {...actions} />)}
                 </tbody>
               </table>
             </div>
+            {runOnly && (
+              <details className="text-xs text-ink-muted">
+                <summary className="w-fit">QC details</summary>
+                <p>Recorded membership · unknown</p>
+              </details>
+            )}
           </>
         )}
         {qc.matrix_columns.length > 0 && (

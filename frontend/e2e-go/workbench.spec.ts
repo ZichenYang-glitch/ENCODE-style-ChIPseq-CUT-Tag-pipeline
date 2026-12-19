@@ -335,14 +335,41 @@ test('evidence reads each log stream for the selected Attempt', { tag: '@evidenc
   expect((await cross.json()).code).toBe('NOT_FOUND');
 });
 
+test('whole-run download stays distinct from sample membership', { tag: '@handoff' }, async ({ page, site }, info) => {
+  await publish(page, site, [7, 11].map((n, i) => ({ ...rows[i], cells: { ...rows[i].cells, fragments: String(n) } })));
+  await page.getByRole('link', { name: 'Results', exact: true }).click();
+  const status = page.getByRole('region', { name: 'Result status' });
+  const summary = status.getByText('Whole-run download only');
+  const download = page.getByRole('button', { name: 'Download counts.tsv', exact: true });
+  await expect(summary).toBeVisible();
+  await expect(status.getByText('Current handoff · Blocked')).toBeAttached();
+  await expect(page.getByText('bundle.json SHA-256 Verified')).toBeVisible();
+  await expect(page.getByRole('table', { name: 'QC measurements' })).toContainText('18');
+  await expect(page.getByText('Recorded membership · unknown')).toBeHidden();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expectNoPageOverflow(page);
+    await expect(download).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('count-' + width + '.png'), animations: 'disabled' });
+  }
+  await summary.press('Enter');
+  await expect(status.getByText('No downstream handoff is listed for this version.')).toBeVisible();
+  await page.getByText('QC details').press('Space');
+  await expect(page.getByText('Recorded membership · unknown')).toBeVisible();
+  const transfer = page.waitForEvent('download');
+  await download.press('Enter');
+  expect(await readFile(await (await transfer).path(), 'utf8')).toBe('fragments\n18\n');
+});
+
 test('handoff download equals the verified standalone generation', { tag: '@handoff' }, async ({ page, site }, info) => {
   const { run, attempt, generation } = await publish(page, site);
   await page.getByRole('link', { name: 'Results', exact: true }).click();
   const status = page.getByRole('region', { name: 'Result status' });
   await expect(status.getByText('Results published', { exact: true })).toBeVisible();
-  await expect(status.getByText('Files available for download')).toBeVisible();
-  await expect(status.getByText('Handoff not ready')).toBeVisible();
-  await expect(status.getByText('1 measurement has unknown membership.')).toBeVisible();
+  await expect(status.getByRole('link', { name: '1 downloadable file' })).toBeVisible();
+  await status.getByText('Whole-run download only').press('Enter');
+  await expect(status.getByText('No downstream handoff is listed for this version.')).toBeVisible();
+  await expect(status.getByText('Current handoff · Blocked')).toBeAttached();
   await expect(page.getByRole('region', { name: 'Workflow report' })).toHaveCount(0);
   await expect(page.getByRole('table', { name: 'QC measurements' })).toContainText('4656');
   await expect(page.getByText('bundle.json SHA-256 Verified', { exact: true })).toBeVisible();
@@ -365,10 +392,10 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   await page.getByRole('button', { name: 'Copy verification command' }).click();
   await expect(page.getByText('Verification command copied.', { exact: true })).toBeVisible();
   expect(await page.evaluate(async value => (await navigator.clipboard.readText()) === value, command)).toBe(true);
-  await expect(status.getByText('Handoff not ready')).toBeVisible();
+  await expect(status.getByText('Whole-run download only')).toBeVisible();
   await expectNoPageOverflow(page);
   const qc = page.locator('#quality-checks');
-  const summary = qc.locator('summary');
+  const summary = qc.locator(':scope > summary');
   await summary.click();
   await expect(qc).toHaveJSProperty('open', false);
   await status.getByRole('button', { name: 'Review quality checks' }).click();

@@ -857,9 +857,9 @@ test('@handoff verifies canonical bytes and retains a 410 historical tombstone',
   await expect(page.getByText('SHA-256 Verified')).toBeVisible();
   const status = page.getByRole('region', { name: 'Result status' });
   await expect(status.getByText('Run failed')).toBeVisible();
-  await expect(status.getByText('Files available for download')).toHaveCount(0);
-  await expect(status.getByText('Handoff not ready')).toBeVisible();
-  await expect(status.getByText('1 measurement has unknown membership.')).toBeVisible();
+  await expect(status.getByRole('link', { name: /downloadable/ })).toHaveCount(0);
+  await expect(status.getByText('Downstream handoff blocked')).toBeVisible();
+  await expect(status.getByText('Sample membership is unknown for 1 measurement.')).toBeVisible();
   await page.getByLabel('Result version').selectOption('gen-old');
   await expect(page.getByText('Tombstone for gen-old')).toBeVisible();
   await expect(status).toHaveCount(0);
@@ -1048,9 +1048,12 @@ test('one-click BigWig waits for the last page, aborts a partial ZIP and retries
 });
 
 for (const width of [1280, 390, 320]) {
-  test(`same-name reports at ${width}px show the owner and download the matching original`, async ({ page }) => {
+  test(`same-name reports at ${width}px show the owner and download the matching original`, async ({ page }, info) => {
     await mockControlPlane(page);
     const generation_id = 'gen-current';
+    await page.route('**/api/v1/runs/run-1', route => route.fulfill({ json: {
+      run: { ...run, state: 'succeeded', current_generation_id: generation_id },
+    } }));
     const reports = [
       { id: 'alpha', owner: 'S01' }, { id: 'beta', owner: 'S02' },
       { id: 'one', owner: 'S03' }, { id: 'two', owner: 'S03' },
@@ -1073,6 +1076,12 @@ for (const width of [1280, 390, 320]) {
     await expect(buttons).toHaveCount(4);
     expect(requested).toEqual([]);
     await page.setViewportSize({ width, height: 844 });
+    const status = page.getByRole('region', { name: 'Result status' });
+    await expect(status.getByText('Results published')).toBeVisible();
+    await expect(status.getByText('Sample membership is unknown for 1 measurement.')).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('reports-' + width + '.png'), animations: 'disabled' });
+    await status.getByRole('link', { name: 'Reports and files' }).press('Enter');
+    await expect(page.locator('#result-files')).toBeFocused();
     for (const { id, owner } of reports) {
       const label = 'Download report · qc.html · Sample · ' + owner + (owner === 'S03' ? ' · ' + id : '');
       const button = buttons.filter({ hasText: label });
@@ -1605,6 +1614,7 @@ test('an open handoff page observes reclamation after explicit deletion', async 
   });
   await page.goto('/runs/run-1?view=handoff');
   await expect(page.getByText('SHA-256 Verified')).toBeVisible();
+  await page.getByText('Manage this version').press('Enter');
   await page.getByRole('button', { name: 'Explicit delete…' }).click();
   await page.getByLabel('Type exact generation ID to authorize').fill('gen-current');
   await page.getByRole('button', { name: 'Authorize exact delete' }).click();

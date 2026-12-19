@@ -75,15 +75,17 @@ export function GenerationActions({ run, generation }: { run: RunRecord; generat
 
   return (
     <section aria-label="Generation actions" className="space-y-2 border-t border-border-hairline pt-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="mr-auto text-sm font-medium text-ink-muted">Manage this generation</h3>
-        <Button size="sm" disabled={lifecyclePending} onClick={() => confirm('prune')}>
-          <Scissors aria-hidden="true" size={13} /> Prune by role…
-        </Button>
-        <Button size="sm" variant="danger" disabled={lifecyclePending} onClick={() => confirm('delete')}>
-          <Trash2 aria-hidden="true" size={13} /> Explicit delete…
-        </Button>
-      </div>
+      <details>
+        <summary className="w-fit py-1 text-sm font-medium">Manage this version</summary>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={lifecyclePending} onClick={() => confirm('prune')}>
+            <Scissors aria-hidden="true" size={13} /> Prune by role…
+          </Button>
+          <Button size="sm" variant="danger" disabled={lifecyclePending} onClick={() => confirm('delete')}>
+            <Trash2 aria-hidden="true" size={13} /> Explicit delete…
+          </Button>
+        </div>
+      </details>
       {lifecycleMessage && !lifecycle && <p role="status" className="notice">{lifecycleMessage}</p>}
 
       <Dialog open={lifecycle !== null} onOpenChange={(open) => { if (!open && !lifecyclePending) setLifecycle(null); }}>

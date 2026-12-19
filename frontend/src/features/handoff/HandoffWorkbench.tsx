@@ -12,6 +12,7 @@ import type {
 import { ApiError } from '../../api/fetcher';
 import { downloadCanonicalBytes, verifyCanonicalBytes, type CanonicalVerification } from '../../domain/handoff/canonicalVerify';
 import { currentHandoff, prunedArtifacts } from '../../domain/handoff/current';
+import { ownership } from '../../domain/handoff/resultInventory';
 import { reportSource, reportView } from '../../domain/handoff/qualityReport';
 import { DigestCopy } from '../../components/scientific/DigestCopy';
 import { GenerationPinBanner } from '../../components/scientific/GenerationPinBanner';
@@ -20,7 +21,7 @@ import { Button } from '../../components/ui/button';
 import { useAgentContext } from '../../app/agent-context';
 import type { DownloadChoices } from './ArchiveActions';
 import { GenerationActions } from './GenerationActions';
-import { countMembership, QualityChecks, type QcFileTarget } from './QualityChecks';
+import { measurementSummary, QualityChecks, type QcFileTarget } from './QualityChecks';
 import { fileAccessError, FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
 import { isReport, ResultFiles } from './ResultFiles';
 import { SampleReport } from './SampleReport';
@@ -290,11 +291,18 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
   // A complete copy is required even when a surviving profile is still ready.
   const canVerifyOffline = /^[0-9a-f]{64}$/.test(digest) && !trackUnavailable && unavailable.size === 0 &&
     artifacts.every(hasValidSize) && !hasMissingMembers(handoff, session, inventory);
-  const groups = countMembership(qc.metrics);
+  const summary = measurementSummary(qc.metrics);
+  const { runOnly, unknownSampleMetrics } = summary;
   const ready = current.status === 'Ready';
   const hasChecks = qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
   const downloadable = new Set(artifacts.filter(file => hasValidSize(file) && !unavailable.has(file.artifact_id))
     .map(file => file.artifact_id));
+  // An explicitly empty profile list differs from an omitted one. Only describe
+  // download scope after the complete file inventory confirms it.
+  const wholeRunDownload = runOnly && qc.ready_handoff === false && !qc.matrix_columns.length &&
+    current.matrices?.length === 0 && !handoff.issues.length &&
+    'handoffs' in handoff && Array.isArray(handoff.handoffs) && handoff.handoffs.length === 0 &&
+    !files.hasNextPage && downloadable.size > 0 && artifacts.every(file => ownership(file).kind === 'run');
   const source = view && reportSource(view, artifacts);
   const preview = view && (source || files.hasNextPage) ? view : undefined;
   const reports = artifacts.filter(file => file.artifact_id !== source?.artifact_id && downloadable.has(file.artifact_id) && isReport(file));
@@ -313,47 +321,73 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
     details.open = true;
     details.querySelector('summary')?.focus({ preventScroll: true });
     // Reveal the affected measurement inside the scrolling list without reordering it.
-    const unknown = details.querySelector('[data-membership="unknown"]');
+    const unknown = details.querySelector('[data-membership="unknown"][data-sample]') ??
+      details.querySelector('[data-membership="unknown"]');
     unknown?.scrollIntoView?.({ block: 'center' });
     details.scrollIntoView?.({ block: 'start' });
   };
+  const review = hasChecks && (!ready || unknownSampleMetrics > 0) && (
+    <Button variant="ghost" size="sm" className="text-status-filtered hover:bg-surface" aria-controls="quality-checks" onClick={reviewChecks}>
+      Review quality checks <ArrowDown aria-hidden="true" size={14} />
+    </Button>
+  );
+  const missingOutputs = current.blocked.some(({ reasons }) =>
+    reasons.some(code => code.startsWith('MISSING_ROLE.') || code.startsWith('MISSING_OWNER.')));
+  const warning = !wholeRunDownload && (current.status === 'Blocked' || current.blocked.length > 0);
   return (
     <>
       <section aria-label="Result status" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-muted">
         <RunStatusPill run={run} />
-        {!ready && downloadable.size > 0 && <span>Files available for download</span>}
-        {current.status === 'Blocked' && <StatusPill status="FILTERED" label="Handoff not ready" />}
         <section role="status" aria-label="Current handoff"
-          className={current.unknown || current.blocked.length || groups.unknown ? 'notice notice-warning order-last w-full' : undefined}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-1">
-              <strong className="sr-only">Current handoff · {current.status}</strong>
-              {current.unknown && <p>Unknown membership blocks handoff.</p>}
-              {current.status === 'Unconfirmed' && <p>Insufficient evidence to confirm handoff.</p>}
-              {current.ready.length > 0 && (
-                <details>
-                  <summary className="w-fit">{ready ? <StatusPill status="READY" label="Ready for handoff" /> : 'Handoff details'}</summary>
-                  {current.ready.map(profile => <p key={profile}>{profile} · Ready</p>)}
-                </details>
-              )}
-              {current.blocked.map(({ profile, reasons }) => <p key={profile}>{[profile, 'Blocked', ...reasons].join(' · ')}</p>)}
-              {groups.unknown > 0 && (
-                <p>{groups.unknown === 1 ? '1 measurement has' : `${groups.unknown} measurements have`} unknown membership.</p>
-              )}
+          className={warning ? 'notice notice-warning order-last w-full' : undefined}>
+          <strong className="sr-only">Current handoff · {current.status}</strong>
+          {wholeRunDownload ? (
+            <details>
+              <summary className="w-fit py-1">Whole-run download only</summary>
+              <p>No downstream handoff is listed for this version.</p>
+              {review}
+            </details>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-1">
+                {current.status === 'Blocked' && <strong>Downstream handoff blocked</strong>}
+                {current.status === 'Unconfirmed' && <p>Downstream handoff unconfirmed</p>}
+                {current.unknown && (
+                  <p>{current.matrices?.some(matrix => matrix.unknown.length)
+                    ? 'Some samples have unknown matrix membership.'
+                    : unknownSampleMetrics
+                      ? `Sample membership is unknown for ${unknownSampleMetrics} ${unknownSampleMetrics === 1 ? 'measurement' : 'measurements'}.`
+                      : 'QC membership is unknown.'}</p>
+                )}
+                {ready && current.blocked.length > 0 && <strong>Some downstream handoffs are blocked</strong>}
+                {missingOutputs && <p>Required outputs are missing.</p>}
+                {(ready || current.blocked.length > 0) && (
+                  <details>
+                    <summary className="w-fit py-0.5">
+                      {current.blocked.length ? 'Handoff details' : <StatusPill status="READY" label="Ready for handoff" />}
+                    </summary>
+                    {current.ready.map(profile => <p key={profile}>{profile} · Ready</p>)}
+                    {current.blocked.map(({ profile, reasons }) => (
+                      <p key={profile}>{[profile, 'Blocked', ...reasons].join(' · ')}</p>
+                    ))}
+                  </details>
+                )}
+              </div>
+              {review}
             </div>
-            {hasChecks && (!ready || groups.unknown > 0) && (
-              <Button variant="ghost" size="sm" className="text-status-filtered hover:bg-surface" aria-controls="quality-checks" onClick={reviewChecks}>
-                Review quality checks <ArrowDown aria-hidden="true" size={14} />
-              </Button>
-            )}
-          </div>
+          )}
         </section>
         <div className="ml-auto flex flex-wrap gap-2">
           {tracks.length > 0 && (
             <a href="#result-tracks" className="button-secondary"><Layers size={15} aria-hidden /> Tracks · {tracks.length}</a>
           )}
           {(hasChecks || preview) && (artifacts.length > 0 || files.hasNextPage) && (
-            <a href="#result-files" className="button-secondary"><Folder size={15} aria-hidden /> {reports.length && !target ? 'Reports and files' : 'Files'}</a>
+            <a href="#result-files" className="button-secondary">
+              <Folder size={15} aria-hidden />
+              {reports.length && !target ? 'Reports and files'
+                : !target && !files.hasNextPage && downloadable.size
+                  ? `${downloadable.size} downloadable ${downloadable.size === 1 ? 'file' : 'files'}` : 'Files'}
+            </a>
           )}
         </div>
       </section>
@@ -368,7 +402,7 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
           more={files.hasNextPage} unavailable={unavailable} onUnavailable={reportUnavailable} />
       )}
       {hasChecks && (
-        <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks} compare={!preview}
+        <QualityChecks qc={qc} matrices={current.matrices} summary={summary} detailsRef={checks} compare={!preview}
           canLocateSource={id => downloadable.has(id) || (files.hasNextPage && !artifactIds.has(id) && !unavailable.has(id))}
           onLocate={(next, button) => { origin.current = button; setTarget(next); }}
         />
@@ -496,7 +530,7 @@ function BundleManifest({ handoff, generation, canVerifyOffline }: {
             {verification?.status === 'mismatch' && <StatusPill status="FAILED" label="bundle.json SHA-256 Mismatch" />}
             {verification?.status === 'unavailable' && <StatusPill status="UNKNOWN" label="bundle.json not verified in this browser" />}
           </div>
-          <p className="text-xs text-ink-muted">SHA-256 checks the original bundle.json only. See Current handoff for availability.</p>
+          <p className="text-xs text-ink-muted">This check covers only the original bundle.json.</p>
         </div>
         <div className="space-y-1">
           <Button size="sm" onClick={download}>

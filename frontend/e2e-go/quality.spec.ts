@@ -61,7 +61,23 @@ for (const mode of ['native', 'reverse'] as const) {
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
         await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
       };
+      const status = page.getByRole('region', { name: 'Result status' });
+      const reason = status.getByText(/MISSING_ROLE\./);
+      await expect(reason).toBeHidden();
       await capture('summary');
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(status.getByText('Downstream handoff blocked')).toBeInViewport();
+        await expect(status.getByText('Required outputs are missing.')).toBeInViewport();
+        await expect(report.getByRole('button', { name: /Download original/ })).toBeInViewport();
+        await capture('blocked-' + width);
+        const details = status.getByText('Handoff details');
+        await details.press('Enter');
+        await expect(reason).toBeVisible();
+        await details.press('Space');
+        await expect(reason).toBeHidden();
+      }
+      await page.setViewportSize({ width: 1440, height: 1024 });
       for (const { execution_token, sample_id } of owners) {
         const row = rows.find(r => r[0] === execution_token)!;
         const button = table.getByRole('button', { name: JSON.stringify(sample_id), exact: true });

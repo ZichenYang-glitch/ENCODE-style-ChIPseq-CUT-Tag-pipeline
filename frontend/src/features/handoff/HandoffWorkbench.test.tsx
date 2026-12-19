@@ -63,6 +63,7 @@ describe('Generation pin and 410 tombstone', () => {
     try {
       const user = userEvent.setup();
       renderWithProviders(<HandoffWorkbench run={run} />);
+      await user.click(await screen.findByText('Manage this version'));
       await user.click(await screen.findByRole('button', { name: 'Prune by role…' }));
       const dialog = screen.getByRole('dialog', { name: 'Prune selected artifact roles' });
       expect(dialog).toBeInTheDocument();
@@ -112,6 +113,7 @@ describe('Generation pin and 410 tombstone', () => {
       renderWithProviders(<HandoffWorkbench run={run} />);
       expect(await screen.findByText('Bundle manifest')).toBeInTheDocument();
       expect(screen.getByLabelText(commandLabel)).toHaveValue(currentCommand);
+      await user.click(await screen.findByText('Manage this version'));
       await user.click(screen.getByRole('button', { name: 'Explicit delete…' }));
       await user.type(screen.getByLabelText('Type exact generation ID to authorize'), 'gen-current');
       await user.click(screen.getByRole('button', { name: 'Authorize exact delete' }));
@@ -322,8 +324,15 @@ describe('Pinned result downloads', () => {
     { handoffs: [delivery, { profile: 'other', status: 'blocked', reason_codes: ['ARTIFACT_PRUNED'] }] },
   ])('withholds offline verification even when a surviving profile remains ready (%#)', async (overrides) => {
     runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery], ...overrides });
-    await load();
-    expect(screen.getByText('Ready for handoff')).toBeVisible();
+    const { user } = await load();
+    if (overrides.handoffs?.some(item => item.status === 'blocked')) {
+      expect(screen.getByText('Some downstream handoffs are blocked')).toBeVisible();
+      await user.click(screen.getByText('Handoff details'));
+      expect(screen.getByText('other · Blocked · ARTIFACT_PRUNED')).toBeVisible();
+    } else {
+      await user.click(screen.getByText('Ready for handoff'));
+    }
+    expect(screen.getByText('delivery · Ready')).toBeVisible();
     expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
   });
 
@@ -349,10 +358,15 @@ describe('Pinned result downloads', () => {
     const current = screen.getByLabelText('Current handoff');
     expect(current).toHaveTextContent('Current handoff · Ready');
     expect(current).toHaveTextContent('delivery · Ready');
-    expect(screen.getByText('Ready for handoff')).toBeVisible();
-    expect(screen.queryByText('Handoff not ready')).not.toBeInTheDocument();
+    expect(screen.getByText('Some downstream handoffs are blocked')).toBeVisible();
+    expect(screen.getByText('Required outputs are missing.')).toBeVisible();
+    expect(screen.getByText(/MISSING_ROLE.absent/)).not.toBeVisible();
+    await userEvent.click(screen.getByText('Handoff details'));
+    expect(screen.getByText('delivery · Ready')).toBeVisible();
+    expect(screen.getByText(/MISSING_ROLE.absent/)).toBeVisible();
+    expect(screen.queryByText('Downstream handoff blocked')).not.toBeInTheDocument();
     expect(current).toHaveTextContent('downstream · Blocked · MISSING_ROLE.absent');
-    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/membership is unknown|unknown matrix membership/)).not.toBeInTheDocument();
     expect(screen.getByText(/counts · Published 2/)).toHaveTextContent('Unknown 0');
     expect(screen.getByText(/tpm · Published 1/)).toHaveTextContent('Excluded at mapping 1 · Unknown 0');
     expect(within(screen.getByRole('table', { name: 'QC measurements' })).getByText('unknown')).toBeVisible();
@@ -369,9 +383,11 @@ describe('Pinned result downloads', () => {
     expect(current).toHaveTextContent('Current handoff · Ready');
     expect(current).toHaveTextContent('results · Ready');
     expect(current).toHaveTextContent('lanes · Blocked · MISSING_OWNER.lanes.s000001');
-    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/membership is unknown|unknown matrix membership/)).not.toBeInTheDocument();
     const row = screen.getByRole('row', { name: /fragments/ });
-    expect(within(row).getByText('unknown')).toBeVisible();
+    expect(within(row).queryByText('unknown')).toBeNull();
+    await userEvent.click(screen.getByText('QC details'));
+    expect(screen.getByText('Recorded membership · unknown')).toBeVisible();
     expect(within(row).getByText('17')).toBeVisible();
   });
 
@@ -383,7 +399,7 @@ describe('Pinned result downloads', () => {
     await load();
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
     expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
-    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/membership is unknown|unknown matrix membership/)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -395,7 +411,8 @@ describe('Pinned result downloads', () => {
     runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [delivery] });
     runs.listRunQcMetrics.mockResolvedValue({ ...qc, ...overrides });
     await load();
-    expect(screen.getByText('Unknown membership blocks handoff.')).toBeVisible();
+    expect(screen.getByText('Downstream handoff blocked')).toBeVisible();
+    expect(screen.getByText(/membership is unknown|unknown matrix membership/)).toBeVisible();
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
     expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
   });
@@ -426,7 +443,7 @@ describe('Pinned result downloads', () => {
     await load();
     expect(screen.getByLabelText('Current handoff')).not.toHaveTextContent('Ready');
     expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
-    expect(screen.queryByText('Unknown membership blocks handoff.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/membership is unknown|unknown matrix membership/)).not.toBeInTheDocument();
   });
 
   it('removes stale controls during a prune refresh and keeps the operation receipt', async () => {
@@ -438,6 +455,7 @@ describe('Pinned result downloads', () => {
     runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', artifacts: [{ ...file, availability: 'pruned' }], next_cursor: null });
     viewer.getRunBrowserSession.mockResolvedValue({ ...session, tracks: [] });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 202 }));
+    await user.click(await screen.findByText('Manage this version'));
     await user.click(screen.getByRole('button', { name: 'Prune by role…' }));
     await user.type(screen.getByLabelText('Type exact generation ID to authorize'), 'gen-current');
     await user.click(screen.getByRole('button', { name: 'Authorize role prune' }));
@@ -554,7 +572,7 @@ describe('Pinned result downloads', () => {
     expect(screen.queryByRole('button', { name: /Download|Range/ })).not.toBeInTheDocument();
     useOld();
     await user.selectOptions(picker, old.generation_id);
-    expect(await screen.findByText('Unknown membership blocks handoff.')).toBeVisible();
+    expect(await screen.findByText('Sample membership is unknown for 1 measurement.')).toBeVisible();
     expect(runs.getRunGenerationHandoff.mock.calls[2][2].signal.aborted).toBe(true);
     await act(async () => { finish(pinned); await late; });
     expect(picker).toHaveValue(old.generation_id);
@@ -1418,7 +1436,7 @@ describe('Pinned result downloads', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Unavailable');
     expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
     expect(download).toBeDisabled();
-    expect(screen.queryByText('Files available for download')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /downloadable/ })).not.toBeInTheDocument();
     expect(artifactDownload.saveArtifactBlob).not.toHaveBeenCalled();
     expect(screen.queryByText('Sent to browser')).not.toBeInTheDocument();
     expect(screen.queryByText('Internal details')).not.toBeInTheDocument();
@@ -1474,9 +1492,9 @@ describe('Pinned result downloads', () => {
       ],
     });
     await load();
-    expect(screen.getByText('Handoff not ready')).toBeVisible();
+    expect(screen.getByText('Downstream handoff blocked')).toBeVisible();
     expect(screen.queryByText('Ready for handoff')).not.toBeInTheDocument();
-    expect(screen.getByText('1 measurement has unknown membership.')).toBeVisible();
+    expect(screen.getByText('Sample membership is unknown for 1 measurement.')).toBeVisible();
     expect(screen.getByText('Quality checks · 2 measurements')).toBeVisible();
     expect(screen.getByText('Excluded at trim 1')).toBeVisible();
     expect(screen.getByText('Unknown 1')).toBeVisible();
@@ -1494,8 +1512,10 @@ describe('Pinned result downloads', () => {
     const { user, download } = await load();
     const status = within(screen.getByRole('region', { name: 'Result status' }));
     expect(status.getByText('Results published')).toBeVisible();
-    expect(status.getByText('Files available for download')).toBeVisible();
-    expect(status.getByText('Handoff not ready')).toBeVisible();
+    expect(status.getByRole('link', { name: '1 downloadable file' })).toBeVisible();
+    expect(status.queryByText('Whole-run download only')).toBeNull();
+    expect(status.getByText('QC membership is unknown.')).toBeVisible();
+    expect(status.getByText('Downstream handoff blocked')).toBeVisible();
     const summary = screen.getByText('Quality checks · 1 measurement');
     await user.click(summary);
     expect(summary.parentElement).not.toHaveAttribute('open');
@@ -1503,11 +1523,56 @@ describe('Pinned result downloads', () => {
     expect(summary).toHaveFocus();
     expect(summary.parentElement).toHaveAttribute('open');
     const table = within(screen.getByRole('table', { name: 'QC measurements' }));
-    for (const text of ['Run-level', 'fragments', '4656', 'count', 'unknown', 'Not reported']) {
+    for (const text of ['Run-level', 'fragments', '4656', 'count']) {
       expect(table.getByText(text)).toBeVisible();
     }
+    expect(table.queryByText('Membership')).toBeNull();
+    expect(table.queryByText('Not reported')).toBeNull();
+    await user.click(screen.getByText('QC details'));
+    expect(screen.getByText('Recorded membership · unknown')).toBeVisible();
     await user.click(download);
     expect(artifactDownload.saveArtifactBlob).toHaveBeenCalledWith(data, 'counts.tsv');
+  });
+
+  it.each([
+    { scope: undefined, sample_id: '' },
+    { scope: { kind: 'run' }, sample_id: 'S1' },
+    { scope: { kind: 'sample', id: 'S1' }, sample_id: 'S1' },
+  ])('does not infer whole-run scope from missing or conflicting evidence (%#)', async metric => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [] });
+    runs.listRunQcMetrics.mockResolvedValue({
+      ...noMatrices, matrix_membership: undefined, ready_handoff: false, metrics: [{ ...noMatrices.metrics[0], ...metric }],
+    });
+    await load();
+    expect(screen.getByText('Downstream handoff blocked')).toBeVisible();
+    expect(screen.queryByText('Whole-run download only')).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Membership' })).toBeVisible();
+  });
+
+  it('separates run totals from unknown sample membership in a mixed QC list', async () => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [] });
+    runs.listRunQcMetrics.mockResolvedValue({
+      generation_id: 'gen-current', ready_handoff: false, matrix_columns: [],
+      metrics: [...noMatrices.metrics, ...qc.metrics],
+    });
+    await load();
+    expect(screen.getByText('Sample membership is unknown for 1 measurement.')).toBeVisible();
+    expect(screen.getByText('Run-level 1')).toBeVisible();
+    expect(screen.getByText('Unknown 1')).toBeVisible();
+    expect(screen.queryByText('Whole-run download only')).toBeNull();
+  });
+
+  it.each([
+    { artifacts: [file], next_cursor: 'next' },
+    { artifacts: [file, { ...file, artifact_id: 'sample', scope: { kind: 'sample', id: 'A' } }], next_cursor: null },
+  ])('requires a complete run-only inventory for the whole-run message (%#)', async page => {
+    runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, handoffs: [] });
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, ready_handoff: false });
+    runs.listRunArtifacts.mockResolvedValue({ generation_id: 'gen-current', ...page });
+    renderWithProviders(<HandoffWorkbench run={run} />);
+    expect(await screen.findByText('Downstream handoff blocked')).toBeVisible();
+    expect(screen.queryByText('Whole-run download only')).toBeNull();
+    expect(screen.queryByText('Ready for handoff')).toBeNull();
   });
 
   it('counts measurements even for repeated sample IDs and preserves scope, ID whitespace and exact decimals', async () => {
@@ -1522,7 +1587,7 @@ describe('Pinned result downloads', () => {
       ],
     });
     await load();
-    expect(screen.getByText('2 measurements have unknown membership.')).toBeVisible();
+    expect(screen.getByText('Sample membership is unknown for 2 measurements.')).toBeVisible();
     expect(screen.getByText('Counts are per measurement. A sample can appear more than once.')).toBeVisible();
     expect(screen.getByText('Unknown 2')).toBeVisible();
     const table = screen.getByRole('table', { name: 'QC measurements' });
@@ -1557,8 +1622,8 @@ describe('Pinned result downloads', () => {
     renderWithProviders(<HandoffWorkbench run={{ ...run, state: 'failed' }} />);
     const status = await screen.findByRole('region', { name: 'Result status' });
     expect(status).toHaveTextContent('Run failed');
-    expect(status).toHaveTextContent('Handoff not ready');
-    expect(status).not.toHaveTextContent(/Run succeeded|Results published|Files available for download|unknown membership/);
+    expect(status).toHaveTextContent('Downstream handoff blocked');
+    expect(status).not.toHaveTextContent(/Run succeeded|Results published|downloadable|unknown membership/);
     expect(screen.queryByRole('button', { name: 'Review quality checks' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download bundle.json' })).toBeEnabled();
   });
