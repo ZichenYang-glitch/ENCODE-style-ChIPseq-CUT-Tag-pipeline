@@ -110,6 +110,12 @@ L1 保留并最小升级现有 `schemaContract.ts`、`sampleTsv.ts`、`sampleVal
 
 ## 3. 前端领域状态与科学不变量
 
+### 工作台导航与结果展示
+
+**本轮目标，待同版验收。** 现有流程目录入口为 **Packs**。新导航以 **Workflows** 选流程、**Runs** 查历史，保留站点设置、已有权限和深链接。浏览目录不创建空草稿。新建分析沿用[样本登记与跨运行复用](workflow-library-and-configuration-spec.md#样本登记与跨运行复用)和下文的人工准备、启动步骤。
+
+在同一结果版本内优先展示实际可读的 QC、报告入口和样本，保留文件列表与下载。按已发布内容决定展示项，不依赖流程名，不直接执行产物 HTML。桌面和窄屏均须核对两例。有来源和样本归属的指标可分别[定位出处与样本文件](#从-qc-定位文件)。没有 QC 时仍能取回已发布的文件，不推断质量结论。历史结果、失败原因和符合条件的恢复操作仍可找到。
+
 ### 3.1 Draft 2020-12 单方言
 
 `helixweave pack compile` 可离线接受 Draft 7 和 2020-12 原生 Schema，输出唯一 Draft 2020-12 `workbench.schema.json`。浏览器 `SUPPORTED_SCHEMA_DIALECT` 不放宽，RJSF 与独立草稿校验共用同一个显式 Ajv2020 适配器及 dialect/options；禁止远程 `$ref`、任意 JS 条件和把 Draft 7 仅改 `$schema` 字符串。锁定 RJSF v6 的真实适配方式如下，这也是对早期设计中错误 RJSF 子路径入口的勘误：

@@ -1,5 +1,31 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-20 · v1.0 本地实验室版
+
+面向一家实验室管理的 Linux 工作站或内网服务器。当前签收基线为 Linux x86-64 本地候选 `709429bb`。本轮按下表判断进度，后续带日期的条目保留当时的计划和证据。使用步骤见[中文手册](../../packaging/linux/GUIDE.md)。
+
+| 范围 | 已有证据 | 仍待验证 |
+| --- | --- | --- |
+| 工作台与 CLI | 从 **Packs** 选择本站流程，从 **Runs** 查执行记录和结果。可按本流程列名导入 TSV、扫描目录配对、重开草稿和整表换批。`pack search` 可查流程目录。计数演示下载的 `counts.tsv` 合计为 17 | P0 升级现有站点后核对服务、原权限、旧结果和回退条件 |
+| [普通 Bulk RNA-seq](../../packs/bulk-rnaseq/README.md) | 此前实验室 Web 首跑使用 Docker，52 项完成，失败、忽略、缓存均为 0，引擎退出 0。发布指针对应同一运行和尝试，清单 22/22 件存在、非空且大小相符 | 仅记录一次执行与发布。未核验内容、科研 QC、恢复或异机交接。无需重跑本例。官方 test、其他后端和当前候选的现场验证分别记录 |
+| [ENCODE](../../packs/encode-chipseq/site/SITE.md) | 可制备副本和预览。逐样本 `mito_fraction` 下载限隔离合成验证 | P0 核对真实 Snakemake 入口、产物归属与用户取回。随包输入检查通过，结果回放仍未验证 |
+| [Hi-TrAC](../../packs/hitrac-preprocess/site/SITE.md) | 可制备原入口副本，替身覆盖样本归属和 5 件下载。15 项汇总中只核对两项计数 | P0 核对原版预处理执行、可读交付与 QC 来源。随包输入检查通过，结果回放仍未验证。不支持续跑 |
+
+### 开发中的最短路径
+
+- **P0 工作台**　从 **Workflows** 浏览并选流程，从 **Runs** 找到运行并打开结果，先看本次已有的 QC、报告和样本，再取文件。无 QC 仍能下载。按[工作台验收目标](../architecture/frontend-and-agent-plugin-v1-spec.md#工作台导航与结果展示)核对桌面和窄屏，视觉另待确认。
+- **P1 外部表头**　从实验室台账导出 TSV → **Import TSV** → 列名不匹配时人工映射，明确忽略多余列 → 审阅后写入草稿。当前可以先在副本中改列名。
+- **P1 [检索复用样本](../architecture/workflow-library-and-configuration-spec.md#样本登记与跨运行复用)**　保存样本 → 下次按已有字段检索 → 对照来源勾选 → 预览后追加到新分析草稿 → 复核文件与参考。保留原记录。沿用内置 SQLite，不引入外部数据库直连或后台同步。
+
+### 本地候选交付检查表
+
+- [ ] **同版**　记录提交、树和归档 SHA-256。核对源码增量可回放，解压后 `SHA256SUMS` 通过，归档名、`version.json`、CLI、内嵌工作台与依赖清单对应同一构建。
+- [ ] **可照做**　从空目录按[随包说明](../../packaging/linux/README.md)走通离线演示，下载 `counts.tsv` 得到 17。逐项核对实际界面、命令和链接。开发目标经同版验证后才移入使用步骤。
+- [ ] **变更复验**　用合成资料核对新旧表头、错列拒绝、同名不同批次、权限隔离、失效配对、参考缺项及有无 QC 的下载路径。升级另记原站点保留项和回退办法。
+- [ ] **交接**　非作者复核同一候选，逐流程列出执行、交付与恢复的证据和未验项。区分合成、原生计算和站点实测。仅交付脱敏记录，保留[正式科学验收](../architecture/workflow-pack-and-hook-v1-spec.md#g2-发布验收表)与 [G3 发布要求](#g3v100-发布验收)。公开发布、打标签和仓库更名仍需另行授权。
+
+---
+
 ## 2026-12-18 · Workflow 发现与离线目录搜索（IRENE-503）
 
 本轮新增 CLI 流程发现入口 `helixweave pack search <词> [--json]` 与显式目录刷新入口 `helixweave pack refresh [--json]`，衔接 [IRENE-207](../architecture/workflow-library-and-configuration-spec.md#32-多工作流站点irene-207)、[IRENE-497](../architecture/workflow-library-and-configuration-spec.md#4-agent手填和找不到资源时的处理) 与 [ADR-12](../architecture/platform-overview.md#adr-12-流程发现与离线目录索引)。

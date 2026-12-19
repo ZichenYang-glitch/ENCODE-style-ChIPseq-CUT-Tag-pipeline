@@ -6,9 +6,9 @@
 
 ## 首次使用
 
-本包仅供本机合成试用。需要系统 Python 3。核对官方 test 执行版还需要 Git 和可信的本地离线源码。请在包外选择新目录。
+试用请直接运行[本机合成演示](#试用独立计数演示)。有站点账号的成员可直接[登录并准备输入](GUIDE.md#2--在实验室站点准备一次运行)。下方安装步骤供站点维护人使用。需要系统 Python 3。制备 Bulk 执行包还需要 Git 和可信的本地离线源码。请在包外选择新目录。
 
-**准备普通 Bulk 或官方 test 执行包。** 在包根目录按需选择其一执行。两者都按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)与其他 Standard Pack 共用首次授权，内部步骤依 S2i 复用已选定的核准镜像，无需逐个配置样本标签。普通 Bulk 默认复用 `rnaseq-reference-v1` 与现有输入目录，预览时加 `--include-nextflow-config`；官方 test 另用八槽参考与 `--nextflow-profile test`（见[测试执行说明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)）。正式实验室首跑仍待验证。
+**准备普通 Bulk 或官方 test 执行包。** 在包根目录按需选择其一执行，再按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)预览。普通 Bulk 复用 `rnaseq-reference-v1` 与现有输入目录，预览时加 `--include-nextflow-config`。官方 test 另用八槽参考与 `--nextflow-profile test`，见[测试执行说明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。
 
 ```sh
 # 普通 Bulk 执行版（默认，1.0.0-alpha.4.execution.3.images.1）
@@ -55,14 +55,14 @@
 - **读取中断、取消或保存失败**　同一账号、同一代且原件仍全部可读时，核对 **Original ZIP** 旁的路径，点 **Retry same ZIP** 重新打包原清单。若已改选，新的勾选仍保留，点 **Download selected ZIP** 才会按新勾选下载。原清单缺件时不能重试整包。
 - **正在写盘**　看到 **Finalizing ZIP…** 时保持标签页打开，等保存结果。此时不能再次打包。看到 **ZIP saved to disk.** 就已保存，无需重试。小包若显示 **ZIP sent to browser.**，请在浏览器下载记录中确认保存结果。
 
-**分目录回退**　按 Ctrl+C 停止演示。回到上一版 `f28c57b7` 的原目录执行 `./start-demo`，用原密码登录。测试站点先停服，回到旧安装目录，使用旧版自有的配置、Pack、锁和四卷。各版单独保留，新草稿和 `demo-state/` 不要覆盖、混用或迁回旧版。旧核对稿也只供核对。
+**分目录回退**　按 Ctrl+C 停止演示。回到上一版的原目录执行 `./start-demo`，用原密码登录。不同版本的 `demo-state/` 请分开保留。站点升级与回退见[换版说明](GUIDE.md#7--从站点检查到首次登录)。
 
 ## 接入自己的站点
 
-**本候选仅供[本机合成演示](#试用独立计数演示)，请勿启用真实站点。** 重新联网时，请等当前账号确认后再查看或续读 Runs。若已换号，清单从新账号的首页开始。切换账号后仍请刷新旧标签页并核对身份，尤其是未断线时。以下站点入口供核对配置。
+**本地候选不授予部署或数据运行权限。** 只有实验室另行授权的站点才能使用对应流程和数据。重新联网或换账号后，请刷新旧标签页，核对身份后再查看 **Runs**。以下站点入口供核对配置。
 
-- 已有配置时执行 `./start-site ../my-site/site.json`。确认配置与本版程序匹配，先请管理员核准新的 `TableValidator.SHA256`。如在原工作目录使用相对路径，请从原目录调用本包入口。
-- 在已有 Docker 站点[增装或换版](SITE.md#给已有站点增加一个执行流程)时，用 `./helixweave pack install PACK --config SITE` 预览 Standard Nextflow 执行包。只有上游目录时，用 `./helixweave pack scaffold SOURCE --out NEWDIR` 生成作者草稿。已有手工条目也可用 [`pack switch-execution`](SITE.md#为已有流程换版)。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
+- 已有配置时，确认配置与本版程序匹配。启用表格校验器的流程还要请管理员核对 `TableValidator.SHA256`。原服务已停止时用 `./start-site ../my-site/site.json` 启动。如在原工作目录使用相对路径，请从原目录调用本包入口。
+- 在已有 Docker 站点[增装或换版](SITE.md#给已有站点增加一个执行流程)时，用 `./helixweave pack install PACK --config SITE --json` 只读预览 Standard Nextflow 执行包。只有上游目录时，用 `./helixweave pack scaffold SOURCE --out NEWDIR` 生成作者草稿。已有手工条目也可用 [`pack switch-execution`](SITE.md#为已有流程换版)。外部客户端可用 `get_run_evidence` [续读同一次尝试的任务](SITE.md#通过-mcp-续读任务)。
 - `./helixweave init --help` 列出输入目录、参考根、后端和 `--bulk` 预填选项。检测到程序不代表服务可用。历史 Bulk 生产核对稿（`--production-review`）、官方 `test` 输入和源码核对稿均锁定 `review_only: true`，只能核对，禁止用于建号或启动。
 - 已有站点授权的执行包时，按[站点指南](SITE.md#首次准备-bulk-站点)配置站点。默认项和每个追加执行项各有独立的 `PackLockSHA256`，使用 `pack install` 可自动填写。仅在空站点[首次建号](SITE.md#预览配置与首次登录)时使用 `./start-site --bootstrap alice ../my-site/site.json`，将 `alice` 换为管理员用户名。
 - 登录后选 **Ready → New Run** 或 **Resume Draft**。在 **Review** 点 **Prepare run**，等到 **Ready to start** 再点 **Start run**。状态、恢复、QC 与下载见[站点指南](SITE.md)。哪些工作流可用取决于本站配置。包内不含真实执行环境或站点数据。
@@ -79,7 +79,7 @@
 | 准备 Hi-TrAC 本机站点 | [准备与预览](../../packs/hitrac-preprocess/site/SITE.md) | 已用替身验证人工启动、样本归属和 5 件下载。限单输入根和单参考版本，不支持恢复；下一步待真实容器运行与结果验收。 |
 | 准备 ENCODE 副本 | [制备与限制](../../packs/encode-chipseq/site/SITE.md) | 仅制备、预览和 Snakemake 合成只读暂存；下一步待原生流程、真实容器与结果规则验收。 |
 
-三条科学流程均未在本版实跑。站点工具不会改变演示权限。若只想试一次从提交到下载的完整操作，请使用下方计数演示。
+**已有实测范围。** 此前实验室站点通过 Web 启动过一次普通 Bulk + Docker。52 项全部完成，退出码 0。同一次尝试发布的 22 件文件均存在、非空、大小与清单相符。该记录只覆盖当次计算和发布，未核验文件内容、科研质量、恢复或异机交接。它与下方 31 件合成回放分开记录，不能据此判定本候选或其他站点已经实跑通过。官方 test、Hi-TrAC 和 ENCODE 仍待真实站点验收。
 
 ## 试用独立计数演示
 
@@ -143,7 +143,7 @@ Hi-TrAC 和 ENCODE 的结果发布仍为 `unverified`。要在本目录核对两
 
 本演示允许以 `subreaper_pgid` 在本机管理进程，限单用户合成试用。不要导入实际数据、对外开放服务或将演示站点改作生产配置。停服后移动目录会使已保存的绝对路径失效。
 
-`packs/bulk-rnaseq/site/` 含站点示例和离线启动器，能提示缺少的 Java、Nextflow JAR 和插件清单。试用无需运行它。站点须自行提供已核准的环境，示例路径、摘要占位符和合成结果锁不能直接执行上游流程。各 Pack 的开发说明在同版源码的 `packs/<流程 ID>/README.md`。现代 Linux 上的 Docker、离线 Apptainer 部署、真实运行与恢复、异机交接均未在本包验收。旧 Linux 通用兼容性未验证。v1.0 暂不支持老旧 HPC。
+`packs/bulk-rnaseq/site/` 含站点示例和离线启动器，能提示缺少的 Java、Nextflow JAR 和插件清单。试用无需运行它。站点须自行提供已核准的环境，示例路径、摘要占位符和合成结果锁不能直接执行上游流程。各 Pack 的开发说明在同版源码的 `packs/<流程 ID>/README.md`。Docker 与离线 Apptainer 的完整验收、恢复和异机交接均需独立记录。旧 Linux 通用兼容性未验证。v1.0 暂不支持老旧 HPC。
 
 ## 离线核对
 

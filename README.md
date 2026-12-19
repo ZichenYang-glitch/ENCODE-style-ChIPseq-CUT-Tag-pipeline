@@ -2,11 +2,24 @@
 
 HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86-64 package offers separate entry points for a configured site and a synthetic demo. There is no public v1.0 release yet. With only a source checkout, [try the CLI](#check-from-source).
 
+**中文使用手册**　[离线试用](packaging/linux/GUIDE.md#1--在自己电脑上得到第一个结果) · [管理员首装](packaging/linux/GUIDE.md#5--管理员首次准备站点) · [导入样本表](packaging/linux/GUIDE.md#沿用实验室台账) · [配对文件](packaging/linux/GUIDE.md#从已有目录配对文件) · [选择参考](packaging/linux/GUIDE.md#选择参考资源) · [故障恢复](packaging/linux/GUIDE.md#3--看懂记录失败和恢复) · [质控与下载](packaging/linux/GUIDE.md#4--读质控下载文件交接结果)
+
+## Use an existing lab site
+
+Sign in at the address provided by your lab. Open **Packs** to find a workflow or **Runs** to inspect an existing result. Members need a Web account with the appropriate permissions. The site manages its own SQLite database. Keep your lab register where it is and export the required columns as TSV. No external database connection is needed.
+
+1. On a **Ready** workflow, choose **New Run** or **Resume Draft**. Use **Import TSV** for tabular records. For paired files, start with **Scan files & confirm pairs** on an authorized site directory. Confirming a scan adds rows, so avoid importing the same samples twice.
+2. Check sample and read assignments. For a `reference_id` cell, use **Choose reference** and verify the revision. With **Needs reference** you can save a draft while the administrator binds a compatible revision.
+3. In **Review**, choose **Prepare run** to check inputs, save a snapshot, create a record and check site readiness. Wait for **Ready to start**. Only **Start run** submits computation.
+4. Open **Runs** to check the attempt and task logs. After **Results published**, open **Results**, check the generation and sample, inspect available **Quality checks** and download the files. Publication alone gives no QC verdict.
+
+For a preview, expand **Check without saving a copy** and choose **Check only**. This creates no run. If the creation reply is lost, use **Retry preparation** on the same page with the draft unchanged. After leaving or reloading, check **Runs** first.
+
 ## Start a local site
 
 The v1.0 target is a Linux workstation or internal server managed by one lab. A designated Linux administrator can [review the release and confirm the site settings offline](packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点). Existing independent approval files remain supported. Lab members reuse registered versions through the workbench or CLI with their existing permissions.
 
-Unpack the Linux x86-64 candidate in an empty local directory. Keep previous installations in their original directories.
+Compare the archive SHA-256 with the trusted delivery record. Unpack the Linux x86-64 candidate in an empty local directory. Keep previous installations in their original directories.
 
 ```sh
 tar -xzf HelixWeave-candidate-*-linux-amd64.tar.gz &&
@@ -14,15 +27,11 @@ cd HelixWeave-candidate-*-linux-amd64 &&
 sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 ```
 
-The [Chinese user guide](packaging/linux/GUIDE.md) covers your first demo, lab setup, daily work and troubleshooting. Web admins manage ordinary members in **System**. For [administrator handover](packaging/linux/SITE.md#交接-web-管理员), the designated Linux maintainer appoints a successor, waits for them to sign in, then removes the former admin’s role.
+Web admins manage ordinary members in **System**. For [administrator handover](packaging/linux/SITE.md#交接-web-管理员), the designated Linux maintainer appoints a successor, waits for them to sign in, then removes the former admin’s role.
 
 For executable Standard Nextflow Packs on Docker, including the official test execution Pack, [preview first-install settings](packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点) with `./helixweave init DIR --pack PACK --config SITE`. The default preview asks the designated lab account to confirm the generated `--local-admin` command interactively. Only supply `--approval LOCK` to reuse a previously approved external lock. Approval saves a draft. Site readiness and execution still require separate checks.
 
-To start from a blank template, run `./helixweave init ../my-site` to create a private Bulk draft. See `./helixweave init --help` for directory and runtime options. Follow the [packaged setup guide](packaging/linux/SITE.md#首次准备-bulk-站点) to complete the [local workflow settings](docs/development/local-workflow-site.md) and confirm the updated table validator digest with your administrator. With an approved configuration and an existing account, run `./start-site ../my-site/site.json` and open the local URL.
-
-Sign in, choose a ready workflow and open **New Run** or **Resume Draft**. In **Review**, choose **Prepare run** to check and save the inputs, create a record and check site readiness. Wait for **Ready to start**. Only **Start run** submits computation.
-
-For a preview, expand **Check without saving a copy** and choose **Check only**. This creates no run. If the creation reply is lost, use **Retry preparation** on the same page with the draft unchanged. After leaving or reloading, check **Runs** first.
+To start from a blank template, run `./helixweave init ../my-site` to create a private Bulk draft. See `./helixweave init --help` for directory and runtime options. Follow the [packaged setup guide](packaging/linux/SITE.md#首次准备-bulk-站点) to complete the [local workflow settings](docs/development/local-workflow-site.md). Check the validator digest if the workflow uses a table validator. With an approved configuration and an existing account, run `./start-site ../my-site/site.json` and open the local URL.
 
 ## Try the offline demo
 
@@ -53,10 +62,10 @@ Only **Sample fragment count** runs in the demo. Turn off **Ready only** and cho
 
 | Pack | What you can check |
 | --- | --- |
-| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | Inspect inputs and parameters. The alpha.4 synthetic recording covers 31 files. The offline launcher supports Java 21 cache reads and writes. An approved site needs space for one copy of selected inputs and references per run. |
+| [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | One regular Bulk run submitted through the lab workbench on Docker completed and published a generation. All 22 listed files were present, nonempty and matched the recorded sizes. Content validation, scientific QC and recovery remain unverified. The 31-file alpha.4 recording is a separate synthetic test. |
 | [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Inspect inputs and sample columns. With a matching sealed result, Results → Quality checks shows five summary columns, 15 fields per sample and an original download. Two counts are checked independently. The other 13 fields are workflow-reported. The demo has no such run. |
 | [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/README.md) | Inspect fields and configuration mapping. Only the per-sample `mito_fraction` table was tested for download on an isolated synthetic site. Other files stay private. The MultiQC overview is a separate source workflow change. |
 
-The read-only entries cannot create drafts, start jobs or publish results. Checks for replaced Snakemake files cover trusted local processes on ext4. Real runs, recovery and transfer to a separate machine still need verification at approved sites with locked inputs and environments.
+Read-only entries cannot create drafts, start jobs or publish results. Checks for replaced Snakemake files cover trusted local processes on ext4. Real site delivery for Hi-TrAC and ENCODE, recovery and transfer to another machine remain unverified. See the [development targets](docs/development/workflow-platform-agent-roadmap.md#开发中的最短路径) and [local candidate checklist](docs/development/workflow-platform-agent-roadmap.md#本地候选交付检查表).
 
 [Documentation](docs/README.md) · [Roadmap](docs/development/workflow-platform-agent-roadmap.md) · [Architecture](docs/architecture/platform-overview.md) · [Engineering guidance](AGENTS.md)
