@@ -25,7 +25,8 @@ def preview(run):
                      base64.b64decode(files["params.json"], validate=True), ref)
     owners = {item["execution_token"]: item["sample_id"] for item in plan["Samples"]["owners"]}
     require(owners.keys() == view["pairs"].keys(), "sample mismatch")
-    return dict(view, owners=owners, run_id=run, snapshot_sha256=plan["Digest"],
+    return dict(view, usage_warning="定量未通过。BEDPE 和 QC 可能包含缺少双端支持的 PET，仅供核对交付和展示。",
+                owners=owners, run_id=run, snapshot_sha256=plan["Digest"],
                 reference=ref["version"], closure_sha256=ref["closure_sha256"],
                 entry=ENTRY, entry_sha256=runtime["entry_sha256"],
                 runtime_sha256=runtime["runtime_sha256"])
@@ -34,6 +35,6 @@ def preview(run):
 if __name__ == "__main__":
     try:
         require(len(sys.argv) == 2, "expected a prepared run ID")
-        print(json.dumps(preview(sys.argv[1]), indent=2))
+        print(json.dumps(preview(sys.argv[1]), indent=2, ensure_ascii=False))
     except (OSError, KeyError, TypeError, ValueError) as error:
         sys.exit(f"Cannot preview run: {error}")

@@ -1,5 +1,7 @@
 # Hi-TrAC 预处理 · 本地只读预览
 
+**定量未通过。** 本版仅供核对执行、文件归属、下载和展示。原流程可能把同一个 R2 的两个副本计为一个 PET，连带影响两份 BEDPE、计数和衍生指标。请勿用这些结果做定量比较或下游分析。详见[实测与使用限制](site/SITE.md#定量未通过)。
+
 用 `hitrac-preprocess` 查看一对 FASTQ 对应哪些结果，以及如何在同一张汇总表中找到自己的样本。此版可导入目录、检查输入和查阅合成样例。**随包只读目录不能创建运行、恢复任务或发布结果。** 已有原入口、运行环境和参考的管理员可按[本机站点指南](site/SITE.md)另建可执行副本。 样例里的读段、参考、索引标记和结果仅用于对照文件身份与归属。
 
 ## 查看样例
@@ -32,7 +34,7 @@ helixweave pack compile "$pack" --json | python3 "$pack/fixtures/check_results.p
 helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 "$approved" --json
 ```
 
-首次添加应返回 `action=add`、`apply=reload`。按[本地站点指南](../../docs/development/local-workflow-site.md)生成和审核候选配置，作为 `ReadOnlyPacks` 加载。关闭 **Ready only**，选 **Hi-TrAC preprocessing → Inspect Pack**。已鉴权的 CLI 可用 `helixweave pack list --json` 核对 `ready=false`、`PACK_READ_ONLY`，用 `helixweave pack schema hitrac-preprocess --json` 看输入与配置。
+首次添加应返回 `action=add`、`apply=reload`。按[本地站点指南](../../docs/development/local-workflow-site.md)生成和审核候选配置，作为 `ReadOnlyPacks` 加载。关闭 **Ready only**，找到 **Hi-TrAC preprocessing · 定量未通过**。已鉴权的 CLI 可用 `helixweave pack list --json` 核对 `ready=false`、`PACK_READ_ONLY`，用 `helixweave pack schema hitrac-preprocess --json` 看输入与配置。
 
 | 项目 | 约束 |
 | --- | --- |
