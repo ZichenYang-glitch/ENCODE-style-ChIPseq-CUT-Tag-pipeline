@@ -1,6 +1,7 @@
 """Create a new, single-root Hi-TrAC deployment outside the distribution."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,41 @@ import shutil
 import socket
 import sys
 
-from hitrac import ENTRY, HERE, INDEX, LAYOUT, profile_digest, require, sha
+from hitrac import ENTRY, HERE, INDEX, LAYOUT, open_member, profile_digest, require, sha
+
+
+def reference_for(args, root):
+    if args.reference is not None:
+        require(all(v is None for v in (args.bowtie2_index, args.assembly, args.reference_version)),
+                "do not mix --reference with reference construction options")
+        return json.loads(args.reference.read_bytes())
+
+    prefix, version = args.bowtie2_index, args.reference_version
+    require(prefix and args.assembly and args.assembly.strip() and version,
+            "with --fasta provide --bowtie2-index, --assembly and --reference-version")
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", version),
+            "invalid --reference-version")
+    for path in (prefix, args.fasta):
+        relative = Path(path)
+        require(relative.parts and not relative.is_absolute() and ".." not in relative.parts
+                and str(relative) == path and not re.search(r"[\\:?#\r\n\t]", path),
+                "use paths relative to --reference-root")
+
+    members = []
+    for slot, paths in (("bowtie2_index", [prefix + suffix for suffix in INDEX]),
+                        ("fasta", [args.fasta])):
+        for path in paths:
+            with open_member(root, path) as (source, size):
+                digest = hashlib.sha256()
+                for block in iter(lambda: source.read(1 << 20), b""):
+                    digest.update(block)
+            members.append(dict(slot=slot, relative_path=path, size_bytes=size, sha256=digest.hexdigest()))
+    # The host hashes the ordered member array (fixed ASCII keys, UTF-8 paths and integer sizes).
+    closure = json.dumps(members, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    return dict(name="hitrac", version=version, assembly=args.assembly, contract="hitrac-reference-v1",
+                slots=dict(bowtie2_index=dict(kind="prefix", relative_path=prefix),
+                           fasta=dict(kind="file", relative_path=args.fasta)),
+                members=members, closure_sha256=sha(closure))
 
 
 def prepare(args):
@@ -45,12 +80,12 @@ def prepare(args):
     runtime = dict(python=str(python), python_sha256=sha(python.read_bytes()),
                    entry_sha256=sha(script), runtime_sha256=args.runtime_sha256)
 
-    ref = json.loads(args.reference.read_bytes())
+    reads, reference = args.reads.resolve(strict=True), args.reference_root.resolve(strict=True)
+    ref = reference_for(args, reference)
     prefix = ref["slots"]["bowtie2_index"]["relative_path"]
     files = [m["relative_path"] for m in ref["members"] if m["slot"] == "bowtie2_index"]
     require(ref["contract"] == "hitrac-reference-v1" and
             files == [prefix + suffix for suffix in INDEX], "expected six .bt2 members")
-    reads, reference = args.reads.resolve(strict=True), args.reference_root.resolve(strict=True)
     for directory in (reads, reference):
         require(directory.is_dir() and directory not in root.parents,
                 "keep the new site separate from inputs and references")
@@ -90,8 +125,14 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
-    for flag in ("entry", "python", "reads", "reference-root", "reference"):
+    for flag in ("entry", "python", "reads", "reference-root"):
         parser.add_argument("--" + flag, type=Path, required=True)
+    ref = parser.add_mutually_exclusive_group(required=True)
+    ref.add_argument("--reference", type=Path, help="existing site reference JSON")
+    ref.add_argument("--fasta", help="FASTA path relative to --reference-root")
+    parser.add_argument("--bowtie2-index", help="relative short index prefix without .1.bt2")
+    parser.add_argument("--assembly")
+    parser.add_argument("--reference-version")
     parser.add_argument("--lock-sha256", required=True)
     validator = parser.add_mutually_exclusive_group(required=True)
     validator.add_argument("--validator-sha256", help="approved helixweave SHA-256")

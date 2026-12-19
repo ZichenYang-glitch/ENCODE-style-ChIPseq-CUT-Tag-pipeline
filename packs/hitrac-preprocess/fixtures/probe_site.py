@@ -89,9 +89,10 @@ def prepare(cli, root):
     shutil.copyfile(cli, approved)
     approved.chmod(0o700)
     manual = hashlib.sha256(Path(cli).read_bytes()).hexdigest()
-    args = [sys.executable, "-B", source / "site/prepare.py", source / "../site", "--entry", entry,
-            "--python", sys.executable, "--reads", reads, "--reference-root", refs,
-            "--reference", reference, "--allow-subreaper", "--runtime-sha256", "1" * 64]
+    common = [sys.executable, "-B", source / "site/prepare.py", source / "../site", "--entry", entry,
+              "--python", sys.executable, "--reads", reads, "--reference-root", refs,
+              "--allow-subreaper", "--runtime-sha256", "1" * 64]
+    args = [*common, "--reference", reference]
 
     def lock():
         return hashlib.sha256((source / "pack.lock.json").read_bytes()).hexdigest()
@@ -142,6 +143,25 @@ def prepare(cli, root):
     shutil.rmtree(target)
     command(*args, "--validator-sha256", manual, "--lock-sha256", lock())
     manual_profile = (target / "profile.json").read_bytes()
+    shutil.rmtree(target)
+    # A site without a reference JSON must produce exactly the same seven members.
+    direct = [*common, "--helixweave", approved, "--lock-sha256", lock(),
+              "--assembly", ref["assembly"], "--reference-version", ref["version"],
+              "--bowtie2-index", "reference/mock"]
+    (refs / "linked").symlink_to(refs / "reference", target_is_directory=True)
+    for fasta in ("../ref.json", "linked/mock.fa", "reference/missing.fa"):
+        rejected = subprocess.run([*direct, "--fasta", fasta], capture_output=True, timeout=15)
+        require(rejected.returncode and not target.exists(), "accepted invalid FASTA")
+    mixed = run_prepare("--helixweave", approved, "--bowtie2-index", "reference/mock")
+    require(mixed.returncode and not target.exists(), "accepted conflicting reference options")
+    member = refs / "reference/mock.rev.2.bt2"
+    member.rename(refs / "held")
+    missing = subprocess.run([*direct, "--fasta", "reference/mock.fa"], capture_output=True, timeout=15)
+    require(missing.returncode and not target.exists(), "accepted incomplete short index")
+    (refs / "held").rename(member)
+    command(*direct, "--fasta", "reference/mock.fa")
+    generated = json.loads((target / "site.json").read_bytes())["Reference"]
+    require(generated == dict(ref, name="hitrac"), "reference closure drift")
     shutil.rmtree(target)
     command(*args, "--helixweave", approved, "--lock-sha256", lock())
     require((target / "profile.json").read_bytes() == manual_profile and
