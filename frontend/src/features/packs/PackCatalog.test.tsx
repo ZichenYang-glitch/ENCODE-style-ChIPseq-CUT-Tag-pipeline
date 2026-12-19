@@ -45,7 +45,7 @@ describe('PackCatalog readiness controls', () => {
     expect(screen.getByText(/Review-only Packs require a separate execution version/)).toBeVisible();
     expect(screen.getByText('helixweave pack install PACK --config SITE')).toBeVisible();
     expect(screen.queryByText(/The site lists this Pack|This Pack is for review/)).toBeNull();
-    await userEvent.click(screen.getByText(/pack-unready · Tier/));
+    await userEvent.click(screen.getByText('Details and outputs'));
     expect(screen.getByText(/Not listed here/)).toBeVisible();
   });
 
@@ -65,8 +65,8 @@ describe('PackCatalog readiness controls', () => {
     expect(pack.queryByText(/pack install|7 records/)).toBeNull();
     expect(screen.getAllByRole('link', { name: 'Inspect Pack' })).toHaveLength(2);
     expect(screen.queryByRole('link', { name: /New Run|Resume Draft/ })).toBeNull();
-    await userEvent.click(site.getByText(/pack-unready · Tier/));
-    await userEvent.click(pack.getByText(/review · Tier/));
+    await userEvent.click(site.getByText('Details and outputs'));
+    await userEvent.click(pack.getByText('Details and outputs'));
     expect(site.getByText('sample_count, total')).toBeVisible();
     expect(site.getByText('No structured QC metrics declared')).toBeVisible();
     expect(pack.getByText(/Not listed here/)).toBeVisible();
@@ -100,9 +100,22 @@ describe('PackCatalog readiness controls', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1);
     expect(screen.queryByText(/New Run|Resume Draft/)).toBeNull();
     expect(screen.getByText(/Missing container image/)).toBeVisible();
-    await userEvent.click(screen.getByText(/pack-unready · Tier/));
+    await userEvent.click(screen.getByText('Details and outputs'));
     expect(screen.getByText('Missing assets')).toBeVisible();
     expect(screen.queryByText(/[●✕]/)).not.toBeInTheDocument();
+  });
+
+  it('shows short hints for identical name and version while keeping full IDs in search and details', async () => {
+    const first = { ...data.workflows[0], workflow_id: 'example-123456' };
+    const second = { ...first, workflow_id: 'example-654321' };
+    renderWithProviders(<PackCatalog data={{ ...data, workflows: [first, second] }} />);
+    expect(screen.getByText('…123456')).toBeVisible();
+    expect(screen.getByText('…654321')).toBeVisible();
+    expect(screen.getByText(second.workflow_id)).not.toBeVisible();
+    await userEvent.type(screen.getByLabelText('Search workflows'), second.workflow_id);
+    expect(screen.getByRole('article')).toHaveTextContent('…654321');
+    await userEvent.click(screen.getByText('Details and outputs'));
+    expect(screen.getByText(second.workflow_id)).toBeVisible();
   });
 
   it('counts and filters runnable workflows independently of the default environment and identical names', async () => {
@@ -116,13 +129,13 @@ describe('PackCatalog readiness controls', () => {
     const blocked = screen.getAllByRole('article')[0];
     expect(blocked).toHaveTextContent('The workflow runtime is unavailable.');
     expect(blocked.textContent?.match(/Required reference data is unavailable/g)).toHaveLength(1);
-    expect(screen.getByLabelText('Environment readiness')).toHaveTextContent('Environment for pack-unready');
+    expect(screen.getByLabelText('Environment readiness')).toHaveTextContent('Environment for Count · v');
     await userEvent.click(screen.getByRole('switch', { name: 'Ready only' }));
     expect(screen.getByRole('status')).toHaveTextContent('1 of 1 ready');
     expect(screen.getByRole('article')).toHaveTextContent('2 records');
     expect(screen.getByRole('article')).toHaveTextContent('Start the run separately after preflight');
     expect(screen.queryByText(/pack install/)).toBeNull();
     expect(screen.getByRole('link', { name: 'Resume Draft' })).toHaveAttribute('href', '/workflows/other/new-run');
-    expect(screen.getByLabelText('Environment readiness')).toHaveTextContent('Environment for pack-unready');
+    expect(screen.getByLabelText('Environment readiness')).toHaveTextContent('Environment for Count · v');
   });
 });

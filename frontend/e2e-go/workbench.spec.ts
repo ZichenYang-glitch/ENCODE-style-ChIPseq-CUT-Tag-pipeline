@@ -48,13 +48,20 @@ test('the embedded Pack catalog reports an admitted site', { tag: '@packs' }, as
   await expect(page.getByText('Environment Ready')).toBeVisible();
   await page.getByRole('button', { name: 'Switch to Dark Room' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark-room');
-  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  await expect(page.locator('#rail')).toHaveCSS('width', '56px');
-  await page.getByRole('button', { name: 'Expand sidebar' }).click();
-  await expect(page.locator('#rail')).toHaveCSS('width', '220px');
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
+  const runs = nav.getByRole('link', { name: 'Runs' });
+  const workflows = nav.getByRole('link', { name: 'Workflows' });
+  await expect(workflows).toHaveAttribute('aria-current', 'page');
+  await expect(runs).toBeInViewport();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('dialog').getByRole('link', { name: 'Sample fragment count' }).click();
+  await expect(workflows).toBeInViewport();
+  await runs.click();
+  await expect(runs).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('link', { name: /Sample fragment count/ }).click();
+  await expect(workflows).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText('Parameters and sample columns')).toBeVisible();
+  await expect(page.getByTestId('author-workbench')).toHaveCount(0);
+  await page.getByRole('link', { name: 'New Run', exact: true }).click();
   await expect(page.getByTestId('author-workbench')).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark-room');
   await expectNoPageOverflow(page);
@@ -65,7 +72,7 @@ test.describe('Mixed workflow catalog', () => {
 
   test('only a ready workflow opens an input draft', { tag: '@packs' }, async ({ page }) => {
     const catalog = page.getByTestId('pack-catalog');
-    const rail = page.getByRole('navigation', { name: 'Workspace' });
+    const nav = page.getByRole('navigation', { name: 'Workspace' });
     const requests: string[] = [];
     page.on('request', request => {
       if (request.method() !== 'GET' || request.url().endsWith('/intake-draft')) {
@@ -75,8 +82,11 @@ test.describe('Mixed workflow catalog', () => {
     await expect(catalog.getByRole('status')).toContainText('1 of 3 ready');
     await expect(catalog.getByText(/workflow runtime is unavailable/)).toBeVisible();
     await expect(catalog.getByRole('link', { name: 'New Run' })).toHaveAttribute('href', '/workflows/browser-count/new-run');
-    await expect(rail.getByRole('link', { name: 'Quick count · Ready' })).toHaveAttribute('href', '/workflows/browser-count/new-run');
-    await rail.getByRole('link', { name: 'Sample fragment count · Read only' }).click();
+    const quick = catalog.getByRole('article').filter({ hasText: 'Quick count' });
+    await expect(quick.getByRole('link', { name: 'View workflow' })).toHaveAttribute('href', '/workflows/browser-count');
+    const preview = catalog.getByRole('article').filter({ hasText: 'Sample fragment count' });
+    await expect(preview.getByText('Read only', { exact: true })).toBeVisible();
+    await preview.getByRole('link', { name: 'Inspect Pack' }).click();
     await expect(page).toHaveURL(/\/workflows\/sample-count$/);
     await expect(page.getByText('Parameters and sample columns')).toBeVisible();
     await page.getByRole('button', { name: 'Search workspace' }).click();
@@ -85,7 +95,7 @@ test.describe('Mixed workflow catalog', () => {
     await expect(page.getByRole('alert')).toContainText('workflow runtime is unavailable');
     await page.getByLabel('Environment readiness').locator('summary').click();
     await expect(page.getByText('RUNTIME_UNAVAILABLE', { exact: true })).toBeVisible();
-    await rail.getByRole('link', { name: 'Packs', exact: true }).click();
+    await nav.getByRole('link', { name: 'Workflows', exact: true }).click();
     await expect(catalog).toBeVisible();
     expect(requests).toEqual([]);
     await catalog.getByRole('link', { name: 'New Run' }).click();
@@ -111,7 +121,7 @@ test('author previews 96 rows then prepares one run without starting', { tag: '@
   await expect(page.getByText(/Draft saved · revision 1/)).toBeVisible();
   const saved = await (await page.request.get(draftURL(site))).json();
   expect(saved.sample_rows.map((row: typeof rows[number]) => row.cells)).toEqual(rows.map(row => row.cells));
-  await page.getByRole('link', { name: 'Packs', exact: true }).click();
+  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
   await expect(page.getByTestId('pack-catalog')).toContainText('96 records');
   await page.getByRole('link', { name: 'Resume Draft' }).click();
   await expect(page.getByRole('heading', { name: '96 distinct samples · 96 records' })).toBeVisible();
@@ -336,15 +346,20 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   await expect(page.getByRole('region', { name: 'Workflow report' })).toHaveCount(0);
   await expect(page.getByRole('table', { name: 'QC measurements' })).toContainText('4656');
   await expect(page.getByText('bundle.json SHA-256 Verified', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Generation pin · never auto-fallback')).toHaveValue(generation);
-  await expect(page.getByRole('link', { name: `${site.workflow} · ${run} · Results published` })).toBeVisible();
+  await expect(page.getByLabel('Result version')).toHaveCount(0);
+  const infoToggle = page.getByText('Run information', { exact: true });
+  await infoToggle.click();
+  const header = page.getByRole('main').locator('header');
+  await expect(header.getByText(run, { exact: true })).toBeVisible();
+  await expect(header.getByText(site.workflow, { exact: true })).toBeVisible();
+  await infoToggle.click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoPageOverflow(page);
   const published = await page.request.get(site.origin + '/api/v1/runs/' + run + '/generations/' + generation + '/handoff');
   await expect(published).toBeOK();
   const { manifest_sha256: digest } = await published.json();
   const command = 'helixweave bundle verify . --manifest-sha256 ' + digest + ' --json';
-  await page.getByText('Verify this generation offline', { exact: true }).click();
+  await page.getByText('Verify this version offline', { exact: true }).click();
   await expect(page.getByLabel('Offline verification command')).toHaveValue(command);
   await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: site.origin });
   await page.getByRole('button', { name: 'Copy verification command' }).click();
@@ -363,7 +378,7 @@ test('handoff download equals the verified standalone generation', { tag: '@hand
   await expect(measurements.getByText('Run-level', { exact: true })).toBeVisible();
   await expect(measurements.getByText('4656', { exact: true })).toBeInViewport({ ratio: 1 });
   expect(await measurements.evaluate(el => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBe(0);
-  const details = page.getByText('Generation details and original JSON', { exact: true });
+  const details = page.getByText('Result version and original JSON', { exact: true });
   await details.click();
   await expect(page.getByLabel('Pinned generation').getByText(generation, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Copy Generation', exact: true })).toBeVisible();
@@ -454,10 +469,10 @@ test.describe('Synthetic native signals', () => {
 test.describe('Two active workflows', () => {
   test.use({ packSet: 'pair' });
 
-  test('sidebar and search reopen the right version after the first save', { tag: '@packs' }, async ({ page, site }) => {
-    const rail = page.getByRole('navigation', { name: 'Workspace' });
-    const first = rail.getByRole('link', { name: /browser-count · Sample fragment count/ });
-    const second = rail.getByRole('link', { name: /second-count · Sample fragment count/ });
+  test('catalog and search reopen the right version after the first save', { tag: '@packs' }, async ({ page, site }) => {
+    const nav = page.getByRole('navigation', { name: 'Workspace' });
+    const first = page.getByRole('article').filter({ hasText: 'v1.0.0' });
+    const second = page.getByRole('article').filter({ hasText: 'v2.0.0' });
     const search = page.getByRole('button', { name: 'Search workspace' });
     const writes: string[] = [];
     page.on('request', request => {
@@ -483,25 +498,33 @@ test.describe('Two active workflows', () => {
       await expect(page.getByText('Checked input details')).toHaveCount(0);
     };
 
-    await first.click();
+    const start = first.getByRole('link', { name: 'New Run' });
+    await expect(start).toHaveAttribute('href', '/workflows/browser-count/new-run');
+    await start.click();
     const alpha = await save('Alpha', '17');
-    await expect(first).toHaveAttribute('title', /Ready · v1\.0\.0 · Open draft$/);
     await search.click();
-    await expect(page.getByRole('button', { name: /browser-count · Ready · v1\.0\.0 · Open draft/ })).toBeVisible();
-    await page.getByRole('button', { name: /second-count · Ready · v2\.0\.0 · Open draft/ }).click();
+    await expect(page.getByRole('button', { name: /browser-count · Ready · v1\.0\.0/ })).toBeVisible();
+    await page.getByRole('button', { name: /second-count · Ready · v2\.0\.0/ }).click();
+    await expect(page).toHaveURL(/\/workflows\/second-count$/);
+    await page.getByRole('link', { name: 'New Run', exact: true }).click();
     const beta = await save('Beta', '42');
     expect(beta).not.toBe(alpha);
-    await expect(second).toHaveAttribute('title', /Ready · v2\.0\.0 · Open draft$/);
-    await first.click();
+    await nav.getByRole('link', { name: 'Workflows', exact: true }).click();
+    await expect(second.getByRole('link', { name: 'Resume Draft' })).toHaveAttribute('href', '/workflows/second-count/new-run');
+    const resume = first.getByRole('link', { name: 'Resume Draft' });
+    await expect(resume).toHaveAttribute('href', '/workflows/browser-count/new-run');
+    await resume.click();
     await review('Alpha', '17');
     await search.click();
     const query = page.getByLabel('Search destinations');
     await query.fill('v2.0.0');
     await query.press('Enter');
+    await expect(page).toHaveURL(/\/workflows\/second-count$/);
+    await page.getByRole('link', { name: 'Resume Draft', exact: true }).click();
     await review('Beta', '42');
     expect(writes).toEqual(['PUT ' + draftURL(site), 'PUT ' + draftURL({ ...site, workflow: 'second-count' })]);
     expect((await (await page.request.get(site.origin + '/api/v1/runs')).json()).runs).toEqual([]);
-    await rail.getByRole('link', { name: 'Packs', exact: true }).click();
+    await nav.getByRole('link', { name: 'Workflows', exact: true }).click();
     await expect(page.getByRole('link', { name: 'Resume Draft', exact: true })).toHaveCount(2);
   });
 
@@ -509,11 +532,11 @@ test.describe('Two active workflows', () => {
     const second = { ...site, workflow: 'second-count' };
     const read = async (target: Site) => (await page.request.get(draftURL(target))).json();
     await expect(page.getByRole('article')).toHaveCount(2);
-    const nav = page.getByRole('navigation', { name: 'Workspace' });
-    for (const { workflow } of [site, second]) {
-      const link = nav.getByRole('link', { name: new RegExp('^' + workflow + ' · ') });
-      await expect(link).toHaveAttribute('href', '/workflows/' + workflow + '/new-run');
-      await expect(link.getByText(workflow, { exact: true })).toBeVisible();
+    for (const [version, { workflow }] of [['v1.0.0', site], ['v2.0.0', second]] as const) {
+      const entry = page.getByRole('article').filter({ hasText: version });
+      await expect(entry.getByRole('link', { name: 'New Run' })).toHaveAttribute('href', '/workflows/' + workflow + '/new-run');
+      await entry.getByText('Details and outputs').click();
+      await expect(entry.getByText(workflow, { exact: true })).toBeVisible();
     }
     await openDraft(page, site, rows.slice(0, 2));
     const first = await read(site);

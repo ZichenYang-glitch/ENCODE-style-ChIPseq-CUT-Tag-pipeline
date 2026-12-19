@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { onlineManager, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, Copy, Download, ExternalLink } from 'lucide-react';
+import { ArrowDown, Copy, Download, ExternalLink, Folder, Layers } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchSessionState } from '../../api/authClient';
 import { getRun, getRunGenerationHandoff, listRunArtifacts, listRunGenerations, listRunQcMetrics } from '../../api/generated/runs/runs';
@@ -22,7 +22,7 @@ import type { DownloadChoices } from './ArchiveActions';
 import { GenerationActions } from './GenerationActions';
 import { countMembership, QualityChecks, type QcFileTarget } from './QualityChecks';
 import { fileAccessError, FileDownload, formatBytes, hasValidSize, useFileDownloads } from './ResultFile';
-import { ResultFiles } from './ResultFiles';
+import { isReport, ResultFiles } from './ResultFiles';
 import { SampleReport } from './SampleReport';
 
 const identityError = 'A response pinned to the wrong generation was rejected.';
@@ -72,6 +72,8 @@ function GenerationPicker({ run, inventory, access }: {
   const [generationId, select] = useState(inventory.current_generation_id ?? '');
   const generation = inventory.generations.find((entry) => entry.generation_id === generationId);
   const current = inventory.current_generation_id;
+  const singleCurrent = inventory.generations.length === 1 && generation?.current &&
+    generationId === current && generation.state === 'retained';
   useEffect(() => {
     // The first results can arrive after an empty inventory was cached.
     if (!generationId && current) select(current);
@@ -83,34 +85,25 @@ function GenerationPicker({ run, inventory, access }: {
   }
   return (
     <div className="min-w-0 space-y-5 [overflow-wrap:anywhere]" data-testid="handoff-workbench">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold tracking-tight text-ink">Result files</h2>
-        {inventory.generations.length > 0 && (
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-            <label className="text-xs font-medium text-ink-muted" htmlFor="generation-select">
-              Generation<span className="sr-only"> pin · never auto-fallback</span>
-            </label>
-            <select
-              id="generation-select"
-              className="input min-w-0 max-w-full flex-1 font-mono text-xs"
-              title={generationId}
-              value={generationId}
-              onChange={(event) => select(event.target.value)}
-            >
-              {!generation && <option value={generationId} disabled>{generationId || 'Select generation…'}</option>}
-              {inventory.generations.map(({ generation_id: id, current, state }) => {
-                // Keep every ID intact when there is a choice between versions.
-                const short = inventory.generations.length === 1 && current && id.length > 15;
-                return (
-                  <option key={id} value={id}>
-                    {current ? 'Current · ' : ''}{short ? `${id.slice(0, 6)}…${id.slice(-5)}` : id} · {state}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        )}
-      </div>
+      {inventory.generations.length > 0 && !singleCurrent && (
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <label className="text-xs font-medium text-ink-muted" htmlFor="generation-select">Result version</label>
+          <select
+            id="generation-select"
+            className="input min-w-0 max-w-full text-xs sm:w-auto"
+            title={generationId}
+            value={generationId}
+            onChange={(event) => select(event.target.value)}
+          >
+            {!generation && <option value={generationId} disabled>{generationId || 'Select version…'}</option>}
+            {inventory.generations.map(({ generation_id: id, current, state }) => (
+              <option key={id} value={id}>
+                {current ? 'Current' : 'Historical'} · {id} · {state}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {generation && typeof generation.manifest_sha256 !== 'string' ? (
         <p role="alert" className="notice notice-error">Manifest digest unavailable for this generation.</p>
       ) : generation ? (
@@ -125,7 +118,7 @@ function GenerationPicker({ run, inventory, access }: {
         <p role="alert" className="notice notice-warning">Generation {generationId} is no longer listed. No other generation was selected.</p>
       ) : (
         <p className="empty-state">
-          {inventory.generations.length ? 'Select a generation to inspect its results.' : 'No results have been published for this run.'}
+          {inventory.generations.length ? 'Select a result version.' : 'No results have been published for this run.'}
         </p>
       )}
     </div>
@@ -299,10 +292,12 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
     artifacts.every(hasValidSize) && !hasMissingMembers(handoff, session, inventory);
   const groups = countMembership(qc.metrics);
   const ready = current.status === 'Ready';
-  const hasChecks = !!view || qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
+  const hasChecks = qc.metrics.length > 0 || qc.matrix_columns.length > 0 || current.matrices?.length !== 0;
   const downloadable = new Set(artifacts.filter(file => hasValidSize(file) && !unavailable.has(file.artifact_id))
     .map(file => file.artifact_id));
   const source = view && reportSource(view, artifacts);
+  const preview = view && (source || files.hasNextPage) ? view : undefined;
+  const reports = artifacts.filter(file => file.artifact_id !== source?.artifact_id && downloadable.has(file.artifact_id) && isReport(file));
   const sourceId = target?.kind === 'source' && !files.hasNextPage && downloadable.has(target.id) ? target.id : undefined;
   const showReport = sourceId && sourceId === source?.artifact_id;
   const tracks = availableTracks(session, unavailable);
@@ -320,35 +315,27 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
     // Reveal the affected measurement inside the scrolling list without reordering it.
     const unknown = details.querySelector('[data-membership="unknown"]');
     unknown?.scrollIntoView?.({ block: 'center' });
-    if (!view || !unknown) details.scrollIntoView?.({ block: 'start' });
+    details.scrollIntoView?.({ block: 'start' });
   };
-  const quality = hasChecks && (
-    <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks}
-      canLocateSource={id => downloadable.has(id) || (files.hasNextPage && !artifactIds.has(id) && !unavailable.has(id))}
-      onLocate={(next, button) => { origin.current = button; setTarget(next); }}
-      report={view && (
-        <SampleReport view={view} source={source} destination={showReport ? destination : undefined}
-          handoff={handoff} metrics={qc.metrics} artifacts={artifacts}
-          more={files.hasNextPage} unavailable={unavailable} onUnavailable={reportUnavailable} />
-      )}
-    />
-  );
   return (
     <>
-      <section aria-label="Result status" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
-          <RunStatusPill run={run} />
-          {downloadable.size > 0 && <span>Files available for download</span>}
-          {ready && <StatusPill status="READY" label="Ready for handoff" />}
-          {current.status === 'Blocked' && <StatusPill status="FILTERED" label="Handoff not ready" />}
-        </div>
-        <section role="status" aria-label="Current handoff" className={ready ? 'notice' : 'notice notice-warning'}>
+      <section aria-label="Result status" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-muted">
+        <RunStatusPill run={run} />
+        {!ready && downloadable.size > 0 && <span>Files available for download</span>}
+        {current.status === 'Blocked' && <StatusPill status="FILTERED" label="Handoff not ready" />}
+        <section role="status" aria-label="Current handoff"
+          className={current.unknown || current.blocked.length || groups.unknown ? 'notice notice-warning order-last w-full' : undefined}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-1">
-              <strong>Current handoff · {current.status}</strong>
+              <strong className="sr-only">Current handoff · {current.status}</strong>
               {current.unknown && <p>Unknown membership blocks handoff.</p>}
               {current.status === 'Unconfirmed' && <p>Insufficient evidence to confirm handoff.</p>}
-              {current.ready.map((profile) => <p key={profile}>{profile} · Ready</p>)}
+              {current.ready.length > 0 && (
+                <details>
+                  <summary className="w-fit">{ready ? <StatusPill status="READY" label="Ready for handoff" /> : 'Handoff details'}</summary>
+                  {current.ready.map(profile => <p key={profile}>{profile} · Ready</p>)}
+                </details>
+              )}
               {current.blocked.map(({ profile, reasons }) => <p key={profile}>{[profile, 'Blocked', ...reasons].join(' · ')}</p>)}
               {groups.unknown > 0 && (
                 <p>{groups.unknown === 1 ? '1 measurement has' : `${groups.unknown} measurements have`} unknown membership.</p>
@@ -361,13 +348,31 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
             )}
           </div>
         </section>
+        <div className="ml-auto flex flex-wrap gap-2">
+          {tracks.length > 0 && (
+            <a href="#result-tracks" className="button-secondary"><Layers size={15} aria-hidden /> Tracks · {tracks.length}</a>
+          )}
+          {(hasChecks || preview) && (artifacts.length > 0 || files.hasNextPage) && (
+            <a href="#result-files" className="button-secondary"><Folder size={15} aria-hidden /> {reports.length && !target ? 'Reports and files' : 'Files'}</a>
+          )}
+        </div>
       </section>
       {handoff.issues.map((issue, index) => (
         <p className={`notice ${issue.severity === 'error' ? 'notice-error' : 'notice-warning'}`} key={index}>
           <strong>{issue.code}</strong> · {issue.message} {issue.hint}
         </p>
       ))}
-      {view && quality}
+      {preview && (
+        <SampleReport view={preview} source={source} destination={showReport ? destination : undefined}
+          handoff={handoff} metrics={qc.metrics} artifacts={artifacts}
+          more={files.hasNextPage} unavailable={unavailable} onUnavailable={reportUnavailable} />
+      )}
+      {hasChecks && (
+        <QualityChecks qc={qc} matrices={current.matrices} groups={groups} detailsRef={checks} compare={!preview}
+          canLocateSource={id => downloadable.has(id) || (files.hasNextPage && !artifactIds.has(id) && !unavailable.has(id))}
+          onLocate={(next, button) => { origin.current = button; setTarget(next); }}
+        />
+      )}
       <ResultFiles
         choices={choices}
         downloadable={downloadable}
@@ -389,13 +394,13 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
         unavailable={unavailable}
         more={files.hasNextPage}
         loadForReport={!!view}
+        reports={reports}
         loadingMore={files.isFetching}
         pageFailed={retryPage}
         onLoadMore={() => void files.fetchNextPage({ cancelRefetch: false })}
         onUnavailable={reportUnavailable}
       />
       <BundleManifest handoff={handoff} generation={generation} canVerifyOffline={canVerifyOffline} />
-      {!view && quality}
       <Tracks session={session} tracks={tracks} onUnavailable={() => setTrackUnavailable(true)} />
       {actions}
     </>
@@ -428,7 +433,7 @@ function OfflineVerification({ digest }: { digest: string }) {
   };
   return (
     <details className="space-y-2">
-      <summary className={summaryStyle}>Verify this generation offline</summary>
+      <summary className={summaryStyle}>Verify this version offline</summary>
       <p className="text-xs leading-5 text-ink-muted">
         Run this read-only check from the root of the complete generation. The dot (.) means the current directory.
         Neither bundle.json alone nor a ZIP of selected files is sufficient.
@@ -502,7 +507,7 @@ function BundleManifest({ handoff, generation, canVerifyOffline }: {
       </div>
       {canVerifyOffline && <OfflineVerification digest={generation.manifest_sha256} />}
       <details className="space-y-3">
-        <summary className={summaryStyle}>Generation details and original JSON</summary>
+        <summary className={summaryStyle}>Result version and original JSON</summary>
         <GenerationPinBanner generation={generation} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <DigestCopy value={expected} label="bundle.json SHA-256" showLabel />
@@ -549,7 +554,7 @@ function Tracks({ session, tracks, onUnavailable }: {
 }) {
   if (!tracks.length) return null;
   return (
-    <section className="space-y-3">
+    <section id="result-tracks" tabIndex={-1} className="scroll-mt-20 space-y-3">
       <h3 className="font-semibold text-ink">Browser tracks</h3>
       <div className="overflow-auto rounded-lg border border-border-hairline" tabIndex={0}>
         <table className="data-table min-w-[40rem]" aria-label="Browser tracks">

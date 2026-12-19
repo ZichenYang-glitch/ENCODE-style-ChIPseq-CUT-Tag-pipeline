@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import type { RJSFSchema } from '@rjsf/utils';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useOutletContext, useParams } from 'react-router-dom';
 import type { WorkflowListItem } from '../../api/generated/models';
 import { getWorkflow, getWorkflowSchema } from '../../api/generated/workflows/workflows';
 import { Button } from '../../components/ui/button';
-import { Panel, PanelHeader } from '../../components/ui/panel';
+import type { WorkspaceInventory } from '../runs';
+import { WorkflowLinks } from './WorkflowLink';
 import { isPlainObject } from '../../contracts/jsonSafety';
 import type { Parameter } from '../../contracts/parameterCatalog';
 import { CompatibleReferences } from '../../features/packs/CompatibleReferences';
@@ -114,8 +115,15 @@ function PackInputs({ workflow }: { workflow: WorkflowListItem }) {
 }
 
 export function PackDetailPage() {
+  const inventory = useOutletContext<WorkspaceInventory | null>();
   const { workflowId = '' } = useParams();
-  const query = useQuery({ queryKey: ['workflow', workflowId], queryFn: () => getWorkflow(workflowId), enabled: Boolean(workflowId) });
+  const query = useQuery({
+    queryKey: ['workflow', workflowId],
+    queryFn: () => getWorkflow(workflowId),
+    enabled: Boolean(workflowId),
+    // A draft may have been saved since the last visit, even inside staleTime.
+    refetchOnMount: 'always',
+  });
   if (query.isPending) {
     return (
       <div role="status" className="mx-auto max-w-6xl space-y-3">
@@ -128,60 +136,59 @@ export function PackDetailPage() {
   if (query.isError || !query.data || query.data.workflow.workflow_id !== workflowId) return <p role="alert" className="notice notice-error">Pack metadata unavailable.</p>;
   const { workflow, environment } = query.data;
   const entry = packEntry(workflow);
+  const related = inventory?.runs.filter(run => run.workflow_id === workflowId) ?? [];
   return (
-    <div className="mx-auto max-w-6xl space-y-3">
-      <Panel>
-        <PanelHeader
-          title={workflow.name}
-          actions={
-            entry.readOnly ? null : entry.canRun ? (
-              <Button asChild variant="primary">
-                <Link to={entry.href}>{entry.action}</Link>
-              </Button>
-            ) : (
-              <Button disabled aria-describedby="setup-message">
-                {entry.draftAction}
-              </Button>
-            )
-          }
-        >
-          <p className="m-0 mt-0.5 flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted">
-            <code className="metric-chip">{workflow.workflow_id}</code>
-            <span>v{workflow.version}</span>
-            <PackStatus entry={entry} />
-          </p>
-        </PanelHeader>
-        <div className="grid gap-4 p-4 @2xl:grid-cols-[minmax(0,1fr)_18rem]">
-          <div key={`${workflowId}:${workflow.version}`} className="min-w-0 space-y-3">
-            {entry.canRun ? <p className="text-[13px]"><PackGuidance entry={entry} /></p> : (
-              <div className={entry.readOnly ? 'notice' : 'notice notice-warning'} role={entry.setup ? 'alert' : undefined} id="setup-message">
-                <PackGuidance entry={entry} />
-                <p className="m-0 mt-1">
-                  <Link className="font-medium text-accent underline underline-offset-2" to="/workflows">Choose another workflow</Link>
-                  {' '}and turn on <strong>Ready only</strong> to find one you can run.
-                </p>
-              </div>
-            )}
-            {query.data.description && <p className="text-sm text-ink-muted">{query.data.description}</p>}
-            <PackInputs workflow={workflow} />
-            <CompatibleReferences workflow={workflow} preview={entry.readOnly} />
-            {!entry.readOnly && <EnvironmentStrip environment={environment} workflowId={workflow.workflow_id} />}
+    <div className="grid items-start gap-8 @3xl:grid-cols-[28%_minmax(0,1fr)] @4xl:gap-14">
+      <nav aria-label="Browse workflows" className="hidden space-y-1 @3xl:block">
+        {inventory && <WorkflowLinks workflows={inventory.workflows} />}
+      </nav>
+      <section className="space-y-5">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1>{workflow.name}</h1>
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+              v{workflow.version} <PackStatus entry={entry} />
+            </p>
           </div>
-          <dl className="m-0 space-y-2 self-start rounded-md border border-border-hairline bg-surface-inset/35 p-3 text-xs">
-            <DeclaredOutputs workflow={workflow} />
-            {workflow.upstream && <div><dt className="text-ink-muted">Upstream</dt><dd className="mt-0.5 font-medium text-ink">{workflow.upstream}</dd></div>}
-            <div><dt className="text-ink-muted">Engine</dt><dd className="mt-0.5 metric text-ink">{workflow.engine}</dd></div>
-            <div><dt className="text-ink-muted">Qualified hooks</dt><dd className="mt-0.5 metric text-ink">{workflow.hooks.join(', ') || 'None'}</dd></div>
-            <div><dt className="text-ink-muted">Tier</dt><dd className="mt-0.5 font-medium text-ink">Tier {workflow.tier}</dd></div>
-          </dl>
+          {entry.canRun ? (
+            <Button asChild variant="primary"><Link to={entry.href}>{entry.action}</Link></Button>
+          ) : !entry.readOnly && !entry.draftLink && (
+            <Button disabled aria-describedby="setup-message">{entry.draftAction}</Button>
+          )}
+        </header>
+        {query.data.description && <p className="text-sm text-ink-muted">{query.data.description}</p>}
+        {entry.canRun ? <p className="text-[13px] text-ink-muted"><PackGuidance entry={entry} /></p> : (
+          <div className={entry.readOnly ? 'notice' : 'notice notice-warning'} role={entry.setup ? 'alert' : undefined} id="setup-message">
+            <PackGuidance entry={entry} />
+            <p className="mt-1">
+              <Link className="font-medium text-accent underline underline-offset-2" to="/workflows">Choose another workflow</Link>
+              {' '}and turn on <strong>Ready only</strong> to find one you can run.
+            </p>
+          </div>
+        )}
+        <div key={workflowId + ':' + workflow.version} className="divide-y divide-border-hairline border-y border-border-hairline [&>details]:py-4">
+          <PackInputs workflow={workflow} />
+          <CompatibleReferences workflow={workflow} preview={entry.readOnly} />
+          <dl className="py-4 text-[13px]"><DeclaredOutputs workflow={workflow} /></dl>
+          {!entry.readOnly && <EnvironmentStrip environment={environment} workflow={workflow} />}
+          <details className="text-[13px]">
+            <summary>Workflow details</summary>
+            <dl className="mt-2 space-y-2 text-xs [&_dt]:text-ink-muted">
+              <div><dt>Workflow ID</dt><dd>{workflow.workflow_id}</dd></div>
+              {workflow.upstream && <div><dt>Upstream</dt><dd>{workflow.upstream}</dd></div>}
+              <div><dt>Engine</dt><dd>{workflow.engine}</dd></div>
+              <div><dt>Qualified hooks</dt><dd>{workflow.hooks.join(', ') || 'None'}</dd></div>
+              <div><dt>Tier</dt><dd>{workflow.tier}</dd></div>
+            </dl>
+          </details>
         </div>
-      </Panel>
-      <Panel>
-        <PanelHeader title="Existing runs" />
-        <p className="p-4 text-sm text-ink-muted">
-          Inspect attempts and immutable results in <Link className="font-medium text-accent underline underline-offset-2" to="/runs">Run Inventory</Link>.
-        </p>
-      </Panel>
+        {!!related.length && (
+          <Link className="inline-block font-medium text-focus-ring hover:underline"
+            to={'/runs?workflow=' + encodeURIComponent(workflowId)}>
+            View runs for this workflow
+          </Link>
+        )}
+      </section>
     </div>
   );
 }

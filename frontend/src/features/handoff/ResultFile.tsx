@@ -118,7 +118,7 @@ export function FileDownload({
         onClick={() => void download()}
       >
         <Download aria-hidden="true" size={15} className="shrink-0" />
-        <span className={compact && state !== 'pending' ? 'min-w-0 max-sm:sr-only [overflow-wrap:anywhere]' : 'min-w-0 [overflow-wrap:anywhere]'}>
+        <span className={compact && state !== 'pending' ? 'min-w-0 max-sm:sr-only [overflow-wrap:anywhere]' : 'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]'}>
           {state === 'pending' ? 'Requesting…' : label ?? (
             <>Download<span className={compact ? 'sr-only' : undefined}> {filename}</span></>
           )}

@@ -246,11 +246,12 @@ test('@packs catalog exposes readiness and both themes without legacy navigation
   const search = page.getByRole('textbox', { name: 'Search destinations' });
   await search.fill('pack-1');
   await search.press('Enter');
+  await expect(page).toHaveURL(/workflows\/pack-1$/);
+  await page.getByRole('link', { name: 'Resume Draft' }).click();
   await expect(page.getByTestId('author-workbench')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Open navigation' }).click();
-  await page.getByRole('dialog').getByRole('link', { name: 'Runs', exact: true }).click();
-  await expect(page.getByRole('link', { name: 'Results' })).toBeInViewport();
+  await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Runs' }).click();
+  await expect(page.getByRole('listitem').getByRole('link', { name: /Run details/ })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
@@ -271,7 +272,7 @@ test('@packs a catalog preview shows declared outputs without fetching a draft o
   const row = page.getByRole('article').filter({ hasText: 'Count preview' });
   await row.getByText(/Administrator preview/).click();
   await expect(row.getByText('helixweave pack install PACK --config SITE')).toBeVisible();
-  await row.getByText(/count-preview · Tier/).click();
+  await row.getByText('Details and outputs').click();
   await expect(row.getByText('sample_count, total')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await row.getByRole('link', { name: 'Inspect Pack' }).click();
@@ -476,10 +477,10 @@ test('Runs finds a later run of the same workflow and opens its evidence and res
   });
   await page.goto('/runs');
   const main = page.getByRole('main');
-  const rail = page.getByRole('navigation', { name: 'Workspace' });
+  const nav = page.getByRole('navigation', { name: 'Workspace' });
   await expect(main.getByText('100 runs loaded')).toBeVisible();
-  await expect(rail.getByText('Loaded runs')).toBeVisible();
-  await expect(rail.getByText('Recent runs')).toHaveCount(0);
+  await expect(nav.getByRole('link', { name: 'Runs' })).toBeVisible();
+  await expect(nav.getByText('Recent runs')).toHaveCount(0);
   await page.getByRole('button', { name: 'Search workspace' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(/only loaded runs/)).toBeVisible();
@@ -495,16 +496,21 @@ test('Runs finds a later run of the same workflow and opens its evidence and res
   const last = main.getByRole('listitem').last();
   await expect(last).toBeFocused();
   await expect(last).toBeInViewport();
-  await expect(last.getByText(run.run_id, { exact: true })).toBeVisible();
+  await expect(last.getByRole('link')).toHaveAttribute('href', '/runs/run-1?view=evidence');
   await expect(main.getByText('101 runs')).toBeVisible();
   await expect(main.getByRole('button')).toHaveCount(0);
-  await expect(rail.getByRole('link', { name: /pack-1 · run-1/ })).toBeVisible();
+  await main.getByRole('searchbox').fill(run.run_id);
+  await expect(main.getByRole('listitem')).toHaveCount(1);
+  await expect(last.getByRole('link')).toHaveAttribute('href', '/runs/run-1?view=evidence');
   expect(requests).toEqual(['', '?cursor=' + cursor, '?cursor=' + cursor]);
   await last.getByRole('link', { name: 'Run details' }).click();
   await expect(page).toHaveURL(/\/runs\/run-1\?view=evidence$/);
   await expect(page.getByRole('button', { name: 'UNASSIGNED FQC FAILED' })).toBeVisible();
+  await page.getByText('Run information').click();
+  await expect(page.getByRole('main').locator('header').getByText(run.run_id, { exact: true })).toBeVisible();
   await page.goBack();
-  await last.getByRole('link', { name: 'Results' }).click();
+  await last.getByRole('link').click();
+  await page.getByRole('link', { name: 'Results', exact: true }).click();
   await expect(page).toHaveURL(/\/runs\/run-1\?view=handoff$/);
   await expect(page.getByText('SHA-256 Verified')).toBeVisible();
   expect(writes).toEqual([]);
@@ -561,7 +567,8 @@ test('changing workflows drops late agent output and swaps both schema and draft
   await page.getByLabel('Request', { exact: true }).fill('Check this row.');
   await page.getByRole('button', { name: 'Send metadata-only request' }).click();
   await expect.poll(() => state.agentCount).toBe(1);
-  await page.getByRole('link', { name: second.name }).click();
+  await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+  await page.getByRole('article').filter({ hasText: second.name }).getByRole('link', { name: 'Resume Draft' }).click();
   await expect(page.getByRole('heading', { name: '1 record', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'AgentDock' })).toHaveCount(0);
   await agent.click();
@@ -652,9 +659,10 @@ test('@evidence distinguishes verification, run failure, resume and publication 
 
   await page.goto('/runs');
   const list = page.getByRole('main').getByRole('list');
+  const rowFor = (id: string) => list.locator(`a[href^="/runs/${id}?"]`);
   const unpublished = 'Results from this run were not published.';
   for (const { run: current, label } of cases) {
-    const row = list.getByRole('listitem').filter({ hasText: current.run_id });
+    const row = rowFor(current.run_id);
     await expect(row.getByText(label, { exact: true })).toBeVisible();
     await expect(row.getByText(unpublished)).toHaveCount(current.state === 'verification_failed' ? 1 : 0);
   }
@@ -668,7 +676,9 @@ test('@evidence distinguishes verification, run failure, resume and publication 
   const status = page.getByRole('region', { name: 'Run status' });
   const resume = status.getByRole('button', { name: 'Resume same Run' });
   for (const { run: current, label } of cases) {
-    await page.getByRole('link', { name: `pack-1 · ${current.run_id} · ${label}`, exact: true }).click();
+    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Runs' }).click();
+    await rowFor(current.run_id).click();
+    if (current.state === 'succeeded') await page.getByRole('link', { name: 'Run details', exact: true }).click();
     await expect(status.getByRole('status').getByText(label, { exact: true })).toBeVisible();
     await expect(resume).toHaveCount(current.resume_eligible ? 1 : 0);
     if (current.state === 'verification_failed') {
@@ -693,8 +703,8 @@ test('@evidence distinguishes verification, run failure, resume and publication 
   }
   await expect(page.getByRole('alert')).toHaveText('Task evidence unavailable for this attempt.');
   await expect(status.getByText('Results published')).toBeVisible();
-  await page.getByRole('link', { name: 'View result files' }).click();
-  await expect(page.getByLabel('Generation pin · never auto-fallback')).toHaveValue('gen-current');
+  await page.getByRole('link', { name: 'Results', exact: true }).click();
+  await expect(page.getByLabel('Result version')).toHaveValue('gen-current');
   await expect(page.getByRole('region', { name: 'Result status' }).getByText('Results published')).toBeVisible();
 });
 
@@ -850,7 +860,7 @@ test('@handoff verifies canonical bytes and retains a 410 historical tombstone',
   await expect(status.getByText('Files available for download')).toHaveCount(0);
   await expect(status.getByText('Handoff not ready')).toBeVisible();
   await expect(status.getByText('1 measurement has unknown membership.')).toBeVisible();
-  await page.getByLabel('Generation pin · never auto-fallback').selectOption('gen-old');
+  await page.getByLabel('Result version').selectOption('gen-old');
   await expect(page.getByText('Tombstone for gen-old')).toBeVisible();
   await expect(status).toHaveCount(0);
   await expect(page.getByText('410 GONE — Generation Reclaimed')).toBeVisible();
@@ -934,7 +944,7 @@ test('batch download spans every page and keeps manual picks separate from all B
     await page.setViewportSize({ width, height: 844 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   }
-  await page.getByLabel('Generation pin · never auto-fallback').selectOption('gen-old');
+  await page.getByLabel('Result version').selectOption('gen-old');
   await expect(page.getByText('Tombstone for gen-old')).toBeVisible();
   await expect(files).toHaveCount(0);
 });
@@ -1036,6 +1046,53 @@ test('one-click BigWig waits for the last page, aborts a partial ZIP and retries
     ['samples/样本二/coverage.bw', Buffer.from('b')],
   ]));
 });
+
+for (const width of [1280, 390, 320]) {
+  test(`same-name reports at ${width}px show the owner and download the matching original`, async ({ page }) => {
+    await mockControlPlane(page);
+    const generation_id = 'gen-current';
+    const reports = [
+      { id: 'alpha', owner: 'S01' }, { id: 'beta', owner: 'S02' },
+      { id: 'one', owner: 'S03' }, { id: 'two', owner: 'S03' },
+    ];
+    const artifacts = reports.map(({ id, owner }) => ({
+      artifact_id: id, generation_id, filename: 'qc.html', role: 'qc_report', size_bytes: id.length,
+      scope: { kind: 'sample', id: owner }, entity_level: 'sample', unit: 'unknown', scaling: 'none', protocol: 'unknown',
+    }));
+    const requested: string[] = [];
+    await page.route('**/runs/run-1/artifacts**', route => {
+      const url = new URL(route.request().url());
+      expect(url.searchParams.get('generation_id')).toBe(generation_id);
+      if (url.pathname.endsWith('/artifacts')) return route.fulfill({ json: { generation_id, artifacts, next_cursor: null } });
+      const id = url.pathname.split('/').at(-2)!;
+      requested.push(id);
+      return route.fulfill({ body: id, contentType: 'application/octet-stream' });
+    });
+    await page.goto('/runs/run-1?view=handoff');
+    const buttons = page.getByRole('region', { name: 'Reports' }).getByRole('button');
+    await expect(buttons).toHaveCount(4);
+    expect(requested).toEqual([]);
+    await page.setViewportSize({ width, height: 844 });
+    for (const { id, owner } of reports) {
+      const label = 'Download report · qc.html · Sample · ' + owner + (owner === 'S03' ? ' · ' + id : '');
+      const button = buttons.filter({ hasText: label });
+      await expect(button).toBeVisible();
+      // The accessibility-only artifact ID must not be the sole distinction.
+      expect(await button.evaluate(el => {
+        const copy = el.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('.sr-only').forEach(node => node.remove());
+        return copy.textContent;
+      })).toBe(label);
+      const download = page.waitForEvent('download');
+      await button.click();
+      const original = await download;
+      expect(original.suggestedFilename()).toBe('qc.html');
+      expect(await readFile(await original.path(), 'utf8')).toBe(id);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(requested).toEqual(reports.map(file => file.id));
+  });
+}
 
 test('QC file actions distinguish sample ownership from the metric source by keyboard', async ({ page }, info) => {
   const state = await mockControlPlane(page);
@@ -1551,7 +1608,7 @@ test('an open handoff page observes reclamation after explicit deletion', async 
   await page.getByRole('button', { name: 'Explicit delete…' }).click();
   await page.getByLabel('Type exact generation ID to authorize').fill('gen-current');
   await page.getByRole('button', { name: 'Authorize exact delete' }).click();
-  await expect(page.getByLabel('Generation pin · never auto-fallback').locator('option:checked')).toContainText('deleted');
+  await expect(page.getByLabel('Result version').locator('option:checked')).toContainText('deleted');
   await expect(page.getByText('Tombstone for gen-current')).toBeVisible({ timeout: 1500 });
   await expect(page.getByText('SHA-256 Verified')).toHaveCount(0);
   expect(readsAfter).toBeGreaterThanOrEqual(1);

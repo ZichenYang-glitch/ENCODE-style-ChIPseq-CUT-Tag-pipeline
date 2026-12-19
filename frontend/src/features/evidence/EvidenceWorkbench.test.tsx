@@ -604,7 +604,7 @@ describe('Task evidence availability', () => {
       open(link, client);
       await screen.findByLabelText('Task Inspector');
       expect(grant()).toBe('17');
-      const results = screen.getByRole('link', { name: 'View result files' });
+      const results = screen.getByRole('link', { name: 'Results' });
       expect(results).toHaveAttribute('href', '/runs/run-1?view=handoff');
       await act(async () => { void client.refetchQueries({ queryKey: ['task-evidence'] }); });
       await screen.findByText('Loading tasks…');

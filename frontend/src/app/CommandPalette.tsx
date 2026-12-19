@@ -7,9 +7,9 @@ import { runStatus } from '../components/scientific/StatusPill';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 
 const destinations = [
-  { label: 'Packs', path: '/workflows', hint: 'Choose a workflow or resume a draft' },
+  { label: 'Workflows', path: '/workflows', hint: 'Choose a workflow or resume a draft' },
   { label: 'Runs', path: '/runs', hint: 'Check tasks, logs and results' },
-  { label: 'System', path: '/system', hint: 'Environment and account' },
+  { label: 'System', path: '/system', hint: 'Site settings, resources and account' },
 ];
 
 export function CommandPalette({
@@ -55,12 +55,12 @@ export function CommandPalette({
     ...destinations,
     ...workflows.map(pack => {
       const entry = packEntry(pack);
-      return { label: pack.name, hint: `${pack.workflow_id} · ${entry.navigationHint}`, path: entry.href };
+      return { label: pack.name, hint: `${pack.workflow_id} · ${entry.navigationHint}`, path: entry.details };
     }),
     ...(open && query ? runs : recent).map(run => ({
       label: `${run.workflow_id} · ${runStatus(run).label}`, hint: run.run_id,
       alias: `${run.workflow_id} · ${run.state}`,
-      path: `/runs/${encodeURIComponent(run.run_id)}?view=evidence`,
+      path: `/runs/${encodeURIComponent(run.run_id)}?view=${run.state === 'succeeded' ? 'handoff' : 'evidence'}`,
     })),
   ].filter((item) =>
     `${item.label} ${item.hint}`.toLowerCase().includes(needle) ||

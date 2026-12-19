@@ -47,3 +47,17 @@ it.each([{ ctrlKey: true }, { metaKey: true }])('ignores the search shortcut %j 
   fireEvent.keyDown(search, shortcut);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it('opens a ready workflow for inspection without entering authoring', async () => {
+  const pack = {
+    workflow_id: 'atlas', name: 'Atlas', version: '2', ready: true, tier: 1 as const, engine: 'local',
+    offline_ready: true, reference_ready: true, hooks: [], draft: null,
+  };
+  const router = createMemoryRouter([{ path: '*', element: <CommandPalette workflows={[pack]} /> }]);
+  render(<RouterProvider router={router} />);
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  const search = screen.getByRole('textbox', { name: 'Search destinations' });
+  fireEvent.change(search, { target: { value: 'Atlas' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(router.state.location.pathname).toBe('/workflows/atlas');
+});
