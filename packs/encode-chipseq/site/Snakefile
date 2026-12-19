@@ -28,16 +28,40 @@ checked(here / "delivery.smk", binding["delivery"])
 include: "delivery.smk"
 
 
+# The native summary depends on the MACS3 directory and, in analysis
+# mode, its filtered peak file. Request the summary, never a guessed
+# child of a Snakemake directory() target.
+treatments = [s for s, row in owners.items() if row["role"] != "control"]
+tracks = {s: f"{root}/{s}/03_bigwig/{s}.CPM.bw" for s in owners}
+summaries = {s: f"{root}/{s}/01_qc/{s}.qc_summary.tsv" for s in treatments}
+fragments = {s: f"{root}/{s}/01_qc/{s}.cuttag_fragment_size.tsv"
+             for s in treatments if owners[s]["assay"] == "cuttag"}
+tables = {s: f"{root}/{s}/01_qc/{s}.analysis.tsv" for s in treatments}
+peak_dirs = {s: f"{root}/{s}/04_peaks/{s}" for s in treatments}
+
+
+def peak_path(s):
+    suffix = owners[s]["peak_mode"] + "Peak"
+    if filtered:
+        return f"{peak_dirs[s]}_blacklist_filtered/{s}_peaks.blacklist_filtered.{suffix}"
+    return f"{peak_dirs[s]}/{s}_peaks.{suffix}"
+
+
+peaks = {s: peak_path(s) for s in treatments}
+downloads = [*tracks.values(), *peaks.values(), *tables.values(), *fragments.values()]
+
+
 def fresh_delivery(wildcards):
     # Check while resolving the default target. Snakemake skips onstart
     # entirely if every public file is already present and up to date.
-    for name in ["native", ".encode", *rules.deliver_organelle_qc.output]:
+    public = [*rules.deliver_organelle_qc.output, *rules.deliver_analysis.output]
+    for name in ["native", ".encode", *public]:
         if Path(name).exists() or Path(name).is_symlink():
             raise ValueError("ENCODE requires a fresh Attempt")
-    return rules.deliver_organelle_qc.output
+    return public
 
 
-rule site_qc:
+rule site_results:
     default_target: True
     input: fresh_delivery
 
@@ -98,7 +122,7 @@ def native_env():
         if not path.is_dir() or path.resolve() != path:
             raise ValueError("missing or redirected ENCODE tool directory")
     path = os.pathsep.join([*tools, os.environ["PATH"]])
-    required = ["python3", "bowtie2", "samtools"]
+    required = ["python3", "bowtie2", "samtools", "picard", "bedtools", "macs3", "bamCoverage"]
     if config["trim"]:
         required.append("trim_galore")
     for program in required:
@@ -107,9 +131,66 @@ def native_env():
     return dict(os.environ, PATH=path, PYTHONDONTWRITEBYTECODE="1")
 
 
-rule native_organelle:
+def check_analysis():
+    # macs3_peak witnesses a directory, not its children. The v2 summary
+    # binds the exact peak file used for FRiP to the selected analysis BAM.
+    fragment_kind = "analysis_filtered_cuttag_fragment_size" if filtered else "cuttag_fragment_size"
+    types = {
+        "cpm_bigwig": (tracks, "bamCoverage"),
+        "macs3_peak": (peak_dirs, "macs3_callpeak"),
+        "qc_summary": (summaries, "assemble_qc_summary"),
+        fragment_kind: (fragments, "calc_cuttag_fragment_size.py"),
+    }
+    expected = {(s, name) for s in treatments for name, (paths, _) in types.items() if s in paths}
+    with open(manifest, newline="") as stream:
+        for row in csv.DictReader(stream, delimiter="\t", strict=True):
+            s, name = row["sample_id"], row["output_type"]
+            if name in ("cuttag_fragment_size", "analysis_filtered_cuttag_fragment_size") and name != fragment_kind:
+                raise ValueError("unexpected ENCODE fragment branch")
+            if name not in types:
+                continue
+            paths, method = types[name]
+            if ((s, name) not in expected or row["experiment_id"] or row["method"] != method
+                    or row["status"] != "present" or row["path"] != paths[s]
+                    or any(row[k] != owners[s][k] for k in ("assay", "target", "genome"))):
+                raise ValueError("unexpected ENCODE analysis result")
+            expected.remove((s, name))
+    if expected or any(not Path(path).stat().st_size for path in tracks.values()):
+        raise ValueError("missing ENCODE analysis result")
+
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(checkout / "scripts"))
+    from qc_common import (FRAGMENT_QC_V1_COLUMNS, FRAGMENT_QC_V2_COLUMNS,
+                           SAMPLE_QC_V1_COLUMNS, SAMPLE_QC_V2_COLUMNS, read_versioned_tsv, write_exact_tsv)
+
+    for s in treatments:
+        version, row = read_versioned_tsv(summaries[s], SAMPLE_QC_V1_COLUMNS, SAMPLE_QC_V2_COLUMNS)
+        control = "control_sample" if config["use_control"] and owners[s]["control_sample"] else "none"
+        if (version != "2" or row["control_type"] != control
+                or any(row[k] != owners[s][k] for k in ("sample", "assay", "target", "genome", "layout", "peak_mode"))
+                or row["blacklist_mode"] != config["blacklist_mode"]
+                or row["analysis_input_stage"] != "analysis_bam"
+                or row["analysis_bam"] != f"{root}/{s}/02_align/{s}.analysis.bam"
+                or row["peaks"] != peaks[s]):
+            raise ValueError("unexpected ENCODE summary source")
+        with open(peaks[s], "rb") as stream:
+            if row["delivered_peak_count"] != str(sum(1 for _ in stream)):
+                raise ValueError("unexpected ENCODE peak count")
+        if s in fragments:
+            version, frag = read_versioned_tsv(fragments[s], FRAGMENT_QC_V1_COLUMNS, FRAGMENT_QC_V2_COLUMNS)
+            if (version != "2" or frag["input_stage"] != "analysis_bam"
+                    or any(frag[k] != row[k] for k in ("sample", "layout", "duplicate_analysis", "blacklist_applied"))
+                    or frag["status"] not in ("ok", "no_fragments", "layout_not_supported")):
+                raise ValueError("unexpected ENCODE fragment source")
+        # Exclude private paths, including the absolute site blacklist.
+        write_exact_tsv(tables[s], binding["summary_columns"], row)
+
+
+rule native_analysis:
     input: "plan/params.json", "plan/samples.tsv"
-    output: manifest, list(reports.values())
+    output:
+        originals=[manifest, *reports.values(), *tracks.values(), *summaries.values(), *peaks.values(), *fragments.values()],
+        projected=list(tables.values())
     run:
         # A separate cwd keeps native metadata, locks and intermediates out
         # of the outer engine's completion records and public output tree.
@@ -120,7 +201,7 @@ rule native_organelle:
         subprocess.run([
             sys.executable, "-m", "snakemake", "--snakefile", checkout / "workflow/Snakefile",
             "--workflow-profile", "none", "--configfile", "config.json",
-            "--cores", "1", *reports.values(),
+            "--cores", "1", *reports.values(), *tracks.values(), *summaries.values(),
         ], cwd=job, env=env, check=True)
         # The upstream result_manifest DAG target pulls in all analysis
         # branches. Use its standalone writer on the requested subset.
@@ -128,8 +209,19 @@ rule native_organelle:
             sys.executable, checkout / "scripts/make_manifest.py",
             "--config", "config.json", "--output", manifest,
         ], cwd=job, env=env, check=True)
-        for name in output:
+        for name in output.originals:
             source = job / name
-            if source.resolve() != source.absolute() or not source.is_file():
+            if source.resolve() != source.absolute() or not source.is_file() or source.stat().st_nlink != 1:
                 raise ValueError("missing private ENCODE output")
             source.rename(name)
+        check_analysis()
+
+
+rule deliver_analysis:
+    input:
+        checked="native/.organelle-checked",
+        files=downloads
+    output:
+        protected([f"results/analysis/{Path(name).name}" for name in downloads])
+    shell:
+        "cp -- {input.files:q} results/analysis/"

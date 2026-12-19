@@ -146,7 +146,7 @@ func TestEncodeDelivery(t *testing.T) {
 				t.Fatal("expected one native completion per sample")
 			}
 			gen := st["current_generation_id"].(string)
-			verifyEncodeDownloads(t, s, base, gen, work, owners, []string{"20", "0", "22", "23"}, c.ID == "chip-idr")
+			verifyEncodeDownloads(t, s, base, gen, work, owners, []string{"20", "0", "22", "23"}, c.ID == "chip-idr", nil)
 			g := filepath.Join(s.volumes[safefs.Bundle], base, "generations", gen)
 			requireOK(t, exec.CommandContext(t.Context(), bin, "bundle", "verify", g, "--json").Run())
 			t.Log("bundle verified")
@@ -216,12 +216,14 @@ func planEncode(t *testing.T, s serviceTest, c fixtureCase, a *pack.AST) (string
 	return id, pack.SampleIDs(inputs)
 }
 
-func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, owners, mapped []string, filtered bool) {
+type encodeDownload struct{ owner, body string }
+
+func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, owners, mapped []string, filtered bool, extra map[string]encodeDownload) {
 	t.Helper()
 	q := "?generation_id=" + gen
 	items := s.request("GET", base+"artifacts"+q, nil, false, 200)["artifacts"].([]any)
 	view := s.request("GET", base+"qc-metrics"+q, nil, false, 200)
-	if len(items) != len(owners) || len(view["metrics"].([]any)) != len(owners) || view["ready_handoff"] != false {
+	if len(items) != len(owners)+len(extra) || len(view["metrics"].([]any)) != len(owners) || view["ready_handoff"] != false {
 		t.Fatal("wrong artifact count, metric count or handoff")
 	}
 	values := map[string]record{}
@@ -233,11 +235,19 @@ func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, 
 	if filtered {
 		native += "analysis_filtered/"
 	}
+	want := map[string]encodeDownload{}
+	maps.Copy(want, extra)
 	for i, owner := range owners {
 		token := fmt.Sprintf("s%06d", i+1)
-		key := "mito_fraction." + token
-		a := items[i].(record)
-		if a["artifact_id"] != key || a["role"] != "mito_fraction" || !pack.EqualJSON(a["scope"], record{"kind": "sample", "id": owner}) || a["availability"] != "present" {
+		want["mito_fraction."+token] = encodeDownload{owner, readFixture(t, work, native+token+"/05_qc/"+token+".mito_fraction.tsv")}
+	}
+	keys := slices.Sorted(maps.Keys(want))
+	for i, item := range items {
+		a := item.(record)
+		key := keys[i]
+		role, _, _ := strings.Cut(key, ".")
+		file := want[key]
+		if a["artifact_id"] != key || a["role"] != role || !pack.EqualJSON(a["scope"], record{"kind": "sample", "id": file.owner}) || a["availability"] != "present" {
 			t.Fatal("wrong scope, role or availability", key)
 		}
 		req, err := http.NewRequestWithContext(t.Context(), "GET", s.origin+"/api/v1/"+base+"artifacts/"+key+"/download"+q, nil)
@@ -248,10 +258,15 @@ func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, 
 		data, err := io.ReadAll(res.Body)
 		requireOK(t, err)
 		requireOK(t, res.Body.Close())
-		expected := readFixture(t, work, native+token+"/05_qc/"+token+".mito_fraction.tsv")
-		if res.StatusCode != 200 || string(data) != expected || a["sha256"] != pack.Digest(data) {
+		if res.StatusCode != 200 || string(data) != file.body || a["sha256"] != pack.Digest(data) {
 			t.Fatal("wrong download", key)
 		}
+		t.Log("GET", res.StatusCode, key, "scope, bytes and digest verified")
+	}
+	for i, owner := range owners {
+		token := fmt.Sprintf("s%06d", i+1)
+		key := "mito_fraction." + token
+		expected := want[key].body
 		_, row, _ := strings.Cut(expected, "\n")
 		fields := strings.Split(strings.TrimSuffix(row, "\n"), "\t")
 		if len(fields) != 10 || fields[0] != "2" || fields[1] != token || fields[3] != mapped[i] || fields[7] != "pre_duplicate_mapq_bam" {
@@ -264,10 +279,9 @@ func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, 
 		if mapped[i] == "0" && !strings.Contains(expected, "\tNA\t0\tNA\t") {
 			t.Fatal("undefined fraction lost")
 		}
-		t.Log("GET", res.StatusCode, key, "scope, native bytes, digest and count verified")
 	}
-	for _, private := range []string{"manifest", "frip.s000001", "mito_fraction.s999999"} {
+	for _, private := range []string{"manifest", "frip.s000001", "qc_summary.s000001", "mito_fraction.s999999"} {
 		s.request("GET", base+"artifacts/"+private+"/download"+q, nil, false, 404)
 	}
-	t.Log("GET 404 manifest, FRiP and foreign token")
+	t.Log("GET 404 manifest, FRiP, native summary and foreign token")
 }

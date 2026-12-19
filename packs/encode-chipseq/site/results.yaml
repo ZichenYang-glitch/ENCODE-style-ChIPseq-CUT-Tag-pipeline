@@ -1,0 +1,82 @@
+# Only the separately prepared site copy requests these native results.
+result_contract_sha256: 67ada08200cd47e6c1c449507d5317f7630a92d8b5192952e6d909ee367816ff
+artifacts:
+  - {role: cpm_bigwig, glob: "analysis/{sample}.CPM.bw", scope: sample, cardinality: one, format_profile: native_file}
+  - {role: analysis_qc, glob: "analysis/{sample}.analysis.tsv", scope: sample, cardinality: optional, format_profile: analysis_qc}
+  - {role: cuttag_fragment_size, glob: "analysis/{sample}.cuttag_fragment_size.tsv", scope: sample, cardinality: optional, format_profile: fragment_v2}
+  - {role: filtered_narrow, glob: "analysis/{sample}_peaks.blacklist_filtered.narrowPeak", scope: sample, cardinality: optional, format_profile: native_file}
+  - {role: filtered_broad, glob: "analysis/{sample}_peaks.blacklist_filtered.broadPeak", scope: sample, cardinality: optional, format_profile: native_file}
+  - {role: macs3_narrow, glob: "analysis/{sample}_peaks.narrowPeak", scope: sample, cardinality: optional, format_profile: native_file}
+  - {role: macs3_broad, glob: "analysis/{sample}_peaks.broadPeak", scope: sample, cardinality: optional, format_profile: native_file}
+formats:
+  native_file:
+    media_type: application/octet-stream
+    encoding: identity
+    entity_level: sample
+    unit: bytes
+    scaling: none
+    reader: bytes
+    visibility: public
+    columns: []
+  analysis_qc:
+    media_type: text/tab-separated-values
+    encoding: identity
+    entity_level: sample
+    unit: row
+    scaling: none
+    reader: tsv
+    visibility: public
+    columns:
+      - {name: sample, type: string, unit: id}
+      - {name: assay, type: string, unit: label}
+      - {name: layout, type: string, unit: label}
+      - {name: peak_mode, type: string, unit: label}
+      - {name: control_type, type: string, unit: label}
+      - {name: analysis_input_stage, type: string, unit: label}
+      - {name: duplicate_analysis, type: string, unit: label}
+      - {name: blacklist_mode, type: string, unit: label}
+      - {name: raw_peak_count, type: integer, unit: count}
+      - {name: delivered_peak_count, type: integer, unit: count}
+      - {name: total_reads, type: integer, unit: records}
+      - {name: reads_in_peaks, type: integer, unit: records}
+      - {name: frip, type: string, unit: fraction}
+  fragment_v2:
+    media_type: text/tab-separated-values
+    encoding: identity
+    entity_level: sample
+    unit: fragment
+    scaling: none
+    reader: tsv
+    visibility: public
+    # Native counts and statistics can be NA for unsupported layouts.
+    columns:
+      - {name: schema_version, type: integer, unit: version}
+      - {name: sample, type: string, unit: id}
+      - {name: layout, type: string, unit: label}
+      - {name: fragment_count, type: string, unit: count}
+      - {name: fragment_mean, type: string, unit: bp}
+      - {name: fragment_median, type: string, unit: bp}
+      - {name: fragment_mode, type: string, unit: bp}
+      - {name: fragment_min, type: string, unit: bp}
+      - {name: fragment_max, type: string, unit: bp}
+      - {name: fraction_lt_150, type: string, unit: fraction}
+      - {name: fraction_150_300, type: string, unit: fraction}
+      - {name: fraction_300_500, type: string, unit: fraction}
+      - {name: fraction_ge_500, type: string, unit: fraction}
+      - {name: fraction_lt_120, type: string, unit: fraction}
+      - {name: status, type: string, unit: status}
+      - {name: input_stage, type: string, unit: label}
+      - {name: duplicate_analysis, type: string, unit: label}
+      - {name: blacklist_applied, type: string, unit: boolean}
+      - {name: templates_total, type: string, unit: count}
+      - {name: templates_valid, type: string, unit: count}
+      - {name: templates_invalid, type: string, unit: count}
+      - {name: invalid_tlen_zero, type: string, unit: count}
+      - {name: invalid_orphan, type: string, unit: count}
+      - {name: invalid_cross_contig, type: string, unit: count}
+      - {name: invalid_inconsistent, type: string, unit: count}
+      - {name: alignments_total, type: string, unit: records}
+      - {name: upstream_dropped_templates, type: string, unit: count}
+      - {name: upstream_dropped_alignments, type: string, unit: records}
+      - {name: upstream_alignments_total, type: string, unit: records}
+      - {name: upstream_alignments_kept, type: string, unit: records}

@@ -14,7 +14,7 @@ import tempfile
 import yaml
 
 PACK = Path(__file__).resolve().parents[1]
-DEFAULT_VERSION = "1.0.0-alpha.3"
+DEFAULT_VERSION = "1.0.0-alpha.4"
 REFERENCE_CONTRACT = "encode-preview-v1"
 SEMVER_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -525,7 +525,7 @@ def prepare(args):
     helixweave = args.helixweave.resolve(strict=True)
     native = args.native.resolve(strict=True)
     entries = {}
-    for name in ("workflow/Snakefile", "scripts/make_manifest.py"):
+    for name in ("workflow/Snakefile", "scripts/make_manifest.py", "scripts/qc_common.py"):
         path = native / name
         if not path.is_file() or path.resolve() != path:
             raise ValueError(f"missing regular native entry {name} in the approved checkout")
@@ -593,11 +593,16 @@ def prepare(args):
     delivery_digest = digest(delivery)
     if delivery_digest != declaration["upstream"]["revision"]:
         raise ValueError("delivery entry differs from the preview declaration")
+    results = yaml.safe_load((PACK / "site/results.yaml").read_text())
+    declaration["outputs"]["artifacts"].extend(results["artifacts"])
+    dictionary = json.loads((PACK / "dictionary.json").read_text())
+    dictionary["formats"].update(results["formats"])
     binding = {
         "checkout": str(native),
         "entries": entries,
         "genome_resources": {reference: resource},
         "delivery": delivery_digest,
+        "summary_columns": [c["name"] for c in results["formats"]["analysis_qc"]["columns"]],
     }
     if tool_dirs:
         binding["tool_dirs"] = tool_dirs
@@ -607,7 +612,7 @@ def prepare(args):
         with tempfile.TemporaryDirectory(dir=dest.parent) as directory:
             stage = Path(directory)
             shutil.copytree(PACK / "upstream", stage / "upstream")
-            shutil.copyfile(PACK / "dictionary.json", stage / "dictionary.json")
+            (stage / "dictionary.json").write_text(json.dumps(dictionary, indent=2) + "\n")
             workflow = stage / "workflow"
             workflow.mkdir()
             shutil.copyfile(delivery, workflow / "delivery.smk")
@@ -619,9 +624,9 @@ def prepare(args):
                 + (PACK / "site/Snakefile").read_text()
             )
             declaration["version"] = args.version
-            declaration["name"] = "ENCODE-style ChIP-seq / CUT&Tag (organelle QC)"
+            declaration["name"] = "ENCODE-style ChIP-seq / CUT&Tag (sample peaks, CPM and QC)"
             declaration["upstream"]["revision"] = digest(entry)
-            declaration["engine"]["runtime_profile"] = "encode-organelle"
+            declaration["engine"]["runtime_profile"] = "encode-analysis"
             (stage / "workflow.yaml").write_text(yaml.safe_dump(declaration, sort_keys=False))
             subprocess.run(
                 [helixweave, "pack", "compile", stage, "--write", "--json"],
@@ -630,9 +635,10 @@ def prepare(args):
             )
             preview = json.loads((PACK / "pack.lock.json").read_text())
             lock = json.loads((stage / "pack.lock.json").read_text())
-            for key in ("contract_sha256", "result_contract_sha256"):
-                if lock[key] != preview[key]:
-                    raise ValueError(f"unexpected change to {key}")
+            if lock["contract_sha256"] != preview["contract_sha256"]:
+                raise ValueError("unexpected change to contract_sha256")
+            if lock["result_contract_sha256"] != results["result_contract_sha256"]:
+                raise ValueError("unexpected change to result_contract_sha256")
             shutil.copytree(stage, dest)  # Never overlay a previous installation.
             created_dest = True
 

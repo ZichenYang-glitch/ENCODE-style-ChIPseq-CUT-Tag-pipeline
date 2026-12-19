@@ -24,6 +24,55 @@ rule unexpected:
     shell: "exit 1"
 
 
+rule track:
+    output: f"{root}/{{sample}}/03_bigwig/{{sample}}.CPM.bw"
+    shell: "printf %s {wildcards.sample:q} > {output:q}"
+
+
+rule summary:
+    output: f"{root}/{{sample}}/01_qc/{{sample}}.qc_summary.tsv"
+    run:
+        import sys
+        sys.path.insert(0, str(Path(workflow.basedir).parent / "scripts"))
+        from qc_common import FRAGMENT_QC_V2_COLUMNS, SAMPLE_QC_V2_COLUMNS, write_exact_tsv
+        s = wildcards.sample
+        owner = next(r for r in samples if r["sample"] == s)
+        assert owner["role"] != "control"
+        folder = Path(root) / s / "04_peaks" / s
+        folder.mkdir(parents=True)
+        mode = config["blacklist_mode"]
+        suffix = owner["peak_mode"] + "Peak"
+        peak = folder / f"{s}_peaks.{suffix}"
+        peak.write_text("toy\t0\t4\n")
+        if mode == "analysis":
+            peak = folder.with_name(s + "_blacklist_filtered") / f"{s}_peaks.blacklist_filtered.{suffix}"
+            peak.parent.mkdir()
+            peak.touch()
+        row = dict(owner, schema_version="2", peaks=str(peak), blacklist="/private/list.bed",
+                   analysis_bam=f"{root}/{s}/02_align/{s}.analysis.bam", analysis_input_stage="analysis_bam",
+                   control_type="control_sample" if owner["control_sample"] else "none",
+                   duplicate_analysis="exclude", blacklist_mode=mode,
+                   raw_peak_count="1", delivered_peak_count="0" if mode == "analysis" else "1",
+                   total_reads="2", reads_in_peaks="0", frip="0.000000")
+        fault = case_dir / "fault"
+        row["blacklist_applied"] = str(mode == "analysis").lower()
+        if owner["assay"] == "cuttag":
+            frag = dict(row, input_stage="analysis_bam", status="ok", fragment_count="1")
+            if fault.exists() and fault.read_text() == "fragment":
+                frag["sample"] = "s000002"
+            write_exact_tsv(f"{root}/{s}/01_qc/{s}.cuttag_fragment_size.tsv", FRAGMENT_QC_V2_COLUMNS, frag)
+        if fault.exists() and fault.read_text() != "fragment":
+            field = fault.read_text()
+            if field == "missing":
+                peak.unlink()
+            else:
+                row[field] = {"sample": "s000002", "delivered_peak_count": "0",
+                              "peaks": "native/analysis_filtered/other.narrowPeak"}[field]
+        if mode == "copies":
+            row.update(total_reads="0", frip="NA")
+        write_exact_tsv(output[0], SAMPLE_QC_V2_COLUMNS, row)
+
+
 rule marker:
     output: f"{root}/{{sample}}/05_qc/{{sample}}.mito_fraction.tsv"
     wildcard_constraints: sample="|".join(row["sample"] for row in samples)
