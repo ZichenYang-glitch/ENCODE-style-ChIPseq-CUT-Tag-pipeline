@@ -7,6 +7,7 @@ interface Series {
   duplicate: boolean;
   measured: number;
   maximum: number;
+  percent: boolean;
 }
 
 // Use numeric conversion only for relative bar widths. The recorded string
@@ -28,7 +29,8 @@ export function comparisons(metrics: QcMetric[], sampleOf: (metric: QcMetric) =>
     let group = groups.get(key);
     if (!group) {
       const name = [metric.metric, metric.quantity, metric.unit].filter(Boolean).join(' · ');
-      group = { name, rows: new Map(), duplicate: false, measured: 0, maximum: 0 };
+      const percent = /^(%|percent|percentage|pct)$/i.test(metric.unit.trim());
+      group = { name, rows: new Map(), duplicate: false, measured: 0, maximum: percent ? 100 : 0, percent };
       groups.set(key, group);
     }
     if (group.rows.has(sample)) group.duplicate = true;
@@ -36,7 +38,7 @@ export function comparisons(metrics: QcMetric[], sampleOf: (metric: QcMetric) =>
     const value = magnitude(metric);
     if (value !== undefined) {
       group.measured++;
-      group.maximum = Math.max(group.maximum, value);
+      if (!group.percent) group.maximum = Math.max(group.maximum, value);
     }
   }
   // No aggregation or arbitrary choice between repeated measurements.
@@ -47,6 +49,7 @@ export function SampleComparison({ series }: { series: Series[] }) {
   const [index, select] = useState(0);
   const active = series[index] ?? series[0];
   if (!active) return null;
+  const showMembership = [...active.rows.values()].some(metric => metric.membership !== 'published');
   return (
     <section aria-label="Sample measurements" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -63,8 +66,8 @@ export function SampleComparison({ series }: { series: Series[] }) {
           <thead className="sticky top-0 bg-surface text-left text-xs text-ink-muted">
             <tr>
               <th className="w-[30%] py-2 font-normal">Sample</th>
-              <th className="w-[33%] text-right @xl:w-[42%] font-normal">Value</th>
-              <th className="pl-4 text-right font-normal">Membership</th>
+              <th className={showMembership ? 'w-[33%] text-right @xl:w-[42%] font-normal' : 'text-right font-normal'}>Value</th>
+              {showMembership && <th className="pl-4 text-right font-normal">Membership</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-border-hairline border-y border-border-hairline">
@@ -77,22 +80,22 @@ export function SampleComparison({ series }: { series: Series[] }) {
                   </th>
                   <td className="py-2 text-right">
                     {metric.status === 'not_applicable' ? 'Not applicable' : metric.status === 'missing' ? 'Missing' : metric.value ?? 'Missing'}
-                    {value !== undefined && active.maximum > 0 && (
+                    {value !== undefined && value <= active.maximum && active.maximum > 0 && (
                       <svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden className="mt-1 h-1.5 w-full rounded-sm bg-surface-inset text-focus-ring">
-                        <rect width={100 * (value / active.maximum)} height="4" fill="currentColor" />
+                        <rect width={active.percent ? value : 100 * (value / active.maximum)} height="4" fill="currentColor" />
                       </svg>
                     )}
                   </td>
-                  <td className={metric.membership === 'published' ? 'pl-4 text-right text-ink-muted' : 'pl-4 text-right text-status-filtered'}>
+                  {showMembership && <td className={metric.membership === 'published' ? 'pl-4 text-right text-ink-muted' : 'pl-4 text-right text-status-filtered'}>
                     {metric.membership.replace(/_/g, ' ')}
-                  </td>
+                  </td>}
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      {active.maximum > 0 && <p className="text-xs text-ink-muted">Bars start at zero and scale to the largest recorded value for this metric.</p>}
+      {active.maximum > 0 && <p className="text-xs text-ink-muted">Scale · 0–{active.maximum}{active.percent && '%'}</p>}
     </section>
   );
 }

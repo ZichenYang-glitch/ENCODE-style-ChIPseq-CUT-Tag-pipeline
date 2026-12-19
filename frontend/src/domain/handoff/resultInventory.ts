@@ -23,7 +23,7 @@ function hasId(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-function ownership({ scope, sample_id, experiment_id, entity_level }: CatalogArtifact): Pick<ResultEntry, 'kind' | 'owner'> {
+export function ownership({ scope, sample_id, experiment_id, entity_level }: CatalogArtifact): Pick<ResultEntry, 'kind' | 'owner'> {
   if (scope !== undefined) {
     const { kind, id } = scope ?? {};
     if (kind === 'run') return { kind, owner: null };

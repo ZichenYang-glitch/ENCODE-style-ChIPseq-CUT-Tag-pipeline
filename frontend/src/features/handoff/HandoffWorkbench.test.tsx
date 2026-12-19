@@ -44,8 +44,8 @@ describe('Generation pin and 410 tombstone', () => {
     viewer.getRunBrowserSession.mockImplementation((_run: string, params: { generation_id: string }) => Promise.resolve({ run_id: 'run-1', generation_id: params.generation_id, session_id: 'session', tracks: [] }));
     const user = userEvent.setup();
     renderWithProviders(<HandoffWorkbench run={run} />);
-    await screen.findByLabelText('Generation pin · never auto-fallback');
-    await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+    await screen.findByLabelText('Result version');
+    await user.selectOptions(screen.getByLabelText('Result version'), 'gen-old');
     expect(await screen.findByText('Tombstone for gen-old')).toBeInTheDocument();
     expect(screen.getByText('410 GONE — Generation Reclaimed')).toBeInTheDocument();
     const currentCalls = runs.getRunGenerationHandoff.mock.calls.filter((call) => call[1] === 'gen-current').length;
@@ -190,6 +190,33 @@ describe('Pinned result downloads', () => {
     expect(runs.downloadRunArtifact).not.toHaveBeenCalled();
   });
 
+  it('keeps a single current result pinned and scales percentages to 100 without repeating published', async () => {
+    runs.listRunGenerations.mockResolvedValue({ run_id: run.run_id, current_generation_id: 'gen-current', generations: [generations[0]] });
+    const metric = { sample_id: 'S1', membership: 'published', metric: 'Mapped', unit: '%', value: '92.80', reason_code: null };
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [metric, { ...metric, sample_id: 'S2', value: '82.00' }] });
+    await load();
+    expect(screen.queryByLabelText('Result version')).toBeNull();
+    const summary = within(screen.getByRole('region', { name: 'Sample measurements' }));
+    expect(summary.getByText('92.80').querySelector('rect')).toHaveAttribute('width', '92.8');
+    expect(summary.getByText('Scale · 0–100%')).toBeVisible();
+    expect(summary.queryByText('Membership')).toBeNull();
+    await userEvent.click(screen.getByText('Quality checks · 2 measurements'));
+    expect(within(screen.getByRole('table', { name: 'QC measurements' })).getByRole('columnheader', { name: 'Membership' })).toBeVisible();
+    await userEvent.click(screen.getByText('Result version and original JSON'));
+    expect(within(screen.getByLabelText('Pinned generation')).getByText('gen-current')).toBeVisible();
+  });
+
+  it('retains exceptions alongside measured samples', async () => {
+    const metric = { sample_id: 'S1', membership: 'published', metric: 'Depth', unit: 'reads', value: '10', reason_code: null };
+    runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [
+      metric, { ...metric, sample_id: 'S2', membership: 'excluded_trim', value: '5' },
+    ] });
+    await load();
+    const summary = within(screen.getByRole('region', { name: 'Sample measurements' }));
+    expect(summary.getByText('excluded trim')).toBeVisible();
+    expect(summary.getByText('5').querySelector('rect')).toHaveAttribute('width', '50');
+  });
+
   it('does not pick a winner for duplicate sample measurements', async () => {
     const metric = { sample_id: 'S1', membership: 'published', metric: 'Depth', unit: 'reads', value: '3', reason_code: null };
     runs.listRunQcMetrics.mockResolvedValue({ ...noMatrices, metrics: [
@@ -235,7 +262,7 @@ describe('Pinned result downloads', () => {
     const { user } = await load();
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    await user.click(screen.getByText('Verify this generation offline'));
+    await user.click(screen.getByText('Verify this version offline'));
     const field = screen.getByRole('textbox', { name: commandLabel });
     expect(field).toHaveAttribute('readonly');
     expect(field).toHaveValue(currentCommand);
@@ -256,7 +283,7 @@ describe('Pinned result downloads', () => {
     const { user } = await load();
     if (access === 'denied') vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
     else vi.spyOn(navigator as Partial<Navigator>, 'clipboard', 'get').mockReturnValueOnce(undefined);
-    await user.click(screen.getByText('Verify this generation offline'));
+    await user.click(screen.getByText('Verify this version offline'));
     await user.click(screen.getByRole('button', { name: 'Copy verification command' }));
     expect(await screen.findByText(/Copy the command manually/)).toBeVisible();
     const field = screen.getByRole('textbox', { name: commandLabel });
@@ -285,7 +312,7 @@ describe('Pinned result downloads', () => {
       runs.getRunGenerationHandoff.mockResolvedValue({ ...pinned, manifest_sha256 });
       await load();
       expect(screen.queryByLabelText(commandLabel)).not.toBeInTheDocument();
-      expect(screen.queryByText('Verify this generation offline')).not.toBeInTheDocument();
+      expect(screen.queryByText('Verify this version offline')).not.toBeInTheDocument();
     });
 
   it.each([
@@ -486,7 +513,7 @@ describe('Pinned result downloads', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('File size differs');
     await user.click(button);
     runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
-    await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+    await user.selectOptions(screen.getByLabelText('Result version'), 'gen-old');
     expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
     expect(viewer.readRunBrowserTrackBytes.mock.calls[1][4].signal.aborted).toBe(true);
     await act(async () => { finish(new Blob([new Uint8Array(25)])); await pending; });
@@ -500,7 +527,7 @@ describe('Pinned result downloads', () => {
     runs.listRunQcMetrics.mockResolvedValue(qc);
     viewer.getRunBrowserSession.mockResolvedValue(session);
     const { user } = await load();
-    const picker = screen.getByLabelText('Generation pin · never auto-fallback');
+    const picker = screen.getByLabelText('Result version');
     const current = () => screen.getByLabelText('Current handoff');
     expect(current()).toHaveTextContent('delivery · Ready');
     expect(screen.getByLabelText(commandLabel)).toHaveValue(currentCommand);
@@ -752,7 +779,7 @@ describe('Pinned result downloads', () => {
     await user.click(await screen.findByRole('button', { name: 'Sample files' }));
     expect(await screen.findByText('Loading file list…')).toBeVisible();
     expect(screen.queryByText(/No files are listed/)).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), old.generation_id);
+    await user.selectOptions(screen.getByLabelText('Result version'), old.generation_id);
     expect(await screen.findByRole('heading', { name: 'old.bw' })).toBeVisible();
     expect(runs.listRunArtifacts.mock.calls[1][2].signal.aborted).toBe(true);
     await act(async () => complete({ generation_id: 'gen-current', artifacts: [signalFile], next_cursor: null }));
@@ -931,7 +958,7 @@ describe('Pinned result downloads', () => {
     expect(details().closest('details')).not.toHaveAttribute('open');
     await user.click(details());
     await user.click(screen.getByRole('button', { name: 'Download ZIP with manifest' }));
-    const picker = screen.getByLabelText('Generation pin · never auto-fallback');
+    const picker = screen.getByLabelText('Result version');
     picker.focus();
     if (member === 'replacement') {
       runs.listRunArtifacts.mockResolvedValue({ generation_id: file.generation_id, artifacts: [{ ...file, artifact_id: 'other' }] });
@@ -1280,7 +1307,7 @@ describe('Pinned result downloads', () => {
     expect(zip.mock.calls[1][0].files.map((item) => item.artifact.artifact_id)).toEqual(['bw']);
     if (change === 'generation change') {
       runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
-      const picker = screen.getByLabelText('Generation pin · never auto-fallback');
+      const picker = screen.getByLabelText('Result version');
       await user.selectOptions(picker, 'gen-old');
       expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
       expect(screen.queryByRole('button', { name: /Download|Retry same ZIP/ })).not.toBeInTheDocument();
@@ -1418,7 +1445,7 @@ describe('Pinned result downloads', () => {
     expect(download).toBeDisabled();
     if (change === 'generation') {
       runs.getRunGenerationHandoff.mockRejectedValueOnce(new ApiError(410, 'GENERATION_RECLAIMED', 'Gone.'));
-      await user.selectOptions(screen.getByLabelText('Generation pin · never auto-fallback'), 'gen-old');
+      await user.selectOptions(screen.getByLabelText('Result version'), 'gen-old');
       expect(await screen.findByText('Tombstone for gen-old')).toBeVisible();
     } else {
       rendered.rerender(<HandoffWorkbench run={{ ...run, run_id: 'run-2' }} />);

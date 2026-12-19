@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import type { RunArtifact, TrackInventoryItem } from '../../api/generated/models';
 import { downloadRunArtifact } from '../../api/generated/runs/runs';
 import { Button } from '../../components/ui/button';
-import { resultInventory, type ResultEntry } from '../../domain/handoff/resultInventory';
+import { ownership, resultInventory, type ResultEntry } from '../../domain/handoff/resultInventory';
 import { downloadManifestName } from '../../domain/handoff/resultZip';
 import { ArchiveActions, totalBytes, type DownloadChoices } from './ArchiveActions';
 import type { QcFileTarget } from './QualityChecks';
@@ -46,6 +46,23 @@ export function isReport(file: RunArtifact & { format_profile?: string }) {
     typeof value === 'string' && /(^|[._-])(report|multiqc)([._-]|$)/i.test(value));
 }
 
+function reportLabels(reports: RunArtifact[]) {
+  const names = new Map<string, number>();
+  const labels = new Map<string, number>();
+  const rows = reports.map(file => {
+    const name = resultFilename(file);
+    const label = name + ' · ' + scopeLabel(ownership(file));
+    names.set(name, (names.get(name) ?? 0) + 1);
+    labels.set(label, (labels.get(label) ?? 0) + 1);
+    return { file, name, label };
+  });
+  return rows.map(({ file, name, label }) => {
+    const needsId = labels.get(label) !== 1;
+    const title = names.get(name) === 1 ? name : needsId ? label + ' · ' + file.artifact_id : label;
+    return { file, name, title, qualifier: needsId ? undefined : file.artifact_id };
+  });
+}
+
 export function ResultFiles({
   target, sourcePreview, destination, onBackToQC, onClearTarget, artifacts, tracks, more, loadForReport,
   loadingMore, pageFailed, onLoadMore, reports, ...pin
@@ -83,12 +100,12 @@ export function ResultFiles({
         <section aria-label="Reports" className="space-y-2 pb-3">
           <h2 className="text-lg font-semibold tracking-tight">Reports</h2>
           <div className="flex max-h-44 flex-wrap gap-2 overflow-auto">
-            {reports.map(file => (
+            {reportLabels(reports).map(({ file, name, title, qualifier }) => (
               <FileDownload key={file.artifact_id} downloads={downloads} fileKey={file.artifact_id}
-                filename={resultFilename(file)} label={'Download report · ' + resultFilename(file)}
-                qualifier={file.artifact_id} expectedBytes={file.size_bytes}
+                filename={name} label={'Download report · ' + title}
+                qualifier={qualifier} expectedBytes={file.size_bytes}
                 onUnavailable={() => {
-                  setDeniedReport(resultFilename(file));
+                  setDeniedReport(title);
                   pin.onUnavailable(file.artifact_id);
                 }}
                 load={signal => downloadRunArtifact(pin.runId, file.artifact_id, { generation_id: pin.generationId }, { signal })} />
@@ -146,6 +163,11 @@ export function ResultFiles({
 const scopeNames = { sample: 'Sample', experiment: 'Experiment', run: 'Run-level', other: 'Unassigned' };
 const id = (entry: ResultEntry) => entry.artifact.artifact_id;
 
+function scopeLabel({ kind, owner }: Pick<ResultEntry, 'kind' | 'owner'>) {
+  if (!owner) return scopeNames[kind];
+  return scopeNames[kind] + ' · ' + (owner.trim() === owner ? owner : JSON.stringify(owner));
+}
+
 function groupFiles(files: ResultEntry[]) {
   const groups = new Map<string, ResultEntry[]>();
   for (const entry of files) {
@@ -180,8 +202,7 @@ function Pick({ files, selection, label }: { files: ResultEntry[]; selection: Se
 function FileGroup({ files, selection, expanded, ...pin }: BrowserProps & {
   files: ResultEntry[]; selection: Selection; expanded: boolean;
 }) {
-  const { kind, owner } = files[0];
-  const label = scopeNames[kind] + (owner ? ` · ${owner.trim() === owner ? owner : JSON.stringify(owner)}` : '');
+  const label = scopeLabel(files[0]);
   const [open, setOpen] = useState(expanded);
   const [visible, showFiles] = useState(30);
   const Arrow = open ? ChevronDown : ChevronRight;
