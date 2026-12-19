@@ -2,7 +2,7 @@
 
 Linux x86-64 · 本地实验室版 · 候选版本 `@ID@`
 
-已有实验室站点的成员直接登录，无需安装程序、登记 Linux 账号或操作容器。下文粗体英文对应工作台上的文字。
+已有账号请直接用管理员提供的网址和 Web 账号登录，无需安装程序、登记 Linux 账号或操作容器。只想试用请看第 1 节。搭建站点请由指定的 Linux 维护人从第 5 节开始。下文粗体英文对应工作台上的文字。
 
 | 我想做什么 | 从哪里开始 | 需要准备什么 |
 | --- | --- | --- |
@@ -17,15 +17,16 @@ Linux x86-64 · 本地实验室版 · 候选版本 `@ID@`
 
 这是独立的整数计数演示，使用合成数据。准备 Linux 本地可写的 ext4、XFS 或 Btrfs 目录、系统 Python 3、用户命名空间、Landlock 和 rootless runc 或 crun。WSL2 下请在 Linux 家目录内解压，路径避开逗号和冒号。演示无需联网、Docker、Go 或 Node。
 
-**打开工作台。** 先和交付记录比对压缩包摘要。在本地空目录解压这一份安装包，用普通账号进入解压后的目录。逐条执行下列命令，核对成功后再启动服务。
+**打开工作台。** 先和交付记录比对压缩包摘要。在本地空目录解压这一份安装包，用普通账号进入解压后的目录。先核对文件和版本。
 
 ```sh
 sha256sum --quiet -c SHA256SUMS
 ./helixweave version --json
-./start-demo
 ```
 
-第一条成功时没有输出。若报错请停止并重新取得完整安装包。第二条的 `revision` 开头应为 `@ID@`。首次启动时设置至少 8 位密码，输入时屏幕不显示字符。保持终端打开，在同一台电脑的浏览器里打开终端打印的网址，用 `demo` 登录。
+第一条成功时没有输出。若报错请停止并重新取得完整安装包。第二条的 `revision` 开头应为 `@ID@`。
+
+核对成功后执行 `./start-demo`。只看说明用 `./start-demo --help`，不会写文件、建号或启动服务。首次启动时设置密码（8 到 1024 字节），输入时屏幕不显示字符。保持终端打开，在同一台电脑的浏览器里打开终端打印的网址，用 `demo` 登录。
 
 1. 在 **Workflows** 打开 **Ready only**，选择 **Sample fragment count**。点 **New Run**，再点 **Import TSV**。
 2. 用文本编辑器打开同目录的 `example.tsv`，复制全部三行，保留表头和制表符。点 **Append records**。等到 **Draft saved**，检查 A 为 8、B 为 9，各出现一次。
@@ -47,7 +48,7 @@ sha256sum --quiet -c SHA256SUMS
 | **Ready** | 点 **New Run** 填表。已有草稿用 **Resume Draft** 重开 |
 | **Needs reference** | 点 **Inspect Readiness**，用 **Start a draft** 或 **Resume draft** 先保存输入。请管理员为该流程补齐参考后再准备运行 |
 | **Needs setup** | 点 **Inspect Readiness**，把缺少的运行环境、参考或隔离条件告知管理员 |
-| **Read only** | 点 **Inspect Pack → Parameters and sample columns** 查看样本列和参数。用 **Parameter search** 查找选项。**Fixed by this Pack** 表示此项不能修改。用 **Choose another workflow** 返回目录 |
+| **Read only** | 关闭 **Ready only**，在只读流程所在行点 **Inspect Pack**。进入详情后展开 **Parameters and sample columns** 查看样本列和参数。用 **Parameter search** 查找选项。**Fixed by this Pack** 表示此项不能修改。用 **Choose another workflow** 返回目录 |
 
 **先选录入方式。** 普通表格用下方 TSV 入口。需要配对读段文件时，请先[扫描目录](#从已有目录配对文件)，再对照台账补齐字段。确认扫描会追加新行，系统不会按样本名把文件合并到已导入的行。
 
