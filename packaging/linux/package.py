@@ -1,6 +1,9 @@
 """Assemble the Linux preview after embedding the workbench in the static build.
 
-From the repository root, build with the Node version in .nvmrc on a clean checkout.
+Build from a clean standalone checkout with the Node version in .nvmrc.
+For a local candidate, fetch the exact commit into an empty repository with
+--no-tags --depth=1. Some SBOM tools resolve the main worktree's HEAD in a
+linked checkout. Use the same cyclonedx-gomod executable for byte comparisons.
     (cd frontend && npm ci --ignore-scripts && npm run build)
     cp -R frontend/dist/* cmd/helixweave/dist/
     bash scripts/ci/go_static.sh
@@ -32,7 +35,10 @@ assert rev == run("git", "rev-parse", "HEAD") and not run("git", "status", "--po
 name = 'HelixWeave-candidate-' + rev[:8] + '-linux-amd64'
 buildinfo = (build / 'buildinfo.txt').read_text()
 assert 'vcs.modified=false' in buildinfo and 'vcs.revision='+rev in buildinfo
-assert (build / 'sbom-1.cdx.json').read_bytes() == (build / 'sbom-2.cdx.json').read_bytes()
+sbom = (build / 'sbom-1.cdx.json').read_bytes()
+assert sbom == (build / 'sbom-2.cdx.json').read_bytes()
+if json.loads(sbom)["metadata"]["component"]["version"] != info["version"]:
+    raise SystemExit("SBOM application version differs from CLI. Rebuild in a clean standalone checkout.")
 
 def guide(name):
     # The guides move from packaging/linux/ to the archive root.
@@ -45,7 +51,7 @@ files = {
     'helixweave':binary.read_bytes(), 'LICENSE':(repo / 'LICENSE').read_bytes(),
     'licenses/frontend.txt':(repo / 'frontend/notices/THIRD_PARTY_NOTICES.txt').read_bytes(),
     'licenses/go/LICENSE':(Path(run('go','env','GOROOT'))/'LICENSE').read_bytes(),
-    'go.cdx.json':(build/'sbom-1.cdx.json').read_bytes(),
+    'go.cdx.json':sbom,
     'buildinfo.txt':('helixweave: '+buildinfo.split(': ',1)[1]).encode(),
     'version.json':(json.dumps(dict(info,tree=tree,channel='local-candidate'),indent=2)+'\n').encode(),
     'SITE.md':guide('SITE.md'),
