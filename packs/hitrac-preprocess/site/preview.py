@@ -25,7 +25,7 @@ def preview(run):
                      base64.b64decode(files["params.json"], validate=True), ref)
     owners = {item["execution_token"]: item["sample_id"] for item in plan["Samples"]["owners"]}
     require(owners.keys() == view["pairs"].keys(), "sample mismatch")
-    return dict(view, usage_warning="定量未通过。BEDPE 和 QC 可能包含缺少双端支持的 PET，仅供核对交付和展示。",
+    return dict(view, usage_warning="Not for quantitative use. BEDPE and QC may include unsupported pairs. Check delivery and display only.",
                 owners=owners, run_id=run, snapshot_sha256=plan["Digest"],
                 reference=ref["version"], closure_sha256=ref["closure_sha256"],
                 entry=ENTRY, entry_sha256=runtime["entry_sha256"],

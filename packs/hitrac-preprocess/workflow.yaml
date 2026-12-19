@@ -1,7 +1,7 @@
 api_version: helixweave.io/v1
 id: hitrac-preprocess
-version: "1.0.0-alpha.3"
-name: Hi-TrAC preprocessing · 定量未通过
+version: "1.0.0-alpha.4"
+name: Hi-TrAC preprocessing · Not for quantitative use
 qualification_tier: standard
 upstream:
   name: cLoops2

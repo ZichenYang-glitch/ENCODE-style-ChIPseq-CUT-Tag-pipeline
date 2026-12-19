@@ -34,7 +34,7 @@ helixweave pack compile "$pack" --json | python3 "$pack/fixtures/check_results.p
 helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 "$approved" --json
 ```
 
-首次添加应返回 `action=add`、`apply=reload`。按[本地站点指南](../../docs/development/local-workflow-site.md)生成和审核候选配置，作为 `ReadOnlyPacks` 加载。关闭 **Ready only**，找到 **Hi-TrAC preprocessing · 定量未通过**。已鉴权的 CLI 可用 `helixweave pack list --json` 核对 `ready=false`、`PACK_READ_ONLY`，用 `helixweave pack schema hitrac-preprocess --json` 看输入与配置。
+首次添加应返回 `action=add`、`apply=reload`。按[本地站点指南](../../docs/development/local-workflow-site.md)生成和审核候选配置，作为 `ReadOnlyPacks` 加载。关闭 **Ready only**，找到 **Hi-TrAC preprocessing · Not for quantitative use**。已鉴权的 CLI 可用 `helixweave pack list --json` 核对 `ready=false`、`PACK_READ_ONLY`，用 `helixweave pack schema hitrac-preprocess --json` 看输入与配置。
 
 | 项目 | 约束 |
 | --- | --- |

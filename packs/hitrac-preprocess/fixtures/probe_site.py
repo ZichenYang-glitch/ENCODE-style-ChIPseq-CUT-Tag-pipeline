@@ -207,7 +207,7 @@ def session(site, password, server):
 
 def exercise(site, labels, api, partial=False):
     workflow, = api("GET", "workflows")["workflows"]
-    require("定量未通过" in workflow["name"], "missing catalog warning")
+    require("Not for quantitative use" in workflow["name"], "missing catalog warning")
     draft = WORKFLOW + "intake-draft"
     current = api("GET", draft)
     config = {"mapq": 0, "p": 8} if partial else CONFIG
@@ -240,7 +240,7 @@ def exercise(site, labels, api, partial=False):
                 "accepted runtime drift")
         runtime.write_bytes(original)
     review = command(*preview)
-    require("定量未通过" in review["usage_warning"], "missing preflight warning")
+    require("Not for quantitative use" in review["usage_warning"], "missing preflight warning")
     require(review["snapshot_sha256"] == snap["snapshot_sha256"] and
             review["parameters"] == dict(config, n=1, fasta="reference/mock.fa",
                                          bowtie2_index="reference/mock"), review)
