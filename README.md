@@ -60,7 +60,7 @@ CGO_ENABLED=0 go run ./cmd/helixweave pack conformance packs/sample-count --json
 
 ## Workflow availability
 
-Only **Sample fragment count** runs in the demo. Turn off **Ready only** and choose **Inspect Pack → Parameters and sample columns** on a **Read only** card. Use **Parameter search** to find an upstream option by name or group. For example, search for `--aligner` in Bulk to see that the Pack fixes its value. **Choose another workflow** takes you back to the catalog.
+Only **Sample fragment count** runs in the demo. Turn off **Ready only** and choose **Inspect Pack → Parameters and sample columns** on a **Read only** workflow. Use **Parameter search** to find an upstream option by name or group. For example, search for `--aligner` in Bulk to see that the Pack fixes its value. **Choose another workflow** takes you back to the catalog.
 
 | Pack | What you can check |
 | --- | --- |

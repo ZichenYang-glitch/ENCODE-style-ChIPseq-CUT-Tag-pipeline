@@ -2,7 +2,7 @@
 
 面向 Linux x86-64。解压进入包目录，先执行 `sha256sum --quiet -c SHA256SUMS && ./helixweave version --json`，确认版本前八位为 `@ID@`。用普通用户操作，保留旧安装和状态目录。尚未正式发布 v1.0。
 
-第一次使用请从[中文使用手册](GUIDE.md)选择入口。普通成员直接看工作台操作，负责部署的人可查[站点配置](SITE.md)。Web 管理员在 System [管理普通成员](GUIDE.md#管理普通成员)。管理员毕业、离职或失联时，请指定 Linux 维护人[办理交接](SITE.md#交接-web-管理员)。
+第一次使用请从[中文使用手册](GUIDE.md)选择入口。普通成员直接看工作台操作，负责部署的人可查[站点配置](SITE.md)。Web 管理员点右上角齿轮进入 **System**，可 [管理普通成员](GUIDE.md#管理普通成员)。管理员毕业、离职或失联时，请指定 Linux 维护人[办理交接](SITE.md#交接-web-管理员)。
 
 在 **Workflows** 选流程。从 **Inputs → Import TSV** 导入台账时可以人工映射列名。**Reuse samples** 仅检索本人在当前流程的已保存草稿和本人同流程、同契约、同包锁的未删除运行。未创建运行就被覆盖的旧草稿无法找回。请[核对来源后追加](GUIDE.md#查找并复用已保存的样本)，再经 **Review** 准备并手动启动。从 **Runs** 打开 **Results**，按样本核对 QC、报告和文件。
 
@@ -97,7 +97,7 @@
 
 ## 在演示中选择工作流
 
-在 **Workflows** 打开 **Ready only** 只显示 **Sample fragment count**。关闭开关后，选择标有 **Read only** 的卡片，打开 **Inspect Pack → Parameters and sample columns**。这里列出样本字段、参考提供的输入和可配置项。用 **Parameter search** 按名称或分组查上游参数，例如在 Bulk 搜索 `--aligner`，会看到 **Fixed by this Pack**。要运行示例，点 **Choose another workflow** 返回目录并打开 **Ready only**。只读流程无法创建草稿、启动、恢复或发布结果。
+在 **Workflows** 打开 **Ready only** 只显示 **Sample fragment count**。关闭开关后，选择标有 **Read only** 的流程，打开 **Inspect Pack → Parameters and sample columns**。这里列出样本字段、参考提供的输入和可配置项。用 **Parameter search** 按名称或分组查上游参数，例如在 Bulk 搜索 `--aligner`，会看到 **Fixed by this Pack**。要运行示例，点 **Choose another workflow** 返回目录并打开 **Ready only**。只读流程无法创建草稿、启动、恢复或发布结果。
 
 | 工作流 | 已检查的范围和限制 |
 | --- | --- |
@@ -149,7 +149,7 @@
 
 ## 离线核对
 
-在 **Results → Verify this generation offline** 另行记下清单摘要。停服后把 `demo-state/bundle_root/runs/<运行 ID>/generations/<代 ID>/` 整目录复制到空位置，再从本目录执行以下命令。替换两个尖括号占位符。
+在 **Results → Verify this version offline** 另行记下清单摘要。停服后把 `demo-state/bundle_root/runs/<运行 ID>/generations/<代 ID>/` 整目录复制到空位置，再从本目录执行以下命令。替换两个尖括号占位符。
 
 ```sh
 ./helixweave bundle verify '<完整副本目录>' --manifest-sha256 '<独立记录的清单摘要>' --json
