@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Site Program for the fixed custom driver. Entry remains tracPre2.py."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import csv
 import hashlib
 import io
@@ -72,7 +72,8 @@ def effective(sheet, parameters, ref):
     return dict(parameters=params, arguments=args, pairs=pairs)
 
 
-def copy_member(root, name, destination):
+@contextmanager
+def open_member(root, name):
     # Reopen only the selected regular file. No links into the intake, reference
     # or private output trees, even if a directory changes during staging.
     path = Path(name)
@@ -87,10 +88,15 @@ def copy_member(root, name, destination):
         with os.fdopen(fd, "rb") as source:
             before = os.fstat(fd)
             require(stat.S_ISREG(before.st_mode), "expected regular file")
-            with destination.open("xb") as target:
-                shutil.copyfileobj(source, target, length=1 << 20)
-                require(target.tell() == before.st_size and
-                        os.fstat(fd).st_ctime_ns == before.st_ctime_ns, "member changed")
+            yield source, before.st_size
+            require(source.tell() == before.st_size and
+                    os.fstat(fd).st_ctime_ns == before.st_ctime_ns, "member changed")
+
+
+def copy_member(root, name, destination):
+    with open_member(root, name) as (source, size), destination.open("xb") as target:
+        shutil.copyfileobj(source, target, length=1 << 20)
+        require(target.tell() == size, "incomplete copy")
 
 
 def run(entry):
