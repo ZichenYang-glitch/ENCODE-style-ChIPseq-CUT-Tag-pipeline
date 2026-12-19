@@ -5,11 +5,12 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import type { WorkbenchSchema } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
+import { duplicateHints } from '../../packs/listHints';
 import { recordImportIssue } from '../model/draftFeedback';
 import type { IntakeState } from '../model/intakeReducer';
 import { displayColumns, sampleIdentity } from './recordSummary';
 
-const sourceKey = (hit: SavedSample) => (hit.run_id ?? 'draft') + ':' + hit.record;
+const sourceKey = (hit: SavedSample) => hit.record + ':' + (hit.run_id ?? 'draft');
 
 // HTML collapses spaces. Keep otherwise indistinguishable sample labels visible.
 function displayValue(value: string) {
@@ -104,6 +105,12 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
 
   const full = state.rows.length + selected.length > maxRows;
   const items = preview ? selected : page?.saved_samples;
+  const sources = items?.map(hit => ({
+    hit, name: identity && hit.cells[identity], time: new Date(hit.created_at).toLocaleString(),
+  }));
+  const hints = duplicateHints((sources ?? []).flatMap(({ hit, name, time }) => hit.run_id ? [{
+    id: sourceKey(hit), label: JSON.stringify([name, time, hit.record]),
+  }] : []));
   return (
     <Dialog open onOpenChange={() => { if (!busy) onClose(); }}>
       <DialogContent className="w-[min(44rem,calc(100vw-2rem))] space-y-3 text-sm">
@@ -118,34 +125,41 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
         {!preview && page && !page.has_runs && <p className="text-ink-muted">No previous runs yet. Only your saved draft is available.</p>}
         {!preview && page?.incompatible_runs && <p className="notice notice-warning">Other workflow versions are excluded. Check their columns and file pairs before entering those samples.</p>}
         {items?.length === 0 && <p role="status">No matching saved records.</p>}
-        <div className="max-h-[40vh] divide-y divide-border-hairline overflow-auto">
-          {items?.map(hit => {
+        <ul className="m-0 max-h-[40vh] list-none divide-y divide-border-hairline overflow-auto p-0">
+          {sources?.map(({ hit, name, time }) => {
             const checked = selected.some(other => sourceKey(other) === sourceKey(hit));
             const incompatible = selected.length > 0 && (hit.has_files !== selected[0].has_files ||
               (hit.has_files && hit.run_id !== selected[0].run_id));
-            const name = identity && hit.cells[identity];
+            const hint = hints.get(sourceKey(hit));
             const duplicate = identity && name && state.rows.some(row => row.cells[identity] === name);
             return (
-              <label key={sourceKey(hit)} className="flex items-start gap-3 py-3 [overflow-wrap:anywhere]">
-                {!preview && <input type="checkbox" className="mt-1 size-4 shrink-0 appearance-auto p-0 accent-accent before:hidden" checked={checked}
-                  disabled={busy || (!checked && (hit.needs_pairing || hit.already_bound || incompatible || (hit.has_files && selected.length >= 20)))}
-                  onChange={() => { setError(''); setSelected(checked ? selected.filter(other => sourceKey(other) !== sourceKey(hit)) : [...selected, hit]); }} />}
-                <span className="min-w-0 space-y-1">
-                  <strong className="whitespace-pre-wrap font-medium">{name ? displayValue(name) : 'Record ' + hit.record}</strong>
-                  {duplicate && <span className="ml-2 text-xs text-ink-muted">Name already in draft</span>}
-                  <span className="block text-xs text-ink-muted">
-                    {hit.run_id ? 'Run ' + hit.run_id : 'Current draft'} · Row {hit.record} · {new Date(hit.created_at).toLocaleString()}
+              <li key={sourceKey(hit)} className="py-3 [overflow-wrap:anywhere]">
+                <label className="flex items-start gap-3">
+                  {!preview && <input type="checkbox" className="mt-1 size-4 shrink-0 appearance-auto p-0 accent-accent before:hidden" checked={checked}
+                    disabled={busy || (!checked && (hit.needs_pairing || hit.already_bound || incompatible || (hit.has_files && selected.length >= 20)))}
+                    onChange={() => { setError(''); setSelected(checked ? selected.filter(other => sourceKey(other) !== sourceKey(hit)) : [...selected, hit]); }} />}
+                  <span className="min-w-0 space-y-1">
+                    <strong className="whitespace-pre-wrap font-medium">{name ? displayValue(name) : 'Record ' + hit.record}</strong>
+                    {duplicate && <span className="ml-2 text-xs text-ink-muted">Name already in draft</span>}
+                    <span className="block text-xs text-ink-muted">
+                      {hit.run_id ? time : 'Current draft'} · Row {hit.record}{!hit.run_id && ' · ' + time}
+                      {hint && ' · ' + hint}
+                    </span>
+                    <span className="block whitespace-pre-wrap">{columns.filter(c => c.key !== identity && hit.cells[c.key])
+                      .map(c => c.label + ' = ' + displayValue(hit.cells[c.key])).join(' · ')}</span>
+                    {hit.needs_pairing ? <span className="block text-status-failed">File unavailable or changed. Scan files and confirm pairs again.</span>
+                      : hit.has_files && <span className="block text-xs">{hit.already_bound ? 'File already paired in this draft' :
+                        preview ? 'Confirm new file bindings with this append.' : 'File pairs will be rechecked.'}</span>}
                   </span>
-                  <span className="block whitespace-pre-wrap">{columns.filter(c => c.key !== identity && hit.cells[c.key])
-                    .map(c => c.label + ' = ' + displayValue(hit.cells[c.key])).join(' · ')}</span>
-                  {hit.needs_pairing ? <span className="block text-status-failed">File unavailable or changed. Scan files and confirm pairs again.</span>
-                    : hit.has_files && <span className="block text-xs">{hit.already_bound ? 'File already paired in this draft' :
-                      preview ? 'Confirm new file bindings with this append.' : 'File pairs will be rechecked.'}</span>}
-                </span>
-              </label>
+                </label>
+                {hit.run_id && <details className={`mt-1 text-xs text-ink-muted ${preview ? '' : 'ml-7'}`}>
+                  <summary className="w-fit cursor-pointer">Run ID</summary>
+                  <code>{hit.run_id}</code>
+                </details>}
+              </li>
             );
           })}
-        </div>
+        </ul>
         {!preview && (cursor || page?.next_cursor) && <div className="flex gap-2">
           {cursor && <Button size="sm" disabled={busy} onClick={() => search(query)}>First page</Button>}
           {page?.next_cursor && <Button size="sm" disabled={busy} onClick={() => search(query, page.next_cursor!)}>Next page</Button>}
