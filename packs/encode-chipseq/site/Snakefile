@@ -28,6 +28,37 @@ checked(here / "delivery.smk", binding["delivery"])
 include: "delivery.smk"
 
 
+# The local executor can start a shell before it registers the last output
+# of that job. Wait for the engine's own markers in this fresh attempt.
+# These fixed delivery paths fit a single native metadata component.
+registration = r"""
+import base64
+from pathlib import Path
+import sys
+import time
+
+def wait_for_registration(outputs):
+    deadline = time.monotonic() + 10
+    for name in outputs:
+        key = base64.urlsafe_b64encode(name.encode()).decode()
+        marker = Path(".snakemake/incomplete") / key
+        while True:
+            try:
+                if marker.stat().st_size:
+                    break
+            except FileNotFoundError:
+                pass
+            if time.monotonic() >= deadline:
+                raise SystemExit("Snakemake did not register the delivery group in time")
+            time.sleep(0.01)
+"""
+wait_for_outputs = registration + "wait_for_registration(sys.argv[1:])"
+# Keep the read-only Pack's QC validation and byte-for-byte copy intact.
+copy_reports = registration + """
+wait_for_registration("results/qc/" + Path(f).name for f in sys.argv[1:])
+""" + copy_reports
+
+
 # The native summary depends on the MACS3 directory and, in analysis
 # mode, its filtered peak file. Request the summary, never a guessed
 # child of a Snakemake directory() target.
@@ -279,6 +310,7 @@ rule deliver_analysis:
     output:
         protected([f"results/analysis/{Path(name).name}" for name in downloads])
     shell:
+        "{sys.executable:q} -c {wait_for_outputs:q} {output:q} && "
         "cp -- {input.files:q} results/analysis/"
 
 
@@ -289,6 +321,7 @@ rule deliver_idr:
     output:
         protected([f"results/idr/{{experiment}}.{name}" for name in idr_files.values()])
     shell:
+        "{sys.executable:q} -c {wait_for_outputs:q} {output:q} && "
         "cp -- {input.files[0]:q} {output[0]:q} && "
         "cp -- {input.files[1]:q} {output[1]:q} && "
         "cp -- {input.files[2]:q} {output[2]:q}"
