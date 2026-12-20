@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,7 +22,7 @@ import (
 
 const initPackUsage = `helixweave init DIR --pack PACK
 仅核对候选，不读取站点配置，非零退出。
-helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--include-nextflow-config] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker] [--offline | --online] [--input-dir DIR] [--reference-dir DIR]
+helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--include-nextflow-config] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker|apptainer] [--offline | --online] [--input-dir DIR] [--reference-dir DIR]
 指定 --config 后默认预览本机确认，不写入。指定的 Linux 管理账号（可沿用维护人已有非 root 账号）核对可信发布记录和配置后，执行含 --local-admin 的完整 next 命令，在终端确认。已有包外核准原锁时才改用 --approval。`
 
 type siteDraft struct {
@@ -260,7 +261,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	r.PlanFiles, r.EngineParams = d.PlanFiles, d.EngineParams
 	oldProfile, oldInclude := r.Filled.NextflowProfile, r.Filled.IncludeNextflowConfig
 	session.processes = wf.Processes()
-	r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install, coords != nil)
+	r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install, coords, session.online)
 	if coords != nil && r.Filled.Runtime == "docker" && r.Filled.Engine == "nextflow" && !slices.Contains(r.Missing, "SiteProfile") {
 		r.planImages(session, source, coords)
 	}
@@ -347,6 +348,15 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 		return err
 	}
 	digest := pack.Digest(raw)
+	// Local approval re-enters prepare after the prompt. Measure once per
+	// preview and again after confirmation, before creating the directory.
+	if r.Filled.Runtime == "apptainer" && (!write || !local || session.approved != "") {
+		if r.Filled.CheckImages(context.Background(), session.processes) != nil {
+			r.need("TaskImages", "请核对 --profile 的进程键集、本地 SIF 路径及文件 SHA256。")
+			return os.ErrInvalid
+		}
+		r.Hint += fmt.Sprintf(" 已核对 %d 个进程键的本地 SIF 文件摘要。", len(session.processes))
+	}
 	if err := r.confirm(append([]string{exe, "init"}, args...), digest, write, local, preview, session); err != nil {
 		return err
 	}
@@ -369,7 +379,11 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 		}
 		r.Next = initCommand(doctor)
 	}
-	if !(runner.Site{Program: runner.DockerProgram}).HostProgramReady() {
+	if r.Filled.Runtime == "apptainer" {
+		if !r.Filled.ApptainerReady() {
+			r.Hint += " 本机未找到服务可用的 Apptainer 程序，请管理员在启动前补齐。"
+		}
+	} else if !(runner.Site{Program: runner.DockerProgram}).HostProgramReady() {
 		r.Hint += " 本机未找到服务可用的 Docker 程序，请管理员在启动前补齐。"
 	}
 	return nil
@@ -474,7 +488,8 @@ func initApproval(src *safefs.Root, dir, file string) (string, error) {
 
 // Use only the selected default, never a recovery entry or an arbitrary
 // matching process from another registration.
-func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, includeSet, includeCfg bool, images map[string]string, install, mapped bool) {
+func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, includeSet, includeCfg bool, images map[string]string, install bool, coords map[string]string, online bool) {
+	mapped := coords != nil
 	s := &r.Filled
 	var pins map[string]runner.TaskImage
 	fullProfile := install && (doc == nil || s.Engine != "" && s.Engine != wf.Driver() || s.Runtime != "docker") && profile != ""
@@ -501,13 +516,17 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 		r.need("Engine", "管理员请选用已确认的 Nextflow 环境。")
 		return
 	}
-	if s.Runtime == "apptainer" {
+	apptainer := !install && mapped && s.Runtime == "apptainer" && runtime != "docker"
+	if !mapped && s.Runtime == "apptainer" {
 		s.TaskImages = nil
+	}
+	if !apptainer {
+		s.ApptainerPath = ""
 	}
 	if !wf.Tables() {
 		s.TableValidator = nil
 	}
-	s.Image, s.ImageSHA, s.ApptainerPath = "", "", ""
+	s.Image, s.ImageSHA = "", ""
 	hasConfig := doc[fieldKey(doc, "Config")] != nil
 	if profile != "" {
 		placeholder := s.Config.CgroupParent == "<delegated-cgroup>"
@@ -547,7 +566,12 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 		}
 		s.IncludeNextflowConfig = true
 	}
-	if s.Runtime != "docker" || s.ApptainerPath != "" || s.Image != "" || s.ImageSHA != "" {
+	if apptainer && s.Runtime == "apptainer" {
+		if online || len(images) != 0 || s.Image != "" || s.ImageSHA != "" {
+			r.need("Runtime", "Apptainer 首装只接受 --profile 中的本地 SIF 映射，请移除单镜像设置、--image 和 --online。")
+			return
+		}
+	} else if s.Runtime != "docker" || s.ApptainerPath != "" || s.Image != "" || s.ImageSHA != "" {
 		r.need("Runtime", "管理员请确认 Docker 环境后指定 --runtime docker。")
 		return
 	}
@@ -572,6 +596,8 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 	} else if err := d.checkEntry(src, wf, *s); err != nil {
 		field := "Entry"
 		switch {
+		case strings.Contains(err.Error(), "ApptainerPath"):
+			field = "ApptainerPath"
 		case strings.Contains(err.Error(), "validator"):
 			field = "TableValidator"
 		case strings.Contains(err.Error(), "NextflowConfig"):
@@ -580,10 +606,40 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 		r.need(field, "管理员请核对 "+field+" 和获准的执行包。"+err.Error())
 	}
 
+	if s.Runtime == "apptainer" {
+		r.sifBindings(coords)
+		return
+	}
 	processes := wf.Processes()
 	r.images(processes, images, mapped)
 	if install && !mapped {
 		r.imageSummary(pins, processes)
+	}
+}
+
+// The approved SIF table must preserve the locked coordinate groups.
+func (r *siteDraft) sifBindings(coords map[string]string) {
+	byCoord := map[string]runner.TaskImage{}
+	byPath := map[string]string{}
+	var missing []string
+	for _, key := range slices.Sorted(maps.Keys(coords)) {
+		ref, ok := r.Filled.TaskImages[key]
+		if !ok {
+			missing = append(missing, "TaskImages."+key)
+			continue
+		}
+		coord := coords[key]
+		prev, bound := byCoord[coord]
+		other, used := byPath[ref.Image]
+		if (bound && prev != ref) || (used && other != coord) {
+			r.need("TaskImages."+key, "请按上游坐标核对 --profile，同一坐标须使用相同 SIF 绑定，不同坐标须使用不同路径。")
+			return
+		}
+		byCoord[coord], byPath[ref.Image] = ref, coord
+	}
+	if len(missing) > 0 {
+		r.need(missing[0], "请用 --profile 补齐所有进程的 TaskImages，填写获准的 SIF 绝对路径 Image 和文件 SHA256。")
+		r.Missing = append(r.Missing, missing[1:]...)
 	}
 }
 

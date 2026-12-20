@@ -32,7 +32,7 @@
 普通 Bulk `1.0.0-alpha.4.execution.4.images.1` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`、`pipelines_testdata_base_path=.`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
 
 1. 用独立发布记录核对版本、[提交与入口](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)及 `candidate_lock_sha256`。将本站已确认的锁摘要设为下例的 `lock`（候选摘要不能自行授予执行权限）。
-2. **按坐标复用已有镜像绑定（可选）。** 若本站已有经核对的逐坐标镜像表（如旧版 `.production.3` 的 34 坐标 `coordinates.json`）或旧站点配置及对应坐标对照表（`production-images.json` 或制备摘要），可在制备普通 Bulk 时直接生成可供 `init --pack` / `pack install` 使用的候选 `--profile` 文件（含 `IncludeNextflowConfig=true` 与命中的 `TaskImages`），无需手填全部 55 个完整进程键：
+2. **按坐标复用已有镜像绑定（可选）。** 若本站已有经核对的逐坐标镜像表（如旧版 `.production.3` 的 34 坐标 `coordinates.json`）或旧站点配置及对应坐标对照表（`production-images.json` 或制备摘要），可在制备普通 Bulk 时直接生成可供 `init --pack` 首装或 Docker 站点 `pack install` 增装使用的候选 `--profile` 文件（含 `IncludeNextflowConfig=true` 与命中的 `TaskImages`），无需手填全部 55 个完整进程键：
 
    ```sh
    # 制备时从已有逐坐标表生成候选 --profile（可重复 --coordinates 叠加新坐标）
@@ -46,7 +46,7 @@
      --candidate-profile ../bulk-images.json
    ```
 
-   工具仅按上游 `image_coordinate` 精确匹配，**禁止按短进程名猜配**；旧版 `.production.3` 的 34 个坐标可覆盖新版 24 个坐标中的 23 个（55 个键中的 54 个），输出会点明剩余缺失坐标与键（如新增的 `MAKE_TRANSCRIPTS_FASTA`），用 `--image` 或第二份 `--coordinates` 补齐缺失镜像。共享镜像不一致、坐标或摘要冲突、容器类型混用或 Apptainer 不同坐标共用 `.sif` 路径时拒绝生成。候选文件不覆盖已有文件、不自动核准、不修改站点配置。
+   工具仅按上游 `image_coordinate` 精确匹配，**禁止按短进程名猜配**；旧版 `.production.3` 的 34 个坐标可覆盖新版 24 个坐标中的 23 个（55 个键中的 54 个），输出会点明剩余缺失坐标与键（如新增的 `MAKE_TRANSCRIPTS_FASTA`），可用第二份 `--coordinates` 补齐缺失项。Docker 也可用 `--image` 覆盖。Apptainer 请用完整映射和已有 Apptainer 模板[离线首装](../../packaging/linux/SITE.md#镜像准备)。共享镜像不一致、坐标或摘要冲突、容器类型混用或 Apptainer 不同坐标共用 `.sif` 路径时拒绝生成。候选文件不覆盖已有文件、不自动核准、不修改站点配置。
 
    普通执行版新增表格校验。管理员须按可信发布记录核对本次 helixweave 可执行文件，在站点配置或候选 `--profile` 中提供 `"TableValidator":{"ID":"helixweave-tables","Version":"1","SHA256":"<获准的程序摘要>"}`。镜像映射不会补填这项。程序摘要缺失或不符时无法确认。
 

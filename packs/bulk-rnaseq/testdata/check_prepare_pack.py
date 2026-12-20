@@ -331,6 +331,7 @@ def check_image_reuse(tool, binary, root, installed, old_pack, exec_dir, exec_lo
     app_res = subprocess.run([tool, exec_dir, "--lock-sha256", exec_lock, "--coordinates", app_file,
                               "--candidate-profile", app_out], capture_output=True, text=True)
     assert app_res.returncode == 0 and json.loads(app_res.stdout)["image_reuse"]["runtime"] == "apptainer"
+    assert "SIF" in app_res.stderr and "--profile" in app_res.stderr and "--image" not in app_res.stderr
     c1, c2 = list(app_coords)[:2]
     dup_sif = root / "dup-sif.json"
     dup_sif.write_text(json.dumps({**app_coords, c2: app_coords[c1]}))

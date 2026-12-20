@@ -366,11 +366,13 @@ def reuse_notice(info):
         return (f"已按坐标生成候选 --profile 映射（{info['matched_coordinates']}/{info['total_coordinates']} 坐标、"
                 f"{info['matched_keys']}/{info['total_keys']} 键，ready=false）。"
                 "仍须用 --check-images 核对，并由指定 Linux 管理员按 next 确认换版。")
+    remedy = ("请补齐缺失坐标的 SIF 路径和文件 SHA256 后用 --profile 离线预览"
+              if info["runtime"] == "apptainer" else "请补齐缺失坐标或用 --image 覆盖后预览")
     missing_names = ", ".join(info["missing_keys"])
     return (f"已按坐标生成部分候选 --profile 映射（{info['matched_coordinates']}/{info['total_coordinates']} 坐标、"
             f"{info['matched_keys']}/{info['total_keys']} 键，ready=false）。"
             f"仍缺 {len(info['missing_coordinates'])} 个坐标（{len(info['missing_keys'])} 个键：{missing_names}），"
-            "请补齐缺失坐标或用 --image 覆盖后预览，并用 --check-images 核对与按 next 确认换版。")
+            f"{remedy}，并用 --check-images 核对与按 next 确认换版。")
 
 
 def check_images(profile, refs, entries, mode):

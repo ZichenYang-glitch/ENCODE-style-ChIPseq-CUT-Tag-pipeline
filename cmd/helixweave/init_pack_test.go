@@ -764,3 +764,77 @@ func TestInitAndInstallConfigFieldMerge(t *testing.T) {
 		t.Fatalf("expected Config error for non-placeholder invalid parent, got %+v", r)
 	}
 }
+
+func TestInitApptainerFirstInstall(t *testing.T) {
+	d, cfg := countSite(t)
+	dir, lock := mappedCounter(t, "mapped", "1.0.0", sharedTag, joinTag)
+	base := filepath.Dir(cfg)
+	var site runner.Site
+	requireOK(t, loadConfig(d.SiteProfile, &site))
+	site.Runtime = "apptainer"
+	site.ApptainerPath = filepath.Join(base, "apptainer")
+	writeFixture(t, base, "apptainer", "#!/bin/sh\nexit 42\n")
+	requireOK(t, os.Chmod(site.ApptainerPath, 0700))
+	writeFixture(t, base, "current.json", site)
+	image := func(name string) runner.TaskImage {
+		writeFixture(t, base, name, name)
+		return runner.TaskImage{Image: filepath.Join(base, name), SHA256: pack.Digest([]byte(name))}
+	}
+	join, count := image("join.sif"), image("count.sif")
+	pins := map[string]runner.TaskImage{"PREP": count, "JOIN": join}
+	patch := filepath.Join(base, "changes.json")
+	save := func() { writeFixture(t, base, "changes.json", record{"TaskImages": pins}) }
+	save()
+	out := filepath.Join(t.TempDir(), "first")
+	args := []string{out, "--pack", dir, "--config", cfg, "--reference", "v1", "--profile", patch}
+	f := newDockerFixture(t)
+	if r := f.run(false, true, false, args...); !slices.Equal(r.Missing, []string{"TaskImages.STAGE:COUNT"}) || !strings.Contains(r.Next, "SIF") {
+		t.Fatal(r)
+	}
+	pins["STAGE:COUNT"] = image("other.sif")
+	save()
+	f.run(false, true, false, args...)
+	pins["STAGE:COUNT"], pins["JOIN"] = count, count
+	save()
+	f.run(false, true, false, args...)
+	pins["JOIN"], pins["EXTRA"] = join, join
+	save()
+	f.run(false, true, false, args...)
+	delete(pins, "EXTRA")
+	pins["JOIN"] = runner.DockerPin(fixturePin(joinTag))
+	save()
+	f.run(false, true, false, args...)
+	pins["JOIN"] = join
+	save()
+	f.run(false, true, false, append(args, "--image", "JOIN="+fixturePin(joinTag))...)
+	f.run(false, true, false, append(args, "--online")...)
+	args = append(args, "--offline", "--local-admin")
+	preview := f.run(false, true, true, args...)
+	if preview.Written || preview.Filled.ApptainerPath != site.ApptainerPath || !reflect.DeepEqual(preview.Filled.TaskImages, pins) {
+		t.Fatal(preview)
+	}
+	confirm := initConfirmation(t, args, preview)
+	f.duringPrompt = func() { writeFixture(t, base, "join.sif", "drifted!") }
+	if r := f.run(false, false, false, confirm...); !slices.Equal(r.Missing, []string{"TaskImages"}) {
+		t.Fatal(r)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	f.duringPrompt = nil
+	image("join.sif")
+	result := f.run(false, false, true, confirm...)
+	var written deployment
+	requireOK(t, loadConfig(result.Site, &written))
+	var got runner.Site
+	requireOK(t, loadConfig(written.SiteProfile, &got))
+	if !result.Written || !reflect.DeepEqual(got, preview.Filled) || written.PackLockSHA256 != preview.Lock {
+		t.Fatal(result, got)
+	}
+	external := append(slices.Clone(args[:len(args)-1]), "--approval", lock)
+	external[0] = filepath.Join(t.TempDir(), "second")
+	r := f.run(false, true, true, external...)
+	if !f.run(false, false, true, initConfirmation(t, external, r)...).Written || len(f.lookups)+len(f.queries)+len(f.pulls) != 0 || len(f.prompts) != 2 {
+		t.Fatal(f)
+	}
+}

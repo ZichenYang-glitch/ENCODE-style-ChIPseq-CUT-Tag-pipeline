@@ -162,6 +162,12 @@ Go 读取站点和执行项的结构字段名时，沿用逐字符大小写匹�
 
 **验收。** 用合成 A、B 验证增装、转执行、重复应用、切换和回退。覆盖候选锁不能自证、参考歧义、确认期间变更、旧任务身份及另一工作流不受影响。离线启动器和正式实验室运行分别记证。
 
+#### 从 Apptainer 模板首装（IRENE-543）
+
+带受锁上游映射的 Standard Nextflow 执行包可用已有 `Runtime=apptainer` 模板执行 `init DIR --pack PACK --config SITE --profile PATCH --offline`。沿用模板的 `ApptainerPath` 和服务程序选择规则。管理员按本次版本显式提供完整的 `TaskImages`，不从模板的同名进程推断。每个坐标对应一个独立的本地 SIF 路径和文件 SHA-256，所有共享该坐标的进程绑定一致。仅在本站核准映射后使用，Docker 仓库摘要不能代替文件摘要。
+
+预览和保存前按现有驱动规则核对完整键集、规范路径和文件字节。缺失、额外、冲突、文件变化或指定程序无效均不写入。拒绝 Docker 专用的 `--image` 和 `--online`，不查 Docker、不拉取或执行镜像。沿用两种授权、预览摘要和草稿状态，服务准入与运行仍复核实物。既有站点的 `pack install` 和 Docker 行为不变。
+
 #### 安装时准备 Docker 镜像
 
 **IRENE-475，已批准，待复核。** 本节适用于 `init DIR --pack PACK --config SITE` 与 `pack install PACK --config SITE` 下带[上游映射](workflow-pack-and-hook-v1-spec.md#安装用的上游镜像映射)的 Standard Nextflow 执行包。单独核对候选不查 Docker。未声明映射的包仍由管理员指定镜像。两个安装入口的 `--json` 均只读，包括外锁路径。
