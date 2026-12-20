@@ -83,6 +83,7 @@ func (d deployment) executors(ctx context.Context, roots map[safefs.Role]*safefs
 		sources.Scanner, sources.Engine = scanner, p.EngineParams
 		next.InputSources = sources
 		next.Environment.Reference = next.Workflow.ReferenceReady(sources)
+		next.Environment.HasParameterFile = p.PlanFiles.ForDriver(next.Workflow.Driver()).Parameters != ""
 		next.Executor.Sources, next.Executor.Disk = sources, disk
 		versions.ByLock[lock] = next.Executor
 		if p.RecoveryOnly {

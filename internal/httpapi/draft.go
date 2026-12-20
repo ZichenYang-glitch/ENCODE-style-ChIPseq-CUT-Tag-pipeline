@@ -195,6 +195,13 @@ func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confir
 	if e != nil {
 		return c, []object{issue("INVALID_INPUTS", "inputs")}, nil
 	}
+	// Admission leaves Slots nil when one scalar cannot represent the
+	// selected revisions. A confirmation-only site has no parameter file.
+	if c.Slots == nil && s.Environment.HasParameterFile {
+		mixed := issue("SINGLE_REFERENCE_REQUIRED", "samples")
+		mixed["message"] = "Choose the same reference version for all samples in this run, or start a separate run for each version."
+		return c, []object{mixed}, nil
+	}
 	if _, _, ok := s.Workflow.Hook("validate"); ok {
 		result, e := s.Hooks.Run(ctx, s.Workflow, hook.Call{Verb: "validate", Inputs: c.Inputs, Reference: c.Slots})
 		if e != nil {

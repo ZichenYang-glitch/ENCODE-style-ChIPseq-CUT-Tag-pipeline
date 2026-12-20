@@ -545,3 +545,57 @@ func TestMCPApprovalKeepsWorkflowReference(t *testing.T) {
 	s.request("PUT", path, preview["proposal"], true, 409)
 	checkDraftOnly(t, s)
 }
+
+// A reference field can be selectable on every row even when the engine
+// accepts only one value for the entire run.
+func TestScalarReferenceValidation(t *testing.T) {
+	// Only the second workflow has an execution plan.
+	const base = "workflows/extra-count/"
+	const draft = base + "intake-draft"
+	s := prepareService(t, t.Context(), buildService(t), referenceCounter(t, "sample-count", true).PackDir, 0)
+	defer s.stop()
+	var site deployment
+	requireOK(t, loadConfig(s.cfg, &site))
+	other := counterExecutionPack(t, s, site, referenceCounter(t, "extra-count", true))
+	other.PlanFiles = pack.PlanFiles{Parameters: "plan/params.json", SampleSheet: "plan/samples.tsv"}
+	for _, v := range []string{"v1", "v2"} {
+		site.References = append(site.References, sequenceRef(t, site.Volumes[safefs.Reference], v))
+		site.ReferenceRevisions = append(site.ReferenceRevisions, v)
+	}
+	other.ReferenceRevisions = site.ReferenceRevisions
+	site.ExecutionPacks = []executionPack{other}
+	requireOK(t, os.Rename(s.write(site), s.cfg))
+	s.restart()
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	d := s.request("GET", draft, nil, true, 200)
+	for _, version := range []string{"v2", "v1"} {
+		body := editing(d)
+		body["config"] = record{"enabled": false, "offset": 0}
+		body["sample_rows"] = []record{
+			{"row_id": "a", "cells": record{"sample": "A", "fragments": "8", "reference_id": "v1"}},
+			{"row_id": "b", "cells": record{"sample": "B", "fragments": "9", "reference_id": version}},
+		}
+		d = s.request("PUT", draft, body, true, 200)
+		req := editing(d)
+		req["config"] = body["config"]
+		req["samples"] = []record{
+			{"sample": "A", "fragments": 8, "reference_id": "v1"},
+			{"sample": "B", "fragments": 9, "reference_id": version},
+		}
+		for _, mode := range []string{"shadow", "issue_snapshot"} {
+			req["mode"] = mode
+			res := s.request("POST", base+"validate", req, true, 200)
+			if version == "v1" {
+				if res["valid"] != true || (res["snapshot_id"] != nil) != (mode == "issue_snapshot") {
+					t.Fatal("unified reference should work", res["issues"])
+				}
+				continue
+			}
+			issues := res["issues"].([]any)
+			if res["valid"] != false || res["snapshot_id"] != nil || res["snapshot_sha256"] != nil || len(issues) != 1 || issues[0].(record)["code"] != "SINGLE_REFERENCE_REQUIRED" || issues[0].(record)["path"] != "samples" {
+				t.Fatalf("%s must report a mixed reference before snapshot, got valid=%v issues=%v", mode, res["valid"], issues)
+			}
+			checkDraftOnly(t, s)
+		}
+	}
+}

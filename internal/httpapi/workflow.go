@@ -17,6 +17,7 @@ type Environment struct {
 	Isolation, Cleanup    string
 	Containers, Available int
 	Offline, Reference    bool
+	HasParameterFile      bool
 }
 
 // Only public projections survive registration. A catalog entry has no
