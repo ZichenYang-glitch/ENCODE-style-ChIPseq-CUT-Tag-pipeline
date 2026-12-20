@@ -1,6 +1,6 @@
 # HelixWeave 本地候选 · @ID@
 
-面向 Linux x86-64，尚未正式发布 v1.0。12 月 20 日实验室入口已换至 `64f47f1e`。本候选更新了演示帮助与结果提示，解压试用不会更新原站点。
+面向 Linux x86-64，尚未正式发布 v1.0。解压试用不改变当前站点。先用下方校验命令核对版本。正式运行需要该站点的执行包、运行环境和参考。
 
 ## 首次使用
 
@@ -92,11 +92,13 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 
 **普通 Bulk + Docker 有两份不同的实测记录。** 实验室 Web 首跑完成 52 项，退出码 0，清单 22 件均存在、非空且大小相符。这次首跑只核对计算和发布。
 
-另一次隔离小样使用已核准的 `1.0.0-alpha.4.execution.2.images.1`，引擎中断后在同一运行复用 9 项缓存、完成 34 项并发布。独立冷跑完成 43 项、零缓存。两次各核对 22 个清单成员，16 件产物下载及重启复读通过，完整副本在同机离线验读通过。矩阵归属未知，不能交给下游。数据差异见[站点指南](SITE.md#从-bulk-输入到下载)。上述记录不覆盖下方 31 件合成回放、新制备的 `.execution.3`、官方 test、Apptainer、异机接收或科学等价。
+另一次隔离小样使用已核准的 `1.0.0-alpha.4.execution.2.images.1`，引擎中断后在同一运行复用 9 项缓存、完成 34 项并发布。独立冷跑完成 43 项、零缓存。两次各核对 22 个清单成员，16 件产物下载及重启复读通过，完整副本在同机离线验读通过。逐表核对已确认原表中的样本列，但这两次交付没有封存矩阵，不能交给下游。数据差异见[站点指南](SITE.md#从-bulk-输入到下载)。上述记录不覆盖下方 31 件合成回放、新制备的 `.execution.3`、官方 test、Apptainer、异机接收或科学等价。
 
 ## 试用独立计数演示
 
 此前演示实测环境为 Ubuntu 24.04 WSL2、内核 6.6、ext4。需要可写的本地 ext4、XFS 或 Btrfs 文件系统、系统 Python 3、用户命名空间、Landlock 和 rootless runc 或 crun。WSL2 请在 Linux 家目录内解压，避开 Windows 挂载盘。使用普通用户，无需 Go、Node、Docker 或联网。
+
+若计数示例报告 `HOOK_EXECUTION_FAILED`，先确认 rootless OCI、用户命名空间和只读挂载可用。独立 Linux 6.8 测试环境用 crun 1.14.1 通过四包合成检查。5.4 的临时卷能离线验读完整副本，未通过计数示例。运行工作台优先使用现代 Linux。
 
 完成[安装包核对](#首次使用)后，在包目录执行 `./start-demo`。只看帮助用 `./start-demo -h` 或 `./start-demo --help`，不会建号、写文件或启动服务。
 
@@ -112,7 +114,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 | 工作流 | 已检查的范围和限制 |
 | --- | --- |
 | Bulk RNA-seq | `1.0.0-alpha.4` 保留 31 件合成回执。站点驱动为每次运行暂存一份选中的只读输入和参考。离线启动器修复了 Java 21 下的任务缓存读写。旧运行缺失的缓存无法补齐。逐行基因映射和两张缩放表的缩放值未独立核验。 |
-| Hi-TrAC · Pairing corrected · Not for quantitative use | `1.0.0-alpha.5` 更正配对，仅核过同一人源文库的三组切片。旧结果原样保留，仅供追溯或对照。可查原表 15 项、核对文件归属和下载。**禁止将 BEDPE、计数和衍生指标用于定量或下游分析。** 原件不含提示，转交请附此限制。S3 科学等价未通过。 |
+| Hi-TrAC · Pairing corrected · Not for quantitative use | `1.0.0-alpha.5` 更正配对，另已用 K562 和 GM12878 两个文库共 225,000 对读段逐条核对 PET、汇总和 5 份下载。不代表整库。旧结果原样保留，仅供追溯或对照。可查原表 15 项、核对文件归属和下载。**禁止将 BEDPE、计数和衍生指标用于定量或下游分析。** 原件不含提示，转交请附此限制。S3 科学等价未通过。 |
 | ENCODE-style ChIP-seq / CUT&Tag | 演示包 `1.0.0-alpha.2` 只读。执行副本 `1.0.0-alpha.4` 在 **Results** 按样本提供 CPM BigWig、峰文件、质控选列表和细胞器表，CUT&Tag 另有片段长度表。核对样本和实交峰数，零峰可交空文件。原汇总、清单和日志保持私有。未交付 MultiQC、IDR、共识或 SEACR。 |
 
 在本目录执行 `./helixweave pack conformance packs/bulk-rnaseq --json`，应看到 6 项合成检查通过。当前回执为 `hwtest-e642685ac26e4ccf`。旧版 28 件回执只供追溯，不能与新锁混用。
@@ -162,7 +164,10 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 在 **Results → Verify this version offline** 另行记下清单摘要。停服后把 `demo-state/bundle_root/runs/<运行 ID>/generations/<代 ID>/` 整目录复制到空位置，再从本目录执行以下命令。替换两个尖括号占位符。
 
 ```sh
-./helixweave bundle verify '<完整副本目录>' --manifest-sha256 '<独立记录的清单摘要>' --json
+GEN='<完整副本目录>'
+PIN='<独立记录的清单摘要>'
+./helixweave bundle verify "$GEN" --manifest-sha256 "$PIN" --json &&
+  ./helixweave bundle inspect "$GEN" --manifest-sha256 "$PIN" --json
 ```
 
-退出码 0、`ok=true` 且运行、尝试、代和清单摘要与留存值全都相符，表示该副本通过核对。ZIP 或单独的 bundle.json 不能代替完整副本。该结论不涉及科学等价或正式发布。
+首条命令校验清单和文件，显示结果代。第二条同时返回 `bundle.run_id`、`bundle.attempt_id` 和 `bundle.generation_id`，可查看 QC、产物及交接状态。核对两次退出码 0、`ok=true` 并确认三项标识与包外记录一致。收到错代、缺件或损坏时向发送方重新索取完整副本，不改写清单。ZIP 或单独的 bundle.json 不能代替完整副本。该结论不涉及科学等价或正式发布。
