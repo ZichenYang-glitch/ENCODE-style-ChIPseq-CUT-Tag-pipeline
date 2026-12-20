@@ -9,7 +9,7 @@
 | 工作台与 CLI | 从 **Workflows** 选择本站流程，从 **Runs** 查执行记录和结果。可映射 TSV 表头、检索和复用样本、扫描目录配对、重开草稿和整表换批。`pack search` 可查流程目录。计数演示下载的 `counts.tsv` 合计为 17，候选以 **Whole-run download only** 区分整批下载和下游交接阻塞 | 候选同版复核、正式站点切换及视觉确认 |
 | [普通 Bulk RNA-seq](../../packs/bulk-rnaseq/README.md) | 实验室 Web 首跑完成 52 项，清单 22 件。另在隔离站用原核准 `.execution.2.images.1` 和 Docker 验证中断恢复，复用 9 项、完成 34 项并发布。独立冷跑 43 项。各 16 件下载与同机离线验读通过（IRENE-524） | [部分字节和内部估计值不同](../../packaging/linux/SITE.md#从-bulk-输入到下载)，矩阵归属未知。未签科学等价、新锁、官方 test、Apptainer、异机交接或本候选现场验证 |
 | [ENCODE](../../packs/encode-chipseq/site/SITE.md) | IRENE-523 隔离站点执行副本 `1.0.0-alpha.4`，无对照人源 ChIP-seq 两份共 8 件，公开 CUT&Tag 窄峰和宽峰各 5 件。授权下载和重启后同代复读 18/18。仅窄峰 CUT&Tag 有非空峰 | 真实 ChIP-seq 非空峰、对照、容器和 S4 科学等价待验。不支持同次续跑。演示包仍为 `alpha.2` 只读，`publication=unverified` |
-| [Hi-TrAC](../../packs/hitrac-preprocess/site/SITE.md) | IRENE-533 采纳 IRENE-529 上游配对更正，`1.0.0-alpha.5` 与 `c222dc9f` 宿主分发，按[更正规范](../architecture/workflow-pack-and-hook-v1-spec.md)在隔离站复验 | 待独立复核。原版错误配对影响两项总数，保留原件仅供追溯。新旧版均不得用于定量或下游分析，未通过 S3。不支持同次续跑。随包演示只读，`publication=unverified` |
+| [Hi-TrAC](../../packs/hitrac-preprocess/site/SITE.md) | IRENE-533 采纳 IRENE-529 上游配对更正，`1.0.0-alpha.5` 单独制包，沿用 `c222dc9f` 宿主。按[更正规范](../architecture/workflow-pack-and-hook-v1-spec.md)复验三组人源切片，首组 506/228。7 件下载及重启复读一致。双流程增装仅验合成站 | 待独立复核。原版错误配对影响两项总数，保留原件仅供追溯。新旧版均不得用于定量或下游分析，未通过 S3。不支持同次续跑。随包演示只读，`publication=unverified` |
 
 ### 候选版操作路径
 

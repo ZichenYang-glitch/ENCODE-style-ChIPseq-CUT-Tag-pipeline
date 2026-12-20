@@ -1,4 +1,4 @@
-"""Create a new, single-root Hi-TrAC deployment outside the distribution."""
+"""Prepare an independent site or one Hi-TrAC execution entry for an existing site."""
 
 import argparse
 import hashlib
@@ -47,6 +47,22 @@ def reference_for(args, root):
                 members=members, closure_sha256=sha(closure))
 
 
+def existing_roots(path, reads, reference, target):
+    # Accept only a projection of the approved roots. Never copy a deployment.
+    roots = json.loads(path.read_bytes())
+    require(set(roots) == {"Volumes", "ScanRoots"}, "expected only Volumes and ScanRoots")
+    volumes, scans = roots["Volumes"], roots["ScanRoots"]
+    require(set(volumes) == {"db_root", "work_root", "bundle_root", "reference_root"}
+            and volumes["reference_root"] == str(reference), "expected four site volumes and matching reference root")
+    require(isinstance(scans, dict) and list(scans.values()) == [str(reads)],
+            "expected exactly one matching scan root")
+    for value in volumes.values():
+        folder = Path(value)
+        require(folder.is_absolute() and folder.is_dir() and folder.resolve() == folder
+                and folder not in target.parents, "expected absolute site volumes outside the new directory")
+    return roots
+
+
 def prepare(args):
     source = HERE.parent
     root = args.directory.parent.resolve(strict=True) / args.directory.name
@@ -81,6 +97,7 @@ def prepare(args):
                    entry_sha256=sha(script), runtime_sha256=args.runtime_sha256)
 
     reads, reference = args.reads.resolve(strict=True), args.reference_root.resolve(strict=True)
+    roots = existing_roots(args.site_roots, reads, reference, root) if args.site_roots else None
     ref = reference_for(args, reference)
     prefix = ref["slots"]["bowtie2_index"]["relative_path"]
     files = [m["relative_path"] for m in ref["members"] if m["slot"] == "bowtie2_index"]
@@ -89,23 +106,32 @@ def prepare(args):
     for directory in (reads, reference):
         require(directory.is_dir() and directory not in root.parents,
                 "keep the new site separate from inputs and references")
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        listen = "127.0.0.1:" + str(sock.getsockname()[1])
-    private = {role: str(root / role) for role in ("db_root", "work_root", "bundle_root")}
-    site = dict(Listen=listen, Origin="http://" + listen, PackDir=str(pack),
-                PackLockSHA256=args.lock_sha256, SiteProfile=str(root / "profile.json"),
-                Volumes=dict(private, reference_root=str(reference)), ScanRoots=dict(intake=str(reads)),
-                Reference=ref, ReferenceRevisions=[ref["version"]], PlanFiles=LAYOUT)
+    execution = dict(PackDir=str(pack), PackLockSHA256=args.lock_sha256,
+                     SiteProfile=str(root / "profile.json"), ReferenceRevisions=[ref["version"]],
+                     PlanFiles=LAYOUT)
+    site = dict(execution, Reference=ref)
+    if roots:
+        site.update(roots)
+    else:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            listen = "127.0.0.1:" + str(sock.getsockname()[1])
+        private = {role: str(root / role) for role in ("db_root", "work_root", "bundle_root")}
+        site.update(Listen=listen, Origin="http://" + listen,
+                    Volumes=dict(private, reference_root=str(reference)), ScanRoots=dict(intake=str(reads)))
     config = {"AllowSubreaper": True} if args.allow_subreaper else {"CgroupParent": args.cgroup_parent}
-    profile = dict(Engine="custom", Version="0.0.5", Runtime="local", Endpoint="hitrac-local",
+    profile = dict(Engine="custom", Version="0.0.5-irene.529", Runtime="local", Endpoint="hitrac-local",
                    Program=str(root / "hitrac.py"), Entry=str(pack / ENTRY), Config=config,
                    TableValidator=dict(ID="helixweave-tables", Version="1", SHA256=validator))
     profile["Profile"] = profile_digest(site, runtime, profile)
 
     root.mkdir(mode=0o700)
-    for folder in private.values():
-        Path(folder).mkdir(mode=0o700)
+    if roots:
+        (root / "execution.json").write_text(json.dumps(execution, indent=2) + "\n")
+        (root / "reference.json").write_text(json.dumps(ref, indent=2) + "\n")
+    else:
+        for folder in private.values():
+            Path(folder).mkdir(mode=0o700)
     for name in ("workflow.yaml", "dictionary.json", "schema/params.json", "schema/samples.json",
                  "workbench.schema.json", "pack.lock.json"):
         (pack / name).parent.mkdir(parents=True, exist_ok=True)
@@ -117,14 +143,17 @@ def prepare(args):
     (root / "hitrac.py").chmod(0o700)
     for name, data in (("runtime", runtime), ("profile", profile), ("site", site)):
         (root / (name + ".json")).write_text(json.dumps(data, indent=2) + "\n")
-    print(json.dumps(dict(config=str(root / "site.json"), profile=profile["Profile"],
-                          pack_lock_sha256=args.lock_sha256, reference=ref["version"])))
+    destination = dict(execution=str(root / "execution.json")) if roots else dict(config=str(root / "site.json"))
+    print(json.dumps(dict(destination, profile=profile["Profile"],
+                          pack_lock_sha256=args.lock_sha256, entry_sha256=runtime["entry_sha256"],
+                          reference=ref["version"])))
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--site-roots", type=Path, help="existing site's Volumes and single ScanRoots only")
     for flag in ("entry", "python", "reads", "reference-root"):
         parser.add_argument("--" + flag, type=Path, required=True)
     ref = parser.add_mutually_exclusive_group(required=True)

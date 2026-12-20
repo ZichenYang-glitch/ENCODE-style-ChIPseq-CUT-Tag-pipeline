@@ -112,9 +112,10 @@ def run(entry):
     reads, index, output = Path("reads"), Path("index"), Path("output")
     for folder in (reads, index, output):
         folder.mkdir(mode=0o700)
+    intake, = site["ScanRoots"].values()
     for token, pair in plan["pairs"].items():
         for mate, name in enumerate(pair, 1):
-            copy_member(site["ScanRoots"]["intake"], name, reads / f"{token}_R{mate}.fastq.gz")
+            copy_member(intake, name, reads / f"{token}_R{mate}.fastq.gz")
     for suffix in INDEX:
         copy_member(site["Volumes"]["reference_root"], plan["parameters"]["bowtie2_index"] + suffix,
                     index / ("genome" + suffix))

@@ -20,7 +20,7 @@ SOURCE = HERE.parent
 SAMPLES = ["A B", "A B "]
 CONFIG = {"mapq": 23, "p": 4}
 WORKFLOW = "workflows/hitrac-preprocess/"
-PIN = "c3c4ef4e6287fa4ade97a6f5980d20c81ea345b8e8e13c88ae3b7c4bd3a67aec"
+PIN = "1757c6f6c8e7ea405378d51fdef4ec90f8b07cea62eff2886d259d00ab82781d"
 
 # Each marker names its mate and the number of synthetic rows to emit.
 # The fake entry never reads a fixture output or invokes any scientific tool.
@@ -205,9 +205,11 @@ def session(site, password, server):
     raise RuntimeError("temporary site unavailable")
 
 
-def exercise(site, labels, api, partial=False):
-    workflow, = api("GET", "workflows")["workflows"]
-    require("Not for quantitative use" in workflow["name"], "missing catalog warning")
+def exercise(site, labels, api, partial=False, shared=None):
+    workflows = api("GET", "workflows")["workflows"]
+    require(len(workflows) == (2 if shared else 1), "unexpected catalog")
+    workflow, = [w for w in workflows if w["name"].startswith("Hi-TrAC")]
+    require("Pairing corrected · Not for quantitative use" in workflow["name"], "missing catalog warning")
     draft = WORKFLOW + "intake-draft"
     current = api("GET", draft)
     config = {"mapq": 0, "p": 8} if partial else CONFIG
@@ -215,7 +217,10 @@ def exercise(site, labels, api, partial=False):
                 base_revision=current["revision"], config=config, options={})
     update = dict(edit, sample_rows=current["sample_rows"])
     if not partial:
-        proposal = api("POST", "intake-scans", {"root_id": "intake"})["pairing_proposal"]
+        scan = {"root_id": "intake"}
+        if shared:
+            scan.update({key: edit[key] for key in ("draft_id", "contract_sha256", "base_revision")})
+        proposal = api("POST", "intake-scans", scan)["pairing_proposal"]
         update["commands"] = [dict(type="apply_pairing", pairing_proposal_id=proposal["proposal_id"],
                                    proposal_digest=proposal["proposal_digest"])]
     saved = api("PUT", draft, update)
@@ -240,14 +245,18 @@ def exercise(site, labels, api, partial=False):
                 "accepted runtime drift")
         runtime.write_bytes(original)
     review = command(*preview)
-    require("Not for quantitative use" in review["usage_warning"], "missing preflight warning")
+    require("Pairing corrected" in review["usage_warning"] and
+            "Not for quantitative use" in review["usage_warning"], "missing preflight warning")
+    require(review["pack_lock_sha256"] == hashlib.sha256((site / "pack/pack.lock.json").read_bytes()).hexdigest()
+            and review["entry_sha256"] == hashlib.sha256((site / "pack" / review["entry"]).read_bytes()).hexdigest(),
+            "preview does not identify the prepared Pack and entry")
     require(review["snapshot_sha256"] == snap["snapshot_sha256"] and
             review["parameters"] == dict(config, n=1, fasta="reference/mock.fa",
                                          bowtie2_index="reference/mock"), review)
     require(review["arguments"] == ["-fqd", "reads", "-o", "output", "-ref", "index/genome",
                                     "-n", "1", "-p", str(config["p"]), "-mapq", str(config["mapq"])], review)
     require(review["owners"] == dict(zip(["s000001", "s000002"], SAMPLES)), review)
-    work = site / "work_root" / "runs" / run
+    work = (shared or site) / "work_root" / "runs" / run
     require(not list(work.rglob("receipt.json")) and api("GET", path)["run"]["state"] == "planned",
             "preview executed the entry")
     api("POST", path + "/start", dict(schema_version="run-start-v1", mode="initial",
@@ -299,6 +308,65 @@ def exercise(site, labels, api, partial=False):
                           metrics=[[*key, value] for key, value in counts.items()])))
 
 
+def shared_site(cli, root, labels):
+    # A second, synthetic default with its own reference grant and private volumes.
+    source, primary, extra = root / "source", root / "primary", root / "extra"
+    first = root / "first"
+    shutil.copytree(source, first)
+    wf = first / "workflow.yaml"
+    wf.write_text(wf.read_text().replace("id: hitrac-preprocess", "id: first")
+                  .replace("name: Hi-TrAC", "name: First"))
+    command(cli, "pack", "compile", first, "--write", "--json")
+    common = ["--entry", root / "tracPre2.py", "--python", sys.executable, "--helixweave", cli,
+              "--runtime-sha256", "1" * 64, "--reads", root / "intake", "--reference-root", root / "refs",
+              "--fasta", "reference/mock.fa", "--bowtie2-index", "reference/mock",
+              "--assembly", "synthetic", "--allow-subreaper"]
+
+    def digest(pack):
+        return hashlib.sha256((pack / "pack.lock.json").read_bytes()).hexdigest()
+
+    command(sys.executable, "-B", first / "site/prepare.py", primary, *common,
+            "--lock-sha256", digest(first), "--reference-version", "first-ref")
+    original = primary / "site.json"
+    before = original.read_bytes()
+    host = json.loads(before)
+    roots = root / "roots.json"
+    args = [sys.executable, "-B", source / "site/prepare.py", extra, *common,
+            "--lock-sha256", digest(source), "--reference-version", "second-ref", "--site-roots", roots]
+    for invalid in (host, dict(Volumes=host["Volumes"], ScanRoots={"intake": str(root)})):
+        roots.write_text(json.dumps(invalid))
+        denied = subprocess.run(args, capture_output=True, timeout=10)
+        require(denied.returncode and not extra.exists(), "accepted excess fields or mismatched intake")
+    roots.write_text(json.dumps({key: host[key] for key in ("Volumes", "ScanRoots")}))
+    command(*args)
+    entry = extra / "execution.json"
+    settings = json.loads(entry.read_bytes())
+    require(settings["ReferenceRevisions"] == ["second-ref"] and not (extra / "work_root").exists(),
+            "wrong reference grant or private work volume")
+    host["References"] = [host.pop("Reference"), json.loads((extra / "reference.json").read_bytes())]
+    registry, candidate = root / "registry.json", root / "next.json"
+    registry.write_text(json.dumps(host))
+    checked = command(cli, "pack", "import", extra / "pack", "--config", registry, "--lock-sha256",
+                      digest(source), "--check-reference", "second-ref", "--json")
+    require(checked["checked_reference"] == "second-ref", checked)
+    version = json.loads((source / "pack.lock.json").read_bytes())["version"]
+    report = command(cli, "pack", "add-execution", entry, "--config", registry, "--version", version,
+                     "--lock-sha256", digest(source), "--out", candidate, "--json")
+    require(report["action"] == "add_execution" and report["written"] and
+            json.loads(candidate.read_bytes()) == dict(host, ExecutionPacks=[settings]) and
+            host["ReferenceRevisions"] == ["first-ref"] and original.read_bytes() == before, report)
+    password = secrets.token_hex(16)
+    command(cli, "auth", "bootstrap", "--username", "test", "--config", original, "--json",
+            stdin=password.encode())
+    with subprocess.Popen([cli, "serve", "--config", candidate], stdout=subprocess.DEVNULL) as server:
+        try:
+            exercise(extra, labels, session(primary, password, server), shared=primary)
+        finally:
+            server.terminate()
+            server.wait(timeout=15)
+    print("add_execution: shared preview, launch, QC and downloads passed")
+
+
 def main(cli):
     with tempfile.TemporaryDirectory() as temp:
         site, labels = prepare(cli, Path(temp))
@@ -313,6 +381,7 @@ def main(cli):
             finally:
                 server.terminate()
                 server.wait(timeout=15)
+        shared_site(cli, Path(temp), labels)
 
 
 if __name__ == "__main__":

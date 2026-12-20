@@ -4,7 +4,7 @@ HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86
 
 **中文使用手册**　[离线试用](packaging/linux/GUIDE.md#1--在自己电脑上得到第一个结果) · [管理员首装](packaging/linux/GUIDE.md#5--管理员首次准备站点) · [导入样本表](packaging/linux/GUIDE.md#沿用实验室台账) · [复用样本](packaging/linux/GUIDE.md#查找并复用已保存的样本) · [配对文件](packaging/linux/GUIDE.md#从已有目录配对文件) · [选择参考](packaging/linux/GUIDE.md#选择参考资源) · [故障恢复](packaging/linux/GUIDE.md#3--看懂记录失败和恢复) · [质控与下载](packaging/linux/GUIDE.md#4--读质控下载文件交接结果)
 
-The lab site was upgraded to `64f47f1e` on December 20. The local candidate described here updates file pairing proposals, result labels, demo help and interrupted Docker task recovery. Check the installed revision before following these steps.
+The lab host was upgraded to `c222dc9f` on December 20. The [Hi-TrAC update](packaging/linux/HITRAC.md) ships separately. The local candidate described here updates file pairing proposals, result labels, demo help and interrupted Docker task recovery. Check the installed revision before following these steps.
 
 ## Use an existing lab site
 
@@ -73,7 +73,7 @@ Only **Sample fragment count** runs in the demo. Turn off **Ready only** and cho
 | Pack | What you can check |
 | --- | --- |
 | [Bulk RNA-seq](packs/bulk-rnaseq/README.md) | The earlier lab run on Docker published 22 files. Separately, an isolated test with the approved `.execution.2.images.1` Pack resumed after an engine interruption. It reused 9 tasks, completed 34 and published a generation. All 16 downloads and same-host offline verification passed. Matrix membership remained unknown. Scientific equivalence, the newer execution lock and cross-host transfer remain unverified. |
-| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | An isolated site ran the original workflow and served five downloads. QC displayed 15 fields per sample, with two counts checked per sample. One pair lacked R1 support and was included in both totals for the first sample. **Do not use BEDPE, counts or derived metrics for quantitative or downstream analysis.** Include this warning with any forwarded file. Scientific equivalence failed. |
+| [Hi-TrAC preprocessing](packs/hitrac-preprocess/README.md) | Alpha.5 uses a corrected cLoops2 entry. For the first of three slices of one public human library, all/noBg totals changed from 507/229 to 506/228. Seven downloads matched after restart. Retain earlier results unchanged for audit only. **Do not use either version’s BEDPE, counts or derived metrics for quantitative or downstream analysis.** Forward this warning with files. S3 remains open. |
 | [ENCODE-style ChIP-seq / CUT&Tag](packs/encode-chipseq/site/SITE.md) | The demo stays read-only (alpha.2). On isolated sites, the separately approved alpha.4 execution copy served signal, peaks, QC and organelle tables for two human ChIP-seq samples (8 files), plus fragment lengths for CUT&Tag (5 files each for narrow and broad peaks). Only the narrow CUT&Tag test produced nonempty peaks. These tests used no controls. |
 
 Read-only entries cannot create drafts, start jobs or publish results. Checks for replaced Snakemake files cover trusted local processes on ext4. Hi-TrAC and ENCODE require separate site qualification. Neither supports same-run resume. Both demo Packs remain read-only with `publication=unverified`. See the [candidate workflow](docs/development/workflow-platform-agent-roadmap.md#候选版操作路径) and [local candidate checklist](docs/development/workflow-platform-agent-roadmap.md#本地候选交付检查表).

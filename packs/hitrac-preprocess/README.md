@@ -2,7 +2,7 @@
 
 **定量未通过。** 本版仅供核对执行、文件归属、下载和展示。原流程可能把同一个 R2 的两个副本计为一个 PET，连带影响两份 BEDPE、计数和衍生指标。请勿用这些结果做定量比较或下游分析。详见[实测与使用限制](site/SITE.md#定量未通过)。
 
-用 `hitrac-preprocess` 查看一对 FASTQ 对应哪些结果，以及如何在同一张汇总表中找到自己的样本。此版可导入目录、检查输入和查阅合成样例。**随包只读目录不能创建运行、恢复任务或发布结果。** 已有原入口、运行环境和参考的管理员可按[本机站点指南](site/SITE.md)另建可执行副本。 样例里的读段、参考、索引标记和结果仅用于对照文件身份与归属。
+用 `hitrac-preprocess` 查看一对 FASTQ 对应哪些结果，以及如何在同一张汇总表中找到自己的样本。此版可导入目录、检查输入和查阅合成样例。**随包只读目录不能创建运行、恢复任务或发布结果。** 已有修正入口、运行环境和参考的管理员可按[本机站点指南](site/SITE.md)另建可执行副本。 样例里的读段、参考、索引标记和结果仅用于对照文件身份与归属。
 
 ## 查看样例
 
@@ -34,7 +34,7 @@ helixweave pack compile "$pack" --json | python3 "$pack/fixtures/check_results.p
 helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 "$approved" --json
 ```
 
-首次添加应返回 `action=add`、`apply=reload`。按[本地站点指南](../../docs/development/local-workflow-site.md)生成和审核候选配置，作为 `ReadOnlyPacks` 加载。关闭 **Ready only**，找到 **Hi-TrAC preprocessing · Not for quantitative use**。已鉴权的 CLI 可用 `helixweave pack list --json` 核对 `ready=false`、`PACK_READ_ONLY`，用 `helixweave pack schema hitrac-preprocess --json` 看输入与配置。
+首次添加应返回 `action=add`、`apply=reload`。按[本地站点指南](../../docs/development/local-workflow-site.md)生成和审核候选配置，作为 `ReadOnlyPacks` 加载。关闭 **Ready only**，找到 **Hi-TrAC · Pairing corrected · Not for quantitative use**。已鉴权的 CLI 可用 `helixweave pack list --json` 核对 `ready=false`、`PACK_READ_ONLY`，用 `helixweave pack schema hitrac-preprocess --json` 看输入与配置。
 
 | 项目 | 约束 |
 | --- | --- |
@@ -46,7 +46,7 @@ helixweave pack import packs/hitrac-preprocess --config site.json --lock-sha256 
 
 已有获准入口和配套环境的管理员可按[本机站点指南](site/SITE.md)用已有 FASTA 和 Bowtie2 索引前缀或现成参考声明准备独立执行副本，预览计划并启动。以下限制针对随包只读目录。
 
-- [声明](workflow.yaml)锁定 cLoops2 v0.0.5 的 `scripts/tracPre2.py` 文件摘要。此包没有引擎或站点运行环境。通用 custom 驱动按固定程序和入口启动，独立站点用启动器把计划交给原脚本。仍需获准的入口和依赖、真实参考、逐对读段及 PET 来源核验。`resume_capability: none`。
+- [声明](workflow.yaml)锁定 cLoops2 v0.0.5 加 IRENE-529 的 `scripts/tracPre2.py` 文件摘要。此包没有引擎或站点运行环境。通用 custom 驱动按固定程序和入口启动，独立站点用启动器把计划交给修正脚本。仍需获准的入口和依赖、真实参考、逐对读段及 PET 来源核验。`resume_capability: none`。
 - 原包的完整 `pack conformance` 仍非零退出并报告 `publication: unverified`。只读包不含锁定的上游入口，结果回放只能用同结果契约的临时合成入口验证；直接给原包内联结果夹具会因入口缺失或摘要不符被拒。两种 BEDPE 的展示轨道按需准备。预处理缺少 `cloops2_ixy`、`called_loop_anchors` 和 `balanced_contact_matrix`，`hitrac-cloops2-loop-v1` 保持 `blocked`。没有 loop 或 domain 调用结果。
 
 ## 复验宿主能读取的范围
@@ -76,4 +76,4 @@ python3 -B packs/hitrac-preprocess/fixtures/probe_qc.py helixweave
 
 脚本还会复验原包仍为 2/3（只缺 `publication`），并复现只读包内联夹具的两种拒绝：锁定的上游入口不在包内，或补入合成入口后摘要不符。真实引擎回放所需的入口契约由宿主后续决定。
 
-同样的计数不能证明等长文件内的 PET 确实来自对应读段。独立站点已用公开人类读段验证原版执行、下载与界面展示，逐 PET 核验仍发现一条缺少双端支持的记录，详见[站点指南](site/SITE.md)。
+同样的计数不能证明等长文件内的 PET 确实来自对应读段。独立站点用修正脚本复验了原版多计的一条无双端支持记录，并核对了保留行与顺序，详见[站点指南](site/SITE.md)。

@@ -299,7 +299,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 
 ## 其他本地站点工具
 
-- **Hi-TrAC**　按 [本机站点指南](../../packs/hitrac-preprocess/site/SITE.md) 使用 `python3 -B packs/hitrac-preprocess/site/prepare.py` 另建站点。核准配置后首次用 `./start-site --bootstrap alice ../my-hitrac/site.json`。在 **Prepare run** 后由管理员用 `python3 -B ../my-hitrac/preview.py "$run_id"` 核对本次封存计划。仅在核准的环境手动启动。核对 `usage_warning` 中的 **Not for quantitative use**。仅供检查执行、归属、下载和展示。请勿用 BEDPE、计数或衍生指标做定量和下游分析，转交时附上此限制。新锁须独立核准，不支持同次续跑。
+- **Hi-TrAC**　按 [本机站点指南](../../packs/hitrac-preprocess/site/SITE.md) 使用 `python3 -B packs/hitrac-preprocess/site/prepare.py` 配合 alpha.5 换版套件的修正入口另建站点，或加 `--site-roots` 为既有站点制备执行条目。仅新建空站核准配置后首次用 `./start-site --bootstrap alice ../my-hitrac/site.json`。在 **Prepare run** 后由管理员用 `python3 -B ../my-hitrac/preview.py "$run_id"` 核对本次封存计划。仅在核准的环境手动启动。核对 `usage_warning` 中的 **Not for quantitative use**。仅供检查执行、归属、下载和展示。请勿用 BEDPE、计数或衍生指标做定量和下游分析，转交时附上此限制。新锁须独立核准，不支持同次续跑。
 - **ENCODE**　按[站点接入](../../packs/encode-chipseq/site/SITE.md)另备 `1.0.0-alpha.4` 执行副本、审核新锁和 Snakemake 配置。演示锁不能替用。旧 `alpha.3` 只交付细胞器表与计数，换版保留旧副本和历史。检查 Picard、Java、bedtools、MACS3 和 bamCoverage 等依赖。此入口没有同次续跑。
 
 本版 Snakemake 文件型任务在明确启动后按封存计划为本次尝试建立只读副本。预检不复制文件。工作缓存需另留所选输入和参考成员的空间。隔离站点已用本机 Snakemake 8.30.0 核对无对照人源小样及逐样本下载，容器未验。请勿手动补件或挂载整个输入根。Hi-TrAC 和 ENCODE 均未通过正式结果发布验收。

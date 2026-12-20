@@ -1,13 +1,13 @@
 api_version: helixweave.io/v1
 id: hitrac-preprocess
-version: "1.0.0-alpha.4"
-name: Hi-TrAC preprocessing · Not for quantitative use
+version: "1.0.0-alpha.5"
+name: Hi-TrAC · Pairing corrected · Not for quantitative use
 qualification_tier: standard
 upstream:
   name: cLoops2
-  release: "0.0.5"
+  release: "0.0.5-irene.529"
   # custom pins the entry file's SHA-256. The read-only Pack omits the engine.
-  revision: c3c4ef4e6287fa4ade97a6f5980d20c81ea345b8e8e13c88ae3b7c4bd3a67aec
+  revision: 1757c6f6c8e7ea405378d51fdef4ec90f8b07cea62eff2886d259d00ab82781d
   license: BSD-3-Clause
 engine:
   driver: custom
