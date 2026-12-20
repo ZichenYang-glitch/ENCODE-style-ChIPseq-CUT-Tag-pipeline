@@ -1,8 +1,8 @@
-# ENCODE-style ChIP-seq / CUT&Tag 配置预览与逐样本交付
+# ENCODE-style ChIP-seq / CUT&Tag 配置预览与站点交付
 
 `encode-chipseq` 在演示站点仍为只读，**不能发起运行或下载真实结果**。在工作流目录关闭 **Ready only**，找到标有 **Read only** 的 **ENCODE** 卡片，打开 **Inspect Pack → Parameters and sample columns**。此处没有新建运行或草稿入口。`PACK_READ_ONLY` 是 API 返回的原因码。输入映射检查不覆盖所有原生参数组合约束。
 
-管理员可按[站点接入说明](site/SITE.md)核对六件索引、配置工具目录，从已核准的原生检出制备独立的 `1.0.0-alpha.4` 副本，换版时指定新的 SemVer。审核后可在授权的本机站点使用。成员在 **Results** 按样本下载信号轨道、峰和质控表，无需另设下载路径。详见[逐样本下载](#隔离站点的逐样本下载)。
+管理员可按[站点接入说明](site/SITE.md)核对六件索引、配置工具目录，从已核准的原生检出制备独立的 `1.0.0-alpha.5` 副本，换版时指定新的 SemVer。审核后可在授权的本机站点使用。成员在 **Results** 按样本下载信号轨道、峰和质控表。ChIP-seq 窄峰另可显式启用 IDR，按实验领取两份峰及重复性质控表。详见[站点下载](#隔离站点的逐样本下载)。
 
 ## 先看两个合成例子
 
@@ -49,9 +49,10 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 | CUT&Tag 处理样本 | 5 件。在上述四件之外增加 `cuttag_fragment_size` v2 原表。 |
 | 已启用的对照 | 2 件。CPM BigWig 和 `mito_fraction`。按原生目标核对，不补造处理样本清单行。输入含未启用的对照时拒绝运行。 |
 
+- 开启 ChIP-seq 窄峰 IDR 后，每个适用实验另有 3 件。按实验名领取 conservative、optimal 和重复性质控表。真实重复阈值文件单独核验，仅用于内部取证。
 - 处理样本须有唯一的、类型与路径吻合的 `present` 清单行。原生 `macs3_peak` 只标记目录，另按峰型核对汇总指定的文件、分析 BAM 和实交行数。`analysis` 交付黑名单过滤后的峰，`off` 和 `copies` 交付主分析原峰。空文件仍可下载。清单错配、缺件、串样或缺本次完成记录均拒收。
 - `analysis_qc` 从原生 v2 单行汇总按白名单取列。查看 `delivered_peak_count` 和 FRiP 的分子、分母与比例。沿用原生组装器对 FRiP 来源和数值的核对，保留零和 `NA`。结果页的 `pre_duplicate_mapped_reads` 取自细胞器表的 `total_mapped_reads`，仅指去重复前 MAPQ 阶段，勿用作 FRiP 分母。
-- 此入口无同次续跑、在线轨道或下游交接声明。MultiQC、片段 CPM、IDR、共识、SEACR 和实验级汇总均不在本次交付内。演示包、历史副本及既有结果代保持原契约。
+- 此入口无同次续跑、在线轨道或下游交接声明。MultiQC、片段 CPM、共识、SEACR 和混池汇总均不在本次交付内。演示包、历史副本及既有结果代保持原契约。
 
 ## 复验和本地导入
 
@@ -68,7 +69,7 @@ CGO_ENABLED=0 go test -count=1 -v -overlay="$p/testdata/overlay.json" \
 python3 -B "$p/testdata/test_native.py" -v
 ```
 
-用安装了 PyYAML 的 Python 和本地 Snakemake 单独复验站点入口。此项不使用 Go overlay。在隔离目录用最小替身生成标记文件，调用原生清单工具，核对含对照的计划、主峰与过滤峰、空集、缺件、错来源、片段归属和旧件拒收。再把同一配置交给未修改的原生入口干跑。缺少或改变入口、缺少输入也应停止。同一套件也用隔离合成站点对照手填与复用的 Snakemake `SiteProfile`、换副本重绑定与 `pack add-execution` / `pack switch-execution` 离线审核、缺项预览以及各类错配/冲突拒收（不含真实原生环境或真实样本执行）。
+用安装了 PyYAML 的 Python 和本地 Snakemake 单独复验站点入口。此项不使用 Go overlay。在隔离目录用最小替身生成标记文件，调用原生清单工具，核对含对照的计划、主峰与过滤峰、空集、缺件、错来源、片段归属和旧件拒收。IDR 测试还覆盖实验归属、真实重复阈值缺失和用最终峰数替代阈值峰数。再把同一配置交给未修改的原生入口干跑。缺少或改变入口、缺少输入也应停止。同一套件也用隔离合成站点对照手填与复用的 Snakemake `SiteProfile`、换副本重绑定与 `pack add-execution` / `pack switch-execution` 离线审核、缺项预览以及各类错配/冲突拒收（不含真实原生环境或真实样本执行）。
 
 ```sh
 HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" \
@@ -95,11 +96,21 @@ HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
 
 ### 用获准的小样复验站点
 
-[本机实跑测试](testdata/live_test.go)将启动独立回环服务，使用制备好的执行副本。只在获得执行授权后运行。源码、站点程序和原生检出须同版。准备私有目录 `case_dir`，与正式站点分开。使用本地受支持的文件系统，给临时目录预留输入和索引的副本空间。
+[本机实跑测试](testdata/live_test.go)将启动独立回环服务，使用制备好的执行副本。只在获得执行授权后运行。从本版源码制备副本，固定受审原生检出和已核准的宿主版本。准备私有目录 `case_dir`，与正式站点分开。使用本地受支持的文件系统，给临时目录预留输入和索引的副本空间。
 
 - `reference/` 放匹配的索引，`reference.json` 保存[站点指南](site/SITE.md)中只读工具输出并经核对的完整参考对象。
 - `entry.json` 使用同一修订的 `prepare.py --profile … --entry-out …` 输出，先复核锁和本地环境。工具目录由副本指定。复验终端也需要能运行同一环境中的 `samtools`。
 - `intake/reads/` 仅放本次已核准的小样副本。按 `样本名_R1.fastq.gz`、`样本名_R2.fastq.gz` 配对。`inputs.json` 是与[输入示例](fixtures/conformance.json)中单个 `inputs` 对象同形的 JSON。填入实际 `config`、`options` 和 `samples`，路径相对 `intake/`，例如 `reads/A_R1.fastq.gz`。样本名和参考修订必须与文件和登记一致。勿使用合成示例的读段、索引或预期计数。
+
+公开人源 ChIP-seq 单端小样可选 [ENCSR000EGM](https://www.encodeproject.org/experiments/ENCSR000EGM/) 的 K562 CTCF 两个重复和 [ENCSR000EHI](https://www.encodeproject.org/experiments/ENCSR000EHI/) 的共用 Input。每份取前 1,048,576 条完整记录，命名为对应文件号加 `_R1.fastq.gz`。三行共用实验名 `ENCSR000EGM`、`layout=SE`、`assay=chipseq`、`peak_mode=narrow`、`technical_replicate=1` 和经核准的 `hg38`。将 `use_control`、`replicate_analysis`、`chipseq_idr` 设为 true，`multiqc` 设为 false，CPM 轨道用 `binsize=50`，其余沿用默认设置。用原生配置中的 hg38 黑名单。运行前核对读段、索引和 IDR 程序。
+
+| sample_id | role | target | biological_replicate | control_sample_id |
+| --- | --- | --- | --- | --- |
+| ENCFF000YLW | treatment | CTCF | 1 | ENCFF000YRB |
+| ENCFF000YLY | treatment | CTCF | 2 | ENCFF000YRB |
+| ENCFF000YRB | control | Input | 1 | 留空 |
+
+单端小样过少时，MACS3 可能无法建模。先核实实际错误和输入深度。两份处理样本各有峰时，拆分后的伪重复仍可能失败，不能据此报告 IDR。
 
 公开人源 CUT&Tag 小样可选 [GSM4308172](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM4308172) 的 [SRR11074255](https://www.ebi.ac.uk/ena/browser/view/SRR11074255)。本机取前 131,072 对完整记录，核对两端标识后以 K562 为名分别压缩，用已登记的 GRCh38 参考和以下 `inputs.json`，取得非空窄峰。另用 [GSM8507138](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM8507138) 的 [SRR30621862](https://www.ebi.ac.uk/ena/browser/view/SRR30621862) 前 16,384 对单独复验，将峰型和靶标改为 `broad` 和 `H3K27me3`，取得空宽峰。两次均为小样交付测试，不复现原研究的分析方案或结论。
 
@@ -117,11 +128,11 @@ HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
 
 ```sh
 HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_ENCODE_CASE="$case_dir" CGO_ENABLED=0 \
-  go test -timeout=12m -count=1 -v -overlay="$p/testdata/live.json" \
+  go test -timeout=25m -count=1 -v -overlay="$p/testdata/live.json" \
   -run '^TestEncodeSiteDelivery$' ./cmd/helixweave
 ```
 
-两个环境变量都用绝对路径。此测试为单核小样预留 8 分钟执行时间，另计服务启动及复读。先在临时站点上通过 `pack add-execution` 增装副本，不向副本追加规则。用 ENCODE 草稿标识、修订和契约摘要发起扫描。确认快照、预检和启动后，检查退出、排空和每件完成回执。按确认顺序核对授权下载、原生文件字节、BigWig 文件头、峰行数和选列内容。从 MAPQ BAM 独立计数，用分析 BAM 的 `samtools view -c` 及非空峰的 `-L` 核对 FRiP 分母和分子。用 `bundle verify` 核验结果完整性，服务重启后再读同一结果代。此测试不提供同一运行续跑能力。合成回放另行核对。
+两个环境变量都用绝对路径。此测试为单核小样预留 20 分钟执行时间，另计服务启动及复读。先在临时站点上通过 `pack add-execution` 增装副本，不向副本追加规则。用 ENCODE 草稿标识、修订和契约摘要发起扫描。确认快照、预检和启动后，检查退出、排空和每件完成回执。按确认顺序核对授权下载、原生文件字节、BigWig 文件头、峰行数和选列内容。从 MAPQ BAM 独立计数，用分析 BAM 的 `samtools view -c` 及非空峰的 `-L` 核对 FRiP 分母和分子。启用 IDR 时还逐实验核对三件的完成记录、归属和原生字节。用 `bundle verify` 核验结果完整性，服务重启后再读同一结果代。此测试不提供同一运行续跑能力。合成回放另行核对。
 
 ### 只读导入
 

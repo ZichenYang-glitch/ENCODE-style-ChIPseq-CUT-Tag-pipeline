@@ -247,7 +247,11 @@ func verifyEncodeDownloads(t *testing.T, s serviceTest, base, gen, work string, 
 		key := keys[i]
 		role, _, _ := strings.Cut(key, ".")
 		file := want[key]
-		if a["artifact_id"] != key || a["role"] != role || !pack.EqualJSON(a["scope"], record{"kind": "sample", "id": file.owner}) || a["availability"] != "present" {
+		kind := "sample"
+		if strings.HasPrefix(role, "idr_") {
+			kind = "experiment"
+		}
+		if a["artifact_id"] != key || a["role"] != role || !pack.EqualJSON(a["scope"], record{"kind": kind, "id": file.owner}) || a["availability"] != "present" {
 			t.Fatal("wrong scope, role or availability", key)
 		}
 		req, err := http.NewRequestWithContext(t.Context(), "GET", s.origin+"/api/v1/"+base+"artifacts/"+key+"/download"+q, nil)

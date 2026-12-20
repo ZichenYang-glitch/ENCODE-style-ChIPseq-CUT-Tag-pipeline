@@ -1,5 +1,5 @@
 # Only the separately prepared site copy requests these native results.
-result_contract_sha256: 67ada08200cd47e6c1c449507d5317f7630a92d8b5192952e6d909ee367816ff
+result_contract_sha256: 4351aac74bd79f69354990a78b733ddee501f1b9a7dba1e0cd3a7eb002e7d7f6
 artifacts:
   - {role: cpm_bigwig, glob: "analysis/{sample}.CPM.bw", scope: sample, cardinality: one, format_profile: native_file}
   - {role: analysis_qc, glob: "analysis/{sample}.analysis.tsv", scope: sample, cardinality: optional, format_profile: analysis_qc}
@@ -8,7 +8,36 @@ artifacts:
   - {role: filtered_broad, glob: "analysis/{sample}_peaks.blacklist_filtered.broadPeak", scope: sample, cardinality: optional, format_profile: native_file}
   - {role: macs3_narrow, glob: "analysis/{sample}_peaks.narrowPeak", scope: sample, cardinality: optional, format_profile: native_file}
   - {role: macs3_broad, glob: "analysis/{sample}_peaks.broadPeak", scope: sample, cardinality: optional, format_profile: native_file}
+  - {role: idr_conservative, glob: "idr/{experiment}.conservative.narrowPeak", scope: experiment, cardinality: optional, format_profile: idr_peak}
+  - {role: idr_optimal, glob: "idr/{experiment}.optimal.narrowPeak", scope: experiment, cardinality: optional, format_profile: idr_peak}
+  - {role: idr_reproducibility_summary, glob: "idr/{experiment}.reproducibility_summary.tsv", scope: experiment, cardinality: optional, format_profile: idr_summary}
 formats:
+  idr_peak:
+    media_type: application/octet-stream
+    encoding: identity
+    entity_level: experiment
+    unit: bytes
+    scaling: none
+    reader: bytes
+    visibility: public
+    columns: []
+  idr_summary:
+    media_type: text/tab-separated-values
+    encoding: identity
+    entity_level: experiment
+    unit: row
+    scaling: none
+    reader: tsv
+    visibility: public
+    columns:
+      - {name: experiment, type: string, unit: id}
+      - {name: true_peaks(Nt), type: integer, unit: count}
+      - {name: pooled_peaks(Np), type: integer, unit: count}
+      - {name: self1_peaks(N1), type: integer, unit: count}
+      - {name: self2_peaks(N2), type: integer, unit: count}
+      - {name: rescue_ratio, type: string, unit: ratio}
+      - {name: self_consistency_ratio, type: string, unit: ratio}
+      - {name: reproducibility_status, type: string, unit: label}
   native_file:
     media_type: application/octet-stream
     encoding: identity

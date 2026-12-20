@@ -50,11 +50,42 @@ def peak_path(s):
 peaks = {s: peak_path(s) for s in treatments}
 downloads = [*tracks.values(), *peaks.values(), *tables.values(), *fragments.values()]
 
+# Only explicit ChIP-seq narrow IDR. The native validator enforces
+# treatment consistency and uniqueness of biological/technical pairs.
+idr_groups = {}
+if config.get("chipseq_idr"):
+    for s in treatments:
+        row = owners[s]
+        if row["assay"] == "chipseq" and row["peak_mode"] == "narrow":
+            idr_groups.setdefault(row["experiment"], []).append(row)
+    if not config["replicate_analysis"] or not idr_groups or "" in idr_groups:
+        raise ValueError("expected grouped ChIP-seq narrow replicates for IDR")
+
+idr_root = f"{root}/experiments/{{experiment}}/06_idr"
+idr_files = {"idr_conservative": "conservative.narrowPeak",
+             "idr_optimal": "optimal.narrowPeak",
+             "idr_reproducibility_summary": "reproducibility_summary.tsv"}
+idr_finals = {}
+idr_thresholds = {}
+for exp, group in idr_groups.items():
+    reps = sorted({int(row["biological_replicate"] or 1) for row in group})
+    if len(reps) != 2:
+        raise ValueError("expected exactly two biological replicates for IDR")
+    folder = idr_root.format(experiment=exp)
+    for role, name in idr_files.items():
+        idr_finals[exp, role] = f"{folder}/final/{name}"
+    idr_thresholds[exp] = [
+        f"{folder}/true_replicates/idr.thresholded.narrowPeak",
+        f"{folder}/pooled_pseudoreplicates/idr.thresholded.narrowPeak",
+        *(f"{folder}/self_pseudoreplicates/biorep{rep}.idr.thresholded.narrowPeak" for rep in reps),
+    ]
+
 
 def fresh_delivery(wildcards):
     # Check while resolving the default target. Snakemake skips onstart
     # entirely if every public file is already present and up to date.
     public = [*rules.deliver_organelle_qc.output, *rules.deliver_analysis.output]
+    public.extend(expand(list(rules.deliver_idr.output), experiment=list(idr_groups)))
     for name in ["native", ".encode", *public]:
         if Path(name).exists() or Path(name).is_symlink():
             raise ValueError("ENCODE requires a fresh Attempt")
@@ -125,6 +156,8 @@ def native_env():
     required = ["python3", "bowtie2", "samtools", "picard", "bedtools", "macs3", "bamCoverage"]
     if config["trim"]:
         required.append("trim_galore")
+    if idr_groups:
+        required.append("idr")
     for program in required:
         if not shutil.which(program, path=path):
             raise ValueError(f"missing ENCODE program: {program}")
@@ -142,9 +175,17 @@ def check_analysis():
         fragment_kind: (fragments, "calc_cuttag_fragment_size.py"),
     }
     expected = {(s, name) for s in treatments for name, (paths, _) in types.items() if s in paths}
+    pending = dict(idr_finals)
     with open(manifest, newline="") as stream:
         for row in csv.DictReader(stream, delimiter="\t", strict=True):
             s, name = row["sample_id"], row["output_type"]
+            if name in idr_files:
+                exp = row["experiment_id"]
+                if (s or row["method"] != "idr" or row["status"] != "present"
+                        or pending.pop((exp, name), None) != row["path"]
+                        or any(row[k] != idr_groups[exp][0][k] for k in ("assay", "target", "genome"))):
+                    raise ValueError("unexpected ENCODE IDR result")
+                continue
             if name in ("cuttag_fragment_size", "analysis_filtered_cuttag_fragment_size") and name != fragment_kind:
                 raise ValueError("unexpected ENCODE fragment branch")
             if name not in types:
@@ -155,8 +196,20 @@ def check_analysis():
                     or any(row[k] != owners[s][k] for k in ("assay", "target", "genome"))):
                 raise ValueError("unexpected ENCODE analysis result")
             expected.remove((s, name))
-    if expected or any(not Path(path).stat().st_size for path in tracks.values()):
+    if pending or expected or any(not Path(path).stat().st_size for path in tracks.values()):
         raise ValueError("missing ENCODE analysis result")
+
+    for exp, thresholds in idr_thresholds.items():
+        with open(idr_finals[exp, "idr_reproducibility_summary"], newline="") as stream:
+            summary, = csv.DictReader(stream, delimiter="\t", strict=True)
+        if summary["experiment"] != exp:
+            raise ValueError("unexpected ENCODE IDR experiment")
+        # These counts precede blacklist filtering of the two final sets.
+        columns = ("true_peaks(Nt)", "pooled_peaks(Np)", "self1_peaks(N1)", "self2_peaks(N2)")
+        for name, column in zip(thresholds, columns):
+            with open(name) as stream:
+                if summary[column] != str(sum(not line.startswith(("#", "track")) for line in stream)):
+                    raise ValueError("unexpected ENCODE IDR count")
 
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(checkout / "scripts"))
@@ -189,7 +242,8 @@ def check_analysis():
 rule native_analysis:
     input: "plan/params.json", "plan/samples.tsv"
     output:
-        originals=[manifest, *reports.values(), *tracks.values(), *summaries.values(), *peaks.values(), *fragments.values()],
+        originals=[manifest, *reports.values(), *tracks.values(), *summaries.values(), *peaks.values(),
+                   *fragments.values(), *idr_finals.values(), *(p for paths in idr_thresholds.values() for p in paths)],
         projected=list(tables.values())
     run:
         # A separate cwd keeps native metadata, locks and intermediates out
@@ -202,6 +256,7 @@ rule native_analysis:
             sys.executable, "-m", "snakemake", "--snakefile", checkout / "workflow/Snakefile",
             "--workflow-profile", "none", "--configfile", "config.json",
             "--cores", "1", *reports.values(), *tracks.values(), *summaries.values(),
+            *idr_finals.values(),
         ], cwd=job, env=env, check=True)
         # The upstream result_manifest DAG target pulls in all analysis
         # branches. Use its standalone writer on the requested subset.
@@ -225,3 +280,15 @@ rule deliver_analysis:
         protected([f"results/analysis/{Path(name).name}" for name in downloads])
     shell:
         "cp -- {input.files:q} results/analysis/"
+
+
+rule deliver_idr:
+    input:
+        checked="native/.organelle-checked",
+        files=[f"{idr_root}/final/{name}" for name in idr_files.values()]
+    output:
+        protected([f"results/idr/{{experiment}}.{name}" for name in idr_files.values()])
+    shell:
+        "cp -- {input.files[0]:q} {output[0]:q} && "
+        "cp -- {input.files[1]:q} {output[1]:q} && "
+        "cp -- {input.files[2]:q} {output[2]:q}"

@@ -14,7 +14,7 @@ import tempfile
 import yaml
 
 PACK = Path(__file__).resolve().parents[1]
-DEFAULT_VERSION = "1.0.0-alpha.4"
+DEFAULT_VERSION = "1.0.0-alpha.5"
 REFERENCE_CONTRACT = "encode-preview-v1"
 SEMVER_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -624,7 +624,7 @@ def prepare(args):
                 + (PACK / "site/Snakefile").read_text()
             )
             declaration["version"] = args.version
-            declaration["name"] = "ENCODE-style ChIP-seq / CUT&Tag (sample peaks, CPM and QC)"
+            declaration["name"] = "ENCODE-style ChIP-seq / CUT&Tag (sample peaks, CPM, QC and ChIP-seq IDR)"
             declaration["upstream"]["revision"] = digest(entry)
             declaration["engine"]["runtime_profile"] = "encode-analysis"
             (stage / "workflow.yaml").write_text(yaml.safe_dump(declaration, sort_keys=False))

@@ -44,7 +44,7 @@ class Site(unittest.TestCase):
         for folder, name in zip(self.tools, ("bowtie2", "samtools")):
             folder.mkdir()
             (folder / name).symlink_to("/usr/bin/false")
-        for name in ("picard", "bedtools", "macs3", "bamCoverage", "trim_galore"):
+        for name in ("picard", "bedtools", "macs3", "bamCoverage", "trim_galore", "idr"):
             (self.tools[0] / name).symlink_to("/usr/bin/false")
         self.prepare = [
             sys.executable, PACK / "site/prepare.py",
@@ -141,6 +141,13 @@ class Site(unittest.TestCase):
             self.assertEqual(qc["control_type"], "control_sample")
             self.assertNotIn("/private/", table.read_text())
             files.update([peak, table])
+        final = Path("native/analysis_filtered/experiments/E1/06_idr/final")
+        for name in ("conservative.narrowPeak", "optimal.narrowPeak", "reproducibility_summary.tsv"):
+            dest = self.attempt / "results/idr" / ("E1." + name)
+            self.assertEqual(dest.read_bytes(), (self.attempt / final / name).read_bytes())
+            files.add(dest)
+            targets.append(final / name)
+        self.assertEqual((self.attempt / "results/idr/E1.optimal.narrowPeak").stat().st_size, 0)
         public_tree = (self.attempt / "results").rglob("*")
         self.assertEqual(files, {p for p in public_tree if p.is_file()})
         self.call(self.engine, "ENCODE requires a fresh Attempt")
@@ -157,6 +164,48 @@ class Site(unittest.TestCase):
             "--cores", "1", *targets,
         ], cwd=dry)
         self.assertFalse(any((dry / target).exists() for target in targets))
+
+    def idr_error(self, fault, reason):
+        self.call(self.prepare)
+        for folder in ("reads", "index"):
+            shutil.copytree(FIXTURES / folder, self.attempt / folder)
+        (self.root / "fault").write_text(fault)
+        self.call(self.engine, reason)
+        self.assertFalse(any(p.is_file() for p in (self.attempt / "results").rglob("*")))
+
+    def test_missing_true_threshold_despite_final(self):
+        self.idr_error("idr_missing", "missing private ENCODE output")
+
+    def test_idr_wrong_experiment(self):
+        self.idr_error("idr_owner", "unexpected ENCODE IDR experiment")
+
+    def test_idr_final_count_used_as_threshold(self):
+        self.idr_error("idr_count", "unexpected ENCODE IDR count")
+
+    def test_idr_disabled_for_the_same_group(self):
+        self.call(self.prepare)
+        for folder in ("reads", "index"):
+            shutil.copytree(FIXTURES / folder, self.attempt / folder)
+        params = self.attempt / "plan/params.json"
+        cfg = json.loads(params.read_text())
+        cfg["chipseq_idr"] = False
+        del cfg["idr"]
+        params.write_text(json.dumps(cfg))
+        self.call(self.engine)
+        self.assertTrue((self.attempt / "results/analysis/s000001.analysis.tsv").is_file())
+        self.assertFalse((self.attempt / "results/idr").exists())
+
+    def test_technical_repeats_and_control_do_not_make_two_bioreps(self):
+        self.call(self.prepare)
+        sheet = self.attempt / "plan/samples.tsv"
+        with sheet.open() as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        # Leave two technical replicates of biorep 1 and the Input.
+        with sheet.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=rows[0], delimiter="\t")
+            writer.writeheader()
+            writer.writerows(row for row in rows if row["biological_replicate"] != "2")
+        self.call(self.engine, "expected exactly two biological replicates for IDR")
 
     def cuttag(self, mode="off", fault=None):
         self.call(self.prepare)
@@ -533,7 +582,7 @@ class SiteReuse(unittest.TestCase):
         dest = self.root / "new-copy"
         active = self.run_prepare(self.root / "active", ["--profile", seed])
         site = self.make_site(execution_packs=[active, registered])
-        args = ["--site", site, "--version", "1.0.0-alpha.5"]
+        args = ["--site", site, "--version", "1.0.0-alpha.6"]
         self.run_prepare(dest, args, expect_fail="specify --profile")
         self.assertFalse(dest.exists())
         out = self.run_prepare(dest, [*args, "--profile", profile])
@@ -668,7 +717,7 @@ class SiteReuse(unittest.TestCase):
             preview = self.run_hw(
                 "pack", "add-execution", str(entry_file),
                 "--config", str(site),
-                "--version", "1.0.0-alpha.4",
+                "--version", "1.0.0-alpha.5",
                 "--lock-sha256", manual_entry_data["PackLockSHA256"],
                 "--json",
             )
@@ -680,7 +729,7 @@ class SiteReuse(unittest.TestCase):
             written = self.run_hw(
                 "pack", "add-execution", str(entry_file),
                 "--config", str(site),
-                "--version", "1.0.0-alpha.4",
+                "--version", "1.0.0-alpha.5",
                 "--lock-sha256", manual_entry_data["PackLockSHA256"],
                 "--out", str(out_file),
                 "--json",
@@ -729,12 +778,12 @@ class SiteReuse(unittest.TestCase):
         self.run_hw(
             "pack", "add-execution", str(entry1_path),
             "--config", str(site_v0),
-            "--version", "1.0.0-alpha.4",
+            "--version", "1.0.0-alpha.5",
             "--lock-sha256", entry1["PackLockSHA256"],
             "--out", str(site_v1),
             "--json",
         )
-        # Rebuilding against site_v1 with the same default version 1.0.0-alpha.4 must fail closed.
+        # Rebuilding against site_v1 with the same default version 1.0.0-alpha.5 must fail closed.
         copy2_conflict = self.root / "encode-copy-2-same-ver"
         self.run_prepare(
             copy2_conflict,
@@ -751,7 +800,7 @@ class SiteReuse(unittest.TestCase):
         entry2_path = self.root / "entry2.json"
         entry2 = self.run_prepare(
             copy2,
-            extra_args=["--site", site_v1, "--version", "1.0.0-alpha.5", "--entry-out", entry2_path],
+            extra_args=["--site", site_v1, "--version", "1.0.0-alpha.6", "--entry-out", entry2_path],
             reference=None,
             config=updated_res,
         )
@@ -765,14 +814,14 @@ class SiteReuse(unittest.TestCase):
             "pack", "switch-execution", str(entry2_path),
             "--workflow", "encode-chipseq",
             "--config", str(site_v1),
-            "--version", "1.0.0-alpha.5",
+            "--version", "1.0.0-alpha.6",
             "--lock-sha256", entry2["PackLockSHA256"],
             "--out", str(site_v2),
             "--json",
         )
         self.assertEqual(switched["action"], "switch_execution")
-        self.assertEqual(switched["version"], "1.0.0-alpha.5")
-        self.assertEqual(switched["previous"]["version"], "1.0.0-alpha.4")
+        self.assertEqual(switched["version"], "1.0.0-alpha.6")
+        self.assertEqual(switched["previous"]["version"], "1.0.0-alpha.5")
         self.assertEqual(switched.get("hint", ""), "")
         execs = json.loads(site_v2.read_text())["ExecutionPacks"]
         self.assertEqual(len(execs), 2)
@@ -783,11 +832,11 @@ class SiteReuse(unittest.TestCase):
         self.assertEqual(execs[1]["PackDir"], str(copy1))
         self.assertEqual(execs[1]["SiteProfile"], str(prof1))
 
-        # Reusing a RecoveryOnly version (1.0.0-alpha.4) against site_v2 must also fail closed.
+        # Reusing a RecoveryOnly version (1.0.0-alpha.5) against site_v2 must also fail closed.
         copy3_rec_conflict = self.root / "encode-copy-3-rec-ver"
         self.run_prepare(
             copy3_rec_conflict,
-            extra_args=["--site", site_v2, "--version", "1.0.0-alpha.4"],
+            extra_args=["--site", site_v2, "--version", "1.0.0-alpha.5"],
             reference=None,
             expect_fail="already registered",
         )
@@ -825,7 +874,7 @@ class SiteReuse(unittest.TestCase):
         res = self.run_hw(
             "pack", "add-execution", str(docker_entry),
             "--config", str(site),
-            "--version", "1.0.0-alpha.4",
+            "--version", "1.0.0-alpha.5",
             "--lock-sha256", out["PackLockSHA256"],
             "--json",
         )
@@ -867,7 +916,7 @@ class SiteReuse(unittest.TestCase):
         res = self.run_hw(
             "pack", "add-execution", str(app_entry),
             "--config", str(site),
-            "--version", "1.0.0-alpha.4",
+            "--version", "1.0.0-alpha.5",
             "--lock-sha256", out["PackLockSHA256"],
             "--json",
         )
@@ -1169,7 +1218,7 @@ class SiteReuse(unittest.TestCase):
         blocked = self.run_hw(
             "pack", "add-execution", str(entry_path),
             "--config", str(site_with_ro),
-            "--version", "1.0.0-alpha.4",
+            "--version", "1.0.0-alpha.5",
             "--lock-sha256", entry["PackLockSHA256"],
             "--json",
             expect_ok=False,
@@ -1186,7 +1235,7 @@ class SiteReuse(unittest.TestCase):
         added = self.run_hw(
             "pack", "add-execution", str(entry_path),
             "--config", str(site_no_ro),
-            "--version", "1.0.0-alpha.4",
+            "--version", "1.0.0-alpha.5",
             "--lock-sha256", entry["PackLockSHA256"],
             "--json",
         )

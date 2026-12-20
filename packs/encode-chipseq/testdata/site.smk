@@ -61,7 +61,7 @@ rule summary:
             if fault.exists() and fault.read_text() == "fragment":
                 frag["sample"] = "s000002"
             write_exact_tsv(f"{root}/{s}/01_qc/{s}.cuttag_fragment_size.tsv", FRAGMENT_QC_V2_COLUMNS, frag)
-        if fault.exists() and fault.read_text() != "fragment":
+        if fault.exists() and fault.read_text() != "fragment" and not fault.read_text().startswith("idr"):
             field = fault.read_text()
             if field == "missing":
                 peak.unlink()
@@ -71,6 +71,39 @@ rule summary:
         if mode == "copies":
             row.update(total_reads="0", frip="NA")
         write_exact_tsv(output[0], SAMPLE_QC_V2_COLUMNS, row)
+
+
+rule replicate_outputs:
+    output:
+        summary=f"{root}/experiments/E1/06_idr/final/reproducibility_summary.tsv",
+        cons=f"{root}/experiments/E1/06_idr/final/conservative.narrowPeak",
+        opt=f"{root}/experiments/E1/06_idr/final/optimal.narrowPeak"
+    run:
+        assert config["chipseq_idr"] and config["replicate_analysis"]
+        base = Path(output.summary).parents[1]
+        fault = case_dir / "fault"
+        error = fault.read_text() if fault.exists() else ""
+        # The last peak overlaps toy.bed. Nt=2 and Np=1 before filtering.
+        kept, dropped = "toy\t0\t4\n", "toy\t21\t22\n"
+        for rel, body in {
+            "true_replicates/idr": kept + dropped,
+            "pooled_pseudoreplicates/idr": dropped,
+            "self_pseudoreplicates/biorep1.idr": kept,
+            "self_pseudoreplicates/biorep2.idr": dropped,
+        }.items():
+            if error == "idr_missing" and rel.startswith("true_"):
+                continue
+            path = base / (rel + ".thresholded.narrowPeak")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(body)
+        Path(output.cons).write_text(kept)
+        Path(output.opt).touch()
+        exp = "E2" if error == "idr_owner" else "E1"
+        nt = "1" if error == "idr_count" else "2"
+        Path(output.summary).write_text(
+            "experiment\ttrue_peaks(Nt)\tpooled_peaks(Np)\tself1_peaks(N1)\tself2_peaks(N2)\t"
+            "rescue_ratio\tself_consistency_ratio\treproducibility_status\n"
+            f"{exp}\t{nt}\t1\t1\t1\t2.000\t1.000\tfail\n")
 
 
 rule marker:

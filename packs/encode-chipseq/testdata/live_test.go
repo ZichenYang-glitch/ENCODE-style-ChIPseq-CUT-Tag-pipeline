@@ -70,7 +70,7 @@ func TestEncodeSiteDelivery(t *testing.T) {
 	// Whole-genome CPM can exceed the trace fixture's 50-second limit
 	// even with a small intake. Stop immediately on any terminal failure.
 	var st record
-	for end := time.Now().Add(8 * time.Minute); ; time.Sleep(time.Second) {
+	for end := time.Now().Add(20 * time.Minute); ; time.Sleep(time.Second) {
 		st = s.request("GET", "runs/"+id, nil, false, 200)["run"].(record)
 		switch st["state"] {
 		case "failed", "retryable", "verification_failed":
@@ -183,6 +183,27 @@ func TestEncodeSiteDelivery(t *testing.T) {
 		}
 		add("analysis_qc", token+".analysis.tsv", strings.Join(columns, "\t")+"\n"+strings.Join(values, "\t")+"\n")
 		t.Log(token, "analysis counts verified, empty peaks", len(data) == 0)
+	}
+	if params["chipseq_idr"] == true {
+		seen := map[string]bool{}
+		for _, sample := range samples {
+			if sample["role"] == "control" || sample["assay"] != "chipseq" || sample["peak_mode"] != "narrow" {
+				continue
+			}
+			exp := sample["experiment_id"].(string)
+			if seen[exp] {
+				continue
+			}
+			seen[exp] = true
+			dir := filepath.Join(work, native, "experiments", exp, "06_idr")
+			for _, name := range []string{"conservative.narrowPeak", "optimal.narrowPeak", "reproducibility_summary.tsv"} {
+				if _, ok := receipt.Snakemake["idr/"+exp+"."+name]; !ok {
+					t.Fatal("missing IDR completion", exp, name)
+				}
+				stem, _, _ := strings.Cut(name, ".")
+				extra["idr_"+stem+"."+exp] = encodeDownload{exp, readFixture(t, dir, "final/"+name)}
+			}
+		}
 	}
 	if len(receipt.Snakemake) != len(owners)+len(extra) {
 		t.Fatal("unexpected completion count")
