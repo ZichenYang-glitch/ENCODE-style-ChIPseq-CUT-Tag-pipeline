@@ -683,7 +683,7 @@ IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `-
 
 验收时用同一组合成输入比较新旧执行包。新包的 `plan/params.json` 只增加上述一项，样本表和驱动配置字节一致，上游参数校验保持开启。重新编译应得到同一新锁。替换目录值后重放须拒绝。
 
-**IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（原 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`，结果词典 `1.0.0-alpha.4.execution.2`；旧 `.execution.2` 与 `.execution.2.images.1` 保留）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
+**IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（原 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`，结果词典 `1.0.0-alpha.4.execution.2`；旧 `.execution.2` 与 `.execution.2.images.1` 保留）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板后指定管理账号在终端确认一次，站点留存版本与锁摘要。`--json` 只读，显式 `--local-admin` 保留两步流程。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
 
 普通 Bulk 执行版沿用随包 `packs/bulk-rnaseq/workflow.yaml` 的样本表列、可读阈值、17 项固定参数（含 `aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`rseqc_modules=…,tin`）及双槽参考契约 `rnaseq-reference-v1`（`fasta`、`gtf` 与 `annotation_style` 派生的 `gencode`），并由普通执行声明追加本地目录固定参数 `pipelines_testdata_base_path=.`，不借用 `NextflowProfile=test` 或八槽参考。经逐文件核对 `nf-core/rnaseq 3.26.0`（`e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）的真实工作流与模块配置，本版以词典 `1.10` 声明：
 

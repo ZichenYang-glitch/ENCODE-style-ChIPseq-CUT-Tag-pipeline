@@ -103,7 +103,7 @@ Python 入口复制为 `upstream/main.py`，使用 `custom` 驱动。Snakemake �
 生成器不会推断这些调用方式。替换入口后须同步更新 `upstream.revision` 为新入口的 SHA-256。
 
 改过声明或入口时运行 `helixweave pack compile my-report --write` 更新锁和投影。
-核对许可、脚本约定和站点运行环境后，按 `next` 执行 `helixweave pack install 'my-report' --profile local.json`。
+核对许可、脚本约定和站点运行环境后，在站点配置目录执行 `helixweave pack install my-report --profile local.json`。示例假设包和配置在当前目录，实际使用时请替换路径。参见[可复用的环境配置及新站命令](../../packaging/linux/SITE.md#从本地脚本接入)。
 
 ## 从本地上游目录生成作者草稿
 

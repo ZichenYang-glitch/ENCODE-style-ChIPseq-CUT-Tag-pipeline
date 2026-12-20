@@ -447,7 +447,7 @@ def verify(dest, lock, text, entries, files, metadata, mode):
 def main():
     doc = inventory()
     approval = "执行版首装按 SITE.md 用 init --pack 核对可信发布记录和配置。" \
-               "指定 --config 后默认预览本机确认，按 next 用 --local-admin 在终端确认。仅在已有包外核准原锁时加 --approval LOCK。"
+               "指定 --config 后由管理账号在终端确认一次。只读预览加 --json，分两步操作加 --local-admin。仅在已有包外核准原锁时加 --approval LOCK。"
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,

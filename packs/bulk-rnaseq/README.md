@@ -17,15 +17,14 @@
 
 工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成独立安装锁和表单，结果契约采用 [S2i](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2i-标准包的内部步骤)（`schema_version: 1.10`、`internal_images`、无 `review_only`）。标准输出保留版本、提交、入口、候选锁摘要和 `task_coordinates`。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow，保持 `ready=false`。
 
-一次制备后即可直接走标准首装预览或增装预览，无需另借官方 `test` 配置：
+一次制备后即可首装或增装，无需另借官方 `test` 配置。安装时在终端输入 `y` 确认一次。只读预览加 `--json`。
 
 ```sh
-./helixweave init ../bulk-site --pack ../bulk-pack --json
 ./helixweave init ../bulk-site --pack ../bulk-pack --config ../local/site.json \
-  --reference "$revision" --include-nextflow-config --json
+  --reference "$revision" --include-nextflow-config
 ```
 
-也可在已有 Docker 站点执行 `./helixweave pack install ../bulk-pack --config ../my-site/site.json --reference "$revision" --include-nextflow-config`。若已用 `helixweave init ../local --bulk ../bulk-summary.json ../reference.json` 填好旧草稿，可直接作为 `--config` 复用其中的 `rnaseq-reference-v1`、输入根目录与环境字段，按 `missing` 补齐离线启动器和 `TaskImages` 后由指定 Linux 管理员按 `next` 确认。详见 [SITE.md](../../packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点)。
+也可在已有 Docker 站点执行 `./helixweave pack install ../bulk-pack --config ../my-site/site.json --reference "$revision" --include-nextflow-config`。若已用 `helixweave init ../local --bulk ../bulk-summary.json ../reference.json` 填好旧草稿，可直接作为 `--config` 复用其中的 `rnaseq-reference-v1`、输入根目录与环境字段，按 `missing` 补齐缺少的启动器或镜像后由指定 Linux 管理员确认。详见 [SITE.md](../../packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点)。
 
 ### 核对普通 Bulk 镜像与交付范围
 

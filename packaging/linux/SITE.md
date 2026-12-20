@@ -4,7 +4,7 @@
 
 ## 用本站已确认的设置准备独立测试站点
 
-**首装默认由本机管理账号确认。** 只想体验或使用工作台，请看[中文使用手册](GUIDE.md)。 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括普通 Bulk 执行版与官方 test 执行版。加 `--config SITE` 即可预览。保存时由指定的 Linux 管理账号（可沿用维护人已有的非 root 账号）按 `next` 中的 `--local-admin` 命令在终端确认。仅当已有包外核准原锁时才显式指定 `--approval LOCK`。两者互斥。只读核对无需授权。
+**首装默认由本机管理账号确认。** 体验或日常操作见[中文使用手册](GUIDE.md)。本地脚本可直接[从单文件接入](#从本地脚本接入)。以下先介绍已适配的 Standard Nextflow 执行包，包括普通 Bulk 和官方 test。已有模板时直接[运行安装命令](#核对配置并保存)。指定的 Linux 管理账号可沿用维护人已有的普通账号。
 
 **准备普通 Bulk 执行版（默认）。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json` 从可信离线 Git 制备 `bulk-rnaseq 1.0.0-alpha.4.execution.4.images.1`。直接复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境，预览时加 `--include-nextflow-config` 启用同一检出中的 `upstream/nextflow.config`，无需借用 `NextflowProfile=test` 或八槽参考。本版按 S2i 声明 15 个交付进程、每样本 19 条和整批 6 条规则，包含 TIN 原表（`RSEQC_TIN` 的 `{sample}.summary.txt`）及 55 个进程键、24 个镜像坐标；单样本 QC 提供 `rseqc.tin.median_score`，另核对五张 Salmon 矩阵。保持 `qc_status=unknown`、`ready=false`。历史生产核对稿 `.production.3` 改由 `--production-review` 保留只读。
 
@@ -12,7 +12,7 @@
 
 **镜像的选择。** 新版 Standard Nextflow Pack 的 `engine.internal_images` 列出允许内部计算使用的 `TaskImages` 键。站点需要配置这些键和全部交付进程，同一个键只填一次。已提供同名绑定的步骤必须使用指定镜像。其他内部步骤可使用清单内的固定镜像引用。镜像有变化时重新核准相关配置。旧版 `engine.processes` 和 `image_only` 的含义不变。
 
-**先核对候选。** 离线也可操作。只需指定待核对的包，无需先生成站点模板。`../test site` 是将来保存草稿的位置，此时不会创建。本步省略 `--config`。旧脚本若附带模板，现在会读取并检查模板，有占位符时请先补齐或去掉此参数。
+**可选，单独查看候选。** 离线也可操作。只需指定待核对的包，无需先生成站点模板。`../test site` 是将来保存草稿的位置，此时不会创建。本步省略 `--config`。旧脚本若附带模板，现在会读取并检查模板，有占位符时请先补齐或去掉此参数。
 
 ```sh
 ./helixweave init '../test site' --pack ../test-pack --json
@@ -35,7 +35,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 ### 核对配置并保存
 
-**预览配置。** 用 `--config` 指定可信的本站配置。若从空白草稿开始，先按[首次准备说明](#首次准备-bulk-站点)补齐模板中的参考声明等占位项（或复用已填好的旧 Bulk 草稿）。确认模板默认项的环境和计划文件布局可供使用。普通 Bulk 使用 `--include-nextflow-config` 并指定 `rnaseq-reference-v1` 的参考修订；官方 `test` 改用 `--nextflow-profile test` 与八槽参考修订。
+**安装到新目录。** 已登记的管理账号在交互终端运行以下命令之一。用 `--config` 指定可信的本站配置。若从空白草稿开始，先按[首次准备说明](#首次准备-bulk-站点)补齐模板中的参考声明等占位项（或复用已填好的旧 Bulk 草稿）。确认模板默认项的环境和计划文件布局可供使用。普通 Bulk 使用 `--include-nextflow-config` 并指定 `rnaseq-reference-v1` 的参考修订；官方 `test` 改用 `--nextflow-profile test` 与八槽参考修订。
 
 ```sh
 # 普通 Bulk（复用 rnaseq-reference-v1 与已有输入/环境）
@@ -47,7 +47,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
   --reference ref2 --nextflow-profile test
 ```
 
-已有包外独立留存的原始核准锁时，在上面的预览命令后加 `--approval ../approved/pack.lock.json`。两者不能同时使用。记录不匹配时请核实安装版本和独立记录，不会自动切换确认方式。
+对照可信来源核对版本、入口、目标路径和本次设置。在 `[y/N]` 输入 `y` 并回车即可保存，直接回车取消。安装器会在保存前复核配置及资源。只想预览时加 `--json`。非交互或未登记的账号默认也只预览。
 
 先核对预览中的版本、入口、环境、输入根、参考修订和镜像缺口。`--include-nextflow-config` 和 `--nextflow-profile` 只适用于有受控 Git 源和 `nextflow.config` 的包；普通 Bulk 只需前者，不要把 `test` profile 混入普通 Bulk。不需要随包配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。
 
@@ -69,7 +69,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 新版普通 Bulk 和官方 test（版本末尾为 `.images.1`）已随包锁定各自的上游映射。使用 Docker 时，首装和增装会查询本机缓存，自动填写 `TaskImages`。只看数量和待补镜像即可，追加 `--json` 查看每个镜像关联的完整键、固定引用和环境。本机预览不查远端、不拉镜像、不写站点。两个安装入口的 `--json` 都不能用于保存。
 
-- 缓存已齐时，已有站点按下文提示在终端确认。首装和独立外锁路径仍执行 `next`。只在允许联网时给增装命令加 `--online`，或在原两步流程中执行带 `--online --write` 的完整命令。工具会先用 Docker 查询缺失标签的清单。核对终端列出的仓库、平台和摘要，再确认一次。由标签解析的摘要仅代表本次查询，即使已有包外锁也须确认新解析。安装器只按固定引用补缺。取消或拉取失败时原站保留，重新预览后重试即可。
+- 缓存已齐时，首装和增装均可在同一终端确认。允许联网时才加 `--online`。工具会先用 Docker 查询缺失标签的清单。核对终端列出的仓库、平台和摘要后一次确认。安装器只按固定引用补缺。取消或拉取失败时原站保留。
 - 离线时预览加 `--offline`。缺项时按提示导入能按仓库摘要查询的镜像，必要时显式提供固定引用。仅有本地标签或只有镜像 ID 的导入件不足以证明来源。不要清理历史版本依赖的镜像，恢复仍使用原摘要。镜像备齐后还要检查服务和运行条件。
 
 **普通 Bulk 用 Apptainer 首装。** 先用 `init ../local --runtime apptainer --bulk ../bulk-summary.json ../reference.json` 准备模板，填好输入和参考目录、离线启动器与环境。核对服务可执行的 `ApptainerPath` 和上文的 `TableValidator`。
@@ -88,7 +88,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
   --profile ../bulk-images.json --reference ref2 --include-nextflow-config --offline
 ```
 
-按本版 24 个坐标核对全部 55 个进程键。缺项用 `--coordinates` 补齐并重新生成补充文件，不使用 `--image` 或 `--online`。预览与保存前都会读取 SIF 核实摘要，不会执行容器或查询 Docker。按上文核准并执行 `next` 后，仍须运行 `doctor` 和启动预检。此流程只用于新站草稿。
+工具会把本版 24 个坐标映射到 55 个进程键，管理员只需按提示补齐缺少的坐标并重新生成补充文件。此路径不使用 `--image` 或 `--online`。默认交互安装在确认后读取 SIF 核实摘要，取消时跳过读取。显式预览也会检查文件。此步骤不启动容器。保存后再检查站点并启动服务。此流程只用于新站草稿。
 
 **Docker 旧包或手工覆盖。** 若 `missing` 同时列出 `TaskImages.COUNT` 和 `TaskImages.JOIN`，请镜像管理员在同一份补充文件中按进程名填齐两项。下面以 `../changes.json` 为例。请将 `Image` 换成核准的完整 Docker 引用，`SHA256` 只填该引用中 `@sha256:` 后的 64 位小写十六进制摘要。
 
@@ -103,9 +103,9 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 在预览命令末尾加 `--profile ../changes.json` 再运行一次。已有补充文件时更新同一份即可，只填缺项和要改的设置。局部修改 `Config` 时按字段合并，未指定的有效 `CgroupParent`、`AllowSubreaper`、`Grace` 会保留，显式给出的零值（如 `""`、`false`、`0`）按新值生效；仅当模板仍为占位符 `<delegated-cgroup>` 且补充的 `Config` 省略 `CgroupParent` 时才清空该占位值。缺环境字段时也可在文件顶层加上对应字段，例如 `"Endpoint": "test-node"`。只补或覆盖一个镜像时可用 `--image 'COUNT=registry.example/count@sha256:…'`，填写核准的完整引用。该参数优先于补充文件和模板，可对不同进程重复指定。
 
-预览不会改动文件。按 `next` 和 `hint` 补齐缺项并核对有效配置。在同一工作目录执行 **`next` 中的完整命令**。其中已带上 `--write` 和 `--preview-sha256`，无需转抄摘要。只在预览命令末尾追加 `--write` 不能保存，保存时必须明确确认方式和本次预览摘要。
+**可选，分开预览和写入。** 需要保留两步操作时，显式加 `--local-admin`。已有包外独立留存的核准原锁时，可改用 `--approval ../approved/pack.lock.json`。两者互斥。先看只读预览，按提示补齐缺项，再在同一工作目录执行 `next` 中的完整命令。命令中已带上 `--write` 和 `--preview-sha256`。核对记录不匹配时不会自动切换确认方式。
 
-**本机确认。** 指定账号先将预览中的 `candidate` 与独立可信发布记录逐项比对。确认终端提示的摘要与刚才核对过的 `next` 一致，再输入 `approve 包ID@版本`，例如合成包的 `approve sample-count@1.0.0`。直接回车取消。不能用管道或给写入命令加 `--json`。工具在答复后重新检查包和配置。若显示 `PREVIEW_CHANGED` 或核验失败，不会新建目录。请重新预览。
+**仅在显式使用 `--local-admin` 的两步流程中**，指定账号先将预览中的 `candidate` 与独立可信发布记录逐项比对。确认终端提示的摘要与刚才核对过的 `next` 一致，再输入 `approve 包ID@版本`，例如合成包的 `approve sample-count@1.0.0`。直接回车取消。不能用管道或给写入命令加 `--json`。工具在答复后重新检查包和配置。若显示 `PREVIEW_CHANGED` 或核验失败，不会新建目录。请重新预览。
 
 保存草稿后，新目录包含 `site.json`、`profile.json` 和独立的控制、工作及结果卷。本机确认将 `PackVersion` 和 `PackLockSHA256` 写入包外的 `site.json`，无需另存一份锁。保留安装目录中的原锁和源码。后续核对同一执行版时，可从已确认的站点配置取 `PackLockSHA256`。换版或锁定内容变化须重新核准。新字段请使用同版程序读取，旧配置可继续省略版本。
 
@@ -172,9 +172,38 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 
 **遇到占用或权限提示时停止。** 另约维护窗口，或请系统管理员核实指定身份对本站私有控制目录、锁文件及数据库的合法写权。命令不会停服、抢锁或修改文件权限。切勿删除锁文件或放宽目录权限。持有包核准记录、服务账号或终端访问权本身均不能任免。
 
+### 从本地脚本接入
+
+有单个 `.py`、`Snakefile` 或 `.smk` 文件时，可生成一个使用本机运行环境的 Standard Pack。下面的例子按样本行数写出一份结果。在解压目录旁的新工作目录中保存为 `report.py`。以下示例假设 `helixweave` 已在 PATH 中，也可以用解压目录中的程序路径。
+
+```python
+from pathlib import Path
+
+rows = Path("plan/samples.tsv").read_text().splitlines()
+Path("results").mkdir(exist_ok=True)
+Path("results/result.txt").write_text(str(len(rows) - 1))
+```
+
+**准备一次本机环境。** 把下面的配置保存为 `local.json`，按实际解释器的绝对路径和版本修改。多个使用相同环境的包可以共用这一份文件。使用 Snakemake 时将 `Engine` 改成 `snakemake`，填入 Snakemake 程序路径和版本。保留本站要求的进程隔离设置。
+
+```json
+{"Engine":"custom","Runtime":"local","Program":"/usr/bin/python3","Version":"3.12"}
+```
+
+**生成包并装到已有站点。** 请给 `--out` 指定新目录，目录名作为流程 ID。安装时用原站点的工作目录，按实际位置替换路径。核对来源、解释器和目标后输入 `y` 确认一次。
+
+```sh
+helixweave pack scaffold report.py --out my-report
+helixweave pack install my-report --profile local.json --config ../my-site/site.json
+```
+
+**若还没有站点**，把第二条命令换成 `helixweave init ../new-site --pack my-report --profile local.json`。无需 Bulk 模板。已有适配好的包可跳过生成步骤。同一流程复用原配置时可以省略 `--profile`。保存后用新配置启动服务，原站点和原结果保留。已有站点先排空任务，按[增装与回退](#给已有站点增加一个执行流程)切换。首次登录见[使用手册](GUIDE.md#7--从站点检查到首次登录)。
+
+**脚本需遵循的约定。** 生成器只复制所选文件，生成声明、锁和表单，期间不运行脚本。默认输入是 `plan/samples.tsv`（仅 `sample` 一列，行值为 `s000001` 等执行标识）和 `plan/params.json`（空对象）。默认交付整次运行的 `results/result.txt`。若产物路径不同，例如脚本写 `results/summary.txt`，在 `workflow.yaml` 中把 `glob` 改为 `summary.txt`，再运行 `helixweave pack compile my-report --write`。依赖额外参数、模块或多文件仓库时需自行准备入口和依赖。平台不推测上游内部步骤。
+
 ### 给已有站点增加一个执行流程
 
-**已有 Standard Nextflow 执行包、站点使用 Docker。** 用原站点的工作目录打开本机终端。以下示例假设站点 A 的配置在 `../my-site/site.json`，准备增加的已适配执行包在 `../count-b`。把两个路径换成本机实际位置。首装仍用上面的 `init`。
+**已有可用的执行包。** 下例使用 Standard Nextflow 和 Docker。 用原站点的工作目录打开本机终端。以下示例假设站点 A 的配置在 `../my-site/site.json`，准备增加的已适配执行包在 `../count-b`。把两个路径换成本机实际位置。首装仍用上面的 `init`。
 
 ```sh
 ./helixweave pack install ../count-b --config ../my-site/site.json
@@ -198,7 +227,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 
 新目录只有 `profile.json`、`site.json`，与原站点共用原卷和输入目录。不要并行启动两个服务。保留原配置、所有已登记的包和环境文件。排空任务、停原服务，从原工作目录用新配置启动一次，例如 `./start-site ../site-with-b/site.json`。核对 A 和 B 的版本及预检状态。加载失败时停新服务，再按原方式启动原配置。若已产生新版任务，保留其执行登记和恢复资料后再切回。切换配置不会回滚数据库或结果。
 
-**保留的两步流程。** 非交互终端或非指定账号默认只预览。显式指定 `--local-admin` 可沿用原流程，由指定账号执行完整的 `next` 命令并在终端输入 `approve 包ID@版本`。已有独立留存的核准原锁时可改用 `--approval LOCK` 预览，再执行 `next`。不能用包内的锁，不能混用两种方式。
+**可选的两步流程。** 非交互终端或非指定账号默认只预览。显式指定 `--local-admin` 可沿用原流程，由指定账号执行完整的 `next` 命令并在终端输入 `approve 包ID@版本`。已有独立留存的核准原锁时可改用 `--approval LOCK` 预览，再执行 `next`。不能用包内的锁，不能混用两种方式。
 
 **只读协助。** 命令末尾加 `--json` 可供本机工具读取动作、缺项和 `next`。只把必要的差异交给获准的助手，预览包含本站路径和环境信息。`pack install --json` 禁止写入，Web 和 Agent 不能替管理员确认。检查到 `written=true` 也只表示保存成功。就绪情况看实际加载与预检。
 

@@ -38,15 +38,15 @@ cat ../test-source/test-checks.json
 
 在 `test-summary.json` 中核对 `bulk-rnaseq-test 1.0.0-alpha.4.test.1.execution.2.images.1`、提交、入口、候选锁和 `task_coordinates`。编译预览的 `result_contract` 应为 `1.10`，用 `roles` 列出交付规则，用 `internal_images` 列出内部步骤可用的镜像键，不含 `processes`。制备不会启动引擎，也不证明现场使用了这些镜像。**执行声明省略 `review_only`，仍为 `ready=false`，现场尚未验收。**
 
-新版将同一份上游映射写入受安装锁覆盖的 `workflow.yaml`。首装或增装用本机 Docker 缓存自动生成固定绑定。预览和 `--json` 不下载。离线加 `--offline` 查看缺口，允许联网时才按带 `--online --write` 的提示核对并确认。下方手工表仅供单独核对和导入。
+新版将同一份上游映射写入受安装锁覆盖的 `workflow.yaml`。首装或增装用本机 Docker 缓存自动生成固定绑定。预览和 `--json` 不下载。离线加 `--offline` 查看缺口，允许联网时才加 `--online`，核对后确认。下方手工表仅供单独核对和导入。
 
 换版须重新核准。保留旧包、原锁和站点配置。旧版 `execution.1` 的 16 项 `image_only` 仍按原锁验读，实际出现时拒收。新版无需为这些步骤补写标签。输入、源码与生产核对稿仍只供核对。
 
 ### 首次授权与其他 Standard Pack 相同
 
-在安装包根目录按 `SITE.md` 核对可信发布记录中的来源、修订、入口、版本和锁摘要。先用 `./helixweave init DIR --pack ../test-pack --json` 只读查看候选。该步骤提示缺少 `approval`，不写入。准备好 Docker 站点模板后，加 `--config ../local/site.json --nextflow-profile test` 和选中的参考修订即可预览。默认本机确认，无需先提交一份外锁。
+在安装包根目录按 `SITE.md` 核对可信发布记录中的来源、修订、入口、版本和锁摘要。可选用 `./helixweave init DIR --pack ../test-pack --json` 只读查看候选。该步骤提示缺少 `approval`，不写入。准备好 Docker 站点模板后，加 `--config ../local/site.json --nextflow-profile test` 和选中的参考修订即可安装。仅预览时再加 `--json`。默认本机确认，无需先提交一份外锁。
 
-- **默认路径**　实验室指定的 Linux 管理账号核对预览后执行带 `--local-admin` 的 `next`，在终端确认本次版本。包外 `site.json` 保存 `PackVersion` 和 `PackLockSHA256`，无需另交核准锁。
+- **默认路径**　实验室指定的 Linux 管理账号核对后在终端输入 `y` 确认本次版本。显式加 `--local-admin` 可分两步操作。包外 `site.json` 保存 `PackVersion` 和 `PackLockSHA256`，无需另交核准锁。
 - **可选路径**　仅在已有包外核准原锁时，在预览命令后加 `--approval ../approved/test.lock.json`。记录不符时停止，不回退到本机确认。
 
 两路都要保留执行包原有的 `pack.lock.json`。不能复制候选锁自行核准。授权后只生成草稿，`ready=false`、`service_checked=false`，无需先给旧站点加装本包。

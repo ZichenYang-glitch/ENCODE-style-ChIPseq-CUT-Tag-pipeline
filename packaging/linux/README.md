@@ -8,6 +8,7 @@
 | --- | --- |
 | 试用工作台 | 用普通账号[启动本机计数演示](#试用独立计数演示)，导入随包的 `example.tsv`，[下载结果 17](#得到-17)。`./start-demo --help` 只看帮助。无需建站或准备 Bulk 执行包。 |
 | 已有实验室账号 | 在浏览器打开管理员提供的站点网址，用 Web 账号登录，按[中文使用手册](GUIDE.md#2--在实验室站点准备一次运行)选流程。无需解压或启动本地服务。 |
+| 接入自己的脚本 | [用本地 Python 或 Snakefile 生成包并安装](SITE.md#从本地脚本接入)。已有执行包可直接[增装](SITE.md#给已有站点增加一个执行流程)。 |
 | 负责搭建站点 | 指定的 Linux 维护人先核对安装包，再按[站点配置](SITE.md)准备资源。已有配置请看[接入自己的站点](#接入自己的站点)。 |
 
 **本机试用或建站前**，先对照交付记录核对压缩包摘要。用普通账号解压到空目录，进入包目录执行 `sha256sum --quiet -c SHA256SUMS && ./helixweave version --json`。确认校验成功且 `revision` 前八位为 `@ID@`。保留旧安装和状态目录。
@@ -34,9 +35,9 @@
 
 生成后，核对 `site.json` 的 `SiteProfile` 指向同目录的 `bulk-nextflow.json`。按 `missing` 和 `pending` 核对缺项。
 
-尚无站点时，管理员可直接用 `./helixweave init DIR --pack PACK` [只读核对候选版本](SITE.md#用本站已确认的设置准备独立测试站点)。命令非零退出，不读取站点配置，不写文件。加 `--config SITE` 默认预览本机确认。预览命令不写入，`next` 中的保存命令会明确带上 `--local-admin`。实验室[预先指定的 Linux 管理账号](SITE.md#一次指定实验室管理账号)核对可信发布记录及配置后，在终端确认一次。已有包外核准原锁时，可改用 `--approval LOCK`。本机确认无需另存一份锁。
+准备好执行包和站点模板后，由[指定的 Linux 管理账号](SITE.md#一次指定实验室管理账号)运行 `./helixweave init DIR --pack PACK --config SITE`。核对来源、版本和设置，在 `[y/N]` 输入 `y` 确认一次。直接回车取消。只读预览加 `--json`。只有包时可用 `init DIR --pack PACK` [查看候选版本](SITE.md#用本站已确认的设置准备独立测试站点)，命令非零退出，不写文件。
 
-`ok=true`、`written=false` 表示可以确认配置。核对后执行 `next` 中的完整命令，检查 `written=true` 和新目录的 `profile.json`。若所用配置有变，请重新预览。生成的草稿仍为 `ready=false`、`service_checked=false`。保存后另行执行 `next` 中的 `doctor` 命令，只检查卷和进程隔离。
+检查保存的新目录中的 `site.json` 和 `profile.json`。服务尚未启动。再按提示运行 `doctor` 检查卷和进程隔离。已有站点请用 `pack install`，并在维护窗口加载新配置。
 
 ## 导入提案与手工配对
 

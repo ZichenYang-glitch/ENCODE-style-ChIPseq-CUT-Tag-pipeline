@@ -1,8 +1,17 @@
 # Manage local Workflow Pack versions
 
 For first installation, see the [lab user guide](../../packaging/linux/GUIDE.md).
-With `init DIR --pack PACK --config SITE` the generated command defaults to
-interactive local approval. Omit `--config` for candidate inspection alone.
+The designated Linux account can confirm `init DIR --pack PACK --config SITE` or
+`pack install PACK --config SITE` once at the terminal. Press Enter to cancel.
+Use `--json` for a read-only plan. Passing only `--pack PACK` to `init DIR`
+inspects the candidate without a site template.
+
+For a single `.py` or Snakefile, see the [local script example](../../packaging/linux/SITE.md#从本地脚本接入).
+Use `pack scaffold report.py --out my-report`, then select the site's local
+interpreter with `pack install my-report --profile local.json` in the directory
+containing `site.json`. For a new local site use
+`init DIR --pack my-report --profile local.json`. Both commands save a new
+configuration. Load it at the next service start.
 
 Keep the default Pack at the top level of `site.json`. Use `ReadOnlyPacks` for
 browsing and `ExecutionPacks` for additional executable versions and recovery.
@@ -63,7 +72,7 @@ Run these commands on the site host after replacing the placeholders. They
 work offline and preview changes by default. They leave `site.json`, Pack
 files and Run records intact.
 
-**Add an approved executable.** Supply one `ExecutionPacks` object as
+**Advanced registration with an explicit execution entry.** Supply one `ExecutionPacks` object as
 `second.json`, using the [entry format below](#switch-the-active-version) for a new workflow ID.
 Use absolute paths for `PackDir` and `SiteProfile`. Set `PackLockSHA256` and
 provide the exact Pack version and digest from a separate approval record.

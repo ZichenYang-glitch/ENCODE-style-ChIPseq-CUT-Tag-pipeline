@@ -92,7 +92,7 @@
 
 **部署范围（IRENE-458）。** v1.0 面向一家实验室自管的 Linux 工作站或内网服务器。管理员在本机登记流程、镜像和参考版本，同组成员通过 Web 或 CLI 按原权限复用。保留离线使用、Docker 和 Apptainer。公网托管、跨机构多租户和集中审批平台不在本版范围。
 
-**首装 P0（IRENE-461 本地 `bae839a4` 已复验，IRENE-462 默认本机确认）。** 官方 test 执行版与其他已适配的 Standard Nextflow 执行包[共用首次授权](../architecture/workflow-library-and-configuration-spec.md#首站补缺与来源复用)。只给包时只读核对。指定站点模板后默认预览本机确认，实验室指定的 Linux 管理账号（可沿用维护人已有非 root 账号）核对可信发布记录和配置后在终端明确确认一次。已有包外核准原锁时才显式改用该记录。随包中文手册分别说明初次体验、站点配置与日常操作。同一站点按已确认的版本和锁摘要复用，换版或内容变化需重新核准。输入、源码和生产核对稿仍只读。
+**首装 P0（IRENE-461 本地 `bae839a4` 已复验，IRENE-462 默认本机确认）。** 官方 test 执行版与其他已适配的 Standard Nextflow 执行包[共用首次授权](../architecture/workflow-library-and-configuration-spec.md#首站补缺与来源复用)。只给包时只读核对。指定站点模板后按 IRENE-547 直接在本机确认，实验室指定的 Linux 管理账号（可沿用维护人已有非 root 账号）核对可信发布记录和配置后在终端明确确认一次。已有包外核准原锁时才显式改用该记录。随包中文手册分别说明初次体验、站点配置与日常操作。同一站点按已确认的版本和锁摘要复用，换版或内容变化需重新核准。输入、源码和生产核对稿仍只读。
 
 **先打通官方 test 与 Docker 的首次运行。** G1 已合入 `refactor/go-core`（[PR #302](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/pull/302)，`14669dad`）。G2 在本地交付，正式 v1.0 尚未签收。用户应能从[安装包](../../packaging/linux/README.md)接入[自己的站点](../../packaging/linux/SITE.md)，选流程、填参数和参考、审核、启动、看状态、按能力恢复、查 QC 并下载。演示包只能运行合成计数，三个科学 Pack 仅供浏览。
 
