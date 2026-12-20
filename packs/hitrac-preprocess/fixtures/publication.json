@@ -1,0 +1,111 @@
+{
+  "engine": {
+    "outputs": [
+      {
+        "role": "hitrac_bedpe_all",
+        "artifact_id": "hitrac_bedpe_all.s000001",
+        "output": "s000001/s000001_all.bedpe.gz",
+        "golden": "golden/s000001/s000001_all.bedpe.gz"
+      },
+      {
+        "role": "hitrac_bedpe_all",
+        "artifact_id": "hitrac_bedpe_all.s000002",
+        "output": "s000002/s000002_all.bedpe.gz",
+        "golden": "golden/s000002/s000002_all.bedpe.gz"
+      },
+      {
+        "role": "hitrac_bedpe_no_bg",
+        "artifact_id": "hitrac_bedpe_no_bg.s000001",
+        "output": "s000001/s000001_unique.bedpe.gz",
+        "golden": "golden/s000001/s000001_unique.bedpe.gz"
+      },
+      {
+        "role": "hitrac_bedpe_no_bg",
+        "artifact_id": "hitrac_bedpe_no_bg.s000002",
+        "output": "s000002/s000002_unique.bedpe.gz",
+        "golden": "golden/s000002/s000002_unique.bedpe.gz"
+      },
+      {
+        "role": "hitrac_summary",
+        "artifact_id": "hitrac_summary",
+        "output": "tracPre_summary.txt",
+        "golden": "golden/tracPre_summary.txt"
+      }
+    ],
+    "recording": {
+      "attempt_id": "synthetic-pets-17",
+      "receipt_sha256": "ffa57a163214ec836cb673300fa1607d1d21a89a36e2564662ccbacca4fb85a4"
+    }
+  },
+  "results": {
+    "extract": {
+      "artifacts": [
+        {
+          "output_type": "hitrac_bedpe_all",
+          "relative_path": "results/s000001/s000001_all.bedpe.gz",
+          "mime_type": "application/octet-stream"
+        },
+        {
+          "output_type": "hitrac_bedpe_all",
+          "relative_path": "results/s000002/s000002_all.bedpe.gz",
+          "mime_type": "application/octet-stream"
+        },
+        {
+          "output_type": "hitrac_bedpe_no_bg",
+          "relative_path": "results/s000001/s000001_unique.bedpe.gz",
+          "mime_type": "application/octet-stream"
+        },
+        {
+          "output_type": "hitrac_bedpe_no_bg",
+          "relative_path": "results/s000002/s000002_unique.bedpe.gz",
+          "mime_type": "application/octet-stream"
+        },
+        {
+          "output_type": "hitrac_summary",
+          "relative_path": "results/tracPre_summary.txt",
+          "mime_type": "text/tab-separated-values"
+        }
+      ]
+    },
+    "qc": {
+      "metrics": [
+        {
+          "name": "all_pets",
+          "display_name": "All_pets",
+          "sample_id": "A B",
+          "scope": "sample",
+          "unit": "count",
+          "source_artifact_id": "hitrac_summary",
+          "value": "2"
+        },
+        {
+          "name": "all_pets",
+          "display_name": "All_pets",
+          "sample_id": "A B ",
+          "scope": "sample",
+          "unit": "count",
+          "source_artifact_id": "hitrac_summary",
+          "value": "4"
+        },
+        {
+          "name": "no_bg_pets",
+          "display_name": "No_bg_pets",
+          "sample_id": "A B",
+          "scope": "sample",
+          "unit": "count",
+          "source_artifact_id": "hitrac_summary",
+          "value": "1"
+        },
+        {
+          "name": "no_bg_pets",
+          "display_name": "No_bg_pets",
+          "sample_id": "A B ",
+          "scope": "sample",
+          "unit": "count",
+          "source_artifact_id": "hitrac_summary",
+          "value": "2"
+        }
+      ]
+    }
+  }
+}

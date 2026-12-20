@@ -13,7 +13,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
-// FixtureRecording selects a pinned, cold Nextflow capture. It cannot launch
+// FixtureRecording selects a pinned, cold fixture capture. It cannot launch
 // an engine or supply a live LaunchIntent, site or reconciliation receipt.
 type FixtureRecording struct {
 	Attempt string `json:"attempt_id"`

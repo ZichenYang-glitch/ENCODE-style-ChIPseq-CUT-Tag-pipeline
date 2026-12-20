@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "driver": "custom",
+  "attempt_id": "synthetic-pets-17",
+  "inputs_sha256": "a507ce5b6ba945071fe251b7fb26ab7353c08a2c3ededf833cdec6536c6953a3",
+  "exit": 0,
+  "drained": true,
+  "files": {
+    "s000001/s000001_all.bedpe.gz": {
+      "size_bytes": 70,
+      "sha256": "4863dfd4f7a4d52e46004659d5d1f530009a35f5e5dd3abb63cbd7b3c001958f"
+    },
+    "s000001/s000001_unique.bedpe.gz": {
+      "size_bytes": 52,
+      "sha256": "23ee55a4582d8ce82811cbf6f055fa22ab14b0dace54706df1d04a7ad2dc79b1"
+    },
+    "s000002/s000002_all.bedpe.gz": {
+      "size_bytes": 84,
+      "sha256": "f26242a2983295617339a496853d0eed1ad8b7166a5fa4ef3791f5db1f08b279"
+    },
+    "s000002/s000002_unique.bedpe.gz": {
+      "size_bytes": 76,
+      "sha256": "006d6d03fdba79dcdd449ea52d561a2e503e1289493a087fa109b7ba4241e853"
+    },
+    "tracPre_summary.txt": {
+      "size_bytes": 632,
+      "sha256": "c705a44f8421d101253a1881a34f61f43cd11d0513989f9eb3547f00c61dcb99"
+    }
+  }
+}

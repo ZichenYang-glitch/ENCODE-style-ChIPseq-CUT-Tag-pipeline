@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "driver": "snakemake",
+  "attempt_id": "PWRKJ5DGAWL2J2MVNFVBVIJXIL",
+  "inputs_sha256": "4985c0f68dac384c1ea6dc750fa99cb395ca3549ae430e8bb3a1b7c32a65a8b9",
+  "exit": 0,
+  "drained": true,
+  "files": {
+    "qc/s000001.mito_fraction.tsv": {
+      "size_bytes": 200,
+      "sha256": "7628b415c6523058c415dbd86a08d856b5687af4ecb084143be131859af4741f",
+      "snakemake": {
+        "metadata_sha256": "f8557785769130b2589b42130a37574b95933462e40b01f7a2a845deb7b63186",
+        "events": {
+          "Marked": 31,
+          "Written": 36,
+          "Recorded": 55,
+          "Cleared": 59
+        }
+      }
+    },
+    "qc/s000002.mito_fraction.tsv": {
+      "size_bytes": 207,
+      "sha256": "0647da6687668075175adb174e3da5b7492ce30b852ab2830350ee95033ab59b",
+      "snakemake": {
+        "metadata_sha256": "f8557785769130b2589b42130a37574b95933462e40b01f7a2a845deb7b63186",
+        "events": {
+          "Marked": 32,
+          "Written": 39,
+          "Recorded": 56,
+          "Cleared": 60
+        }
+      }
+    },
+    "qc/s000003.mito_fraction.tsv": {
+      "size_bytes": 200,
+      "sha256": "8148543903c48840153afc73e8e882bce5e036620d72d9bb7236a3d30a8fce8f",
+      "snakemake": {
+        "metadata_sha256": "f8557785769130b2589b42130a37574b95933462e40b01f7a2a845deb7b63186",
+        "events": {
+          "Marked": 33,
+          "Written": 42,
+          "Recorded": 57,
+          "Cleared": 61
+        }
+      }
+    },
+    "qc/s000004.mito_fraction.tsv": {
+      "size_bytes": 200,
+      "sha256": "032525886078981c10ae2daaaf2933d291ec874cc9502c4aac65a08e45be9eba",
+      "snakemake": {
+        "metadata_sha256": "f8557785769130b2589b42130a37574b95933462e40b01f7a2a845deb7b63186",
+        "events": {
+          "Marked": 34,
+          "Written": 45,
+          "Recorded": 58,
+          "Cleared": 62
+        }
+      }
+    }
+  }
+}

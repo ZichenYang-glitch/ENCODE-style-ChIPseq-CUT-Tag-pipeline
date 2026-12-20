@@ -142,8 +142,9 @@ type fixtureOutput struct {
 }
 type fixtureEngine struct {
 	fixtureOutput
-	Outputs  []fixtureOutput          `json:"outputs"`
-	Nextflow *runner.FixtureRecording `json:"nextflow"`
+	Outputs   []fixtureOutput          `json:"outputs"`
+	Nextflow  *runner.FixtureRecording `json:"nextflow"`
+	Recording *runner.FixtureRecording `json:"recording"`
 }
 type fixturePublication struct {
 	Engine  *fixtureEngine `json:"engine"`
@@ -212,19 +213,29 @@ func parseManifest(raw []byte, dst any, extra ...*jsonv2.Unmarshalers) (any, err
 }
 
 // Keep the input cases usable on their own. An external result set extends
-// one positive Nextflow case, never overrides inline engine observations.
+// one positive case, never overrides inline engine observations.
 func (c *fixtureCase) loadPublication(fr *safefs.Root, driver string, inputsOnly bool) error {
 	if inputsOnly && (c.Engine != nil || c.Inventory != "") {
 		return errors.New("expected only input fixtures")
 	}
 	if c.Publication == "" {
+		if c.Engine != nil && c.Engine.Recording != nil {
+			return errors.New("recording requires external publication")
+		}
 		return nil
 	}
-	if driver != "nextflow" || c.Expected != "pass" || c.Inventory != "" || c.Engine != nil || c.Results != nil {
+	if c.Expected != "pass" || c.Inventory != "" || c.Engine != nil || c.Results != nil {
 		return errors.New("invalid publication fixture reference")
 	}
-	if !inputsOnly && (readFixtureJSON(fr, c.Publication, &c.fixturePublication) != nil || c.Engine == nil) {
+	if inputsOnly {
+		return nil
+	}
+	if readFixtureJSON(fr, c.Publication, &c.fixturePublication) != nil || c.Engine == nil {
 		return errors.New("missing or invalid publication fixture")
+	}
+	if driver == "nextflow" && c.Engine.Recording != nil ||
+		driver != "nextflow" && (c.Engine.Recording == nil || c.Engine.Nextflow != nil) {
+		return errors.New("invalid publication fixture reference")
 	}
 	return nil
 }
@@ -300,7 +311,7 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 	seen := map[string]bool{}
 	verified := map[string]bool{}
 	for _, c := range cases {
-		if seen[c.ID] || c.ID == "" || a.Driver() == "nextflow" && c.ID == "publication" {
+		if seen[c.ID] || c.ID == "" || c.ID == "publication" {
 			e = errors.New("duplicate, missing or reserved case identity")
 		} else if e = c.loadPublication(fr, a.Driver(), inputsOnly); e == nil {
 			e = runFixture(root, fr, a, site, c, verified)
@@ -320,7 +331,7 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 	if !inputsOnly {
 		if !verified["qc"] && (report.OK || a.Driver() == "nextflow") {
 			add("publication", "unverified", errors.New("no passing engine result fixture"))
-		} else if report.OK && a.Driver() == "nextflow" {
+		} else if report.OK && (a.Driver() == "nextflow" || verified["recording"]) {
 			add("publication", "pass", nil)
 		}
 	}
@@ -467,9 +478,17 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	}
 	p := lifecycle.Publication{Run: "fixture", Attempt: "attempt"}
 	var files map[string][]byte
-	switch recording := c.Engine.Nextflow; a.Driver() {
-	case "custom":
-		if recording != nil {
+	switch {
+	case c.Engine.Recording != nil && a.FileOutputs():
+		recording := c.Engine.Recording
+		digest, err := confirmed.RecordingDigest(a, c.ID, prepared.Files, prepared.Object["members"])
+		if err != nil {
+			return err
+		}
+		files, e = recording.ReplayFiles(fr, digest, a.Driver())
+		p.Attempt, call.Receipt = recording.Attempt, recording.Receipt
+	case a.Driver() == "custom" && c.Engine.Recording == nil:
+		if c.Engine.Nextflow != nil {
 			return errors.New("unexpected Nextflow recording")
 		}
 		script, err := pack.Read(root, a.Entrypoint(), 2<<20)
@@ -478,7 +497,8 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		}
 		files, e = site.Fixture(ctx, script, a.Revision(), sheet, prepared.Files, a.FileOutputs())
 		call.Receipt = pack.Digest(append([]byte(a.Revision()), sheet...))
-	case "nextflow":
+	case a.Driver() == "nextflow":
+		recording := c.Engine.Nextflow
 		if recording == nil || !a.FileOutputs() {
 			return errors.New("missing Nextflow task evidence")
 		}
@@ -529,7 +549,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 			name = "results/" + s.Path
 		}
 		out, ok := files[name]
-		if c.Engine.Nextflow != nil && !strings.HasPrefix(output.Golden, "golden/") {
+		if (c.Engine.Nextflow != nil || c.Engine.Recording != nil) && !strings.HasPrefix(output.Golden, "golden/") {
 			return errors.New("expected independent golden file")
 		}
 		gold, e := pack.Read(fr, output.Golden, min(16<<20, int64(len(out))))
@@ -570,5 +590,8 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		}
 	}
 	verified["extract"], verified["qc"] = true, true
+	if c.Engine.Recording != nil {
+		verified["recording"] = true
+	}
 	return nil
 }

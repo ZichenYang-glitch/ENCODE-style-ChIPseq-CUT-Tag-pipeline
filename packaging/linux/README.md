@@ -117,11 +117,11 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 
 在本目录执行 `./helixweave pack conformance packs/bulk-rnaseq --json`，应看到 6 项合成检查通过。当前回执为 `hwtest-e642685ac26e4ccf`。旧版 28 件回执只供追溯，不能与新锁混用。
 
-上述隔离实测不代表正式站点已验收。随包 Hi-TrAC 和 ENCODE 仍为只读演示（`publication=unverified`）。要在本目录核对两者随包提供的合成输入，可单独执行以下命令。去掉 `--inputs-only` 后，完整检查预期拒绝放行。
+随包 Hi-TrAC 和 ENCODE 是只读演示。以下命令离线回放合成结果，预期分别通过 3 项和 4 项。只核对输入可另加 `--inputs-only`。实际运行需单独制备和验收。
 
 ```sh
-./helixweave pack conformance packs/hitrac-preprocess --inputs-only --json
-./helixweave pack conformance packs/encode-chipseq --inputs-only --json
+./helixweave pack conformance packs/hitrac-preprocess --json
+./helixweave pack conformance packs/encode-chipseq --json
 ```
 
 ## 得到 17

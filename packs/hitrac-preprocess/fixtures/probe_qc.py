@@ -120,6 +120,7 @@ def declare(case, compiled, owners, summary, metrics):
 
 def build(directory, compiled, mode="native"):
     case, summary, owners, _, metrics = fixture(compiled)
+    case.pop("publication")
     fixtures = directory / "fixtures"
     shutil.copytree(PACK / "schema", directory / "schema")
     shutil.copyfile(PACK / "dictionary.json", directory / "dictionary.json")
@@ -176,6 +177,7 @@ for name, data in {bodies!r}.items():
 def repro(cli, compiled):
     """Show why the shipped preview Pack cannot inline the same engine fixture."""
     case, summary, owners, _, metrics = fixture(compiled)
+    case.pop("publication")
     with tempfile.TemporaryDirectory() as root:
         directory = Path(root) / "pack"
         shutil.copytree(PACK, directory, ignore=shutil.ignore_patterns("__pycache__"))
@@ -210,9 +212,10 @@ def main(cli):
                     print(mode, "rejected as expected", *case["issues"])
                 else:
                     print(mode, case["status"])
-    shipped = host(cli, "conformance", PACK, unverified=UNVERIFIED)
+    shipped = host(cli, "conformance", PACK)
     publication = shipped["cases"][-1]
-    print("shipped", publication["status"], *publication["issues"])
+    require(publication["case_id"] == "publication" and publication["status"] == "pass", shipped)
+    print("shipped", publication["status"])
     repro(cli, compiled)
 
 

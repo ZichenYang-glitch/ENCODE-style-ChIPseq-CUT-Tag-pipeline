@@ -868,12 +868,17 @@ S1 的样例只验证通用路径。S2 → S3 → S4 分别记录真实运行、
 
 **夹具字段。** `conformance.json` 和独立的 `publication.json` 共用读取规则。每个对象内同一结构字段只能给出一次，包括嵌套的参考、计划、引擎和产物字段。沿用原有大小写兼容规则，分隔符必须一致。例如参考的 `name` 与 `Name` 各自可用，同时出现时按重复字段拒绝，与顺序和值无关。`results` 只接受 `validate`、`plan`、`extract` 和 `qc`。输入、参数和动词返回值内的数据键按原名区分，数值保留十进制精度。
 
-**S2b · 本地 Nextflow 夹具。** 仅在 `local-fixture` 回放一次冷启动的合成任务，命令不执行 Nextflow、容器或夹具程序。可在 `conformance.json` 的正例中用 `publication` 指向独立的 `{engine,results}` 文件，复用该例的输入和 `plan_files`。与内联结果互斥。`--inputs-only` 不加载该文件，仍拒绝内联引擎和 inventory。完整检查缺引擎证据时必须报告 `publication=unverified`，退出非零。custom 仍执行原有隔离程序。
+**S2b · 本地 Nextflow 夹具。** 仅在 `local-fixture` 回放一次冷启动的合成任务，命令不执行 Nextflow、容器或夹具程序。可在 `conformance.json` 的正例中用 `publication` 指向独立的 `{engine,results}` 文件，复用该例的输入和 `plan_files`。与内联结果互斥。`--inputs-only` 不加载该文件，仍拒绝内联引擎和 inventory。完整检查缺引擎证据时必须报告 `publication=unverified`，退出非零。没有外部回放声明的 custom 示例仍执行原有隔离程序。
 
 - `engine.nextflow` 固定 `attempt_id` 与独立采集的 `receipt_sha256`。从夹具根下的 `recording/<attempt_id>/` 读取[版本 1 回执](../../packs/bulk-rnaseq/fixtures/recording/hwtest-6564f4a1666abf99/receipt.json)、脱敏 `trace.tsv`、原始会话索引 `index.bin` 和 `files/<完整任务键>/<相对路径>`。该路径和回执 `files` 使用任务内相对路径，核对后才按规则映射到交付路径。`engine.outputs`、预期文件和正式清单使用交付路径，不能据此倒推来源。完整检查通过时追加 `publication=pass`，Nextflow 保留此用例名。
 - 重新准入、渲染两次计划。`inputs_sha256` 取对象 `{case_id,pack,inputs,references,reads,plan,members}` 的 JCS 字节摘要。依次为用例 ID、Pack 锁 SHA-256、确认后的完整输入、已选参考清单、读端路径到 SHA-256 的映射、两份计划文件路径到 SHA-256 的映射、plan 返回的附加成员（未返回时为 null）。排除宿主路径、inode 和时钟。
 - 使用正式 trace 解析器，工作目录前缀固定为 `<attempt_id>/<session_sha256>/cache/work/`。按每条 17 字节的索引核对完整任务键及缓存位。此版限 Docker 摘要坐标、首轮 `COMPLETED`、退出码 0。由确认后的输出计划分配 process/tag 和 owner。逐件核对独立记录的发布目标、任务退出码、镜像、文件大小和摘要。拒绝缺项、重复、未声明的成员、其他尝试和缓存行。每例实测文件总计至多 16 MiB、256 件。
 - 按正式清单顺序对照 `engine.outputs`，原件与 `golden/` 下的预期文件分开读取。用原件执行同一抽取、表格归属核对及 QC，两种传输的结果都须与独立 `results` 一致。夹具不提供校验结论。来源信任以复核过的采集记录及其外部固定摘要为界，单独重写整套记录和基准无法自证来源。通过仅表示声明与合成记录一致，不授予部署、执行、恢复或发布资格。
+
+**本地文件结果回放（Snakemake 和 custom files）。** 同一正例可用外部 `publication` 文件声明 `engine.recording`，固定 `attempt_id` 和 `receipt_sha256`。该机制只用于离线合成夹具。正式启动、站点授权和科研验收均不读取这些记录。
+
+- `recording/<attempt_id>/receipt.json` 版本 1 绑定 driver、尝试、与上文相同的 `inputs_sha256`、成功退出和排空。逐件核对 `files/` 目录、大小与摘要。Snakemake 另核每件原生完成元数据的摘要和四步完成事件。记录缺失、复用错误输入或多出原件均不能通过。
+- 按确认后的输出计划核对来源、独立 `golden/` 原件和两种传输的抽取及 QC，沿用正式结果判定。只有完整成功才报告 `publication=pass`。`--inputs-only` 不读取回放材料。没有回放材料的纯输入套件仍报告未验证。
 
 | 入口 | 正例 / 反例与验收结果 |
 | --- | --- |

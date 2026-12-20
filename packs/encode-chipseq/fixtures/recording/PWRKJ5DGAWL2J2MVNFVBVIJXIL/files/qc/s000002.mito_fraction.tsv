@@ -1,0 +1,2 @@
+schema_version	sample	organelle_reads	total_mapped_reads	fraction	mode	status	input_stage	matched_contigs	organelle_chroms_explicit
+2	s000002	NA	0	NA	report	no_mapped_reads	pre_duplicate_mapq_bam	chrM	false

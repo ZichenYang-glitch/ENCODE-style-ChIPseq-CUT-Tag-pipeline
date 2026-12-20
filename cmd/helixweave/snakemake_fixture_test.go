@@ -15,8 +15,7 @@ import (
 // existing {engine,results} shape has no pinned inputs_sha256, independent
 // original bytes or Snakemake completion witness, so accepting it as
 // publication=pass would lower the evidence required by supported drivers.
-// Keep Snakemake file-result publication unverified until a protocol is
-// approved.
+// Keep legacy cases without the external recording unverified.
 func TestSnakemakePublicationGap(t *testing.T) {
 	dir, _, _ := observationPack(t, "zero")
 	const snake = "# synthetic Snakemake entrypoint\nrule all:\n    input: \"results/counts.tsv\"\n"

@@ -25,7 +25,11 @@
         "artifact_id": "mito_fraction.s000004",
         "golden": "golden/qc/s000004.mito_fraction.tsv"
       }
-    ]
+    ],
+    "recording": {
+      "attempt_id": "PWRKJ5DGAWL2J2MVNFVBVIJXIL",
+      "receipt_sha256": "3912986c314b957ad455e068dcd657b56353ccf0daf1a4cd2b8955876917c705"
+    }
   },
   "results": {
     "extract": {

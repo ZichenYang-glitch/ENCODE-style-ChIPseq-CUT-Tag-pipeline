@@ -1,10 +1,4 @@
-"""Check the prepared ENCODE result fixture and reproduce the conformance gap.
-
-The fixture reuses the existing synthetic producer from test_native.py and the
-`{engine, results}` publication shape. The host currently accepts that shape
-only for Nextflow recordings and custom fixture programs, so the temporary
-copies below show the exact Snakemake limitations without changing the Pack.
-"""
+"""Check the ENCODE recording and reject unsigned legacy observations."""
 
 import json
 import os
@@ -106,14 +100,14 @@ def check_materials(compiled, case):
 
 def check_host(cli, publication):
     code, report = host(cli, "conformance", PACK)
-    require(code == 1 and report["ok"] is False and
+    require(code == 0 and report["ok"] is True and
             [c["case_id"] for c in report["cases"]] == ["locked-compile", "chip-idr", "cuttag", "publication"],
             report)
     statuses = {c["case_id"]: c["status"] for c in report["cases"]}
     require(statuses["locked-compile"] == statuses["chip-idr"] == statuses["cuttag"] == "pass", report)
-    require(statuses["publication"] == "unverified" and
-            report["cases"][-1]["issues"] == ["no passing engine result fixture"], report)
-    print("baseline 3/4 publication unverified: no passing engine result fixture")
+    require(statuses["publication"] == "pass", report)
+    print("recorded publication passed")
+    del publication["engine"]["recording"]
     code, report = host(cli, "conformance", PACK, "--inputs-only")
     require(code == 0 and report["ok"] is True and
             [c["case_id"] for c in report["cases"]] == ["locked-compile", "chip-idr", "cuttag"], report)
@@ -130,6 +124,8 @@ def check_host(cli, publication):
             directory = Path(root) / "pack"
             shutil.copytree(PACK, directory, ignore=shutil.ignore_patterns("__pycache__"))
             cases = json.loads((directory / "fixtures/conformance.json").read_text())
+            cases[0].pop("publication")
+            (directory / "fixtures/publication.json").write_text(json.dumps(publication))
             edit(cases[0])
             (directory / "fixtures/conformance.json").write_text(json.dumps(cases))
             code, report = host(cli, "conformance", directory)

@@ -1,6 +1,7 @@
 [
   {
     "case_id": "chip-idr",
+    "publication": "publication.json",
     "expected": "pass",
     "inputs": {
       "config": {

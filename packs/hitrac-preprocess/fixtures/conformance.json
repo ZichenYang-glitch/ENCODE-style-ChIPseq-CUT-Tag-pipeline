@@ -1,6 +1,8 @@
 [
   {
     "case_id": "paired-samples",
+    "publication": "publication.json",
+    "plan_files": {"parameters": "plan/params.json", "samplesheet": "plan/samples.tsv"},
     "expected": "pass",
     "inputs": {
       "config": {
