@@ -285,6 +285,11 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 			if token != "" {
 				name = strings.ReplaceAll(glob, "{"+r.Scope+"}", token)
 				id += "." + token
+				// The role and experiment each have their own 128-byte limit.
+				// Compact only the generated key, never the owner or file path.
+				if r.Scope == "experiment" && len(id) > 128 {
+					id = fmt.Sprintf("experiment.%x", sha256.Sum256([]byte(role+"\x00"+token)))
+				}
 			}
 			if !artifactID.MatchString(id) || ids[id] || !validOriginal(name) || len(name) > 4095 {
 				return ErrInventory

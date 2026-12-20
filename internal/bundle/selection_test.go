@@ -426,3 +426,37 @@ func TestTraceInventoryExcludesHiddenMembers(t *testing.T) {
 		}
 	}
 }
+
+// A valid experiment ID must fit even when the role and separator carry
+// the combined ID over the wire limit. Keep the original scope and path.
+func TestLongExperimentArtifactID(t *testing.T) {
+	const role = "idr_reproducibility_summary"
+	rules := []byte(strings.Replace(selectedRules, `"extra"`, `"`+role+`"`, 1))
+	for _, size := range []int{100, 101, 128} {
+		exp := strings.Repeat("E", size)
+		rows := []byte(strings.Replace(selectedRows, `"E1"`, `"`+exp+`"`, 1))
+		name := "exp/" + exp + ".out1"
+		selectFiles := func() string {
+			t.Helper()
+			p, err := Plan(rules, rows)
+			if err != nil {
+				t.Fatalf("plan for %d-byte experiment: %v", size, err)
+			}
+			all, err := p.Select([]string{"note.txt", "s000002/lane-2.bin", "s000002/chosen", "s000001/chosen", "exp/E.out1", name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range all {
+				if f.Path == name && f.Owner == exp && f.Role == role && f.Kind == "experiment" && artifactID.MatchString(f.ID) {
+					return f.ID
+				}
+			}
+			t.Fatal("lost experiment identity")
+			return ""
+		}
+		id := selectFiles()
+		if id != selectFiles() || size == 100 && id != role+"."+exp {
+			t.Fatal("unstable artifact ID", size, id)
+		}
+	}
+}
