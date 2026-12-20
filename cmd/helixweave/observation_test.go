@@ -269,6 +269,10 @@ func TestInputFixturesCannotQualifyPublication(t *testing.T) {
 		return report
 	}
 	check(false, "--inputs-only")
+	originalID := c["case_id"]
+	c["case_id"] = "publication"
+	check(true)
+	c["case_id"] = originalID
 	delete(c, "engine")
 	delete(c["results"].(record), "extract")
 	delete(c["results"].(record), "qc")

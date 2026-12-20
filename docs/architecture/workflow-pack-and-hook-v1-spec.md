@@ -878,7 +878,7 @@ S1 的样例只验证通用路径。S2 → S3 → S4 分别记录真实运行、
 **本地文件结果回放（Snakemake 和 custom files）。** 同一正例可用外部 `publication` 文件声明 `engine.recording`，固定 `attempt_id` 和 `receipt_sha256`。该机制只用于离线合成夹具。正式启动、站点授权和科研验收均不读取这些记录。
 
 - `recording/<attempt_id>/receipt.json` 版本 1 绑定 driver、尝试、与上文相同的 `inputs_sha256`、成功退出和排空。逐件核对 `files/` 目录、大小与摘要。Snakemake 另核每件原生完成元数据的摘要和四步完成事件。记录缺失、复用错误输入或多出原件均不能通过。
-- 按确认后的输出计划核对来源、独立 `golden/` 原件和两种传输的抽取及 QC，沿用正式结果判定。只有完整成功才报告 `publication=pass`。`--inputs-only` 不读取回放材料。没有回放材料的纯输入套件仍报告未验证。
+- 按确认后的输出计划核对来源、独立 `golden/` 原件和两种传输的抽取及 QC，沿用正式结果判定。只有完整成功才报告 `publication=pass`。Nextflow 与带外部结果的套件保留 `publication` 作为汇总名。纯内联 custom 正例可以继续使用原例名。`--inputs-only` 不读取回放材料。没有回放材料的纯输入套件仍报告未验证。
 
 | 入口 | 正例 / 反例与验收结果 |
 | --- | --- |

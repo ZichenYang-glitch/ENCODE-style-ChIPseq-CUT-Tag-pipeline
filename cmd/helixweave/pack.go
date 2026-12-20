@@ -314,10 +314,11 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 		add("site", "unverified", e)
 		return report, e
 	}
+	reservePublication := a.Driver() == "nextflow" || slices.ContainsFunc(cases, func(c fixtureCase) bool { return c.Publication != "" })
 	seen := map[string]bool{}
 	verified := map[string]bool{}
 	for _, c := range cases {
-		if seen[c.ID] || c.ID == "" || c.ID == "publication" {
+		if seen[c.ID] || c.ID == "" || reservePublication && c.ID == "publication" {
 			e = errors.New("duplicate, missing or reserved case identity")
 		} else if e = c.loadPublication(fr, a.Driver(), inputsOnly); e == nil {
 			e = runFixture(root, fr, a, site, c, verified)
