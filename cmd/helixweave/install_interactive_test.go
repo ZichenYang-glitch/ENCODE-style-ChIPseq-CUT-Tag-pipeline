@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
 type installTerminal struct {
@@ -159,5 +160,120 @@ func TestInteractiveInstallOnline(t *testing.T) {
 	}
 	if !saved.Written || strings.Count(prompt, "[y/N]") != 1 || !slices.Equal(f.queries, []string{sharedTag}) || !slices.Equal(f.pulls, []string{fixturePin(sharedTag)}) {
 		t.Fatal(saved, prompt, f)
+	}
+}
+
+func TestInteractiveFirstInstall(t *testing.T) {
+	d, cfg := countSite(t)
+	dir, _ := mappedCounter(t, "mapped", "1.0.0", sharedTag, joinTag)
+	out := filepath.Join(t.TempDir(), "new site")
+	args := []string{out, "--pack", dir, "--config", cfg, "--reference", "v2"}
+	f := newDockerFixture(t, sharedTag, joinTag)
+	terminal := &installTerminal{}
+	s := installSession{docker: runner.DockerImages{Command: f.command}, admin: func() bool { return true }, terminal: terminal}
+	check := func(answer string, machine bool) siteDraft {
+		t.Helper()
+		f.lookups = nil
+		terminal.Reset()
+		terminal.Reader = strings.NewReader(answer)
+		r, err := s.run(args, machine, false)
+		if (err == nil) != r.OK || r.Ready || r.ServiceChecked || len(f.queries)+len(f.pulls) != 0 {
+			t.Fatal(err, r, f)
+		}
+		return r
+	}
+	// Invalid reference bytes are diagnosed by explicit previews. The short
+	// path defers the only content read until the operator confirms.
+	writeFixture(t, d.Volumes[safefs.Reference], "v2.fa", "bad fixture")
+	if r := check("y\n", true); !slices.Contains(r.Missing, "Reference") || terminal.Len() != 0 {
+		t.Fatal(r, terminal.String())
+	}
+	if r := check("\n", false); r.Code != "NOT_CONFIRMED" || r.Written || !strings.Contains(terminal.String(), "参考  v2") {
+		t.Fatal(r, terminal.String())
+	}
+	if r := check("y\n", false); !slices.Contains(r.Missing, "Reference") || r.Written {
+		t.Fatal(r)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	sequenceRef(t, d.Volumes[safefs.Reference], "v2")
+	r := check("y\n", false)
+	if !r.Written || strings.Count(terminal.String(), "[y/N]") != 1 || strings.Contains(terminal.String(), "approve ") ||
+		strings.Contains(r.Next, "--write") || !strings.Contains(r.Next, "doctor") || strings.Contains(r.installText(), "预览摘要") {
+		t.Fatal(terminal.String(), r.installText())
+	}
+	// Each cached tag and digest is inspected once before and once after
+	// confirmation. No third check in Ensure for a digest already in cache.
+	if len(f.lookups) != 8 {
+		t.Fatal(f.lookups)
+	}
+}
+
+func TestLocalFileWorkflowInstall(t *testing.T) {
+	for _, driver := range []string{"custom", "snakemake"} {
+		t.Run(driver, func(t *testing.T) {
+			d, cfg := countSite(t)
+			dir, _, _ := observationPack(t, "zero")
+			writeFixture(t, dir, "workflow.yaml", strings.NewReplacer(
+				"id: sample-count", "id: local-count",
+				"driver: custom", "driver: "+driver+"\n  output_mode: files",
+				"required_anchors: [counts.tsv]", "required_anchors: []",
+			).Replace(readFixture(t, dir, "workflow.yaml")))
+			a := lockInputPack(t, dir)
+			args := []string{dir, "--config", cfg}
+			if r := packInstall(t, false, args...); !slices.Contains(r.Missing, "SiteProfile") {
+				t.Fatal(r)
+			}
+			base := filepath.Dir(cfg)
+			profile := record{"Program": "/usr/bin/python3", "Engine": driver, "Version": "v1", "Runtime": "local"}
+			writeFixture(t, base, "local.json", profile)
+			args = append(args, "--profile", filepath.Join(base, "local.json"))
+			admin := func() bool { return true }
+			f := newDockerFixture(t)
+			first := []string{filepath.Join(base, "empty lab"), "--pack", dir, "--profile", filepath.Join(base, "local.json")}
+			tty := &installTerminal{Reader: strings.NewReader("y\n")}
+			s := installSession{admin: admin, terminal: tty}
+			saved, err := s.run(first, false, false)
+			requireOK(t, err)
+			if !saved.Written || strings.Count(tty.String(), "[y/N]") != 1 || strings.Contains(saved.Hint, "Docker") {
+				t.Fatal(saved, tty.String())
+			}
+			preview, _ := f.interact(admin, "", true, true, args...)
+			if preview.Written || preview.Filled.Endpoint != "local" || !runner.SHA.MatchString(preview.Filled.Profile) {
+				t.Fatal(preview)
+			}
+			f.duringPrompt = func() {
+				profile["Version"] = "v2"
+				writeFixture(t, base, "local.json", profile)
+			}
+			if r, _ := f.interact(admin, "y\n", false, false, args...); r.Code != "PREVIEW_CHANGED" {
+				t.Fatal(r)
+			}
+			f.duringPrompt = nil
+			r, prompt := f.interact(admin, "y\n", false, true, args...)
+			if !r.Written || r.Filled.Profile == preview.Filled.Profile || strings.Count(prompt, "[y/N]") != 1 ||
+				r.Filled.Entry != filepath.Join(dir, a.Entrypoint()) || r.PlanFiles.SampleSheet != "plan/samples.tsv" || r.PlanFiles.Parameters != "plan/params.json" {
+				t.Fatal(r, prompt)
+			}
+			var got deployment
+			requireOK(t, loadSiteConfig(r.Site, "site", &got))
+			if got.PackDir != d.PackDir || len(got.ExecutionPacks) != 1 || len(got.ExecutionPacks[0].ReferenceRevisions) != 0 {
+				t.Fatal(got)
+			}
+			src, err := openReference(dir)
+			requireOK(t, err)
+			defer func() { _ = src.Close() }()
+			site, err := got.ExecutionPacks[0].checkExecution(src, a, true)
+			requireOK(t, err)
+			requireOK(t, checkHostBinding(site))
+			again, prompt := f.interact(admin, "", false, true, dir, "--config", r.Site)
+			if again.Written || again.Action != "unchanged" || prompt != "" || len(f.lookups)+len(f.pulls)+len(f.queries) != 0 {
+				t.Fatal(again, f)
+			}
+			profile["Engine"] = "nextflow"
+			writeFixture(t, base, "local.json", profile)
+			packInstall(t, false, args...)
+		})
 	}
 }

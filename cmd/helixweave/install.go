@@ -17,7 +17,8 @@ import (
 )
 
 const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--offline | --online] [--json]
-已有站点增装、只读转执行或换版。指定的本机管理账号在交互终端核对预览后输入 y 确认 [y/N]，回车取消。
+已有站点增装、只读转执行或换版。Standard 本地 Snakemake、自建文件流程用 --profile 指向本站 local 环境。
+指定的本机管理账号在交互终端核对预览后输入 y 确认 [y/N]，回车取消。
 仅保存新配置，排空任务后用新配置重启。--online 允许确认前查询镜像清单，确认后只拉取缺项。
 --json 始终只读。非交互默认只预览。显式 --local-admin 或 --approval 仍按 next 分两步操作。`
 
@@ -39,7 +40,7 @@ type installation struct {
 
 // A version switch starts with that workflow's environment. For additions
 // use the default, or a single compatible alternative. Never use history.
-func (c *installation) template(r *siteDraft) (deployment, map[string]any) {
+func (c *installation) template(r *siteDraft, driver string) (deployment, map[string]any) {
 	source := c.source
 	entries := source.executions()
 	c.known = make(map[localPack]catalogLock)
@@ -60,6 +61,9 @@ func (c *installation) template(r *siteDraft) (deployment, map[string]any) {
 			source.executionSettings = p.executionSettings
 			return source, catalogDocument(p.SiteProfile, &r.Filled)
 		}
+	}
+	if driver != "nextflow" {
+		return source, nil
 	}
 	var env map[string]any
 	var chosen *executionPack
@@ -207,6 +211,9 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 // Keep the shell command directly copyable. --json retains the full structured
 // preview for tools, including the per-key image bindings.
 func (r siteDraft) installText() string {
+	if r.interactive && r.Written {
+		return fmt.Sprintf("已保存 %s@%s  %s\n%s\n%s\n", r.ID, r.Version, r.Site, r.Hint, r.Next)
+	}
 	var b strings.Builder
 	if r.ID != "" {
 		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "unchanged": "已登记", "draft": "首装草稿"}[r.Action]
@@ -245,18 +252,18 @@ func (r siteDraft) installText() string {
 				fmt.Fprintln(&b, "待补 ", img.Image)
 			}
 		}
-		if r.InputDir != "" {
-			fmt.Fprintln(&b, "输入 ", r.InputDir)
-		}
-		if r.ReferenceDir != "" {
-			fmt.Fprintln(&b, "参考目录 ", r.ReferenceDir)
-		}
 		fmt.Fprintf(&b, "written=%t  ready=false  service_checked=false\n", r.Written)
 	} else {
 		for _, img := range r.Images {
 			label := map[string]string{"reuse": "复用", "confirm": "待核对", "missing": "待补齐"}[img.Status]
 			fmt.Fprintf(&b, "镜像  %s  %s  %s\n", label, strings.Join(img.Keys, ", "), img.Image)
 		}
+	}
+	if r.InputDir != "" {
+		fmt.Fprintln(&b, "输入 ", r.InputDir)
+	}
+	if r.ReferenceDir != "" {
+		fmt.Fprintln(&b, "参考目录 ", r.ReferenceDir)
 	}
 	if len(r.Revisions) > 0 {
 		fmt.Fprintln(&b, "参考 ", strings.Join(r.Revisions, ", "))

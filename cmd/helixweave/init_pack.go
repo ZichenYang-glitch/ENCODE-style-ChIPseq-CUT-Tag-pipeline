@@ -22,8 +22,10 @@ import (
 
 const initPackUsage = `helixweave init DIR --pack PACK
 仅核对候选，不读取站点配置，非零退出。
+helixweave init DIR --pack PACK --profile local.json
+用本机环境直接准备 Snakemake 或自建文件流程。
 helixweave init DIR --pack PACK --config site.json [--local-admin | --approval approved.lock.json] [--reference REV | --reference-file ref.json] [--include-nextflow-config] [--nextflow-profile NAME] [--profile changes.json] [--image PROCESS=IMAGE@sha256:DIGEST] [--runtime docker|apptainer] [--offline | --online] [--input-dir DIR] [--reference-dir DIR]
-指定 --config 后默认预览本机确认，不写入。指定的 Linux 管理账号（可沿用维护人已有非 root 账号）核对可信发布记录和配置后，执行含 --local-admin 的完整 next 命令，在终端确认。已有包外核准原锁时才改用 --approval。`
+提供站点配置或本机环境后，本机管理账号在终端核对并确认一次 [y/N]，回车取消。--json 只读。显式 --local-admin 或 --approval 保留两步预览。`
 
 type siteDraft struct {
 	Platform string         `json:"platform,omitempty"`
@@ -40,6 +42,7 @@ type siteDraft struct {
 	Site           string          `json:"site,omitempty"`
 	Next           string          `json:"next"`
 	imageSources   map[string][]string
+	interactive    bool
 }
 
 func (r *siteDraft) need(field, next string) {
@@ -109,7 +112,8 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		return r, os.ErrPermission
 	}
 	// Explicit approval and write flags retain the two-command flow.
-	defaultLocal := config != "" && approval == "" && !*write
+	standalone := !install && config == "" && *profile != ""
+	defaultLocal := (config != "" || standalone) && approval == "" && !*write
 	includeSet, writeSet := false, false
 	f.Visit(func(opt *flag.Flag) {
 		if opt.Name == "local-admin" {
@@ -129,7 +133,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		r.need(invalid, "管理员请为 --"+invalid+" 指定一个有效值。")
 		return r, os.ErrInvalid
 	}
-	session.interactive = install && defaultLocal && !writeSet && !machine && session.terminal != nil && session.admin()
+	session.interactive = defaultLocal && !writeSet && !machine && session.terminal != nil && session.admin()
 	if defaultLocal {
 		*local = true
 		if !session.interactive {
@@ -143,12 +147,12 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	inspect := !install && !*local && approval == "" && !*write
 	var source deployment
 	var doc map[string]any
-	if !inspect {
+	if !inspect && !standalone {
 		doc = catalogDocument(config, &source)
-	}
-	if !inspect && doc == nil {
-		r.need("config", "站点管理员请用 --config 指定可信的本站配置，核对字段和参考声明。")
-		return r, os.ErrInvalid
+		if doc == nil {
+			r.need("config", "站点管理员请用 --config 指定可信的本站配置，核对字段和参考声明。")
+			return r, os.ErrInvalid
+		}
 	}
 	var d deployment
 	var err error
@@ -172,7 +176,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 			r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
 			return r, os.ErrInvalid
 		}
-		r.need("approval", "管理员请对照可信发布记录核对来源、版本和锁摘要。加 --config 指定本站模板，默认预览本机确认（--local-admin）。已有包外核准原锁时才改用 --approval。")
+		r.need("approval", "核对来源和版本后，加 --config 指定站点模板。本地文件流程也可直接指定 --profile local.json。已有独立核准锁时才用 --approval。")
 		r.Hint = "候选信息仅供比对，未读取站点配置，未核准、未写入。请勿复制待装包的锁充当核准。"
 		return r, os.ErrInvalid
 	}
@@ -207,7 +211,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	} else {
 		r.Action = "draft"
 		r.Hint = "草稿尚未写入，未建号或启动。"
-		if coords == nil {
+		if coords == nil && wf.Driver() == "nextflow" {
 			r.Hint += " 未连接 Docker。"
 		}
 	}
@@ -215,8 +219,13 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		r.need("Pack", "此包声明 review_only，仅供核对。请另选执行版本。")
 		return r, os.ErrInvalid
 	}
-	if wf.Driver() != "nextflow" || wf.Tier() != "standard" {
-		r.need("Pack", "请由 Pack 作者提供无 Hook 的标准 Nextflow 执行包。")
+	native := wf.Driver() != "nextflow"
+	if standalone && !native {
+		r.need("config", "Nextflow 首装请用 --config 指定站点配置。")
+		return r, os.ErrInvalid
+	}
+	if wf.Tier() != "standard" || native && !wf.FileOutputs() {
+		r.need("Pack", "请使用标准 Nextflow 包或本地文件交付的标准 Snakemake、自建包。其他执行条目可用 pack add-execution。")
 		return r, os.ErrInvalid
 	}
 
@@ -224,17 +233,21 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	change := installation{source: source, doc: doc, config: config, out: out}
 	var env map[string]any
 	if install {
-		template, env = change.template(&r)
+		template, env = change.template(&r, wf.Driver())
 		// Bind the selected source before an override can mask a change.
 		change.sourceProfile = env
 		if env == nil || r.Filled.Engine != wf.Driver() {
 			template.PlanFiles, template.EngineParams = pack.PlanFiles{}, nil
 		}
-	} else {
+	} else if !native || source.PackLockSHA256 == r.Lock {
 		env = catalogDocument(source.SiteProfile, &r.Filled)
 	}
-	// The selected template supplies the two channel names. Filter its
-	// native bindings through the target Pack, never copy arbitrary flags.
+	// Local file workflows share the same two plan channels. Keep an
+	// installed binding intact, but never copy another engine's layout.
+	if native && change.prior == nil {
+		template.PlanFiles = pack.PlanFiles{SampleSheet: "plan/samples.tsv", Parameters: "plan/params.json"}
+		template.EngineParams = nil
+	}
 	d.PlanFiles = template.PlanFiles.ForDriver(wf.Driver())
 	var params []struct{ Name, Status string }
 	if err := json.Unmarshal(wf.ParameterCatalog(), &params); err != nil {
@@ -247,7 +260,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		}
 		if value, ok := template.EngineParams[param.Name]; ok {
 			d.EngineParams[param.Name] = value
-		} else if install {
+		} else if install || native {
 			if param.Name == "input" {
 				d.EngineParams[param.Name] = d.PlanFiles.SampleSheet
 			} else {
@@ -261,7 +274,15 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	r.PlanFiles, r.EngineParams = d.PlanFiles, d.EngineParams
 	oldProfile, oldInclude := r.Filled.NextflowProfile, r.Filled.IncludeNextflowConfig
 	session.processes = wf.Processes()
-	r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install, coords, session.online)
+	if native {
+		if *runtime != "" && *runtime != "local" || *named != "" || includeSet || len(images) != 0 || session.online {
+			r.need("Runtime", "本地文件流程只使用 local 环境，请移除镜像、联网或 Nextflow 选项。")
+			return r, os.ErrInvalid
+		}
+		r.localEnvironment(env, d, src, wf, *profile)
+	} else {
+		r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install, coords, session.online)
+	}
 	if coords != nil && r.Filled.Runtime == "docker" && r.Filled.Engine == "nextflow" && !slices.Contains(r.Missing, "SiteProfile") {
 		r.planImages(session, source, coords)
 	}
@@ -269,11 +290,17 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		r.Contract, r.Slots = wf.ReferenceRequirements()
 		d.ReferenceRevisions = prior.ReferenceRevisions
 		r.Revisions = prior.ReferenceRevisions
-		if len(r.Revisions) > 0 && new(catalogChange).checkReferences(source, wf, r.Revisions) != nil {
-			r.need("Reference", "请恢复该版本已绑定的参考修订、文件与清单。")
-		}
 	} else {
 		r.resources(template, &d, wf, input, refs, *revision, manifest, install)
+	}
+	if len(r.Missing) == 0 && len(d.ReferenceRevisions) > 0 && session.verifyFiles(*write, *local) {
+		registry := source
+		if !install {
+			registry = d
+		}
+		if new(catalogChange).checkReferences(registry, wf, d.ReferenceRevisions) != nil {
+			r.need("Reference", "请核对参考卷、修订 "+strings.Join(d.ReferenceRevisions, ", ")+" 的文件与清单。")
+		}
 	}
 	if len(r.Missing) != 0 {
 		return r, os.ErrInvalid
@@ -348,9 +375,7 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 		return err
 	}
 	digest := pack.Digest(raw)
-	// Local approval re-enters prepare after the prompt. Measure once per
-	// preview and again after confirmation, before creating the directory.
-	if r.Filled.Runtime == "apptainer" && (!write || !local || session.approved != "") {
+	if r.Filled.Runtime == "apptainer" && session.verifyFiles(write, local) {
 		if r.Filled.CheckImages(context.Background(), session.processes) != nil {
 			r.need("TaskImages", "请核对 --profile 的进程键集、本地 SIF 路径及文件 SHA256。")
 			return os.ErrInvalid
@@ -366,7 +391,7 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 			return err
 		}
 		r.Written = true
-		r.Hint = "草稿已保存，流程尚未就绪。管理员请运行下一条 doctor 命令，只检查卷和进程隔离，不连接 Docker。尚未建号或启动，镜像实物和运行条件仍待启动与预检核验。"
+		r.Hint = "草稿已保存，尚未建号或启动。可用下方 doctor 命令检查目录和进程隔离。"
 		doctor := []string{exe, "doctor", "--json"}
 		for _, role := range []safefs.Role{safefs.Database, safefs.Work, safefs.Bundle, safefs.Reference} {
 			doctor = append(doctor, "--"+strings.ReplaceAll(string(role), "_", "-"), d.Volumes[role])
@@ -383,7 +408,7 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 		if !r.Filled.ApptainerReady() {
 			r.Hint += " 本机未找到服务可用的 Apptainer 程序，请管理员在启动前补齐。"
 		}
-	} else if !(runner.Site{Program: runner.DockerProgram}).HostProgramReady() {
+	} else if r.Filled.Runtime == "docker" && !(runner.Site{Program: runner.DockerProgram}).HostProgramReady() {
 		r.Hint += " 本机未找到服务可用的 Docker 程序，请管理员在启动前补齐。"
 	}
 	return nil
@@ -576,6 +601,56 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 		return
 	}
 
+	r.checkEnvironment(d, src, wf, hasConfig)
+
+	if s.Runtime == "apptainer" {
+		r.sifBindings(coords)
+		return
+	}
+	processes := wf.Processes()
+	r.images(processes, images, mapped)
+	if install && !mapped {
+		r.imageSummary(pins, processes)
+	}
+}
+
+// A local interpreter or Snakemake launcher belongs to the site. Never
+// discover executable programs from the incoming Pack or an unrelated site entry.
+func (r *siteDraft) localEnvironment(doc map[string]any, d deployment, src *safefs.Root, wf *pack.AST, profile string) {
+	s := &r.Filled
+	if profile != "" {
+		*s = runner.Site{}
+		doc = catalogDocument(profile, s)
+	}
+	if doc == nil || s.Engine != wf.Driver() || s.Runtime != "local" {
+		r.need("SiteProfile", "请用 --profile 指定本站 "+wf.Driver()+" 的 local 环境，填写 Engine、Runtime、Program 和 Version。")
+		return
+	}
+	if len(s.TaskImages) != 0 || s.Image != "" || s.ImageSHA != "" || s.ApptainerPath != "" || s.IncludeNextflowConfig || s.NextflowProfile != "" {
+		r.need("SiteProfile", "本地文件流程不使用容器或 Nextflow 设置。")
+		return
+	}
+	if s.Endpoint == "" {
+		s.Endpoint = "local"
+	}
+	if !wf.Tables() {
+		s.TableValidator = nil
+	}
+	if s.Profile == "" {
+		s.Entry = ""
+		raw, err := json.Marshal(s)
+		if err != nil {
+			r.need("Profile", "请核对本机环境配置。")
+			return
+		}
+		s.Profile = pack.Digest(raw)
+	}
+	s.Entry = filepath.Join(d.PackDir, wf.Entrypoint())
+	r.checkEnvironment(d, src, wf, true)
+}
+
+func (r *siteDraft) checkEnvironment(d deployment, src *safefs.Root, wf *pack.AST, hasConfig bool) {
+	s := &r.Filled
 	if !filepath.IsAbs(s.Program) || !s.HostProgramReady() {
 		r.need("Program", "管理员请通过 --profile 补充获准且可执行的离线启动器 Program 绝对路径。")
 	}
@@ -604,16 +679,6 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 			field = "IncludeNextflowConfig"
 		}
 		r.need(field, "管理员请核对 "+field+" 和获准的执行包。"+err.Error())
-	}
-
-	if s.Runtime == "apptainer" {
-		r.sifBindings(coords)
-		return
-	}
-	processes := wf.Processes()
-	r.images(processes, images, mapped)
-	if install && !mapped {
-		r.imageSummary(pins, processes)
 	}
 }
 
@@ -731,10 +796,6 @@ func (r *siteDraft) resources(source deployment, d *deployment, wf *pack.AST, in
 			return
 		}
 		d.ReferenceRevisions = []string{revision}
-		if new(catalogChange).checkReferences(source, wf, d.ReferenceRevisions) != nil {
-			r.need("Reference", "请核对站点参考卷、修订 "+revision+" 的文件与清单。")
-			return
-		}
 		r.ReferenceDir, r.Revisions = source.Volumes[safefs.Reference], d.ReferenceRevisions
 		return
 	}
@@ -766,10 +827,6 @@ func (r *siteDraft) resources(source deployment, d *deployment, wf *pack.AST, in
 	d.Reference, d.ReferenceRevisions = selected, []string{revision}
 	if !initResource(source, r.ReferenceDir) {
 		r.need("Volumes.reference_root", "参考管理员请用 --reference-dir 指定私有卷之外的参考根。")
-		return
-	}
-	if new(catalogChange).checkReferences(*d, wf, d.ReferenceRevisions) != nil {
-		r.need("Reference", "参考管理员请核对修订 "+revision+" 的文件与清单摘要。")
 		return
 	}
 	r.Revisions = d.ReferenceRevisions

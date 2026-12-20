@@ -13,6 +13,6 @@ func (r siteDraft) confirmInstall(tty io.ReadWriter, digest, detail string) bool
 	} else if r.hasGaps() {
 		action = "下载缺少的镜像并保存新配置，保留原配置"
 	}
-	prompt := fmt.Sprintf("%s预览摘要 %s\n%s已对照独立可信发布记录核对来源、版本、锁及配置，确认%s？[y/N]", r.installText(), digest, detail, action)
+	prompt := fmt.Sprintf("%s预览摘要 %s\n%s确认信任此来源并%s？[y/N]", r.installText(), digest, detail, action)
 	return strings.EqualFold(terminalLine(tty, prompt), "y")
 }

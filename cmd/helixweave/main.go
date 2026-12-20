@@ -74,7 +74,7 @@ func run(args []string, out io.Writer) int {
 	machine := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
 	data, err := command(args, machine)
-	if preview, ok := data.(siteDraft); ok && !machine && len(args) > 0 && (args[0] == "pack" || preview.Platform != "") {
+	if preview, ok := data.(siteDraft); ok && !machine && len(args) > 0 && (args[0] == "pack" || preview.Platform != "" || preview.interactive) {
 		if _, e := io.WriteString(out, preview.installText()); e != nil {
 			return 1
 		}

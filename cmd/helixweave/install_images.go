@@ -33,7 +33,7 @@ var errRecheck = errors.New("recheck installation after terminal confirmation")
 
 func preparePack(args []string, machine, install bool) (siteDraft, error) {
 	session := installSession{admin: localAdmin, decide: localDecision}
-	if install && !machine {
+	if !machine {
 		if tty := adminTerminal(); tty != nil {
 			defer func() { _ = tty.Close() }()
 			session.terminal = tty
@@ -44,12 +44,13 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 
 func (s installSession) run(args []string, machine, install bool) (siteDraft, error) {
 	r, err := s.prepare(args, machine, install)
+	interactive := s.interactive
 	if err == nil && s.preview != "" {
 		// Local approval stops before Ensure. Reopen the inputs through
 		// the normal write path to recheck identity, settings and pins.
 		err = r.applyImages(&s, true, s.preview)
 		if err != errRecheck {
-			r.OK, r.Action, r.Apply = false, "", ""
+			r.OK, r.Action, r.Apply, r.interactive = false, "", "", interactive
 			return r, err
 		}
 		args = append(slices.Clone(args), "--local-admin", "--write", "--preview-sha256", s.preview)
@@ -60,7 +61,14 @@ func (s installSession) run(args []string, machine, install bool) (siteDraft, er
 			r.Next = "请重新运行原安装命令并核对变化。"
 		}
 	}
+	r.interactive = interactive
 	return r, err
+}
+
+// Only the final pass reads large files in the one-prompt path. Explicit
+// previews keep their diagnostic checks, including noninteractive JSON.
+func (s *installSession) verifyFiles(write, local bool) bool {
+	return !s.interactive && (!write || !local || s.approved != "")
 }
 
 type sitePin struct {
@@ -300,7 +308,11 @@ func (r *siteDraft) applyImages(s *installSession, local bool, preview string) e
 	}
 	if r.Platform != "" {
 		for i, img := range r.Images {
-			pulled, err := s.docker.Ensure(runner.DockerPin(img.Image), s.online && img.Status == "missing")
+			// planImages just inspected this digest again after confirmation.
+			if img.Status == "cached" {
+				continue
+			}
+			pulled, err := s.docker.Ensure(runner.DockerPin(img.Image), s.online)
 			if err != nil {
 				return r.imageError(img.Image)
 			}
