@@ -103,6 +103,16 @@ func run(args []string, out io.Writer) int {
 	return httpapi.ExitCode(err)
 }
 func command(args []string, machine bool) (any, error) {
+	// Local onboarding must work before any control endpoint exists.
+	if n := len(args); n > 0 && (args[n-1] == "--help" || args[n-1] == "-h") {
+		path := args[:n-1]
+		if len(path) == 0 || slices.Equal(path, []string{"pack"}) || slices.Equal(path, []string{"pack", "scaffold"}) {
+			if machine {
+				return map[string]string{"help": workflowHelp}, nil
+			}
+			return workflowHelp, nil
+		}
+	}
 	switch {
 	case len(args) > 0 && args[0] == "init":
 		return initSite(args[1:], machine)

@@ -11,6 +11,16 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 )
 
+func TestScaffoldHelpBeforeSite(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"pack", "-h"}, {"pack", "scaffold", "--help"}, {"pack", "--help", "--json"}} {
+		var b strings.Builder
+		if run(args, &b) != 0 || !strings.Contains(b.String(), "pack scaffold report.py") ||
+			!strings.Contains(b.String(), "pack install my-report") || args[len(args)-1] == "--json" && !json.Valid([]byte(b.String())) {
+			t.Fatal(args, b.String())
+		}
+	}
+}
+
 func TestScaffoldAuthorDraft(t *testing.T) {
 	const schema = `{
   "$schema": "http://json-schema.org/draft-07/schema#",

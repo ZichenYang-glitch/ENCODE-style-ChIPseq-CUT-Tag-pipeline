@@ -16,6 +16,23 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
 
+const workflowHelp = `HelixWeave · 接入本地工作流
+
+已有执行包      helixweave pack install PACK --config site.json
+已有站点模板    helixweave init NEW_SITE --pack PACK --config site.json
+在安装命令后加 --json 只读预览。保存新配置后，排空任务再切换服务。
+
+从单个脚本生成包并接入已有站点
+  helixweave pack scaffold report.py --out my-report
+  helixweave pack install my-report --profile local.json --config site.json
+新站可将第二条换成 helixweave init NEW_SITE --pack my-report --profile local.json
+local.json 示例（按本机路径和版本修改）
+  {"Engine":"custom","Runtime":"local","Program":"/usr/bin/python3","Version":"3.12"}
+Snakefile 或 .smk 使用 snakemake 引擎及对应程序。默认读取 plan/samples.tsv 和
+plan/params.json，交付 results/result.txt。源码目录只生成待补全的作者草稿。
+更多示例见随包 SITE.md 和 helixweave pack install --help。
+`
+
 func scaffoldCommand(args []string) (any, error) {
 	if len(args) != 3 || args[1] != "--out" || args[0] == "" || args[2] == "" ||
 		strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[2], "-") {
