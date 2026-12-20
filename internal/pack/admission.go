@@ -20,6 +20,9 @@ type InputSources struct {
 	registered map[string]registration
 }
 
+// ErrMixedReferenceFlags reports conflicting revisions for run-wide flags.
+var ErrMixedReferenceFlags = errors.New("reference flags require a single revision")
+
 type registration struct {
 	ref     *Reference
 	closure string
@@ -252,7 +255,7 @@ func (a *AST) admit(s InputSources, wire any, bindings map[string]ScanBinding, r
 			}
 			if !used[ref.Version] {
 				if len(selected) != 0 && len(a.decl.Reference.Flags) != 0 {
-					return c, errors.New("reference flags require a single revision")
+					return c, ErrMixedReferenceFlags
 				}
 				selected = append(selected, confirmedReference{Reference: ref})
 				used[ref.Version] = true

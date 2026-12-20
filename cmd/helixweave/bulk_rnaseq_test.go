@@ -451,6 +451,8 @@ func TestBulkRNASeqConfirmation(t *testing.T) {
 	var cases []fixtureCase
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, dir, "conformance.json")), &cases))
 	good := cases[0]
+	good.References = []*pack.Reference{good.Reference, cases[1].Reference}
+	good.Reference = nil
 	inputs := good.Inputs.(record)
 	want := inputs["samples"].([]any)
 	if good.ID != "seven-rows" || len(want) != 7 {
@@ -561,6 +563,7 @@ func TestBulkRNASeqConfirmation(t *testing.T) {
 	reject("lane swap", pairing, func(r []record, _ record) { r[0]["fastq_2"], r[1]["fastq_2"] = r[1]["fastq_2"], r[0]["fastq_2"] })
 	reject("mate swap", pairing, func(r []record, _ record) { r[0]["fastq_1"], r[0]["fastq_2"] = r[0]["fastq_2"], r[0]["fastq_1"] })
 	reject("lane conflict", "INVALID_INPUTS", func(r []record, _ record) { r[1]["strandedness"] = "forward" })
+	reject("mixed revisions", "SINGLE_REFERENCE_REQUIRED", func(r []record, _ record) { r[2]["reference_id"] = cases[1].Reference.Version })
 	reject("foreign reference", "INVALID_INPUTS", func(r []record, _ record) { r[2]["reference_id"] = "other" })
 	for key, value := range (record{"min_trimmed_reads": 0, "min_mapped_reads": 101, "skip_bbsplit": false, "gencode": true, "input": "fake.csv", "gtf": "synthetic.gtf"}) {
 		reject(key, "INVALID_INPUTS", func(_ []record, c record) { c[key] = value })
