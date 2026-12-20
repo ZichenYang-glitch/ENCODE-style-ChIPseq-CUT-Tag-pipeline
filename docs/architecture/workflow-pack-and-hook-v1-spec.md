@@ -579,6 +579,8 @@ Nextflow Pack 使用 `output_mode: files`，每条公开产物规则必须给出
 
 #### 普通流程接入
 
+**单文件起步（IRENE-548）。** `pack scaffold SOURCE --out NEWDIR` 显式指定单个 Python 文件、Snakefile 或 .smk 文件时，在新目录复制该文件并生成可编辑的标准文件交付模板、锁和表单。默认用合法目录名作 ID、版本 0.1.0、许可 NOASSERTION，按单列 sample、参数 JSON 与运行级 result.txt 约定生成。仅处理选定文件，不执行、不推测依赖或额外交付。约定不同须调整并重编。目录输入维持已有草稿模式。模板不会登记到站点或获取运行权限。
+
 按[首个 standard Pack](../development/first-standard-pack.md)使用原生配置、表单、结果词典和声明式 QC。优先减少示例中重复编写的映射，保留用户显式参数和独立的预期结果。已有合成示例须在不添加 Hook 或改核心的条件下得到 17，改错 QC 期望仍能报告差异。只有声明无法表达的行为才交给相应的 qualified Hook。
 
 ### S2e 本地提交与入口摘要
