@@ -256,7 +256,14 @@ func (r siteDraft) installText() string {
 	} else {
 		for _, img := range r.Images {
 			label := map[string]string{"reuse": "复用", "confirm": "待核对", "missing": "待补齐"}[img.Status]
-			fmt.Fprintf(&b, "镜像  %s  %s  %s\n", label, strings.Join(img.Keys, ", "), img.Image)
+			image, keys := img.Image, strings.Join(img.Keys, ", ")
+			if r.Filled.Runtime == "apptainer" {
+				image += "  sha256:" + r.Filled.TaskImages[img.Keys[0]].SHA256
+				if len(img.Keys) > 1 {
+					keys = fmt.Sprintf("%d 项共用", len(img.Keys))
+				}
+			}
+			fmt.Fprintf(&b, "镜像  %s  %s  %s\n", label, keys, image)
 		}
 	}
 	if r.InputDir != "" {

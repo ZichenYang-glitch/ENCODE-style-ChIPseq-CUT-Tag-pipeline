@@ -234,14 +234,14 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	var env map[string]any
 	if install {
 		template, env = change.template(&r, wf.Driver())
-		// Bind the selected source before an override can mask a change.
-		change.sourceProfile = env
 		if env == nil || r.Filled.Engine != wf.Driver() {
 			template.PlanFiles, template.EngineParams = pack.PlanFiles{}, nil
 		}
 	} else if !native || source.PackLockSHA256 == r.Lock {
 		env = catalogDocument(source.SiteProfile, &r.Filled)
 	}
+	// Bind the selected source before an override can mask a change.
+	change.sourceProfile = env
 	// Local file workflows share the same two plan channels. Keep an
 	// installed binding intact, but never copy another engine's layout.
 	if native && change.prior == nil {
@@ -293,13 +293,13 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	} else {
 		r.resources(template, &d, wf, input, refs, *revision, manifest, install)
 	}
-	if len(r.Missing) == 0 && len(d.ReferenceRevisions) > 0 && session.verifyFiles(*write, *local) {
+	if len(r.Revisions) > 0 && session.verifyFiles(*write, *local) {
 		registry := source
 		if !install {
 			registry = d
 		}
-		if new(catalogChange).checkReferences(registry, wf, d.ReferenceRevisions) != nil {
-			r.need("Reference", "请核对参考卷、修订 "+strings.Join(d.ReferenceRevisions, ", ")+" 的文件与清单。")
+		if new(catalogChange).checkReferences(registry, wf, r.Revisions) != nil {
+			r.need("Reference", "请核对参考卷、修订 "+strings.Join(r.Revisions, ", ")+" 的文件与清单。")
 		}
 	}
 	if len(r.Missing) != 0 {
@@ -318,13 +318,14 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		if *local || coords != nil {
 			r.Candidate = wf.Candidate()
 		}
-		err = r.finish(source, d, args, *write, *local, *preview, session)
+		err = r.finish(change, d, args, *write, *local, *preview, session)
 	}
 	r.OK = err == nil
 	return r, err
 }
 
-func (r *siteDraft) finish(source, d deployment, args []string, write, local bool, preview string, session *installSession) error {
+func (r *siteDraft) finish(change installation, d deployment, args []string, write, local bool, preview string, session *installSession) error {
+	source := change.source
 	target, err := filepath.Abs(args[0])
 	if err != nil {
 		return err
@@ -368,9 +369,13 @@ func (r *siteDraft) finish(source, d deployment, args []string, write, local boo
 		return os.ErrInvalid
 	}
 	r.Site = filepath.Join(target, "site.json")
-	// Bind confirmation to the resolved draft, after overrides and file checks.
-	// Unused template entries and the port allocated at write time are excluded.
-	raw, err := json.Marshal([]any{r.Site, d, r.Filled})
+	// The two-step format binds only the resolved draft. In one terminal
+	// session also notice changes to the source while the prompt is open.
+	snapshot := []any{r.Site, d, r.Filled}
+	if session.interactive || session.preview != "" {
+		snapshot = append(snapshot, change.doc, change.sourceProfile)
+	}
+	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
 	}
@@ -609,7 +614,7 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 	}
 	processes := wf.Processes()
 	r.images(processes, images, mapped)
-	if install && !mapped {
+	if !mapped {
 		r.imageSummary(pins, processes)
 	}
 }
@@ -701,6 +706,7 @@ func (r *siteDraft) sifBindings(coords map[string]string) {
 			return
 		}
 		byCoord[coord], byPath[ref.Image] = ref, coord
+		r.addImage(ref.Image, "confirm", []string{key})
 	}
 	if len(missing) > 0 {
 		r.need(missing[0], "请用 --profile 补齐所有进程的 TaskImages，填写获准的 SIF 绝对路径 Image 和文件 SHA256。")

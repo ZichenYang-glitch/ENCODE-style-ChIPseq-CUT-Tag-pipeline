@@ -808,6 +808,13 @@ func TestInitApptainerFirstInstall(t *testing.T) {
 	save()
 	f.run(false, true, false, append(args, "--image", "JOIN="+fixturePin(joinTag))...)
 	f.run(false, true, false, append(args, "--online")...)
+	tty := &installTerminal{Reader: strings.NewReader("\n")}
+	session := installSession{admin: func() bool { return true }, terminal: tty}
+	cancel, _ := session.run(args, false, false)
+	if cancel.Code != "NOT_CONFIRMED" || !strings.Contains(tty.String(), join.Image+"  sha256:"+join.SHA256) ||
+		strings.Count(tty.String(), count.Image) != 1 {
+		t.Fatal(tty.String())
+	}
 	args = append(args, "--offline", "--local-admin")
 	preview := f.run(false, true, true, args...)
 	if preview.Written || preview.Filled.ApptainerPath != site.ApptainerPath || !reflect.DeepEqual(preview.Filled.TaskImages, pins) {

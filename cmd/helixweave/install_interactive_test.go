@@ -210,6 +210,30 @@ func TestInteractiveFirstInstall(t *testing.T) {
 	}
 }
 
+func TestInteractiveFirstInstallFixedImages(t *testing.T) {
+	d, site, dir := initFixture(t)
+	base := filepath.Dir(d.SiteProfile)
+	join := site.TaskImages["JOIN"]
+	args := []string{filepath.Join(t.TempDir(), "new"), "--pack", dir, "--config", filepath.Join(base, "site.json"), "--reference", "v2"}
+	tty := &installTerminal{Reader: strings.NewReader("y\n"), onPrompt: func() {
+		site.TaskImages["JOIN"] = site.TaskImages["COUNT"]
+		writeFixture(t, base, "current.json", site)
+	}}
+	session := installSession{admin: func() bool { return true }, terminal: tty}
+	r, _ := session.run(append(args, "--image", "JOIN="+join.Image), false, false)
+	if r.Written || r.Code != "PREVIEW_CHANGED" || !strings.Contains(tty.String(), join.Image) {
+		t.Fatal(r, tty.String())
+	}
+
+	delete(site.TaskImages, "JOIN")
+	writeFixture(t, base, "current.json", site)
+	writeFixture(t, d.Volumes[safefs.Reference], "v2.fa", "invalid")
+	r, _ = session.run(args, true, false)
+	if r.Written || !slices.Contains(r.Missing, "TaskImages.JOIN") || !slices.Contains(r.Missing, "Reference") {
+		t.Fatal(r)
+	}
+}
+
 func TestLocalFileWorkflowInstall(t *testing.T) {
 	for _, driver := range []string{"custom", "snakemake"} {
 		t.Run(driver, func(t *testing.T) {
