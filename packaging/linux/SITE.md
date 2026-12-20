@@ -51,7 +51,7 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 
 先核对预览中的版本、入口、环境、输入根、参考修订和镜像缺口。`--include-nextflow-config` 和 `--nextflow-profile` 只适用于有受控 Git 源和 `nextflow.config` 的包；普通 Bulk 只需前者，不要把 `test` profile 混入普通 Bulk。不需要随包配置或参考时，省略对应参数。同一核准锁已明确选过唯一修订时会预填，`--reference` 优先。换锁或有多个修订时，按 `reference_candidates` 选择一个获准修订。无匹配声明时，可将 `--reference ref2` 换成 `--reference-file ../reference.json --reference-dir ../refs`，直接读取核准的 [参考声明](#用本地文件生成参考声明)。
 
-**核对五张矩阵的校验程序。** 普通 Bulk `.execution.4.images.1` 在 Docker 和 Apptainer 下都要用同版的宿主验证表格。先对照实验室核准的交付记录核实安装包和 `sha256sum ./helixweave`。在该流程的环境配置文件或 `--profile` 补充文件顶层加入以下字段。将占位符替换为已核准的 64 位小写十六进制程序摘要，勿填压缩包、镜像或包锁的摘要。若已有镜像映射，把字段加到同一个对象里。制备器不会替管理员核准该程序。
+**核对五张矩阵的校验程序。** 普通 Bulk `.execution.4.images.1` 在 Docker 和 Apptainer 下都要用同版的宿主验证表格。先对照实验室核准的交付记录核实安装包和 `sha256sum ./helixweave`。本版 `init --bulk` 模板会填入当前程序摘要，先核对已有值。沿用旧模板且缺少该项时，在该流程的环境配置文件或 `--profile` 补充文件顶层加入以下字段。将占位符替换为已核准的 64 位小写十六进制程序摘要，勿填压缩包、镜像或包锁的摘要。若已有镜像映射，把字段加到同一个对象里。制备器不会替管理员核准该程序。
 
 ```json
 {
@@ -72,7 +72,16 @@ uid=$(id -u lab-manager) && test "$uid" -gt 0 &&
 - 缓存已齐时，已有站点按下文提示在终端确认。首装和独立外锁路径仍执行 `next`。只在允许联网时给增装命令加 `--online`，或在原两步流程中执行带 `--online --write` 的完整命令。工具会先用 Docker 查询缺失标签的清单。核对终端列出的仓库、平台和摘要，再确认一次。由标签解析的摘要仅代表本次查询，即使已有包外锁也须确认新解析。安装器只按固定引用补缺。取消或拉取失败时原站保留，重新预览后重试即可。
 - 离线时预览加 `--offline`。缺项时按提示导入能按仓库摘要查询的镜像，必要时显式提供固定引用。仅有本地标签或只有镜像 ID 的导入件不足以证明来源。不要清理历史版本依赖的镜像，恢复仍使用原摘要。镜像备齐后还要检查服务和运行条件。
 
-**普通 Bulk 用 Apptainer 首装。** 先用 `init ../local --runtime apptainer --bulk ../bulk-summary.json ../reference.json` 准备模板，填好输入和参考目录、离线启动器与环境。核对服务可执行的 `ApptainerPath`。按[逐坐标复用说明](../../packs/bulk-rnaseq/README.md)生成完整的 `../bulk-images.json`，确认已按上文提供 `TableValidator`。只用本站核准的本地 SIF。每个坐标用不同的规范绝对路径，`SHA256` 填文件本身的摘要。以下以参考修订 `ref2` 为例。
+**普通 Bulk 用 Apptainer 首装。** 先用 `init ../local --runtime apptainer --bulk ../bulk-summary.json ../reference.json` 准备模板，填好输入和参考目录、离线启动器与环境。核对服务可执行的 `ApptainerPath` 和上文的 `TableValidator`。
+
+把 `../bulk-summary.json` 中 `task_coordinates` 的不同坐标作为 `../coordinates.json` 的顶层键。每个坐标的值形如 `{"Image":"/srv/images/tool.sif","SHA256":"<该文件的 SHA-256>"}`。只用本站核准的本地 SIF，各坐标使用不同的规范绝对路径。已备好执行包时，在包根目录按下例从坐标表生成候选映射。请先将 `lock` 设为已核实的普通 Bulk 包锁摘要。生成文件须使用新文件名。
+
+```sh
+./packs/bulk-rnaseq/site/prepare-pack ../bulk-pack --lock-sha256 "$lock" \
+  --coordinates ../coordinates.json --candidate-profile ../bulk-images.json
+```
+
+生成文件只补充 `IncludeNextflowConfig` 和 `TaskImages`。如要先做 `--check-images` 映射核对，须提供含上述字段的完整 Nextflow 环境配置与独立坐标表，不能把候选映射当成完整配置。预览时用 `--profile` 合并补充文件。以下以参考修订 `ref2` 为例。
 
 ```sh
 ./helixweave init ../bulk-sif --pack ../bulk-pack --config ../local/site.json \

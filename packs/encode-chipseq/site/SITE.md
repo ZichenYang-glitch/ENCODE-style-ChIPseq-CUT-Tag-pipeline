@@ -12,11 +12,13 @@
 | 仅 CUT&Tag 处理 | `cuttag_fragment_size` | 分析 BAM 的 v2 片段长度原表。双端按有效模板计片段，单端 `layout_not_supported` 时长度未测。 |
 | ChIP-seq 窄峰实验 | `idr_conservative`、`idr_optimal`、`idr_reproducibility_summary` | 显式开启 `chipseq_idr` 和重复分析后，按实验交付两份最终峰及原生重复性质控表。 |
 
-实验级结果用 `scope.kind=experiment` 和 `scope.id` 核对实验。每个适用组须有两个不同的处理生物重复，技术重复先合并，对照不计入。编号不能证明样本独立，须核对输入来源。原生 IDR 的 Nt、Np、N1、N2 分别来自真实重复、混池伪重复及两个自身伪重复的阈值峰。分别以 Nt 和 Np、N1 和 N2 算大值除以小值。两项未舍入比值都有定义且均小于 2 才通过。conservative 来自真实重复，optimal 固定来自混池伪重复，`analysis` 再过滤黑名单。缺阈值文件时不能用最终峰补证。质控 fail 仍交付完整结果。详见 [IDR 口径](../../../docs/idr-contract.md)。
+实验级结果用 `scope.kind=experiment` 和 `scope.id` 核对实验。每个适用组须有两个不同的处理生物重复，技术重复先合并，对照不计入。编号不能证明样本独立，须核对输入来源。原生 IDR 的 Nt、Np、N1、N2 分别来自真实重复、混池伪重复及两个自身伪重复的阈值峰。分别以 Nt 和 Np、N1 和 N2 算大值除以小值。两项未舍入比值都有定义且均小于 2 才通过。conservative 来自真实重复，optimal 固定来自混池伪重复，`analysis` 再过滤黑名单。缺阈值文件时不能用最终峰补证。质控 fail 仍交付完整结果。详见 同版源码中的 IDR 口径（`docs/idr-contract.md`）。
 
 逐样本结果以 `scope.id` 对照样本名。原表中的 `sample` 和文件名使用本次执行标识。质控表中 `raw_peak_count` 为本分析分支过滤峰之前的数量，`delivered_peak_count` 对应这次下载的峰文件。零峰可下载空文件，缺件、错分支、样本错配或交付峰数不符时整批不发布。FRiP 沿用分析 BAM 的比对记录口径，分子、分母分别为 `reads_in_peaks`、`total_reads`。0/2 为零，0/0 保留 `NA`。以 `control_type` 看该处理样本的对照绑定，启用对照而未绑定时为 `none`。这些结果只说明逐样本分析，不判定质量、重复性或 IDR 通过。
 
-**如何读小样结果**　`alpha.5` 用[公开 K562 CTCF 单端小样](../README.md#用获准的小样复验站点)和共用 Input 复验。两个处理样本分别得到 6,876 和 4,502 个过滤后窄峰，FRiP 为 0.099654 和 0.066683。真实重复和混池伪重复的阈值峰数为 18,159 和 19,234，过滤后分别交付 18,139 和 19,218 个峰。两个自身伪重复比较的阈值峰数为 9,897 和 3,988，比值 2.482 超过界限。该次小样未通过重复性质控，仍可下载 10 件样本结果和 3 件实验结果。隔离站服务重启后同一代 13 件复读一致。取样深度有限，不能据此给原实验判级。`off` 和 `copies` 仅有合成核验。
+**交付登记**　站点执行副本在复制前等 Snakemake 登记本组全部输出。若提示 `Snakemake did not register the delivery group in time`，先检查引擎版本、本地工作目录与文件系统记录功能。保留失败记录，修正后新建运行。勿手工补写元数据或把文件当作已发布结果。
+
+**如何读小样结果**　`alpha.5` 用公开 K562 CTCF 单端小样（见同版源码 `packs/encode-chipseq/README.md`）和共用 Input 复验。两个处理样本分别得到 6,876 和 4,502 个过滤后窄峰，FRiP 为 0.099654 和 0.066683。真实重复和混池伪重复的阈值峰数为 18,159 和 19,234，过滤后分别交付 18,139 和 19,218 个峰。两个自身伪重复比较的阈值峰数为 9,897 和 3,988，比值 2.482 超过界限。该次小样未通过重复性质控，仍可下载 10 件样本结果和 3 件实验结果。隔离站服务重启后同一代 13 件复读一致。取样深度有限，不能据此给原实验判级。`off` 和 `copies` 仅有合成核验。
 
 **历史复验**　`alpha.4` 在 Linux 隔离站点用 Snakemake 8.30.0、GRCh38 和双端小样核对了启动、授权下载及重启后复读。人源 ChIP-seq 两份处理样本交付 8 件。公开人源 CUT&Tag 的窄峰与宽峰两次各交付 5 件，分别有非空峰和空峰。均无对照，使用默认分析过滤。该版不提供实验级 IDR。
 
@@ -57,7 +59,7 @@ python3 -B "$p/site/prepare.py" --helixweave "$hw" --native "$checkout" \
 
 检查 `checked_reference`、`add_execution` 和唯一授权。通过后给最后一条命令追加 `--out "$next"` 写新候选。与 `registry` 比较，应只追加一条执行登记。若已有同名只读项或旧执行项，按下文分别处理。保留原配置以备回退，不重建账号、不覆盖原卷或历史结果。切换后按工作流逐项核对可见参考、启动预检和旧结果。
 
-本次本机组合使用 Snakemake 8.30.0、Python 3.12.13、Trim Galore 2.2.0、Bowtie2 2.5.5、SAMtools 1.23.1、Picard 3.5.0、Java 17、bedtools 2.31.1、MACS3 3.0.4、deepTools 3.5.6。IDR 另用 [原生环境锁](../../../workflow/envs/idr.lock) 的 IDR 2.0.4.2 和 Python 3.9。把其 `bin` 放在主环境之后，避免覆盖 `python3`。不运行 IDR 时可省略最后一个工具目录。Picard 启动器须能在自身环境定位 Java 和 JAR。核对 Snakemake 能调用 `conda info`，原生 Python 能加载此检出的 `src/encode_pipeline`。这些软件和参考均须另备，副本不会安装环境。索引、原生黑名单与运行环境分别核验，Pack 锁不证明其内容。
+本次本机组合使用 Snakemake 8.30.0、Python 3.12.13、Trim Galore 2.2.0、Bowtie2 2.5.5、SAMtools 1.23.1、Picard 3.5.0、Java 17、bedtools 2.31.1、MACS3 3.0.4、deepTools 3.5.6。IDR 另用 同版源码的原生环境锁 `workflow/envs/idr.lock` 的 IDR 2.0.4.2 和 Python 3.9。把其 `bin` 放在主环境之后，避免覆盖 `python3`。不运行 IDR 时可省略最后一个工具目录。Picard 启动器须能在自身环境定位 Java 和 JAR。核对 Snakemake 能调用 `conda info`，原生 Python 能加载此检出的 `src/encode_pipeline`。这些软件和参考均须另备，副本不会安装环境。索引、原生黑名单与运行环境分别核验，Pack 锁不证明其内容。
 
 ## 准备一个副本
 

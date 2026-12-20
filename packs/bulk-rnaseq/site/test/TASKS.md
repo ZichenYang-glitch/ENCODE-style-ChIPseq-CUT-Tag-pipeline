@@ -31,7 +31,7 @@ GOPROXY=off python3 -I packs/bulk-rnaseq/site/test/check_tasks.py --gap
 
 ## 证据和最小反例
 
-以仓内 [3.26.0 审计](../../../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)、[结果契约](../../../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json) 和 [源码清单](../../../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json) 为准。IRENE-270 的 `review/summary.json`（`selected.test`）独立预览报 9 项远程参数缺件，提交 0 个任务。五项预览值沿用 `inputs.yaml`，其他默认值只经静态核对。生产比较限本版 `star_salmon` 配置，跳过 BBSplit、伪比对和 rRNA 去除，参考仅 fasta、gtf。审计中的生产模块名与实际调用路径分开记录。
+以仓内 3.26.0 审计（同版源码 `src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json`）、结果契约（同版源码 `src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json`） 和 源码清单（同版源码 `src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json`） 为准。IRENE-270 的 `review/summary.json`（`selected.test`）独立预览报 9 项远程参数缺件，提交 0 个任务。五项预览值沿用 `inputs.yaml`，其他默认值只经静态核对。生产比较限本版 `star_salmon` 配置，跳过 BBSplit、伪比对和 rRNA 去除，参考仅 fasta、gtf。审计中的生产模块名与实际调用路径分开记录。
 
 [固定提交](https://github.com/nf-core/rnaseq/tree/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4) 的 23 个相关源码文件和两个随包 schema 均已按清单逐件核对 SHA-256。生成器离线读取审计、结果契约、清单和随包文件，无需联网。以下行号均指该提交。
 
@@ -42,7 +42,7 @@ GOPROXY=off python3 -I packs/bulk-rnaseq/site/test/check_tasks.py --gap
 | 三处 Salmon | `workflows/rnaseq/main.nf:148–169,195–216,439–458,754–776` 和 `subworkflows/nf-core/fastq_subsample_fq_salmon/main.nf:24–38` 区分自动链向推断、BAM 定量和 test 额外的伪比对。后两条发布位置分别由 `conf/modules/quantify_bam_salmon.config:6–25`、`quantify_pseudo_alignment.config:6–34` 指向 aligner 和 pseudo_aligner。只有 BAM 路径可对照现有 star_salmon 定量角色。 |
 | 映射与矩阵 | `subworkflows/nf-core/quant_tximport_summarizedexperiment/main.nf:31–55` 中映射取首份结果，meta 为空。合并时导入标签是 `all_samples`，跳过合并时改成逐样本。此处只列合并分支，见 `nextflow.config:98`。不能套合成的 `-`。 |
 
-[S2f/S2g](../../../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2f-完整进程清单与本次任务) 的旧 `auxiliary` 仅接受一条无交接文件、标签为 `-` 的 run 级记录。固定标签 `genome_transcriptome` 和过滤阶段的样本执行名 `s000001` 都会被这条规则拒绝。不得改名、抹掉标签或伪造 output。
+S2f/S2g（同版源码 `docs/architecture/workflow-pack-and-hook-v1-spec.md`） 的旧 `auxiliary` 仅接受一条无交接文件、标签为 `-` 的 run 级记录。固定标签 `genome_transcriptome` 和过滤阶段的样本执行名 `s000001` 都会被这条规则拒绝。不得改名、抹掉标签或伪造 output。
 
 S2f 的 `auxiliary_tag` 在隔离的阳性对照中保留上述两个原标签，逐样本记录按冻结执行名归属。候选仍为 `image_only`。标签未知的调用和含产物的 `all_samples` 仍需另核。
 
