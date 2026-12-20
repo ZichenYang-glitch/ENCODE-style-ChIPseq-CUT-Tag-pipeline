@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/bundle"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
@@ -17,11 +21,6 @@ func scaffoldCommand(args []string) (any, error) {
 		strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[2], "-") {
 		return nil, errors.New("helixweave pack scaffold SOURCE --out NEWDIR")
 	}
-	src, err := openReference(args[0])
-	if err != nil {
-		return nil, errors.New("请指定可读的本地上游目录 SOURCE")
-	}
-	defer func() { _ = src.Close() }()
 	target, err := filepath.Abs(args[2])
 	if err != nil {
 		return nil, err
@@ -31,6 +30,14 @@ func scaffoldCommand(args []string) (any, error) {
 		return nil, errors.New("请在已有的可写父目录下指定 NEWDIR")
 	}
 	defer func() { _ = parent.Close() }()
+	src, err := openReference(args[0])
+	if errors.Is(err, syscall.ENOTDIR) {
+		return scaffoldScript(args[0], args[2], target, parent)
+	}
+	if err != nil {
+		return nil, errors.New("请指定可读的本地上游目录或单个 .py、Snakefile、.smk 普通文件")
+	}
+	defer func() { _ = src.Close() }()
 	if src.Contains(parent) {
 		return nil, errors.New("请在 SOURCE 之外新建草稿，保留上游原件")
 	}
@@ -64,28 +71,105 @@ func scaffoldCommand(args []string) (any, error) {
 	result["upstream_params"] = path
 	result["hint"] = hint + "请先补齐 workflow.yaml 和样本输入，核对参数、参考、主结果、生产进程、归属和必需 QC，再执行 next 预览。"
 
-	// Create exclusively and publish the declaration last, just like site drafts.
-	base := filepath.Base(target)
-	if err := parent.Mkdir(base); err != nil {
-		return nil, errors.New("无法新建 NEWDIR，已有文件或目录不会被覆盖")
-	}
-	if err := parent.Mkdir(filepath.Join(base, "upstream")); err != nil {
-		return nil, err
-	}
-	for _, file := range []struct {
-		path string
-		data []byte
-	}{
+	if err := writeScaffold(parent, target, false, []scaffoldFile{
 		{path, params},
 		{"upstream/sample.json", []byte(scaffoldSchema)},
 		{"dictionary.json", []byte(scaffoldDictionary)},
 		{"workflow.yaml", fmt.Appendf(nil, scaffoldWorkflow, origin, path)},
-	} {
-		if err := parent.Write(filepath.Join(base, file.path), bytes.NewReader(file.data), false); err != nil {
-			return nil, fmt.Errorf("草稿未写完，请另选新目录重试（%w）", err)
-		}
+	}); err != nil {
+		return nil, err
 	}
 	return result, nil
+}
+
+var scaffoldID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+func scaffoldScript(source, out, target string, parent *safefs.Root) (any, error) {
+	id := filepath.Base(target)
+	if !scaffoldID.MatchString(id) {
+		return nil, errors.New("NEWDIR 末级目录名用作 Pack ID，须以小写字母开头，仅含小写字母、数字和连字符，最多 64 字符")
+	}
+	dir, name := filepath.Split(source)
+	var driver, entry string
+	switch {
+	case filepath.Ext(name) == ".py":
+		driver, entry = "custom", "upstream/main.py"
+	case name == "Snakefile" || filepath.Ext(name) == ".smk":
+		driver, entry = "snakemake", "upstream/Snakefile"
+	default:
+		return nil, errors.New("单文件入口仅支持 .py、Snakefile 或 .smk")
+	}
+	data, err := readScaffoldScript(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := writeScaffold(parent, target, true, []scaffoldFile{
+		{entry, data},
+		{"upstream/params.json", []byte(scaffoldSchema)},
+		{"upstream/sample.json", []byte(scaffoldSample)},
+		{"dictionary.json", []byte(scaffoldDictionary)},
+		{"workflow.yaml", fmt.Appendf(nil, scaffoldScriptWorkflow, id, pack.Digest(data), driver, entry)},
+	}); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"ok": true, "action": "scaffold", "written": true, "ready": false,
+		"pack_id": id, "driver": driver, "entrypoint": entry,
+		"hint": "已编译，未运行脚本或复制依赖。请确认脚本从运行目录读取 plan/samples.tsv（仅 sample 列）和 plan/params.json，写出 results/result.txt。约定不符时请修改 workflow.yaml 并重新编译，或提供适配脚本。生成成功不代表可运行。",
+		"next": "helixweave pack install " + initCommand([]string{out}) + " --profile local.json",
+	}, nil
+}
+
+func readScaffoldScript(dir, name string) ([]byte, error) {
+	src, err := openReference(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = src.Close() }()
+	file, err := src.Read(name)
+	if err != nil {
+		return nil, errors.New("请指定可读的普通文件，不支持链接")
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return nil, errors.New("请指定独立的普通文件，不支持硬链接")
+	}
+	const limit = 32 << 20 // Same entry budget as CheckEntryDigest.
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(data) > limit {
+		return nil, errors.New("请检查入口文件是否可读且不超过 32 MiB")
+	}
+	return data, nil
+}
+
+type scaffoldFile struct {
+	path string
+	data []byte
+}
+
+// Create exclusively and publish the declaration last, just like site drafts.
+func writeScaffold(parent *safefs.Root, target string, compile bool, files []scaffoldFile) error {
+	if err := parent.Mkdir(filepath.Base(target)); err != nil {
+		return errors.New("无法新建 NEWDIR，已有文件或目录不会被覆盖")
+	}
+	root, err := openRoot(target, safefs.Work)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir("upstream"); err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := root.Write(file.path, bytes.NewReader(file.data), false); err != nil {
+			return fmt.Errorf("草稿未写完，请另选新目录重试（%w）", err)
+		}
+	}
+	if compile {
+		_, err = pack.CompileForAuthor(root, true, bundle.CheckContract)
+	}
+	return err
 }
 
 // Reuse the native document intact, including grouped definitions, constraints
@@ -121,6 +205,55 @@ const scaffoldSchema = `{
   "required": [],
   "additionalProperties": false
 }
+`
+
+const scaffoldSample = `{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {"sample": {"type": "string"}},
+  "required": ["sample"],
+  "additionalProperties": false
+}
+`
+
+const scaffoldScriptWorkflow = `# 请核对入口在运行目录读取的 plan/samples.tsv、plan/params.json 和写出的 results/result.txt。
+api_version: helixweave.io/v1
+id: %[1]q
+version: "0.1.0"
+name: %[1]q
+qualification_tier: standard
+upstream:
+  name: %[1]q
+  release: "0.1.0"
+  revision: %[2]q
+  license: NOASSERTION
+engine:
+  driver: %[3]s
+  entrypoint: %[4]s
+  runtime_profile: local
+  resume_capability: none
+  output_mode: files
+  samplesheet:
+    format: tsv
+    upstream_schema: upstream/sample.json
+    expose_columns: [sample]
+    path_columns: []
+schema:
+  upstream_params: upstream/params.json
+  sections: []
+  locked_params: {}
+reference: null
+outputs:
+  required_anchors: []
+  artifacts:
+    - role: result
+      glob: result.txt  # 相对 results/
+      scope: run
+      cardinality: one
+      format_profile: opaque
+qc:
+  dictionary: dictionary.json
+  sources: []
 `
 
 const scaffoldWorkflow = `# 作者草稿。请补齐空值，核对 Nextflow 文件交付模板和实际入口。

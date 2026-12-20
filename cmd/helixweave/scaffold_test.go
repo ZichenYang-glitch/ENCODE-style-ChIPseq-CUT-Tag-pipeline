@@ -184,3 +184,76 @@ func TestScaffoldRejectsUnsafeWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestScaffoldScript(t *testing.T) {
+	for name, driver := range map[string]string{"report.py": "custom", "Snakefile": "snakemake", "report.smk": "snakemake"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			const script = "from pathlib import Path\nPath('executed').touch()\n"
+			writeFixture(t, dir, name, script)
+			writeFixture(t, dir, "params.json", "invalid sibling schema")
+			const out = "my-report"
+			args := []string{"pack", "scaffold", name, "--out", out}
+			result, err := command(args, true)
+			requireOK(t, err)
+			report := result.(record)
+			if report["ready"] != false || report["next"] != "helixweave pack install 'my-report' --profile local.json" {
+				t.Fatal(report)
+			}
+			root, err := openReference(out)
+			requireOK(t, err)
+			defer func() { _ = root.Close() }()
+			a, err := pack.PreviewInstalled(root)
+			requireOK(t, err)
+			requireOK(t, a.CheckEntryDigest(root))
+			if a.ID() != out || a.Version() != "0.1.0" || a.Driver() != driver || !a.FileOutputs() || a.Tier() != "standard" ||
+				readFixture(t, out, a.Entrypoint()) != script || readFixture(t, dir, name) != script {
+				t.Fatal(a.Candidate())
+			}
+			if _, err := os.Stat("executed"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("executed source")
+			}
+			layout := pack.PlanFiles{SampleSheet: "plan/samples.tsv", Parameters: "plan/params.json"}
+			inputs := record{"samples": []any{record{"sample": "A"}}, "config": record{}, "options": record{}}
+			files, _, err := a.RenderPlan(layout, inputs, nil, nil)
+			requireOK(t, err)
+			if string(files[layout.SampleSheet]) != "sample\ns000001\n" || string(files[layout.Parameters]) != "{}" {
+				t.Fatalf("unexpected plan: %q", files)
+			}
+			rule, ok := a.Rule("result")
+			roles, metrics := a.DeclaredResults()
+			if !ok || len(roles) != 1 || metrics != 0 || rule.Scope != "run" || rule.Glob != "result.txt" || rule.Cardinality != "one" || rule.Profile != "opaque" {
+				t.Fatal(rule, roles, metrics)
+			}
+			writeFixture(t, out, "workflow.yaml", "author edits")
+			if _, err := command(args, true); err == nil || readFixture(t, out, "workflow.yaml") != "author edits" {
+				t.Fatal("overwrote author edits")
+			}
+		})
+	}
+}
+
+func TestScaffoldScriptRejectsUnsafeInputs(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeFixture(t, dir, "report.py", "# original")
+	writeFixture(t, dir, "other.sh", "# unsupported")
+	requireOK(t, os.Symlink("report.py", "alias.py"))
+	writeFixture(t, dir, "linked.py", "# shared inode")
+	requireOK(t, os.Link("linked.py", "hard.py"))
+	requireOK(t, os.Mkdir("empty", 0700))
+	for _, pair := range [][2]string{
+		{"alias.py", "draft"}, {"hard.py", "draft"}, {"other.sh", "draft"},
+		{"report.py", "Bad ID"}, {"report.py", "empty"},
+	} {
+		if _, err := scaffoldCommand([]string{pair[0], "--out", pair[1]}); err == nil {
+			t.Fatalf("accepted %v", pair)
+		}
+	}
+	for _, name := range []string{"draft", "Bad ID", "empty/upstream"} {
+		if _, err := os.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected write: %s", name)
+		}
+	}
+}

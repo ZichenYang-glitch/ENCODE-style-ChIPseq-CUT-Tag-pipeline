@@ -1,5 +1,8 @@
 # 用 CLI 跑通首个零 Hook 的 standard Pack
 
+已有单文件流程时，可直接[从脚本生成 Pack](#从单个脚本生成-pack)。普通接入无需准备一致性用例或重新验证算法。
+下面的计数示例供希望练习编译和 QC 检查的作者使用。
+
 把 [sample-count](../../packs/sample-count/README.md) 的两个合成计数相加，**8 + 9 = 17**。
 `first-count` 提供了[最小声明](../../examples/first-count/workflow.yaml)和
 [验收用例](../../examples/first-count/fixtures/conformance.json)。原引擎求和，宿主按词典读表核对总数。
@@ -58,7 +61,7 @@ sed 's/"value": "17"/"value": "99"/' first-count/fixtures/conformance.json > wro
 
 ## 作者需要填什么
 
-直接运行本例无需改文件。接入已有流程时，按[普通流程接入](../architecture/workflow-pack-and-hook-v1-spec.md#普通流程接入)核对以下两处。
+直接运行本例无需改文件。按[普通流程接入](../architecture/workflow-pack-and-hook-v1-spec.md#普通流程接入)改写本例时，第二项仅用于可选的一致性检查。
 
 | 文件 | 原先从 qualified 示例起步 | 现在从 standard 示例起步 |
 | --- | --- | --- |
@@ -72,6 +75,35 @@ sed 's/"value": "17"/"value": "99"/' first-count/fixtures/conformance.json > wro
 - **引擎和结果。** `upstream.revision` 是 [count.py](../../packs/sample-count/upstream/count.py)
   的 SHA-256。`custom` 驱动沿用默认样本表路径。将 `counts.tsv` 绑定到运行级角色 `counts`，
   由 [结果词典](../../packs/sample-count/dictionary.json) 定义列、类型和单位，宿主据此读表，无需再写 QC 代码。
+
+## 从单个脚本生成 Pack
+
+在脚本旁执行 `helixweave pack scaffold report.py --out my-report`。
+也可把入口换成 `Snakefile` 或 `report.smk`。目标目录名即 Pack ID，须以小写字母开头，
+只含小写字母、数字和连字符，最多 64 个字符。父目录须已存在，目标目录即使为空也不能复用。
+
+命令只复制指定的普通文件（最多 32 MiB，拒绝符号链接和硬链接），保留原件，不读取同目录依赖。
+Python 入口复制为 `upstream/main.py`，使用 `custom` 驱动。Snakemake 入口复制为
+`upstream/Snakefile`，使用 `snakemake` 驱动。生成的 `workflow.yaml` 记录入口 SHA-256，
+默认版本为 `0.1.0`，许可为 `NOASSERTION`。命令同时写出 `pack.lock.json` 和
+`workbench.schema.json`。**`ready=false` 表示尚未确认可运行**。生成时不执行脚本，也不安装到站点。
+
+请按脚本实际行为核对以下约定。路径均相对运行目录。
+
+| 路径 | 最小示例的约定 |
+| --- | --- |
+| `plan/samples.tsv` | 仅有 `sample` 一列，行值为 `s000001` 等执行标识 |
+| `plan/params.json` | 参数对象默认为 `{}`，不开放参数 |
+| `results/result.txt` | 整次运行交付一份原件，角色为 `result`，格式为 `opaque`。在 `glob` 中只写相对 `results/` 的路径 |
+
+若列、参数或结果不同，编辑 `workflow.yaml` 和对应的 `upstream/sample.json`、`upstream/params.json`。
+例如脚本写出 `results/summary.txt` 时，将 `glob` 改为 `summary.txt`。
+计划文件名由站点配置提供。若脚本依赖额外命令行参数、同目录模块或只写标准输出，
+请自行准备依赖和适配入口（adapter），由入口读取计划、调用原脚本并将结果写到声明的位置。
+生成器不会推断这些调用方式。替换入口后须同步更新 `upstream.revision` 为新入口的 SHA-256。
+
+改过声明或入口时运行 `helixweave pack compile my-report --write` 更新锁和投影。
+核对许可、脚本约定和站点运行环境后，按 `next` 执行 `helixweave pack install 'my-report' --profile local.json`。
 
 ## 从本地上游目录生成作者草稿
 
@@ -132,7 +164,7 @@ Standard Nextflow 文件交付模板。例如在合成计数源码目录旁执�
 `dictionary.json` 中的 `opaque` 仅交付文件原件。请确认是否有必需 QC。
 没有结构化指标时保留 `qc.sources: []` 和 `"metrics": {}`，需要时另填格式、来源和指标。
 补完后按 `next` 执行 `helixweave pack compile counts-draft` 预览。
-核对参数目录和结果契约后，再加 `--write` 并用独立的合成夹具做一致性检查。
+核对参数目录和结果契约后，再加 `--write`。如需检查一致性，可另用独立的合成夹具。
 
 ## 允许 Nextflow 调整内部步骤
 
