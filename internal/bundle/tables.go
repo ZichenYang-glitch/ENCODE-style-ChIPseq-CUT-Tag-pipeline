@@ -30,9 +30,10 @@ type validation struct {
 	QCHook    planField[string] `json:"qc_hook_sha256,omitempty"`
 }
 type matrixRule struct {
-	Quant   string  `json:"quant_role,omitempty"`
-	Trim    *filter `json:"trim,omitempty"`
-	Mapping *filter `json:"mapping,omitempty"`
+	Quant     string          `json:"quant_role,omitempty"`
+	SumByGene planField[bool] `json:"sum_by_gene,omitempty"`
+	Trim      *filter         `json:"trim,omitempty"`
+	Mapping   *filter         `json:"mapping,omitempty"`
 }
 type filter struct {
 	Metric    string `json:"metric"`
@@ -122,14 +123,33 @@ func (d dictionary) validTables() bool {
 		switch f.Reader {
 		case "matrix":
 			m := r.Matrix.value
-			if m == nil {
+			if m == nil || d.annotated && !d.Roles[m.Quant].PublishedDirectory.present {
+				return false
+			}
+			if m.SumByGene.present && (!m.SumByGene.value || m.Quant == "") {
 				return false
 			}
 			if m.Quant != "" {
 				q := d.Roles[m.Quant]
 				qf := d.Formats[q.Profile]
-				if qf.Reader != "salmon_quant" || qf.Entity != f.Entity || f.Unit == "integer_count" || f.Scaling != "none" {
+				if qf.Reader != "salmon_quant" || f.Unit == "integer_count" || f.Scaling != "none" {
 					return false
+				}
+				if m.SumByGene.value {
+					if !q.PublishedDirectory.present || f.Entity != "gene" || f.Unit != "estimated_count" && f.Unit != "tpm" {
+						return false
+					}
+				} else if qf.Entity != f.Entity {
+					return false
+				}
+				if q.PublishedDirectory.present {
+					annotation := "gene_id"
+					if f.Entity == "gene" {
+						annotation = "gene_name"
+					}
+					if len(f.Columns) != 2 || f.Columns[1].Name != annotation || f.Columns[1].Unit != "id" {
+						return false
+					}
 				}
 			}
 			for _, stage := range []*filter{m.Trim, m.Mapping} {
@@ -157,13 +177,18 @@ func (d dictionary) validTables() bool {
 					notices[stage.Notice] = true
 				}
 			}
+		case "tx2gene":
+			if len(f.Columns) == 3 && d.Version != "1.10" {
+				return false
+			}
 		case "salmon_quant":
 			name := path.Base(r.Glob.value)
 			if f.Entity == "gene" && name != "quant.genes.sf" || f.Entity == "transcript" && name != "quant.sf" {
 				return false
 			}
 			link := d.Roles[r.Mapping.value]
-			if link.Cardinality != "one" || link.When.present || d.Formats[link.Profile].Reader != "tx2gene" {
+			mf := d.Formats[link.Profile]
+			if link.Cardinality != "one" || link.When.present || mf.Reader != "tx2gene" || r.PublishedDirectory.present != (len(mf.Columns) == 3) {
 				return false
 			}
 		case "multiqc":
@@ -231,7 +256,13 @@ func (f format) validProfile() bool {
 		}
 		return true
 	case "tx2gene":
-		return f.Scaling == "none" && f.Entity == "transcript" && f.Unit == "id" && len(f.Columns) == 2 && (first.Name == "tx_id" || first.Name == "transcript_id") && f.Columns[1].Name == "gene_id" && f.Columns[1].Type == "string" && f.Columns[1].Unit == "id"
+		if f.Scaling != "none" || f.Entity != "transcript" || f.Unit != "id" || len(f.Columns) < 2 || f.Columns[1].Name != "gene_id" || f.Columns[1].Type != "string" || f.Columns[1].Unit != "id" {
+			return false
+		}
+		if len(f.Columns) == 2 {
+			return first.Name == "tx_id" || first.Name == "transcript_id"
+		}
+		return len(f.Columns) == 3 && first.Name == "transcript_id" && f.Columns[2].Name == "gene_name" && f.Columns[2].Type == "string" && f.Columns[2].Unit == "id"
 	case "multiqc":
 		if first.Name != "Sample" || f.Scaling != "none" || f.Unit != "mixed" || !slices.Contains([]string{"sample", "read1", "read2"}, f.Entity) || len(f.Columns) < 2 {
 			return false

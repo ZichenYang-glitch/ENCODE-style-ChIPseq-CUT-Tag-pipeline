@@ -3,8 +3,22 @@ import hashlib
 import json
 import re
 
-SUFFIX = "execution.3"
-LEGACY_SUFFIXES = ("execution.2",)
+SUFFIX = "execution.4"
+LEGACY_SUFFIXES = ("execution.3", "execution.2")
+MATRICES = ("transcript_counts", "transcript_tpm", "transcript_lengths", "gene_counts", "gene_tpm")
+
+
+def dictionary(pack):
+    # Reuse column definitions, without enabling synthetic output roles.
+    doc = json.loads((pack / "site/execution-dictionary.json").read_bytes())
+    doc["version"] = doc["version"].removesuffix("execution.2") + SUFFIX
+    formats = json.loads((pack / "dictionary.json").read_bytes())["formats"]
+    for profile in ("mapping", "transcripts", *MATRICES):
+        doc["formats"][profile] = formats[profile]
+    doc["formats"]["mapping"]["columns"].append(dict(name="gene_name", type="string", unit="id"))
+    return json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+
+
 PREP = "NFCORE_RNASEQ:PREPARE_GENOME:"
 RNA = "NFCORE_RNASEQ:RNASEQ:"
 FILTER = RNA + "FASTQ_QC_TRIM_FILTER_SETSTRANDEDNESS:"
@@ -63,7 +77,7 @@ def inputs(pack_dir):
     return "\n".join(lines) + "\n"
 
 
-def declare(text, inventory, *, extra=None, lock_testdata=True):
+def declare(text, inventory, *, extra=None, lock_testdata=True, salmon=True):
     modules = {row["process"]: row for row in inventory} | (EXTRA if extra is None else extra)
     entries, coordinates, roles = [], {}, []
 
@@ -114,9 +128,7 @@ def declare(text, inventory, *, extra=None, lock_testdata=True):
         files = {"markdup_" + kind: ".markdup.sorted.bam." + kind} if kind != "stats" else None
         task(MARK + call, outputs=files)
 
-    # BAM-based Salmon quantification and merge stay internal: SALMON_QUANT publishes
-    # directories, CUSTOM_TX2GENE uses empty meta and 3 columns, and TXIMETA_TXIMPORT
-    # merged matrices lack proven native float/membership validation here.
+    # Only the BAM branch produces the quantification used by this merge.
     task(BAM + "SALMON_QUANT")
     task(BAM + MERGE + "CUSTOM_TX2GENE")
     task(BAM + MERGE + "TXIMETA_TXIMPORT")
@@ -149,6 +161,22 @@ def declare(text, inventory, *, extra=None, lock_testdata=True):
         task(parent + "UCSC_BEDGRAPHTOBIGWIG", outputs={"combined_bigwig": ".bigWig"} if direction == "COMBINED" else None)
     task(RNA + "MULTIQC_RNASEQ:MULTIQC")
 
+    if salmon:
+        roles.append(dict(role="salmon_quant_transcript", process=BAM + "SALMON_QUANT",
+                          glob="{sample}/quant.sf", published_directory="{sample}", scope="sample",
+                          cardinality="one", format_profile="transcripts", tx2gene_role="tx2gene",
+                          artifact_role="primary_result"))
+        roles.append(dict(role="tx2gene", process=BAM + MERGE + "CUSTOM_TX2GENE", run_tag="null",
+                          glob="salmon.merged.tx2gene.tsv", scope="run", cardinality="one",
+                          format_profile="mapping", artifact_role="evidence"))
+        for profile in MATRICES:
+            matrix = dict(quant_role="salmon_quant_transcript")
+            if profile.startswith("gene_"):
+                matrix["sum_by_gene"] = True
+            roles.append(dict(role="salmon_" + profile, process=BAM + MERGE + "TXIMETA_TXIMPORT",
+                              run_tag="all_samples", glob=f"salmon.merged.{profile}.tsv", scope="run",
+                              cardinality="one", format_profile=profile, matrix=matrix, artifact_role="primary_result"))
+
     raw = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(raw).hexdigest()
     if lock_testdata:
@@ -161,5 +189,12 @@ def declare(text, inventory, *, extra=None, lock_testdata=True):
     text += "".join("    - " + json.dumps(rule) + "\n" for rule in roles)
     text += ("qc:\n  dictionary: dictionary.json\n  sources:\n"
              "    - {role: tin_summary, reader: tsv, selector: rseqc_tin}\n")
+    if salmon:
+        members = ["salmon_quant_transcript", "tx2gene", *("salmon_" + name for name in MATRICES)]
+        missing = ["assay_protocol", "salmon_gene_lengths", "salmon_gene_counts_scaled", "salmon_gene_counts_length_scaled"]
+        text += "handoffs:\n"
+        for name, required, include in (("salmon-matrices-v1", True, members),
+                                        ("rna-complete-v1", False, members + missing)):
+            text += "  - " + json.dumps(dict(profile=name, required=required, include_roles=include)) + "\n"
     return text, entries, dict(inventory_sha256=digest, IncludeNextflowConfig=True,
                                task_coordinates=coordinates, qc_status="unknown", review_only=False)

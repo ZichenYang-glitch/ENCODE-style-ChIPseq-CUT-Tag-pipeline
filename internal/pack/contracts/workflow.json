@@ -369,10 +369,12 @@
               "artifact_role": {"$ref":"#/$defs/class"},
               "process": {"$ref": "#/$defs/process"},
               "run_tag": {"$ref": "#/$defs/id", "maxLength": 127},
+              "published_directory": {"const":"{sample}"},
               "task_path": {"type": "string", "minLength": 1, "maxLength": 4095},
               "matrix": {
                 "type": "object",
                 "properties": {
+                  "sum_by_gene": {"const":true},
                   "quant_role": {"type":"string","minLength":1},
                   "trim": {"$ref":"#/$defs/filter"},
                   "mapping": {"$ref":"#/$defs/filter"}

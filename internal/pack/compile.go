@@ -30,6 +30,7 @@ type ArtifactRule struct {
 	OutputType                     string      `json:"manifest_output_type,omitempty"`
 	Class                          string      `json:"artifact_role,omitempty"`
 	Process                        string      `json:"process,omitempty"`
+	PublishedDirectory             string      `json:"published_directory,omitempty"`
 	RunTag                         string      `json:"run_tag,omitempty"`
 	TaskPath                       string      `json:"task_path,omitempty"`
 	Profile                        string      `json:"format_profile"`
@@ -515,6 +516,9 @@ func (a *AST) compileDictionary(r *resources) error {
 		if (rule.RunTag != "" || rule.TaskPath != "") && (!traced || !inventory || rule.Scope != "run") {
 			return errors.New("run_tag and task_path require a Nextflow run output with processes or internal_images")
 		}
+		if rule.PublishedDirectory != "" && (d.Engine.InternalImages == nil || !rule.fixed() || rule.Scope != "sample" || rule.Glob != "{sample}/quant.sf" || a.Format(rule.Profile).Reader != "salmon_quant") {
+			return errors.New("published_directory requires a fixed sample quantification")
+		}
 		if rule.TaskPath != "" && (rule.Cardinality == "many" || !literalOutput(rule.TaskPath) || !literalOutput(rule.Glob)) {
 			return errors.New("task_path requires a single literal file and destination")
 		}
@@ -647,6 +651,9 @@ func (a *AST) compileDictionary(r *resources) error {
 			role["glob"] = r.Glob
 			if traced {
 				role["process"] = r.Process
+				if r.PublishedDirectory != "" {
+					role["published_directory"] = r.PublishedDirectory
+				}
 				if r.RunTag != "" {
 					role["run_tag"] = r.RunTag
 				}
@@ -666,7 +673,11 @@ func (a *AST) compileDictionary(r *resources) error {
 				role["matrix"] = r.Matrix
 				if q, ok := r.Matrix["quant_role"].(string); ok {
 					qr, found := a.Rule(q)
-					if !found || a.Format(qr.Profile).Reader != "salmon_quant" || a.Format(qr.Profile).Entity != f.Entity {
+					entity := f.Entity
+					if r.Matrix["sum_by_gene"] == true {
+						entity = "transcript"
+					}
+					if !found || a.Format(qr.Profile).Reader != "salmon_quant" || a.Format(qr.Profile).Entity != entity {
 						return errors.New("invalid matrix quantification source")
 					}
 				}

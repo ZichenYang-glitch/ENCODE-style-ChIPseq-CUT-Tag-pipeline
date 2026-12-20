@@ -110,7 +110,10 @@ func (d *dictionary) validDelivery() bool {
 		}
 		seen[h.Profile] = true
 		for i, role := range h.Roles {
-			_, local := d.Roles[role]
+			r, local := d.Roles[role]
+			if m := r.Matrix.value; d.annotated && m != nil && (!slices.Contains(h.Roles, m.Quant) || !slices.Contains(h.Roles, d.Roles[m.Quant].Mapping.value)) {
+				return false
+			}
 			if !artifactID.MatchString(role) || slices.Contains(classes, role) || i > 0 && role <= h.Roles[i-1] || !local && (*h.Required || upstream[role]) {
 				return false
 			}

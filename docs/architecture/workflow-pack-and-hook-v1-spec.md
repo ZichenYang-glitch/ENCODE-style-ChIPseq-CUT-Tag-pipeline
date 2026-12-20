@@ -245,7 +245,7 @@ Metric       = {metric_key:ID, scope:Scope, quantity:ID, unit:ID, source_artifac
 
 校验器对冻结的 UTF-8 TSV 一次读一行，同时核长度和 SHA-256。拒绝 CR、NUL、无表头、重复列、列宽不符、非法数值和超限。大表只向 Hook 提供描述符与受限的格式证明。每件新表证明绑定 Attempt、validator、回执、来源 ID、角色、scope、路径、字节数与 SHA-256。其 `format_result` 含 reader、profile、表头摘要、行数及该来源的度量。`tables_sha256` 同时绑定结果词典摘要、冻结计划摘要、全部证明、逐表归属、列说明和原始度量。验证结果在第一次结果 Hook 前固定。`bytes` 始终只有字节证明。离线重新读取原件并复算，核对全部成员、证明、度量与缺测。收件人仍须另行确认可信 manifest 摘要。
 
-- `tx2gene` 为 run 级映射，严格两列，首列为 `transcript_id` 或 `tx_id`，第二列为 `gene_id`。`salmon_quant` 为 sample 级定量表，`tx2gene_role` 指定同代映射，`quant.genes.sf` 和 `quant.sf` 分别按 gene 和 transcript 原样核 ID。只接受依次为 `Name`、`Length`、`EffectiveLength`、`TPM`、`NumReads` 的五列，物理长度为非负整数，其余数值为非负十进制数。
+- `tx2gene` 为 run 级映射，默认严格两列，首列为 `transcript_id` 或 `tx_id`，第二列为 `gene_id`。仅下述 1.10 带注释声明可按原表增加第三列。`salmon_quant` 为 sample 级定量表，`tx2gene_role` 指定同代映射，`quant.genes.sf` 和 `quant.sf` 分别按 gene 和 transcript 原样核 ID。只接受依次为 `Name`、`Length`、`EffectiveLength`、`TPM`、`NumReads` 的五列，物理长度为非负整数，其余数值为非负十进制数。
 - `matrix` 为 run 级单表。`columns` 只声明有序注释列，第一列是原样保留的特征 ID。基因矩阵首列须声明为 `gene_id`，转录本矩阵须声明为 `transcript_id`、`tx_id` 或 `tx` 之一。投递与离线验读均按声明逐字匹配表头，三种写法不可互换。其余实际列为执行 token，逐列反查确认样本。角色的 `matrix` 对象可指定 `quant_role` 核对每列特征和值，`trim` 和 `mapping` 分别指定 `metric`、`threshold`（有效配置键）及可选 `notice_role`。剪切用 reads，比对阈值用百分数。各表的排除独立计算，告警须逐人符合比较符，未知成员阻断发布。可选矩阵全员剪切淘汰时以 null 文件 ID 交付空成员声明。
 - `multiqc` 限登记的公开表投影，第一列 `Sample`，按身份关联，按列白名单读取。`owner_evidence_role` 指向独立样本 TSV 或实际定量表。不同键的度量可共用一份表。单个度量只认一个源，独立复核文件不另作度量来源。空值和 NA 依据 missing_policy 区分缺测与不适用，实测零保留。SQLite v1 仅索引实测值，缺测与原因从同代 qc.json 恢复。HTTP 在保留汇总的同时返回逐矩阵成员及证据。
 
@@ -671,21 +671,25 @@ IRENE-379 在 `start-site --prepare 新目录 --bulk-test` 上增加可选的 `-
 | --- | --- | --- |
 | `--bulk-test` | `.test.1.input.1` | 输入核对，声明 `review_only: true` |
 | 再加 `--test-source` | `.test.1.source.2` | 源码核对，同样只读 |
-| 默认 `prepare-pack` | `.execution.3.images.1` | 普通 Bulk，按 S2i 声明交付和内部镜像，复用 `rnaseq-reference-v1`；结果词典 `.execution.2` |
+| 默认 `prepare-pack` | `.execution.4.images.1` | 普通 Bulk，复用 `rnaseq-reference-v1`，增加 Salmon 表交接，结果词典 `.execution.4` |
 | `prepare-pack --production-review` | `.production.3` | 历史生产核对稿，保留 `review_only: true` 和原 56 项 `processes` |
 | `prepare-pack --test-execution` | `.test.1.execution.2.images.1` | 官方 test，按 S2i 声明交付和内部镜像，按 Standard 首装授权 |
 
-**普通 Bulk 离线启动（IRENE-495）。** 默认 `prepare-pack` 在普通执行声明 `1.0.0-alpha.4.execution.3.images.1` 中仅锁定 `pipelines_testdata_base_path: "."`。这样 nf-schema 校验未使用的测试目录时只需访问本地启动目录。保留原有双槽参考、结果词典和镜像映射及各自新锁；旧 `.execution.2` 与 `.execution.2.images.1` 仍按原声明、原锁核对和恢复。随包基础示例、生产核对稿和官方 test 均保持原样。
+**普通 Bulk 离线启动（IRENE-495）。** 原 `prepare-pack` 在普通执行声明 `1.0.0-alpha.4.execution.3.images.1` 中仅锁定 `pipelines_testdata_base_path: "."`。这样 nf-schema 校验未使用的测试目录时只需访问本地启动目录。保留原有双槽参考、结果词典和镜像映射及各自新锁；旧 `.execution.2` 与 `.execution.2.images.1` 仍按原声明、原锁核对和恢复。随包基础示例、生产核对稿和官方 test 均保持原样。
 
 验收时用同一组合成输入比较新旧执行包。新包的 `plan/params.json` 只增加上述一项，样本表和驱动配置字节一致，上游参数校验保持开启。重新编译应得到同一新锁。替换目录值后重放须拒绝。
 
-**IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（当前 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`，结果词典 `1.0.0-alpha.4.execution.2`；旧 `.execution.2` 与 `.execution.2.images.1` 保留）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
+**IRENE-461、IRENE-462、IRENE-471 · 首装授权与普通 Bulk 执行入口。** 普通 Bulk（原 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`，结果词典 `1.0.0-alpha.4.execution.2`；旧 `.execution.2` 与 `.execution.2.images.1` 保留）与官方 test 执行版采用[同一站点契约](workflow-library-and-configuration-spec.md#首站补缺与来源复用)。提供模板即默认预览本机确认，按 `next` 以 `--local-admin` 在终端明确确认后由站点留存版本与锁摘要。已有独立核准原锁可显式改用 `--approval LOCK`。任何一路成功均满足 Pack 首装授权项。制备报告、核对稿锁和历史生产锁不能替代。追加、换版与恢复仍按各自的版本和摘要校验。授权不计入 S2 运行结果。
 
 普通 Bulk 执行版沿用随包 `packs/bulk-rnaseq/workflow.yaml` 的样本表列、可读阈值、17 项固定参数（含 `aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`rseqc_modules=…,tin`）及双槽参考契约 `rnaseq-reference-v1`（`fasta`、`gtf` 与 `annotation_style` 派生的 `gencode`），并由普通执行声明追加本地目录固定参数 `pipelines_testdata_base_path=.`，不借用 `NextflowProfile=test` 或八槽参考。经逐文件核对 `nf-core/rnaseq 3.26.0`（`e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）的真实工作流与模块配置，本版以词典 `1.10` 声明：
 
 - **内部镜像键（55 项，24 个上游坐标）。** 覆盖普通 Bulk 固定参数与双槽参考下可达的完整调用路径，含缺 `transcript_fasta` 时由 `PREPARE_GENOME` 调用的 `MAKE_TRANSCRIPTS_FASTA`（`modules/nf-core/rsem/preparereference/main.nf`，已载入同版审计），以及 `strandedness=auto` 且无预建索引时调用的 `SALMON_INDEX`。不纳入 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对及 `STRINGTIE_STRINGTIE`。制备普通 Bulk 时（或对已制备 Pack 配 `--lock-sha256`）可通过 `--coordinates` / `--reuse-profile` 与 `--candidate-profile` 按已有坐标与固定摘要生成可供 `--profile` 直接使用的候选映射，显式报告缺失坐标与键，冲突、共享镜像不一致或短名猜配均拒绝，仍保留 `--check-images` 核对与换版确认。
 - **交付规则（12 个进程，每样本 17 条 `source_bytes` 和 1 条 `tsv` 规则）。** 逐样本收取 STAR 日志与剪接位点、Picard 输出的 BAM（保留已标记的重复读段）、对应的 BAI 与最终 flagstat/idxstats、featureCounts biotype 汇总、四份 RSeQC 文本（`bam_stat`、`infer_experiment`、`read_distribution` 与 `RSEQC_TIN` 的 `{sample}.summary.txt`）、合并链向 bigWig，以及原始 FastQC 的 6 项可选 HTML/ZIP。早期同名统计任务不能代交，成功计划仍要求各样本必交产物齐全。
-- **未证实与不兼容项保持未交付。** 随包合成夹具中的 `mapping_counts.tsv`、`star_mapping.tsv` 在真实上游不存在；`SALMON_QUANT` 与 `MULTIQC` 声明目录输出，当前逐件发布见证拒绝目录链接；`CUSTOM_TX2GENE` 传入空元数据且默认三列，与两列 `tx2gene` 读取器不符；`TXIMETA_TXIMPORT` 虽仅单路运行且标签为 `all_samples`，但运行级字节标签无法证明样本列成员，且 R 输出的常规浮点精度超出当前 `matrix` 读取器的 12 位精确往返检查。未取得独立定量证据时，只换列名或只换数值仍可满足成员集合检查。不得以运行级文件代交。
+- **IRENE-542 · 普通 Bulk 新运行。** 在上述 12 个交付进程之外，另按完整进程名核验 BAM 路线的三个生产者。保留旧版原锁、原件、原有的内部任务和未交付状态。禁止从旧目录回填。新版本须独立核准，使用同版 TableValidator。
+  - 词典 1.10 的必交逐样本 `salmon_quant` 可显式声明 `published_directory: "{sample}"`，仅用于固定的 `{sample}/quant.sf`。对 `SALMON_QUANT` 比较本 Attempt 发布链接的字面目标与 trace 工作目录加样本 token，全程不跟随链接。仅从对应任务目录独立安全打开、度量并封存该普通文件。不得枚举目录、取其他成员或以目录代替文件。未声明时仍须逐文件发布链接。
+  - `CUSTOM_TX2GENE` 的 `run_tag` 为字符串 `"null"`。显式声明 `transcript_id,gene_id,gene_name` 三个 string/id 列，转录本唯一，一个 gene ID 只对应一个非空名称。定量必须覆盖全部映射转录本。采用该映射的词典中，每个矩阵须指定关联此类映射的定量见证，包含矩阵的交接也须包含其定量和映射角色。矩阵前两列按实体分别核对原转录本及 gene ID、原 gene ID 及名称。注释、完整 ID 集和各样本值均逐项核对，行序可异。
+  - `TXIMETA_TXIMPORT` 的 `all_samples` 仅认领任务。转录本三表分别对同代 `quant.sf` 的 NumReads、TPM 和 EffectiveLength。基因计数和 TPM 显式声明 `matrix.sum_by_gene: true`，只允许三列映射关联的转录本 `quant_role`，按样本、基因精确求和 NumReads 或 TPM 验证原合并表，禁止用于 bp 或缩放表。所有表 `scaling=none`。沿用 12 位无损十进制与逐表成员检查，无排除证据时缺任一列拒收。
+  - `salmon-matrices-v1` 仅交接上述五表、三列映射、每个样本的 quant.sf，均为可下载原件。参考沿用冻结闭包，ID 原样保留，协议未知显式记录为 null，此交接不要求协议。`rna-complete-v1` 保持 blocked，缺协议证据、tximport 基因有效长度、scaledTPM 与 lengthScaledTPM 的独立见证。不能用 quant.genes.sf 代替转录本汇总，不能截断或放宽精度。MULTIQC 目录和合成的 mapping_counts、star_mapping 不交付。
 - **IRENE-476 · 单样本 QC。** 普通 `.execution.2`（新包 `.execution.2.images.1`）把 `tin_summary` 原件作为唯一指标来源，按 `Bam_file` 精确核对 `markdup_bam` 的同样本文件名。按顺序核对 `TIN(mean)`、`TIN(median)`、`TIN(stdev)`，闭区间上限分别为 100、100、50。只取中位数为 `rseqc.tin.median_score`，单位 `score`，实测仍为 `unclassified`。原件保留原字节。制备时 `qc_status=unknown`、`ready=false`。已制备的普通 `.execution.1` 按原锁和原字节规则读取，指标为空；无映射的 `.execution.2` 保留原锁和原 TIN 行为，`images.1` 后缀使用独立版本与锁。
 
 **结果词典 1.10 的单样本分数表。** 公开 `tsv` 格式可显式声明 `sample_file_role`，指向另一项按样本必交的固定文件。两项均为无条件 `one`。原表严格一行，首列为 `string/id`，也是指标的 `owner_column`。该值必须逐字匹配冻结计划中指定角色、同一样本的完整相对文件名，不做路径裁剪、去后缀或标签推断。其余列为必填的 `decimal/score`，各自声明正整数 `score_max`。沿用有界机器十进制词法，先以精确值核对范围 [0, score_max]，再按最近偶数舍入到小数点后 12 位，非零舍成零时拒收。表头、归属、数值、文件摘要任一不符，交付和离线验读均失败。该声明不启用矩阵验证，不改变未声明的 TSV、旧词典或公开 Decimal 语法。

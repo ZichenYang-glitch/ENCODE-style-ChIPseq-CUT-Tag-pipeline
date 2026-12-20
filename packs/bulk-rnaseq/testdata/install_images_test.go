@@ -52,6 +52,13 @@ func TestPreparedDockerImages(t *testing.T) {
 			writeFixture(t, filepath.Dir(cfg), "site.json", d)
 			f := newDockerFixture(t, slices.Collect(maps.Keys(counts))...)
 			args := append([]string{filepath.Join(t.TempDir(), "new"), "--pack", dir, "--config", cfg, "--reference", "ref2", "--local-admin"}, tc.flags...)
+			if wf.Tables() {
+				missing := f.run(false, true, false, args...)
+				if !slices.Contains(missing.Missing, "TableValidator") {
+					t.Fatal("missing validator did not block preview", missing.Missing)
+				}
+				tableSite(t, "/proc/self/exe")(&d)
+			}
 			hot := f.run(false, true, true, args...)
 			if hot.hasGaps() || len(hot.Images) != tc.images || len(hot.Filled.TaskImages) != tc.keys {
 				t.Fatal("incomplete hot cache")

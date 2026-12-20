@@ -181,12 +181,19 @@ func (a *AST) tokens(rows []any) (map[string]string, []object) {
 	tokens := map[string]string{}
 	var owners []object
 	if a.FileOutputs() {
+		annotated := slices.ContainsFunc(a.decl.Outputs.Artifacts, func(r ArtifactRule) bool {
+			f := a.Format(r.Profile)
+			return f.Reader == "tx2gene" && len(f.Columns) == 3
+		})
 		for _, v := range rows {
 			r := a.rowValues(v)
 			id, _ := sampleOwner(r).(string)
 			if tokens[id] == "" {
 				tokens[id] = sampleToken(len(tokens) + 1)
 				owner := object{"sample_id": id, "execution_token": tokens[id], "experiment_id": r["experiment_id"], "reference_id": r["reference_id"]}
+				if annotated {
+					owner["assay_protocol"] = nil
+				}
 				if a.tables {
 					owner["paired"] = paired(r) || r["layout"] == "PE"
 				}

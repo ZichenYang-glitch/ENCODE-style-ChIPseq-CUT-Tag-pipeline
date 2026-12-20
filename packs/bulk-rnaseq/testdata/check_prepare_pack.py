@@ -127,7 +127,7 @@ def check_images(tool, root, dest, lock, old_locks, entries):
               "wrong image or SHA, missing coordinate and all three old locks")
 
 
-def check_execution_images(tool, root, dest, lock, old_locks, coords):
+def check_execution_images(tool, root, dest, lock, old_locks, coords, outputs=12):
     profile, refs = root / "exec-profile.json", root / "exec-coordinates.json"
     for runtime in ("docker", "apptainer"):
         images = {}
@@ -149,7 +149,7 @@ def check_execution_images(tool, root, dest, lock, old_locks, coords):
             if success:
                 report = json.loads(result.stdout)
                 assert report["runtime"] == runtime and report["mapping_matches"] and not report["ready"]
-                assert (report["process_count"], report["image_coordinates"], report["output_process_count"]) == (55, 24, 12)
+                assert (report["process_count"], report["image_coordinates"], report["output_process_count"]) == (55, 24, outputs)
             else:
                 assert not result.stdout and "Traceback" not in result.stderr
             return result.stderr
@@ -527,22 +527,21 @@ def check(binary, root):
     prepare_review(pack / "nested")
     prepare_review(installed / "nested")
 
-    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.3.images.1).
-    # The result dictionary stays on execution.2; the mapping suffix adds a distinct lock.
+    # Exercise the default ordinary Bulk execution Pack (1.0.0-alpha.4.execution.4.images.1).
     exec_dir = root / "bulk-exec"
     exec_result = prepare(exec_dir.name, success=True)
     exec_report = json.loads(exec_result.stdout)
     exec_lock = digest(exec_dir / "pack.lock.json")
     assert exec_lock not in (*old_locks, lock)
-    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.3.images.1"
-    assert json.loads((exec_dir / "dictionary.json").read_bytes())["version"] == "1.0.0-alpha.4.execution.2"
+    assert exec_report["pack_id"] == "bulk-rnaseq" and exec_report["version"] == "1.0.0-alpha.4.execution.4.images.1"
+    assert json.loads((exec_dir / "dictionary.json").read_bytes())["version"] == "1.0.0-alpha.4.execution.4"
     workflow_text = (exec_dir / "workflow.yaml").read_text()
     locked_line = '    pipelines_testdata_base_path: "."\n'
     assert workflow_text.count(locked_line) == 1
     assert "locked_params:\n" + locked_line in workflow_text
     assert exec_report["ready"] is False and exec_report["review_only"] is False and exec_report["qc_status"] == "unknown"
     assert exec_report["IncludeNextflowConfig"] is True and "NextflowProfile" not in exec_report
-    assert (exec_report["process_count"], exec_report["image_coordinates"], exec_report["output_process_count"]) == (55, 24, 12)
+    assert (exec_report["process_count"], exec_report["image_coordinates"], exec_report["output_process_count"]) == (55, 24, 15)
     assert "review_only" not in (exec_dir / "workflow.yaml").read_text()
     assert not (exec_dir / "production-images.json").exists()
     assert "IncludeNextflowConfig" not in exec_result.stderr or "--include-nextflow-config" in exec_result.stderr
@@ -551,14 +550,17 @@ def check(binary, root):
     assert exec_second["candidate_lock_sha256"] == exec_lock
     exec_compiled = json.loads(subprocess.check_output([binary, "pack", "compile", exec_dir, "--json"]))
     exec_contract = exec_compiled["result_contract"]
-    assert exec_contract["schema_version"] == "1.10" and "processes" not in exec_contract and "validation" not in exec_contract
+    assert exec_contract["schema_version"] == "1.10" and "processes" not in exec_contract and exec_contract["validation"]["reference_required"]
     assert list(exec_contract["metrics"]) == ["rseqc.tin.median_score"]
     assert exec_contract["roles"]["tin_summary"]["format_profile"] == "tin"
     assert exec_contract["formats"]["tin"]["sample_file_role"] == "markdup_bam"
     assert sum(r["format_profile"] == "source_bytes" for r in exec_contract["roles"].values()) == 17
-    assert not any("TXIMETA_TXIMPORT" in r["process"] for r in exec_contract["roles"].values())
+    assert sum("TXIMETA_TXIMPORT" in r["process"] for r in exec_contract["roles"].values()) == 5
+    assert exec_contract["roles"]["salmon_quant_transcript"]["published_directory"] == "{sample}"
+    assert exec_contract["roles"]["tx2gene"]["run_tag"] == "null"
+    assert exec_contract["handoffs"][0]["required"] and len(exec_contract["handoffs"][0]["include_roles"]) == 7
     assert sorted(exec_contract["internal_images"]) == sorted(exec_report["task_coordinates"])
-    assert len(exec_contract["roles"]) == 18 and "tin_summary" in exec_contract["roles"]
+    assert len(exec_contract["roles"]) == 25 and "tin_summary" in exec_contract["roles"]
     assert not any("filtered" in k for k in exec_contract["roles"])
     assert "NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA" in exec_contract["internal_images"]
     assert not any("BBMAP_BBSPLIT" in k for k in exec_contract["internal_images"])
@@ -588,31 +590,41 @@ def check(binary, root):
     assert rejected.returncode == 1 and b"requires a bound slot" in rejected.stdout
     assert snapshot(replaced) == before_replaced
     print("PASS  ordinary inputs 5/5, locked local testdata directory, TIN source bound to mandatory sample file, invalid update preserves lock")
-    check_execution_images(tool, root, exec_dir, exec_lock, (*old_locks, lock), exec_report["task_coordinates"])
+    check_execution_images(tool, root, exec_dir, exec_lock, (*old_locks, lock), exec_report["task_coordinates"], outputs=15)
 
     coord_line, = [line for line in workflow_text.splitlines() if line.startswith("  task_coordinates: ")]
     assert json.loads(coord_line.split(": ", 1)[1]) == exec_report["task_coordinates"]
     assert exec_compiled["lock"]["files"]["workflow.yaml"] == digest(exec_dir / "workflow.yaml")
-    # Reconstruct both previous execution releases. Their declarations omit the
-    # new locked parameter and remain checkable with their original locks.
+    # Preserve the last TIN-only release and both earlier locks.
+    previous = root / "legacy-tin"
+    shutil.copytree(exec_dir, previous)
+    shutil.copy(pack / "site/execution-dictionary.json", previous / "dictionary.json")
+    previous_text = workflow_text.split('    - {"role": "salmon_quant_transcript"', 1)[0]
+    previous_text += "qc:\n" + workflow_text.split("\nqc:\n", 1)[1].split("handoffs:", 1)[0]
+    previous_text = previous_text.replace(".execution.4.images.1", ".execution.3.images.1", 1)
+    (previous / "workflow.yaml").write_text(previous_text)
+    previous_contract = json.loads(subprocess.check_output(
+        [binary, "pack", "compile", previous, "--write", "--json"]))["result_contract"]
+    assert len(previous_contract["roles"]) == 18 and "validation" not in previous_contract
+    assert previous_contract["handoffs"] == [] and previous_contract["metrics"] == exec_contract["metrics"]
+    check_execution_images(tool, root, previous, digest(previous / "pack.lock.json"), (exec_lock,), exec_report["task_coordinates"])
     legacy_images = root / "legacy-execution-images"
-    legacy_images_text = workflow_text.replace(locked_line, "", 1).replace(".execution.3.images.1", ".execution.2.images.1", 1)
-    assert legacy_images_text != workflow_text
-    shutil.copytree(exec_dir, legacy_images)
+    legacy_images_text = previous_text.replace(locked_line, "", 1).replace(".execution.3.images.1", ".execution.2.images.1", 1)
+    shutil.copytree(previous, legacy_images)
     (legacy_images / "workflow.yaml").write_text(legacy_images_text)
     old_images = json.loads(subprocess.check_output([binary, "pack", "compile", legacy_images, "--write", "--json"]))
     old_images_lock = digest(legacy_images / "pack.lock.json")
     assert old_images["lock"]["version"] == "1.0.0-alpha.4.execution.2.images.1"
-    assert old_images_lock not in (exec_lock,) and old_images["result_contract"] == exec_contract
+    assert old_images_lock not in (exec_lock,) and old_images["result_contract"] == previous_contract
     check_execution_images(tool, root, legacy_images, old_images_lock, (exec_lock,), exec_report["task_coordinates"])
     legacy = root / "legacy-execution"
-    shutil.copytree(exec_dir, legacy)
+    shutil.copytree(previous, legacy)
     legacy_text = legacy_images_text.replace(coord_line + "\n", "").replace(".execution.2.images.1", ".execution.2", 1)
     (legacy / "workflow.yaml").write_text(legacy_text)
     old_exec = json.loads(subprocess.check_output([binary, "pack", "compile", legacy, "--write", "--json"]))
     legacy_lock = digest(legacy / "pack.lock.json")
     assert old_exec["lock"]["version"] == "1.0.0-alpha.4.execution.2"
-    assert legacy_lock not in (exec_lock, old_images_lock) and old_exec["result_contract"] == exec_contract
+    assert legacy_lock not in (exec_lock, old_images_lock) and old_exec["result_contract"] == previous_contract
     check_execution_images(tool, root, legacy, legacy_lock, (exec_lock, old_images_lock), exec_report["task_coordinates"])
     for old_dir in (legacy_images, legacy):
         old_inputs = subprocess.check_output([binary, "pack", "conformance", old_dir, "--fixtures", source / "fixtures",
@@ -694,7 +706,7 @@ def check(binary, root):
     assert pdoc["reference_revisions"] == ["ref2"] and pdoc["input_dir"] == str(reads_dir) and pdoc["reference_dir"] == str(refs_dir)
     assert "--local-admin" in pdoc["next"] and "--write" in pdoc["next"] and "--preview-sha256" in pdoc["next"]
     assert not (root / "trial-bulk").exists()
-    print("PASS  ordinary Bulk execution Pack (55 keys, 24 coords, 18 roles), old-draft reuse and review_only rejection")
+    print("PASS  ordinary Bulk execution Pack (55 keys, 24 coords, 25 roles), old-draft reuse and review_only rejection")
     check_image_reuse(tool, binary, root, installed, dest, exec_dir, exec_lock, (*old_locks, lock), exec_report, old_site, launcher, legacy)
 
     assert snapshot(kit) == preview
@@ -765,14 +777,16 @@ def check(binary, root):
         target = repo / "internal/runner/bulk_production_test.go"
         results = repo / "internal/bundle/bulk_results_test.go"
         contract = root / "bulk-results.json"
-        contract.write_text(json.dumps(exec_contract))
+        contract.write_text(json.dumps(previous_contract))
+        salmon = root / "salmon-results.json"
+        salmon.write_text(json.dumps(exec_contract, separators=(",", ":")))
         overlay.write_text(json.dumps({"Replace": {str(target): str(source / "testdata/production_test.go"),
                                                    str(results): str(source / "testdata/results_test.go")}}))
-        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulk(ProductionReview|OrdinaryExecution|TIN|Matrix)$",
+        subprocess.run(["go", "test", "-overlay", overlay, "-v", "-count=1", "-run", "^TestBulk(ProductionReview|OrdinaryExecution|Salmon|TIN|Matrix)$",
                         "./internal/runner", "./internal/bundle"], cwd=repo, check=True, env=dict(
                             os.environ, GOPROXY="off", CGO_ENABLED="0", PRODUCTION_REVIEW_FIXTURE=str(dest),
-                            BULK_RESULT_CONTRACT=str(contract),
-                            BULK_EXECUTION_FIXTURE=str(exec_dir), BULK_EXECUTION_PROFILE=str(changes),
+                            BULK_RESULT_CONTRACT=str(contract), BULK_SALMON_CONTRACT=str(salmon),
+                            BULK_EXECUTION_FIXTURE=str(previous), BULK_SALMON_FIXTURE=str(exec_dir), BULK_EXECUTION_PROFILE=str(changes),
                             BULK_EXECUTION_LEGACY=str(legacy_images),
                             BULK_REVIEW_INPUTS=str(source / "fixtures")))
     print("PASS  pinned offline checkout, independent Pack, import preview, failure and overwrite guards")

@@ -15,6 +15,7 @@ import (
 )
 
 type owner struct {
+	Protocol   json.RawMessage `json:"assay_protocol,omitempty"`
 	Paired     json.RawMessage `json:"paired,omitempty"`
 	ID         string          `json:"sample_id"`
 	Token      string          `json:"execution_token"`
@@ -59,13 +60,14 @@ type pattern struct {
 // TaskRule is an expanded, active rule. Only these selectors and owners
 // can contribute task bytes, including when two branches share a path.
 type TaskRule struct {
-	Process     string `json:"process"`
-	Tag         string `json:"tag"`
-	Role        string `json:"role"`
-	Pattern     string `json:"pattern"`
-	Scope       Scope  `json:"scope"`
-	Cardinality string `json:"cardinality"`
-	TaskPath    string `json:"task_path,omitempty"` // literal source when different from Pattern
+	Process            string `json:"process"`
+	Tag                string `json:"tag"`
+	Role               string `json:"role"`
+	Pattern            string `json:"pattern"`
+	Scope              Scope  `json:"scope"`
+	Cardinality        string `json:"cardinality"`
+	PublishedDirectory string `json:"published_directory,omitempty"`
+	TaskPath           string `json:"task_path,omitempty"` // literal source when different from Pattern
 }
 
 // OutputPlan is derived from the admitted owners and dictionary, never from
@@ -151,6 +153,9 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 			return p, ErrInventory
 		}
 		o := p.Owners[n]
+		if d.annotated != (o.Protocol != nil) || d.annotated && string(o.Protocol) != "null" {
+			return p, ErrInventory
+		}
 		if d.tables() != (o.Paired != nil) || d.tables() && string(o.Paired) != "true" && string(o.Paired) != "false" {
 			return p, ErrInventory
 		}
@@ -287,7 +292,7 @@ func (p *OutputPlan) expand(d dictionary, missingExperiment bool) error {
 			ids[id] = true
 			if r.Process.present {
 				task := TaskRule{Process: r.Process.value, Tag: cmp.Or(r.RunTag.value, token, "-"),
-					Role: role, Pattern: name, Scope: Scope{r.Scope, owners[token]}, Cardinality: r.Cardinality, TaskPath: r.TaskPath.value}
+					Role: role, Pattern: name, Scope: Scope{r.Scope, owners[token]}, Cardinality: r.Cardinality, TaskPath: r.TaskPath.value, PublishedDirectory: strings.ReplaceAll(r.PublishedDirectory.value, "{sample}", token)}
 				p.Tasks = append(p.Tasks, task)
 				if r.RunTag.present || r.TaskPath.present {
 					key := [2]string{task.Process, task.Tag}

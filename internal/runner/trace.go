@@ -37,6 +37,7 @@ type TraceOutput struct {
 // TraceRule is expanded from the locked plan before any command runs.
 type TraceRule struct {
 	Process, Tag, Role, Pattern, Kind, Owner, Cardinality string
+	PublishedDirectory                                    string `json:",omitempty"`
 	TaskPath                                              string `json:",omitempty"`
 }
 
@@ -559,7 +560,16 @@ func (d *Local) bindOutputs(v *TraceReport, plan TracePlan, saved []TaskEvidence
 				if !pack.ReferencePath(source) || !pack.ReferencePath(name) || seen[name] || len(seen) >= 4096 {
 					return fs.ErrInvalid
 				}
-				if err := d.witness(prefix, source, t.workdir); err != nil {
+				// A declared directory link witnesses only its exact task directory.
+				// Never traverse it. measureOutput opens the fixed member separately.
+				witness := source
+				if dir := rule.PublishedDirectory; dir != "" {
+					if rule.Kind != "sample" || dir != t.Tag || path.Dir(source) != dir || rule.Cardinality != "one" || rule.TaskPath != "" || strings.Contains(pattern, "*") {
+						return fs.ErrInvalid
+					}
+					witness = dir
+				}
+				if err := d.witness(prefix, witness, t.workdir); err != nil {
 					if errors.Is(err, fs.ErrNotExist) && !strings.Contains(pattern, "*") {
 						continue
 					}

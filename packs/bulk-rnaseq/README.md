@@ -13,7 +13,7 @@
 ./helixweave pack compile ../bulk-pack --json
 ```
 
-[prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交、固定参数和双槽参考声明，按 [execution.py](site/execution.py) 生成普通 Bulk 执行版 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`（结果词典 `1.0.0-alpha.4.execution.2`）。运行 `--help` 可查看所需提交。若本地缺少该提交，请向管理员索取包含固定提交和完整文件的离线 Git 仓库后重试。目标已存在时另选目录，保留旧副本和锁供恢复。
+[prepare-pack](site/prepare-pack) 从随包 [workflow.yaml](workflow.yaml) 读取版本、提交、固定参数和双槽参考声明，按 [execution.py](site/execution.py) 生成普通 Bulk 执行版 `bulk-rnaseq 1.0.0-alpha.4.execution.4.images.1`（结果词典 `1.0.0-alpha.4.execution.4`）。运行 `--help` 可查看所需提交。若本地缺少该提交，请向管理员索取包含固定提交和完整文件的离线 Git 仓库后重试。目标已存在时另选目录，保留旧副本和锁供恢复。
 
 工具只从本机取指定提交到副本的 `upstream/`，忽略原工作区改动。随包编译器按 [S2e](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2e-本地提交与入口摘要) 核对 Git 树、生成独立安装锁和表单，结果契约采用 [S2i](../../docs/architecture/workflow-pack-and-hook-v1-spec.md#s2i-标准包的内部步骤)（`schema_version: 1.10`、`internal_images`、无 `review_only`）。标准输出保留版本、提交、入口、候选锁摘要和 `task_coordinates`。不会修改原安装、预览 Pack 或站点配置，不运行 Nextflow，保持 `ready=false`。
 
@@ -29,7 +29,7 @@
 
 ### 核对普通 Bulk 镜像与交付范围
 
-普通 Bulk `1.0.0-alpha.4.execution.3.images.1` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`、`pipelines_testdata_base_path=.`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
+普通 Bulk `1.0.0-alpha.4.execution.4.images.1` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`、`pipelines_testdata_base_path=.`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
 
 1. 用独立发布记录核对版本、[提交与入口](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)及 `candidate_lock_sha256`。将本站已确认的锁摘要设为下例的 `lock`（候选摘要不能自行授予执行权限）。
 2. **按坐标复用已有镜像绑定（可选）。** 若本站已有经核对的逐坐标镜像表（如旧版 `.production.3` 的 34 坐标 `coordinates.json`）或旧站点配置及对应坐标对照表（`production-images.json` 或制备摘要），可在制备普通 Bulk 时直接生成可供 `init --pack` / `pack install` 使用的候选 `--profile` 文件（含 `IncludeNextflowConfig=true` 与命中的 `TaskImages`），无需手填全部 55 个完整进程键：
@@ -46,7 +46,9 @@
      --candidate-profile ../bulk-images.json
    ```
 
-   工具仅按上游 `image_coordinate` 精确匹配，**禁止按短进程名猜配**；旧版 `.production.3` 的 34 个坐标可覆盖新版 24 个坐标中的 23 个（55 个键中的 54 个），输出会点明剩余缺失坐标与键（如新增的 `MAKE_TRANSCRIPTS_FASTA`），只需用 `--image` 或第二份 `--coordinates` 补齐缺失项即可预览。共享镜像不一致、坐标或摘要冲突、容器类型混用或 Apptainer 不同坐标共用 `.sif` 路径时拒绝生成。候选文件不覆盖已有文件、不自动核准、不修改站点配置。
+   工具仅按上游 `image_coordinate` 精确匹配，**禁止按短进程名猜配**；旧版 `.production.3` 的 34 个坐标可覆盖新版 24 个坐标中的 23 个（55 个键中的 54 个），输出会点明剩余缺失坐标与键（如新增的 `MAKE_TRANSCRIPTS_FASTA`），用 `--image` 或第二份 `--coordinates` 补齐缺失镜像。共享镜像不一致、坐标或摘要冲突、容器类型混用或 Apptainer 不同坐标共用 `.sif` 路径时拒绝生成。候选文件不覆盖已有文件、不自动核准、不修改站点配置。
+
+   普通执行版新增表格校验。管理员须按可信发布记录核对本次 helixweave 可执行文件，在站点配置或候选 `--profile` 中提供 `"TableValidator":{"ID":"helixweave-tables","Version":"1","SHA256":"<获准的程序摘要>"}`。镜像映射不会补填这项。程序摘要缺失或不符时无法确认。
 
 3. 按制备输出的 `task_coordinates`（55 个键、24 个坐标）确认私有配置中的 `Runtime`、`IncludeNextflowConfig=true`（不填 `NextflowProfile`）和完整的 `TaskImages`。另备独立的 24 坐标 `coordinates.json`，列出独立核准的 `{"Image":"…","SHA256":"…"}`。Docker 填 `@sha256:…` 固定引用及同一摘要，Apptainer 填本地绝对 `.sif` 路径及文件摘要，24 个坐标须对应 24 条不同路径。
 4. 在安装包根目录只读核对：
@@ -60,27 +62,31 @@
 
 #### 实际交付范围与上游不匹配说明
 
-按固定提交 `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4` 的真实流程和模块配置，本版只把可逐件见证且归属明确的任务内文件纳入交付，共 **12 个交付进程，每样本 17 条 `source_bytes` 规则和 1 条 TIN 原表规则**；其余步骤依 S2i 记为内部步骤，可增减、改名或共用标签，但不能认领样本文件或填补 QC：
+按固定提交 `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4` 的真实流程和模块配置，本版只把可逐件见证且归属明确的任务内文件纳入交付，共 **15 个交付进程，逐样本 19 条规则，整批 6 条规则**；其余步骤依 S2i 记为内部步骤，可增减、改名或共用标签，但不能认领样本文件或填补 QC：
 
 | 类别 | 本版处理 | 上游事实与边界 |
 | --- | --- | --- |
 | 必交逐样本产物（11 个进程、12 件/样本） | 11 件按字节交付，TIN 按 TSV 原件交付 | `STAR_ALIGN`（`{sample}.Log.final.out`、`{sample}.SJ.out.tab`）、`PICARD_MARKDUPLICATES`（`{sample}.markdup.sorted.bam`）、对应的 `SAMTOOLS_INDEX` / `SAMTOOLS_FLAGSTAT` / `SAMTOOLS_IDXSTATS`、`SUBREAD_FEATURECOUNTS`（`{sample}.featureCounts.tsv.summary`）、`RSEQC_BAMSTAT` / `RSEQC_INFEREXPERIMENT` / `RSEQC_READDISTRIBUTION` / `RSEQC_TIN`（`{sample}.summary.txt`）、合并链向 `UCSC_BEDGRAPHTOBIGWIG`（`{sample}.bigWig`）。早期同名统计不能代交，成功计划要求每样本到齐。 |
 | 原始 FastQC（1 个进程、6 项可选/样本） | 纳入交付（`optional`） | `FASTQ_FASTQC_UMITOOLS_TRIMGALORE:FASTQC` 按单端/双端收取 `{sample}_raw{,_1,_2}_fastqc.{html,zip}`。因 `skip_bbsplit=true` 且 `remove_ribo_rna=false`，上游不执行 `FASTQC_FILTERED`。 |
 | `mapping_counts.tsv`、`star_mapping.tsv` | 不纳入 | 仅存在于随包合成夹具，真实上游 `STAR_ALIGN` 与 `MULTIQC` 不产出这两张投影表。 |
-| `SALMON_QUANT` 与 `MULTIQC` 子文件 | 保留为内部步骤 | 上游分别以目录 `path("${prefix}")` 与 `path("*_data")` 发布，当前逐件见证拒绝目录链接；`*.html` 亦不公开。 |
-| `CUSTOM_TX2GENE` | 保留为内部步骤 | 上游传入空元数据且默认 `gtf_extra_attributes=gene_name` 写三列，与当前两列 `tx2gene` 读取器不符。 |
-| `TXIMETA_TXIMPORT` 合并矩阵 | 保留为内部步骤 | `all_samples` 只指明整批任务。没有逐样本独立定量文件时，现有读取器无法识别只交换两列表头或只换数值的错误，也会拒绝无法在 12 位小数内精确表示的 R 输出。 |
+| BAM 路线的 `SALMON_QUANT` | 每样本必交 `{sample}/quant.sf` | 核对发布目录链接的目标，再独立读取该任务中的定量原件。其他目录内容、链向推断用的定量和 MULTIQC 目录不交付。 |
+| `CUSTOM_TX2GENE` | 必交 `salmon.merged.tx2gene.tsv` | 原表按 `transcript_id, gene_id, gene_name` 核验。不得去版本号、截列或用相同基因名合并不同 ID。 |
+| `TXIMETA_TXIMPORT` | 必交五张原表 | 转录本 counts、TPM、有效长度分别核对 NumReads、TPM、EffectiveLength。基因 counts 和 TPM 按同一样本的转录本和映射精确求和核验。 |
 | 样本 QC | `rseqc.tin.median_score` | 取本样本 `RSEQC_TIN` 原件中的 `TIN(median)`，单位为 `score`。制备时仍为 `qc_status=unknown`。 |
 
 #### 核对样本 TIN 和原件
 
-普通执行版 `.execution.3.images.1` 报告每个样本的转录本完整性指数中位数。结果中的来源 ID 指向可下载的 `{sample}.summary.txt`。样本名按确认时的执行编号反查。以 `s000001` 为例，原表的 `Bam_file` 只能是该样本同批交付的 `s000001.markdup.sorted.bam`。[该版 Picard 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/modules/markduplicates.config#L1-L4) 指定 `REMOVE_DUPLICATES false`，BAM 保留已标记的重复读段。缺任一必交文件、换成另一份 BAM 名、表头不符、缺值、多行或分数越界均阻止交付。
+普通执行版 `.execution.4.images.1` 报告每个样本的转录本完整性指数中位数。结果中的来源 ID 指向可下载的 `{sample}.summary.txt`。样本名按确认时的执行编号反查。以 `s000001` 为例，原表的 `Bam_file` 只能是该样本同批交付的 `s000001.markdup.sorted.bam`。[该版 Picard 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/modules/markduplicates.config#L1-L4) 指定 `REMOVE_DUPLICATES false`，BAM 保留已标记的重复读段。缺任一必交文件、换成另一份 BAM 名、表头不符、缺值、多行或分数越界均阻止交付。
 
 [nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。
 
-在工作台打开 **Results → Quality checks**，按 **Scope** 确认样本。点同一行的 **Metric source** 定位原件，再点 **Download** 下载。本版未交付合并矩阵，**Membership** 显示 `unknown`，**Current handoff** 显示 `Blocked`。仍可下载核验通过的单样本文件。
+在工作台打开 **Results → Quality checks**，按 **Scope** 确认样本。点同一行的 **Metric source** 定位原件，再点 **Download** 下载。旧版没有封存矩阵，仍按原清单读取。
 
-[同版 tximport 模板](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r) 的基因计数表以 `gene_id, gene_name` 开头，转录本计数表以 `tx, gene_id` 开头，后接样本执行编号。两种未缩放计数的单位都是 `estimated_count`，允许小数。双样本测试单独核对列和值一起换序、只换表头、缺列和高精度值。恢复交付需要逐文件见证相应的独立定量来源，并能精确比较原始矩阵小数。目录链接和运行级字节均不能代替。
+[同版 tximport 模板](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r) 的基因计数表以 `gene_id, gene_name` 开头，转录本计数表以 `tx, gene_id` 开头，后接样本执行编号。两种未缩放计数的单位都是 `estimated_count`，允许小数。有效长度的单位为 `bp`。五张表均为 `scaling=none`。每张表按自己的列序核对样本、ID、注释和数值。缺列无排除证据、重名、错列、未知成员或无法精确验证均阻断发布。
+
+用独立保存的清单摘要执行 `helixweave bundle inspect "$GEN" --manifest-sha256 "$PIN"`。在 `bundle.handoffs` 选择 `salmon-matrices-v1`，仅在该项为 `ready` 时按 `member_artifact_ids` 查找全部样本的 quant.sf、三列映射和五张矩阵。用 `artifacts.matrix_membership` 和各表 `details.sample_columns` 逐列对照。下载保留原字节。
+
+`rna-complete-v1` 仍为 `blocked`。样本协议未知，不能从双端或单端推断。基因有效长度不能用 `quant.genes.sf` 的值替代，scaledTPM 和 lengthScaledTPM 缺少独立见证，且部分数值超过 12 位小数。三张表均不交付。基因 TPM 也不能直接与 `quant.genes.sf` 比较。
 
 ### 历史生产核对稿（只读，保留原锁）
 
@@ -92,16 +98,18 @@
   --check-images ../my-site/bulk-nextflow.json ../my-site/coordinates-34.json
 ```
 
-原 `.production.3`、`.production.2`、`.production.1`、`.site.1` 和随包合成演示锁均保留原用途，不能与 `.execution.3.images.1` 混用。保留已制备的普通 `.execution.1`、`.execution.2`、`.execution.2.images.1` 和原锁；`.execution.1` 的 TIN 仍只交付字节。新包保持结果词典 `.execution.2`，以 `.images.1` 后缀使用独立版本与锁，须另行制备和确认。
+原 `.production.3`、`.production.2`、`.production.1`、`.site.1` 和随包合成演示锁均保留原用途，不能与 `.execution.4.images.1` 混用。保留已制备的普通 `.execution.1`、`.execution.2`、`.execution.2.images.1`、`.execution.3.images.1` 和原锁；`.execution.1` 的 TIN 仍只交付字节。新包使用结果词典 `.execution.4` 和独立锁，须另行制备和确认。
 
-在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验普通 Bulk 执行版与历史 `--production-review` 核对稿。源码树内可追加 `--runner` 核对同版审计、S2i 归属回放、TIN 交付与离线验读、矩阵反例和双后端检查。只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
+在安装包根执行 `python3 packs/bulk-rnaseq/testdata/check_prepare_pack.py ./helixweave` 可用临时 Git 夹具复验普通 Bulk 执行版与历史 `--production-review` 核对稿。源码树内可追加 `--runner` 核对同版审计、S2i 归属回放、TIN 交付与离线验读、矩阵反例和双后端检查。默认只用合成材料，Docker 在调用客户端前取消，SIF 替身只含坐标文本。
+
+如需复核另存的单样本表，先按独立回执、trace 和任务工作目录确认同代来源。在私有临时目录的 `cold/` 和 `resume/` 下分别放置原样副本，每份包含 `s000001/quant.sf` 和 `salmon.merged.{tx2gene,transcript_counts,transcript_tpm,transcript_lengths,gene_counts,gene_tpm}.tsv`。将 `BULK_SALMON_TABLES` 设为该临时目录的绝对路径运行上述 `--runner` 检查。仅校验这七个原表以及它们在新词典中的对应关系，TIN 和其他输入仍用合成件。历史交接不会改变。
 
 ### 对接已有站点
 
 - [执行包示例](site/execution-pack.json) 对应 `site.json` 的一个 `ExecutionPacks` 条目，默认包则放在顶层。替换路径、独立批准的站点副本锁摘要和参考修订。`ref2` 仅用于[七行样例](fixtures/conformance.json)。`EngineParams.input` 与 `PlanFiles.samplesheet` 在本例中同为 `plan/samples.csv`。
 - [Nextflow 设置片段](site/nextflow.json) 合入该条目指向的私有 `SiteProfile`。`Program` 和 `Version` 指本站离线 Nextflow 启动器及其版本。`Entry` 必须是 `PackDir/upstream/main.nf` 的规范绝对路径。填入新环境的 `Profile` 和实际 HelixWeave 二进制摘要。端点、隔离、容器后端和 `TaskImages` 由站点提供。先做[断网预览](#断网预览)。
 - 示例的 `IncludeNextflowConfig` 显式启用同一检出中的 `upstream/nextflow.config`。驱动用独占的 `-C` 配置先引入上游默认值，再写入站点规则。省略开关时只使用站点规则。无需复制上游参数表，不加载用户目录或启动目录的配置，也不启用 `test` profile。
-- 站点要审核该版配置及其引用，离线提供 `nf-schema@2.5.1`，并逐进程核准镜像、隔离与发布规则。普通 Bulk 执行版 `1.0.0-alpha.4.execution.3.images.1` 不使用结构化矩阵校验（`init --pack` / `pack install` 会自动省略 `TableValidator`），按 12 个交付进程的 18 条规则归属并核对单样本 TIN；随包合成目录与历史 `.production.3` 中的 6 个进程仅描述合成夹具。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)或 `pack install` 切换并重启，保留旧锁和原 `SiteProfile` 供 `RecoveryOnly` 使用。
+- 站点要审核该版配置及其引用，离线提供 `nf-schema@2.5.1`，并逐进程核准镜像、隔离与发布规则。普通 Bulk 执行版 `1.0.0-alpha.4.execution.4.images.1` 需要 `TableValidator`，按 15 个交付进程的 25 条规则核对矩阵和单样本 TIN；随包合成目录与历史 `.production.3` 中的 6 个进程仅描述合成夹具。正式配置、输入和资源未获准前保持只读。获准后按[站点指南](../../docs/development/local-workflow-site.md#switch-the-active-version)或 `pack install` 切换并重启，保留旧锁和原 `SiteProfile` 供 `RecoveryOnly` 使用。
 
 ### 断网预览
 
@@ -197,6 +205,8 @@
 合成示例包含两种必交的逐样本定量文件。每个样本的 `SALMON_QUANT` 任务产生 `star_salmon/{sample}/quant.sf` 和 `star_salmon/{sample}/quant.genes.sf`。七行输入只对应五个样本，多个 lane 共用一个执行名。转录本表和基因表分别匹配共享 `tx2gene` 的两列，`NumReads` 保留小数。缺一张表、绑定到另一任务或引用未知 ID 均无法通过完整复验。旧记录仍应搭配原来的 Pack 锁使用。
 
 ## 查看汇总矩阵的样本归属
+
+本节八张矩阵和过滤证据仅用于合成示例。普通执行版见[实际交付范围](#实际交付范围与上游不匹配说明)。
 
 随包合成示例在 `skip_quantification_merge=false` 时要求五张基因矩阵和三张转录本矩阵。文件后缀和注释列来自[3.26.0 写表脚本](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/tximeta/tximport/templates/tximport.r)。基因矩阵以 `gene_id`、`gene_name` 开头，转录本矩阵以 `tx`、`gene_id` 开头。两类表都保留原始 ID，从第三列起按本表的执行名确定样本。按 `samples.json` 的 `owners` 回查，多个 lane 只对应一个样本。
 

@@ -206,7 +206,17 @@ func TestBulkProductionReview(t *testing.T) {
 }
 
 func TestBulkOrdinaryExecution(t *testing.T) {
+	t.Run("previous", func(t *testing.T) { ordinary(t, false) })
+	t.Run("salmon", func(t *testing.T) { ordinary(t, true) })
+}
+
+func ordinary(t *testing.T, salmon bool) {
 	dir := os.Getenv("BULK_EXECUTION_FIXTURE")
+	version, rules, files := "1.0.0-alpha.4.execution.3.images.1", 36, 32
+	if salmon {
+		dir = os.Getenv("BULK_SALMON_FIXTURE")
+		version, rules, files = "1.0.0-alpha.4.execution.4.images.1", 44, 40
+	}
 	rawLock, err := os.ReadFile(filepath.Join(dir, "pack.lock.json"))
 	traceOK(t, err)
 	root, err := safefs.Open(safefs.Reference, dir, safefs.Options{})
@@ -214,7 +224,7 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	defer root.Close()
 	a, err := pack.Load(root, pack.Digest(rawLock))
 	traceOK(t, err)
-	if a.ID() != "bulk-rnaseq" || a.Version() != "1.0.0-alpha.4.execution.3.images.1" || a.ReviewOnly() || a.Tables() || len(a.TaskCoordinates()) != 55 {
+	if a.ID() != "bulk-rnaseq" || a.Version() != version || a.ReviewOnly() || a.Tables() != salmon || a.Delivery() != salmon || len(a.TaskCoordinates()) != 55 {
 		t.Fatalf("unexpected ordinary Bulk Pack: id=%s version=%s review=%v tables=%v", a.ID(), a.Version(), a.ReviewOnly(), a.Tables())
 	}
 
@@ -270,7 +280,7 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 		t.Fatal("replay accepted a replaced locked testdata directory")
 	}
 	var legacyOutputs map[string]bool
-	if legacyDir := os.Getenv("BULK_EXECUTION_LEGACY"); legacyDir != "" {
+	if legacyDir := os.Getenv("BULK_EXECUTION_LEGACY"); legacyDir != "" && !salmon {
 		rawLegacyLock, err := os.ReadFile(filepath.Join(legacyDir, "pack.lock.json"))
 		traceOK(t, err)
 		legacyRoot, err := safefs.Open(safefs.Reference, legacyDir, safefs.Options{})
@@ -302,12 +312,12 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	traceOK(t, err)
 	p, err := bundle.Plan(a.ResultContract(), doc)
 	traceOK(t, err)
-	if len(p.Owners) != 2 || len(p.InternalImages) != 55 || len(p.Tasks) != 36 || len(p.AuxiliaryTags)+len(p.AuxiliaryOwners) != 0 {
+	if len(p.Owners) != 2 || len(p.InternalImages) != 55 || len(p.Tasks) != rules || len(p.AuxiliaryTags)+len(p.AuxiliaryOwners) != 0 {
 		t.Fatalf("unexpected execution plan: owners=%d images=%d rules=%d", len(p.Owners), len(p.InternalImages), len(p.Tasks))
 	}
 	plan := TracePlan{Source: a.GitSource(), Processes: p.Processes, InternalImages: p.InternalImages}
 	for _, r := range p.Tasks {
-		plan.Rules = append(plan.Rules, TraceRule{Process: r.Process, Tag: r.Tag, Role: r.Role, Pattern: r.Pattern, Kind: r.Scope.Kind, Owner: r.Scope.ID, Cardinality: r.Cardinality})
+		plan.Rules = append(plan.Rules, TraceRule{Process: r.Process, Tag: r.Tag, Role: r.Role, Pattern: r.Pattern, Kind: r.Scope.Kind, Owner: r.Scope.ID, Cardinality: r.Cardinality, PublishedDirectory: r.PublishedDirectory})
 	}
 
 	rawProfile, err := os.ReadFile(os.Getenv("BULK_EXECUTION_PROFILE"))
@@ -360,11 +370,17 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 			id, hash[:2], hash[2:8], process, tag, img, filepath.Join(work, wdir))
 		for _, suffix := range suffixes {
 			file := tag + suffix
+			if strings.HasPrefix(suffix, "salmon.merged.") {
+				file = suffix
+			}
 			body := process + "/" + file
 			if suffix == ".summary.txt" {
 				body = "Bam_file\tTIN(mean)\tTIN(median)\tTIN(stdev)\n" + tag + ".markdup.sorted.bam\t72.125\t74.50\t8.25\n"
 			}
 			putTrace(t, d.Work, wdir+"/"+file, body)
+			if suffix == "/quant.sf" {
+				file = tag
+			}
 			tr := link(process, tag)
 			traceOK(t, os.MkdirAll(tr, 0700))
 			traceOK(t, os.Symlink(filepath.Join(work, wdir, file), filepath.Join(tr, file)))
@@ -393,10 +409,18 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	// unnamed internal process sharing an admitted image.
 	emit(prep+"MAKE_TRANSCRIPTS_FASTA", "genome.fa")
 	emit(filter+"FASTQ_SUBSAMPLE_FQ_SALMON:SALMON_INDEX", "transcripts.fa")
-	emit(bam+"SALMON_QUANT", "s000001")
-	emit(bam+"SALMON_QUANT", "s000001")
-	emit(bam+"QUANT_TXIMPORT_SUMMARIZEDEXPERIMENT:CUSTOM_TX2GENE", "")
-	emit(bam+"QUANT_TXIMPORT_SUMMARIZEDEXPERIMENT:TXIMETA_TXIMPORT", "all_samples")
+	const merge = bam + "QUANT_TXIMPORT_SUMMARIZEDEXPERIMENT:"
+	if salmon {
+		emit(bam+"SALMON_QUANT", "s000002", "/quant.sf")
+		emit(bam+"SALMON_QUANT", "s000001", "/quant.sf")
+		emit(merge+"CUSTOM_TX2GENE", "null", "salmon.merged.tx2gene.tsv")
+		emit(merge+"TXIMETA_TXIMPORT", "all_samples", "salmon.merged.transcript_counts.tsv", "salmon.merged.transcript_tpm.tsv", "salmon.merged.transcript_lengths.tsv", "salmon.merged.gene_counts.tsv", "salmon.merged.gene_tpm.tsv")
+	} else {
+		emit(bam+"SALMON_QUANT", "s000001")
+		emit(bam+"SALMON_QUANT", "s000001")
+		emit(merge+"CUSTOM_TX2GENE", "")
+		emit(merge+"TXIMETA_TXIMPORT", "all_samples")
+	}
 	emit(rna+"MULTIQC_RNASEQ:MULTIQC", "multiqc_report")
 	emitWithImage(rna+"RENAMED_INTERNAL_HELPER", "s000001", site.TaskImages[prep+"GUNZIP_FASTA"].Image)
 
@@ -407,7 +431,7 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	traceOK(t, report.bindProducers(TraceReport{}))
 	sources := report.Sources()
 	// 12 required + 4 PE raw FastQC = 16 files per sample -> 32 total.
-	if len(sources) != 32 || sources["s000001.summary.txt"].Process != qc+"BAM_RSEQC:RSEQC_TIN" {
+	if len(sources) != files || sources["s000001.summary.txt"].Process != qc+"BAM_RSEQC:RSEQC_TIN" {
 		t.Fatalf("unexpected delivery inventory: count=%d tin=%+v", len(sources), sources["s000001.summary.txt"])
 	}
 	for _, row := range rows {
@@ -440,6 +464,29 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	if _, err := plan.assign([]TaskEvidence{rows[0], rows[0]}, false); err == nil {
 		t.Fatal("accepted duplicate delivery task")
 	}
+	if salmon {
+		dirLink := filepath.Join(link(bam+"SALMON_QUANT", "s000002"), "s000002")
+		target, err := os.Readlink(dirLink)
+		traceOK(t, err)
+		traceOK(t, os.Remove(dirLink))
+		other := filepath.Dir(filepath.Join(work, sources["s000001/quant.sf"].Member))
+		traceOK(t, os.Symlink(other, dirLink))
+		if d.bindOutputs(&report, plan, nil) == nil {
+			t.Fatal("accepted cross-sample directory")
+		}
+		traceOK(t, os.Remove(dirLink))
+		traceOK(t, os.Symlink(target, dirLink))
+		traceOK(t, d.bindOutputs(&report, plan, nil))
+		member := filepath.Join(target, "quant.sf")
+		traceOK(t, os.Rename(member, member+".original"))
+		traceOK(t, os.Symlink(member+".original", member))
+		if d.bindOutputs(&report, plan, nil) == nil {
+			t.Fatal("accepted symlink member")
+		}
+		traceOK(t, os.Remove(member))
+		traceOK(t, os.Rename(member+".original", member))
+		traceOK(t, d.bindOutputs(&report, plan, nil))
+	}
 	tinLink := filepath.Join(link(qc+"BAM_RSEQC:RSEQC_TIN", "s000002"), "s000002.summary.txt")
 	traceOK(t, os.Remove(tinLink))
 	if d.bindOutputs(&report, plan, nil) == nil {
@@ -456,5 +503,5 @@ func TestBulkOrdinaryExecution(t *testing.T) {
 	if d.witness("dirlink", "s000001/quant.sf", filepath.Join(work, "task")) == nil {
 		t.Fatal("accepted directory symlink for SALMON_QUANT")
 	}
-	t.Log("ordinary Bulk execution: 2 samples, 55 internal images, 32 files, internal changes allowed, attribution errors rejected")
+	t.Logf("ordinary Bulk execution: 2 samples, 55 internal images, %d files, attribution errors rejected", files)
 }

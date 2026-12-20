@@ -162,6 +162,7 @@ type dictionary struct {
 	modes          map[string]string
 	tagged         map[string]taggedAuxiliary
 	Source         planField[*SourceIdentity] `json:"source,omitempty"`
+	annotated      bool                       // three-column transcript mapping
 	digest         string
 	profiles       []profileRule
 	trackRules     []trackRule
@@ -169,18 +170,19 @@ type dictionary struct {
 	Version        string                 `json:"schema_version"`
 	Anchors        planField[[]string]    `json:"required_anchors,omitempty"`
 	Roles          map[string]struct {
-		Scope       string                 `json:"scope"`
-		Cardinality string                 `json:"cardinality"`
-		Profile     string                 `json:"format_profile"`
-		Process     planField[string]      `json:"process,omitempty"`
-		RunTag      planField[string]      `json:"run_tag,omitempty"`
-		TaskPath    planField[string]      `json:"task_path,omitempty"`
-		Glob        planField[string]      `json:"glob,omitempty"`
-		When        planField[scalars]     `json:"when_config,omitempty"`
-		Matrix      planField[*matrixRule] `json:"matrix,omitempty"`
-		Mapping     planField[string]      `json:"tx2gene_role,omitempty"`
-		Witness     planField[string]      `json:"owner_evidence_role,omitempty"`
-		ReadGroups  planField[*readGroups] `json:"read_groups,omitempty"`
+		Scope              string                 `json:"scope"`
+		Cardinality        string                 `json:"cardinality"`
+		Profile            string                 `json:"format_profile"`
+		Process            planField[string]      `json:"process,omitempty"`
+		PublishedDirectory planField[string]      `json:"published_directory,omitempty"`
+		RunTag             planField[string]      `json:"run_tag,omitempty"`
+		TaskPath           planField[string]      `json:"task_path,omitempty"`
+		Glob               planField[string]      `json:"glob,omitempty"`
+		When               planField[scalars]     `json:"when_config,omitempty"`
+		Matrix             planField[*matrixRule] `json:"matrix,omitempty"`
+		Mapping            planField[string]      `json:"tx2gene_role,omitempty"`
+		Witness            planField[string]      `json:"owner_evidence_role,omitempty"`
+		ReadGroups         planField[*readGroups] `json:"read_groups,omitempty"`
 		RoleMapping
 	} `json:"roles"`
 	Formats map[string]format `json:"formats"`
@@ -214,7 +216,15 @@ func validProcessName(name string) bool {
 }
 
 func (d *dictionary) decode(raw []byte) bool {
-	if !decodeDocument(raw, d) || !d.validTables() || !d.validDelivery() || !d.validSampleScores() {
+	if !decodeDocument(raw, d) {
+		return false
+	}
+	for _, r := range d.Roles {
+		if f := d.Formats[r.Profile]; f.Reader == "tx2gene" && len(f.Columns) == 3 {
+			d.annotated = true
+		}
+	}
+	if !d.validTables() || !d.validDelivery() || !d.validSampleScores() {
 		return false
 	}
 	if d.Processes.present != (d.Version == "1.8") || d.InternalImages.present != (d.Version == "1.10") {
@@ -240,6 +250,9 @@ func (d *dictionary) decode(raw []byte) bool {
 			return false
 		}
 		// publishDir hex-encodes the entire output tag in one 255-byte component.
+		if r.PublishedDirectory.present && (d.Version != "1.10" || r.PublishedDirectory.value != "{sample}" || r.Glob.value != "{sample}/quant.sf" || r.Scope != "sample" || r.Cardinality != "one" || r.When.present || d.Formats[r.Profile].Reader != "salmon_quant") {
+			return false
+		}
 		if (r.RunTag.present || r.TaskPath.present) && (!inventory || r.Scope != "run") ||
 			r.RunTag.present && (len(r.RunTag.value) > 127 || !identifier.MatchString(r.RunTag.value)) ||
 			r.TaskPath.present && (r.Cardinality == "many" || !validMemberName(r.TaskPath.value, true) || !validMemberName(r.Glob.value, true)) {

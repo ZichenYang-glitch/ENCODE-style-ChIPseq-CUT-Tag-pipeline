@@ -488,7 +488,6 @@ def main():
         text, release, revision, entry = declaration()
     else:
         mode = "execution"
-        dictionary_src = pack / "site/execution-dictionary.json"
         builder = runpy.run_path(str(pack / "site/execution.py"))
         text, release, revision, entry = git_declaration(builder["inputs"](pack), builder["SUFFIX"])
     if (release, revision) != (doc["release"], doc["commit"]):
@@ -502,7 +501,8 @@ def main():
                 text.encode(), with_coordinates(text, metadata).encode()):
             for suffix in builder.get("LEGACY_SUFFIXES", ()):
                 header, *_ = git_declaration(builder["inputs"](pack), suffix)
-                legacy, _, legacy_metadata = builder["declare"](header, doc["entries"], lock_testdata=False)
+                legacy, _, legacy_metadata = builder["declare"](
+                    header, doc["entries"], lock_testdata=suffix != "execution.2", salmon=False)
                 if source_workflow == legacy.encode():
                     text = legacy
                     break
@@ -561,7 +561,10 @@ def main():
     dest.mkdir()
     try:
         checkout(installed, dest / "upstream", release, revision, exact_root=(mode != "production_review"))
-        shutil.copyfile(dictionary_src, dest / "dictionary.json")
+        if mode == "execution":
+            (dest / "dictionary.json").write_text(builder["dictionary"](pack), encoding="utf-8")
+        else:
+            shutil.copyfile(dictionary_src, dest / "dictionary.json")
         (dest / "workflow.yaml").write_text(text, encoding="utf-8")
         result = compile_pack(dest, True)
         write_table = mode == "production_review"
@@ -594,9 +597,9 @@ def main():
         return
     if mode == "execution":
         extra_msg = (" " + reuse_notice(reuse_info)) if reuse_info is not None else ""
-        print(f"普通 Bulk 执行声明已编译，ready=false。{approval}"
+        print(f"普通 Bulk 执行声明已编译，ready=false。{approval}请另核对 TableValidator 的本版程序摘要。"
               "预览时加 --include-nextflow-config 并复用 rnaseq-reference-v1 参考、输入目录和兼容站点环境，"
-              f"Docker 安装预览会按锁内映射查缓存。内部步骤无文件和样本归属，合并矩阵与 QC 未判定。{extra_msg}", file=sys.stderr)
+              f"Docker 安装预览会按锁内映射查缓存。内部步骤无文件和样本归属，五张矩阵须经同代原件验证，完整 RNA 交接仍阻断，QC 未判定。{extra_msg}", file=sys.stderr)
         return
     print("请核对 production-images.json。本副本声明 review_only，仅供核对。请另行制备执行版，按 SITE.md 完成站点授权。", file=sys.stderr)
 

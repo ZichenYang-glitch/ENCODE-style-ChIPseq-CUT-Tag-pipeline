@@ -59,11 +59,37 @@ func (h *fingerprint) add(id, value string) {
 	h.count++
 }
 
-type mapping struct{ transcript, gene features }
+// The optional third column binds both kinds of matrix annotations.
+// Retain the lookup only while checking this mapping's sample files.
+type annotations struct {
+	geneByTranscript, nameByGene map[string]string
+	transcript, gene             fingerprint
+}
+
+func (a *annotations) add(tx, gene, name string) error {
+	if prior, ok := a.nameByGene[gene]; ok {
+		if prior != name {
+			return errEvidence
+		}
+	} else {
+		if name == "" || len(name) > 256 || strings.TrimSpace(name) != name {
+			return errEvidence
+		}
+		a.nameByGene[gene] = name
+		a.gene.add(gene, name)
+	}
+	a.geneByTranscript[tx] = gene
+	a.transcript.add(tx, gene)
+	return nil
+}
+
+type geneSum struct{ tpm, counts big.Rat }
 
 type quantification struct {
-	columns map[string]*fingerprint
-	totals  map[string]string
+	transcriptIDs, geneIDs fingerprint
+	genes                  map[string]*fingerprint
+	columns                map[string]*fingerprint
+	totals                 map[string]string
 }
 
 type tables struct {
@@ -86,18 +112,23 @@ func (t *tables) scan(a Artifact, visit func([]string, bool) error) error {
 }
 
 // Release each mapping after its linked quantifications. Only one feature
-// set per table and three fixed-size fingerprints per owner survive the scan.
+// set per table and fixed-size fingerprints per owner survive the scan.
 func (t *tables) readQuant(link Artifact, artifacts []Artifact) error {
-	ids := mapping{features{}, features{}}
+	transcripts, genes := features{}, features{}
+	annotated := len(t.dict.Formats[link.Profile].Columns) == 3
+	labels := annotations{geneByTranscript: map[string]string{}, nameByGene: map[string]string{}}
 	if err := t.scan(link, func(row []string, header bool) error {
 		if header {
 			return nil
 		}
-		if err := ids.transcript.add(row[0]); err != nil {
+		if err := transcripts.add(row[0]); err != nil {
 			return err
 		}
-		if !ids.gene[row[1]] {
-			return ids.gene.add(row[1])
+		if !genes[row[1]] && genes.add(row[1]) != nil {
+			return errEvidence
+		}
+		if annotated {
+			return labels.add(row[0], row[1], row[2])
 		}
 		return nil
 	}); err != nil {
@@ -108,12 +139,13 @@ func (t *tables) readQuant(link Artifact, artifacts []Artifact) error {
 			continue
 		}
 		f := t.dict.Formats[a.Profile]
-		allowed := ids.transcript
+		allowed := transcripts
 		if f.Entity == "gene" {
-			allowed = ids.gene
+			allowed = genes
 		}
 		seen := features{}
 		total := new(big.Rat)
+		sums := map[string]*geneSum{}
 		q := quantification{columns: map[string]*fingerprint{"bp": {}, "tpm": {}, "estimated_count": {}}}
 		err := t.scan(a, func(row []string, header bool) error {
 			if header {
@@ -121,6 +153,15 @@ func (t *tables) readQuant(link Artifact, artifacts []Artifact) error {
 			}
 			if !allowed[row[0]] || seen.add(row[0]) != nil {
 				return errEvidence
+			}
+			var sum *geneSum
+			if annotated {
+				gene := labels.geneByTranscript[row[0]]
+				sum = sums[gene]
+				if sum == nil {
+					sum = &geneSum{}
+					sums[gene] = sum
+				}
 			}
 			for i := 1; i < 5; i++ {
 				value, ok := number(row[i], false, i == 1)
@@ -133,12 +174,30 @@ func (t *tables) readQuant(link Artifact, artifacts []Artifact) error {
 				if i == 4 {
 					n, _ := new(big.Rat).SetString(value)
 					total.Add(total, n)
+					if annotated {
+						sum.counts.Add(&sum.counts, n)
+					}
+				} else if annotated && i == 3 {
+					n, _ := new(big.Rat).SetString(value)
+					sum.tpm.Add(&sum.tpm, n)
 				}
 			}
 			return nil
 		})
 		if err != nil {
 			return err
+		}
+		if annotated {
+			if len(seen) != len(transcripts) {
+				return errEvidence
+			}
+			q.transcriptIDs, q.geneIDs = labels.transcript, labels.gene
+			q.genes = map[string]*fingerprint{"tpm": {}, "estimated_count": {}}
+			// Each summand has at most twelve decimal places. Addition is exact.
+			for gene, sum := range sums {
+				q.genes["estimated_count"].add(gene, decimalText(&sum.counts))
+				q.genes["tpm"].add(gene, decimalText(&sum.tpm))
+			}
 		}
 		q.totals = map[string]string{"estimated_count": decimalText(total)}
 		t.quant[source{a.Role, a.Scope.ID}] = q
@@ -157,6 +216,8 @@ func (t *tables) readMatrix(a Artifact, m *Membership, rule *matrixRule) error {
 	cols := []sampleColumn{}
 	ids := features{}
 	var observed []fingerprint
+	var labels fingerprint
+	annotated := t.dict.annotated
 	err := t.scan(a, func(row []string, header bool) error {
 		if header {
 			if len(row) == n {
@@ -183,6 +244,9 @@ func (t *tables) readMatrix(a Artifact, m *Membership, rule *matrixRule) error {
 		if ids.add(row[0]) != nil {
 			return errEvidence
 		}
+		if annotated {
+			labels.add(row[0], row[1])
+		}
 		for i, cell := range row[n:] {
 			value, ok := number(cell, false, f.Unit == "integer_count")
 			if !ok {
@@ -199,8 +263,12 @@ func (t *tables) readMatrix(a Artifact, m *Membership, rule *matrixRule) error {
 	}
 	if rule.Quant != "" {
 		for i, col := range cols {
-			want := t.quant[source{rule.Quant, col.ID}].columns[f.Unit]
-			if want == nil || *want != observed[i] {
+			q := t.quant[source{rule.Quant, col.ID}]
+			want, annotations := q.columns[f.Unit], q.transcriptIDs
+			if rule.SumByGene.value {
+				want, annotations = q.genes[f.Unit], q.geneIDs
+			}
+			if want == nil || *want != observed[i] || annotated && labels != annotations {
 				return errEvidence
 			}
 		}
