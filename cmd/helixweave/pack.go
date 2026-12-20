@@ -243,10 +243,14 @@ func (c *fixtureCase) loadPublication(fr *safefs.Root, driver string, inputsOnly
 var fixtureVerbs = []string{"validate", "plan", "extract", "qc"}
 
 func fixtureSite(a *pack.AST) (hook.Site, error) {
+	return fixtureInterpreters(a, a.Driver() == "custom")
+}
+
+func fixtureInterpreters(a *pack.AST, runCustom bool) (hook.Site, error) {
 	site := hook.Site{Processes: proctree.Config{AllowSubreaper: true}, Interpreters: map[string]hook.Interpreter{}}
 	aliases := map[string]string{"python": "/usr/bin/python3", "r": "/usr/lib/R/bin/exec/R", "sh": "/usr/bin/dash"}
 	langs := map[string]bool{}
-	if a.Driver() == "custom" {
+	if runCustom {
 		langs["python"] = true
 	}
 	for _, verb := range fixtureVerbs {
@@ -302,7 +306,9 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 		add("fixtures", "fail", e)
 		return report, e
 	}
-	site, e := fixtureSite(a)
+	// File recordings do not execute the custom entrypoint.
+	inline := a.Driver() == "custom" && slices.ContainsFunc(cases, func(c fixtureCase) bool { return c.Engine != nil })
+	site, e := fixtureInterpreters(a, inline)
 	if e != nil || siteID != "local-fixture" {
 		e = errors.New("requested site unavailable")
 		add("site", "unverified", e)
