@@ -267,6 +267,12 @@ func doctor(args []string) (any, error) {
 	d.OK = d.Openat2
 	if d.Openat2 {
 		_ = unix.Close(probe)
+	} else if errors.Is(err, unix.ENOSYS) && safefs.LegacyKernel() {
+		// Report native support separately from a working legacy walk.
+		root, probeErr := safefs.Open(safefs.Reference, "/", safefs.Options{})
+		if probeErr == nil {
+			d.OK = root.Close() == nil
+		}
 	}
 	bound := map[safefs.Role]*safefs.Root{}
 	for role, root := range roots {

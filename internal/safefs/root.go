@@ -58,6 +58,9 @@ const beneath = unix.RESOLVE_BENEATH | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE
 
 func openAt(fd int, name string, flags int, mode uint32, resolve uint64) (*os.File, error) {
 	n, err := unix.Openat2(fd, name, &unix.OpenHow{Flags: uint64(flags | unix.O_CLOEXEC), Mode: uint64(mode), Resolve: resolve})
+	if errors.Is(err, unix.ENOSYS) && LegacyKernel() {
+		return walkAt(fd, name, flags, mode, resolve)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -116,19 +119,10 @@ func identify(fd int, absolute string) (Mount, int64, error) {
 		return Mount{}, 0, err
 	}
 	if st.Mask&unix.STATX_MNT_ID == 0 {
-		// Linux 5.6/5.7 provide openat2 but predate STATX_MNT_ID.
-		data, err := os.ReadFile("/proc/self/fdinfo/" + strconv.Itoa(fd))
+		var err error
+		st.Mnt_id, err = fdMountID(fd)
 		if err != nil {
 			return Mount{}, 0, err
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			if id, ok := strings.CutPrefix(line, "mnt_id:"); ok {
-				st.Mnt_id, err = strconv.ParseUint(strings.TrimSpace(id), 10, 64)
-				if err != nil {
-					return Mount{}, 0, err
-				}
-				break
-			}
 		}
 	}
 	if st.Mnt_id == 0 || st.Mask&unix.STATX_INO == 0 {

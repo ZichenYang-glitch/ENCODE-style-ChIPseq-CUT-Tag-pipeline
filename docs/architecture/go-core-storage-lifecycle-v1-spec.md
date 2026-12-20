@@ -371,6 +371,8 @@ leaf = openat2(rootfd, rel, {
 
 Linux 5.6 之前缺 `openat2` 时，仅在目录祖先由可信主体控制且遍历期间稳定的树上逐分量 `openat(parentfd,…)`。中间项要求 `O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC`，叶使用上列普通文件 flags，保留父 FD 并逐项核对身份和 mount ID。`STATX_MNT_ID` 自 Linux 5.8 提供，旧内核使用可信 `/proc/self/fdinfo/<fd>` 的 `mnt_id` 对同一份 mountinfo。`st_dev` 相等不能证明未跨 bind。无法证明边界或挂载身份时拒绝该卷/访问。`ELOOP`、`EXDEV`、权限拒绝不能触发较弱重试。**该回退是 G3 发布前真机验证项，不是 G1 PoC 的硬阻断；G1/G2 先在现代 Linux（≥5.6）验证原生 `openat2` 路径，旧内核未实测前不得宣告支持。**[fdinfo 的挂载标识](https://man7.org/linux/man-pages/man5/proc_pid_fdinfo.5.html)
 
+**本地兼容性检查。** 仅当系统报告早于 5.6 且原生调用返回 `ENOSYS` 时使用上述逐级访问。父目录只接受 root 或有效用户控制的稳定目录。公共临时目录只允许带 sticky 位的受信路径分量，不能直接作卷。挂载边界以打开卷的 FD 为准。拒绝链接、跨挂载、不可证明身份和不可信父目录。旧系统上的 `doctor` 分别报告原生能力和实际目录检查结果。独立内核的虚拟机用于开发回归，不替代发布前真机验收。
+
 ## 5. 清场证据与 Slurm / PBS 兼容契约
 
 ### 隔离等级与执行驱动
