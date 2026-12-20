@@ -80,6 +80,7 @@ sha256sum --quiet -c SHA256SUMS
 
 - 流程有 `reference_id` 列时，选中单元格，点 **Choose reference**。按实验要求核对参考名称与修订号，在匹配的 **Available** 项点 **Use**。筛选只查已加载的修订，可用 **Load more** 继续找。同名修订不可互换。
 - 站点固定参考时，重开草稿若提示变更，先比较 **Saved reference** 与 **Current reference**。仅在确认新修订适用后采纳，再复查输入。没有匹配项时请管理员检查该流程获准使用的修订，勿填近似名称。
+- 若提示本次运行只能使用一个参考修订（`SINGLE_REFERENCE_REQUIRED`），检查导入和追加的行。普通 Bulk 用一个参数指定整次运行的参考。仅在所有样本适用同一修订时统一选择，否则按修订拆成不同运行。系统会在生成快照前报告冲突。支持逐行参考列表的流程仍按各行选择。
 
 ### 复用设置并提交
 
@@ -195,7 +196,7 @@ Web 管理员点右上角齿轮进入 **System**，可创建普通成员、启�
 
 完整执行包通常返回非零退出码和 `missing: ["approval"]`。这是提示尚未确认。将 `candidate` 中的来源、修订、入口、包 ID、版本和锁摘要与可信发布记录逐项比对。发现 `review_only` 或内容不符就停下。不要把候选锁复制出来充当授权依据。
 
-**第二步，预览目标站点。** 加上准备好的 `--config` 就会默认使用本机确认。下面是通用预览。需要参考时用 `--reference REV` 指定已登记且兼容的修订。普通 Bulk 执行版用 `rnaseq-reference-v1` 修订并加 `--include-nextflow-config`。官方 test 另用八槽参考修订和 `--nextflow-profile test`。两套[完整预览示例](SITE.md#核对配置并保存)按需选一。
+**第二步，预览目标站点。** 加上准备好的 `--config` 就会默认使用本机确认。下面是通用预览。需要参考时用 `--reference REV` 指定已登记且兼容的修订。普通 Bulk 执行版用 `rnaseq-reference-v1` 修订并加 `--include-nextflow-config`。五表版还要在环境配置里[登记核准的表格校验程序](SITE.md#核对配置并保存)。官方 test 另用八槽参考修订和 `--nextflow-profile test`。两套[完整预览示例](SITE.md#核对配置并保存)按需选一。
 
 ```sh
 ./helixweave init ../trial-site --pack ../exec-pack --config ../local/site.json --json

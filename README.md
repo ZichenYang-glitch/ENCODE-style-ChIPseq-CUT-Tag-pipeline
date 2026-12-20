@@ -4,7 +4,7 @@ HelixWeave runs omics workflows through a local workbench and CLI. The Linux x86
 
 **中文使用手册**　[离线试用](packaging/linux/GUIDE.md#1--在自己电脑上得到第一个结果) · [管理员首装](packaging/linux/GUIDE.md#5--管理员首次准备站点) · [导入样本表](packaging/linux/GUIDE.md#沿用实验室台账) · [复用样本](packaging/linux/GUIDE.md#查找并复用已保存的样本) · [配对文件](packaging/linux/GUIDE.md#从已有目录配对文件) · [选择参考](packaging/linux/GUIDE.md#选择参考资源) · [故障恢复](packaging/linux/GUIDE.md#3--看懂记录失败和恢复) · [质控与下载](packaging/linux/GUIDE.md#4--读质控下载文件交接结果)
 
-The lab host was upgraded to `c222dc9f` on December 20. The [Hi-TrAC update](packaging/linux/HITRAC.md) ships separately. The local candidate described here updates file pairing proposals, result labels, demo help and interrupted Docker task recovery. Check the installed revision before following these steps.
+The lab host was upgraded to `c222dc9f` on December 20. The [Hi-TrAC update](packaging/linux/HITRAC.md) ships separately. This local candidate adds five verified Salmon table types for new Bulk installations, offline [Apptainer setup](packaging/linux/SITE.md#镜像准备) for an initial deployment, and [ChIP-seq IDR delivery](packs/encode-chipseq/site/SITE.md) for the ENCODE site Pack. Existing runs keep their original outputs. A successful download does not guarantee a passing scientific QC result. Check the installed revision before following these steps.
 
 ## Use an existing lab site
 

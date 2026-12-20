@@ -16,7 +16,7 @@
 
 需要系统 Python 3。制备 Bulk 执行包还需要 Git 和可信的本地离线源码。请在包外选择新目录。
 
-**准备普通 Bulk 或官方 test 执行包。** 在包根目录按需选择其一执行，再按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)预览。普通 Bulk 复用 `rnaseq-reference-v1` 与现有输入目录，预览时加 `--include-nextflow-config`。官方 test 另用八槽参考与 `--nextflow-profile test`，见[测试执行说明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。
+**准备普通 Bulk 或官方 test 执行包。** 在包根目录按需选择其一执行，再按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)预览。普通 Bulk 复用 `rnaseq-reference-v1` 与现有输入目录，预览时加 `--include-nextflow-config`。五表版需[核对宿主程序摘要](SITE.md#核对配置并保存)，已准备本机 SIF 的管理员可按[离线首装](SITE.md#镜像准备)操作。官方 test 另用八槽参考与 `--nextflow-profile test`，见[测试执行说明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。
 
 ```sh
 # 普通 Bulk 执行版（默认，1.0.0-alpha.4.execution.4.images.1）
