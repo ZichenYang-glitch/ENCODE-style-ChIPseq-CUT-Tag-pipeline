@@ -19,7 +19,7 @@
 **准备普通 Bulk 或官方 test 执行包。** 在包根目录按需选择其一执行，再按[首站指南](SITE.md#用本站已确认的设置准备独立测试站点)预览。普通 Bulk 复用 `rnaseq-reference-v1` 与现有输入目录，预览时加 `--include-nextflow-config`。官方 test 另用八槽参考与 `--nextflow-profile test`，见[测试执行说明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)。
 
 ```sh
-# 普通 Bulk 执行版（默认，1.0.0-alpha.4.execution.3.images.1）
+# 普通 Bulk 执行版（默认，1.0.0-alpha.4.execution.4.images.1）
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack
 ./helixweave pack compile ../bulk-pack --json
 
@@ -82,7 +82,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 
 | 目标 | 在本包根目录使用的入口 | 本版核对范围 |
 | --- | --- | --- |
-| 准备普通 Bulk 执行包 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack` | 从固定提交制备 `1.0.0-alpha.4.execution.3.images.1`（S2i、55 键、24 坐标、12 进程/17 条字节规则+1 条 TIN 原表，复用 `rnaseq-reference-v1`）；接 `init --pack … --include-nextflow-config` 预览。合并矩阵未交付，提供单样本 `rseqc.tin.median_score`。 |
+| 准备普通 Bulk 执行包 | `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack` | 从固定提交制备 `1.0.0-alpha.4.execution.4.images.1`（S2i、55 键、24 坐标、15 个交付进程、逐样本 19 条和整批 6 条规则，复用 `rnaseq-reference-v1`）；接 `init --pack … --include-nextflow-config` 预览。提供[五张 Salmon 矩阵](GUIDE.md#salmon-矩阵)及单样本 `rseqc.tin.median_score`。 |
 | 核对历史 Bulk 生产稿 | `./packs/bulk-rnaseq/site/prepare-pack --production-review ../rnaseq ../bulk-review` | 保留历史 `.production.3`（`review_only: true`）与 56 进程 `production-images.json` 对照，禁止启动。 |
 | 准备 Bulk 官方 test 执行包 | `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` | 见 [TEST.md](../../packs/bulk-rnaseq/site/test/TEST.md)，制备 `.test.1.execution.2.images.1`（68 键、27 坐标、八槽参考、`NextflowProfile=test`）；下一步待真实镜像与实跑验收。 |
 | 核对 Bulk 官方 test 输入/源码 | `./start-site --prepare ../test-site --bulk-test`（可加 `--test-source ../rnaseq`） | 单独生成只读测试核对稿，待核项目见 `test-checks.json`，禁止启动。 |
@@ -92,7 +92,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 
 **普通 Bulk + Docker 有两份不同的实测记录。** 实验室 Web 首跑完成 52 项，退出码 0，清单 22 件均存在、非空且大小相符。这次首跑只核对计算和发布。
 
-另一次隔离小样使用已核准的 `1.0.0-alpha.4.execution.2.images.1`，引擎中断后在同一运行复用 9 项缓存、完成 34 项并发布。独立冷跑完成 43 项、零缓存。两次各核对 22 个清单成员，16 件产物下载及重启复读通过，完整副本在同机离线验读通过。逐表核对已确认原表中的样本列，但这两次交付没有封存矩阵，不能交给下游。数据差异见[站点指南](SITE.md#从-bulk-输入到下载)。上述记录不覆盖下方 31 件合成回放、新制备的 `.execution.3`、官方 test、Apptainer、异机接收或科学等价。
+另一次隔离小样使用已核准的 `1.0.0-alpha.4.execution.2.images.1`，引擎中断后在同一运行复用 9 项缓存、完成 34 项并发布。独立冷跑完成 43 项、零缓存。两次各核对 22 个清单成员，16 件产物下载及重启复读通过，完整副本在同机离线验读通过。逐表核对已确认原表中的样本列，但这两次交付没有封存矩阵，不能交给下游。数据差异见[站点指南](SITE.md#从-bulk-输入到下载)。上述记录不覆盖下方 31 件合成回放、新制备的 `.execution.4`、官方 test、Apptainer、异机接收或科学等价。
 
 ## 试用独立计数演示
 
@@ -115,7 +115,7 @@ Web 管理员点右上角齿轮进入 **System**，可[管理普通成员](GUIDE
 | --- | --- |
 | Bulk RNA-seq | `1.0.0-alpha.4` 保留 31 件合成回执。站点驱动为每次运行暂存一份选中的只读输入和参考。离线启动器修复了 Java 21 下的任务缓存读写。旧运行缺失的缓存无法补齐。逐行基因映射和两张缩放表的缩放值未独立核验。 |
 | Hi-TrAC · Pairing corrected · Not for quantitative use | `1.0.0-alpha.5` 更正配对，另已用 K562 和 GM12878 两个文库共 225,000 对读段逐条核对 PET、汇总和 5 份下载。不代表整库。旧结果原样保留，仅供追溯或对照。可查原表 15 项、核对文件归属和下载。**禁止将 BEDPE、计数和衍生指标用于定量或下游分析。** 原件不含提示，转交请附此限制。S3 科学等价未通过。 |
-| ENCODE-style ChIP-seq / CUT&Tag | 演示包 `1.0.0-alpha.2` 只读。执行副本 `1.0.0-alpha.4` 在 **Results** 按样本提供 CPM BigWig、峰文件、质控选列表和细胞器表，CUT&Tag 另有片段长度表。核对样本和实交峰数，零峰可交空文件。原汇总、清单和日志保持私有。未交付 MultiQC、IDR、共识或 SEACR。 |
+| ENCODE-style ChIP-seq / CUT&Tag | 演示包 `1.0.0-alpha.2` 只读。执行副本 `1.0.0-alpha.5` 在 **Results** 按样本提供 CPM BigWig、峰文件、质控选列表和细胞器表，CUT&Tag 另有片段长度表。核对样本和实交峰数，零峰可交空文件。两重复 ChIP-seq 启用 IDR 后，在实验下查看两份峰和重复性判级表。隔离站 K562 小样 13 件下载与重启复读通过，IDR 判级为 `fail`。原汇总、内部清单和日志保持私有。未交付 MultiQC、三重复共识或 SEACR。 |
 
 在本目录执行 `./helixweave pack conformance packs/bulk-rnaseq --json`，应看到 6 项合成检查通过。当前回执为 `hwtest-e642685ac26e4ccf`。旧版 28 件回执只供追溯，不能与新锁混用。
 

@@ -6,7 +6,7 @@
 
 **首装默认由本机管理账号确认。** 只想体验或使用工作台，请看[中文使用手册](GUIDE.md)。 以下步骤适用于已适配的 Standard Nextflow 执行包和 Docker 环境，包括普通 Bulk 执行版与官方 test 执行版。加 `--config SITE` 即可预览。保存时由指定的 Linux 管理账号（可沿用维护人已有的非 root 账号）按 `next` 中的 `--local-admin` 命令在终端确认。仅当已有包外核准原锁时才显式指定 `--approval LOCK`。两者互斥。只读核对无需授权。
 
-**准备普通 Bulk 执行版（默认）。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json` 从可信离线 Git 制备 `bulk-rnaseq 1.0.0-alpha.4.execution.3.images.1`。直接复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境，预览时加 `--include-nextflow-config` 启用同一检出中的 `upstream/nextflow.config`，无需借用 `NextflowProfile=test` 或八槽参考。本版按 S2i 声明 12 个交付进程、每样本 17 条 `source_bytes` 规则和 1 条 TIN 原表（`RSEQC_TIN` 的 `{sample}.summary.txt`）及 55 个进程键、24 个镜像坐标；单样本 QC 提供 `rseqc.tin.median_score`，合并矩阵未交付，保持 `qc_status=unknown`、`ready=false`。历史生产核对稿 `.production.3` 改由 `--production-review` 保留只读。
+**准备普通 Bulk 执行版（默认）。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json` 从可信离线 Git 制备 `bulk-rnaseq 1.0.0-alpha.4.execution.4.images.1`。直接复用现有 `rnaseq-reference-v1`（FASTA、GTF、`annotation_style`）、输入目录和兼容站点环境，预览时加 `--include-nextflow-config` 启用同一检出中的 `upstream/nextflow.config`，无需借用 `NextflowProfile=test` 或八槽参考。本版按 S2i 声明 15 个交付进程、每样本 19 条和整批 6 条规则，包含 TIN 原表（`RSEQC_TIN` 的 `{sample}.summary.txt`）及 55 个进程键、24 个镜像坐标；单样本 QC 提供 `rseqc.tin.median_score`，另核对五张 Salmon 矩阵。保持 `qc_status=unknown`、`ready=false`。历史生产核对稿 `.production.3` 改由 `--production-review` 保留只读。
 
 **准备官方 test 执行版。** 在包根用 `./packs/bulk-rnaseq/site/prepare-pack --test-execution ../rnaseq ../test-pack` 从可信离线 Git 制备。核对[执行声明](../../packs/bulk-rnaseq/site/test/TEST.md#制备测试执行包)、八槽参考和镜像映射，预览时加 `--nextflow-profile test`。新执行版按声明的角色收取文件。内部步骤保留任务记录，无需补填样本标签。QC 未判定，正式环境仍须核准和预检。输入、源码与历史生产核对稿保持只读。
 
@@ -208,7 +208,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 
 ## 首次准备 Bulk 站点
 
-**先看制备结果。** 本版默认 `prepare-pack` 生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.3.images.1`（`ready=false`、无 `review_only`），可直接用 `helixweave init --pack` 预览并复用已有 `rnaseq-reference-v1` 参考与输入目录；若只需对照历史生产核对稿 `.production.3`（`review_only: true`、`production-images.json`），显式加 `--production-review`，该核对稿仍只能只读导入、禁止建号或启动。制备报告中的候选锁仅供比对，不能代替站点授权。请保留已有站点及其获准的执行包。
+**先看制备结果。** 本版默认 `prepare-pack` 生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.4.images.1`（`ready=false`、无 `review_only`），可直接用 `helixweave init --pack` 预览并复用已有 `rnaseq-reference-v1` 参考与输入目录；若只需对照历史生产核对稿 `.production.3`（`review_only: true`、`production-images.json`），显式加 `--production-review`，该核对稿仍只能只读导入、禁止建号或启动。制备报告中的候选锁仅供比对，不能代替站点授权。请保留已有站点及其获准的执行包。
 
 官方 `test` 另用 `./start-site --prepare ../test-site --bulk-test` 生成输入草稿。已有可信离线 Git 仓库时，用 `./start-site --prepare ../test-source --bulk-test --test-source ../rnaseq` 在另一新目录核对源码。查看新目录的 `test-checks.json`、[测试输入与源码说明](../../packs/bulk-rnaseq/site/test/TEST.md) 和[任务候选说明](../../packs/bulk-rnaseq/site/test/TASKS.md)。两种副本均预填 `NextflowProfile=test`，尚未通过站点预检。禁止套用生产锁、建号或启动。
 
@@ -265,7 +265,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 ./packs/bulk-rnaseq/site/prepare-pack ../rnaseq ../bulk-pack > ../bulk-summary.json
 ```
 
-工具只取随包声明指定的提交，忽略当前工作区改动。默认生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.3.images.1`（按 S2i 声明 55 个进程键、24 个镜像坐标与 12 个交付进程、每样本 17 条 `source_bytes` 规则与 1 条 TIN 原表，未含合并矩阵，单样本 TIN 指标为 `rseqc.tin.median_score`，保持 `ready=false`）。已有经核对的逐坐标镜像表或旧站点配置与坐标映射时，可在制备时加 `--coordinates` / `--reuse-profile` 与 `--candidate-profile ../bulk-images.json` 按坐标生成待核对的候选 `--profile`（仅补缺失坐标，冲突或短名猜配拒绝，不自动核准）。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法、`--production-review`（保留历史 `.production.3` 只读核对稿）和 `--test-execution`。核对只检查映射，不查镜像实物。制备完成后按[首站步骤](#用本站已确认的设置准备独立测试站点)加 `--include-nextflow-config`（或使用生成的 `--profile`）预览并由指定管理员确认。
+工具只取随包声明指定的提交，忽略当前工作区改动。默认生成普通 Bulk 执行包 `1.0.0-alpha.4.execution.4.images.1`（按 S2i 声明 55 个进程键、24 个镜像坐标与 15 个交付进程、逐样本 19 条与整批 6 条规则，含 TIN 原表和五张矩阵，单样本 TIN 指标为 `rseqc.tin.median_score`，保持 `ready=false`）。已有经核对的逐坐标镜像表或旧站点配置与坐标映射时，可在制备时加 `--coordinates` / `--reuse-profile` 与 `--candidate-profile ../bulk-images.json` 按坐标生成待核对的候选 `--profile`（仅补缺失坐标，冲突或短名猜配拒绝，不自动核准）。用 `./packs/bulk-rnaseq/site/prepare-pack --help` 查看所需提交、`--check-images` 只读核对用法、`--production-review`（保留历史 `.production.3` 只读核对稿）和 `--test-execution`。核对只检查映射，不查镜像实物。制备完成后按[首站步骤](#用本站已确认的设置准备独立测试站点)加 `--include-nextflow-config`（或使用生成的 `--profile`）预览并由指定管理员确认。
 
 ### 用本地文件生成参考声明
 
@@ -300,7 +300,7 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 ## 其他本地站点工具
 
 - **Hi-TrAC**　按 [本机站点指南](../../packs/hitrac-preprocess/site/SITE.md) 使用 `python3 -B packs/hitrac-preprocess/site/prepare.py` 配合 alpha.5 换版套件的修正入口另建站点，或加 `--site-roots` 为既有站点制备执行条目。仅新建空站核准配置后首次用 `./start-site --bootstrap alice ../my-hitrac/site.json`。在 **Prepare run** 后由管理员用 `python3 -B ../my-hitrac/preview.py "$run_id"` 核对本次封存计划。仅在核准的环境手动启动。核对 `usage_warning` 中的 **Not for quantitative use**。仅供检查执行、归属、下载和展示。请勿用 BEDPE、计数或衍生指标做定量和下游分析，转交时附上此限制。新锁须独立核准，不支持同次续跑。
-- **ENCODE**　按[站点接入](../../packs/encode-chipseq/site/SITE.md)另备 `1.0.0-alpha.4` 执行副本、审核新锁和 Snakemake 配置。演示锁不能替用。旧 `alpha.3` 只交付细胞器表与计数，换版保留旧副本和历史。检查 Picard、Java、bedtools、MACS3 和 bamCoverage 等依赖。此入口没有同次续跑。
+- **ENCODE**　按[站点接入](../../packs/encode-chipseq/site/SITE.md)另备 `1.0.0-alpha.5` 执行副本、审核新锁和 Snakemake 配置。演示锁不能替用。旧 `alpha.3` 只交付细胞器表与计数，换版保留旧副本和历史。检查 Picard、Java、bedtools、MACS3 和 bamCoverage 等依赖。使用 IDR 时还需独立的 IDR 运行环境。此入口没有同次续跑。
 
 本版 Snakemake 文件型任务在明确启动后按封存计划为本次尝试建立只读副本。预检不复制文件。工作缓存需另留所选输入和参考成员的空间。隔离站点已用本机 Snakemake 8.30.0 核对无对照人源小样及逐样本下载，容器未验。请勿手动补件或挂载整个输入根。Hi-TrAC 和 ENCODE 均未通过正式结果发布验收。
 
@@ -316,6 +316,8 @@ systemd-run --user --scope --quiet --collect -p Delegate=yes -- \
 6. 成功后打开 **Results**，确认选中的结果代，查看 **Quality checks**，再下载所需文件。工作流报告与已经核对的测量项分开显示。核对归属和交接状态，保留这一代的清单摘要。
 
 **中断后核对。** 先查原尝试是否排空，保留原锁、环境、工作目录和缓存。旧版 `64f47f1e` 遇到 Nextflow 的 `ABORTED` 行退出列为 `-` 且缺失 `.exitcode` 时可能报 `TRACE_UNAVAILABLE`。本候选仅在引擎失败且已排空的 Docker 记录能按工作目录和镜像唯一确认非零退出码时使用该值。已有退出文件必须一致。不要手动补文件或改写记录。只有服务端确认可恢复时，才从原运行续跑。
+
+**新交付。** `.execution.4.images.1` 需核对 `TableValidator` 及新锁。按[矩阵使用说明](GUIDE.md#salmon-矩阵)查看独立交接项。原站继续使用其已核准的版本，旧记录不回填。
 
 **隔离实测。** 普通 Bulk 的 `.execution.2.images.1` 在 Docker 上中断后复用 9 项，另完成 34 项。与冷跑相比，16 份下载中 11 份字节相同，两份 FastQC ZIP 解压后相同，STAR 汇总仅时间和速度不同。BAM 与索引字节有别，22,140 条比对记录计入重复次数后相同，顺序不同。引擎内部 Salmon 表有 174/4,599 行估计值不同，最大绝对差 1.561，该表未交付。逐表核对已确认两个运行各自 8 张原表的样本列。两份交付均未封存这些矩阵，保留原交接状态。只验同机离线副本，未确认科学等价或其他配置。
 

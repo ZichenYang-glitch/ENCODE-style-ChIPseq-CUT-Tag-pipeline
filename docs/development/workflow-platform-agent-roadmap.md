@@ -7,8 +7,8 @@
 | 范围 | 已有证据 | 仍待验证 |
 | --- | --- | --- |
 | 工作台与 CLI | 从 **Workflows** 选择本站流程，从 **Runs** 查执行记录和结果。可映射 TSV 表头、检索和复用样本、扫描目录配对、重开草稿和整表换批。`pack search` 可查流程目录。计数演示下载的 `counts.tsv` 合计为 17，候选以 **Whole-run download only** 区分整批下载和下游交接阻塞 | 候选同版复核、正式站点切换及视觉确认 |
-| [普通 Bulk RNA-seq](../../packs/bulk-rnaseq/README.md) | 实验室 Web 首跑完成 52 项，清单 22 件。另在隔离站用原核准 `.execution.2.images.1` 和 Docker 验证中断恢复，复用 9 项、完成 34 项并发布。独立冷跑 43 项。各 16 件下载与同机离线验读通过（IRENE-524） | [部分字节和内部估计值不同](../../packaging/linux/SITE.md#从-bulk-输入到下载)，IRENE-537 查明两个运行各 8 张原表的列对应同一确认样本。旧交付没有封存矩阵。未签科学等价、新锁、官方 test、Apptainer、异机交接或本候选现场验证 |
-| [ENCODE](../../packs/encode-chipseq/site/SITE.md) | IRENE-523 隔离站点执行副本 `1.0.0-alpha.4`，无对照人源 ChIP-seq 两份共 8 件，公开 CUT&Tag 窄峰和宽峰各 5 件。授权下载和重启后同代复读 18/18。仅窄峰 CUT&Tag 有非空峰 | 真实 ChIP-seq 非空峰、对照、容器和 S4 科学等价待验。不支持同次续跑。演示包仍为 `alpha.2` 只读，合成结果回放通过 |
+| [普通 Bulk RNA-seq](../../packs/bulk-rnaseq/README.md) | 实验室 Web 首跑完成 52 项，清单 22 件。另在隔离站用原核准 `.execution.2.images.1` 和 Docker 验证中断恢复，复用 9 项、完成 34 项并发布。独立冷跑 43 项。各 16 件下载与同机离线验读通过（IRENE-524） | [部分字节和内部估计值不同](../../packaging/linux/SITE.md#从-bulk-输入到下载)，IRENE-537 查明两个运行各 8 张原表的列对应同一确认样本。旧交付没有封存矩阵。新版 `.execution.4.images.1` 独立核验五张 Salmon 矩阵与同代来源，合成双样本可交接（IRENE-542）。协议及另三张矩阵未验。未签科学等价、新锁、官方 test、Apptainer、异机交接或本候选现场验证 |
+| [ENCODE](../../packs/encode-chipseq/site/SITE.md) | IRENE-523 隔离站点执行副本 `1.0.0-alpha.4`，无对照人源 ChIP-seq 两份共 8 件，公开 CUT&Tag 窄峰和宽峰各 5 件。授权下载和重启后同代复读 18/18。另在隔离站用 `alpha.5` 处理 K562 CTCF 两个重复和共用对照，各取前 1,048,576 条。交付 6,876 和 4,502 个窄峰，重启前后均能取回 13 件（IRENE-536） | 小样 IDR 自一致性比值 2.482，判级 `fail`。不能外推到完整实验。容器和 S4 科学等价待验。不支持同次续跑。演示包仍为 `alpha.2` 只读，合成结果回放通过 |
 | [Hi-TrAC](../../packs/hitrac-preprocess/site/SITE.md) | 已安装 `1.0.0-alpha.5`。三组人源切片首组更正为 506/228。[双文库复算](../../test/hitrac_qualification/alpha5/README.md)覆盖 225,000 对、119,100 条 all、42,835 条 noBg 和 30 个汇总值。重启后复核 5 份原件（IRENE-538） | 两库均为前缀。末端 9 bp 边界和文库差异需独立科学判读。保留旧件仅供追溯。新旧版都不用于定量或下游分析，不支持同次续跑 |
 
 本轮合成包完整检查为 Bulk 6/6、Hi-TrAC 3/3、ENCODE 4/4、计数示例 6/6。断网 QEMU 中 5.4.0-26 与 6.8.0-31 两个内核均实测只读验收，临时四卷和五个目录访问测试通过。跨内核复制合成结果后，清单摘要、运行、尝试、结果代、QC 相符，错误摘要、缺件和损坏均拒绝。仅 6.8 + crun 跑通四包检查。低版本真机、异机实物和正式站点证据各自保留。

@@ -130,6 +130,12 @@ sha256sum --quiet -c SHA256SUMS
 
 普通 Bulk 执行版的 `rseqc.tin.median_score` 取自该样本 TIN 原表的 `TIN(median)`，单位为 `score`。它只描述这一项测量，不能据此判定整批质量或推断已交付合并矩阵。
 
+### Salmon 矩阵
+
+普通 Bulk 的 `.execution.4.images.1` 从同一结果代核对每个样本的 `quant.sf`、三列转录本与基因映射及五张矩阵。用 `helixweave bundle inspect "$GEN" --manifest-sha256 "$PIN"` 在 `bundle.handoffs` 查 `salmon-matrices-v1`。仅当该项为 `ready` 时，按 `member_artifact_ids` 取齐原件。用每张表的样本列对应关系确认身份，各表列序可以不同。
+
+五张矩阵分别给出转录本与基因的估计计数、TPM，以及转录本的有效长度（bp）。估计计数允许小数。完整 RNA 交接还需要样本协议、基因有效长度和两种缩放计数，仍可能显示 `blocked`。早期交付仅保留原有文件。
+
 **看样本报告。** 提供 **Sample summary** 和 **Download original** 时，可下载原表，区分已核对的 QC 数值与流程报告的其他字段。各流程当前能查看的内容和实测范围见[随包说明](README.md#在演示中选择工作流)。
 
 **隔离实测的范围。** ENCODE 执行副本 `1.0.0-alpha.4` 在隔离站点核过人源 ChIP-seq 两份样本共 8 件、公开 CUT&Tag 窄峰和宽峰各 5 件，重启后均能复读。仅窄峰 CUT&Tag 有非空峰。均为无对照小样，不能据此判断科学质量。
