@@ -118,12 +118,12 @@ func (x *Executor) matchPlan(p Plan, snap Snapshot, reserved bool) (*runner.Sele
 // Pre-arm the declared result parents before even a very short job can
 // publish its output. Do not give the engine a copy of the owner table.
 func snakeDirs(plan bundle.OutputPlan) []string {
-	var dirs []string
-	for _, member := range plan.Members {
-		dirs = append(dirs, path.Dir("results/"+member.Path))
+	dirs := plan.OutputParents()
+	for i, dir := range dirs {
+		dirs[i] = path.Join("results", dir)
 	}
 	slices.Sort(dirs)
-	return slices.Compact(dirs)
+	return dirs
 }
 
 // PlanSnapshot binds the hook input to the consumed revision. The caller

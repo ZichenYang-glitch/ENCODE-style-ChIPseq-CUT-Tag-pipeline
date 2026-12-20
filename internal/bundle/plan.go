@@ -399,6 +399,19 @@ func scalar(v jsontext.Value) (jsontext.Kind, jsontext.Value) {
 	return kind, canonical
 }
 
+// OutputParents includes the parents of optional fixed paths even when
+// no required member shares the directory. It never expands a wildcard.
+func (p OutputPlan) OutputParents() []string {
+	dirs := make(map[string]bool)
+	for name := range p.fixed {
+		dirs[path.Dir(name)] = true
+	}
+	for _, m := range p.Members {
+		dirs[path.Dir(m.Path)] = true
+	}
+	return slices.Sorted(maps.Keys(dirs))
+}
+
 func (p OutputPlan) applies(when scalars, keys map[string]bool) (bool, error) {
 	active := true
 	for key, literal := range when {

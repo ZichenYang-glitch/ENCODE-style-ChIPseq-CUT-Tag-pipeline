@@ -23,6 +23,22 @@ const selectedRows = `{"samples":["S","S","S1"],"owners":[
 "selection":{"references":{},"config":{"filter":true},"members":[
 {"role":"lane","scope":"sample","owner":"S1","route_id":"lane","relative_path":"s000002/lane-2.bin"}]}}`
 
+func TestOptionalOutputParent(t *testing.T) {
+	rules := strings.Replace(selectedRules, "exp/{experiment}.out*", "idr/{experiment}.out", 1)
+	p, err := Plan([]byte(rules), []byte(selectedRows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The watcher starts before a short rule can write its first file.
+	if got := p.OutputParents(); !slices.Equal(got, []string{".", "idr", "s000001", "s000002"}) {
+		t.Fatal("missing or duplicate result parents", got)
+	}
+	// Pre-arming the parent neither requires the output nor attests to it.
+	if entries, err := p.Select([]string{"note.txt", "s000002/lane-2.bin", "s000002/chosen", "s000001/chosen"}); err != nil || len(entries) != 4 {
+		t.Fatal("optional file became mandatory", entries, err)
+	}
+}
+
 func TestOutputSelection(t *testing.T) {
 	p, err := Plan([]byte(selectedRules), []byte(selectedRows))
 	if err != nil || len(p.Members) != 4 || p.Members[0].Role != "filtered" {
