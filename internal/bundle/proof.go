@@ -39,10 +39,6 @@ type proof struct {
 
 var sha256Hex = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-func BindEvidence(run, attempt, receipt, validator string, plan OutputPlan, artifacts []Artifact) (Evidence, error) {
-	return (Analysis{}).Bind(run, attempt, receipt, validator, plan, artifacts)
-}
-
 // Bind commits the bounded findings to the exact plan, receipt and files.
 // The offline reader derives them again before comparing the proof set.
 func (a Analysis) Bind(run, attempt, receipt, validator string, plan OutputPlan, artifacts []Artifact) (Evidence, error) {
@@ -98,9 +94,6 @@ func (a Analysis) Bind(run, attempt, receipt, validator string, plan OutputPlan,
 	return out, nil
 }
 
-func verifyProofs(data []byte, h header, plan OutputPlan, artifacts []Artifact) bool {
-	return (Analysis{}).verifyProofs(data, h, plan, artifacts)
-}
 func (a Analysis) verifyProofs(data []byte, h header, plan OutputPlan, artifacts []Artifact) bool {
 	if sel := plan.selection; sel != nil {
 		if len(sel.References) == 1 {

@@ -175,9 +175,6 @@ func walk(root *safefs.Root, dir string, visit func(string) error) error {
 	return nil
 }
 
-// Verify checks a standalone generation directory, including unlisted entries.
-func Verify(root *safefs.Root) Verification { return verify(root, ".", "", "") }
-
 // Verifier is wired by the command. The archive reader never runs a Pack
 // or loads a converter from a generation.
 type Verifier struct {
@@ -189,9 +186,6 @@ type Verifier struct {
 }
 
 func (v Verifier) Verify(root *safefs.Root) Verification { return v.inventory(root, ".", "", "", nil) }
-func verify(root *safefs.Root, dir, run, g string) Verification {
-	return (Verifier{}).inventory(root, dir, run, g, nil)
-}
 func (v Verifier) inventory(root *safefs.Root, dir, run, g string, pruned map[string]bool) Verification {
 	result := Verification{Issues: []string{}}
 	var h header

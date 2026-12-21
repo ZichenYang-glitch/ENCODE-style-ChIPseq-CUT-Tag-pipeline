@@ -139,6 +139,10 @@ func (f *controlFixture) execute(t *testing.T) runner.LaunchIntent {
 }
 func (f *controlFixture) freeze(t *testing.T, i runner.LaunchIntent) lifecycle.Publication {
 	t.Helper()
+	return f.freezeID(t, i, "g1")
+}
+func (f *controlFixture) freezeID(t *testing.T, i runner.LaunchIntent, id string) lifecycle.Publication {
+	t.Helper()
 	out, e := pack.Read(f.driver.Work, "runs/"+i.Run+"/attempts/"+i.Attempt+"/stdout", 256)
 	requireOK(t, e)
 	if string(out) != "fragments\n11\n" {
@@ -154,7 +158,7 @@ func (f *controlFixture) freeze(t *testing.T, i runner.LaunchIntent) lifecycle.P
 	site, e := fixtureSite(ast)
 	requireOK(t, e)
 	v := lifecycle.VerificationInput{Pack: ast, Hooks: site, Outputs: []runner.TraceOutput{{Evidence: pack.EvidenceSource{ID: "counts", Role: "counts", Path: "counts.tsv"}}}, Anchors: []string{"counts.tsv"}, Samples: json.RawMessage(`{"samples":["A","B"]}`), Tier: "qualified"}
-	p, e := f.svc.VerifyAndFreeze(t.Context(), f.disk, f.driver, lifecycle.Publication{Run: i.Run, Attempt: i.Attempt, Epoch: i.Epoch, ID: "g1", Revision: f.state(t).Revision}, v)
+	p, e := f.svc.VerifyAndFreeze(t.Context(), f.disk, f.driver, lifecycle.Publication{Run: i.Run, Attempt: i.Attempt, Epoch: i.Epoch, ID: id, Revision: f.state(t).Revision}, v)
 	requireOK(t, e)
 	return p
 }
@@ -227,6 +231,29 @@ func TestQuarantinedPublicationRecovery(t *testing.T) {
 	}
 }
 
+func TestPublishedGenerationCAS(t *testing.T) {
+	f := setupControl(t)
+	ctx := t.Context()
+	i := f.execute(t)
+	first, second := f.freeze(t, i), f.freezeID(t, i, "g2")
+	results := make(chan error, 2)
+	for _, p := range []lifecycle.Publication{first, second} {
+		go func() { results <- f.svc.Publish(ctx, f.disk, p) }()
+	}
+	a, b := <-results, <-results
+	if (a == nil) == (b == nil) {
+		t.Fatal("expected a single winner", a, b)
+	}
+	winner := f.state(t).Generation
+	if winner == first.ID {
+		first, second = second, first
+	}
+	if winner != second.ID || f.svc.Publish(ctx, f.disk, first) == nil {
+		t.Fatal("replayed a stale publication", winner)
+	}
+	requireOK(t, f.svc.Publish(ctx, f.disk, second))
+}
+
 func TestPublicationRecoveryAndCleanup(t *testing.T) {
 	f := setupControl(t)
 	ctx := t.Context()
@@ -256,6 +283,12 @@ func TestPublicationRecoveryAndCleanup(t *testing.T) {
 	if e := f.svc.Publish(ctx, disk, p); e == nil {
 		t.Fatal("expected interruption")
 	}
+	stage := "runs/" + i.Run + "/.staging"
+	requireOK(t, f.disk.Results.Rename(stage, stage+"-held"))
+	if err := f.svc.Publish(ctx, f.disk, p); err == nil || f.state(t).Generation != "" {
+		t.Fatal("advanced without staging parent", err)
+	}
+	requireOK(t, f.disk.Results.Rename(stage+"-held", stage))
 	if e := f.svc.Cancel(ctx, f.p, i.Run, 1, "stop"); !errors.Is(e, lifecycle.ErrPublish) {
 		t.Fatal(e)
 	}
@@ -300,6 +333,24 @@ func TestPublicationRecoveryAndCleanup(t *testing.T) {
 	requireOK(t, f.db.ReleasePin(ctx, pin.ID, pin.Holder))
 	requireOK(t, collect(gc, &f.p))
 	requireOK(t, collect(gc, &f.p))
+	for _, old := range []bool{false, true} {
+		if old {
+			requireOK(t, f.roots[safefs.Database].Remove("locks/"+i.Run+"/published-head", false))
+		}
+		for _, id := range []string{p.ID, "fresh"} {
+			replay := p
+			replay.ID = id
+			if err := f.svc.Publish(ctx, f.disk, replay); err == nil {
+				t.Fatal("resurrected a withdrawn publication", id)
+			}
+		}
+		if head, err := f.disk.Results.Read("runs/" + i.Run + "/CURRENT"); !errors.Is(err, os.ErrNotExist) {
+			if head != nil {
+				_ = head.Close()
+			}
+			t.Fatal("restored withdrawn head", err)
+		}
+	}
 	if e = f.db.PinGeneration(ctx, f.p, pin); !errors.Is(e, lifecycle.ErrGone) {
 		t.Fatal(e)
 	}

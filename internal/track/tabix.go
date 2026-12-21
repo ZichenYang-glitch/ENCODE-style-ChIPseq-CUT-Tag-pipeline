@@ -10,7 +10,6 @@ import (
 	"github.com/biogo/hts/bgzf"
 	"io"
 	"io/fs"
-	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -66,10 +65,6 @@ func overlapsBin(k uint32, a, b int) bool {
 	}
 	return false
 }
-func encodeIntervals(rows []interval) ([]byte, []byte, error) {
-	return encodeBounded(context.Background(), rows, math.MaxInt64)
-}
-
 func encodeBounded(ctx context.Context, rows []interval, remaining int64) ([]byte, []byte, error) {
 	slices.SortStableFunc(rows, func(a, b interval) int {
 		return cmp.Or(strings.Compare(a.chrom, b.chrom), cmp.Compare(a.start, b.start), cmp.Compare(a.end, b.end))

@@ -165,7 +165,7 @@ func TestInternalImageReadback(t *testing.T) {
 		for i := range rows {
 			rows[i].Source = l.TaskSource(rows[i])
 		}
-		l.Evidence, err = BindEvidence(l.Run, l.Attempt, l.Receipt(), l.Pack, p, files)
+		l.Evidence, err = (Analysis{}).Bind(l.Run, l.Attempt, l.Receipt(), l.Pack, p, files)
 		if err != nil {
 			t.Fatal(err)
 		}

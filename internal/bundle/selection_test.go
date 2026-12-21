@@ -229,16 +229,16 @@ func TestSelectionLaneProof(t *testing.T) {
 	}
 	h := header{Run: "run", Attempt: "attempt", Reference: json.RawMessage("null")}
 	id := strings.Repeat("a", 64)
-	e, err := BindEvidence(h.Run, h.Attempt, id, id, plan(original), nil)
+	e, err := (Analysis{}).Bind(h.Run, h.Attempt, id, id, plan(original), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := json.Marshal(e)
-	if err != nil || !verifyProofs(b, h, plan(original), nil) {
+	if err != nil || !(Analysis{}).verifyProofs(b, h, plan(original), nil) {
 		t.Fatal("legitimate repeated lane rejected", err)
 	}
 	for _, rows := range []string{`["S","S1"]`, `["S","S1","S"]`, `["S","S","S1","S"]`} {
-		if verifyProofs(b, h, plan(rows), nil) {
+		if (Analysis{}).verifyProofs(b, h, plan(rows), nil) {
 			t.Fatal("unbound sample row sequence", rows)
 		}
 	}
@@ -311,7 +311,7 @@ func TestRunOutputReadback(t *testing.T) {
 	check := func(want bool) {
 		t.Helper()
 		l.Trace.Tasks = []Task{b, a}
-		l.Evidence, err = BindEvidence(l.Run, l.Attempt, l.Receipt(), h.Pack.Lock, p, files)
+		l.Evidence, err = (Analysis{}).Bind(l.Run, l.Attempt, l.Receipt(), h.Pack.Lock, p, files)
 		raw, e := json.Marshal(l)
 		if err != nil || e != nil || d.verifyTrace(raw, h, p, files, Manifest{}) != want {
 			t.Fatal("unexpected task ownership", l.Trace.Tasks, err, e)
@@ -328,11 +328,11 @@ func TestRunOutputReadback(t *testing.T) {
 	l.Trace.Index = native
 
 	evidence, err := json.Marshal(l.Evidence)
-	if err != nil || !verifyProofs(evidence, h, p, files) {
+	if err != nil || !(Analysis{}).verifyProofs(evidence, h, p, files) {
 		t.Fatal("original proof", err)
 	}
 	changed, err := Plan([]byte(strings.Replace(contract, `"counts.tsv"`, `"other.tsv"`, 1)), []byte(rows))
-	if err != nil || verifyProofs(evidence, h, changed, files) {
+	if err != nil || (Analysis{}).verifyProofs(evidence, h, changed, files) {
 		t.Fatal("source not frozen", err)
 	}
 	a.Sources, b.Sources = b.Sources, a.Sources

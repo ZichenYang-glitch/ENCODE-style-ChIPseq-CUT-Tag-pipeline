@@ -242,10 +242,6 @@ func (c *fixtureCase) loadPublication(fr *safefs.Root, driver string, inputsOnly
 
 var fixtureVerbs = []string{"validate", "plan", "extract", "qc"}
 
-func fixtureSite(a *pack.AST) (hook.Site, error) {
-	return fixtureInterpreters(a, a.Driver() == "custom")
-}
-
 func fixtureInterpreters(a *pack.AST, runCustom bool) (hook.Site, error) {
 	site := hook.Site{Processes: proctree.Config{AllowSubreaper: true}, Interpreters: map[string]hook.Interpreter{}}
 	aliases := map[string]string{"python": "/usr/bin/python3", "r": "/usr/lib/R/bin/exec/R", "sh": "/usr/bin/dash"}

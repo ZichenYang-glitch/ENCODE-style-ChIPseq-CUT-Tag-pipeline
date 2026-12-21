@@ -6,8 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -77,29 +77,40 @@ func sources(t *testing.T, g string) map[string]Source {
 	add("bundle.json", string(h))
 	return m
 }
+
+// Seed an existing generation for reader and retention tests. Publication
+// recovery and competing writers use run.Service.Publish in control_test.go.
 func (f *fixture) publish(t *testing.T, g string) {
 	t.Helper()
-	if err := f.Publish(f.state.Current, g, sources(t, g)); err != nil {
+	dir := f.base + "/generations/" + g
+	m := Manifest{Version: "1.0", Files: map[string]File{}}
+	for name, src := range sources(t, g) {
+		if err := f.volume.EnsureDir(path.Dir(dir + "/" + name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.volume.Write(dir+"/"+name, src.Content, false); err != nil {
+			t.Fatal(err)
+		}
+		m.Files[name] = src.Expected
+	}
+	if err := writeJSON(f.volume, dir+"/manifest.json", m); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.record("publish-"+g, PublishIntent{Previous: f.state.Current, Manifest: traceDigest(m)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.volume.Write(f.base+"/CURRENT", strings.NewReader(g+"\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.commitHead(g); err != nil {
 		t.Fatal(err)
 	}
 	f.state.Current = g
 }
-func TestPublishAndVerify(t *testing.T) {
+
+func TestVerifyPublishedGeneration(t *testing.T) {
 	f := newFixture(t)
 	f.publish(t, "g1")
-	if err := f.Publish("", "g1", sources(t, "g1")); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Publish("wrong", "g2", sources(t, "g2")); err == nil {
-		t.Fatal("stale publish")
-	}
-	bad := sources(t, "g2")
-	a := bad["data/a.bam"]
-	a.Content = strings.NewReader("bad")
-	bad["data/a.bam"] = a
-	if err := f.Publish("g1", "g2", bad); err == nil {
-		t.Fatal("digest not checked")
-	}
 	if g, _ := f.current(); g != "g1" {
 		t.Fatal(g)
 	}
@@ -109,13 +120,13 @@ func TestPublishAndVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = r.Close() }()
-	if v := Verify(r); !v.OK {
+	if v := (Verifier{}).Verify(r); !v.OK {
 		t.Fatal(v)
 	}
 	if err = os.Symlink("/dev/null", dir+"/unexpected"); err != nil {
 		t.Fatal(err)
 	}
-	if Verify(r).OK {
+	if (Verifier{}).Verify(r).OK {
 		t.Fatal("unlisted link accepted")
 	}
 	if err = os.Remove(dir + "/unexpected"); err != nil {
@@ -124,31 +135,13 @@ func TestPublishAndVerify(t *testing.T) {
 	if err = os.Remove(dir + "/data/a.bam"); err != nil {
 		t.Fatal(err)
 	}
-	if Verify(r).OK {
+	if (Verifier{}).Verify(r).OK {
 		t.Fatal("missing file accepted")
 	}
 	for _, invalid := range []string{`{"path":"/secret"}`, `{"path":"valid","path":"bad"}`, `{"meta":{"key":["C:\\secret"]}}`} {
 		if checkJSON([]byte(invalid)) == nil {
 			t.Fatal(invalid)
 		}
-	}
-}
-func TestPublishedGenerationCAS(t *testing.T) {
-	f := newFixture(t)
-	f.publish(t, "g1")
-	second, err := New(f.db, f.volume, f.run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src2, src3 := sources(t, "g2"), sources(t, "g3")
-	var a, b error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); a = f.Publish("g1", "g2", src2) }()
-	go func() { defer wg.Done(); b = second.Publish("g1", "g3", src3) }()
-	wg.Wait()
-	if (a == nil) == (b == nil) {
-		t.Fatal(a, b)
 	}
 }
 func TestRetentionAndPins(t *testing.T) {
@@ -285,7 +278,7 @@ func TestRolePruneAndWorkPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = p.Close()
-	if v := verify(f.volume, strings.TrimSuffix(dir, "/"), f.run, "g1"); v.OK {
+	if v := f.Verifier.inventory(f.volume, strings.TrimSuffix(dir, "/"), f.run, "g1", nil); v.OK {
 		t.Fatal("pruned generation passed verify")
 	}
 	if err = f.DeleteRun(f.work, true, f.load); err != nil {
@@ -305,70 +298,32 @@ func TestDeleteRecovery(t *testing.T) {
 	if err := f.DeleteGeneration("g1", true, f.load); err != nil {
 		t.Fatal("replay after unlinking CURRENT", err)
 	}
-	if err := f.Publish("", "g1", sources(t, "g1")); err == nil {
-		t.Fatal("reused retired generation")
-	}
-}
-func TestPublishRecovery(t *testing.T) {
-	f := newFixture(t)
-	f.publish(t, "g1")
-	f.publish(t, "g2")
-	if err := f.Publish("g2", "g1", sources(t, "g1")); err == nil {
-		t.Fatal("republished history")
-	}
-	// Simulate the complete target just before atomic CURRENT replacement.
-	if err := f.db.Write(f.control+"/published-head", strings.NewReader("g1\n"), true); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.volume.Write(f.base+"/CURRENT", strings.NewReader("g1\n"), true); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.volume.Rename(f.base+"/.staging", f.base+"/held"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Publish("g1", "g2", sources(t, "g2")); err == nil {
-		t.Fatal("advanced despite unavailable rename source parent")
-	}
-	if g, err := f.current(); err != nil || g != "g1" {
-		t.Fatal(g, err)
-	}
-	if err := f.volume.Rename(f.base+"/held", f.base+"/.staging"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Publish("g1", "g2", sources(t, "g2")); err != nil {
-		t.Fatal(err)
-	}
-	if g, err := f.current(); err != nil || g != "g2" {
-		t.Fatal(g, err)
+	if _, err := f.Pin("g1"); err == nil {
+		t.Fatal("pinned a retired generation")
 	}
 }
 
-func TestWithdrawnHeadNeverBecomesFirstPublication(t *testing.T) {
+func TestWithdrawnHeadPreservesEarlierReaders(t *testing.T) {
 	f := newFixture(t)
 	f.publish(t, "g1")
 	f.publish(t, "g2")
 	if err := f.DeleteGeneration("g2", true, f.load); err != nil {
 		t.Fatal(err)
 	}
-	for _, g := range []string{"g1", "fresh"} {
-		err := f.Publish("", g, sources(t, g))
+	for _, old := range []bool{false, true} {
+		if old {
+			if err := f.db.Remove(f.control+"/published-head", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := f.Pin("g2")
 		var gone *ErrArtifactGone
 		if !errors.As(err, &gone) || gone.Generation != "g2" || gone.Code != "GENERATION_DELETED" {
-			t.Fatalf("publish %s: %v", g, err)
+			t.Fatal("withdrawn generation accessible", err)
 		}
 		if current, err := f.current(); err != nil || current != "" {
-			t.Fatalf("withdrawn head changed to %q: %v", current, err)
+			t.Fatal(current, err)
 		}
-	}
-	// Pre-receipt control directories still contain the original intents and tombstone.
-	if err := f.db.Remove(f.control+"/published-head", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Publish("", "g1", sources(t, "g1")); err == nil {
-		t.Fatal("replayed prior-format initial intent")
-	}
-	if current, err := f.current(); err != nil || current != "" {
-		t.Fatal(current, err)
 	}
 	pin, err := f.Pin("g1")
 	if err != nil {

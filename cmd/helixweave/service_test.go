@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
@@ -472,4 +473,8 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	}
 	request("POST", "auth/logout", obj{}, true, 200)
 	request("GET", "auth/accounts", nil, true, 401)
+}
+
+func fixtureSite(a *pack.AST) (hook.Site, error) {
+	return fixtureInterpreters(a, a.Driver() == "custom")
 }

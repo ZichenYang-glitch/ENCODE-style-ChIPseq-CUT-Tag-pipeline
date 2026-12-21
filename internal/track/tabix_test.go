@@ -3,6 +3,7 @@ package track
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"testing"
 )
 
@@ -11,7 +12,7 @@ func TestBedIndexAcrossBlocks(t *testing.T) {
 	for i := range rows {
 		rows[i] = interval{"chr1", i * 7, i*7 + 4, fmt.Sprintf("chr1\t%d\t%d", i*7, i*7+4)}
 	}
-	data, idx, e := encodeIntervals(rows)
+	data, idx, e := encodeBounded(t.Context(), rows, math.MaxInt64)
 	if e != nil {
 		t.Fatal(e)
 	}

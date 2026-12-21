@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func (w slowWriter) Write(p []byte) (int, error) { w.check(); return w.ResponseR
 
 type testServer struct {
 	*Server
-	volume *safefs.Root
+	volume, control *safefs.Root
 }
 
 func newServer(t *testing.T) *testServer {
@@ -95,16 +96,44 @@ func serverWithControl(t *testing.T) (*testServer, *safefs.Root) {
 	store.Verified = &bundle.VerifiedFiles{}
 	t.Cleanup(store.Verified.Close)
 	noPrunes := func(string, []bundle.PruneTarget) (map[string]string, error) { return nil, nil }
-	return &testServer{New(store, "run1", nil, noPrunes), volume}, db
+	return &testServer{New(store, "run1", nil, noPrunes), volume, db}, db
 }
+func (s *testServer) seed(t *testing.T, g string, src map[string]bundle.Source) {
+	t.Helper()
+	dir := "runs/run1/generations/" + g + "/"
+	m := bundle.Manifest{Version: "1.0", Files: map[string]bundle.File{}}
+	for name, f := range src {
+		if err := s.volume.EnsureDir(path.Dir(dir + name)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.volume.Write(dir+name, f.Content, false); err != nil {
+			t.Fatal(err)
+		}
+		m.Files[name] = f.Expected
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.volume.Write(dir+"manifest.json", bytes.NewReader(raw), false); err != nil {
+		t.Fatal(err)
+	}
+	seal, err := json.Marshal(bundle.PublishIntent{Manifest: fmt.Sprintf("%x", sha256.Sum256(raw))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.control.Write("locks/run1/publish-"+g, bytes.NewReader(seal), false); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.volume.Write("runs/run1/CURRENT", strings.NewReader(g+"\n"), true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPinnedHTTP(t *testing.T) {
 	s := newServer(t)
-	if e := s.store.Publish("", "g1", sources(t, "g1", false)); e != nil {
-		t.Fatal(e)
-	}
-	if e := s.store.Publish("g1", "g2", sources(t, "g2", false)); e != nil {
-		t.Fatal(e)
-	}
+	s.seed(t, "g1", sources(t, "g1", false))
+	s.seed(t, "g2", sources(t, "g2", false))
 	expired := bundle.Retention{Policy: bundle.Ephemeral, Expires: time.Now().Add(-time.Hour)}
 	load := func(check bundle.CheckHead) (bundle.State, error) {
 		return bundle.State{Run: expired, Current: "g2", Generations: map[string]bundle.Retention{"g1": expired, "g2": expired}, Terminal: true, Drained: true, Idle: true}, check("g2")
@@ -153,9 +182,7 @@ func TestRangeRequiresPublishedPair(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newServer(t)
-			if err := s.store.Publish("", "g1", sources(t, "g1", true)); err != nil {
-				t.Fatal(err)
-			}
+			s.seed(t, "g1", sources(t, "g1", true))
 			request := func(method string) *httptest.ResponseRecorder {
 				w := httptest.NewRecorder()
 				r := httptest.NewRequest(method, "/", nil)
@@ -359,9 +386,7 @@ func (w onHeaders) WriteHeader(code int) {
 
 func TestRangeStreamsVerifiedDescriptor(t *testing.T) {
 	s := newServer(t)
-	if err := s.store.Publish("", "g1", sources(t, "g1", true)); err != nil {
-		t.Fatal(err)
-	}
+	s.seed(t, "g1", sources(t, "g1", true))
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("Range", "bytes=2-4")
 	rec := httptest.NewRecorder()
@@ -400,9 +425,7 @@ func deferredBEDPairAndWindow(t *testing.T, name string) {
 	}
 	b, _ := json.Marshal(map[string]any{"kind": "BundleHandoff", "schema_version": "1.0", "run_id": "run1", "attempt_id": "a1", "generation_id": "g1", "documents": docs})
 	add("bundle.json", b)
-	if e := s.store.Publish("", "g1", src); e != nil {
-		t.Fatal(e)
-	}
+	s.seed(t, "g1", src)
 	pin, e := s.store.Pin("g1")
 	if e != nil {
 		t.Fatal(e)
