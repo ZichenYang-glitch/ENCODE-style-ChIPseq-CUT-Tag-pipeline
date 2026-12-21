@@ -15,6 +15,8 @@ Sign in at the address provided by your lab. Open **Workflows** to find a workfl
 3. In **Review**, choose **Prepare run** to check inputs, save a snapshot, create a record and check site readiness. Wait for **Ready to start**. Only **Start run** submits computation.
 4. Open **Runs** to check the attempt and task logs. After **Results published**, open **Results**, check the generation and sample, inspect available **Quality checks** and download the files. Publication alone gives no QC verdict.
 
+In **Proposed changes**, review the paths alongside each change. One confirmation applies to all pages. For [CLI scans](packaging/linux/GUIDE.md#每个样本选择一个文件) on a multi-workflow site, use `helixweave intake scan --root ROOT --workflow PACK` to select the current draft. Administrators can [grant a pending reference](packaging/linux/SITE.md#给已有站点增加一个执行流程) with `pack install`.
+
 Use **Sample summary → Download original** for an available sample report, or **Reports and files** to locate other reports. **Downstream handoff blocked** calls for checking missing outputs or sample membership. A file may still be downloadable.
 
 To reuse rows, open **Inputs → Reuse samples**. Search by sample or field value, check the time and row, and expand **Run ID** to verify the source. Choose **Review selection → Confirm and append**. Only your current saved draft for this workflow and your undeleted runs with the same workflow, contract and Pack lock are searchable. Overwritten drafts without a run cannot be recovered. Recheck file pairs and references before preparing a new run.
@@ -67,6 +69,8 @@ CGO_ENABLED=0 go run ./cmd/helixweave pack conformance packs/sample-count --json
 ```
 
 For a custom Nextflow Pack, authors can [prepare a local Git checkout](packaging/linux/SITE.md#从本地-git-工作树制备-nextflow-源码) once, including a packed clone. Users of the prepared Pack need no Git conversion. A trusted Snakemake file workflow writes to a fresh results tree. HelixWeave checks the declared files after exit and drain. The workflow owns what it writes before that point.
+
+New [Python and Snakefile scaffolds](packaging/linux/SITE.md#从本地脚本接入) can mark a plain byte output as `artifact_role: primary_result` without a table validator. Recipients need a reader that supports result dictionary 1.11. Existing 1.6 locks retain their original requirements.
 
 ## Workflow availability
 

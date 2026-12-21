@@ -76,7 +76,13 @@ sha256sum --quiet -c SHA256SUMS
 2. 核对样本名和文件路径。比如 `a.tsv` 对应 `a`，`sample_R1.tsv` 保留 `sample_R1`。若不同子目录的文件会生成同名样本，请缩小扫描范围再试。
 3. 点 **Add files to draft**，看到 **Files confirmed** 后核对新增行并补齐必填项。保留表中自动填入的文件标识。
 
-命令行也可限定子目录。例如根目录 ID 为 `intake` 时，用 `./helixweave intake scan --root intake --prefix batch --json` 只扫描其中的 `batch` 子目录。需指定草稿时，用 `--file request.json` 代替 `--root intake`，在请求中填写 `root_id`、`draft_id`、`base_revision` 和 `contract_sha256`。续页时保留同一份请求和相对子目录，加 `--cursor` 传入上页的 `next_cursor`。
+**在命令行按流程扫描。** 连接站点后，用 `./helixweave pack list` 和 `./helixweave intake roots` 核对流程和目录 ID。例如扫描 `extra-count` 的授权目录 `intake` 时运行以下命令。
+
+```sh
+./helixweave intake scan --root intake --workflow extra-count --json
+```
+
+命令自动读取该流程的当前草稿、修订和契约，按组返回结果。只扫子目录可加 `--prefix batch`。续页保持流程和目录不变，加 `--cursor` 传入上页的 `next_cursor`。草稿修订变化后从首页重扫。单流程站点仍可只给 `--root intake`。自备请求可改用 `--file request.json`，与 `--root`、`--workflow` 互斥。非空的 `--prefix` 和 `--cursor` 会覆盖文件中的对应字段。
 
 ### 从已有目录配对文件
 
@@ -85,6 +91,8 @@ sha256sum --quiet -c SHA256SUMS
 1. 点 **Scan files & confirm pairs**。在 **Controlled intake root** 选目录，在 **Subfolder (optional)** 填本批次的相对子目录。留空会扫描整个根目录及其子目录。
 2. 点 **Scan & Propose Pairs**，对照清单逐行查样本和读端。例如合成文件 `S1_R1.fastq.gz` 和 `S1_R2.fastq.gz` 应组成一行。两个泳道目录有同名文件时，分别选择子目录扫描，避免混配。
 3. 单条新记录出现 **Suggested draft completions** 时，核对文库、泳道和参考等建议，可修改或用 **Skip all suggestions** 跳过。确认无误后点 **Apply Confirmed Pairs**，核对 **Pairing confirmed** 和表中行数，补齐链特异性等必填值。保留系统填入的文件标识。
+
+选单文件和配对文件都在 **Proposed changes** 中核对变更与来源路径，每页最多 100 组。检查 **Scan issues** 和标有 **Different folders** 的组合，确认跨目录文件确实属于同一样本。**确认一次会采纳所有页**。有冲突或缺少必需文件时，先修正来源或缩小范围再扫描。
 
 初次补空白文库或泳道会保留配对。改动已确认的样本、文库、泳道或读端可能使配对失效。若需整批重配，先用 **Export local copy** 保留原表，再移除草稿中旧的配对行，等到 **Draft saved** 后重新扫描。另一次扫描不能替旧行恢复确认。
 

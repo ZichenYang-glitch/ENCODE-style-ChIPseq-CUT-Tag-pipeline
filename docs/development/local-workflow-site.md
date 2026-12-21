@@ -222,9 +222,13 @@ matching candidate needs explicit selection. A workflow requiring a reference
 then reports `REFERENCE_UNAVAILABLE`. You can save a manual draft, but cannot
 issue a run snapshot. Switching an active workflow to such a version is blocked.
 
-To finish setup, register the compatible manifest in the site registry if
-needed, set only this entry's `ReferenceRevisions` (for example `["v1"]`),
-and restart the service. Keep the same Pack and image pins. Confirm the fixed
+To finish setup, register the compatible manifest if needed. For a pending
+active entry, preview `pack install PACK --config SITE --reference v1 --json`
+with the original Pack directory and the configuration that contains the entry.
+Check `grant_reference` and the change from `[]` to `["v1"]`. Run again without
+`--json` to confirm. This writes a new `site.json` and reuses the original
+profile. An existing grant cannot be replaced this way. Drain active work,
+stop the old service and load the new configuration. Confirm the fixed
 revision on the saved draft, or fill in `reference_id` for each row in a
 per-row Pack. Only per-row Packs can select multiple revisions. A named
 revision that fails verification still blocks startup.
