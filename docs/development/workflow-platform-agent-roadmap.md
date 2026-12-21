@@ -2,7 +2,7 @@
 
 ## 2026-12-21 · 普通流程接入与核心精简（IRENE-552）
 
-**已批准，实施中。** 从实验室同版候选 `52fc5aad` 出发。按 [ADR-13](../architecture/platform-overview.md#adr-13-按工作流声明交付) 和 [验收用例](../architecture/workflow-pack-and-hook-v1-spec.md#普通工作流的交付边界) 实施。下列是目标，上一版能力及限制见后文。
+**本地候选已实现，验收记录见 IRENE-552。** 从实验室同版候选 `52fc5aad` 出发。按 [ADR-13](../architecture/platform-overview.md#adr-13-按工作流声明交付) 和 [验收用例](../architecture/workflow-pack-and-hook-v1-spec.md#普通工作流的交付边界) 实施。本轮支持一个普通文件列和按样本声明的文件。已有专用格式继续沿用原读表器。含打包对象的 Git 源由作者用 `prepare-git-source` 一次制备，新 TraceOnly 回执需使用本版读端。
 
 | 顺序 | 使用者可观察的变化 | 签收依据 |
 | --- | --- | --- |

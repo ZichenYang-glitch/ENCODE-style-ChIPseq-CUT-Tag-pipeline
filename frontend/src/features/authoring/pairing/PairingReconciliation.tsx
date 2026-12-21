@@ -48,6 +48,7 @@ export function PairingReconciliation({
   revision,
   contractSha256,
   frozen = false,
+  fileColumn,
   sampleColumns,
   sampleSchema,
   existingRows,
@@ -60,6 +61,7 @@ export function PairingReconciliation({
   revision: number;
   contractSha256: string;
   frozen?: boolean;
+  fileColumn?: string;
   sampleColumns?: SampleColumn[];
   sampleSchema?: RJSFSchema;
   existingRows?: DraftSampleRow[];
@@ -102,6 +104,9 @@ export function PairingReconciliation({
   };
   const result = scan.data;
   const proposal = result?.pairing_proposal;
+  const displayPaths = useMemo(() => new Map(
+    fileColumn ? result?.files.map((file) => [file.file_ref, file.display_path] as const) : [],
+  ), [fileColumn, result]);
   const blocking = proposal?.issues.some((issue) => issue.severity === 'error') ?? false;
   const canScan = root && !invalidPrefix && !scan.isPending && !frozen;
   const shouldLookupReferences = useMemo(
@@ -179,13 +184,13 @@ export function PairingReconciliation({
     <section className="panel flex h-full flex-col overflow-hidden">
       <header className="panel-header">
         <div>
-          <h2 className="panel-title">File pairing</h2>
-          <p className="m-0 text-xs text-ink-muted">Scan a folder and its subfolders. Only confirmed pairs enter this draft.</p>
+          <h2 className="panel-title">{fileColumn ? 'Select input files' : 'File pairing'}</h2>
+          <p className="m-0 text-xs text-ink-muted">{fileColumn ? 'Check the file for each sample before adding it to the draft.' : 'Scan a folder and its subfolders. Only confirmed pairs enter this draft.'}</p>
         </div>
         {proposal && (
           <StatusPill
             status={blocking ? 'FAILED' : 'READY'}
-            label={blocking ? 'Pairing Blocked' : `${proposal.entries.length} proposed ${proposal.entries.length === 1 ? 'change' : 'changes'}`}
+            label={blocking ? (fileColumn ? 'Check files' : 'Pairing Blocked') : `${proposal.entries.length} proposed ${proposal.entries.length === 1 ? 'change' : 'changes'}`}
           />
         )}
       </header>
@@ -216,7 +221,7 @@ export function PairingReconciliation({
         </div>
         <Button type="submit" variant="primary" disabled={!canScan}>
           <ScanSearch aria-hidden="true" size={14} />
-          {scan.isPending ? 'Scanning…' : 'Scan & Propose Pairs'}
+          {scan.isPending ? 'Scanning…' : fileColumn ? 'Scan folder' : 'Scan & Propose Pairs'}
         </Button>
         <p id="scan-scope" className="m-0 min-w-0 basis-full text-xs text-ink-muted [overflow-wrap:anywhere]">
           {!root ? 'Select a root, then enter a relative subfolder or leave it blank to scan the entire root.'
@@ -228,7 +233,7 @@ export function PairingReconciliation({
       {roots.isError && <p role="alert" className="notice notice-error m-3">Unable to load the available scan roots.</p>}
       {roots.data?.roots.length === 0 && <p role="status" className="notice m-3">No controlled scan roots are available.</p>}
       {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed. Check the selected root and relative subfolder, then try again.</p>}
-      {applyError && <p role="alert" className="notice notice-error m-3">Pairing could not be confirmed. Check the saved draft and scan again.</p>}
+      {applyError && <p role="alert" className="notice notice-error m-3">{fileColumn ? 'Files' : 'Pairing'} could not be confirmed. Check the saved draft and scan again.</p>}
       {result && (
         <div className="grid gap-3 p-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="min-w-0">
@@ -247,7 +252,7 @@ export function PairingReconciliation({
                     <tr key={file.file_ref}>
                       <td>
                         <span className="font-mono text-xs text-ink">{file.display_path}</span>
-                        <span className="block font-mono text-[10px] text-ink-muted">{file.file_ref}</span>
+                        {!fileColumn && <span className="block font-mono text-[10px] text-ink-muted">{file.file_ref}</span>}
                       </td>
                       <td className="metric whitespace-nowrap text-right" title={`${file.size_bytes} bytes`}>{formatBytes(file.size_bytes)}</td>
                       <td className="metric text-ink-muted">{file.mtime}</td>
@@ -278,7 +283,10 @@ export function PairingReconciliation({
                         <span className="font-mono text-ink">{entry.row_id ?? 'new stable row'}</span>
                       </div>
                       <span className="mt-1 block font-mono text-[11px] text-ink-muted">
-                        {Object.entries(entry.cells).map(([key, value]) => `${key}=${value || '<"">'}`).join(' · ')}
+                        {Object.entries(entry.cells).map(([key, value]) => {
+                          const label = key === fileColumn && value ? displayPaths.get(value) : undefined;
+                          return `${key}=${label ?? (value || '<"">')}`;
+                        }).join(' · ')}
                       </span>
                     </li>
                   ))}
@@ -292,7 +300,7 @@ export function PairingReconciliation({
                       <div className="min-w-0">
                         <h4 className="m-0 text-xs font-semibold text-ink">Suggested draft completions · review before applying</h4>
                         <p className="m-0 mt-0.5 text-[11px] text-ink-muted">
-                          Fills empty fields on this new paired record after confirming pairs. Existing records and confirmed files stay unchanged.
+                          {fileColumn ? 'Fills empty fields on this new record.' : 'Fills empty fields on this new paired record after confirming pairs.'} Existing records and confirmed files stay unchanged.
                         </p>
                       </div>
                       {(suggestedFields.length > 0 || anySuggestedModifiedOrSkipped) && (
@@ -473,17 +481,17 @@ export function PairingReconciliation({
                     setApplyError(true);
                   });
                 }}>
-                  <Check aria-hidden="true" size={14} /> Apply Confirmed Pairs
+                  <Check aria-hidden="true" size={14} /> {fileColumn ? 'Add files to draft' : 'Apply Confirmed Pairs'}
                 </Button>
                 {hasCompletionErrors && (
-                  <p role="alert" className="m-0 text-xs text-status-failed">Fix or clear the highlighted completion value before applying pairs.</p>
+                  <p role="alert" className="m-0 text-xs text-status-failed">Fix or clear the highlighted completion value before {fileColumn ? 'adding files' : 'applying pairs'}.</p>
                 )}
                 {blocking && (
-                  <p className="m-0 text-xs text-status-failed">Resolve pairing conflicts before confirmation. Draft remains unchanged.</p>
+                  <p className="m-0 text-xs text-status-failed">{fileColumn ? 'Resolve file conflicts' : 'Resolve pairing conflicts'} before confirmation. Draft remains unchanged.</p>
                 )}
               </div>
             ) : (
-              <p className="notice m-0">No pairing proposal was issued. Unmatched or ambiguous files remain outside the draft.</p>
+              <p className="notice m-0">{fileColumn ? 'No matching files found.' : 'No pairing proposal was issued.'} Unmatched or ambiguous files remain outside the draft.</p>
             )}
           </div>
         </div>

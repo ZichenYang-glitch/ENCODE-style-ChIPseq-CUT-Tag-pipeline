@@ -251,7 +251,9 @@ export function buildPairingCompletionPlan({
   if (proposal.entries.length > 1) {
     return {
       eligible: false,
-      reason: 'Multiple paired records in this scan — library, lane, and per-record metadata stay explicit in the sample table after confirming pairs.',
+      reason: sampleColumns.some((col) => col.isPath && col.key !== 'fastq_1' && col.key !== 'fastq_2')
+        ? 'Check each sample in the table after adding the files.'
+        : 'Multiple paired records in this scan — library, lane, and per-record metadata stay explicit in the sample table after confirming pairs.',
       fields: [],
     };
   }

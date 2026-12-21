@@ -1851,11 +1851,12 @@ describe('single-row pairing completion and friendly validation', () => {
     expect(screen.queryByText(/^R1\b/)).toBeNull();
     expect(screen.queryByText('fastq_1')).toBeNull();
 
-    await user.click(await screen.findByRole('button', { name: 'Scan files & confirm pairs' }, { timeout: 3000 }));
+    await user.click(await screen.findByRole('button', { name: 'Select files' }, { timeout: 3000 }));
     await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Lab TSV Root' }, { timeout: 3000 }));
-    await user.click(button('Scan & Propose Pairs'));
-    expect(await screen.findByText(/sample=a · input_file=file-tsv-1/)).toBeVisible();
-    await user.click(button('Apply Confirmed Pairs'));
+    await user.click(button('Scan folder'));
+    expect(await screen.findByText(/sample=a · input_file=a\.tsv/)).toBeVisible();
+    expect(screen.queryByText(/file-tsv-1/)).toBeNull();
+    await user.click(button('Add files to draft'));
 
     expect(await screen.findByText('Draft saved · revision 1', {}, { timeout: 3000 })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Input issues' })).toBeNull();
