@@ -287,7 +287,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	if coords != nil && r.Filled.Runtime == "docker" && r.Filled.Engine == "nextflow" && !slices.Contains(r.Missing, "SiteProfile") {
 		r.planImages(session, source, coords)
 	}
-	if prior := change.prior; prior != nil && *revision == "" {
+	if prior := change.prior; prior != nil && len(prior.ReferenceRevisions) != 0 && *revision == "" {
 		r.Contract, r.Slots = wf.ReferenceRequirements()
 		d.ReferenceRevisions = prior.ReferenceRevisions
 		r.Revisions = prior.ReferenceRevisions
@@ -311,7 +311,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		if err != nil {
 			r.Action, r.Apply = "", ""
 		} else if r.Contract != "" && len(r.Revisions) == 0 {
-			r.Hint += pendingReferenceHint
+			r.Hint += " 待补参考，ReferenceRevisions 为空。可先保存草稿。运行前请用包含此流程的配置再次执行 pack install，加 --reference REV 明确选择兼容修订，排空任务后重启。"
 		} else if r.Action == "switch_execution" && (oldProfile != r.Filled.NextflowProfile || oldInclude != r.Filled.IncludeNextflowConfig) {
 			r.Hint += fmt.Sprintf(" 换版设置变更，NextflowProfile %q → %q，IncludeNextflowConfig %t → %t。", oldProfile, r.Filled.NextflowProfile, oldInclude, r.Filled.IncludeNextflowConfig)
 		}
@@ -906,10 +906,10 @@ func writeDraft(parent *safefs.Root, target string, d *deployment, site runner.S
 			return err
 		}
 	}
-	return writeSiteFiles(parent, base, site, d)
+	return writeSiteFiles(parent, base, &site, d)
 }
 
-func writeSiteFiles(parent *safefs.Root, base string, site runner.Site, doc any) error {
+func writeSiteFiles(parent *safefs.Root, base string, site *runner.Site, doc any) error {
 	write := func(name string, value any) error {
 		data, err := json.MarshalIndent(value, "", "  ")
 		if err != nil {
@@ -917,8 +917,10 @@ func writeSiteFiles(parent *safefs.Root, base string, site runner.Site, doc any)
 		}
 		return parent.Write(filepath.Join(base, name), bytes.NewReader(append(data, '\n')), false)
 	}
-	if err := write("profile.json", site); err != nil {
-		return err
+	if site != nil {
+		if err := write("profile.json", site); err != nil {
+			return err
+		}
 	}
 	return write("site.json", doc)
 }

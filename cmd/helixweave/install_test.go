@@ -341,15 +341,90 @@ func TestPackInstallPendingReference(t *testing.T) {
 		t.Fatal("incorrect grants", got)
 	}
 	site := filepath.Join(filepath.Dir(second.SiteProfile), "site.json")
-	if r := packInstall(t, true, b.PackDir, "--config", site); !strings.Contains(r.Hint, "待补参考") || r.Action != "unchanged" {
+	if r := packInstall(t, true, b.PackDir, "--config", site); r.Action != "unchanged" || r.Written || len(r.Revisions) != 0 ||
+		!strings.Contains(r.Hint, "待补参考") || !strings.Contains(r.installText(), "--reference v1") {
 		t.Fatal(r)
 	}
-	if r := packInstall(t, false, b.PackDir, "--config", site, "--reference", "v1"); r.Code != "VERSION_CONFLICT" {
-		t.Fatal("repeat install changed permissions", r)
+	before := readFixture(t, filepath.Dir(site), "site.json")
+	args = []string{b.PackDir, "--config", site, "--reference", "v1", "--approval", lock}
+	preview := packInstall(t, true, args...)
+	if preview.Action != "grant_reference" || preview.Previous == nil || preview.Previous.Lock != b.PackLockSHA256 ||
+		preview.Previous.Revisions == nil || len(preview.Previous.Revisions) != 0 || !slices.Equal(preview.Revisions, []string{"v1"}) {
+		t.Fatal(preview.installText())
+	}
+	var out bytes.Buffer
+	if run(append([]string{"pack", "install", "--json"}, args...), &out) != 0 ||
+		!bytes.Contains(out.Bytes(), []byte(`"action":"grant_reference"`)) || !bytes.Contains(out.Bytes(), []byte(`"written":false`)) {
+		t.Fatal(out.String())
+	}
+	if _, err := os.Stat(filepath.Dir(preview.Site)); !os.IsNotExist(err) {
+		t.Fatal("preview wrote a directory")
+	}
+	changed := append(initConfirmation(t, args, preview), "--out", filepath.Join(t.TempDir(), "other"))
+	if r := packInstall(t, false, changed...); r.Code != "PREVIEW_CHANGED" {
+		t.Fatal("confirmation allowed a different target", r)
+	}
+	granted := saveInstall(t, "grant_reference", args...)
+	got.ExecutionPacks[0].ReferenceRevisions = []string{"v1"}
+	if !reflect.DeepEqual(granted, got) || readFixture(t, filepath.Dir(site), "site.json") != before {
+		t.Fatal("changed more than the selected grant")
+	}
+	again, prompt := newDockerFixture(t).interact(func() bool { return true }, "y\n", false, true,
+		b.PackDir, "--config", preview.Site, "--reference", "v1")
+	files, err := os.ReadDir(filepath.Dir(preview.Site))
+	requireOK(t, err)
+	if again.Action != "unchanged" || again.Written || again.Apply != "none" || prompt != "" || len(files) != 1 {
+		t.Fatal(again, prompt, files)
 	}
 	d.References[0].ClosureSHA256 = pack.Digest([]byte("changed"))
 	writeFixture(t, filepath.Dir(cfg), "site.json", d)
 	if r := packInstall(t, false, d.PackDir, "--config", cfg); !slices.Contains(r.Missing, "Reference") {
 		t.Fatal("damaged existing binding reported as unchanged", r)
+	}
+}
+
+func TestPackInstallReferenceScope(t *testing.T) {
+	d, cfg := countSite(t)
+	base := filepath.Dir(cfg)
+	args := []string{d.PackDir, "--config", cfg, "--reference", "v2", "--approval", filepath.Join(base, "approved.lock.json")}
+	// Legacy null means all registered revisions, not an empty grant.
+	for _, grants := range [][]string{nil, {"v1"}} {
+		d.ReferenceRevisions = grants
+		writeFixture(t, base, "site.json", d)
+		if r := packInstall(t, false, args...); r.Code != "VERSION_CONFLICT" {
+			t.Fatal("replaced an existing grant", r)
+		}
+	}
+	d.ReferenceRevisions = []string{}
+	d.References[1].Contract = "other"
+	writeFixture(t, base, "site.json", d)
+	if r := packInstall(t, false, args...); !slices.Contains(r.Missing, "ReferenceRevisions") {
+		t.Fatal("accepted incompatible revision", r)
+	}
+	d.References[1].Contract = d.References[0].Contract
+	writeFixture(t, base, "site.json", d)
+	other := t.TempDir()
+	requireOK(t, os.CopyFS(other, os.DirFS(d.PackDir)))
+	program, err := os.Executable()
+	requireOK(t, err)
+	writeFixture(t, base, "changed.json", record{"Program": program})
+	for _, change := range [][]string{
+		append([]string{other}, args[1:]...),
+		append(args, "--profile", filepath.Join(base, "changed.json")),
+	} {
+		if r := packInstall(t, false, change...); r.Code != "VERSION_CONFLICT" {
+			t.Fatal("allowed a directory or program change", r)
+		}
+	}
+	preview := packInstall(t, true, args...)
+	changed := initConfirmation(t, args, preview)
+	changed[4] = "v1"
+	if r := packInstall(t, false, changed...); r.Code != "PREVIEW_CHANGED" {
+		t.Fatal("confirmed a different revision", r)
+	}
+	got := saveInstall(t, "grant_reference", args...)
+	d.ReferenceRevisions = []string{"v2"}
+	if !reflect.DeepEqual(got, d) {
+		t.Fatal("changed other default settings")
 	}
 }

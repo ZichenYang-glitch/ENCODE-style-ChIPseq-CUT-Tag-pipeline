@@ -17,7 +17,7 @@ import (
 )
 
 const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--offline | --online] [--json]
-已有站点增装、只读转执行或换版。Standard 本地 Snakemake、自建文件流程用 --profile 指向本站 local 环境。
+已有站点增装、补选参考、只读转执行或换版。Standard 本地 Snakemake、自建文件流程用 --profile 指向本站 local 环境。
 指定的本机管理账号在交互终端核对预览后输入 y 确认 [y/N]，回车取消。
 仅保存新配置，排空任务后用新配置重启。--online 允许确认前查询镜像清单，确认后只拉取缺项。
 --json 始终只读。非交互默认只预览。显式 --local-admin 或 --approval 仍按 next 分两步操作。`
@@ -127,8 +127,8 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 		// bindings, including any overrides, before reusing the registered entry.
 		var active runner.Site
 		if catalogDocument(prior.SiteProfile, &active) == nil || !reflect.DeepEqual(active, r.Filled) ||
-			d.PackDir != prior.PackDir || !slices.Equal(d.ReferenceRevisions, prior.ReferenceRevisions) ||
-			prior.PackVersion != "" && prior.PackVersion != r.Version {
+			d.PackDir != prior.PackDir || prior.PackVersion != "" && prior.PackVersion != r.Version ||
+			len(prior.ReferenceRevisions) != 0 && !slices.Equal(d.ReferenceRevisions, prior.ReferenceRevisions) {
 			r.Next = "请核对目录、环境和参考权限。"
 			return r.fail("VERSION_CONFLICT", "同一版本与锁已登记了不同的执行设置。")
 		}
@@ -154,7 +154,7 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 	if r.Action == "unchanged" {
 		r.Site, r.Hint, r.Next = c.config, "此版本已在配置中启用，未写入。", "无需重启。运行就绪情况以站点预检为准。"
 		if r.Contract != "" && len(r.Revisions) == 0 {
-			r.Next = "请在站点配置中补齐参考，无需重新安装。"
+			r.Next = "请核对候选修订。没有候选时请先登记兼容参考。"
 		}
 		if r.hasGaps() {
 			raw, err := json.Marshal([]any{c.config, c.doc, r.Filled, local})
@@ -186,7 +186,7 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 		return os.ErrInvalid
 	}
 	r.Site = filepath.Join(target, "site.json")
-	raw, err = json.Marshal([]any{c.source, c.doc, c.sourceProfile, r.Filled, r.Action, local})
+	raw, err = json.Marshal([]any{r.Site, c.source, c.doc, c.sourceProfile, r.Filled, r.Action, local})
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,11 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 	if err := parent.Mkdir(base); err != nil {
 		return err
 	}
-	if err := writeSiteFiles(parent, base, r.Filled, c.doc); err != nil {
+	profile := &r.Filled
+	if c.prior != nil {
+		profile = nil // Reference grants keep the registered SiteProfile.
+	}
+	if err := writeSiteFiles(parent, base, profile, c.doc); err != nil {
 		r.need("DIR", "新配置未写完。原配置仍可用，请检查磁盘和权限后另选目录。")
 		return err
 	}
@@ -216,7 +220,7 @@ func (r siteDraft) installText() string {
 	}
 	var b strings.Builder
 	if r.ID != "" {
-		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "unchanged": "已登记", "draft": "首装草稿"}[r.Action]
+		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "grant_reference": "补选参考", "unchanged": "已登记", "draft": "首装草稿"}[r.Action]
 		if !r.OK {
 			action = "未应用"
 		}
