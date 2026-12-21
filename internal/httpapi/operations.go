@@ -286,7 +286,10 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 			return nil, invalid
 		}
 		for k, v := range m {
-			if k != "root_id" && k != "prefix" && k != "cursor" && !(k == "view" && v == "groups") {
+			if k == "view" && v == "groups" {
+				continue
+			}
+			if k != "root_id" && k != "prefix" && k != "cursor" {
 				return nil, invalid
 			}
 			if _, ok := v.(string); !ok {
