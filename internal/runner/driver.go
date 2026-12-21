@@ -99,6 +99,7 @@ type Site struct {
 	Config                                                      proctree.Config
 }
 type Local struct {
+	dockerCommand    func(context.Context, ...string) (string, error)
 	legacySnake      bool       // read-only replay of a sealed pre-ADR-13 receipt
 	selected         *Selection // only on an invocation-local copy
 	Source           pack.GitSource

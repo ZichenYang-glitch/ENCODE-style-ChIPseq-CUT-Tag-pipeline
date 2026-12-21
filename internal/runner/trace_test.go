@@ -2,8 +2,10 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,11 +53,16 @@ func putTrace(t *testing.T, root *safefs.Root, name string, bytesOrValue any) {
 func traceInputs(t *testing.T, d *Local) map[string][]byte {
 	t.Helper()
 	dir := t.TempDir()
-	d.Site.Runtime, d.Site.Entry = "apptainer", filepath.Join(dir, "main.nf")
+	d.Site.Entry = filepath.Join(dir, "main.nf")
 	traceOK(t, os.WriteFile(d.Site.Entry, []byte("engine"), 0600))
 	d.Site.Program = d.Site.Entry
 	ref := TaskImage{Image: filepath.Join(dir, "approved.sif"), SHA256: pack.Digest([]byte("fixture"))}
-	traceOK(t, os.WriteFile(ref.Image, []byte("fixture"), 0600))
+	if d.Site.Runtime == "docker" {
+		ref.Image = "local/count@sha256:" + ref.SHA256
+	} else {
+		d.Site.Runtime = "apptainer"
+		traceOK(t, os.WriteFile(ref.Image, []byte("fixture"), 0600))
+	}
 	d.Site.TaskImages = map[string]TaskImage{"COUNT": ref}
 	site, e := json.Marshal(d.Site)
 	traceOK(t, e)
@@ -399,6 +406,98 @@ func TestTraceResumeRequiresExactPriorSuccess(t *testing.T) {
 				}
 			} else if err == nil {
 				t.Fatal("false cache hit accepted")
+			}
+		})
+	}
+}
+
+func TestReconcileDockerTaskImage(t *testing.T) {
+	config := "sha256:" + strings.Repeat("2", 64)
+	for _, tc := range []struct {
+		name, firstID string
+		err           error
+	}{
+		{"timeout", config, context.DeadlineExceeded}, // Even plausible partial output is unusable.
+		{"empty", "", nil},
+		{"mismatch", "sha256:" + strings.Repeat("9", 64), nil},
+		{"success", config, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, i, root := setup(t, "nextflow", "docker")
+			i = sealTraceSetup(t, d, i, traceInputs(t, d))
+			h := handle(i)
+			local := traceFixture(t, d, i, root, 0, "COMPLETED", nil)
+			local.Drained, local.InventoryComplete = false, false
+			local.TraceOnly, local.IndexSHA = true, ""
+			putTrace(t, d.DB, area(h)+"/submission", h)
+			putTrace(t, d.DB, area(h)+"/docker-local-exit", local)
+			putTrace(t, d.DB, area(h)+"/exit", Reconciliation{Scope: h.Scope, Observation: Observation{Status: "unknown"}})
+
+			id := strings.Repeat("3", 64)
+			dir := filepath.Join(root, "runs/run/cache/work/aa", id[:30])
+			ref := d.Site.TaskImages["COUNT"].Image
+			lookups, removed := 0, false
+			d.dockerCommand = func(_ context.Context, args ...string) (string, error) {
+				if removed {
+					t.Fatalf("Docker call after cleanup: %v", args)
+				}
+				switch args[0] {
+				case "ps":
+					return id, nil
+				case "inspect":
+					return strings.Join([]string{h.containerName(), "exited", "0", ref, dir, config}, "\t"), nil
+				case "image":
+					lookups++
+					if args[1] != "inspect" || args[len(args)-1] != ref {
+						t.Fatalf("wrong image query %v", args)
+					}
+					if lookups == 1 {
+						return tc.firstID, tc.err
+					}
+					return config, nil
+				case "rm":
+					r, err := d.proof(h)
+					traceOK(t, err)
+					if args[1] != id || !r.Drained || !r.InventoryComplete || len(r.Containers) != 1 || r.Containers[0].ExpectedID == "" {
+						t.Fatal("cleanup before durable inventory", r)
+					}
+					removed = true
+					return "", nil
+				}
+				t.Fatalf("unexpected Docker command %v", args)
+				return "", nil
+			}
+			if tc.err != nil || tc.firstID == "" {
+				r, err := d.Reconcile(t.Context(), i, &h)
+				if !errors.Is(err, ErrUnknown) || r.Drained || r.InventoryComplete || removed || lookups != 1 {
+					t.Fatal("lost retry after lookup failure", r, err)
+				}
+				prior, err := d.proof(h)
+				traceOK(t, err)
+				if prior.Status != "unknown" || prior.Drained || prior.InventoryComplete {
+					t.Fatal("overwrote pending receipt", prior)
+				}
+			}
+			r, err := d.Reconcile(t.Context(), i, &h)
+			traceOK(t, err)
+			if !r.Drained || !r.InventoryComplete || !removed {
+				t.Fatal("incomplete cleanup", r, removed)
+			}
+			_, err = d.Trace(i)
+			if tc.name == "mismatch" {
+				if err == nil || r.Session != "" || r.TraceSHA != "" {
+					t.Fatal("accepted mismatched image", r)
+				}
+			} else {
+				traceOK(t, err)
+				if r.Session != session || r.TraceSHA != local.TraceSHA {
+					t.Fatal("lost trace evidence", r)
+				}
+			}
+			again, err := d.Reconcile(t.Context(), i, &h)
+			traceOK(t, err)
+			if again.Session != r.Session || again.TraceSHA != r.TraceSHA || again.ObservedAt != r.ObservedAt {
+				t.Fatal("changed completed receipt", again)
 			}
 		})
 	}

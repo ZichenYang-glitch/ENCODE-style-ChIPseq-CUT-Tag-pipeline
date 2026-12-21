@@ -226,7 +226,7 @@ func Supervise() int {
 				return 1
 			}
 			if ctx.Err() != nil {
-				_ = stopContainer(timeout, id)
+				_ = d.stopContainer(timeout, id)
 			}
 			if drained && confirmDocker(timeout, id, &r) {
 				container = id
@@ -240,7 +240,7 @@ func Supervise() int {
 		return 1
 	}
 	if container != "" {
-		removeContainer(container)
+		d.removeContainer(container)
 	}
 	return 0
 }

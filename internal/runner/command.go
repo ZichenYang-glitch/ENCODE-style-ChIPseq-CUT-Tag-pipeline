@@ -447,6 +447,12 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	data, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 	return strings.TrimSpace(string(data)), err
 }
+func (d *Local) docker(ctx context.Context, args ...string) (string, error) {
+	if d.dockerCommand != nil {
+		return d.dockerCommand(ctx, args...)
+	}
+	return docker(ctx, args...)
+}
 func (d *Local) containerID(ctx context.Context, h Handle) (string, error) {
 	data, err := docker(ctx, "inspect", "--type", "container", "--format", `{{.Id}} {{index .Config.Labels "helixweave.scope"}}`, h.containerName())
 	fields := strings.Fields(data)
@@ -505,7 +511,7 @@ func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliat
 		if err != nil || string(request) != "stop" {
 			return prior, ErrUnknown
 		}
-		err = stopContainer(ctx, id)
+		err = d.stopContainer(ctx, id)
 		if !confirmDocker(ctx, id, &local) {
 			return prior, err
 		}
@@ -517,14 +523,14 @@ func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliat
 	if err = d.DB.Write(area(h)+"/exit", bytes.NewReader(raw), true); err != nil {
 		return prior, err
 	}
-	removeContainer(id)
+	d.removeContainer(id)
 	return local, nil
 }
 
-func removeContainer(id string) {
+func (d *Local) removeContainer(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	_, _ = docker(ctx, "rm", id)
+	_, _ = d.docker(ctx, "rm", id)
 }
 
 // Bind the first verified daemon ID for recovery, including attempts whose
@@ -543,9 +549,9 @@ func (d *Local) bindDockerID(h Handle, id string) error {
 	return d.DB.SyncDirectory(area(h))
 }
 
-func stopContainer(ctx context.Context, id string) error {
+func (d *Local) stopContainer(ctx context.Context, id string) error {
 	// Only an independent terminal observation acknowledges the stop request.
-	_, err := docker(ctx, "stop", "--time", "5", id)
+	_, err := d.docker(ctx, "stop", "--time", "5", id)
 	return err
 }
 

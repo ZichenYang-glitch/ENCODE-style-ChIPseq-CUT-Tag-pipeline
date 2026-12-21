@@ -256,7 +256,7 @@ func (d *Local) finishTasks(ctx context.Context, h Handle, r Reconciliation) (Re
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	label := h.containerName()
-	ids, err := docker(ctx, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label=helixweave.task="+label)
+	ids, err := d.docker(ctx, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label=helixweave.task="+label)
 	if err != nil {
 		return r, err
 	}
@@ -266,13 +266,13 @@ func (d *Local) finishTasks(ctx context.Context, h Handle, r Reconciliation) (Re
 		if !SHA.MatchString(id) || len(facts) >= 4096 {
 			return r, ErrUnknown
 		}
-		info, err := docker(ctx, "inspect", "--type", "container", "--format", `{{index .Config.Labels "helixweave.task"}}{{"\t"}}{{.State.Status}}{{"\t"}}{{.State.ExitCode}}{{"\t"}}{{.Config.Image}}{{"\t"}}{{.Config.WorkingDir}}{{"\t"}}{{.Image}}`, id)
+		info, err := d.docker(ctx, "inspect", "--type", "container", "--format", `{{index .Config.Labels "helixweave.task"}}{{"\t"}}{{.State.Status}}{{"\t"}}{{.State.ExitCode}}{{"\t"}}{{.Config.Image}}{{"\t"}}{{.Config.WorkingDir}}{{"\t"}}{{.Image}}`, id)
 		fields := strings.Split(info, "\t")
 		if err != nil || len(fields) != 6 || fields[0] != label {
 			return r, ErrUnknown
 		}
 		if fields[1] != "exited" {
-			_ = stopContainer(ctx, id)
+			_ = d.stopContainer(ctx, id)
 			return r, ErrUnknown
 		}
 		code, err := strconv.Atoi(fields[2])
@@ -281,7 +281,10 @@ func (d *Local) finishTasks(ctx context.Context, h Handle, r Reconciliation) (Re
 		}
 		ref := fields[3]
 		if _, ok := resolved[ref]; !ok && imageID.MatchString(ref) {
-			resolved[ref], _ = docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+			resolved[ref], err = d.docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+			if err != nil || resolved[ref] == "" {
+				return r, ErrUnknown
+			}
 		}
 		facts = append(facts, containerFact{Workdir: fields[4], Image: ref, ID: id, Exit: code, ImageID: fields[5], ExpectedID: resolved[ref]})
 	}
@@ -295,7 +298,7 @@ func (d *Local) finishTasks(ctx context.Context, h Handle, r Reconciliation) (Re
 		return r, err
 	}
 	for _, f := range facts {
-		removeContainer(f.ID)
+		d.removeContainer(f.ID)
 	}
 	return r, nil
 }
