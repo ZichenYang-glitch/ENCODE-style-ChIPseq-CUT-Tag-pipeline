@@ -9,6 +9,9 @@ import type { PairingProposal } from './pairingProposal.ts';
 import type { SavedSample } from './savedSample.ts';
 
 export interface IntakeScanResponse {
+  pairing_page?: PairingProposal;
+  total_entries?: number;
+  total_issues?: number;
   saved_samples?: SavedSample[];
   has_runs?: boolean;
   incompatible_runs?: boolean;

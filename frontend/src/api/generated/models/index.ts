@@ -21,6 +21,7 @@ export * from './bytesResponse.ts';
 export * from './cancelRunBody.ts';
 export * from './confirmDraftPackV1.ts';
 export * from './createIntakeScanRequestV1.ts';
+export * from './createIntakeScanRequestV1View.ts';
 export * from './cursorParameter.ts';
 export * from './downloadRunArtifactParams.ts';
 export * from './draftSampleRow.ts';

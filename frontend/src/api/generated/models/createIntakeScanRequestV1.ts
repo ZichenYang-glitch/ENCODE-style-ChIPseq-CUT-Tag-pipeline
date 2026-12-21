@@ -4,6 +4,7 @@
  * HelixWeave Workbench API
  * OpenAPI spec version: 1.0.0
  */
+import type { CreateIntakeScanRequestV1View } from './createIntakeScanRequestV1View.ts';
 
 export interface CreateIntakeScanRequestV1 {
   root_id: string;
@@ -11,5 +12,6 @@ export interface CreateIntakeScanRequestV1 {
   base_revision?: number;
   contract_sha256?: string;
   prefix?: string;
+  view?: CreateIntakeScanRequestV1View;
   cursor?: string;
 }
