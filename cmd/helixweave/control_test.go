@@ -512,3 +512,43 @@ sys.exit(0 if "--rerun-incomplete" in sys.argv else 7)
 		t.Fatal(string(b))
 	}
 }
+
+// Mutate the controller copy after the publication decision. Even a direct
+// handoff must check the bytes while writing the new generation.
+type changedAtStage struct {
+	lifecycle.Volume
+	mutate func() error
+}
+
+func (v changedAtStage) Mkdir(name string) error {
+	if strings.Contains(name, "/.staging/") {
+		if err := v.mutate(); err != nil {
+			return err
+		}
+	}
+	return v.Volume.Mkdir(name)
+}
+
+func TestPublicationRejectsSameSizeChangeDuringInstall(t *testing.T) {
+	f := setupControl(t)
+	p := f.freeze(t, f.execute(t))
+	disk := f.disk
+	changed := false
+	disk.Results = changedAtStage{disk.Results, func() error {
+		file := "runs/" + p.Run + "/frozen/" + p.Attempt + "/" + p.ID + "/results/counts.tsv"
+		raw, err := pack.Read(f.roots[safefs.Work], file, 1<<20)
+		if err != nil {
+			return err
+		}
+		raw[len(raw)-2] ^= 1
+		changed = true
+		return disk.Work.Write(file, strings.NewReader(string(raw)), true)
+	}}
+	err := f.svc.Publish(t.Context(), disk, p)
+	if _, ok := errors.AsType[*lifecycle.PublicationQuarantined](err); !changed || !ok || f.state(t).Generation != "" {
+		t.Fatal("expected quarantine", changed, err)
+	}
+	if _, err := f.disk.Results.Read("runs/" + p.Run + "/CURRENT"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unexpected CURRENT", err)
+	}
+}

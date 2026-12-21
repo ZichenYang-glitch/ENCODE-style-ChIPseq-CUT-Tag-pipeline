@@ -306,7 +306,7 @@ func (x *Executor) Step(ctx context.Context, id string) error {
 		if e != nil {
 			return e
 		}
-		return x.Service.Publish(ctx, x.Disk, pub)
+		return x.Service.publish(ctx, x.Disk, pub, true)
 	case "publishing":
 		if st.Attempt.Failure == publishFailure {
 			return nil

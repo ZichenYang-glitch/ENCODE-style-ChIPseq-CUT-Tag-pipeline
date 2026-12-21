@@ -378,6 +378,13 @@ func (s Service) quarantine(ctx context.Context, p Publication) error {
 // Publish holds the stable per-run kernel lock across both SQL decisions.
 // Retrying a committed intent verifies existing bytes and never starts a driver.
 func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
+	return s.publish(ctx, d, p, false)
+}
+
+// Only Step can hand off directly from VerifyAndFreeze. The manifest digest
+// binds the checked projection, and install hashes every byte while copying.
+// No persisted state or external caller can claim this fast path.
+func (s Service) publish(ctx context.Context, d Disk, p Publication, justVerified bool) error {
 	if !p.valid() {
 		return fs.ErrInvalid
 	}
@@ -420,8 +427,10 @@ func (s Service) Publish(ctx context.Context, d Disk, p Publication) error {
 		return ErrConflict
 	}
 	if before.Phase == "verifying" {
-		if _, e = d.inspect(d.Work, frozen(p), p); e != nil {
-			return e
+		if !justVerified {
+			if _, e = d.inspect(d.Work, frozen(p), p); e != nil {
+				return e
+			}
 		}
 		for _, name := range []string{base + "/.staging/" + p.ID, base + "/generations/" + p.ID} {
 			dir, e := d.Results.Directory(name)
