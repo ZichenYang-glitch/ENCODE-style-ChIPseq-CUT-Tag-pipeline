@@ -201,6 +201,20 @@ helixweave pack install my-report --profile local.json --config ../my-site/site.
 
 **脚本需遵循的约定。** 生成器只复制所选文件，生成声明、锁和表单，期间不运行脚本。默认输入是 `plan/samples.tsv`（仅 `sample` 一列，行值为 `s000001` 等执行标识）和 `plan/params.json`（空对象）。默认交付整次运行的 `results/result.txt`。若产物路径不同，例如脚本写 `results/summary.txt`，在 `workflow.yaml` 中把 `glob` 改为 `summary.txt`，再运行 `helixweave pack compile my-report --write`。依赖额外参数、模块或多文件仓库时需自行准备入口和依赖。平台不推测上游内部步骤。
 
+### 从本地 Git 工作树制备 Nextflow 源码
+
+已有声明的 Pack 作者可以把本地检出的源码导入新副本。先在可信、独占的草稿目录 `../my-pack` 备好词典、表定义等文件。在 `workflow.yaml` 中设置 `upstream.git_root: source`、`upstream.revision`（可信发布记录中的完整提交号）和 `engine.entrypoint: main.nf`。入口相对源码目录。将下方 `../checkout` 换成工作树根，`source` 换成声明的一级目录名。目标目录必须尚不存在且在原检出之外。
+
+```sh
+./prepare-git-source ../checkout ../my-pack/source
+```
+
+制备时保持原检出不变。需要 Linux、系统 Python 3.9 以上和 `/usr/bin/git`（支持所用对象格式）。支持独立检出、`git clone --no-local` 或 `git gc` 后的 SHA-1 / SHA-256 对象。HEAD 可直接固定或引用本地分支（含最多 4 MiB 的 `packed-refs`）。仅从本地对象制备，不下载缺失对象。裸仓库、链接工作树、子模块、依赖外部对象库或检出过滤器才能还原的内容不适用。
+
+工具保留工作树实际字节和可执行位，调用 `pack compile` 核对提交和整棵树。提交不符、改动、未跟踪文件（包括被忽略的文件）、链接或空目录均会失败。源码上限为 32 层、4096 项、单件 32 MiB、合计 64 MiB，提交对象最多 1 MiB。失败时核对声明和检出，若中断留下副本，请另选新草稿。原检出和已有锁不变。
+
+成功后核对输出的 `commit` 和 `entry_sha256`。新目录中的隐藏 `.git` 只保留复验所需的 HEAD 和提交对象，随源码完整保留。部署后无需 Git。已有同版锁可直接核对，新草稿用 `./helixweave pack compile ../my-pack --write` 生成锁和表单，再按原流程独立准入。已部署的包和旧锁无需迁移。
+
 ### 给已有站点增加一个执行流程
 
 **已有可用的执行包。** 下例使用 Standard Nextflow 和 Docker。 用原站点的工作目录打开本机终端。以下示例假设站点 A 的配置在 `../my-site/site.json`，准备增加的已适配执行包在 `../count-b`。把两个路径换成本机实际位置。首装仍用上面的 `init`。

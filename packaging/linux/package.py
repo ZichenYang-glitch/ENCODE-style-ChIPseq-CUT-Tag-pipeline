@@ -57,6 +57,7 @@ files = {
     'SITE.md':guide('SITE.md'),
     'GUIDE.md':guide('GUIDE.md'),
     'start-site':(kit/'start-site').read_bytes(),
+    'prepare-git-source':(kit/'prepare-git-source').read_bytes(),
     'example.tsv':(kit/'example.tsv').read_bytes(),
     'README.md':guide('README.md'),
 }
@@ -73,7 +74,7 @@ for line in lines:
         files[f'licenses/{component}/{f.name}'] = f.read_bytes()
 locks = {'COUNT': 'sample-count', 'BULK': 'bulk-rnaseq',
          'HITRAC': 'hitrac-preprocess', 'ENCODE': 'encode-chipseq'}
-executables = {'helixweave', 'start-demo', 'start-site'}
+executables = {'helixweave', 'start-demo', 'start-site', 'prepare-git-source'}
 test_dir = 'packs/bulk-rnaseq/site/test'
 # The generator needs pinned audit files from the source tree. Ship its output.
 source_only = {f'{test_dir}/{p}' for p in ('task_candidate.py', 'check_tasks.py', 'testdata/tasks_test.go')}

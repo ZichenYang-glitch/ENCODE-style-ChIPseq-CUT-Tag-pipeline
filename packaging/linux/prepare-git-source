@@ -1,0 +1,170 @@
+#!/usr/bin/python3 -I
+"""Stage a local working tree and its HEAD proof for offline Pack verification."""
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import zlib
+
+
+def require(condition):
+    if not condition:
+        raise ValueError
+
+
+def directory(stack, path, parent=None):
+    for part in Path(path).parts:
+        require(part != "..")
+        parent = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        stack.callback(os.close, parent)
+    return parent
+
+
+def regular(parent, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    try:
+        require(stat.S_ISREG(os.fstat(fd).st_mode))
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def read(parent, name, limit):
+    with regular(parent, name) as file:
+        data = file.read(limit + 1)
+        require(len(data) <= limit)
+        return data
+
+
+def head(meta):
+    value = read(meta, "HEAD", 1024).removesuffix(b"\n")
+    if value.startswith(b"ref: refs/heads/"):
+        ref = value[5:]
+        require(not re.search(rb"[\x00-\x20\\:?#]", ref) and b".." not in ref and b"//" not in ref)
+        branch = Path(os.fsdecode(ref))
+        require(bytes(branch) == ref)
+        try:
+            with ExitStack() as stack:
+                value = read(directory(stack, branch.parent, meta), branch.name, 128).removesuffix(b"\n")
+        except FileNotFoundError:
+            lines = read(meta, "packed-refs", 4 << 20).split(b"\n")
+            value, = [line.split(b" ")[0] for line in lines if line.partition(b" ")[2] == ref]
+    require(re.fullmatch(rb"[a-f0-9]{40}|[a-f0-9]{64}", value))
+    return value.decode("ascii")
+
+
+def commit_object(objects, revision, parent):
+    # Present Git with a private bare repository containing only local pack
+    # pairs. Never point Git at the checkout, its config or its alternates.
+    with ExitStack() as stack:
+        try:
+            return read(directory(stack, revision[:2], objects), revision[2:], 1 << 20)
+        except FileNotFoundError:
+            pass
+        packs = directory(stack, "pack", objects)
+        repo = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=parent)))
+        env = dict(PATH=os.defpath, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_ALLOW_PROTOCOL="", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
+        git = ["/usr/bin/git", "--git-dir=."]
+        fmt = "sha1" if len(revision) == 40 else "sha256"
+        subprocess.run([*git, "init", "--quiet", "--bare", "--template=", "--object-format=" + fmt],
+                       env=env, cwd=repo, check=True, stderr=subprocess.DEVNULL)
+        fds = []
+        with os.scandir(packs) as entries:
+            for item in entries:
+                if re.fullmatch(r"pack-[0-9a-f]{%d}\.idx" % len(revision), item.name):
+                    for name in (item.name, item.name[:-3] + "pack"):
+                        fd = stack.enter_context(regular(packs, name)).fileno()
+                        fds.append(fd)
+                        (repo / "objects/pack" / name).symlink_to(f"/proc/self/fd/{fd}")
+        with subprocess.Popen([*git, "cat-file", "commit", revision], env=env, cwd=repo, pass_fds=fds,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            data = proc.stdout.read((1 << 20) + 1)
+            require(len(data) <= 1 << 20 and proc.wait() == 0)
+        obj = b"commit %d\0" % len(data) + data
+        require(len(obj) <= 1 << 20)
+        return zlib.compress(obj)
+
+
+def copy_tree(source, dest):
+    remaining, members = 64 << 20, 4096
+
+    def copy(parent, target, depth):
+        nonlocal remaining, members
+        require(depth <= 32)
+        with os.scandir(parent) as entries:
+            for item in entries:
+                members -= 1
+                require(members >= 0)
+                if depth == 0 and item.name == ".git":
+                    continue
+                path = target / item.name
+                if item.is_dir(follow_symlinks=False):
+                    path.mkdir()
+                    with ExitStack() as stack:
+                        copy(directory(stack, item.name, parent), path, depth + 1)
+                else:
+                    with regular(parent, item.name) as file:
+                        st = os.fstat(file.fileno())
+                        require(st.st_nlink == 1 and st.st_size <= min(remaining, 32 << 20))
+                        data = file.read(st.st_size + 1)
+                        require(len(data) == st.st_size)
+                        remaining -= len(data)
+                    with path.open("xb") as out:
+                        out.write(data)
+                        os.fchmod(out.fileno(), 0o700 if st.st_mode & 0o100 else 0o600)
+
+    copy(source, dest, 0)
+
+
+def prepare(source, target):
+    require(target.name not in ("", ".", ".."))
+    source, target = Path(os.path.abspath(source)), Path(os.path.abspath(target))
+    pack = target.parent
+    require(source not in target.parents and source != target)
+    with ExitStack() as stack:
+        directory(stack, pack)
+        src = directory(stack, source)
+        meta = directory(stack, ".git", src)
+        revision = head(meta)
+        target.mkdir(mode=0o700)
+        try:
+            proof = commit_object(directory(stack, "objects", meta), revision, pack)
+            copy_tree(src, target)
+            require(head(meta) == revision)
+            # The declaration must depend on this particular proof. A second
+            # existing Git root with the same commit is not evidence for target.
+            compile_pack = [Path(__file__).with_name("helixweave"), "pack", "compile", pack, "--json"]
+            require(subprocess.run(compile_pack, stdout=subprocess.DEVNULL).returncode == 1)
+            folder = target / ".git/objects" / revision[:2]
+            folder.mkdir(parents=True)
+            (folder / revision[2:]).write_bytes(proof)
+            (target / ".git/HEAD").write_text(revision + "\n")
+            # The existing compiler verifies the commit ID, the actual bytes
+            # and modes of every member, and the declared entry. No lock write.
+            result = json.loads(subprocess.check_output(compile_pack))
+            identity = result["result_contract"]["source"]
+            require(identity["commit"] == revision)
+            return identity
+        except BaseException:
+            shutil.rmtree(target)
+            raise
+
+
+parser = argparse.ArgumentParser(description="将本地 Git 工作树和提交证明制备到 Pack 内的新目录，核对声明，不写锁。")
+parser.add_argument("source", type=Path, metavar="CHECKOUT")
+parser.add_argument("target", type=Path, metavar="PACK/GIT_ROOT")
+args = parser.parse_args()
+try:
+    print(json.dumps(prepare(args.source, args.target)))
+except FileExistsError:
+    parser.error("请指定 Pack 下尚不存在的源码目录。")
+except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    parser.error("制备失败。请核对本地 Git、HEAD、工作树及 Pack 声明，保留原件和旧锁。")
