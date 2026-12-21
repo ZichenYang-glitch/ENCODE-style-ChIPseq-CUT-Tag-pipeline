@@ -45,7 +45,7 @@ func (env snapshotInputs) replay(a *pack.AST, sources pack.InputSources, call *h
 	if env.Version != 2 || env.Admission == "" {
 		return nil, ErrStale
 	}
-	stageFiles := a.Driver() == "nextflow" || a.Driver() == "snakemake" && a.FileOutputs()
+	stageFiles := a.Driver() == "nextflow" || a.FileOutputs()
 	admit := a.Admit
 	if reserved && stageFiles {
 		admit = a.ReopenReserved
@@ -109,7 +109,7 @@ func (x *Executor) matchPlan(p Plan, snap Snapshot, reserved bool) (*runner.Sele
 		return selected, p.TraceSHA == "" && slices.Equal(p.SnakeDirs, snakeDirs(frozen))
 	}
 	if a.Driver() != "nextflow" {
-		return nil, p.TraceSHA == ""
+		return selected, p.TraceSHA == ""
 	}
 	want, err := x.tracePlan(frozen)
 	return selected, err == nil && pack.Digest(want) == p.TraceSHA

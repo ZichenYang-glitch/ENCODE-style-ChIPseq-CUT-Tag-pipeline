@@ -40,7 +40,7 @@ func SelectFiles(engine string, files []pack.LaunchFile) (*Selection, error) {
 			top == "nextflow.config" || strings.HasPrefix(top, "."+engine) {
 			return nil, fs.ErrInvalid
 		}
-		if engine == "snakemake" {
+		if engine == "snakemake" || engine == "custom" {
 			mounts = append(mounts, top)
 		}
 		// Only the very same member shared between reference revisions
@@ -84,7 +84,7 @@ func (d Local) WithFiles(files *Selection) *Local {
 
 func (d *Local) permitsView(i LaunchIntent) bool {
 	return i.Engine == "nextflow" && !d.FileOutputs ||
-		i.Engine == "snakemake" && d.FileOutputs && i.Parent == ""
+		(i.Engine == "snakemake" || i.Engine == "custom") && d.FileOutputs && i.Parent == ""
 }
 
 func (d *Local) openSource(f pack.LaunchFile) (*os.File, error) {
@@ -214,7 +214,7 @@ func (d *Local) measureView(i LaunchIntent, fresh map[string]string, allowOutput
 		}
 		for _, e := range entries {
 			name := prefix + e.Name()
-			// Only after Snakemake drains, ignore private scratch outside
+			// Only after the engine drains, ignore private scratch outside
 			// the sealed mount points. Still measure every entry within them.
 			if prefix == "" && sealed != nil {
 				if _, ok := slices.BinarySearch(sealed, name); !ok {

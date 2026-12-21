@@ -154,7 +154,7 @@ func Supervise() int {
 	notStarted := proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
 	d := Local{FileOutputs: job.FileOutputs}
 	snake := job.Intent.Engine == "snakemake" && job.FileOutputs
-	if job.Intent.Engine == "nextflow" || snake {
+	if job.Intent.Engine == "nextflow" || snake || job.ViewSHA != "" {
 		d.Work, e = safefs.Open(safefs.Reference, filepath.Dir(filepath.Dir(job.WorkingRoot)), safefs.Options{})
 		if e != nil {
 			report = notStarted

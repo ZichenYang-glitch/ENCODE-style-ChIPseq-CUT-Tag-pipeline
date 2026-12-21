@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,32 @@ func genericSingleFilePack(t *testing.T, outputFiles bool) string {
 		"path_columns: []", "path_columns: [input_file]",
 	).Replace(decl)
 	if outputFiles {
+		// This is an ordinary script. It knows its input column and the
+		// declared destination, but nothing about scan handles or host paths.
+		const script = `import csv, sys
+from pathlib import Path
+rows = list(csv.DictReader(sys.stdin, delimiter="\t"))
+files = [Path(row["input_file"]) for row in rows]
+assert files == [Path("a.tsv"), Path("sample_R1.tsv")]
+assert not Path("readme.txt").exists() and not Path("link.tsv").exists()
+total = 0
+for f in files:
+    try:
+        f.write_text("changed")
+    except PermissionError:
+        pass
+    except OSError as error:
+        import errno
+        assert error.errno == errno.EROFS
+    else:
+        raise RuntimeError("writable input")
+    total += int(f.read_text().splitlines()[1].split("\t")[1])
+Path("results").mkdir()
+Path("results/counts.tsv").write_text("fragments\n%d\n" % total)
+`
+		decl = strings.Replace(decl, pack.Digest([]byte(readFixture(t, dir, "upstream/count.py"))), pack.Digest([]byte(script)), 1)
+		writeFixture(t, dir, "upstream/count.py", script)
+
 		decl = strings.Replace(decl, "driver: custom", "driver: custom\n  output_mode: files", 1)
 	}
 	// Remove hooks so standard declarative planning renders plan/samples.tsv directly.
@@ -201,6 +229,22 @@ func TestGenericSingleFileEndToEnd(t *testing.T) {
 	if string(savedPlan.Inputs["samples.tsv"]) != wantSheet {
 		t.Fatalf("persisted plan/samples.tsv = %q, want %q", savedPlan.Inputs["samples.tsv"], wantSheet)
 	}
+
+	runPath := "runs/" + runID + "/"
+	s.request("POST", runPath+"start", initialTrace(), false, 200)
+	gen := waitTrace(t, s, runID, "succeeded")["current_generation_id"].(string)
+	req, err := http.NewRequestWithContext(t.Context(), "GET", s.origin+"/api/v1/"+runPath+"artifacts/counts/download?generation_id="+gen, nil)
+	requireOK(t, err)
+	req.Header.Set("Authorization", "Bearer "+s.token)
+	res, err := http.DefaultClient.Do(req)
+	requireOK(t, err)
+	out, err := io.ReadAll(res.Body)
+	requireOK(t, err)
+	requireOK(t, res.Body.Close())
+	if res.StatusCode != 200 || string(out) != "fragments\n30\n" {
+		t.Fatal("unexpected script output", res.StatusCode, string(out))
+	}
+	s.request("GET", runPath+"generations/"+gen+"/handoff", nil, false, 200)
 
 	// 8. MCP surface shares the same operations: contract, draft, scan, propose_intake_draft (preview only).
 	ctx := t.Context()
