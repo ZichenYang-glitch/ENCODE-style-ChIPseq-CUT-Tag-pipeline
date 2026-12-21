@@ -459,6 +459,32 @@ describe('upstream parameter catalog', () => {
     expect(change).not.toHaveBeenCalled();
   });
 
+  it.each(['integer', 'number'] as const)('keeps unfinished YAML %s values local until corrected', async type => {
+    const change = vi.fn();
+    const setInvalidInput = vi.fn();
+    const numericSchema: RJSFSchema = {
+      type: 'object',
+      $defs: { amount: { type } },
+      properties: { amount: { $ref: '#/$defs/amount' }, label: { type: 'string' } },
+    };
+    render(
+      <DraftInputContext.Provider value={{ invalidInputs: new Map(), setInvalidInput }}>
+        <ConfigEditor schema={numericSchema} value={{ amount: 17 }} onChange={change} />
+      </DraftInputContext.Provider>,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'YAML' }));
+    const editor = await screen.findByLabelText('Config YAML editor');
+    const text = 'amount: 1e-\nlabel: 1e-';
+    fireEvent.change(editor, { target: { value: text } });
+    expect(change).not.toHaveBeenCalled();
+    expect(setInvalidInput).toHaveBeenCalledWith('yaml', { text, message: expect.stringContaining('/amount') });
+
+    const corrected = type === 'integer' ? '42' : '1.25e-2';
+    fireEvent.change(editor, { target: { value: `amount: ${corrected}\nlabel: 1e-` } });
+    expect(setInvalidInput).toHaveBeenLastCalledWith('yaml');
+    expect(change).toHaveBeenCalledWith({ amount: type === 'integer' ? 42 : 0.0125, label: '1e-' });
+  });
+
   it('shares explicit defaults, zero and false across Form, YAML and Split without dropping unrelated selections', async () => {
     const user = userEvent.setup();
     const change = vi.fn();

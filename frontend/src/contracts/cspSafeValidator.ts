@@ -127,6 +127,7 @@ function fieldErrors(schema: StrictRJSFSchema, data: unknown): RawValidationErro
       if (keyword === 'minItems') message = `must NOT have fewer than ${rule} items`;
       if (keyword === 'maxItems') message = `must NOT have more than ${rule} items`;
     }
+    if (keyword === 'type') params.type = rule;
     if (keyword === 'pattern') params.pattern = rule;
     if (keyword === 'enum') params.allowedValues = rule;
     errors.push({ ...base, params, message });
