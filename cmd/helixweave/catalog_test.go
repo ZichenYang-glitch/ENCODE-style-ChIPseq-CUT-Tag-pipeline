@@ -36,12 +36,12 @@ type catalogSwitch struct {
 	onRead func()
 }
 
-func (s *catalogSwitch) GetDraft(ctx context.Context, p lifecycle.Principal, wf string, scope uint8) (lifecycle.Snapshot, error) {
+func (s *catalogSwitch) DraftSummaries(ctx context.Context, p lifecycle.Principal, workflows []string) (map[string]map[string]any, error) {
 	if s.onRead != nil {
 		s.onRead()
 		s.onRead = nil
 	}
-	return s.Store.GetDraft(ctx, p, wf, scope)
+	return s.Store.DraftSummaries(ctx, p, workflows)
 }
 
 // Exercise the handler in the test process so -race instruments both readers.

@@ -143,8 +143,12 @@ func (s *server) workflowView(r *http.Request, p run.Principal, op string) (obje
 	// Every page reports the default environment, even when its draft is off-page.
 	item, env := s.workflowItem()
 	if op == "getWorkflow" {
-		if err := s.addDraftSummary(r.Context(), p, item); err != nil {
+		summaries, err := s.draftSummaries(r.Context(), p, []string{s.Workflow.ID()})
+		if err != nil {
 			return nil, err
+		}
+		if summary := summaries[s.Workflow.ID()]; summary != nil {
+			item["draft"] = summary
 		}
 		return object{"workflow": item, "environment": env}, nil
 	}
@@ -166,34 +170,43 @@ func (s *server) workflowView(r *http.Request, p run.Principal, op string) (obje
 		}
 	}
 	items := make([]object, 0, end-start)
+	activeIDs := make([]string, 0, max(0, min(end, activeCount)-start))
 	for i := start; i < end; i++ {
 		if i >= activeCount {
 			items = append(items, s.readOnly[i-activeCount].item)
 			continue
 		}
-		current := s
+		entry, id := item, s.Workflow.ID()
 		if i > 0 {
-			current = s.active[i-1].bind(*s)
-			item, _ = current.workflowItem()
+			current := s.active[i-1].bind(*s)
+			entry, _ = current.workflowItem()
+			id = current.Workflow.ID()
 		}
-		if err := current.addDraftSummary(r.Context(), p, item); err != nil {
-			return nil, err
+		activeIDs = append(activeIDs, id)
+		items = append(items, entry)
+	}
+	summaries, err := s.draftSummaries(r.Context(), p, activeIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i, id := range activeIDs {
+		if summary := summaries[id]; summary != nil {
+			items[i]["draft"] = summary
 		}
-		items = append(items, item)
 	}
 	out["workflows"] = items
 	return out, nil
 }
 
-func (s *server) addDraftSummary(ctx context.Context, p run.Principal, item object) error {
-	d, err := s.draft(ctx, p, run.Read)
-	if err != nil {
-		return err
+func (s *server) draftSummaries(ctx context.Context, p run.Principal, ids []string) (map[string]object, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	if d.Revision > 0 {
-		item["draft"] = object{"sample_count": len(d.Rows), "updated_at": d.Updated}
+	summaries, err := s.Store.DraftSummaries(ctx, p, ids)
+	if errors.Is(err, run.ErrInvalidDraft) {
+		return nil, invalid
 	}
-	return nil
+	return summaries, err
 }
 
 func (s *server) workflowItem() (object, object) {

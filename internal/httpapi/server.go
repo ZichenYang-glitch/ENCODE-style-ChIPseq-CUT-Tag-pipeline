@@ -37,6 +37,7 @@ type Store interface {
 	run.Store
 	run.Inputs
 	run.DraftStore
+	DraftSummaries(context.Context, run.Principal, []string) (map[string]map[string]any, error)
 	Page(context.Context, run.Principal, string, string, int64, int) (map[string]any, error)
 	Attempt(context.Context, run.Principal, string, string) (run.Attempt, error)
 	PinGeneration(context.Context, run.Principal, run.Pin) error

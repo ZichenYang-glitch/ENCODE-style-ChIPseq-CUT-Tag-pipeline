@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
 	"strconv"
 	"time"
@@ -33,6 +34,59 @@ func projectRun(row map[string]any) {
 	for _, k := range []string{"cleanup_state", "jobs_inventory_complete", "engine_kind", "executor_mode", "engine_session_id", "cache_expires_at"} {
 		delete(row, k)
 	}
+}
+
+const draftSummaryView = `SELECT workflow_id,
+ CASE WHEN json_valid(canonical_payload) THEN CASE
+  WHEN json_type(canonical_payload)<>'object' THEN NULL
+  WHEN json_type(canonical_payload,'$.sample_rows')='array' THEN json_array_length(canonical_payload,'$.sample_rows')
+  WHEN json_type(canonical_payload,'$.samples')='array' THEN json_array_length(canonical_payload,'$.samples')
+ END END AS sample_count,
+ COALESCE(CASE WHEN json_valid(canonical_payload) THEN CASE
+  WHEN json_type(canonical_payload)='object' AND json_type(canonical_payload,'$.updated_at')='text'
+  THEN NULLIF(json_extract(canonical_payload,'$.updated_at'),'')
+ END END, created_at) AS updated_at
+ FROM input_snapshots
+ WHERE owner_id=? AND kind='draft' AND workflow_id IN (SELECT value FROM json_each(?))`
+
+func (s *Store) DraftSummaries(ctx context.Context, p run.Principal, workflows []string) (map[string]map[string]any, error) {
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := New(tx)
+	if err = authorize(ctx, q, p, "", run.Read); err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]any{}
+	if len(workflows) == 0 {
+		return out, nil
+	}
+	ids, err := json.Marshal(workflows)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.db.QueryContext(ctx, draftSummaryView, p.User, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var workflow, updated string
+		var count sql.NullInt64
+		if err = rows.Scan(&workflow, &count, &updated); err != nil {
+			return nil, err
+		}
+		if !count.Valid {
+			return nil, run.ErrInvalidDraft
+		}
+		out[workflow] = map[string]any{"sample_count": count.Int64, "updated_at": updated}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *Store) Page(ctx context.Context, p run.Principal, kind, id string, after int64, limit int) (out map[string]any, err error) {
