@@ -72,6 +72,15 @@ func TestScaffoldSheetHint(t *testing.T) {
 		`role: ""`, "role: counts", `process: ""`, "process: COUNT", `glob: ""`, "glob: counts.tsv", `scope: ""`, "scope: run",
 	).Replace(readFixture(t, out, "workflow.yaml"))
 	writeFixture(t, out, "workflow.yaml", decl)
+	// The file name no longer implies a read mate. "label" still needs a
+	// sample identity mapping, and the file still needs a path declaration.
+	if msg := compilePack(t, out, false); !strings.Contains(msg, "invalid sample identity") {
+		t.Fatal(msg)
+	}
+	mapped := strings.Replace(decl, "schema:\n", "    column_map: {sample_id: label}\nschema:\n", 1)
+	writeFixture(t, out, "workflow.yaml", mapped)
+	compilePack(t, out, true)
+	writeFixture(t, out, "workflow.yaml", strings.Replace(mapped, "path_columns: [document]", "path_columns: []", 1))
 	if msg := compilePack(t, out, false); !strings.Contains(msg, "unbound or incompatible path column") {
 		t.Fatal(msg)
 	}
