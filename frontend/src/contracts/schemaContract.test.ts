@@ -16,6 +16,21 @@ describe('readWorkbenchSchema', () => {
     ], result.value.sampleSchema)).toBe(true);
   });
 
+  it('maps referenced required fields once, retaining escaped paths and immutable inputs', () => {
+    const rule = Object.freeze({ $ref: '#/$defs/row' });
+    const root: RJSFSchema = Object.freeze({
+      $defs: { row: { type: 'object' as const, required: ['name', 'group'] } },
+      properties: { 'a/b~c': rule },
+    });
+    const errors = rjsfValidator.rawValidation(root, { 'a/b~c': {} }).errors;
+    expect(errors).toMatchObject([
+      { keyword: 'required', instancePath: '/a~1b~0c', params: { missingProperty: 'name' } },
+      { keyword: 'required', instancePath: '/a~1b~0c', params: { missingProperty: 'group' } },
+    ]);
+    expect(rjsfValidator.isValid({ ...rule }, { name: 'A', group: 'G' }, root)).toBe(true);
+    expect(rjsfValidator.isValid({ ...rule }, {}, root)).toBe(false);
+  });
+
   it('accepts string, number and integer sample declarations', () => {
     const schema = createAuthoringSchemaFixture();
     const items = (schema.sample_schema as { items: { properties: Record<string, unknown> } }).items;
