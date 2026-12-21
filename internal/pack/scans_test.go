@@ -1,25 +1,29 @@
 package pack
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/gowebpki/jcs"
 )
 
-func TestScanConfirmation(t *testing.T) {
+func pairedScan(t *testing.T) (string, *Scanner, *AST) {
+	t.Helper()
 	dir := t.TempDir()
 	root, e := safefs.Open(safefs.Reference, dir, safefs.Options{})
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer func() { _ = root.Close() }()
+	t.Cleanup(func() { _ = root.Close() })
 	for _, name := range []string{"tumour_R1.fastq", "tumour_R2.fastq"} {
 		if e = os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); e != nil {
 			t.Fatal(e)
@@ -28,7 +32,12 @@ func TestScanConfirmation(t *testing.T) {
 	a := &AST{}
 	a.decl.Engine.Sheet = sheet{Columns: []string{"sample", "fastq_1", "fastq_2"}, Paths: []string{"fastq_1", "fastq_2"}}
 	s := Scanner{Roots: map[string]*safefs.Root{"input": root}}
-	v, e := s.Scan(t.Context(), a, "user", "draft", "contract", 1, "input", "", "")
+	return dir, &s, a
+}
+
+func TestScanConfirmation(t *testing.T) {
+	dir, s, a := pairedScan(t)
+	v, e := s.Scan(t.Context(), a, "user", "draft", "contract", 1, "input", "", "", false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -189,10 +198,10 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	defer func() { _ = root.Close() }()
 
 	scanner := &Scanner{Roots: map[string]*safefs.Root{"intake": root}}
-	if _, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "../outside", ""); err == nil {
+	if _, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "../outside", "", false); err == nil {
 		t.Fatal("accepted path traversal prefix")
 	}
-	res, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "", "")
+	res, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +346,7 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	}
 	defer func() { _ = conflictRoot.Close() }()
 	cs := &Scanner{Roots: map[string]*safefs.Root{"conflict": conflictRoot}}
-	cres, err := cs.Scan(t.Context(), a, "user", "draft", "contract", 1, "conflict", "", "")
+	cres, err := cs.Scan(t.Context(), a, "user", "draft", "contract", 1, "conflict", "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +368,7 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	}
 	defer func() { _ = badRoot.Close() }()
 	bs := &Scanner{Roots: map[string]*safefs.Root{"bad": badRoot}}
-	bres, err := bs.Scan(t.Context(), a, "user", "draft", "contract", 1, "bad", "", "")
+	bres, err := bs.Scan(t.Context(), a, "user", "draft", "contract", 1, "bad", "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,12 +385,93 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	}
 	defer func() { _ = emptyRoot.Close() }()
 	es := &Scanner{Roots: map[string]*safefs.Root{"empty": emptyRoot}}
-	eres, err := es.Scan(t.Context(), a, "user", "draft", "contract", 1, "empty", "", "")
+	eres, err := es.Scan(t.Context(), a, "user", "draft", "contract", 1, "empty", "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ep := eres["pairing_proposal"].(object)
 	if len(ep["issues"].([]any)) != 1 || ep["issues"].([]any)[0].(object)["code"] != "NO_COMPATIBLE_FILES" {
 		t.Fatalf("expected NO_COMPATIBLE_FILES, got %+v", ep)
+	}
+}
+
+type slowConfirmation struct {
+	context.Context
+}
+
+func (c slowConfirmation) Err() error {
+	time.Sleep(2 * time.Second)
+	return c.Context.Err()
+}
+
+func TestConfirmChecksExpiryAtAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, s, a := pairedScan(t)
+		v, err := s.Scan(t.Context(), a, "u", "d", "c", 1, "input", "", "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := v["pairing_proposal"].(object)["proposal_id"].(string)
+		digest := v["proposal_digest"].(string)
+		time.Sleep(299 * time.Second)
+		_, files, err := s.Confirm(slowConfirmation{t.Context()}, "u", "d", "c", id, digest, 1)
+		if err != nil || len(files) != 2 {
+			t.Fatal("in-flight confirmation expired", err)
+		}
+		if _, _, err = s.Confirm(t.Context(), "u", "d", "c", id, digest, 1); err == nil {
+			t.Fatal("expired confirmation accepted")
+		}
+	})
+}
+
+func TestGroupPagesKeepPairsTogether(t *testing.T) {
+	dir, s, a := pairedScan(t)
+	for i := 0; i < 100; i++ {
+		put(t, dir, fmt.Sprintf("a%03d.txt", i), nil)
+		for n := 1; n <= 2; n++ {
+			put(t, dir, fmt.Sprintf("s%03d_R%d.fq", i, n), []byte("fixture"))
+		}
+	}
+	scan := func(cursor string, grouped bool) (object, error) {
+		return s.Scan(t.Context(), a, "u", "d", "c", 1, "input", "", cursor, grouped)
+	}
+	v, err := scan("", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := v["pairing_page"].(object)["proposal_id"].(string)
+	digest := v["proposal_digest"].(string)
+	count := 0
+	for {
+		part := v["pairing_page"].(object)
+		entries := part["entries"].([]object)
+		files := v["files"].([]object)
+		if len(files) != len(entries)*2 || v["pairing_proposal"] != nil || part["proposal_digest"] != digest || part["proposal_id"] != id {
+			t.Fatal("invalid page")
+		}
+		for i, entry := range entries {
+			for n := 0; n < 2; n++ {
+				col := fmt.Sprintf("fastq_%d", n+1)
+				if entry["cells"].(map[string]string)[col] != files[2*i+n]["file_ref"] {
+					t.Fatal("split pair")
+				}
+			}
+		}
+		count += len(entries)
+		cursor, _ := v["next_cursor"].(string)
+		if cursor == "" {
+			break
+		}
+		if _, err = scan(cursor, false); err == nil {
+			t.Fatal("cursor switched views")
+		}
+		v, err = scan(cursor, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, files, err := s.Confirm(t.Context(), "u", "d", "c", id, digest, 1)
+	if err != nil || count != 101 || len(files) != 202 {
+		t.Fatal(count, len(files), err)
 	}
 }

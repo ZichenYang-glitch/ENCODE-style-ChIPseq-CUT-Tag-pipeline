@@ -31,6 +31,13 @@ type ScanBinding struct {
 	Stamp         string
 	Modified      int64 `json:"-"`
 }
+
+var ErrScanTooLarge = errors.New("scan exceeds the directory or page limit")
+
+func (b ScanBinding) file(ref string) object {
+	return object{"file_ref": ref, "display_path": b.Path, "size_bytes": b.Size, "mtime": time.Unix(0, b.Modified).UTC()}
+}
+
 type scanRecord struct {
 	user, draft, contract, root, prefix string
 	revision                            int64
@@ -39,6 +46,9 @@ type scanRecord struct {
 	digest                              string
 	pathCols                            []string
 	files                               []object
+	grouped                             bool
+	meta                                object
+	entries, issues                     []object
 	bindings                            map[string]ScanBinding
 }
 type Scanner struct {
@@ -105,7 +115,7 @@ func genericSampleName(name string) string {
 	return base
 }
 
-func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string, revision int64, root, prefix, cursor string) (object, error) {
+func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string, revision int64, root, prefix, cursor string, grouped bool) (object, error) {
 	if s == nil || s.Roots[root] == nil {
 		return nil, fs.ErrNotExist
 	}
@@ -123,7 +133,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		key, num, ok := strings.Cut(cursor, ".")
 		n, e := strconv.Atoi(num)
 		v = s.scans[key]
-		if !ok || e != nil || v == nil || v.user != user || v.draft != draft || v.revision != revision || v.contract != contract || v.root != root || v.prefix != prefix || n < 0 || n >= len(v.files) {
+		if !ok || e != nil || v == nil || v.user != user || v.draft != draft || v.revision != revision || v.contract != contract || v.root != root || v.prefix != prefix || v.grouped != grouped || n < 0 || n >= v.count() {
 			return nil, fs.ErrInvalid
 		}
 		offset, proposalID = n, key
@@ -144,7 +154,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 				}
 			}
 		}
-		v = &scanRecord{user: user, draft: draft, contract: contract, revision: revision, root: root, prefix: prefix, expires: now.Add(5 * time.Minute), pathCols: cols, bindings: map[string]ScanBinding{}, files: []object{}}
+		v = &scanRecord{grouped: grouped, user: user, draft: draft, contract: contract, revision: revision, root: root, prefix: prefix, expires: now.Add(5 * time.Minute), pathCols: cols, bindings: map[string]ScanBinding{}, files: []object{}}
 		pending := []string{prefix}
 		visited := 0
 		pairs := map[string]map[string]string{}
@@ -175,7 +185,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 			}
 			visited += len(children)
 			if visited > 2000 {
-				return nil, fs.ErrInvalid
+				return nil, ErrScanTooLarge
 			}
 			slices.SortFunc(children, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 			for _, f := range children {
@@ -195,7 +205,9 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 					return nil, e
 				}
 				ref := "file-" + rand.Text()
-				v.files = append(v.files, object{"file_ref": ref, "display_path": name, "size_bytes": b.Size, "mtime": time.Unix(0, b.Modified).UTC()})
+				if !grouped {
+					v.files = append(v.files, b.file(ref))
+				}
 				if genericMode {
 					if colSchema != nil && validate(colSchema, name) != nil {
 						continue
@@ -293,7 +305,8 @@ func (s *Scanner) expire(now time.Time) {
 }
 
 func (s *Scanner) seal(v *scanRecord, proposalID string, entries, issues []object, now time.Time) (object, error) {
-	raw, e := json.Marshal(object{"schema_version": "pairing-proposal-v1", "proposal_id": proposalID, "scan_id": rand.Text(), "draft_id": v.draft, "base_revision": v.revision, "contract_sha256": v.contract, "entries": entries, "issues": issues, "created_at": now.UTC(), "expires_at": v.expires.UTC()})
+	proposal := object{"schema_version": "pairing-proposal-v1", "proposal_id": proposalID, "scan_id": rand.Text(), "draft_id": v.draft, "base_revision": v.revision, "contract_sha256": v.contract, "entries": entries, "issues": issues, "created_at": now.UTC(), "expires_at": v.expires.UTC()}
+	raw, e := json.Marshal(proposal)
 	if e != nil {
 		return nil, e
 	}
@@ -302,28 +315,83 @@ func (s *Scanner) seal(v *scanRecord, proposalID string, entries, issues []objec
 		return nil, e
 	}
 	v.digest = Digest(v.proposal)
-	s.scans[proposalID] = v
+	if v.grouped {
+		proposal["proposal_digest"] = v.digest
+		v.meta, v.entries, v.issues = proposal, entries, issues
+	}
+	page, err := v.page(0, proposalID)
+	if err == nil {
+		s.scans[proposalID] = v
+	}
+	return page, err
+}
 
-	return v.page(0, proposalID)
+func (v *scanRecord) count() int {
+	if v.grouped {
+		return len(v.entries) + len(v.issues)
+	}
+	return len(v.files)
 }
 
 func (v *scanRecord) page(offset int, proposalID string) (object, error) {
-	end := min(offset+100, len(v.files))
-	var proposal object
-	if e := json.Unmarshal(v.proposal, &proposal); e != nil {
-		return nil, e
+	total := v.count()
+	end := min(offset+100, total)
+	for {
+		out := object{"proposal_digest": v.digest, "pairing_proposal": nil, "next_cursor": nil, "complete": end == total}
+		if end < total {
+			out["next_cursor"] = proposalID + "." + strconv.Itoa(end)
+		}
+		if !v.grouped {
+			var proposal object
+			if err := json.Unmarshal(v.proposal, &proposal); err != nil {
+				return nil, err
+			}
+			proposal["proposal_digest"] = v.digest
+			out["scan_id"], out["pairing_proposal"], out["files"] = proposal["scan_id"], proposal, v.files[offset:end]
+			return out, nil
+		}
+		out["scan_id"], out["total_entries"], out["total_issues"] = v.meta["scan_id"], len(v.entries), len(v.issues)
+		key := "pairing_page"
+		if offset == 0 && end == total {
+			key = "pairing_proposal"
+		}
+		out[key], out["files"] = v.groupPage(offset, end)
+		// MCP carries the HTTP JSON as escaped text. Bound both forms, including long paths.
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return nil, err
+		}
+		text, _ := json.Marshal(string(raw))
+		if len(text) <= 60<<10 {
+			return out, nil
+		}
+		if end-offset <= 1 {
+			return nil, ErrScanTooLarge
+		}
+		end = offset + (end-offset)/2
 	}
-	proposal["proposal_digest"] = v.digest
-	out := object{"scan_id": proposal["scan_id"], "files": v.files[offset:end], "pairing_proposal": proposal, "proposal_digest": v.digest, "next_cursor": nil, "complete": end == len(v.files)}
-	if end < len(v.files) {
-		out["next_cursor"] = proposalID + "." + strconv.Itoa(end)
+}
+
+// Each cursor advances over whole entries, followed by any diagnostics.
+func (v *scanRecord) groupPage(start, end int) (object, []object) {
+	n := len(v.entries)
+	entries := v.entries[min(start, n):min(end, n)]
+	part := maps.Clone(v.meta)
+	part["entries"], part["issues"] = entries, v.issues[max(start-n, 0):max(end-n, 0)]
+	files := []object{}
+	for _, entry := range entries {
+		cells := entry["cells"].(map[string]string)
+		for _, col := range v.pathCols {
+			if ref := cells[col]; ref != "" {
+				files = append(files, v.bindings[ref].file(ref))
+			}
+		}
 	}
-	return out, nil
+	return part, files
 }
 
 type Pairing struct {
-	Expires time.Time `json:"expires_at"`
-	Scan    string    `json:"scan_id"`
+	Scan    string `json:"scan_id"`
 	Entries []struct {
 		Cells map[string]string `json:"cells"`
 	} `json:"entries"`
@@ -337,7 +405,7 @@ func (s *Scanner) Confirm(ctx context.Context, user, draft, contract, id, digest
 	s.mu.Lock()
 	v := s.scans[id]
 	s.mu.Unlock() // Records are immutable after publication.
-	if v == nil || v.user != user || v.draft != draft || v.contract != contract || v.revision != revision || !time.Now().Before(v.expires) || Digest(v.proposal) != digest {
+	if v == nil || v.user != user || v.draft != draft || v.contract != contract || v.revision != revision || !time.Now().Before(v.expires) || v.digest != digest {
 		return out, nil, fs.ErrInvalid
 	}
 	if e := json.Unmarshal(v.proposal, &out); e != nil || len(out.Issues) > 0 {
@@ -365,10 +433,7 @@ func (s *Scanner) Confirm(ctx context.Context, user, draft, contract, id, digest
 			bindings[ref] = b
 		}
 	}
-	if !time.Now().Before(v.expires) {
-		return out, nil, fs.ErrInvalid
-	}
-	return
+	return out, bindings, ctx.Err()
 }
 
 func (s *Scanner) pin(b ScanBinding) (ScanBinding, error) {

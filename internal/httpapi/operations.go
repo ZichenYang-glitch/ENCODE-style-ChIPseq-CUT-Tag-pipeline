@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
+	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/run"
 	"io/fs"
 	"net/http"
@@ -285,14 +286,17 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 			return nil, invalid
 		}
 		for k, v := range m {
-			if k != "root_id" && k != "prefix" && k != "cursor" {
+			if k != "root_id" && k != "prefix" && k != "cursor" && !(k == "view" && v == "groups") {
 				return nil, invalid
 			}
 			if _, ok := v.(string); !ok {
 				return nil, invalid
 			}
 		}
-		v, e := target.Scanner.Scan(ctx, target.Workflow, p.User, d.ID, d.Contract, d.Revision, str(m["root_id"]), str(m["prefix"]), str(m["cursor"]))
+		v, e := target.Scanner.Scan(ctx, target.Workflow, p.User, d.ID, d.Contract, d.Revision, str(m["root_id"]), str(m["prefix"]), str(m["cursor"]), m["view"] == "groups")
+		if errors.Is(e, pack.ErrScanTooLarge) {
+			return nil, problem{422, "SCAN_TOO_LARGE"}
+		}
 		if errors.Is(e, fs.ErrInvalid) {
 			return nil, invalid
 		}

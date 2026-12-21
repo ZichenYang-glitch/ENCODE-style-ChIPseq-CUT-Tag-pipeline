@@ -413,7 +413,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	if e = s.matchRevision(d, m, base); e != nil {
 		return nil, e
 	}
-	var deadline time.Time
+	var appliedPairing bool
 	pathCols := s.Workflow.PathColumns()
 	patch := m["schema_version"] == "intake-patch-v1"
 	confirm, confirming := m["confirm_pack_lock_sha256"]
@@ -531,9 +531,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 				} else {
 					maps.Copy(d.bindings, bindings)
 				}
-				if deadline.IsZero() || pair.Expires.Before(deadline) {
-					deadline = pair.Expires
-				}
+				appliedPairing = true
 				for n, entry := range pair.Entries {
 					d.Rows = append(d.Rows, row{ID: "scan-" + id + "-" + strconv.Itoa(n), Cells: entry.Cells})
 				}
@@ -583,14 +581,14 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	if e != nil {
 		return nil, e
 	}
-	if !deadline.IsZero() {
+	if appliedPairing {
 		for _, b := range d.bindings {
 			if e := s.Scanner.Check(b); e != nil {
 				return nil, invalid
 			}
 		}
 	}
-	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{PackLock: d.PackLock, ReferenceID: d.ReferenceID, Deadline: deadline, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
+	saved, e := s.Store.SaveDraft(ctx, p, run.DraftInput{PackLock: d.PackLock, ReferenceID: d.ReferenceID, Workflow: d.Pack, Revision: d.Revision, Contract: d.Contract, Payload: raw})
 	if errors.Is(e, run.ErrInvalidDraft) {
 		return nil, invalid
 	}

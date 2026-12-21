@@ -64,9 +64,6 @@ func (s *Store) SaveDraft(ctx context.Context, p run.Principal, v DraftInput) (o
 		if e := authorize(ctx, q, p, "", run.Draft); e != nil {
 			return e
 		}
-		if !v.Deadline.IsZero() && !time.Now().Before(v.Deadline) {
-			return run.ErrStale
-		}
 		args := ReadDraftParams{p.User, v.Workflow}
 		prior, e := q.ReadDraft(ctx, args)
 		now := stamp(time.Now())

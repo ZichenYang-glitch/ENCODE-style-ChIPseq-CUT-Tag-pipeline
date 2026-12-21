@@ -128,6 +128,11 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			if spec.body && body == nil {
 				return nil, invalid
 			}
+			if spec.name == "scan_intake_files" && str(body["root_id"]) != "" {
+				if _, given := body["view"]; !given {
+					body["view"] = "groups"
+				}
+			}
 			if spec.name == "validate_inputs" {
 				body["mode"] = "shadow"
 			}

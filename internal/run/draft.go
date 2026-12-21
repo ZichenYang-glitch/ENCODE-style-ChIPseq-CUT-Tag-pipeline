@@ -11,7 +11,6 @@ import (
 var ErrInvalidDraft = errors.New("invalid draft input")
 
 type DraftInput struct {
-	Deadline                     time.Time
 	Workflow, Contract, PackLock string
 	ReferenceID                  *string
 	Revision                     int64
