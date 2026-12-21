@@ -16,10 +16,10 @@ v1.0 目标为五个核心界面、36 paths / 41 operations 的同源 SPA，以�
 | --- | --- | --- |
 | 应用壳 | React 18.3、TypeScript、Vite、React Router、TanStack Query | 保留现有运行时；同源 SPA，无 SSR/Next.js。路由和页面壳重写。 |
 | 设计系统 | shadcn/ui + Radix UI + Tailwind CSS v4 | MIT；组件源码入 `components/ui/`，消费语义 token，不引整套 admin 模板或 CSS-in-JS 运行时。 |
-| Schema 表单 | `@rjsf/core` v6 + `@rjsf/shadcn` + `@rjsf/validator-ajv8` 的 `customizeValidator` + Ajv8 `Ajv2020` | RJSF Apache-2.0、shadcn MIT。**必须显式注入 `ajv/dist/2020` 的 `AjvClass`**，禁止默认 Draft 7 validator 和未由锁定包导出的 RJSF 子路径。RJSF 与 shadcn 同版本锁定。 |
+| Schema 表单 | `@rjsf/core` 与 `@rjsf/utils` v6，配合 `@cfworker/json-schema` 4.1.9 | 统一按 Draft 2020-12 解释求值。使用现有表单模板，禁止在浏览器动态生成校验代码。 |
 | 样本/矩阵/日志 | `@tanstack/react-table` v8 + `@tanstack/react-virtual` v3 | MIT；原生语义 DOM、受控件、键盘和 Playwright 定位优先于 Canvas。 |
 | 分屏/命令/通知/Diff | `react-resizable-panels`、`cmdk`、`sonner`、`diff`（jsdiff） | 微库按需加载；Diff 只展示结构化科学值，不渲染任意 HTML。 |
-| Agent 线协议 | AG-UI v1.0 JSON-over-SSE；`@ag-ui/core` 纯类型 + 约 90 行原生 `fetch`/ReadableStream 解析 | MIT；复用 Ajv2020，禁止 `@ag-ui/client` 把 rxjs/zod/proto 带入核心。仅 AgentDock 懒加载。 |
+| Agent 线协议 | AG-UI v1.0 JSON-over-SSE；`@ag-ui/core` 纯类型 + 约 90 行原生 `fetch`/ReadableStream 解析 | MIT；复用 表单校验器，禁止 `@ag-ui/client` 把 rxjs/zod/proto 带入核心。仅 AgentDock 懒加载。 |
 | Agent UI 原语 | v1.0 优先薄 shadcn 卡片；确有维护收益时再评估纯 `@assistant-ui/react` MIT 原语 | 不引入 assistant-cloud、厂商 runtime 或重型语法高亮；不得为聊天框增加主包依赖。 |
 | 基因组可视化 | v1.0 Track Inventory + Range + `ExternalViewerLink`；v1.1 可选纯 MIT 离线 igv.js | igv.js 只进隔离 `viewer.html`，用同源 `fastaURL/indexURL`；严禁 `genome:"hg38"` 等外网托管 ID。 |
 | 现有辅助库 | CodeMirror YAML、PapaParse、Lucide、clsx、tailwind-merge、class-variance-authority | 仅保留实际使用项；YAML/JSON 编辑器按路由懒加载。 |
@@ -120,17 +120,9 @@ L1 保留并最小升级现有 `schemaContract.ts`、`sampleTsv.ts`、`sampleVal
 
 ### 3.1 Draft 2020-12 单方言
 
-`helixweave pack compile` 可离线接受 Draft 7 和 2020-12 原生 Schema，输出唯一 Draft 2020-12 `workbench.schema.json`。浏览器 `SUPPORTED_SCHEMA_DIALECT` 不放宽，RJSF 与独立草稿校验共用同一个显式 Ajv2020 适配器及 dialect/options；禁止远程 `$ref`、任意 JS 条件和把 Draft 7 仅改 `$schema` 字符串。锁定 RJSF v6 的真实适配方式如下，这也是对早期设计中错误 RJSF 子路径入口的勘误：
+`helixweave pack compile` 可离线接受 Draft 7 和 2020-12 原生 Schema，输出唯一 Draft 2020-12 `workbench.schema.json`。浏览器的 `SUPPORTED_SCHEMA_DIALECT` 仍只接受 2020-12，拒绝远程 `$ref`、任意 JS 条件和仅修改 `$schema` 字符串的转换。
 
-```ts
-import Ajv2020 from 'ajv/dist/2020';
-import { customizeValidator } from '@rjsf/validator-ajv8';
-
-export const rjsfValidator = customizeValidator({
-  AjvClass: Ajv2020,
-  ajvOptionsOverrides: { allErrors: true, strict: false },
-});
-```
+**IRENE-561。** 表单和独立草稿共用 `createCspSafeValidator`。由 [@cfworker/json-schema](https://github.com/cfworker/cfworker/tree/b9555653457eb36d68d417a78cacff6ff140eb17/packages/json-schema) 对克隆的 Schema 建立本地引用索引并解释求值。适配层将字段路径、必填提示与错误映射给 RJSF，不自行解释 Schema 关键字。上游 RJSF 6.6.2 的测试注册表仍导入 Ajv 适配包，因此保留该构建依赖。站点维持 `script-src 'self'`，浏览器预检不会替代服务端执行前校验。
 
 `readWorkbenchSchema` 验证封闭 `$defs`/引用、样本 `additionalProperties:false`、声明列和平台 ceiling。`hasSupportedLimits` 接受所有 `0 < advertised <= PLATFORM_AUTHORING_LIMITS` 的正整数，较严格 Pack 不得被拒绝。RJSF v6 自定义 Field 使用 `onChange(newValue,path,errorSchema)` 和 `fieldPathId`，不得照搬 v5 整体 formData 合并。
 
@@ -256,7 +248,7 @@ received -> schema_validated -> shadow_validated -> previewed -> applying -> app
 
 命令数、行数、字符串长度、总字节和 path 深度均受限。禁止任意 JSON Pointer、数组下标身份、未知 row/column、未扫描 `file_ref`、宿主路径和文件内容；**命令目标字段**不得指向 `snapshot_id/run_id/issues/revision/contract_sha256`，但 IntakePatchV1 信封自身的 `base_revision + contract_sha256` 必填并需匹配。Agent 命令集不包含 `clear_conditional`，收到该 type 或伪造 `confirmed:true` 均整包拒绝；`apply_pairing` 另按 §3.4 重验服务端 PairingProposal。
 
-影子合并复用 Ajv2020、`normalizeSampleRows` 和 visibility 规则；通过后才显示 Diff。采纳仍经 reducer 和正常 CAS PUT。成功采纳立即清除客户端旧 `snapshot_id`，服务端以草稿 revision 使旧验证快照不能创建 Run；不会自动 Validate、Create、Start 或 Resume。409 后提案过期，不自动重放。
+影子合并复用 表单校验器、`normalizeSampleRows` 和 visibility 规则；通过后才显示 Diff。采纳仍经 reducer 和正常 CAS PUT。成功采纳立即清除客户端旧 `snapshot_id`，服务端以草稿 revision 使旧验证快照不能创建 Run；不会自动 Validate、Create、Start 或 Resume。409 后提案过期，不自动重放。
 
 ### 3.6 TaskEvidence 正交状态与日志游标
 
@@ -531,7 +523,7 @@ Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_
 
 ### v1.0 必做
 
-1. 新设计系统、Packs/Runs/System Shell、五大界面和双主题；`customizeValidator({AjvClass:Ajv2020})`、96 行虚拟表、扫描/TSV 配对对账、服务端草稿、409、条件防丢值。
+1. 新设计系统、Packs/Runs/System Shell、五大界面和双主题；`createCspSafeValidator`、96 行虚拟表、扫描/TSV 配对对账、服务端草稿、409、条件防丢值。
 2. TaskEvidence 正交矩阵、两点击日志、受控 resume/cancel；Handoff canonical 字节、Generation pin/410、QC 四区、Track 清单/Range/外链。
 3. 36/41 OpenAPI、Orval 零漂移、blob overrides、许可扫描和体积门禁。
 4. CLI `--json`、Scoped Bearer 和首项 `helixweave-author`。MCP 在读和提案均获准时提供 8+1 Tools、4 个只读资源模板及可选 Prompt，execute 仅显式开启并授权。
@@ -550,7 +542,7 @@ G1 在最小纵向切片取得实测证据，G2 从正式二进制、浏览器�
 ### 11.1 Schema、裁剪与 OpenAPI
 
 - 锁文件安装后运行 Orval generate、TypeScript、Vitest 和相关 Playwright；生成后 `git diff --exit-code`。脚本断言 **paths=36、operations=41（含 HEAD）**，三个 blob override 保留，旧 Catalog/Agent/Project operationId/import 为零。
-- 验证 `customizeValidator({AjvClass:Ajv2020})` 使用真实锁定导出并处理 `$defs/prefixItems/if-then-else`，默认 Draft 7 不被浏览器接受、无远程 `$ref`、较低 Pack limits 可用；RJSF shadcn 与 React 18 实测，不兼容时验证 MIT 内联模板回退及对应 `@source` 切换。
+- 验证 `createCspSafeValidator` 使用真实锁定导出并处理 `$defs/prefixItems/if-then-else`，默认 Draft 7 不被浏览器接受、无远程 `$ref`、较低 Pack limits 可用；RJSF shadcn 与 React 18 实测，不兼容时验证 MIT 内联模板回退及对应 `@source` 切换。
 - 对照裁剪账本检查无旧路由/全局 LIMS 字段，表征测试在断边前后保持保留科学逻辑；`sameOriginApiUrl` 迁移后 run-only viewer 与 Range 正常。
 
 ### 11.2 96 对 FASTQ 与条件/冲突
