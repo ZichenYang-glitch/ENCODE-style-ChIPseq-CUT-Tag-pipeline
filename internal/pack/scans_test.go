@@ -355,6 +355,9 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	if len(cp["entries"].([]any)) != 0 || len(cIssues) != 1 || cIssues[0].(object)["code"] != "AMBIGUOUS_SAMPLE_FILE" {
 		t.Fatalf("expected AMBIGUOUS_SAMPLE_FILE blocking proposal, got %+v", cp)
 	}
+	if conflict := cIssues[0].(object); conflict["path"] != "sub/a.tsv" || conflict["hint"] != "a.tsv" {
+		t.Fatal("ambiguous files must identify both affected paths", conflict)
+	}
 	if _, _, err := cs.Confirm(t.Context(), "user", "draft", "contract", cp["proposal_id"].(string), cres["proposal_digest"].(string), 1); err == nil {
 		t.Fatal("Confirm accepted ambiguous same-name files")
 	}

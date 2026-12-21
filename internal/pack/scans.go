@@ -161,8 +161,10 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		generic := map[string]string{}
 		ambiguous := map[string]bool{}
 		issues := []object{}
-		addIssue := func(code, path string) {
-			issues = append(issues, object{"code": code, "message": code, "path": path, "severity": "error"})
+		addIssue := func(code, path string) object {
+			issue := object{"code": code, "message": code, "path": path, "severity": "error"}
+			issues = append(issues, issue)
+			return issue
 		}
 		for len(pending) > 0 {
 			if err := ctx.Err(); err != nil {
@@ -218,11 +220,12 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 						continue
 					}
 					if prev, exists := generic[sample]; exists {
+						issue := addIssue("AMBIGUOUS_SAMPLE_FILE", name)
 						if !ambiguous[sample] {
+							issue["hint"] = v.bindings[prev].Path
 							ambiguous[sample] = true
 							delete(v.bindings, prev)
 						}
-						addIssue("AMBIGUOUS_SAMPLE_FILE", name)
 						continue
 					}
 					b.Owner, b.Column = sample, genericCol
@@ -242,8 +245,8 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 				if pairs[sample] == nil {
 					pairs[sample] = map[string]string{}
 				}
-				if pairs[sample][m[2]] != "" {
-					addIssue("AMBIGUOUS_READ_PAIR", name)
+				if prev := pairs[sample][m[2]]; prev != "" {
+					addIssue("AMBIGUOUS_READ_PAIR", name)["hint"] = v.bindings[prev].Path
 				}
 				b.Owner, b.Column = sample, "fastq_"+m[2]
 				v.bindings[ref] = b
