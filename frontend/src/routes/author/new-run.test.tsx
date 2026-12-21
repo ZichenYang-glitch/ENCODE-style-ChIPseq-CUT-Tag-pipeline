@@ -111,6 +111,7 @@ describe('pairing confirmation on a saved draft', () => {
     api.createRun.mockResolvedValueOnce(created);
     mount();
     await user.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(screen.getByRole('cell', { name: path })).toBeVisible();
     await user.click(screen.getByText('Check without saving a copy'));
     if (path.endsWith('.txt')) {
       expect(button('Prepare run')).toBeDisabled();
@@ -135,11 +136,39 @@ describe('pairing confirmation on a saved draft', () => {
     expect(runs.triggerPreflight).toHaveBeenCalledWith('first', { expected_run_revision: 1 });
   });
 
+  it('can review paths beyond the first 100 saved records in draft order', async () => {
+    const user = userEvent.setup();
+    const { sample_schema: samples } = schema;
+    api.getWorkflowSchema.mockResolvedValue({
+      ...schema, sample_schema: { ...samples, items: { ...samples.items, properties: {
+        ...samples.items.properties, fastq_1: { type: 'string' },
+      } } },
+    });
+    const bindings = Array.from({ length: 101 }, (_, i) => ({
+      id: 'file-' + i, kind: 'local', relative_path: 'batch/S' + i + '.fq',
+    }));
+    api.getIntakeDraft.mockResolvedValue({
+      ...draft, intake: { bindings }, pairing_confirmation: { scan_id: 'scan' },
+      sample_rows: bindings.map(({ id }, i) => ({
+        row_id: 'row-' + i, cells: { ...rows[0].cells, sample_id: 'S' + i, fastq_1: id },
+      })),
+    });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(button('Previous page')).toBeDisabled();
+    await user.click(button('Next page'));
+    expect(screen.getByRole('cell', { name: 'batch/S100.fq' }).closest('tr')).toHaveTextContent(/^101S100/);
+    expect(button('Next page')).toBeDisabled();
+    await user.click(button('Previous page'));
+    expect(screen.getByText('batch/S0.fq')).toBeVisible();
+  });
+
   async function scanPairs(user: ReturnType<typeof userEvent.setup>) {
     scans.listIntakeScanRoots.mockResolvedValue({ roots: [{ root_id: 'input', display_name: 'Inputs' }] });
     for (const id of ['first', 'second']) {
       scans.createIntakeScan.mockResolvedValueOnce({
-        scan_id: id, files: [], pairing_proposal: {
+        scan_id: id, files: [], next_cursor: null, pairing_proposal: {
+          schema_version: 'pairing-proposal-v1',
           scan_id: id, draft_id: draft.draft_id, base_revision: 2, contract_sha256: draft.contract_sha256,
           proposal_id: id, proposal_digest: (id === 'first' ? 'b' : 'c').repeat(64), issues: [],
           entries: [{ operation: 'replace', row_id: 'r2', cells: { ...rows[1].cells, score: '37' } }],
@@ -1206,6 +1235,25 @@ describe('workflow-driven draft', () => {
     });
   });
 
+  it('keeps Replace when a paste waits for the same content to finish saving', async () => {
+    const user = userEvent.setup();
+    let finish!: (value: unknown) => void;
+    api.putIntakeDraft.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mount();
+    fireEvent.change(await screen.findByLabelText('Sample 1 score'), { target: { value: '7' } });
+    await screen.findByText('Draft saving · revision 2', {}, { timeout: 2000 });
+    await user.click(button('Import TSV'));
+    await user.click(screen.getByLabelText('Replace all'));
+    pasteTable(tsv);
+    expect(button('Replace records')).toBeDisabled();
+    const saved = structuredClone(api.putIntakeDraft.mock.calls[0][1]);
+    await act(async () => finish({ ...draft, revision: 3, sample_rows: saved.sample_rows }));
+    expect(screen.getByLabelText('Replace all')).toBeChecked();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Replace 3 records with 1 record');
+    expect(button('Replace records')).toBeEnabled();
+    expect(api.putIntakeDraft).toHaveBeenCalledTimes(1);
+  });
+
   it('requires review after a pending save and drops the table on workflow change', async () => {
     const user = userEvent.setup();
     let finish!: (value: unknown) => void;
@@ -1702,6 +1750,14 @@ describe('single-row pairing completion and friendly validation', () => {
     expect(screen.getByLabelText('Sample S1 reference_id')).toHaveValue('GRCh38-v1');
     expect(screen.getByLabelText('Sample S1 strandedness')).toHaveValue('auto');
     expect(api.createRun).not.toHaveBeenCalled();
+    await user.click(button('Review'));
+    for (const binding of bindings) expect(screen.getByRole('cell', { name: binding.relative_path })).toBeVisible();
+    api.validateWorkflow.mockResolvedValueOnce({ valid: true, issues: [] });
+    await user.click(screen.getByText('Check without saving a copy'));
+    await user.click(button('Check only'));
+    await waitFor(() => expect(api.validateWorkflow).toHaveBeenCalledWith('one', expect.objectContaining({
+      samples: [expect.objectContaining({ fastq_1: 'f1', fastq_2: 'f2' })],
+    })));
   });
 
   it('shows field name and next step with regex tucked in details when completions cannot be auto-decided', async () => {

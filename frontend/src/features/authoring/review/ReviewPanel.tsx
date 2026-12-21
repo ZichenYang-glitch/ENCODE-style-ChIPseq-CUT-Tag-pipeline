@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ValidationResponseV1 } from '../../../api/generated/models';
@@ -6,6 +7,8 @@ import type { SampleTransportRow } from '../../../contracts/types';
 import { StatusPill } from '../../../components/scientific/StatusPill';
 import { Button } from '../../../components/ui/button';
 import { DigestCopy } from '../../../components/scientific/DigestCopy';
+
+const pageSize = 100;
 
 export function ReviewPanel({
   samples,
@@ -30,7 +33,10 @@ export function ReviewPanel({
   creating: boolean;
   onEdit: () => void;
 }) {
-  const preview = samples.slice(0, 100);
+  const [requestedPage, setPage] = useState(0);
+  const page = Math.min(requestedPage, Math.max(0, Math.ceil(samples.length / pageSize) - 1));
+  const start = page * pageSize;
+  const preview = samples.slice(start, start + pageSize);
   const snapshot = validation?.valid && validation.snapshot_id && validation.snapshot_sha256;
   const locked = pending || Boolean(blockedReason) || creating;
   let guidance = 'Check and save inputs, then create one run. Start it separately once the site is ready.';
@@ -48,13 +54,20 @@ export function ReviewPanel({
           <h2 className="m-0 text-xl font-medium tracking-tight tnum">{summary}</h2>
           <p className="mb-0 mt-1 text-sm text-ink-muted">
             {samples.length ? 'Review values in draft order. Check again after edits.' : 'Complete the inputs to preview the submitted values.'}
-            {preview.length < samples.length && ' Showing the first 100 records. Validation checks all records.'}
+            {samples.length > pageSize && ' Validation checks all records.'}
           </p>
         </div>
+        {samples.length > pageSize && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={!page} onClick={() => setPage(page - 1)}>Previous page</Button>
+            <span className="text-xs tnum" aria-live="polite">{start + 1}–{start + preview.length} of {samples.length}</span>
+            <Button size="sm" disabled={start + preview.length >= samples.length} onClick={() => setPage(page + 1)}>Next page</Button>
+          </div>
+        )}
         <Button size="sm" disabled={creating} onClick={onEdit}>Edit inputs</Button>
       </div>
       {preview.length > 0 && (
-        <div className="max-h-[38dvh] overflow-auto rounded-xl border border-border-hairline" role="region" aria-label="Submission preview" tabIndex={0}>
+        <div key={page} className="max-h-[38dvh] overflow-auto rounded-xl border border-border-hairline" role="region" aria-label="Submission preview" tabIndex={0}>
           <table className="data-table min-w-max">
             <thead className="sticky top-0 z-10">
               <tr>
@@ -65,9 +78,9 @@ export function ReviewPanel({
             <tbody>
               {preview.map((row, index) => (
                 <tr key={index}>
-                  <td className="tnum text-ink-muted">{index + 1}</td>
+                  <td className="tnum text-ink-muted">{start + index + 1}</td>
                   {columns.map(({ key, kind }) => (
-                    <td key={key} className={kind === 'string' ? 'font-mono' : 'tnum'}>
+                    <td key={key} className={kind === 'string' ? 'whitespace-pre-wrap font-mono' : 'tnum'}>
                       {row[key] === '' ? <span title="Empty string" className="text-ink-muted">&lt;""&gt;</span> : row[key] ?? <span title="Omitted">—</span>}
                     </td>
                   ))}

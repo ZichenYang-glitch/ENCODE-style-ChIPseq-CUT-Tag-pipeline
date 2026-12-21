@@ -7,6 +7,7 @@ import type { IntakeScanResponse } from '../../../api/generated/models';
 import { listCompatibleReferenceProfiles } from '../../../api/generated/workflows/workflows';
 import type { SampleColumn } from '../../../contracts/schemaContract';
 import { renderWithProviders } from '../../../test/test-utils';
+import { scanProposal } from './scanProposal';
 import { PairingReconciliation } from './PairingReconciliation';
 
 vi.mock('../../../api/generated/intake/intake');
@@ -41,11 +42,14 @@ beforeEach(() => {
   ] });
 });
 
-async function mount() {
+const reads = ['fastq_1', 'fastq_2'];
+
+async function mount(pathColumns: string[] = []) {
   const user = userEvent.setup();
   const onApply = vi.fn().mockResolvedValue(undefined);
   const onProposal = vi.fn();
-  renderWithProviders(<PairingReconciliation workflowId="workflow" draftId={draft.draft_id}
+  renderWithProviders(<PairingReconciliation pathColumns={pathColumns} sampleColumns={bulkCols.filter(col => pathColumns.includes(col.key))}
+    workflowId="workflow" draftId={draft.draft_id}
     revision={draft.base_revision} contractSha256={draft.contract_sha256} onProposal={onProposal} onApply={onApply} />);
   const root = screen.getByLabelText('Controlled intake root');
   const input = screen.getByLabelText('Subfolder (optional)');
@@ -60,7 +64,7 @@ it('omits an empty prefix and retires the whole-root proposal before scanning a 
   expect(screen.getByText(/Entire root/)).toBeVisible();
   await user.click(submit);
   await screen.findByText(other + '/record.txt');
-  expect(scan.mock.calls[0][0]).toStrictEqual({ root_id: 'in', ...draft });
+  expect(scan.mock.calls[0][0]).toStrictEqual({ view: 'groups', root_id: 'in', ...draft });
   expect(onProposal).toHaveBeenLastCalledWith(2);
   await user.type(input, batch);
   expect(screen.queryByText(apply)).toBeNull();
@@ -68,7 +72,7 @@ it('omits an empty prefix and retires the whole-root proposal before scanning a 
   expect(screen.getByText(batch)).toBeVisible();
   await user.keyboard('{Enter}');
   await screen.findByText(batch + '/record.txt');
-  expect(scan).toHaveBeenLastCalledWith({ root_id: 'in', prefix: batch, ...draft });
+  expect(scan).toHaveBeenLastCalledWith({ view: 'groups', root_id: 'in', prefix: batch, ...draft });
   expect(screen.queryByText(other + '/record.txt')).toBeNull();
   expect(onApply).not.toHaveBeenCalled();
   await user.click(screen.getByText(apply));
@@ -88,7 +92,7 @@ it('keeps the rejected path editable and never retries an invalid subfolder as t
   await user.type(input, 'missing{Enter}');
   expect(await screen.findByRole('alert')).toHaveTextContent('Scan failed');
   expect(input).toHaveValue('missing');
-  expect(scan).toHaveBeenCalledWith({ root_id: 'in', prefix: 'missing', ...draft });
+  expect(scan).toHaveBeenCalledWith({ view: 'groups', root_id: 'in', prefix: 'missing', ...draft });
   await user.clear(input);
   expect(screen.queryByRole('alert')).toBeNull();
   await user.type(input, batch + '{Enter}');
@@ -174,6 +178,144 @@ function bulkScanResponse(id: string): IntakeScanResponse {
   };
 }
 
+function groupPage(start: number, count: number, next_cursor: string | null, total_entries = 51): IntakeScanResponse {
+  const base = bulkScanResponse('groups');
+  const ids = Array.from({ length: count }, (_, i) => 'S' + (i + start));
+  return {
+    scan_id: base.scan_id, next_cursor, total_entries, total_issues: 0, pairing_proposal: null,
+    files: ids.flatMap(id => base.files.map((file, i) => ({
+      ...file, file_ref: id + '-' + i, display_path: batch + '/' + id + '_R' + (i + 1) + '.fq',
+    }))),
+    pairing_page: {
+      ...base.pairing_proposal!,
+      entries: ids.map(id => ({
+        operation: 'add', row_id: null, cells: { sample_id: id, fastq_1: id + '-0', fastq_2: id + '-1' },
+      })),
+    },
+  };
+}
+
+it('reviews all 51 pairs together, flags only a cross-folder pair and submits the original references', async () => {
+  const first = groupPage(1, 50, 'more');
+  const last = groupPage(51, 1, null);
+  last.files[1].display_path = other + '/S51_R2.fq';
+  scan.mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  const { user, submit, onApply } = await mount(reads);
+  await user.click(submit);
+  const confirm = await screen.findByText(apply);
+  expect(scan).toHaveBeenLastCalledWith({ view: 'groups', root_id: 'in', ...draft, cursor: 'more' });
+  expect(screen.getAllByText(/fastq_1=/)).toHaveLength(51);
+  expect(screen.getByText(/belong together across folders/)).toBeVisible();
+  expect(screen.getByText(/Different folders/).closest('li')).toHaveTextContent(
+    'fastq_1=' + batch + '/S51_R1.fq · fastq_2=' + other + '/S51_R2.fq');
+  expect(screen.queryByText(/S51-1/)).toBeNull();
+  await user.click(confirm);
+  expect(onApply).toHaveBeenCalledWith({
+    ...first.pairing_page, entries: [...first.pairing_page!.entries, ...last.pairing_page!.entries],
+  });
+});
+
+it('assembles all 2,000 generic files in order from group pages', async () => {
+  const base = bulkScanResponse('files');
+  const ids = Array.from({ length: 2000 }, (_, i) => String(i));
+  for (let start = 0; start < ids.length; start += 100) {
+    const batchIds = ids.slice(start, start + 100);
+    scan.mockResolvedValueOnce({
+      scan_id: base.scan_id, next_cursor: ids[start + 100] ?? null,
+      total_entries: ids.length, total_issues: 0, pairing_proposal: null,
+      files: batchIds.map(id => ({ ...base.files[0], file_ref: id, display_path: id + '.tsv' })),
+      pairing_page: {
+        ...base.pairing_proposal!,
+        entries: batchIds.map(id => ({ operation: 'add', row_id: null, cells: { input_file: id } })),
+      },
+    });
+  }
+  const { proposal, paths } = await scanProposal({ view: 'groups', root_id: 'in', ...draft }, ['input_file']);
+  expect(proposal?.entries.map(entry => paths.get(entry.cells.input_file))).toEqual(ids.map(id => id + '.tsv'));
+  expect(scan).toHaveBeenCalledTimes(20);
+});
+
+it('joins both ends of a legacy pair split across directory pages', async () => {
+  const full = bulkScanResponse('legacy');
+  scan.mockResolvedValueOnce({ ...full, next_cursor: 'more', files: full.files.slice(0, 1) })
+    .mockResolvedValueOnce({ ...full, files: full.files.slice(1) });
+  const { user, submit, onApply } = await mount(reads);
+  await user.click(submit);
+  await user.click(await screen.findByText(apply));
+  expect(screen.getByText(/fastq_1=S1_R1.fastq.gz · fastq_2=S1_R2.fastq.gz/)).toBeVisible();
+  expect(onApply).toHaveBeenCalledWith(full.pairing_proposal);
+});
+
+it('collects issue-only pages and blocks confirmation on a late error', async () => {
+  const pages = [groupPage(1, 1, 'issues', 1), groupPage(2, 0, null, 1)];
+  for (const page of pages) page.total_issues = 2;
+  pages[0].pairing_page!.issues.push({ severity: 'warning', code: 'FIRST', message: 'Check sample' });
+  pages[1].pairing_page!.issues.push({ severity: 'error', code: 'LAST', message: 'Ambiguous file' });
+  scan.mockResolvedValueOnce(pages[0]).mockResolvedValueOnce(pages[1]);
+  const { user, submit } = await mount(reads);
+  await user.click(submit);
+  expect(await screen.findByText(apply)).toBeDisabled();
+  expect(screen.getByText('FIRST')).toBeVisible();
+  expect(screen.getByText('LAST')).toBeVisible();
+});
+
+it('does not treat an empty required mate as optional', async () => {
+  const result = bulkScanResponse('missing');
+  result.pairing_proposal!.entries[0].cells.fastq_2 = '';
+  scan.mockResolvedValueOnce(result);
+  const { user, submit } = await mount(reads);
+  await user.click(submit);
+  expect(await screen.findByText(apply)).toBeDisabled();
+});
+
+it('resolves a legacy single end beyond 100 unrelated files without requesting an empty mate', async () => {
+  const last = bulkScanResponse('legacy');
+  last.pairing_proposal!.entries[0].cells = { sample_id: 'S1', fastq_1: 'f1', fastq_2: '' };
+  last.files.pop();
+  scan.mockResolvedValueOnce({
+    ...last, next_cursor: 'legacy.100',
+    files: Array.from({ length: 100 }, (_, i) => ({ ...last.files[0], file_ref: 'other-' + i, display_path: i + '.txt' })),
+  }).mockResolvedValueOnce(last);
+  const { user, submit } = await mount(reads);
+  await user.click(submit);
+  expect(await screen.findByText('sample_id=S1 · fastq_1=S1_R1.fastq.gz')).toBeVisible();
+  expect(screen.getByText(apply)).toBeEnabled();
+  expect(screen.queryByText(/\.txt|Different folders/)).toBeNull();
+  expect(scan).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  'early end', 'cursor loop', 'scan', 'proposal', 'digest', 'revision', 'contract', 'draft',
+  'changed totals', 'missing issues', 'missing mate', 'empty path', 'replayed group', 'mixed formats',
+])('never offers partial confirmation on %s', async fault => {
+  const first = groupPage(1, 1, 'next', 2);
+  const last = groupPage(2, 1, null, 2);
+  const part = last.pairing_page!;
+  switch (fault) {
+    case 'early end': first.next_cursor = null; break;
+    case 'cursor loop': first.total_entries = last.total_entries = 3; last.next_cursor = 'next'; break;
+    case 'scan': last.scan_id = part.scan_id = 'other'; break;
+    case 'proposal': part.proposal_id = 'other'; break;
+    case 'digest': part.proposal_digest = 'd'.repeat(64); break;
+    case 'revision': part.base_revision++; break;
+    case 'contract': part.contract_sha256 = 'e'.repeat(64); break;
+    case 'draft': part.draft_id = 'other'; break;
+    case 'changed totals': first.total_entries = 3; break;
+    case 'missing issues': first.total_issues = last.total_issues = 1; break;
+    case 'missing mate': last.files.pop(); break;
+    case 'empty path': last.files[1].display_path = ''; break;
+    case 'replayed group': last.pairing_page = first.pairing_page; last.files = first.files; break;
+    case 'mixed formats': last.pairing_proposal = part; delete last.pairing_page; break;
+  }
+  scan.mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  const { user, submit, onProposal } = await mount(reads);
+  await user.click(submit);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Scan failed');
+  expect(screen.queryByText(apply)).toBeNull();
+  expect(onProposal).not.toHaveBeenCalledWith(draft.base_revision);
+  expect(scan).toHaveBeenCalledTimes(fault === 'early end' ? 1 : 2);
+});
+
 it('previews, allows editing/skipping, validates, and passes completions without altering the sealed proposal', async () => {
   const user = userEvent.setup();
   const onApply = vi.fn().mockResolvedValue(undefined);
@@ -188,6 +330,7 @@ it('previews, allows editing/skipping, validates, and passes completions without
 
   renderWithProviders(
     <PairingReconciliation
+      pathColumns={reads}
       workflowId="bulk"
       draftId={draft.draft_id}
       revision={draft.base_revision}
@@ -250,6 +393,7 @@ it('can skip all and restore suggestions, and stays neutral when references are 
 
   renderWithProviders(
     <PairingReconciliation
+      pathColumns={reads}
       workflowId="bulk"
       draftId={draft.draft_id}
       revision={draft.base_revision}
@@ -287,6 +431,7 @@ it('keeps Skip all suggestions active when the compatible reference reply arrive
 
   renderWithProviders(
     <PairingReconciliation
+      pathColumns={reads}
       workflowId="bulk"
       draftId={draft.draft_id}
       revision={draft.base_revision}
@@ -353,6 +498,7 @@ it('queries site references even when schema defines reference_id.default and ne
 
   renderWithProviders(
     <PairingReconciliation
+      pathColumns={reads}
       workflowId="bulk"
       draftId={draft.draft_id}
       revision={draft.base_revision}
@@ -387,6 +533,7 @@ it('preserves manually selected reference across Skip all suggestions and Restor
 
   renderWithProviders(
     <PairingReconciliation
+      pathColumns={reads}
       workflowId="bulk"
       draftId={draft.draft_id}
       revision={draft.base_revision}

@@ -2,16 +2,18 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { RJSFSchema } from '@rjsf/utils';
 import { Check, ScanSearch } from 'lucide-react';
-import { createIntakeScan, listIntakeScanRoots } from '../../../api/generated/intake/intake';
+import { listIntakeScanRoots } from '../../../api/generated/intake/intake';
 import type { PairingProposal } from '../../../api/generated/models';
 import { PLATFORM_AUTHORING_LIMITS, type SampleColumn } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
 import { Button } from '../../../components/ui/button';
 import { DigestCopy } from '../../../components/scientific/DigestCopy';
 import { StatusPill } from '../../../components/scientific/StatusPill';
+import { scanProposal } from './scanProposal';
 import { isWriteRejection } from '../model/useIntakeWorkbench';
 import {
   buildPairingCompletionPlan,
+  entryHasPathFiles,
   fetchCompatibleReferenceSummary,
   needsReferenceResolution,
   validateCompletionCell,
@@ -42,13 +44,26 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(1)} ${units[idx]}`;
 }
 
+function describeEntry(cells: Record<string, string>, pathColumns: readonly string[], paths: Map<string, string>) {
+  const folders = new Set<string>();
+  const fields = Object.entries(cells).flatMap(([key, value]) => {
+    if (!pathColumns.includes(key)) return [`${key}=${value || '<"">'}`];
+    if (!value) return [];
+    const path = paths.get(value)!;
+    folders.add(path.substring(0, path.lastIndexOf('/')));
+    return [`${key}=${path}`];
+  });
+  return { text: fields.join(' · '), differentFolders: folders.size > 1 };
+}
+
 export function PairingReconciliation({
   workflowId,
   draftId,
   revision,
   contractSha256,
   frozen = false,
-  fileColumn,
+  pathColumns,
+  genericFiles,
   sampleColumns,
   sampleSchema,
   existingRows,
@@ -61,7 +76,8 @@ export function PairingReconciliation({
   revision: number;
   contractSha256: string;
   frozen?: boolean;
-  fileColumn?: string;
+  pathColumns: readonly string[];
+  genericFiles?: boolean;
   sampleColumns?: SampleColumn[];
   sampleSchema?: RJSFSchema;
   existingRows?: DraftSampleRow[];
@@ -80,37 +96,10 @@ export function PairingReconciliation({
   const invalidPrefix = prefix !== '' && (!prefix.trim() || prefix.includes('\\') ||
     prefix.split('/').some((part) => !part || part === '.' || part === '..'));
   const scan = useMutation({
-    mutationFn: async () => {
-      const request = {
-        root_id: rootId, ...(prefix && { prefix }),
-        draft_id: draftId, base_revision: revision, contract_sha256: contractSha256,
-      };
-      const response = await createIntakeScan(request);
-      const item = response.pairing_proposal;
-      if (item && (response.scan_id !== item.scan_id || item.draft_id !== draftId ||
-          item.base_revision !== revision || item.contract_sha256 !== contractSha256)) {
-        throw new Error('Stale pairing proposal');
-      }
-      if (!fileColumn || !item?.entries.length) return response;
-
-      // Proposals cover the entire scan. Resolve just their files, even when
-      // unrelated entries fill the first page. Never confirm an opaque ID.
-      const needed = new Set(item.entries.map(entry => entry.cells[fileColumn]));
-      const files = response.files.filter(file => needed.delete(file.file_ref));
-      const cursors = new Set<string>();
-      let cursor = response.next_cursor;
-      while (needed.size) {
-        if (!cursor || cursors.has(cursor)) throw new Error('Missing file paths');
-        cursors.add(cursor);
-        const page = await createIntakeScan({ ...request, cursor });
-        if (page.scan_id !== response.scan_id || page.pairing_proposal?.proposal_digest !== item.proposal_digest) {
-          throw new Error('Stale file selection');
-        }
-        files.push(...page.files.filter(file => needed.delete(file.file_ref)));
-        cursor = page.next_cursor;
-      }
-      return { ...response, files };
-    },
+    mutationFn: () => scanProposal({
+      view: 'groups', root_id: rootId, ...(prefix && { prefix }),
+      draft_id: draftId, base_revision: revision, contract_sha256: contractSha256,
+    }, pathColumns),
   });
   const clear = () => {
     // Detach the observer so a late scan cannot publish its result or notify the draft.
@@ -122,11 +111,12 @@ export function PairingReconciliation({
     setSkipAll(false);
   };
   const result = scan.data;
-  const proposal = result?.pairing_proposal;
-  const displayPaths = useMemo(() => new Map(
-    fileColumn ? result?.files.map((file) => [file.file_ref, file.display_path] as const) : [],
-  ), [fileColumn, result]);
-  const blocking = proposal?.issues.some((issue) => issue.severity === 'error') ?? false;
+  const proposal = result?.proposal;
+  const changes = useMemo(() => result?.proposal?.entries.map(entry => ({
+    entry, ...describeEntry(entry.cells, pathColumns, result.paths),
+  })) ?? [], [result, pathColumns]);
+  const blocking = !changes.length || proposal?.issues.some(issue => issue.severity === 'error') ||
+    changes.some(({ entry }) => !entryHasPathFiles(entry, sampleColumns ?? []));
   const canScan = root && !invalidPrefix && !scan.isPending && !frozen;
   const shouldLookupReferences = useMemo(
     () => needsReferenceResolution(proposal ?? undefined, sampleColumns, existingRows),
@@ -203,13 +193,13 @@ export function PairingReconciliation({
     <section className="panel flex h-full flex-col overflow-hidden">
       <header className="panel-header">
         <div>
-          <h2 className="panel-title">{fileColumn ? 'Select input files' : 'File pairing'}</h2>
-          <p className="m-0 text-xs text-ink-muted">{fileColumn ? 'Check the file for each sample before adding it to the draft.' : 'Scan a folder and its subfolders. Only confirmed pairs enter this draft.'}</p>
+          <h2 className="panel-title">{genericFiles ? 'Select input files' : 'File pairing'}</h2>
+          <p className="m-0 text-xs text-ink-muted">{genericFiles ? 'Check the file for each sample before adding it to the draft.' : 'Scan a folder and its subfolders. Only confirmed pairs enter this draft.'}</p>
         </div>
         {proposal && (
           <StatusPill
             status={blocking ? 'FAILED' : 'READY'}
-            label={blocking ? (fileColumn ? 'Check files' : 'Pairing Blocked') : `${proposal.entries.length} proposed ${proposal.entries.length === 1 ? 'change' : 'changes'}`}
+            label={blocking ? (genericFiles ? 'Check files' : 'Pairing Blocked') : `${proposal.entries.length} proposed ${proposal.entries.length === 1 ? 'change' : 'changes'}`}
           />
         )}
       </header>
@@ -219,7 +209,7 @@ export function PairingReconciliation({
           if (!canScan) return;
           clear();
           scan.mutate(undefined, { onSuccess: (response) => {
-            onProposal(response.pairing_proposal ? revision : null);
+            onProposal(response.proposal ? revision : null);
           } });
         }}>
         <div className="min-w-0 grow basis-48">
@@ -240,7 +230,7 @@ export function PairingReconciliation({
         </div>
         <Button type="submit" variant="primary" disabled={!canScan}>
           <ScanSearch aria-hidden="true" size={14} />
-          {scan.isPending ? 'Scanning…' : fileColumn ? 'Scan folder' : 'Scan & Propose Pairs'}
+          {scan.isPending ? 'Scanning…' : genericFiles ? 'Scan folder' : 'Scan & Propose Pairs'}
         </Button>
         <p id="scan-scope" className="m-0 min-w-0 basis-full text-xs text-ink-muted [overflow-wrap:anywhere]">
           {!root ? 'Select a root, then enter a relative subfolder or leave it blank to scan the entire root.'
@@ -251,12 +241,12 @@ export function PairingReconciliation({
       </form>
       {roots.isError && <p role="alert" className="notice notice-error m-3">Unable to load the available scan roots.</p>}
       {roots.data?.roots.length === 0 && <p role="status" className="notice m-3">No controlled scan roots are available.</p>}
-      {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed. {fileColumn ? 'Check the folder or scan a smaller subfolder to see all file paths.' : 'Check the selected root and relative subfolder, then try again.'}</p>}
-      {applyError && <p role="alert" className="notice notice-error m-3">{fileColumn ? 'Files' : 'Pairing'} could not be confirmed. Check the saved draft and scan again.</p>}
+      {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed. Check the folder and try again. For more than 2,000 entries, scan a smaller subfolder.</p>}
+      {applyError && <p role="alert" className="notice notice-error m-3">{genericFiles ? 'Files' : 'Pairing'} could not be confirmed. Check the saved draft and scan again.</p>}
       {result && (
         <div className="grid gap-3 p-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="min-w-0">
-            <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">{fileColumn && proposal?.entries.length ? 'Selected files' : 'Scanned files'} · root-relative only ({result.files.length})</h3>
+            <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">{proposal?.entries.length ? 'Selected files' : 'Scanned files'} · root-relative only ({result.files.length})</h3>
             <div className="max-h-56 overflow-auto rounded-md border border-border-hairline">
               <table className="data-table">
                 <thead>
@@ -270,8 +260,7 @@ export function PairingReconciliation({
                   {result.files.map((file) => (
                     <tr key={file.file_ref}>
                       <td>
-                        <span className="font-mono text-xs text-ink">{file.display_path}</span>
-                        {!fileColumn && <span className="block font-mono text-[10px] text-ink-muted">{file.file_ref}</span>}
+                        <span className="whitespace-pre-wrap font-mono text-xs text-ink [overflow-wrap:anywhere]">{file.display_path}</span>
                       </td>
                       <td className="metric whitespace-nowrap text-right" title={`${file.size_bytes} bytes`}>{formatBytes(file.size_bytes)}</td>
                       <td className="metric text-ink-muted">{file.mtime}</td>
@@ -292,21 +281,20 @@ export function PairingReconciliation({
                   <span>expires <span className="metric text-ink">{proposal.expires_at}</span></span>
                 </div>
                 <DigestCopy value={proposal.proposal_digest} label="Proposal SHA-256" showLabel />
+                {changes.some(change => change.differentFolders) && (
+                  <p className="m-0 text-xs text-status-filtered">Check that files marked below belong together across folders.</p>
+                )}
                 <ul className="m-0 max-h-40 list-none space-y-1.5 overflow-auto p-0">
-                  {proposal.entries.map((entry, index) => (
+                  {changes.map(({ entry, text, differentFolders }, index) => (
                     <li className="rounded-md border border-border-hairline bg-surface-inset/30 p-2 text-xs" key={`${entry.row_id}-${index}`}>
                       <div className="flex items-center gap-2">
                         <span className={`rounded border px-1.5 py-px font-mono text-[10px] font-semibold uppercase ${entry.operation === 'add' ? 'tone-published text-status-published' : 'tone-cached text-status-cached'}`}>
                           {entry.operation === 'add' ? 'Add' : 'Modify'}
                         </span>
                         <span className="font-mono text-ink">{entry.row_id ?? 'new stable row'}</span>
+                        {differentFolders && <span className="text-status-filtered">Different folders</span>}
                       </div>
-                      <span className="mt-1 block font-mono text-[11px] text-ink-muted">
-                        {Object.entries(entry.cells).map(([key, value]) => {
-                          const label = key === fileColumn && value ? displayPaths.get(value) : undefined;
-                          return `${key}=${label ?? (value || '<"">')}`;
-                        }).join(' · ')}
-                      </span>
+                      <span className="mt-1 block whitespace-pre-wrap font-mono text-[11px] text-ink-muted [overflow-wrap:anywhere]">{text}</span>
                     </li>
                   ))}
                 </ul>
@@ -319,7 +307,7 @@ export function PairingReconciliation({
                       <div className="min-w-0">
                         <h4 className="m-0 text-xs font-semibold text-ink">Suggested draft completions · review before applying</h4>
                         <p className="m-0 mt-0.5 text-[11px] text-ink-muted">
-                          {fileColumn ? 'Fills empty fields on this new record.' : 'Fills empty fields on this new paired record after confirming pairs.'} Existing records and confirmed files stay unchanged.
+                          {genericFiles ? 'Fills empty fields on this new record.' : 'Fills empty fields on this new paired record after confirming pairs.'} Existing records and confirmed files stay unchanged.
                         </p>
                       </div>
                       {(suggestedFields.length > 0 || anySuggestedModifiedOrSkipped) && (
@@ -500,17 +488,17 @@ export function PairingReconciliation({
                     setApplyError(true);
                   });
                 }}>
-                  <Check aria-hidden="true" size={14} /> {fileColumn ? 'Add files to draft' : 'Apply Confirmed Pairs'}
+                  <Check aria-hidden="true" size={14} /> {genericFiles ? 'Add files to draft' : 'Apply Confirmed Pairs'}
                 </Button>
                 {hasCompletionErrors && (
-                  <p role="alert" className="m-0 text-xs text-status-failed">Fix or clear the highlighted completion value before {fileColumn ? 'adding files' : 'applying pairs'}.</p>
+                  <p role="alert" className="m-0 text-xs text-status-failed">Fix or clear the highlighted completion value before {genericFiles ? 'adding files' : 'applying pairs'}.</p>
                 )}
                 {blocking && (
-                  <p className="m-0 text-xs text-status-failed">{fileColumn ? 'Resolve file conflicts' : 'Resolve pairing conflicts'} before confirmation. Draft remains unchanged.</p>
+                  <p className="m-0 text-xs text-status-failed">{genericFiles ? 'Resolve file conflicts' : 'Resolve pairing conflicts'} before confirmation. Draft remains unchanged.</p>
                 )}
               </div>
             ) : (
-              <p className="notice m-0">{fileColumn ? 'No matching files found.' : 'No pairing proposal was issued.'} Unmatched or ambiguous files remain outside the draft.</p>
+              <p className="notice m-0">{genericFiles ? 'No matching files found.' : 'No pairing proposal was issued.'} Unmatched or ambiguous files remain outside the draft.</p>
             )}
           </div>
         </div>

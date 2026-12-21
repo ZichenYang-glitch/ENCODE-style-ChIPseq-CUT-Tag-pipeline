@@ -281,7 +281,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     readParameterCatalog(schema.configSchema));
   const hasOptions = Boolean(Object.keys(schema.optionSchema.properties ?? {}).length || Object.keys(state.options).length);
   const needsPairing = issues.some((issue) => issue.code === 'PAIRING_CONFIRMATION_REQUIRED');
-  const fileColumn = schema.pathColumns.find((key) => key !== 'fastq_1' && key !== 'fastq_2');
+  const genericFiles = schema.pathColumns.some((key) => key !== 'fastq_1' && key !== 'fastq_2');
   const hasPairing = schema.pathColumns.length > 0 || needsPairing || Boolean(state.pairing_confirmation);
   const showPairing = () => {
     setStep('Inputs');
@@ -289,7 +289,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     requestAnimationFrame(() => pairingRef.current?.scrollIntoView?.({ block: 'center' }));
   };
   const reviewBlock = pairingPending || needsPairing
-    ? fileColumn ? 'Confirm the selected files in Inputs before preparing a run.' : 'Review and confirm the file pairs in Inputs before preparing a run.'
+    ? genericFiles ? 'Confirm the selected files in Inputs before preparing a run.' : 'Review and confirm the file pairs in Inputs before preparing a run.'
     : !review?.ok || [...intakeIssues, ...localIssues].some((issue) => issue.severity === 'error')
     ? 'Resolve the input issues above before checking.'
     : !state.rows.length ? 'Add records in Inputs to continue.'
@@ -432,8 +432,8 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       )}
       {pairingPending && (
         <section className="notice notice-warning flex flex-wrap items-center justify-between gap-2">
-          <span>{fileColumn ? 'Review the selected files before adding them to this draft.' : 'Proposed pairs are waiting for confirmation. They are excluded from the draft until applied.'}</span>
-          <Button size="sm" onClick={showPairing}>{fileColumn ? 'Check files' : 'Check pairs'}</Button>
+          <span>{genericFiles ? 'Review the selected files before adding them to this draft.' : 'Proposed pairs are waiting for confirmation. They are excluded from the draft until applied.'}</span>
+          <Button size="sm" onClick={showPairing}>{genericFiles ? 'Check files' : 'Check pairs'}</Button>
         </section>
       )}
       {invalidYaml && <p role="alert" className="notice notice-error">Correct the YAML in Workflow settings before continuing.</p>}
@@ -521,12 +521,12 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
         {hasPairing && (
           <div ref={pairingRef} className="space-y-2">
             <Button size="sm" aria-expanded={pairingOpen} onClick={() => setPairingOpen(!pairingOpen)}>
-              <ScanSearch aria-hidden="true" size={14} /> {fileColumn ? 'Select files' : 'Scan files & confirm pairs'}
+              <ScanSearch aria-hidden="true" size={14} /> {genericFiles ? 'Select files' : 'Scan files & confirm pairs'}
             </Button>
-            {state.pairing_confirmation && <span className="ml-2 text-xs text-ink-muted">{fileColumn ? 'Files confirmed' : 'Pairing confirmed'} · {state.pairing_confirmation.confirmed_at}</span>}
+            {state.pairing_confirmation && <span className="ml-2 text-xs text-ink-muted">{genericFiles ? 'Files confirmed' : 'Pairing confirmed'} · {state.pairing_confirmation.confirmed_at}</span>}
             {(pairingOpen || pairingPending) && (
               <div hidden={!pairingOpen}>
-                <PairingReconciliation fileColumn={fileColumn} key={draft.revision} workflowId={workflowId} draftId={draft.draft_id}
+                <PairingReconciliation pathColumns={schema.pathColumns} genericFiles={genericFiles} key={draft.revision} workflowId={workflowId} draftId={draft.draft_id}
                   revision={draft.revision} contractSha256={draft.contract_sha256} frozen={pendingChanges}
                   sampleColumns={schema.sampleColumns} sampleSchema={schema.sampleSchema}
                   existingRows={state.rows} maxCellLength={schema.limits.max_sample_cell_length}
@@ -538,9 +538,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       </fieldset>
       {step === 'Review' && (
         <ReviewPanel
-          samples={!review?.ok ? [] : fileColumn
-            ? samplesWithFilePaths(review.payload.samples, state.rows, draft, [fileColumn])
-            : review.payload.samples}
+          samples={review?.ok ? samplesWithFilePaths(review.payload.samples, state.rows, draft, schema.pathColumns) : []}
           columns={columns}
           summary={summary}
           validation={workbench.validation}

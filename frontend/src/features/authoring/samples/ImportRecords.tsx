@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { deepEquals } from '@rjsf/utils';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import type { WorkbenchSchema } from '../../../contracts/schemaContract';
@@ -25,7 +26,7 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
   onImport: (rows: DraftSampleRow[], replace: boolean) => void;
 }) {
   const [replaceAll, setReplaceAll] = useState(false);
-  const [preview, setPreview] = useState<{ base: IntakeState; source: ReturnType<typeof readImport> } | null>(null);
+  const [preview, setPreview] = useState<{ base: IntakeState; waiting: boolean; source: ReturnType<typeof readImport> } | null>(null);
   const count = state.rows.length;
   const replace = count > 0 && replaceAll;
   const hasPairs = state.pairing_confirmation || (Array.isArray(bindings) && bindings.length > 0);
@@ -34,8 +35,12 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
   const mapping = source && 'targets' in source ? source : null;
   const ignored = mapping?.targets.filter(target => target === null).length ?? 0;
   const result = useMemo(() => source && 'targets' in source ? mapImport(source, schema) : source, [source, schema]);
-  // A save in flight can change the records underneath an open dialog.
-  const stale = preview && preview.base !== state;
+  // A paste while paused can use the first saved revision if nothing changed.
+  // Once reviewed, every later revision requires explicit review again.
+  if (preview?.waiting && !disabled) {
+    setPreview({ ...preview, waiting: false, base: deepEquals(preview.base, state) ? state : preview.base });
+  }
+  const stale = preview && !preview.waiting && preview.base !== state;
   const issue = useMemo(() => {
     if (!result || stale) return;
     if (!result.ok) {
@@ -51,8 +56,8 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
     return recordImportIssue(schema, state, result.rows, replace, bindings);
   }, [result, stale, count, maxRows, replace, schema, state, bindings, appendIssue]);
   const diff = useMemo(() => {
-    if (replace && result?.ok && !stale && !issue) return compareRecords(schema.sampleColumns, state.rows, result.rows, samples);
-  }, [replace, result, stale, issue, schema, state.rows, samples]);
+    if (replace && result?.ok && !preview?.waiting && !stale && !issue) return compareRecords(schema.sampleColumns, state.rows, result.rows, samples);
+  }, [replace, result, preview?.waiting, stale, issue, schema, state.rows, samples]);
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -73,7 +78,7 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
           className={`input font-mono text-xs [tab-size:10] ${mapping ? 'h-20' : 'min-h-36'}`}
           onChange={event => {
             const text = event.target.value;
-            setPreview(text ? { base: state, source: readImport(text, schema) } : null);
+            setPreview(text ? { base: state, waiting: disabled, source: readImport(text, schema) } : null);
           }}
         />
         {mapping && preview && (
@@ -127,7 +132,7 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
         {issue && <p id="tsv-issue" role="alert" className={mapping?.targets.includes('') ? 'notice mt-2' : 'notice notice-error mt-2'}>
           {issue}
         </p>}
-        {result?.ok && !stale && !issue && (
+        {result?.ok && !preview?.waiting && !stale && !issue && (
           <div role="status" className="mt-2 rounded-lg bg-surface-inset p-3 text-sm">
             {diff ? (
               <>

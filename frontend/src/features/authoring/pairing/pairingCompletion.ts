@@ -197,7 +197,7 @@ function firstValidCandidate(
   return null;
 }
 
-function entryHasPathFiles(
+export function entryHasPathFiles(
   entry: PairingProposal['entries'][number],
   sampleColumns: readonly SampleColumn[],
 ): boolean {
