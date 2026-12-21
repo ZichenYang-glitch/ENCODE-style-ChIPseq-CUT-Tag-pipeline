@@ -245,7 +245,7 @@ export function PairingReconciliation({
       {applyError && <p role="alert" className="notice notice-error m-3">{genericFiles ? 'Files' : 'Pairing'} could not be confirmed. Check the saved draft and scan again.</p>}
       {result && (
         <div className="grid gap-3 p-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <div className="min-w-0">
+          {result.files.length > 0 && <div className="min-w-0">
             <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">{proposal?.entries.length ? 'Selected files' : 'Scanned files'} · root-relative only ({result.files.length})</h3>
             <div className="max-h-56 overflow-auto rounded-md border border-border-hairline">
               <table className="data-table">
@@ -269,7 +269,7 @@ export function PairingReconciliation({
                 </tbody>
               </table>
             </div>
-          </div>
+          </div>}
 
           <div className="min-w-0">
             <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">Proposed changes · human confirmation required</h3>
@@ -470,7 +470,14 @@ export function PairingReconciliation({
                 {proposal.issues.length > 0 && (
                   <ul className="notice notice-warning mb-0 mt-2 pl-5 text-xs">
                     {proposal.issues.map((issue, index) => (
-                      <li key={`${issue.code}-${index}`}><strong className="font-mono">{issue.code}</strong> · {issue.message}</li>
+                      <li key={`${issue.code}-${index}`}>
+                        {issue.code === 'AMBIGUOUS_SAMPLE_FILE' || issue.code === 'AMBIGUOUS_READ_PAIR'
+                          ? 'Multiple files match the same sample and file role.'
+                          : issue.code === issue.message ? issue.message : <><strong>{issue.code}</strong> · {issue.message}</>}
+                        {[issue.hint, issue.path].map((path, i) => path && (
+                          <code key={i} className="block whitespace-pre-wrap [overflow-wrap:anywhere]">{path}</code>
+                        ))}
+                      </li>
                     ))}
                   </ul>
                 )}

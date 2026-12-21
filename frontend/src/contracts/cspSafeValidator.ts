@@ -28,12 +28,24 @@ export interface RawValidationError {
   parentSchema?: Record<string, unknown>;
 }
 
+// JSON Schema uses Unicode regular expressions. Preserve literal hyphens from
+// accepted Pack patterns, including inside classes, without changing escaped backslashes.
+function index(schema: Schema) {
+  const refs = dereference(schema);
+  for (const rule of Object.values(refs)) {
+    if (typeof rule === 'object' && rule.pattern?.includes('\\-')) {
+      rule.pattern = rule.pattern.replace(/\\\\|\\-/g, escape => escape === '\\-' ? '\\x2d' : escape);
+    }
+  }
+  return refs;
+}
+
 // The library indexes schemas in place. Keep the originals (including frozen
 // schemas and detached RJSF fields) untouched and resolve references locally.
 function check(root: StrictRJSFSchema, field: StrictRJSFSchema, data: unknown, firstOnly: boolean) {
   const [document, schema] = structuredClone([root, field]) as Schema[];
-  const refs = dereference(document);
-  if (schema !== document) dereference(schema);
+  const refs = index(document);
+  if (schema !== document) index(schema);
   return validate(data, schema, '2020-12', refs, firstOnly);
 }
 

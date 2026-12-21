@@ -16,6 +16,16 @@ describe('readWorkbenchSchema', () => {
     ], result.value.sampleSchema)).toBe(true);
   });
 
+  it('preserves escaped literal hyphens without changing a literal backslash or the source', () => {
+    const field = Object.freeze({ pattern: '^S\\-[0-9]+$' });
+    const root = { properties: { sample: field } };
+    expect(rjsfValidator.isValid(root, { sample: 'S-01' }, root)).toBe(true);
+    expect(rjsfValidator.isValid(field, 'S01', root)).toBe(false);
+    expect(rjsfValidator.rawValidation(root, { sample: 'S01' }).errors).toMatchObject([{ keyword: 'pattern' }]);
+    expect(rjsfValidator.isValid({ pattern: '^S\\\\-$' }, 'S\\-', root)).toBe(true);
+    expect(field.pattern).toBe('^S\\-[0-9]+$');
+  });
+
   it('maps referenced required fields once, retaining escaped paths and immutable inputs', () => {
     const rule = Object.freeze({ $ref: '#/$defs/row' });
     const root: RJSFSchema = Object.freeze({

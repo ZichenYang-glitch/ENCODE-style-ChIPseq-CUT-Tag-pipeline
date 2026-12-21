@@ -268,6 +268,21 @@ it('does not treat an empty required mate as optional', async () => {
   expect(await screen.findByText(apply)).toBeDisabled();
 });
 
+it('shows both conflicting paths even when the grouped scan has no applicable files', async () => {
+  const result = response('conflict');
+  result.pairing_proposal!.issues.push({
+    severity: 'error', code: 'AMBIGUOUS_SAMPLE_FILE', message: 'AMBIGUOUS_SAMPLE_FILE',
+    path: 'second/same.tsv', hint: 'first/same.tsv',
+  });
+  scan.mockResolvedValueOnce(result);
+  const { user, submit } = await mount();
+  await user.click(submit);
+  expect(await screen.findByText(apply)).toBeDisabled();
+  expect(screen.getByText('first/same.tsv')).toBeVisible();
+  expect(screen.getByText('second/same.tsv')).toBeVisible();
+  expect(screen.queryByText(/Scanned files/)).toBeNull();
+});
+
 it.each(['empty', 'omitted'])('blocks a schema-required second file when %s without a layout column', async fault => {
   const first = groupPage(1, 1, 'next', 2);
   const last = groupPage(2, 1, null, 2);
