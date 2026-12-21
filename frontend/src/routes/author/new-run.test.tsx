@@ -1923,7 +1923,7 @@ describe('single-row pairing completion and friendly validation', () => {
       expect(screen.queryByRole('button', { name: 'Add files to draft' })).toBeNull();
       return;
     }
-    expect(await screen.findByText(/sample=a · input_file=a\.tsv/)).toBeVisible();
+    expect((await screen.findByText('input_file=a.tsv')).closest('li')).toHaveTextContent('sample=a');
     expect(screen.queryByText(/file-tsv-1/)).toBeNull();
     expect(scans.createIntakeScan).toHaveBeenCalledTimes(scenario === 'first page' ? 1 : 2);
     if (scenario === 'later page') {

@@ -98,6 +98,8 @@ async function setupBulkMock(page: Page, options: {
   profiles: Array<{ reference_profile_revision_id: string; name: string; ready: boolean }>;
   referenceDefault?: string;
   referenceGate?: Promise<void>;
+  fileCount?: number;
+  conflict?: boolean;
 }) {
   let draft = {
     schema_version: 'intake-draft-workbench-v1',
@@ -118,16 +120,30 @@ async function setupBulkMock(page: Page, options: {
 
   const telemetry = { putCount: 0, createCount: 0, scanCount: 0, refCount: 0, putBodies: [] as unknown[] };
   const schema = makeBulkLikeSchema(options.strandednessEnum, options.referenceDefault);
+  const files = Array.from({ length: options.fileCount ?? 0 }, (_, i) => ({
+    file_ref: 'ref-' + i, display_path: 'batch/S' + i + '.tsv', size_bytes: 2048, mtime: '2026-12-18T09:00:00Z',
+  }));
+  if (files.length) {
+    Object.assign(schema.sample_schema, {
+      'x-helixweave-path-columns': ['input_file'],
+      items: {
+        type: 'object', additionalProperties: false, required: ['sample', 'input_file'],
+        properties: { sample: { type: 'string' }, input_file: { type: 'string', minLength: 1 } },
+      },
+    });
+  }
   const confirmation = {
     scan_id: 'scan-synth-1',
     pairing_proposal_id: 'prop-synth-1',
     confirmed_at: '2026-12-18T10:01:00Z',
     proposal_digest: digestSha,
   };
-  const bindings = [
-    { id: 'file-r1', kind: 'local', relative_path: 'batch-01/SYNTH1_R1.fastq.gz' },
-    { id: 'file-r2', kind: 'local', relative_path: 'batch-01/SYNTH1_R2.fastq.gz' },
-  ];
+  const bindings = files.length
+    ? files.map(file => ({ id: file.file_ref, kind: 'local', relative_path: file.display_path }))
+    : [
+      { id: 'file-r1', kind: 'local', relative_path: 'batch-01/SYNTH1_R1.fastq.gz' },
+      { id: 'file-r2', kind: 'local', relative_path: 'batch-01/lane/SYNTH1_R2.fastq.gz' },
+    ];
 
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -161,7 +177,9 @@ async function setupBulkMock(page: Page, options: {
           draft = {
             ...draft,
             revision: draft.revision + 1,
-            sample_rows: [{
+            sample_rows: files.length ? files.map((file, i) => ({
+              row_id: 'row-' + i, cells: { sample: 'S' + i, input_file: file.file_ref },
+            })) : [{
               row_id: `scan-${applyCmd.pairing_proposal_id}-0`,
               cells: { sample_id: 'SYNTH1', fastq_1: 'file-r1', fastq_2: 'file-r2', layout: 'PE' },
             }],
@@ -202,12 +220,36 @@ async function setupBulkMock(page: Page, options: {
     if (path === '/api/v1/intake-scans' && method === 'POST') {
       telemetry.scanCount += 1;
       const body = request.postDataJSON();
+      if (files.length) {
+        const start = Number(body.cursor ?? 0);
+        const batch = files.slice(start, start + 100);
+        const next_cursor = start + 100 < files.length ? String(start + 100) : null;
+        const proposal = {
+          schema_version: 'pairing-proposal-v1', proposal_id: confirmation.pairing_proposal_id,
+          scan_id: confirmation.scan_id, draft_id: draft.draft_id, base_revision: draft.revision,
+          contract_sha256: contractSha, proposal_digest: digestSha,
+          created_at: '2026-12-18T10:00:00Z', expires_at: '2026-12-18T10:05:00Z',
+          entries: batch.map((file, i) => ({
+            operation: 'add', row_id: null, cells: { sample: 'S' + (start + i), input_file: file.file_ref },
+          })),
+          issues: options.conflict && !next_cursor ? [{
+            severity: 'error', code: 'AMBIGUOUS_SAMPLE_FILE', message: 'Ambiguous',
+            path: 'second/same.tsv', hint: 'first/same.tsv',
+          }] : [],
+        };
+        return json({
+          scan_id: confirmation.scan_id, next_cursor, files: batch,
+          ...(files.length <= 100 ? { pairing_proposal: proposal } : {
+            pairing_proposal: null, pairing_page: proposal, total_entries: files.length, total_issues: Number(!!options.conflict),
+          }),
+        });
+      }
       return json({
         scan_id: 'scan-synth-1',
         next_cursor: null,
         files: [
           { file_ref: 'file-r1', display_path: `${body.prefix ?? 'batch-01'}/SYNTH1_R1.fastq.gz`, size_bytes: 2048, mtime: '2026-12-18T09:00:00Z' },
-          { file_ref: 'file-r2', display_path: `${body.prefix ?? 'batch-01'}/SYNTH1_R2.fastq.gz`, size_bytes: 2048, mtime: '2026-12-18T09:00:00Z' },
+          { file_ref: 'file-r2', display_path: `${body.prefix ?? 'batch-01'}/lane/SYNTH1_R2.fastq.gz`, size_bytes: 2048, mtime: '2026-12-18T09:00:00Z' },
         ],
         pairing_proposal: {
           schema_version: 'pairing-proposal-v1',
@@ -268,6 +310,9 @@ test('single-row paired sample gets editable grounded completions, preserves pai
 
   const suggestions = page.getByRole('region', { name: 'Suggested draft completions' });
   await expect(suggestions).toBeVisible();
+  const pair = page.getByRole('listitem').filter({ hasText: 'Different folders' });
+  await expect(pair).toContainText('fastq_1=batch-01/SYNTH1_R1.fastq.gz');
+  await expect(pair).toContainText('fastq_2=batch-01/lane/SYNTH1_R2.fastq.gz');
   await expect(suggestions.getByLabel(/^library_id/)).toHaveValue('local-lib-1');
   await expect(suggestions.getByLabel(/^lane_id/)).toHaveValue('local-lane-1');
   await expect(suggestions.getByLabel(/^reference_id/)).toHaveValue('GRCh38-synth-v1');
@@ -468,4 +513,82 @@ test('preserve manually selected reference across Skip all suggestions and Resto
   expect(readDraft().sample_rows[0]?.cells.reference_id).toBe('ref3');
   expect(readDraft().sample_rows[0]?.cells.lane_id ?? '').toBe('');
   expect(telemetry.createCount).toBe(0);
+});
+
+for (const fileCount of [100, 2000]) {
+  test(`reviews ${fileCount} files and confirms the entire batch once`, async ({ page }) => {
+    const { telemetry } = await setupBulkMock(page, { strandednessEnum: [], profiles: [], fileCount });
+    await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+    await page.getByRole('button', { name: 'Select files' }).click();
+    await page.getByLabel('Controlled intake root').selectOption('intake');
+    const before = await page.locator('*').count();
+    await page.getByRole('button', { name: 'Scan folder' }).click();
+    const confirm = page.getByRole('button', { name: 'Add files to draft' });
+    await expect(confirm).toBeEnabled();
+    const added = await page.locator('*').count() - before;
+    console.log({ fileCount, added, requests: telemetry.scanCount });
+    expect(added).toBeLessThan(1000);
+    await expect(confirm).toHaveAccessibleDescription(new RegExp('Confirmation applies to all ' + fileCount + ' changes'));
+    const region = page.getByRole('region', { name: /^Proposed changes / });
+    await expect(region.getByRole('listitem')).toHaveCount(100);
+    await expect(page.getByText(/batch\/S0\.tsv/)).toHaveCount(1);
+    const selector = page.getByRole('combobox', { name: 'Proposed changes page' });
+    if (fileCount > 100) {
+      await selector.press('Space');
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await expect(selector).toHaveValue('19');
+      await selector.press('Tab');
+      await expect(region).toBeFocused();
+      await expect(region).toHaveAccessibleName('Proposed changes 1901–2000 of 2000');
+      await expect(page.getByText(/batch\/S0\.tsv/)).toHaveCount(0);
+    } else {
+      await expect(selector).toHaveCount(0);
+      await region.focus();
+    }
+    await region.press('End');
+    const last = region.getByRole('listitem').last();
+    await expect(last).toBeInViewport();
+    await expect(last).toContainText('input_file=batch/S' + (fileCount - 1) + '.tsv');
+    await expect(last).toContainText('2.0 KiB · Modified 2026-12-18T09:00:00Z');
+    await expectNoOverflow(page);
+    if (captureDir) await page.screenshot({ path: join(captureDir, 'review-' + fileCount + '.png') });
+    expect(telemetry.scanCount).toBe(fileCount / 100);
+    expect(telemetry.putCount).toBe(0);
+    await page.keyboard.press('Tab');
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText(/Files confirmed/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(/Files confirmed/)).toBeVisible();
+    await page.getByRole('button', { name: 'Review', exact: true }).click();
+    const preview = page.getByRole('region', { name: 'Submission preview' });
+    for (let start = 0; start < fileCount; start += 100) {
+      if (start) await page.getByRole('button', { name: 'Next page' }).click();
+      await expect(preview.locator('tbody tr td:last-child')).toHaveText(
+        Array.from({ length: 100 }, (_, i) => 'batch/S' + (i + start) + '.tsv'),
+      );
+    }
+    expect(telemetry.putBodies).toEqual([expect.objectContaining({
+      commands: [{ type: 'apply_pairing', pairing_proposal_id: 'prop-synth-1', proposal_digest: digestSha }],
+    })]);
+    expect(telemetry.createCount).toBe(0);
+  });
+}
+
+test('a conflict on the final scan page blocks the whole batch on the first preview page', async ({ page }) => {
+  const { telemetry } = await setupBulkMock(page, { strandednessEnum: [], profiles: [], fileCount: 101, conflict: true });
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await page.getByRole('button', { name: 'Select files' }).click();
+  await page.getByLabel('Controlled intake root').selectOption('intake');
+  await page.getByRole('button', { name: 'Scan folder' }).click();
+  const issues = page.getByRole('region', { name: /^Scan issues / });
+  await expect(issues).toContainText('first/same.tsv');
+  await expect(issues).toContainText('second/same.tsv');
+  await expect(page.getByRole('button', { name: 'Add files to draft' })).toBeDisabled();
+  await page.getByRole('combobox', { name: 'Proposed changes page' }).selectOption('1');
+  await expect(page.getByText('input_file=batch/S100.tsv')).toBeVisible();
+  await expect(issues).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add files to draft' })).toBeDisabled();
+  expect(telemetry.putCount).toBe(0);
 });

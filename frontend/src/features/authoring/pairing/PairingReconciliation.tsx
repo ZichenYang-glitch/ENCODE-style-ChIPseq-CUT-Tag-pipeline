@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { RJSFSchema } from '@rjsf/utils';
 import { Check, ScanSearch } from 'lucide-react';
 import { listIntakeScanRoots } from '../../../api/generated/intake/intake';
-import type { PairingProposal } from '../../../api/generated/models';
+import type { IntakeScanResponseFilesItem, PairingProposal } from '../../../api/generated/models';
 import { PLATFORM_AUTHORING_LIMITS, type SampleColumn } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
 import { Button } from '../../../components/ui/button';
@@ -44,16 +44,51 @@ function formatBytes(bytes: number): string {
   return `${val.toFixed(1)} ${units[idx]}`;
 }
 
-function describeEntry(cells: Record<string, string>, pathColumns: readonly string[], paths: Map<string, string>) {
-  const folders = new Set<string>();
-  const fields = Object.entries(cells).flatMap(([key, value]) => {
-    if (!pathColumns.includes(key)) return [`${key}=${value || '<"">'}`];
-    if (!value) return [];
-    const path = paths.get(value)!;
-    folders.add(path.substring(0, path.lastIndexOf('/')));
-    return [`${key}=${path}`];
-  });
-  return { text: fields.join(' · '), differentFolders: folders.size > 1 };
+const pageSize = 100;
+
+function ReviewList<T>({ label, items, children }: {
+  label: string;
+  items: T[];
+  children: (item: T) => ReactNode;
+}) {
+  const [page, setPage] = useState(0);
+  if (!items.length) return null;
+  const start = page * pageSize;
+  const end = Math.min(start + pageSize, items.length);
+  return (
+    <div className="min-w-0 text-xs">
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <h3 className="m-0 text-xs font-semibold">{label} ({items.length})</h3>
+        {items.length > pageSize && (
+          <select aria-label={label + ' page'} className="input w-auto" value={page}
+            onChange={event => setPage(Number(event.target.value))}>
+            {Array.from({ length: Math.ceil(items.length / pageSize) }, (_, i) => (
+              <option key={i} value={i}>Page {i + 1} · {i * pageSize + 1}–{Math.min(items.length, (i + 1) * pageSize)}</option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div key={page} role="region" aria-label={label + ' ' + (start + 1) + '–' + end + ' of ' + items.length}
+        tabIndex={0} className="max-h-64 overflow-auto rounded-md border border-border-hairline">
+        <ul role="list" className="m-0 list-none divide-y divide-border-hairline p-0">
+          {items.slice(start, end).map((item, i) => (
+            <li key={i} className="p-2 [overflow-wrap:anywhere]">{children(item)}</li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function FileLine({ file, column }: { file: IntakeScanResponseFilesItem; column?: string }) {
+  return (
+    <div className="flex flex-wrap justify-between gap-x-3">
+      <code className="min-w-0 whitespace-pre-wrap text-ink">{column && column + '='}{file.display_path}</code>
+      <span className="metric text-ink-muted" title={file.size_bytes + ' bytes'}>
+        {formatBytes(file.size_bytes)} · Modified {file.mtime}
+      </span>
+    </div>
+  );
 }
 
 export function PairingReconciliation({
@@ -112,11 +147,21 @@ export function PairingReconciliation({
   };
   const result = scan.data;
   const proposal = result?.proposal;
-  const changes = useMemo(() => result?.proposal?.entries.map(entry => ({
-    entry, ...describeEntry(entry.cells, pathColumns, result.paths),
-  })) ?? [], [result, pathColumns]);
-  const blocking = !changes.length || proposal?.issues.some(issue => issue.severity === 'error') ||
-    changes.some(({ entry }) => !entryHasPathFiles(entry, sampleColumns ?? []));
+  // Prioritize exceptions only in the preview. Keep the sealed order for confirmation.
+  const changes = useMemo(() => result?.proposal?.entries.map(entry => {
+    const files = pathColumns.flatMap(key => {
+      const ref = entry.cells[key];
+      return ref ? [{ key, file: result.byRef.get(ref)! }] : [];
+    });
+    const folders = new Set(files.map(({ file }) => file.display_path.substring(0, file.display_path.lastIndexOf('/'))));
+    const missing = !entryHasPathFiles(entry, sampleColumns ?? []);
+    return { entry, files, missing, differentFolders: folders.size > 1 };
+  }).sort((a, b) => Number(b.missing) - Number(a.missing) || Number(b.differentFolders) - Number(a.differentFolders))
+    ?? [], [result, pathColumns, sampleColumns]);
+  const issues = useMemo(() => [...(proposal?.issues ?? [])].sort((a, b) =>
+    Number(b.severity === 'error') - Number(a.severity === 'error')), [proposal]);
+  const blocking = !changes.length || issues.some(issue => issue.severity === 'error') ||
+    changes.some(change => change.missing);
   const canScan = root && !invalidPrefix && !scan.isPending && !frozen;
   const shouldLookupReferences = useMemo(
     () => needsReferenceResolution(proposal ?? undefined, sampleColumns, existingRows),
@@ -244,35 +289,25 @@ export function PairingReconciliation({
       {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed. Check the folder and try again. For more than 2,000 entries, scan a smaller subfolder.</p>}
       {applyError && <p role="alert" className="notice notice-error m-3">{genericFiles ? 'Files' : 'Pairing'} could not be confirmed. Check the saved draft and scan again.</p>}
       {result && (
-        <div className="grid gap-3 p-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          {result.files.length > 0 && <div className="min-w-0">
-            <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">{proposal?.entries.length ? 'Selected files' : 'Scanned files'} · root-relative only ({result.files.length})</h3>
-            <div className="max-h-56 overflow-auto rounded-md border border-border-hairline">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Display path</th>
-                    <th className="whitespace-nowrap text-right">Size</th>
-                    <th>Modified</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.files.map((file) => (
-                    <tr key={file.file_ref}>
-                      <td>
-                        <span className="whitespace-pre-wrap font-mono text-xs text-ink [overflow-wrap:anywhere]">{file.display_path}</span>
-                      </td>
-                      <td className="metric whitespace-nowrap text-right" title={`${file.size_bytes} bytes`}>{formatBytes(file.size_bytes)}</td>
-                      <td className="metric text-ink-muted">{file.mtime}</td>
-                    </tr>
+        <div key={proposal?.proposal_id} className="grid grid-cols-1 gap-3 p-3">
+          {issues.length > 0 && (
+            <div className={issues[0].severity === 'error' ? 'notice notice-error' : 'notice notice-warning'}>
+              <ReviewList label="Scan issues" items={issues}>{issue => (
+                <>
+                  <strong className="capitalize">{issue.severity}</strong> · {issue.code === 'AMBIGUOUS_SAMPLE_FILE' || issue.code === 'AMBIGUOUS_READ_PAIR'
+                    ? 'Multiple files match the same sample and file role.'
+                    : issue.code === issue.message ? issue.message : <><strong>{issue.code}</strong> · {issue.message}</>}
+                  {[issue.hint, issue.path].map((path, i) => path && (
+                    <code key={i} className="block whitespace-pre-wrap">{path}</code>
                   ))}
-                </tbody>
-              </table>
+                </>
+              )}</ReviewList>
             </div>
-          </div>}
-
+          )}
+          <ReviewList label="Scanned files · root-relative only" items={result.unassigned}>
+            {file => <FileLine file={file} />}
+          </ReviewList>
           <div className="min-w-0">
-            <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">Proposed changes · human confirmation required</h3>
             {proposal ? (
               <div className="grid grid-cols-1 gap-2.5">
                 <div className="flex flex-wrap items-center gap-2 rounded-md border border-border-hairline bg-surface-inset/50 px-2.5 py-1.5 text-xs text-ink-muted">
@@ -284,20 +319,30 @@ export function PairingReconciliation({
                 {changes.some(change => change.differentFolders) && (
                   <p className="m-0 text-xs text-status-filtered">Check that files marked below belong together across folders.</p>
                 )}
-                <ul className="m-0 max-h-40 list-none space-y-1.5 overflow-auto p-0">
-                  {changes.map(({ entry, text, differentFolders }, index) => (
-                    <li className="rounded-md border border-border-hairline bg-surface-inset/30 p-2 text-xs" key={`${entry.row_id}-${index}`}>
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded border px-1.5 py-px font-mono text-[10px] font-semibold uppercase ${entry.operation === 'add' ? 'tone-published text-status-published' : 'tone-cached text-status-cached'}`}>
+                <ReviewList label="Proposed changes" items={changes}>
+                  {({ entry, files, differentFolders, missing }) => (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={entry.operation === 'add' ? 'text-status-published' : 'text-status-cached'}>
                           {entry.operation === 'add' ? 'Add' : 'Modify'}
                         </span>
-                        <span className="font-mono text-ink">{entry.row_id ?? 'new stable row'}</span>
-                        {differentFolders && <span className="text-status-filtered">Different folders</span>}
+                        {entry.row_id && <span className="font-mono whitespace-pre-wrap">{entry.row_id}</span>}
+                        {missing && <strong className="text-status-failed">Missing required file</strong>}
+                        {differentFolders && <strong className="text-status-filtered">Different folders</strong>}
+                        <code className="min-w-0 whitespace-pre-wrap">{Object.entries(entry.cells)
+                          .filter(([key]) => !pathColumns.includes(key))
+                          .map(([key, value]) => key + '=' + (value || '<"">')).join(' · ')}</code>
                       </div>
-                      <span className="mt-1 block whitespace-pre-wrap font-mono text-[11px] text-ink-muted [overflow-wrap:anywhere]">{text}</span>
-                    </li>
-                  ))}
-                </ul>
+                      {files.map(({ key, file }) => <FileLine key={key} column={key} file={file} />)}
+                    </>
+                  )}
+                </ReviewList>
+                {changes.length > 0 && (
+                  <p id="confirmation-scope" className="m-0 text-xs text-ink-muted">
+                    {result.byRef.size > 0 && <>{result.byRef.size} {result.byRef.size === 1 ? 'file' : 'files'} relative to the selected root. </>}
+                    Confirmation applies to {changes.length === 1 ? 'this change' : `all ${changes.length} changes`}.
+                  </p>
+                )}
                 {!blocking && completionPlan.reason && (
                   <p role="status" className="notice m-0 text-xs">{completionPlan.reason}</p>
                 )}
@@ -467,21 +512,8 @@ export function PairingReconciliation({
                     </ul>
                   </section>
                 )}
-                {proposal.issues.length > 0 && (
-                  <ul className="notice notice-warning mb-0 mt-2 pl-5 text-xs">
-                    {proposal.issues.map((issue, index) => (
-                      <li key={`${issue.code}-${index}`}>
-                        {issue.code === 'AMBIGUOUS_SAMPLE_FILE' || issue.code === 'AMBIGUOUS_READ_PAIR'
-                          ? 'Multiple files match the same sample and file role.'
-                          : issue.code === issue.message ? issue.message : <><strong>{issue.code}</strong> · {issue.message}</>}
-                        {[issue.hint, issue.path].map((path, i) => path && (
-                          <code key={i} className="block whitespace-pre-wrap [overflow-wrap:anywhere]">{path}</code>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <Button className="justify-self-start" variant="primary" disabled={blocking || frozen || hasCompletionErrors} onClick={() => {
+                <Button className="justify-self-start" variant="primary" aria-describedby={changes.length ? 'confirmation-scope' : undefined}
+                  disabled={blocking || frozen || hasCompletionErrors} onClick={() => {
                   setApplyError(false);
                   const accepted = Object.keys(completionValidation.accepted).length > 0
                     ? completionValidation.accepted

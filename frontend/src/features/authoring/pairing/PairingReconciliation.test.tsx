@@ -206,8 +206,11 @@ it('reviews all 51 pairs together, flags only a cross-folder pair and submits th
   expect(scan).toHaveBeenLastCalledWith({ view: 'groups', root_id: 'in', ...draft, cursor: 'more' });
   expect(screen.getAllByText(/fastq_1=/)).toHaveLength(51);
   expect(screen.getByText(/belong together across folders/)).toBeVisible();
-  expect(screen.getByText(/Different folders/).closest('li')).toHaveTextContent(
-    'fastq_1=' + batch + '/S51_R1.fq · fastq_2=' + other + '/S51_R2.fq');
+  const pair = screen.getByText('Different folders').closest('li');
+  expect(pair).toBe(screen.getAllByRole('listitem')[0]);
+  expect(pair).toHaveTextContent('fastq_1=' + batch + '/S51_R1.fq');
+  expect(pair).toHaveTextContent('fastq_2=' + other + '/S51_R2.fq');
+  expect(screen.getAllByText(/S51_R2.fq/)).toHaveLength(1);
   expect(screen.queryByText(/S51-1/)).toBeNull();
   await user.click(confirm);
   expect(onApply).toHaveBeenCalledWith({
@@ -230,8 +233,8 @@ it('assembles all 2,000 generic files in order from group pages', async () => {
       },
     });
   }
-  const { proposal, paths } = await scanProposal({ view: 'groups', root_id: 'in', ...draft }, ['input_file']);
-  expect(proposal?.entries.map(entry => paths.get(entry.cells.input_file))).toEqual(ids.map(id => id + '.tsv'));
+  const { proposal, byRef } = await scanProposal({ view: 'groups', root_id: 'in', ...draft }, ['input_file']);
+  expect(proposal?.entries.map(entry => byRef.get(entry.cells.input_file)?.display_path)).toEqual(ids.map(id => id + '.tsv'));
   expect(scan).toHaveBeenCalledTimes(20);
 });
 
@@ -242,7 +245,7 @@ it('joins both ends of a legacy pair split across directory pages', async () => 
   const { user, submit, onApply } = await mount(reads);
   await user.click(submit);
   await user.click(await screen.findByText(apply));
-  expect(screen.getByText(/fastq_1=S1_R1.fastq.gz · fastq_2=S1_R2.fastq.gz/)).toBeVisible();
+  expect(screen.getByText('fastq_1=S1_R1.fastq.gz').closest('li')).toHaveTextContent('fastq_2=S1_R2.fastq.gz');
   expect(onApply).toHaveBeenCalledWith(full.pairing_proposal);
 });
 
@@ -257,6 +260,24 @@ it('collects issue-only pages and blocks confirmation on a late error', async ()
   expect(await screen.findByText(apply)).toBeDisabled();
   expect(screen.getByText('FIRST')).toBeVisible();
   expect(screen.getByText('LAST')).toBeVisible();
+});
+
+it('keeps late errors first and exposes all warning paths without enabling confirmation', async () => {
+  const result = response('many-issues');
+  const issues = result.pairing_proposal!.issues;
+  for (let i = 0; i < 100; i++) {
+    issues.push({ severity: 'warning', code: 'CHECK', message: 'Check file', path: i + '.tsv' });
+  }
+  issues.push({ severity: 'error', code: 'LAST', message: 'Conflict', path: 'conflict.tsv' });
+  scan.mockResolvedValueOnce(result);
+  const { user, submit } = await mount();
+  await user.click(submit);
+  const pages = await screen.findByRole('combobox', { name: 'Scan issues page' });
+  expect(screen.getAllByRole('listitem')).toHaveLength(100);
+  expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('conflict.tsv');
+  await user.selectOptions(pages, '1');
+  expect(screen.getByText('99.tsv')).toBeVisible();
+  expect(screen.getByText(apply)).toBeDisabled();
 });
 
 it('does not treat an empty required mate as optional', async () => {
@@ -310,7 +331,8 @@ it('resolves a legacy single end beyond 100 unrelated files without requesting a
   }).mockResolvedValueOnce(last);
   const { user, submit } = await mount(reads);
   await user.click(submit);
-  expect(await screen.findByText('sample_id=S1 · fastq_1=S1_R1.fastq.gz')).toBeVisible();
+  expect((await screen.findByText('fastq_1=S1_R1.fastq.gz')).closest('li')).toHaveTextContent('sample_id=S1');
+  expect(screen.queryByText(/fastq_2=/)).toBeNull();
   expect(screen.getByText(apply)).toBeEnabled();
   expect(screen.queryByText(/\.txt|Different folders/)).toBeNull();
   expect(scan).toHaveBeenCalledTimes(2);
