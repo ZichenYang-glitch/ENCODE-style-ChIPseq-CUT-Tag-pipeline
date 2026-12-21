@@ -447,11 +447,28 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	data, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 	return strings.TrimSpace(string(data)), err
 }
+
+// Bound stdout while reading it, including unexpected daemon output.
+// 1 MiB fits the full ps list or 128 projected rows of up to 8 KiB each.
+type dockerOutput struct{ text strings.Builder }
+
+func (w *dockerOutput) Write(p []byte) (int, error) {
+	if len(p) > 1<<20-w.text.Len() {
+		return 0, ErrUnknown
+	}
+	return w.text.Write(p)
+}
+
 func (d *Local) docker(ctx context.Context, args ...string) (string, error) {
 	if d.dockerCommand != nil {
 		return d.dockerCommand(ctx, args...)
 	}
-	return docker(ctx, args...)
+	argv := dockerArgs(args...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	var out dockerOutput
+	cmd.Stdout = &out
+	err := cmd.Run()
+	return strings.TrimSpace(out.text.String()), err
 }
 func (d *Local) containerID(ctx context.Context, h Handle) (string, error) {
 	data, err := docker(ctx, "inspect", "--type", "container", "--format", `{{.Id}} {{index .Config.Labels "helixweave.scope"}}`, h.containerName())
@@ -523,14 +540,14 @@ func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliat
 	if err = d.DB.Write(area(h)+"/exit", bytes.NewReader(raw), true); err != nil {
 		return prior, err
 	}
-	d.removeContainer(id)
+	d.removeContainers(id)
 	return local, nil
 }
 
-func (d *Local) removeContainer(id string) {
+func (d *Local) removeContainers(ids ...string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	_, _ = d.docker(ctx, "rm", id)
+	_, _ = d.docker(ctx, append([]string{"rm"}, ids...)...)
 }
 
 // Bind the first verified daemon ID for recovery, including attempts whose
@@ -580,6 +597,12 @@ func runName(i LaunchIntent) string {
 }
 func (d *Local) nextflowSession(i LaunchIntent) string {
 	return d.sessions(i.Run)[runName(i)]
+}
+
+// NeedsPlanMount mirrors Launch. Container runtimes bind the plan themselves,
+// except that the Nextflow head always runs on the host.
+func (d *Local) NeedsPlanMount() bool {
+	return d.Site.Engine == "nextflow" || d.Site.Runtime == "local" && d.stagesPlan()
 }
 
 func (d *Local) stagesPlan() bool {

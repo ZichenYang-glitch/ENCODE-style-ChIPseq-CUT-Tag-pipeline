@@ -91,6 +91,12 @@ func (job invocation) protectPlan(mounts []string) error {
 	return unix.Capset(&unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}, &empty[0])
 }
 
+// ProbePlan runs only in the disposable user namespace of the site probe.
+func ProbePlan() error {
+	runtime.LockOSThread()
+	return (invocation{PlanDir: "plan"}).protectPlan(nil)
+}
+
 // Supervise holds the inherited work.lock independently of the controller.
 // EOF requests drain even on controller death. Only this process can publish
 // exit evidence. The workload and its children inherit none of the control FDs.
@@ -240,7 +246,7 @@ func Supervise() int {
 		return 1
 	}
 	if container != "" {
-		d.removeContainer(container)
+		d.removeContainers(container)
 	}
 	return 0
 }

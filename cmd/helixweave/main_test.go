@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 		case "__shim":
 			os.Exit(proctree.Shim(os.Args[2:]))
 		case "__probe":
+			main()
 			os.Exit(0)
 		}
 	}
