@@ -106,9 +106,13 @@ Follow the [development workflow](docs/development/development-workflow.md) for
 planning, specification depth, implementation handoff, and review. Update the
 relevant contract before changing behavior governed by it.
 
-Search and read the relevant implementation and tests before editing. Prefer
-established project seams, mature upstream projects, and applicable standards
-before adding an abstraction.
+Read the relevant code and tests before editing. Before building or rewriting
+a general-purpose capability, check existing code, the standard library,
+current dependencies, applicable standards and public upstream interfaces.
+For remaining gaps, look for mature open-source modules before writing a
+custom implementation. Prefer direct use or a thin adapter. Follow the
+[reuse and review guidance](docs/development/development-workflow.md#优先复用成熟开源实现)
+when choosing a dependency or justifying custom code.
 
 - Make the smallest coherent change that solves the request.
 - Keep each PR centered on one real consumer outcome. A new shared abstraction
