@@ -290,13 +290,6 @@ func (s *server) validate(ctx context.Context, p run.Principal, m object) (any, 
 	res["snapshot_id"], res["snapshot_sha256"] = snap.SnapshotID, snap.Digest
 	return res, nil
 }
-func safeField(k string) bool {
-	return identifier.MatchString(k) && !slices.Contains(strings.Fields("__proto__ prototype constructor issues revision base_revision snapshot_id run_id contract_sha256 file_ref confirmed"), k)
-}
-func cellValue(v any) (string, bool) {
-	s, ok := v.(string)
-	return s, ok && len(s) <= 4096 && !strings.ContainsAny(s, "/\\\x00\r\n")
-}
 
 // A metadata edit may complete a scan row. File handles and previously
 // assigned sample/lane identities remain attached to the original row ID.
@@ -499,7 +492,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 				parent := d.Config
 				for i, v := range path {
 					k := str(v)
-					if !safeField(k) {
+					if !pack.SafeField(k) {
 						return nil, invalid
 					}
 					if i == len(path)-1 {
@@ -599,22 +592,19 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	return d.project(), nil
 }
 func appendRows(d *draft, rows []any) error {
-	if len(d.Rows)+len(rows) > 2000 {
+	if len(d.Rows)+len(rows) > pack.MaxDraftRows {
 		return invalid
 	}
 	for _, v := range rows {
 		m, _ := v.(object)
 		cells := child(m, "cells")
-		if !exact(m, "row_id", "cells") || cells == nil || !identifier.MatchString(str(m["row_id"])) {
+		id := str(m["row_id"])
+		if len(m) != 2 || !pack.ValidDraftRow(id, cells) {
 			return invalid
 		}
-		item := row{ID: str(m["row_id"]), Cells: map[string]string{}}
+		item := row{ID: id, Cells: map[string]string{}}
 		for k, v := range cells {
-			s, ok := cellValue(v)
-			if !safeField(k) || !ok {
-				return invalid
-			}
-			item.Cells[k] = s
+			item.Cells[k] = str(v)
 		}
 		d.Rows = append(d.Rows, item)
 	}
@@ -626,8 +616,8 @@ func apply(d *draft, m object) error {
 	case "set_cell":
 		i := find(str(m["row_id"]))
 		col := str(m["column"])
-		v, ok := cellValue(m["value"])
-		if !exact(m, "type", "row_id", "column", "value") || i < 0 || !safeField(col) || !ok {
+		v, ok := pack.CellValue(m["value"])
+		if !exact(m, "type", "row_id", "column", "value") || i < 0 || !pack.SafeField(col) || !ok {
 			return invalid
 		}
 		d.Rows[i].Cells[col] = v
@@ -657,13 +647,13 @@ func apply(d *draft, m object) error {
 		target := d.Config
 		for i, v := range path {
 			k := str(v)
-			if !safeField(k) {
+			if !pack.SafeField(k) {
 				return invalid
 			}
 			if i == len(path)-1 {
 				switch x := m["value"].(type) {
 				case string:
-					if _, ok := cellValue(x); !ok {
+					if _, ok := pack.CellValue(x); !ok {
 						return invalid
 					}
 				case bool, json.Number:

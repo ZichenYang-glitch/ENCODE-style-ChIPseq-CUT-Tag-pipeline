@@ -37,15 +37,11 @@ func projectRun(row map[string]any) {
 }
 
 const draftSummaryView = `SELECT workflow_id,
- CASE WHEN json_valid(canonical_payload) THEN CASE
-  WHEN json_type(canonical_payload)<>'object' THEN NULL
-  WHEN json_type(canonical_payload,'$.sample_rows')='array' THEN json_array_length(canonical_payload,'$.sample_rows')
-  WHEN json_type(canonical_payload,'$.samples')='array' THEN json_array_length(canonical_payload,'$.samples')
- END END AS sample_count,
- COALESCE(CASE WHEN json_valid(canonical_payload) THEN CASE
-  WHEN json_type(canonical_payload)='object' AND json_type(canonical_payload,'$.updated_at')='text'
-  THEN NULLIF(json_extract(canonical_payload,'$.updated_at'),'')
- END END, created_at) AS updated_at
+ CASE WHEN json_valid(canonical_payload) THEN CASE WHEN json_type(canonical_payload,'$.sample_rows')='array'
+  THEN canonical_payload->'sample_rows' ELSE canonical_payload->'samples' END END,
+ CASE WHEN json_valid(canonical_payload) THEN json_type(canonical_payload,'$.sample_rows') IS NOT 'array' ELSE 0 END,
+ COALESCE(CASE WHEN json_valid(canonical_payload) THEN CASE WHEN json_type(canonical_payload,'$.updated_at')='text'
+  THEN NULLIF(json_extract(canonical_payload,'$.updated_at'),'') END END, created_at)
  FROM input_snapshots
  WHERE owner_id=? AND kind='draft' AND workflow_id IN (SELECT value FROM json_each(?))`
 
@@ -74,14 +70,16 @@ func (s *Store) DraftSummaries(ctx context.Context, p run.Principal, workflows [
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var workflow, updated string
-		var count sql.NullInt64
-		if err = rows.Scan(&workflow, &count, &updated); err != nil {
+		var data sql.RawBytes
+		var legacy bool
+		if err = rows.Scan(&workflow, &data, &legacy, &updated); err != nil {
 			return nil, err
 		}
-		if !count.Valid {
-			return nil, run.ErrInvalidDraft
+		count, err := run.DraftRowCount(data, legacy)
+		if err != nil {
+			return nil, err
 		}
-		out[workflow] = map[string]any{"sample_count": count.Int64, "updated_at": updated}
+		out[workflow] = map[string]any{"sample_count": count, "updated_at": updated}
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err

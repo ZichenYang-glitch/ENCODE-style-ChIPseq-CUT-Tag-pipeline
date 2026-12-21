@@ -7,11 +7,37 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 type WorkbenchRow struct {
 	ID    string            `json:"row_id"`
 	Cells map[string]string `json:"cells"`
+}
+
+const MaxDraftRows = 2000
+
+var reservedDraftFields = strings.Fields("__proto__ prototype constructor issues revision base_revision snapshot_id run_id contract_sha256 file_ref confirmed")
+
+func SafeField(k string) bool {
+	return ident.MatchString(k) && !slices.Contains(reservedDraftFields, k)
+}
+func CellValue(v any) (string, bool) {
+	s, ok := v.(string)
+	return s, ok && len(s) <= 4096 && !strings.ContainsAny(s, "/\\\x00\r\n")
+}
+
+// ValidDraftRow is shared by the editor and the read-only catalog projection.
+func ValidDraftRow(id string, cells map[string]any) bool {
+	if cells == nil || !ident.MatchString(id) {
+		return false
+	}
+	for k, v := range cells {
+		if _, ok := CellValue(v); !ok || !SafeField(k) {
+			return false
+		}
+	}
+	return true
 }
 
 // Use the same canonical field constraints for partial draft projection and
