@@ -424,7 +424,7 @@ func environment(ctx context.Context, site runner.Site, work safefs.Mount, ast *
 	}
 	env.Offline = env.Offline && ast.Driver() == site.Engine
 	for _, name := range []string{"validate", "plan", "extract", "qc"} {
-		if h, _, ok := ast.Hook(name); ok {
+		if h, ok := ast.Hook(name); ok {
 			if _, ok := hooks.Interpreters[h.Interpreter]; !ok {
 				env.Offline = false
 			}

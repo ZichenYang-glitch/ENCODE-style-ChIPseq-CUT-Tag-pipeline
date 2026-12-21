@@ -266,12 +266,12 @@ func checkCatalogAbnormalDraftBoundary(t *testing.T, aliceClient *httpapi.Client
 	now := time.Now()
 	cred, err := auth.NewSession("alice", now, now.Add(time.Hour))
 	requireOK(t, err)
-	requireOK(t, store.Store.PutSession(ctx, cred.Record))
+	requireOK(t, store.PutSession(ctx, cred.Record))
 	alice := lifecycle.Principal{User: "alice", Session: cred.Record.SessionID, Scopes: lifecycle.Read | lifecycle.Draft}
 	contract := strings.Repeat("c", 64)
 
 	// A saved draft under a read-only workflow ID (even abnormal) must never be read or exposed.
-	_, err = store.Store.SaveDraft(ctx, alice, lifecycle.DraftInput{Workflow: "extra-count", Contract: contract, Payload: []byte(`{"config":{}}`)})
+	_, err = store.SaveDraft(ctx, alice, lifecycle.DraftInput{Workflow: "extra-count", Contract: contract, Payload: []byte(`{"config":{}}`)})
 	requireOK(t, err)
 	store.reset()
 	roRaw, err := aliceClient.Call(ctx, "listWorkflows", map[string]string{"cursor": "100", "limit": "5"}, nil, 4096)
@@ -285,7 +285,7 @@ func checkCatalogAbnormalDraftBoundary(t *testing.T, aliceClient *httpapi.Client
 	// Overwrite Alice's workflow #100 draft with an abnormal payload lacking sample_rows/samples.
 	prior, err := store.Store.GetDraft(ctx, alice, catalogID(100), lifecycle.Read)
 	requireOK(t, err)
-	_, err = store.Store.SaveDraft(ctx, alice, lifecycle.DraftInput{Workflow: catalogID(100), Contract: prior.Contract, Revision: prior.Revision, Payload: []byte(`{"config":{}}`)})
+	_, err = store.SaveDraft(ctx, alice, lifecycle.DraftInput{Workflow: catalogID(100), Contract: prior.Contract, Revision: prior.Revision, Payload: []byte(`{"config":{}}`)})
 	requireOK(t, err)
 
 	// Alice's page containing #100 and getWorkflow(#100) fail closed with INVALID_REQUEST.

@@ -154,7 +154,7 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, p
 			return o, e
 		}
 	}
-	if _, _, ok := a.Hook("extract"); ok {
+	if _, ok := a.Hook("extract"); ok {
 		call.Verb = "extract"
 		res, e := site.Run(ctx, a, call)
 		if e != nil {
@@ -189,7 +189,7 @@ func Observe(ctx context.Context, a *pack.AST, site hook.Site, call hook.Call, p
 		values = append(values, v)
 	}
 	o.QC = map[string]any{"metrics": values}
-	if _, _, ok := a.Hook("qc"); ok {
+	if _, ok := a.Hook("qc"); ok {
 		call.Verb = "qc"
 		res, e := site.Run(ctx, a, call)
 		if e != nil {
@@ -395,7 +395,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 	if i.Engine == "nextflow" || v.Pack.Tables() {
 		traced.Evidence = obs.Proofs
 		if v.Pack.Tables() {
-			if _, script, ok := v.Pack.Hook("qc"); ok {
+			if _, script, ok := v.Pack.HookScript("qc"); ok {
 				traced.QCResult = traced.HookResult(pack.Digest(script), docs["qc.json"].SHA)
 			}
 		}

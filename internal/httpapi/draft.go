@@ -202,7 +202,7 @@ func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confir
 	if e != nil {
 		return c, []object{issue("INVALID_INPUTS", "inputs")}, nil
 	}
-	if _, _, ok := s.Workflow.Hook("validate"); ok {
+	if _, ok := s.Workflow.Hook("validate"); ok {
 		result, e := s.Hooks.Run(ctx, s.Workflow, hook.Call{Verb: "validate", Inputs: c.Inputs, Reference: c.Slots})
 		if e != nil {
 			if e.Error() != "HOOK_REJECTED" {

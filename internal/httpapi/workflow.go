@@ -235,7 +235,7 @@ func workflowInfo(wf *pack.AST, contract string, site Environment, roots int, re
 	env := object{"container_ready": site.Available, "container_total": site.Containers, "isolation_level": site.Isolation, "cleanup_scope": site.Cleanup, "reference_ready": site.Reference, "intake_root_count": roots, "issues": issues}
 	hooks := []string{}
 	for _, h := range []string{"validate", "plan", "extract", "qc"} {
-		if _, _, ok := wf.Hook(h); ok {
+		if _, ok := wf.Hook(h); ok {
 			hooks = append(hooks, h)
 		}
 	}

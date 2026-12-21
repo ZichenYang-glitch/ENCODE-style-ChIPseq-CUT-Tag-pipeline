@@ -250,7 +250,7 @@ func fixtureInterpreters(a *pack.AST, runCustom bool) (hook.Site, error) {
 		langs["python"] = true
 	}
 	for _, verb := range fixtureVerbs {
-		h, _, ok := a.Hook(verb)
+		h, ok := a.Hook(verb)
 		if ok {
 			langs[h.Interpreter] = true
 		}
@@ -327,7 +327,7 @@ func conformance(root, fr *safefs.Root, a *pack.AST, siteID string, inputsOnly b
 		}
 	}
 	for _, v := range []string{"validate", "plan"} {
-		if _, _, ok := a.Hook(v); ok && !verified[v] {
+		if _, ok := a.Hook(v); ok && !verified[v] {
 			add(v, "fail", errors.New("declared verb lacks passing result fixture"))
 		}
 	}
@@ -393,7 +393,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 		call.Argv[0] = "nextflow"
 	}
 	ctx := context.Background()
-	if _, _, ok := a.Hook("validate"); ok {
+	if _, ok := a.Hook("validate"); ok {
 		const v = "validate"
 		call.Verb = v
 		call.FileRequest = false
@@ -441,7 +441,7 @@ func runFixture(root, fr *safefs.Root, a *pack.AST, site hook.Site, c fixtureCas
 	}
 	var prepared hook.Result
 	var plan bundle.OutputPlan
-	_, _, hasPlan := a.Hook("plan")
+	_, hasPlan := a.Hook("plan")
 	if hasPlan || c.Engine != nil {
 		prepared, e = site.Plan(ctx, a, call)
 		if e != nil {

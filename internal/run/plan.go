@@ -164,7 +164,7 @@ func (s Service) plan(ctx context.Context, snap Snapshot, p Principal, id string
 	if ast.Controlled() {
 		out.Bound = snap.Payload
 	}
-	if _, _, ok := ast.Hook("validate"); ok {
+	if _, ok := ast.Hook("validate"); ok {
 		call.Verb = "validate"
 		if _, e := site.Run(ctx, ast, call); e != nil {
 			return fail(e)

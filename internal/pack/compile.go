@@ -148,8 +148,14 @@ func (a *AST) ResultContract() []byte { return bytes.Clone(a.resultContract) }
 func (a *AST) LockDigest() string     { return a.lockDigest }
 func (a *AST) Lock() []byte           { return bytes.Clone(a.lock) }
 func (a *AST) Projection() []byte     { return bytes.Clone(a.projection) }
-func (a *AST) Hook(verb string) (Hook, []byte, bool) {
+
+// Hook returns just the declaration. Catalog reads never copy script bytes.
+func (a *AST) Hook(verb string) (Hook, bool) {
 	h, ok := a.decl.Hooks[verb]
+	return h, ok
+}
+func (a *AST) HookScript(verb string) (Hook, []byte, bool) {
+	h, ok := a.Hook(verb)
 	return h, bytes.Clone(a.scripts[verb]), ok
 }
 func (a *AST) Rule(role string) (ArtifactRule, bool) {

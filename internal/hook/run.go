@@ -53,7 +53,7 @@ func (site Site) Plan(ctx context.Context, a *pack.AST, c Call) (Result, error) 
 		return Result{}, errors.New("missing site command")
 	}
 	c.Verb = "plan"
-	if _, _, declared := a.Hook(c.Verb); !declared {
+	if _, declared := a.Hook(c.Verb); !declared {
 		files, _, err := a.RenderPlan(c.PlanFiles, c.Inputs, c.Reference, c.Engine)
 		return Result{Files: files}, err
 	}
@@ -165,7 +165,7 @@ func sourceView(a *pack.AST, c Call, temp *safefs.Root) ([]Source, error) {
 }
 func (site Site) Run(ctx context.Context, a *pack.AST, c Call) (Result, error) {
 	var res Result
-	h, script, ok := a.Hook(c.Verb)
+	h, script, ok := a.HookScript(c.Verb)
 	if !ok {
 		return res, errors.New("undeclared verb")
 	}
