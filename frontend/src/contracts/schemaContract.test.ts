@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RJSFSchema } from '@rjsf/utils';
+import { createPropertyCheck } from './cspSafeValidator';
 import { createAuthoringSchemaFixture } from './test-fixtures';
 import { createDefaultObject, readWorkbenchSchema, rjsfValidator } from './schemaContract';
 
@@ -24,6 +25,29 @@ describe('readWorkbenchSchema', () => {
     expect(rjsfValidator.rawValidation(root, { sample: 'S01' }).errors).toMatchObject([{ keyword: 'pattern' }]);
     expect(rjsfValidator.isValid({ pattern: '^S\\\\-$' }, 'S\\-', root)).toBe(true);
     expect(field.pattern).toBe('^S\\-[0-9]+$');
+  });
+
+  it('shares a cloned index only for the current batch of catalog properties', () => {
+    const field = Object.freeze({ $ref: '#/$defs/code' });
+    const rule = Object.freeze({ pattern: '^S\\-[0-9]+$' });
+    const root = Object.freeze({ $defs: { code: rule }, properties: { name: field, count: { minimum: 2 } } });
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const check = createPropertyCheck(root);
+      expect(check('name', 'S-1')).toBe(true);
+      expect(check('name', 'S1')).toBe(false);
+      expect(check('count', 1)).toBe(false);
+      expect(check('count', 2)).toBe(true);
+      expect(clone).toHaveBeenCalledTimes(1);
+      const other = createPropertyCheck({ ...root, $defs: { code: { pattern: '^T' } } });
+      expect(other('name', 'S-1')).toBe(false);
+      expect(other('name', 'T1')).toBe(true);
+      expect(check('name', 'T1')).toBe(false);
+      expect(rule.pattern).toBe('^S\\-[0-9]+$');
+      expect(rjsfValidator.isValid({ ...field }, 'S-1', root)).toBe(true);
+    } finally {
+      clone.mockRestore();
+    }
   });
 
   it('maps referenced required fields once, retaining escaped paths and immutable inputs', () => {

@@ -49,6 +49,26 @@ function check(root: StrictRJSFSchema, field: StrictRJSFSchema, data: unknown, f
   return validate(data, schema, '2020-12', refs, firstOnly);
 }
 
+// One catalog render checks many values against direct properties of the same
+// document. Only those properties already belong to the indexed clone. Detached
+// RJSF fields still need check() above to resolve against their own root.
+export function createPropertyCheck(root: RJSFSchema) {
+  let document: RJSFSchema;
+  let refs: ReturnType<typeof index> | undefined;
+  return (name: string, value: unknown): boolean => {
+    try {
+      if (!refs) {
+        document = structuredClone(root);
+        refs = index(document as Schema);
+      }
+      const field = document.properties?.[name];
+      return field !== undefined && validate(value, field as Schema, '2020-12', refs, true).valid;
+    } catch {
+      return false;
+    }
+  };
+}
+
 function pointer(root: unknown, location: string, resolveRefs = false): unknown {
   let value = root;
   for (const token of location.split('/').slice(1)) {
