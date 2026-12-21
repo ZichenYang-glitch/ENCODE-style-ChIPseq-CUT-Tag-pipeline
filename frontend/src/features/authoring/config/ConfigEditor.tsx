@@ -710,7 +710,7 @@ export function ConfigEditor({ schema, value, defaultsError, onChange, focus, fo
                 ({ keyword, params }) => keyword === 'type' && (params.type === 'number' || params.type === 'integer'),
               );
               if (numericError) return setInvalidInput('yaml', {
-                text, message: `${numericError.instancePath} ${numericError.message}.`,
+                text, message: `${numericError.instancePath} ${numericError.message}`,
               });
               // Check the form projection before publishing the sparse YAML.
               if (!parameters && !withOpenDefaults(schema, parsed.value)) return setInvalidInput('yaml', {
