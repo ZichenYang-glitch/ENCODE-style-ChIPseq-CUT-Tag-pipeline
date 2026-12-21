@@ -223,7 +223,7 @@ var controlVerifier = bundle.Verifier{Replay: track.Replay, Check: func(v bundle
 		return err
 	}
 	switch d.Version {
-	case "1.6", "1.7", "1.8", "1.9", "1.10":
+	case "1.6", "1.7", "1.8", "1.9", "1.10", "1.11":
 		return checkHandoff(v)
 	}
 	return nil

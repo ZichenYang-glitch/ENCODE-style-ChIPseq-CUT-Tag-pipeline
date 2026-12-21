@@ -21,7 +21,7 @@ type Handoff struct {
 }
 
 func (d dictionary) delivery() bool {
-	return d.Version == "1.6" || d.Version == "1.9" || d.nextflowContract() && d.Validation.value != nil && d.Validation.value.Reference.present
+	return d.Version == "1.11" || d.Version == "1.6" || d.Version == "1.9" || d.nextflowContract() && d.Validation.value != nil && d.Validation.value.Reference.present
 }
 
 type referenceLabel struct {
@@ -76,6 +76,9 @@ func (d *dictionary) validDelivery() bool {
 			}
 			continue
 		}
+		if d.Version == "1.11" && (r.Inventory != nil || r.OutputType != nil || r.Witness.present) {
+			return false
+		}
 		f := d.Formats[r.Profile]
 		if !artifactID.MatchString(role) || slices.Contains(classes, role) || f.Visibility != "public" || r.Class == nil {
 			return false
@@ -101,6 +104,9 @@ func (d *dictionary) validDelivery() bool {
 	}
 	if !decodeDocument(d.Handoffs, &d.profiles) || d.profiles == nil || len(d.profiles) > 128 ||
 		!decodeDocument(d.Tracks, &d.trackRules) || d.trackRules == nil || len(d.trackRules) > 4096 {
+		return false
+	}
+	if d.Version == "1.11" && (d.Metrics == nil || len(d.Metrics)+len(d.profiles)+len(d.trackRules) != 0) {
 		return false
 	}
 	seen := map[string]bool{}
@@ -141,6 +147,10 @@ func bySource(artifacts []Artifact) map[source][]Artifact {
 }
 
 func (a *Analysis) deliver(d dictionary, p OutputPlan, artifacts []Artifact) error {
+	a.Handoffs = []Handoff{}
+	if len(d.profiles)+len(d.trackRules) == 0 {
+		return nil
+	}
 	files := bySource(artifacts)
 	active := map[string]bool{}
 	for _, r := range p.fixed {
@@ -157,7 +167,6 @@ func (a *Analysis) deliver(d dictionary, p OutputPlan, artifacts []Artifact) err
 			quant[role] = append(quant[role], m.Published...)
 		}
 	}
-	a.Handoffs = []Handoff{}
 	for _, rule := range d.profiles {
 		h := Handoff{Profile: rule.Profile, Status: "ready"}
 		for _, role := range rule.Roles {

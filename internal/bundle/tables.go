@@ -76,6 +76,10 @@ func (d dictionary) validTables() bool {
 		return false
 	}
 	for _, f := range d.Formats {
+		if d.Version == "1.11" && (f.Reader != "bytes" || f.Media != "application/octet-stream" || f.Encoding != "identity" ||
+			f.Columns == nil || len(f.Columns) != 0 || f.Unit != "bytes" || f.Scaling != "none" || f.Visibility != "public") {
+			return false
+		}
 		if (f.Reader == "bedpe") != f.ScoreMin.present || f.ScoreMin.present && (d.Version != "1.9" || !configName.MatchString(f.ScoreMin.value)) ||
 			f.BlankIndex.present && (d.Version != "1.9" || f.Reader != "tsv" || !f.BlankIndex.value || !f.validProfile()) {
 			return false

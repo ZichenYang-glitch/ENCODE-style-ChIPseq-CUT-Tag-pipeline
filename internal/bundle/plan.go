@@ -111,7 +111,9 @@ func Plan(raw, data []byte) (OutputPlan, error) {
 
 func (d dictionary) named() bool { return d.Version == "1.2" || d.selects() }
 
-func (d dictionary) selects() bool { return d.Version == "1.3" || d.tables() || d.traced() }
+func (d dictionary) selects() bool {
+	return d.Version == "1.3" || d.Version == "1.11" || d.tables() || d.traced()
+}
 
 func (d dictionary) plan(s samples) (OutputPlan, error) {
 	tokens := map[string]string{}
@@ -189,7 +191,10 @@ func (d dictionary) plan(s samples) (OutputPlan, error) {
 		return p, ErrInventory
 	}
 	if sel := p.selection; sel != nil {
-		if d.delivery() != (sel.Labels != nil) || d.delivery() && (!sel.validReferences() || (len(refs) > 0) != *d.Validation.value.Reference.value) {
+		if d.delivery() != (sel.Labels != nil) || d.delivery() && !sel.validReferences() {
+			return p, ErrInventory
+		}
+		if v := d.Validation.value; v != nil && v.Reference.present && (len(refs) > 0) != *v.Reference.value {
 			return p, ErrInventory
 		}
 	}

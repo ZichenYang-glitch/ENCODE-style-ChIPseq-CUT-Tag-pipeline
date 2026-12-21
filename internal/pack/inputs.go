@@ -92,7 +92,7 @@ func (a *AST) CheckEntryDigest(root *safefs.Root) error {
 }
 
 func loadInstalled(root *safefs.Root, lock []byte) (*AST, error) {
-	a, e := Compile(root)
+	a, e := compile(root, map[string]string{}, lock)
 	if e != nil {
 		return nil, e
 	}
