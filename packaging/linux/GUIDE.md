@@ -41,6 +41,8 @@ sha256sum --quiet -c SHA256SUMS
 
 用管理员提供的站点地址及 Web 账号登录。首装管理员的 Linux 身份只用于管理主机。Web 权限由本站分配，别人能打开的流程在你的账号下可能只读。只看到回环地址时，请向管理员取得本站访问方式。
 
+使用命令行时，可先运行 `./helixweave pack list --help`、`./helixweave intake scan -h` 或 `./helixweave pack install --help` 查看本地用法。查帮助无需站点地址或令牌。
+
 打开 **Workflows**，按名称或 ID 找流程。打开 **Ready only** 只看已就绪项，找不到时先关闭筛选。
 
 | 流程状态 | 下一步 |
@@ -73,6 +75,8 @@ sha256sum --quiet -c SHA256SUMS
 1. 在 **Controlled intake root** 选目录，可用 **Subfolder (optional)** 限定本批次的子目录。点 **Scan folder**。
 2. 核对样本名和文件路径。比如 `a.tsv` 对应 `a`，`sample_R1.tsv` 保留 `sample_R1`。若不同子目录的文件会生成同名样本，请缩小扫描范围再试。
 3. 点 **Add files to draft**，看到 **Files confirmed** 后核对新增行并补齐必填项。保留表中自动填入的文件标识。
+
+命令行也可限定子目录。例如根目录 ID 为 `intake` 时，用 `./helixweave intake scan --root intake --prefix batch --json` 只扫描其中的 `batch` 子目录。需指定草稿时，用 `--file request.json` 代替 `--root intake`，在请求中填写 `root_id`、`draft_id`、`base_revision` 和 `contract_sha256`。续页时保留同一份请求和相对子目录，加 `--cursor` 传入上页的 `next_cursor`。
 
 ### 从已有目录配对文件
 
@@ -231,6 +235,8 @@ Web 管理员点右上角齿轮进入 **System**，可创建普通成员、启�
 新版普通 Bulk 与官方 test 执行包均允许内部步骤复用已核准的镜像。看到没有样本名的内部记录是正常现象。查看结果时请按声明的交付文件和样本核对。进程退出成功后，若缺少必需文件、归属不符或已用缓存来源不明，平台会停止发布。本地计数演示和正式实验室首跑分别验收。
 
 **已有站点添加流程。** 在原工作目录执行 `./helixweave pack install PACK --config SITE`。`PACK` 是执行包目录，`SITE` 是现用站点配置。在配置目录可省略 `--config site.json`。本地单文件流程首次增装加 `--profile local.json`。在终端确认后按[站点增装与回退](SITE.md#给已有站点增加一个执行流程)加载新配置。
+
+**核对本机环境。** 自建脚本和本地 Snakemake 流程首装、增装时，加 `--json` 只预览。查看 `profile_source` 中的来源文件和默认项，再核对 `filled` 中的实际值。显式指定的 `--profile` 是完整的本机环境。省略 `Endpoint` 时用 `local`，省略 `Profile` 时按有效环境生成摘要。省略 `Config` 时使用驱动默认值，要求 cgroup v2，`CgroupParent` 为空、`AllowSubreaper=false`、`Grace=0`。新流程不会继承其他流程的隔离设置。本站有专用设置时，请在环境文件中明确填写 `Config`。同锁复用时可省略 `--profile`，核对原登记的 `SiteProfile`。
 
 **补齐参考。** 增装时即使只有一个兼容候选，也需用 `--reference REV` 明确选择。暂不选择可先增装和保存草稿，无法签发运行快照。稍后可登记参考，在该执行项的 `ReferenceRevisions` 列出获准修订，排空任务后重启。正在使用的流程换版前须补齐必需参考。
 

@@ -25,6 +25,47 @@ type runResponse struct {
 	}
 }
 
+// Use the same command names for local help, dispatch and the run ID shorthand.
+const (
+	removeRun        = "RUN [--mode run|work] --if-revision N --operation-key KEY --yes"
+	removeGeneration = "RUN --generation ID --manifest-sha256 SHA --if-revision N --operation-key KEY --yes"
+)
+
+var cliCommands = map[string]struct{ op, usage string }{
+	"pack list":         {"listWorkflows", "[--cursor C]"},
+	"pack schema":       {"getWorkflowSchema", "PACK"},
+	"ref list":          {"listCompatibleReferenceProfiles", "PACK [--cursor C]"},
+	"intake roots":      {"listIntakeScanRoots", ""},
+	"intake scan":       {"createIntakeScan", "(--root ID | --file REQUEST.json) [--prefix RELATIVE_DIR] [--cursor C]"},
+	"draft get":         {"getIntakeDraft", "PACK"},
+	"draft put":         {"putIntakeDraft", "PACK --file DRAFT.json [--if-revision N] [--contract-sha256 SHA]"},
+	"validate":          {"validateWorkflow", "PACK --file REQUEST.json [--issue-snapshot --if-revision N --contract-sha256 SHA]"},
+	"run list":          {"listRuns", "[--cursor C]"},
+	"run get":           {"getRun", "RUN [--wait]"},
+	"run evidence":      {"getRunTaskEvidence", "RUN [--attempt ID] [--status STATE] [--cursor C]"},
+	"run logs":          {"listRunLogs", "RUN [--attempt ID] [--artifact ID] [--tail N] [--cursor C]"},
+	"run start":         {"startRun", "RUN --file REQUEST.json [--wait]"},
+	"run submit":        {"createRun", "PACK --snapshot-id ID --confirm-snapshot SHA [--operation-key KEY] [--wait]"},
+	"run cancel":        {"cancelRun", "RUN [--if-revision N]"},
+	"bundle list":       {"listRunGenerations", "RUN [--cursor C]"},
+	"bundle handoff":    {"getRunGenerationHandoff", "RUN [--generation ID] [--raw-canonical]"},
+	"bundle prune":      {"deleteGeneration", removeGeneration + " --role ROLE"},
+	"bundle delete":     {"deleteRun", removeRun + " 或 " + removeGeneration},
+	"run delete":        {"deleteRun", removeRun},
+	"generation prune":  {"deleteGeneration", removeGeneration + " --role ROLE"},
+	"generation delete": {"deleteGeneration", removeGeneration},
+}
+
+// CommandHelp needs neither a site nor a bearer token.
+func CommandHelp(path []string) string {
+	name := strings.Join(path, " ")
+	cmd, ok := cliCommands[name]
+	if !ok || !slices.Equal(path, strings.Fields(name)) {
+		return ""
+	}
+	return strings.TrimSpace("helixweave "+name+" "+cmd.usage) + " [--json]\n"
+}
+
 // Command maps the scripted surface onto the same routes as stdio MCP.
 func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	if len(args) == 0 {
@@ -36,7 +77,7 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 		if len(args) == 0 {
 			return nil, invalid
 		}
-		if name == "run" && !slices.Contains(strings.Fields("list get start submit cancel logs evidence delete"), args[0]) {
+		if name == "run" && cliCommands["run "+args[0]].op == "" {
 			name = "run get"
 		} else {
 			name += " " + args[0]
@@ -64,6 +105,10 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	snap := f.String("snapshot-id", "", "validated snapshot")
 	confirm := f.String("confirm-snapshot", "", "confirmed snapshot digest")
 	root := f.String("root", "", "intake root ID")
+	var prefix string
+	if name == "intake scan" {
+		f.StringVar(&prefix, "prefix", "", "relative subdirectory within the intake root")
+	}
 	cursor := f.String("cursor", "", "page cursor")
 	tail := f.String("tail", "", "tail lines")
 	yes := f.Bool("yes", false, "confirm deletion")
@@ -74,8 +119,7 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	if e := f.Parse(args); e != nil || f.NArg() != 0 || *canonical && name != "bundle handoff" {
 		return nil, invalid
 	}
-	ops := map[string]string{"validate": "validateWorkflow", "draft get": "getIntakeDraft", "draft put": "putIntakeDraft", "pack list": "listWorkflows", "pack schema": "getWorkflowSchema", "ref list": "listCompatibleReferenceProfiles", "intake roots": "listIntakeScanRoots", "intake scan": "createIntakeScan", "run list": "listRuns", "run get": "getRun", "run evidence": "getRunTaskEvidence", "run logs": "listRunLogs", "run start": "startRun", "run submit": "createRun", "run cancel": "cancelRun", "bundle list": "listRunGenerations", "bundle handoff": "getRunGenerationHandoff", "bundle prune": "deleteGeneration", "bundle delete": "deleteRun", "run delete": "deleteRun", "generation prune": "deleteGeneration", "generation delete": "deleteGeneration"}
-	op := ops[name]
+	op := cliCommands[name].op
 	if op == "" {
 		return nil, invalid
 	}
@@ -178,6 +222,9 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	case "intake scan":
 		if body == nil {
 			body = object{"root_id": *root}
+		}
+		if prefix != "" {
+			body["prefix"] = prefix
 		}
 		if *cursor != "" {
 			body["cursor"] = *cursor

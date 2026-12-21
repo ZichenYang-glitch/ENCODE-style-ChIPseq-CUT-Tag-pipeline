@@ -37,6 +37,9 @@ func initSite(args []string, machine bool) (any, error) {
 	cmd.Stdin = &input
 	raw, err := cmd.Output()
 	if err != nil {
+		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+			return helpOutput(initPackUsage, machine)
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) != 0 {
 			return nil, errors.New(strings.TrimSpace(string(exit.Stderr)))
@@ -44,10 +47,7 @@ func initSite(args []string, machine bool) (any, error) {
 		return nil, errors.New("请解压同版完整 Linux 包，确认 start-site 可执行且已安装系统 Python 3，再运行 helixweave init")
 	}
 	if (slices.Contains(args, "--help") || slices.Contains(args, "-h")) && !json.Valid(raw) {
-		raw = append(raw, "\n核对候选版本或为新站安装工作流\n"+initPackUsage+"\n"...)
-		if machine {
-			return map[string]string{"help": string(raw)}, nil
-		}
+		return helpOutput(string(raw)+"\n核对候选版本或为新站安装工作流\n"+initPackUsage, machine)
 	}
 	if machine {
 		return json.RawMessage(raw), nil

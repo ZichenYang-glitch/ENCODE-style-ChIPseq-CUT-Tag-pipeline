@@ -229,6 +229,17 @@ func (r siteDraft) installText() string {
 		}
 	}
 	if s := r.Filled; s.Engine != "" {
+		if src := r.ProfileSource; src != nil {
+			fmt.Fprintf(&b, "环境来源  %s %q\n", src.From, src.Path)
+			if len(src.Defaults) > 0 {
+				fmt.Fprintln(&b, "默认项 ", strings.Join(src.Defaults, "、"))
+			}
+			cfg := s.Config
+			fmt.Fprintf(&b, "隔离 Config  CgroupParent=%q  AllowSubreaper=%t  Grace=%s\n", cfg.CgroupParent, cfg.AllowSubreaper, cfg.Grace)
+			if slices.Contains(src.Defaults, "Config") {
+				fmt.Fprintln(&b, "驱动默认要求 cgroup v2。本站另有隔离要求时，请在 --profile 文件中填写 Config。")
+			}
+		}
 		fmt.Fprintf(&b, "环境  %s / %s  %s  %s  %s\n环境摘要  %s\n", s.Engine, s.Runtime, s.Endpoint, s.Version, s.Program, s.Profile)
 		if s.NextflowProfile != "" {
 			fmt.Fprintln(&b, "Nextflow profile ", s.NextflowProfile)

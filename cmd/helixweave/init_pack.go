@@ -37,6 +37,7 @@ type siteDraft struct {
 	PlanFiles      pack.PlanFiles  `json:"plan_files,omitzero"`
 	EngineParams   map[string]any  `json:"engine_params,omitempty"`
 	Filled         runner.Site     `json:"filled,omitzero"`
+	ProfileSource  *profileSource  `json:"profile_source,omitempty"`
 	InputDir       string          `json:"input_dir,omitempty"`
 	ReferenceDir   string          `json:"reference_dir,omitempty"`
 	Site           string          `json:"site,omitempty"`
@@ -279,7 +280,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 			r.need("Runtime", "本地文件流程只使用 local 环境，请移除镜像、联网或 Nextflow 选项。")
 			return r, os.ErrInvalid
 		}
-		r.localEnvironment(env, d, src, wf, *profile)
+		r.localEnvironment(env, d, src, wf, *profile, template.SiteProfile)
 	} else {
 		r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install, coords, session.online)
 	}
@@ -619,13 +620,22 @@ func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *s
 	}
 }
 
+// Local preview metadata only. The effective values are already in filled.
+type profileSource struct {
+	From     string   `json:"from"`
+	Path     string   `json:"path"`
+	Defaults []string `json:"defaults,omitempty"`
+}
+
 // A local interpreter or Snakemake launcher belongs to the site. Never
 // discover executable programs from the incoming Pack or an unrelated site entry.
-func (r *siteDraft) localEnvironment(doc map[string]any, d deployment, src *safefs.Root, wf *pack.AST, profile string) {
+func (r *siteDraft) localEnvironment(doc map[string]any, d deployment, src *safefs.Root, wf *pack.AST, profile, registered string) {
 	s := &r.Filled
+	source := &profileSource{From: "SiteProfile", Path: registered}
 	if profile != "" {
 		*s = runner.Site{}
 		doc = catalogDocument(profile, s)
+		source.From, source.Path = "--profile", profile
 	}
 	if doc == nil || s.Engine != wf.Driver() || s.Runtime != "local" {
 		r.need("SiteProfile", "请用 --profile 指定本站 "+wf.Driver()+" 的 local 环境，填写 Engine、Runtime、Program 和 Version。")
@@ -635,8 +645,13 @@ func (r *siteDraft) localEnvironment(doc map[string]any, d deployment, src *safe
 		r.need("SiteProfile", "本地文件流程不使用容器或 Nextflow 设置。")
 		return
 	}
+	r.ProfileSource = source
+	if doc[fieldKey(doc, "Config")] == nil {
+		source.Defaults = append(source.Defaults, "Config")
+	}
 	if s.Endpoint == "" {
 		s.Endpoint = "local"
+		source.Defaults = append(source.Defaults, "Endpoint")
 	}
 	if !wf.Tables() {
 		s.TableValidator = nil
@@ -649,6 +664,7 @@ func (r *siteDraft) localEnvironment(doc map[string]any, d deployment, src *safe
 			return
 		}
 		s.Profile = pack.Digest(raw)
+		source.Defaults = append(source.Defaults, "Profile")
 	}
 	s.Entry = filepath.Join(d.PackDir, wf.Entrypoint())
 	r.checkEnvironment(d, src, wf, true)

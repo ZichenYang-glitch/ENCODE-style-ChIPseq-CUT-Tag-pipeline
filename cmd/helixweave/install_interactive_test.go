@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZichenYang-glitch/helixweave/internal/proctree"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 )
@@ -37,7 +39,11 @@ func (f *dockerFixture) interact(admin func() bool, answer string, machine, ok b
 }
 
 func TestPackInstallHelp(t *testing.T) {
-	usage := packInstall(t, false, "--help").installText()
+	var out strings.Builder
+	if code := run([]string{"pack", "install", "--help"}, &out); code != 0 {
+		t.Fatal(code, out.String())
+	}
+	usage := out.String()
 	for _, want := range []string{"[y/N]", "回车取消", "--json 始终只读", "确认后只拉取缺项"} {
 		if !strings.Contains(usage, want) {
 			t.Fatalf("missing %q in help: %s", want, usage)
@@ -252,15 +258,36 @@ func TestLocalFileWorkflowInstall(t *testing.T) {
 			base := filepath.Dir(cfg)
 			profile := record{"Program": "/usr/bin/python3", "Engine": driver, "Version": "v1", "Runtime": "local"}
 			writeFixture(t, base, "local.json", profile)
-			args = append(args, "--profile", filepath.Join(base, "local.json"))
+			path := filepath.Join(base, "local.json")
+			args = append(args, "--profile", path)
 			admin := func() bool { return true }
 			f := newDockerFixture(t)
-			first := []string{filepath.Join(base, "empty lab"), "--pack", dir, "--profile", filepath.Join(base, "local.json")}
+			first := []string{filepath.Join(base, "empty lab"), "--pack", dir, "--profile", path}
+			// The existing workflow allows subreaper fallback. Neither a new
+			// site nor an addition should silently pick it up from that profile.
+			original := readFixture(t, base, "site.json")
+			for _, cmd := range [][]string{append([]string{"init"}, first...), append([]string{"pack", "install"}, args...)} {
+				var out strings.Builder
+				if code := run(append(cmd, "--json"), &out); code != 0 {
+					t.Fatal(code, out.String())
+				}
+				var preview siteDraft
+				requireOK(t, json.Unmarshal([]byte(out.String()), &preview))
+				src := preview.ProfileSource
+				if src == nil || src.From != "--profile" || src.Path != path || !slices.Equal(src.Defaults, []string{"Config", "Endpoint", "Profile"}) ||
+					preview.Filled.Config != (proctree.Config{}) || preview.Written || preview.Ready || preview.ServiceChecked {
+					t.Fatal(out.String())
+				}
+				if _, err := os.Stat(filepath.Dir(preview.Site)); !os.IsNotExist(err) || readFixture(t, base, "site.json") != original {
+					t.Fatal("preview wrote a site")
+				}
+			}
 			tty := &installTerminal{Reader: strings.NewReader("y\n")}
 			s := installSession{admin: admin, terminal: tty}
 			saved, err := s.run(first, false, false)
 			requireOK(t, err)
-			if !saved.Written || strings.Count(tty.String(), "[y/N]") != 1 || strings.Contains(saved.Hint, "Docker") {
+			if !saved.Written || strings.Count(tty.String(), "[y/N]") != 1 || strings.Contains(saved.Hint, "Docker") ||
+				!strings.Contains(tty.String(), "驱动默认要求 cgroup v2") || !strings.Contains(tty.String(), "AllowSubreaper=false") {
 				t.Fatal(saved, tty.String())
 			}
 			preview, _ := f.interact(admin, "", true, true, args...)
@@ -295,6 +322,22 @@ func TestLocalFileWorkflowInstall(t *testing.T) {
 			if again.Written || again.Action != "unchanged" || prompt != "" || len(f.lookups)+len(f.pulls)+len(f.queries) != 0 {
 				t.Fatal(again, f)
 			}
+			if src := again.ProfileSource; src == nil || src.From != "SiteProfile" || src.Path != got.ExecutionPacks[0].SiteProfile ||
+				len(src.Defaults) > 0 || again.Filled.Config != r.Filled.Config {
+				t.Fatal(again)
+			}
+			profile["config"] = record{"AllowSubreaper": true, "CgroupParent": "/delegated", "Grace": 1_000_000_000}
+			writeFixture(t, base, "local.json", profile)
+			chosen := packInstall(t, true, append(args, "--out", filepath.Join(base, "other"))...)
+			prompt = chosen.installText()
+			if !strings.Contains(prompt, "--profile \""+path+"\"") || !strings.Contains(prompt, `CgroupParent="/delegated"  AllowSubreaper=true  Grace=1s`) ||
+				strings.Contains(prompt, "驱动默认") || slices.Contains(chosen.ProfileSource.Defaults, "Config") {
+				t.Fatal(prompt)
+			}
+			if conflict := packInstall(t, false, dir, "--config", r.Site, "--profile", path); conflict.Code != "VERSION_CONFLICT" {
+				t.Fatal(conflict)
+			}
+			delete(profile, "config")
 			profile["Engine"] = "nextflow"
 			writeFixture(t, base, "local.json", profile)
 			packInstall(t, false, args...)

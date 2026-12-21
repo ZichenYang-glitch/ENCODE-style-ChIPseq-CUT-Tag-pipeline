@@ -74,7 +74,7 @@ func run(args []string, out io.Writer) int {
 	machine := slices.Contains(args, "--json")
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "--json" })
 	data, err := command(args, machine)
-	if preview, ok := data.(siteDraft); ok && !machine && len(args) > 0 && (args[0] == "pack" || preview.Platform != "" || preview.interactive) {
+	if preview, ok := data.(siteDraft); ok && !machine && len(args) > 0 && (args[0] == "pack" || preview.Platform != "" || preview.ProfileSource != nil || preview.interactive) {
 		if _, e := io.WriteString(out, preview.installText()); e != nil {
 			return 1
 		}
@@ -102,15 +102,31 @@ func run(args []string, out io.Writer) int {
 	}
 	return httpapi.ExitCode(err)
 }
+
+func helpOutput(usage string, machine bool) (any, error) {
+	usage = strings.TrimSuffix(usage, "\n") + "\n"
+	if machine {
+		return map[string]string{"help": usage}, nil
+	}
+	return usage, nil
+}
+
 func command(args []string, machine bool) (any, error) {
 	// Local onboarding must work before any control endpoint exists.
 	if n := len(args); n > 0 && (args[n-1] == "--help" || args[n-1] == "-h") {
 		path := args[:n-1]
-		if len(path) == 0 || slices.Equal(path, []string{"pack"}) || slices.Equal(path, []string{"pack", "scaffold"}) {
-			if machine {
-				return map[string]string{"help": workflowHelp}, nil
-			}
-			return workflowHelp, nil
+		switch {
+		case len(path) == 0, slices.Equal(path, []string{"pack"}), slices.Equal(path, []string{"pack", "scaffold"}):
+			return helpOutput(workflowHelp, machine)
+		case slices.Equal(path, []string{"pack", "search"}):
+			return helpOutput(searchUsage, machine)
+		case slices.Equal(path, []string{"pack", "refresh"}):
+			return helpOutput(refreshUsage, machine)
+		case slices.Equal(path, []string{"pack", "install"}):
+			return helpOutput(installUsage, machine)
+		}
+		if usage := httpapi.CommandHelp(path); usage != "" {
+			return helpOutput(usage, machine)
 		}
 	}
 	switch {
@@ -147,7 +163,7 @@ func command(args []string, machine bool) (any, error) {
 	case len(args) > 1 && args[0] == "pack" && (args[1] == "compile" || args[1] == "conformance" || args[1] == "reference"):
 		return packCommand(args[1:])
 	case len(args) > 0 && args[0] == "doctor":
-		return doctor(args[1:])
+		return doctor(args[1:], machine)
 	case len(args) >= 2 && args[0] == "bundle" && (args[1] == "verify" || args[1] == "inspect"):
 		verifier := generationVerifier
 		if len(args) == 5 && args[3] == "--manifest-sha256" && args[4] != "" {
@@ -251,7 +267,7 @@ type diagnostics struct {
 	Isolation   proctree.IsolationReport     `json:"isolation"`
 }
 
-func doctor(args []string) (any, error) {
+func doctor(args []string, machine bool) (any, error) {
 	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	roots := make(map[safefs.Role]*string)
@@ -263,7 +279,13 @@ func doctor(args []string) (any, error) {
 	temp := flags.Bool("temporary-ci", false, "allow temporary CI volumes")
 	parent := flags.String("cgroup-parent", "", "delegated cgroup parent")
 	strict := flags.Bool("require-cgroup-v2", false, "require atomic cgroup placement")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+	if err := flags.Parse(args); err == flag.ErrHelp && len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		var usage strings.Builder
+		usage.WriteString("helixweave doctor [options] [--json]\n")
+		flags.SetOutput(&usage)
+		flags.PrintDefaults()
+		return helpOutput(usage.String(), machine)
+	} else if err != nil || flags.NArg() != 0 {
 		return nil, errors.New("invalid doctor arguments")
 	}
 	d := diagnostics{OK: true, TemporaryCI: *temp, Volumes: map[safefs.Role]volumeReport{}}

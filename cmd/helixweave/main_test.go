@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,6 +65,76 @@ func TestCLI(t *testing.T) {
 	dir := t.TempDir()
 	if code = run([]string{"bundle", "verify", dir, "--json"}, &out); code == 0 || !json.Valid(out.Bytes()) || strings.Contains(out.String(), dir) {
 		t.Fatal(code, out.String())
+	}
+}
+
+func TestCLIHelpBeforeSite(t *testing.T) {
+	t.Setenv("HELIXWEAVE_URL", "")
+	t.Setenv("HELIXWEAVE_TOKEN", "")
+	for name, want := range map[string]string{
+		"pack list": "--cursor", "ref list": "PACK", "intake scan": "--prefix",
+		"run list": "--cursor", "draft get": "PACK", "bundle list": "RUN",
+		"pack search": "--offline", "pack refresh": "--source", "pack install": "--profile",
+		"doctor": "require-cgroup-v2", "init": "--input-dir", "validate": "--file",
+		"run submit": "--confirm-snapshot", "generation prune": "--yes",
+	} {
+		for _, suffix := range [][]string{{"--help"}, {"-h", "--json"}} {
+			var out bytes.Buffer
+			args := append(strings.Fields(name), suffix...)
+			if code := run(args, &out); code != 0 {
+				t.Fatalf("%v: exit %d: %s", args, code, &out)
+			}
+			usage := out.String()
+			if len(suffix) == 2 {
+				var reply struct{ Help string }
+				requireOK(t, json.Unmarshal(out.Bytes(), &reply))
+				usage = reply.Help
+			}
+			if !strings.Contains(usage, name) || !strings.Contains(usage, want) {
+				t.Errorf("%v: %s", args, usage)
+			}
+		}
+	}
+	for _, bad := range []string{"pack list", "pack unknown --help", "pack list --bad -h", "run list --help extra", "doctor --bad -h", "pack install --help extra", "pack search --bad --help"} {
+		var out bytes.Buffer
+		if run(strings.Fields(bad), &out) == 0 {
+			t.Errorf("%s unexpectedly succeeded: %s", bad, &out)
+		}
+	}
+}
+
+func TestCLIIntakePrefix(t *testing.T) {
+	dir, err := filepath.Abs("../../packs/sample-count")
+	requireOK(t, err)
+	s := startService(t, t.Context(), buildService(t), dir, 0, func(d *deployment) {
+		sub := filepath.Join(d.ScanRoots["intake"], "batch")
+		requireOK(t, os.Mkdir(sub, 0700))
+		for i := range 101 {
+			writeFixture(t, sub, strconv.Itoa(i)+".fq", "fixture")
+		}
+	})
+	defer s.stop()
+	d := s.cli("", "draft", "get", "sample-count")
+	body := s.write(record{"root_id": "intake", "draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"]})
+	scan := s.cli("", "intake", "scan", "--root", "intake", "--prefix", "batch")
+	cursor := scan["next_cursor"].(string)
+	next := s.cli("", "intake", "scan", "--file", body, "--prefix", "batch", "--cursor", cursor)
+	if scan["scan_id"] != next["scan_id"] || next["complete"] != true || len(next["files"].([]any)) != 1 {
+		t.Fatal("expected the last file of the same scan", next)
+	}
+	for _, file := range append(scan["files"].([]any), next["files"].([]any)...) {
+		if !strings.HasPrefix(file.(record)["display_path"].(string), "batch/") {
+			t.Fatal("file outside selected directory", file)
+		}
+	}
+	t.Setenv("HELIXWEAVE_URL", s.origin)
+	t.Setenv("HELIXWEAVE_TOKEN", s.token)
+	for _, bad := range []string{"intake scan --root intake --prefix ../outside", "intake scan --root intake --prefix /batch",
+		"intake scan --root intake --cursor " + cursor, "pack list --prefix batch", "intake scan --prefix"} {
+		var out bytes.Buffer
+		if code := run(strings.Fields(bad), &out); code != 2 {
+			t.Errorf("%s: exit %d: %s", bad, code, &out)
+		}
 	}
 }
 
