@@ -516,8 +516,12 @@ func (a *AST) compileDictionary(r *resources) error {
 		if (rule.RunTag != "" || rule.TaskPath != "") && (!traced || !inventory || rule.Scope != "run") {
 			return errors.New("run_tag and task_path require a Nextflow run output with processes or internal_images")
 		}
-		if rule.PublishedDirectory != "" && (d.Engine.InternalImages == nil || !rule.fixed() || rule.Scope != "sample" || rule.Glob != "{sample}/quant.sf" || a.Format(rule.Profile).Reader != "salmon_quant") {
-			return errors.New("published_directory requires a fixed sample quantification")
+		if rule.PublishedDirectory != "" {
+			dir, file, _ := strings.Cut(rule.Glob, "/")
+			if d.Engine.InternalImages == nil || !rule.fixed() || rule.Scope != "sample" ||
+				dir != rule.PublishedDirectory || strings.Contains(file, "/") || !literalOutput(file) {
+				return errors.New("published_directory requires one fixed file directly under the sample directory")
+			}
 		}
 		if rule.TaskPath != "" && (rule.Cardinality == "many" || !literalOutput(rule.TaskPath) || !literalOutput(rule.Glob)) {
 			return errors.New("task_path requires a single literal file and destination")

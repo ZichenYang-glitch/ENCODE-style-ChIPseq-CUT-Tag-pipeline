@@ -249,10 +249,14 @@ func (d *dictionary) decode(raw []byte) bool {
 		if d.traced() != r.Process.present || r.Process.present && !validProcessName(r.Process.value) {
 			return false
 		}
-		// publishDir hex-encodes the entire output tag in one 255-byte component.
-		if r.PublishedDirectory.present && (d.Version != "1.10" || r.PublishedDirectory.value != "{sample}" || r.Glob.value != "{sample}/quant.sf" || r.Scope != "sample" || r.Cardinality != "one" || r.When.present || d.Formats[r.Profile].Reader != "salmon_quant") {
-			return false
+		if r.PublishedDirectory.present {
+			dir, file, _ := strings.Cut(r.Glob.value, "/")
+			if !d.InternalImages.present || r.PublishedDirectory.value != "{sample}" || r.Scope != "sample" || r.Cardinality != "one" || r.When.present ||
+				dir != r.PublishedDirectory.value || strings.Contains(file, "/") || !validMemberName(file, true) {
+				return false
+			}
 		}
+		// publishDir hex-encodes the entire output tag in one 255-byte component.
 		if (r.RunTag.present || r.TaskPath.present) && (!inventory || r.Scope != "run") ||
 			r.RunTag.present && (len(r.RunTag.value) > 127 || !identifier.MatchString(r.RunTag.value)) ||
 			r.TaskPath.present && (r.Cardinality == "many" || !validMemberName(r.TaskPath.value, true) || !validMemberName(r.Glob.value, true)) {

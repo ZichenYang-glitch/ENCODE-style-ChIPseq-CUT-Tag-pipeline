@@ -123,7 +123,7 @@ func (d dictionary) validTables() bool {
 		switch f.Reader {
 		case "matrix":
 			m := r.Matrix.value
-			if m == nil || d.annotated && !d.Roles[m.Quant].PublishedDirectory.present {
+			if m == nil || d.annotated && m.Quant == "" {
 				return false
 			}
 			if m.SumByGene.present && (!m.SumByGene.value || m.Quant == "") {
@@ -136,13 +136,17 @@ func (d dictionary) validTables() bool {
 					return false
 				}
 				if m.SumByGene.value {
-					if !q.PublishedDirectory.present || f.Entity != "gene" || f.Unit != "estimated_count" && f.Unit != "tpm" {
+					if !d.annotated || f.Entity != "gene" || f.Unit != "estimated_count" && f.Unit != "tpm" {
 						return false
 					}
 				} else if qf.Entity != f.Entity {
 					return false
 				}
-				if q.PublishedDirectory.present {
+				if d.annotated {
+					link := d.Roles[q.Mapping.value]
+					if len(d.Formats[link.Profile].Columns) != 3 {
+						return false
+					}
 					annotation := "gene_id"
 					if f.Entity == "gene" {
 						annotation = "gene_name"
@@ -188,7 +192,11 @@ func (d dictionary) validTables() bool {
 			}
 			link := d.Roles[r.Mapping.value]
 			mf := d.Formats[link.Profile]
-			if link.Cardinality != "one" || link.When.present || mf.Reader != "tx2gene" || r.PublishedDirectory.present != (len(mf.Columns) == 3) {
+			// The annotated mapping requires complete transcript evidence.
+			// A gene-level file cannot stand in for those observations.
+			annotated := len(mf.Columns) == 3
+			if link.Cardinality != "one" || link.When.present || mf.Reader != "tx2gene" ||
+				r.PublishedDirectory.present != annotated || annotated && f.Entity != "transcript" {
 				return false
 			}
 		case "multiqc":
