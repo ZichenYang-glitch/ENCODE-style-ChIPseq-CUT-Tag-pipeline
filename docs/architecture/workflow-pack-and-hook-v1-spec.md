@@ -41,7 +41,7 @@ v1 的接口都以本地、禁网、已准入的资源为前提。
 | `hitrac-preprocess` | custom，`resume_capability: none`。核输入配对，冻结样本与执行 token 的映射 | N 个样本各两件原始 BEDPE，加一份原始 summary，共 2N+1 件。按样本核 PET 来源与汇总表的 15 项指标。两类 PET 均声明展示轨道。loop/domain 交接固定为 `blocked` 并记录缺件原因。 |
 | `encode-chipseq` | Snakemake。核对照、assay 与重复拓扑，组装原生配置和样本表 | 按路线、命名空间和原生清单核齐条件产物，解释专有 QC 表。每条启用的样本或实验路线均须满足第 2、7 节。 |
 
-**当前实现。** 编译器只登记 `standard` 和 `qualified` 两档资格，按动词锁定零个、部分或全部 Hook。`standard` 只允许零 Hook，`when_config` 仅限 `standard`。custom、Nextflow 和 Snakemake 可用 `output_mode: files`。Snakemake 在此模式下要求 `resume_capability: none` 和已准入的参数文件，不支持结构化表和交付映射。Hook 不能代替驱动。
+**当前实现。** 编译器只登记 `standard` 和 `qualified` 两档资格，按动词锁定零个、部分或全部 Hook。`standard` 只允许零 Hook，`when_config` 仅限 `standard`。custom、Nextflow 和 Snakemake 可用 `output_mode: files`。Snakemake 在此模式下要求 `resume_capability: none` 和已准入的参数文件。允许按 S1g 为普通字节文件标注 `artifact_role`，不支持结构化表、上游清单映射、交接规则或轨道。Hook 不能代替驱动。
 
 ENCODE Pack 独占 `genome_resources` 组装及 IDR、consensus、SEACR、raw/filtered 路由，Go 核不按 Pack 名或 assay 分支。保留两次计划重放和[第 4 节](#两个入口共用的动词分派)的权限、来源及限额检查。已声明的 Hook 必须执行，失败不得回退。执行、重型文件的流式核验、取消、续跑、发布与 CURRENT 切换均由 Go 控制面掌握。
 
