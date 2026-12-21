@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -47,56 +49,39 @@ func Read(root *safefs.Root, name string, limit int64) ([]byte, error) {
 	return b, err
 }
 func safePath(s string) bool { return safefs.Valid(s) && !strings.ContainsAny(s, ":?#\r\n\t") }
+
+var errDepth = errors.New("document too deeply nested")
+
+var documentValues = jsonv2.UnmarshalFromFunc(func(d *jsontext.Decoder, v *any) error {
+	if d.StackDepth() > 100 {
+		return errDepth
+	}
+	if d.PeekKind() == '0' {
+		*v = json.Number("")
+	}
+	return errors.ErrUnsupported // Let v2 decode into the selected type.
+})
+
 func JSON(b []byte) (any, error) {
-	if !utf8.Valid(b) || !json.Valid(b) {
+	// Reject malformed bytes, but keep encoding/json's replacement of lone
+	// escaped UTF-16 surrogates with U+FFFD.
+	if !utf8.Valid(b) {
 		return nil, errors.New("invalid JSON")
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber()
-	return value(d, 0)
-}
-func value(d *json.Decoder, depth int) (any, error) {
-	if depth > 100 {
-		return nil, errors.New("document too deeply nested")
-	}
-	t, e := d.Token()
-	if e != nil {
-		return nil, e
-	}
-	switch t {
-	case json.Delim('{'):
-		m := object{}
-		for d.More() {
-			k, e := d.Token()
-			if e != nil {
-				return nil, e
-			}
-			key := k.(string)
-			if _, dup := m[key]; dup {
-				return nil, errors.New("duplicate object member")
-			}
-			m[key], e = value(d, depth+1)
-			if e != nil {
-				return nil, e
-			}
-		}
-		_, e = d.Token()
-		return m, e
-	case json.Delim('['):
-		a := []any{}
-		for d.More() {
-			v, e := value(d, depth+1)
-			if e != nil {
-				return nil, e
-			}
-			a = append(a, v)
-		}
-		_, e = d.Token()
-		return a, e
+	var v any
+	err := jsonv2.Unmarshal(b, &v, jsontext.AllowInvalidUTF8(true), jsonv2.WithUnmarshalers(documentValues))
+	switch {
+	case err == nil:
+		return v, nil
+	case errors.Is(err, errDepth):
+		return nil, errDepth
+	case errors.Is(err, jsontext.ErrDuplicateName):
+		return nil, errors.New("duplicate object member")
 	default:
-		return t, nil
+		return nil, errors.New("invalid JSON")
 	}
 }
+
 func decode(v any, dst any) error {
 	b, e := json.Marshal(v)
 	if e != nil {
