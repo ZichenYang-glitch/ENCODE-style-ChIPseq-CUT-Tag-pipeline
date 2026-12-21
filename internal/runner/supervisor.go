@@ -200,8 +200,8 @@ func Supervise() int {
 		}
 		if d.Work != nil && job.Intent.Engine == "nextflow" {
 			r.Session = d.nextflowSession(job.Intent)
-			if trace, index, err := d.traceBytes(job.Intent, r.Session); err == nil {
-				r.TraceSHA, r.IndexSHA = pack.Digest(trace), pack.Digest(index)
+			if trace, err := d.attemptTrace(job.Intent); err == nil {
+				r.TraceSHA, r.TraceOnly = pack.Digest(trace), true
 			}
 		}
 	}

@@ -318,6 +318,15 @@ func TestRunOutputReadback(t *testing.T) {
 		}
 	}
 	check(true)
+	native := l.Trace.Index
+	l.Trace.IndexSource = "trace"
+	check(false)
+	l.Trace.Index = ""
+	check(true)
+	l.Trace.IndexSource = ""
+	check(false)
+	l.Trace.Index = native
+
 	evidence, err := json.Marshal(l.Evidence)
 	if err != nil || !verifyProofs(evidence, h, p, files) {
 		t.Fatal("original proof", err)

@@ -77,7 +77,7 @@ if fault=="partial-no-db":
 failed=Path('interrupt').exists() or fault=="partial" or fault=="image-only-failed"
 with (meta/'history').open('a') as f:
  print('date','1s',name,'ERR' if failed else 'OK','-',session,'cmd',sep='\t',file=f)
-with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as index:
+with Path(arg('-with-trace')).open('x') as f:
  print(fields.replace(',','\t'),file=f)
  def task(i,process,tag,output,data,stop=False,slot=''):
   hit=process in ('COUNT','PREP','WORK') and '-resume' in sys.argv
@@ -104,7 +104,6 @@ with Path(arg('-with-trace')).open('x') as f,(idx/('index.'+name)).open('xb') as
     if "path 'other.txt'" in script:
      (publish.parent/"other.txt").symlink_to(d/"other.txt")
   if fault=='orphan' and process=='JOIN': return
-  index.write(bytes.fromhex(h)+bytes([hit]))
   print(i,h[:2]+'/'+h[2:8],4091,process,tag,'private-name','FAILED' if stop else 'CACHED' if hit else 'COMPLETED',42 if stop else 0,100,103,120,20,12,0.2,0,0,1234,5678,123,400,images[process],1,d,sep='\t',file=f)
  total=0
  for i,row in enumerate(Path('plan/samples.tsv').read_text().splitlines()[1:],1):
@@ -441,6 +440,9 @@ func TestNextflowTraceDelivery(t *testing.T) {
 		t.Fatal("cold and resumed sessions or inputs do not match the controls")
 	}
 	for _, v := range []bundle.TraceLock{coldLock, l} {
+		if v.Trace.IndexSource != "trace" || v.Trace.Index != "" {
+			t.Fatal("incorrect trace index attribution")
+		}
 		if os.Getenv("HELIXWEAVE_TEST_APPTAINER") != "" && v.Trace.Runtime != "apptainer" {
 			t.Fatalf("expected Apptainer trace, got %q", v.Trace.Runtime)
 		}

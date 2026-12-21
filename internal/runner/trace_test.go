@@ -258,7 +258,7 @@ func TestTraceDisplayNameIsNotTaskIdentity(t *testing.T) {
 }
 
 func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
-	for name, field := range map[string]int{"empty-id": 0, "short-hash": 1, "missing-native": 2, "wrong-process": 3, "wrong-owner": 4, "bad-status": 6, "nonzero": 7, "bad-start": 9, "bad-duration": 11, "bad-cpu": 13, "bad-memory": 14, "missing-resource": 19, "image-drift": 20, "bad-attempt": 21, "wrong-dir": 22} {
+	for name, field := range map[string]int{"empty-id": 0, "short-hash": 1, "missing-native": 2, "wrong-process": 3, "wrong-owner": 4, "bad-status": 6, "nonzero": 7, "image-drift": 20, "bad-attempt": 21, "wrong-dir": 22} {
 		t.Run(name, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			r := traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) {
@@ -272,12 +272,6 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 					row[field] = "s000002"
 				case 7:
 					row[field] = "42"
-				case 9, 11:
-					row[field] = "122"
-				case 13:
-					row[field] = "NaN"
-				case 14:
-					row[field] = "-1"
 				case 20:
 					row[field] = "/other.sif"
 				case 22:
@@ -289,7 +283,7 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"cold-hit", "no-workdir", "missing-column", "missing-name", "duplicate", "missing-line", "index-suffix", "cache-flag", "no-output", "raw-drift", "history", "plan", "foreign-task", "link", "truncated", "no-exit", "sif-drift", "entry-drift"} {
+	for _, mode := range []string{"cold-hit", "no-workdir", "missing-column", "duplicate-column", "duplicate", "missing-line", "index-suffix", "cache-flag", "no-output", "raw-drift", "history", "plan", "foreign-task", "link", "truncated", "no-exit", "sif-drift", "entry-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			status := "COMPLETED"
@@ -305,9 +299,9 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 			case "no-workdir":
 				s = strings.Replace(s, "workdir", "w", 1)
 			case "missing-column":
-				s = strings.Replace(s, "peak_rss", "rss", 1)
-			case "missing-name":
-				s = strings.NewReplacer("\tname\t", "\t", "\tCOUNT (s000001)\t", "\t").Replace(s)
+				s = strings.Replace(s, "container", "unknown", 1)
+			case "duplicate-column":
+				s = strings.Replace(s, "peak_rss", "tag", 1)
 			case "duplicate":
 				s += s[strings.Index(s, "\n")+1:]
 			case "missing-line":
@@ -874,5 +868,54 @@ func TestTraceLaunchInventory(t *testing.T) {
 		if (d.CheckLaunch(i.Run, pack.Digest(b)) == nil) != tc.ok {
 			t.Errorf("launch inventory mismatch for %v", tc.names)
 		}
+	}
+}
+
+func TestTraceDeliveryFromPublicFields(t *testing.T) {
+	for _, mode := range []string{"diagnostics", "minimal", "no-index", "changed-index", "mixed", "duplicate-hash", "cold-hit"} {
+		t.Run(mode, func(t *testing.T) {
+			d, i, root := traceSetup(t)
+			r := traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) {
+				row[9], row[11], row[13], row[14], row[19] = "122", "122", "NaN", "-1", ""
+			})
+			raw, err := d.attemptTrace(i)
+			traceOK(t, err)
+			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+			index := "runs/run/cache/nfmeta/cache/" + session + "/index." + runName(i)
+			r.TraceOnly, r.IndexSHA = true, ""
+			switch mode {
+			case "minimal":
+				for j, line := range lines {
+					f := strings.Split(line, "\t")
+					lines[j] = strings.Join([]string{f[22], f[0], f[1], f[2], f[4], f[3], f[6], f[7], f[20], f[21]}, "\t")
+				}
+			case "no-index":
+				traceOK(t, d.Work.Remove(index, false))
+			case "changed-index":
+				putTrace(t, d.Work, index, "new engine index format")
+			case "mixed":
+				r.IndexSHA = pack.Digest([]byte("legacy"))
+			case "duplicate-hash":
+				lines = append(lines, "2"+lines[1][1:])
+			case "cold-hit":
+				lines[1] = strings.Replace(lines[1], "COMPLETED", "CACHED", 1)
+			}
+			changed := strings.Join(lines, "\n") + "\n"
+			r.TraceSHA = pack.Digest([]byte(changed))
+			putTrace(t, d.Work, "runs/run/attempts/a1/trace.tsv", changed)
+			putTrace(t, d.DB, area(handle(i))+"/exit", r)
+			if mode == "mixed" || mode == "duplicate-hash" || mode == "cold-hit" {
+				if _, err := d.checkpoint(i, r); err == nil {
+					t.Fatal("accepted inconsistent task identity")
+				}
+				return
+			}
+			checkTraceSession(t, d, i, r)
+			v, err := d.Trace(i)
+			traceOK(t, err)
+			if v.Index != "" || v.SHA != r.TraceSHA || len(v.Tasks) != 1 || v.Tasks[0].Sample != "S" || v.Sources()["s000001.txt"].Evidence.SHA != pack.Digest([]byte("task result")) {
+				t.Fatal("lost provenance", v)
+			}
+		})
 	}
 }

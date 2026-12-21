@@ -436,6 +436,9 @@ func traceLock(generation string, ast *pack.AST, plan bundle.OutputPlan, a Attem
 			return l
 		}
 	}
+	if i.Engine == "nextflow" && report.Index == "" {
+		l.Trace.IndexSource = "trace"
+	}
 	if src := report.Source; src.Commit != "" {
 		l.Version = 5
 		e.Source = &bundle.SourceIdentity{Commit: src.Commit, Entry: src.EntrySHA256}

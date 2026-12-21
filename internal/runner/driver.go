@@ -61,6 +61,7 @@ type Reconciliation struct {
 	ObservedAt                 time.Time
 	TraceSHA                   string                 `json:",omitempty"`
 	IndexSHA                   string                 `json:",omitempty"`
+	TraceOnly                  bool                   `json:",omitempty"` // New invocations do not consume a private engine index.
 	SnakemakeStartedAt         time.Time              `json:",omitzero"`
 	Snakemake                  map[string]snakeOutput `json:",omitempty"`
 	SnakemakeResume            bool                   `json:"-"`

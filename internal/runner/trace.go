@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"math"
 	"os"
 	"path"
 	"regexp"
@@ -144,16 +143,32 @@ func checkIndex(index []byte, tasks []TaskEvidence) error {
 }
 
 func (d *Local) taskRows(i LaunchIntent, r Reconciliation, plan TracePlan) ([]TaskEvidence, error) {
-	trace, index, e := d.traceBytes(i, r.Session)
-	if e != nil || r.Exit == nil || i.Parent != "" && i.Session != r.Session || pack.Digest(index) != r.IndexSHA {
+	if !sessionID.MatchString(r.Session) || r.Exit == nil || i.Parent != "" && i.Session != r.Session {
 		return nil, fs.ErrInvalid
+	}
+	var trace, index []byte
+	var e error
+	if r.TraceOnly {
+		if r.IndexSHA != "" {
+			return nil, fs.ErrInvalid
+		}
+		trace, e = d.attemptTrace(i)
+	} else {
+		// Receipts sealed by earlier supervisors still require their original witness.
+		trace, index, e = d.traceBytes(i, r.Session)
+		if pack.Digest(index) != r.IndexSHA {
+			return nil, fs.ErrInvalid
+		}
+	}
+	if e != nil {
+		return nil, e
 	}
 	tasks, e := d.parseRows(i, trace, r, plan)
 	if e != nil {
 		return nil, e
 	}
-	if e = checkIndex(index, tasks); e != nil {
-		return nil, e
+	if !r.TraceOnly && checkIndex(index, tasks) != nil {
+		return nil, fs.ErrInvalid
 	}
 	for _, t := range tasks {
 		exit, e := pack.Read(d.Work, t.dir(i.Run)+"/.exitcode", 32)
@@ -219,8 +234,22 @@ func parseTrace(work string, images map[string]TaskImage, trace []byte, digest s
 		return nil, fs.ErrInvalid
 	}
 	header, body, _ := bytes.Cut(trace, []byte("\n"))
-	if string(header) != strings.ReplaceAll(traceFields, ",", "\t") {
+	// The original bytes are sealed, including any diagnostic columns.
+	// Only identity and execution fields participate in delivery.
+	if bytes.Count(header, []byte{'\t'}) >= 256 {
 		return nil, fs.ErrInvalid
+	}
+	columns := map[string]int{}
+	for i, k := range strings.Split(string(header), "\t") {
+		if _, exists := columns[k]; exists || k == "" {
+			return nil, fs.ErrInvalid
+		}
+		columns[k] = i
+	}
+	for _, k := range []string{"task_id", "hash", "native_id", "process", "tag", "status", "exit", "container", "attempt", "workdir"} {
+		if _, ok := columns[k]; !ok {
+			return nil, fs.ErrInvalid
+		}
 	}
 	// A named binding always wins. Only previously unnamed processes may
 	// resolve through the selected set of exact, admitted image references.
@@ -232,76 +261,57 @@ func parseTrace(work string, images map[string]TaskImage, trace []byte, digest s
 		}
 		internal[ref.Image] = ref
 	}
-	ids := map[string]bool{}
+	ids, hashes := map[string]bool{}, map[string]bool{}
 	var tasks []TaskEvidence
 	for line := range strings.Lines(string(body)) {
-		fields := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
-		if len(fields) != 23 || len(tasks) >= maxTaskRows {
+		fields := strings.SplitN(strings.TrimSuffix(line, "\n"), "\t", len(columns)+1)
+		if len(fields) != len(columns) || len(tasks) >= maxTaskRows {
 			return nil, fs.ErrInvalid
 		}
-		t := TaskEvidence{ID: fields[0], Process: fields[3], Tag: fields[4], Status: fields[6], Files: map[string]Member{}}
+		col := func(key string) string { return fields[columns[key]] }
+		t := TaskEvidence{ID: col("task_id"), Process: col("process"), Tag: col("tag"), Status: col("status"), Files: map[string]Member{}}
 		ref, ok := images[t.Process]
 		if !ok && len(internal) > 0 {
 			if len(t.Process) > 192 || !selector.MatchString(t.Process) || strings.HasPrefix(strings.ToLower(t.Process), "file:") {
 				return nil, fs.ErrInvalid
 			}
-			ref, ok = internal[fields[20]]
+			ref, ok = internal[col("container")]
 		}
-		// The raw digest covers name (field 5), even when the label is empty.
-		if !ok || ref.Image != fields[20] || !positive.MatchString(t.ID) || ids[t.ID] || !positive.MatchString(fields[2]) || !positive.MatchString(fields[21]) {
+
+		if !ok || ref.Image != col("container") || !positive.MatchString(t.ID) || ids[t.ID] || !positive.MatchString(col("native_id")) || !positive.MatchString(col("attempt")) {
 			return nil, fs.ErrInvalid
 		}
 		t.Image, t.imageRef, ids[t.ID] = ref.SHA256, ref.Image, true
-		t.Attempt, _ = strconv.Atoi(fields[21])
-		t.exitFromContainer = t.Status == "ABORTED" && fields[7] == "-"
+		t.Attempt, _ = strconv.Atoi(col("attempt"))
+		t.exitFromContainer = t.Status == "ABORTED" && col("exit") == "-"
 		cached := t.Status == "CACHED"
 		failed := t.Status == "FAILED" || t.Status == "ABORTED"
 		if !t.exitFromContainer {
 			var e error
-			t.Exit, e = strconv.Atoi(fields[7])
+			t.Exit, e = strconv.Atoi(col("exit"))
 			if e != nil || t.Exit < 0 || failed != (t.Exit != 0) {
 				return nil, fs.ErrInvalid
 			}
 		}
-		if !failed && !cached && t.Status != "COMPLETED" || failed && success || !validResources(fields[8:20], failed) {
+		if !failed && !cached && t.Status != "COMPLETED" || failed && success {
 			return nil, fs.ErrInvalid
 		}
-		rel, ok := strings.CutPrefix(fields[22], work+"/cache/work/")
-		if !ok || !taskDir.MatchString(rel) || rel[:9] != fields[1] {
+		rel, ok := strings.CutPrefix(col("workdir"), work+"/cache/work/")
+		if !ok || !taskDir.MatchString(rel) || rel[:9] != col("hash") {
 			return nil, fs.ErrInvalid
 		}
 		t.Hash = rel[:2] + rel[3:]
-		t.workdir = fields[22]
+		if hashes[t.Hash] {
+			return nil, fs.ErrInvalid
+		}
+		hashes[t.Hash] = true
+		t.workdir = col("workdir")
 		tasks = append(tasks, t)
 	}
 	if len(tasks) == 0 {
 		return nil, fs.ErrInvalid
 	}
 	return tasks, nil
-}
-
-func validResources(values []string, failed bool) bool {
-	var times [4]int64
-	for n, s := range values {
-		if s == "-" && (n >= 4 || failed) {
-			continue
-		}
-		if n == 5 {
-			x, err := strconv.ParseFloat(s, 64)
-			if err != nil || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 {
-				return false
-			}
-			continue
-		}
-		v, err := strconv.ParseInt(s, 10, 64)
-		if err != nil || v < 0 {
-			return false
-		}
-		if n < 4 {
-			times[n] = v
-		}
-	}
-	return failed || times[0] > 0 && times[0] <= times[1] && times[1] <= times[2] && times[2]-times[0] == times[3]
 }
 
 // Only the engine's per-Attempt publication list witnesses an output. Never
@@ -689,7 +699,7 @@ func (d *Local) readReport(run, attempt string, plan *TracePlan, sessions map[st
 }
 
 // Live admission and publication also require the engine's history,
-// indexes, work directories and output links.
+// work directories and output links. Older receipts also bind indexes.
 func (d *Local) liveReport(run, attempt string) (TraceReport, error) {
 	plan, err := d.taskPlan(run, "")
 	if err != nil || plan.Source != (pack.GitSource{}) && d.checkPrograms(plan) != nil {

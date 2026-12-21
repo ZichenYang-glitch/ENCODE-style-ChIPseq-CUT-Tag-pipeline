@@ -44,12 +44,13 @@ type TraceLock struct {
 		} `json:"cache"`
 	} `json:"execution"`
 	Trace struct {
-		Drain   string         `json:"drain_receipt_sha256"`
-		SHA     string         `json:"trace_sha256"`
-		Index   string         `json:"index_sha256"`
-		Runtime string         `json:"runtime"`
-		Images  []ProcessImage `json:"images"`
-		Tasks   []Task         `json:"tasks"`
+		Drain       string         `json:"drain_receipt_sha256"`
+		SHA         string         `json:"trace_sha256"`
+		Index       string         `json:"index_sha256"`
+		IndexSource string         `json:"index_source,omitempty"`
+		Runtime     string         `json:"runtime"`
+		Images      []ProcessImage `json:"images"`
+		Tasks       []Task         `json:"tasks"`
 	} `json:"trace"`
 }
 
@@ -179,13 +180,18 @@ func (d dictionary) verifyTrace(data []byte, h header, p OutputPlan, artifacts [
 	}
 	if !d.traced() {
 		return e.Engine == "custom" && sha256Hex.MatchString(e.Profile) && sha256Hex.MatchString(c.Envelope) && sha256Hex.MatchString(tr.Drain) &&
-			e.Session == "" && c.Parent == "" && c.Trace == "" && len(c.Keys) == 0 && tr.SHA == "" && tr.Index == "" && tr.Images == nil && tr.Tasks == nil &&
+			e.Session == "" && c.Parent == "" && c.Trace == "" && len(c.Keys) == 0 && tr.SHA == "" && tr.Index == "" && tr.IndexSource == "" && tr.Images == nil && tr.Tasks == nil &&
 			slices.Contains([]string{"local", "docker", "apptainer"}, tr.Runtime)
 	}
 	if e.Engine != "nextflow" || len(tr.Tasks) > 4096 {
 		return false
 	}
-	for _, sum := range []string{e.Session, e.Profile, c.Envelope, tr.Drain, tr.SHA, tr.Index} {
+	// Native and trace-based indexes are mutually exclusive. Old receipts
+	// must keep the exact digest of their native index.
+	if !(tr.IndexSource == "" && sha256Hex.MatchString(tr.Index) || tr.IndexSource == "trace" && tr.Index == "") {
+		return false
+	}
+	for _, sum := range []string{e.Session, e.Profile, c.Envelope, tr.Drain, tr.SHA} {
 		if !sha256Hex.MatchString(sum) {
 			return false
 		}
