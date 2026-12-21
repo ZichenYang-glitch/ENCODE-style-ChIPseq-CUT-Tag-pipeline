@@ -36,6 +36,19 @@ func projectRun(row map[string]any) {
 	}
 }
 
+// read keeps authorization and the requested data in one WAL snapshot.
+func (s *Store) read(ctx context.Context, fn func(*Queries) error) error {
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(New(tx)); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
 const draftSummaryView = `SELECT workflow_id,
  CASE WHEN json_valid(canonical_payload) THEN CASE WHEN json_type(canonical_payload,'$.sample_rows')='array'
   THEN canonical_payload->'sample_rows' ELSE canonical_payload->'samples' END END,
@@ -181,7 +194,7 @@ func readPage(ctx context.Context, q *Queries, p run.Principal, kind, id string,
 	return out, nil
 }
 func (s *Store) Attempt(ctx context.Context, p run.Principal, id, attempt string) (i run.Attempt, err error) {
-	err = s.write(ctx, func(q *Queries) error {
+	err = s.read(ctx, func(q *Queries) error {
 		if e := authorize(ctx, q, p, id, run.Read); e != nil {
 			return e
 		}
