@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"io"
@@ -36,7 +37,7 @@ var cliCommands = map[string]struct{ op, usage string }{
 	"pack schema":       {"getWorkflowSchema", "PACK"},
 	"ref list":          {"listCompatibleReferenceProfiles", "PACK [--cursor C]"},
 	"intake roots":      {"listIntakeScanRoots", ""},
-	"intake scan":       {"createIntakeScan", "(--root ID | --file REQUEST.json) [--prefix RELATIVE_DIR] [--cursor C]"},
+	"intake scan":       {"createIntakeScan", "(--root ID [--workflow PACK] | --file REQUEST.json) [--prefix RELATIVE_DIR] [--cursor C]"},
 	"draft get":         {"getIntakeDraft", "PACK"},
 	"draft put":         {"putIntakeDraft", "PACK --file DRAFT.json [--if-revision N] [--contract-sha256 SHA]"},
 	"validate":          {"validateWorkflow", "PACK --file REQUEST.json [--issue-snapshot --if-revision N --contract-sha256 SHA]"},
@@ -56,6 +57,8 @@ var cliCommands = map[string]struct{ op, usage string }{
 	"generation delete": {"deleteGeneration", removeGeneration},
 }
 
+const scanHint = "多流程站点请用 helixweave pack list 和 helixweave intake roots 核对 ID。例如 helixweave intake scan --root intake --workflow extra-count"
+
 // CommandHelp needs neither a site nor a bearer token.
 func CommandHelp(path []string) string {
 	name := strings.Join(path, " ")
@@ -63,7 +66,11 @@ func CommandHelp(path []string) string {
 	if !ok || !slices.Equal(path, strings.Fields(name)) {
 		return ""
 	}
-	return strings.TrimSpace("helixweave "+name+" "+cmd.usage) + " [--json]\n"
+	usage := strings.TrimSpace("helixweave "+name+" "+cmd.usage) + " [--json]\n"
+	if name == "intake scan" {
+		usage += scanHint + "\n指定流程后，按组扫描目录并绑定当前草稿。续页保持流程和目录不变，用 --cursor 传入 next_cursor。草稿变更后请从首页重扫。\n--file 与 --root、--workflow 互斥。非空 --prefix 和 --cursor 覆盖文件中的对应字段。\n"
+	}
+	return usage
 }
 
 // Command maps the scripted surface onto the same routes as stdio MCP.
@@ -122,6 +129,24 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	op := cliCommands[name].op
 	if op == "" {
 		return nil, invalid
+	}
+	if name == "intake scan" {
+		// A file supplies its own target. Only paging and directory overrides apply to both modes.
+		bad := id != "" || (*file == "") == (*root == "")
+		f.Visit(func(arg *flag.Flag) {
+			switch arg.Name {
+			case "prefix", "cursor":
+			case "root", "file", "workflow":
+				if arg.Value.String() == "" || *file != "" && arg.Name == "workflow" {
+					bad = true
+				}
+			default:
+				bad = true
+			}
+		})
+		if bad {
+			return nil, invalid
+		}
 	}
 	if name == "run evidence" && *status != "" {
 		*status = strings.ToUpper(*status)
@@ -223,6 +248,23 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 		if body == nil {
 			body = object{"root_id": *root}
 		}
+		if *workflow != "" {
+			raw, err := c.Call(ctx, "getIntakeDraft", map[string]string{"workflow_id": *workflow}, nil, 4<<20)
+			if err != nil {
+				return nil, err
+			}
+			var d struct {
+				Workflow string `json:"workflow_id"`
+				ID       string `json:"draft_id"`
+				Revision *int64 `json:"revision"`
+				Contract string `json:"contract_sha256"`
+			}
+			if jsonv2.Unmarshal(raw, &d) != nil || d.Workflow != *workflow || d.ID == "" || d.Revision == nil || *d.Revision < 0 || d.Contract == "" {
+				return nil, invalid
+			}
+			body["draft_id"], body["base_revision"], body["contract_sha256"] = d.ID, *d.Revision, d.Contract
+			body["view"] = "groups"
+		}
 		if prefix != "" {
 			body["prefix"] = prefix
 		}
@@ -262,6 +304,9 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 			raw, e = c.Call(ctx, op, params, body, 4<<20)
 		}
 		if e != nil {
+			if name == "intake scan" && e == invalid && *file == "" && *workflow == "" {
+				return object{"ok": false, "error": e.Error(), "hint": scanHint}, e
+			}
 			if missing, ok := e.(missingRunBinding); ok {
 				return object{"ok": false, "error": e.Error(), "issues": []object{missing.issue.public()}}, e
 			}

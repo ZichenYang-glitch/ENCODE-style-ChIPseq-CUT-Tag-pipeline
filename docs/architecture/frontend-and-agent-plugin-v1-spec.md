@@ -398,11 +398,15 @@ interface AgentSlotDescriptor {
 | --- | --- |
 | 发现 | `doctor --json`、`pack list --json`、`pack search <词> --json`、`pack refresh --json`、`pack schema <pack_id> --json`、`ref list <pack_id> --json` |
 | 本地首次配置 | Linux 包的 [`init <新目录> --json`](workflow-library-and-configuration-spec.md#3-管理员准备成员复用) 在本机生成私有草稿。成功时 `ok=true`、`ready=false`。只在本地 CLI 返回配置路径、`filled`、`detected`、`pending` 和 `next`，不经站点 API 或 MCP。 |
-| 扫描/草稿 | `intake roots --json`、`intake scan --root <root_id> [--cursor <c>] --json`、`draft get <pack_id> --json`、`draft put <pack_id> --if-revision <rev> --contract-sha256 <sha256> --file <draft.json> --json` |
+| 扫描/草稿 | `intake roots --json`、`intake scan (--root <root_id> [--workflow <pack_id>] 或 --file <request.json>) [--prefix <dir>] [--cursor <c>] --json`、`draft get <pack_id> --json`、`draft put <pack_id> --if-revision <rev> --contract-sha256 <sha256> --file <draft.json> --json` |
 | 校验 | `validate <pack_id> --file <req.json> --json` 默认 shadow；显式 `validate <pack_id> --file <req.json> --issue-snapshot --if-revision <rev> --contract-sha256 <sha256> --json` 才签发快照 |
 | 证据 | `run list/get --json`、`run evidence <run_id> [--attempt <a>] [--status FAILED] --json`、`run logs <run_id> --artifact <log_id> [--tail 200] --json` |
 | 交接 | `bundle list <run_id> --json`、`bundle handoff <run_id> [--generation <g>] --raw-canonical` |
 | 显式执行 | `run submit <pack_id> --snapshot-id <id> --confirm-snapshot <sha256> --json`、`run cancel <run_id> --json` |
+
+多流程站点先用 `helixweave pack list` 和 `helixweave intake roots` 核对 ID。例如 `helixweave intake scan --root intake --workflow extra-count`。指定流程后，CLI 每页用当前账号调用 `getIntakeDraft`，仅把草稿 ID、修订和契约摘要带入分组扫描（`view=groups`）。省略流程时保留单流程的文件分页。站点拒绝未指定目标的请求时，CLI 保留 `INVALID_REQUEST` 并提示选流程的示例，不代选。
+
+`--file` 使用显式请求，不能与 `--root` 或 `--workflow` 并用。两种模式均可用非空 `--prefix`、`--cursor` 覆盖对应字段。续页保持流程、根和相对目录不变，原样传入 `next_cursor` 直到为空。草稿修订或契约变更后，旧游标必须失败。丢弃旧页，去掉游标重新扫描。
 
 `run evidence` 的 `--status` 忽略大小写。CLI 将有效值转换为 `TaskExecution` 枚举的大写形式后传给 `execution`，省略时不筛选。枚举外的值在发出请求前返回 `INVALID_EXECUTION_STATUS`，退出码为 2。
 
