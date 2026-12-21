@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -250,55 +249,102 @@ type containerFact struct {
 	Exit                                    int
 }
 
+// Each batch has at most 8 KiB of ID text. Project only the evidence we
+// need and quote strings so a work directory cannot introduce another row.
+const taskBatch = 128
+const taskFormat = `{"ID":{{json .Id}},"Label":{{json (index .Config.Labels "helixweave.task")}},` +
+	`"Status":{{json .State.Status}},"Exit":{{json .State.ExitCode}},` +
+	`"Image":{{json .Config.Image}},"Workdir":{{json .Config.WorkingDir}},"ImageID":{{json .Image}}}`
+
+func (d *Local) inspectTasks(ctx context.Context, label string, ids []string) ([]containerFact, error) {
+	if len(ids) > 4096 {
+		return nil, ErrUnknown
+	}
+	positions := make(map[string]int, len(ids))
+	for j, id := range ids {
+		if _, dup := positions[id]; dup || !SHA.MatchString(id) {
+			return nil, ErrUnknown
+		}
+		positions[id] = j
+	}
+	facts := make([]containerFact, len(ids))
+	for start := 0; start < len(ids); start += taskBatch {
+		end := min(start+taskBatch, len(ids))
+		args := []string{"inspect", "--type", "container", "--format", taskFormat}
+		info, err := d.docker(ctx, append(args, ids[start:end]...)...)
+		if err != nil {
+			return nil, ErrUnknown
+		}
+		rows := strings.Split(info, "\n")
+		if len(rows) != end-start {
+			return nil, ErrUnknown
+		}
+		for _, line := range rows {
+			var row struct {
+				ID, Label, Status, Image, ImageID string
+				Workdir                           *string
+				Exit                              *int
+			}
+			if json.Unmarshal([]byte(line), &row) != nil || row.Label != label || row.Status == "" {
+				return nil, ErrUnknown
+			}
+			j, ok := positions[row.ID]
+			if !ok || j < start || j >= end || facts[j].ID != "" {
+				return nil, ErrUnknown
+			}
+			if row.Status != "exited" {
+				_ = d.stopContainer(ctx, row.ID)
+				return nil, ErrUnknown
+			}
+			if row.Exit == nil || *row.Exit < 0 || row.Workdir == nil || row.Image == "" || !SHA.MatchString(strings.TrimPrefix(row.ImageID, "sha256:")) {
+				return nil, ErrUnknown
+			}
+			facts[j] = containerFact{Workdir: *row.Workdir, Image: row.Image, ID: row.ID, Exit: *row.Exit, ImageID: row.ImageID}
+		}
+	}
+	return facts, nil
+}
+
 // The head can exit before its last container. Keep the SQL lease and retry
 // on any uncertainty. No socket or controller FD is passed into a task.
 func (d *Local) finishTasks(ctx context.Context, h Handle, r Reconciliation) (Reconciliation, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	label := h.containerName()
-	ids, err := d.docker(ctx, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label=helixweave.task="+label)
+	list, err := d.docker(ctx, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label=helixweave.task="+label)
 	if err != nil {
 		return r, err
 	}
-	var facts []containerFact
+	ids := strings.Fields(list)
+	facts, err := d.inspectTasks(ctx, label, ids)
+	if err != nil {
+		return r, err
+	}
 	resolved := map[string]string{}
-	for _, id := range strings.Fields(ids) {
-		if !SHA.MatchString(id) || len(facts) >= 4096 {
-			return r, ErrUnknown
-		}
-		info, err := d.docker(ctx, "inspect", "--type", "container", "--format", `{{index .Config.Labels "helixweave.task"}}{{"\t"}}{{.State.Status}}{{"\t"}}{{.State.ExitCode}}{{"\t"}}{{.Config.Image}}{{"\t"}}{{.Config.WorkingDir}}{{"\t"}}{{.Image}}`, id)
-		fields := strings.Split(info, "\t")
-		if err != nil || len(fields) != 6 || fields[0] != label {
-			return r, ErrUnknown
-		}
-		if fields[1] != "exited" {
-			_ = d.stopContainer(ctx, id)
-			return r, ErrUnknown
-		}
-		code, err := strconv.Atoi(fields[2])
-		if err != nil || code < 0 {
-			return r, ErrUnknown
-		}
-		ref := fields[3]
-		if _, ok := resolved[ref]; !ok && imageID.MatchString(ref) {
-			resolved[ref], err = d.docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
-			if err != nil || resolved[ref] == "" {
+	for j, f := range facts {
+		if _, ok := resolved[f.Image]; !ok && imageID.MatchString(f.Image) {
+			resolved[f.Image], err = d.docker(ctx, "image", "inspect", "--format", "{{.Id}}", f.Image)
+			if err != nil || !SHA.MatchString(strings.TrimPrefix(resolved[f.Image], "sha256:")) {
 				return r, ErrUnknown
 			}
 		}
-		facts = append(facts, containerFact{Workdir: fields[4], Image: ref, ID: id, Exit: code, ImageID: fields[5], ExpectedID: resolved[ref]})
+		facts[j].ExpectedID = resolved[f.Image]
 	}
-	r.Drained, r.InventoryComplete, r.ObservedAt = true, true, time.Now().UTC()
-	r.Containers = facts
-	raw, err := json.Marshal(r)
-	if err != nil {
-		return r, err
+	if ctx.Err() != nil {
+		return r, ErrUnknown
+	}
+	complete := r
+	complete.Drained, complete.InventoryComplete, complete.ObservedAt = true, true, time.Now().UTC()
+	complete.Containers = facts
+	raw, err := json.Marshal(complete)
+	if err != nil || len(raw) > maxReceiptBytes {
+		return r, ErrUnknown
 	}
 	if err = d.DB.Write(area(h)+"/exit", bytes.NewReader(raw), true); err != nil {
 		return r, err
 	}
-	for _, f := range facts {
-		d.removeContainer(f.ID)
+	for batch := range slices.Chunk(ids, taskBatch) {
+		d.removeContainers(batch...)
 	}
-	return r, nil
+	return complete, nil
 }

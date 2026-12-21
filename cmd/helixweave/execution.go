@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/hook"
 	"github.com/ZichenYang-glitch/helixweave/internal/httpapi"
@@ -67,6 +69,13 @@ func (d deployment) executors(ctx context.Context, roots map[safefs.Role]*safefs
 	disk := lifecycle.Disk{Control: roots[safefs.Database], Work: roots[safefs.Work], Results: roots[safefs.Bundle], Verify: verifyAt, PrepareTracks: d.TrackPrecompute.Freeze}
 	versions := &lifecycle.Versions{ByLock: map[string]*lifecycle.Executor{}, Control: disk.Control}
 	var images runner.ImageAdmission
+	planReady := sync.OnceValue(func() bool {
+		if !probePlanMount(ctx) {
+			log.Print("无法建立只读计划挂载。通用 doctor 未检查此项。请管理员核对临时目录、非特权用户和挂载命名空间及 mount_setattr 支持，修复后重启站点。")
+			return false
+		}
+		return true
+	})
 	register := func(p executionPack) error {
 		var next httpapi.Config
 		if err := p.load(ctx, roots, &images, &next); err != nil {
@@ -88,6 +97,9 @@ func (d deployment) executors(ctx context.Context, roots map[safefs.Role]*safefs
 		versions.ByLock[lock] = next.Executor
 		if p.RecoveryOnly {
 			return nil
+		}
+		if next.Executor.Local.NeedsPlanMount() && !planReady() {
+			next.Environment.Isolation = "unavailable"
 		}
 		if c.Workflow == nil {
 			c = next

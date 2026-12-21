@@ -64,6 +64,9 @@ func main() {
 		case "__shim":
 			os.Exit(proctree.Shim(os.Args[2:]))
 		case "__probe":
+			if len(os.Args) == 3 && os.Args[2] == "plan" && runner.ProbePlan() != nil {
+				os.Exit(1)
+			}
 			return
 		}
 	}

@@ -33,6 +33,7 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/ZichenYang-glitch/helixweave/internal/sqlite"
 	"github.com/ZichenYang-glitch/helixweave/internal/track"
+	"golang.org/x/sys/unix"
 )
 
 // The wildcard also matches the tracked .keep in source-only checkouts.
@@ -379,6 +380,32 @@ func openStore(ctx context.Context, root *safefs.Root) (*sqlite.Store, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	return sqlite.Open(ctx, dir)
+}
+
+// Exercise the same private mounts and capability drop as Launch without
+// opening any plan, changing the server namespace or starting a workload.
+func probePlanMount(ctx context.Context) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	dir, err := os.MkdirTemp("", "helixweave-mount-")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if os.MkdirAll(filepath.Join(dir, "cache/config"), 0700) != nil || os.Mkdir(filepath.Join(dir, "plan"), 0700) != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "__probe", "plan")
+	cmd.Dir = dir
+	same := func(id int) []syscall.SysProcIDMap {
+		return []syscall.SysProcIDMap{{ContainerID: id, HostID: id, Size: 1}}
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWUSER, UidMappings: same(os.Getuid()), GidMappings: same(os.Getgid()), AmbientCaps: []uintptr{unix.CAP_SYS_ADMIN}}
+	return cmd.Run() == nil
 }
 
 // executionPack.load has checked command bindings and any Nextflow image map.

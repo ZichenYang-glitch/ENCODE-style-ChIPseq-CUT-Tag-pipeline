@@ -445,7 +445,7 @@ func TestReconcileDockerTaskImage(t *testing.T) {
 				case "ps":
 					return id, nil
 				case "inspect":
-					return strings.Join([]string{h.containerName(), "exited", "0", ref, dir, config}, "\t"), nil
+					return inspectRow(t, args[4], id, h.containerName(), "exited", ref, dir, config, 0), nil
 				case "image":
 					lookups++
 					if args[1] != "inspect" || args[len(args)-1] != ref {

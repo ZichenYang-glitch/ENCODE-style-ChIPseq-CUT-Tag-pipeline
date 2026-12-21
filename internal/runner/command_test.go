@@ -495,3 +495,12 @@ profiles {
 		}
 	}
 }
+
+func TestDockerOutputBound(t *testing.T) {
+	var out dockerOutput
+	_, err := out.Write(make([]byte, 1<<20))
+	traceOK(t, err)
+	if n, err := out.Write([]byte("extra")); n != 0 || !errors.Is(err, ErrUnknown) {
+		t.Fatal("accepted partial Docker output")
+	}
+}
