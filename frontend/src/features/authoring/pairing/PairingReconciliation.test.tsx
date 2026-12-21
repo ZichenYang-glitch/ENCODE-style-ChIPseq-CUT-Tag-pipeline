@@ -44,11 +44,11 @@ beforeEach(() => {
 
 const reads = ['fastq_1', 'fastq_2'];
 
-async function mount(pathColumns: string[] = []) {
+async function mount(pathColumns: string[] = [], columns = bulkCols) {
   const user = userEvent.setup();
   const onApply = vi.fn().mockResolvedValue(undefined);
   const onProposal = vi.fn();
-  renderWithProviders(<PairingReconciliation pathColumns={pathColumns} sampleColumns={bulkCols.filter(col => pathColumns.includes(col.key))}
+  renderWithProviders(<PairingReconciliation pathColumns={pathColumns} sampleColumns={columns.filter(col => pathColumns.includes(col.key))}
     workflowId="workflow" draftId={draft.draft_id}
     revision={draft.base_revision} contractSha256={draft.contract_sha256} onProposal={onProposal} onApply={onApply} />);
   const root = screen.getByLabelText('Controlled intake root');
@@ -266,6 +266,23 @@ it('does not treat an empty required mate as optional', async () => {
   const { user, submit } = await mount(reads);
   await user.click(submit);
   expect(await screen.findByText(apply)).toBeDisabled();
+});
+
+it.each(['empty', 'omitted'])('blocks a schema-required second file when %s without a layout column', async fault => {
+  const first = groupPage(1, 1, 'next', 2);
+  const last = groupPage(2, 1, null, 2);
+  const cells = last.pairing_page!.entries[0].cells;
+  if (fault === 'empty') cells.fastq_2 = '';
+  else delete cells.fastq_2;
+  last.files.pop();
+  scan.mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  const required = bulkCols.filter(col => reads.includes(col.key)).map(col => ({ ...col, isPath: true, required: true }));
+  const { user, submit, onApply } = await mount(reads, required);
+  await user.click(submit);
+  const confirm = await screen.findByText(apply);
+  expect(confirm).toBeDisabled();
+  await user.click(confirm);
+  expect(onApply).not.toHaveBeenCalled();
 });
 
 it('resolves a legacy single end beyond 100 unrelated files without requesting an empty mate', async () => {

@@ -206,7 +206,7 @@ export function entryHasPathFiles(
     return false;
   }
   for (const col of sampleColumns) {
-    if (col.isPath && col.key !== 'fastq_1' && col.key !== 'fastq_2' && col.required && !entry.cells[col.key]) {
+    if (col.isPath && col.required && !entry.cells[col.key]) {
       return false;
     }
   }
