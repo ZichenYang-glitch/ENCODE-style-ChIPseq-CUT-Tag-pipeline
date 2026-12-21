@@ -283,7 +283,7 @@ func (r *resources) read(p string) ([]byte, error) {
 
 // Compile snapshots the declared local resources. No Pack files are installed or modified.
 func Compile(root *safefs.Root) (*AST, error) {
-	return compile(root, map[string]string{})
+	return compile(root, map[string]string{}, nil)
 }
 
 const MaxCompiledFile = 2 << 20
@@ -292,11 +292,11 @@ const MaxCompiledFile = 2 << 20
 // optional installation. The CLI supplies the independent table reader's check.
 func CompileForAuthor(root *safefs.Root, write bool, checkContract func([]byte) error) (*AST, error) {
 	files := map[string]string{}
-	a, err := compile(root, files)
+	a, err := compile(root, files, nil)
 	if err != nil {
 		return nil, err
 	}
-	if a.Tables() || a.sampleScores {
+	if a.Tables() || a.Delivery() || a.sampleScores {
 		if err := checkContract(a.ResultContract()); err != nil {
 			return nil, err
 		}
@@ -380,7 +380,7 @@ func RegisteredCoordinates(root *safefs.Root, approved string) map[string]string
 	return a.TaskCoordinates()
 }
 
-func compile(root *safefs.Root, files map[string]string) (*AST, error) {
+func compile(root *safefs.Root, files map[string]string, installed []byte) (*AST, error) {
 	r := resources{root: root, hashes: files}
 	b, e := r.read("workflow.yaml")
 	if e != nil {
@@ -419,16 +419,48 @@ func compile(root *safefs.Root, files map[string]string) (*AST, error) {
 			return nil, e
 		}
 	}
-	if e = a.compileDictionary(&r); e != nil {
+	contract := object{"schema_version": "1.1", "handoffs": []any{}, "tracks": []any{}}
+	if e = a.compileDictionary(&r, contract); e != nil {
 		return nil, e
 	}
 	if e = a.compileInputs(&r); e != nil {
 		return nil, e
 	}
-	a.lock, e = canonical(object{"result_contract_sha256": Digest(a.resultContract), "generator": "helixweave-pack-v1", "id": d.ID, "version": d.Version, "contract_sha256": Digest(a.projection), "files": r.hashes})
-	a.lockDigest = Digest(a.lock)
-	return a, e
+	if e = a.seal(contract, files); e != nil {
+		return nil, e
+	}
+	// Only custom could already have a 1.6 lock for this exact declaration.
+	// Reuse the same input snapshot. Never infer approval from a version hint.
+	if a.delivery && !a.tables && a.Driver() == "custom" {
+		if installed == nil {
+			installed, _ = Read(root, "pack.lock.json", MaxCompiledFile)
+		}
+		if len(installed) != 0 && !bytes.Equal(installed, a.lock) {
+			legacy := *a
+			legacy.tables = true
+			legacy.tableContract(contract)
+			if err := legacy.seal(contract, files); err != nil {
+				return nil, err
+			}
+			if bytes.Equal(installed, legacy.lock) {
+				return &legacy, nil
+			}
+		}
+	}
+	return a, nil
 }
+
+func (a *AST) seal(contract object, files map[string]string) error {
+	var err error
+	a.resultContract, err = canonical(contract)
+	if err != nil {
+		return err
+	}
+	a.lock, err = canonical(object{"result_contract_sha256": Digest(a.resultContract), "generator": "helixweave-pack-v1", "id": a.ID(), "version": a.Version(), "contract_sha256": Digest(a.projection), "files": files})
+	a.lockDigest = Digest(a.lock)
+	return err
+}
+
 func Timeout(verb string) int {
 	return map[string]int{"validate": 10, "plan": 30, "extract": 120, "qc": 300}[verb]
 }
@@ -462,7 +494,20 @@ type Dictionary struct {
 	Metrics map[string]Metric
 }
 
-func (a *AST) compileDictionary(r *resources) error {
+func (a *AST) tableContract(contract object) {
+	contract["schema_version"] = "1.5"
+	validation := object{"driver": a.Driver(), "validator_id": "helixweave-tables", "validator_version": "1"}
+	if a.delivery {
+		contract["schema_version"] = "1.6"
+		validation["reference_required"] = a.decl.Reference != nil
+	}
+	if script, ok := a.scripts["qc"]; ok {
+		validation["qc_hook_sha256"] = Digest(script)
+	}
+	contract["validation"] = validation
+}
+
+func (a *AST) compileDictionary(r *resources, contract object) error {
 	d := a.decl
 	b, e := r.read(d.QC.Dictionary)
 	if e != nil {
@@ -710,7 +755,7 @@ func (a *AST) compileDictionary(r *resources) error {
 		rolesOut[r.Role] = role
 		formatsOut[r.Profile] = asObject(raw["formats"])[r.Profile]
 	}
-	contract := object{"schema_version": "1.1", "roles": rolesOut, "formats": formatsOut, "metrics": raw["metrics"], "handoffs": []any{}, "tracks": []any{}}
+	contract["roles"], contract["formats"], contract["metrics"] = rolesOut, formatsOut, raw["metrics"]
 	if a.FileOutputs() {
 		contract["schema_version"] = "1.2"
 		contract["required_anchors"] = d.Outputs.Anchors
@@ -726,18 +771,11 @@ func (a *AST) compileDictionary(r *resources) error {
 	}
 	if a.tables {
 		if a.Driver() == "snakemake" {
-			return errors.New("structured tables and delivery mappings require custom or Nextflow")
+			return errors.New("structured tables and mapped delivery require custom or Nextflow, Snakemake supports artifact_role alone on byte outputs")
 		}
-		contract["schema_version"] = "1.5"
-		validation := object{"driver": a.Driver(), "validator_id": "helixweave-tables", "validator_version": "1"}
-		if a.delivery {
-			contract["schema_version"] = "1.6"
-			validation["reference_required"] = d.Reference != nil
-		}
-		if script, ok := a.scripts["qc"]; ok {
-			validation["qc_hook_sha256"] = Digest(script)
-		}
-		contract["validation"] = validation
+		a.tableContract(contract)
+	} else if a.delivery {
+		contract["schema_version"] = "1.11"
 	}
 	if a.git.Commit != "" {
 		contract["schema_version"] = "1.7"
@@ -770,8 +808,7 @@ func (a *AST) compileDictionary(r *resources) error {
 		}
 		contract["schema_version"] = "1.9"
 	}
-	a.resultContract, e = canonical(contract)
-	return e
+	return nil
 }
 func (a *AST) Matches(role, name, sample string) bool {
 	rule, ok := a.Rule(role)

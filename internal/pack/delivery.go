@@ -8,7 +8,8 @@ import (
 
 func (a *AST) compileDelivery(contract object) error {
 	d := a.decl
-	a.delivery = len(d.Handoffs)+len(d.Tracks) > 0 || slices.ContainsFunc(d.Outputs.Artifacts, func(r ArtifactRule) bool {
+	mapped := len(d.Handoffs)+len(d.Tracks) > 0
+	a.delivery = mapped || slices.ContainsFunc(d.Outputs.Artifacts, func(r ArtifactRule) bool {
 		return r.Class != "" || r.Inventory != "" || r.OutputType != ""
 	})
 	if !a.delivery {
@@ -17,14 +18,20 @@ func (a *AST) compileDelivery(contract object) error {
 	if !a.FileOutputs() {
 		return errors.New("delivery requires named outputs")
 	}
-	a.tables, a.selection = true, true
+	a.selection = true
+	_, qcHook := a.scripts["qc"]
+	a.tables = a.tables || mapped || a.Driver() == "nextflow" || qcHook
 	classes := map[string][]string{}
 	upstream := map[string]bool{}
 	for _, rule := range d.Outputs.Artifacts {
+		bytesOnly := a.Format(rule.Profile).Reader == "bytes"
 		if slices.Contains(strings.Fields("primary_result qc_report track intermediate_alignment evidence private_intermediate"), rule.Role) ||
 			rule.OutputType != "" && rule.Inventory == "" || rule.Class == "private_intermediate" ||
-			rule.Class == "intermediate_alignment" && a.Format(rule.Profile).Reader != "bytes" {
+			rule.Class == "intermediate_alignment" && !bytesOnly {
 			return errors.New("invalid public role mapping")
+		}
+		if rule.Inventory != "" || !bytesOnly {
+			a.tables = true
 		}
 		upstream[rule.Inventory], upstream[rule.OutputType] = true, true
 		classes[rule.Class] = append(classes[rule.Class], rule.Role)

@@ -79,12 +79,13 @@ var validatorDigest = sync.OnceValues(func() (string, error) {
 // AdmitValidator checks the operator's site pin. The executable is never
 // selected by an input, a Pack, the engine or a Hook.
 func AdmitValidator(a *pack.AST, site runner.Site) error {
-	if !a.Tables() {
+	if a.Tables() {
+		digest, err := validatorDigest()
+		if err != nil || site.TableValidator == nil || *site.TableValidator != (runner.Validator{ID: bundle.TableValidator, Version: bundle.TableVersion, SHA256: digest}) {
+			return errors.New("table validator not admitted")
+		}
+	} else if !a.Delivery() {
 		return nil
-	}
-	digest, err := validatorDigest()
-	if err != nil || site.TableValidator == nil || *site.TableValidator != (runner.Validator{ID: bundle.TableValidator, Version: bundle.TableVersion, SHA256: digest}) {
-		return errors.New("table validator not admitted")
 	}
 	return bundle.CheckContract(a.ResultContract())
 }
@@ -388,7 +389,7 @@ func (s Service) VerifyAndFreeze(ctx context.Context, disk Disk, driver *runner.
 		}
 		maps.Copy(sources, parts)
 	}
-	if v.Pack.Delivery() {
+	if v.Pack.Delivery() && v.Pack.Tables() {
 		traced.Delivery = traced.DeliveryDigest(handoff.SHA, tracks)
 	}
 	i := r.Attempt.Intent

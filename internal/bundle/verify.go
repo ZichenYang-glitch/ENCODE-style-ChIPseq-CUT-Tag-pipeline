@@ -299,6 +299,7 @@ func missing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, docs map[string][]byte, pruned map[string]bool) bool {
 	var lock struct {
 		Execution struct {
+			Engine  json.RawMessage `json:"engine_kind"`
 			Source  json.RawMessage `json:"source"`
 			Session json.RawMessage `json:"engine_session_sha256"`
 			Cache   struct {
@@ -336,7 +337,10 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 	if (d.Version == "1.7") != (string(lock.Version) == "5") {
 		return false
 	}
-	if d.delivery() != (lock.Delivery != nil) || (d.Version == "1.6" || d.Version == "1.9") != (string(lock.Version) == "4") {
+	if d.Version == "1.11" && (string(lock.Version) != "1" || string(lock.Execution.Engine) != `"custom"` && string(lock.Execution.Engine) != `"snakemake"`) {
+		return false
+	}
+	if (d.delivery() && d.tables()) != (lock.Delivery != nil) || (d.Version == "1.6" || d.Version == "1.9") != (string(lock.Version) == "4") {
 		return false
 	}
 	if d.tables() != (lock.Validator != nil) || !d.tables() && string(lock.Version) == "3" {
@@ -393,7 +397,7 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 		}
 	}
 	for name := range files {
-		if _, doc := docs[name]; !doc && !originals[name] && !strings.HasPrefix(name, "tracks/") {
+		if _, doc := docs[name]; !doc && !originals[name] && (d.Version == "1.11" || !strings.HasPrefix(name, "tracks/")) {
 			return false
 		}
 	}
