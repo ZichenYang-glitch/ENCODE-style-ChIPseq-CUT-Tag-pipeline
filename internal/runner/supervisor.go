@@ -150,25 +150,28 @@ func Supervise() int {
 	// Pin the private evidence root before a worker thread unshares its
 	// mount namespace. /proc/self/mountinfo describes the thread group
 	// leader and can otherwise report a different mount ID.
+	var report proctree.IsolationReport
+	notStarted := proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
 	d := Local{FileOutputs: job.FileOutputs}
 	snake := job.Intent.Engine == "snakemake" && job.FileOutputs
 	if job.Intent.Engine == "nextflow" || snake {
 		d.Work, e = safefs.Open(safefs.Reference, filepath.Dir(filepath.Dir(job.WorkingRoot)), safefs.Options{})
-		if e == nil {
+		if e != nil {
+			report = notStarted
+		} else {
 			defer func() { _ = d.Work.Close() }()
 		}
 	}
-	var report proctree.IsolationReport
 	// Revalidate after staging and the controller-to-supervisor handoff.
-	if job.Source != (pack.GitSource{}) && job.Source.Check(job.Entry) != nil {
-		report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
+	if report.State == "" && job.Source != (pack.GitSource{}) && job.Source.Check(job.Entry) != nil {
+		report = notStarted
 	}
 	// Container binds refer to the same sealed view as local mounts.
 	var mounts []string
 	if report.State == "" && job.ViewSHA != "" {
 		mounts, e = d.checkView(job.Intent, job.ViewSHA, snake || job.Intent.Parent != "", nil)
 		if e != nil {
-			report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
+			report = notStarted
 		}
 	}
 	if report.State == "" && job.PlanDir != "" {
@@ -176,15 +179,12 @@ func Supervise() int {
 		if err := job.protectPlan(mounts); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "protect plan:", err)
 			// No workload exists. Persist a terminal failure for recovery.
-			report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
+			report = notStarted
 		}
 	}
 	if snake && report.State == "" {
-		if d.Work == nil {
-			return 2
-		}
 		if files, err := d.snakeFiles(job.Intent); err != nil || len(files) != 0 {
-			report = proctree.IsolationReport{State: "drained", Level: job.Intent.Isolation, ExitCode: 125}
+			report = notStarted
 		}
 	}
 	if report.State == "" {
