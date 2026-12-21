@@ -18,7 +18,7 @@ v1 的接口都以本地、禁网、已准入的资源为前提。
 
 [ENCODE 执行副本](../../packs/encode-chipseq/site/SITE.md) `1.0.0-alpha.4` 按样本提供信号、峰、分析 QC 选列和细胞器表，CUT&Tag 另有片段长度表。IRENE-523 验证无对照小样的下载与同代复读，不覆盖 S4 全部路线。演示包的只读契约不变。
 
-`1.0.0-alpha.5` 站点副本还可按实验交付原生 ChIP-seq IDR。Snakemake 本地执行器可先启动复制进程，再逐件登记同一任务的输出。适配层在写入每组公开文件前，等待该组的原生未完成标记就绪。仅查本次尝试、当前规则的固定路径，不创建或清除标记。登记超时则该规则失败。宿主仍独立核对完整事件顺序，原始分析、质控判级和已发布结果均不变。
+`1.0.0-alpha.5` 站点副本还可按实验交付原生 ChIP-seq IDR。原有执行副本在复制前等待引擎登记输出。本版重新制备的入口直接交付，按 E1 验收，不改既有执行副本和原锁。
 
 ## 普通工作流的交付边界
 
@@ -556,7 +556,7 @@ tryCatch(main(), error = function(e) stop_hook(3L))
 - runner 只接受同一 `(run_id, attempt_id, owner_epoch)` 的成功退出及排空回执。将任务、输入及计划身份、owner、实际普通文件、字节数和 SHA-256 逐件绑定。不从旧输出目录、mtime、静态部署清单或用户传来的候选自行推断成功。路径不安全、缺任务、匹配不唯一或来源漂移即拒绝。
 - Nextflow 的 `attempts/<attempt_id>/trace.tsv` 由 runner 独占，禁止 `engine.trace.path`。私有 trace 保留 `task_id,hash,native_id,process,tag,name,status,exit,submit,start,complete,duration,realtime,%cpu,peak_rss,peak_vmem,rchar,wchar,read_bytes,write_bytes,container,attempt,workdir`。逐项核本次 session、process/tag、hash、完整受控 workdir、成员和准入的镜像映射。只接受本次 trace 中 exit 为 0 的 `COMPLETED` 或合法 `CACHED`。原 trace 的 SHA-256 入锁，公开任务投影仅留逻辑任务、样本、镜像身份和摘要，排除 workdir 及绝对路径。
 - 续跑仅限未发布的同 Run、已排空的 `retryable` 父 Attempt 和匹配的有效缓存。新 Attempt 沿用原 session，先前可复用成功任务在**新 trace** 中须为 `CACHED` 并对应原 process/tag/hash，余项须完成。禁止用父 trace 或残留 publishDir 补件。
-- Snakemake 具名输出使用本次 Attempt 独占的新目录，按封存计划相对路径读取[受控输入与参考的只读副本](go-core-storage-lifecycle-v1-spec.md)。监督进程在启动受信引擎前用 Linux inotify 监听原生记录和结果目录。除已冻结成员，还须预建并监听当前生效的固定输出路径的父目录，包括仅有可选文件的目录。预建空目录不要求交付可选文件，也不构成完成证据。对 `results/` 下每个文件的完整键，须依次观察到写入 `incomplete` 标记、写入对应结果、写入 `metadata` 记录、移除标记。成功排空后逐件核对原生记录（格式 5 或 6）、本轮时间窗口和文件身份，再按 Pack 声明核对归属与摘要。任一件缺证、监听失效或队列溢出均拒收整批。原生记录目录的监听不递归，分层长键缺少完整事件时同样拒收。缺少结果写入事件的旧回执不能用于新登记。流程要求的原生 manifest 仍须单独核验。
+- Snakemake 具名输出按 [E1](#普通工作流的交付边界) 核对。先独占创建 Attempt 外层目录，再在其下的 `work/` 暂存选中的输入和[只读计划](go-core-storage-lifecycle-v1-spec.md)。引擎相对路径的直接上级不再是共享启动根。可预建计划中的空输出父目录。排空时记录普通单链接文件的相对名与身份，交付时只接受该集合并流式计算原件摘要。引擎自己完成的合法重命名和复制以最终输出为准。旧回执继续核原生事件。来源与科学含义限于可信流程及其声明，无法从最终文件证明上游内部算法正确，也不将工作目录隔离宣称为不可信代码沙箱。
 - custom 保留声明的单 stdout 用例，多输出从本次独占结果目录按受控清单收集。Hi-TrAC 的输入输出目录、六件索引前缀、并发和 MAPQ 来自站点锁与已准入参数，每样本一对已合并 lane 的输入。禁止 Pack 传任意 argv。
 - Bulk 生产配置与官方 `test` 分开锁定。前者沿用 56 process / 34 image 闭包，后者启用 BBSplit，须单独锁齐实际 selector、镜像与参考。关闭 BBSplit 的官方数据运行只作生产配置证据。同一版本的冷跑与恢复核验固定相同的 FASTQ 实字节与有效配置，`gencode` 取自准入的注释类型。
 

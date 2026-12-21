@@ -115,8 +115,7 @@ func (x *Executor) matchPlan(p Plan, snap Snapshot, reserved bool) (*runner.Sele
 	return selected, err == nil && pack.Digest(want) == p.TraceSHA
 }
 
-// Pre-arm the declared result parents before even a very short job can
-// publish its output. Do not give the engine a copy of the owner table.
+// Stage the fixed output parents without exposing the owner table.
 func snakeDirs(plan bundle.OutputPlan) []string {
 	dirs := plan.OutputParents()
 	for i, dir := range dirs {

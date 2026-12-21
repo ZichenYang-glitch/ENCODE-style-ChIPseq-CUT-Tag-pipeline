@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -301,7 +302,7 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	}
 	if d.FileOutputs && inputs.View == nil {
 		// With selected files, materializeView already created the exclusive Attempt directory.
-		if err := d.Work.Mkdir(base + "/" + d.launchDir(i)); err != nil {
+		if err := d.createLaunch(i); err != nil {
 			return nil, "", err
 		}
 	}
@@ -315,12 +316,6 @@ func (d *Local) command(i LaunchIntent) ([]string, string, error) {
 	case "snakemake":
 		config := cache + "/config/params.json"
 		if d.FileOutputs {
-			// The supervisor must watch both native directories before exec.
-			for _, dir := range []string{".snakemake", ".snakemake/incomplete", ".snakemake/metadata"} {
-				if err := d.Work.Mkdir(base + "/" + d.launchDir(i) + "/" + dir); err != nil {
-					return nil, "", err
-				}
-			}
 			config = launch + "/" + d.PlanFiles.ForDriver(i.Engine).Parameters
 		}
 		engine = append(engine, "--snakefile", site.Entry, "--directory", launch, "--configfile", config, "--cores", "1")
@@ -589,10 +584,24 @@ func (d *Local) launchDir(i LaunchIntent) string {
 	view := "cache/launch"
 	if d.FileOutputs {
 		view += "/" + i.Attempt
+		if i.Engine == "snakemake" && !d.legacySnake {
+			view += "/work"
+		}
 	}
 	return view
 }
 
+// A named Snakemake run owns its immediate parent as well as its
+// working directory. A relative ../ lookup must not see a prior attempt.
+func (d *Local) createLaunch(i LaunchIntent) error {
+	base := "runs/" + i.Run + "/" + d.launchDir(i)
+	if i.Engine == "snakemake" && d.FileOutputs {
+		if err := d.Work.Mkdir(path.Dir(base)); err != nil {
+			return err
+		}
+	}
+	return d.Work.Mkdir(base)
+}
 func (d *Local) planDir(i LaunchIntent) string {
 	return d.launchDir(i) + "/plan"
 }

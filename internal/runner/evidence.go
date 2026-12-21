@@ -28,7 +28,7 @@ func (d *Local) OutputNames(i LaunchIntent) ([]string, error) {
 		return nil, err
 	}
 	if i.Engine == "snakemake" {
-		return slices.Collect(maps.Keys(receipt.Snakemake)), nil
+		return slices.Collect(maps.Keys(receipt.fileStamps())), nil
 	}
 	return outputNames(d.Work, "runs/"+i.Run+"/"+d.launchDir(i)+"/results/")
 }
@@ -39,15 +39,8 @@ func (d *Local) success(i LaunchIntent) (Reconciliation, error) {
 		return r, ErrUnknown
 	}
 	if i.Engine == "snakemake" && d.FileOutputs {
-		// Earlier receipts lack the per-output execution evidence.
-		if i.Parent != "" || r.Status != "exited" || !r.InventoryComplete || len(r.Snakemake) == 0 ||
-			r.SnakemakeStartedAt.IsZero() || !r.SnakemakeStartedAt.Before(r.ObservedAt) {
+		if i.Parent != "" || r.Status != "exited" || !r.InventoryComplete || len(r.fileStamps()) == 0 {
 			return r, ErrUnknown
-		}
-		for _, file := range r.Snakemake {
-			if !file.Events.complete() {
-				return r, ErrUnknown
-			}
 		}
 	}
 	return r, nil
@@ -103,8 +96,17 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 	if i.Engine != "nextflow" && a.FileOutputs() != d.FileOutputs {
 		return call, fs.ErrInvalid
 	}
-	if i.Engine == "snakemake" && d.FileOutputs && len(r.Snakemake) != len(outputs) {
-		return call, fs.ErrInvalid
+	var stamps map[string]string
+	if i.Engine == "snakemake" && d.FileOutputs {
+		stamps = r.fileStamps()
+		if len(stamps) != len(outputs) {
+			return call, fs.ErrInvalid
+		}
+		if r.FileStamps == nil {
+			legacy := *d
+			legacy.legacySnake = true
+			d = &legacy
+		}
 	}
 	if i.Engine == "custom" || d.FileOutputs {
 		if e := d.checkPlan(i, false); e != nil {
@@ -149,11 +151,10 @@ func (d *Local) Evidence(i LaunchIntent, a *pack.AST, outputs []TraceOutput, anc
 		case d.FileOutputs:
 			src = base + "/" + d.launchDir(i) + "/results/" + proof.Path
 			if i.Engine == "snakemake" {
-				task := r.Snakemake[proof.Path]
-				if task.Stamp == "" || !SHA.MatchString(task.MetadataSHA) {
+				stamp = stamps[proof.Path]
+				if stamp == "" {
 					return call, fs.ErrInvalid
 				}
-				stamp = task.Stamp
 			}
 		case i.Engine == "custom":
 			if len(outputs) != 1 {

@@ -147,7 +147,7 @@ func (d *Local) materializeView(i LaunchIntent, initial bool) (*viewSeal, error)
 	var fresh map[string]string
 	if initial {
 		base := "runs/" + i.Run + "/" + d.launchDir(i)
-		if err := d.Work.Mkdir(base); err != nil {
+		if err := d.createLaunch(i); err != nil {
 			return nil, err
 		}
 		fresh = make(map[string]string, len(d.selected.files))

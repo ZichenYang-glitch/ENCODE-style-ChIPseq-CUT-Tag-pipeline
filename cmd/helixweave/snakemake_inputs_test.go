@@ -16,7 +16,7 @@ import (
 // Plain text markers only. Run inside the real supervisor and use the paths
 // from both plan files. Mode 0400 alone would let the owner chmod or unlink.
 const snakeInputProbe = `#!/usr/bin/python3
-import base64, csv, errno, json, sys, time
+import csv, errno, json, sys
 from pathlib import Path
 def arg(key):
     return Path(sys.argv[sys.argv.index(key)+1])
@@ -29,7 +29,7 @@ prefix = json.loads(arg("--configfile").read_text())["fasta"]
 refs = [Path(prefix+"."+i+".bt2") for i in ("1","2","3","4","rev.1","rev.2")]
 assert reads == [Path("lane/S_R1.fq"),Path("lane/S_R2.fq")] and prefix == "refs/item"
 assert set(Path("lane").iterdir()) == set(reads) and set(Path("refs").iterdir()) == set(refs)
-assert {p.name for p in Path.cwd().iterdir()} == {"plan","lane","refs","results",".snakemake"}
+assert {p.name for p in Path.cwd().iterdir()} == {"plan","lane","refs","results"}
 assert {p.name for p in Path("plan").iterdir()} == {"options.json","sheet.csv"}
 assert [p.read_text() for p in refs] == [p.name for p in refs]
 def denied(action):
@@ -51,15 +51,8 @@ print(f"selected=2+6 read-only, no siblings, current={value}")
 scratch = Path("private-job") / "counts.tsv"
 scratch.parent.mkdir()
 scratch.write_text("fragments\n%d\n" % value)
-key = base64.urlsafe_b64encode(bytes(out)).decode()
-marker = Path(".snakemake/incomplete") / key
-marker.write_text("{}")
-out.write_bytes(scratch.read_bytes())
-if not Path("../omit-record").exists():
-    (Path(".snakemake/metadata") / key).write_text(json.dumps(
-        dict(record_format_version=6,rule="marker",job_hash=1,incomplete=False,
-             starttime=time.time(),endtime=out.stat().st_mtime)))
-    marker.unlink()
+if not Path("../../omit-output").exists():
+    out.write_bytes(scratch.read_bytes())
 `
 
 func TestSnakemakeSelectedInputs(t *testing.T) {
@@ -140,13 +133,13 @@ func TestSnakemakeSelectedInputs(t *testing.T) {
 		t.Fatal("reserved after drift")
 	}
 	requireOK(t, os.MkdirAll(launch(unproven), 0700))
-	writeFixture(t, launch(unproven), "omit-record", "")
+	writeFixture(t, launch(unproven), "omit-output", "")
 	s.request("POST", "runs/"+unproven+"/start", initialTrace(), false, 200)
 	failed := waitTrace(t, s, unproven, "verification_failed")
 	if failed["current_generation_id"] != nil || failed["resume_eligible"] != false || ctrl.count("SELECT count(*) FROM run_generations") != 0 {
-		t.Fatal("published or allowed resume without completion evidence")
+		t.Fatal("published or allowed resume without the declared file")
 	}
-	t.Log("missing or replaced source prevented reservation, missing completion record yielded zero generations")
+	t.Log("missing or replaced source prevented reservation, missing declared output yielded zero generations")
 	for _, name := range []string{"lane/S_R1.fq", "refs/item.1.bt2", "results/counts.tsv"} {
 		requireOK(t, os.MkdirAll(filepath.Join(launch(id), filepath.Dir(name)), 0700))
 		writeFixture(t, launch(id), name, "99")
@@ -171,10 +164,10 @@ func TestSnakemakeSelectedInputs(t *testing.T) {
 		}
 		source, err := os.Stat(filepath.Join(root, name))
 		requireOK(t, err)
-		staged, err := os.Stat(filepath.Join(launch(id), attempt, name))
+		staged, err := os.Stat(filepath.Join(launch(id), attempt, "work", name))
 		requireOK(t, err)
 		if pack.FileStamp(source) != stamp || os.SameFile(source, staged) || staged.Mode().Perm() != 0400 ||
-			readFixture(t, root, name) != readFixture(t, launch(id), attempt+"/"+name) {
+			readFixture(t, root, name) != readFixture(t, launch(id), attempt+"/work/"+name) {
 			t.Fatal("unexpected source or staged file", name)
 		}
 	}

@@ -230,7 +230,7 @@ func TestSnakemakeInputSeal(t *testing.T) {
 			d.FileOutputs = true
 			local := d.WithFiles(sel)
 			inputs := map[string][]byte{"params.json": []byte("{}"), "samples.tsv": []byte("sample\nA\n")}
-			const base = "runs/run/cache/launch/a1/"
+			const base = "runs/run/cache/launch/a1/work/"
 			if mode == "preexisting" {
 				putTrace(t, d.Work, base+f.Path, "marker")
 				if local.Materialize(i, inputs) == nil {
@@ -247,7 +247,7 @@ func TestSnakemakeInputSeal(t *testing.T) {
 			case "wrong-attempt", "no-seal":
 				if mode == "wrong-attempt" {
 					i.Attempt = "a2"
-					traceOK(t, os.Rename(filepath.Join(work, base), filepath.Join(work, "runs/run/cache/launch/a2")))
+					traceOK(t, os.Rename(filepath.Join(work, "runs/run/cache/launch/a1"), filepath.Join(work, "runs/run/cache/launch/a2")))
 				} else {
 					traceOK(t, d.DB.Remove("locks/run/cache.json", false))
 				}
@@ -318,7 +318,7 @@ func TestSnakemakeInputBinds(t *testing.T) {
 				t.Fatal("source path leaked to runtime")
 			}
 			for _, name := range []string{"item", "refs", "plan"} {
-				p := filepath.Join(work, "runs/run/cache/launch/a1", name)
+				p := filepath.Join(work, "runs/run/cache/launch/a1/work", name)
 				bind := "type=bind,src=" + p + ",dst=" + p + ",readonly"
 				if rt == "apptainer" {
 					bind = p + ":" + p + ":ro"

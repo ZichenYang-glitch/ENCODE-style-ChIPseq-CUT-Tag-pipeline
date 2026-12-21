@@ -262,7 +262,7 @@ CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operat
 | --- | --- | --- |
 | Nextflow 25.04.3 | CWD 固定 `W/cache/launch`，`-work-dir W/cache/work`、outdir `W/cache/out`，`HOME`/`NXF_HOME` 固定到 `home`/`nxf-home`。显式设宿主 `TMPDIR=W/cache/tmp`。Apptainer 的 `NXF_TEMP` 放在已绑定的 `W/cache/work/tmp`。`NXF_CACHE_DIR=W/cache/nfmeta` 或已登记的 head 本地持久 `<engine-local>/nfmeta/<run_id>`，保留其中 `history` 和 `cache/<uuid>/{db,index.<name>}`。用稳定科学配置生成平台独占的 `-C` 包装配置，日志与报告路径指向本 A。以原 `-resume <session_uuid>` 配合新 `-name hw-<run短号>-a<n>` 启动，`n=attempt_no`，短号在缓存命名空间中唯一 | 缺 history、LevelDB、原 session 绑定或可信路径，拒绝续跑并给出原因。同一 `-name` 不重用。诊断配置不得修改科学参数 |
 | Snakemake 8.30.0 / ENCODE 旧续跑模式 | 固定 `--directory`（`W/cache/launch`）、受管 `--configfile`、规则输出及 `.snakemake/{metadata,incomplete,locks}`，保留 analysis identity/effective config。原作业已排空才加 `--rerun-incomplete`。按引擎的 input、mtime/校验和、参数、代码和环境判据重做规则 | 身份标记漂移或输出目录来源不明则拒绝。残余锁需在证实原写者退出后按引擎协议处理。该选项会跳过 incomplete 外部 job ID 恢复，不能据此推断远端已停 |
-| Snakemake 具名输出 | `--directory` 使用本次独占的 `W/cache/launch/<attempt_id>`，受控文件按第 4 节只读交付。按本次原生记录和结果写入事件核验 | `resume_capability=none`，拒绝同 Run 续跑 |
+| Snakemake 具名输出 | `--directory` 使用本次独占的 `W/cache/launch/<attempt_id>/work`，受控文件按第 4 节只读交付。按本次排空时的文件清单核验 | `resume_capability=none`，拒绝同 Run 续跑 |
 | Hi-TrAC | `resume_capability=none`。每次调用独占创建工作子目录，完成后保留 `complete.json` 证据 | 拒绝同 Run 引擎续跑。显式提交全量新 Run 使用干净的 Attempt 工作区，保留旧证据 |
 
 Nextflow 配置固定 `process.cache='standard'`，禁用 `lenient`。普通外部文件在 standard 下通常按路径、大小和毫秒 mtime 入键。session、process、脚本、输入值、被引用的变量/环境依赖和镜像也会影响相应任务。改写同字节 CSV 可重算直接消费它的分支。新运行名和报告目录不应进入科学输入。共享 work 只有在 head 与计算节点路径、权限、毫秒 mtime、可见性和缓存锁均通过站点验证时才宣告可续跑。[任务键](https://github.com/nextflow-io/nextflow/blob/v25.04.3/modules/nextflow/src/main/groovy/nextflow/processor/TaskProcessor.groovy#L2201-L2253) · [文件键](https://github.com/nextflow-io/nextflow/blob/v25.04.3/modules/nf-commons/src/main/nextflow/util/HashBuilder.java#L382-L393) · [运行名检查](https://github.com/nextflow-io/nextflow/blob/v25.04.3/modules/nextflow/src/main/groovy/nextflow/cli/CmdRun.groovy#L501-L515) · [LevelDB 布局](https://github.com/nextflow-io/nextflow/blob/v25.04.3/modules/nextflow/src/main/groovy/nextflow/cache/DefaultCacheStore.groovy#L63-L91)
@@ -342,7 +342,7 @@ Pruning 只允许删除清单内的重型科学字节，轻量 counts、peaks、
 
 ### Snakemake 具名输出的只读输入（IRENE-296）
 
-受控 `output_mode: files` 沿用上述快照重放、文件选择和流式核验。预检只核对计划与路径，保留 `plan/`、`results/` 和 `.snakemake/`。明确启动、预约成功后才在 `W/cache/launch/<attempt_id>` 独占创建本次目录，按计划相对路径放入选中输入和参考成员的独立副本。控制卷将副本清单绑定到本次 Attempt。领取前重放同一预约只核对已封存副本，缺失、替换或无封存的旧目录均拒绝。
+受控 `output_mode: files` 沿用上述快照重放、文件选择和流式核验。预检只核对计划与路径，保留 `plan/`、`results/` 和 `.snakemake/`。明确启动、预约成功后才在 `W/cache/launch/<attempt_id>` 独占创建本次目录，在其新建的 `work/` 中按计划相对路径放入选中输入和参考成员的独立副本。控制卷将副本清单绑定到本次 Attempt。领取前重放同一预约只核对已封存副本，缺失、替换或无封存的旧目录均拒绝。
 
 本地监督进程或容器运行时只读挂载副本的各顶层文件或子树，保留原生记录与结果目录的写权限。启动前核对完整目录和计划。排空后按私有封存的顶层相对名复核全部输入子树和计划，允许引擎在其外新建私有工作目录。只有 `results/` 下具备[本次输出完成证据](workflow-pack-and-hook-v1-spec.md)的文件可交付。不增加续跑能力。用文本标记与引擎替身核对预检零启动、改草稿不换件、未选成员不可见、只读且不混入同名旧件。冲突、缺件、身份漂移或缺完成证据时不得发布。
 

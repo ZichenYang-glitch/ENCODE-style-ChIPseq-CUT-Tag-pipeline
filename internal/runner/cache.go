@@ -238,8 +238,8 @@ func (d *Local) checkPlan(i LaunchIntent, initial bool) error {
 		if d.FileOutputs && !initial {
 			sealed = cache.View.Mounts
 		}
-		// Snakemake already owns .snakemake. prepareSnakeDirs creates results exclusively below.
-		if _, err := d.checkView(i, cache.View.Tree, !initial || d.FileOutputs, sealed); err != nil {
+		// Only a drained or resumed launch can already have engine outputs.
+		if _, err := d.checkView(i, cache.View.Tree, !initial, sealed); err != nil {
 			return err
 		}
 		view.View = cache.View

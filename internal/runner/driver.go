@@ -62,6 +62,7 @@ type Reconciliation struct {
 	TraceSHA                   string                 `json:",omitempty"`
 	IndexSHA                   string                 `json:",omitempty"`
 	TraceOnly                  bool                   `json:",omitempty"` // New invocations do not consume a private engine index.
+	FileStamps                 map[string]string      `json:",omitempty"`
 	SnakemakeStartedAt         time.Time              `json:",omitzero"`
 	Snakemake                  map[string]snakeOutput `json:",omitempty"`
 	SnakemakeResume            bool                   `json:"-"`
@@ -94,6 +95,7 @@ type Site struct {
 	Config                                                      proctree.Config
 }
 type Local struct {
+	legacySnake      bool       // read-only replay of a sealed pre-ADR-13 receipt
 	selected         *Selection // only on an invocation-local copy
 	Source           pack.GitSource
 	DB, Work         *safefs.Root
