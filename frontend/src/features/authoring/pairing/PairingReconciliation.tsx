@@ -81,16 +81,35 @@ export function PairingReconciliation({
     prefix.split('/').some((part) => !part || part === '.' || part === '..'));
   const scan = useMutation({
     mutationFn: async () => {
-      const response = await createIntakeScan({
+      const request = {
         root_id: rootId, ...(prefix && { prefix }),
         draft_id: draftId, base_revision: revision, contract_sha256: contractSha256,
-      });
+      };
+      const response = await createIntakeScan(request);
       const item = response.pairing_proposal;
       if (item && (response.scan_id !== item.scan_id || item.draft_id !== draftId ||
           item.base_revision !== revision || item.contract_sha256 !== contractSha256)) {
         throw new Error('Stale pairing proposal');
       }
-      return response;
+      if (!fileColumn || !item?.entries.length) return response;
+
+      // Proposals cover the entire scan. Resolve just their files, even when
+      // unrelated entries fill the first page. Never confirm an opaque ID.
+      const needed = new Set(item.entries.map(entry => entry.cells[fileColumn]));
+      const files = response.files.filter(file => needed.delete(file.file_ref));
+      const cursors = new Set<string>();
+      let cursor = response.next_cursor;
+      while (needed.size) {
+        if (!cursor || cursors.has(cursor)) throw new Error('Missing file paths');
+        cursors.add(cursor);
+        const page = await createIntakeScan({ ...request, cursor });
+        if (page.scan_id !== response.scan_id || page.pairing_proposal?.proposal_digest !== item.proposal_digest) {
+          throw new Error('Stale file selection');
+        }
+        files.push(...page.files.filter(file => needed.delete(file.file_ref)));
+        cursor = page.next_cursor;
+      }
+      return { ...response, files };
     },
   });
   const clear = () => {
@@ -232,12 +251,12 @@ export function PairingReconciliation({
       </form>
       {roots.isError && <p role="alert" className="notice notice-error m-3">Unable to load the available scan roots.</p>}
       {roots.data?.roots.length === 0 && <p role="status" className="notice m-3">No controlled scan roots are available.</p>}
-      {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed. Check the selected root and relative subfolder, then try again.</p>}
+      {scan.isError && <p role="alert" className="notice notice-error m-3">Scan failed. {fileColumn ? 'Check the folder or scan a smaller subfolder to see all file paths.' : 'Check the selected root and relative subfolder, then try again.'}</p>}
       {applyError && <p role="alert" className="notice notice-error m-3">{fileColumn ? 'Files' : 'Pairing'} could not be confirmed. Check the saved draft and scan again.</p>}
       {result && (
         <div className="grid gap-3 p-3 2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="min-w-0">
-            <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">Scanned files · root-relative only ({result.files.length})</h3>
+            <h3 className="mb-1.5 mt-0 text-xs font-semibold text-ink">{fileColumn && proposal?.entries.length ? 'Selected files' : 'Scanned files'} · root-relative only ({result.files.length})</h3>
             <div className="max-h-56 overflow-auto rounded-md border border-border-hairline">
               <table className="data-table">
                 <thead>

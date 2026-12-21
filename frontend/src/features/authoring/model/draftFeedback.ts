@@ -136,8 +136,8 @@ function schemaIssues(
 }
 
 // The Pack checks file names. A confirmed draft and its validation request
-// carry opaque handles instead. Resolve only the original cells for this check.
-function schemaSamples(
+// carry opaque handles instead. Resolve unchanged cells for validation and review.
+export function samplesWithFilePaths(
   samples: SampleTransportRow[],
   rows: DraftSampleRow[],
   draft: IntakeDraftWorkbenchV1,
@@ -171,7 +171,7 @@ export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, revie
   ];
   if (review.ok) {
     if (state.rows.length > 0) {
-      const samples = schemaSamples(review.payload.samples, state.rows, draft, schema.pathColumns);
+      const samples = samplesWithFilePaths(review.payload.samples, state.rows, draft, schema.pathColumns);
       issues.push(...schemaIssues('samples', schema.sampleSchema, samples, schema.sampleColumns));
     }
   } else if (review.code === 'DRAFT_SAMPLE_INVALID') {
@@ -250,7 +250,7 @@ export function reviewAgentPatch(
     schema.pathColumns.length > 0;
   const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
     schemaIssues('options', schema.optionSchema, next.options)[0] ??
-    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft, schema.pathColumns), schema.sampleColumns)
+    schemaIssues('samples', schema.sampleSchema, samplesWithFilePaths(review.payload.samples, next.rows, draft, schema.pathColumns), schema.sampleColumns)
       .find(error => !(pendingPairs && error.path === 'samples' && error.code === 'minItems'));
   if (issue) return { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message };
   if (!preview) return checked;

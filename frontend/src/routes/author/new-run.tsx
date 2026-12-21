@@ -10,7 +10,7 @@ import { describeRecord, displayColumns, recordSummary, sampleIdentity } from '.
 import { PairingReconciliation } from '../../features/authoring/pairing/PairingReconciliation';
 import { ReviewPanel } from '../../features/authoring/review/ReviewPanel';
 import { useIntakeWorkbench } from '../../features/authoring/model/useIntakeWorkbench';
-import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch, type WorkbenchIssue } from '../../features/authoring/model/draftFeedback';
+import { changedSettings, draftFeedback, intakeFeedback, reviewAgentPatch, samplesWithFilePaths, type WorkbenchIssue } from '../../features/authoring/model/draftFeedback';
 import { createEmptySampleRow } from '../../domain/samples/sampleTsv';
 import type { IntakeDraftWorkbenchV1 } from '../../api/generated/models';
 import type { InvalidInput } from '../../contracts/draft';
@@ -538,7 +538,9 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       </fieldset>
       {step === 'Review' && (
         <ReviewPanel
-          samples={review?.ok ? review.payload.samples : []}
+          samples={!review?.ok ? [] : fileColumn
+            ? samplesWithFilePaths(review.payload.samples, state.rows, draft, [fileColumn])
+            : review.payload.samples}
           columns={columns}
           summary={summary}
           validation={workbench.validation}

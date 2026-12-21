@@ -1751,7 +1751,7 @@ describe('single-row pairing completion and friendly validation', () => {
     expect(api.createRun).not.toHaveBeenCalled();
   });
 
-  it('scans, confirms, validates, and preserves declared input_file column name without renaming to R1', async () => {
+  it.each(['first page', 'later page', 'different scan', 'missing file'])('resolves input_file for confirmation and review on %s', async (scenario) => {
     const user = userEvent.setup();
     const genericSchema = {
       ...schema,
@@ -1828,8 +1828,8 @@ describe('single-row pairing completion and friendly validation', () => {
       run: { run_id: 'run-tsv-1', workflow_id: 'one', state: 'created', revision: 1 },
     });
     scans.listIntakeScanRoots.mockResolvedValue({ roots: [{ root_id: 'intake', display_name: 'Lab TSV Root' }] });
-    scans.createIntakeScan.mockResolvedValue({
-      scan_id: 'scan-tsv',
+    const selectedPage = {
+      scan_id: 'scan-tsv', next_cursor: null,
       files: [{ file_ref: 'file-tsv-1', display_path: 'a.tsv', size_bytes: 42, mtime: '2026-12-21T00:00:00Z' }],
       pairing_proposal: {
         schema_version: 'pairing-proposal-v1',
@@ -1844,7 +1844,15 @@ describe('single-row pairing completion and friendly validation', () => {
         issues: [],
         entries: [{ operation: 'add', row_id: null, cells: { sample: 'a', input_file: 'file-tsv-1' } }],
       },
-    });
+    };
+    if (scenario !== 'first page') {
+      scans.createIntakeScan.mockResolvedValueOnce({
+        ...selectedPage, next_cursor: scenario === 'missing file' ? null : 'prop-tsv.100',
+        files: [{ file_ref: 'other', display_path: 'readme.txt' }],
+      });
+    }
+    scans.createIntakeScan.mockResolvedValue(scenario === 'different scan'
+      ? { ...selectedPage, scan_id: 'expired' } : selectedPage);
 
     mount();
     expect(await screen.findByText('input_file', {}, { timeout: 3000 })).toBeVisible();
@@ -1854,8 +1862,17 @@ describe('single-row pairing completion and friendly validation', () => {
     await user.click(await screen.findByRole('button', { name: 'Select files' }, { timeout: 3000 }));
     await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Lab TSV Root' }, { timeout: 3000 }));
     await user.click(button('Scan folder'));
+    if (scenario === 'different scan' || scenario === 'missing file') {
+      expect(await screen.findByText(/Scan failed/)).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Add files to draft' })).toBeNull();
+      return;
+    }
     expect(await screen.findByText(/sample=a · input_file=a\.tsv/)).toBeVisible();
     expect(screen.queryByText(/file-tsv-1/)).toBeNull();
+    expect(scans.createIntakeScan).toHaveBeenCalledTimes(scenario === 'first page' ? 1 : 2);
+    if (scenario === 'later page') {
+      expect(scans.createIntakeScan).toHaveBeenLastCalledWith({ ...scans.createIntakeScan.mock.calls[0][0], cursor: 'prop-tsv.100' });
+    }
     await user.click(button('Add files to draft'));
 
     expect(await screen.findByText('Draft saved · revision 1', {}, { timeout: 3000 })).toBeVisible();
@@ -1866,6 +1883,7 @@ describe('single-row pairing completion and friendly validation', () => {
     // Switch to Review and prepare run — header still shows input_file, payload keeps opaque handle.
     await user.click(button('Review'));
     expect(screen.getByRole('columnheader', { name: 'input_file' })).toBeVisible();
+    expect(screen.getByRole('cell', { name: 'a.tsv' })).toBeVisible();
     expect(screen.queryByRole('columnheader', { name: /R1|fastq_1/ })).toBeNull();
     await user.click(button('Prepare run'));
     await waitFor(() => expect(api.validateWorkflow).toHaveBeenCalledWith('one', expect.objectContaining({
