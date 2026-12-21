@@ -66,6 +66,8 @@ With the same Linux prerequisites and Go 1.27.5, check the [sample Pack](packs/s
 CGO_ENABLED=0 go run ./cmd/helixweave pack conformance packs/sample-count --json
 ```
 
+For a custom Nextflow Pack, authors can [prepare a local Git checkout](packaging/linux/SITE.md#从本地-git-工作树制备-nextflow-源码) once, including a packed clone. Users of the prepared Pack need no Git conversion. A trusted Snakemake file workflow writes to a fresh results tree. HelixWeave checks the declared files after exit and drain. The workflow owns what it writes before that point.
+
 ## Workflow availability
 
 Only **Sample fragment count** runs in the demo. Turn off **Ready only** and choose **Inspect Pack → Parameters and sample columns** on a **Read only** workflow. Use **Parameter search** to find an upstream option by name or group. For example, search for `--aligner` in Bulk to see that the Pack fixes its value. **Choose another workflow** takes you back to the catalog.

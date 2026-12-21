@@ -470,7 +470,7 @@ func TestNextflowTraceDelivery(t *testing.T) {
 	for _, source := range []string{src, control} {
 		checkTraceCopy(t, bin, source, nil)
 	}
-	for _, bad := range []string{"missing", "task", "image", "origin", "hash", "role", "parent", "reuse", "session", "source", "extra", "downgrade", "no-exit", "branch", "raw-swap", "id-swap"} {
+	for _, bad := range []string{"missing", "task", "image", "origin", "hash", "role", "parent", "reuse", "session", "source", "extra", "downgrade", "no-exit", "branch", "raw-swap", "id-swap", "both-indexes", "unknown-index", "missing-index"} {
 		t.Run(bad, func(t *testing.T) {
 			checkTraceCopy(t, bin, src, func(d string) {
 				var v bundle.TraceLock
@@ -479,6 +479,12 @@ func TestNextflowTraceDelivery(t *testing.T) {
 				switch bad {
 				case "missing":
 					v.Trace.Tasks = ts[:2]
+				case "both-indexes":
+					v.Trace.Index = strings.Repeat("a", 64)
+				case "unknown-index":
+					v.Trace.IndexSource = "other"
+				case "missing-index":
+					v.Trace.IndexSource = ""
 				case "raw-swap":
 					v.Trace.SHA = strings.Repeat("a", 64)
 					writeFixture(t, d, "lock.json", v)

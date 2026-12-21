@@ -188,7 +188,9 @@ func (d dictionary) verifyTrace(data []byte, h header, p OutputPlan, artifacts [
 	}
 	// Native and trace-based indexes are mutually exclusive. Old receipts
 	// must keep the exact digest of their native index.
-	if !(tr.IndexSource == "" && sha256Hex.MatchString(tr.Index) || tr.IndexSource == "trace" && tr.Index == "") {
+	legacyIndex := tr.IndexSource == "" && sha256Hex.MatchString(tr.Index)
+	fromTrace := tr.IndexSource == "trace" && tr.Index == ""
+	if !legacyIndex && !fromTrace {
 		return false
 	}
 	for _, sum := range []string{e.Session, e.Profile, c.Envelope, tr.Drain, tr.SHA} {
