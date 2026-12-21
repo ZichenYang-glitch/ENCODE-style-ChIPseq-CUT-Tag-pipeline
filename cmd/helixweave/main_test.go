@@ -90,6 +90,9 @@ func TestCLIHelpBeforeSite(t *testing.T) {
 				requireOK(t, json.Unmarshal(out.Bytes(), &reply))
 				usage = reply.Help
 			}
+			if name == "intake scan" && !strings.Contains(usage, "helixweave intake scan --root intake --workflow extra-count") {
+				t.Errorf("missing scan example: %s", usage)
+			}
 			if !strings.Contains(usage, name) || !strings.Contains(usage, want) {
 				t.Errorf("%v: %s", args, usage)
 			}
@@ -135,6 +138,98 @@ func TestCLIIntakePrefix(t *testing.T) {
 		if code := run(strings.Fields(bad), &out); code != 2 {
 			t.Errorf("%s: exit %d: %s", bad, code, &out)
 		}
+	}
+}
+
+func TestCLIIntakeWorkflow(t *testing.T) {
+	s, site := referencePair(t)
+	batch := filepath.Join(site.ScanRoots["intake"], "batch")
+	requireOK(t, os.Mkdir(batch, 0700))
+	for i := range 101 {
+		for _, suffix := range []string{"_R1.fq", "_R2.fq"} {
+			writeFixture(t, batch, "S"+strconv.Itoa(i)+suffix, "fixture")
+		}
+	}
+	requireOK(t, os.Rename(s.write(site), s.cfg))
+	s.restart()
+	t.Setenv("HELIXWEAVE_URL", s.origin)
+	t.Setenv("HELIXWEAVE_TOKEN", s.token)
+	scan := func(exit int, args ...string) record {
+		t.Helper()
+		var out bytes.Buffer
+		code := run(append([]string{"intake", "scan", "--json"}, args...), &out)
+		var got record
+		requireOK(t, json.Unmarshal(out.Bytes(), &got))
+		if code != exit || exit == 2 && got["error"] != "INVALID_REQUEST" {
+			t.Fatalf("%v: exit %d, error %v", args, code, got["error"])
+		}
+		return got
+	}
+
+	missing := scan(2, "--root", "intake")
+	if hint, _ := missing["hint"].(string); !strings.Contains(hint, "pack list") || !strings.Contains(hint, "intake scan --root intake --workflow") {
+		t.Errorf("missing workflow example: %v", missing)
+	}
+	d := s.cli("", "draft", "get", "extra-count")
+	file := s.write(record{"root_id": "intake", "view": "groups", "draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"]})
+	if got := scan(0, "--file", file); got["total_entries"] != float64(102) {
+		t.Errorf("explicit scan: %v entries", got["total_entries"])
+	}
+	args := []string{"--root", "intake", "--workflow", "extra-count"}
+	if got := scan(0, args...); got["total_entries"] != float64(102) {
+		t.Errorf("workflow scan: %v entries", got["total_entries"])
+	}
+	scan(2, "--file", file, "--root", "intake")
+	scan(2, "--file", file, "--workflow", "sample-count")
+	scan(2, "--workflow", "extra-count")
+	scan(2, "--root", "intake", "--workflow", "")
+	scan(2, "--root", "intake", "--workflow", "extra-count", "--contract-sha256", "old")
+	scan(2, "--root", "intake", "--workflow", "extra-count", "--if-revision", "0")
+	scan(5, "--root", "intake", "--workflow", "unknown")
+
+	args = append(args, "--prefix", "batch")
+	first := scan(0, args...)
+	cursor := first["next_cursor"].(string)
+	seen := map[string]bool{}
+	for page := first; ; {
+		part := page["pairing_page"].(record)
+		if part["draft_id"] != d["draft_id"] || part["contract_sha256"] != d["contract_sha256"] || part["base_revision"] != d["revision"] ||
+			page["scan_id"] != first["scan_id"] || page["proposal_digest"] != first["proposal_digest"] || page["total_entries"] != float64(101) {
+			t.Fatal("wrong draft or scan")
+		}
+		entries := part["entries"].([]any)
+		if len(entries) == 0 || len(page["files"].([]any)) != 2*len(entries) {
+			t.Fatal("split group")
+		}
+		for _, entry := range entries {
+			name := entry.(record)["cells"].(record)["sample_id"].(string)
+			if seen[name] {
+				t.Fatal("duplicate group", name)
+			}
+			seen[name] = true
+		}
+		t.Logf("%d groups, %d total, complete=%v", len(entries), len(seen), page["complete"])
+		if page["next_cursor"] == nil {
+			if page["complete"] != true || len(seen) != 101 {
+				t.Fatal("incomplete scan")
+			}
+			break
+		}
+		page = scan(0, append(args, "--cursor", page["next_cursor"].(string))...)
+	}
+	scan(2, "--root", "intake", "--workflow", "sample-count", "--prefix", "batch", "--cursor", cursor)
+	put := editing(d)
+	put["sample_rows"] = d["sample_rows"]
+	s.request("POST", "auth/login", record{"username": "tester", "password": "fixture-password"}, true, 200)
+	saved := s.request("PUT", "workflows/extra-count/intake-draft", put, true, 200)
+	if saved["draft_id"] != d["draft_id"] || saved["revision"] != float64(1) {
+		t.Fatal("expected a new revision of the same draft")
+	}
+	scan(2, append(args, "--cursor", cursor)...)
+	scan(4, "--file", file, "--prefix", "batch", "--cursor", cursor)
+	fresh := scan(0, args...)
+	if fresh["scan_id"] == first["scan_id"] || fresh["pairing_page"].(record)["base_revision"] != saved["revision"] {
+		t.Fatal("did not restart with current revision")
 	}
 }
 
