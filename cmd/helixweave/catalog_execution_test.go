@@ -422,7 +422,13 @@ func TestCatalogPendingReference(t *testing.T) {
 	generation := waitTrace(t, s, first.id, "succeeded")["current_generation_id"].(string)
 	before := first.handoff(t, s, generation)
 
-	second := counterExecutionPack(t, s, d, referenceCounter(t, "extra-count", false))
+	entry := referenceCounter(t, "extra-count", false)
+	writeFixture(t, entry.PackDir, "workflow.yaml", strings.NewReplacer(
+		"driver: custom", "driver: custom\n  output_mode: files",
+		"required_anchors: [counts.tsv]", "required_anchors: []",
+	).Replace(readFixture(t, entry.PackDir, "workflow.yaml")))
+	entry.PackLockSHA256 = lockInputPack(t, entry.PackDir).LockDigest()
+	second := counterExecutionPack(t, s, d, entry)
 	second.PlanFiles = pack.PlanFiles{SampleSheet: "plan/second.tsv", Parameters: "plan/second.json"}
 	out := filepath.Join(t.TempDir(), "candidate.json")
 	add := catalogCLI(t, s.cfg, "", "add-execution", s.write(second), "--version", "1.0.0", "--lock-sha256", second.PackLockSHA256, "--out", out)
@@ -474,8 +480,22 @@ func TestCatalogPendingReference(t *testing.T) {
 	if s.start() == nil {
 		t.Fatal("an unknown explicit revision was treated as pending")
 	}
-	d.ExecutionPacks[0].ReferenceRevisions = []string{"v1"}
+	d.ExecutionPacks[0].ReferenceRevisions = []string{}
 	requireOK(t, os.Rename(s.write(d), s.cfg))
+	s.restart()
+	grant, prompt := newDockerFixture(t).interact(func() bool { return true }, "y\n", false, true,
+		second.PackDir, "--config", s.cfg, "--reference", "v1")
+	if !grant.Written || grant.Apply != "restart" || !strings.Contains(grant.Hint, "尚未加载") ||
+		!strings.Contains(prompt, "补选参考") || !strings.Contains(prompt, "参考 []") ||
+		!strings.Contains(prompt, "参考  v1") || strings.Count(prompt, "[y/N]") != 1 {
+		t.Fatal(grant.installText(), prompt)
+	}
+	if s.request("GET", "workflows/extra-count", nil, false, 200)["workflow"].(record)["reference_ready"] != false {
+		t.Fatal("grant applied to the running service")
+	}
+	s.stop()
+	requireOK(t, loadConfig(grant.Site, &d))
+	requireOK(t, os.Rename(grant.Site, s.cfg))
 	s.restart()
 	checkFirst()
 	if s.request("GET", "workflows/extra-count", nil, false, 200)["workflow"].(record)["ready"] != true ||

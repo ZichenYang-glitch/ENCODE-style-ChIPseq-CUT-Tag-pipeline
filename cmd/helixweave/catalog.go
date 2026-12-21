@@ -330,6 +330,17 @@ func (r *catalogChange) plan(d deployment, candidate executionPack, doc, entry m
 				if entry != nil && !reflect.DeepEqual(p, candidate) {
 					return r.fail("VERSION_CONFLICT", "This lock is already registered with different execution settings or for recovery only.")
 				}
+				// Only install can select a verified revision for a pending
+				// active entry. Keep its original profile and all other fields.
+				if install && len(p.ReferenceRevisions) == 0 && len(r.Revisions) != 0 {
+					r.Action, r.Apply = "grant_reference", "restart"
+					r.Previous = &catalogVersion{lock.Version, p.PackLockSHA256, p.ReferenceRevisions}
+					item := doc
+					if pos != 0 {
+						item = doc[fieldKey(doc, "ExecutionPacks")].([]any)[pos-1].(map[string]any)
+					}
+					item[fieldKey(item, "ReferenceRevisions")] = r.Revisions
+				}
 				if switchID != "" {
 					r.Revisions = p.ReferenceRevisions
 				}
