@@ -116,7 +116,7 @@ func verifyAt(v run.Volume, name string) error {
 		return err
 	}
 	defer r.Close()
-	if report := bundle.Verify(r); !report.OK {
+	if report := (bundle.Verifier{}).Verify(r); !report.OK {
 		return fmt.Errorf("verify: %v", report.Issues)
 	}
 	return nil
