@@ -27,6 +27,7 @@ export interface SampleColumn {
   enumValues: string[] | null;
   defaultValue: string;
   readOnly: boolean;
+  isPath?: boolean;
 }
 
 export interface WorkbenchSchema {
@@ -35,6 +36,7 @@ export interface WorkbenchSchema {
   sampleSchema: RJSFSchema;
   optionSchema: RJSFSchema;
   sampleColumns: SampleColumn[];
+  pathColumns: string[];
   limits: WorkflowInputLimits;
 }
 
@@ -144,6 +146,27 @@ function readSampleColumns(
   return columns.length > 0 ? columns : null;
 }
 
+function readPathColumns(
+  sampleSchema: RJSFSchema,
+  columns: SampleColumn[],
+): string[] | null {
+  const declared = (sampleSchema as Record<string, unknown>)['x-helixweave-path-columns'];
+  if (declared === undefined) {
+    return columns.filter((column) => column.key === 'fastq_1' || column.key === 'fastq_2').map((column) => column.key);
+  }
+  if (!Array.isArray(declared) || !declared.every((item): item is string => typeof item === 'string')) {
+    return null;
+  }
+  const byKey = new Map(columns.map((column) => [column.key, column]));
+  const seen = new Set<string>();
+  for (const key of declared) {
+    const column = byKey.get(key);
+    if (!column || column.kind !== 'string' || seen.has(key)) return null;
+    seen.add(key);
+  }
+  return [...declared];
+}
+
 export function readWorkbenchSchema(contract: WorkflowSchemaResponse): WorkbenchSchemaResult {
   const modes = contract.authoring_modes;
   const inputs = contract.input_modes;
@@ -158,8 +181,12 @@ export function readWorkbenchSchema(contract: WorkflowSchemaResponse): Workbench
   const optionSchema = asObjectSchema(contract.option_schema);
   const sampleParts = sampleSchemaParts(contract.sample_schema);
   if (!configSchema || !optionSchema || !sampleParts) return unsupported();
-  const sampleColumns = readSampleColumns(sampleParts.properties, sampleParts.required, contract.limits);
-  if (!sampleColumns) return unsupported();
+  const rawColumns = readSampleColumns(sampleParts.properties, sampleParts.required, contract.limits);
+  if (!rawColumns) return unsupported();
+  const pathColumns = readPathColumns(sampleParts.schema, rawColumns);
+  if (!pathColumns) return unsupported();
+  const pathSet = new Set(pathColumns);
+  const sampleColumns = rawColumns.map((column) => (pathSet.has(column.key) ? { ...column, isPath: true } : column));
   try {
     createDefaultObject(configSchema);
     createDefaultObject(optionSchema);
@@ -175,6 +202,7 @@ export function readWorkbenchSchema(contract: WorkflowSchemaResponse): Workbench
       sampleSchema: sampleParts.schema,
       optionSchema,
       sampleColumns,
+      pathColumns,
       limits: contract.limits,
     },
   };

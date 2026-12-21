@@ -100,7 +100,12 @@ function configValue(config: JsonObject, path: string[]) {
   return value === undefined ? undefined : JSON.stringify(value);
 }
 
-export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeState, identity: string | null = null) {
+export function buildPatchReview(
+  commands: AgentIntakeCommand[],
+  state: IntakeState,
+  identity: string | null = null,
+  pathColumns?: readonly string[],
+) {
   // A command can affect multiple rows. Later edits see the preceding edits,
   // while navigation can only target cells already in the live draft.
   const live = new Map(state.rows.map(row => [row.row_id, row]));
@@ -120,7 +125,7 @@ export function buildPatchReview(commands: AgentIntakeCommand[], state: IntakeSt
   let preview = state;
   const changes = commands.flatMap<PatchDiffRow>((command, index) => {
     const prior = preview;
-    preview = applyIntakeCommand(prior, command);
+    preview = applyIntakeCommand(prior, command, pathColumns);
     if (command.type === 'set_config') {
       settings.set(JSON.stringify(command.path), command.path);
       return {

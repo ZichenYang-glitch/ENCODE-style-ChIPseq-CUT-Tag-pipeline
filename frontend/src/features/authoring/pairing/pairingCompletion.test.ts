@@ -370,4 +370,30 @@ describe('buildPairingCompletionPlan', () => {
       suggestedValue: 'ref2',
     });
   });
+
+  it('supports generic single-file path columns without requiring fastq_1', () => {
+    const genericColumns: SampleColumn[] = [
+      { key: 'sample', label: 'sample', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false },
+      { key: 'input_file', label: 'input_file', description: null, required: true, kind: 'string', enumValues: null, defaultValue: '', readOnly: false, isPath: true },
+    ];
+    const genericProposal: PairingProposal = {
+      ...makeProposal(),
+      entries: [{ operation: 'add', row_id: null, cells: { sample: 'a', input_file: 'file-a' } }],
+    };
+    const plan = buildPairingCompletionPlan({
+      proposal: genericProposal,
+      sampleColumns: genericColumns,
+      existingRows: [],
+      referenceState: { status: 'idle' },
+    });
+    expect(plan).toEqual({ eligible: true, targetRowId: null, fields: [] });
+
+    const missingFile = buildPairingCompletionPlan({
+      proposal: { ...genericProposal, entries: [{ operation: 'add', row_id: null, cells: { sample: 'a' } }] },
+      sampleColumns: genericColumns,
+      existingRows: [],
+      referenceState: { status: 'idle' },
+    });
+    expect(missingFile).toEqual({ eligible: false, fields: [] });
+  });
 });

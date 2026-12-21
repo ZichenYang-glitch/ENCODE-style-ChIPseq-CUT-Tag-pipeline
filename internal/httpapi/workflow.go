@@ -256,6 +256,11 @@ func workflowSchema(wf *pack.AST, contract string) (object, error) {
 		if k == "config" {
 			schema["x-helixweave-parameters"] = wf.ParameterCatalog()
 		}
+		if k == "samples" {
+			if paths := wf.PathColumns(); len(paths) > 0 {
+				schema["x-helixweave-path-columns"] = paths
+			}
+		}
 		if defs := root["$defs"]; defs != nil {
 			schema["$defs"] = defs
 		}

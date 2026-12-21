@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
 	"github.com/gowebpki/jcs"
+	js "github.com/santhosh-tekuri/jsonschema/v6"
 	"io"
 	"io/fs"
 	"maps"
@@ -36,6 +37,7 @@ type scanRecord struct {
 	expires                             time.Time
 	proposal                            json.RawMessage
 	digest                              string
+	pathCols                            []string
 	files                               []object
 	bindings                            map[string]ScanBinding
 }
@@ -89,6 +91,20 @@ func (a *AST) PathColumns() []string { return slices.Clone(a.decl.Engine.Sheet.P
 
 var mate = regexp.MustCompile(`(?i)^(.+?)[_.-]R?([12])(?:_001)?\.(?:fastq|fq)(?:\.gz)?$`)
 
+func genericSampleName(name string) string {
+	if strings.HasPrefix(name, ".") {
+		return ""
+	}
+	base := name
+	if strings.HasSuffix(strings.ToLower(base), ".gz") && len(base) > 3 {
+		base = base[:len(base)-3]
+	}
+	if ext := path.Ext(base); ext != "" && ext != base {
+		base = base[:len(base)-len(ext)]
+	}
+	return base
+}
+
 func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string, revision int64, root, prefix, cursor string) (object, error) {
 	if s == nil || s.Roots[root] == nil {
 		return nil, fs.ErrNotExist
@@ -116,10 +132,24 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 			return nil, errors.New("scan capacity reached")
 		}
 		proposalID = rand.Text()
-		v = &scanRecord{user: user, draft: draft, contract: contract, revision: revision, root: root, prefix: prefix, expires: now.Add(5 * time.Minute), bindings: map[string]ScanBinding{}, files: []object{}}
+		cols := a.PathColumns()
+		genericCol, genericMode := a.genericPathColumn()
+		var colSchema *js.Schema
+		if genericMode {
+			if raw := asObject(a.cells[genericCol]); raw != nil {
+				var err error
+				colSchema, err = compileSchema(raw)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		v = &scanRecord{user: user, draft: draft, contract: contract, revision: revision, root: root, prefix: prefix, expires: now.Add(5 * time.Minute), pathCols: cols, bindings: map[string]ScanBinding{}, files: []object{}}
 		pending := []string{prefix}
 		visited := 0
 		pairs := map[string]map[string]string{}
+		generic := map[string]string{}
+		ambiguous := map[string]bool{}
 		issues := []object{}
 		addIssue := func(code, path string) {
 			issues = append(issues, object{"code": code, "message": code, "path": path, "severity": "error"})
@@ -166,6 +196,28 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 				}
 				ref := "file-" + rand.Text()
 				v.files = append(v.files, object{"file_ref": ref, "display_path": name, "size_bytes": b.Size, "mtime": time.Unix(0, b.Modified).UTC()})
+				if genericMode {
+					if colSchema != nil && validate(colSchema, name) != nil {
+						continue
+					}
+					sample := genericSampleName(f.Name())
+					if !a.validSample(sample) {
+						addIssue("INVALID_SAMPLE_ID", name)
+						continue
+					}
+					if prev, exists := generic[sample]; exists {
+						if !ambiguous[sample] {
+							ambiguous[sample] = true
+							delete(v.bindings, prev)
+						}
+						addIssue("AMBIGUOUS_SAMPLE_FILE", name)
+						continue
+					}
+					b.Owner, b.Column = sample, genericCol
+					v.bindings[ref] = b
+					generic[sample] = ref
+					continue
+				}
 				m := mate.FindStringSubmatch(f.Name())
 				if m == nil {
 					continue
@@ -187,16 +239,27 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 			}
 		}
 		entries := []object{}
-		cols := a.PathColumns()
+		sampleCol := "sample"
+		if a.cells["sample_id"] != nil {
+			sampleCol = "sample_id"
+		}
+		if genericMode {
+			for _, sample := range slices.Sorted(maps.Keys(generic)) {
+				if ambiguous[sample] {
+					continue
+				}
+				entries = append(entries, object{"operation": "add", "row_id": nil, "cells": map[string]string{sampleCol: sample, genericCol: generic[sample]}})
+			}
+			if len(entries) == 0 && len(issues) == 0 {
+				addIssue("NO_COMPATIBLE_FILES", "samples")
+			}
+			return s.seal(v, proposalID, entries, issues, now)
+		}
 		for _, sample := range slices.Sorted(maps.Keys(pairs)) {
 			reads := pairs[sample]
 			if len(cols) == 0 || reads["1"] == "" || len(cols) == 1 && reads["2"] != "" || len(cols) > 1 && reads["2"] == "" && !slices.Contains(a.optional, "fastq_2") {
 				addIssue("INCOMPLETE_READ_PAIR", sample)
 				continue
-			}
-			sampleCol := "sample"
-			if a.cells["sample_id"] != nil {
-				sampleCol = "sample_id"
 			}
 			cells := map[string]string{sampleCol: sample, "fastq_1": reads["1"]}
 			if len(cols) > 1 {
@@ -282,19 +345,24 @@ func (s *Scanner) Confirm(ctx context.Context, user, draft, contract, id, digest
 	}
 	bindings = map[string]ScanBinding{}
 	for _, entry := range out.Entries {
-		for _, col := range []string{"fastq_1", "fastq_2"} {
+		for _, col := range v.pathCols {
 			ref := entry.Cells[col]
-			if b, ok := v.bindings[ref]; ok {
-				if e := ctx.Err(); e != nil {
-					return out, nil, e
-				}
-				expected := b.SHA
-				b, e := s.pin(b)
-				if e != nil || expected != "" && expected != b.SHA {
-					return out, nil, fs.ErrInvalid
-				}
-				bindings[ref] = b
+			if ref == "" {
+				continue
 			}
+			b, ok := v.bindings[ref]
+			if !ok || b.Column != col {
+				return out, nil, fs.ErrInvalid
+			}
+			if e := ctx.Err(); e != nil {
+				return out, nil, e
+			}
+			expected := b.SHA
+			b, e := s.pin(b)
+			if e != nil || expected != "" && expected != b.SHA {
+				return out, nil, fs.ErrInvalid
+			}
+			bindings[ref] = b
 		}
 	}
 	if !time.Now().Before(v.expires) {

@@ -335,11 +335,15 @@ func (a *AST) ValidateInputs(v any) error {
 			}
 			reads[p] = true
 		}
-		if len(a.decl.Engine.Sheet.Paths) > 0 {
+		if a.hasReadPaths() {
 			r1, _ := row["fastq_1"].(string)
 			r2, _ := row["fastq_2"].(string)
 			if r1 == "" || row["layout"] != nil && (row["layout"] == "PE") != (r2 != "") {
 				return errors.New("read layout mismatch")
+			}
+		} else if col, ok := a.genericPathColumn(); ok {
+			if p, _ := row[col].(string); p == "" {
+				return fmt.Errorf("missing file at %s", col)
 			}
 		}
 	}

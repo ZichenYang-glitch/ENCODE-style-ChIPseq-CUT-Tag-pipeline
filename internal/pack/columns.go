@@ -197,11 +197,35 @@ func (a *AST) compileColumns(s *schemas, raw object) (object, error) {
 	if len(props) > 64 || props["sample"] != nil && props["sample_id"] != nil || (len(sheet.Paths) > 0 || len(sheet.Internal) > 0) && props["sample"] == nil && props["sample_id"] == nil {
 		return nil, errors.New("invalid sample identity or column count")
 	}
-	if len(sheet.Paths) > 0 && !slices.Contains(sheet.Paths, "fastq_1") {
-		return nil, errors.New("missing read one")
+	if len(sheet.Paths) > 0 {
+		reads := 0
+		for _, col := range sheet.Paths {
+			if col == "fastq_1" || col == "fastq_2" {
+				reads++
+			}
+		}
+		switch {
+		case reads > 0:
+			if reads != len(sheet.Paths) || !slices.Contains(sheet.Paths, "fastq_1") {
+				return nil, errors.New("missing read one")
+			}
+		case len(sheet.Paths) != 1:
+			return nil, errors.New("only a single generic path column is supported")
+		}
 	}
 	a.cells = props
 	return object{"type": "array", "minItems": 1, "items": closed(props, req)}, nil
+}
+
+func (a *AST) hasReadPaths() bool {
+	return slices.Contains(a.decl.Engine.Sheet.Paths, "fastq_1") || slices.Contains(a.decl.Engine.Sheet.Paths, "fastq_2")
+}
+
+func (a *AST) genericPathColumn() (string, bool) {
+	if len(a.decl.Engine.Sheet.Paths) == 1 && !a.hasReadPaths() {
+		return a.decl.Engine.Sheet.Paths[0], true
+	}
+	return "", false
 }
 
 var intakeKeys = strings.Fields("sample_id experiment_id control_sample_id role layout lane_id library_id reference_id fastq_1 fastq_2 assay biological_replicate technical_replicate")
@@ -221,13 +245,15 @@ func (a *AST) column(col, key string, p object) error {
 	read := key == "fastq_1" || key == "fastq_2"
 	paths := a.decl.Engine.Sheet.Paths
 	i := slices.Index(paths, col)
-	if read != (i >= 0) || !read && f.kind != "" || f.kind == "directory-path" || f.mime != "" || p["schema"] != nil {
+	isPath := i >= 0
+	identityCol := key == "sample" || slices.Contains(intakeKeys, key)
+	if read && !isPath || isPath && (!read && identityCol || p["type"] != "string") || !isPath && f.kind != "" || f.kind == "directory-path" || f.mime != "" || p["schema"] != nil {
 		return errors.New("unbound or incompatible path column")
 	}
-	if read {
+	if isPath {
 		paths[i] = key
-		// A present read must name a file even without a native pattern.
-		// Only optional reads get the separate empty transport value above.
+		// A present file column must name a file even without a native pattern.
+		// Only optional file columns get the separate empty transport value above.
 		if p["minLength"] == nil || EqualJSON(p["minLength"], 0) {
 			p["minLength"] = 1
 		}

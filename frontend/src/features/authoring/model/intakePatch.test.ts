@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { readWorkbenchSchema } from '../../../contracts/schemaContract';
+import { createAuthoringSchemaFixture } from '../../../contracts/test-fixtures';
+import { reviewAgentPatch } from './draftFeedback';
 import { buildPatchReview, validateIntakePatch, type PatchContext } from './intakePatch';
+import { applyIntakeCommand } from './intakeReducer';
 
 const context: PatchContext = {
   draft_id: 'draft-1', revision: 4, contract_sha256: 'abc', columns: ['sample', 'fastq_2'],
@@ -134,5 +138,60 @@ describe('IntakePatchV1 isolation', () => {
       { type: 'apply_pairing', pairing_proposal_id: 'proposal', proposal_digest: 'invalid' },
     ]) expect(validateIntakePatch(patch([command]), unrestricted).ok).toBe(false);
     expect(validateIntakePatch(patch([config(Array(8).fill('nested'), true)]), unrestricted).ok).toBe(true);
+  });
+
+  it('invalidates pairing on generic path_columns edits and allows apply_pairing replacement previews', () => {
+    const confirmed = {
+      config: {},
+      options: {},
+      rows: [{ row_id: 'scan-1-0', cells: { sample: 'a', input_file: 'file-1', group: 'ctrl' } }],
+      pairing_confirmation: { scan_id: 's1', pairing_proposal_id: 'p1', confirmed_at: '2026-12-21T00:00:00Z', proposal_digest: 'a'.repeat(64) },
+    };
+    const metaEdit = applyIntakeCommand(confirmed, { type: 'set_cell', row_id: 'scan-1-0', column: 'group', value: 'treat' }, ['input_file']);
+    expect(metaEdit.pairing_confirmation).toEqual(confirmed.pairing_confirmation);
+    const fileEdit = applyIntakeCommand(confirmed, { type: 'set_cell', row_id: 'scan-1-0', column: 'input_file', value: '' }, ['input_file']);
+    expect(fileEdit.pairing_confirmation).toBeNull();
+
+    const fixture = createAuthoringSchemaFixture();
+    fixture.sample_schema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'array',
+      minItems: 1,
+      'x-helixweave-path-columns': ['input_file'],
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sample', 'input_file'],
+        properties: {
+          sample: { type: 'string' },
+          input_file: { type: 'string', minLength: 1, pattern: '\\.tsv$' },
+          group: { type: 'string' },
+        },
+      },
+    };
+    const parsed = readWorkbenchSchema(fixture);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const draft = {
+      schema_version: 'intake-draft-workbench-v1' as const,
+      draft_id: 'draft-1',
+      workflow_id: 'wf',
+      pack_id: 'wf',
+      revision: 4,
+      contract_sha256: 'abc',
+      updated_at: '2026-12-21T00:00:00Z',
+      config: {},
+      options: {},
+      yaml_text: '',
+      reference_profile_revision_id: null,
+      sample_rows: confirmed.rows,
+      intake: { bindings: [{ id: 'file-1', kind: 'local', relative_path: 'a.tsv' }] },
+      pairing_confirmation: confirmed.pairing_confirmation,
+    };
+    const replacement = reviewAgentPatch(patch([
+      { type: 'remove_rows', row_ids: ['scan-1-0'] },
+      { type: 'apply_pairing', pairing_proposal_id: 'p2', proposal_digest: 'b'.repeat(64) },
+    ]), draft, confirmed, parsed.value);
+    expect(replacement.ok).toBe(true);
   });
 });

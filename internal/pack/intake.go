@@ -242,6 +242,7 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 	lanes := map[[3]string]bool{}
 	owners := map[string]Row{}
 	files := map[identity]string{}
+	genericCol, genericMode := a.genericPathColumn()
 	for _, row := range d.Rows {
 		if (row.Reference != nil) != (a.cells["reference_id"] != nil) {
 			return errors.New("reference column mismatch")
@@ -252,10 +253,20 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 			}
 		}
 		sample := str(row.Sample)
-		if !a.validSample(sample) || row.Library == nil || row.Lane == nil || row.Assay == nil || row.Layout == nil || row.R1 == nil || (*row.Layout == "PE") != (row.R2 != nil) {
-			return fmt.Errorf("incomplete sample at %s", row.ID)
+		var bindingIDs []*string
+		if genericMode {
+			ref, _ := row.Fields[genericCol].(string)
+			if !a.validSample(sample) || row.R1 != nil || row.R2 != nil || ref == "" {
+				return fmt.Errorf("incomplete sample at %s", row.ID)
+			}
+			bindingIDs = []*string{&ref}
+		} else {
+			if !a.validSample(sample) || row.Library == nil || row.Lane == nil || row.Assay == nil || row.Layout == nil || row.R1 == nil || (*row.Layout == "PE") != (row.R2 != nil) {
+				return fmt.Errorf("incomplete sample at %s", row.ID)
+			}
+			bindingIDs = []*string{row.R1, row.R2}
 		}
-		lane := [3]string{sample, *row.Library, *row.Lane}
+		lane := [3]string{sample, str(row.Library), str(row.Lane)}
 		if lanes[lane] {
 			return errors.New("duplicate sample lane")
 		}
@@ -266,13 +277,13 @@ func (a *AST) Confirm(b []byte, revision int64, admitted map[string]AdmittedFile
 			}
 		}
 		owners[sample] = row
-		for _, p := range []*string{row.R1, row.R2} {
+		for _, p := range bindingIDs {
 			if p == nil {
 				continue
 			}
-			binding := bindings[*p]
+			binding, exists := bindings[*p]
 			f, ok := admitted[*p]
-			if !ok || binding.Kind != "local" || f.Path != *binding.Path || f.RootID != *binding.Root || f.SHA256 != *binding.SHA || f.Size != *binding.Size {
+			if !exists || !ok || binding.Kind != "local" || (genericMode && binding.Read != nil) || f.Path != *binding.Path || f.RootID != *binding.Root || f.SHA256 != *binding.SHA || f.Size != *binding.Size {
 				return errors.New("unconfirmed read binding")
 			}
 			key, _, e := verifyFile(f, binding.Checksum, false, "")

@@ -183,7 +183,7 @@ func issue(code, path string) object {
 	return object{"code": code, "message": code, "severity": "error", "path": path}
 }
 func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confirmation, []object, error) {
-	if len(d.bindings) > 0 && !d.paired(inputs) {
+	if len(d.bindings) > 0 && !d.paired(inputs, s.Workflow.PathColumns()) {
 		return pack.Confirmation{}, []object{issue("PAIRING_CONFIRMATION_REQUIRED", "samples")}, nil
 	}
 	if !s.Workflow.ReferenceReady(s.InputSources) {
@@ -300,9 +300,14 @@ func cellValue(v any) (string, bool) {
 
 // A metadata edit may complete a scan row. File handles and previously
 // assigned sample/lane identities remain attached to the original row ID.
-func samePair[V any](before map[string]string, after map[string]V) bool {
-	for _, k := range []string{"sample", "sample_id", "library_id", "lane_id", "layout", "fastq_1", "fastq_2"} {
-		if (before[k] != "" || k == "fastq_1" || k == "fastq_2") && before[k] != str(after[k]) {
+func samePair[V any](before map[string]string, after map[string]V, pathCols []string) bool {
+	for _, k := range []string{"sample", "sample_id", "library_id", "lane_id", "layout"} {
+		if before[k] != "" && before[k] != str(after[k]) {
+			return false
+		}
+	}
+	for _, k := range pathCols {
+		if before[k] != str(after[k]) {
 			return false
 		}
 	}
@@ -311,14 +316,14 @@ func samePair[V any](before map[string]string, after map[string]V) bool {
 
 // Validation carries ordered cells without row IDs. Compare them with the
 // saved revision before resolving any file, including for shadow requests.
-func (d draft) paired(inputs object) bool {
+func (d draft) paired(inputs object, pathCols []string) bool {
 	samples, _ := inputs["samples"].([]any)
 	if d.Pairing == nil || len(samples) != len(d.Rows) {
 		return false
 	}
 	for i, r := range d.Rows {
 		cells, _ := samples[i].(object)
-		if !samePair(r.Cells, cells) {
+		if !samePair(r.Cells, cells, pathCols) {
 			return false
 		}
 	}
@@ -409,6 +414,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 		return nil, e
 	}
 	var deadline time.Time
+	pathCols := s.Workflow.PathColumns()
 	patch := m["schema_version"] == "intake-patch-v1"
 	confirm, confirming := m["confirm_pack_lock_sha256"]
 	if bearer && (!patch || confirming) {
@@ -468,7 +474,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 			return nil, e
 		}
 		for i, r := range oldRows {
-			if i >= len(d.Rows) || r.ID != d.Rows[i].ID || !samePair(r.Cells, d.Rows[i].Cells) {
+			if i >= len(d.Rows) || r.ID != d.Rows[i].ID || !samePair(r.Cells, d.Rows[i].Cells, pathCols) {
 				d.Pairing = nil
 				break
 			}
@@ -534,7 +540,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 				d.Pairing = object{"scan_id": pair.Scan, "pairing_proposal_id": id, "confirmed_at": time.Now().UTC(), "proposal_digest": sha}
 				continue
 			}
-			if cmd["type"] != "set_config" && (cmd["type"] != "set_cell" || slices.Contains(strings.Fields("sample sample_id library_id lane_id layout fastq_1 fastq_2"), str(cmd["column"]))) {
+			if col := str(cmd["column"]); cmd["type"] != "set_config" && (cmd["type"] != "set_cell" || slices.Contains(strings.Fields("sample sample_id library_id lane_id layout"), col) || slices.Contains(pathCols, col)) {
 				d.Pairing = nil
 			}
 			if e = apply(&d, cmd); e != nil {
@@ -560,7 +566,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 	}
 	used := map[string]bool{}
 	for _, row := range d.Rows {
-		for _, column := range s.Workflow.PathColumns() {
+		for _, column := range pathCols {
 			used[row.Cells[column]] = true
 		}
 	}

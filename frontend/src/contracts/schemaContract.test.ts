@@ -69,6 +69,41 @@ describe('readWorkbenchSchema', () => {
     });
   });
 
+  it('reads declared x-helixweave-path-columns without renaming generic file columns and fails closed on invalid declarations', () => {
+    const schema = createAuthoringSchemaFixture();
+    schema.sample_schema = {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'array',
+      minItems: 1,
+      'x-helixweave-path-columns': ['input_file'],
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['sample', 'input_file'],
+        properties: {
+          sample: { type: 'string' },
+          input_file: { type: 'string', minLength: 1, pattern: '\\.tsv$' },
+        },
+      },
+    };
+    const result = readWorkbenchSchema(schema);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.pathColumns).toEqual(['input_file']);
+    expect(result.value.sampleColumns.find((col) => col.key === 'input_file')).toMatchObject({
+      key: 'input_file',
+      label: 'input_file',
+      isPath: true,
+    });
+    expect(result.value.sampleColumns.find((col) => col.key === 'sample')?.isPath).toBeUndefined();
+
+    for (const bad of [['missing'], ['input_file', 'input_file'], [123], 'input_file']) {
+      const broken = structuredClone(schema);
+      (broken.sample_schema as Record<string, unknown>)['x-helixweave-path-columns'] = bad;
+      expect(readWorkbenchSchema(broken)).toMatchObject({ ok: false, code: 'AUTHORING_SCHEMA_UNSUPPORTED' });
+    }
+  });
+
   it('validates Draft 2020-12 schemas without invoking Function/eval (strict script-src CSP)', () => {
     const schema: RJSFSchema = {
       $schema: 'https://json-schema.org/draft/2020-12/schema',

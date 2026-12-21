@@ -1750,4 +1750,130 @@ describe('single-row pairing completion and friendly validation', () => {
     expect(screen.getByRole('button', { name: 'reverse' })).toBeVisible();
     expect(api.createRun).not.toHaveBeenCalled();
   });
+
+  it('scans, confirms, validates, and preserves declared input_file column name without renaming to R1', async () => {
+    const user = userEvent.setup();
+    const genericSchema = {
+      ...schema,
+      contract_sha256: 'e'.repeat(64),
+      config_schema: {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'object',
+        additionalProperties: false,
+        properties: {},
+      },
+      sample_schema: {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'array',
+        minItems: 1,
+        'x-helixweave-path-columns': ['input_file'],
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['sample', 'input_file'],
+          properties: {
+            sample: { type: 'string' },
+            input_file: { type: 'string', minLength: 1, pattern: '\\.tsv$' },
+          },
+        },
+      },
+    };
+    let serverDraft = {
+      ...draft,
+      contract_sha256: genericSchema.contract_sha256,
+      revision: 0,
+      config: {},
+      sample_rows: [] as Array<{ row_id: string; cells: Record<string, string> }>,
+      intake: { rows: [] as Array<{ row_id: string; sample_id: string }>, bindings: [] as Array<{ id: string; kind: string; relative_path: string }>, issues: [] },
+      pairing_confirmation: null as null | { scan_id: string; pairing_proposal_id: string; confirmed_at: string; proposal_digest: string },
+    };
+    api.getWorkflowSchema.mockResolvedValue(genericSchema);
+    api.getIntakeDraft.mockImplementation(async () => structuredClone(serverDraft));
+    api.putIntakeDraft.mockImplementation(async (_wf: string, body: Record<string, unknown>) => {
+      const cmds = body.commands as Array<{ type: string; pairing_proposal_id?: string; proposal_digest?: string }> | undefined;
+      if (cmds?.some((cmd) => cmd.type === 'apply_pairing')) {
+        serverDraft = {
+          ...serverDraft,
+          revision: serverDraft.revision + 1,
+          sample_rows: [{ row_id: 'scan-prop-tsv-0', cells: { sample: 'a', input_file: 'file-tsv-1' } }],
+          intake: {
+            rows: [{ row_id: 'scan-prop-tsv-0', sample_id: 'a' }],
+            bindings: [{ id: 'file-tsv-1', kind: 'local', relative_path: 'a.tsv' }],
+            issues: [],
+          },
+          pairing_confirmation: {
+            scan_id: 'scan-tsv',
+            pairing_proposal_id: 'prop-tsv',
+            confirmed_at: '2026-12-21T00:00:00Z',
+            proposal_digest: 'd'.repeat(64),
+          },
+        };
+      } else {
+        serverDraft = {
+          ...serverDraft,
+          revision: serverDraft.revision + 1,
+          sample_rows: body.sample_rows as typeof serverDraft.sample_rows,
+          pairing_confirmation: null,
+        };
+      }
+      return structuredClone(serverDraft);
+    });
+    api.validateWorkflow.mockResolvedValue({
+      valid: true,
+      issues: [],
+      snapshot_id: 'snap-tsv-1',
+      snapshot_sha256: 'f'.repeat(64),
+    });
+    api.createRun.mockResolvedValue({
+      run: { run_id: 'run-tsv-1', workflow_id: 'one', state: 'created', revision: 1 },
+    });
+    scans.listIntakeScanRoots.mockResolvedValue({ roots: [{ root_id: 'intake', display_name: 'Lab TSV Root' }] });
+    scans.createIntakeScan.mockResolvedValue({
+      scan_id: 'scan-tsv',
+      files: [{ file_ref: 'file-tsv-1', display_path: 'a.tsv', size_bytes: 42, mtime: '2026-12-21T00:00:00Z' }],
+      pairing_proposal: {
+        schema_version: 'pairing-proposal-v1',
+        scan_id: 'scan-tsv',
+        proposal_id: 'prop-tsv',
+        draft_id: serverDraft.draft_id,
+        base_revision: 0,
+        contract_sha256: serverDraft.contract_sha256,
+        proposal_digest: 'd'.repeat(64),
+        created_at: '2026-12-21T00:00:00Z',
+        expires_at: '2026-12-21T00:05:00Z',
+        issues: [],
+        entries: [{ operation: 'add', row_id: null, cells: { sample: 'a', input_file: 'file-tsv-1' } }],
+      },
+    });
+
+    mount();
+    expect(await screen.findByText('input_file', {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.queryByText(/^R1\b/)).toBeNull();
+    expect(screen.queryByText('fastq_1')).toBeNull();
+
+    await user.click(await screen.findByRole('button', { name: 'Scan files & confirm pairs' }, { timeout: 3000 }));
+    await user.selectOptions(screen.getByLabelText('Controlled intake root'), await screen.findByRole('option', { name: 'Lab TSV Root' }, { timeout: 3000 }));
+    await user.click(button('Scan & Propose Pairs'));
+    expect(await screen.findByText(/sample=a · input_file=file-tsv-1/)).toBeVisible();
+    await user.click(button('Apply Confirmed Pairs'));
+
+    expect(await screen.findByText('Draft saved · revision 1', {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Input issues' })).toBeNull();
+    expect(screen.getByLabelText('Sample a input_file')).toHaveValue('file-tsv-1');
+    expect(screen.queryByLabelText(/R1/)).toBeNull();
+
+    // Switch to Review and prepare run — header still shows input_file, payload keeps opaque handle.
+    await user.click(button('Review'));
+    expect(screen.getByRole('columnheader', { name: 'input_file' })).toBeVisible();
+    expect(screen.queryByRole('columnheader', { name: /R1|fastq_1/ })).toBeNull();
+    await user.click(button('Prepare run'));
+    await waitFor(() => expect(api.validateWorkflow).toHaveBeenCalledWith('one', expect.objectContaining({
+      mode: 'issue_snapshot',
+      samples: [{ sample: 'a', input_file: 'file-tsv-1' }],
+    })));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledWith('one', expect.objectContaining({
+      snapshot_id: 'snap-tsv-1',
+      snapshot_sha256: 'f'.repeat(64),
+    })));
+  });
 });

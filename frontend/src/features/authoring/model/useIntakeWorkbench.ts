@@ -105,6 +105,7 @@ export function useIntakeWorkbench(workflowId: string) {
   const needsConfirmation = Boolean(draft?.requires_pack_confirmation || referenceChanged);
   const stateRef = useRef(state);
   const draftRef = useRef(draft);
+  const pathColumnsRef = useRef<readonly string[]>([]);
   const saveStateRef = useRef<DraftSaveState>('saved');
   const editVersion = useRef(0);
   const stateVersion = useRef(0);
@@ -214,6 +215,7 @@ export function useIntakeWorkbench(workflowId: string) {
     clearValidation();
     stateRef.current = next;
     draftRef.current = serverDraft;
+    pathColumnsRef.current = parsedSchema.pathColumns;
     setState(next);
     setSaved({ draft: serverDraft, base: next });
     setSchema(parsedSchema);
@@ -246,12 +248,14 @@ export function useIntakeWorkbench(workflowId: string) {
   }, [clearValidation, setSaveStateSynced]);
 
   const update = useCallback((command: IntakeCommand) => {
-    applyLocalMutation((prev) => applyIntakeCommand(prev, command));
+    const pathCols = pathColumnsRef.current;
+    applyLocalMutation((prev) => applyIntakeCommand(prev, command, pathCols));
   }, [applyLocalMutation]);
 
   const updateMany = useCallback((commands: IntakeCommand[]) => {
     if (commands.length === 0) return;
-    applyLocalMutation((prev) => commands.reduce(applyIntakeCommand, prev));
+    const pathCols = pathColumnsRef.current;
+    applyLocalMutation((prev) => commands.reduce((acc, command) => applyIntakeCommand(acc, command, pathCols), prev));
   }, [applyLocalMutation]);
 
   const updateConfig = useCallback((config: JsonObject) => {

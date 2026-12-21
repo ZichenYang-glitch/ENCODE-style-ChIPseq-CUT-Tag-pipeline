@@ -281,7 +281,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
     readParameterCatalog(schema.configSchema));
   const hasOptions = Boolean(Object.keys(schema.optionSchema.properties ?? {}).length || Object.keys(state.options).length);
   const needsPairing = issues.some((issue) => issue.code === 'PAIRING_CONFIRMATION_REQUIRED');
-  const hasPairing = columns.some((column) => column.key === 'fastq_1') || needsPairing || Boolean(state.pairing_confirmation);
+  const hasPairing = schema.pathColumns.length > 0 || needsPairing || Boolean(state.pairing_confirmation);
   const showPairing = () => {
     setStep('Inputs');
     setPairingOpen(true);

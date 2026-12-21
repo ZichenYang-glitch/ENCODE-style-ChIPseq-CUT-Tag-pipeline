@@ -61,19 +61,23 @@ const PAIRING_IDENTITY_COLUMNS = new Set([
   'fastq_2',
 ]);
 
-export function applyIntakeCommand(state: IntakeState, command: IntakeCommand): IntakeState {
+export function applyIntakeCommand(
+  state: IntakeState,
+  command: IntakeCommand,
+  pathColumns?: readonly string[],
+): IntakeState {
   switch (command.type) {
     case 'set_config':
       return { ...state, config: setAtPath(state.config, command.path, command.value) };
     case 'set_cell': {
       let preservesPairing = Boolean(state.pairing_confirmation);
+      const isPathColumn = command.column === 'fastq_1' || command.column === 'fastq_2' || Boolean(pathColumns?.includes(command.column));
       const rows = state.rows.map((row) => {
         if (row.row_id !== command.row_id) return row;
         const prevValue = row.cells[command.column] ?? '';
         if (
           prevValue !== command.value &&
-          PAIRING_IDENTITY_COLUMNS.has(command.column) &&
-          (prevValue !== '' || command.column === 'fastq_1' || command.column === 'fastq_2')
+          (isPathColumn || (PAIRING_IDENTITY_COLUMNS.has(command.column) && prevValue !== ''))
         ) {
           preservesPairing = false;
         }

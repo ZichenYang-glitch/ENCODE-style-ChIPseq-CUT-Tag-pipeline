@@ -35,6 +35,8 @@ function formatSampleSchemaIssue(
         ? 'Focus this cell and click Choose reference, or enter an available reference revision.'
         : fieldKey === 'fastq_1' || fieldKey === 'fastq_2'
           ? 'Scan files & confirm pairs or enter a valid read filename.'
+          : column?.isPath
+            ? 'Scan and confirm controlled input files.'
           : column?.description
             ? `${column.description} Focus this cell to enter a value.`
             : fieldKey === 'library_id' || fieldKey === 'lane_id'
@@ -78,7 +80,9 @@ function formatSampleSchemaIssue(
     const limit = typeof params.limit === 'number' ? params.limit : undefined;
     const hint = fieldKey === 'fastq_1' || fieldKey === 'fastq_2'
       ? 'Scan files & confirm pairs or enter a valid read filename.'
-      : 'Focus this cell to enter a value.';
+      : column?.isPath
+        ? 'Scan and confirm controlled input files.'
+        : 'Focus this cell to enter a value.';
     return {
       severity: 'error',
       path,
@@ -133,7 +137,12 @@ function schemaIssues(
 
 // The Pack checks file names. A confirmed draft and its validation request
 // carry opaque handles instead. Resolve only the original cells for this check.
-function schemaSamples(samples: SampleTransportRow[], rows: DraftSampleRow[], draft: IntakeDraftWorkbenchV1) {
+function schemaSamples(
+  samples: SampleTransportRow[],
+  rows: DraftSampleRow[],
+  draft: IntakeDraftWorkbenchV1,
+  pathColumns: readonly string[],
+) {
   const bindings = draft.intake.bindings;
   if (!draft.pairing_confirmation || !Array.isArray(bindings)) return samples;
   const paths = new Map<string, string>();
@@ -147,7 +156,7 @@ function schemaSamples(samples: SampleTransportRow[], rows: DraftSampleRow[], dr
   return samples.map((sample, i) => {
     const original = saved.get(rows[i].row_id);
     const copy = { ...sample };
-    for (const key of ['fastq_1', 'fastq_2']) {
+    for (const key of pathColumns) {
       const id = sample[key];
       if (typeof id === 'string' && original?.[key] === id) copy[key] = paths.get(id) ?? id;
     }
@@ -162,7 +171,7 @@ export function draftFeedback(schema: WorkbenchSchema, state: IntakeState, revie
   ];
   if (review.ok) {
     if (state.rows.length > 0) {
-      const samples = schemaSamples(review.payload.samples, state.rows, draft);
+      const samples = schemaSamples(review.payload.samples, state.rows, draft, schema.pathColumns);
       issues.push(...schemaIssues('samples', schema.sampleSchema, samples, schema.sampleColumns));
     }
   } else if (review.code === 'DRAFT_SAMPLE_INVALID') {
@@ -225,8 +234,8 @@ export function reviewAgentPatch(
     allow_patch: true,
   });
   if (!checked.ok) return checked;
-  const preview = mode === 'preview' ? buildPatchReview(checked.value.commands, state, sampleIdentity(schema.sampleColumns)) : null;
-  const next = preview?.next ?? checked.value.commands.reduce(applyIntakeCommand, state);
+  const preview = mode === 'preview' ? buildPatchReview(checked.value.commands, state, sampleIdentity(schema.sampleColumns), schema.pathColumns) : null;
+  const next = preview?.next ?? checked.value.commands.reduce((acc, command) => applyIntakeCommand(acc, command, schema.pathColumns), state);
   const { max_sample_rows, max_request_bytes, max_sample_cell_length } = schema.limits;
   if (next.rows.length > max_sample_rows) {
     return { ok: false, code: 'PATCH_LIMIT_EXCEEDED', message: 'The proposal exceeds the workflow record limit.' };
@@ -238,10 +247,10 @@ export function reviewAgentPatch(
   // Only the server can expand a scan. After removing the old batch the
   // local row count is provisional until the final pairing is confirmed.
   const pendingPairs = next.rows.length === 0 && checked.value.commands.at(-1)?.type === 'apply_pairing' &&
-    schema.sampleColumns.some(column => column.key === 'fastq_1');
+    schema.pathColumns.length > 0;
   const issue = schemaIssues('config', schema.configSchema, next.config)[0] ??
     schemaIssues('options', schema.optionSchema, next.options)[0] ??
-    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft), schema.sampleColumns)
+    schemaIssues('samples', schema.sampleSchema, schemaSamples(review.payload.samples, next.rows, draft, schema.pathColumns), schema.sampleColumns)
       .find(error => !(pendingPairs && error.path === 'samples' && error.code === 'minItems'));
   if (issue) return { ok: false, code: 'PATCH_SCHEMA_INVALID', message: issue.message };
   if (!preview) return checked;

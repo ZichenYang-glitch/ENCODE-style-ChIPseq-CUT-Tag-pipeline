@@ -49,7 +49,7 @@ func (s *Scanner) ProposeSaved(a *AST, user, draft, contract string, revision in
 		return nil, fs.ErrInvalid
 	}
 	now := time.Now()
-	v := &scanRecord{user: user, draft: draft, contract: contract, revision: revision, expires: now.Add(5 * time.Minute), files: []object{}, bindings: map[string]ScanBinding{}}
+	v := &scanRecord{user: user, draft: draft, contract: contract, revision: revision, expires: now.Add(5 * time.Minute), pathCols: a.PathColumns(), files: []object{}, bindings: map[string]ScanBinding{}}
 	entries := []object{}
 	for _, row := range rows {
 		reads, e := a.SavedReads(s, row, bindings)

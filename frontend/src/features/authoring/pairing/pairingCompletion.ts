@@ -197,6 +197,22 @@ function firstValidCandidate(
   return null;
 }
 
+function entryHasPathFiles(
+  entry: PairingProposal['entries'][number],
+  sampleColumns: readonly SampleColumn[],
+): boolean {
+  if (sampleColumns.some((col) => col.key === 'fastq_1') && !entry.cells.fastq_1) return false;
+  if (entry.cells.layout === 'PE' && sampleColumns.some((col) => col.key === 'fastq_2') && !entry.cells.fastq_2) {
+    return false;
+  }
+  for (const col of sampleColumns) {
+    if (col.isPath && col.key !== 'fastq_1' && col.key !== 'fastq_2' && col.required && !entry.cells[col.key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function needsReferenceResolution(
   proposal: PairingProposal | undefined,
   sampleColumns: readonly SampleColumn[] | undefined,
@@ -205,10 +221,7 @@ export function needsReferenceResolution(
   if (!proposal || !sampleColumns?.length) return false;
   if (proposal.entries.length !== 1 || proposal.issues.length > 0) return false;
   const entry = proposal.entries[0];
-  if (sampleColumns.some((col) => col.key === 'fastq_1') && !entry.cells.fastq_1) return false;
-  if (entry.cells.layout === 'PE' && sampleColumns.some((col) => col.key === 'fastq_2') && !entry.cells.fastq_2) {
-    return false;
-  }
+  if (!entryHasPathFiles(entry, sampleColumns)) return false;
   const refColumn = sampleColumns.find((col) => col.key === 'reference_id' && !col.readOnly);
   if (!refColumn) return false;
   const existingRow = entry.operation === 'replace' && entry.row_id
@@ -245,10 +258,7 @@ export function buildPairingCompletionPlan({
   if (proposal.entries.length === 0) return { eligible: false, fields: [] };
 
   const entry = proposal.entries[0];
-  if (sampleColumns.some((col) => col.key === 'fastq_1') && !entry.cells.fastq_1) {
-    return { eligible: false, fields: [] };
-  }
-  if (entry.cells.layout === 'PE' && sampleColumns.some((col) => col.key === 'fastq_2') && !entry.cells.fastq_2) {
+  if (!entryHasPathFiles(entry, sampleColumns)) {
     return { eligible: false, fields: [] };
   }
 
