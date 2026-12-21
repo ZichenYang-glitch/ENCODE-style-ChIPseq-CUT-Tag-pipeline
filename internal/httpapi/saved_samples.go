@@ -26,30 +26,42 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 		return nil, invalid
 	}
 	query = strings.ToLower(strings.TrimSpace(query))
-	// Resume at the next matching row. Position zero denotes this draft.
+	// A page can end inside the draft, before the first Run has been
+	// returned. Keep that first visible Run as the upper bound throughout.
 	var through int64
-	var start int
-	cursor := func(position int64, index int) string {
+	var start, nextDraft int
+	inDraft := true
+	cursor := func(draft bool, position int64, index int) string {
 		key := fmt.Sprintf("%d.%d", position, index)
+		if draft {
+			key = "d" + key
+		}
 		return key + "." + pack.Digest([]byte(fmt.Sprintf("%s/%d/%s/%s", d.ID, d.Revision, key, query)))
 	}
-	if v, present := m["cursor"]; present {
+	v, present := m["cursor"]
+	if present {
 		fields := strings.Split(str(v), ".")
 		if len(fields) != 3 {
 			return nil, invalid
 		}
-		through, _ = strconv.ParseInt(fields[0], 10, 64)
+		var pos string
+		pos, inDraft = strings.CutPrefix(fields[0], "d")
+		through, _ = strconv.ParseInt(pos, 10, 64)
 		start, _ = strconv.Atoi(fields[1])
-		if through < 0 || start < 0 || str(v) != cursor(through, start) {
+		if through < 0 || !inDraft && through == 0 || start < 0 || str(v) != cursor(inDraft, through, start) {
 			return nil, invalid
 		}
 	}
 	out := object{"scan_id": rand.Text(), "files": []object{}, "pairing_proposal": nil, "next_cursor": nil, "has_runs": false, "incompatible_runs": false}
 	hits := []object{}
+	resumeAt := through
+	if inDraft {
+		resumeAt = 0
+	}
 	bound := d.boundFiles()
 	add := func(position int64, id, created string, rows []row, bindings map[string]pack.ScanBinding) bool {
 		for i, r := range rows {
-			if position == through && i < start {
+			if position == resumeAt && i < start {
 				continue
 			}
 			cells := s.Workflow.SavedCells(r)
@@ -64,34 +76,45 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 				continue
 			}
 			if len(hits) == samplePageSize {
-				out["next_cursor"] = cursor(position, i)
+				if position == 0 {
+					nextDraft = i
+				} else {
+					out["next_cursor"] = cursor(false, position, i)
+				}
 				return false
 			}
 			reads, e := s.Workflow.SavedReads(s.Scanner, r, bindings)
-			inDraft := false
+			alreadyBound := false
 			for _, b := range reads {
-				inDraft = inDraft || bound[b.Stamp]
+				alreadyBound = alreadyBound || bound[b.Stamp]
 			}
 			hits = append(hits, object{
 				"run_id": nullable(id), "created_at": created, "record": i + 1, "cells": cells,
-				"has_files": len(reads) > 0, "needs_pairing": e != nil, "already_bound": inDraft,
+				"has_files": len(reads) > 0, "needs_pairing": e != nil, "already_bound": alreadyBound,
 			})
 		}
 		return true
 	}
-	more := through > 0 || add(0, "", d.Updated, d.Rows, d.bindings)
-	err := s.Store.VisitSampleRuns(ctx, p, d.Workflow, "", through, func(item run.SampleRun) bool {
-		out["has_runs"] = true
-		if !more {
-			return false
-		}
-		rows, bindings := s.runRows(item)
-		if rows == nil {
-			out["incompatible_runs"] = true
-			return true
-		}
-		return add(item.Position, item.ID, item.Created, rows, bindings)
-	})
+	more := !inDraft || add(0, "", d.Updated, d.Rows, d.bindings)
+	var err error
+	if !present || through != 0 {
+		err = s.Store.VisitSampleRuns(ctx, p, d.Workflow, "", through, func(item run.SampleRun) bool {
+			out["has_runs"] = true
+			if !more {
+				through = item.Position
+				return false
+			}
+			rows, bindings := s.runRows(item)
+			if rows == nil {
+				out["incompatible_runs"] = true
+				return true
+			}
+			return add(item.Position, item.ID, item.Created, rows, bindings)
+		})
+	}
+	if !more {
+		out["next_cursor"] = cursor(true, through, nextDraft)
+	}
 	out["saved_samples"] = hits
 	return out, err
 }

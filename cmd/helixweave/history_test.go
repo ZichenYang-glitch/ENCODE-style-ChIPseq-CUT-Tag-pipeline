@@ -29,7 +29,6 @@ func TestResumeSampleSearchAcrossNewRuns(t *testing.T) {
 		snap := s.request("POST", countAPI+"validate", validate, false, 200)
 		return s.request("POST", countAPI+"runs", record{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": key}, false, 200)["run"].(record)["run_id"].(string)
 	}
-	old := create("older")
 	search := func(query string, cursor any, want int) record {
 		q := record{"draft_id": d["draft_id"], "base_revision": d["revision"], "contract_sha256": d["contract_sha256"], "sample_query": query}
 		if cursor != nil {
@@ -37,7 +36,14 @@ func TestResumeSampleSearchAcrossNewRuns(t *testing.T) {
 		}
 		return s.request("POST", "intake-scans", q, false, want)
 	}
+	empty := search("", nil, 200)
+	old := create("older")
+	tail := search("", empty["next_cursor"], 200)
+	if len(tail["saved_samples"].([]any)) != 1 || tail["has_runs"] != false || tail["next_cursor"] != nil {
+		t.Fatal("new run appeared in draft-only search")
+	}
 	first := search("", nil, 200)
+	create("during-draft")
 	second := search("", first["next_cursor"], 200)
 	cursor := second["next_cursor"]
 	if cursor == nil {
@@ -58,6 +64,10 @@ func TestResumeSampleSearchAcrossNewRuns(t *testing.T) {
 	}
 	if count != 42 || last["next_cursor"] != nil {
 		t.Fatal("skipped or repeated a saved sample", count)
+	}
+	fresh := search("", nil, 200)
+	if search("", fresh["next_cursor"], 200)["saved_samples"].([]any)[1].(record)["run_id"] == old {
+		t.Fatal("new search excluded newer runs")
 	}
 	put = editing(d)
 	put["sample_rows"] = rows
