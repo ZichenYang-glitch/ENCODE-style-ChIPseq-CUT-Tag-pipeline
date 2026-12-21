@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -25,20 +26,32 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 		return nil, invalid
 	}
 	query = strings.ToLower(strings.TrimSpace(query))
-	offset := 0
+	// Resume at the next matching row. Position zero denotes this draft.
+	var through int64
+	var start int
+	cursor := func(position int64, index int) string {
+		key := fmt.Sprintf("%d.%d", position, index)
+		return key + "." + pack.Digest([]byte(fmt.Sprintf("%s/%d/%s/%s", d.ID, d.Revision, key, query)))
+	}
 	if v, present := m["cursor"]; present {
-		n, e := strconv.Atoi(str(v))
-		if e != nil || n < 0 {
+		fields := strings.Split(str(v), ".")
+		if len(fields) != 3 {
 			return nil, invalid
 		}
-		offset = n
+		through, _ = strconv.ParseInt(fields[0], 10, 64)
+		start, _ = strconv.Atoi(fields[1])
+		if through < 0 || start < 0 || str(v) != cursor(through, start) {
+			return nil, invalid
+		}
 	}
 	out := object{"scan_id": rand.Text(), "files": []object{}, "pairing_proposal": nil, "next_cursor": nil, "has_runs": false, "incompatible_runs": false}
 	hits := []object{}
-	skip := offset
 	bound := d.boundFiles()
-	add := func(id, created string, rows []row, bindings map[string]pack.ScanBinding) bool {
+	add := func(position int64, id, created string, rows []row, bindings map[string]pack.ScanBinding) bool {
 		for i, r := range rows {
+			if position == through && i < start {
+				continue
+			}
 			cells := s.Workflow.SavedCells(r)
 			matched := false
 			for _, v := range cells {
@@ -50,12 +63,8 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 			if !matched {
 				continue
 			}
-			if skip > 0 {
-				skip--
-				continue
-			}
 			if len(hits) == samplePageSize {
-				out["next_cursor"] = strconv.Itoa(offset + len(hits))
+				out["next_cursor"] = cursor(position, i)
 				return false
 			}
 			reads, e := s.Workflow.SavedReads(s.Scanner, r, bindings)
@@ -70,8 +79,8 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 		}
 		return true
 	}
-	more := add("", d.Updated, d.Rows, d.bindings)
-	err := s.Store.VisitSampleRuns(ctx, p, d.Workflow, "", func(item run.SampleRun) bool {
+	more := through > 0 || add(0, "", d.Updated, d.Rows, d.bindings)
+	err := s.Store.VisitSampleRuns(ctx, p, d.Workflow, "", through, func(item run.SampleRun) bool {
 		out["has_runs"] = true
 		if !more {
 			return false
@@ -81,7 +90,7 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 			out["incompatible_runs"] = true
 			return true
 		}
-		return add(item.ID, item.Created, rows, bindings)
+		return add(item.Position, item.ID, item.Created, rows, bindings)
 	})
 	out["saved_samples"] = hits
 	return out, err
@@ -126,7 +135,7 @@ func (s *server) savedProposal(ctx context.Context, p run.Principal, d draft, m 
 	}
 	var rows []row
 	var bindings map[string]pack.ScanBinding
-	err := s.Store.VisitSampleRuns(ctx, p, d.Workflow, id, func(item run.SampleRun) bool {
+	err := s.Store.VisitSampleRuns(ctx, p, d.Workflow, id, 0, func(item run.SampleRun) bool {
 		rows, bindings = s.runRows(item)
 		return false
 	})
