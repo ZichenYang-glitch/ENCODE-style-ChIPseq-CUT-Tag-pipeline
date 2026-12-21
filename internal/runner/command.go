@@ -477,7 +477,7 @@ func confirmDocker(ctx context.Context, id string, r *Reconciliation) bool {
 }
 
 func (d *Local) reconcileDocker(ctx context.Context, h Handle, prior Reconciliation) (Reconciliation, error) {
-	raw, err := pack.Read(d.DB, area(h)+"/docker-local-exit", 8192)
+	raw, err := pack.Read(d.DB, area(h)+"/docker-local-exit", maxReceiptBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return prior, nil
 	}

@@ -53,6 +53,10 @@ type Observation struct {
 	Isolation string
 	Session   string
 }
+
+// Both supervisor exit files carry the same reconciliation inventory.
+const maxReceiptBytes = 32 << 20
+
 type Reconciliation struct {
 	Source pack.GitSource `json:",omitzero"`
 	Observation
@@ -270,7 +274,7 @@ func (d *Local) proof(h Handle) (Reconciliation, error) {
 	if json.Unmarshal(raw, &stored) != nil || stored != h {
 		return result, fs.ErrPermission
 	}
-	raw, err = pack.Read(d.DB, area(h)+"/exit", 32<<20)
+	raw, err = pack.Read(d.DB, area(h)+"/exit", maxReceiptBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		raw, e := pack.Read(d.DB, area(h)+"/supervisor", 4096)
 		var id identity

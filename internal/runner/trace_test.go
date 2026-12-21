@@ -258,7 +258,7 @@ func TestTraceDisplayNameIsNotTaskIdentity(t *testing.T) {
 }
 
 func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
-	for name, field := range map[string]int{"empty-id": 0, "short-hash": 1, "missing-native": 2, "wrong-process": 3, "wrong-owner": 4, "bad-status": 6, "nonzero": 7, "image-drift": 20, "bad-attempt": 21, "wrong-dir": 22} {
+	for name, field := range map[string]int{"empty-id": 0, "short-hash": 1, "missing-native": 2, "wrong-process": 3, "wrong-owner": 4, "bad-status": 6, "nonzero": 7, "bad-start": 9, "bad-duration": 11, "bad-cpu": 13, "bad-memory": 14, "missing-resource": 19, "image-drift": 20, "bad-attempt": 21, "wrong-dir": 22} {
 		t.Run(name, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			r := traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) {
@@ -272,6 +272,12 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 					row[field] = "s000002"
 				case 7:
 					row[field] = "42"
+				case 9, 11:
+					row[field] = "122"
+				case 13:
+					row[field] = "NaN"
+				case 14:
+					row[field] = "-1"
 				case 20:
 					row[field] = "/other.sif"
 				case 22:
@@ -283,7 +289,7 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"cold-hit", "no-workdir", "missing-column", "duplicate-column", "duplicate", "missing-line", "index-suffix", "cache-flag", "no-output", "raw-drift", "history", "plan", "foreign-task", "link", "truncated", "no-exit", "sif-drift", "entry-drift"} {
+	for _, mode := range []string{"cold-hit", "no-workdir", "missing-column", "missing-name", "duplicate-column", "duplicate", "missing-line", "index-suffix", "cache-flag", "no-output", "raw-drift", "history", "plan", "foreign-task", "link", "truncated", "no-exit", "sif-drift", "entry-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			status := "COMPLETED"
@@ -299,9 +305,11 @@ func TestTraceRejectsInvalidTaskEvidence(t *testing.T) {
 			case "no-workdir":
 				s = strings.Replace(s, "workdir", "w", 1)
 			case "missing-column":
-				s = strings.Replace(s, "container", "unknown", 1)
+				s = strings.Replace(s, "peak_rss", "rss", 1)
 			case "duplicate-column":
 				s = strings.Replace(s, "peak_rss", "tag", 1)
+			case "missing-name":
+				s = strings.NewReplacer("\tname\t", "\t", "\tCOUNT (s000001)\t", "\t").Replace(s)
 			case "duplicate":
 				s += s[strings.Index(s, "\n")+1:]
 			case "missing-line":
@@ -872,7 +880,7 @@ func TestTraceLaunchInventory(t *testing.T) {
 }
 
 func TestTraceDeliveryFromPublicFields(t *testing.T) {
-	for _, mode := range []string{"diagnostics", "minimal", "no-index", "changed-index", "mixed", "duplicate-hash", "cold-hit"} {
+	for _, mode := range []string{"diagnostics", "minimal", "missing-name", "missing-submit", "duplicate-column", "no-index", "changed-index", "mixed", "duplicate-hash", "cold-hit"} {
 		t.Run(mode, func(t *testing.T) {
 			d, i, root := traceSetup(t)
 			r := traceFixture(t, d, i, root, 0, "COMPLETED", func(row []string) {
@@ -884,6 +892,17 @@ func TestTraceDeliveryFromPublicFields(t *testing.T) {
 			index := "runs/run/cache/nfmeta/cache/" + session + "/index." + runName(i)
 			r.TraceOnly, r.IndexSHA = true, ""
 			switch mode {
+			case "duplicate-column":
+				lines[0] = strings.Replace(lines[0], "peak_rss", "tag", 1)
+			case "missing-name", "missing-submit":
+				n := 5
+				if mode == "missing-submit" {
+					n = 8
+				}
+				for j, line := range lines {
+					f := strings.Split(line, "\t")
+					lines[j] = strings.Join(append(f[:n], f[n+1:]...), "\t")
+				}
 			case "minimal":
 				for j, line := range lines {
 					f := strings.Split(line, "\t")
@@ -904,7 +923,7 @@ func TestTraceDeliveryFromPublicFields(t *testing.T) {
 			r.TraceSHA = pack.Digest([]byte(changed))
 			putTrace(t, d.Work, "runs/run/attempts/a1/trace.tsv", changed)
 			putTrace(t, d.DB, area(handle(i))+"/exit", r)
-			if mode == "mixed" || mode == "duplicate-hash" || mode == "cold-hit" {
+			if mode == "mixed" || mode == "duplicate-column" || mode == "duplicate-hash" || mode == "cold-hit" {
 				if _, err := d.checkpoint(i, r); err == nil {
 					t.Fatal("accepted inconsistent task identity")
 				}

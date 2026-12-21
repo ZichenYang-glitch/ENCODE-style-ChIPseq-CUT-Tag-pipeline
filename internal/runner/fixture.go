@@ -109,7 +109,7 @@ func (c capture) rows(root *safefs.Root, base string, processes map[string]bool,
 	}
 	// The capture replaces the private work prefix with the attempt
 	// and session identity. Never resolve a path from the trace on this host.
-	rows, err := parseTrace(c.Attempt+"/"+c.Session, images, trace, c.Trace, true, plan.InternalImages...)
+	rows, err := parseTrace(c.Attempt+"/"+c.Session, images, trace, c.Trace, true, false, plan.InternalImages...)
 	if err != nil || len(rows) != len(c.Tasks) {
 		return nil, errors.New("invalid Nextflow trace")
 	}

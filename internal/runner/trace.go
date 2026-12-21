@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"regexp"
@@ -194,7 +195,7 @@ func (d *Local) parseRows(i LaunchIntent, trace []byte, r Reconciliation, plan T
 	if e != nil {
 		return nil, e
 	}
-	tasks, e := parseTrace(work, d.Site.TaskImages, trace, r.TraceSHA, *r.Exit == 0, plan.InternalImages...)
+	tasks, e := parseTrace(work, d.Site.TaskImages, trace, r.TraceSHA, *r.Exit == 0, r.TraceOnly, plan.InternalImages...)
 	if e != nil {
 		return nil, e
 	}
@@ -229,13 +230,16 @@ func (d *Local) parseRows(i LaunchIntent, trace []byte, r Reconciliation, plan T
 	return tasks, nil
 }
 
-func parseTrace(work string, images map[string]TaskImage, trace []byte, digest string, success bool, internalImages ...string) ([]TaskEvidence, error) {
+func parseTrace(work string, images map[string]TaskImage, trace []byte, digest string, success, traceOnly bool, internalImages ...string) ([]TaskEvidence, error) {
 	if pack.Digest(trace) != digest || !bytes.HasSuffix(trace, []byte("\n")) || bytes.ContainsAny(trace, "\r\x00") {
 		return nil, fs.ErrInvalid
 	}
 	header, body, _ := bytes.Cut(trace, []byte("\n"))
-	// The original bytes are sealed, including any diagnostic columns.
-	// Only identity and execution fields participate in delivery.
+	// Historic recordings and sealed native receipts keep their fixed
+	// layout. New executions seal diagnostics without interpreting them.
+	if !traceOnly && string(header) != strings.ReplaceAll(traceFields, ",", "\t") {
+		return nil, fs.ErrInvalid
+	}
 	if bytes.Count(header, []byte{'\t'}) >= 256 {
 		return nil, fs.ErrInvalid
 	}
@@ -293,7 +297,7 @@ func parseTrace(work string, images map[string]TaskImage, trace []byte, digest s
 				return nil, fs.ErrInvalid
 			}
 		}
-		if !failed && !cached && t.Status != "COMPLETED" || failed && success {
+		if !failed && !cached && t.Status != "COMPLETED" || failed && success || !traceOnly && !validResources(fields[8:20], failed) {
 			return nil, fs.ErrInvalid
 		}
 		rel, ok := strings.CutPrefix(col("workdir"), work+"/cache/work/")
@@ -312,6 +316,30 @@ func parseTrace(work string, images map[string]TaskImage, trace []byte, digest s
 		return nil, fs.ErrInvalid
 	}
 	return tasks, nil
+}
+
+func validResources(values []string, failed bool) bool {
+	var times [4]int64
+	for n, s := range values {
+		if s == "-" && (n >= 4 || failed) {
+			continue
+		}
+		if n == 5 {
+			x, err := strconv.ParseFloat(s, 64)
+			if err != nil || math.IsNaN(x) || math.IsInf(x, 0) || x < 0 {
+				return false
+			}
+			continue
+		}
+		v, err := strconv.ParseInt(s, 10, 64)
+		if err != nil || v < 0 {
+			return false
+		}
+		if n < 4 {
+			times[n] = v
+		}
+	}
+	return failed || times[0] > 0 && times[0] <= times[1] && times[1] <= times[2] && times[2]-times[0] == times[3]
 }
 
 // Only the engine's per-Attempt publication list witnesses an output. Never

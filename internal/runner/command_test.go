@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -384,7 +385,13 @@ func TestDockerRecoveryRetriesScopedStop(t *testing.T) {
 		}
 	}
 	unknown := Reconciliation{Scope: h.Scope, Observation: Observation{Status: "unknown"}}
-	raw, _ := json.Marshal(unknown)
+	// A pending inventory can exceed the old 8 KiB reader limit.
+	local := unknown
+	local.FileStamps = map[string]string{}
+	for n := range 128 {
+		local.FileStamps["sample-"+strconv.Itoa(n)+"/report.txt"] = strings.Repeat("1", 64)
+	}
+	raw, _ := json.Marshal(local)
 	write("docker-local-exit", raw)
 	checkRunning := func() {
 		t.Helper()
