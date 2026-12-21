@@ -2,8 +2,10 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -223,4 +225,125 @@ func TestDraftSummariesAuthAndCorruptDrafts(t *testing.T) {
 	if _, err := s.DraftSummaries(ctx, alice, []string{"wf-missing"}); !errors.Is(err, run.ErrDenied) {
 		t.Fatalf("expected ErrDenied after logout, got %v", err)
 	}
+}
+
+func draftAndAttemptFixture(t *testing.T) (*Store, run.Principal, run.Snapshot, string) {
+	t.Helper()
+	ctx := t.Context()
+	s := openViewTestStore(t)
+	alice := testPrincipal(t, s, "alice", auth.Read|auth.Draft|auth.Execute)
+	d := DraftInput{Workflow: "wf", Contract: strings.Repeat("a", 64), Payload: []byte(`{"config":{},"options":{},"samples":[]}`)}
+	saved, err := s.SaveDraft(ctx, alice, d)
+	must(t, err)
+	d.Revision = saved.Revision
+	snap, err := s.IssueSnapshot(ctx, alice, run.SnapshotRequest{DraftInput: d, DraftID: saved.SnapshotID, DraftDigest: saved.Digest}, []byte("[]"), time.Now().Add(time.Hour))
+	must(t, err)
+	r, err := s.CreateRun(ctx, alice, run.CreateRequest{Key: "create", Workflow: d.Workflow, Contract: d.Contract, SnapshotID: snap.SnapshotID, Digest: snap.Digest})
+	must(t, err)
+	id := r.RunID
+	first := InsertAttemptParams{RunID: id, AttemptID: "first", AttemptNo: 1, OwnerEpoch: 1, OperationKey: "one", CreatedAt: stamp(time.Now())}
+	must(t, s.write(ctx, func(q *Queries) error { return q.InsertAttempt(ctx, first) }))
+	return s, alice, saved, id
+}
+
+func TestDraftAndAttemptReadDuringWrite(t *testing.T) {
+	ctx := t.Context()
+	s, alice, saved, id := draftAndAttemptFixture(t)
+
+	// Hold BEGIN IMMEDIATE until both readers have observed the committed versions.
+	next := `{"sample_rows":[]}`
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	done := make(chan string, 2)
+	var pending map[string]bool
+	err := s.write(ctx, func(q *Queries) error {
+		_, err := q.db.ExecContext(ctx, "UPDATE input_snapshots SET revision=revision+1, canonical_payload=?, payload_sha256=? WHERE snapshot_id=?", next, digest([]byte(next)), saved.SnapshotID)
+		if err != nil {
+			return err
+		}
+		_, err = q.db.ExecContext(ctx, "UPDATE run_attempts SET state='failed', claimed_at=?, finished_at=?, exit_code=1 WHERE attempt_id='first'", stamp(at), stamp(at))
+		if err != nil {
+			return err
+		}
+		if err = q.InsertAttempt(ctx, InsertAttemptParams{RunID: id, AttemptID: "second", AttemptNo: 2, OwnerEpoch: 2, OperationKey: "two", CreatedAt: stamp(at)}); err != nil {
+			return err
+		}
+		pending = map[string]bool{"GetDraft": true, "Attempt": true}
+		go func() {
+			got, err := s.GetDraft(ctx, alice, saved.Workflow, run.Read)
+			if err != nil || !reflect.DeepEqual(got, saved) {
+				t.Errorf("draft during write: %+v, %v", got, err)
+			}
+			done <- "GetDraft"
+		}()
+		go func() {
+			got, err := s.Attempt(ctx, alice, id, "")
+			if err != nil || got.Intent.Attempt != "first" || got.Phase != "reserved" || got.Exit != nil || !got.Finished.IsZero() {
+				t.Errorf("attempt during write: %+v, %v", got, err)
+			}
+			done <- "Attempt"
+		}()
+		timeout := time.After(2 * time.Second)
+		for len(pending) > 0 {
+			select {
+			case name := <-done:
+				delete(pending, name)
+			case <-timeout:
+				return fmt.Errorf("readers still waiting for writer: %v", pending)
+			}
+		}
+		return nil
+	})
+	// A regression to s.write blocks on the writer mutex even after cancellation.
+	for range len(pending) {
+		<-done
+	}
+	must(t, err)
+	draft, err := s.GetDraft(ctx, alice, saved.Workflow, run.Draft)
+	must(t, err)
+	if draft.Revision != saved.Revision+1 || string(draft.Payload) != next || draft.Digest != digest(draft.Payload) {
+		t.Fatalf("draft after commit: %+v", draft)
+	}
+	current, err := s.Attempt(ctx, alice, id, "")
+	must(t, err)
+	if current.Intent.Attempt != "second" || current.Intent.Number != 2 {
+		t.Fatalf("latest attempt: %+v", current)
+	}
+	prior, err := s.Attempt(ctx, alice, id, "first")
+	must(t, err)
+	if prior.Intent.Attempt != "first" || prior.Phase != "failed" || prior.Exit == nil || *prior.Exit != 1 || !prior.Claimed.Equal(at) || !prior.Finished.Equal(at) {
+		t.Fatalf("specified attempt: %+v", prior)
+	}
+	if _, err := s.Attempt(ctx, alice, id, "missing"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing attempt: %v", err)
+	}
+}
+
+func TestDraftAndAttemptReadAccessAndCancellation(t *testing.T) {
+	ctx := t.Context()
+	s, p, saved, id := draftAndAttemptFixture(t)
+	bob := testPrincipal(t, s, "bob", auth.Read)
+	if _, err := s.GetDraft(ctx, p, saved.Workflow, run.Execute); !errors.Is(err, run.ErrDenied) {
+		t.Fatalf("invalid draft scope: %v", err)
+	}
+	if _, err := s.GetDraft(ctx, bob, saved.Workflow, run.Read); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("foreign draft: %v", err)
+	}
+	if _, err := s.Attempt(ctx, bob, id, "first"); !errors.Is(err, run.ErrDenied) {
+		t.Fatalf("foreign attempt: %v", err)
+	}
+
+	check := func(ctx context.Context, want error) {
+		t.Helper()
+		if _, err := s.GetDraft(ctx, p, saved.Workflow, run.Read); !errors.Is(err, want) {
+			t.Errorf("GetDraft: got %v, want %v", err, want)
+		}
+		if _, err := s.Attempt(ctx, p, id, ""); !errors.Is(err, want) {
+			t.Errorf("Attempt: got %v, want %v", err, want)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	check(cancelled, context.Canceled)
+	must(t, s.Logout(ctx, p))
+	check(ctx, run.ErrDenied)
 }
