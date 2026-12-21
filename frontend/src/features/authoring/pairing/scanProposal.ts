@@ -6,13 +6,12 @@ export async function scanProposal(request: CreateIntakeScanRequestV1, pathColum
   const first = await createIntakeScan(request);
   const grouped = !!first.pairing_page;
   const initial = first.pairing_page ?? first.pairing_proposal;
-  const paths = new Map<string, string>();
-  if (!initial) return { proposal: null, files: first.files, paths };
+  const byRef = new Map<string, IntakeScanResponse['files'][number]>();
+  if (!initial) return { proposal: null, unassigned: first.files, byRef };
 
   // Group pages carry slices of one sealed proposal. Legacy pages repeat the
   // whole proposal and paginate only the directory (including unrelated files).
   const proposal: PairingProposal = { ...initial, entries: [], issues: [] };
-  const files: IntakeScanResponse['files'] = [];
   const needed = new Set<string>();
   const cursors = new Set<string>();
   let page = first;
@@ -39,20 +38,19 @@ export async function scanProposal(request: CreateIntakeScanRequestV1, pathColum
         for (const key of pathColumns) {
           const ref = cells[key];
           if (!ref) continue;
-          if (needed.has(ref) || paths.has(ref)) throw new Error('Repeated file in proposal');
+          if (needed.has(ref) || byRef.has(ref)) throw new Error('Repeated file in proposal');
           needed.add(ref);
         }
       }
     }
     for (const file of page.files) {
-      if (paths.has(file.file_ref)) throw new Error('Repeated scan file');
+      if (byRef.has(file.file_ref)) throw new Error('Repeated scan file');
       if (!needed.delete(file.file_ref)) continue;
       if (!file.display_path?.trim() || file.display_path.includes('\\') ||
           file.display_path.split('/').some(segment => !segment || segment === '.' || segment === '..')) {
         throw new Error('Missing relative path');
       }
-      paths.set(file.file_ref, file.display_path);
-      files.push(file);
+      byRef.set(file.file_ref, file);
     }
 
     const { total_entries, total_issues, next_cursor } = page;
@@ -76,5 +74,5 @@ export async function scanProposal(request: CreateIntakeScanRequestV1, pathColum
       (first.total_issues !== undefined && proposal.issues.length !== first.total_issues)) {
     throw new Error('Incomplete pairing proposal');
   }
-  return { proposal, files: pathColumns.length && proposal.entries.length ? files : first.files, paths };
+  return { proposal, unassigned: byRef.size ? [] : first.files, byRef };
 }

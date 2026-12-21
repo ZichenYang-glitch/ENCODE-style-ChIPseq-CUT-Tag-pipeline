@@ -7,7 +7,8 @@ import { Button } from '../../../components/ui/button';
 import type { InvalidInput } from '../../../contracts/draft';
 import { isPlainObject } from '../../../contracts/jsonSafety';
 import type { Parameter } from '../../../contracts/parameterCatalog';
-import { parameterDetails, rjsfValidator } from '../../../contracts/schemaContract';
+import { createPropertyCheck } from '../../../contracts/cspSafeValidator';
+import { parameterDetails } from '../../../contracts/schemaContract';
 import type { JsonObject, JsonValue } from '../../../contracts/types';
 import { matchesParameter, parameterReasons, projectedParameters } from '../../packs/parameterView';
 
@@ -37,7 +38,6 @@ export interface CatalogParameterInspection {
   needsAttention: boolean;
   isConfigured: boolean;
   isPriority: boolean;
-  examples: JsonValue[];
   constraints: string[];
 }
 
@@ -205,14 +205,14 @@ export function fieldInvalidInputIds(
   return [...matched];
 }
 
-function scalarExamples(field: unknown, details: RJSFSchema | undefined, rootSchema: RJSFSchema): JsonValue[] {
+function scalarExamples(field: unknown, details: RJSFSchema | undefined, isValid: (value: JsonValue) => boolean): JsonValue[] {
   if (!isPlainObject(field) || Array.isArray(field.enum) || field.type === 'boolean') return [];
   if (Array.isArray(details?.enum) || details?.type === 'boolean' || !Array.isArray(details?.examples)) return [];
   const seen = new Set<string>();
   const valid: JsonValue[] = [];
   for (const example of details.examples) {
     if (typeof example !== 'string' && typeof example !== 'number' && typeof example !== 'boolean') continue;
-    if (!rjsfValidator.isValid(field, example, rootSchema)) continue;
+    if (!isValid(example)) continue;
     const key = JSON.stringify(example);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -238,13 +238,13 @@ function constraintHints(field: unknown, details: RJSFSchema | undefined): strin
   return hints;
 }
 
-export function inspectCatalogParameter(
+function catalogInput(
   item: CatalogParameter,
   schema: RJSFSchema,
   formData: JsonObject | undefined,
   unownedInvalidInputs: ReadonlyMap<string, InvalidInput>,
   rowOwnedInputs?: ReadonlyMap<string, InvalidInput>,
-): CatalogParameterInspection {
+) {
   const { name, status, details } = item;
   const editable = status === 'editable';
   const field = Object.prototype.hasOwnProperty.call(schema.properties ?? {}, name) ? schema.properties?.[name] : undefined;
@@ -257,9 +257,22 @@ export function inspectCatalogParameter(
     ? Boolean(rowOwnedInputs && rowOwnedInputs.size > 0) ||
       fieldInvalidInputIds(schema, field, name, currentValue, unownedInvalidInputs).length > 0
     : false;
+  const isConfigured = hasValue || hasInvalidInput;
+  return {
+    field, editable, isRequired, hasValue, currentValue, hasDefault, defaultValue, hasInvalidInput,
+    isConfigured, isPriority: isRequired || isConfigured,
+  };
+}
+
+function inspectCatalogParameter(
+  item: CatalogParameter,
+  input: ReturnType<typeof catalogInput>,
+  check: ReturnType<typeof createPropertyCheck>,
+): CatalogParameterInspection {
+  const { field, editable, isRequired, hasValue, currentValue, hasDefault, defaultValue, hasInvalidInput } = input;
   const isSchemaInvalid = !editable
     ? hasValue
-    : Boolean(hasValue && isPlainObject(field) && !rjsfValidator.isValid(field, currentValue, schema));
+    : Boolean(hasValue && isPlainObject(field) && !check(item.name, currentValue));
 
   let state: CatalogValueState;
   if (!editable && hasValue) state = 'readonly_override';
@@ -271,25 +284,10 @@ export function inspectCatalogParameter(
   else state = 'unset';
 
   const needsAttention = state === 'invalid' || state === 'readonly_override' || state === 'missing_required';
-  const isConfigured = hasValue || hasInvalidInput;
-  const isPriority = isRequired || needsAttention || isConfigured;
 
   return {
-    item,
-    editable,
-    isRequired,
-    hasValue,
-    currentValue,
-    hasDefault,
-    defaultValue,
-    hasInvalidInput,
-    isSchemaInvalid,
-    state,
-    needsAttention,
-    isConfigured,
-    isPriority,
-    examples: editable ? scalarExamples(field, details, schema) : [],
-    constraints: editable ? constraintHints(field, details) : [],
+    item, ...input, isSchemaInvalid, state, needsAttention,
+    constraints: editable ? constraintHints(field, item.details) : [],
   };
 }
 
@@ -300,7 +298,7 @@ export function isCatalogParameterPriority(
   unownedInvalidInputs: ReadonlyMap<string, InvalidInput>,
   rowOwnedInputs?: ReadonlyMap<string, InvalidInput>,
 ): boolean {
-  return inspectCatalogParameter(item, schema, formData, unownedInvalidInputs, rowOwnedInputs).isPriority;
+  return catalogInput(item, schema, formData, unownedInvalidInputs, rowOwnedInputs).isPriority;
 }
 
 export function formatCatalogValue(value: JsonValue | undefined): string {
@@ -421,8 +419,9 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
     ? Object.keys(draft).filter(key => !knownNames.has(key) && draft[key] !== undefined)
     : [];
 
+  const check = createPropertyCheck(schema);
   const inspected = parameters.map(item =>
-    inspectCatalogParameter(item, schema, draft, fallbackInputs, rowInvalidInputs?.get(item.name)),
+    inspectCatalogParameter(item, catalogInput(item, schema, draft, fallbackInputs, rowInvalidInputs?.get(item.name)), check),
   );
   const priorityItems = inspected.filter(entry => entry.isPriority);
   const editableCount = inspected.filter(entry => entry.editable).length;
@@ -582,12 +581,13 @@ export function ParameterCatalog({ properties, schema, formData, description }: 
                 const {
                   item, editable, isRequired, hasValue, currentValue, hasDefault,
                   defaultValue, hasInvalidInput, isSchemaInvalid, state, needsAttention,
-                  isConfigured, examples, constraints,
+                  isConfigured, constraints,
                 } = entry;
                 const { name, status, hidden, choices, details } = item;
                 const field = schema.properties?.[name];
+                const examples = editable ? scalarExamples(field, details, value => check(name, value)) : [];
                 const listed = editable && isPlainObject(field)
-                  ? choices?.filter(choice => !rjsfValidator.isValid(field, choice, schema))
+                  ? choices?.filter(choice => !check(name, choice))
                   : choices;
                 const badge = STATE_BADGES[state];
                 const badgeLabel = state === 'invalid' && hasInvalidInput ? 'Invalid input' : badge.label;

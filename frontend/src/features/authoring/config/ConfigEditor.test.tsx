@@ -42,6 +42,24 @@ const schema: RJSFSchema = {
 };
 
 describe('upstream parameter catalog', () => {
+  it('refreshes saved values and examples when the same parameter changes constraints', () => {
+    const editor = (minimum: number) => (
+      <ConfigEditor schema={{
+        type: 'object',
+        properties: { count: { type: 'integer', minimum, examples: [2, 8] } },
+        'x-helixweave-parameters': [{ name: 'count', group: 'Tuning', status: 'editable' }],
+      }} value={{ count: 2 }} onChange={vi.fn()} />
+    );
+    const { rerender } = render(editor(1));
+    expect(screen.getByRole('button', { name: '2' })).toBeVisible();
+    rerender(editor(4));
+    expect(screen.queryByRole('button', { name: '2' })).toBeNull();
+    expect(screen.getByRole('button', { name: '8' })).toBeVisible();
+    expect(screen.getByText(/does not match the current Pack constraints/)).toBeVisible();
+    rerender(editor(1));
+    expect(screen.queryByText(/does not match the current Pack constraints/)).toBeNull();
+  });
+
   it('validates an invalid saved catalog value on blur without reporting a change', async () => {
     const user = userEvent.setup();
     const change = vi.fn();
