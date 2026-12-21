@@ -1,55 +1,35 @@
 package httpapi
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 )
 
 func TestS4Inventory(t *testing.T) {
-	f, e := os.Open("../../docs/architecture/frontend-and-agent-plugin-v1-spec.md")
-	if e != nil {
-		t.Fatal(e)
+	// The documentation check already compares the S4 table with OpenAPI.
+	data, err := os.ReadFile("../../frontend/openapi.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
+	var spec struct {
+		Paths map[string]map[string]struct {
+			ID string `json:"operationId"`
+		}
+	}
+	if err = json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
 	want := map[string]string{}
-	section := false
-	row := regexp.MustCompile("([A-Z、]+) `(/api/[^`]+)` \\| ([^|]+) \\|")
-	agent := regexp.MustCompile("`(POST) (/api/[^`]+)`，operationId `([^\x60]+)`")
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "### 4.1 ") {
-			section = true
+	for path, methods := range spec.Paths {
+		for method, item := range methods {
+			want[strings.ToUpper(method)+" "+path] = item.ID
 		}
-		if strings.HasPrefix(line, "## 5.") {
-			break
-		}
-		if !section {
-			continue
-		}
-		if hit := row.FindStringSubmatch(line); hit != nil {
-			methods, names := strings.Split(hit[1], "、"), strings.Split(hit[3], "、")
-			if len(methods) != len(names) {
-				t.Fatal(line)
-			}
-			for i, m := range methods {
-				want[m+" "+hit[2]] = strings.Trim(names[i], "`")
-			}
-		}
-		if hit := agent.FindStringSubmatch(line); hit != nil {
-			want[hit[1]+" "+hit[2]] = hit[3]
-		}
-	}
-	if e := scanner.Err(); e != nil {
-		t.Fatal(e)
 	}
 	got := map[string]string{}
 	paths := map[string]bool{}
