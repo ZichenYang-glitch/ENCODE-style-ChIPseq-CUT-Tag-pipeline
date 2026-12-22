@@ -127,7 +127,7 @@ func TestInitPackReuse(t *testing.T) {
 	var gotProfile runner.Site
 	requireOK(t, loadConfig(written.Site, &got))
 	requireOK(t, loadConfig(got.SiteProfile, &gotProfile))
-	if !reflect.DeepEqual(gotProfile, preview.Filled) || got.PackDir != dir || got.PackLockSHA256 != pack.Digest([]byte(readFixture(t, base, "approved.lock.json"))) || gotProfile.Entry != filepath.Join(dir, "upstream/count.py") ||
+	if !got.ManagedSite || !preview.Managed || !reflect.DeepEqual(gotProfile, preview.Filled) || got.PackDir != dir || got.PackLockSHA256 != pack.Digest([]byte(readFixture(t, base, "approved.lock.json"))) || gotProfile.Entry != filepath.Join(dir, "upstream/count.py") ||
 		!slices.Equal(got.ReferenceRevisions, []string{"v2"}) || !reflect.DeepEqual(got.Reference, d.References[1]) || got.References != nil || !reflect.DeepEqual(got.ScanRoots, map[string]string{"intake": newIntake}) ||
 		got.SlotID != "" || len(got.ExecutionPacks) != 0 || got.SiteProfile == d.SiteProfile {
 		t.Fatalf("unexpected deployment %+v", got)

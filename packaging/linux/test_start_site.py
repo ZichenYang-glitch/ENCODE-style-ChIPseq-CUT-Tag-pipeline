@@ -426,6 +426,7 @@ class PrepareSite(unittest.TestCase):
                 self.assertIs(report["service_checked"], False)
                 self.assertNotIn("--bootstrap", result.stdout)
                 self.assertIn("PackLockSHA256", report["missing"]["site.json"])
+                self.assertIs(json.loads(Path(report["site"]).read_bytes())["ManagedSite"], True)
             return report
 
         def tool(name):

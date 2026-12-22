@@ -48,6 +48,7 @@ type localPack struct {
 
 type deployment struct {
 	executionSettings
+	ManagedSite                        bool            `json:",omitempty"`
 	ExecutionPacks                     []executionPack `json:",omitempty"`
 	Reference                          *pack.Reference
 	References                         []*pack.Reference
@@ -94,6 +95,7 @@ func reloadCatalog(path string, running deployment, active *pack.AST, handler *h
 	}
 	entries := next.ReadOnlyPacks
 	running.ReadOnlyPacks, next.ReadOnlyPacks = nil, nil
+	running.ManagedSite = next.ManagedSite // installer metadata does not change runtime settings
 	if !reflect.DeepEqual(running, next) {
 		return errors.New("changes outside ReadOnlyPacks require restart")
 	}

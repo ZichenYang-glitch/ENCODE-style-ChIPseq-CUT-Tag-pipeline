@@ -197,7 +197,7 @@ helixweave pack scaffold report.py --out my-report
 helixweave pack install my-report --profile local.json --config ../my-site/site.json
 ```
 
-**若还没有站点**，把第二条命令换成 `helixweave init ../new-site --pack my-report --profile local.json`。无需 Bulk 模板。已有适配好的包可跳过生成步骤。同一流程复用原配置时可以省略 `--profile`。保存后用新配置启动服务，原站点和原结果保留。已有站点先排空任务，按[增装与回退](#给已有站点增加一个执行流程)切换。首次登录见[使用手册](GUIDE.md#7--从站点检查到首次登录)。
+**若还没有站点**，把第二条命令换成 `helixweave init ../new-site --pack my-report --profile local.json`。无需 Bulk 模板。已有适配好的包可跳过生成步骤。同一流程复用原配置时可以省略 `--profile`。新站点保存后按提示检查配置。已有站点可连续增装，按[增装与回退](#给已有站点增加一个执行流程)切换。首次登录见[使用手册](GUIDE.md#7--从站点检查到首次登录)。
 
 **脚本需遵循的约定。** 生成器只复制所选文件，生成声明、锁和表单，期间不运行脚本。默认输入是 `plan/samples.tsv`（仅 `sample` 一列，行值为 `s000001` 等执行标识）和 `plan/params.json`（空对象）。默认交付整次运行的 `results/result.txt`。若产物路径不同，例如脚本写 `results/summary.txt`，在 `workflow.yaml` 中把 `glob` 改为 `summary.txt`，再运行 `helixweave pack compile my-report --write`。依赖额外参数、模块或多文件仓库时需自行准备入口和依赖。平台不推测上游内部步骤。
 
@@ -239,12 +239,20 @@ helixweave pack install my-report --profile local.json --config ../my-site/site.
 | `grant_reference` | 已登记兼容修订后，用原包目录和已包含该流程的配置预览 `./helixweave pack install PACK --config SITE --reference REV --json`。核对原授权为空、版本与锁未变、目标修订正确。去掉 `--json` 交互确认。不能替换已有授权或同时更换目录、程序和环境。 |
 | `add_execution` / `promote_execution` | 增装，或把只读登记和执行项一起切换。若包声明 `review_only: true`，须另取执行版。 |
 | `switch_execution` | 优先沿用该流程自己的活动环境。换版默认清除具名配置并关闭随包配置，预览会提示差异。确认新版需要上游默认配置时加 `--include-nextflow-config`，需要具名配置时加 `--nextflow-profile NAME`，再核对新旧版本和两份参考范围。旧配置保留在 `RecoveryOnly` 供原任务恢复。不得把新版文件写进旧目录。 |
-| `unchanged` | 所选配置已登记同一版本与设置。镜像齐全时免确认。缺镜像时可用 `--online` 确认补回原摘要。两种情况都不写配置，无需重启。 |
+| `unchanged` | 所选配置已登记同一版本与设置。镜像齐全时免确认。缺镜像时可用 `--online` 确认补回原摘要。两种情况都不写配置。此前保存的增装仍需按计划重启。 |
 | `VERSION_CONFLICT` | 检查同版本异锁、同锁异设置或仅供恢复的历史登记。不要覆盖原包或改写历史锁。 |
 
-**保存和生效。** 如需指定新目录，预览时加 `--out ../site-with-b`。默认在原配置所在目录下新建以 `site-` 加锁摘要前缀命名的子目录。选择站点卷、输入目录、安装包和演示目录以外的位置。确认期间内容变化导致 `PREVIEW_CHANGED` 时，重新运行安装命令，核对新预览。
+**保存在哪里。** 请核对预览中的配置路径 `site` 和新环境文件 `profile_target`（若有）。需要回退时，先在站点卷、输入目录和 Pack 之外备份当前配置，保留全部已登记的包和环境文件。
 
-增装或换版在新目录保存 `profile.json` 和 `site.json`。补选参考只保存新的 `site.json`，仅改变目标流程的 `ReferenceRevisions`，沿用原环境文件。原服务仍使用旧配置。保留原配置、所有已登记的包和环境文件。排空任务、停原服务，从原工作目录用新配置启动一次，例如 `./start-site ../site-with-b/site.json`。核对两个流程的版本、参考与预检状态。加载失败时停新服务，再按原方式启动原配置。若已产生新版任务，保留其执行登记和恢复资料后再切回。切换配置不会回滚数据库或结果。
+- 新版 `init` 生成的 `site.json` 标有 `"ManagedSite": true`。增装或换版将新环境单独写入同级的 `profile-<锁摘要>.json`，再原子更新固定配置。补选参考沿用原环境。后续安装仍指定同一文件。
+- 旧版或手工配置默认另存到同级 `site-<锁摘要前缀>/site.json`。要沿用固定入口，在本次安装命令加 `--manage-site`，核实写入路径并确认一次。只想纳入现有配置，可指定已登记的原包，核对动作 `manage_site`。单独纳入不改变运行设置。
+- `--out ../site-with-b` 只导出到新目录，保留当前入口，导出副本不自动纳入管理。不要和 `--manage-site` 同用。沿用另存方式时，下一次增装和重启都要指向包含最新登记的副本。
+
+**何时生效。** 例如在原流程 A 上增装 B 和 C，分别确认一次。使用受管理的入口时，B 和 C 会一起保存到原路径。运行中的服务仍只加载 A。排空任务并停止原服务后，在原工作目录执行一次原启动命令，例如 `./start-site ../my-site/site.json`。不用再次建号。
+
+连接该站点后执行 `./helixweave pack list --json`，检查三个流程的 `workflow_id`。再查 `reference_ready`、`ready`、`readiness_reasons` 和实际预检。补选参考时版本号不变，用 `./helixweave ref list PACK_ID` 核对实际可用修订。未连接时只能确认磁盘保存结果。
+
+**发生冲突或中断。** `PREVIEW_CHANGED` 表示原预览失效，请重新运行安装命令核对差异。不要在提交期间手工编辑配置。若写入中断，先核对固定配置及其引用的文件。遇到 `PROFILE_EXISTS` 时，保留在用环境，只移出确认未引用的残留文件，再重新预览。启动失败时按报错核对流程、锁和环境。回退前确认旧配置仍包含所有任务需要的执行登记和恢复资料。切换配置不会回滚数据库或结果。
 
 **启动提示“无法建立只读计划挂载”。** 通用 `doctor` 不检查这项能力。启动站点时，本地 custom、具名文件模式的本地 Snakemake 和 Nextflow 共用一次检查。请管理员核对临时目录、非特权用户命名空间、挂载命名空间和 `mount_setattr` 支持，修复后重启再看就绪状态。其他无需这种挂载的流程可单独检查。
 

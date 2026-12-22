@@ -104,16 +104,21 @@ func (p localPack) identity() (catalogLock, error) {
 }
 
 func catalogDocument(path string, dst any) map[string]any {
+	doc, _ := catalogSnapshot(path, dst)
+	return doc
+}
+
+func catalogSnapshot(path string, dst any) (map[string]any, []byte) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	parsed, err := parseManifest(raw, dst)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	doc, _ := parsed.(map[string]any)
-	return doc
+	return doc, raw
 }
 
 func catalogCommand(args []string) (any, error) {

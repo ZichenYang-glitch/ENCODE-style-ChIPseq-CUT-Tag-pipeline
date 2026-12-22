@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,12 +16,14 @@ import (
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
 	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
-const installUsage = `helixweave pack install PACK [--config site.json] [--out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--offline | --online] [--json]
+const installUsage = `helixweave pack install PACK [--config site.json] [--manage-site | --out NEW_DIR] [--reference REV] [--profile changes.json] [--image KEY=IMAGE@sha256:DIGEST] [--include-nextflow-config] [--nextflow-profile NAME] [--local-admin | --approval LOCK] [--offline | --online] [--json]
 已有站点增装、补选参考、只读转执行或换版。Standard 本地 Snakemake、自建文件流程用 --profile 指向本站 local 环境。
 指定的本机管理账号在交互终端核对预览后输入 y 确认 [y/N]，回车取消。
-仅保存新配置，排空任务后用新配置重启。--online 允许确认前查询镜像清单，确认后只拉取缺项。
+新版 init 的站点按原路径保存，排空任务后沿原入口重启一次。手工站点默认另存，可用 --manage-site 一次纳入。--out 只导出。
+--online 允许确认前查询镜像清单，确认后只拉取缺项。
 --json 始终只读。非交互默认只预览。显式 --local-admin 或 --approval 仍按 next 分两步操作。`
 
 type installImage struct {
@@ -33,7 +37,7 @@ type installImage struct {
 type installation struct {
 	source             deployment
 	doc, sourceProfile map[string]any
-	config, out        string
+	original           []byte
 	prior              *executionPack
 	known              map[localPack]catalogLock
 }
@@ -113,16 +117,130 @@ func (r *siteDraft) imageSummary(pins map[string]runner.TaskImage, keys map[stri
 }
 
 func (r *siteDraft) install(c installation, d deployment, session *installSession) error {
-	write, local := session.options.write, session.options.local
-	out := c.out
-	if out == "" {
-		out = filepath.Join(filepath.Dir(c.config), "site-"+r.Lock[:12])
+	o := session.options
+	adopting := o.manage && !c.source.ManagedSite
+	r.Managed = o.out == "" && (c.source.ManagedSite || o.manage)
+	out := o.out
+	if r.Managed {
+		out = o.config
+	} else if out == "" {
+		out = filepath.Join(filepath.Dir(o.config), "site-"+r.Lock[:12])
 	}
 	target, err := filepath.Abs(out)
 	if err != nil {
 		return err
 	}
+	r.Site = filepath.Join(target, "site.json")
 	d.SiteProfile = filepath.Join(target, "profile.json")
+	if r.Managed {
+		r.Site = target
+		d.SiteProfile = filepath.Join(filepath.Dir(target), "profile-"+r.Lock+".json")
+	}
+	if err := r.planInstall(c, d); err != nil {
+		return err
+	}
+	if c.prior == nil {
+		r.ProfileTarget = d.SiteProfile
+	}
+	if r.Action == "unchanged" && adopting {
+		r.Action = "manage_site"
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	const check = "请用 pack list 核实服务实际加载的流程，另查参考和运行预检。"
+	if r.Action == "unchanged" {
+		r.Site, r.Hint, r.Next = o.config, "磁盘配置无变化，未写入。未核实服务状态。", check
+		if r.Contract != "" && len(r.Revisions) == 0 {
+			r.Next += " 请核对候选修订。没有候选时请先登记兼容参考。"
+		}
+		if !r.hasGaps() {
+			if o.write && o.preview != "" {
+				return r.stale()
+			}
+			return nil
+		}
+		raw, err := json.Marshal([]any{o.config, c.doc, r.Filled, o.local})
+		if err != nil {
+			return err
+		}
+		return r.confirm(exe, pack.Digest(raw), session)
+	}
+	parent, err := openRoot(filepath.Dir(target), safefs.Work)
+	if err != nil {
+		r.need("DIR", "请核对配置目录权限，或用 --out 指定已有父目录下的新目录。")
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	demo := filepath.Join(filepath.Dir(exe), "demo-state")
+	if strings.ContainsAny(target, ",:\r\n") || strings.HasPrefix(target+"/", demo+"/") || !c.source.permitsOutput(parent, d.PackDir) {
+		r.need("DIR", "请用 --out 在 Pack、站点卷和输入目录之外指定新目录，保留原件。")
+		return os.ErrInvalid
+	}
+	key := fieldKey(c.doc, "ManagedSite")
+	if r.Managed {
+		info, err := os.Lstat(target)
+		if err != nil || !info.Mode().IsRegular() {
+			r.need("config", "请指定实际站点配置文件，不可使用链接。")
+			return os.ErrInvalid
+		}
+		c.doc[key] = true
+		r.Hint = "确认后更新固定配置。当前服务不变，可连续增装后沿原入口重启一次。"
+		if adopting {
+			r.Hint = "本次将此配置纳入管理，以后增装默认更新此文件。" + r.Hint
+		}
+	} else {
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			r.need("DIR", "请用 --out 指定尚不存在的新目录。")
+			return os.ErrInvalid
+		}
+		if c.source.ManagedSite {
+			delete(c.doc, key)
+		}
+		r.Hint = "确认后只写新配置。现有站点保持运行，排空活动任务后再切换。"
+	}
+	raw, err := json.Marshal([]any{r.Site, pack.Digest(c.original), c.doc, c.sourceProfile, r.Filled, r.Action, o.local})
+	if err != nil {
+		return err
+	}
+	if err := r.confirm(exe, pack.Digest(raw), session); err != nil || !o.write {
+		return err
+	}
+	if r.Managed {
+		if err := r.publish(parent, c); err != nil {
+			if r.Code == "" {
+				r.need("config", "固定配置保存未确认。请核对配置和环境文件、磁盘及权限后重新预览。")
+			}
+			return err
+		}
+		r.Hint = "固定配置已保存。服务加载和运行就绪情况未核实。"
+		r.Next = check
+		if r.Apply == "restart" {
+			r.Next = "可继续增装，排空任务后沿原命令重启一次。" + check
+		}
+	} else {
+		base := filepath.Base(target)
+		if err := parent.Mkdir(base); err != nil {
+			return err
+		}
+		var profile *runner.Site
+		if c.prior == nil {
+			profile = &r.Filled
+		}
+		if err := writeSiteFiles(parent, base, profile, c.doc); err != nil {
+			r.need("DIR", "新配置未写完。原配置仍可用，请检查磁盘和权限后另选目录。")
+			return err
+		}
+		r.Hint = "新配置已保存，尚未加载。原配置不变。排空活动任务并停止原服务后再切换。" + check
+		r.Next = initCommand([]string{exe, "serve", "--config", r.Site})
+	}
+	r.Written = true
+	return nil
+}
+
+func (r *siteDraft) planInstall(c installation, d deployment) error {
 	if prior := c.prior; prior != nil {
 		// A generated filename is not a new execution setting. Compare actual
 		// bindings, including any overrides, before reusing the registered entry.
@@ -152,65 +270,45 @@ func (r *siteDraft) install(c installation, d deployment, session *installSessio
 		}
 		return err
 	}
-	if r.Action == "unchanged" {
-		r.Site, r.Hint, r.Next = c.config, "此版本已在配置中启用，未写入。", "无需重启。运行就绪情况以站点预检为准。"
-		if r.Contract != "" && len(r.Revisions) == 0 {
-			r.Next = "请核对候选修订。没有候选时请先登记兼容参考。"
-		}
-		if r.hasGaps() {
-			raw, err := json.Marshal([]any{c.config, c.doc, r.Filled, local})
-			if err != nil {
-				return err
-			}
-			exe, err := os.Executable()
-			if err != nil {
-				return err
-			}
-			return r.confirm(exe, pack.Digest(raw), session)
-		}
-		return nil
-	}
-	parent, err := openRoot(filepath.Dir(target), safefs.Work)
-	if err != nil {
-		r.need("DIR", "管理员请用 --out 指定已有父目录下的新目录。")
-		return err
-	}
-	defer func() { _ = parent.Close() }()
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	demo := filepath.Join(filepath.Dir(exe), "demo-state")
-	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) || strings.ContainsAny(target, ",:\r\n") ||
-		strings.HasPrefix(target+"/", demo+"/") || !c.source.permitsOutput(parent, d.PackDir) {
-		r.need("DIR", "请用 --out 在 Pack、站点卷和输入目录之外指定新目录，保留原件。")
-		return os.ErrInvalid
-	}
-	r.Site = filepath.Join(target, "site.json")
-	raw, err = json.Marshal([]any{r.Site, c.source, c.doc, c.sourceProfile, r.Filled, r.Action, local})
-	if err != nil {
-		return err
-	}
-	r.Hint = "确认后只写新配置。现有站点保持运行，排空活动任务后再切换。"
-	if err := r.confirm(exe, pack.Digest(raw), session); err != nil || !write {
-		return err
-	}
-	base := filepath.Base(target)
-	if err := parent.Mkdir(base); err != nil {
-		return err
-	}
-	profile := &r.Filled
-	if c.prior != nil {
-		profile = nil // Reference grants keep the registered SiteProfile.
-	}
-	if err := writeSiteFiles(parent, base, profile, c.doc); err != nil {
-		r.need("DIR", "新配置未写完。原配置仍可用，请检查磁盘和权限后另选目录。")
-		return err
-	}
-	r.Written = true
-	r.Hint = "新配置已保存，尚未加载。请排空活动任务并停止原服务。需要回退时用原配置启动。"
-	r.Next = initCommand([]string{exe, "serve", "--config", r.Site})
 	return nil
+}
+
+func (r *siteDraft) stale() error {
+	r.Next = "请重新预览并核对最新配置。"
+	return r.fail("PREVIEW_CHANGED", "站点或资源与预览不一致，未写入。")
+}
+
+// The directory stays stable across site.json renames. Never hold the
+// lock while prompting, checking reference contents or pulling images.
+func (r *siteDraft) publish(parent *safefs.Root, c installation) error {
+	dir, err := parent.Directory(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
+	name := filepath.Base(r.Site)
+	current, err := parent.Read(name)
+	if err != nil {
+		return r.stale()
+	}
+	defer func() { _ = current.Close() }()
+	raw, err := io.ReadAll(current)
+	if err != nil || !bytes.Equal(raw, c.original) {
+		return r.stale()
+	}
+	if r.ProfileTarget != "" {
+		if err := writeSiteJSON(parent, filepath.Base(r.ProfileTarget), r.Filled, false); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				r.Next = "请核对目标环境文件及其使用情况。保留在用文件，将已确认未使用的残留文件移出后重新预览。"
+				return r.fail("PROFILE_EXISTS", "目标环境文件已存在，未覆盖或更改站点配置。")
+			}
+			return err
+		}
+	}
+	return writeSiteJSON(parent, name, c.doc, true)
 }
 
 // Keep the shell command directly copyable. --json retains the full structured
@@ -221,7 +319,7 @@ func (r siteDraft) installText() string {
 	}
 	var b strings.Builder
 	if r.ID != "" {
-		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "grant_reference": "补选参考", "unchanged": "已登记", "draft": "首装草稿"}[r.Action]
+		action := map[string]string{"add_execution": "增装", "promote_execution": "只读登记转执行", "switch_execution": "切换版本", "grant_reference": "补选参考", "unchanged": "已登记", "manage_site": "纳入管理", "draft": "首装草稿"}[r.Action]
 		if !r.OK {
 			action = "未应用"
 		}
@@ -297,6 +395,9 @@ func (r siteDraft) installText() string {
 	}
 	if len(r.Missing) > 0 {
 		fmt.Fprintln(&b, "缺项 ", strings.Join(r.Missing, ", "))
+	}
+	if r.ProfileTarget != "" {
+		fmt.Fprintln(&b, "新环境文件 ", r.ProfileTarget)
 	}
 	if r.Site != "" {
 		fmt.Fprintln(&b, "配置 ", r.Site)

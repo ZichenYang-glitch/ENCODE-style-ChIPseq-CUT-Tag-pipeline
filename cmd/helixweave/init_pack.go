@@ -40,6 +40,8 @@ type siteDraft struct {
 	ProfileSource  *profileSource  `json:"profile_source,omitempty"`
 	InputDir       string          `json:"input_dir,omitempty"`
 	ReferenceDir   string          `json:"reference_dir,omitempty"`
+	Managed        bool            `json:"managed,omitempty"`
+	ProfileTarget  string          `json:"profile_target,omitempty"`
 	Site           string          `json:"site,omitempty"`
 	Next           string          `json:"next"`
 	imageSources   map[string][]string
@@ -61,6 +63,7 @@ type installOptions struct {
 	dir, target, config, out                   string
 	input, refs, manifest, revision            string
 	approval, preview                          string
+	manage                                     bool
 	env                                        environmentOptions
 }
 
@@ -84,6 +87,7 @@ func (session *installSession) parse(args []string, machine, install bool) (site
 			o.dir = args[0]
 		}
 		o.config = "site.json"
+		f.BoolVar(&o.manage, "manage-site", false, "")
 		f.StringVar(&o.out, "out", "", "")
 	} else {
 		f.StringVar(&o.dir, "pack", "", "")
@@ -121,7 +125,7 @@ func (session *installSession) parse(args []string, machine, install bool) (site
 	})
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" ||
 		f.Parse(args[1:]) != nil || f.NArg() != 0 || o.dir == "" ||
-		session.online && session.offline || o.manifest != "" && o.revision != "" || o.preview != "" && !o.write {
+		o.manage && o.out != "" || session.online && session.offline || o.manifest != "" && o.revision != "" || o.preview != "" && !o.write {
 		r.Next = usage
 		return r, os.ErrInvalid
 	}
@@ -175,8 +179,9 @@ func (session *installSession) prepare() (siteDraft, error) {
 	install := o.install
 	var source deployment
 	var doc map[string]any
+	var original []byte
 	if !o.inspect && !o.standalone {
-		doc = catalogDocument(o.config, &source)
+		doc, original = catalogSnapshot(o.config, &source)
 		if doc == nil {
 			r.need("config", "站点管理员请用 --config 指定可信的本站配置，核对字段和参考声明。")
 			return r, os.ErrInvalid
@@ -258,7 +263,7 @@ func (session *installSession) prepare() (siteDraft, error) {
 	}
 
 	template := source
-	change := installation{source: source, doc: doc, config: o.config, out: o.out}
+	change := installation{source: source, doc: doc, original: original}
 	var env map[string]any
 	if install {
 		template, env = change.template(&r, wf.Driver())
@@ -399,6 +404,8 @@ func (r *siteDraft) finish(change installation, d deployment, session *installSe
 		return os.ErrInvalid
 	}
 	r.Site = filepath.Join(target, "site.json")
+	d.ManagedSite, r.Managed = true, true
+	r.ProfileTarget = filepath.Join(target, "profile.json")
 	// The two-step format binds only the resolved draft. In one terminal
 	// session also notice changes to the source while the prompt is open.
 	snapshot := []any{r.Site, d, r.Filled}
@@ -951,17 +958,18 @@ func writeDraft(parent *safefs.Root, target string, d *deployment, site runner.S
 }
 
 func writeSiteFiles(parent *safefs.Root, base string, site *runner.Site, doc any) error {
-	write := func(name string, value any) error {
-		data, err := json.MarshalIndent(value, "", "  ")
-		if err != nil {
-			return err
-		}
-		return parent.Write(filepath.Join(base, name), bytes.NewReader(append(data, '\n')), false)
-	}
 	if site != nil {
-		if err := write("profile.json", site); err != nil {
+		if err := writeSiteJSON(parent, filepath.Join(base, "profile.json"), site, false); err != nil {
 			return err
 		}
 	}
-	return write("site.json", doc)
+	return writeSiteJSON(parent, filepath.Join(base, "site.json"), doc, false)
+}
+
+func writeSiteJSON(parent *safefs.Root, name string, value any, replace bool) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return parent.Write(name, bytes.NewReader(append(data, '\n')), replace)
 }
