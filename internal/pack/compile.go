@@ -419,7 +419,7 @@ func compile(root *safefs.Root, files map[string]string, installed []byte) (*AST
 			return nil, e
 		}
 	}
-	contract := object{"schema_version": "1.1", "handoffs": []any{}, "tracks": []any{}}
+	contract := object{"handoffs": []any{}, "tracks": []any{}}
 	if e = a.compileDictionary(&r, contract); e != nil {
 		return nil, e
 	}
@@ -438,7 +438,6 @@ func compile(root *safefs.Root, files map[string]string, installed []byte) (*AST
 		if len(installed) != 0 && !bytes.Equal(installed, a.lock) {
 			legacy := *a
 			legacy.tables = true
-			legacy.tableContract(contract)
 			if err := legacy.seal(contract, files); err != nil {
 				return nil, err
 			}
@@ -451,6 +450,10 @@ func compile(root *safefs.Root, files map[string]string, installed []byte) (*AST
 }
 
 func (a *AST) seal(contract object, files map[string]string) error {
+	contract["schema_version"] = a.resultVersion()
+	if a.tables {
+		a.tableContract(contract)
+	}
 	var err error
 	a.resultContract, err = canonical(contract)
 	if err != nil {
@@ -494,11 +497,38 @@ type Dictionary struct {
 	Metrics map[string]Metric
 }
 
+// Process and image inventories can carry Git provenance. All three can
+// carry table validation and delivery mappings without changing version.
+func (a *AST) resultVersion() string {
+	switch {
+	case len(a.resultIntegers) != 0:
+		return "1.9"
+	case a.HasProcessInventory():
+		return "1.8"
+	case a.decl.Engine.InternalImages != nil:
+		return "1.10"
+	case a.git.Commit != "":
+		return "1.7"
+	case a.tables && a.delivery:
+		return "1.6"
+	case a.tables:
+		return "1.5"
+	case a.delivery:
+		return "1.11"
+	case a.Driver() == "nextflow":
+		return "1.4"
+	case a.selection:
+		return "1.3"
+	case a.FileOutputs():
+		return "1.2"
+	default:
+		return "1.1"
+	}
+}
+
 func (a *AST) tableContract(contract object) {
-	contract["schema_version"] = "1.5"
 	validation := object{"driver": a.Driver(), "validator_id": "helixweave-tables", "validator_version": "1"}
 	if a.delivery {
-		contract["schema_version"] = "1.6"
 		validation["reference_required"] = a.decl.Reference != nil
 	}
 	if script, ok := a.scripts["qc"]; ok {
@@ -757,28 +787,15 @@ func (a *AST) compileDictionary(r *resources, contract object) error {
 	}
 	contract["roles"], contract["formats"], contract["metrics"] = rolesOut, formatsOut, raw["metrics"]
 	if a.FileOutputs() {
-		contract["schema_version"] = "1.2"
 		contract["required_anchors"] = d.Outputs.Anchors
-		if a.selection {
-			contract["schema_version"] = "1.3"
-		}
-		if traced {
-			contract["schema_version"] = "1.4"
-		}
 	}
 	if e := a.compileDelivery(contract); e != nil {
 		return e
 	}
-	if a.tables {
-		if a.Driver() == "snakemake" {
-			return errors.New("structured tables and mapped delivery require custom or Nextflow, Snakemake supports artifact_role alone on byte outputs")
-		}
-		a.tableContract(contract)
-	} else if a.delivery {
-		contract["schema_version"] = "1.11"
+	if a.tables && a.Driver() == "snakemake" {
+		return errors.New("structured tables and mapped delivery require custom or Nextflow, Snakemake supports artifact_role alone on byte outputs")
 	}
 	if a.git.Commit != "" {
-		contract["schema_version"] = "1.7"
 		contract["source"] = object{"commit": a.git.Commit, "entry_sha256": a.git.EntrySHA256}
 	}
 	if processes := d.Engine.Processes; processes != nil {
@@ -798,15 +815,12 @@ func (a *AST) compileDictionary(r *resources, contract object) error {
 		if len(outputs) != 0 {
 			return errors.New("output process outside process inventory")
 		}
-		contract["schema_version"], contract["processes"] = "1.8", processes
+		contract["processes"] = processes
 	} else if d.Engine.InternalImages != nil {
-		contract["schema_version"], contract["internal_images"] = "1.10", d.Engine.InternalImages
+		contract["internal_images"] = d.Engine.InternalImages
 	}
-	if len(a.resultIntegers) != 0 {
-		if contract["schema_version"] != "1.6" {
-			return errors.New("record counts require a delivery contract")
-		}
-		contract["schema_version"] = "1.9"
+	if len(a.resultIntegers) != 0 && (!a.tables || !a.delivery || a.git.Commit != "" || inventory) {
+		return errors.New("record counts require a delivery contract")
 	}
 	return nil
 }
