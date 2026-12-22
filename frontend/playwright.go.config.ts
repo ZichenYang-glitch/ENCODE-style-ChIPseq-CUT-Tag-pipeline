@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e-go',
+  testIgnore: process.env.HELIXFOLIO_BINARY ? [] : ['**/helixfolio.spec.ts'],
   workers: 1,
   retries: 0,
   use: { actionTimeout: 15_000 },

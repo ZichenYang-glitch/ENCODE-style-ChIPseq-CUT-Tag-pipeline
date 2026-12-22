@@ -19,3 +19,18 @@
 采用现有 Bundle 校验器、Python 的 argparse、sqlite3、文件复制及临时目录、前端已有的 Papa Parse 与虚拟表格。首版提供本地完整结果归档和批量复制。外部任意文件、原始输入归档、远程下载与常驻 Web 目录后续独立规划。
 
 验收覆盖旧代无说明、同样本多条记录、零前缀编号、同名异号、重复归档、不同代、错配交接、损坏拒收、查询交集、批量导出、移盘重建与不改原件。
+
+## 在源码树复验
+
+准备包含工作台的同版 `helixweave` 可执行文件，放入 PATH。前端依赖及 Chromium 沿用项目测试环境。下列测试只使用合成记录和临时站点。独立插件通过环境变量显式加入联测，核心测试不要求安装插件。
+
+```bash
+python3 -B -m unittest discover -s plugins/helixfolio
+cd frontend
+export HELIXWEAVE_BINARY="$(command -v helixweave)"
+export HELIXFOLIO_BINARY="$PWD/../plugins/helixfolio/helixfolio"
+unset HELIXWEAVE_TEST_DOCKER_IMAGE
+npm exec -- playwright test --config playwright.go.config.ts helixfolio.spec.ts
+```
+
+同名的两条记录逆序粘贴。工作台保存后重新打开，完成示例运行。所有者按指定版本交接，重复归档不增加副本。按细胞类型和实验类型同时筛选，验证只命中一行、复制完整版本，移走导出目录中的索引后可以重建并按两个原始编号找回。

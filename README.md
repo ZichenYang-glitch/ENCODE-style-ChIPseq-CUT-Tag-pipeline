@@ -19,6 +19,8 @@ In **Proposed changes**, review the paths alongside each change. One confirmatio
 
 Use **Sample summary → Download original** for an available sample report, or **Reports and files** to locate other reports. **Downstream handoff blocked** calls for checking missing outputs or sample membership. A file may still be downloadable.
 
+After importing or pairing, open **Inputs → Sample details** to give records optional display names and labels. Paste a [details table](packaging/linux/GUIDE.md#设置显示名和样本说明) to match unique sample IDs in any order. Names do not change the workflow inputs or rename files. The owner can include these details in a handoff to [HelixFolio](plugins/helixfolio/README.md), an optional local archive and searchable catalog. Exports copy complete result generations, including other samples in the same generation.
+
 To reuse rows, open **Inputs → Reuse samples**. Search by sample or field value, check the time and row, and expand **Run ID** to verify the source. Choose **Review selection → Confirm and append**. Only your current saved draft for this workflow and your undeleted runs with the same workflow, contract and Pack lock are searchable. Overwritten drafts without a run cannot be recovered. Recheck file pairs and references before preparing a new run.
 
 For a paired-file proposal, review **Remove** and **Keep** before **Apply all to draft**. Ask the agent for the new file assignments. The card cannot show the new file list or final row count.

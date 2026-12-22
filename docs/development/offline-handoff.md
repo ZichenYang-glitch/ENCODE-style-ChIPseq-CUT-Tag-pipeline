@@ -2,6 +2,8 @@
 
 用独立留存的交接记录确认副本属于约定的那一代。以下步骤适用于支持[离线回执](../architecture/workflow-pack-and-hook-v1-spec.md#3-bundlehandoff-v1-与-intakedraft)的 CLI。若旧版只返回代号或不接受带摘要的 `inspect`，保留原始输出，换用支持四项回执的版本复验。
 
+需按样本信息归档时，由运行所有者另存[带说明的交接文件](../../packaging/linux/GUIDE.md#带说明的交接)，随同指定版本交给 [HelixFolio](../../plugins/helixfolio/README.md)。说明是用户填写的检索信息，不在科学结果的摘要内。默认交接、规范字节及下列离线核验方式保持不变。
+
 ## 先留凭据，再收副本
 
 从已授权的[交接页或 API](../architecture/frontend-and-agent-plugin-v1-spec.md#37-generation-pin-与-canonical-字节)选定目标代，独立于副本保存 `run_id`、`attempt_id`、`generation_id`、`manifest_sha256`。恢复后取发布这一代的 Attempt。切代后重新取四项，不沿用旧命令。

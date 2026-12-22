@@ -1,8 +1,8 @@
 # HelixWeave Product Roadmap
 
-## 2026-12-22 · 样本信息与独立归档
+## 2026-12-22 · 样本信息与独立归档（IRENE-588）
 
-维护者批准并行开发。以 `387850ee` 为基线，先固定[样本说明契约](../architecture/sample-source.md#样本显示名与可选说明)和 [HelixFolio 方案](../architecture/helixfolio.md)，随后实现编辑、快照与交接，以及独立归档、检索和批量导出。最后使用同版合成数据联测并独立复核。HelixFolio 不加入 v1.0 核心依赖。
+**本地集成候选。** 基线 `387850ee`。在 `df3beb22` 固定[样本说明契约](../architecture/sample-source.md#样本显示名与可选说明)和 [HelixFolio 方案](../architecture/helixfolio.md)。工作台 `5a0feb9f` 支持逐行和批量编辑，快照及交接 `76dc7627` 默认不外发说明。独立工具支持完整结果归档、组合检索和批量导出。合成站点联测与独立复核证据记入 IRENE-588。HelixFolio 不加入 v1.0 核心依赖。
 
 ## 2026-12-22 · 选样与增装的日常使用（IRENE-585）
 

@@ -62,6 +62,22 @@ sha256sum --quiet -c SHA256SUMS
 2. 连表头一起粘贴，检查行数和单位。若出现 **Match columns**，逐列选择流程字段。以计数演示为例，将 `Lab ID` 对应到 `sample`，将 `Count` 对应到 `fragments`，不用的备注列选 **Ignore column**。映射只用于本次导入。追加用 **Append records**，相同样本不会自动合并。想沿用设置换整批输入时，选 **Replace all**，核对新增、移除和修改，再点 **Replace records**。这会清除旧配对。差异不符就点 **Cancel**。
 3. 等到 **Draft saved**，核对样本和行数。导入只填表，不能在单元格中粘贴本机路径或复制旧草稿的文件标识来绑定文件。
 
+### 设置显示名和样本说明
+
+导入样本表或确认文件配对后，若流程声明了样本编号列，可在 **Inputs → Sample details** 改显示名，填原始编号、批次、细胞类型、实验类型或条件。都可以留空。先勾选要改的记录，未勾选时编辑当前筛选范围。显示名可以重复。改它不会移动文件、改文件名或更改配对，流程和结果仍使用原样本编号。流程自己要求的必填参数仍在主表或设置中填写。
+
+**批量填写。** 点 **Paste TSV**，从表格粘贴包含表头的列。下例对应随包 `example.tsv` 的两条记录，列之间用制表符。请把原始编号按文本保存以保留前导零。
+
+```tsv
+sample_id	display_name	source_id	batch_id	cell_type	experiment_type	condition
+A	示例甲	0001	B01	iPSC	Demo	组一
+B	示例乙	0002	B01	NPC	Demo	组二
+```
+
+`sample_id` 要与草稿中的样本编号完全一致，行序可以不同。只需提供要更新的列，省略列保留原值，空格子会清除对应说明。若同一个编号有多条记录，请逐行编辑。核对预览后点 **Apply details**，等 **Draft saved**。在 **Reuse samples** 可以用显示名或原始编号找回记录。整批替换会换掉原行，请重新核对说明和配对。
+
+创建运行时保存一份当时的说明，后续修改草稿不会影响它。默认交接不包含说明。需要归档时，运行所有者可用[带说明的交接](#带说明的交接)。不要填写可识别个人的信息或凭据。
+
 ### 查找并复用已保存的样本
 
 1. 打开 **Inputs → Reuse samples**，输入样本名或其他字段值。只能查本人在当前流程的最新已保存草稿，以及本人同流程、同契约、同包锁的未删除运行。若覆盖旧草稿前没有创建运行，就无法找回旧行。
@@ -150,6 +166,17 @@ sha256sum --quiet -c SHA256SUMS
 **查一项指标。** 在 **Quality checks** 看样本、数值、单位和缺失原因。**Metric source** 找原始出处，可能是多样本共享表。**Sample files** 只找明确归给该样本的文件。例如选择 S1 不会带出 S10 或共享表。出现 **Source not recorded** 时不能用同名文件代替。用 **Back to QC** 返回指标行。
 
 普通 Bulk 执行版的 `rseqc.tin.median_score` 取自该样本 TIN 原表的 `TIN(median)`，单位为 `score`。它只描述这一项测量，不能据此判定整批质量或推断已交付合并矩阵。
+
+### 带说明的交接
+
+同版 CLI 连接本站并以运行所有者身份认证后，将 `run`、`generation` 换成指定运行和结果版本的编号，在新的私有目录执行下列命令。普通交接和结果下载不需此步骤。
+
+```bash
+umask 077
+./helixweave bundle handoff "$run" --generation "$generation" --with-sample-annotations --json > handoff.json
+```
+
+确认命令成功后，把交接文件与对应的完整结果目录交给有权限的归档人员。说明保存在交接文件的 `sample_annotations` 中。旧运行没有说明时不会推测或补写。可选工具 HelixFolio 单独分发，筛选命中一条记录时会导出对应的整个结果版本，可能含其他样本及说明。分享前请核对范围。
 
 ### Salmon 矩阵
 
