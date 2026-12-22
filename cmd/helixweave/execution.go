@@ -109,6 +109,13 @@ func (d deployment) executors(ctx context.Context, roots map[safefs.Role]*safefs
 	}
 	for i, p := range d.executions() {
 		if err := register(p); err != nil {
+			// Only consult the approved identity on failure. A broken lock
+			// cannot supply a trusted workflow ID.
+			if lock, e := p.identity(); e == nil {
+				err = fmt.Errorf("%w（%s@%s 未加载，站点启动失败）", err, lock.ID, lock.Version)
+			} else {
+				err = fmt.Errorf("%w（无法核实流程身份，站点启动失败）", err)
+			}
 			if i == 0 {
 				return c, nil, fmt.Errorf("site.%w", err)
 			}

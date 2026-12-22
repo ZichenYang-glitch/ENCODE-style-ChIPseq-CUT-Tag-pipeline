@@ -40,6 +40,8 @@ type siteDraft struct {
 	ProfileSource  *profileSource  `json:"profile_source,omitempty"`
 	InputDir       string          `json:"input_dir,omitempty"`
 	ReferenceDir   string          `json:"reference_dir,omitempty"`
+	Managed        bool            `json:"managed,omitempty"`
+	ProfileTarget  string          `json:"profile_target,omitempty"`
 	Site           string          `json:"site,omitempty"`
 	Next           string          `json:"next"`
 	imageSources   map[string][]string
@@ -55,67 +57,86 @@ func (r *siteDraft) need(field, next string) {
 	}
 }
 
-func (session *installSession) prepare(args []string, machine, install bool) (siteDraft, error) {
+type installOptions struct {
+	args                                       []string // only for the operator-facing next command
+	install, standalone, inspect, local, write bool
+	dir, target, config, out                   string
+	input, refs, manifest, revision            string
+	approval, preview                          string
+	manage                                     bool
+	env                                        environmentOptions
+}
+
+type environmentOptions struct {
+	profile, runtime, named string
+	includeSet, includeCfg  bool
+	images                  map[string]string
+}
+
+func (session *installSession) parse(args []string, machine, install bool) (siteDraft, error) {
+	o := &session.options
+	o.install = install
 	var r siteDraft
 	f := flag.NewFlagSet("init", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	var dir, config, out, input, refs, manifest string
+
 	usage := initPackUsage
 	if install {
 		usage = installUsage
 		if len(args) > 0 {
-			dir = args[0]
+			o.dir = args[0]
 		}
-		config = "site.json"
-		f.StringVar(&out, "out", "", "")
+		o.config = "site.json"
+		f.BoolVar(&o.manage, "manage-site", false, "")
+		f.StringVar(&o.out, "out", "", "")
 	} else {
-		f.StringVar(&dir, "pack", "", "")
-		f.StringVar(&input, "input-dir", "", "")
-		f.StringVar(&refs, "reference-dir", "", "")
-		f.StringVar(&manifest, "reference-file", "", "")
+		f.StringVar(&o.dir, "pack", "", "")
+		f.StringVar(&o.input, "input-dir", "", "")
+		f.StringVar(&o.refs, "reference-dir", "", "")
+		f.StringVar(&o.manifest, "reference-file", "", "")
 	}
-	f.StringVar(&config, "config", config, "")
-	var approval, invalid string
+	f.StringVar(&o.config, "config", o.config, "")
+	var invalid string
 	f.Func("approval", "", func(value string) error {
-		if approval != "" || strings.TrimSpace(value) == "" {
+		if o.approval != "" || strings.TrimSpace(value) == "" {
 			invalid = "approval"
 		}
-		approval = value
+		o.approval = value
 		return nil
 	})
-	local := f.Bool("local-admin", false, "")
-	profile := f.String("profile", "", "")
-	runtime := f.String("runtime", "", "")
-	includeCfg := f.Bool("include-nextflow-config", false, "")
-	named := f.String("nextflow-profile", "", "")
-	revision := f.String("reference", "", "")
+	f.BoolVar(&o.local, "local-admin", false, "")
+	f.StringVar(&o.env.profile, "profile", "", "")
+	f.StringVar(&o.env.runtime, "runtime", "", "")
+	f.BoolVar(&o.env.includeCfg, "include-nextflow-config", false, "")
+	f.StringVar(&o.env.named, "nextflow-profile", "", "")
+	f.StringVar(&o.revision, "reference", "", "")
 	f.BoolVar(&session.online, "online", false, "")
 	f.BoolVar(&session.offline, "offline", false, "")
-	write := f.Bool("write", false, "")
-	preview := f.String("preview-sha256", "", "")
-	images := map[string]string{}
+	f.BoolVar(&o.write, "write", false, "")
+	f.StringVar(&o.preview, "preview-sha256", "", "")
+	o.env.images = map[string]string{}
 	f.Func("image", "", func(value string) error {
 		process, image, ok := strings.Cut(value, "=")
-		if !ok || process == "" || image == "" || images[process] != "" {
+		if !ok || process == "" || image == "" || o.env.images[process] != "" {
 			return os.ErrInvalid
 		}
-		images[process] = image
+		o.env.images[process] = image
 		return nil
 	})
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") || strings.TrimSpace(args[0]) == "" ||
-		f.Parse(args[1:]) != nil || f.NArg() != 0 || dir == "" ||
-		session.online && session.offline || manifest != "" && *revision != "" || *preview != "" && !*write {
+		f.Parse(args[1:]) != nil || f.NArg() != 0 || o.dir == "" ||
+		o.manage && o.out != "" || session.online && session.offline || o.manifest != "" && o.revision != "" || o.preview != "" && !o.write {
 		r.Next = usage
 		return r, os.ErrInvalid
 	}
-	if machine && *write {
+	if machine && o.write {
 		r.Next = "安装命令的 --json 只读。核对预览后在终端执行完整的 next 命令，不加 --json。"
 		return r, os.ErrPermission
 	}
 	// Explicit approval and write flags retain the two-command flow.
-	standalone := !install && config == "" && *profile != ""
-	defaultLocal := (config != "" || standalone) && approval == "" && !*write
-	includeSet, writeSet := false, false
+	o.standalone = !install && o.config == "" && o.env.profile != ""
+	defaultLocal := (o.config != "" || o.standalone) && o.approval == "" && !o.write
+	writeSet := false
 	f.Visit(func(opt *flag.Flag) {
 		if opt.Name == "local-admin" {
 			defaultLocal = false
@@ -124,7 +145,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 			writeSet = true
 		}
 		if opt.Name == "include-nextflow-config" {
-			includeSet = true
+			o.env.includeSet = true
 		}
 		if opt.Name != "image" && opt.Name != "approval" && opt.Name != "preview-sha256" && strings.TrimSpace(opt.Value.String()) == "" {
 			invalid = opt.Name
@@ -136,20 +157,31 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	}
 	session.interactive = defaultLocal && !writeSet && !machine && session.terminal != nil && session.admin()
 	if defaultLocal {
-		*local = true
+		o.local = true
 		if !session.interactive {
-			args = append(args, "--local-admin")
+			args = append(slices.Clone(args), "--local-admin")
 		}
 	}
-	if *local && approval != "" {
+	if o.local && o.approval != "" {
 		r.need("approval", "已有独立记录时只用 --approval，不能与 --local-admin 混用。")
 		return r, os.ErrInvalid
 	}
-	inspect := !install && !*local && approval == "" && !*write
+	o.inspect = !install && !o.local && o.approval == "" && !o.write
+
+	o.target, o.args = args[0], args
+	return r, nil
+}
+
+// Reopen mutable inputs for each pass. No Pack or site handles survive a prompt.
+func (session *installSession) prepare() (siteDraft, error) {
+	var r siteDraft
+	o := session.options
+	install := o.install
 	var source deployment
 	var doc map[string]any
-	if !inspect && !standalone {
-		doc = catalogDocument(config, &source)
+	var original []byte
+	if !o.inspect && !o.standalone {
+		doc, original = catalogSnapshot(o.config, &source)
 		if doc == nil {
 			r.need("config", "站点管理员请用 --config 指定可信的本站配置，核对字段和参考声明。")
 			return r, os.ErrInvalid
@@ -157,7 +189,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	}
 	var d deployment
 	var err error
-	d.PackDir, err = filepath.Abs(dir)
+	d.PackDir, err = filepath.Abs(o.dir)
 	if err != nil {
 		return r, err
 	}
@@ -167,7 +199,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		return r, err
 	}
 	defer func() { _ = src.Close() }()
-	if inspect {
+	if o.inspect {
 		r.Candidate, err = pack.InspectInstalled(src)
 		if err != nil {
 			r.need("Pack", "安装内容不完整或不一致。管理员请从可信来源核对 Pack 声明、执行入口、安装锁和表单文件。")
@@ -182,7 +214,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		return r, os.ErrInvalid
 	}
 	var wf *pack.AST
-	if *local {
+	if o.local {
 		wf, err = pack.PreviewInstalled(src)
 		if err != nil {
 			r.need("Pack", "请对照可信发布记录恢复完整的 Pack、安装锁和表单。")
@@ -190,7 +222,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		}
 		d.PackLockSHA256 = wf.LockDigest()
 	} else {
-		d.PackLockSHA256, err = initApproval(src, d.PackDir, approval)
+		d.PackLockSHA256, err = initApproval(src, d.PackDir, o.approval)
 		if err != nil {
 			r.need("approval", "管理员请用 --approval 指定包外独立留存的核准锁原件，不能用待装包内的文件或链接。")
 			return r, err
@@ -203,7 +235,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		}
 	}
 	r.ID, r.Version, r.Lock = wf.ID(), wf.Version(), wf.LockDigest()
-	if *local || install {
+	if o.local || install {
 		d.PackVersion = r.Version
 	}
 	coords := wf.TaskCoordinates()
@@ -221,7 +253,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		return r, os.ErrInvalid
 	}
 	native := wf.Driver() != "nextflow"
-	if standalone && !native {
+	if o.standalone && !native {
 		r.need("config", "Nextflow 首装请用 --config 指定站点配置。")
 		return r, os.ErrInvalid
 	}
@@ -231,7 +263,8 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	}
 
 	template := source
-	change := installation{source: source, doc: doc, config: config, out: out}
+	change := installation{source: source, doc: doc, original: original}
+	change.adopting = o.manage && !source.ManagedSite
 	var env map[string]any
 	if install {
 		template, env = change.template(&r, wf.Driver())
@@ -276,25 +309,28 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 	oldProfile, oldInclude := r.Filled.NextflowProfile, r.Filled.IncludeNextflowConfig
 	session.processes = wf.Processes()
 	if native {
-		if *runtime != "" && *runtime != "local" || *named != "" || includeSet || len(images) != 0 || session.online {
+		if o.env.runtime != "" && o.env.runtime != "local" || o.env.named != "" || o.env.includeSet || len(o.env.images) != 0 || session.online {
 			r.need("Runtime", "本地文件流程只使用 local 环境，请移除镜像、联网或 Nextflow 选项。")
 			return r, os.ErrInvalid
 		}
-		r.localEnvironment(env, d, src, wf, *profile, template.SiteProfile)
+		r.localEnvironment(env, d, src, wf, o.env.profile, template.SiteProfile)
 	} else {
-		r.environment(env, template, d, src, wf, *profile, *runtime, *named, includeSet, *includeCfg, images, install, coords, session.online)
+		r.environment(env, template, d, src, wf, o.env, install, coords, session.online)
 	}
 	if coords != nil && r.Filled.Runtime == "docker" && r.Filled.Engine == "nextflow" && !slices.Contains(r.Missing, "SiteProfile") {
 		r.planImages(session, source, coords)
 	}
-	if prior := change.prior; prior != nil && len(prior.ReferenceRevisions) != 0 && *revision == "" {
+	if prior := change.prior; prior != nil && len(prior.ReferenceRevisions) != 0 && o.revision == "" {
 		r.Contract, r.Slots = wf.ReferenceRequirements()
 		d.ReferenceRevisions = prior.ReferenceRevisions
 		r.Revisions = prior.ReferenceRevisions
 	} else {
-		r.resources(template, &d, wf, input, refs, *revision, manifest, install)
+		r.resources(template, &d, wf, o.input, o.refs, o.revision, o.manifest, install)
 	}
-	if len(r.Revisions) > 0 && session.verifyFiles(*write, *local) {
+	// Only an unchanged registration without adoption or image repair
+	// skips the confirmation pass and needs its grant checked now.
+	unchanged := change.prior != nil && len(change.prior.ReferenceRevisions) > 0 && !change.adopting && !r.hasGaps()
+	if len(r.Revisions) > 0 && (session.verifyFiles() || unchanged) {
 		registry := source
 		if !install {
 			registry = d
@@ -307,7 +343,7 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 		return r, os.ErrInvalid
 	}
 	if install {
-		err = r.install(change, d, args, *write, *local, *preview, session)
+		err = r.install(change, d, session)
 		if err != nil {
 			r.Action, r.Apply = "", ""
 		} else if r.Contract != "" && len(r.Revisions) == 0 {
@@ -316,18 +352,18 @@ func (session *installSession) prepare(args []string, machine, install bool) (si
 			r.Hint += fmt.Sprintf(" 换版设置变更，NextflowProfile %q → %q，IncludeNextflowConfig %t → %t。", oldProfile, r.Filled.NextflowProfile, oldInclude, r.Filled.IncludeNextflowConfig)
 		}
 	} else {
-		if *local || coords != nil {
+		if o.local || coords != nil {
 			r.Candidate = wf.Candidate()
 		}
-		err = r.finish(change, d, args, *write, *local, *preview, session)
+		err = r.finish(change, d, session)
 	}
 	r.OK = err == nil
 	return r, err
 }
 
-func (r *siteDraft) finish(change installation, d deployment, args []string, write, local bool, preview string, session *installSession) error {
+func (r *siteDraft) finish(change installation, d deployment, session *installSession) error {
 	source := change.source
-	target, err := filepath.Abs(args[0])
+	target, err := filepath.Abs(session.options.target)
 	if err != nil {
 		return err
 	}
@@ -370,10 +406,12 @@ func (r *siteDraft) finish(change installation, d deployment, args []string, wri
 		return os.ErrInvalid
 	}
 	r.Site = filepath.Join(target, "site.json")
+	d.ManagedSite, r.Managed = true, true
+	r.ProfileTarget = filepath.Join(target, "profile.json")
 	// The two-step format binds only the resolved draft. In one terminal
 	// session also notice changes to the source while the prompt is open.
 	snapshot := []any{r.Site, d, r.Filled}
-	if session.interactive || session.preview != "" {
+	if session.interactive {
 		snapshot = append(snapshot, change.doc, change.sourceProfile)
 	}
 	raw, err := json.Marshal(snapshot)
@@ -381,17 +419,20 @@ func (r *siteDraft) finish(change installation, d deployment, args []string, wri
 		return err
 	}
 	digest := pack.Digest(raw)
-	if r.Filled.Runtime == "apptainer" && session.verifyFiles(write, local) {
+	if r.Filled.Runtime == "apptainer" && session.verifyFiles() {
 		if r.Filled.CheckImages(context.Background(), session.processes) != nil {
 			r.need("TaskImages", "请核对 --profile 的进程键集、本地 SIF 路径及文件 SHA256。")
 			return os.ErrInvalid
 		}
 		r.Hint += fmt.Sprintf(" 已核对 %d 个进程键的本地 SIF 文件摘要。", len(session.processes))
 	}
-	if err := r.confirm(append([]string{exe, "init"}, args...), digest, write, local, preview, session); err != nil {
+	if err := r.confirm(exe, digest, session); err != nil {
 		return err
 	}
-	if write {
+	if session.options.write {
+		if err := r.verifyAfterPull(d.executionSettings, d); err != nil {
+			return err
+		}
 		if err := writeDraft(parent, target, &d, r.Filled); err != nil {
 			r.need("DIR", "草稿未写完。请保留现场，检查磁盘和权限后另选新目录。")
 			return err
@@ -420,7 +461,17 @@ func (r *siteDraft) finish(change installation, d deployment, args []string, wri
 	return nil
 }
 
-func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, preview string, session *installSession) error {
+func (r *siteDraft) confirm(exe, digest string, session *installSession) error {
+	o := &session.options
+	write, local, preview := o.write, o.local, o.preview
+	var cmd []string
+	if !write {
+		cmd = []string{exe, "init"}
+		if o.install {
+			cmd = []string{exe, "pack", "install"}
+		}
+		cmd = append(cmd, o.args...)
+	}
 	digest = r.imageDigest(digest)
 	if !write && session.interactive {
 		// Keep the planner's hints intact. Only the two-command path needs
@@ -429,7 +480,7 @@ func (r *siteDraft) confirm(cmd []string, digest string, write, local bool, prev
 			r.Hint += " 请先导入缺少的镜像。允许联网查询和补缺时，可用 --online 重新预览并确认。"
 			r.Next = initCommand(append(cmd, "--online"))
 		} else {
-			session.preview = digest
+			o.preview = digest
 		}
 		return nil
 	}
@@ -519,7 +570,9 @@ func initApproval(src *safefs.Root, dir, file string) (string, error) {
 
 // Use only the selected default, never a recovery entry or an arbitrary
 // matching process from another registration.
-func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, profile, runtime, named string, includeSet, includeCfg bool, images map[string]string, install bool, coords map[string]string, online bool) {
+func (r *siteDraft) environment(doc map[string]any, source, d deployment, src *safefs.Root, wf *pack.AST, env environmentOptions, install bool, coords map[string]string, online bool) {
+	profile, runtime, named := env.profile, env.runtime, env.named
+	includeSet, includeCfg, images := env.includeSet, env.includeCfg, env.images
 	mapped := coords != nil
 	s := &r.Filled
 	var pins map[string]runner.TaskImage
@@ -910,17 +963,18 @@ func writeDraft(parent *safefs.Root, target string, d *deployment, site runner.S
 }
 
 func writeSiteFiles(parent *safefs.Root, base string, site *runner.Site, doc any) error {
-	write := func(name string, value any) error {
-		data, err := json.MarshalIndent(value, "", "  ")
-		if err != nil {
-			return err
-		}
-		return parent.Write(filepath.Join(base, name), bytes.NewReader(append(data, '\n')), false)
-	}
 	if site != nil {
-		if err := write("profile.json", site); err != nil {
+		if err := writeSiteJSON(parent, filepath.Join(base, "profile.json"), site, false); err != nil {
 			return err
 		}
 	}
-	return write("site.json", doc)
+	return writeSiteJSON(parent, filepath.Join(base, "site.json"), doc, false)
+}
+
+func writeSiteJSON(parent *safefs.Root, name string, value any, replace bool) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return parent.Write(name, bytes.NewReader(append(data, '\n')), replace)
 }

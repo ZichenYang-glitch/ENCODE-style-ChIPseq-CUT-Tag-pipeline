@@ -224,6 +224,8 @@ def prepare(directory, args):
         profile = read(examples / "nextflow.json")
     except FileNotFoundError:
         sys.exit("缺少站点模板，请重新解压同版完整 Linux 包后重试。")
+    if args.probe:
+        site["ManagedSite"] = True
     if not args.bulk_test:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
