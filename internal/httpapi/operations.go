@@ -38,6 +38,34 @@ func intakePageFits(page object) (bool, error) {
 	return len(text) <= 60<<10, err
 }
 
+func (s *server) scanTarget(ctx context.Context, owner string, m object) (*server, error) {
+	_, id := m["draft_id"]
+	_, rev := m["base_revision"]
+	_, contract := m["contract_sha256"]
+	if value, ok := m["workflow_id"]; ok {
+		wf := str(value)
+		if id || rev || contract || m["view"] != "groups" || str(m["root_id"]) == "" || !identifier.MatchString(wf) {
+			return nil, invalid
+		}
+		target := s.forWorkflow(wf)
+		if target == nil {
+			return nil, fs.ErrNotExist
+		}
+		return target, nil
+	}
+	if !id && !rev && !contract && len(s.active) == 0 && len(s.readOnly) == 0 {
+		return s, nil
+	}
+	if !id || !rev || !contract {
+		return nil, invalid
+	}
+	target, err := s.forDraft(ctx, owner, str(m["draft_id"]))
+	if target == nil && err == nil {
+		return nil, run.ErrConflict
+	}
+	return target, err
+}
+
 func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, user auth.Principal, m object) (any, error) {
 	ctx := r.Context()
 	p := principal(user)
@@ -259,25 +287,30 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 		return object{"roots": s.Scanner.RootsView()}, nil
 	case "createIntakeScan":
 		_, idGiven := m["draft_id"]
-		_, revGiven := m["base_revision"]
-		_, contractGiven := m["contract_sha256"]
-		if len(s.active) != 0 || len(s.readOnly) != 0 || idGiven || revGiven || contractGiven {
-			if !idGiven || !revGiven || !contractGiven {
-				return nil, invalid
+		_, byWorkflow := m["workflow_id"]
+		_, query := m["sample_query"]
+		_, selection := m["sample_run_id"]
+		saved := query || selection
+		if saved && !idGiven {
+			return nil, invalid
+		}
+		target, e := s.scanTarget(ctx, p.User, m)
+		if e != nil {
+			return nil, e
+		}
+		d, e := target.scanDraft(ctx, p, !saved && m["view"] == "groups" && str(m["cursor"]) != "")
+		if e != nil {
+			return nil, e
+		}
+		if byWorkflow {
+			if d.RequiresPackConfirmation {
+				return nil, packConfirmationRequired
 			}
-		}
-		target, e := s.forDraft(ctx, p.User, str(m["draft_id"]))
-		if e != nil {
-			return nil, e
-		}
-		if target == nil {
-			return nil, run.ErrConflict
-		}
-		d, e := target.draft(ctx, p, run.Read)
-		if e != nil {
-			return nil, e
-		}
-		if d.RequiresPackConfirmation && !idGiven {
+			if d.Contract != target.contract {
+				return nil, contractConflict
+			}
+			delete(m, "workflow_id")
+		} else if d.RequiresPackConfirmation && !idGiven {
 			return nil, invalid
 		}
 		if idGiven {
@@ -288,10 +321,7 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 			delete(m, "contract_sha256")
 			delete(m, "base_revision")
 		}
-		if _, query := m["sample_query"]; query || m["sample_run_id"] != nil {
-			if !idGiven {
-				return nil, invalid
-			}
+		if saved {
 			return target.savedSamples(ctx, p, d, m)
 		}
 		if str(m["root_id"]) == "" {

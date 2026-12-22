@@ -44,7 +44,7 @@ type row = pack.WorkbenchRow
 // predate a change. Resolve it by owner without loading unrelated drafts.
 // Callers still check the selected draft's revision and contract.
 func (s *server) forDraft(ctx context.Context, owner, id string) (*server, error) {
-	if len(s.active) == 0 || id == run.DraftID(owner, s.Workflow.ID(), s.Workflow.LockDigest(), boundReference(s.Reference)) {
+	if len(s.active) == 0 || id == s.unsavedID(owner) {
 		return s, nil
 	}
 	for i := range s.active {
@@ -80,6 +80,23 @@ func (s *server) referenceChanged(d draft) bool {
 	return d.ReferenceID == nil || *d.ReferenceID != s.Reference.Version
 }
 
+// A continuation rechecks the owner and version of an existing proposal.
+// Only the first page and saved-sample queries need the editor payload.
+func (s *server) scanDraft(ctx context.Context, p run.Principal, continuation bool) (draft, error) {
+	if !continuation {
+		return s.draft(ctx, p, run.Read)
+	}
+	v, err := s.Store.GetDraftIdentity(ctx, p, s.Workflow.ID())
+	if errors.Is(err, sql.ErrNoRows) {
+		return draft{ID: s.unsavedID(p.User), Contract: s.contract}, nil
+	}
+	return draft{ID: v.ID, Revision: v.Revision, Contract: v.Contract, RequiresPackConfirmation: v.PackLock != s.Workflow.LockDigest()}, err
+}
+
+func (s *server) unsavedID(owner string) string {
+	return run.DraftID(owner, s.Workflow.ID(), s.Workflow.LockDigest(), boundReference(s.Reference))
+}
+
 func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft, error) {
 	d := draft{
 		PackLock: s.Workflow.LockDigest(), PackVersion: s.Workflow.Version(),
@@ -90,7 +107,7 @@ func (s *server) draft(ctx context.Context, p run.Principal, scope uint8) (draft
 	v, e := s.Store.GetDraft(ctx, p, d.Pack, scope)
 	if errors.Is(e, sql.ErrNoRows) {
 		d.ReferenceID = boundReference(s.Reference)
-		d.ID = run.DraftID(p.User, d.Workflow, d.PackLock, d.ReferenceID)
+		d.ID = s.unsavedID(p.User)
 		d.digest = pack.Digest([]byte("{}"))
 		return d, nil
 	}
@@ -223,6 +240,8 @@ func (s *server) check(ctx context.Context, inputs object, d draft) (pack.Confir
 
 var packConfirmationRequired = problem{409, "PACK_CONFIRMATION_REQUIRED"}
 
+var contractConflict = problem{409, "CONTRACT_CONFLICT"}
+
 func (s *server) match(d draft, m object) error {
 	if d.RequiresPackConfirmation {
 		return packConfirmationRequired
@@ -231,7 +250,7 @@ func (s *server) match(d draft, m object) error {
 }
 func (s *server) matchRevision(d draft, m object, base int64) error {
 	if d.Contract != s.contract || m["contract_sha256"] != d.Contract {
-		return problem{409, "CONTRACT_CONFLICT"}
+		return contractConflict
 	}
 	if base != d.Revision || str(m["draft_id"]) != d.ID {
 		return run.ErrConflict

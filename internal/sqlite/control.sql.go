@@ -494,6 +494,36 @@ func (q *Queries) ReadDraft(ctx context.Context, arg ReadDraftParams) (InputSnap
 	return i, err
 }
 
+const readDraftIdentity = `-- name: ReadDraftIdentity :one
+SELECT snapshot_id, revision, pack_contract_sha256,
+       CAST(coalesce(json_extract(canonical_payload, '$.pack_lock_sha256'), '') AS TEXT) AS pack_lock
+FROM input_snapshots WHERE owner_id=? AND workflow_id=? AND kind='draft'
+`
+
+type ReadDraftIdentityParams struct {
+	OwnerID    string
+	WorkflowID string
+}
+
+type ReadDraftIdentityRow struct {
+	SnapshotID         string
+	Revision           int64
+	PackContractSha256 string
+	PackLock           string
+}
+
+func (q *Queries) ReadDraftIdentity(ctx context.Context, arg ReadDraftIdentityParams) (ReadDraftIdentityRow, error) {
+	row := q.db.QueryRowContext(ctx, readDraftIdentity, arg.OwnerID, arg.WorkflowID)
+	var i ReadDraftIdentityRow
+	err := row.Scan(
+		&i.SnapshotID,
+		&i.Revision,
+		&i.PackContractSha256,
+		&i.PackLock,
+	)
+	return i, err
+}
+
 const readGeneration = `-- name: ReadGeneration :one
 SELECT run_id, generation, prev_g, attempt_id, owner_epoch, manifest_sha256, state, retention_policy, retention_expires_at, gc_id, prune_id, published_at, deleted_at FROM run_generations WHERE run_id=? AND generation=?
 `

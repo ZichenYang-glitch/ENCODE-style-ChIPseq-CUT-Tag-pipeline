@@ -37,6 +37,18 @@ func (s *Store) GetDraft(ctx context.Context, p run.Principal, wf string, scope 
 	return
 }
 
+func (s *Store) GetDraftIdentity(ctx context.Context, p run.Principal, wf string) (out run.DraftIdentity, err error) {
+	err = s.read(ctx, func(q *Queries) error {
+		if e := authorize(ctx, q, p, "", run.Read); e != nil {
+			return e
+		}
+		v, e := q.ReadDraftIdentity(ctx, ReadDraftIdentityParams{p.User, wf})
+		out = run.DraftIdentity{ID: v.SnapshotID, Revision: v.Revision, Contract: v.PackContractSha256, PackLock: v.PackLock}
+		return e
+	})
+	return
+}
+
 func digest(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 func validDigest(s string) bool {
 	if len(s) != 64 {

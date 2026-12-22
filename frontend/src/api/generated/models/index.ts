@@ -122,6 +122,8 @@ export * from './validationResponse.ts';
 export * from './validationResponseV1.ts';
 export * from './viewerConfigResponse.ts';
 export * from './workflowDetailResponse.ts';
+export * from './workflowGroupScan.ts';
+export * from './workflowGroupScanView.ts';
 export * from './workflowInputLimits.ts';
 export * from './workflowListItem.ts';
 export * from './workflowListItemDraft.ts';

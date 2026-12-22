@@ -9,7 +9,8 @@ import type {
   IntakeRootsResponse,
   IntakeScanResponse,
   SavedReadSelection,
-  SavedSampleQuery
+  SavedSampleQuery,
+  WorkflowGroupScan
 } from '../models';
 
 import { fetcher } from '../../fetcher.ts';
@@ -62,13 +63,13 @@ export const getCreateIntakeScanUrl = () => {
   return `/api/v1/intake-scans`
 }
 
-export const createIntakeScan = async (createIntakeScanRequestV1SavedSampleQuerySavedReadSelection: CreateIntakeScanRequestV1 | SavedSampleQuery | SavedReadSelection, options?: Parameters<typeof fetcher>[1]): Promise<IntakeScanResponse> => {
+export const createIntakeScan = async (createIntakeScanRequestV1WorkflowGroupScanSavedSampleQuerySavedReadSelection: CreateIntakeScanRequestV1 | WorkflowGroupScan | SavedSampleQuery | SavedReadSelection, options?: Parameters<typeof fetcher>[1]): Promise<IntakeScanResponse> => {
 
   return fetcher<IntakeScanResponse>(getCreateIntakeScanUrl(),
   {
     ...options,
     method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(createIntakeScanRequestV1SavedSampleQuerySavedReadSelection)
+    body: JSON.stringify(createIntakeScanRequestV1WorkflowGroupScanSavedSampleQuerySavedReadSelection)
   }
 );}

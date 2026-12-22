@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"flag"
 	"io"
@@ -249,20 +248,7 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 			body = object{"root_id": *root}
 		}
 		if *workflow != "" {
-			raw, err := c.Call(ctx, "getIntakeDraft", map[string]string{"workflow_id": *workflow}, nil, 4<<20)
-			if err != nil {
-				return nil, err
-			}
-			var d struct {
-				Workflow string `json:"workflow_id"`
-				ID       string `json:"draft_id"`
-				Revision *int64 `json:"revision"`
-				Contract string `json:"contract_sha256"`
-			}
-			if jsonv2.Unmarshal(raw, &d) != nil || d.Workflow != *workflow || d.ID == "" || d.Revision == nil || *d.Revision < 0 || d.Contract == "" {
-				return nil, invalid
-			}
-			body["draft_id"], body["base_revision"], body["contract_sha256"] = d.ID, *d.Revision, d.Contract
+			body["workflow_id"] = *workflow
 			body["view"] = "groups"
 		}
 		if prefix != "" {

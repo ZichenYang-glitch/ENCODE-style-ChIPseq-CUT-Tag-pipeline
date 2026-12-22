@@ -328,6 +328,9 @@ func TestDraftAndAttemptReadAccessAndCancellation(t *testing.T) {
 	if _, err := s.GetDraft(ctx, bob, saved.Workflow, run.Read); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("foreign draft: %v", err)
 	}
+	if _, err := s.GetDraftIdentity(ctx, bob, saved.Workflow); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("foreign draft identity: %v", err)
+	}
 	if _, err := s.Attempt(ctx, bob, id, "first"); !errors.Is(err, run.ErrDenied) {
 		t.Fatalf("foreign attempt: %v", err)
 	}
@@ -336,6 +339,9 @@ func TestDraftAndAttemptReadAccessAndCancellation(t *testing.T) {
 		t.Helper()
 		if _, err := s.GetDraft(ctx, p, saved.Workflow, run.Read); !errors.Is(err, want) {
 			t.Errorf("GetDraft: got %v, want %v", err, want)
+		}
+		if _, err := s.GetDraftIdentity(ctx, p, saved.Workflow); !errors.Is(err, want) {
+			t.Errorf("GetDraftIdentity: got %v, want %v", err, want)
 		}
 		if _, err := s.Attempt(ctx, p, id, ""); !errors.Is(err, want) {
 			t.Errorf("Attempt: got %v, want %v", err, want)

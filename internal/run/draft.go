@@ -78,7 +78,14 @@ type SampleRun struct {
 	Payload               []byte
 }
 
+// DraftIdentity pins a continuation to the current saved revision without loading editor state.
+type DraftIdentity struct {
+	ID, Contract, PackLock string
+	Revision               int64
+}
+
 type DraftStore interface {
+	GetDraftIdentity(context.Context, Principal, string) (DraftIdentity, error)
 	VisitSampleRuns(context.Context, Principal, string, string, int64, func(SampleRun) bool) error
 	GetDraft(context.Context, Principal, string, uint8) (Snapshot, error)
 	SaveDraft(context.Context, Principal, DraftInput) (Snapshot, error)

@@ -6,6 +6,9 @@
  */
 import type { CreateIntakeScanRequestV1View } from './createIntakeScanRequestV1View.ts';
 
+/**
+ * Pin a directory scan to the editor revision. Only a single-workflow site allows omitting all three draft fields.
+ */
 export interface CreateIntakeScanRequestV1 {
   root_id: string;
   draft_id?: string;

@@ -92,6 +92,8 @@ func (c *Client) MCP(ctx context.Context, mode string, transport mcp.Transport) 
 			t.Description = "Get workflow details, schema and compatible references. Pass listCompatibleReferenceProfiles.next_cursor for the next page of this workflow's references."
 		case "get_run_evidence":
 			t.Description = "Get run details and one page of task evidence. For each next page, reuse run_id, set attempt_id to the first page's getRunTaskEvidence.attempt_id and pass getRunTaskEvidence.next_cursor as cursor. Stop at null and check the evidence's complete and issues fields."
+		case "scan_intake_files":
+			t.Description = "Pass an empty body to list roots. For grouped directory scans pass root_id and the active workflow_id in body, with optional prefix. Reuse the same body with next_cursor as cursor until null. To pin an editor revision, replace workflow_id with draft_id, base_revision and contract_sha256."
 		case "get_intake_draft":
 			t.Description = "Read this workflow's draft, settings and input rows. Revision 0 means there is no saved draft to reuse."
 		case "propose_intake_draft":

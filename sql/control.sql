@@ -22,6 +22,11 @@ SELECT * FROM run_attempts WHERE run_id=? AND operation_key=?;
 -- name: ReadDraft :one
 SELECT * FROM input_snapshots WHERE owner_id=? AND workflow_id=? AND kind='draft';
 
+-- name: ReadDraftIdentity :one
+SELECT snapshot_id, revision, pack_contract_sha256,
+       CAST(coalesce(json_extract(canonical_payload, '$.pack_lock_sha256'), '') AS TEXT) AS pack_lock
+FROM input_snapshots WHERE owner_id=? AND workflow_id=? AND kind='draft';
+
 -- name: ReadSnapshot :one
 SELECT * FROM input_snapshots WHERE snapshot_id=? AND owner_id=? AND kind='snapshot';
 
