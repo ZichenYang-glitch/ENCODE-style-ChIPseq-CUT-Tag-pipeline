@@ -3,7 +3,7 @@ import { ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ValidationResponseV1 } from '../../../api/generated/models';
 import type { SampleColumn } from '../../../contracts/schemaContract';
-import type { SampleTransportRow } from '../../../contracts/types';
+import type { DraftSampleRow, SampleTransportRow } from '../../../contracts/types';
 import { StatusPill } from '../../../components/scientific/StatusPill';
 import { Button } from '../../../components/ui/button';
 import { DigestCopy } from '../../../components/scientific/DigestCopy';
@@ -12,6 +12,7 @@ const pageSize = 100;
 
 export function ReviewPanel({
   samples,
+  rows,
   columns,
   summary,
   validation,
@@ -23,6 +24,7 @@ export function ReviewPanel({
   onEdit,
 }: {
   samples: SampleTransportRow[];
+  rows: DraftSampleRow[];
   columns: SampleColumn[];
   summary: string;
   validation: ValidationResponseV1 | null;
@@ -37,6 +39,7 @@ export function ReviewPanel({
   const page = Math.min(requestedPage, Math.max(0, Math.ceil(samples.length / pageSize) - 1));
   const start = page * pageSize;
   const preview = samples.slice(start, start + pageSize);
+  const showNames = rows.some(row => row.annotations?.display_name);
   const snapshot = validation?.valid && validation.snapshot_id && validation.snapshot_sha256;
   const locked = pending || Boolean(blockedReason) || creating;
   let guidance = 'Check and save inputs, then create one run. Start it separately once the site is ready.';
@@ -72,6 +75,7 @@ export function ReviewPanel({
             <thead className="sticky top-0 z-10">
               <tr>
                 <th scope="col">#</th>
+                {showNames && <th scope="col">Display name</th>}
                 {columns.map((column) => <th key={column.key} scope="col" title={column.key}>{column.label}</th>)}
               </tr>
             </thead>
@@ -79,6 +83,7 @@ export function ReviewPanel({
               {preview.map((row, index) => (
                 <tr key={index}>
                   <td className="tnum text-ink-muted">{start + index + 1}</td>
+                  {showNames && <td className="max-w-64 whitespace-pre-wrap [overflow-wrap:anywhere]">{rows[start + index].annotations?.display_name}</td>}
                   {columns.map(({ key, kind }) => (
                     <td key={key} className={kind === 'string' ? 'whitespace-pre-wrap font-mono' : 'tnum'}>
                       {row[key] === '' ? <span title="Empty string" className="text-ink-muted">&lt;""&gt;</span> : row[key] ?? <span title="Omitted">—</span>}

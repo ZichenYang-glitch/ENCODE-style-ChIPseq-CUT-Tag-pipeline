@@ -164,6 +164,7 @@ export function ImportRecords({ schema, state, samples, bindings, maxRows, disab
             <p className="mb-0 mt-1 text-xs text-ink-muted">
               {ignored > 0 && `${ignored} TSV ${ignored === 1 ? 'column' : 'columns'} ignored. `}
               Workflow settings stay the same.{replace && hasPairs && ' Existing file pairings will be cleared.'}
+              {replace && state.rows.some(row => row.annotations) && ' Existing sample details will be cleared.'}
             </p>
           </div>
         )}

@@ -99,6 +99,7 @@ describe('IntakePatchV1 isolation', () => {
     [{ type: 'set_config', path: ['hidden'], value: true }],
     [{ type: 'set_cell', row_id: 'row-1', column: 'sample', value: 1 }],
     [{ type: 'set_cell', row_id: 'missing', column: 'sample', value: 'S1' }],
+    [{ type: 'add_rows', rows: [{ row_id: 'r2', cells: { sample: 'S2' }, annotations: { display_name: 'B' } }] }],
   ])('fails closed for a malicious or hidden command', (commands) => {
     expect(validateIntakePatch(patch([commands]), context).ok).toBe(false);
   });

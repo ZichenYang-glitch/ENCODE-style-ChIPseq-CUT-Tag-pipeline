@@ -7,7 +7,7 @@ import {
   type HeaderContext,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, Plus, Search, Tags, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react';
 import type { SampleColumn } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../
 import { StatusGlyph } from '../../../components/scientific/StatusPill';
 import { ReferenceList, type ReferenceSource } from '../../packs/CompatibleReferences';
 import { EditSelected } from './EditSelected';
+import type { DetailScope } from './SampleDetails';
 import { recordSummary, sampleIdentity } from './recordSummary';
 
 export interface SampleCellEdit { row_id: string; column: string; value: string }
@@ -179,6 +180,7 @@ export function SampleTable({
   maxRows,
   onReuse,
   onImport,
+  onDetails,
   onEdit,
   onAdd,
   onRemove,
@@ -196,6 +198,7 @@ export function SampleTable({
   maxRows?: number;
   onReuse?: () => void;
   onImport?: () => void;
+  onDetails?: (scope: DetailScope) => void;
   onEdit: (edit: SampleCellEdit) => void;
   onAdd: () => void;
   onRemove: (rowIds: string[]) => void;
@@ -214,11 +217,13 @@ export function SampleTable({
   const referenceTrigger = useRef<HTMLButtonElement>(null);
 
   const identity = sampleIdentity(columns);
+  const showNames = rows.some(row => row.annotations?.display_name);
   const recordNumbers = useMemo(() => new Map(rows.map((row, index) => [row.row_id, index + 1])), [rows]);
   const visibleRows = useMemo(() => {
     const query = filter.toLowerCase();
     const filtered = rows.filter((row) =>
-      !query || Object.values(row.cells).some((value) => value.toLowerCase().includes(query)),
+      !query || Object.values(row.cells).some((value) => value.toLowerCase().includes(query)) ||
+        Object.values(row.annotations ?? {}).some(value => value.toLowerCase().includes(query)),
     );
     if (!identity) return filtered;
     // Keep the edited identity in the viewport as its lexical position changes.
@@ -356,6 +361,15 @@ export function SampleTable({
       header: '#',
       cell: SampleRowIdCell,
     },
+    ...(showNames ? [{
+      id: '$display_name',
+      header: 'Display name',
+      cell: ({ row }: CellContext<DraftSampleRow, unknown>) => (
+        <span className="truncate whitespace-pre px-2 font-medium" title={row.original.annotations?.display_name}>
+          {row.original.annotations?.display_name}
+        </span>
+      ),
+    }] : []),
     ...columns.map<ColumnDef<DraftSampleRow>>((column) => ({
       id: column.key,
       header: SampleColumnHeader,
@@ -367,7 +381,7 @@ export function SampleTable({
       header: '',
       cell: SampleActionsCell,
     },
-  ], [columns]);
+  ], [columns, showNames]);
 
   const tableMeta = useMemo<SampleTableMeta>(() => ({
     cellIssues,
@@ -410,7 +424,7 @@ export function SampleTable({
   const cellLayout = (index: number, header = false) => {
     const edge = header ? 'bg-surface-inset' : 'bg-surface';
     if (index === 0) return `sticky left-0 z-10 w-[4.5rem] flex-none justify-start !px-1 ${edge}`;
-    if (index === columns.length + 1) return `sticky right-0 z-10 w-10 flex-none justify-center !px-1 ${edge}`;
+    if (index === tableColumns.length - 1) return `sticky right-0 z-10 w-10 flex-none justify-center !px-1 ${edge}`;
     return `min-w-0 flex-1 ${header ? '!px-2' : '!p-0'}`;
   };
 
@@ -444,6 +458,14 @@ export function SampleTable({
         </div>
         {identity && <Button size="sm" variant="ghost" onClick={() => { setActiveCell(null); setDescending(!descending); }}>Sort sample {descending ? '↓' : '↑'}</Button>}
         {filter && <span className="text-xs text-ink-muted">{visibleRows.length} visible</span>}
+        {onDetails && rows.length > 0 && (
+          <Button size="sm" variant="ghost" disabled={!visibleRows.length} onClick={() => onDetails({
+            selected: selectedIds.length > 0,
+            rowIds: selectedIds.length ? selectedIds : visibleRows.map(row => row.row_id),
+          })}>
+            <Tags aria-hidden="true" size={14} /> Sample details
+          </Button>
+        )}
         {selectedIds.length ? (
           <div className="ml-auto flex flex-wrap items-center gap-1">
             <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear selection</Button>
@@ -470,7 +492,7 @@ export function SampleTable({
         </p>
       )}
       <div ref={scrollRef} className="max-h-[clamp(16rem,53dvh,38rem)] overflow-auto scroll-pl-[4.5rem] scroll-pr-10 rounded-xl border border-border-hairline bg-surface" role="region" aria-label="Virtual sample sheet" tabIndex={0}>
-        <table className="data-table relative block w-full" style={{ minWidth: `${7 + minColumnRem * columns.length}rem` }}>
+        <table className="data-table relative block w-full" style={{ minWidth: `${7 + minColumnRem * (tableColumns.length - 2)}rem` }}>
           <thead className="sticky top-0 z-20 block shadow-[0_1px_0_0_var(--hw-border)]">
             {table.getHeaderGroups().map((group) => (
               <tr key={group.id} className="flex w-full bg-surface-inset">

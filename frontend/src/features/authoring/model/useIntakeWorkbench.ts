@@ -9,11 +9,10 @@ import { buildDraftReview, type InvalidInput } from '../../../contracts/draft';
 import { isJsonObject } from '../../../contracts/jsonSafety';
 import { readParameterCatalog } from '../../../contracts/parameterCatalog';
 import { createDefaultObject, readWorkbenchSchema, type WorkbenchSchema } from '../../../contracts/schemaContract';
-import { stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import type { JsonObject, ValidationRequest } from '../../../contracts/types';
 import { applyIntakeCommand, type IntakeCommand, type IntakeState } from './intakeReducer';
 import type { IntakePatchV1 } from './intakePatch';
-import { localDraftCopy, reviewAgentPatch } from './draftFeedback';
+import { draftSaveBody, localDraftCopy, reviewAgentPatch } from './draftFeedback';
 
 export type SaveState = 'saved' | 'dirty' | 'saving' | 'invalid' | 'error' | 'unconfirmed' | 'conflict';
 type DraftSaveState = SaveState | 'proposal-unconfirmed';
@@ -491,14 +490,7 @@ export function useIntakeWorkbench(workflowId: string) {
       stateVersion.current = requestVersion;
     }
     return submitDraftPut({
-      draft_id: currentDraft.draft_id,
-      base_revision: currentDraft.revision,
-      contract_sha256: currentDraft.contract_sha256,
-      config: next.config,
-      options: next.options,
-      sample_rows: next.rows,
-      yaml_text: stringifyConfigYaml(next.config),
-      reference_profile_revision_id: currentDraft.reference_profile_revision_id,
+      ...draftSaveBody(currentDraft, next),
       ...(commands.length > 0 ? { commands: commands as unknown as ApiIntakeCommand[] } : {}),
     }, requestVersion);
   }, [awaitInFlightPut, submitDraftPut, setSaveStateSynced, assertWritable]);

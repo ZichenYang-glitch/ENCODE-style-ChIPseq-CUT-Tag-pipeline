@@ -1,5 +1,5 @@
 import { deepEquals, type RJSFSchema } from '@rjsf/utils';
-import type { IntakeDraftWorkbenchV1, Issue } from '../../../api/generated/models';
+import type { IntakeDraftWorkbenchV1, Issue, PutIntakeDraftRequestV1 } from '../../../api/generated/models';
 import type { RawValidationError } from '../../../contracts/cspSafeValidator';
 import { buildDraftReview, type DraftReviewResult, type InvalidInput } from '../../../contracts/draft';
 import { isPlainObject } from '../../../contracts/jsonSafety';
@@ -7,11 +7,27 @@ import { readParameterCatalog } from '../../../contracts/parameterCatalog';
 import { createDefaultObject, parameterDetails, rjsfValidator, type SampleColumn, type WorkbenchSchema } from '../../../contracts/schemaContract';
 import { collectVisibleConfigPaths } from '../../../contracts/sectionSwitches';
 import type { DraftSampleRow, JsonObject, JsonValue, SampleTransportRow } from '../../../contracts/types';
+import { stringifyConfigYaml } from '../../../contracts/yamlDraft';
 import { sampleIdentity } from '../samples/recordSummary';
 import { buildPatchReview, validateIntakePatch, type PatchValidation } from './intakePatch';
 import { applyIntakeCommand, areDraftRowsSafe, type IntakeState } from './intakeReducer';
 
 export type WorkbenchIssue = Issue & { details?: string | null };
+
+// Validation sends workflow cells only. Check the actual draft PUT separately, including any sample details.
+export function draftSaveBody(draft: IntakeDraftWorkbenchV1, state: IntakeState): PutIntakeDraftRequestV1 {
+  return {
+    draft_id: draft.draft_id, base_revision: draft.revision, contract_sha256: draft.contract_sha256,
+    config: state.config, options: state.options, sample_rows: state.rows,
+    yaml_text: stringifyConfigYaml(state.config), reference_profile_revision_id: draft.reference_profile_revision_id,
+  };
+}
+
+export function draftSizeIssue(draft: IntakeDraftWorkbenchV1, state: IntakeState, maxBytes: number) {
+  if (new TextEncoder().encode(JSON.stringify(draftSaveBody(draft, state))).byteLength > maxBytes) {
+    return 'These changes exceed the draft size limit. Shorten the details or use fewer records.';
+  }
+}
 
 function formatSampleSchemaIssue(
   rowNumber: number,
@@ -202,7 +218,7 @@ export function recordImportIssue(
   schema: WorkbenchSchema, state: IntakeState, rows: DraftSampleRow[], replace: boolean, bindings: unknown,
 ) {
   const { max_request_bytes, max_sample_cell_length } = schema.limits;
-  if (!areDraftRowsSafe(rows, max_sample_cell_length)) {
+  if (!areDraftRowsSafe(rows, max_sample_cell_length, 'import')) {
     return 'Check the table for file paths, reserved columns or oversized values.';
   }
   const copied = copiedFileIssue(rows, bindings);

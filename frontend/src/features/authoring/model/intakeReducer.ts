@@ -1,5 +1,6 @@
 import { isJsonValue, isPlainObject } from '../../../contracts/jsonSafety';
 import type { DraftSampleRow, JsonObject, JsonValue } from '../../../contracts/types';
+import { validAnnotations } from '../../../domain/samples/sampleDetails';
 import { isSampleCellSafe } from '../../../domain/samples/sampleValidation';
 
 export interface PairingConfirmation {
@@ -125,9 +126,10 @@ function transportString(value: unknown): value is string {
   return typeof value === 'string' && !/[/\\\0\r\n]/.test(value) && utf8.encode(value).byteLength <= 4096;
 }
 
-export function areDraftRowsSafe(rows: unknown, maxCellLength: number): boolean {
+export function areDraftRowsSafe(rows: unknown, maxCellLength: number, source: 'import' | 'agent'): boolean {
   return Array.isArray(rows) && rows.every((row) => isPlainObject(row) &&
-    hasOnlyKeys(row, ['row_id', 'cells']) && typeof row.row_id === 'string' && isPlainObject(row.cells) &&
+    hasOnlyKeys(row, ['row_id', 'cells', 'annotations']) && typeof row.row_id === 'string' && isPlainObject(row.cells) &&
+    (!('annotations' in row) || (source === 'import' && validAnnotations(row.annotations))) &&
     Object.entries(row.cells).every(([key, cell]) => writableField(key) && transportString(cell) && isSampleCellSafe(cell, maxCellLength)));
 }
 
@@ -145,7 +147,7 @@ export function isAgentCommandSafe(value: unknown, maxCellLength = 4096): value 
       transportString(value.value) && isSampleCellSafe(value.value, maxCellLength);
   }
   if (value.type === 'add_rows') {
-    return hasOnlyKeys(value, ['type', 'rows']) && areDraftRowsSafe(value.rows, maxCellLength);
+    return hasOnlyKeys(value, ['type', 'rows']) && areDraftRowsSafe(value.rows, maxCellLength, 'agent');
   }
   if (value.type === 'remove_rows') {
     return hasOnlyKeys(value, ['type', 'row_ids']) && Array.isArray(value.row_ids) && value.row_ids.every(isPatchIdentifier);

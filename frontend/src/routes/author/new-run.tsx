@@ -5,6 +5,7 @@ import { Download, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { OptionsEditor } from '../../features/authoring/config/OptionsEditor';
 import { SampleTable, type SampleCellIssue, type SampleFocusTarget } from '../../features/authoring/samples/SampleTable';
 import { ReuseSamples } from '../../features/authoring/samples/ReuseSamples';
+import { SampleDetails, type DetailScope } from '../../features/authoring/samples/SampleDetails';
 import { ImportRecords } from '../../features/authoring/samples/ImportRecords';
 import { describeRecord, displayColumns, recordSummary, sampleIdentity } from '../../features/authoring/samples/recordSummary';
 import { PairingReconciliation } from '../../features/authoring/pairing/PairingReconciliation';
@@ -158,6 +159,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
   const pairingRef = useRef<HTMLDivElement>(null);
   const [proposalOpen, setProposalOpen] = useState(false);
   const [reuseOpen, setReuseOpen] = useState(false);
+  const [detailScope, setDetailScope] = useState<DetailScope | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [exportWarningOpen, setExportWarningOpen] = useState(false);
   const invalidYaml = invalidInputs.has('yaml');
@@ -482,6 +484,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
           showGuidance={step === 'Inputs'}
           onReuse={() => setReuseOpen(true)}
           onImport={() => setImportOpen(true)}
+          onDetails={identity ? setDetailScope : undefined}
           onEdit={(edit) => workbench.update({ type: 'set_cell', ...edit })}
           onAdd={() => {
             const row = createEmptySampleRow(schema);
@@ -493,6 +496,14 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
             workbench.updateMany(rowIds.map((row_id) => ({ type: 'set_cell' as const, row_id, column, value })))
           }
         />
+        {detailScope && identity && (
+          <SampleDetails draft={draft} state={state} identity={identity} scope={detailScope}
+            maxBytes={schema.limits.max_request_bytes} paused={importPaused} onClose={() => setDetailScope(null)}
+            onApply={rows => {
+              workbench.replaceState({ ...state, rows });
+              setDetailScope(null);
+            }} />
+        )}
         {reuseOpen && (
           <ReuseSamples key={draft.revision} draft={draft} schema={schema} state={state} maxRows={maxRows}
             paused={pendingChanges || pairingPending} onClose={() => setReuseOpen(false)} onPair={workbench.applyPairing}
@@ -538,6 +549,7 @@ function WorkflowDraft({ workflowId }: { workflowId: string }) {
       </fieldset>
       {step === 'Review' && (
         <ReviewPanel
+          rows={state.rows}
           samples={review?.ok ? samplesWithFilePaths(review.payload.samples, state.rows, draft, schema.pathColumns) : []}
           columns={columns}
           summary={summary}

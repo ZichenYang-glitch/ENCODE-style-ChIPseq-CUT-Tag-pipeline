@@ -26,10 +26,7 @@ export interface WorkflowSchemaResponse {
 export type SampleCell = string | number;
 export type SampleTransportRow = Record<string, SampleCell>;
 
-export interface DraftSampleRow {
-  row_id: string;
-  cells: Record<string, string>;
-}
+export type { DraftSampleRow, SampleAnnotations } from '../api/generated/models';
 
 export interface DraftIdentity {
   draft_id: string;

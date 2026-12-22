@@ -592,3 +592,63 @@ test('a conflict on the final scan page blocks the whole batch on the first prev
   await expect(page.getByRole('button', { name: 'Add files to draft' })).toBeDisabled();
   expect(telemetry.putCount).toBe(0);
 });
+
+test('sample details keep paired inputs in draft order through filtering, pasting and reload', async ({ page }) => {
+  const { telemetry, readDraft } = await setupBulkMock(page, { strandednessEnum: [], profiles: [], fileCount: 101 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.goto(`/workflows/${workflow.workflow_id}/new-run`);
+  await button('Select files').click();
+  await page.getByLabel('Controlled intake root').selectOption('intake');
+  await button('Scan folder').click();
+  await button('Add files to draft').click();
+  await expect(page.getByText(/Files confirmed/)).toBeVisible();
+  const before = readDraft();
+  await button('Sort sample ↑').click();
+  await button('Sample details').click();
+  const dialog = page.getByRole('dialog', { name: 'Sample details' });
+  const grid = dialog.getByRole('region', { name: 'Edit sample details' });
+  expect(await grid.locator('tbody input').count()).toBeLessThan(101 * 6);
+  await grid.getByLabel('Record 10 Display name').fill('discard this');
+  await button('Cancel').click();
+
+  await page.getByLabel('Filter records').fill('S1');
+  await button('Sample details').click();
+  await dialog.getByLabel('Record 11 Source ID').fill('0003');
+  await capture(page, 'sample-details.png');
+  await button('Paste TSV').click();
+  const paste = dialog.getByLabel('Sample details TSV');
+  await paste.fill('sample_id\tdisplay_name\tbatch_id\nS10\tRepeat\t001\nS8\tRepeat\t1');
+  await expect(dialog.getByRole('alert')).toContainText('outside');
+  await expect(button('Apply details')).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await paste.fill('sample_id\tdisplay_name\tbatch_id\nS10\tRepeat\t001\nS19\tRepeat\t1');
+  await expect(dialog.getByLabel('Record 11 Batch ID')).toHaveValue('001');
+  await expect(dialog.getByLabel('Record 20 Batch ID')).toHaveValue('1');
+  await expect(dialog.getByRole('status')).toContainText('2 records will change');
+  await expectNoOverflow(page);
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await capture(page, 'sample-details-mobile.png');
+  expect(telemetry.putCount).toBe(1);
+  await button('Apply details').click();
+  await expect(page.getByText('Draft saved · revision 2')).toBeVisible();
+  const after = readDraft();
+  expect(after.pairing_confirmation).toEqual(before.pairing_confirmation);
+  expect(after.sample_rows).toEqual(before.sample_rows.map((row, index) =>
+    index === 10 ? { ...row, annotations: { source_id: '0003', display_name: 'Repeat', batch_id: '001' } } :
+    index === 19 ? { ...row, annotations: { display_name: 'Repeat', batch_id: '1' } } : row));
+  await page.reload();
+  await expect(page.getByText(/Files confirmed/)).toBeVisible();
+  await page.getByLabel('Filter records').fill('repeat');
+  await expect(page.getByText('Repeat', { exact: true })).toHaveCount(2);
+  await expect(page.getByLabel('Sample S10 sample')).toHaveValue('S10');
+  await expectNoOverflow(page);
+  await button('Review').click();
+  const row = page.getByRole('region', { name: 'Submission preview' }).getByRole('row').filter({ hasText: 'batch/S10.tsv' });
+  await expect(row).toContainText('Repeat');
+  await expect(row).toContainText('S10');
+  await button('Edit inputs').click();
+  await page.getByLabel('Sample S10 sample').fill('S1000');
+  await expect(page.getByText('Draft saved · revision 3')).toBeVisible();
+  expect(readDraft().pairing_confirmation).toBeNull();
+  expect(telemetry.createCount).toBe(0);
+});

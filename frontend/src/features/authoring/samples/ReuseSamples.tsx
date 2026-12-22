@@ -1,3 +1,4 @@
+import { deepEquals } from '@rjsf/utils';
 import { useEffect, useState } from 'react';
 import { createIntakeScan } from '../../../api/generated/intake/intake';
 import type { IntakeDraftWorkbenchV1, IntakeScanResponse, PairingProposal, SavedSample } from '../../../api/generated/models';
@@ -5,8 +6,9 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../../components/ui/dialog';
 import type { WorkbenchSchema } from '../../../contracts/schemaContract';
 import type { DraftSampleRow } from '../../../contracts/types';
+import { detailKeys, detailLabels, validAnnotations } from '../../../domain/samples/sampleDetails';
 import { duplicateHints } from '../../packs/listHints';
-import { recordImportIssue } from '../model/draftFeedback';
+import { draftSizeIssue, recordImportIssue } from '../model/draftFeedback';
 import type { IntakeState } from '../model/intakeReducer';
 import { displayColumns, sampleIdentity } from './recordSummary';
 
@@ -45,7 +47,7 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
         const result = await createIntakeScan({
           draft_id, base_revision, contract_sha256, sample_query: query, ...(cursor && { cursor }),
         }, { signal: controller.signal });
-        if (!result.saved_samples) throw new Error();
+        if (!result.saved_samples || result.saved_samples.some(hit => hit.annotations !== undefined && !validAnnotations(hit.annotations))) throw new Error();
         if (!controller.signal.aborted) setPage(result);
       } catch {
         if (!controller.signal.aborted) setError('Could not search saved samples. Check the draft revision and try again.');
@@ -68,8 +70,10 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
       const rows = selected.map(hit => ({
         row_id: crypto.randomUUID(),
         cells: Object.fromEntries(columns.map(({ key }) => [key, hit.cells[key] ?? ''])),
+        ...(hit.annotations && { annotations: hit.annotations }),
       }));
-      const issue = recordImportIssue(schema, state, rows, false, draft.intake.bindings);
+      const issue = recordImportIssue(schema, state, rows, false, draft.intake.bindings) ??
+        draftSizeIssue(draft, { ...state, rows: [...state.rows, ...rows] }, schema.limits.max_request_bytes);
       if (issue) setError(issue);
       else setPreview(rows);
       return;
@@ -83,6 +87,7 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
       if (!proposal || proposal.draft_id !== draft_id || proposal.base_revision !== base_revision ||
           proposal.contract_sha256 !== contract_sha256 || proposal.issues.length || proposal.entries.length !== selected.length ||
           proposal.entries.some((entry, i) => entry.operation !== 'add' ||
+            !deepEquals(entry.annotations ?? {}, selected[i].annotations ?? {}) ||
             Object.entries(selected[i].cells).some(([key, value]) => entry.cells[key] !== value))) throw new Error();
       setPreview(proposal);
     } catch {
@@ -132,6 +137,10 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
               (hit.has_files && hit.run_id !== selected[0].run_id));
             const hint = hints.get(sourceKey(hit));
             const duplicate = identity && name && state.rows.some(row => row.cells[identity] === name);
+            const details = detailKeys.flatMap(key => {
+              const value = hit.annotations?.[key];
+              return key !== 'display_name' && value ? [detailLabels[key] + ' = ' + displayValue(value)] : [];
+            });
             return (
               <li key={sourceKey(hit)} className="py-3 [overflow-wrap:anywhere]">
                 <label className="flex items-start gap-3">
@@ -139,6 +148,7 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
                     disabled={busy || (!checked && (hit.needs_pairing || hit.already_bound || incompatible || (hit.has_files && selected.length >= 20)))}
                     onChange={() => { setError(''); setSelected(checked ? selected.filter(other => sourceKey(other) !== sourceKey(hit)) : [...selected, hit]); }} />}
                   <span className="min-w-0 space-y-1">
+                    {hit.annotations?.display_name && <span className="whitespace-pre-wrap font-medium">{displayValue(hit.annotations.display_name)} · </span>}
                     <strong className="whitespace-pre-wrap font-medium">{name ? displayValue(name) : 'Record ' + hit.record}</strong>
                     {duplicate && <span className="ml-2 text-xs text-ink-muted">Name already in draft</span>}
                     <span className="block text-xs text-ink-muted">
@@ -147,6 +157,7 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
                     </span>
                     <span className="block whitespace-pre-wrap">{columns.filter(c => c.key !== identity && hit.cells[c.key])
                       .map(c => c.label + ' = ' + displayValue(hit.cells[c.key])).join(' · ')}</span>
+                    {details.length > 0 && <span className="block whitespace-pre-wrap text-xs text-ink-muted">{details.join(' · ')}</span>}
                     {hit.needs_pairing ? <span className="block text-status-failed">File unavailable or changed. Scan files and confirm pairs again.</span>
                       : hit.has_files && <span className="block text-xs">{hit.already_bound ? 'File already paired in this draft' :
                         preview ? 'Confirm new file bindings with this append.' : 'File pairs will be rechecked.'}</span>}

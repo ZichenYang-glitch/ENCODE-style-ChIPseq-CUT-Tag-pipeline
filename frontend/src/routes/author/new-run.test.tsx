@@ -1026,7 +1026,7 @@ describe('workflow-driven draft', () => {
     await act(() => router.navigate('/workflows/two/new-run'));
     expect(await screen.findByRole('heading', { name: '1 record' })).toBeVisible();
     expect(screen.getByLabelText('Record 1 Batch')).toHaveValue('001');
-    expect(screen.queryByRole('button', { name: /Sort sample|Workflow settings|Locate in d1/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Sort sample|Sample details|Workflow settings|Locate in d1/ })).toBeNull();
     expect(button('Locate in d2')).toBeVisible();
   });
 
@@ -1048,6 +1048,59 @@ describe('workflow-driven draft', () => {
     expect(screen.getByLabelText('Sample S002 sample_id')).toHaveValue('S002');
     expect(screen.getByLabelText('Sample S002 score')).toHaveValue('59');
     expect(screen.getByLabelText('Sample S002 lane_id')).toHaveValue('L3');
+  });
+
+  it('keeps lane edits separate by record and excludes details from the validation request', async () => {
+    const user = userEvent.setup();
+    const source = rows.map(row => ({ ...row, annotations: { display_name: 'Original', batch_id: '001' } }));
+    api.getIntakeDraft.mockResolvedValue({ ...draft, sample_rows: source });
+    api.putIntakeDraft.mockImplementationOnce(async (_, body) => ({ ...draft, ...body, revision: 3 }));
+    api.validateWorkflow.mockResolvedValueOnce({ valid: true, issues: [] });
+    mount();
+    await user.type(await screen.findByLabelText('Filter records'), 'L2');
+    await user.click(screen.getByLabelText('Select record 2 for editing'));
+    await user.click(button('Sample details'));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('1 selected record')).toBeVisible();
+    expect(dialog.queryByLabelText('Record 1 Display name')).toBeNull();
+    await user.click(button('Paste TSV'));
+    fireEvent.change(dialog.getByLabelText('Sample details TSV'), { target: { value: 'sample_id\tdisplay_name\n001\tBoth' } });
+    expect(dialog.getByRole('alert')).toHaveTextContent('multiple records');
+    expect(button('Apply details')).toBeDisabled();
+    await user.click(button('Discard paste'));
+    const name = dialog.getByLabelText('Record 2 Display name');
+    await user.clear(name);
+    await user.type(name, 'Bad/name');
+    expect(button('Apply details')).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, 'Lane B');
+    await user.clear(dialog.getByLabelText('Record 2 Batch ID'));
+    expect(dialog.getByRole('status')).toHaveTextContent('1 field cleared');
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+    await user.click(button('Apply details'));
+    await screen.findByText('Draft saved · revision 3', {}, { timeout: 2000 });
+    expect(api.putIntakeDraft.mock.calls[0][1].sample_rows).toEqual([
+      source[0], { ...rows[1], annotations: { display_name: 'Lane B' } }, source[2],
+    ]);
+    await user.click(button('Review'));
+    await user.click(screen.getByText('Check without saving a copy'));
+    await user.click(button('Check only'));
+    await waitFor(() => expect(api.validateWorkflow).toHaveBeenCalledTimes(1));
+    const request = api.validateWorkflow.mock.calls[0][1];
+    expect(request.samples).toEqual([rows[0].cells, { ...rows[1].cells, score: 0 }, rows[2].cells]);
+    expect(request).not.toHaveProperty('sample_annotations');
+  });
+
+  it('checks draft bytes with sample details before allowing an edit', async () => {
+    const user = userEvent.setup();
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, limits: { ...schema.limits, max_request_bytes: 1000 } });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Sample details' }));
+    fireEvent.change(screen.getByLabelText('Record 1 Cell type'), { target: { value: '系'.repeat(250) } });
+    expect(screen.getByRole('alert')).toHaveTextContent('draft size limit');
+    expect(button('Apply details')).toBeDisabled();
+    await user.click(button('Cancel'));
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
   });
 
   it('appends valid rows to an incomplete draft while keeping submission blocked', async () => {

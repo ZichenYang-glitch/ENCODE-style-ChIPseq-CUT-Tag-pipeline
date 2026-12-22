@@ -40,6 +40,18 @@ test('reuse one saved sample from the selected run without replacing or submitti
   expect((await imported).status()).toBe(200);
   const [source] = (await read()).sample_rows;
   expect(source.cells).toEqual({ sample: 'Cedar', fragments: '127' });
+  const annotations = { display_name: 'Maple', source_id: '0007', batch_id: '001', condition: 'Group A' };
+  await button('Sample details').click();
+  await dialog.getByLabel('Record 1 Display name').fill(annotations.display_name);
+  await dialog.getByLabel('Record 1 Source ID').fill(annotations.source_id);
+  await dialog.getByLabel('Record 1 Batch ID').fill(annotations.batch_id);
+  await dialog.getByLabel('Record 1 Condition').fill(annotations.condition);
+  const annotated = page.waitForResponse(r => r.url() === url && r.request().method() === 'PUT');
+  await button('Apply details').click();
+  expect((await annotated).status()).toBe(200);
+  await page.reload();
+  await expect(page.getByText('Maple', { exact: true })).toBeVisible();
+  expect((await read()).sample_rows).toEqual([{ ...source, annotations }]);
   await button('Reuse samples').click();
   await expect(dialog.getByText(/No previous runs/)).toBeVisible();
   await expect(dialog.getByText(/Current draft · Row 1/)).toBeVisible();
@@ -55,6 +67,8 @@ test('reuse one saved sample from the selected run without replacing or submitti
   });
   await button('Reuse samples').click();
   const search = dialog.getByRole('searchbox');
+  await search.fill('maple');
+  await expect(dialog.getByRole('checkbox', { name: /Maple.*Cedar.*0007/ })).toHaveCount(1);
   await search.fill('251');
   await expect(dialog.getByRole('checkbox')).toHaveCount(1);
   const disclosure = dialog.locator('summary');
@@ -88,7 +102,7 @@ test('reuse one saved sample from the selected run without replacing or submitti
   expect((await saved).status()).toBe(200);
   const after = await read();
   expect(after.revision).toBe(before.revision + 1);
-  expect(after.sample_rows).toEqual([before.sample_rows[0], { row_id: expect.any(String), cells: { sample: 'Cedar', fragments: '127' } }]);
+  expect(after.sample_rows).toEqual([before.sample_rows[0], { row_id: expect.any(String), cells: { sample: 'Cedar', fragments: '127' }, annotations }]);
   expect(after.sample_rows[1].row_id).not.toBe(source.row_id);
   expect(writes).toEqual(['PUT ' + url]);
   await expect(page.getByText(/2 distinct samples · 2 records/).first()).toBeVisible();
@@ -137,7 +151,15 @@ test.describe('paired records', () => {
       ...base, ...input, sample_rows: [], commands: [{ type: 'apply_pairing', pairing_proposal_id: proposal_id, proposal_digest }],
     } });
     await expect(save).toBeOK();
-    const { revision, sample_rows } = await save.json();
+    const paired = await save.json();
+    const annotations = { display_name: 'Amber', cell_type: 'Group B', experiment_type: 'Pilot' };
+    const edit = await page.request.put(url, { headers, data: {
+      ...base, ...input, base_revision: paired.revision,
+      sample_rows: paired.sample_rows.map((row: object, index: number) => index === 1 ? { ...row, annotations } : row),
+    } });
+    await expect(edit).toBeOK();
+    const { revision, sample_rows, pairing_confirmation } = await edit.json();
+    expect(pairing_confirmation).toEqual(paired.pairing_confirmation);
     const issue = await page.request.post(workflow + 'validate', { headers, data: {
       ...base, ...input, mode: 'issue_snapshot', base_revision: revision, samples: sample_rows.map((r: { cells: object }) => r.cells),
     } });
@@ -154,7 +176,7 @@ test.describe('paired records', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText(/File unavailable or changed/)).toBeVisible();
     await expect(dialog.getByRole('checkbox', { name: /Row 1/ })).toBeDisabled();
-    await dialog.getByRole('checkbox', { name: /Row 2/ }).check();
+    await dialog.getByRole('checkbox', { name: /Amber.*Row 2/ }).check();
     await page.screenshot({ path: info.outputPath('pairing.png') });
     await dialog.getByText('Review selection').click();
     await expect(dialog.getByText('Confirm new file bindings with this append.')).toBeVisible();
@@ -164,6 +186,7 @@ test.describe('paired records', () => {
     const result = await get();
     expect(result.sample_rows).toHaveLength(1);
     expect(result.sample_rows[0].cells.sample_id).toBe(sample_rows[1].cells.sample_id);
+    expect(result.sample_rows[0].annotations).toEqual(annotations);
     expect(result.sample_rows[0].cells.fastq_1).not.toBe(sample_rows[1].cells.fastq_1);
     expect(result.intake.bindings).toHaveLength(2);
     expect(result.pairing_confirmation.pairing_proposal_id).not.toBe(proposal_id);
