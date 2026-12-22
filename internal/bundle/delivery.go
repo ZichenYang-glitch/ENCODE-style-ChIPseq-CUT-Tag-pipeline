@@ -20,8 +20,11 @@ type Handoff struct {
 	Reasons []string `json:"reason_codes,omitempty"`
 }
 
+func (s ResultSchema) fileDelivery() bool  { return s.Version == "1.11" }
+func (s ResultSchema) tableDelivery() bool { return s.Version == "1.6" || s.Version == "1.9" }
+
 func (d dictionary) delivery() bool {
-	return d.Version == "1.11" || d.Version == "1.6" || d.Version == "1.9" || d.nextflowContract() && d.Validation.value != nil && d.Validation.value.Reference.present
+	return d.fileDelivery() || d.tableDelivery() || d.nextflowContract() && d.Validation.value != nil && d.Validation.value.Reference.present
 }
 
 type referenceLabel struct {
@@ -76,7 +79,7 @@ func (d *dictionary) validDelivery() bool {
 			}
 			continue
 		}
-		if d.Version == "1.11" && (r.Inventory != nil || r.OutputType != nil || r.Witness.present) {
+		if d.fileDelivery() && (r.Inventory != nil || r.OutputType != nil || r.Witness.present) {
 			return false
 		}
 		f := d.Formats[r.Profile]
@@ -106,7 +109,7 @@ func (d *dictionary) validDelivery() bool {
 		!decodeDocument(d.Tracks, &d.trackRules) || d.trackRules == nil || len(d.trackRules) > 4096 {
 		return false
 	}
-	if d.Version == "1.11" && (d.Metrics == nil || len(d.Metrics)+len(d.profiles)+len(d.trackRules) != 0) {
+	if d.fileDelivery() && (d.Metrics == nil || len(d.Metrics)+len(d.profiles)+len(d.trackRules) != 0) {
 		return false
 	}
 	seen := map[string]bool{}

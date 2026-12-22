@@ -6,6 +6,13 @@ import (
 	"testing"
 )
 
+func TestUnknownResultSchema(t *testing.T) {
+	if (ResultSchema{Version: "unknown"}).QCFormat() != QCUnknown ||
+		CheckContract([]byte(`{"schema_version":"unknown","roles":{},"formats":{},"metrics":{}}`)) == nil {
+		t.Fatal("unknown contract admitted")
+	}
+}
+
 func TestMeasurePerSample(t *testing.T) {
 	raw := []byte(`{
 		"schema_version":"1.1","tracks":[],"handoffs":[],

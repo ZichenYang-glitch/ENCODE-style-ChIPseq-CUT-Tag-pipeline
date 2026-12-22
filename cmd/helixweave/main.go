@@ -219,14 +219,7 @@ var generationVerifier = bundle.Verifier{Replay: track.Replay, Check: checkHando
 // their original recovery checks, including all retained byte digests.
 // Standalone readers always require the complete handoff.
 var controlVerifier = bundle.Verifier{Replay: track.Replay, Check: func(v bundle.Verification) error {
-	var d struct {
-		Version string `json:"schema_version"`
-	}
-	if err := json.Unmarshal(v.Documents["result-contract.json"], &d); err != nil {
-		return err
-	}
-	switch d.Version {
-	case "1.6", "1.7", "1.8", "1.9", "1.10", "1.11":
+	if v.RecoveryRequiresHandoff {
 		return checkHandoff(v)
 	}
 	return nil

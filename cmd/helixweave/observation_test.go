@@ -571,6 +571,31 @@ func checkCopy(t *testing.T, bin, src string, current bool) {
 	}
 }
 
+// An incomplete portable Pack header is tolerated only by historical recovery.
+func checkRecoveryHandoff(t *testing.T, src string, allowIncomplete bool) {
+	t.Helper()
+	dir := t.TempDir()
+	requireOK(t, os.CopyFS(dir, os.DirFS(src)))
+	var h pack.BundleHandoff
+	requireOK(t, loadConfig(filepath.Join(dir, "bundle.json"), &h))
+	h.Pack.ID = ""
+	writeFixture(t, dir, "bundle.json", h)
+	resealCopy(t, dir, readManifest(t, dir))
+	root, err := openReference(dir)
+	requireOK(t, err)
+	defer func() { _ = root.Close() }()
+	check := func(verifier bundle.Verifier, allow bool) {
+		t.Helper()
+		v := verifier.Verify(root)
+		if v.OK != allow || !v.OK && (len(v.Issues) != 1 || v.Issues[0] != "invalid handoff") {
+			t.Fatalf("incomplete handoff: want OK=%v, got %v", allow, v.Issues)
+		}
+	}
+	check(controlVerifier, allowIncomplete)
+	check(generationVerifier, false)
+}
+
 func TestG1Offline(t *testing.T) {
+	checkRecoveryHandoff(t, "testdata/g1", true)
 	checkCopy(t, buildService(t), "testdata/g1", false)
 }

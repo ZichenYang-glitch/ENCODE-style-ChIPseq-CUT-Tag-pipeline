@@ -74,6 +74,7 @@ func TestFileRolePublication(t *testing.T) {
 				t.Fatal(cat)
 			}
 			checkTraceCopy(t, bin, g, nil)
+			checkRecoveryHandoff(t, g, false)
 			view := offlineDelivery(t, bin, g, "inspect", true)
 			item := view["artifacts"].(record)["artifacts"].([]any)[0].(record)
 			if item["artifact_role"] != "primary_result" || item["role"] != "result" {

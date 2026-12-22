@@ -156,7 +156,32 @@ type SourceIdentity struct {
 
 var commitID = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})$`)
 
+// ResultSchema is the header needed to project QC from an already verified contract.
+type ResultSchema struct {
+	Version string `json:"schema_version"`
+}
+
+type QCFormat uint8
+
+const (
+	QCUnknown QCFormat = iota
+	QCLegacy
+	QCMeasurements
+)
+
+func (s ResultSchema) QCFormat() QCFormat {
+	switch {
+	case s.Version == "1.0":
+		return QCLegacy
+	case s.Version == "1.1" || s.named():
+		return QCMeasurements
+	default:
+		return QCUnknown
+	}
+}
+
 type dictionary struct {
+	ResultSchema
 	Processes      planField[map[string]jsontext.Value] `json:"processes,omitempty"`
 	InternalImages planField[[]string]                  `json:"internal_images,omitempty"`
 	modes          map[string]string
@@ -167,7 +192,6 @@ type dictionary struct {
 	profiles       []profileRule
 	trackRules     []trackRule
 	Validation     planField[*validation] `json:"validation,omitempty"`
-	Version        string                 `json:"schema_version"`
 	Anchors        planField[[]string]    `json:"required_anchors,omitempty"`
 	Roles          map[string]struct {
 		Scope              string                 `json:"scope"`
@@ -241,7 +265,7 @@ func (d *dictionary) decode(raw []byte) bool {
 		sum := sha256.Sum256(raw)
 		d.digest = hex.EncodeToString(sum[:])
 	}
-	if !d.named() && (d.Version != "1.0" && d.Version != "1.1" || d.Anchors.present) {
+	if d.QCFormat() == QCUnknown || !d.named() && d.Anchors.present {
 		return false
 	}
 	outputs := map[string]bool{}
@@ -476,7 +500,7 @@ func (f format) table(root *safefs.Root, name string, a Artifact, b binding, pla
 }
 
 func (d dictionary) measure(root *safefs.Root, dir string, artifacts []Artifact, plan OutputPlan, pruned map[string]bool, analysis *Analysis) ([]Measurement, error) {
-	if d.Version != "1.1" && !d.named() || d.Metrics == nil || len(artifacts) == 0 || d.Version == "1.9" && plan.selection == nil || !d.delivery() && (!emptyList(d.Tracks) || !emptyList(d.Handoffs)) {
+	if d.QCFormat() != QCMeasurements || d.Metrics == nil || len(artifacts) == 0 || d.Version == "1.9" && plan.selection == nil || !d.delivery() && (!emptyList(d.Tracks) || !emptyList(d.Handoffs)) {
 		return nil, errEvidence
 	}
 	var selected []Member

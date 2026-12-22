@@ -41,14 +41,19 @@ type filter struct {
 	Notice    string `json:"notice_role,omitempty"`
 }
 
-func (d dictionary) tables() bool {
-	return d.Version == "1.5" || d.Version == "1.6" || d.Version == "1.9" || d.nextflowContract() && d.Validation.present
+func (s ResultSchema) nextflowContract() bool {
+	return s.Version == "1.7" || s.Version == "1.8" || s.Version == "1.10"
 }
-func (d dictionary) nextflowContract() bool {
-	return d.Version == "1.7" || d.Version == "1.8" || d.Version == "1.10"
+
+// A Nextflow contract can opt into tables. A table contract can use the Nextflow driver.
+func (s ResultSchema) requiresTables() bool { return s.Version == "1.5" || s.tableDelivery() }
+func (s ResultSchema) requiresTrace() bool  { return s.Version == "1.4" || s.nextflowContract() }
+
+func (d dictionary) tables() bool {
+	return d.requiresTables() || d.nextflowContract() && d.Validation.present
 }
 func (d dictionary) traced() bool {
-	return d.Version == "1.4" || d.nextflowContract() || d.tables() && d.Validation.value.Driver == "nextflow"
+	return d.requiresTrace() || d.tables() && d.Validation.value.Driver == "nextflow"
 }
 
 // CheckContract also runs at installation and CLI compilation. The standalone
@@ -76,7 +81,7 @@ func (d dictionary) validTables() bool {
 		return false
 	}
 	for _, f := range d.Formats {
-		if d.Version == "1.11" && (f.Reader != "bytes" || f.Media != "application/octet-stream" || f.Encoding != "identity" ||
+		if d.fileDelivery() && (f.Reader != "bytes" || f.Media != "application/octet-stream" || f.Encoding != "identity" ||
 			f.Columns == nil || len(f.Columns) != 0 || f.Unit != "bytes" || f.Scaling != "none" || f.Visibility != "public") {
 			return false
 		}
