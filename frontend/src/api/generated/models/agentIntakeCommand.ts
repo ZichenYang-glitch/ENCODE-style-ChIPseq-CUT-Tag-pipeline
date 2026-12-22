@@ -4,7 +4,7 @@
  * HelixWeave Workbench API
  * OpenAPI spec version: 1.0.0
  */
-import type { AgentSampleRow } from './agentSampleRow.ts';
+import type { CommandSampleRow } from './commandSampleRow.ts';
 import type { JsonValue } from './jsonValue.ts';
 
 export type AgentIntakeCommand = {
@@ -18,7 +18,7 @@ export type AgentIntakeCommand = {
   value: string;
 } | {
   type: 'add_rows';
-  rows: AgentSampleRow[];
+  rows: CommandSampleRow[];
 } | {
   type: 'remove_rows';
   row_ids: string[];

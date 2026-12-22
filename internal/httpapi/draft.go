@@ -653,7 +653,7 @@ func apply(d *draft, m object) error {
 		if !exact(m, "type", "rows") || !ok || len(rows) == 0 {
 			return invalid
 		}
-		// Agent proposals only describe workflow cells, never private annotations.
+		// Manual and proposed add_rows commands carry workflow cells only.
 		for _, raw := range rows {
 			if fields, _ := raw.(object); len(fields) != 2 {
 				return invalid

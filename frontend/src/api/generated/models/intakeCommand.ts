@@ -4,7 +4,7 @@
  * HelixWeave Workbench API
  * OpenAPI spec version: 1.0.0
  */
-import type { DraftSampleRow } from './draftSampleRow.ts';
+import type { CommandSampleRow } from './commandSampleRow.ts';
 import type { IntakeCommandType } from './intakeCommandType.ts';
 import type { JsonValue } from './jsonValue.ts';
 
@@ -14,7 +14,7 @@ export interface IntakeCommand {
   value?: JsonValue | null;
   row_id?: string;
   column?: string;
-  rows?: DraftSampleRow[];
+  rows?: CommandSampleRow[];
   row_ids?: string[];
   pairing_proposal_id?: string;
   proposal_digest?: string;

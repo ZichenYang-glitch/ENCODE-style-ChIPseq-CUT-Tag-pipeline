@@ -118,6 +118,19 @@ class HelixFolioTest(unittest.TestCase):
         self.assertEqual(self.cli("reindex")["generations"], 1)
         self.cli("reindex", offline=True, fail=True)
 
+    def test_generation_without_samples_remains_searchable(self):
+        source = self.base / "empty"
+        fixture(source, samples=())
+        self.cli("archive", source)
+        self.cli("reindex")
+        result = self.cli("search", "--run-id", "synthetic")
+        self.assertEqual(result["samples_in_generations"], 0)
+        self.assertEqual(result["generations"], 1)
+        self.assertEqual(len(result["matches"]), 1)
+        self.assertIsNone(result["matches"][0]["sample_id"])
+        self.assertIsNone(result["matches"][0]["sample_index"])
+        self.assertEqual(self.cli("search", "--sample-id", "A")["matches"], [])
+
     def test_matching_keeps_input_order_duplicate_ids_and_text(self):
         before = snapshot(self.source)
         self.archive()

@@ -8,6 +8,8 @@ HelixFolio 将已完成的 HelixWeave 结果代复制到独立磁盘。每个版
 
 在 Linux 上使用 Python 3.10 及以上版本，需含标准库 `sqlite3`。可直接分发本目录中的可执行文件 `helixfolio`。归档、重建和导出需要将支持 `bundle inspect` 的 HelixWeave Go 版命令放在 `PATH` 中。查询仅需 Python 和归档目录。四个操作均无需启动站点。
 
+在工作台导入随包 `example.tsv` 后，可将 [sample-details.tsv](sample-details.tsv) 的内容粘贴至 **Inputs → Sample details → Paste TSV**。两张表均按 A、B 关联。
+
 在仓库根目录运行以下命令。示例使用随仓库提供的合成结果，先查看样本 A，再导出包含 A、B 的整代。
 
 ```bash
@@ -49,7 +51,7 @@ helixfolio --root "$ARCHIVE" export "$DEST" --cell-type "T cell" --experiment-ty
 ```
 
 - 条件在同一行上取交集。按文本精确匹配，区分大小写，保留前导零。无条件时匹配全部。还支持 `--sample-id`、`--row-id`、`--display-name`、`--source-id`、`--batch-id`、`--condition`、`--workflow`（Pack ID）、`--workflow-version`、`--run-id`、`--attempt-id` 和 `--generation-id`。
-- `matches` 列出命中行，`sample_index` 从 1 开始，`generations` 是去重后的代数，`samples_in_generations` 包含这些代的全部样本行。同一代命中多次只复制一次。无命中、已有目标或任一代核验失败时不发布导出目录。
+- `matches` 列出命中行，`sample_index` 从 1 开始。没有样本行的历史版本仍可按运行检索，`sample_id` 和 `sample_index` 均为空。`generations` 是去重后的代数，`samples_in_generations` 包含这些代的全部样本行。同一代命中多次只复制一次。无命中、已有目标或任一代核验失败时不发布导出目录。
 - 查询依据索引，并核对命中行与归档记录。查询不检查未命中行和全部结果字节。导出在目标盘暂存并重新核验每一代，通过后整体发布。新目录可独立查询。
 
 ## 移盘和恢复
@@ -59,6 +61,6 @@ helixfolio --root "$ARCHIVE" export "$DEST" --cell-type "T cell" --experiment-ty
 - `runs/<run_id>/<generation_id>/` 保存科学结果代。
 - `receipts/<run_id>/<generation_id>.json` 保存对应的身份、摘要、流程、样本编号及说明。记录摘要可发现意外损坏。需要独立核对来源时，另外妥善保管原交接文件。
 
-`catalog.sqlite` 是可重建的本地索引。移盘后运行 `helixfolio --root "$ARCHIVE" reindex`。它重新核验每一代和记录，成功后原子替换索引。缺件或核验失败时保留原索引。若索引文件头损坏到无法识别归属，先将该文件另行保管，再重建。归档中断时可用相同输入和交接文件重试。若有缺失或损坏的归档成员，应先从可信备份恢复。
+`catalog.sqlite` 是可重建的本地索引。移盘前在原盘运行一次无条件 `search`，在盘外保存结果，记录总版本数和样本行数。移盘后运行 `helixfolio --root "$ARCHIVE" reindex`。它重新核验每一代和记录，成功后原子替换索引。结果与记录不成对或核验失败时保留原索引。如果某一代的结果和对应记录同时丢失，仅靠新盘无法发现这一代曾经存在，请将重建后的无条件查询清单与移盘前的清单比对。若索引文件头损坏到无法识别归属，先将该文件另行保管，再重建。归档中断时可用相同输入和交接文件重试。若有缺失或损坏的归档成员，应先从可信备份恢复。
 
 [设计与验收范围](../../docs/architecture/helixfolio.md)覆盖本地完整结果代。插件不管理任意外部文件、原始输入或远程下载。开发者可在上述环境中运行 `python3 -m unittest discover -s plugins/helixfolio -v`，测试仅使用合成数据。

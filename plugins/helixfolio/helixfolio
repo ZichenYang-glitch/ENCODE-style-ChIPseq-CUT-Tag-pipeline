@@ -204,7 +204,7 @@ def rows(record):
     for index, sample in enumerate(record["samples"] or [None], 1):
         detail = annotations[index - 1] if annotations else {}
         row = {
-            **record, "sample_id": sample, "sample_index": index,
+            **record, "sample_id": sample, "sample_index": index if sample is not None else None,
             "row_id": detail.get("row_id"), **detail.get("annotations", {}),
         }
         yield {name: row.get(name) for name in COLUMNS}

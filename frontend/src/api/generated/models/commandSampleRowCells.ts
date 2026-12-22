@@ -5,4 +5,4 @@
  * OpenAPI spec version: 1.0.0
  */
 
-export type AgentSampleRowCells = {[key: string]: string};
+export type CommandSampleRowCells = {[key: string]: string};

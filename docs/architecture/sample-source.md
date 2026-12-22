@@ -51,6 +51,7 @@ Lab ID	Count	Comment
 - 在 Inputs 打开 **Sample details**，用行标识定位已有记录。可以直接编辑，也可粘贴带表头的 TSV。以唯一的 `sample_id` 对应流程里的 `sample_id` 或 `sample`。重复编号或多 lane 时逐行编辑，禁止猜测顺序。未知、重复、错列均整批拒绝。缺列保留，空值清除该项。应用前显示更新范围，取消零写入。继续使用原草稿自动保存和冲突处理。
 - `sample_rows[]` 可携带与 `cells` 并列的 `annotations` 字符串对象。支持 `display_name`、`source_id`、`batch_id`、`cell_type`、`experiment_type`、`condition`。单值最多 256 个字符，拒绝路径分隔符、控制符及未知字段。保持前导零。继续执行原请求上限。未填时字段可省，旧数据无需迁移。
 - 草稿与运行快照存储在现有控制库。签发时只从已核对修订的草稿提取 `sample_annotations`，每条带 `row_id`、原 `sample_id` 与 `annotations`，按输入顺序存储。只要有一项说明就保留整批的行对应。检索、复用取该次冻结值。Pack、原生参数、配对和科学 Bundle 均不接收这些说明。
+- 样本说明属于所有者的草稿。本人授权读取草稿或复用记录的客户端（包括 CLI 和 MCP）可读到这些字段。完整保存 `sample_rows` 时应保留需沿用的 `annotations`。增量命令和提案的 `add_rows` 仅接受行标识和流程字段。
 - 沿用交接路径。仅运行所有者显式指定 `include_sample_annotations=true`，或用 `bundle handoff RUN --with-sample-annotations --json`，才能在响应外层获得 `sample_annotations`。旧记录返回空数组。它们是用户提供的描述，独立于科学清单。默认交接、原始字节、其他成员结果权限保持原样。见 [HelixFolio](helixfolio.md)。
 
 验收覆盖编号 001 与 1、重名、反序粘贴、多行同编号、配对保持、修改原编号后失效、保存重开、快照隔离、检索复用及历史交接。只用合成文件。

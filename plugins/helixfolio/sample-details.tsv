@@ -1,0 +1,3 @@
+sample_id	display_name	source_id	batch_id	cell_type	experiment_type	condition
+A	示例甲	0001	B01	iPSC	Demo	组一
+B	示例乙	0002	B01	NPC	Demo	组二

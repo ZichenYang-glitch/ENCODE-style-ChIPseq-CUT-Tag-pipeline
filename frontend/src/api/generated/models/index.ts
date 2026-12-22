@@ -8,8 +8,6 @@
 export * from './accountRequest.ts';
 export * from './accountsResponse.ts';
 export * from './agentIntakeCommand.ts';
-export * from './agentSampleRow.ts';
-export * from './agentSampleRowCells.ts';
 export * from './agentSlotDescriptor.ts';
 export * from './agentSlotDescriptorCapabilities.ts';
 export * from './agentSlotDescriptorTransport.ts';
@@ -21,6 +19,8 @@ export * from './bundleConsumer.ts';
 export * from './bundleHandoffViewV1.ts';
 export * from './bytesResponse.ts';
 export * from './cancelRunBody.ts';
+export * from './commandSampleRow.ts';
+export * from './commandSampleRowCells.ts';
 export * from './confirmDraftPackV1.ts';
 export * from './createIntakeScanRequestV1.ts';
 export * from './createIntakeScanRequestV1View.ts';
