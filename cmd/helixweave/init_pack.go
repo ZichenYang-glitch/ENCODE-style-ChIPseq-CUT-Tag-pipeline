@@ -264,6 +264,7 @@ func (session *installSession) prepare() (siteDraft, error) {
 
 	template := source
 	change := installation{source: source, doc: doc, original: original}
+	change.adopting = o.manage && !source.ManagedSite
 	var env map[string]any
 	if install {
 		template, env = change.template(&r, wf.Driver())
@@ -326,9 +327,10 @@ func (session *installSession) prepare() (siteDraft, error) {
 	} else {
 		r.resources(template, &d, wf, o.input, o.refs, o.revision, o.manifest, install)
 	}
-	// An unchanged install has no confirmation pass.
-	alreadyBound := change.prior != nil && len(change.prior.ReferenceRevisions) > 0 && !r.hasGaps()
-	if len(r.Revisions) > 0 && (session.verifyFiles() || alreadyBound) {
+	// Only an unchanged registration without adoption or image repair
+	// skips the confirmation pass and needs its grant checked now.
+	unchanged := change.prior != nil && len(change.prior.ReferenceRevisions) > 0 && !change.adopting && !r.hasGaps()
+	if len(r.Revisions) > 0 && (session.verifyFiles() || unchanged) {
 		registry := source
 		if !install {
 			registry = d
@@ -428,6 +430,9 @@ func (r *siteDraft) finish(change installation, d deployment, session *installSe
 		return err
 	}
 	if session.options.write {
+		if err := r.verifyAfterPull(d.executionSettings, d); err != nil {
+			return err
+		}
 		if err := writeDraft(parent, target, &d, r.Filled); err != nil {
 			r.need("DIR", "草稿未写完。请保留现场，检查磁盘和权限后另选新目录。")
 			return err

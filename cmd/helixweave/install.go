@@ -38,6 +38,7 @@ type installation struct {
 	source             deployment
 	doc, sourceProfile map[string]any
 	original           []byte
+	adopting           bool
 	prior              *executionPack
 	known              map[localPack]catalogLock
 }
@@ -118,7 +119,6 @@ func (r *siteDraft) imageSummary(pins map[string]runner.TaskImage, keys map[stri
 
 func (r *siteDraft) install(c installation, d deployment, session *installSession) error {
 	o := session.options
-	adopting := o.manage && !c.source.ManagedSite
 	r.Managed = o.out == "" && (c.source.ManagedSite || o.manage)
 	out := o.out
 	if r.Managed {
@@ -142,7 +142,7 @@ func (r *siteDraft) install(c installation, d deployment, session *installSessio
 	if c.prior == nil {
 		r.ProfileTarget = d.SiteProfile
 	}
-	if r.Action == "unchanged" && adopting {
+	if r.Action == "unchanged" && c.adopting {
 		r.Action = "manage_site"
 	}
 
@@ -188,7 +188,7 @@ func (r *siteDraft) install(c installation, d deployment, session *installSessio
 		}
 		c.doc[key] = true
 		r.Hint = "确认后更新固定配置。当前服务不变，可连续增装后沿原入口重启一次。"
-		if adopting {
+		if c.adopting {
 			r.Hint = "本次将此配置纳入管理，以后增装默认更新此文件。" + r.Hint
 		}
 	} else {
@@ -206,6 +206,9 @@ func (r *siteDraft) install(c installation, d deployment, session *installSessio
 		return err
 	}
 	if err := r.confirm(exe, pack.Digest(raw), session); err != nil || !o.write {
+		return err
+	}
+	if err := r.verifyAfterPull(d.executionSettings, c.source); err != nil {
 		return err
 	}
 	if r.Managed {
@@ -275,7 +278,7 @@ func (r *siteDraft) planInstall(c installation, d deployment) error {
 
 func (r *siteDraft) stale() error {
 	r.Next = "请重新预览并核对最新配置。"
-	return r.fail("PREVIEW_CHANGED", "站点或资源与预览不一致，未写入。")
+	return r.fail("PREVIEW_CHANGED", "站点、执行包或资源与预览不一致，未写入。")
 }
 
 // The directory stays stable across site.json renames. Never hold the

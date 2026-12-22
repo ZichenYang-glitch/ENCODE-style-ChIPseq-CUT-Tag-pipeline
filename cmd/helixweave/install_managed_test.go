@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ZichenYang-glitch/helixweave/internal/runner"
+	"github.com/ZichenYang-glitch/helixweave/internal/safefs"
+	"golang.org/x/sys/unix"
 )
 
 // Reusable file-mode Pack for the multi-workflow scan and restart tests.
@@ -292,4 +295,85 @@ func TestManagedInstallInterrupted(t *testing.T) {
 		t.Fatal("overwrote environment or site")
 	}
 	t.Log("site write interrupted after profile creation, original entry intact")
+}
+
+func TestManagedInstallChangedDuringPull(t *testing.T) {
+	for _, change := range []string{"pack", "entry", "reference"} {
+		t.Run(change, func(t *testing.T) {
+			cfg := managedCountSite(t)
+			var d deployment
+			requireOK(t, loadConfig(cfg, &d))
+			before := readFixture(t, filepath.Dir(cfg), "site.json")
+			dir, _ := mappedCounter(t, "extra-count", "1.0.0", sharedTag, joinTag)
+			f := newDockerFixture(t, joinTag)
+			tty := &installTerminal{Reader: strings.NewReader("y\n")}
+			s := installSession{admin: func() bool { return true }, terminal: tty}
+			s.docker.Command = func(ctx context.Context, args ...string) (string, error) {
+				if args[0] == "pull" {
+					switch change {
+					case "pack":
+						decl := strings.Replace(readFixture(t, dir, "workflow.yaml"), `version: "1.0.0"`, `version: "2.0.0"`, 1)
+						writeFixture(t, dir, "workflow.yaml", decl)
+						lockInputPack(t, dir)
+					case "entry":
+						writeFixture(t, dir, "upstream/count.py", "changed")
+					case "reference":
+						writeFixture(t, d.Volumes[safefs.Reference], "v2.fa", "changed")
+					}
+				}
+				return f.command(ctx, args...)
+			}
+			r, err := s.run([]string{dir, "--config", cfg, "--online", "--reference", "v2"}, false, true)
+			if err == nil || r.Written || r.Code != "PREVIEW_CHANGED" || !strings.Contains(r.Next, "重新预览") ||
+				strings.Count(tty.String(), "[y/N]") != 1 || len(f.pulls) != 1 || f.cache[fixturePin(sharedTag)] == "" {
+				t.Fatal(r.Code, r.Next, r.Written, f.pulls)
+			}
+			if _, err := os.Stat(r.ProfileTarget); r.ProfileTarget == "" || !os.IsNotExist(err) || readFixture(t, filepath.Dir(cfg), "site.json") != before {
+				t.Fatal("published stale registration or environment")
+			}
+		})
+	}
+}
+
+func TestManagedInstallAdoptionReads(t *testing.T) {
+	d, cfg := countSite(t)
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	requireOK(t, err)
+	defer func() { _ = unix.Close(fd) }()
+	// Close events separate reads of the same small file across checks.
+	_, err = unix.InotifyAddWatch(fd, filepath.Join(d.Volumes[safefs.Reference], "v1.fa"), unix.IN_ACCESS|unix.IN_CLOSE_NOWRITE)
+	requireOK(t, err)
+	checkReads := func(want int) {
+		t.Helper()
+		var buf [16 * unix.SizeofInotifyEvent]byte
+		n, err := unix.Read(fd, buf[:])
+		if err == unix.EAGAIN && want == 0 {
+			return
+		}
+		requireOK(t, err)
+		events := make([]unix.InotifyEvent, n/unix.SizeofInotifyEvent)
+		_, err = binary.Decode(buf[:n], binary.NativeEndian, events)
+		requireOK(t, err)
+		got := 0
+		for _, event := range events {
+			if event.Mask&unix.IN_ACCESS != 0 {
+				got++
+			}
+		}
+		if got != want {
+			t.Fatalf("reference reads %d, want %d", got, want)
+		}
+	}
+	f := newDockerFixture(t)
+	f.duringPrompt = func() { checkReads(0) }
+	admin := func() bool { return true }
+	args := []string{d.PackDir, "--config", cfg, "--manage-site"}
+	f.interact(admin, "", true, true, args...)
+	checkReads(1) // explicit preview
+	f.interact(admin, "n\n", false, false, args...)
+	checkReads(0)
+	f.interact(admin, "y\n", false, true, args...)
+	checkReads(1)
+	f.interact(admin, "", false, true, args...)
+	checkReads(1) // already managed, no prompt
 }

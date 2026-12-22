@@ -58,7 +58,7 @@ func (s installSession) run(args []string, machine, install bool) (siteDraft, er
 		s.options.write = true
 		r, err = s.prepare()
 		if s.interactive && r.Code == "PREVIEW_CHANGED" {
-			r.Next = "请重新运行原安装命令并核对变化。"
+			r.Next = "请运行原安装命令重新预览并核对变化。"
 		}
 	}
 	r.interactive = s.interactive
@@ -321,6 +321,27 @@ func (r *siteDraft) applyImages(s *installSession, local bool, preview string) e
 				r.Images[i].Status = "pulled"
 			}
 		}
+	}
+	return nil
+}
+
+// A pull can outlast the Pack and reference files checked at confirmation.
+// Reopen by path before taking the publication lock, only after a real pull.
+func (r *siteDraft) verifyAfterPull(entry executionSettings, registry deployment) error {
+	if !slices.ContainsFunc(r.Images, func(img installImage) bool { return img.Status == "pulled" }) {
+		return nil
+	}
+	src, err := openReference(entry.PackDir)
+	if err != nil {
+		return r.stale()
+	}
+	defer func() { _ = src.Close() }()
+	wf, err := pack.Load(src, r.Lock)
+	if err != nil || entry.checkEntry(src, wf, r.Filled) != nil {
+		return r.stale()
+	}
+	if len(r.Revisions) != 0 && new(catalogChange).checkReferences(registry, wf, r.Revisions) != nil {
+		return r.stale()
 	}
 	return nil
 }
