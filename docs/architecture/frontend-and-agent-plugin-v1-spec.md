@@ -128,10 +128,13 @@ L1 保留并最小升级现有 `schemaContract.ts`、`sampleTsv.ts`、`sampleVal
 
 ### 3.2 数值样本列跨五层归一化
 
+[样本显示名与可选说明](sample-source.md#样本显示名与可选说明)只属于工作台和运行记录，独立于本节的计算列。
+
 `SampleColumn.kind = string | number | integer`。编辑态统一为：
 
 ```ts
 interface DraftSampleRow {
+  annotations?: Record<string, string>; // optional, outside workflow cells
   row_id: string;
   cells: Record<string, string>;
 }

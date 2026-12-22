@@ -152,6 +152,8 @@ G2 三条路线均须落实 [Pack 规范 §1–4](workflow-pack-and-hook-v1-spec
 
 ## 归档、删除与保留
 
+**ADR-16**　[HelixFolio](helixfolio.md) 以独立的 Archive 和 Catalog 模块消费标准交接。运行所有者可另附冻结的样本说明。索引可在新盘重建，核心不读取插件数据库，禁用插件不影响分析。
+
 三层归档边界是：核心封存单次 Generation；独立 Archive 插件以统一集装箱封装任意数据类型并推冷盘；独立目录应用只读建立跨课题长期索引。后两层永不倒灌主控制库。
 
 不可变不等于只能只增不减。核心支持 work Purge、按角色 Artifact Pruning、Run/Generation Delete 三级可控回收；`retention_policy` 为 `ephemeral / standard / pinned`。Pruning 不改写旧 manifest，显式记录 `pruned` 并返回 `410 GONE / ARTIFACT_PRUNED`；删除须先排空、清 pin、审计并标 `deleting`，`pinned` 必须显式解除后才可瘦身或删除。完整状态转换见 [S2 三级删除契约](go-core-storage-lifecycle-v1-spec.md#三级可控删除与保留策略)。
