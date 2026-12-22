@@ -112,7 +112,8 @@ func (r *siteDraft) imageSummary(pins map[string]runner.TaskImage, keys map[stri
 	}
 }
 
-func (r *siteDraft) install(c installation, d deployment, args []string, write, local bool, preview string, session *installSession) error {
+func (r *siteDraft) install(c installation, d deployment, session *installSession) error {
+	write, local := session.options.write, session.options.local
 	out := c.out
 	if out == "" {
 		out = filepath.Join(filepath.Dir(c.config), "site-"+r.Lock[:12])
@@ -165,7 +166,7 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 			if err != nil {
 				return err
 			}
-			return r.confirm(append([]string{exe, "pack", "install"}, args...), pack.Digest(raw), write, local, preview, session)
+			return r.confirm(exe, pack.Digest(raw), session)
 		}
 		return nil
 	}
@@ -191,7 +192,7 @@ func (r *siteDraft) install(c installation, d deployment, args []string, write, 
 		return err
 	}
 	r.Hint = "确认后只写新配置。现有站点保持运行，排空活动任务后再切换。"
-	if err := r.confirm(append([]string{exe, "pack", "install"}, args...), pack.Digest(raw), write, local, preview, session); err != nil || !write {
+	if err := r.confirm(exe, pack.Digest(raw), session); err != nil || !write {
 		return err
 	}
 	base := filepath.Base(target)

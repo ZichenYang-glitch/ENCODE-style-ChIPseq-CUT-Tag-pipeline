@@ -344,3 +344,17 @@ func TestLocalFileWorkflowInstall(t *testing.T) {
 		})
 	}
 }
+
+func TestInteractiveInstallParsedOnce(t *testing.T) {
+	_, cfg := countSite(t)
+	b, _ := installCounter(t, "second-count", "1.0.0")
+	args := []string{b.PackDir, "--config", cfg, "--reference", "v1"}
+	f := newDockerFixture(t)
+	f.duringPrompt = func() { args[4] = "v2" }
+	r, prompt := f.interact(func() bool { return true }, "y\n", false, true, args...)
+	var got deployment
+	requireOK(t, loadSiteConfig(r.Site, "site", &got))
+	if !r.Written || strings.Count(prompt, "[y/N]") != 1 || !slices.Equal(got.ExecutionPacks[0].ReferenceRevisions, []string{"v1"}) {
+		t.Fatal(r, prompt)
+	}
+}

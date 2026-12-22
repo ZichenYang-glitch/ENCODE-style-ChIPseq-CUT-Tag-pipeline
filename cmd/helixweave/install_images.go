@@ -21,7 +21,7 @@ type installSession struct {
 	admin           func() bool
 	terminal        io.ReadWriter
 	interactive     bool
-	preview         string
+	options         installOptions
 	decide          func(string, string) string
 	offline, online bool
 	processes       map[string]bool
@@ -43,32 +43,32 @@ func preparePack(args []string, machine, install bool) (siteDraft, error) {
 }
 
 func (s installSession) run(args []string, machine, install bool) (siteDraft, error) {
-	r, err := s.prepare(args, machine, install)
-	interactive := s.interactive
-	if err == nil && s.preview != "" {
-		// Local approval stops before Ensure. Reopen the inputs through
-		// the normal write path to recheck identity, settings and pins.
-		err = r.applyImages(&s, true, s.preview)
+	r, err := s.parse(args, machine, install)
+	if err != nil {
+		return r, err
+	}
+	r, err = s.prepare()
+	if err == nil && s.interactive && s.options.preview != "" {
+		err = r.applyImages(&s, true, s.options.preview)
 		if err != errRecheck {
-			r.OK, r.Action, r.Apply, r.interactive = false, "", "", interactive
-			return r, err
+			r.OK, r.Action, r.Apply = false, "", ""
 		}
-		args = append(slices.Clone(args), "--local-admin", "--write", "--preview-sha256", s.preview)
 	}
 	if err == errRecheck {
-		r, err = s.prepare(args, machine, install)
-		if s.preview != "" && r.Code == "PREVIEW_CHANGED" {
+		s.options.write = true
+		r, err = s.prepare()
+		if s.interactive && r.Code == "PREVIEW_CHANGED" {
 			r.Next = "请重新运行原安装命令并核对变化。"
 		}
 	}
-	r.interactive = interactive
+	r.interactive = s.interactive
 	return r, err
 }
 
-// Only the final pass reads large files in the one-prompt path. Explicit
-// previews keep their diagnostic checks, including noninteractive JSON.
-func (s *installSession) verifyFiles(write, local bool) bool {
-	return !s.interactive && (!write || !local || s.approved != "")
+// Explicit previews retain their diagnostics. Defer large file reads
+// until approval when the interactive path will have a second pass.
+func (s *installSession) verifyFiles() bool {
+	return s.approved != "" || !s.interactive && (!s.options.write || !s.options.local)
 }
 
 type sitePin struct {
