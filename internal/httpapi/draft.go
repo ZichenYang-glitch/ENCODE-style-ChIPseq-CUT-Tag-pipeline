@@ -545,7 +545,7 @@ func (s *server) edit(ctx context.Context, p run.Principal, m object, bearer boo
 				}
 				appliedPairing = true
 				for n, entry := range pair.Entries {
-					d.Rows = append(d.Rows, row{ID: "scan-" + id + "-" + strconv.Itoa(n), Cells: entry.Cells})
+					d.Rows = append(d.Rows, row{ID: "scan-" + id + "-" + strconv.Itoa(n), Cells: entry.Cells, Annotations: entry.Annotations})
 				}
 				d.Pairing = object{"scan_id": pair.Scan, "pairing_proposal_id": id, "confirmed_at": time.Now().UTC(), "proposal_digest": sha}
 				continue
@@ -618,12 +618,20 @@ func appendRows(d *draft, rows []any) error {
 		m, _ := v.(object)
 		cells := child(m, "cells")
 		id := str(m["row_id"])
-		if len(m) != 2 || !pack.ValidDraftRow(id, cells) {
+		if !pack.ValidDraftRow(m) {
 			return invalid
 		}
 		item := row{ID: id, Cells: map[string]string{}}
 		for k, v := range cells {
 			item.Cells[k] = str(v)
+		}
+		if notes := child(m, "annotations"); len(notes) > 0 {
+			item.Annotations = make(map[string]string, len(notes))
+			for k, v := range notes {
+				if text := str(v); text != "" {
+					item.Annotations[k] = text
+				}
+			}
 		}
 		d.Rows = append(d.Rows, item)
 	}
@@ -644,6 +652,12 @@ func apply(d *draft, m object) error {
 		rows, ok := m["rows"].([]any)
 		if !exact(m, "type", "rows") || !ok || len(rows) == 0 {
 			return invalid
+		}
+		// Agent proposals only describe workflow cells, never private annotations.
+		for _, raw := range rows {
+			if fields, _ := raw.(object); len(fields) != 2 {
+				return invalid
+			}
 		}
 		return appendRows(d, rows)
 	case "remove_rows":

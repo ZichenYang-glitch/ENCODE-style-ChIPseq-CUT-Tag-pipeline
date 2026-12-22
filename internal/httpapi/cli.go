@@ -48,7 +48,7 @@ var cliCommands = map[string]struct{ op, usage string }{
 	"run submit":        {"createRun", "PACK --snapshot-id ID --confirm-snapshot SHA [--operation-key KEY] [--wait]"},
 	"run cancel":        {"cancelRun", "RUN [--if-revision N]"},
 	"bundle list":       {"listRunGenerations", "RUN [--cursor C]"},
-	"bundle handoff":    {"getRunGenerationHandoff", "RUN [--generation ID] [--raw-canonical]"},
+	"bundle handoff":    {"getRunGenerationHandoff", "RUN [--generation ID] [--raw-canonical | --with-sample-annotations]"},
 	"bundle prune":      {"deleteGeneration", removeGeneration + " --role ROLE"},
 	"bundle delete":     {"deleteRun", removeRun + " 或 " + removeGeneration},
 	"run delete":        {"deleteRun", removeRun},
@@ -106,6 +106,10 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	rev := f.Int64("if-revision", -1, "expected revision")
 	contract := f.String("contract-sha256", "", "draft contract")
 	issue := f.Bool("issue-snapshot", false, "issue a validation snapshot")
+	var notes bool
+	if name == "bundle handoff" {
+		f.BoolVar(&notes, "with-sample-annotations", false, "include the owner's sample descriptions")
+	}
 	canonical := f.Bool("raw-canonical", false, "write original bundle bytes")
 	wait := f.Bool("wait", false, "wait for terminal Run")
 	snap := f.String("snapshot-id", "", "validated snapshot")
@@ -122,7 +126,7 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 	manifest := f.String("manifest-sha256", "", "confirmed generation manifest digest")
 	mode := f.String("mode", "", "run or work deletion mode")
 	key := f.String("operation-key", "", "idempotency key")
-	if e := f.Parse(args); e != nil || f.NArg() != 0 || *canonical && name != "bundle handoff" {
+	if e := f.Parse(args); e != nil || f.NArg() != 0 || *canonical && (name != "bundle handoff" || notes) {
 		return nil, invalid
 	}
 	op := cliCommands[name].op
@@ -154,6 +158,9 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 		}
 	}
 	params := map[string]string{}
+	if notes {
+		params["include_sample_annotations"] = "true"
+	}
 	var body object
 	if *file != "" {
 		fd, e := os.Open(*file)
@@ -309,6 +316,14 @@ func (c *Client) Command(ctx context.Context, args []string) (any, error) {
 		}
 		if *canonical {
 			return canonicalBundle(raw)
+		}
+		if notes {
+			var view struct {
+				Notes []json.RawMessage `json:"sample_annotations"`
+			}
+			if json.Unmarshal(raw, &view) != nil || view.Notes == nil {
+				return nil, problem{422, "SAMPLE_ANNOTATIONS_UNAVAILABLE"}
+			}
 		}
 		if !*wait {
 			return raw, nil

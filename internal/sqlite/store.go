@@ -35,7 +35,7 @@ func parse(s string) (time.Time, error) {
 type Store struct {
 	// CacheAbsent checks the admitted work and control volumes under the GC caller's work.lock.
 	CacheAbsent     func(run, operation string) (bool, error)
-	ProjectDraft    func(workflow, contract string, payload []byte) ([]byte, error)
+	ProjectDraft    func(workflow, contract string, payload []byte) (inputs, annotations []byte, err error)
 	readerHolder    string
 	closedReaders   sync.Map // per-response pin IDs whose release needs a retry
 	reader          *sql.DB

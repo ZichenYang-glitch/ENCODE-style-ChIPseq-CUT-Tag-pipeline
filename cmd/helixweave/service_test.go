@@ -406,6 +406,9 @@ func TestServeSubmitAndHandoff(t *testing.T) {
 	}
 	id := st["run_id"].(string)
 	path := "runs/" + id + "/"
+	if notes := cli("", "bundle", "handoff", id, "--with-sample-annotations")["sample_annotations"]; !pack.EqualJSON(notes, []any{}) {
+		t.Fatal("expected empty sample annotations for an unannotated run")
+	}
 	replay := request("POST", base+"runs", obj{"snapshot_id": snap["snapshot_id"], "snapshot_sha256": snap["snapshot_sha256"], "create_key": "submit-key"}, false, 200)
 	if replay["run"].(obj)["run_id"] != id {
 		t.Fatal(replay)

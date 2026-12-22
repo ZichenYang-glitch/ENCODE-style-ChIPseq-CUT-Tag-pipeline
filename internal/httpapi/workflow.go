@@ -287,12 +287,12 @@ func workflowSchema(wf *pack.AST, contract string) (object, error) {
 
 // ProjectDraft uses the same active versions as the workbench, including
 // when the draft is read through a route without a workflow path.
-func (c *Config) ProjectDraft(id, contract string, raw []byte) ([]byte, error) {
+func (c *Config) ProjectDraft(id, contract string, raw []byte) (inputs, annotations []byte, err error) {
 	a := c.Workflow
 	if id != a.ID() {
 		p := c.activePack(id)
 		if p == nil {
-			return nil, fs.ErrInvalid
+			return nil, nil, fs.ErrInvalid
 		}
 		a = p.workflow
 	}

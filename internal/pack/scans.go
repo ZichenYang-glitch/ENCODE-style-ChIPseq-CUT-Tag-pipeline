@@ -417,7 +417,8 @@ func (v *scanRecord) groupPage(start, end int) (object, []object) {
 type Pairing struct {
 	Scan    string `json:"scan_id"`
 	Entries []struct {
-		Cells map[string]string `json:"cells"`
+		Cells       map[string]string `json:"cells"`
+		Annotations map[string]string `json:"annotations,omitempty"`
 	} `json:"entries"`
 	Issues []DraftIssue `json:"issues"`
 }

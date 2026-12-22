@@ -15,35 +15,26 @@ var ErrInvalidDraft = errors.New("invalid draft input")
 // DraftRowCount checks only the projected rows. It never reconstructs editor
 // state, file bindings, configuration or options from a catalog request.
 func DraftRowCount(data []byte, legacy bool) (int64, error) {
-	if legacy {
-		var rows []map[string]any
-		if jsonv2.Unmarshal(data, &rows) != nil || rows == nil {
-			return 0, ErrInvalidDraft
-		}
-		for _, row := range rows {
-			if row == nil {
-				return 0, ErrInvalidDraft
-			}
-			for _, v := range row {
-				switch v.(type) {
-				case string, float64:
-				default:
-					return 0, ErrInvalidDraft
-				}
-			}
-		}
-		return int64(len(rows)), nil
-	}
-	var rows []struct {
-		ID    string         `json:"row_id"`
-		Cells map[string]any `json:"cells"`
-	}
-	if jsonv2.Unmarshal(data, &rows, jsonv2.RejectUnknownMembers(true)) != nil || rows == nil || len(rows) > pack.MaxDraftRows {
+	var rows []map[string]any
+	if jsonv2.Unmarshal(data, &rows) != nil || rows == nil || (!legacy && len(rows) > pack.MaxDraftRows) {
 		return 0, ErrInvalidDraft
 	}
-	for _, r := range rows {
-		if !pack.ValidDraftRow(r.ID, r.Cells) {
+	for _, row := range rows {
+		if !legacy {
+			if !pack.ValidDraftRow(row) {
+				return 0, ErrInvalidDraft
+			}
+			continue
+		}
+		if row == nil {
 			return 0, ErrInvalidDraft
+		}
+		for _, v := range row {
+			switch v.(type) {
+			case string, float64:
+			default:
+				return 0, ErrInvalidDraft
+			}
 		}
 	}
 	return int64(len(rows)), nil

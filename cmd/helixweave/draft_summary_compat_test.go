@@ -39,6 +39,13 @@ func TestDraftSummaryCompatibility(t *testing.T) {
 	}{
 		{"empty", `{"sample_rows":[]}`, 200},
 		{"workbench", `{"sample_rows":[{"row_id":"r1","cells":{"s":"A"}}]}`, 200},
+		{"annotations", `{"sample_rows":[{"row_id":"r1","cells":{"s":"A"},"annotations":{"source_id":"001"}}]}`, 200},
+		{"unknown_note", `{"sample_rows":[{"row_id":"r1","cells":{},"annotations":{"fastq_1":"hello"}}]}`, 422},
+		{"null_note", `{"sample_rows":[{"row_id":"r1","cells":{},"annotations":null}]}`, 422},
+		{"numeric_note", `{"sample_rows":[{"row_id":"r1","cells":{},"annotations":{"source_id":1}}]}`, 422},
+		{"control_note", `{"sample_rows":[{"row_id":"r1","cells":{},"annotations":{"display_name":"bad\tvalue"}}]}`, 422},
+		{"path_note", `{"sample_rows":[{"row_id":"r1","cells":{},"annotations":{"source_id":"some/file"}}]}`, 422},
+		{"huge_note", `{"sample_rows":[{"row_id":"r1","cells":{},"annotations":{"display_name":"` + strings.Repeat("名", 257) + `"}}]}`, 422},
 		{"legacy", `{"samples":[{"s":123}]}`, 200},
 		{"missing_array", `{"config":{}}`, 422},
 		{"null_row", `{"sample_rows":[null]}`, 422},

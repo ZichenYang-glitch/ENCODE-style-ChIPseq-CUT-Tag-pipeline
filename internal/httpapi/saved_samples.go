@@ -58,6 +58,14 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 	if inDraft {
 		resumeAt = 0
 	}
+	matches := func(fields map[string]string) bool {
+		for _, v := range fields {
+			if v != "" && strings.Contains(strings.ToLower(v), query) {
+				return true
+			}
+		}
+		return false
+	}
 	bound := d.boundFiles()
 	add := func(position int64, id, created string, rows []row, bindings map[string]pack.ScanBinding) bool {
 		for i, r := range rows {
@@ -65,14 +73,7 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 				continue
 			}
 			cells := s.Workflow.SavedCells(r)
-			matched := false
-			for _, v := range cells {
-				if v != "" && strings.Contains(strings.ToLower(v), query) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
+			if !matches(cells) && !matches(r.Annotations) {
 				continue
 			}
 			if len(hits) == samplePageSize {
@@ -88,10 +89,14 @@ func (s *server) savedSamples(ctx context.Context, p run.Principal, d draft, m o
 			for _, b := range reads {
 				alreadyBound = alreadyBound || bound[b.Stamp]
 			}
-			hits = append(hits, object{
+			hit := object{
 				"run_id": nullable(id), "created_at": created, "record": i + 1, "cells": cells,
 				"has_files": len(reads) > 0, "needs_pairing": e != nil, "already_bound": alreadyBound,
-			})
+			}
+			if len(r.Annotations) > 0 {
+				hit["annotations"] = r.Annotations
+			}
+			hits = append(hits, hit)
 		}
 		return true
 	}
@@ -127,6 +132,7 @@ func (s *server) runRows(item run.SampleRun) ([]row, map[string]pack.ScanBinding
 		Lock     string `json:"pack_lock_sha256"`
 		Inputs   json.RawMessage
 		Bindings map[string]pack.ScanBinding
+		Notes    []pack.FrozenSample `json:"sample_annotations"`
 	}
 	if json.Unmarshal(item.Payload, &v) != nil || v.Lock != s.Workflow.LockDigest() {
 		return nil, nil
@@ -138,6 +144,18 @@ func (s *server) runRows(item run.SampleRun) ([]row, map[string]pack.ScanBinding
 	rows, e := normalizedRows(inputs)
 	if e != nil {
 		return nil, nil
+	}
+	if len(v.Notes) > 0 {
+		ids := pack.SampleIDs(inputs)
+		if len(ids) != len(rows) || len(v.Notes) != len(rows) {
+			return nil, nil
+		}
+		for i, note := range v.Notes {
+			if note.SampleID != ids[i] {
+				return nil, nil
+			}
+			rows[i].Annotations = note.Annotations
+		}
 	}
 	return rows, v.Bindings
 }
@@ -180,4 +198,27 @@ func (s *server) savedProposal(ctx context.Context, p run.Principal, d draft, m 
 		return nil, problem{422, "PAIRING_CONFIRMATION_REQUIRED"}
 	}
 	return proposal, nil
+}
+
+// Only the owner may attach the frozen annotations to a handoff. A grant
+// to read the published generation alone does not grant access to inputs.
+func (s *server) sampleAnnotations(ctx context.Context, p run.Principal, workflow, id string) ([]pack.FrozenSample, error) {
+	var snapshot struct {
+		Notes []pack.FrozenSample `json:"sample_annotations"`
+	}
+	result := run.ErrDenied
+	err := s.Store.VisitSampleRuns(ctx, p, workflow, id, 0, func(item run.SampleRun) bool {
+		result = json.Unmarshal(item.Payload, &snapshot)
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result != nil {
+		return nil, result
+	}
+	if snapshot.Notes == nil {
+		return []pack.FrozenSample{}, nil
+	}
+	return snapshot.Notes, nil
 }

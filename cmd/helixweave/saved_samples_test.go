@@ -42,9 +42,15 @@ func TestReuseSavedReads(t *testing.T) {
 		samples = append(samples, cells)
 	}
 	oldRef := samples[0]["fastq_1"]
+	originalPair := d["pairing_confirmation"]
+	notes := record{"display_name": "Library One", "cell_type": "Type-X", "source_id": "001"}
+	d["sample_rows"].([]any)[0].(record)["annotations"] = notes
 	put := editing(d)
 	put["sample_rows"] = d["sample_rows"]
 	d = s.request("PUT", path, put, true, 200)
+	if !pack.EqualJSON(d["pairing_confirmation"], originalPair) || !pack.EqualJSON(d["sample_rows"], get()["sample_rows"]) || !pack.EqualJSON(d["sample_rows"].([]any)[0].(record)["cells"], samples[0]) {
+		t.Fatal("adding annotations changed the confirmed files or sample identity")
+	}
 	validate := editing(d)
 	validate["mode"], validate["samples"] = "issue_snapshot", samples
 	snapshot := s.request("POST", countAPI+"validate", validate, false, 200)
@@ -61,6 +67,12 @@ func TestReuseSavedReads(t *testing.T) {
 	clear()
 	find := func() []any { return scan(record{"sample_query": "library-b"}, 200)["saved_samples"].([]any) }
 	hits := find()
+	for _, term := range []string{"library one", "type-X", "001"} {
+		got := scan(record{"sample_query": term}, 200)["saved_samples"].([]any)
+		if len(got) != 1 || !pack.EqualJSON(got[0].(record)["annotations"], notes) || got[0].(record)["run_id"] != id {
+			t.Fatal("frozen descriptions missing from saved samples", term)
+		}
+	}
 	raw, err := json.Marshal(hits)
 	requireOK(t, err)
 	if len(hits) != 2 || hits[0].(record)["run_id"] != id || hits[0].(record)["has_files"] != true || strings.Contains(string(raw), "file-") || strings.Contains(string(raw), "fastq") || strings.Contains(string(raw), ".fq") {
@@ -75,6 +87,9 @@ func TestReuseSavedReads(t *testing.T) {
 	cells := rows[0].(record)["cells"].(record)
 	if len(rows) != 1 || oldRef == cells["fastq_1"] || cells["lane_id"] != "L01" || d["pairing_confirmation"] == nil {
 		t.Fatal("not freshly paired")
+	}
+	if !pack.EqualJSON(rows[0].(record)["annotations"], notes) || !pack.EqualJSON(proposal["entries"].([]any)[0].(record)["annotations"], notes) {
+		t.Fatal("lost annotations on reuse")
 	}
 	if find()[1].(record)["already_bound"] != true {
 		t.Fatal("existing file not identified")

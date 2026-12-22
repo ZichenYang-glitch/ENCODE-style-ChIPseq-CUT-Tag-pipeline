@@ -133,11 +133,12 @@ func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v run.Snapsh
 		if json.Unmarshal(projected, &shape) != nil {
 			return run.ErrStale
 		}
+		var annotations []byte
 		if _, editing := shape["sample_rows"]; editing {
 			if s.ProjectDraft == nil {
 				return run.ErrStale
 			}
-			projected, e = s.ProjectDraft(v.Workflow, v.Contract, projected)
+			projected, annotations, e = s.ProjectDraft(v.Workflow, v.Contract, projected)
 			if e != nil {
 				return run.ErrStale
 			}
@@ -146,6 +147,9 @@ func (s *Store) IssueSnapshot(ctx context.Context, p run.Principal, v run.Snapsh
 			return run.ErrStale
 		}
 		envelope := map[string]any{"schema_version": 1, "pack_lock_sha256": v.PackLock, "source_draft_id": d.SnapshotID, "source_draft_revision": d.Revision, "source_draft_sha256": d.PayloadSha256, "contract_sha256": v.Contract, "inputs": json.RawMessage(data), "references": json.RawMessage(refs)}
+		if annotations != nil {
+			envelope["sample_annotations"] = json.RawMessage(annotations)
+		}
 		if v.Admission != "" {
 			if !validDigest(v.Admission) || shape["sample_rows"] == nil {
 				return run.ErrStale

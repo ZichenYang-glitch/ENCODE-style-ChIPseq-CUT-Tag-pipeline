@@ -138,6 +138,18 @@ func (s *server) result(w http.ResponseWriter, r *http.Request, p run.Principal,
 	}
 	switch op {
 	case "getRunGenerationHandoff":
+		if values, ok := r.URL.Query()["include_sample_annotations"]; ok {
+			if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+				return nil, invalid
+			}
+			if values[0] == "true" {
+				notes, err := s.sampleAnnotations(r.Context(), p, meta.Pack.ID, id)
+				if err != nil {
+					return nil, err
+				}
+				out["sample_annotations"] = notes
+			}
+		}
 		out["bundle_json"], out["bundle_json_sha256"] = string(raw), pack.Digest(raw)
 		out["consumers"] = []object{{"consumer_id": "verify", "display_name": "Verify generation", "argv": []string{"helixweave", "bundle", "verify", "<generation-dir>"}}}
 		out["issues"] = []any{}

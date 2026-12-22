@@ -69,7 +69,11 @@ func (s *Scanner) ProposeSaved(a *AST, user, draft, contract string, revision in
 				v.bindings[ref] = b
 			}
 		}
-		entries = append(entries, object{"operation": "add", "row_id": nil, "cells": cells})
+		entry := object{"operation": "add", "row_id": nil, "cells": cells}
+		if len(row.Annotations) > 0 {
+			entry["annotations"] = row.Annotations
+		}
+		entries = append(entries, entry)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

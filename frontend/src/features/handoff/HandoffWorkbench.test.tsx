@@ -49,7 +49,7 @@ describe('Generation pin and 410 tombstone', () => {
     expect(await screen.findByText('Tombstone for gen-old')).toBeInTheDocument();
     expect(screen.getByText('410 GONE — Generation Reclaimed')).toBeInTheDocument();
     const currentCalls = runs.getRunGenerationHandoff.mock.calls.filter((call) => call[1] === 'gen-current').length;
-    await waitFor(() => expect(runs.getRunGenerationHandoff).toHaveBeenCalledWith('run-1', 'gen-old', expect.anything()));
+    await waitFor(() => expect(runs.getRunGenerationHandoff).toHaveBeenCalledWith('run-1', 'gen-old', undefined, expect.anything()));
     expect(runs.getRunGenerationHandoff.mock.calls.filter((call) => call[1] === 'gen-current')).toHaveLength(currentCalls);
   });
 
@@ -573,7 +573,7 @@ describe('Pinned result downloads', () => {
     useOld();
     await user.selectOptions(picker, old.generation_id);
     expect(await screen.findByText('Sample membership is unknown for 1 measurement.')).toBeVisible();
-    expect(runs.getRunGenerationHandoff.mock.calls[2][2].signal.aborted).toBe(true);
+    expect(runs.getRunGenerationHandoff.mock.calls[2][3].signal.aborted).toBe(true);
     await act(async () => { finish(pinned); await late; });
     expect(picker).toHaveValue(old.generation_id);
     expect(screen.getByLabelText(commandLabel)).toHaveValue(historicCommand);

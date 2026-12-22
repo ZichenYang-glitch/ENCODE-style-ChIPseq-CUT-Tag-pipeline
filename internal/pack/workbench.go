@@ -8,11 +8,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type WorkbenchRow struct {
-	ID    string            `json:"row_id"`
-	Cells map[string]string `json:"cells"`
+	ID          string            `json:"row_id"`
+	Cells       map[string]string `json:"cells"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// FrozenSample describes a row without exposing paths or file handles.
+type FrozenSample struct {
+	RowID       string            `json:"row_id"`
+	SampleID    string            `json:"sample_id"`
+	Annotations map[string]string `json:"annotations"`
 }
 
 const MaxDraftRows = 2000
@@ -28,8 +38,28 @@ func CellValue(v any) (string, bool) {
 }
 
 // ValidDraftRow is shared by the editor and the read-only catalog projection.
-func ValidDraftRow(id string, cells map[string]any) bool {
+func ValidDraftRow(row object) bool {
+	id, _ := row["row_id"].(string)
+	cells, _ := row["cells"].(object)
 	if cells == nil || !ident.MatchString(id) {
+		return false
+	}
+	if v, present := row["annotations"]; present {
+		fields, ok := v.(object)
+		if len(row) != 3 || !ok {
+			return false
+		}
+		for k, v := range fields {
+			switch k {
+			case "display_name", "source_id", "batch_id", "cell_type", "experiment_type", "condition":
+			default:
+				return false
+			}
+			if text, ok := CellValue(v); !ok || utf8.RuneCountInString(text) > 256 || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+				return false
+			}
+		}
+	} else if len(row) != 2 {
 		return false
 	}
 	for k, v := range cells {
@@ -104,7 +134,7 @@ func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (o
 		return nil, fs.ErrInvalid
 	}
 	for _, r := range editing {
-		if !ident.MatchString(r.ID) || seen[r.ID] {
+		if !ident.MatchString(r.ID) || seen[r.ID] || (len(r.Annotations) > 0 && a.cells["sample"] == nil && a.cells["sample_id"] == nil) {
 			return nil, fs.ErrInvalid
 		}
 		seen[r.ID] = true
@@ -143,9 +173,9 @@ func (a *AST) WorkbenchInputs(config, options object, editing []WorkbenchRow) (o
 
 // ProjectStoredDraft is injected at assembly so storage can independently
 // verify the signed canonical inputs using the installed Pack contract.
-func (a *AST) ProjectStoredDraft(wf, contract string, raw []byte) ([]byte, error) {
+func (a *AST) ProjectStoredDraft(wf, contract string, raw []byte) (inputsJSON, annotationsJSON []byte, err error) {
 	if a.ID() != wf || Digest(a.projection) != contract {
-		return nil, fs.ErrInvalid
+		return nil, nil, fs.ErrInvalid
 	}
 	var d struct {
 		Config, Options object
@@ -154,14 +184,33 @@ func (a *AST) ProjectStoredDraft(wf, contract string, raw []byte) ([]byte, error
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if e := dec.Decode(&d); e != nil {
-		return nil, e
+		return nil, nil, e
 	}
 	if d.Config == nil || d.Options == nil || d.Rows == nil {
-		return nil, fs.ErrInvalid
+		return nil, nil, fs.ErrInvalid
 	}
 	inputs, e := a.WorkbenchInputs(d.Config, d.Options, d.Rows)
 	if e != nil {
-		return nil, e
+		return nil, nil, e
 	}
-	return canonical(inputs)
+	inputsJSON, err = canonical(inputs)
+	if err != nil || !slices.ContainsFunc(d.Rows, func(r WorkbenchRow) bool { return len(r.Annotations) > 0 }) {
+		return inputsJSON, nil, err
+	}
+	// Keep the full ordered association, including unlabelled lanes. The
+	// approval digest and scientific input document never consume these notes.
+	ids := SampleIDs(inputs)
+	if len(ids) != len(d.Rows) {
+		return nil, nil, fs.ErrInvalid
+	}
+	notes := make([]FrozenSample, len(ids))
+	for i, r := range d.Rows {
+		fields := r.Annotations
+		if fields == nil {
+			fields = map[string]string{}
+		}
+		notes[i] = FrozenSample{RowID: r.ID, SampleID: ids[i], Annotations: fields}
+	}
+	annotationsJSON, err = json.Marshal(notes)
+	return inputsJSON, annotationsJSON, err
 }
