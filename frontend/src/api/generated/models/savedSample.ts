@@ -4,6 +4,7 @@
  * HelixWeave Workbench API
  * OpenAPI spec version: 1.0.0
  */
+import type { SampleAnnotations } from './sampleAnnotations.ts';
 import type { SavedSampleCells } from './savedSampleCells.ts';
 
 /**
@@ -14,6 +15,7 @@ export interface SavedSample {
   run_id: string | null;
   created_at: string;
   record: number;
+  annotations?: SampleAnnotations;
   cells: SavedSampleCells;
   has_files: boolean;
   needs_pairing: boolean;

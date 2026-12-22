@@ -11,6 +11,7 @@ import type {
   DownloadRunArtifactParams,
   GenerationsResponse,
   GetRunArtifactParams,
+  GetRunGenerationHandoffParams,
   GetRunTaskEvidenceParams,
   HandoffResponse,
   ListRunArtifactsParams,
@@ -389,18 +390,27 @@ export const listRunGenerations = async (runId: string, options?: Parameters<typ
 
 
 export const getGetRunGenerationHandoffUrl = (runId: string,
-    generationId: string,) => {
+    generationId: string,
+    params?: GetRunGenerationHandoffParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/v1/runs/${runId}/generations/${generationId}/handoff`
+  return stringifiedParams.length > 0 ? `/api/v1/runs/${runId}/generations/${generationId}/handoff?${stringifiedParams}` : `/api/v1/runs/${runId}/generations/${generationId}/handoff`
 }
 
 export const getRunGenerationHandoff = async (runId: string,
-    generationId: string, options?: Parameters<typeof fetcher>[1]): Promise<HandoffResponse> => {
+    generationId: string,
+    params?: GetRunGenerationHandoffParams, options?: Parameters<typeof fetcher>[1]): Promise<HandoffResponse> => {
 
-  return fetcher<HandoffResponse>(getGetRunGenerationHandoffUrl(runId,generationId),
+  return fetcher<HandoffResponse>(getGetRunGenerationHandoffUrl(runId,generationId,params),
   {
     ...options,
     method: 'GET'

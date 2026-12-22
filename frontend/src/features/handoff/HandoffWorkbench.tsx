@@ -180,7 +180,7 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
     staleTime: 0,
     queryFn: async ({ signal }) => {
       const [handoff, qc, session] = await Promise.all([
-        getRunGenerationHandoff(runId, generationId, { signal }),
+        getRunGenerationHandoff(runId, generationId, undefined, { signal }),
         listRunQcMetrics(runId, { generation_id: generationId }, { signal }),
         getRunBrowserSession(runId, { generation_id: generationId }, { signal }),
       ]);

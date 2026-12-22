@@ -6,10 +6,12 @@
  */
 import type { PairingProposalEntryCells } from './pairingProposalEntryCells.ts';
 import type { PairingProposalEntryOperation } from './pairingProposalEntryOperation.ts';
+import type { SampleAnnotations } from './sampleAnnotations.ts';
 
 export interface PairingProposalEntry {
   operation: PairingProposalEntryOperation;
   /** @nullable */
   row_id: string | null;
+  annotations?: SampleAnnotations;
   cells: PairingProposalEntryCells;
 }

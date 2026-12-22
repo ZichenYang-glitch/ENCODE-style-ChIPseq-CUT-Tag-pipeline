@@ -5,9 +5,11 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { BundleConsumer } from './bundleConsumer.ts';
+import type { FrozenSampleAnnotation } from './frozenSampleAnnotation.ts';
 import type { Issue } from './issue.ts';
 
 export interface BundleHandoffViewV1 {
+  sample_annotations?: FrozenSampleAnnotation[];
   run_id: string;
   attempt_id: string;
   generation_id: string;

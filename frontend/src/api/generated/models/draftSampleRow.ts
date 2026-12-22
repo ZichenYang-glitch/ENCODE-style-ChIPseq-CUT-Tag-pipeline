@@ -5,8 +5,10 @@
  * OpenAPI spec version: 1.0.0
  */
 import type { DraftSampleRowCells } from './draftSampleRowCells.ts';
+import type { SampleAnnotations } from './sampleAnnotations.ts';
 
 export interface DraftSampleRow {
   row_id: string;
+  annotations?: SampleAnnotations;
   cells: DraftSampleRowCells;
 }
