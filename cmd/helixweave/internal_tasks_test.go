@@ -47,6 +47,7 @@ func TestNextflowInternalTasks(t *testing.T) {
 			t.Fatal("missing internal tasks")
 		}
 		checkTraceCopy(t, bin, dir, nil)
+		checkRecoveryHandoff(t, dir, false)
 		s.restart()
 		history := s.request("GET", path+"/task-evidence", nil, false, 200)
 		items := history["items"].([]any)

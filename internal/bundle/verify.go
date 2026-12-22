@@ -61,6 +61,8 @@ type Verification struct {
 	Issues         []string          `json:"issues"`
 	Manifest       Manifest          `json:"-"`
 	Documents      map[string][]byte `json:"-"`
+
+	RecoveryRequiresHandoff bool `json:"-"`
 }
 
 var required = []string{"artifacts.json", "samples.json", "qc.json", "result-contract.json"}
@@ -267,7 +269,7 @@ func (v Verifier) inventory(root *safefs.Root, dir, run, g string, pruned map[st
 	if err != nil {
 		result.Issues = append(result.Issues, "invalid inventory tree")
 	}
-	if len(result.Issues) == 0 && !v.verifyResults(root, dir, h, m, result.Documents, pruned) {
+	if len(result.Issues) == 0 && !v.verifyResults(root, dir, h, &result, pruned) {
 		result.Issues = append(result.Issues, "invalid result evidence")
 	}
 	if len(result.Issues) == 0 && v.Check != nil {
@@ -296,7 +298,8 @@ func missing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 // Dispatch only after the manifest, handoff documents and member bytes agree.
 // A control-verified tombstone can stand in for a pruned file during reindex,
 // never during standalone verification.
-func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifest Manifest, docs map[string][]byte, pruned map[string]bool) bool {
+func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, result *Verification, pruned map[string]bool) bool {
+	manifest, docs := result.Manifest, result.Documents
 	var lock struct {
 		Execution struct {
 			Engine  json.RawMessage `json:"engine_kind"`
@@ -330,6 +333,8 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 	if !d.decode(raw) || json.Unmarshal(docs["lock.json"], &lock) != nil {
 		return false
 	}
+	// Nextflow contracts require the portable header even without delivery declarations.
+	result.RecoveryRequiresHandoff = d.delivery() || d.nextflowContract()
 	if d.Source.present != (lock.Execution.Source != nil) || d.Processes.present != (string(lock.Version) == "6") ||
 		d.InternalImages.present != (string(lock.Version) == "7") {
 		return false
@@ -337,10 +342,10 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 	if (d.Version == "1.7") != (string(lock.Version) == "5") {
 		return false
 	}
-	if d.Version == "1.11" && (string(lock.Version) != "1" || string(lock.Execution.Engine) != `"custom"` && string(lock.Execution.Engine) != `"snakemake"`) {
+	if d.fileDelivery() && (string(lock.Version) != "1" || string(lock.Execution.Engine) != `"custom"` && string(lock.Execution.Engine) != `"snakemake"`) {
 		return false
 	}
-	if (d.delivery() && d.tables()) != (lock.Delivery != nil) || (d.Version == "1.6" || d.Version == "1.9") != (string(lock.Version) == "4") {
+	if (d.delivery() && d.tables()) != (lock.Delivery != nil) || d.tableDelivery() != (string(lock.Version) == "4") {
 		return false
 	}
 	if d.tables() != (lock.Validator != nil) || !d.tables() && string(lock.Version) == "3" {
@@ -358,7 +363,7 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 	if e != nil {
 		return false
 	}
-	if d.Version == "1.0" {
+	if d.QCFormat() == QCLegacy {
 		return lock.Dictionary == nil && d.legacyRecords(docs)
 	}
 	var sha string
@@ -397,7 +402,7 @@ func (v Verifier) verifyResults(root *safefs.Root, dir string, h header, manifes
 		}
 	}
 	for name := range files {
-		if _, doc := docs[name]; !doc && !originals[name] && (d.Version == "1.11" || !strings.HasPrefix(name, "tracks/")) {
+		if _, doc := docs[name]; !doc && !originals[name] && (d.fileDelivery() || !strings.HasPrefix(name, "tracks/")) {
 			return false
 		}
 	}

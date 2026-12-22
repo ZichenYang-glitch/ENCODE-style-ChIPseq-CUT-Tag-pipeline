@@ -194,13 +194,12 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 		ids[a.ID] = true
 		g.Artifacts = append(g.Artifacts, Artifact{a.ID, a.Path, a.Role, f.SHA256, f.Size})
 	}
-	var contract struct {
-		Version string `json:"schema_version"`
-	}
+	var contract bundle.ResultSchema
 	if e = read("result-contract.json", &contract); e != nil {
 		return g, e
 	}
-	if slices.Contains([]string{"1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "1.10", "1.11"}, contract.Version) {
+	switch contract.QCFormat() {
+	case bundle.QCMeasurements:
 		var qc struct{ Metrics []bundle.Measurement }
 		if e = read("qc.json", &qc); e != nil {
 			return g, e
@@ -220,22 +219,21 @@ func readProjection(v Volume, dir string, p Publication) (Generation, error) {
 			}
 			g.Metrics = append(g.Metrics, Metric{key, m.Sources[0], m.Value, m.Unit})
 		}
-		return g, nil
-	}
-	if contract.Version != "1.0" {
-		return g, errIntegrity
-	}
-	var qc bundle.LegacyQC
-	if e = read("qc.json", &qc); e != nil {
-		return g, e
-	}
-	seen := map[string]bool{}
-	for _, m := range qc.Metrics {
-		if m.ID == "" || seen[m.ID] || !ids[m.Source] || m.Value == "" || m.Unit == "" {
-			return g, errIntegrity
+	case bundle.QCLegacy:
+		var qc bundle.LegacyQC
+		if e = read("qc.json", &qc); e != nil {
+			return g, e
 		}
-		seen[m.ID] = true
-		g.Metrics = append(g.Metrics, Metric{m.ID, m.Source, m.Value, m.Unit})
+		seen := map[string]bool{}
+		for _, m := range qc.Metrics {
+			if m.ID == "" || seen[m.ID] || !ids[m.Source] || m.Value == "" || m.Unit == "" {
+				return g, errIntegrity
+			}
+			seen[m.ID] = true
+			g.Metrics = append(g.Metrics, Metric{m.ID, m.Source, m.Value, m.Unit})
+		}
+	default:
+		return g, errIntegrity
 	}
 	return g, nil
 }

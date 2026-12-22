@@ -109,10 +109,10 @@ func Plan(raw, data []byte) (OutputPlan, error) {
 	return d.plan(s)
 }
 
-func (d dictionary) named() bool { return d.Version == "1.2" || d.selects() }
+func (s ResultSchema) named() bool { return s.Version == "1.2" || s.selects() }
 
-func (d dictionary) selects() bool {
-	return d.Version == "1.3" || d.Version == "1.11" || d.tables() || d.traced()
+func (s ResultSchema) selects() bool {
+	return s.Version == "1.3" || s.fileDelivery() || s.requiresTables() || s.requiresTrace()
 }
 
 func (d dictionary) plan(s samples) (OutputPlan, error) {
