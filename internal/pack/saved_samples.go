@@ -77,5 +77,5 @@ func (s *Scanner) ProposeSaved(a *AST, user, draft, contract string, revision in
 	if len(s.scans) >= 32 {
 		return nil, fs.ErrInvalid
 	}
-	return s.seal(v, rand.Text(), entries, []object{}, now)
+	return s.seal(v, rand.Text(), entries, []object{}, now, nil)
 }

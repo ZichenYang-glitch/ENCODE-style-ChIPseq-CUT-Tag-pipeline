@@ -115,7 +115,12 @@ func genericSampleName(name string) string {
 	return base
 }
 
-func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string, revision int64, root, prefix, cursor string, grouped bool) (object, error) {
+// GroupPageFit checks a candidate without modifying it. Scan uses the raw
+// file view when the check is nil.
+type GroupPageFit func(page object) (bool, error)
+
+func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string, revision int64, root, prefix, cursor string, fits GroupPageFit) (object, error) {
+	grouped := fits != nil
 	if s == nil || s.Roots[root] == nil {
 		return nil, fs.ErrNotExist
 	}
@@ -268,7 +273,7 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 			if len(entries) == 0 && len(issues) == 0 {
 				addIssue("NO_COMPATIBLE_FILES", "samples")
 			}
-			return s.seal(v, proposalID, entries, issues, now)
+			return s.seal(v, proposalID, entries, issues, now, fits)
 		}
 		for _, sample := range slices.Sorted(maps.Keys(pairs)) {
 			reads := pairs[sample]
@@ -291,9 +296,9 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 		if len(entries) == 0 && len(issues) == 0 {
 			addIssue("NO_COMPATIBLE_READS", "samples")
 		}
-		return s.seal(v, proposalID, entries, issues, now)
+		return s.seal(v, proposalID, entries, issues, now, fits)
 	}
-	return v.page(offset, proposalID)
+	return v.page(offset, proposalID, fits)
 }
 
 func (s *Scanner) expire(now time.Time) {
@@ -307,7 +312,7 @@ func (s *Scanner) expire(now time.Time) {
 	}
 }
 
-func (s *Scanner) seal(v *scanRecord, proposalID string, entries, issues []object, now time.Time) (object, error) {
+func (s *Scanner) seal(v *scanRecord, proposalID string, entries, issues []object, now time.Time, fits GroupPageFit) (object, error) {
 	proposal := object{"schema_version": "pairing-proposal-v1", "proposal_id": proposalID, "scan_id": rand.Text(), "draft_id": v.draft, "base_revision": v.revision, "contract_sha256": v.contract, "entries": entries, "issues": issues, "created_at": now.UTC(), "expires_at": v.expires.UTC()}
 	raw, e := json.Marshal(proposal)
 	if e != nil {
@@ -322,7 +327,7 @@ func (s *Scanner) seal(v *scanRecord, proposalID string, entries, issues []objec
 		proposal["proposal_digest"] = v.digest
 		v.meta, v.entries, v.issues = proposal, entries, issues
 	}
-	page, err := v.page(0, proposalID)
+	page, err := v.page(0, proposalID, fits)
 	if err == nil {
 		s.scans[proposalID] = v
 	}
@@ -336,7 +341,7 @@ func (v *scanRecord) count() int {
 	return len(v.files)
 }
 
-func (v *scanRecord) page(offset int, proposalID string) (object, error) {
+func (v *scanRecord) page(offset int, proposalID string, fits GroupPageFit) (object, error) {
 	total := v.count()
 	end := min(offset+100, total)
 	for {
@@ -359,13 +364,11 @@ func (v *scanRecord) page(offset int, proposalID string) (object, error) {
 			key = "pairing_proposal"
 		}
 		out[key], out["files"] = v.groupPage(offset, end)
-		// MCP carries the HTTP JSON as escaped text. Bound both forms, including long paths.
-		raw, err := json.Marshal(out)
+		ok, err := fits(out)
 		if err != nil {
 			return nil, err
 		}
-		text, _ := json.Marshal(string(raw))
-		if len(text) <= 60<<10 {
+		if ok {
 			return out, nil
 		}
 		if end-offset <= 1 {

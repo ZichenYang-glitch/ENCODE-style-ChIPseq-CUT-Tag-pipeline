@@ -37,7 +37,7 @@ func pairedScan(t *testing.T) (string, *Scanner, *AST) {
 
 func TestScanConfirmation(t *testing.T) {
 	dir, s, a := pairedScan(t)
-	v, e := s.Scan(t.Context(), a, "user", "draft", "contract", 1, "input", "", "", false)
+	v, e := s.Scan(t.Context(), a, "user", "draft", "contract", 1, "input", "", "", nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -198,10 +198,10 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	defer func() { _ = root.Close() }()
 
 	scanner := &Scanner{Roots: map[string]*safefs.Root{"intake": root}}
-	if _, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "../outside", "", false); err == nil {
+	if _, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "../outside", "", nil); err == nil {
 		t.Fatal("accepted path traversal prefix")
 	}
-	res, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "", "", false)
+	res, err := scanner.Scan(t.Context(), a, "user", "draft", "contract", 1, "intake", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	}
 	defer func() { _ = conflictRoot.Close() }()
 	cs := &Scanner{Roots: map[string]*safefs.Root{"conflict": conflictRoot}}
-	cres, err := cs.Scan(t.Context(), a, "user", "draft", "contract", 1, "conflict", "", "", false)
+	cres, err := cs.Scan(t.Context(), a, "user", "draft", "contract", 1, "conflict", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	}
 	defer func() { _ = badRoot.Close() }()
 	bs := &Scanner{Roots: map[string]*safefs.Root{"bad": badRoot}}
-	bres, err := bs.Scan(t.Context(), a, "user", "draft", "contract", 1, "bad", "", "", false)
+	bres, err := bs.Scan(t.Context(), a, "user", "draft", "contract", 1, "bad", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +388,7 @@ func TestGenericFileScanAndAdmission(t *testing.T) {
 	}
 	defer func() { _ = emptyRoot.Close() }()
 	es := &Scanner{Roots: map[string]*safefs.Root{"empty": emptyRoot}}
-	eres, err := es.Scan(t.Context(), a, "user", "draft", "contract", 1, "empty", "", "", false)
+	eres, err := es.Scan(t.Context(), a, "user", "draft", "contract", 1, "empty", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,10 +407,12 @@ func (c slowConfirmation) Err() error {
 	return c.Context.Err()
 }
 
+func acceptGroupPage(object) (bool, error) { return true, nil }
+
 func TestConfirmChecksExpiryAtAdmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, s, a := pairedScan(t)
-		v, err := s.Scan(t.Context(), a, "u", "d", "c", 1, "input", "", "", true)
+		v, err := s.Scan(t.Context(), a, "u", "d", "c", 1, "input", "", "", acceptGroupPage)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -435,46 +437,92 @@ func TestGroupPagesKeepPairsTogether(t *testing.T) {
 			put(t, dir, fmt.Sprintf("s%03d_R%d.fq", i, n), []byte("fixture"))
 		}
 	}
-	scan := func(cursor string, grouped bool) (object, error) {
-		return s.Scan(t.Context(), a, "u", "d", "c", 1, "input", "", cursor, grouped)
+	scan := func(cursor string, fits GroupPageFit) (object, error) {
+		return s.Scan(t.Context(), a, "u", "d", "c", 1, "input", "", cursor, fits)
 	}
-	v, err := scan("", true)
+	// Force shrinking both on the first request and when resuming a cursor.
+	fits := func(page object) (bool, error) { return len(page["files"].([]object)) <= 50, nil }
+	v, err := scan("", fits)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := v["pairing_page"].(object)["proposal_id"].(string)
 	digest := v["proposal_digest"].(string)
-	count := 0
+	seen := map[string]bool{}
 	for {
 		part := v["pairing_page"].(object)
 		entries := part["entries"].([]object)
 		files := v["files"].([]object)
-		if len(files) != len(entries)*2 || v["pairing_proposal"] != nil || part["proposal_digest"] != digest || part["proposal_id"] != id {
+		if len(entries) == 0 || len(entries) > 25 || len(files) != len(entries)*2 {
+			t.Fatal("unexpected page size", len(entries), len(files))
+		}
+		if v["pairing_proposal"] != nil || v["proposal_digest"] != digest || part["proposal_digest"] != digest || part["proposal_id"] != id {
 			t.Fatal("invalid page")
 		}
 		for i, entry := range entries {
 			for n := 0; n < 2; n++ {
 				col := fmt.Sprintf("fastq_%d", n+1)
-				if entry["cells"].(map[string]string)[col] != files[2*i+n]["file_ref"] {
-					t.Fatal("split pair")
+				ref := entry["cells"].(map[string]string)[col]
+				if ref != files[2*i+n]["file_ref"] || seen[ref] {
+					t.Fatal("split pair or duplicate file")
 				}
+				seen[ref] = true
 			}
 		}
-		count += len(entries)
 		cursor, _ := v["next_cursor"].(string)
 		if cursor == "" {
 			break
 		}
-		if _, err = scan(cursor, false); err == nil {
+		if _, err = scan(cursor, nil); err == nil {
 			t.Fatal("cursor switched views")
 		}
-		v, err = scan(cursor, true)
+		v, err = scan(cursor, fits)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, files, err := s.Confirm(t.Context(), "u", "d", "c", id, digest, 1)
-	if err != nil || count != 101 || len(files) != 202 {
-		t.Fatal(count, len(files), err)
+	pair, files, err := s.Confirm(t.Context(), "u", "d", "c", id, digest, 1)
+	if err != nil || len(pair.Entries) != 101 || len(files) != 202 || len(seen) != len(files) {
+		t.Fatal(len(pair.Entries), len(files), len(seen), err)
+	}
+	for ref := range files {
+		if !seen[ref] {
+			t.Fatal("confirmed a file missing from the pages")
+		}
+	}
+}
+
+func TestGroupPageRejections(t *testing.T) {
+	dir, s, a := pairedScan(t)
+	scan := func(cursor string, fits GroupPageFit) (object, error) {
+		return s.Scan(t.Context(), a, "u", "d", "c", 1, "input", "", cursor, fits)
+	}
+	if _, err := scan("", func(object) (bool, error) { return false, nil }); err != ErrScanTooLarge || len(s.scans) != 0 {
+		t.Fatal("oversized single group was published", err)
+	}
+
+	// One entry followed by a duplicate-read diagnostic on a page of its own.
+	put(t, dir, "tumour_R1.fq", nil)
+	fits := func(page object) (bool, error) { return page["pairing_proposal"] == nil, nil }
+	first, err := scan("", fits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := first["next_cursor"].(string)
+	id := first["pairing_page"].(object)["proposal_id"].(string)
+	last, err := scan(cursor, fits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := last["pairing_page"].(object)["issues"].([]object)
+	if last["complete"] != true || len(issues) != 1 || issues[0]["code"] != "AMBIGUOUS_READ_PAIR" || last["proposal_digest"] != first["proposal_digest"] {
+		t.Fatal("missing conflict on final page")
+	}
+	if _, _, err := s.Confirm(t.Context(), "u", "d", "c", id, first["proposal_digest"].(string), 1); err == nil {
+		t.Fatal("confirmed despite a late conflict")
+	}
+	s.scans[id].expires = time.Now().Add(-time.Minute)
+	if _, err := scan(cursor, fits); err == nil {
+		t.Fatal("accepted expired cursor")
 	}
 }

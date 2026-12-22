@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"github.com/ZichenYang-glitch/helixweave/internal/auth"
 	"github.com/ZichenYang-glitch/helixweave/internal/pack"
@@ -26,6 +27,17 @@ func nullable(s string) any {
 	}
 	return s
 }
+
+// MCP carries the HTTP response as JSON text. Leave room for its envelope.
+func intakePageFits(page object) (bool, error) {
+	raw, err := json.Marshal(page)
+	if err != nil {
+		return false, err
+	}
+	text, err := json.Marshal(string(raw))
+	return len(text) <= 60<<10, err
+}
+
 func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, user auth.Principal, m object) (any, error) {
 	ctx := r.Context()
 	p := principal(user)
@@ -296,7 +308,11 @@ func (s *server) dispatch(w http.ResponseWriter, r *http.Request, op string, use
 				return nil, invalid
 			}
 		}
-		v, e := target.Scanner.Scan(ctx, target.Workflow, p.User, d.ID, d.Contract, d.Revision, str(m["root_id"]), str(m["prefix"]), str(m["cursor"]), m["view"] == "groups")
+		var fits pack.GroupPageFit
+		if m["view"] == "groups" {
+			fits = intakePageFits
+		}
+		v, e := target.Scanner.Scan(ctx, target.Workflow, p.User, d.ID, d.Contract, d.Revision, str(m["root_id"]), str(m["prefix"]), str(m["cursor"]), fits)
 		if errors.Is(e, pack.ErrScanTooLarge) {
 			return nil, problem{422, "SCAN_TOO_LARGE"}
 		}
