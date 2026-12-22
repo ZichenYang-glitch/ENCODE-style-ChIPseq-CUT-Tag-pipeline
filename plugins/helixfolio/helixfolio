@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Archive and search complete HelixWeave generations on a local volume."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+from contextlib import closing, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+IDENTITY = ("run_id", "generation_id", "attempt_id", "manifest_sha256")
+DETAILS = (
+    "display_name", "source_id", "batch_id", "cell_type", "experiment_type", "condition"
+)
+FILTERS = (
+    *IDENTITY[:3], "workflow_id", "workflow_version", "sample_id", "row_id", *DETAILS
+)
+COLUMNS = (*FILTERS, "sample_index", "manifest_sha256")
+CATALOG = "catalog.sqlite"
+APP_ID = 0x48464C31  # HFL1
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+INVALID_TEXT = re.compile(r"[/\\\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+
+
+class Error(Exception):
+    pass
+
+
+def local(path):
+    path = Path(path).absolute()
+    if any(part.is_symlink() for part in (*reversed(path.parents), path)):
+        raise Error("symbolic links are not supported")
+    return path.resolve()
+
+
+def check_destination(path):
+    for parent in (path, *path.parents):
+        if (parent / "manifest.json").exists() and (parent / "bundle.json").exists():
+            raise Error("cannot write inside a generation")
+        if parent != path and (parent / "runs").exists() and (parent / "receipts").exists():
+            raise Error("cannot write inside another archive")
+
+
+def regular(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise Error("expected a regular file with no links")
+    return info.st_size
+
+
+def check_tree(directory):
+    for child in directory.iterdir():
+        if not child.is_symlink() and child.is_dir():
+            check_tree(child)
+        else:
+            regular(child)
+
+
+def copy_tree(source, target):
+    check_tree(source)
+    return shutil.copytree(source, target, symlinks=True, copy_function=shutil.copyfile)
+
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise Error("duplicate JSON field")
+    return obj
+
+
+def load(path):
+    if regular(path) > 128 << 20:
+        raise Error("metadata too large")
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    if not isinstance(data, dict):
+        raise Error("expected a JSON object")
+    return data
+
+
+def encoded(record):
+    return json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def validate(record):
+    if set(record) != {*IDENTITY, "workflow_id", "workflow_version", "samples", "sample_annotations"}:
+        raise Error("invalid receipt fields")
+    for field in IDENTITY[:3]:
+        if not ID.fullmatch(record[field]):
+            raise Error("invalid generation identity")
+    if not re.fullmatch("[0-9a-f]{64}", record["manifest_sha256"]):
+        raise Error("invalid manifest digest")
+    samples = record["samples"]
+    annotations = record["sample_annotations"]
+    if not isinstance(samples, list) or not all(isinstance(s, str) for s in samples):
+        raise Error("invalid sample list")
+    if not isinstance(annotations, list) or (annotations and len(annotations) != len(samples)):
+        raise Error("sample annotations must cover every input row")
+    seen = set()
+    for sample, row in zip(samples, annotations):
+        if set(row) != {"sample_id", "row_id", "annotations"} or row["sample_id"] != sample:
+            raise Error("sample annotations do not match the input order")
+        if not ID.fullmatch(row["row_id"]) or row["row_id"] in seen:
+            raise Error("invalid or repeated row identifier")
+        seen.add(row["row_id"])
+        values = row["annotations"]
+        if not isinstance(values, dict) or values.keys() - set(DETAILS):
+            raise Error("unknown sample annotation")
+        if any(
+            not isinstance(v, str) or len(v) > 256 or INVALID_TEXT.search(v)
+            for v in values.values()
+        ):
+            raise Error("invalid sample annotation")
+
+
+def inspect(directory, handoff):
+    manifest = directory / "manifest.json"
+    if regular(manifest) > 32 << 20:
+        raise Error("manifest too large")
+    sha = digest(manifest.read_bytes())
+    if handoff is not None and (
+        handoff.get("manifest_sha256") != sha or handoff.get("pruned_artifact_ids")
+    ):
+        raise Error("handoff is pruned or does not match the manifest")
+    try:
+        result = subprocess.run(
+            ["helixweave", "bundle", "inspect", directory,
+             "--manifest-sha256", sha, "--json"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+        )
+    except FileNotFoundError:
+        raise Error("helixweave must be on PATH") from None
+    except subprocess.CalledProcessError:
+        raise Error("generation verification failed") from None
+    data = json.loads(result.stdout)
+    if data["ok"] is not True or data["manifest_sha256"] != sha:
+        raise Error("generation verification failed")
+    record = {key: data[key] for key in IDENTITY}
+    if handoff is not None and any(handoff.get(k) != v for k, v in record.items()):
+        raise Error("handoff identity mismatch")
+    if handoff and ("bundle_json" in handoff or "bundle_json_sha256" in handoff):
+        raw = (directory / "bundle.json").read_bytes()
+        if ("bundle_json" in handoff and handoff["bundle_json"] != raw.decode()) or (
+            "bundle_json_sha256" in handoff and handoff["bundle_json_sha256"] != digest(raw)
+        ):
+            raise Error("handoff bundle mismatch")
+    pack = data["bundle"]["pack"]
+    record.update(
+        workflow_id=pack["id"], workflow_version=pack["version"],
+        samples=data["samples"]["samples"],
+        sample_annotations=(handoff or {}).get("sample_annotations", []),
+    )
+    validate(record)
+    return record
+
+
+def locations(root, key):
+    run, generation = key
+    if not ID.fullmatch(run) or not ID.fullmatch(generation):
+        raise Error("invalid catalog identifier")
+    return (
+        local(root / "runs" / run / generation),
+        local(root / "receipts" / run / (generation + ".json")),
+    )
+
+
+def receipt(root, key):
+    _, path = locations(root, key)
+    data = load(path)
+    record = data["record"]
+    if data["sha256"] != digest(encoded(record)) or (
+        record["run_id"], record["generation_id"]
+    ) != key:
+        raise Error("receipt mismatch")
+    validate(record)
+    return record
+
+
+def store_receipt(path, record):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as output:
+        output.write(encoded({"record": record, "sha256": digest(encoded(record))}))
+
+
+def verify(directory, record):
+    check_tree(directory)
+    if inspect(directory, record) != record:
+        raise Error("receipt does not describe the verified generation")
+
+
+def rows(record):
+    # The input position survives repeated sample IDs, even without row metadata.
+    annotations = record["sample_annotations"]
+    for index, sample in enumerate(record["samples"] or [None], 1):
+        detail = annotations[index - 1] if annotations else {}
+        row = {
+            **record, "sample_id": sample, "sample_index": index,
+            "row_id": detail.get("row_id"), **detail.get("annotations", {}),
+        }
+        yield {name: row.get(name) for name in COLUMNS}
+
+
+def inventory(root, folder):
+    base = local(root / folder)
+    keys = set()
+    if base.exists():
+        for run in base.iterdir():
+            if run.is_symlink() or not ID.fullmatch(run.name):
+                raise Error("invalid run directory")
+            for entry in run.iterdir():
+                if folder == "receipts":
+                    regular(entry)
+                    if entry.suffix != ".json":
+                        raise Error("invalid receipt name")
+                    keys.add((run.name, entry.stem))
+                elif entry.is_symlink() or not entry.is_dir():
+                    raise Error("invalid generation directory")
+                else:
+                    keys.add((run.name, entry.name))
+    return keys
+
+
+@contextmanager
+def open_catalog(root):
+    path = local(root / CATALOG)
+    regular(path)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        if db.execute("PRAGMA application_id").fetchone()[0] != APP_ID:
+            raise Error("catalog.sqlite does not belong to HelixFolio")
+        db.row_factory = sqlite3.Row
+        yield db
+
+
+def build_catalog(path, records):
+    count = 0
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(f"PRAGMA application_id={APP_ID}")
+        fields = ", ".join(
+            c + (" INTEGER" if c == "sample_index" else " TEXT") for c in COLUMNS
+        )
+        db.execute(
+            f"CREATE TABLE samples ({fields}, PRIMARY KEY(run_id,generation_id,sample_index))"
+        )
+        insert = "INSERT INTO samples VALUES (" + ",".join(":" + c for c in COLUMNS) + ")"
+        for record in records:
+            db.executemany(insert, rows(record))
+            count += 1
+        if not count:
+            raise Error("no generations to index")
+        for field in (
+            "sample_id", "display_name", "cell_type", "experiment_type", "batch_id", "workflow_id"
+        ):
+            db.execute(f"CREATE INDEX by_{field} ON samples ({field})")
+    return count
+
+
+def update(root, stage, incoming=None):
+    catalog = root / CATALOG
+    stored = inventory(root, "runs")
+    receipts = inventory(root, "receipts")
+    key = None
+    if incoming:
+        key = (incoming["run_id"], incoming["generation_id"])
+        directory, metadata = locations(root, key)
+        if key in receipts and receipt(root, key) != incoming:
+            raise Error("conflicting generation or annotations")
+        if key in stored:
+            verify(directory, incoming)
+    # An interrupted archive may already have published its matching receipt.
+    if stored - receipts or receipts - stored - {key}:
+        raise Error("incomplete archive, expected one receipt for each generation")
+    if not stored and not receipts and catalog.exists():
+        raise Error("catalog present without archived generations")
+
+    def records():
+        for existing in sorted(stored):
+            record = receipt(root, existing)
+            if not incoming:
+                verify(locations(root, existing)[0], record)
+            yield record
+        if incoming and key not in stored:
+            yield incoming
+
+    count = build_catalog(stage / CATALOG, records())
+    if incoming and key not in stored:
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        if key not in receipts:
+            store_receipt(stage / "receipt", incoming)
+            metadata.parent.mkdir(parents=True, exist_ok=True)
+            (stage / "receipt").rename(metadata)
+        (stage / "generation").rename(directory)
+    (stage / CATALOG).replace(catalog)
+    if incoming:
+        return {
+            **{name: incoming[name] for name in IDENTITY},
+            "status": "unchanged" if key in stored else "archived",
+            "samples": len(incoming["samples"]),
+        }
+    return {"generations": count}
+
+
+def search(root, filters):
+    where = " AND ".join(f"{name} = :{name}" for name in filters) or "1"
+    query = (
+        f"SELECT {','.join(COLUMNS)} FROM samples WHERE {where} "
+        "ORDER BY run_id,generation_id,sample_index"
+    )
+    groups = {}
+    with open_catalog(root) as db:
+        for row in db.execute(query, filters):
+            groups.setdefault((row["run_id"], row["generation_id"]), []).append(dict(row))
+    # The index can locate a record, but cannot authorize a path or change a match.
+    selected = {}
+    for key, hits in groups.items():
+        record = receipt(root, key)
+        expected = [r for r in rows(record) if all(r[k] == v for k, v in filters.items())]
+        if hits != expected:
+            raise Error("catalog disagrees with receipt, run reindex")
+        selected[key] = record
+    return selected, [hit for hits in groups.values() for hit in hits]
+
+
+def export(root, target, selected):
+    if not selected:
+        raise Error("no matching generations")
+    if target.exists():
+        raise Error("export destination already exists")
+    check_destination(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        stage = Path(tmp) / "archive"
+        for key, record in selected.items():
+            destination, metadata = locations(stage, key)
+            copy_tree(locations(root, key)[0], destination)
+            verify(destination, record)
+            store_receipt(metadata, record)
+        build_catalog(stage / CATALOG, selected.values())
+        if target.exists() or target.is_symlink():
+            raise Error("export destination already exists")
+        stage.rename(target)
+
+
+def archive(root, stage, source, handoff):
+    # This unverified header only determines whether a second copy is needed.
+    header = load(source / "bundle.json")
+    key = (header["run_id"], header["generation_id"])
+    if locations(root, key)[0].exists():
+        check_tree(source)
+        candidate = source
+    else:
+        candidate = copy_tree(source, stage / "generation")
+    record = inspect(candidate, handoff)
+    if (record["run_id"], record["generation_id"]) != key:
+        raise Error("source changed during archive")
+    return update(root, stage, record)
+
+
+def run(args):
+    root = local(args.root)
+    if args.command in ("archive", "export"):
+        path = local(args.path)
+        if path.is_relative_to(root) or root.is_relative_to(path):
+            raise Error("archive and transfer directories must be separate")
+    write = args.command in ("archive", "reindex")
+    if write:
+        check_destination(root)
+    if args.command == "archive":
+        handoff = load(local(args.handoff)) if args.handoff is not None else None
+        root.mkdir(parents=True, exist_ok=True)
+    lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        if write:
+            if local(root / CATALOG).exists():
+                with open_catalog(root):
+                    pass  # Never replace a different application's database.
+            with TemporaryDirectory(dir=root) as tmp:
+                stage = Path(tmp)
+                if args.command == "reindex":
+                    return update(root, stage)
+                return archive(root, stage, path, handoff)
+        filters = {k: v for k, v in vars(args).items() if k in FILTERS and v is not None}
+        selected, hits = search(root, filters)
+        result = {
+            "generations": len(selected),
+            "samples_in_generations": sum(len(r["samples"]) for r in selected.values()),
+        }
+        if args.command == "export":
+            export(root, path, selected)
+            return {**result, "matched_rows": len(hits), "scope": "complete_generations"}
+        return {**result, "matches": hits}
+    finally:
+        os.close(lock)
+
+
+def main():
+    os.umask(0o077)
+    output = argparse.ArgumentParser(add_help=False)
+    output.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help="compact JSON"
+    )
+    parser = argparse.ArgumentParser(description=__doc__, parents=[output])
+    parser.add_argument("--root", required=True, metavar="DIR", help="dedicated archive directory")
+    commands = parser.add_subparsers(dest="command", required=True)
+    cmd = commands.add_parser("archive", parents=[output], help="copy a verified generation")
+    cmd.add_argument("path", metavar="GENERATION")
+    cmd.add_argument("--handoff", metavar="FILE")
+    commands.add_parser(
+        "reindex", parents=[output], help="verify all generations and rebuild the catalog"
+    )
+    for name, description in (
+        ("search", "match input rows"),
+        ("export", "copy whole matching generations, including all samples"),
+    ):
+        cmd = commands.add_parser(name, parents=[output], help=description, description=description)
+        if name == "export":
+            cmd.add_argument("path", metavar="NEW_DIR")
+        for field in FILTERS:
+            flag = "--" + field.replace("_", "-")
+            flags = [flag, "--workflow"] if field == "workflow_id" else [flag]
+            cmd.add_argument(*flags, dest=field)
+    args = parser.parse_args()
+    try:
+        result = run(args)
+    except Error as exc:
+        parser.exit(1, f"helixfolio: {exc}\n")
+    except (KeyError, TypeError, ValueError, RecursionError, sqlite3.Error):
+        parser.exit(1, "helixfolio: invalid metadata or catalog\n")
+    except OSError as exc:
+        parser.exit(1, f"helixfolio: {exc.strerror or 'file operation failed'}\n")
+    compact = getattr(args, "json", False)
+    print(json.dumps(result, ensure_ascii=False, indent=None if compact else 2))
+
+
+if __name__ == "__main__":
+    main()
