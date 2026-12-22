@@ -89,7 +89,7 @@ Nextflow 使用 Docker 时，镜像身份查询暂时失败必须保留重试所
 
 ## Go 单二进制控制面
 
-手写生产 Go 以 **15,000 行**为精简目标。[分包目标](../../ci/go-loc-budget.yaml)合计 **14,425 行**，[G1 出口](../development/g1-exit-verification.md)实测 **14,596 行**。CI 按 [Pack 规范 §7](workflow-pack-and-hook-v1-spec.md#手写-go-预算)报告增量，超过目标仅提醒。`cmd/helixweave` 与 11 个 `internal/` 包保持 **12 节点、35 条允许边**。[存储规范 §1](go-core-storage-lifecycle-v1-spec.md)维护允许矩阵，CI 以 `go list -deps -json` 与同源 `depguard` 阻断未知包、环依赖和越界导入。
+CI 按 [Pack 规范 §7](workflow-pack-and-hook-v1-spec.md#手写-go-规模与评审)报告手写生产 Go 的总量、逐包行数及相对基线的净变化。审阅关注同一规则是否由多处维护，以及一次改动是否牵连无关模块。`cmd/helixweave` 与 11 个 `internal/` 包保持 **12 节点、35 条允许边**。[存储规范 §1](go-core-storage-lifecycle-v1-spec.md)维护允许矩阵，CI 以 `go list -deps -json` 与同源 `depguard` 阻断未知包、环依赖和越界导入。
 
 - `CGO_ENABLED=0` 构建静态二进制，`//go:embed` 内嵌精简 SPA；隐藏 shim 负责进程隔离与清场，竞态检测在独立 cgo 作业运行。
 - HTTP、JSON CLI 和 MCP 复用同一鉴权业务操作，不能绕过服务层直开数据库或受控文件根。

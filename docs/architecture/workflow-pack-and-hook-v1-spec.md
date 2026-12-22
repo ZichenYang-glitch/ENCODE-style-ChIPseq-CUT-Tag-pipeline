@@ -837,11 +837,17 @@ G1 在 200 万行 BED 比较 Go 流式构建的 elapsed/RSS 与战线 D 的 Pyth
 | 读索引与下载 | `run/reindex.go` 重用 `readProjection`，`sqlite/control.go` 投影具体角色及单来源非空值。`httpapi/result.go` 按 catalog 路径下载。旧 QC 记录用 `id/value/source_artifact_id`。 | 新 `scope.id/value_decimal/source_artifact_ids`、缺测和多来源须与 HTTP、发布、重建同测。不能截取第一个来源或把缺测写零。缺测与多来源的 SQL 投影方式须先评审，相应改造未计入下表。 |
 | 轨道与瘦身 | `track/range.go` 读取已签封的清单，`track/inventory.go:151` 仅准 `results/` 或本轨道目录。`track/derive.go` 可按旧 catalog 准备展示。`cmd/helixweave/serve.go` 传站点 HeavyRoles，经 `run.Collect` 到 `bundle.PruneSelection`。 | 改写旧路径会破坏发布摘要、pin 打开和瘦身墓碑。`PruneRole` 与真实选择路径都按具体 role 核准，禁止使用当前 Pack 替旧代重新分类。 |
 
-### 手写 Go 预算
+### 手写 Go 规模与评审
 
 按 gofmt 后生产 .go 物理行计，含空行、注释、CLI 和任何手改生成物。测试、可原样重生的 sqlc/OpenAPI、第三方库、前端、Pack 声明和外部 Hook 分列报告。禁止移出通用业务逻辑绕开计数。S2 定义存储/状态、11 个 `internal/` 包和命令入口的 DAG 与 runner 内部边界；S4 的 SPA/Agent 工作台契约固定为 **35 paths / 40 operations** 加一个可选 Agent 路径和操作，合计 **36 paths / 41 operations**。本规范不增加按下游或 Pack 的专用端点。
 
-[分包目标](../../ci/go-loc-budget.yaml)与 [S4 §9](frontend-and-agent-plugin-v1-spec.md) 合计 **14,425 行**。[G1 出口](../development/g1-exit-verification.md) `14669dad` 实测手写生产 Go **14,596 行**，测试 6,189 行，登记生成物 1,079 行。**15,000 行是精简目标**。[检查器](../../scripts/ci/check_go_loc.py)逐包报告增量，总量超过目标且继续增长时只提醒。审阅优先消除重复校验、重复映射和没有实际用途的抽象。
+[检查器](../../scripts/ci/check_go_loc.py)复用[包依赖矩阵](../../ci/package-dag.yaml)，报告各包及全库的手写生产 Go 行数。指定基线时一并报告净增减。全库和各包均不设固定行数目标，行数增长本身不触发告警或阻断。未知包、越界依赖、源文件和生成物违规仍按原规则拦截。
+
+审阅时结合实际差异判断新增职责是否必要、同一规则是否散落多处、能否复用既有实现。保留必要的校验和可读性，无需在其他模块凑数删行。
+
+#### G1 与 S1 的历史估算
+
+[S4 §9](frontend-and-agent-plugin-v1-spec.md) 的早期分包估算合计 **14,425 行**。[G1 出口](../development/g1-exit-verification.md) `14669dad` 实测手写生产 Go **14,596 行**，测试 6,189 行，登记生成物 1,079 行。下表保留当时的估算与实测，供追溯。
 
 下表以物理行为单位。差额为目标减实测。后三个数字列均为**预计回收 / 预计新增**，按拟替换的函数和需补的校验分段估算。回收含替换旧实现时移除的行，替代代码计入新增。仅以每次实际 diff 确认节省。
 

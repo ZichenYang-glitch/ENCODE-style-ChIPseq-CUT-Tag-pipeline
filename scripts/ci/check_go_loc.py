@@ -42,10 +42,7 @@ def base_counts(ref):
 
 
 def check(base=None):
-    budget = policy("go-loc-budget")
-    targets = budget["packages"]
-    if targets.keys() != policy("package-dag").keys():
-        raise SystemExit("LOC package list differs from the package DAG")
+    packages = policy("package-dag")
     for path in tracked("go.mod", "**/go.mod", "go.work", "**/go.work"):
         if str(path) != "go.mod" or path.is_symlink():
             raise SystemExit(f"Unexpected module/workspace: {path}")
@@ -86,7 +83,7 @@ def check(base=None):
             other["test"] += size
             continue
         owner = str(path.parent)
-        if owner not in targets:
+        if owner not in packages:
             raise SystemExit(f"Unknown production package: {owner}")
         if re.search(rb"(?m)^//line\s|/\*line\s", data):
             raise SystemExit(f"Forbidden line directive: {path}")
@@ -97,15 +94,12 @@ def check(base=None):
     if files and output("gofmt", "-l", *files).strip():
         raise SystemExit("gofmt required: " + output("gofmt", "-l", *files))
     before = base_counts(base) if base else Counter()
-    for owner, target in targets.items():
-        print(
-            f"{owner:20} {counts[owner]:5} / {target:4}   delta {counts[owner] - before[owner]:+}"
-        )
+    for owner in sorted(packages.keys() | before.keys()):
+        delta = f"   delta {counts[owner] - before[owner]:+}" if base else ""
+        print(f"{owner:20} {counts[owner]:5}{delta}")
     total = sum(counts.values())
-    goal = budget["target"]
-    print(f"Handwritten: {total} (target {goal}). Other lines: {dict(other)}")
-    if total > goal and total > sum(before.values()):
-        print(f"::warning::Handwritten Go above target ({total} > {goal})")
+    delta = f" (delta {total - sum(before.values()):+})" if base else ""
+    print(f"Handwritten: {total}{delta}. Other lines: {dict(other)}")
     if base:
         for row in output(
             "git",

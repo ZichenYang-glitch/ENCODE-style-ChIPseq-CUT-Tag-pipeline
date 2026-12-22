@@ -141,7 +141,6 @@ func main() {
         loc("HEAD")
         dag(Path("depguard.json"))
         self.assertIn("internal/pack", Path("depguard.json").read_text())
-        self.assertEqual(sum(policy("go-loc-budget")["packages"].values()), 14425)
         self.assertEqual(sum(map(len, policy("package-dag").values())), 35)
 
     def test_policy_matches_accepted_package_tables(self):
@@ -164,14 +163,6 @@ func main() {
                 else:
                     expected[name] = sorted(re.findall(pkg, imports))
             self.assertEqual(expected, {k: sorted(v) for k, v in matrix.items()})
-        spec = (documents / "frontend-and-agent-plugin-v1-spec.md").read_text()
-        rows = re.findall(
-            r"^\| " + pkg + r" \| [^|]+ \| [^|]+ \| ([0-9,]+) \|", spec, re.M
-        )
-        self.assertEqual(
-            policy("go-loc-budget")["packages"],
-            {name: int(size.replace(",", "")) for name, size in rows},
-        )
 
     def test_frozen_client_until_http_slice(self):
         self.put(str(check_openapi.SPEC), (ROOT / check_openapi.SPEC).read_text())
@@ -190,22 +181,30 @@ func main() {
         with self.assertRaisesRegex(SystemExit, "SPA OpenAPI drift"):
             check_openapi.check()
 
-    def test_loc_warns_only_for_growth_above_target(self):
+    def test_loc_reports_counts_and_changes_without_quotas(self):
         def report(base=None):
             with redirect_stdout(StringIO()) as log:
                 loc(base)
             return log.getvalue()
 
         name = "internal/pack/pack.go"
-        self.put(name, "package pack\n\n" + "// row\n" * 14998)
-        self.assertNotIn("::warning::", report())
+        self.put(name, "package pack\n")
         self.commit_base()
-        self.put(name, Path(name).read_text() + "// row\n")
-        self.assertIn(
-            "::warning::Handwritten Go above target (15001 > 15000)", report("HEAD")
-        )
+        self.put(name, "package pack\n\n" + "// row\n" * 14999)
+        self.put("internal/pack/pack_test.go", "package pack\n")
+        current = report()
+        self.assertIn("Handwritten: 15001.", current)
+        self.assertNotIn("delta", current)
+        growth = report("HEAD")
+        self.assertRegex(growth, r"internal/pack +15001 +delta \+15000")
+        self.assertIn("Handwritten: 15001 (delta +15000)", growth)
+        self.assertIn("'test': 1", growth)
+        self.assertNotIn("::warning::", current + growth)
+        self.assertNotIn("target", current + growth)
         self.commit_base()
-        self.assertNotIn("::warning::", report("HEAD"))
+        self.assertIn("Handwritten: 15001 (delta +0)", report("HEAD"))
+        self.put(name, "package pack\n")
+        self.assertIn("Handwritten: 1 (delta -15000)", report("HEAD"))
 
     def test_reverse_import(self):
         self.put(

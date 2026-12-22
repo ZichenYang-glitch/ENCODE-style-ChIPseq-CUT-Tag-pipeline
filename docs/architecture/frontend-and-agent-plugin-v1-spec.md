@@ -501,11 +501,13 @@ Scoped Token 使用 S2 既有 `auth_sessions` 的 `session_id/token_hash/issued_
 
 默认令牌只有 `read` 权限，不能写草稿。即使使用 `mcp --mode draft`，此时也只列出 8 个只读工具，换输入提示不可用。`draft` 不含 Create/Start/Cancel，`execute` 仍需资源 ACL 和状态机许可。撤销、撤权和过期立即影响后续请求。已经启动的 Run 仍由 S2 仲裁，不能由 Sidecar 私自清理。
 
-## 9. Go 15k LOC 联动账本
+## 9. Go 规模评审与历史估算
 
-以 S3 的 **14,010 LOC** 为基准；该基准已经为 `rnaseq-downstream` 私有适配分配 0 行，**不存在可再次扣除的 160 行历史节省**。本节是 S3“手写 Go 预算”的增量/替代口径，G0-S1 必须同步：三通道和双轨鉴权新增 575 行，同时将 `internal/bundle` 的估算从 2,030 收紧至 1,870（**-160 行预算调整，实际节省留待 G1 度量**），净增 415，分包目标合计 **14,425 行**，全局精简目标为 **15,000 行**。`cmd/helixweave` 的 805 行取代 S3 的 380 行基准与 480 行压力值。旧 Peri 专属运行时与胶水 **11,678 行**全部清退，不以新名字回到核心。
+现行规则见 [S3 的手写 Go 规模与评审](workflow-pack-and-hook-v1-spec.md#手写-go-规模与评审)。前端首载和整包体积仍按 §1.2 独立检查。
 
-| 归属 | R5 基准 | 净增减 | v1 预算 | 主要内容 |
+下表记录 G0 阶段估算。S3 基准为 **14,010 行**，已为 `rnaseq-downstream` 私有适配分配 0 行。三通道和双轨鉴权预计新增 575 行，`internal/bundle` 估算下调 160 行，合计净增 415 行。旧 Peri 专属运行时与胶水 **11,678 行**全部清退，不以新名字回到核心。
+
+| 归属 | R5 基准 | 净增减 | 当时估算 | 主要内容 |
 | --- | ---:| ---:| ---:| --- |
 | `internal/httpapi` | 1,470 | +85 | 1,555 | viewer-config slots、精确 CSP、约 75 行 SSE proxy |
 | `internal/auth` | 530 | +65 | 595 | Scoped Bearer、Bearer 忽略 Cookie、scope 审计 |

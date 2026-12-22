@@ -76,20 +76,19 @@ closed.
 - Use a pinned `golangci-lint` version, gofmt, `go mod tidy` zero-drift, and
   `go mod verify`. Generate `sqlc` and OpenAPI bindings, then require a clean
   diff instead of hand-editing generated output.
-- Aim for **15,000 physical LOC** of handwritten production Go. CI reports
-  growth above that target as a warning. Count tracked non-test `.go`
-  files under the command and internal trees after gofmt, including blank lines,
-  comments, CLI code, and any hand-edited generated file.
-- LOC accounting is fail-closed: reject symlinks, production `//line`
-  directives, unknown packages, extra modules or workspace-file escapes, and
-  business logic moved into handwritten SQL, templates, sidecars, or scripts to
-  evade the budget. A generated-file exception must be individually registered
-  and exactly reproducible. Tests, third-party code, frontend, Pack declarations,
-  and external hooks are reported separately, not silently omitted from review.
-- Review growth for duplicate checks, redundant mappings, and unused options.
-  Keep readable code and checks that protect sample attribution, scientific
-  results, authentication, containment, and byte integrity. No offsetting
-  deletions are required.
+- Report handwritten production Go lines by package and in total, with net
+  changes against the base when available. There are no fixed quotas or
+  warnings for Go line counts. Count tracked non-test `.go` files under
+  `cmd/` and `internal/` after gofmt, including blank lines, comments and CLI code.
+- Keep source checks blocking. Reject symlinks, production `//line` directives,
+  unknown packages and extra modules or workspaces. Exclude generated files
+  only when individually registered and exactly reproducible. Review tests,
+  third-party code, frontend, Pack declarations and external hooks separately.
+- Review the changed packages for duplicated decisions, avoidable dependencies
+  and unused options. Prefer one owner per rule. Never compress readable code,
+  move logic to scripts or remove unrelated code to reduce counts. Preserve
+  checks for sample attribution, scientific results, authentication, containment
+  and byte integrity.
 - Go and frontend production dependencies share the strict license allowlist
   `MIT`, `Apache-2.0`, `ISC`, and `BSD-3-Clause`; unknown licenses and exceptions
   fail closed. Keep lockfiles, notices, and SBOM evidence reproducible.
