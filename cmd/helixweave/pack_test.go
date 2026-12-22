@@ -149,6 +149,43 @@ func TestPackCompileWriteTableContract(t *testing.T) {
 	}
 }
 
+func TestPackCompileRecordCounts(t *testing.T) {
+	dir := t.TempDir()
+	requireOK(t, os.CopyFS(dir, os.DirFS("../../packs/hitrac-preprocess")))
+	root, err := openReference(dir)
+	requireOK(t, err)
+	defer func() { _ = root.Close() }()
+	a, err := pack.Compile(root)
+	requireOK(t, err)
+	if !bytes.Contains(a.ResultContract(), []byte(`"schema_version":"1.9"`)) || string(a.Lock()) != readFixture(t, dir, "pack.lock.json") {
+		t.Fatal("record count contract or lock changed")
+	}
+
+	raw := readFixture(t, dir, "workflow.yaml")
+	unmapped, _, _ := strings.Cut(raw, "tracks:")
+	unmapped = strings.NewReplacer("      artifact_role: primary_result\n", "", "      artifact_role: qc_report\n", "").Replace(unmapped)
+	nf := strings.NewReplacer("driver: custom", "driver: nextflow", "resume_capability: none", "resume_capability: nextflow",
+		"      glob:", "      process: COUNT\n      glob:").Replace(raw)
+	src := filepath.Join(dir, "source")
+	requireOK(t, os.Mkdir(src, 0700))
+	writeFixture(t, src, "main.nf", emptyEntry)
+	gitFixture(t, src, "init", "-q", "-b", "fixture")
+	gitFixture(t, src, "add", ".")
+	gitFixture(t, src, "commit", "-qm", "synthetic")
+	for name, decl := range map[string]string{
+		"no delivery": unmapped,
+		"processes":   strings.Replace(nf, "driver: nextflow", "driver: nextflow\n  processes: {COUNT: output}", 1),
+		"images":      strings.Replace(nf, "driver: nextflow", "driver: nextflow\n  internal_images: [TOOLS]", 1),
+		"git": strings.NewReplacer("revision: "+a.Revision(), "git_root: source\n  revision: "+gitFixture(t, src, "rev-parse", "HEAD"),
+			"entrypoint: "+a.Entrypoint(), "entrypoint: main.nf").Replace(nf),
+	} {
+		writeFixture(t, dir, "workflow.yaml", decl)
+		if _, err := pack.Compile(root); err == nil || err.Error() != "record counts require a delivery contract" {
+			t.Errorf("%s: expected incompatible record counts, got %v", name, err)
+		}
+	}
+}
+
 func TestPackCompileWriteRejectsSourceCollision(t *testing.T) {
 	for _, tc := range []struct{ source, target string }{
 		{"upstream/count.py", "workbench.schema.json"},
