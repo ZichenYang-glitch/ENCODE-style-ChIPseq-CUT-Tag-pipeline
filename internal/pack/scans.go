@@ -147,11 +147,9 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 			return nil, errors.New("scan capacity reached")
 		}
 		proposalID = rand.Text()
-		cols := a.PathColumns()
-		genericCol, genericMode := a.genericPathColumn()
 		var colSchema *js.Schema
-		if genericMode {
-			if raw := asObject(a.cells[genericCol]); raw != nil {
+		if col, ok := a.genericPathColumn(); ok {
+			if raw := asObject(a.cells[col]); raw != nil {
 				var err error
 				colSchema, err = compileSchema(raw)
 				if err != nil {
@@ -159,18 +157,10 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 				}
 			}
 		}
-		v = &scanRecord{grouped: grouped, user: user, draft: draft, contract: contract, revision: revision, root: root, prefix: prefix, expires: now.Add(5 * time.Minute), pathCols: cols, bindings: map[string]ScanBinding{}, files: []object{}}
+		v = &scanRecord{grouped: grouped, user: user, draft: draft, contract: contract, revision: revision, root: root, prefix: prefix, expires: now.Add(5 * time.Minute), pathCols: a.PathColumns(), files: []object{}}
 		pending := []string{prefix}
 		visited := 0
-		pairs := map[string]map[string]string{}
-		generic := map[string]string{}
-		ambiguous := map[string]bool{}
-		issues := []object{}
-		addIssue := func(code, path string) object {
-			issue := object{"code": code, "message": code, "path": path, "severity": "error"}
-			issues = append(issues, issue)
-			return issue
-		}
+		var files []scanFile
 		for len(pending) > 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -215,90 +205,118 @@ func (s *Scanner) Scan(ctx context.Context, a *AST, user, draft, contract string
 				if !grouped {
 					v.files = append(v.files, b.file(ref))
 				}
-				if genericMode {
-					if colSchema != nil && validate(colSchema, name) != nil {
-						continue
-					}
-					sample := genericSampleName(f.Name())
-					if !a.validSample(sample) {
-						addIssue("INVALID_SAMPLE_ID", name)
-						continue
-					}
-					if prev, exists := generic[sample]; exists {
-						issue := addIssue("AMBIGUOUS_SAMPLE_FILE", name)
-						if !ambiguous[sample] {
-							issue["hint"] = v.bindings[prev].Path
-							ambiguous[sample] = true
-							delete(v.bindings, prev)
-						}
-						continue
-					}
-					b.Owner, b.Column = sample, genericCol
-					v.bindings[ref] = b
-					generic[sample] = ref
-					continue
-				}
-				m := mate.FindStringSubmatch(f.Name())
-				if m == nil {
-					continue
-				}
-				sample := m[1]
-				if !a.validSample(sample) {
-					addIssue("INVALID_SAMPLE_ID", name)
-					continue
-				}
-				if pairs[sample] == nil {
-					pairs[sample] = map[string]string{}
-				}
-				if prev := pairs[sample][m[2]]; prev != "" {
-					addIssue("AMBIGUOUS_READ_PAIR", name)["hint"] = v.bindings[prev].Path
-				}
-				b.Owner, b.Column = sample, "fastq_"+m[2]
-				v.bindings[ref] = b
-				pairs[sample][m[2]] = ref
+				files = append(files, scanFile{ref, b})
 			}
 		}
-		entries := []object{}
-		sampleCol := "sample"
-		if a.cells["sample_id"] != nil {
-			sampleCol = "sample_id"
-		}
-		if genericMode {
-			for _, sample := range slices.Sorted(maps.Keys(generic)) {
-				if ambiguous[sample] {
-					continue
-				}
-				entries = append(entries, object{"operation": "add", "row_id": nil, "cells": map[string]string{sampleCol: sample, genericCol: generic[sample]}})
-			}
-			if len(entries) == 0 && len(issues) == 0 {
-				addIssue("NO_COMPATIBLE_FILES", "samples")
-			}
-			return s.seal(v, proposalID, entries, issues, now, fits)
-		}
-		for _, sample := range slices.Sorted(maps.Keys(pairs)) {
-			reads := pairs[sample]
-			if len(cols) == 0 || reads["1"] == "" || len(cols) == 1 && reads["2"] != "" || len(cols) > 1 && reads["2"] == "" && !slices.Contains(a.optional, "fastq_2") {
-				addIssue("INCOMPLETE_READ_PAIR", sample)
-				continue
-			}
-			cells := map[string]string{sampleCol: sample, "fastq_1": reads["1"]}
-			if len(cols) > 1 {
-				cells["fastq_2"] = reads["2"]
-			}
-			if a.cells["layout"] != nil {
-				cells["layout"] = "SE"
-				if reads["2"] != "" {
-					cells["layout"] = "PE"
-				}
-			}
-			entries = append(entries, object{"operation": "add", "row_id": nil, "cells": cells})
-		}
-		if len(entries) == 0 && len(issues) == 0 {
-			addIssue("NO_COMPATIBLE_READS", "samples")
-		}
+		entries, issues, bindings := a.groupFiles(files, colSchema)
+		v.bindings = bindings
 		return s.seal(v, proposalID, entries, issues, now, fits)
 	}
 	return v.page(offset, proposalID, fits)
+}
+
+type scanFile struct {
+	ref     string
+	binding ScanBinding
+}
+
+// groupFiles uses traversal order for conflict hints and sample order for rows.
+func (a *AST) groupFiles(files []scanFile, colSchema *js.Schema) (entries, issues []object, bindings map[string]ScanBinding) {
+	genericCol, genericMode := a.genericPathColumn()
+	bindings = map[string]ScanBinding{}
+	pairs := map[string]map[string]string{}
+	generic := map[string]string{}
+	issues = []object{}
+	addIssue := func(code, path string) object {
+		issue := object{"code": code, "message": code, "path": path, "severity": "error"}
+		issues = append(issues, issue)
+		return issue
+	}
+	for _, file := range files {
+		ref, b := file.ref, file.binding
+		name := b.Path
+		if genericMode {
+			if colSchema != nil && validate(colSchema, name) != nil {
+				continue
+			}
+			sample := genericSampleName(path.Base(name))
+			if !a.validSample(sample) {
+				addIssue("INVALID_SAMPLE_ID", name)
+				continue
+			}
+			if prev, exists := generic[sample]; exists {
+				issue := addIssue("AMBIGUOUS_SAMPLE_FILE", name)
+				if prev != "" {
+					issue["hint"] = bindings[prev].Path
+					generic[sample] = ""
+					delete(bindings, prev)
+				}
+				continue
+			}
+			b.Owner, b.Column = sample, genericCol
+			bindings[ref] = b
+			generic[sample] = ref
+			continue
+		}
+		m := mate.FindStringSubmatch(path.Base(name))
+		if m == nil {
+			continue
+		}
+		sample := m[1]
+		if !a.validSample(sample) {
+			addIssue("INVALID_SAMPLE_ID", name)
+			continue
+		}
+		if pairs[sample] == nil {
+			pairs[sample] = map[string]string{}
+		}
+		if prev := pairs[sample][m[2]]; prev != "" {
+			addIssue("AMBIGUOUS_READ_PAIR", name)["hint"] = bindings[prev].Path
+		}
+		b.Owner, b.Column = sample, "fastq_"+m[2]
+		bindings[ref] = b
+		pairs[sample][m[2]] = ref
+	}
+	entries = []object{}
+	sampleCol := "sample"
+	if a.cells["sample_id"] != nil {
+		sampleCol = "sample_id"
+	}
+	if genericMode {
+		for _, sample := range slices.Sorted(maps.Keys(generic)) {
+			if generic[sample] == "" {
+				continue
+			}
+			entries = append(entries, object{"operation": "add", "row_id": nil, "cells": map[string]string{sampleCol: sample, genericCol: generic[sample]}})
+		}
+		if len(entries) == 0 && len(issues) == 0 {
+			addIssue("NO_COMPATIBLE_FILES", "samples")
+		}
+		return entries, issues, bindings
+	}
+	cols := a.decl.Engine.Sheet.Paths
+	for _, sample := range slices.Sorted(maps.Keys(pairs)) {
+		reads := pairs[sample]
+		if len(cols) == 0 || reads["1"] == "" || len(cols) == 1 && reads["2"] != "" || len(cols) > 1 && reads["2"] == "" && !slices.Contains(a.optional, "fastq_2") {
+			addIssue("INCOMPLETE_READ_PAIR", sample)
+			continue
+		}
+		cells := map[string]string{sampleCol: sample, "fastq_1": reads["1"]}
+		if len(cols) > 1 {
+			cells["fastq_2"] = reads["2"]
+		}
+		if a.cells["layout"] != nil {
+			cells["layout"] = "SE"
+			if reads["2"] != "" {
+				cells["layout"] = "PE"
+			}
+		}
+		entries = append(entries, object{"operation": "add", "row_id": nil, "cells": cells})
+	}
+	if len(entries) == 0 && len(issues) == 0 {
+		addIssue("NO_COMPATIBLE_READS", "samples")
+	}
+	return entries, issues, bindings
 }
 
 func (s *Scanner) expire(now time.Time) {
