@@ -92,6 +92,26 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('pairing confirmation on a saved draft', () => {
+  it('checks the expanded draft size before confirming reuse of annotated files', async () => {
+    const user = userEvent.setup();
+    api.getWorkflowSchema.mockResolvedValue({ ...schema, limits: { ...schema.limits, max_request_bytes: 1200 } });
+    const cells = { sample_id: 'S4', lane_id: 'L4', mode: 'basic' };
+    const annotations = { display_name: 'X'.repeat(240), condition: '组'.repeat(240) };
+    const hit = { run_id: 'previous', record: 1, has_files: true, cells, annotations, created_at: '2026-12-22T12:00:00Z' };
+    scans.createIntakeScan.mockResolvedValueOnce({ has_runs: true, saved_samples: [hit] })
+      .mockResolvedValueOnce({ pairing_proposal: {
+        draft_id: draft.draft_id, contract_sha256: draft.contract_sha256, base_revision: draft.revision,
+        proposal_id: 'p1', issues: [], entries: [{ operation: 'add', cells, annotations }],
+      } });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Reuse samples' }));
+    await user.click(await screen.findByRole('checkbox', { name: /S4/ }));
+    await user.click(button('Review selection'));
+    expect(await screen.findByText(/exceed the draft size limit/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Confirm and append' })).toBeNull();
+    expect(api.putIntakeDraft).not.toHaveBeenCalled();
+  });
+
   it.each(['batch/A_R1.fq', 'batch/A_R1.txt'])('checks %s locally but sends only the saved handle for review', async (path) => {
     const user = userEvent.setup();
     const { sample_schema: samples } = schema;

@@ -198,7 +198,7 @@ func (a *AST) ProjectStoredDraft(wf, contract string, raw []byte) (inputsJSON, a
 		return inputsJSON, nil, err
 	}
 	// Keep the full ordered association, including unlabelled lanes. The
-	// approval digest and scientific input document never consume these notes.
+	// admission digest and scientific input document never consume these notes.
 	ids := SampleIDs(inputs)
 	if len(ids) != len(d.Rows) {
 		return nil, nil, fs.ErrInvalid

@@ -63,6 +63,11 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
     setError('');
   }
 
+  // Pairing sends a short command, but the next autosave must fit the expanded rows.
+  function appendSizeIssue(rows: DraftSampleRow[]) {
+    return draftSizeIssue(draft, { ...state, rows: [...state.rows, ...rows] }, schema.limits.max_request_bytes);
+  }
+
   async function review() {
     setError('');
     const first = selected[0];
@@ -72,8 +77,7 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
         cells: Object.fromEntries(columns.map(({ key }) => [key, hit.cells[key] ?? ''])),
         ...(hit.annotations && { annotations: hit.annotations }),
       }));
-      const issue = recordImportIssue(schema, state, rows, false, draft.intake.bindings) ??
-        draftSizeIssue(draft, { ...state, rows: [...state.rows, ...rows] }, schema.limits.max_request_bytes);
+      const issue = recordImportIssue(schema, state, rows, false, draft.intake.bindings) ?? appendSizeIssue(rows);
       if (issue) setError(issue);
       else setPreview(rows);
       return;
@@ -89,7 +93,11 @@ export function ReuseSamples({ draft, schema, state, maxRows, paused, onClose, o
           proposal.entries.some((entry, i) => entry.operation !== 'add' ||
             !deepEquals(entry.annotations ?? {}, selected[i].annotations ?? {}) ||
             Object.entries(selected[i].cells).some(([key, value]) => entry.cells[key] !== value))) throw new Error();
-      setPreview(proposal);
+      const issue = appendSizeIssue(proposal.entries.map(({ cells, annotations }, index) => ({
+        row_id: `scan-${proposal.proposal_id}-${index}`, cells, ...(annotations && { annotations }),
+      })));
+      if (issue) setError(issue);
+      else setPreview(proposal);
     } catch {
       setError('Could not verify these records. Check the draft and use Scan files & confirm pairs to pair files again.');
     } finally { setBusy(false); }
