@@ -404,7 +404,7 @@ interface AgentSlotDescriptor {
 | 交接 | `bundle list <run_id> --json`、`bundle handoff <run_id> [--generation <g>] --raw-canonical` |
 | 显式执行 | `run submit <pack_id> --snapshot-id <id> --confirm-snapshot <sha256> --json`、`run cancel <run_id> --json` |
 
-多流程站点先用 `helixweave pack list` 和 `helixweave intake roots` 核对 ID。例如 `helixweave intake scan --root intake --workflow extra-count`。指定流程后，CLI 每页用当前账号调用 `getIntakeDraft`，仅把草稿 ID、修订和契约摘要带入分组扫描（`view=groups`）。省略流程时保留单流程的文件分页。站点拒绝未指定目标的请求时，CLI 保留 `INVALID_REQUEST` 并提示选流程的示例，不代选。
+多流程站点先用 `helixweave pack list` 和 `helixweave intake roots` 核对 ID。例如 `helixweave intake scan --root intake --workflow extra-count`。IRENE-585 的目标是由 CLI 将 `workflow_id`、`root_id` 和 `view=groups` 直接交给扫描接口，续页附原游标，省去每页的 `getIntakeDraft`。MCP 的 `scan_intake_files` 在 `body` 使用同一约定。Web 继续发送编辑中的草稿 ID、修订和契约摘要。定位和冲突处理见[分组扫描约定](sample-source.md#大批量文件与已保存样本)。省略流程时保留单流程的文件分页。站点拒绝未指定目标的请求时，CLI 保留 `INVALID_REQUEST` 并提示选流程的示例，不代选。
 
 `--file` 使用显式请求，不能与 `--root` 或 `--workflow` 并用。两种模式均可用非空 `--prefix`、`--cursor` 覆盖对应字段。续页保持流程、根和相对目录不变，原样传入 `next_cursor` 直到为空。草稿修订或契约变更后，旧游标必须失败。丢弃旧页，去掉游标重新扫描。
 
@@ -440,7 +440,7 @@ interface AgentSlotDescriptor {
 | --- | --- | --- |
 | `list_packs` | read-only | `GET /workflows/`。从空参数开始，将响应顶层 `next_cursor` 原样作为 `cursor`，至空值为止。仅续读当前账号的稳定目录，目录或账号变化后从首页重新读取。每页保留默认环境、公开交付声明及当前账号可读的草稿摘要。仅超出响应预算时缩小页长，读取失败直接报错。未传分页参数的 HTTP 与 CLI 保持原有完整清单和响应形状。 |
 | `get_pack_contract` | read-only | 按 `workflow_id` 返回详情、Schema、契约摘要和获准参考资源。可选 `cursor` 取自同一工作流的 `listCompatibleReferenceProfiles.next_cursor`，只翻参考资源页。切换工作流时从首页开始。单页包装后超过 MCP 消息上限时仅缩小参考页重取，使用实际返回的游标。 |
-| `scan_intake_files` | read-only | `GET/POST /intake-scans`；root、prefix、cursor，仅 opaque ref 和有界元数据。 |
+| `scan_intake_files` | read-only | `GET/POST /intake-scans`；目录分组可用工作流或显式草稿定位（IRENE-585，待实施）。保留 prefix、cursor、opaque ref 与既有消息预算。 |
 | `get_intake_draft` | read-only | `GET .../intake-draft`；含 revision/contract SHA。 |
 | `validate_inputs` | read-only | 固定调用 `validateWorkflow` 的 `mode:"shadow"`；返回 `valid/issues[]`，不持久化 snapshot、不改草稿。调用前后 `input_snapshots` 计数不变。 |
 | `get_run_evidence` | read-only | 传 `run_id` 和可选的 `attempt_id`，返回 `getRun` 与 `getRunTaskEvidence`，保留 execution/attribution，不猜样本。续读时保持原 `run_id`，固定首屏 `getRunTaskEvidence.attempt_id`，将上一页的 `getRunTaskEvidence.next_cursor` 原样传为 `cursor`。只翻任务证据，超限时缩小该页重取。`next_cursor` 为 `null` 时停止，仍须检查任务证据的 `complete` 和 `issues` 判断是否完整。 |
