@@ -33,4 +33,6 @@ onsuccess:
     if fault in ("residual", "stale"):
         dest = Path("results/qc/s000001.mito_fraction.tsv")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes((Path("..") / dest).read_bytes())
+        # A previous attempt is no longer a sibling. Exercise the protected
+        # write independently so a missing source cannot mask an overwrite.
+        dest.write_bytes((Path("..") / dest).read_bytes() if fault == "residual" else b"stale\n")

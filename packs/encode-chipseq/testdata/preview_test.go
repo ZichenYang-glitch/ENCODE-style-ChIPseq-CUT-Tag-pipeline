@@ -160,10 +160,10 @@ func TestEncodeNamedOutputGap(t *testing.T) {
 	for _, tc := range []struct{ from, to, issue string }{
 		{"format_profile: mito_v2", "format_profile: frip", "invalid public output pattern"},
 		{"format_profile: mito_v2", "format_profile: manifest", "invalid public output pattern"},
-		{"role: mito_fraction, glob:", "role: mito_fraction, inventory_id: mito_fraction, manifest_output_type: mito_fraction, glob:", "structured tables and delivery mappings require custom or Nextflow"},
+		{"role: mito_fraction, glob:", "role: mito_fraction, inventory_id: mito_fraction, manifest_output_type: mito_fraction, glob:", "structured tables and mapped delivery require custom or Nextflow"},
 	} {
 		writeFixture(t, dir, "workflow.yaml", strings.Replace(decl, tc.from, tc.to, 1))
-		if _, err := packCommand([]string{"compile", dir}); err == nil || err.Error() != tc.issue {
+		if _, err := packCommand([]string{"compile", dir}); err == nil || !strings.HasPrefix(err.Error(), tc.issue) {
 			t.Fatalf("expected %s: %v", tc.issue, err)
 		}
 	}

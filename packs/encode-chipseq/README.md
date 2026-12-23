@@ -58,7 +58,7 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 
 在 Linux 上从源码根目录执行。原生用例需要 Python 3.10+ 和 PyYAML。
 
-分仓联测时，先将 `ENCODE_PIPELINE_REPO_ROOT` 设为本机 ENCODE 源码根目录的绝对路径并导出，沿用原生 `encode-dag` 的设置。预览对照、交付回放和站点测试从该目录读取原生模块、脚本和规则，Pack 与测试样例仍取自 HelixWeave。分仓测试应在没有安装其他版本工作流的隔离环境中进行。省略变量时仍使用同仓的原生源码。站点制备继续使用 `--native`，普通用户无需设置环境变量。
+分仓联测时，先将 `ENCODE_PIPELINE_REPO_ROOT` 设为本机 ENCODE 源码根目录的绝对路径并导出，沿用原生 `encode-dag` 的设置。预览对照、合成交付和站点测试从该目录读取原生模块、脚本和规则。Pack、历史回放和测试样例仍取自 HelixWeave。分仓测试应在没有安装其他版本工作流的隔离环境中进行。省略变量时仍使用同仓的原生源码。站点制备继续使用 `--native`，普通用户无需设置环境变量。
 
 ```sh
 p=packs/encode-chipseq
@@ -84,7 +84,7 @@ HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakem
 - 执行 `python3 -B "$p/testdata/probe_publication.py" "$work/helixweave"`，复算四份预期文件，核对完整回放和输入子集。无完成证据的旧外部声明与内联结果仍拒收。`TestEncodePublication` 另测缺表、未声明文件、串样、空指标、原字节和预期篡改。
 - [Python 项目](../../pyproject.toml)版本为 0.4.1。包内 `upstream.revision` 锁定交付入口的 SHA-256。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](../../workflow/schemas/config.schema.json)和[样本约定](../../workflow/schemas/samples.schema.yaml)的封闭子集。参考检查固定为 `strict`。Pack 不包含分析生产规则、引擎或站点运行锁。
 
-如需复现早期宿主故障用例，另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。下方测试专用的临时生产规则不参与站点副本生成和运行。
+如需验证交付与拒收，另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。下方测试专用的临时生产规则不参与站点副本生成和运行。
 
 ```sh
 HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
@@ -94,7 +94,7 @@ HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
 
 [站点测试](testdata/delivery_test.go)从扫描配对、草稿、确认快照和预检进入真实 Snakemake 驱动。只给临时副本追加[合成生产规则](testdata/native.smk)，重锁入口并核对公开结果契约摘要不变。夹具把原生输出根改为私有的 `native/`，用标记文件和合成参考补全配置，用预置计数替代 `idxstats`，调用仓库的 TSV 和清单写入函数。未做比对、峰调用、真实流程等价性验收或正式站点试跑。
 
-检查三个黑名单模式下结果列表、QC、下载原文与摘要及 `bundle verify`。错行、错清单、错分支、错阶段、夹带私有清单、只有旧文件和完成后原地覆盖均应零登记。宿主还核对本次尝试中每个具名文件的写入与完成记录。即便时间戳相同，完成后改写、替换或缺少证据也应整批拒收。故障检查只覆盖可信本机进程与 ext4 上的合成文件，共享卷待验。
+检查三个黑名单模式下结果列表、QC、下载原文与摘要及 `bundle verify`。错行、错清单、错分支、错阶段、夹带私有清单、只有旧文件和完成后原地覆盖均应零登记。新运行使用独立的工作目录，先检查结果目录为空，进程成功退出并排空后核对文件清单与身份。测试分别核对读取旧文件失败、受保护输出拒绝覆盖、意外文件进入清单但不能发布。历史回放仍按原生事件验读。故障检查只覆盖可信本机进程与 ext4 上的合成文件，共享卷待验。
 
 ### 用获准的小样复验站点
 
@@ -134,7 +134,7 @@ HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_ENCODE_CASE="$case_dir" CGO_ENABLED
   -run '^TestEncodeSiteDelivery$' ./cmd/helixweave
 ```
 
-两个环境变量都用绝对路径。此测试为单核小样预留 20 分钟执行时间，另计服务启动及复读。先在临时站点上通过 `pack add-execution` 增装副本，不向副本追加规则。用 ENCODE 草稿标识、修订和契约摘要发起扫描。确认快照、预检和启动后，检查退出、排空和每件完成回执。按确认顺序核对授权下载、原生文件字节、BigWig 文件头、峰行数和选列内容。从 MAPQ BAM 独立计数，用分析 BAM 的 `samtools view -c` 及非空峰的 `-L` 核对 FRiP 分母和分子。启用 IDR 时还逐实验核对三件的完成记录、归属和原生字节。用 `bundle verify` 核验结果完整性，服务重启后再读同一结果代。此测试不提供同一运行续跑能力。合成回放另行核对。
+两个环境变量都用绝对路径。此测试为单核小样预留 20 分钟执行时间，另计服务启动及复读。先在临时站点上通过 `pack add-execution` 增装副本，不向副本追加规则。用 ENCODE 草稿标识、修订和契约摘要发起扫描。确认快照、预检和启动后，检查退出、排空和本次回执中的文件清单。按确认顺序核对授权下载、原生文件字节、BigWig 文件头、峰行数和选列内容。从 MAPQ BAM 独立计数，用分析 BAM 的 `samtools view -c` 及非空峰的 `-L` 核对 FRiP 分母和分子。启用 IDR 时还逐实验核对三件的文件记录、归属和原生字节。用 `bundle verify` 核验结果完整性，服务重启后再读同一结果代。此测试不提供同一运行续跑能力。合成回放另行核对。
 
 ### 只读导入
 

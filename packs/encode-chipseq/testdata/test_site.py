@@ -1186,7 +1186,7 @@ class SiteReuse(unittest.TestCase):
         )
         self.assertFalse((self.root / "dest-dangling-entry").exists())
 
-    def test_existing_generic_cli_gaps_documented(self):
+    def test_generic_cli_reports_missing_bindings_and_keeps_preview(self):
         # Confirm generic CLI boundaries directly against the built helixweave binary.
         prof = self.write_json(self.root / "gap.profile.json", self.base_snakemake_profile)
         ro_copy = self.root / "ro-encode-preview"
@@ -1203,15 +1203,21 @@ class SiteReuse(unittest.TestCase):
             extra_args=["--site", site_with_ro, "--profile", prof, "--entry-out", entry_path],
             reference=None,
         )
-        # 1. init --pack and pack install currently accept only Nextflow standard packs.
-        for cmd in (
-            ("init", str(self.root / "new-site-dir"), "--pack", str(dest), "--config", str(site_with_ro), "--json"),
-            ("pack", "install", str(dest), "--config", str(site_with_ro), "--json"),
-        ):
-            res = self.run_hw(*cmd, expect_ok=False)
-            self.assertEqual(res.get("missing"), ["Pack"])
+        # A valid local Pack without its separate execution profile is incomplete.
+        before = site_with_ro.read_bytes()
+        draft = self.run_hw(
+            "init", str(self.root / "new-site-dir"), "--pack", str(dest),
+            "--config", str(site_with_ro), "--json", expect_ok=False,
+        )
+        self.assertCountEqual(draft["missing"], ["SiteProfile", "ReferenceRevisions"])
+        install = self.run_hw(
+            "pack", "install", str(dest), "--config", str(site_with_ro),
+            "--json", expect_ok=False,
+        )
+        self.assertEqual(install["missing"], ["SiteProfile"])
+        self.assertEqual(site_with_ro.read_bytes(), before)
 
-        # 2. pack add-execution rejects READ_ONLY_PACK until pack disable removes ReadOnlyPacks first.
+        # add-execution cannot replace a read-only entry in place.
         blocked = self.run_hw(
             "pack", "add-execution", str(entry_path),
             "--config", str(site_with_ro),

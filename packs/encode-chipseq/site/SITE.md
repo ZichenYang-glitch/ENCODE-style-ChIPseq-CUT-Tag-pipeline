@@ -114,7 +114,7 @@ python3 packs/encode-chipseq/site/prepare.py --helixweave "$hw" \
   --config "$site_json" --version "$new_version" --lock-sha256 "$approved_lock" --json
 ```
 
-- **当前通用接口边界**：现行 `helixweave init DIR --pack` 与 `helixweave pack install` 仅接受无 Hook 的 Standard Nextflow 执行包，不接管 Snakemake；`pack add-execution` 也不直接从 `ReadOnlyPacks` 晋升且仅做静态离线核对，不探测本机 `-m snakemake`、原生依赖或容器镜像实物。运行环境仍须能执行 `-m snakemake` 并找到原生依赖，使用默认计划文件名，同一流程只保留一个活动版本。真实站点启动与预检留待现场验收。
+- **当前通用接口边界**　`helixweave init DIR --pack` 与 `helixweave pack install` 能识别本地 Standard Snakemake 执行包。只提供执行包目录时，按预览中的 `missing` 补齐本站环境和所需的参考绑定。使用 `--json` 预览不会修改站点。上面的 `pack add-execution` 读取制备好的条目，遇到同名只读登记时停止。它只做静态离线核对，不探测原生依赖或容器镜像实物。运行环境仍须能执行 `-m snakemake` 并找到原生依赖，使用默认计划文件名，同一流程只保留一个活动版本。真实站点启动与预检留待现场验收。
 
 ## 运行边界
 

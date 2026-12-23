@@ -52,7 +52,7 @@ func TestEncodeDelivery(t *testing.T) {
 		{0, "wrong-row", "verification_failed"}, {0, "wrong-manifest", "failed"},
 		{0, "wrong-branch", "failed"}, {1, "wrong-stage", "failed"},
 		{1, "private", "verification_failed"},
-		{1, "residual", "verification_failed"}, {1, "stale", "failed"},
+		{1, "residual", "failed"}, {1, "stale", "failed"},
 	} {
 		c := cases[tc.which]
 		t.Run(c.ID+"/"+tc.fault, func(t *testing.T) {
@@ -97,7 +97,7 @@ func TestEncodeDelivery(t *testing.T) {
 			}
 			base := "runs/" + id + "/"
 			launch := filepath.Join(s.volumes[safefs.Work], base, "cache/launch")
-			// Stale sibling output exists even for the successful runs.
+			// The previous output must not be visible as a sibling of work/.
 			requireOK(t, os.MkdirAll(filepath.Join(launch, "results/qc"), 0700))
 			writeFixture(t, launch, firstReport, oldReport)
 			s.request("POST", base+"start", initialTrace(), false, 200)
@@ -109,8 +109,11 @@ func TestEncodeDelivery(t *testing.T) {
 			if receipt.Exit == nil || !receipt.Drained || !receipt.InventoryComplete || (*receipt.Exit != 0) != (tc.want == "failed") || st["resume_eligible"] != false {
 				t.Fatal(st)
 			}
-			t.Log("engine", *receipt.Exit, "named", len(receipt.Snakemake), st["state"])
-			work := filepath.Join(launch, attempt)
+			if receipt.Snakemake != nil || !receipt.SnakemakeStartedAt.IsZero() {
+				t.Fatal("unexpected native metadata dependency")
+			}
+			t.Log("engine", *receipt.Exit, "files", len(receipt.FileStamps), st["state"])
+			work := filepath.Join(launch, attempt, "work")
 			if tc.want != "succeeded" {
 				db := serviceDB(t, dirDB)
 				defer func() { _ = db.Close() }()
@@ -121,19 +124,20 @@ func TestEncodeDelivery(t *testing.T) {
 				stderr := readFixture(t, s.volumes[safefs.Work], base+"attempts/"+attempt+"/stderr")
 				switch tc.fault {
 				case "residual":
-					if readFixture(t, work, firstReport) != oldReport || len(receipt.Snakemake) != 0 {
-						t.Fatal("expected stale bytes without a current job")
+					if _, err := os.Stat(filepath.Join(work, firstReport)); !os.IsNotExist(err) || len(receipt.FileStamps) != 0 ||
+						readFixture(t, launch, firstReport) != oldReport || !strings.Contains(stderr, "FileNotFoundError") {
+						t.Fatal("expected the old report to be outside the attempt")
 					}
 				case "stale":
 					if !strings.Contains(stderr, "Permission denied") || readFixture(t, work, firstReport) != readFixture(t, work, "native/s000001/05_qc/s000001.mito_fraction.tsv") {
 						t.Fatal("expected protected output to reject overwrite")
 					}
 				case "private":
-					if len(receipt.Snakemake) != 2 {
-						t.Fatal("extra file lacked engine evidence")
+					if len(receipt.FileStamps) != len(owners)+1 || receipt.FileStamps["multiqc/result_manifest.tsv"] == "" {
+						t.Fatal("missing extra file in the final inventory")
 					}
 				case "wrong-row":
-					if len(receipt.Snakemake) != 4 || !strings.Contains(readFixture(t, work, firstReport), "\ts000002\t") {
+					if len(receipt.FileStamps) != len(owners) || !strings.Contains(readFixture(t, work, firstReport), "\ts000002\t") {
 						t.Fatal("expected wrong owner under correct path")
 					}
 				case "wrong-stage":
@@ -148,8 +152,8 @@ func TestEncodeDelivery(t *testing.T) {
 				t.Log("artifacts 0 generations 0")
 				return
 			}
-			if len(receipt.Snakemake) != len(pack.SampleIDs(c.Inputs)) {
-				t.Fatal("expected one native completion per sample")
+			if len(receipt.FileStamps) != len(owners) {
+				t.Fatal("expected one recorded output per sample")
 			}
 			gen := st["current_generation_id"].(string)
 			verifyEncodeDownloads(t, s, base, gen, work, owners, []string{"20", "0", "22", "23"}, c.ID == "chip-idr", nil)
