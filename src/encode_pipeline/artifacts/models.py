@@ -189,7 +189,7 @@ def load_artifacts(path: str) -> list[Artifact]:
     import yaml
 
     with open(path) as fh:
-        data = yaml.safe_load(fh)
+        data = yaml.load(fh, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
     if not isinstance(data, dict) or "artifacts" not in data:
         raise ValueError(
