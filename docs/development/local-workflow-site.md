@@ -18,6 +18,23 @@ browsing and `ExecutionPacks` for additional executable versions and recovery.
 Single-Pack sites can omit both arrays.
 **Restart `serve` after changing execution settings or references.**
 
+## Linux command ownership
+
+The Linux kit supplies the `helixweave` command and its embedded workbench.
+Both `./start-demo` and `./start-site` use the executable beside the launcher.
+An older Python installation earlier on `PATH` must not change which binary
+starts. Do not modify an existing environment or reuse an old demo database.
+
+The source wheel keeps `encode-validate`, `encode-manifest`, `encode-dag`,
+`encode-worker` and its plugin registrations. It installs no `helixweave`
+command. Legacy Python checks invoke `python -m encode_pipeline` explicitly
+in their own environment. The old Compose demo has been retired.
+
+For a packaging change, check the installed wheel's entry points. Run the
+[offline demo](../../README.md#try-the-offline-demo) both with a clean `PATH`
+and with the old command first. Each must publish `17` from `example.tsv`,
+return the same result after restart and leave the old command untouched.
+
 ## Open a local site from the Linux package
 
 Run `./start-site ../my-site/site.json` with a trusted deployment and its

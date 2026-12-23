@@ -1,4 +1,4 @@
-"""Run the canonical HelixWeave CLI through the compatibility namespace."""
+"""Run the legacy Python CLI explicitly with python -m encode_pipeline."""
 
 from encode_pipeline.cli.app import main
 

@@ -213,7 +213,7 @@ def prepare_reference_profile_runtime(
     bulk_binding: Mapping[str, object] | None,
     cli_command: Callable[[Sequence[str] | None], int] = helixweave_cli.main,
 ) -> tuple[ResultsVisibilityInputs, dict[str, str]]:
-    """Register exact test-private references through ``helixweave admin``."""
+    """Register test-private references through the Python admin module."""
     public_inputs = _strip_encode_reference_fields(inputs)
     operator_root = runtime_root / "operator-references"
     operator_root.mkdir(mode=0o700)

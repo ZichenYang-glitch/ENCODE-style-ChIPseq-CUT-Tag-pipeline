@@ -57,7 +57,6 @@ dev = [
 bundled = "encode_pipeline.adapters.composition:BundledWorkerPolicy"
 
 [project.scripts]
-helixweave = "encode_pipeline.cli.app:main"
 encode-validate = "encode_pipeline.cli.validate:main"
 encode-manifest = "encode_pipeline.cli.manifest:main"
 encode-dag = "encode_pipeline.cli.dag:main"

@@ -128,7 +128,10 @@ def validate(tmp, scripts, sample, *, valid=True):
     )
     result = subprocess.run(
         [
-            scripts / "helixweave",
+            scripts / "python",
+            "-I",
+            "-m",
+            "encode_pipeline",
             "validate",
             "--workflow",
             "fastq-qc",
@@ -153,7 +156,10 @@ def client(stack, tmp, scripts, snapshot):
     child = stack.enter_context(
         subprocess.Popen(
             [
-                scripts / "helixweave",
+                scripts / "python",
+                "-I",
+                "-m",
+                "encode_pipeline",
                 "run",
                 "--snapshot",
                 snapshot,

@@ -1,5 +1,9 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-23 · 旧版 Python 退役，P1 统一命令入口
+
+**本地候选，基线 `f82ac494`。** [Linux 命令归属和验收](local-workflow-site.md#linux-command-ownership)明确由随包 Go 程序提供 `helixweave`。旧容器演示迁往 `./start-demo`，已配置站点继续用 `./start-site`。检查新 Python 安装、旧命令在前的环境、重启下载及旧模块的独立联测。仅退役同名注册和旧演示构建入口，保留原有站点、科学流程、SDK、辅助命令与历史结果。
+
 ## 2026-12-22 · 样本信息与独立归档（IRENE-588）
 
 **本地集成候选。** 基线 `387850ee`。在 `df3beb22` 固定[样本说明契约](../architecture/sample-source.md#样本显示名与可选说明)和 [HelixFolio 方案](../architecture/helixfolio.md)。工作台 `5a0feb9f` 支持逐行和批量编辑，快照及交接 `76dc7627` 默认不外发说明。独立工具支持完整结果归档、组合检索和批量导出。合成站点联测与独立复核证据记入 IRENE-588。HelixFolio 不加入 v1.0 核心依赖。

@@ -20,6 +20,7 @@ import sys
 
 import yaml
 
+from encode_pipeline.cli import MODULE_COMMAND
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.platform.snapshots import canonical_workflow_inputs_json
 
@@ -36,7 +37,7 @@ class _Parser(argparse.ArgumentParser):
 
 def _parser(command: str) -> _Parser:
     parser = _Parser(
-        prog=f"helixweave {command}",
+        prog=f"{MODULE_COMMAND} {command}",
         allow_abbrev=False,
         description="Use the prepared local database and the worker's deployment settings.",
     )

@@ -23,7 +23,7 @@ import time
 from urllib.parse import urlparse
 from urllib.request import ProxyHandler, build_opener
 
-from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
+from encode_pipeline.cli import MODULE_COMMAND, SOURCE_CHECKOUT_ROOT
 
 REPOSITORY_ROOT = SOURCE_CHECKOUT_ROOT or Path.cwd()
 DEFAULT_RUNTIME_ROOT = REPOSITORY_ROOT / ".local" / "platform-demo"
@@ -136,13 +136,14 @@ class ManagedProcess:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="helixweave",
+        prog=MODULE_COMMAND,
         description=(
-            "Start the HelixWeave local stack: Redis, FastAPI, one RQ worker, "
+            "Start the legacy HelixWeave local stack with Redis, FastAPI, one RQ worker, "
             "and the React frontend."
         ),
         epilog=(
-            "Use `helixweave validate --help` and `helixweave run --help` for snapshot-based execution."
+            f"Use `{MODULE_COMMAND} validate --help` and "
+            f"`{MODULE_COMMAND} run --help` for snapshot-based execution."
         ),
     )
     parser.add_argument("--project-root", type=Path)
@@ -1178,7 +1179,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         if any(check.execution != "available" for check in workflow_checks):
             print(
-                "For execution provisioning see docs/architecture/bulk-rnaseq-adapter-decision.md."
+                "For execution provisioning see "
+                "docs/README.md#native-workflows-and-scientific-contracts."
             )
         return 0
     try:

@@ -16,6 +16,8 @@ import stat
 import sys
 from typing import TYPE_CHECKING, Protocol, cast
 
+from encode_pipeline.cli import MODULE_COMMAND
+
 if TYPE_CHECKING:
     from encode_pipeline.services.authentication_service import (
         AccountAdministrationService,
@@ -664,7 +666,7 @@ def _open_run_recovery(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="helixweave admin",
+        prog=f"{MODULE_COMMAND} admin",
         description=(
             "Manage the local HelixWeave data catalog and run recovery. Catalog "
             "mutations target the explicitly selected SQLite database; recovery "

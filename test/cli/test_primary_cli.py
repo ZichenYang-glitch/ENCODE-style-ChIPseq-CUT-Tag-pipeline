@@ -1,4 +1,4 @@
-"""Primary HelixWeave CLI compatibility contracts."""
+"""Compatibility contracts for the retained Python module."""
 
 from __future__ import annotations
 
@@ -53,13 +53,13 @@ def test_primary_cli_help_covers_doctor_and_demo(capsys) -> None:
     with pytest.raises(SystemExit, match="0"):
         app.main(["--help"])
 
-    output = capsys.readouterr().out
+    output = " ".join(capsys.readouterr().out.split())
     assert "HelixWeave" in output
     assert "--doctor" in output
     assert "--input-authoring-demo" in output
-    assert ("helixweave bundle --help" in output) == (
-        REPO_ROOT / "src/encode_pipeline/deployment"
-    ).is_dir()
+    assert "helixweave bundle --help" not in output
+    assert "python -m encode_pipeline validate --help" in output
+    assert "python -m encode_pipeline run --help" in output
 
 
 def test_primary_cli_exposes_the_admin_run_recovery_commands(capsys) -> None:
@@ -80,7 +80,11 @@ def test_primary_cli_exposes_the_admin_run_recovery_commands(capsys) -> None:
     assert "requeue" in output
 
 
-def test_module_and_compatibility_script_share_exact_help(tmp_path: Path) -> None:
+@pytest.mark.parametrize("command", ["", "admin", "validate", "run"])
+def test_module_and_python_dispatcher_share_exact_help(
+    command: str, tmp_path: Path, capsys
+) -> None:
+    arguments = [command, "--help"] if command else ["--help"]
     environment = {
         **os.environ,
         "PYTHONPATH": str(REPO_ROOT / "src"),
@@ -88,32 +92,16 @@ def test_module_and_compatibility_script_share_exact_help(tmp_path: Path) -> Non
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     module = subprocess.run(
-        [sys.executable, "-m", "encode_pipeline", "--help"],
+        [sys.executable, "-m", "encode_pipeline", *arguments],
         cwd=tmp_path,
         env=environment,
         capture_output=True,
         text=True,
         check=False,
     )
-    script = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-S",
-            str(REPO_ROOT / "scripts/checkout_bootstrap.py"),
-            "--repository-root",
-            str(REPO_ROOT),
-            "local-platform",
-            "--help",
-        ],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    with pytest.raises(SystemExit, match="0"):
+        app.main(arguments)
 
     assert module.returncode == 0, module.stderr
-    assert script.returncode == 0, script.stderr
-    assert module.stdout == script.stdout
-    assert module.stdout.startswith("usage: helixweave ")
+    assert module.stdout == capsys.readouterr().out
+    assert module.stdout.startswith(f"usage: python -m encode_pipeline {command}")

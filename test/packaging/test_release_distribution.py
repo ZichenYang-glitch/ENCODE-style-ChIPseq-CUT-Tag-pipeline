@@ -26,12 +26,12 @@ from encode_pipeline.api.main import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_VERSION = "0.4.1"
+FRONTEND_VERSION = "1.0.0"
 EXPECTED_CONSOLE_SCRIPTS = {
     "encode-dag": "encode_pipeline.cli.dag:main",
     "encode-manifest": "encode_pipeline.cli.manifest:main",
     "encode-validate": "encode_pipeline.cli.validate:main",
     "encode-worker": "encode_pipeline.workers.cli:main",
-    "helixweave": "encode_pipeline.cli.app:main",
 }
 CHECKOUT_BOOTSTRAP = REPO_ROOT / "scripts" / "checkout_bootstrap.py"
 
@@ -217,7 +217,14 @@ def test_clean_room_artifact_provenance_mode(
         [
             str(python),
             "-c",
-            "import encode_pipeline; print(encode_pipeline.__version__)",
+            """from importlib import metadata
+import json, encode_pipeline
+scripts = {
+    ep.name: ep.value for ep in metadata.distribution("helixweave").entry_points
+    if ep.group == "console_scripts"
+}
+print(json.dumps([encode_pipeline.__version__, scripts]))
+""",
         ],
         cwd=case_root,
         capture_output=True,
@@ -229,7 +236,7 @@ def test_clean_room_artifact_provenance_mode(
     assert provenance.stdout == ""
     assert provenance.stderr == ""
     assert imported.returncode == 0, imported.stderr
-    assert imported.stdout.strip() == RELEASE_VERSION
+    assert json.loads(imported.stdout) == [RELEASE_VERSION, EXPECTED_CONSOLE_SCRIPTS]
 
 
 def test_release_identity_is_consistent_across_public_metadata(
@@ -259,9 +266,9 @@ def test_release_identity_is_consistent_across_public_metadata(
         assert app.version == RELEASE_VERSION
         assert frontend["name"] == "helixweave-frontend"
         assert frontend["private"] is True
-        assert frontend["version"] == RELEASE_VERSION
-        assert frontend_lock["version"] == RELEASE_VERSION
-        assert frontend_lock["packages"][""]["version"] == RELEASE_VERSION
+        assert frontend["version"] == FRONTEND_VERSION
+        assert frontend_lock["version"] == FRONTEND_VERSION
+        assert frontend_lock["packages"][""]["version"] == FRONTEND_VERSION
         assert citation["title"] == "HelixWeave"
         assert citation["version"] == RELEASE_VERSION
         assert citation["date-released"] == date(2026, 9, 9)
@@ -310,8 +317,7 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         assert openai_requirement.marker is not None
         assert openai_requirement.marker.evaluate({"extra": "llm-openai"})
         assert not openai_requirement.marker.evaluate({"extra": "api"})
-        for name, target in EXPECTED_CONSOLE_SCRIPTS.items():
-            assert entry_points["console_scripts"][name] == target
+        assert dict(entry_points["console_scripts"]) == EXPECTED_CONSOLE_SCRIPTS
         assert dict(entry_points["helixweave.adapters"]) == {
             "01-encode": "encode_pipeline.adapters.composition:encode_factory",
             "02-bulk-rnaseq": "encode_pipeline.adapters.composition:bulk_factory",

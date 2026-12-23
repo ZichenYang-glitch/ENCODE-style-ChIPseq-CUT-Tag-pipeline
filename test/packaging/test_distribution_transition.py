@@ -20,7 +20,6 @@ PACKAGING_FILES = (
     "MANIFEST.in",
 )
 CONSOLE_SCRIPTS = (
-    "helixweave",
     "encode-validate",
     "encode-manifest",
     "encode-dag",
@@ -65,11 +64,6 @@ def _copy_build_source(destination: Path, *, legacy: bool) -> None:
         content = pyproject.read_text(encoding="utf-8")
         content = content.replace('name = "helixweave"', 'name = "encode-pipeline"', 1)
         content = content.replace('version = "0.4.1"', 'version = "0.3.0"', 1)
-        content = content.replace(
-            'helixweave = "encode_pipeline.cli.app:main"\n',
-            "",
-            1,
-        )
         pyproject.write_text(content, encoding="utf-8")
 
 
@@ -125,6 +119,9 @@ def test_legacy_candidate_must_be_uninstalled_before_helixweave(
     assert current_wheel.name == "helixweave-0.4.1-py3-none-any.whl"
 
     unsafe_python = _create_venv(tmp_path / "unsafe")
+    existing_cli = unsafe_python.parent / "helixweave"
+    existing_cli.write_bytes(b"existing command\n")
+    existing_cli.chmod(0o755)
     assert (
         _pip(
             unsafe_python,
@@ -136,6 +133,7 @@ def test_legacy_candidate_must_be_uninstalled_before_helixweave(
         ).returncode
         == 0
     )
+    assert existing_cli.read_bytes() == b"existing command\n"
     unsafe_probe = _run(
         str(unsafe_python),
         "-c",
@@ -185,7 +183,7 @@ assert util.find_spec("encode_pipeline") is None
     )
     assert removed_probe.returncode == 0, removed_probe.stderr
     scripts = safe_python.parent
-    for name in CONSOLE_SCRIPTS:
+    for name in (*CONSOLE_SCRIPTS, "helixweave"):
         assert not (scripts / name).exists()
 
     assert (
@@ -225,6 +223,7 @@ print(json.dumps(metadata.packages_distributions()["encode_pipeline"]))
 
     for name in CONSOLE_SCRIPTS:
         assert (scripts / name).is_file()
+    assert not (scripts / "helixweave").exists()
     module_help = _run(
         str(safe_python),
         "-m",
@@ -232,16 +231,10 @@ print(json.dumps(metadata.packages_distributions()["encode_pipeline"]))
         "--help",
         cwd=tmp_path,
     )
-    console_help = _run(
-        str(scripts / "helixweave"),
-        "--help",
-        cwd=tmp_path,
-    )
     assert module_help.returncode == 0, module_help.stderr
-    assert console_help.returncode == 0, console_help.stderr
-    assert module_help.stdout == console_help.stdout
+    assert module_help.stdout.startswith("usage: python -m encode_pipeline ")
 
-    doctor = _run(str(scripts / "helixweave"), "--doctor", cwd=tmp_path)
+    doctor = _run(str(safe_python), "-m", "encode_pipeline", "--doctor", cwd=tmp_path)
     assert doctor.returncode == 1
     assert "Python package packaging is unavailable" in doctor.stderr
     assert "Traceback" not in doctor.stderr

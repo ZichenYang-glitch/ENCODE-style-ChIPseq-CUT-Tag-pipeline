@@ -1,4 +1,4 @@
-"""Canonical public entry point for HelixWeave local commands."""
+"""Dispatch the legacy Python module's commands."""
 
 from __future__ import annotations
 
