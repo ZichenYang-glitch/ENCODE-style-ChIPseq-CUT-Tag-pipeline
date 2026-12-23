@@ -16,6 +16,8 @@
 
 沿用现有版本绑定和[站点入口](../../packs/encode-chipseq/site/SITE.md)，不增加子模块、常驻服务、强制 SDK 或用户确认。历史安装继续引用原有副本和锁。独立提交的版本与旧工作流版本分别记录，禁止把适配入口的摘要当成上游 Git 提交。见[跨仓验收](workflow-pack-and-hook-v1-spec.md#encode-checkouts)。
 
+跨仓使用 ENCODE 已随原生包发布的 `artifact-inventory.yaml`。清单从包内取路径，站点制备时从指定检出静态读取同一份定义，仅绑定已选角色的相对路径。原生新增产物不会自动公开，公开名称仍由 Pack 约定。制备过程不导入、执行原生代码。
+
 <a id="python-compatibility"></a>
 
 ## Python 共享代码边界
