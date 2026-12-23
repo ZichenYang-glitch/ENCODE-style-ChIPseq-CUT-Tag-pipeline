@@ -12,9 +12,22 @@ import tempfile
 import unittest
 
 PACK = Path(__file__).resolve().parents[1]
-REPO = PACK.parents[1]
+NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
 FIXTURES = PACK / "fixtures"
+INVENTORY = Path("src/encode_pipeline/artifacts/artifact-inventory.yaml")
 SNAKEMAKE = os.environ.get("HELIXWEAVE_TEST_SNAKEMAKE", "snakemake")
+
+
+def stage_checkout(root):
+    (root / "workflow").mkdir(parents=True)
+    (root / "scripts").mkdir()
+    for script in ("make_manifest.py", "qc_common.py"):
+        shutil.copyfile(NATIVE / "scripts" / script, root / "scripts" / script)
+    (root / INVENTORY).parent.mkdir(parents=True)
+    shutil.copyfile(NATIVE / INVENTORY, root / INVENTORY)
+    shutil.copyfile(PACK / "testdata/site.smk", root / "workflow/Snakefile")
+    (root / "toy.bed").write_text("toy\t20\t25\n")
+    return root
 
 
 class Site(unittest.TestCase):
@@ -22,17 +35,11 @@ class Site(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.checkout = self.root / "approved checkout"
+        self.checkout = stage_checkout(self.root / "approved checkout")
         self.pack = self.root / "pack"
-        (self.checkout / "workflow").mkdir(parents=True)
-        (self.checkout / "scripts").mkdir()
-        (self.checkout / "src").symlink_to(REPO / "src")
-        script = "scripts/make_manifest.py"
-        shutil.copyfile(REPO / script, self.checkout / script)
-        shutil.copyfile(REPO / "scripts/qc_common.py", self.checkout / "scripts/qc_common.py")
+        shutil.copytree(NATIVE / "src/encode_pipeline", self.checkout / "src/encode_pipeline",
+                        dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         self.entry = self.checkout / "workflow/Snakefile"
-        shutil.copyfile(PACK / "testdata/site.smk", self.entry)
-        (self.checkout / "toy.bed").write_text("toy\t20\t25\n")
         settings = self.root / "resources.yaml"
         settings.write_text(
             "genome_resources: {toy1: {effective_genome_size: 100, blacklist: toy.bed}}\n"
@@ -159,11 +166,29 @@ class Site(unittest.TestCase):
         for name in ("samples.tsv", "config.json"):
             shutil.copyfile(job / name, dry / name)
         self.call([
-            SNAKEMAKE, "--dry-run", "--snakefile", REPO / "workflow/Snakefile",
+            SNAKEMAKE, "--dry-run", "--snakefile", NATIVE / "workflow/Snakefile",
             "--workflow-profile", "none", "--configfile", "config.json",
             "--cores", "1", *targets,
         ], cwd=dry)
         self.assertFalse(any((dry / target).exists() for target in targets))
+
+    def test_native_layout_can_change_without_renaming_public_results(self):
+        # Only the synthetic producer and the upstream inventory change.
+        for path in (self.entry, self.checkout / INVENTORY):
+            text = path.read_text()
+            path.write_text(text.replace("/03_bigwig/", "/tracks/")
+                            .replace("/final/optimal.narrowPeak", "/final/choice.narrowPeak"))
+        self.call(self.prepare)
+        for folder in ("reads", "index"):
+            shutil.copytree(FIXTURES / folder, self.attempt / folder)
+        self.call(self.engine)
+        upstream = self.attempt / "native/analysis_filtered"
+        for source, public in (
+            ("s000001/tracks/s000001.CPM.bw", "analysis/s000001.CPM.bw"),
+            ("experiments/E1/06_idr/final/choice.narrowPeak", "idr/E1.optimal.narrowPeak"),
+        ):
+            self.assertEqual((upstream / source).read_bytes(), (self.attempt / "results" / public).read_bytes())
+        self.assertFalse((self.attempt / "results/idr/E1.choice.narrowPeak").exists())
 
     def idr_error(self, fault, reason):
         self.call(self.prepare)
@@ -291,13 +316,7 @@ class SiteReuse(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.hw = os.environ["HELIXWEAVE_BIN"]
-        self.checkout = self.root / "approved-checkout"
-        (self.checkout / "workflow").mkdir(parents=True)
-        (self.checkout / "scripts").mkdir()
-        shutil.copyfile(REPO / "scripts/make_manifest.py", self.checkout / "scripts/make_manifest.py")
-        shutil.copyfile(REPO / "scripts/qc_common.py", self.checkout / "scripts/qc_common.py")
-        shutil.copyfile(PACK / "testdata/site.smk", self.checkout / "workflow/Snakefile")
-        (self.checkout / "toy.bed").write_text("toy\t20\t25\n")
+        self.checkout = stage_checkout(self.root / "approved-checkout")
         self.resources = self.root / "resources.yaml"
         self.resources.write_text(
             "samples: /private/old/samples.tsv\n"
@@ -336,7 +355,7 @@ class SiteReuse(unittest.TestCase):
             "closure_sha256": "c" * 64,
         }
         self.sample_count = self.root / "sample-count-pack"
-        shutil.copytree(REPO / "packs/sample-count", self.sample_count)
+        shutil.copytree(PACK.parent / "sample-count", self.sample_count)
         self.sample_count_lock = hashlib.sha256((self.sample_count / "pack.lock.json").read_bytes()).hexdigest()
         self.custom_profile = self.write_json(
             self.root / "custom-profile.json",
@@ -521,6 +540,26 @@ class SiteReuse(unittest.TestCase):
             expect_fail="requires a reusable Snakemake profile",
         )
         self.assertFalse(fail_dest.exists())
+
+    def test_bind_only_selected_native_templates(self):
+        inventory = self.checkout / INVENTORY
+        original = inventory.read_text()
+        before = self.root / "before"
+        self.run_prepare(before)
+        binding = (before / "workflow/native.json").read_bytes()
+        self.assertEqual(len(json.loads(binding)["paths"]), 7)
+        inventory.write_text(original.replace("/02_align/", "/irrelevant/"))
+        after = self.root / "after"
+        self.run_prepare(after)
+        self.assertEqual(binding, (after / "workflow/native.json").read_bytes())
+        for invalid in ("../other", "<experiment>", "{wildcard}"):
+            with self.subTest(invalid=invalid):
+                inventory.write_text(original.replace("/03_bigwig/", f"/{invalid}/"))
+                dest = self.root / "invalid"
+                self.run_prepare(dest, expect_fail="invalid native artifact path")
+                self.assertFalse(dest.exists())
+        inventory.write_text(original.replace("id: cpm_bigwig\n", "id: unused_track\n"))
+        self.run_prepare(self.root / "missing", expect_fail="missing native artifact templates")
 
     def test_only_selected_native_resources_are_bound(self):
         profile = self.write_json(self.root / "source.json", self.base_snakemake_profile)
@@ -1189,7 +1228,7 @@ class SiteReuse(unittest.TestCase):
         )
         self.assertFalse((self.root / "dest-dangling-entry").exists())
 
-    def test_existing_generic_cli_gaps_documented(self):
+    def test_generic_cli_reports_missing_bindings_and_keeps_preview(self):
         # Confirm generic CLI boundaries directly against the built helixweave binary.
         prof = self.write_json(self.root / "gap.profile.json", self.base_snakemake_profile)
         ro_copy = self.root / "ro-encode-preview"
@@ -1206,15 +1245,21 @@ class SiteReuse(unittest.TestCase):
             extra_args=["--site", site_with_ro, "--profile", prof, "--entry-out", entry_path],
             reference=None,
         )
-        # 1. init --pack and pack install currently accept only Nextflow standard packs.
-        for cmd in (
-            ("init", str(self.root / "new-site-dir"), "--pack", str(dest), "--config", str(site_with_ro), "--json"),
-            ("pack", "install", str(dest), "--config", str(site_with_ro), "--json"),
-        ):
-            res = self.run_hw(*cmd, expect_ok=False)
-            self.assertEqual(res.get("missing"), ["Pack"])
+        # A valid local Pack without its separate execution profile is incomplete.
+        before = site_with_ro.read_bytes()
+        draft = self.run_hw(
+            "init", str(self.root / "new-site-dir"), "--pack", str(dest),
+            "--config", str(site_with_ro), "--json", expect_ok=False,
+        )
+        self.assertCountEqual(draft["missing"], ["SiteProfile", "ReferenceRevisions"])
+        install = self.run_hw(
+            "pack", "install", str(dest), "--config", str(site_with_ro),
+            "--json", expect_ok=False,
+        )
+        self.assertEqual(install["missing"], ["SiteProfile"])
+        self.assertEqual(site_with_ro.read_bytes(), before)
 
-        # 2. pack add-execution rejects READ_ONLY_PACK until pack disable removes ReadOnlyPacks first.
+        # add-execution cannot replace a read-only entry in place.
         blocked = self.run_hw(
             "pack", "add-execution", str(entry_path),
             "--config", str(site_with_ro),

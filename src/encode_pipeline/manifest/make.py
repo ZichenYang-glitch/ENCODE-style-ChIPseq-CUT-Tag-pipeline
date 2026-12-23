@@ -10,14 +10,19 @@ Output columns:
 import csv
 import json
 import os
+from functools import cache
 
 import yaml
 
+from encode_pipeline.artifacts import artifacts_by_id, load_catalog
 from encode_pipeline.config.reproducibility import resolve_idr_sample_flags
 from encode_pipeline.config.validate import resolve_blacklist_mode, validate_config
 from encode_pipeline.qc.histone import classify_histone_target
 from encode_pipeline.samples.load import load_and_validate_samples
-from encode_pipeline.samples.mixed_replicates import resolve_mixed_replicate_routes
+from encode_pipeline.samples.mixed_replicates import (
+    resolve_mixed_replicate_routes,
+    treatment_groups,
+)
 
 
 _NA = "NA"
@@ -39,6 +44,18 @@ MANIFEST_COLUMNS = list(_MANIFEST_COLUMNS)
 
 def _resolve_path(outdir, *parts):
     return os.path.join(outdir, *parts)
+
+
+@cache
+def _catalog():
+    # The inventory is part of this distribution. Read once per manifest process.
+    return artifacts_by_id(load_catalog())
+
+
+def _analysis_path(root, role, owner):
+    artifact = _catalog()[role]
+    relative = artifact.path_template.removeprefix("results/").rstrip("/")
+    return _resolve_path(root, relative.replace(f"<{artifact.scope}>", owner))
 
 
 def _check_exists(filepath):
@@ -284,12 +301,7 @@ def _build_sample_rows(
                 if filtered
                 else "cuttag_fragment_size",
                 "calc_cuttag_fragment_size.py",
-                _resolve_path(
-                    analysis_root,
-                    sid,
-                    "01_qc",
-                    f"{sid}.cuttag_fragment_size.tsv",
-                ),
+                _analysis_path(analysis_root, "cuttag_fragment_size", sid),
             )
         _add_row(
             rows,
@@ -300,7 +312,7 @@ def _build_sample_rows(
             genome,
             "cpm_bigwig",
             "bamCoverage",
-            _resolve_path(analysis_root, sid, "03_bigwig", f"{sid}.CPM.bw"),
+            _analysis_path(analysis_root, "cpm_bigwig", sid),
         )
         if _has_fragment_cpm(s, fragment_cpm):
             fragment_method = (
@@ -412,7 +424,7 @@ def _build_sample_rows(
                 genome,
                 "macs3_peak",
                 "macs3_callpeak",
-                _resolve_path(analysis_root, sid, "04_peaks", sid),
+                _analysis_path(analysis_root, "macs3_peak", sid),
             )
             _add_row(
                 rows,
@@ -423,7 +435,7 @@ def _build_sample_rows(
                 genome,
                 "qc_summary",
                 "assemble_qc_summary",
-                _resolve_path(analysis_root, sid, "01_qc", f"{sid}.qc_summary.tsv"),
+                _analysis_path(analysis_root, "qc_summary", sid),
             )
         else:
             _add_row(
@@ -1069,71 +1081,25 @@ def _build_idr_rows(samples, outdir, chipseq_idr):
     if not chipseq_idr:
         return rows
 
-    exp_bioreps: dict[str, set[int]] = {}
-    exp_samples: dict[str, list[dict]] = {}
-    for s in samples:
-        exp = s.get("experiment", "")
-        if not exp:
+    for exp, group in sorted(treatment_groups(samples).items()):
+        if not exp or len({s["biological_replicate"] for s in group}) != 2:
             continue
-        exp_bioreps.setdefault(exp, set()).add(int(s.get("biological_replicate", 1)))
-        exp_samples.setdefault(exp, []).append(s)
-
-    for exp in sorted(exp_samples):
-        unique_bioreps = exp_bioreps.get(exp, set())
-        if len(unique_bioreps) != 2:
-            continue
-        first = exp_samples[exp][0]
+        first = group[0]
         if first.get("assay") != "chipseq" or first.get("peak_mode") != "narrow":
             continue
 
-        assay = first.get("assay", "")
-        target = first.get("target", "")
-        genome = first.get("genome", "")
-
-        _add_row(
-            rows,
-            "",
-            exp,
-            assay,
-            target,
-            genome,
-            "idr_conservative",
-            "idr",
-            _resolve_path(
-                outdir, "experiments", exp, "06_idr", "final", "conservative.narrowPeak"
-            ),
-        )
-        _add_row(
-            rows,
-            "",
-            exp,
-            assay,
-            target,
-            genome,
-            "idr_optimal",
-            "idr",
-            _resolve_path(
-                outdir, "experiments", exp, "06_idr", "final", "optimal.narrowPeak"
-            ),
-        )
-        _add_row(
-            rows,
-            "",
-            exp,
-            assay,
-            target,
-            genome,
-            "idr_reproducibility_summary",
-            "idr",
-            _resolve_path(
-                outdir,
-                "experiments",
+        for role in ("idr_conservative", "idr_optimal", "idr_reproducibility_summary"):
+            _add_row(
+                rows,
+                "",
                 exp,
-                "06_idr",
-                "final",
-                "reproducibility_summary.tsv",
-            ),
-        )
+                first["assay"],
+                first.get("target", ""),
+                first.get("genome", ""),
+                role,
+                "idr",
+                _analysis_path(outdir, role, exp),
+            )
     return rows
 
 

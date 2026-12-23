@@ -424,7 +424,7 @@ func ordinary(t *testing.T, salmon bool) {
 	emit(rna+"MULTIQC_RNASEQ:MULTIQC", "multiqc_report")
 	emitWithImage(rna+"RENAMED_INTERNAL_HELPER", "s000001", site.TaskImages[prep+"GUNZIP_FASTA"].Image)
 
-	rows, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, trace.Bytes(), pack.Digest(trace.Bytes()), true, plan.InternalImages...)
+	rows, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, trace.Bytes(), pack.Digest(trace.Bytes()), true, false, plan.InternalImages...)
 	traceOK(t, err)
 	report := TraceReport{Intent: intent, Tasks: rows}
 	traceOK(t, d.bindOutputs(&report, plan, nil))
@@ -447,7 +447,7 @@ func ordinary(t *testing.T, salmon bool) {
 
 	// Unapproved image on an internal step must fail parseTrace.
 	unapproved := bytes.Replace(trace.Bytes(), []byte(site.TaskImages[prep+"GUNZIP_FASTA"].Image), []byte("example.invalid/unapproved@sha256:"+strings.Repeat("0", 64)), 1)
-	if _, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, unapproved, pack.Digest(unapproved), true, plan.InternalImages...); err == nil {
+	if _, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, unapproved, pack.Digest(unapproved), true, false, plan.InternalImages...); err == nil {
 		t.Fatal("accepted unapproved internal image")
 	}
 	// Wrong alias, extra tag, duplicate output task, missing file and cross-sample link must fail.

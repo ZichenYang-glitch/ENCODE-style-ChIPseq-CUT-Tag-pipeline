@@ -107,9 +107,9 @@ def test_analysis_outdir_separates_raw_and_analysis_rows(tmp_config):
     paths = {row["output_type"]: row["path"] for row in rows}
 
     assert paths["final_bam"].startswith("raw/S1/")
-    assert paths["cpm_bigwig"].startswith("raw/analysis_filtered/S1/")
-    assert paths["macs3_peak"].startswith("raw/analysis_filtered/S1/")
-    assert paths["qc_summary"].startswith("raw/analysis_filtered/S1/")
+    assert paths["cpm_bigwig"] == "raw/analysis_filtered/S1/03_bigwig/S1.CPM.bw"
+    assert paths["macs3_peak"] == "raw/analysis_filtered/S1/04_peaks/S1"
+    assert paths["qc_summary"] == "raw/analysis_filtered/S1/01_qc/S1.qc_summary.tsv"
     assert paths["analysis_template_metrics"].startswith("raw/analysis_filtered/S1/")
 
 
@@ -977,9 +977,17 @@ def test_idr_with_tech_reps(manifest_case):
     )
     result, rows = _run_manifest(config_path, out)
     assert result.returncode == 0, result.stderr[-200:]
-    types = {r["output_type"] for r in rows}
-    expected_idr = {"idr_conservative", "idr_optimal", "idr_reproducibility_summary"}
-    assert expected_idr.issubset(types), f"Missing IDR types: {expected_idr - types}"
+    files = [
+        (r["output_type"], r["experiment_id"], r["path"])
+        for r in rows
+        if r["output_type"].startswith("idr_")
+    ]
+    folder = "results/experiments/EXP1/06_idr/final"
+    assert files == [
+        ("idr_conservative", "EXP1", f"{folder}/conservative.narrowPeak"),
+        ("idr_optimal", "EXP1", f"{folder}/optimal.narrowPeak"),
+        ("idr_reproducibility_summary", "EXP1", f"{folder}/reproducibility_summary.tsv"),
+    ]
 
 
 def test_chipseq_narrow_alias_emits_idr_rows(manifest_case):

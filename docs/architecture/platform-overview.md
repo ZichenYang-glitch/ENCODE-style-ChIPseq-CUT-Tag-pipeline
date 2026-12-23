@@ -2,6 +2,22 @@
 
 **设计状态：`Accepted`。** 本文是 `refactor/go-core` 的 Go 时代架构入口；Python `refactor/public-core` 固定为科学对照基线 `560565346103b3e5702e54c7b612080955e08a85`，不再描述目标控制面。实施顺序与发布门禁见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
+<a id="encode-repositories"></a>
+
+## 架构决策 · 平台与 ENCODE 原生工作流独立维护
+
+**2026-12-23，采用，迁移中。** 从 v0.3.0 起平台沿用现仓发行历史，Go 模块名已使用 `helixweave`。平台保留现仓、已有版本、讨论和提交引用。原生工作流拟在 `encode-style-workflows` 延续相关历史。保留旧仓库地址的重定向，不重新占用旧名。两个项目各自发版，过渡期同仓只维护一份实现。
+
+| 维护者 | 所有内容 | 与另一端的边界 |
+| --- | --- | --- |
+| HelixWeave | Go、Web、CLI、MCP、站点、发布构建、`packs/encode-chipseq` 及其交付测试 | 选用固定版本，约束允许公开的结果，核对文件、归属与读取权限 |
+| ENCODE | 根 `workflow/`、原生配置与环境锁、原生命令、实际调用的脚本、样本规则、质控和清单 | 独立解释输入和声明输出，不导入平台服务。保持已发布格式可读 |
+| Bulk Pack | 上游来源、许可、固定的契约资料和验证工具 | 留在平台一侧。按调用者归类，避免随 `src/encode_pipeline/` 整目录移走 |
+
+沿用现有版本绑定和[站点入口](../../packs/encode-chipseq/site/SITE.md)，不增加子模块、常驻服务、强制 SDK 或用户确认。历史安装继续引用原有副本和锁。独立提交的版本与旧工作流版本分别记录，禁止把适配入口的摘要当成上游 Git 提交。见[跨仓验收](workflow-pack-and-hook-v1-spec.md#encode-checkouts)。
+
+跨仓使用 ENCODE 已随原生包发布的 `artifact-inventory.yaml`。清单从包内取路径，站点制备时从指定检出静态读取同一份定义，仅绑定已选角色的相对路径。原生新增产物不会自动公开，公开名称仍由 Pack 约定。制备过程不导入、执行原生代码。
+
 <a id="python-compatibility"></a>
 
 ## Python 共享代码边界
