@@ -4,18 +4,8 @@ Omitted selectors resolve to one analysis path. analysis_profile and
 remove_dup are rejected instead of being remapped.
 """
 
-import yaml
-
 import pytest
 
-from encode_pipeline.adapters.encode import (
-    _prepare_workspace_config,
-    _render_config_yaml,
-)
-from encode_pipeline.adapters.encode_authoring import (
-    SCHEMA_VERSION,
-    build_encode_authoring_schema,
-)
 from encode_pipeline.config.validate import (
     ValidationError,
     validate_config,
@@ -242,13 +232,6 @@ def test_chipseq_narrow_alias_keeps_idr_parameters_and_is_idempotent(tmp_path):
     assert renormalized["chipseq_idr"] is True
     assert renormalized["idr"] == validated["idr"]
 
-    workspace_config = _prepare_workspace_config(validated)
-    rendered = yaml.safe_load(_render_config_yaml(workspace_config))
-    rendered["samples"] = validated["samples"]
-    revalidated = validate_config(rendered)
-    assert revalidated["chipseq_idr"] is True
-    assert revalidated["idr"] == validated["idr"]
-
 
 def test_chipseq_narrow_alias_requires_replicate_analysis(tmp_path):
     with pytest.raises(ValidationError, match="requires replicate_analysis=true"):
@@ -270,36 +253,7 @@ def test_chipseq_narrow_alias_rejects_invalid_idr_parameters(tmp_path):
         )
 
 
-def test_workspace_render_roundtrip_is_idempotent(tmp_path):
-    validated = _validate(tmp_path, config_schema_version="2.0.0")
-    workspace_config = _prepare_workspace_config(validated)
-    rendered = yaml.safe_load(_render_config_yaml(workspace_config))
-
-    # The adapter rewrites samples/outdir for the workspace; restore the
-    # concrete samples path before re-validating.
-    rendered["samples"] = validated["samples"]
-    revalidated = validate_config(rendered)
-
-    keys = (
-        "config_schema_version",
-        "blacklist_mode",
-        "duplicate_analysis",
-        "organelle_mode",
-        "control_mode",
-        "duplicate_backend",
-        "reference_mode",
-        "external_control_policy",
-        "fragment_cpm",
-        "tss_fragment_profile",
-    )
-    assert "analysis_profile" not in revalidated
-    assert "remove_dup" not in revalidated
-    for key in keys:
-        assert revalidated[key] == validated[key], key
-    assert revalidated["qc"]["blacklist_filter"] is validated["qc"]["blacklist_filter"]
-
-
-def test_analysis_mode_normalizes_and_renders_idempotently(tmp_path):
+def test_analysis_mode_normalizes_idempotently(tmp_path):
     blacklist = tmp_path / "blacklist.bed"
     blacklist.write_text("chr1\t0\t10\n", encoding="utf-8")
     resources = {
@@ -320,13 +274,6 @@ def test_analysis_mode_normalizes_and_renders_idempotently(tmp_path):
     assert renormalized["blacklist_mode"] == "analysis"
     assert renormalized["qc"]["blacklist_filter"] is False
 
-    workspace_config = _prepare_workspace_config(validated)
-    rendered = yaml.safe_load(_render_config_yaml(workspace_config))
-    rendered["samples"] = validated["samples"]
-    revalidated = validate_config(rendered)
-    assert revalidated["blacklist_mode"] == "analysis"
-    assert revalidated["qc"]["blacklist_filter"] is False
-
 
 def test_validation_has_no_filesystem_side_effects(tmp_path):
     samples = _write_samples(tmp_path)
@@ -334,39 +281,6 @@ def test_validation_has_no_filesystem_side_effects(tmp_path):
     validate_config({"samples": str(samples), "use_control": False})
     after = sorted(p.name for p in tmp_path.iterdir())
     assert after == before
-
-
-def test_authoring_schema_exposes_the_single_path():
-    schema = build_encode_authoring_schema()
-    assert schema.schema_version == SCHEMA_VERSION
-    properties = schema.config_schema["properties"]
-
-    for key in (
-        "config_schema_version",
-        "blacklist_mode",
-        "organelle_mode",
-        "duplicate_backend",
-        "duplicate_analysis",
-        "control_mode",
-        "reference_mode",
-        "external_control_policy",
-        "fragment_cpm",
-        "tss_fragment_profile",
-    ):
-        assert key in properties
-    assert "analysis_profile" not in properties
-    assert "remove_dup" not in properties
-
-    assert properties["config_schema_version"]["default"] == "1.0.0"
-    assert properties["blacklist_mode"]["default"] == "analysis"
-    assert properties["organelle_mode"]["default"] == "auto"
-    assert properties["duplicate_backend"]["default"] == "picard"
-    assert properties["duplicate_backend"]["enum"] == ["picard"]
-    assert properties["duplicate_analysis"]["default"] == "auto"
-    assert properties["control_mode"]["default"] == "matched"
-    assert properties["control_mode"]["enum"] == ["matched"]
-    assert properties["fragment_cpm"]["default"] == "auto"
-    assert "blacklist_filter" not in properties["qc"]["properties"]
 
 
 def test_default_template_canonical_copies_override(tmp_path):

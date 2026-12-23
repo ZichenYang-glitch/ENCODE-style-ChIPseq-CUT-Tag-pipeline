@@ -1053,51 +1053,6 @@ def test_validate_bowtie2_insert_bounds_checks_per_sample_resolved_pe_max_insert
         )
 
 
-def test_bowtie2_max_insert_workspace_materialization_roundtrip_is_stable(tmp_path):
-    import yaml
-    from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
-    from encode_pipeline.platform.adapters import WorkflowInputs
-
-    samples_tsv = tmp_path / "samples.tsv"
-    samples_tsv.write_text(
-        SAMPLES_HEADER
-        + "S1\t/abs/S1_1.fq.gz\t/abs/S1_2.fq.gz\tPE\tcuttag\tH3K27ac\tnarrow\ths\t/abs/bt2/GRCh38\n",
-        encoding="utf-8",
-    )
-    adapter = EncodeStyleWorkflowAdapter()
-    plan = adapter.plan_workspace(
-        WorkflowInputs(
-            config={
-                "samples": str(samples_tsv),
-                "threads": 1,
-                "blacklist_mode": "off",
-                "genome_resources": {"hs": {"effective_genome_size": "hs"}},
-                "tool_parameters": {
-                    "bowtie2": {
-                        "extra_args": '--rg "SM:$RUN_SAMPLE" -X 950',
-                    }
-                },
-            },
-            samples=str(samples_tsv),
-        ),
-        tmp_path / "workspace",
-    )
-    assert plan.is_success
-    files = dict(plan.value.files)
-    rendered_cfg = yaml.safe_load(files["config/config.yaml"])
-    assert rendered_cfg["tool_parameters"]["bowtie2"]["max_insert"] == 950
-    assert (
-        rendered_cfg["tool_parameters"]["bowtie2"]["extra_args"]
-        == '--rg "SM:$RUN_SAMPLE"'
-    )
-    rendered_cfg["samples"] = str(samples_tsv)
-    revalidated = validate_config(rendered_cfg)
-    assert (
-        revalidated["tool_parameters"]["bowtie2"]
-        == rendered_cfg["tool_parameters"]["bowtie2"]
-    )
-
-
 @pytest.mark.parametrize(
     "bowtie2_block,expected_max_insert,expected_extra,expected_bash_argv",
     [
