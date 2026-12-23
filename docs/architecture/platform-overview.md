@@ -32,7 +32,9 @@ P4 已撤下 Bulk RNA-seq、Hi-TrAC、ENCODE 的 Python 入口注册、默认工
 
 P5 撤下 Python SDK、自检、FASTQ 示例和外部入口发现。新工作流使用 Pack 和按需 Hook。旧接口见[冻结基线](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/560565346103b3e5702e54c7b612080955e08a85)。私有值类型和显式实例注册表仍供科学对照及历史读取使用，构建坐标中的 `sdk_api_version` 原样保留。
 
-旧 Python 宿主的 Omics Intake 0.2 检查服务和专属 ENCODE 映射已退役。历史输入格式由仓外插件适配为 `IntakeDraftV1`，见[导入边界](omics-intake-bundle-consumption.md)。旧库读取不使用这个检查服务。
+旧 Python 宿主的 Omics Intake 0.2 检查服务和专属 ENCODE 映射已退役。历史输入格式需由数据提供方或仓外插件适配为 `IntakeDraftV1`，见[导入边界](omics-intake-bundle-consumption.md)。旧库读取不使用这个检查服务。
+
+三个原生 Python 命令的默认安装只依赖 PyYAML。Bulk 对照和资源准备脚本使用的 Python `jsonschema` 随 `legacy` 安装。对照环境保留原锁，详见[环境说明](../environments.md#python-package-dependencies)。
 
 旧草稿建议服务和模型桥已退役，保留字段投影、历史草稿标识及仓储授权检查。历史 SQLite 的仓储读取和结果下载仍需 SQLAlchemy、原迁移链与归属检查。下载还要核对结果代、修订和原件。Go 站点使用自己的存储与迁移，不接管旧库。
 

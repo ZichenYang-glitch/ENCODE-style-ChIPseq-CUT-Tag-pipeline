@@ -333,14 +333,18 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             Requirement(raw) for raw in metadata.get_all("Requires-Dist", [])
         )
         assert {req for req in requirements if req.marker is None} == {
-            Requirement("jsonschema>=4.23,<5"),
             Requirement("pyyaml"),
+        }
+        assert {req for req in requirements if req.name.lower() == "jsonschema"} == {
+            Requirement('jsonschema>=4.23,<5; extra == "legacy"')
         }
         assert {req for req in requirements if req.name.lower() == "packaging"} == {
             Requirement('packaging>=24.2,<27; extra == "dev"')
         }
         assert set(metadata.get_all("Provides-Extra")) == {"legacy", "dev"}
         assert not {req.name for req in requirements} & {
+            "diff-cover",
+            "mypy",
             "fastapi",
             "uvicorn",
             "httpx",

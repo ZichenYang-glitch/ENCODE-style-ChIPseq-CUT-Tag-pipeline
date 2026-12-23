@@ -157,6 +157,18 @@ Remove project-local Snakemake rule environments:
 rm -rf .snakemake/conda
 ```
 
+## Python package dependencies
+
+The Linux kit runs without installing the Python project. The three native
+Python entry points share one direct dependency, PyYAML. External executables
+remain separate.
+
+Use `.[legacy]` for the comparison adapters, the Bulk RNA-seq staging script
+and historical database tools. This extra includes `jsonschema`. For a source
+checkout running those tests with pip, install `.[dev,legacy]`. The locked
+comparison environment below remains unchanged, including its pinned copies of
+`mypy` and `diff-cover`. Neither tool is required by the current pip dev extra.
+
 ## Local scientific verification
 
 From the repository root, create a Python environment for this checkout and
