@@ -30,6 +30,26 @@ def stage_checkout(root):
     return root
 
 
+class CheckoutIsolation(unittest.TestCase):
+    def test_incomplete_checkout_cannot_use_another_tree_on_pythonpath(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            partial = stage_checkout(Path(tmp) / "partial")
+            env = dict(os.environ, ENCODE_PIPELINE_REPO_ROOT=str(partial),
+                       PYTHONPATH=os.pathsep.join(str(NATIVE / d) for d in ("scripts", "src")))
+            for script, case, message in (
+                ("test_site.py", "Site.test_cuttag_unfiltered", "Missing ENCODE package"),
+                ("test_native.py", "--help", "Missing or foreign ENCODE module"),
+            ):
+                with self.subTest(script=script):
+                    if script == "test_native.py":
+                        init = "src/encode_pipeline/__init__.py"
+                        shutil.copyfile(NATIVE / init, partial / init)
+                    probe = subprocess.run([sys.executable, "-B", PACK / "testdata" / script, case],
+                                           cwd=tmp, env=env, text=True, capture_output=True)
+                    self.assertNotEqual(probe.returncode, 0)
+                    self.assertIn(f"ImportError: {message}", probe.stderr)
+
+
 class Site(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -37,6 +57,9 @@ class Site(unittest.TestCase):
         self.root = Path(tmp.name)
         self.checkout = stage_checkout(self.root / "approved checkout")
         self.pack = self.root / "pack"
+        # Without a regular package Python can silently use a different checkout.
+        if not (NATIVE / "src/encode_pipeline/__init__.py").is_file():
+            raise ImportError(f"Missing ENCODE package under {NATIVE}")
         shutil.copytree(NATIVE / "src/encode_pipeline", self.checkout / "src/encode_pipeline",
                         dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         self.entry = self.checkout / "workflow/Snakefile"
@@ -71,10 +94,12 @@ class Site(unittest.TestCase):
         ]
 
     def call(self, argv, failure=None, cwd=None):
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        env.pop("PYTHONPATH", None)
         process = subprocess.run(
             argv, cwd=cwd or self.attempt, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+            env=env,
         )
         if failure:
             self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)

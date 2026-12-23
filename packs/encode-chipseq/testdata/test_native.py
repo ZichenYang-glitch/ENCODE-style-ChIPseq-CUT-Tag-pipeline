@@ -1,6 +1,7 @@
 """Cross-check just the Pack's synthetic plans against the checkout's native rules."""
 
 import csv
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,10 +16,16 @@ import yaml
 PACK = Path(__file__).resolve().parents[1]
 NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
 FIXTURES = PACK / "fixtures"
-# A broken checkout must not silently pick up a globally installed workflow.
-if not (NATIVE / "src/encode_pipeline/__init__.py").is_file():
-    raise FileNotFoundError(f"Missing ENCODE sources under {NATIVE}")
 sys.path[:0] = [str(NATIVE / "src"), str(NATIVE / "scripts")]
+
+# Check the actual import origins, including helpers loaded as top-level scripts.
+helpers = ("calc_organelle_metrics", "qc_common", "chipseq_idr_summary", "blacklist_filter")
+for name in ("encode_pipeline", *helpers):
+    expected = NATIVE / ("src/encode_pipeline/__init__.py" if name == "encode_pipeline"
+                         else f"scripts/{name}.py")
+    spec = importlib.util.find_spec(name)
+    if not spec or not spec.origin or Path(spec.origin).resolve() != expected:
+        raise ImportError(f"Missing or foreign ENCODE module: {expected}")
 
 import calc_organelle_metrics  # noqa: E402
 from encode_pipeline.config.reference_policy import resolve_organelle_mode  # noqa: E402
