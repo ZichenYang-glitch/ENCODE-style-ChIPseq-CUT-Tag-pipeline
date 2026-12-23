@@ -14,6 +14,7 @@ import unittest
 PACK = Path(__file__).resolve().parents[1]
 NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
 FIXTURES = PACK / "fixtures"
+INVENTORY = Path("src/encode_pipeline/artifacts/artifact-inventory.yaml")
 SNAKEMAKE = os.environ.get("HELIXWEAVE_TEST_SNAKEMAKE", "snakemake")
 
 
@@ -22,6 +23,8 @@ def stage_checkout(root):
     (root / "scripts").mkdir()
     for script in ("make_manifest.py", "qc_common.py"):
         shutil.copyfile(NATIVE / "scripts" / script, root / "scripts" / script)
+    (root / INVENTORY).parent.mkdir(parents=True)
+    shutil.copyfile(NATIVE / INVENTORY, root / INVENTORY)
     shutil.copyfile(PACK / "testdata/site.smk", root / "workflow/Snakefile")
     (root / "toy.bed").write_text("toy\t20\t25\n")
     return root
@@ -34,7 +37,8 @@ class Site(unittest.TestCase):
         self.root = Path(tmp.name)
         self.checkout = stage_checkout(self.root / "approved checkout")
         self.pack = self.root / "pack"
-        (self.checkout / "src").symlink_to(NATIVE / "src", target_is_directory=True)
+        shutil.copytree(NATIVE / "src/encode_pipeline", self.checkout / "src/encode_pipeline",
+                        dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         self.entry = self.checkout / "workflow/Snakefile"
         settings = self.root / "resources.yaml"
         settings.write_text(
@@ -167,6 +171,24 @@ class Site(unittest.TestCase):
             "--cores", "1", *targets,
         ], cwd=dry)
         self.assertFalse(any((dry / target).exists() for target in targets))
+
+    def test_native_layout_can_change_without_renaming_public_results(self):
+        # Only the synthetic producer and the upstream inventory change.
+        for path in (self.entry, self.checkout / INVENTORY):
+            text = path.read_text()
+            path.write_text(text.replace("/03_bigwig/", "/tracks/")
+                            .replace("/final/optimal.narrowPeak", "/final/choice.narrowPeak"))
+        self.call(self.prepare)
+        for folder in ("reads", "index"):
+            shutil.copytree(FIXTURES / folder, self.attempt / folder)
+        self.call(self.engine)
+        upstream = self.attempt / "native/analysis_filtered"
+        for source, public in (
+            ("s000001/tracks/s000001.CPM.bw", "analysis/s000001.CPM.bw"),
+            ("experiments/E1/06_idr/final/choice.narrowPeak", "idr/E1.optimal.narrowPeak"),
+        ):
+            self.assertEqual((upstream / source).read_bytes(), (self.attempt / "results" / public).read_bytes())
+        self.assertFalse((self.attempt / "results/idr/E1.choice.narrowPeak").exists())
 
     def idr_error(self, fault, reason):
         self.call(self.prepare)
@@ -518,6 +540,26 @@ class SiteReuse(unittest.TestCase):
             expect_fail="requires a reusable Snakemake profile",
         )
         self.assertFalse(fail_dest.exists())
+
+    def test_bind_only_selected_native_templates(self):
+        inventory = self.checkout / INVENTORY
+        original = inventory.read_text()
+        before = self.root / "before"
+        self.run_prepare(before)
+        binding = (before / "workflow/native.json").read_bytes()
+        self.assertEqual(len(json.loads(binding)["paths"]), 7)
+        inventory.write_text(original.replace("/02_align/", "/irrelevant/"))
+        after = self.root / "after"
+        self.run_prepare(after)
+        self.assertEqual(binding, (after / "workflow/native.json").read_bytes())
+        for invalid in ("../other", "<experiment>", "{wildcard}"):
+            with self.subTest(invalid=invalid):
+                inventory.write_text(original.replace("/03_bigwig/", f"/{invalid}/"))
+                dest = self.root / "invalid"
+                self.run_prepare(dest, expect_fail="invalid native artifact path")
+                self.assertFalse(dest.exists())
+        inventory.write_text(original.replace("id: cpm_bigwig\n", "id: unused_track\n"))
+        self.run_prepare(self.root / "missing", expect_fail="missing native artifact templates")
 
     def test_only_selected_native_resources_are_bound(self):
         profile = self.write_json(self.root / "source.json", self.base_snakemake_profile)

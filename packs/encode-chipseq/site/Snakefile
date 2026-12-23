@@ -28,16 +28,20 @@ checked(here / "delivery.smk", binding["delivery"])
 include: "delivery.smk"
 
 
+def sample_path(role, sample):
+    return root + "/" + binding["paths"][role].format(sample=sample)
+
+
 # The native summary depends on the MACS3 directory and, in analysis
 # mode, its filtered peak file. Request the summary, never a guessed
 # child of a Snakemake directory() target.
 treatments = [s for s, row in owners.items() if row["role"] != "control"]
-tracks = {s: f"{root}/{s}/03_bigwig/{s}.CPM.bw" for s in owners}
-summaries = {s: f"{root}/{s}/01_qc/{s}.qc_summary.tsv" for s in treatments}
-fragments = {s: f"{root}/{s}/01_qc/{s}.cuttag_fragment_size.tsv"
+tracks = {s: sample_path("cpm_bigwig", s) for s in owners}
+summaries = {s: sample_path("qc_summary", s) for s in treatments}
+fragments = {s: sample_path("cuttag_fragment_size", s)
              for s in treatments if owners[s]["assay"] == "cuttag"}
 tables = {s: f"{root}/{s}/01_qc/{s}.analysis.tsv" for s in treatments}
-peak_dirs = {s: f"{root}/{s}/04_peaks/{s}" for s in treatments}
+peak_dirs = {s: sample_path("macs3_peak", s) for s in treatments}
 
 
 def peak_path(s):
@@ -61,19 +65,16 @@ if config.get("chipseq_idr"):
     if not config["replicate_analysis"] or not idr_groups or "" in idr_groups:
         raise ValueError("expected grouped ChIP-seq narrow replicates for IDR")
 
-idr_root = f"{root}/experiments/{{experiment}}/06_idr"
-idr_files = {"idr_conservative": "conservative.narrowPeak",
-             "idr_optimal": "optimal.narrowPeak",
-             "idr_reproducibility_summary": "reproducibility_summary.tsv"}
+idr_files = {role: root + "/" + binding["paths"][role] for role in binding["experiments"]}
 idr_finals = {}
 idr_thresholds = {}
 for exp, group in idr_groups.items():
     reps = sorted({int(row["biological_replicate"] or 1) for row in group})
     if len(reps) != 2:
         raise ValueError("expected exactly two biological replicates for IDR")
-    folder = idr_root.format(experiment=exp)
-    for role, name in idr_files.items():
-        idr_finals[exp, role] = f"{folder}/final/{name}"
+    for role, template in idr_files.items():
+        idr_finals[exp, role] = template.format(experiment=exp)
+    folder = f"{root}/experiments/{exp}/06_idr"
     idr_thresholds[exp] = [
         f"{folder}/true_replicates/idr.thresholded.narrowPeak",
         f"{folder}/pooled_pseudoreplicates/idr.thresholded.narrowPeak",
@@ -285,9 +286,9 @@ rule deliver_analysis:
 rule deliver_idr:
     input:
         checked="native/.organelle-checked",
-        files=[f"{idr_root}/final/{name}" for name in idr_files.values()]
+        files=list(idr_files.values())
     output:
-        protected([f"results/idr/{{experiment}}.{name}" for name in idr_files.values()])
+        protected(["results/" + binding["experiments"][role] for role in idr_files])
     shell:
         "cp -- {input.files[0]:q} {output[0]:q} && "
         "cp -- {input.files[1]:q} {output[1]:q} && "
