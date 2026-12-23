@@ -2,11 +2,8 @@
 
 import json
 
-import anyio.to_thread
 import pytest
 
-from conftest import _run_in_joined_test_thread, seed_test_authentication
-from api.api_test_client import ApiTestClient
 from services.test_validated_inputs import FakeAdapter
 from test_migrations import REV08_INPUTS_DIGEST
 from test_qc_metrics_repository import NOW
@@ -20,7 +17,17 @@ from identity_upgrade_fixture import (
     _upgrade,
 )
 
-from encode_pipeline.api.main import create_app
+from encode_pipeline.persistence.runtime import open_existing_run_persistence
+from encode_pipeline.services import (
+    create_default_run_service,
+    create_default_validation_service,
+    create_default_workflow_build_identity_provider,
+)
+from encode_pipeline.services.artifact_downloads import ArtifactDownloadService
+from encode_pipeline.services.validated_inputs import (
+    ValidatedInputService,
+    ValidatedRunCreationService,
+)
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.platform.builds import WorkflowBuildIdentity
 from encode_pipeline.platform.registry import WorkflowRegistry
@@ -74,18 +81,10 @@ def stopped_database(tmp_path):
     return database, backup, before, bound
 
 
-def test_startup_failure_restores_stopped_database(stopped_database):
+def test_pre_upgrade_backup_restores_stopped_database(stopped_database):
     database, backup, before, _ = stopped_database
     _upgrade(database)
 
-    def fail_before_open(url):
-        assert url == f"sqlite:///{database}"
-        raise OSError("injected persistence startup failure")
-
-    with pytest.raises(OSError, match="injected persistence startup failure"):
-        create_app(
-            database_url=f"sqlite:///{database}", persistence_opener=fail_before_open
-        )
     _backup(backup, database)
     with _read_only(database) as restored:
         # Reopen with the historical SQL schema and compare all tables, indexes,
@@ -103,18 +102,25 @@ def test_startup_failure_restores_stopped_database(stopped_database):
         ]
 
 
-def test_history_and_new_structured_writes(stopped_database, monkeypatch):
-    monkeypatch.setattr(anyio.to_thread, "run_sync", _run_in_joined_test_thread)
+def test_history_and_new_structured_writes(stopped_database):
     database, backup, _, (artifact, metric, state) = stopped_database
     _upgrade(database)
-    app = create_app(
-        database_url=f"sqlite:///{database}",
-        workspace_root=database.parent / "workspaces",
-        registry=WorkflowRegistry([StructuredAdapter()]),
-    )
+    registry = WorkflowRegistry([StructuredAdapter()])
+    persistence = open_existing_run_persistence(f"sqlite:///{database}")
     try:
-        seed_test_authentication(app)
-        service = app.state.run_service
+        service = create_default_run_service(
+            registry, repository=persistence.repository
+        )
+        builds = create_default_workflow_build_identity_provider(registry)
+        validation = ValidatedInputService(
+            registry=registry,
+            validation_service=create_default_validation_service(registry),
+            build_identity_provider=builds,
+            repository=persistence.repository,
+        )
+        creation = ValidatedRunCreationService(
+            run_service=service, build_identity_provider=builds
+        )
         for run_id, snapshot_id, scheme, digest in LEGACY:
             assert service.get_run(run_id).status == RunStatus.SUCCEEDED
             snapshot = service.get_validated_input_snapshot(snapshot_id)
@@ -141,33 +147,33 @@ def test_history_and_new_structured_writes(stopped_database, monkeypatch):
             attempts = old.execute(sql).fetchall()
             assert len(attempts) == 2
             assert new.execute(sql).fetchall() == attempts
-        client = ApiTestClient(app)
-        params = dict(generation=state.artifact_generation, revision=artifact.revision)
+        downloads = ArtifactDownloadService(
+            run_service=service, workspace_root=database.parent / "workspaces"
+        )
 
         def download(run_id):
-            return client.get(
-                f"/api/v1/runs/{run_id}/artifacts/summary/download", params=params
+            return downloads.prepare(
+                run_id,
+                "summary",
+                expected_generation=state.artifact_generation,
+                expected_revision=artifact.revision,
             )
 
         response = download("bound")
-        assert response.status_code == 200, response.text
-        assert response.content == CONTENT
+        assert response.is_success, response.issues
+        assert b"".join(response.value.iter_bytes()) == CONTENT
         assert service.get_result_state("unbound").artifact_generation is None
         rejected = download("unbound")
-        assert rejected.status_code == 409
+        assert rejected.is_failure
         assert (
-            rejected.json()["issues"][0]["context"]["reason_code"]
+            rejected.issues[0].context["reason_code"]
             == "ARTIFACT_DOWNLOAD_GENERATION_CHANGED"
         )
 
-        result = app.state.validated_input_service.validate(
-            "workflow-a", WorkflowInputs(config={})
-        )
+        result = validation.validate("workflow-a", WorkflowInputs(config={}))
         assert result.is_success, result.issues
         snapshot_id = result.value.snapshot_id
-        created = app.state.validated_run_creation_service.create_run(
-            "workflow-a", snapshot_id
-        )
+        created = creation.create_run("workflow-a", snapshot_id)
         assert created.created
         run_id = created.record.run_id
         service.transition_run(run_id, RunStatus.VALIDATING)
@@ -193,5 +199,4 @@ def test_history_and_new_structured_writes(stopped_database, monkeypatch):
                 assert digest is None
                 assert json.loads(fields) == COORDINATES
     finally:
-        app.state.run_queue.close()
-        app.state.persistence.close()
+        persistence.close()

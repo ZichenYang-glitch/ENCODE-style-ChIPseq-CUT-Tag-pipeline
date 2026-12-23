@@ -122,15 +122,3 @@ def discover_registry(*, environ: Mapping[str, str] | None = None) -> WorkflowRe
     except Exception:
         pass
     raise DiscoveryError("ADAPTER_LOAD_FAILED")
-
-
-def bundled_worker_policy():
-    """Load only the worker policy shipped by the core distribution."""
-    try:
-        entries = metadata.entry_points(group="helixweave.worker_policy")
-        matches = [entry for entry in entries if _distribution(entry) == "helixweave"]
-        if len(matches) == 1:
-            return matches[0].load()()
-    except Exception:
-        pass
-    raise DiscoveryError("WORKER_POLICY_UNAVAILABLE")

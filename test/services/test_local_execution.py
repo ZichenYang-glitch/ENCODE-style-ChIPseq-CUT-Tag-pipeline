@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import InterruptedExecution
+
 from encode_pipeline.platform.adapters import WorkflowInputs, WorkspacePlan
 from encode_pipeline.platform.planning import ExecutionPlan, PlanStatus
 from encode_pipeline.platform.results import Issue, Result
@@ -20,7 +22,6 @@ from encode_pipeline.services.process_runner import ProcessResult, ProcessRunner
 from encode_pipeline.services.run_repositories import ConcurrentRunUpdateError
 from encode_pipeline.services.runs import RunService
 from encode_pipeline.services.defaults import create_default_workflow_registry
-from encode_pipeline.workers.timeouts import WorkerHardTimeout
 
 
 WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
@@ -564,14 +565,14 @@ def test_local_execution_does_not_start_process_when_queued_cancel_wins(
     )
 
 
-def test_local_execution_propagates_rq_timeout_to_worker_boundary(tmp_path):
+def test_local_execution_propagates_interruption(tmp_path):
     def timeout():
-        raise WorkerHardTimeout("RQ deadline reached")
+        raise InterruptedExecution("Execution deadline reached")
 
     runner = ControlledRunner(callback=timeout)
     service, run_service, _workspace, claim = _prepared_service(tmp_path, runner)
 
-    with pytest.raises(WorkerHardTimeout, match="RQ deadline reached"):
+    with pytest.raises(InterruptedExecution, match="Execution deadline reached"):
         service.execute("run-1", claim)
 
     assert run_service.get_run("run-1").status is RunStatus.RUNNING

@@ -5,6 +5,8 @@ from uuid import uuid4
 
 import pytest
 
+from conftest import InterruptedExecution
+
 
 _WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
 
@@ -1003,20 +1005,19 @@ def test_command_builder_requires_absolute_project_root():
         )
 
 
-def test_command_builder_does_not_swallow_worker_hard_timeout(
+def test_command_builder_does_not_swallow_interruption(
     tmp_path,
     monkeypatch,
 ):
     from encode_pipeline.platform.planning import WorkspacePathPolicy
     from encode_pipeline.services.command_builder import CommandBuilder
-    from encode_pipeline.workers.timeouts import WorkerHardTimeout
 
     def timeout(_self, _path):
-        raise WorkerHardTimeout("RQ deadline reached")
+        raise InterruptedExecution("Execution deadline reached")
 
     monkeypatch.setattr(WorkspacePathPolicy, "resolve", timeout)
 
-    with pytest.raises(WorkerHardTimeout, match="RQ deadline reached"):
+    with pytest.raises(InterruptedExecution, match="Execution deadline reached"):
         CommandBuilder(registry=_make_registry()).build_command(
             _make_pending_plan(),
             tmp_path.resolve(),

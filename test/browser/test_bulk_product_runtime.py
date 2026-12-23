@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-import pytest
 
 from encode_pipeline.adapters.bulk_rnaseq import (
     BulkRnaSeqResultsWorkflowAdapter,
@@ -18,11 +17,9 @@ from encode_pipeline.adapters.bulk_rnaseq.deployment import (
 )
 from encode_pipeline.platform.adapters import WorkflowAvailability, WorkflowInputs
 from bulk_product_runtime import (
-    BulkProductBrowserRuntime,
     prepare_bulk_product_browser_runtime,
 )
 from bulk_rnaseq_real_execution.support import AcceptanceFixture, GateSettings
-import platform_runtime
 
 
 def _fixture(tmp_path: Path) -> AcceptanceFixture:
@@ -115,7 +112,6 @@ def test_product_projection_uses_verified_fixture_and_writes_private_binding(
     settings = GateSettings(
         runtime_root=(tmp_path / "runtime").resolve(),
         fixture_manifest=fixture_manifest,
-        redis_url="redis://127.0.0.1:16379/0",
         docker_executable=Path("/usr/bin/docker"),
         docker_socket=(tmp_path / "docker.sock").resolve(),
     )
@@ -196,7 +192,6 @@ def test_protected_product_fixture_runs_default_registry_admission_canary(
     settings = GateSettings(
         runtime_root=(tmp_path / "runtime").resolve(),
         fixture_manifest=fixture_manifest,
-        redis_url="redis://127.0.0.1:16379/0",
         docker_executable=Path("/usr/bin/docker"),
         docker_socket=(tmp_path / "docker.sock").resolve(),
     )
@@ -223,63 +218,3 @@ def test_protected_product_fixture_runs_default_registry_admission_canary(
     assert projected.reference_profile_binding["schema_version"] == (
         "bulk-rnaseq-reference-binding-v1"
     )
-
-
-def test_browser_fixture_selector_requires_explicit_real_gate_and_forwards_environment(
-    tmp_path,
-    monkeypatch,
-):
-    runtime_root = tmp_path.resolve()
-    observed = None
-
-    def prepare(_runtime_root, environ):
-        nonlocal observed
-        assert _runtime_root == runtime_root
-        observed = environ
-        return BulkProductBrowserRuntime(
-            manifest_fields={"bulkExpectedExecution": "available"},
-            deployment_environment={"PRIVATE_BINDING": "/task/binding.json"},
-            reference_profile_binding={"schema_version": "private"},
-        )
-
-    monkeypatch.setattr(
-        platform_runtime,
-        "prepare_bulk_product_browser_runtime",
-        prepare,
-    )
-    source = {
-        platform_runtime.PRODUCT_BULK_GATE_ENV: "1",
-        "HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION": "1",
-        "runner_coordinate": "owned",
-    }
-
-    fields, deployment, binding = platform_runtime.prepare_bulk_browser_fixture(
-        runtime_root,
-        source,
-    )
-
-    assert observed == source
-    assert fields == {"bulkExpectedExecution": "available"}
-    assert deployment == {"PRIVATE_BINDING": "/task/binding.json"}
-    assert binding == {"schema_version": "private"}
-
-    with pytest.raises(ValueError, match="must be exactly 1"):
-        platform_runtime.prepare_bulk_browser_fixture(
-            runtime_root,
-            {platform_runtime.PRODUCT_BULK_GATE_ENV: "true"},
-        )
-
-
-def test_real_acceptance_flag_alone_does_not_enable_product_browser_execution(
-    tmp_path,
-):
-    runtime_root = tmp_path.resolve()
-
-    fields, deployment, binding = platform_runtime.prepare_bulk_browser_fixture(
-        runtime_root,
-        {"HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION": "1"},
-    )
-
-    assert fields["bulkExpectedExecution"] == "not_configured"
-    assert deployment == {}
-    assert binding is None

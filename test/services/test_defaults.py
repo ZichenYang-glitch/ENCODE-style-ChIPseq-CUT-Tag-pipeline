@@ -1,24 +1,16 @@
 """Tests for default workflow service composition."""
 
-import asyncio
 import os
-import stat
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
 
-import pytest
 
 from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
 from encode_pipeline.adapters.bulk_rnaseq import (
-    BulkRnaSeqExecutionBinding,
-    BulkRnaSeqResultsWorkflowAdapter,
-    BulkRnaSeqTranscriptomeBinding,
     BulkRnaSeqWorkflowAdapter,
-    RuntimeAssetBinding,
 )
-from encode_pipeline.api.models import AgentRequest
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.results import Issue
@@ -26,16 +18,12 @@ from encode_pipeline.services.runs import RunService
 from encode_pipeline.services.validation import ValidationService
 
 from encode_pipeline.services.defaults import (
-    create_default_agent_service,
     create_default_artifact_extraction_service,
-    create_default_managed_container_cleaner,
     create_default_qc_summary_indexing_service,
     create_default_validation_service,
     create_default_workflow_build_identity_provider,
     create_default_workflow_registry,
-    create_default_process_runner,
 )
-from encode_pipeline.workers.settings import WorkerSettings
 
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
@@ -159,41 +147,14 @@ def test_unknown_workflow_through_default_service_returns_workflow_not_found():
     )
 
 
-def test_create_default_agent_service_returns_agent_service():
-    service = create_default_agent_service()
-
-    assert service.__class__.__name__ == "AgentService"
-
-
-def test_create_default_agent_service_wires_safety_components():
-    service = create_default_agent_service()
-    request = AgentRequest(message="Explain.")
-
-    response = asyncio.run(service.chat(WORKFLOW_ID, request))
-
-    assert response.ok is True
-    assert "mock explanation" in response.message.lower()
-
-
-def test_create_default_agent_service_redacts_paths_in_response():
-    service = create_default_agent_service()
-    request = AgentRequest(message="Where is my data?")
-
-    response = asyncio.run(service.chat(WORKFLOW_ID, request))
-
-    assert "/home" not in response.message.lower()
-
-
 def test_services_package_exports_default_factory_functions():
     code = """
         from encode_pipeline.services import (
-            create_default_agent_service,
             create_default_validation_service,
             create_default_workflow_registry,
         )
         print(create_default_workflow_registry.__name__)
         print(create_default_validation_service.__name__)
-        print(create_default_agent_service.__name__)
     """
     proc = _run_python(code)
 
@@ -201,7 +162,6 @@ def test_services_package_exports_default_factory_functions():
     assert proc.stdout.splitlines() == [
         "create_default_workflow_registry",
         "create_default_validation_service",
-        "create_default_agent_service",
     ]
 
 
@@ -295,34 +255,6 @@ def test_create_default_local_run_driver_returns_instance():
     assert driver.__class__.__name__ == "LocalRunDriver"
 
 
-def test_container_cleaner_requires_worker_settings():
-    with pytest.raises(ValueError, match="settings must be WorkerSettings"):
-        create_default_managed_container_cleaner(None)
-
-
-@pytest.mark.parametrize(
-    ("field", "message"),
-    [
-        ("settings", "settings must be WorkerSettings"),
-        ("registry", "registry must be WorkflowRegistry"),
-        ("managed_container_cleaner", "managed_container_cleaner is invalid"),
-    ],
-)
-def test_process_runner_rejects_invalid_dependencies(tmp_path, field, message):
-    dependencies = dict(
-        registry=WorkflowRegistry(),
-        settings=WorkerSettings(
-            database_url=f"sqlite:///{tmp_path / 'worker.db'}",
-            redis_url="redis://localhost:6379/0",
-            queue_name="tests",
-            workspace_root=tmp_path,
-        ),
-    )
-    dependencies[field] = object()
-    with pytest.raises(ValueError, match=message):
-        create_default_process_runner(**dependencies)
-
-
 def test_default_indexers_consult_the_supplied_run_service(tmp_path):
     registry = create_default_workflow_registry(environ={})
     runs = RunService(registry=registry)
@@ -346,157 +278,6 @@ def test_default_indexers_consult_the_supplied_run_service(tmp_path):
         indexing.index(record.run_id, ()).issues[0].context["reason_code"]
         == "QC_INDEXING_RUN_NOT_SUCCEEDED"
     )
-
-
-def test_default_process_runner_allows_only_bundled_engine_without_bulk_runtime(
-    tmp_path,
-):
-    settings = WorkerSettings(
-        database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
-        redis_url="redis://localhost:6379/0",
-        queue_name="tests",
-        workspace_root=(tmp_path / "workspaces").resolve(),
-    )
-
-    runner = create_default_process_runner(
-        registry=create_default_workflow_registry(environ={}),
-        settings=settings,
-    )
-
-    assert runner._allowed_executables == ("snakemake",)
-
-
-def test_default_process_runner_uses_exact_admitted_bulk_server_coordinates(
-    tmp_path,
-    monkeypatch,
-    bulk_rnaseq_qualifications,
-):
-    import encode_pipeline.services.managed_containers as managed_containers_module
-
-    docker = (tmp_path / "bin/docker").resolve()
-    socket = (tmp_path / "docker.sock").resolve()
-    docker.parent.mkdir()
-    docker.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    docker.chmod(0o755)
-    socket.write_bytes(b"")
-    real_lstat = os.lstat
-    socket_stat = real_lstat(socket)
-    socket_values = list(socket_stat)
-    socket_values[0] = stat.S_IFSOCK | 0o660
-    simulated_socket_stat = os.stat_result(socket_values)
-
-    def lstat_with_simulated_socket(path):
-        if Path(path) == socket:
-            return simulated_socket_stat
-        return real_lstat(path)
-
-    monkeypatch.setattr(
-        managed_containers_module.os,
-        "lstat",
-        lstat_with_simulated_socket,
-    )
-    binding = BulkRnaSeqExecutionBinding(
-        assets=RuntimeAssetBinding(
-            root=(tmp_path / "runtime").resolve(),
-            docker_executable=docker,
-            docker_socket=socket,
-        ),
-        transcriptome=BulkRnaSeqTranscriptomeBinding(
-            reference_id="tiny",
-            fasta_sha256="a" * 64,
-            gtf_sha256="b" * 64,
-            transcript_fasta=(tmp_path / "transcripts.fa").resolve(),
-            transcript_fasta_sha256="c" * 64,
-        ),
-        **bulk_rnaseq_qualifications,
-    )
-    encode_adapter = EncodeStyleWorkflowAdapter()
-    registry = WorkflowRegistry(
-        [
-            encode_adapter,
-            BulkRnaSeqResultsWorkflowAdapter(execution=binding),
-        ],
-        trusted_command_adapters=(encode_adapter,),
-    )
-    settings = WorkerSettings(
-        database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
-        redis_url="redis://localhost:6379/0",
-        queue_name="tests",
-        workspace_root=(tmp_path / "workspaces").resolve(),
-        managed_docker_executable=docker,
-        managed_docker_socket=socket,
-    )
-
-    runner = create_default_process_runner(registry=registry, settings=settings)
-
-    assert runner._allowed_executables == ("snakemake", "/usr/bin/unshare")
-
-    mismatched = WorkerSettings(
-        database_url=settings.database_url,
-        redis_url="redis://localhost:6379/0",
-        queue_name="tests",
-        workspace_root=settings.workspace_root,
-        managed_docker_executable=(tmp_path / "other/docker").resolve(),
-        managed_docker_socket=socket,
-    )
-    with pytest.raises(ValueError, match="do not match"):
-        create_default_process_runner(registry=registry, settings=mismatched)
-
-
-def test_default_process_runner_disables_bulk_when_cleaner_cannot_bind(
-    tmp_path,
-    monkeypatch,
-    bulk_rnaseq_qualifications,
-):
-    import encode_pipeline.services.defaults as defaults
-
-    docker = (tmp_path / "bin/docker").resolve()
-    socket = (tmp_path / "missing/docker.sock").resolve()
-    binding = BulkRnaSeqExecutionBinding(
-        assets=RuntimeAssetBinding(
-            root=(tmp_path / "runtime").resolve(),
-            docker_executable=docker,
-            docker_socket=socket,
-        ),
-        transcriptome=BulkRnaSeqTranscriptomeBinding(
-            reference_id="tiny",
-            fasta_sha256="a" * 64,
-            gtf_sha256="b" * 64,
-            transcript_fasta=(tmp_path / "transcripts.fa").resolve(),
-            transcript_fasta_sha256="c" * 64,
-        ),
-        **bulk_rnaseq_qualifications,
-    )
-    adapter = BulkRnaSeqResultsWorkflowAdapter(execution=binding)
-    encode_adapter = EncodeStyleWorkflowAdapter()
-    registry = WorkflowRegistry(
-        [encode_adapter, adapter],
-        trusted_command_adapters=(encode_adapter,),
-    )
-    settings = WorkerSettings(
-        database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
-        redis_url="redis://localhost:6379/0",
-        queue_name="tests",
-        workspace_root=(tmp_path / "workspaces").resolve(),
-        managed_docker_executable=docker,
-        managed_docker_socket=socket,
-    )
-
-    def unavailable_cleaner(_settings):
-        raise FileNotFoundError("private Docker endpoint")
-
-    monkeypatch.setattr(
-        defaults,
-        "create_default_managed_container_cleaner",
-        unavailable_cleaner,
-    )
-
-    runner = create_default_process_runner(registry=registry, settings=settings)
-
-    assert runner._allowed_executables == ("snakemake",)
-    assert runner._managed_container_cleaner is None
-    assert adapter.execution_binding is None
-    assert adapter.execution_availability().execution == "unavailable"
 
 
 def test_create_default_workspace_materializer_returns_instance():
@@ -534,16 +315,3 @@ def _run_python(code: str) -> subprocess.CompletedProcess[str]:
         text=True,
         env=env,
     )
-
-
-def test_external_only_runner_uses_only_deployment_executables(tmp_path):
-    from encode_pipeline.workers.settings import load_worker_settings
-
-    executable = str(tmp_path / "tool")
-    settings = load_worker_settings({"HELIXWEAVE_ALLOWED_EXECUTABLES": executable})
-    runner = create_default_process_runner(
-        registry=WorkflowRegistry(), settings=settings
-    )
-    assert runner._allowed_executables == (executable,)
-    with pytest.raises(ValueError, match="absolute paths"):
-        load_worker_settings({"HELIXWEAVE_ALLOWED_EXECUTABLES": "plugin-tool"})

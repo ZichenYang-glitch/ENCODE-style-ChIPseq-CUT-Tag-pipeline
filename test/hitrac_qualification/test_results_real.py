@@ -21,10 +21,12 @@ from encode_pipeline.platform.adapters import (
 from encode_pipeline.platform.planning import ExecutionPlan, PlanStatus
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.services.command_builder import CommandBuilder
-from encode_pipeline.services.defaults import create_default_process_runner
+from encode_pipeline.adapters.hitrac_preprocess.deployment import (
+    local_execution_executable,
+)
+from encode_pipeline.services.process_runner import ProcessRunner
 from encode_pipeline.services.materialization import WorkspaceMaterializer
 from encode_pipeline.services.planning import WorkspacePlanner
-from encode_pipeline.workers.settings import WorkerSettings
 from test_qualification_real import (
     coordinates as shared_coordinates,
     expected_rows,
@@ -82,14 +84,9 @@ def compose_results(coordinates, tmp_path, *, scenario="positive", mapq=10):
         .materialize(built.value.workspace_plan, workspace)
         .is_success
     )
-    settings = WorkerSettings(
-        database_url=f"sqlite:///{tmp_path / 'unused.db'}",
-        redis_url="redis://127.0.0.1:1/0",
-        queue_name="unused",
-        workspace_root=tmp_path,
-        job_timeout_seconds=180,
-    )
-    runner = create_default_process_runner(registry=registry, settings=settings)
+    executable = local_execution_executable(adapter)
+    assert executable is not None
+    runner = ProcessRunner(allowed_executables=(executable,), timeout_seconds=180)
     return adapter, inputs, workspace, runner, built.value.command_spec
 
 

@@ -1,9 +1,7 @@
 """Private composition and evidence helpers for the real bulk RNA-seq gate.
 
-Nothing in this module is imported by the product registry or API.  The gate
-uses the production adapter, services, SQLite repository, RQ job, and worker
-runtime through the deployment-owned composition seams already exposed by the
-platform.
+The native rapid-quant gate uses the adapter and local process runner.
+Historical evidence and fixture validation remain independent of the launcher.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ import re
 import stat
 import subprocess
 import tempfile
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
 from encode_pipeline.adapters.bulk_rnaseq import (
     BulkRnaSeqExecutionBinding,
@@ -46,7 +44,6 @@ from encode_pipeline.adapters.bulk_rnaseq.resource_closure import (
     verify_sortmerna_index,
 )
 from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import NEXTFLOW_VERSION
-from encode_pipeline.persistence.runtime import DATABASE_URL_ENV
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.platform.managed_containers import (
     MANAGED_CONTAINER_SCOPE_LABEL,
@@ -54,33 +51,21 @@ from encode_pipeline.platform.managed_containers import (
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.result_generations import (
-    artifact_manifest_digest,
-    build_artifact_generation,
-    build_qc_generation,
-    qc_metric_manifest_digest,
     validate_artifact_generation,
     validate_qc_generation,
     validate_result_attempt_id,
 )
-from encode_pipeline.platform.runs import RunStatus
-from encode_pipeline.services.artifact_downloads import ArtifactDownloadService
 from encode_pipeline.services.managed_containers import ManagedContainerCleaner
 from encode_pipeline.services.process_runner import ProcessRunner
 from encode_pipeline.services.run_repositories import (
-    canonical_decimal_text,
     decimal_from_canonical_text,
 )
-from encode_pipeline.services.runs import RunService
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
-
-if TYPE_CHECKING:
-    from encode_pipeline.workers.settings import WorkerSettings
 
 
 REQUIRE_REAL_EXECUTION_ENV = "HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION"
 RUNTIME_ROOT_ENV = "HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT"
 FIXTURE_MANIFEST_ENV = "HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST"
-TEST_REDIS_URL_ENV = "ENCODE_PIPELINE_TEST_REDIS_URL"
 MANAGED_DOCKER_EXECUTABLE_ENV = "ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE"
 MANAGED_DOCKER_SOCKET_ENV = "ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET"
 
@@ -96,9 +81,6 @@ PROVENANCE_IDENTITY_SCHEME = "sha256-framed-bulk-rnaseq-index-provenance-v1"
 _MAX_FIXTURE_MANIFEST_BYTES = 1024 * 1024
 _MAX_FIXTURE_SOURCE_FILE_BYTES = 64 * 1024 * 1024
 _MAX_FIXTURE_SOURCE_TOTAL_BYTES = 256 * 1024 * 1024
-_MAX_EVIDENCE_ARTIFACT_BYTES = 512 * 1024 * 1024
-_MAX_EVIDENCE_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
-_MAX_IDENTITY_DOCUMENT_BYTES = 64 * 1024
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _GIT_COMMIT_ID = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _PUBLIC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
@@ -112,18 +94,6 @@ _EXPECTED_RAW_FASTQC_VALUES = (
     ("PE1", "fastqc.raw.read1.total_sequences", "768"),
     ("PE1", "fastqc.raw.read2.total_sequences", "768"),
     ("SE1", "fastqc.raw.single.total_sequences", "384"),
-)
-_GATE_REDIS_DATABASE_URL = "sqlite:////helixweave-gate-precheck/unused.db"
-_GATE_REDIS_QUEUE_NAME = "helixweave-gate-precheck"
-_GATE_REDIS_WORKSPACE = "/helixweave-gate-precheck/workspaces"
-_REDIS_URL_INVALID = "redis_url must be a valid Redis URL"
-_REDIS_UNREACHABLE = "Redis is unreachable"
-_RUNNER_REDIS_FILE = "helixweave-gate-redis-url"
-_REDIS_TIMEOUT_ERRORS = frozenset(
-    {
-        "redis_connect_timeout_seconds must be a positive finite number",
-        "redis_api_read_timeout_seconds must be a positive finite number",
-    }
 )
 _EXPECTED_INDEX_PRODUCER_IMAGES = {
     "star": (
@@ -153,7 +123,6 @@ class GateSettings:
 
     runtime_root: Path
     fixture_manifest: Path
-    redis_url: str = field(repr=False)
     docker_executable: Path = field(repr=False)
     docker_socket: Path = field(repr=False)
     container_uid: int = field(default_factory=os.getuid)
@@ -177,10 +146,6 @@ class GateSettings:
                 raise ValueError(f"{name} must be a canonical absolute Path")
         if self.docker_executable.name != "docker":
             raise ValueError("docker_executable must name the Docker CLI")
-        # Non-empty only. require_gate_settings judges format and PING with
-        # the production WorkerSettings contract before scientific work.
-        if not isinstance(self.redis_url, str) or not self.redis_url.strip():
-            raise ValueError("redis_url must be non-empty")
         for name in ("container_uid", "container_gid"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -455,133 +420,18 @@ class AcceptanceEvidence:
             raise AcceptanceEvidenceStaleError("acceptance evidence is stale")
 
 
-def verify_gate_redis(
-    redis_url: str,
-    environ: Mapping[str, str] | None = None,
-    *,
-    _connector: Callable[[WorkerSettings], None] | None = None,
-) -> WorkerSettings:
-    """Judge a Redis coordinate before the protected gate starts science.
-
-    Location: ``require_gate_settings`` calls this after the local runtime
-    coordinates exist and before it returns. The protected workflow calls
-    ``require_gate_settings`` in the step immediately before scientific
-    execution, so a bad address fails once instead of inside later cases.
-
-    Judgment follows production ``WorkerSettings``. ``parse_url`` accepts only
-    ``redis://``, ``rediss://``, and ``unix://``. A single-slash ``unix:/``
-    address is an invalid format and does not open a connection. A parsed
-    address that does not answer ``PING`` is unreachable. Connect and read
-    timeouts are the production ``WorkerSettings`` values, including
-    ``ENCODE_PIPELINE_REDIS_CONNECT_TIMEOUT_SECONDS`` and
-    ``ENCODE_PIPELINE_REDIS_API_READ_TIMEOUT_SECONDS`` when the gate
-    environment sets them. Neither failure includes the original URL,
-    credentials, or a private path. This function fails closed; it does not
-    skip.
-
-    Pytest renders arguments of frames that remain in a long traceback. Frames
-    that received the URL or the gate environment set ``__tracebackhide__`` so
-    the console and JUnit report keep only the public message.
-    """
-    __tracebackhide__ = True
-    source = os.environ if environ is None else environ
-    settings = _gate_redis_worker_settings(redis_url, source)
-    connector = _ping_gate_redis if _connector is None else _connector
-    try:
-        connector(settings)
-    except AssertionError:
-        raise
-    except Exception:
-        raise AssertionError(_REDIS_UNREACHABLE) from None
-    return settings
-
-
-def _gate_redis_worker_settings(
-    redis_url: str,
-    environ: Mapping[str, str],
-) -> WorkerSettings:
-    from encode_pipeline.workers.settings import (
-        QUEUE_NAME_ENV,
-        REDIS_API_READ_TIMEOUT_SECONDS_ENV,
-        REDIS_CONNECT_TIMEOUT_SECONDS_ENV,
-        REDIS_URL_ENV,
-        WORKSPACE_ROOT_ENV,
-        load_worker_settings,
-    )
-
-    __tracebackhide__ = True
-    payload = {
-        DATABASE_URL_ENV: _GATE_REDIS_DATABASE_URL,
-        REDIS_URL_ENV: redis_url,
-        QUEUE_NAME_ENV: _GATE_REDIS_QUEUE_NAME,
-        WORKSPACE_ROOT_ENV: _GATE_REDIS_WORKSPACE,
-    }
-    for name in (
-        REDIS_CONNECT_TIMEOUT_SECONDS_ENV,
-        REDIS_API_READ_TIMEOUT_SECONDS_ENV,
-    ):
-        if name in environ:
-            payload[name] = environ[name]
-    try:
-        return load_worker_settings(payload)
-    except ValueError as error:
-        raise AssertionError(_public_redis_settings_error(error, redis_url)) from None
-
-
-def _public_redis_settings_error(error: ValueError, redis_url: str) -> str:
-    __tracebackhide__ = True
-    message = str(error)
-    safe = message == _REDIS_URL_INVALID or message in _REDIS_TIMEOUT_ERRORS
-    leaks = len(redis_url) >= 8 and redis_url in message
-    if not safe or leaks:
-        return _REDIS_URL_INVALID
-    return message
-
-
-def _ping_gate_redis(settings: WorkerSettings) -> None:
-    __tracebackhide__ = True
-    from encode_pipeline.workers.rq_queue import create_api_redis_connection
-
-    connection = None
-    answered = False
-    try:
-        connection = create_api_redis_connection(settings)
-        answered = connection.ping() is True
-    except Exception:
-        answered = False
-    finally:
-        if connection is not None:
-            try:
-                connection.close()
-            except Exception:
-                pass
-    if not answered:
-        raise AssertionError(_REDIS_UNREACHABLE)
-
-
 def require_gate_settings(
     environ: Mapping[str, str] | None = None,
     *,
     _socket_probe: Callable[[Path], bool] | None = None,
-    _redis_probe: Callable[[WorkerSettings], None] | None = None,
 ) -> GateSettings:
-    """Load an explicitly enabled gate or fail; this function never skips.
-
-    Redis format and reachability are judged by ``verify_gate_redis`` before
-    this function returns. Callers therefore learn that the address is invalid
-    or that Redis is unreachable before they load an acceptance fixture or
-    start scientific execution. A missing coordinate still fails closed, and
-    nothing in this function skips.
-    """
+    """Require explicit native execution, fixture and container coordinates."""
     __tracebackhide__ = True
-    source = _inherit_runner_redis_coordinate(
-        os.environ if environ is None else environ
-    )
+    source = os.environ if environ is None else environ
     required = (
         REQUIRE_REAL_EXECUTION_ENV,
         RUNTIME_ROOT_ENV,
         FIXTURE_MANIFEST_ENV,
-        TEST_REDIS_URL_ENV,
         MANAGED_DOCKER_EXECUTABLE_ENV,
         MANAGED_DOCKER_SOCKET_ENV,
     )
@@ -607,7 +457,6 @@ def require_gate_settings(
     settings = GateSettings(
         runtime_root=Path(source[RUNTIME_ROOT_ENV]),
         fixture_manifest=Path(source[FIXTURE_MANIFEST_ENV]),
-        redis_url=source[TEST_REDIS_URL_ENV],
         docker_executable=Path(source[MANAGED_DOCKER_EXECUTABLE_ENV]),
         docker_socket=Path(source[MANAGED_DOCKER_SOCKET_ENV]),
         **container_identity,
@@ -634,46 +483,7 @@ def require_gate_settings(
         raise AssertionError(
             f"{MANAGED_DOCKER_SOCKET_ENV} must name the local Docker socket"
         )
-    verify_gate_redis(
-        settings.redis_url,
-        source,
-        _connector=_redis_probe,
-    )
     return settings
-
-
-def _inherit_runner_redis_coordinate(
-    source: Mapping[str, str],
-) -> Mapping[str, str]:
-    """Load the masked runner file when the process env omitted the URL.
-
-    The protected precheck step does not declare ``ENCODE_PIPELINE_TEST_REDIS_URL``
-    because the runner prints a step's env map in the log header. The coordinate
-    step writes the same value to ``RUNNER_TEMP`` after registering a log mask.
-    Explicit mappings and an already configured process variable are unchanged.
-    """
-    __tracebackhide__ = True
-    if source is not os.environ:
-        return source
-    current = source.get(TEST_REDIS_URL_ENV)
-    if current is not None and current.strip():
-        return source
-    runner_temp = source.get("RUNNER_TEMP", "")
-    if not runner_temp or any(character in runner_temp for character in "\x00\n\r"):
-        return source
-    path = Path(runner_temp) / _RUNNER_REDIS_FILE
-    try:
-        value = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return source
-    try:
-        path.unlink()
-    except OSError:
-        pass
-    if not value.strip() or any(character in value for character in "\x00\n\r"):
-        return source
-    os.environ[TEST_REDIS_URL_ENV] = value
-    return os.environ
 
 
 def _is_unix_socket(path: Path) -> bool:
@@ -818,268 +628,6 @@ def assert_no_managed_containers(
     """Fail before hygiene cleanup if execution left a scoped container."""
     if managed_container_ids(cleaner, scope, all_containers=True):
         raise AssertionError("execution left a managed container residual")
-
-
-def collect_success_evidence(
-    *,
-    run_service: RunService,
-    run_id: str,
-    expected_job_id: str,
-    validated_snapshot_id: str,
-    fixture: AcceptanceFixture,
-    workspace_root: Path,
-    repository_root: Path,
-    cleaner: ManagedContainerCleaner,
-) -> AcceptanceEvidence:
-    """Reopen and bind one complete successful platform result projection."""
-    if not isinstance(run_service, RunService):
-        raise ValueError("run_service must be RunService")
-    if not isinstance(fixture, AcceptanceFixture):
-        raise ValueError("fixture must be AcceptanceFixture")
-    if (
-        not isinstance(expected_job_id, str)
-        or _PUBLIC_ID.fullmatch(expected_job_id) is None
-    ):
-        raise ValueError("expected job identity is invalid")
-    if (
-        not isinstance(validated_snapshot_id, str)
-        or _PUBLIC_ID.fullmatch(validated_snapshot_id) is None
-    ):
-        raise ValueError("validated snapshot identity is invalid")
-    if not isinstance(workspace_root, Path) or not workspace_root.is_absolute():
-        raise ValueError("workspace_root must be absolute")
-    if not isinstance(repository_root, Path) or not repository_root.is_absolute():
-        raise ValueError("repository_root must be absolute")
-    if not isinstance(cleaner, ManagedContainerCleaner):
-        raise ValueError("cleaner must be ManagedContainerCleaner")
-
-    record = run_service.get_run(run_id)
-    if record.status is not RunStatus.SUCCEEDED:
-        raise AssertionError("accepted run lifecycle is not succeeded")
-    assignment = run_service.get_execution_assignment(run_id)
-    if (
-        assignment is None
-        or assignment.job_id != expected_job_id
-        or assignment.dispatched_at is None
-        or assignment.claimed_at is None
-    ):
-        raise AssertionError("accepted run lacks durable RQ ownership evidence")
-    build_identity = run_service.get_workflow_build_identity(run_id)
-    if build_identity is None:
-        raise AssertionError("accepted run lacks workflow build identity")
-    snapshot = run_service.get_validated_input_snapshot(validated_snapshot_id)
-    if (
-        snapshot.consumed_run_id != run_id
-        or snapshot.consumed_at is None
-        or not snapshot.workflow_build_identity.matches(build_identity)
-        or snapshot.to_workflow_inputs().to_dict() != record.inputs
-    ):
-        raise AssertionError("accepted run does not match its consumed snapshot")
-    events = run_service.list_events(run_id, limit=1000)
-    status_history = tuple(
-        event.status
-        for event in events
-        if event.event_type == "status_changed" and event.status is not None
-    )
-    if status_history[-3:] != (
-        RunStatus.QUEUED,
-        RunStatus.RUNNING,
-        RunStatus.SUCCEEDED,
-    ):
-        raise AssertionError("accepted run lacks the canonical lifecycle history")
-    event_types = tuple(event.event_type for event in events)
-    for event_type in (
-        "worker_dependencies_rebuilt",
-        "artifacts_indexed",
-        "qc_metrics_indexed",
-    ):
-        if event_types.count(event_type) != 1:
-            raise AssertionError(
-                f"accepted run must persist exactly one {event_type} event"
-            )
-    if any(
-        event_type in event_types
-        for event_type in (
-            "artifact_extraction_failed",
-            "execution_cleanup_failed",
-            "qc_metrics_indexing_failed",
-        )
-    ):
-        raise AssertionError("accepted run contains a result or cleanup failure")
-    state = run_service.get_result_state(run_id)
-    if (
-        state.artifact_attempt_status != "succeeded"
-        or state.artifact_outcome != "succeeded"
-        or state.qc_attempt_status != "succeeded"
-        or state.qc_outcome != "succeeded"
-        or state.artifact_attempt_id is None
-        or state.qc_attempt_id is None
-        or state.artifact_generation is None
-        or state.artifact_manifest_digest is None
-        or state.qc_generation is None
-        or state.qc_manifest_digest is None
-        or state.qc_artifact_generation is None
-        or state.qc_attempt_artifact_generation != state.artifact_generation
-        or state.qc_artifact_generation != state.artifact_generation
-    ):
-        raise AssertionError("accepted run lacks complete artifact/QC attempt evidence")
-
-    artifacts = run_service.list_artifacts(run_id)
-    metrics = run_service.list_qc_metrics(run_id)
-    if not artifacts or not metrics:
-        raise AssertionError("accepted run must persist non-empty artifacts and QC")
-    if artifact_manifest_digest(artifacts) != state.artifact_manifest_digest:
-        raise AssertionError("artifact manifest digest does not match persisted state")
-    if qc_metric_manifest_digest(metrics) != state.qc_manifest_digest:
-        raise AssertionError("QC manifest digest does not match persisted state")
-    if (
-        build_artifact_generation(
-            run_id=run_id,
-            revision=state.artifact_revision,
-            artifacts=artifacts,
-        )
-        != state.artifact_generation
-    ):
-        raise AssertionError("artifact generation does not match its revision closure")
-    if (
-        build_qc_generation(
-            run_id=run_id,
-            revision=state.qc_revision,
-            artifact_generation=state.artifact_generation,
-            metrics=metrics,
-        )
-        != state.qc_generation
-    ):
-        raise AssertionError("QC generation does not match its revision closure")
-    artifact_ids = {artifact.artifact_id for artifact in artifacts}
-    if any(metric.source_artifact_id not in artifact_ids for metric in metrics):
-        raise AssertionError("QC metric source is outside the artifact generation")
-
-    workspace = workspace_root / run_id
-    cache_identity = _read_identity_document(
-        workspace / "engine" / "cache-identity.json"
-    )
-    execution_identity = _read_identity_document(
-        workspace / "config" / "execution-identity.json"
-    )
-    # The v1.1 gate evidence records the adapter's private workspace build digest.
-    workspace_build_digest = _identity_digest(cache_identity, "workflow_build_sha256")
-    if (
-        cache_identity.get("adapter_version") != build_identity.adapter_version
-        or cache_identity.get("persistence_contract_version")
-        != build_identity.persistence_capability
-    ):
-        raise AssertionError("workspace build coordinates differ from the accepted run")
-    workspace_identity = _verified_workspace_identity(
-        cache_identity=cache_identity,
-        execution_identity=execution_identity,
-        workspace=workspace,
-    )
-    assert_no_managed_containers(cleaner, workspace_identity)
-    content_hashes = _hash_indexed_artifacts(
-        run_service=run_service,
-        workspace_root=workspace_root,
-        run_id=run_id,
-        artifact_generation=state.artifact_generation,
-        artifacts=artifacts,
-    )
-    raw_output_types = tuple(
-        artifact.metadata.get("output_type") for artifact in artifacts
-    )
-    if any(not isinstance(value, str) for value in raw_output_types):
-        raise AssertionError("persisted artifact output type is invalid")
-    output_types = tuple(sorted(set(raw_output_types)))
-    metric_keys = tuple(sorted({metric.metric_key for metric in metrics}))
-    qc_sample_ids = tuple(
-        sorted({metric.sample_id for metric in metrics if metric.sample_id is not None})
-    )
-    artifact_sample_output_types: list[tuple[str, str]] = []
-    for artifact in artifacts:
-        output_type = artifact.metadata.get("output_type")
-        sample_id = artifact.metadata.get("sample_id")
-        if sample_id is None:
-            continue
-        if not isinstance(sample_id, str) or not isinstance(output_type, str):
-            raise AssertionError("persisted artifact sample coordinate is invalid")
-        artifact_sample_output_types.append((sample_id, output_type))
-    qc_sample_metric_keys = tuple(
-        sorted(
-            (metric.sample_id, metric.metric_key)
-            for metric in metrics
-            if metric.sample_id is not None
-        )
-    )
-    qc_sample_metric_values = tuple(
-        sorted(
-            (
-                metric.sample_id,
-                metric.metric_key,
-                canonical_decimal_text(metric.value),
-            )
-            for metric in metrics
-            if metric.sample_id is not None
-        )
-    )
-
-    values = AcceptanceEvidenceValues(
-        tested_head=read_tested_head(repository_root),
-        workflow_build_digest=workspace_build_digest,
-        fixture_acceptance_manifest_sha256=fixture.acceptance_manifest_sha256,
-        fixture_source_manifest_sha256=fixture.source_manifest_sha256,
-        fixture_source_identity_sha256=fixture.source_identity_sha256,
-        fixture_index_provenance_manifest_sha256=(
-            fixture.index_provenance_manifest_sha256
-        ),
-        fixture_index_provenance_identity_sha256=(
-            fixture.index_provenance_identity_sha256
-        ),
-        validated_snapshot_id=snapshot.snapshot_id,
-        validated_payload_digest=snapshot.payload_digest,
-        cache_identity_sha256=_identity_digest(cache_identity, "identity_sha256"),
-        input_closure_sha256=_identity_digest(
-            cache_identity,
-            "input_closure_sha256",
-        ),
-        ribo_database_closure_sha256=_identity_digest(
-            cache_identity,
-            "ribo_database_closure_sha256",
-        ),
-        workspace_identity_sha256=workspace_identity,
-        workspace_contract_sha256=_identity_digest(
-            execution_identity,
-            "workspace_contract_sha256",
-        ),
-        persistence_contract_version=execution_identity["persistence_contract_version"],
-        persistence_contract_sha256=_identity_digest(
-            execution_identity,
-            "persistence_contract_sha256",
-        ),
-        container_process_audit_sha256=_identity_digest(
-            execution_identity,
-            "container_process_audit_sha256",
-        ),
-        run_id=run_id,
-        job_id=assignment.job_id,
-        lifecycle_status=record.status.value,
-        artifact_attempt_id=state.artifact_attempt_id,
-        artifact_revision=state.artifact_revision,
-        artifact_generation=state.artifact_generation,
-        artifact_manifest_digest=state.artifact_manifest_digest,
-        artifact_content_sha256=content_hashes,
-        qc_attempt_id=state.qc_attempt_id,
-        qc_revision=state.qc_revision,
-        qc_generation=state.qc_generation,
-        qc_manifest_digest=state.qc_manifest_digest,
-        qc_artifact_generation=state.qc_artifact_generation,
-        artifact_output_types=output_types,
-        qc_metric_keys=metric_keys,
-        qc_sample_ids=qc_sample_ids,
-        artifact_sample_output_types=tuple(sorted(artifact_sample_output_types)),
-        qc_sample_metric_keys=qc_sample_metric_keys,
-        qc_sample_metric_values=qc_sample_metric_values,
-        cleanup_confirmed=True,
-    )
-    return AcceptanceEvidence.create(values)
 
 
 def read_tested_head(repository_root: Path) -> str:
@@ -2160,21 +1708,6 @@ def _evidence_digest(values: AcceptanceEvidenceValues) -> str:
     return sha256(raw).hexdigest()
 
 
-def _read_identity_document(path: Path) -> dict[str, object]:
-    raw = _read_bounded_regular_file(
-        path,
-        maximum_bytes=_MAX_IDENTITY_DOCUMENT_BYTES,
-        error_message="workspace identity document is unavailable",
-    )
-    try:
-        value = json.loads(raw, object_pairs_hook=_unique_object)
-    except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
-        raise AssertionError("workspace identity document is invalid") from None
-    if not isinstance(value, dict):
-        raise AssertionError("workspace identity document is invalid")
-    return value
-
-
 def _read_bounded_regular_file(
     path: Path,
     *,
@@ -2349,46 +1882,3 @@ def _identity_digest(document: Mapping[str, object], key: str) -> str:
         return _require_digest(document[key], key)
     except (KeyError, ValueError):
         raise AssertionError("workspace identity digest is invalid") from None
-
-
-def _hash_indexed_artifacts(
-    *,
-    run_service: RunService,
-    workspace_root: Path,
-    run_id: str,
-    artifact_generation: str,
-    artifacts: tuple[Any, ...],
-) -> tuple[tuple[str, str], ...]:
-    downloader = ArtifactDownloadService(
-        run_service=run_service,
-        workspace_root=workspace_root,
-    )
-    total_bytes = 0
-    hashes: list[tuple[str, str]] = []
-    for artifact in sorted(artifacts, key=lambda value: value.artifact_id):
-        prepared = downloader.prepare(
-            run_id,
-            artifact.artifact_id,
-            expected_generation=artifact_generation,
-            expected_revision=artifact.revision,
-        )
-        if prepared.is_failure or prepared.value is None:
-            raise AssertionError(
-                "indexed artifact cannot be reopened at its generation"
-            )
-        plan = prepared.value
-        if plan.size_bytes > _MAX_EVIDENCE_ARTIFACT_BYTES:
-            plan.close()
-            raise AssertionError("tiny acceptance artifact exceeds the evidence bound")
-        total_bytes += plan.size_bytes
-        if total_bytes > _MAX_EVIDENCE_TOTAL_BYTES:
-            plan.close()
-            raise AssertionError("tiny acceptance artifacts exceed the evidence bound")
-        digest = sha256()
-        try:
-            for chunk in plan.iter_bytes():
-                digest.update(chunk)
-        finally:
-            plan.close()
-        hashes.append((artifact.artifact_id, digest.hexdigest()))
-    return tuple(hashes)

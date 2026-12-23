@@ -54,7 +54,6 @@ from encode_pipeline.services.validated_inputs import (
 )
 from encode_pipeline.services.validation import ValidationService
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
-from encode_pipeline.workers.jobs import _capture_current_workflow_build
 
 
 NOW = datetime(2026, 8, 3, 10, 0, tzinfo=timezone.utc)
@@ -504,35 +503,6 @@ def test_start_rejects_reference_evidence_without_runtime_resolver(
         harness.close()
 
 
-def test_worker_rechecks_bound_build_after_profile_is_disabled(tmp_path: Path) -> None:
-    harness = _LifecycleHarness(tmp_path, "memory")
-    try:
-        revision = harness.register("revision-one", "GRCh38 primary")
-        harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
-        snapshot = harness.validation.validate(
-            WORKFLOW_ID,
-            WorkflowInputs(config={"user_setting": "visible"}),
-            reference_profile_revision_id=revision.revision_id,
-        ).value
-        assert snapshot is not None
-        record = harness.creation.create_run(WORKFLOW_ID, snapshot.snapshot_id).record
-        harness.profiles.disable(PROFILE_ID)
-
-        current = _capture_current_workflow_build(
-            SimpleNamespace(
-                registry=harness.registry,
-                reference_profile_resolver=harness.resolver,
-                build_identity_provider=harness.builds,
-            ),
-            record,
-        )
-
-        assert current.is_success
-        assert current.value.digest == "a" * 64
-    finally:
-        harness.close()
-
-
 def test_missing_disabled_stale_and_identity_drift_fail_closed(tmp_path: Path) -> None:
     harness = _LifecycleHarness(tmp_path, "memory")
     try:
@@ -741,9 +711,7 @@ def test_run_creation_rechecks_complete_reference_snapshot_evidence(
         harness.close()
 
 
-@pytest.mark.parametrize(
-    "stage", ["consume", "replay", "preflight", "start", "worker", "cancelled"]
-)
+@pytest.mark.parametrize("stage", ["consume", "replay", "preflight", "start"])
 @pytest.mark.parametrize(
     "coordinate",
     [
@@ -772,10 +740,6 @@ def test_structured_identity_drift_at_admission_boundaries(
     from encode_pipeline.services.run_submission import RunWorkflowBuildChangedError
     from encode_pipeline.services.validated_inputs import (
         ValidatedSnapshotDataInvalidError,
-    )
-    from encode_pipeline.workers.jobs import (
-        _initialize_execution_with_runtime,
-        WorkerExecutionError,
     )
 
     harness = _LifecycleHarness(tmp_path, "memory")
@@ -826,13 +790,9 @@ def test_structured_identity_drift_at_admission_boundaries(
         run_id = harness.creation.create_run(
             WORKFLOW_ID, snapshot.snapshot_id, tags=tags
         ).record.run_id
-    if stage in {"start", "worker", "cancelled"}:
+    if stage == "start":
         harness.runs.transition_run(run_id, RunStatus.VALIDATING)
         harness.runs.complete_preflight(run_id, build)
-    if stage in {"worker", "cancelled"}:
-        submission.start_run(run_id)
-    if stage == "cancelled":
-        harness.runs.cancel_run(run_id)
     if coordinate == "revision_id":
         changed = harness.register("revision-two", "second")
         harness.profiles.enable(PROFILE_ID, revision_id=changed.revision_id)
@@ -878,20 +838,3 @@ def test_structured_identity_drift_at_admission_boundaries(
         assert (
             queue_calls == [] and harness.runs.get_execution_assignment(run_id) is None
         )
-    else:
-        runtime = SimpleNamespace(
-            run_service=harness.runs,
-            registry=harness.registry,
-            reference_profile_resolver=harness.resolver,
-            build_identity_provider=harness.builds,
-            settings=SimpleNamespace(queue_name="test"),
-        )
-        job = SimpleNamespace(id=queue_calls[0].job_id, origin="test")
-        if stage == "cancelled":
-            assert _initialize_execution_with_runtime(runtime, job, run_id) is None
-            assert harness.runs.get_run(run_id).status is RunStatus.CANCELLED
-        else:
-            with pytest.raises(WorkerExecutionError):
-                _initialize_execution_with_runtime(runtime, job, run_id)
-            assert harness.runs.get_run(run_id).status is RunStatus.FAILED
-        assert harness.runs.get_execution_assignment(run_id).claimed_at is None

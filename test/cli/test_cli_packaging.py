@@ -20,10 +20,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------
 
 CLI_MODULES = [
-    "encode_pipeline.cli.app",
-    "encode_pipeline.cli.admin",
-    "encode_pipeline.cli.local_platform",
-    "encode_pipeline.cli.results_visibility_fixture",
     "encode_pipeline.cli.validate",
     "encode_pipeline.cli.manifest",
     "encode_pipeline.cli.dag",
@@ -56,10 +52,10 @@ def test_public_command_help_with_only_core_dependencies(tmp_path):
     probe = """
 import sys
 sys.modules.update(dict.fromkeys(('sqlalchemy', 'redis')))
-from encode_pipeline.cli.app import main
-for command in ([], ['validate'], ['run'], ['admin'], ['local_platform']):
+from encode_pipeline.cli import dag, manifest, validate
+for command in (dag, manifest, validate):
     try:
-        status = main([*command, '--help'])
+        status = command.main(['--help'])
     except SystemExit as exc:
         status = exc.code
     assert status == 0, (command, status)

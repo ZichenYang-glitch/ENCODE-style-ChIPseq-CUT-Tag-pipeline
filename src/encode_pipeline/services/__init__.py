@@ -1,13 +1,10 @@
 """Workflow-platform service layer boundaries."""
 
 from encode_pipeline.services.defaults import (
-    create_default_agent_service,
     create_default_command_builder,
     create_default_execution_planner,
     create_default_local_execution_service,
     create_default_local_run_driver,
-    create_default_managed_container_cleaner,
-    create_default_process_runner,
     create_default_run_service,
     create_default_stub_execution_driver,
     create_default_validation_service,
@@ -67,13 +64,10 @@ __all__ = [
     "WorkspaceMaterializer",
     "WorkspacePlanner",
     "WorkflowInfoService",
-    "create_default_agent_service",
     "create_default_command_builder",
     "create_default_execution_planner",
     "create_default_local_execution_service",
     "create_default_local_run_driver",
-    "create_default_managed_container_cleaner",
-    "create_default_process_runner",
     "create_default_run_service",
     "create_default_stub_execution_driver",
     "create_default_validation_service",

@@ -243,13 +243,11 @@ def test_descriptor_cannot_substitute_distribution_version(monkeypatch):
         discover(monkeypatch, installed)
 
 
-def test_external_plugin_runner_and_identity(monkeypatch, tmp_path):
+def test_external_plugin_identity(monkeypatch):
     from datetime import datetime, timezone
     from encode_pipeline.services.defaults import (
-        create_default_process_runner,
         create_default_workflow_build_identity_provider,
     )
-    from encode_pipeline.workers.settings import load_worker_settings
     from helixweave.sdk import Result, WorkflowBuildIdentity, WorkflowCapabilities
 
     class ExecutingPlugin(Plugin):
@@ -295,28 +293,12 @@ def test_external_plugin_runner_and_identity(monkeypatch, tmp_path):
     assert "validation" in registry.get("example").capabilities.supports
     provider = create_default_workflow_build_identity_provider(registry)
     assert provider.capture("example").value == plugin.identity
-    path = str(tmp_path / "deployment-tool")
-    settings = load_worker_settings({"HELIXWEAVE_ALLOWED_EXECUTABLES": path})
-    runner = create_default_process_runner(registry=registry, settings=settings)
-    assert runner._allowed_executables == (path,)
-
     plugin.identity_changes = {"plugin_name": "substitute"}
     assert provider.capture("example").is_failure
     plugin.identity_changes = {"conda_lock_id": None}
     unpinned = provider.capture("example")
     assert unpinned.is_failure
     assert unpinned.issues[0].code == "WORKFLOW_BUILD_SOURCE_UNAVAILABLE"
-
-
-def test_only_core_distribution_may_supply_worker_policy(monkeypatch):
-    def forbidden():
-        pytest.fail("non-core worker policy loaded")
-
-    monkeypatch.setattr(
-        discovery.metadata, "entry_points", lambda **kw: (entry(forbidden),)
-    )
-    with pytest.raises(discovery.DiscoveryError, match="^WORKER_POLICY_UNAVAILABLE$"):
-        discovery.bundled_worker_policy()
 
 
 @pytest.mark.parametrize(

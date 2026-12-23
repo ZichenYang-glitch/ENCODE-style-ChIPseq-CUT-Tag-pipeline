@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import InterruptedExecution
+
 import encode_pipeline.services.process_runner as process_runner_module
 from encode_pipeline.platform.adapters import CommandSpec
 from encode_pipeline.platform.managed_containers import (
@@ -22,7 +24,6 @@ from encode_pipeline.services.process_runner import (
     ProcessRunner,
     ProcessRunnerCleanupError,
 )
-from encode_pipeline.workers.timeouts import WorkerHardTimeout
 
 
 _MANAGED_ENDPOINT_IDENTITY = managed_container_endpoint_identity(
@@ -138,7 +139,7 @@ def test_process_runner_rejects_bool_max_output_bytes():
 
 def test_process_runner_rejects_invalid_passthrough_exceptions():
     with pytest.raises(ValueError, match="must be a tuple"):
-        ProcessRunner(passthrough_exceptions=[WorkerHardTimeout])
+        ProcessRunner(passthrough_exceptions=[InterruptedExecution])
     with pytest.raises(ValueError, match="exception types"):
         ProcessRunner(passthrough_exceptions=("JobTimeoutException",))
 
@@ -754,13 +755,13 @@ def test_streaming_callback_failure_is_public_safe():
     assert "private database detail" not in str(result.issues[0].to_dict())
 
 
-def test_streaming_reraises_injected_worker_hard_timeout():
-    runner = _make_runner(passthrough_exceptions=(WorkerHardTimeout,))
+def test_streaming_reraises_injected_interruption():
+    runner = _make_runner(passthrough_exceptions=(InterruptedExecution,))
 
     def timeout_callback(_stream, _lines):
-        raise WorkerHardTimeout("RQ deadline reached")
+        raise InterruptedExecution("Execution deadline reached")
 
-    with pytest.raises(WorkerHardTimeout, match="RQ deadline reached"):
+    with pytest.raises(InterruptedExecution, match="Execution deadline reached"):
         runner.run(
             CommandSpec(
                 argv=(

@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from conftest import InterruptedExecution
+
 from encode_pipeline.platform.adapters import (
     CommandSpec,
     DagPreview,
@@ -44,7 +46,6 @@ from encode_pipeline.platform.runs import RunArtifactRef, RunStatus
 from encode_pipeline.services.qc_summary_indexing import QcSummaryIndexingService
 from encode_pipeline.services.runs import RunService
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
-from encode_pipeline.workers.timeouts import WorkerHardTimeout
 
 
 class QcAdapter:
@@ -739,11 +740,11 @@ def test_hard_timeout_after_qc_commit_cannot_append_a_failure(tmp_path, monkeypa
 
     def commit_then_time_out(*args, **kwargs):
         replace_qc_metrics(*args, **kwargs)
-        raise WorkerHardTimeout("deadline after durable QC commit")
+        raise InterruptedExecution("deadline after durable QC commit")
 
     monkeypatch.setattr(run_service, "replace_qc_metrics", commit_then_time_out)
 
-    with pytest.raises(WorkerHardTimeout):
+    with pytest.raises(InterruptedExecution):
         service.index(
             "run-1",
             artifacts,

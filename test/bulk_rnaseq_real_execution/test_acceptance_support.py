@@ -40,7 +40,6 @@ from .support import (
     AcceptanceEvidence,
     AcceptanceEvidenceStaleError,
     AcceptanceEvidenceValues,
-    GateSettings,
     assert_no_managed_containers,
     build_results_composition,
     load_acceptance_fixture,
@@ -126,15 +125,10 @@ def _gate_environment(tmp_path: Path) -> dict[str, str]:
         "HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION": "1",
         "HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT": str(runtime_root),
         "HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST": str(fixture_manifest),
-        "ENCODE_PIPELINE_TEST_REDIS_URL": "redis://127.0.0.1:6379/15",
         "ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE": str(docker_executable),
         "ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET": str(socket_path),
     }
     return environment
-
-
-def _accept_gate_redis(_settings: object) -> None:
-    """Coordinate tests do not open Redis; reachability has its own cases."""
 
 
 def test_fixture_generator_loader_is_path_fixed_and_state_neutral() -> None:
@@ -229,14 +223,8 @@ def test_canonical_isolated_bulk_selection_collects_all_gate_cases() -> None:
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "4 selected" in result.stdout
-    for test_name in (
-        "test_controlled_tiny_rapid_quant_nextflow_container_gate",
-        "test_controlled_tiny_star_salmon_sortmerna_platform_acceptance",
-        "test_real_container_execution_is_truthfully_cancelled_and_reaped",
-        "test_real_nextflow_timeout_persists_failure_and_reaps_execution_tree",
-    ):
-        assert test_name in result.stdout
+    assert "1 selected" in result.stdout
+    assert "test_controlled_tiny_rapid_quant_nextflow_container_gate" in result.stdout
 
 
 def _fixture_document(fixture_root: Path) -> dict[str, object]:
@@ -692,7 +680,6 @@ def test_gate_environment_is_explicit_and_missing_values_fail_without_skip(
     settings = require_gate_settings(
         environment,
         _socket_probe=lambda _path: True,
-        _redis_probe=_accept_gate_redis,
     )
 
     assert settings.runtime_root == tmp_path / "runtime"
@@ -701,7 +688,6 @@ def test_gate_environment_is_explicit_and_missing_values_fail_without_skip(
     assert settings.docker_socket == tmp_path / "docker.sock"
     assert settings.container_uid == os.getuid()
     assert settings.container_gid == os.getgid()
-    assert "redis" not in repr(settings).lower()
 
 
 @pytest.mark.parametrize(("uid", "gid"), (("0", "0"), ("1234", "5678")))
@@ -717,7 +703,6 @@ def test_gate_container_identity_coordinates_bind_explicit_values(
     settings = require_gate_settings(
         environment,
         _socket_probe=lambda _path: True,
-        _redis_probe=_accept_gate_redis,
     )
 
     assert (settings.container_uid, settings.container_gid) == (int(uid), int(gid))
@@ -941,7 +926,6 @@ def test_results_registry_is_explicit_and_default_remains_authoring_only_without
     settings = require_gate_settings(
         environment,
         _socket_probe=lambda _path: True,
-        _redis_probe=_accept_gate_redis,
     )
     settings.fixture_manifest.write_text(
         json.dumps(_fixture_document(tmp_path)),
@@ -969,76 +953,6 @@ def test_results_registry_is_explicit_and_default_remains_authoring_only_without
         composition.binding.container_uid,
         composition.binding.container_gid,
     ) == expected_ids
-
-
-def test_platform_harness_rejects_an_unbounded_worker_timeout(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from .platform_harness import PlatformAcceptanceHarness
-
-    settings = GateSettings(
-        runtime_root=(tmp_path / "runtime").resolve(),
-        fixture_manifest=(tmp_path / "fixture.json").resolve(),
-        redis_url="redis://127.0.0.1:6379/15",
-        docker_executable=Path("/usr/bin/docker"),
-        docker_socket=Path("/var/run/docker.sock"),
-    )
-    monkeypatch.setenv("ENCODE_PIPELINE_JOB_TIMEOUT_SECONDS", "14401")
-
-    with pytest.raises(ValueError, match="timeout exceeds"):
-        PlatformAcceptanceHarness(
-            gate_settings=settings,
-            repository_root=tmp_path.resolve(),
-            temporary_root=(tmp_path / "acceptance").resolve(),
-        )
-
-
-def test_harness_prepare_upgrades_fresh_database_before_existing_only_open(
-    tmp_path: Path,
-) -> None:
-    import sqlite3
-
-    from encode_pipeline.persistence import (
-        DatabaseSchemaNotReadyError,
-        open_existing_run_persistence,
-    )
-    from encode_pipeline.persistence.migration_admission import (
-        verify_migration_execution_inventory,
-    )
-
-    from .platform_harness import prepare_acceptance_database
-
-    database_path = (tmp_path / "acceptance" / "platform.db").resolve()
-    database_path.parent.mkdir()
-    database_url = f"sqlite:///{database_path.as_posix()}"
-
-    # The existing-only opener must fail closed while the fresh database has
-    # not been prepared; the harness must never rely on an implicit migration.
-    with pytest.raises(
-        DatabaseSchemaNotReadyError, match="DATABASE_SCHEMA_UNAVAILABLE"
-    ):
-        open_existing_run_persistence(database_url)
-
-    prepare_acceptance_database(database_url)
-
-    (sole_head,) = verify_migration_execution_inventory().heads
-    connection = sqlite3.connect(
-        f"file:{database_path.as_posix()}?mode=ro",
-        uri=True,
-    )
-    try:
-        rows = connection.execute(
-            "SELECT version_num FROM alembic_version ORDER BY version_num"
-        ).fetchall()
-    finally:
-        connection.close()
-    assert rows == [(sole_head,)]
-
-    # After preparation the existing-only opener used by API/worker services
-    # opens the harness database without performing any migration.
-    persistence = open_existing_run_persistence(database_url)
-    persistence.close()
 
 
 @pytest.mark.parametrize("tested_head", ("a" * 39, "a" * 41, "A" * 40))

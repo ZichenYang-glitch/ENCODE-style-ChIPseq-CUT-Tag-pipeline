@@ -12,14 +12,12 @@ from encode_pipeline.services.validation import ValidationService
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from encode_pipeline.services.agent import AgentService
     from encode_pipeline.services.command_builder import CommandBuilder
     from encode_pipeline.services.local_run_driver import LocalRunDriver
     from encode_pipeline.services.local_execution import (
         LocalExecutionService,
         ManagedInputVerifier,
     )
-    from encode_pipeline.services.managed_containers import ManagedContainerCleaner
     from encode_pipeline.services.materialization import WorkspaceMaterializer
     from encode_pipeline.services.planning import ExecutionPlanner, WorkspacePlanner
     from encode_pipeline.services.runs import RunService
@@ -32,7 +30,6 @@ if TYPE_CHECKING:
     from encode_pipeline.services.reference_profile_runtime import (
         ReferenceProfileRuntimeResolver,
     )
-    from encode_pipeline.workers.settings import WorkerSettings
 
 
 def create_default_workflow_registry(
@@ -41,16 +38,13 @@ def create_default_workflow_registry(
     environ: Mapping[str, str] | None = None,
 ) -> WorkflowRegistry:
     """Return bundled adapters using package data, also for explicit project roots."""
-    from encode_pipeline.platform.discovery import (
-        bundled_worker_policy,
-        discover_registry,
-    )
+    from encode_pipeline.platform.discovery import discover_registry
 
     registry = discover_registry(environ=environ)
     if project_root is not None:
-        bundled_worker_policy().configure_command_builder(
-            registry, project_root=project_root
-        )
+        from encode_pipeline.adapters.encode import configure_encode_execution
+
+        configure_encode_execution(registry, project_root=project_root)
     return registry
 
 
@@ -61,68 +55,11 @@ def create_default_validation_service(
 
     Args:
         registry: Optional existing registry. When omitted, a fresh default
-            registry is created. Passing a shared registry lets ``create_app``
-            compose all services from one adapter instance.
+            registry is created.
     """
     if registry is None:
         registry = create_default_workflow_registry()
     return ValidationService(registry=registry)
-
-
-def create_default_managed_container_cleaner(
-    settings: WorkerSettings,
-) -> ManagedContainerCleaner | None:
-    """Return the configured local Docker cleanup authority, if present."""
-    from encode_pipeline.services.managed_containers import ManagedContainerCleaner
-    from encode_pipeline.workers.settings import WorkerSettings
-
-    if not isinstance(settings, WorkerSettings):
-        raise ValueError("settings must be WorkerSettings")
-    if settings.managed_docker_executable is None:
-        return None
-    return ManagedContainerCleaner(
-        executable=settings.managed_docker_executable,
-        unix_socket=settings.managed_docker_socket,
-    )
-
-
-def create_default_process_runner(
-    *,
-    registry: WorkflowRegistry,
-    settings: WorkerSettings,
-    managed_container_cleaner: ManagedContainerCleaner | None = None,
-    passthrough_exceptions: tuple[type[BaseException], ...] = (),
-) -> ProcessRunner:
-    """Build one local runner from admitted server-owned adapter bindings."""
-    from encode_pipeline.platform.discovery import bundled_worker_policy
-    from encode_pipeline.services.managed_containers import ManagedContainerCleaner
-    from encode_pipeline.services.process_runner import ProcessRunner
-    from encode_pipeline.workers.settings import WorkerSettings
-
-    if not isinstance(registry, WorkflowRegistry):
-        raise ValueError("registry must be WorkflowRegistry")
-    if not isinstance(settings, WorkerSettings):
-        raise ValueError("settings must be WorkerSettings")
-    if managed_container_cleaner is not None and not isinstance(
-        managed_container_cleaner, ManagedContainerCleaner
-    ):
-        raise ValueError("managed_container_cleaner is invalid")
-
-    cleaner = managed_container_cleaner
-    if cleaner is None:
-        try:
-            cleaner = create_default_managed_container_cleaner(settings)
-        except (OSError, ValueError):
-            cleaner = None
-    allowed_executables = bundled_worker_policy().allowed_executables(
-        registry, settings, cleaner
-    )
-    return ProcessRunner(
-        allowed_executables=tuple(dict.fromkeys(allowed_executables)),
-        timeout_seconds=settings.job_timeout_seconds,
-        passthrough_exceptions=passthrough_exceptions,
-        managed_container_cleaner=cleaner,
-    )
 
 
 def create_default_workflow_build_identity_provider(
@@ -176,46 +113,6 @@ def create_default_qc_summary_indexing_service(
     )
 
 
-def create_default_agent_service(
-    registry: WorkflowRegistry | None = None,
-) -> "AgentService":
-    """Return a fresh agent service wired to the default registry and LLM client.
-
-    Composes the default registry, workflow info service, validation service,
-    an LLM client selected from environment variables by ``create_llm_client()``
-    (defaulting to a deterministic mock client), and the PR96 safety components
-    (redaction policy, output filter, and bounded in-memory audit sink). This
-    function uses lazy imports to preserve the lazy-import guarantees of the
-    services package.
-
-    Args:
-        registry: Optional existing registry. When omitted, a fresh default
-            registry is created. Passing a shared registry lets ``create_app``
-            compose all services from one adapter instance.
-    """
-    from encode_pipeline.services.agent import AgentService
-    from encode_pipeline.services.agent_audit import InMemoryAuditSink
-    from encode_pipeline.services.agent_output_filter import OutputFilter
-    from encode_pipeline.services.agent_redaction import RedactionPolicy
-    from encode_pipeline.services.llm_factory import create_llm_client
-    from encode_pipeline.services.validation import ValidationService
-    from encode_pipeline.services.workflow_info import WorkflowInfoService
-
-    if registry is None:
-        registry = create_default_workflow_registry()
-    workflow_info = WorkflowInfoService(registry=registry)
-    validation_service = ValidationService(registry=registry)
-    llm_client = create_llm_client()
-    return AgentService(
-        workflow_info,
-        validation_service,
-        llm_client,
-        redaction_policy=RedactionPolicy(),
-        output_filter=OutputFilter(),
-        audit_sink=InMemoryAuditSink(),
-    )
-
-
 _TERMINAL_NOTIFIER_UNSET = object()
 
 
@@ -229,8 +126,7 @@ def create_default_run_service(
 
     Args:
         registry: Optional existing registry. When omitted, a fresh default
-            registry is created. Passing a shared registry lets ``create_app``
-            compose all services from one adapter instance.
+            registry is created.
         repository: Optional run storage backend. Omitted callers retain the
             lightweight in-memory service used by isolated domain tests.
     """
@@ -366,17 +262,16 @@ def create_default_command_builder(
 
     Args:
         registry: Optional existing registry. When omitted, a fresh default
-            registry is created. Passing a shared registry lets ``create_app``
-            compose all services from one adapter instance.
+            registry is created.
         project_root: Optional absolute root containing ``workflow/Snakefile``.
             Omitted callers use the bundled project root.
     """
     from encode_pipeline.services.command_builder import CommandBuilder
-    from encode_pipeline.platform.discovery import bundled_worker_policy
+    from encode_pipeline.adapters.encode import configure_encode_execution
 
     if registry is None:
         registry = create_default_workflow_registry()
-    bundled_worker_policy().configure_command_builder(
+    configure_encode_execution(
         registry,
         project_root=project_root,
         snakemake_executable=snakemake_executable,

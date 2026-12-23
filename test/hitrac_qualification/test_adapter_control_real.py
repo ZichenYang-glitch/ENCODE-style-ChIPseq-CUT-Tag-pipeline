@@ -1,12 +1,6 @@
-"""Real H3 plans under runner timeout and RQ horse stop, without a Redis service.
-
-Only the process-control fault (SIGSTOP after a scientific start receipt) is
-injected. The admitted command, qualifier, tracPre2 and scientific tools remain
-unchanged. These tests cover worker termination, not queue/lifecycle acceptance.
-"""
+"""Real H3 plans under runner timeout, including nested process cleanup."""
 
 import json
-import logging
 import os
 from pathlib import Path
 import signal
@@ -19,10 +13,6 @@ import pytest
 
 from encode_pipeline.adapters.hitrac_preprocess.admission import sha256_file
 from encode_pipeline.adapters.hitrac_preprocess import entrypoint
-from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.services.defaults import create_default_process_runner
-from encode_pipeline.workers.settings import WorkerSettings
-from encode_pipeline.workers.timeouts import DurableWorker
 import test_adapter_real as adapter_cases
 from test_adapter_real import composed, record
 from test_qualification_real import inject_tool, rows
@@ -121,22 +111,12 @@ def _assert_stopped(identities):
     assert not [entry for entry in identities if _same(entry)]
 
 
-@pytest.mark.parametrize("control", ["runner_timeout", "worker_kill_horse"])
 def test_real_adapter_outer_control_cleans_nested_scientific_processes(
-    coordinates, tmp_path, control
+    coordinates, tmp_path
 ):
-    adapter, runner, spec, workspace, inputs = composed(coordinates, tmp_path)
-    if control == "runner_timeout":
-        runner = create_default_process_runner(
-            registry=WorkflowRegistry([adapter]),
-            settings=WorkerSettings(
-                database_url=f"sqlite:///{tmp_path / 'unused-control.db'}",
-                redis_url="redis://127.0.0.1:1/0",
-                queue_name="unused",
-                workspace_root=tmp_path,
-                job_timeout_seconds=30,
-            ),
-        )
+    adapter, runner, spec, workspace, inputs = composed(
+        coordinates, tmp_path, runner_timeout=30
+    )
     before = {
         path: sha256_file(Path(path))
         for row in inputs.samples
@@ -161,7 +141,7 @@ def test_real_adapter_outer_control_cleans_nested_scientific_processes(
 
     captured = []
     reaped = False
-    observation = {"control": control, "argv": spec.argv, "cwd": spec.cwd}
+    observation = {"control": "runner_timeout", "argv": spec.argv, "cwd": spec.cwd}
     try:
         deadline = time.monotonic() + 65
         observation.update(_scientific_start(workspace, horse, deadline))
@@ -169,25 +149,15 @@ def test_real_adapter_outer_control_cleans_nested_scientific_processes(
         assert len(captured) >= 4  # horse, qualifier, original script, shim
         assert os.getpgid(horse) == horse
         assert sentinel.poll() is None
-        if control == "worker_kill_horse":
-            # The real worker stop method needs only its owned horse identity;
-            # no Redis connection or fabricated job success is involved.
-            worker = object.__new__(DurableWorker)
-            worker._horse_pid = horse
-            worker.name = "hitrac-control-qualification"
-            worker.log = logging.getLogger("test.hitrac-control")
-            worker.kill_horse()
-            observation["worker_stop_returned"] = True
         exit_code = _wait_horse(horse, deadline)
         reaped = True
         observation["horse_exit_code"] = exit_code
-        assert exit_code == (0 if control == "runner_timeout" else -signal.SIGKILL)
-        if control == "runner_timeout":
-            result = json.loads((tmp_path / "runner-result.json").read_text())
-            assert result["result"] is None
-            assert [issue["code"] for issue in result["issues"]] == [
-                "PROCESS_RUNNER_TIMEOUT"
-            ]
+        assert exit_code == 0
+        result = json.loads((tmp_path / "runner-result.json").read_text())
+        assert result["result"] is None
+        assert [issue["code"] for issue in result["issues"]] == [
+            "PROCESS_RUNNER_TIMEOUT"
+        ]
         _assert_stopped(captured)
         observation["captured_processes_gone"] = True
         assert sentinel.poll() is None

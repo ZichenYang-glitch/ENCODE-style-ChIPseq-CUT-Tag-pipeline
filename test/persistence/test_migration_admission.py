@@ -189,7 +189,6 @@ def _startup_probe(
     source_root: Path,
     database_path: Path,
     marker: Path,
-    workspace: Path,
     entrypoint: str,
 ) -> dict[str, object]:
     code = """
@@ -199,29 +198,13 @@ from pathlib import Path
 
 database_url = os.environ["HELIXWEAVE_TEST_DATABASE_URL"]
 entrypoint = os.environ["HELIXWEAVE_TEST_ENTRYPOINT"]
-workspace = Path(os.environ["HELIXWEAVE_TEST_WORKSPACE"])
+from encode_pipeline.persistence.runtime import (
+    open_existing_run_persistence,
+    open_run_persistence,
+)
 try:
-    if entrypoint == "api":
-        from encode_pipeline.api.main import create_app
-
-        resource = create_app(database_url=database_url, workspace_root=workspace)
-        resource.state.run_queue.close()
-        resource.state.persistence.close()
-    elif entrypoint == "worker":
-        from encode_pipeline.workers.runtime import open_worker_runtime
-        from encode_pipeline.workers.settings import load_worker_settings
-
-        settings = load_worker_settings(
-            {
-                "ENCODE_PIPELINE_DATABASE_URL": database_url,
-                "ENCODE_PIPELINE_WORKSPACE_ROOT": str(workspace),
-                "ENCODE_PIPELINE_REDIS_URL": "redis://127.0.0.1:1/15",
-            }
-        )
-        resource = open_worker_runtime(settings)
-        resource.close()
-    else:
-        raise AssertionError("unknown test entrypoint")
+    opener = {"upgrade": open_run_persistence, "existing": open_existing_run_persistence}[entrypoint]
+    opener(database_url).close()
 except Exception as error:
     print(
         json.dumps(
@@ -243,7 +226,6 @@ else:
         "HELIXWEAVE_MIGRATION_IMPORT_MARKER": str(marker),
         "HELIXWEAVE_TEST_DATABASE_URL": f"sqlite:///{database_path}",
         "HELIXWEAVE_TEST_ENTRYPOINT": entrypoint,
-        "HELIXWEAVE_TEST_WORKSPACE": str(workspace),
     }
     completed = subprocess.run(
         [sys.executable, "-c", code],
@@ -252,8 +234,6 @@ else:
         capture_output=True,
         text=True,
         check=False,
-        # Hang cap only. A cold API import from the copied tree already
-        # takes about three seconds on a loaded CI runner.
         timeout=10,
     )
     assert completed.returncode == 0, completed.stderr
@@ -264,7 +244,7 @@ def _expected_startup_rejection(
     entrypoint: str,
     migration_reason: str,
 ) -> dict[str, str]:
-    if entrypoint == "worker":
+    if entrypoint == "existing":
         return {
             "status": "rejected",
             "reason_code": "DATABASE_SCHEMA_ADMISSION_FAILED",
@@ -279,8 +259,8 @@ def _expected_startup_rejection(
     }
 
 
-@pytest.mark.parametrize("entrypoint", ("api", "worker"))
-def test_disconnected_child_is_rejected_before_api_or_worker_database_mutation(
+@pytest.mark.parametrize("entrypoint", ("upgrade", "existing"))
+def test_disconnected_child_is_rejected_before_database_mutation(
     tmp_path: Path,
     entrypoint: str,
 ) -> None:
@@ -299,7 +279,6 @@ def test_disconnected_child_is_rejected_before_api_or_worker_database_mutation(
         source_root=source_root,
         database_path=database_path,
         marker=marker,
-        workspace=tmp_path / f"{entrypoint}-workspaces",
         entrypoint=entrypoint,
     )
     after = _database_state(database_path)
@@ -318,7 +297,7 @@ def test_disconnected_child_is_rejected_before_api_or_worker_database_mutation(
     }
 
 
-@pytest.mark.parametrize("entrypoint", ("api", "worker"))
+@pytest.mark.parametrize("entrypoint", ("upgrade", "existing"))
 def test_disconnected_child_rejection_does_not_create_database_parent(
     tmp_path: Path,
     entrypoint: str,
@@ -333,7 +312,6 @@ def test_disconnected_child_rejection_does_not_create_database_parent(
         source_root=source_root,
         database_path=database_path,
         marker=marker,
-        workspace=tmp_path / f"{entrypoint}-fresh-workspaces",
         entrypoint=entrypoint,
     )
 
@@ -346,8 +324,8 @@ def test_disconnected_child_rejection_does_not_create_database_parent(
     assert database_path.exists() is False
 
 
-@pytest.mark.parametrize("entrypoint", ("api", "worker"))
-def test_fifo_environment_is_rejected_before_api_or_worker_database_creation(
+@pytest.mark.parametrize("entrypoint", ("upgrade", "existing"))
+def test_fifo_environment_is_rejected_before_database_creation(
     tmp_path: Path,
     entrypoint: str,
 ) -> None:
@@ -361,7 +339,6 @@ def test_fifo_environment_is_rejected_before_api_or_worker_database_creation(
         source_root=source_root,
         database_path=database_path,
         marker=marker,
-        workspace=tmp_path / f"{entrypoint}-fifo-workspaces",
         entrypoint=entrypoint,
     )
 

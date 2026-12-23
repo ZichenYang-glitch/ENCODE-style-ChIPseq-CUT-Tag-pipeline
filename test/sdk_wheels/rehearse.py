@@ -18,7 +18,7 @@ PROBE = ROOT / "test/fixtures/conflicting_plugin"
 HERE = Path(__file__).resolve().parent
 
 
-def prepare_wheels(work, *, locked_test_dependencies, legacy_host=False):
+def prepare_wheels(work, *, locked_test_dependencies):
     work = work.resolve()
     wheels = work / "wheels"
     suite = work / "suite"
@@ -111,7 +111,7 @@ def prepare_wheels(work, *, locked_test_dependencies, legacy_host=False):
             "-m",
             "pip",
             "install",
-            f"{core}[api]" if legacy_host else core,
+            core,
             plugin,
             probe,
             "pytest",
@@ -192,14 +192,6 @@ with unittest.TestCase().assertRaisesRegex(AdapterConformanceError, r"^adapter[.
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--redis-server")
-    arguments = parser.parse_args()
+    argparse.ArgumentParser(description=__doc__).parse_args()
     with tempfile.TemporaryDirectory(prefix="sdk-wheels-") as directory:
-        if arguments.redis_server:
-            sys.path.insert(0, str(ROOT / "test"))
-            from workers.test_legacy_sdk_wheel import rehearse_legacy
-
-            rehearse_legacy(Path(directory), redis_server=arguments.redis_server)
-        else:
-            rehearse(Path(directory))
+        rehearse(Path(directory))

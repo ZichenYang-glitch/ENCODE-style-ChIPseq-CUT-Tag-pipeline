@@ -1,6 +1,6 @@
 """Static import-boundary tests for the PR92/PR93/PR96 agent layers.
 
-These tests verify that the agent API models, LLM client module, and safety
+These tests verify that the LLM client and safety
 components do not depend on execution, adapter, validator, or
 provider-specific modules.
 """
@@ -17,8 +17,6 @@ import pytest
 
 # Modules introduced or hardened in PR92/PR93/PR96/PR97.
 _AGENT_MODULES = [
-    "encode_pipeline.api.models",
-    "encode_pipeline.services.agent",
     "encode_pipeline.services.agent_audit",
     "encode_pipeline.services.agent_output_filter",
     "encode_pipeline.services.agent_redaction",
@@ -166,8 +164,6 @@ def test_importing_defaults_does_not_load_provider_sdk_without_env(monkeypatch):
         if name == "openai" or name.startswith("openai."):
             del sys.modules[name]
 
-    import encode_pipeline.services.defaults as defaults_module
+    import encode_pipeline.services.defaults  # noqa: F401
 
     assert "openai" not in sys.modules
-    # Importing the module should not create an LLM client eagerly.
-    assert defaults_module.create_default_agent_service is not None

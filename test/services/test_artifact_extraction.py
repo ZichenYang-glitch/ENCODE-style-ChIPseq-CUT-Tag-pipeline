@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from conftest import InterruptedExecution
+
 from encode_pipeline.platform.adapters import (
     CommandSpec,
     DagPreview,
@@ -32,7 +34,6 @@ from encode_pipeline.platform.runs import RunStatus
 from encode_pipeline.services.artifact_extraction import ArtifactExtractionService
 from encode_pipeline.services.runs import RunService
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
-from encode_pipeline.workers.timeouts import WorkerHardTimeout
 
 
 class ArtifactAdapter:
@@ -87,7 +88,8 @@ class ArtifactAdapter:
             self.identity_digest
             or sha256(
                 (
-                    self.identity_root / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
+                    self.identity_root
+                    / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
                 ).read_bytes()
             ).hexdigest()
         )
@@ -393,11 +395,11 @@ def test_hard_timeout_after_artifact_commit_cannot_append_a_failure(
 
     def commit_then_time_out(*args, **kwargs):
         replace_artifacts(*args, **kwargs)
-        raise WorkerHardTimeout("deadline after durable artifact commit")
+        raise InterruptedExecution("deadline after durable artifact commit")
 
     monkeypatch.setattr(run_service, "replace_artifacts", commit_then_time_out)
 
-    with pytest.raises(WorkerHardTimeout):
+    with pytest.raises(InterruptedExecution):
         service.extract("run-1", attempt_id=attempt_id)
     service.record_unexpected_failure("run-1", attempt_id=attempt_id)
 
@@ -529,7 +531,9 @@ def test_unsupported_capability_fails_without_adapter_call(tmp_path):
 def test_build_identity_drift_fails_before_adapter_call(tmp_path):
     adapter = ArtifactAdapter()
     service, run_service, _workspace, provider = _service(tmp_path, adapter)
-    (provider.project_root / "src/encode_pipeline/artifacts/artifact-inventory.yaml").write_text(
+    (
+        provider.project_root / "src/encode_pipeline/artifacts/artifact-inventory.yaml"
+    ).write_text(
         "artifacts:\n- changed\n",
         encoding="utf-8",
     )
@@ -900,32 +904,6 @@ def test_atomic_reextraction_failure_keeps_old_complete_results(tmp_path):
     state = runs.get_result_state("run-1")
     assert state.artifact_generation == old_state.artifact_generation
     assert state.qc_generation == old_state.qc_generation
-
-
-def test_atomic_worker_publishes_once_and_does_not_start_separate_qc_attempt(tmp_path):
-    from encode_pipeline.workers.jobs import _index_succeeded_run_results
-
-    _adapter, service, runs, _workspace, _provider = _atomic_service(tmp_path)
-
-    class UnexpectedIndexer:
-        def index(self, *args, **kwargs):
-            raise AssertionError("the completed bundle must not start independent QC")
-
-    runtime = SimpleNamespace(
-        artifact_extraction_service=service,
-        run_service=runs,
-        qc_summary_indexing_service=UnexpectedIndexer(),
-    )
-    assert _index_succeeded_run_results(runtime, "run-1")
-    state = runs.get_result_state("run-1")
-    assert state.qc_attempt_status == "succeeded"
-    assert state.qc_artifact_generation == state.artifact_generation
-    assert [e.event_type for e in runs.list_events("run-1")].count(
-        "artifacts_indexed"
-    ) == 1
-    assert [e.event_type for e in runs.list_events("run-1")].count(
-        "qc_metrics_indexed"
-    ) == 1
 
 
 def test_atomic_qc_followup_reobserves_bundle_without_extra_events(tmp_path):

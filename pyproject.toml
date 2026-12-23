@@ -53,23 +53,17 @@ dev = [
 "02-bulk-rnaseq" = "encode_pipeline.adapters.composition:bulk_factory"
 "03-hitrac" = "encode_pipeline.adapters.composition:hitrac_factory"
 
-[project.entry-points."helixweave.worker_policy"]
-bundled = "encode_pipeline.adapters.composition:BundledWorkerPolicy"
-
 [project.scripts]
 encode-validate = "encode_pipeline.cli.validate:main"
 encode-manifest = "encode_pipeline.cli.manifest:main"
 encode-dag = "encode_pipeline.cli.dag:main"
-encode-worker = "encode_pipeline.workers.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-exclude = ["encode_pipeline.frontend_assets.static*"]
 
 [tool.setuptools.package-data]
 "encode_pipeline.adapters" = ["encode_locks/*.lock"]
 "encode_pipeline.artifacts" = ["artifact-inventory.yaml"]
-"encode_pipeline.cli" = ["profiles/results_visibility/*.yaml", "profiles/results_visibility/*.tsv"]
 "encode_pipeline.persistence" = [
     "alembic/script.py.mako",
 ]
@@ -88,9 +82,9 @@ addopts = [
 xfail_strict = true
 markers = [
     "full_main: broader deterministic contracts included in the complete suite",
-    "platform_real_execution: requires real Redis/RQ, POSIX process control, or a real Snakemake process",
+    "platform_real_execution: requires POSIX process control, or a real Snakemake process",
     "real_execution: requires external scientific workflow or bioinformatics executables",
-    "bulk_rnaseq_real_execution: requires the pinned local nf-core/rnaseq runtime, real Redis/RQ, Docker, and controlled tiny data",
+    "bulk_rnaseq_real_execution: requires the pinned local nf-core/rnaseq runtime, Docker, and controlled tiny data",
 ]
 
 [tool.coverage.run]

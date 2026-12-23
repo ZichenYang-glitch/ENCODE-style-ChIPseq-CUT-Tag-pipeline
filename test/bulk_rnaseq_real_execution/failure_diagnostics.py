@@ -64,7 +64,6 @@ def preserve_execution_failure(
     evidence_root: Path,
     stage: str,
     reason_code: str | None = None,
-    rq_exception: str | None = None,
 ) -> dict[str, object]:
     """Keep the first failed task's stderr before cleanup; never mask a failure.
 
@@ -141,9 +140,6 @@ def preserve_execution_failure(
             pass
         else:
             save("nextflow.log", content, size)
-        if rq_exception:
-            content = rq_exception.encode("utf-8")
-            save("rq-exception.txt", content[:_LOG_LIMIT], len(content))
     except Exception as error:
         document["capture_status"] = "incomplete"
         document["capture_error_type"] = type(error).__name__

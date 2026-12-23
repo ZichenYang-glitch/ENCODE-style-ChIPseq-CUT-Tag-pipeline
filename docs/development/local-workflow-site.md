@@ -25,10 +25,10 @@ Both `./start-demo` and `./start-site` use the executable beside the launcher.
 An older Python installation earlier on `PATH` must not change which binary
 starts. Do not modify an existing environment or reuse an old demo database.
 
-The source wheel keeps `encode-validate`, `encode-manifest`, `encode-dag`,
-`encode-worker` and its plugin registrations. It installs no `helixweave`
-command. Legacy Python checks invoke `python -m encode_pipeline` explicitly
-in their own environment. The old Compose demo has been retired.
+The Python wheel provides only the native commands `encode-validate`,
+`encode-manifest` and `encode-dag`. It retains adapter discovery and SDK
+self-tests. The Python platform launcher, API, web assets and Worker have
+been retired. Use the Linux kit for platform operations.
 
 For a packaging change, check the installed wheel's entry points. Run the
 [offline demo](../../README.md#try-the-offline-demo) both with a clean `PATH`

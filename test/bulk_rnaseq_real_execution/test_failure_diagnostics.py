@@ -24,7 +24,7 @@ def test_first_task_error_is_private_bounded_and_survives_temp_cleanup(
         task.mkdir(parents=True)
         (task / ".exitcode").write_text("127\n")
     os.utime(first / ".exitcode", ns=(1, 1))
-    raw = b"error while loading shared libraries: libc.so.6: Permission denied\n"
+    raw = b"private traceback\nerror while loading shared libraries: libc.so.6: Permission denied\n"
     raw += b"/private/path?token=do-not-publish\n" * 4096
     (first / ".command.err").write_bytes(raw)
     (second / ".command.err").write_bytes(b"later failure")
@@ -36,7 +36,6 @@ def test_first_task_error_is_private_bounded_and_survives_temp_cleanup(
         evidence_root=evidence,
         stage="platform",
         reason_code="LOCAL_RUN_EXECUTION_FAILED",
-        rq_exception="private RQ traceback",
     )
     assert result["capture_status"] == "complete"
     assert result["task_exit_code"] == 127
@@ -54,7 +53,6 @@ def test_first_task_error_is_private_bounded_and_survives_temp_cleanup(
     assert result["files"]["command.err"]["truncated"] is True
     assert stat.S_IMODE(record.stat().st_mode) == 0o700
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
-    assert (record / "rq-exception.txt").read_text() == "private RQ traceback"
     assert (record / "nextflow.log").read_bytes() == (b"private workflow log\n" + raw)[
         -65536:
     ]

@@ -449,27 +449,22 @@ def test_bad_reference_selection_never_becomes_execution_authority(bound_case, c
     assert "PRIVATE_KEY" not in json.dumps(result.to_dict())
 
 
-def test_default_runner_authorizes_admitted_interpreter_without_docker(bound_case):
-    from encode_pipeline.services.defaults import create_default_process_runner
-    from encode_pipeline.workers.settings import WorkerSettings
+def test_runner_authorizes_admitted_interpreter_without_docker(bound_case):
+    from encode_pipeline.adapters.hitrac_preprocess.deployment import (
+        local_execution_executable,
+    )
+    from encode_pipeline.services.process_runner import ProcessRunner
 
     case = bound_case
-    registry = _registry(case["adapter"])
-    settings = WorkerSettings(
-        database_url=f"sqlite:///{case['root'] / 'unused.db'}",
-        redis_url="unix:///not-connected.sock",
-        queue_name="test",
-        workspace_root=case["root"] / "workspaces",
-    )
-    runner = create_default_process_runner(registry=registry, settings=settings)
-    assert str(Path(sys.executable).absolute()) in runner._allowed_executables
-    assert settings.managed_docker_executable is None
+    executable = local_execution_executable(case["adapter"])
+    assert executable == str(Path(sys.executable).absolute())
+    runner = ProcessRunner(allowed_executables=(executable,))
+    assert runner._managed_container_cleaner is None
     result = runner.run(CommandSpec(argv=(str(case["root"] / "foreign-python"),)))
     assert result.is_failure
     assert result.issues[0].code == "PROCESS_RUNNER_EXECUTABLE_NOT_ALLOWED"
     case["runtime_path"].write_text("drifted")
-    closed = create_default_process_runner(registry=registry, settings=settings)
-    assert str(Path(sys.executable).absolute()) not in closed._allowed_executables
+    assert local_execution_executable(case["adapter"]) is None
 
 
 class _QualificationOnlyAvailableAdapter(HiTracPreprocessAdapter):

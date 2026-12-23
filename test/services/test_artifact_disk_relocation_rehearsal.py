@@ -2,29 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import errno
-import importlib
 import json
 import os
-from hashlib import sha256
 from pathlib import Path
 import shutil
-import stat
-import sys
 import threading
 
-import httpx
 import pytest
 
-from conftest import seed_test_authentication
-from encode_pipeline.api.main import create_app
 from encode_pipeline.platform.adapters import (
     ExtractedArtifactCandidate,
     WorkflowInputs,
 )
 from encode_pipeline.platform.result_generations import (
-    ARTIFACT_PATH_IDENTITY_METADATA_KEY,
     build_artifact_descriptor_revision,
     build_artifact_path_identity,
 )
@@ -46,12 +37,6 @@ from encode_pipeline.services import artifact_disk_relocation as relocation_modu
 from encode_pipeline.services.artifact_extraction import ArtifactExtractionService
 from test_artifact_extraction import ArtifactAdapter, _project
 
-_API_DIR = Path(__file__).resolve().parents[1] / "api"
-if str(_API_DIR) not in sys.path:
-    sys.path.insert(0, str(_API_DIR))
-ApiTestClient = importlib.import_module("api_test_client").ApiTestClient
-
-
 RELATIVE_PATH = "results/browser/sample_peaks.narrowPeak"
 SOURCE_CONTENT = b"chr1\t100\t200\tpeak-a\t50\t+\nchr1\t300\t450\tpeak-b\t80\t+\n"
 REPLACEMENT_CONTENT = b"chr1\t100\t200\tpeak-Z\t99\t+\nchr1\t300\t450\tpeak-Y\t99\t+\n"
@@ -67,36 +52,6 @@ class _InterruptCommit(ArtifactDiskRelocation):
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.with_name(destination.name + ".partial").write_bytes(b"PARTIAL")
         raise OSError(errno.EIO, "interrupted")
-
-
-def _close(app) -> None:
-    app.state.run_queue.close()
-    app.state.persistence.close()
-
-
-def _reason(response: httpx.Response) -> str | None:
-    if response.status_code == 200:
-        return None
-    context = response.json()["issues"][0].get("context") or {}
-    return context.get("reason_code")
-
-
-def _assert_private(response: httpx.Response, *paths: Path) -> None:
-    text = response.text
-    for path in paths:
-        assert str(path) not in text
-
-
-def _anonymous(app, url: str, params: dict[str, str]) -> httpx.Response:
-    async def request() -> httpx.Response:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
-            transport=transport,
-            base_url="http://testserver",
-        ) as client:
-            return await client.get(url, params=params)
-
-    return asyncio.run(request())
 
 
 def _current_binding(path: Path) -> tuple[str, str]:
@@ -180,314 +135,6 @@ def test_scratch_change_before_copy_does_not_publish(tmp_path: Path) -> None:
         size_bytes=len(SOURCE_CONTENT),
     )
     assert decision.kind == "absent"
-
-
-def test_equal_length_edit_before_capture_keeps_revision_conflict(
-    tmp_path: Path,
-) -> None:
-    assert len(REPLACEMENT_CONTENT) == len(SOURCE_CONTENT)
-    assert REPLACEMENT_CONTENT != SOURCE_CONTENT
-    scratch = tmp_path / "scratch"
-    durable = tmp_path / "durable"
-    project = scratch / "project"
-    _project(project)
-    candidate = ExtractedArtifactCandidate(
-        output_type=OUTPUT_TYPE,
-        relative_path=RELATIVE_PATH,
-        mime_type="text/tab-separated-values",
-        metadata={"catalog_id": "macs3_peak", "scope": "project"},
-    )
-    adapter = ArtifactAdapter((candidate,))
-    adapter.identity_root = project
-    registry = WorkflowRegistry([adapter])
-    app = create_app(
-        database_url=f"sqlite:///{scratch / 'platform.db'}",
-        workspace_root=scratch / "workspaces",
-        project_root=project,
-        registry=registry,
-        relocation_root=durable,
-    )
-    try:
-        seed_test_authentication(app)
-        run_service = app.state.run_service
-        run_id = run_service.create_run("fake", WorkflowInputs(config={})).run_id
-        run_service.transition_run(run_id, RunStatus.VALIDATING)
-        identity = app.state.build_identity_provider.capture("fake").value
-        run_service.complete_preflight(run_id, identity)
-        for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.SUCCEEDED):
-            run_service.transition_run(run_id, status)
-        source = app.state.workspace_root / run_id / RELATIVE_PATH
-        source.parent.mkdir(parents=True)
-        source.write_bytes(SOURCE_CONTENT)
-        os.chmod(source, SOURCE_MODE)
-        extraction = ArtifactExtractionService(
-            run_service=run_service,
-            registry=registry,
-            build_identity_provider=app.state.build_identity_provider,
-            workspace_root=app.state.workspace_root,
-        )
-        extracted = extraction.extract(run_id)
-        assert extracted.is_success, extracted.issues
-        artifact = extracted.value[0]
-        generation = run_service.get_result_state(run_id).artifact_generation
-        assert generation is not None
-        saved_url = f"/api/v1/runs/{run_id}/artifacts/{artifact.artifact_id}/download"
-        saved_params = {"generation": generation, "revision": artifact.revision}
-        client = ApiTestClient(app)
-        relocation = ArtifactDiskRelocation(
-            source_root=app.state.workspace_root,
-            durable_root=durable,
-        )
-        original = client.get(saved_url, params=saved_params)
-        assert original.status_code == 200
-        assert original.content == SOURCE_CONTENT
-
-        source.write_bytes(REPLACEMENT_CONTENT)
-        os.chmod(source, SOURCE_MODE)
-        assert len(source.read_bytes()) == len(SOURCE_CONTENT)
-        try:
-            relocation.capture(
-                run_id=run_id,
-                artifact_id=artifact.artifact_id,
-                generation=generation,
-                revision=artifact.revision,
-                relative_path=RELATIVE_PATH,
-                output_type=str(artifact.metadata["output_type"]),
-                path_identity=str(
-                    artifact.metadata[ARTIFACT_PATH_IDENTITY_METADATA_KEY]
-                ),
-                expected_size=int(artifact.metadata["size_bytes"]),
-                content=REPLACEMENT_CONTENT,
-                mode=SOURCE_MODE,
-            )
-        except ArtifactDiskRelocationError as exc:
-            assert exc.reason_code == "relocation_indexed_revision_mismatch"
-        else:
-            raise AssertionError("equal-length scratch edit was sealed")
-
-        try:
-            app.state.artifact_download_service.capture_relocation(
-                relocation,
-                run_id=run_id,
-                artifact_id=artifact.artifact_id,
-                expected_generation=generation,
-                expected_revision=artifact.revision,
-            )
-        except ArtifactDiskRelocationError as exc:
-            assert exc.reason_code == "relocation_indexed_revision_mismatch"
-        else:
-            raise AssertionError("indexed capture published the edited scratch file")
-
-        journal = durable / "journals" / run_id / f"{artifact.artifact_id}.json"
-        assert not journal.exists()
-        decision = lookup_switched_download(
-            durable,
-            run_id=run_id,
-            artifact_id=artifact.artifact_id,
-            generation=generation,
-            revision=artifact.revision,
-            relative_path=RELATIVE_PATH,
-            size_bytes=len(SOURCE_CONTENT),
-        )
-        assert decision.kind == "absent"
-        conflict = client.get(saved_url, params=saved_params)
-        assert conflict.status_code == 409
-        assert _reason(conflict) == "ARTIFACT_DOWNLOAD_REVISION_MISMATCH"
-        assert REPLACEMENT_CONTENT not in conflict.content
-        _assert_private(conflict, scratch, durable)
-        assert source.read_bytes() == REPLACEMENT_CONTENT
-    finally:
-        _close(app)
-
-
-def test_saved_link_reads_durable_bytes_after_resumable_switch(tmp_path: Path) -> None:
-    scratch = tmp_path / "scratch"
-    durable = tmp_path / "durable"
-    project = scratch / "project"
-    _project(project)
-    candidate = ExtractedArtifactCandidate(
-        output_type="macs3_peak",
-        relative_path=RELATIVE_PATH,
-        mime_type="text/tab-separated-values",
-        metadata={"catalog_id": "macs3_peak", "scope": "project"},
-    )
-    adapter = ArtifactAdapter((candidate,))
-    adapter.identity_root = project
-    registry = WorkflowRegistry([adapter])
-    app = create_app(
-        database_url=f"sqlite:///{scratch / 'platform.db'}",
-        workspace_root=scratch / "workspaces",
-        project_root=project,
-        registry=registry,
-        relocation_root=durable,
-    )
-    try:
-        seed_test_authentication(app)
-        run_service = app.state.run_service
-        run_id = run_service.create_run("fake", WorkflowInputs(config={})).run_id
-        run_service.transition_run(run_id, RunStatus.VALIDATING)
-        identity = app.state.build_identity_provider.capture("fake").value
-        run_service.complete_preflight(run_id, identity)
-        for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.SUCCEEDED):
-            run_service.transition_run(run_id, status)
-        source = app.state.workspace_root / run_id / RELATIVE_PATH
-        source.parent.mkdir(parents=True)
-        source.write_bytes(SOURCE_CONTENT)
-        os.chmod(source, SOURCE_MODE)
-        extraction = ArtifactExtractionService(
-            run_service=run_service,
-            registry=registry,
-            build_identity_provider=app.state.build_identity_provider,
-            workspace_root=app.state.workspace_root,
-        )
-        extracted = extraction.extract(run_id)
-        assert extracted.is_success, extracted.issues
-        artifact = extracted.value[0]
-        generation = run_service.get_result_state(run_id).artifact_generation
-        assert generation is not None
-        saved_url = f"/api/v1/runs/{run_id}/artifacts/{artifact.artifact_id}/download"
-        saved_params = {"generation": generation, "revision": artifact.revision}
-        client = ApiTestClient(app)
-        relocation = ArtifactDiskRelocation(
-            source_root=app.state.workspace_root,
-            durable_root=durable,
-        )
-
-        def read() -> httpx.Response:
-            return client.get(saved_url, params=saved_params)
-
-        original = read()
-        assert original.status_code == 200
-        assert original.content == SOURCE_CONTENT
-        anonymous = _anonymous(app, saved_url, saved_params)
-        assert anonymous.status_code == 401
-        _assert_private(anonymous, scratch, durable)
-
-        sealed = app.state.artifact_download_service.capture_relocation(
-            relocation,
-            run_id=run_id,
-            artifact_id=artifact.artifact_id,
-            expected_generation=generation,
-            expected_revision=artifact.revision,
-        )
-        assert sealed.stage == "captured"
-        assert sealed.mode == SOURCE_MODE
-        assert sealed.content_sha256 == sha256(SOURCE_CONTENT).hexdigest()
-        assert sealed.size_bytes == len(SOURCE_CONTENT)
-        journal_text = (
-            durable / "journals" / run_id / f"{artifact.artifact_id}.json"
-        ).read_text(encoding="utf-8")
-        assert str(scratch) not in journal_text
-        assert str(durable) not in journal_text
-
-        interrupted = _InterruptCommit(
-            source_root=app.state.workspace_root,
-            durable_root=durable,
-        )
-        try:
-            interrupted.resume(run_id=run_id, artifact_id=artifact.artifact_id)
-        except OSError as exc:
-            assert exc.errno == errno.EIO
-        else:
-            raise AssertionError("copy committed through an interruption")
-        assert relocation.load(run_id, artifact.artifact_id).stage == "copying"
-        partial = relocation.payload_file(run_id, artifact.artifact_id).with_name(
-            "sample_peaks.narrowPeak.partial"
-        )
-        assert partial.read_bytes() == b"PARTIAL"
-
-        during_copy = read()
-        assert during_copy.status_code == 200
-        assert during_copy.content == SOURCE_CONTENT
-        assert b"PARTIAL" not in during_copy.content
-
-        copied = relocation.resume(run_id=run_id, artifact_id=artifact.artifact_id)
-        assert copied.stage == "copied"
-        payload = relocation.payload_file(run_id, artifact.artifact_id)
-        assert payload.read_bytes() == SOURCE_CONTENT
-        assert stat.S_IMODE(payload.stat().st_mode) == SOURCE_MODE
-        payload.write_bytes(b"tampered-durable")
-        os.chmod(payload, SOURCE_MODE)
-        assert read().content == SOURCE_CONTENT
-        try:
-            relocation.resume(run_id=run_id, artifact_id=artifact.artifact_id)
-        except ArtifactDiskRelocationError as exc:
-            assert exc.reason_code == "relocation_payload_mismatch"
-        else:
-            raise AssertionError("verify accepted tampered durable bytes")
-        assert relocation.load(run_id, artifact.artifact_id).stage == "copied"
-        assert read().content == SOURCE_CONTENT
-
-        restored = relocation.copy(run_id=run_id, artifact_id=artifact.artifact_id)
-        assert restored.stage == "copied"
-        verified = relocation.resume(run_id=run_id, artifact_id=artifact.artifact_id)
-        assert verified.stage == "verified"
-        assert read().content == SOURCE_CONTENT
-        switched = relocation.resume(run_id=run_id, artifact_id=artifact.artifact_id)
-        assert switched.stage == "switched"
-        assert source.read_bytes() == SOURCE_CONTENT
-        assert (
-            relocation.resume(run_id=run_id, artifact_id=artifact.artifact_id)
-            == switched
-        )
-
-        moved = read()
-        assert moved.status_code == 200
-        assert moved.content == SOURCE_CONTENT
-        assert sha256(moved.content).hexdigest() == sealed.content_sha256
-        state = run_service.get_result_state(run_id)
-        current = run_service.get_artifact(run_id, artifact.artifact_id)
-        assert state.artifact_generation == generation
-        assert current.revision == artifact.revision
-
-        source.write_bytes(b"scratch-changed\n")
-        assert read().content == SOURCE_CONTENT
-        os.chmod(payload, 0o660)
-        permission = read()
-        assert permission.status_code == 409
-        assert _reason(permission) == PUBLIC_PERMISSION_MISMATCH
-        _assert_private(permission, scratch, durable)
-        os.chmod(payload, SOURCE_MODE)
-        assert read().content == SOURCE_CONTENT
-
-        payload.write_bytes(b"durable-changed\n")
-        os.chmod(payload, SOURCE_MODE)
-        mismatch = read()
-        assert mismatch.status_code == 409
-        assert _reason(mismatch) == PUBLIC_BYTES_MISMATCH
-        _assert_private(mismatch, scratch, durable)
-        payload.write_bytes(SOURCE_CONTENT)
-        os.chmod(payload, SOURCE_MODE)
-        assert read().content == SOURCE_CONTENT
-
-        secret = durable / "secret.txt"
-        secret.write_bytes(b"SECRET-BYTES")
-        payload.unlink()
-        payload.symlink_to(secret)
-        unsafe = read()
-        assert unsafe.status_code == 409
-        assert _reason(unsafe) == PUBLIC_UNAVAILABLE
-        assert b"SECRET-BYTES" not in unsafe.content
-        _assert_private(unsafe, scratch, durable)
-        payload.unlink()
-        payload.write_bytes(SOURCE_CONTENT)
-        os.chmod(payload, SOURCE_MODE)
-        assert read().content == SOURCE_CONTENT
-
-        source.unlink()
-        without_scratch = read()
-        assert without_scratch.status_code == 200
-        assert without_scratch.content == SOURCE_CONTENT
-        anonymous_after = _anonymous(app, saved_url, saved_params)
-        assert anonymous_after.status_code == 401
-        _assert_private(anonymous_after, scratch, durable)
-        wrong_revision = dict(saved_params)
-        wrong_revision["revision"] = "artifactrev-" + "ef" * 32
-        rejected = client.get(saved_url, params=wrong_revision)
-        assert rejected.status_code == 409
-        assert _reason(rejected) == "ARTIFACT_DOWNLOAD_REVISION_CHANGED"
-    finally:
-        _close(app)
 
 
 def _capture_small(tmp_path: Path) -> tuple[ArtifactDiskRelocation, RelocationJournal]:
@@ -638,58 +285,60 @@ def test_capture_rejects_oversized_file_before_reading_it(
     adapter = ArtifactAdapter((candidate,))
     adapter.identity_root = project
     registry = WorkflowRegistry([adapter])
-    app = create_app(
-        database_url=f"sqlite:///{scratch / 'platform.db'}",
-        workspace_root=scratch / "workspaces",
-        project_root=project,
-        registry=registry,
-        relocation_root=durable,
+    from encode_pipeline.services import (
+        create_default_run_service,
+        create_default_workflow_build_identity_provider,
     )
+    from encode_pipeline.services.artifact_downloads import ArtifactDownloadService
+
+    run_service = create_default_run_service(registry)
+    builds = create_default_workflow_build_identity_provider(
+        registry, project_root=project
+    )
+    workspace = scratch / "workspaces"
+    downloads = ArtifactDownloadService(
+        run_service=run_service, workspace_root=workspace, relocation_root=durable
+    )
+    run_id = run_service.create_run("fake", WorkflowInputs(config={})).run_id
+    run_service.transition_run(run_id, RunStatus.VALIDATING)
+    identity = builds.capture("fake").value
+    run_service.complete_preflight(run_id, identity)
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.SUCCEEDED):
+        run_service.transition_run(run_id, status)
+    source = workspace / run_id / RELATIVE_PATH
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"")
+    os.truncate(source, MAX_RELOCATION_BYTES + 1)
+    os.chmod(source, SOURCE_MODE)
+    extraction = ArtifactExtractionService(
+        run_service=run_service,
+        registry=registry,
+        build_identity_provider=builds,
+        workspace_root=workspace,
+    )
+    extracted = extraction.extract(run_id)
+    assert extracted.is_success, extracted.issues
+    artifact = extracted.value[0]
+    generation = run_service.get_result_state(run_id).artifact_generation
+    assert generation is not None
     try:
-        seed_test_authentication(app)
-        run_service = app.state.run_service
-        run_id = run_service.create_run("fake", WorkflowInputs(config={})).run_id
-        run_service.transition_run(run_id, RunStatus.VALIDATING)
-        identity = app.state.build_identity_provider.capture("fake").value
-        run_service.complete_preflight(run_id, identity)
-        for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.SUCCEEDED):
-            run_service.transition_run(run_id, status)
-        source = app.state.workspace_root / run_id / RELATIVE_PATH
-        source.parent.mkdir(parents=True)
-        source.write_bytes(b"")
-        os.truncate(source, MAX_RELOCATION_BYTES + 1)
-        os.chmod(source, SOURCE_MODE)
-        extraction = ArtifactExtractionService(
-            run_service=run_service,
-            registry=registry,
-            build_identity_provider=app.state.build_identity_provider,
-            workspace_root=app.state.workspace_root,
+        downloads.capture_relocation(
+            ArtifactDiskRelocation(
+                source_root=workspace,
+                durable_root=durable,
+            ),
+            run_id=run_id,
+            artifact_id=artifact.artifact_id,
+            expected_generation=generation,
+            expected_revision=artifact.revision,
         )
-        extracted = extraction.extract(run_id)
-        assert extracted.is_success, extracted.issues
-        artifact = extracted.value[0]
-        generation = run_service.get_result_state(run_id).artifact_generation
-        assert generation is not None
-        try:
-            app.state.artifact_download_service.capture_relocation(
-                ArtifactDiskRelocation(
-                    source_root=app.state.workspace_root,
-                    durable_root=durable,
-                ),
-                run_id=run_id,
-                artifact_id=artifact.artifact_id,
-                expected_generation=generation,
-                expected_revision=artifact.revision,
-            )
-        except ArtifactDiskRelocationError as exc:
-            assert exc.reason_code == "relocation_too_large"
-        else:
-            raise AssertionError("oversized artifact was copied")
-        assert reads == []
-        journal = durable / "journals" / run_id / f"{artifact.artifact_id}.json"
-        assert not journal.exists()
-    finally:
-        _close(app)
+    except ArtifactDiskRelocationError as exc:
+        assert exc.reason_code == "relocation_too_large"
+    else:
+        raise AssertionError("oversized artifact was copied")
+    assert reads == []
+    journal = durable / "journals" / run_id / f"{artifact.artifact_id}.json"
+    assert not journal.exists()
 
 
 def _switch_small(tmp_path: Path) -> tuple[ArtifactDiskRelocation, RelocationJournal]:

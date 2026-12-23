@@ -26,6 +26,18 @@ from encode_pipeline import __version__
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_VERSION = "0.4.1"
 FRONTEND_VERSION = "1.0.0"
+RETIRED_PATHS = (
+    "encode_pipeline/__main__.py",
+    "encode_pipeline/api/",
+    "encode_pipeline/workers/",
+    "encode_pipeline/frontend_assets/",
+    "encode_pipeline/cli/app.py",
+    "encode_pipeline/cli/admin.py",
+    "encode_pipeline/cli/local_platform.py",
+    "encode_pipeline/cli/workflow",
+    "encode_pipeline/cli/results_visibility_fixture.py",
+    "encode_pipeline/services/agent.py",
+)
 NATIVE_CONSOLE_SCRIPTS = {
     "encode-dag": "encode_pipeline.cli.dag:main",
     "encode-manifest": "encode_pipeline.cli.manifest:main",
@@ -311,12 +323,9 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             "02-bulk-rnaseq": "encode_pipeline.adapters.composition:bulk_factory",
             "03-hitrac": "encode_pipeline.adapters.composition:hitrac_factory",
         }
-        # The legacy host suite owns the worker script and policy while shipped.
-        assert {
-            name: target
-            for name, target in entry_points["console_scripts"].items()
-            if name != "encode-worker"
-        } == NATIVE_CONSOLE_SCRIPTS
+        assert dict(entry_points["console_scripts"]) == NATIVE_CONSOLE_SCRIPTS
+        assert "helixweave.worker_policy" not in entry_points
+        assert not any(name.startswith(RETIRED_PATHS) for name in names)
         assert {
             "helixweave/__init__.py",
             "helixweave/sdk/__init__.py",
@@ -436,9 +445,10 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
         "helixweave-0.4.1/src/encode_pipeline/artifacts/artifact-inventory.yaml"
     ) in names
     assert not any("/encode_pipeline/deployment/" in name for name in names)
-    assert (
-        "helixweave-0.4.1/src/encode_pipeline/frontend_assets/asset-manifest.json"
-    ) not in names
+    assert not any(
+        name.removeprefix("helixweave-0.4.1/src/").startswith(RETIRED_PATHS)
+        for name in names
+    )
     assert not any(name.startswith("helixweave-0.4.1/test/") for name in names)
 
 
