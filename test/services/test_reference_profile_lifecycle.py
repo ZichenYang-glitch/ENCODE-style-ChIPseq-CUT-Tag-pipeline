@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -23,14 +22,12 @@ from encode_pipeline.platform.adapters import (
 )
 from encode_pipeline.platform.builds import WorkflowBuildIdentity
 from encode_pipeline.platform.data_registry import ProjectSampleSelection
-from encode_pipeline.platform.execution import RunExecutionAssignment
 from encode_pipeline.platform.reference_profiles import (
     AdapterReferenceBindingIdentity,
     BoundWorkflowReference,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.results import Result
-from encode_pipeline.platform.runs import RunStatus
 from encode_pipeline.services.private_reference_profiles import (
     PrivateReferenceProfileConfig,
 )
@@ -44,8 +41,6 @@ from encode_pipeline.services.reference_profile_runtime import (
 )
 from encode_pipeline.services.run_repositories import InMemoryRunRepository
 from encode_pipeline.services.runs import RunService
-from encode_pipeline.services.run_submission import RunSubmissionService
-from encode_pipeline.services.run_submission import RunExecutionUnavailableError
 from encode_pipeline.services.validated_inputs import (
     ValidatedInputService,
     ValidatedRunCreationService,
@@ -414,95 +409,6 @@ def test_exact_revision_is_frozen_path_free_and_atomically_copied_to_run(
         harness.close()
 
 
-@pytest.mark.parametrize("backend", ("memory", "sqlite"))
-def test_start_rechecks_bound_build_identity_not_registered_base(
-    tmp_path: Path,
-    backend: str,
-) -> None:
-    harness = _LifecycleHarness(tmp_path, backend)
-
-    class _Queue:
-        backend = "rq"
-        queue_name = "reference-test"
-
-        def enqueue_execution(self, assignment: RunExecutionAssignment) -> str:
-            return assignment.job_id
-
-    try:
-        revision = harness.register("revision-one", "GRCh38 primary")
-        harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
-        snapshot = harness.validation.validate(
-            WORKFLOW_ID,
-            WorkflowInputs(config={"user_setting": "visible"}),
-            reference_profile_revision_id=revision.revision_id,
-        ).value
-        assert snapshot is not None
-        created = harness.creation.create_run(WORKFLOW_ID, snapshot.snapshot_id)
-        harness.runs.transition_run(created.record.run_id, RunStatus.VALIDATING)
-        harness.runs.complete_preflight(
-            created.record.run_id,
-            snapshot.workflow_build_identity,
-        )
-        submission = RunSubmissionService(
-            harness.runs,
-            _Queue(),
-            build_identity_provider=harness.builds,
-            reference_profile_resolver=harness.resolver,
-        )
-
-        queued = submission.start_run(created.record.run_id)
-
-        assert queued.status is RunStatus.QUEUED
-        assert (
-            harness.runs.get_workflow_build_identity(created.record.run_id).digest
-            == "a" * 64
-        )
-    finally:
-        harness.close()
-
-
-def test_start_rejects_reference_evidence_without_runtime_resolver(
-    tmp_path: Path,
-) -> None:
-    harness = _LifecycleHarness(tmp_path, "memory")
-
-    class _Queue:
-        backend = "rq"
-        queue_name = "reference-test"
-
-        def enqueue_execution(self, assignment: RunExecutionAssignment) -> str:
-            return assignment.job_id
-
-    try:
-        revision = harness.register("revision-one", "GRCh38 primary")
-        harness.profiles.enable(PROFILE_ID, revision_id=revision.revision_id)
-        snapshot = harness.validation.validate(
-            WORKFLOW_ID,
-            WorkflowInputs(config={"user_setting": "visible"}),
-            reference_profile_revision_id=revision.revision_id,
-        ).value
-        assert snapshot is not None
-        created = harness.creation.create_run(WORKFLOW_ID, snapshot.snapshot_id)
-        harness.runs.transition_run(created.record.run_id, RunStatus.VALIDATING)
-        harness.runs.complete_preflight(
-            created.record.run_id,
-            snapshot.workflow_build_identity,
-        )
-        submission = RunSubmissionService(
-            harness.runs,
-            _Queue(),
-            build_identity_provider=harness.builds,
-        )
-
-        with pytest.raises(RunExecutionUnavailableError):
-            submission.start_run(created.record.run_id)
-
-        assert harness.runs.get_run(created.record.run_id).status is RunStatus.PLANNED
-        assert harness.runs.get_execution_assignment(created.record.run_id) is None
-    finally:
-        harness.close()
-
-
 def test_missing_disabled_stale_and_identity_drift_fail_closed(tmp_path: Path) -> None:
     harness = _LifecycleHarness(tmp_path, "memory")
     try:
@@ -711,7 +617,7 @@ def test_run_creation_rechecks_complete_reference_snapshot_evidence(
         harness.close()
 
 
-@pytest.mark.parametrize("stage", ["consume", "replay", "preflight", "start"])
+@pytest.mark.parametrize("stage", ["consume", "replay"])
 @pytest.mark.parametrize(
     "coordinate",
     [
@@ -736,8 +642,6 @@ def test_run_creation_rechecks_complete_reference_snapshot_evidence(
 def test_structured_identity_drift_at_admission_boundaries(
     tmp_path, monkeypatch, stage, coordinate
 ):
-    from encode_pipeline.services.preflight import LocalPreflightService
-    from encode_pipeline.services.run_submission import RunWorkflowBuildChangedError
     from encode_pipeline.services.validated_inputs import (
         ValidatedSnapshotDataInvalidError,
     )
@@ -773,26 +677,10 @@ def test_structured_identity_drift_at_admission_boundaries(
     ).value
     assert snapshot is not None
     tags = {"label": "same"}
-    queue_calls = []
-
-    def enqueue(assignment):
-        queue_calls.append(assignment)
-        return assignment.job_id
-
-    queue = SimpleNamespace(backend="rq", queue_name="test", enqueue_execution=enqueue)
-    submission = RunSubmissionService(
-        harness.runs,
-        queue,
-        build_identity_provider=harness.builds,
-        reference_profile_resolver=harness.resolver,
-    )
     if stage != "consume":
         run_id = harness.creation.create_run(
             WORKFLOW_ID, snapshot.snapshot_id, tags=tags
         ).record.run_id
-    if stage == "start":
-        harness.runs.transition_run(run_id, RunStatus.VALIDATING)
-        harness.runs.complete_preflight(run_id, build)
     if coordinate == "revision_id":
         changed = harness.register("revision-two", "second")
         harness.profiles.enable(PROFILE_ID, revision_id=changed.revision_id)
@@ -821,20 +709,3 @@ def test_structured_identity_drift_at_admission_boundaries(
             WORKFLOW_ID, snapshot.snapshot_id, tags=tags
         )
         assert not result.created and result.record.run_id == run_id
-    elif stage == "preflight":
-        preflight = LocalPreflightService(
-            harness.runs, None, None, None, harness.builds, harness.resolver
-        )
-        result = preflight.preflight(run_id)
-        assert (
-            result.is_failure and result.issues[0].code != "PREFLIGHT_UNEXPECTED_ERROR"
-        )
-        assert harness.runs.get_run(run_id).status is RunStatus.FAILED
-    elif stage == "start":
-        with pytest.raises(
-            (RunWorkflowBuildChangedError, RunExecutionUnavailableError)
-        ):
-            submission.start_run(run_id)
-        assert (
-            queue_calls == [] and harness.runs.get_execution_assignment(run_id) is None
-        )

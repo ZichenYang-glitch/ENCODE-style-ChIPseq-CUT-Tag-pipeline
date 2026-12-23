@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "helixweave"
 version = "0.4.1"
-description = "HelixWeave local omics platform Python package"
+description = "HelixWeave native tools and legacy workflow adapters"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
@@ -24,18 +24,10 @@ Homepage = "https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pi
 Repository = "https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline"
 
 [project.optional-dependencies]
-api = [
+legacy = [
     "alembic>=1.13,<2",
     "argon2-cffi>=25.1,<26",
-    "fastapi",
-    "uvicorn[standard]",
-    "httpx",
-    "redis>=7,<9",
-    "rq>=2.10,<2.11",
     "sqlalchemy>=2,<3",
-]
-llm-openai = [
-    "openai",
 ]
 dev = [
     "coverage[toml]>=7.10.6,<8",
@@ -44,7 +36,6 @@ dev = [
     "pytest-cov>=7,<8",
     "ruff==0.15.21",
     "mypy",
-    "fakeredis[lua]>=2.36,<3",
     "snakefmt",
 ]
 

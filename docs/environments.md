@@ -179,7 +179,7 @@ selected workflow is ready.
 | --- | --- | --- |
 | ENCODE | Put the tools from `chipseq.lock` and the rule-specific environments on the tool search path. Set `MULTIQC` to the executable from `multiqc.lock` for the staged FastQC check. | `-m real_execution test/real_execution` |
 | Hi-TrAC | Supply `HELIXWEAVE_HITRAC_RUNTIME_BINDING`, `HELIXWEAVE_HITRAC_REFERENCE_BINDING`, `HELIXWEAVE_HITRAC_REFERENCE_SHA256`, and `HELIXWEAVE_HITRAC_TINY_INPUTS`. See the [Hi-TrAC contract](development/hitrac-preprocess-contract.md). | `-m real_execution test/hitrac_qualification` |
-| Bulk RNA-seq | Prepare the pinned offline nf-core/rnaseq 3.26.0 runtime and tiny fixture manifest. Set `HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION=1` and the runtime, fixture, Redis and managed Docker settings required by the [real-execution harness](../test/bulk_rnaseq_real_execution/support.py). | `-m bulk_rnaseq_real_execution test/bulk_rnaseq_real_execution` |
+| Bulk RNA-seq | Prepare the pinned offline nf-core/rnaseq 3.26.0 runtime and tiny fixture manifest. Set `HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION=1` and the runtime, fixture and managed Docker settings required by the [real-execution harness](../test/bulk_rnaseq_real_execution/support.py). | `-m bulk_rnaseq_real_execution test/bulk_rnaseq_real_execution` |
 
 For G2 data sets, native comparisons and acceptance thresholds, see the
 [scientific qualification guide](development/real-execution-harness.md).

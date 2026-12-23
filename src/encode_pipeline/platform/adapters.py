@@ -65,8 +65,6 @@ if TYPE_CHECKING:
         WorkflowInputBundle,
     )
     from encode_pipeline.platform.builds import WorkflowBuildIdentity
-    from encode_pipeline.platform.planning import ExecutionPlan
-    from encode_pipeline.platform.runs import RunRecord
 
 
 def supports_capability(adapter: object, name: str) -> bool:
@@ -120,15 +118,3 @@ class InputBundleImportingAdapter(Protocol):
         bundle: "WorkflowInputBundle",
     ) -> "Result[InputBundleMapping]":
         """Map verified public artifacts without mutating source or platform state."""
-
-
-@runtime_checkable
-class LocalRunDriver(Protocol):
-    """Structural protocol for local workflow execution drivers."""
-
-    def run(self, run_id: str, plan: "ExecutionPlan") -> "Result[RunRecord]":
-        """Attempt to execute the planned run locally.
-
-        Returns a Result wrapping the run record. Concrete drivers may return
-        failures for unsupported plans, missing command specs, or runtime errors.
-        """

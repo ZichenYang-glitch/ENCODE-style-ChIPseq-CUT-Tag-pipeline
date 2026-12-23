@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
-import logging
 import re
 from threading import RLock
 from typing import Any
@@ -19,10 +18,6 @@ from encode_pipeline.platform.execution import (
     RunExecutionOwnership,
     RunExecutionStopAcknowledgement,
     build_execution_job_id,
-)
-from encode_pipeline.platform.notifications import (
-    DisabledTerminalRunNotifier,
-    TerminalRunNotifier,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.result_generations import (
@@ -61,7 +56,6 @@ from encode_pipeline.services.run_security_audit import (
     build_run_action_event,
 )
 from encode_pipeline.platform.snapshots import (
-    canonical_workflow_inputs_json,
     ValidatedInputSnapshot,
     ValidatedSnapshotRunCreation,
 )
@@ -108,7 +102,6 @@ class RunService:
         registry: WorkflowRegistry,
         id_factory: Callable[[], str] | None = None,
         repository: RunRepository | None = None,
-        terminal_notifier: TerminalRunNotifier = DisabledTerminalRunNotifier(),
     ) -> None:
         if not isinstance(registry, WorkflowRegistry):
             raise ValueError("RunService registry must be WorkflowRegistry")
@@ -119,11 +112,6 @@ class RunService:
         self._repository = (
             repository if repository is not None else InMemoryRunRepository()
         )
-        if terminal_notifier is None or not callable(
-            getattr(terminal_notifier, "notify_terminal_run", None)
-        ):
-            raise ValueError("terminal_notifier must be explicitly composed")
-        self._terminal_notifier = terminal_notifier
         self._lock = RLock()
 
     @property
@@ -473,92 +461,6 @@ class RunService:
         with self._lock:
             return self._repository.get_execution_assignment(run_id)
 
-    def bind_execution_cleanup_identity(
-        self,
-        run_id: str,
-        *,
-        expected_assignment: RunExecutionAssignment,
-        managed_container_scope: str | None,
-        managed_container_endpoint_identity: str | None,
-    ) -> RunExecutionAssignment:
-        """Bind the rebuilt command's path-safe cleanup identity before execution."""
-        with self._lock:
-            current = self._repository.get_run(run_id)
-            if current.status is not RunStatus.QUEUED:
-                raise ConcurrentRunUpdateError(
-                    f"Run {run_id!r} is no longer eligible for cleanup binding."
-                )
-            assignment = self._repository.get_execution_assignment(run_id)
-            if assignment is None or assignment != expected_assignment:
-                raise ConcurrentRunUpdateError(
-                    f"Run {run_id!r} execution assignment changed before cleanup binding."
-                )
-            if assignment.claimed_at is None:
-                raise ValueError("execution assignment has not been claimed")
-            return self._repository.bind_execution_cleanup_identity(
-                run_id,
-                expected_status=RunStatus.QUEUED,
-                expected_assignment=assignment,
-                managed_container_scope=managed_container_scope,
-                managed_container_endpoint_identity=(
-                    managed_container_endpoint_identity
-                ),
-            )
-
-    def confirm_execution_requeue_observed(
-        self,
-        run_id: str,
-        *,
-        job_id: str,
-        backend: str,
-        queue_name: str,
-    ) -> RunExecutionAssignment:
-        """Durably confirm a pending requeue at exact worker entry.
-
-        A worker that has already proven the stable assignment identity is
-        stronger delivery evidence than an expiring RQ record. Normal initial
-        executions and already-confirmed retries remain mutation-free.
-        """
-        with self._lock:
-            current = self._repository.get_run(run_id)
-            assignment = self._repository.get_execution_assignment(run_id)
-            if assignment is None or (
-                assignment.run_id != run_id
-                or assignment.job_id != job_id
-                or assignment.backend != backend
-                or assignment.queue_name != queue_name
-            ):
-                raise ValueError("execution assignment identity does not match")
-            if (
-                assignment.requeue_requested_at is None
-                or assignment.requeue_confirmed_at is not None
-            ):
-                return assignment
-            if current.status not in {
-                RunStatus.QUEUED,
-                RunStatus.RUNNING,
-                RunStatus.SUCCEEDED,
-                RunStatus.FAILED,
-                RunStatus.CANCELLED,
-            }:
-                raise ValueError("pending execution requeue status is invalid")
-            return self._repository.confirm_execution_requeue(
-                run_id,
-                expected_status=current.status,
-                expected_assignment=assignment,
-                confirmed_at=datetime.now(timezone.utc),
-                event=RunEventDraft(
-                    event_type="run_requeue_delivery_observed_by_worker",
-                    message="Worker observed the exact administrator requeue.",
-                    status=None,
-                    stage="execution",
-                    context={
-                        "reason_code": "RUN_REQUEUED_BY_ADMIN_RECOVERY",
-                        "confirmation_source": "worker_entry",
-                    },
-                ),
-            )
-
     def mark_execution_dispatched(
         self,
         run_id: str,
@@ -800,10 +702,7 @@ class RunService:
                 if not was_recovered:
                     continue
                 recovered.append(updated)
-            recovered_runs = tuple(recovered)
-        for record in recovered_runs:
-            self._notify_terminal_safely(record.run_id, record.status)
-        return recovered_runs
+            return tuple(recovered)
 
     def _emit_event(
         self,
@@ -828,27 +727,6 @@ class RunService:
                 issue=issue,
             ),
         )
-
-    def snapshot_matches_run(
-        self, record: RunRecord, identity: WorkflowBuildIdentity
-    ) -> bool:
-        """Verify validated build, canonical payload and independent reference evidence."""
-        with self._lock:
-            try:
-                snapshot = self._repository.snapshot_for_run(record.run_id)
-                if snapshot is None:
-                    return True  # Runs created directly have no validated snapshot.
-                return (
-                    snapshot.workflow_build_identity.matches(identity)
-                    and snapshot.canonical_payload
-                    == canonical_workflow_inputs_json(WorkflowInputs(**record.inputs))
-                    and self._repository.get_validated_reference_binding(
-                        snapshot.snapshot_id
-                    )
-                    == self._repository.get_run_reference_binding(record.run_id)
-                )
-            except (KeyError, TypeError, ValueError):
-                return False
 
     def get_workflow_build_identity(
         self,
@@ -985,8 +863,6 @@ class RunService:
                 ),
                 security_audit=security_audit,
             )
-        if to_status in {RunStatus.FAILED, RunStatus.CANCELLED}:
-            self._notify_terminal_safely(run_id, to_status)
         return updated
 
     def request_execution_cancellation(
@@ -1045,7 +921,7 @@ class RunService:
             context={"reason_code": "WORKER_STOP_WITHOUT_CANCELLATION"},
         )
         with self._lock:
-            acknowledgement = self._repository.acknowledge_execution_stop(
+            return self._repository.acknowledge_execution_stop(
                 run_id,
                 job_id=job_id,
                 backend=backend,
@@ -1078,12 +954,6 @@ class RunService:
                     issue=issue,
                 ),
             )
-        if acknowledgement.transitioned:
-            self._notify_terminal_safely(
-                run_id,
-                acknowledgement.record.status,
-            )
-        return acknowledgement
 
     def cancel_run(
         self,
@@ -1148,28 +1018,7 @@ class RunService:
                     # Re-read SQLite and re-apply the terminal/RUNNING policy.
                     continue
                 break
-        self._notify_terminal_safely(run_id, RunStatus.CANCELLED)
         return updated
-
-    def _notify_terminal_safely(self, run_id: str, status: RunStatus) -> None:
-        """Keep best-effort notification isolated from durable lifecycle state."""
-
-        try:
-            self._terminal_notifier.notify_terminal_run(run_id, status)
-        except Exception:
-            try:
-                logging.getLogger(__name__).warning(
-                    "TERMINAL_NOTIFIER_FAILED "
-                    "component=run_service phase=notify_terminal",
-                    extra={
-                        "component": "run_service",
-                        "phase": "notify_terminal",
-                        "reason_code": "TERMINAL_NOTIFIER_FAILED",
-                    },
-                )
-            except Exception:
-                pass  # Diagnostics must not alter the durable lifecycle result.
-            return
 
     def publish_result_bundle(
         self,

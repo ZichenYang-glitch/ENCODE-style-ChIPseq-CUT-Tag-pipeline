@@ -41,6 +41,7 @@ cd HelixWeave-candidate-*-linux-amd64 &&
 sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 ```
 
+The CLI, embedded workbench and Packs need no legacy Python SDK.
 Use the kit's `./helixweave`. Installing the Python project no longer creates
 this command. If `type -a helixweave` shows an older command, keep that
 environment intact and use the explicit path. For the former Compose demo,

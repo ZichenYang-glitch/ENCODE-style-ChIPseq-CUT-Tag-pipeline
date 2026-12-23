@@ -285,7 +285,7 @@ def test_capture_rejects_oversized_file_before_reading_it(
     adapter = ArtifactAdapter((candidate,))
     adapter.identity_root = project
     registry = WorkflowRegistry([adapter])
-    from encode_pipeline.services import (
+    from encode_pipeline.services.defaults import (
         create_default_run_service,
         create_default_workflow_build_identity_provider,
     )

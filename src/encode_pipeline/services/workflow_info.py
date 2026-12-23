@@ -18,7 +18,7 @@ from encode_pipeline.platform.registry import (
     declares_workflow_execution,
 )
 from encode_pipeline.platform.results import Issue, Result
-from encode_pipeline.platform.plugin_values import PluginOperationError
+from helixweave._plugin_values import PluginOperationError
 
 
 class WorkflowInfoService:

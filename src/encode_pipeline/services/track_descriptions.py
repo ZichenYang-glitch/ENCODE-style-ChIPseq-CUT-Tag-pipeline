@@ -2,7 +2,7 @@
 
 from helixweave.sdk import TrackArtifact, TrackDescriptor
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.platform.plugin_values import PluginOperationError
+from helixweave._plugin_values import PluginOperationError
 
 
 def describe_browser_artifact(

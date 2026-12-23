@@ -81,65 +81,6 @@ class FakeAdapter:
         return Result.success(())
 
 
-class RecordingTerminalNotifier:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, RunStatus, bool]] = []
-
-    def notify_terminal_run(
-        self,
-        run_id: str,
-        status: RunStatus,
-        *,
-        include_qc: bool = False,
-    ) -> None:
-        self.calls.append((run_id, status, include_qc))
-
-
-@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
-@pytest.mark.parametrize("notifier_fails", [False, True])
-def test_notifier_diagnostic_preserves_terminal_state_and_events(
-    status, notifier_fails, tmp_path, monkeypatch, assert_failure_diagnostics
-):
-    private = str(tmp_path / "PRIVATE_NOTIFIER_PATH")
-    monkeypatch.setenv("HELIX_TEST_PRIVATE", "PRIVATE_NOTIFIER_ENV")
-    calls = []
-
-    class Notifier:
-        def notify_terminal_run(self, run_id, state, *, include_qc=False):
-            # Notification happens after the canonical terminal transition.
-            assert service.get_run(run_id).status is state
-            assert service.get_run(run_id).ended_at is not None
-            calls.append((run_id, state, include_qc))
-            if notifier_fails:
-                raise RuntimeError(private + " PRIVATE_NOTIFIER_TEXT")
-
-    service = RunService(
-        registry=WorkflowRegistry(adapters=[FakeAdapter()]),
-        terminal_notifier=Notifier(),
-        id_factory=lambda: "run-1",
-    )
-    service.create_run("fake", WorkflowInputs(config={"private": private}))
-    service.transition_run("run-1", RunStatus.VALIDATING)
-    result = service.transition_run("run-1", status)
-    assert result == service.get_run("run-1")
-    assert result.status is status
-    events = service.list_events("run-1")
-    assert [event.status for event in events] == [
-        RunStatus.CREATED,
-        RunStatus.VALIDATING,
-        status,
-    ]
-    assert service.cancel_run("run-1") == result
-    assert service.list_events("run-1") == events
-    assert calls == [("run-1", status, False)]
-    assert_failure_diagnostics(
-        [("run_service", "notify_terminal", "TERMINAL_NOTIFIER_FAILED")]
-        if notifier_fails
-        else [],
-        private=(private, "PRIVATE_NOTIFIER_TEXT", "PRIVATE_NOTIFIER_ENV"),
-    )
-
-
 def _succeed_run(service: RunService, run_id: str) -> None:
     for status in (
         RunStatus.VALIDATING,
@@ -372,62 +313,6 @@ def test_cancel_run_is_idempotent_for_terminal_run():
     assert record.status is RunStatus.FAILED
     assert record.cancellation_reason is None
     assert service.list_events("run-1") == before_events
-
-
-@pytest.mark.parametrize(
-    ("scenario", "expected_calls"),
-    (
-        ("actual_failed_winner", [("run-1", RunStatus.FAILED, False)]),
-        ("already_terminal_cancel", []),
-        ("losing_succeeded_cas", []),
-    ),
-)
-def test_terminal_notification_requires_the_actual_terminal_cas_winner(
-    scenario: str,
-    expected_calls: list[tuple[str, RunStatus, bool]],
-) -> None:
-    registry = WorkflowRegistry(adapters=[FakeAdapter()])
-    repository = InMemoryRunRepository()
-    notifier = RecordingTerminalNotifier()
-    service = RunService(
-        registry=registry,
-        id_factory=lambda: "run-1",
-        repository=repository,
-        terminal_notifier=notifier,
-    )
-    service.create_run("fake", WorkflowInputs(config={}))
-    service.transition_run("run-1", RunStatus.VALIDATING)
-
-    if scenario == "actual_failed_winner":
-        service.transition_run("run-1", RunStatus.FAILED)
-    elif scenario == "already_terminal_cancel":
-        service.transition_run("run-1", RunStatus.FAILED)
-        notifier.calls.clear()
-        service.cancel_run("run-1", reason="already terminal")
-    else:
-        for status in (
-            RunStatus.PLANNED,
-            RunStatus.QUEUED,
-            RunStatus.RUNNING,
-        ):
-            service.transition_run("run-1", status)
-        original_update = repository.update_run
-
-        def lose_success_cas(record, *, expected_status, event, **kwargs):
-            if record.status is RunStatus.SUCCEEDED:
-                raise ConcurrentRunUpdateError("success CAS lost")
-            return original_update(
-                record,
-                expected_status=expected_status,
-                event=event,
-                **kwargs,
-            )
-
-        repository.update_run = lose_success_cas  # type: ignore[method-assign]
-        with pytest.raises(ConcurrentRunUpdateError, match="success CAS lost"):
-            service.transition_run("run-1", RunStatus.SUCCEEDED)
-
-    assert notifier.calls == expected_calls
 
 
 def test_cancel_run_refuses_running_without_mutating_run_or_events():
@@ -1040,11 +925,9 @@ def test_recover_interrupted_runs_preserves_quiescent_and_terminal_states():
 
 def test_recover_interrupted_runs_is_idempotent_after_terminal_transition():
     registry = WorkflowRegistry(adapters=[FakeAdapter()])
-    notifier = RecordingTerminalNotifier()
     service = RunService(
         registry=registry,
         id_factory=lambda: "run-1",
-        terminal_notifier=notifier,
     )
     service.create_run("fake", WorkflowInputs(config={}))
     service.transition_run("run-1", RunStatus.VALIDATING)
@@ -1056,29 +939,10 @@ def test_recover_interrupted_runs_is_idempotent_after_terminal_transition():
     assert len(first) == 1
     assert second == ()
     assert service.list_events("run-1") == events_after_first
-    assert notifier.calls == [("run-1", RunStatus.FAILED, False)]
+    assert first[0].status is RunStatus.FAILED
 
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
-
-
-def test_services_package_exports_run_service():
-    code = """
-        from encode_pipeline.services import RunService
-        print(RunService.__name__)
-    """
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(SRC_ROOT)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    proc = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "RunService"
 
 
 def test_importing_run_service_does_not_import_upper_layers():

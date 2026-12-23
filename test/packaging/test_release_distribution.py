@@ -36,7 +36,11 @@ RETIRED_PATHS = (
     "encode_pipeline/cli/local_platform.py",
     "encode_pipeline/cli/workflow",
     "encode_pipeline/cli/results_visibility_fixture.py",
-    "encode_pipeline/services/agent.py",
+    "encode_pipeline/services/agent",
+    "encode_pipeline/services/llm",
+    "encode_pipeline/services/run_queue.py",
+    "encode_pipeline/services/run_submission.py",
+    "encode_pipeline/services/local_run_driver.py",
 )
 NATIVE_CONSOLE_SCRIPTS = {
     "encode-dag": "encode_pipeline.cli.dag:main",
@@ -311,12 +315,16 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             if requirement.marker is None
         }
         assert str(runtime_requirements["packaging"].specifier) == "<27,>=24.2"
-        (openai_requirement,) = tuple(
-            requirement for requirement in requirements if requirement.name == "openai"
-        )
-        assert openai_requirement.marker is not None
-        assert openai_requirement.marker.evaluate({"extra": "llm-openai"})
-        assert not openai_requirement.marker.evaluate({"extra": "api"})
+        assert set(metadata.get_all("Provides-Extra")) == {"legacy", "dev"}
+        assert not {req.name for req in requirements} & {
+            "fastapi",
+            "uvicorn",
+            "httpx",
+            "redis",
+            "rq",
+            "fakeredis",
+            "openai",
+        }
         assert dict(entry_points["console_scripts"]) == EXPECTED_CONSOLE_SCRIPTS
         assert dict(entry_points["helixweave.adapters"]) == {
             "01-encode": "encode_pipeline.adapters.composition:encode_factory",

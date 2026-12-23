@@ -27,12 +27,12 @@ EXPECTED_RUNTIME_LICENSES = {
 }
 
 
-def test_argon2_cffi_is_an_explicit_bounded_api_dependency() -> None:
+def test_argon2_cffi_is_an_explicit_bounded_legacy_dependency() -> None:
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
         "project"
     ]
 
-    assert "argon2-cffi>=25.1,<26" in project["optional-dependencies"]["api"]
+    assert "argon2-cffi>=25.1,<26" in project["optional-dependencies"]["legacy"]
     assert "argon2-cffi>=25.1,<26" not in project["dependencies"]
 
 
@@ -58,7 +58,7 @@ def test_ci_lock_contains_the_complete_argon2_runtime_chain() -> None:
     assert "/pycparser-3.0-" in lock
 
 
-def test_wheel_metadata_places_argon2_in_the_api_extra(tmp_path: Path) -> None:
+def test_wheel_metadata_places_argon2_in_the_legacy_extra(tmp_path: Path) -> None:
     build_root = tmp_path / "source"
     build_root.mkdir()
     for filename in (
@@ -109,5 +109,5 @@ def test_wheel_metadata_places_argon2_in_the_api_extra(tmp_path: Path) -> None:
     assert Version("25.1") in argon2.specifier
     assert Version("26") not in argon2.specifier
     assert argon2.marker is not None
-    assert argon2.marker.evaluate({"extra": "api"}) is True
+    assert argon2.marker.evaluate({"extra": "legacy"}) is True
     assert argon2.marker.evaluate({"extra": ""}) is False

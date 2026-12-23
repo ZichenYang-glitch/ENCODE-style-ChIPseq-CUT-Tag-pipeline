@@ -25,10 +25,15 @@ Both `./start-demo` and `./start-site` use the executable beside the launcher.
 An older Python installation earlier on `PATH` must not change which binary
 starts. Do not modify an existing environment or reuse an old demo database.
 
-The Python wheel provides only the native commands `encode-validate`,
-`encode-manifest` and `encode-dag`. It retains adapter discovery and SDK
-self-tests. The Python platform launcher, API, web assets and Worker have
-been retired. Use the Linux kit for platform operations.
+The Linux kit runs the CLI, embedded workbench and Packs without installing
+the Python wheel or its SDK. The demo uses system Python for its launcher and
+counting script. Add workflows through Packs and optional Hooks.
+
+The Python wheel still provides `encode-validate`, `encode-manifest` and
+`encode-dag`. Its `legacy` extra groups SQLAlchemy, Alembic and Argon2 for
+legacy storage, account and adapter checks. The former `api` and `llm-openai`
+extras, platform launcher, API, web assets and Worker have retired. Adapter
+discovery and SDK self-tests remain during the adapter transition.
 
 For a packaging change, check the installed wheel's entry points. Run the
 [offline demo](../../README.md#try-the-offline-demo) both with a clean `PATH`

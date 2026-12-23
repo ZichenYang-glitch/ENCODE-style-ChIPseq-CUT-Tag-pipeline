@@ -18,7 +18,6 @@ from encode_pipeline.platform.adapters import (
     DagPreview,
     ExtractedArtifactCandidate,
     ExtractedQcMetricCandidate,
-    LocalRunDriver,
     QcSourceArtifact,
     QcSourceDocument,
     QcSummaryExtractingAdapter,
@@ -714,79 +713,6 @@ def test_fake_adapter_satisfies_protocol_without_inheritance():
     )
 
 
-def test_platform_exports_adapter_contract_primitives():
-    code = """
-        from encode_pipeline.platform import (
-            CommandSpec,
-            DagEdge,
-            DagNode,
-            DagPreview,
-            ExtractedArtifactCandidate,
-            ExtractedQcMetricCandidate,
-            QcSourceArtifact,
-            QcSourceDocument,
-            QcSummaryExtractingAdapter,
-            JSON_SCHEMA_DIALECT,
-            MAX_AUTHORING_REQUEST_BYTES,
-            MAX_SAMPLE_CELL_LENGTH,
-            MAX_SAMPLE_COLUMN_NAME_LENGTH,
-            MAX_SAMPLE_COLUMNS,
-            MAX_SAMPLE_ROWS,
-            WorkflowAdapter,
-            WorkflowAuthoringModes,
-            WorkflowBuildIdentityProvidingAdapter,
-            WorkflowCapabilities,
-            WorkflowInputLimits,
-            WorkflowInputModes,
-            WorkflowInputs,
-            WorkflowMetadata,
-            WorkflowSchema,
-            WorkflowSchemaCoverage,
-            WorkspacePlan,
-        )
-        print(all([
-            CommandSpec,
-            DagEdge,
-            DagNode,
-            DagPreview,
-            ExtractedArtifactCandidate,
-            ExtractedQcMetricCandidate,
-            QcSourceArtifact,
-            QcSourceDocument,
-            QcSummaryExtractingAdapter,
-            JSON_SCHEMA_DIALECT,
-            MAX_AUTHORING_REQUEST_BYTES,
-            MAX_SAMPLE_CELL_LENGTH,
-            MAX_SAMPLE_COLUMN_NAME_LENGTH,
-            MAX_SAMPLE_COLUMNS,
-            MAX_SAMPLE_ROWS,
-            WorkflowAdapter,
-            WorkflowAuthoringModes,
-            WorkflowBuildIdentityProvidingAdapter,
-            WorkflowCapabilities,
-            WorkflowInputLimits,
-            WorkflowInputModes,
-            WorkflowInputs,
-            WorkflowMetadata,
-            WorkflowSchema,
-            WorkflowSchemaCoverage,
-            WorkspacePlan,
-        ]))
-    """
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(SRC_ROOT)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    proc = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "True"
-
-
 def test_importing_platform_adapters_does_not_import_workflow_specific_modules():
     code = """
         import sys
@@ -822,11 +748,3 @@ def test_importing_platform_adapters_does_not_import_workflow_specific_modules()
         "pydantic=False",
         "snakemake=False",
     }
-
-
-def test_local_run_driver_protocol_is_runtime_checkable():
-    class _Dummy:
-        def run(self, run_id: str, plan: object) -> object:
-            return None
-
-    assert isinstance(_Dummy(), LocalRunDriver)

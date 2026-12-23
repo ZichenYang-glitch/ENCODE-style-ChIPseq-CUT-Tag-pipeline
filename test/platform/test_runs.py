@@ -390,38 +390,6 @@ def test_run_artifact_ref_metadata_is_defensively_copied():
     }
 
 
-def test_platform_package_exports_run_primitives():
-    from encode_pipeline.platform import (
-        RunArtifactRef,
-        RunEvent,
-        RunLogChunk,
-        RunRecord,
-        RunStatus,
-        can_transition,
-        require_transition,
-    )
-
-    assert [
-        RunArtifactRef.__name__,
-        RunEvent.__name__,
-        RunLogChunk.__name__,
-        RunRecord.__name__,
-        RunStatus.CREATED.value,
-        can_transition.__name__,
-        require_transition.__name__,
-    ] == [
-        "RunArtifactRef",
-        "RunEvent",
-        "RunLogChunk",
-        "RunRecord",
-        "created",
-        "can_transition",
-        "require_transition",
-    ]
-    assert can_transition(RunStatus.CREATED, RunStatus.VALIDATING)
-    assert require_transition(RunStatus.CREATED, RunStatus.VALIDATING) is None
-
-
 def test_importing_platform_runs_does_not_import_services_or_adapters():
     code = """
         import sys

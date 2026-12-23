@@ -329,25 +329,6 @@ def test_registry_does_not_expose_mutable_adapter_mapping():
     assert not hasattr(registry, "_adapters_by_id")
 
 
-def test_platform_exports_workflow_registry():
-    code = """
-        from encode_pipeline.platform import WorkflowRegistry
-        print(WorkflowRegistry.__name__)
-    """
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(SRC_ROOT)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    proc = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "WorkflowRegistry"
-
-
 def test_importing_platform_registry_does_not_import_workflow_specific_modules():
     code = """
         import sys

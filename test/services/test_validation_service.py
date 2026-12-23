@@ -176,25 +176,6 @@ def test_unexpected_adapter_exception_propagates():
         service.validate("fake", WorkflowInputs(config={}))
 
 
-def test_services_package_exports_validation_service():
-    code = """
-        from encode_pipeline.services import ValidationService
-        print(ValidationService.__name__)
-    """
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(SRC_ROOT)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    proc = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(code)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "ValidationService"
-
-
 def test_importing_validation_service_does_not_import_workflow_specific_modules():
     code = """
         import sys

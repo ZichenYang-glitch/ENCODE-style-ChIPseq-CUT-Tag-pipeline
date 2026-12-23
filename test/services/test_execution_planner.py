@@ -218,16 +218,6 @@ def test_plan_run_defensively_copies_inputs(planner, run_service):
     assert plan.inputs_snapshot["config"] == {"samples": ["s1"]}
 
 
-def test_default_factory_returns_planner(run_service):
-    from encode_pipeline.services import (
-        ExecutionPlanner,
-        create_default_execution_planner,
-    )
-
-    planner = create_default_execution_planner(run_service=run_service)
-    assert isinstance(planner, ExecutionPlanner)
-
-
 def _make_execution_plan(run_service):
     inputs = WorkflowInputs(config={}, samples=None, options={})
     record = run_service.create_run("stub", inputs)
@@ -451,16 +441,6 @@ def test_plan_workspace_propagates_path_policy_failure(run_service, tmp_path):
     assert result.is_failure is True
     issue = result.issues[0]
     assert issue.code == "WORKSPACE_BASE_DIR_RELATIVE"
-
-
-def test_default_factory_returns_workspace_planner():
-    from encode_pipeline.services import (
-        WorkspacePlanner,
-        create_default_workspace_planner,
-    )
-
-    planner = create_default_workspace_planner()
-    assert isinstance(planner, WorkspacePlanner)
 
 
 def test_workspace_planner_reconstructs_inputs_from_snapshot(run_service, tmp_path):

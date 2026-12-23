@@ -1,8 +1,8 @@
 # Bulk RNA-seq Offline Execution Boundary
 
-Status: Accepted for phased implementation. PR #151 enables only an explicitly
-runtime-composed adapter and PR #152 adds its closed result contract; product
-exposure remains deferred.
+This document records the historical Python adapter decision. Its Redis/RQ
+and Worker descriptions apply to the frozen baseline. For current execution,
+see the [Go platform and Pack boundary](platform-overview.md#python-compatibility).
 
 ## Context and decision
 

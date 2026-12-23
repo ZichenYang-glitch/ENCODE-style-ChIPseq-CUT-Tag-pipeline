@@ -1,5 +1,11 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-23 · 旧版 Python 退役，P3 统一平台运行路径
+
+**本地候选，基线 `06aee5df`。** Go 核心与内嵌 Web 负责站点运行和交付。新流程以 Pack 接入，按需使用 Hook。P3 已移除旧 Python 启动器、API、前端资产、Worker、队列和服务专用依赖。Linux 包的安装、运行及流程接入均不依赖旧 Python SDK。原生工具、资源与历史结果读取按[共享代码边界](../architecture/platform-overview.md#python-compatibility)保留。
+
+P4 随 Bulk、Hi-TrAC、ENCODE 旧适配器逐项退役，核对现行调用方、已知在用插件与存续接口承诺。三者均无时，P5 一并清理旧 SDK、自检、示例插件、专属注册和依赖。仅旧服务、示例和自测的引用不构成独立需求。旧库迁移与 ORM 须另验历史副本后再退役。
+
 ## 2026-12-23 · 旧版 Python 退役，P2 分离共享代码
 
 **本地候选，基线 `f94c6b7b`。** 按[共享代码边界](../architecture/platform-overview.md#python-compatibility)先固定打包资源、来源识别和原生工具的行为，再移除无人使用的产物转发层，分离 SDK 契约与插件自检。验收比较固定生成件、原生工具输出、新旧类型身份和隔离安装的插件。保留现有服务、适配器与历史结果，后续按实际调用方退役。

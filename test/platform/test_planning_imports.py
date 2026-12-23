@@ -44,17 +44,10 @@ WORKFLOW_IDS = {
 EXTERNAL = {
     "alembic",
     "argon2",
-    "fastapi",
     "jsonschema",
-    "openai",
     "packaging",
-    "pydantic",
-    "redis",
-    "rq",
     "sqlalchemy",
-    "starlette",
     "typing_extensions",
-    "uvicorn",
     "yaml",
 }
 FACADE_FORBIDDEN = {

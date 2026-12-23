@@ -202,7 +202,7 @@ CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operat
 | 取消与发布竞争 | `BeginPublish` 比较当前 A、epoch、revision、预期旧 G 和空取消意图。取消先赢则禁止切指针。发布先赢则 R/A `publishing` | 鉴权后的取消先查已提交发布意图（优先于通用版本冲突），立即返回 `409 PUBLISH_IN_PROGRESS` 和当前状态。发布完成后返回已成立的终态 |
 | 投影完整新 G | 一笔事务登记全套衍生索引、切 `projected_generation`、G `retained`、R/A `succeeded`、关闭 A、释放缓存并写唯一发布事件 | 读事务只见一套完整投影。`succeeded/failed/cancelled` 为 R 吸收态。显式引擎续跑只从 `retryable` 开始 |
 
-关闭 A、设置 `finished_at`、清空 `active_attempt_id` 与释放 `held` 在同一事务。租约到期只授予对账机会。已 claim 但 `launch_permitted_at` 为空时，恢复器可在写者锁内对原 A、租约所有者和版本做 CAS 接管，保留单调 claim 标记，旧所有者不能取得许可。许可一旦发出即按可能已启动处理。原 Python 的独占领取、先记取消再清场、最终失败 CAS 可能输给并发取消，以及旧代一直可读到投影提交的行为都有回归锚点。[领取与事件 L2016](../../src/encode_pipeline/persistence/repositories.py#L2016) · [原子结果提交 L1156](../../src/encode_pipeline/persistence/repositories.py#L1156) · [恢复时复查清场 L454](../../src/encode_pipeline/services/run_recovery.py#L454) · [取消争用 L1242](../../test/services/test_run_recovery.py#L1242) · [旧代读事务 L213](../../test/services/test_atomic_result_bundle.py#L213)
+关闭 A、设置 `finished_at`、清空 `active_attempt_id` 与释放 `held` 在同一事务。租约到期只授予对账机会。已 claim 但 `launch_permitted_at` 为空时，恢复器可在写者锁内对原 A、租约所有者和版本做 CAS 接管，保留单调 claim 标记，旧所有者不能取得许可。许可一旦发出即按可能已启动处理。原 Python 的独占领取、先记取消再清场、最终失败 CAS 可能输给并发取消，以及旧代一直可读到投影提交的行为都有回归锚点。[领取与事件 L2016](../../src/encode_pipeline/persistence/repositories.py#L2016) · [原子结果提交 L1156](../../src/encode_pipeline/persistence/repositories.py#L1156) · [恢复时复查清场 L454](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/src/encode_pipeline/services/run_recovery.py#L454) · [取消争用 L1242](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/test/services/test_run_recovery.py#L1242) · [旧代读事务 L213](../../test/services/test_atomic_result_bundle.py#L213)
 
 ### 执行事实与恢复证据
 
@@ -256,7 +256,7 @@ CREATE UNIQUE INDEX one_lifecycle_intent ON security_audit_events(run_id, operat
 
 `W=work_root/runs/<run_id>`。`W/cache/{config,launch,work,out,home,nxf-home,tmp}/` 的规范绝对路径贯穿同一 Run。`W/attempts/<a>/` 按 Attempt 独占创建，存放诊断配置、日志、trace、report、timeline、DAG、退出回执及冻结证据。私有目录默认 `0700`，文件默认 `0600`。引擎只写获准的缓存和本 A 的诊断区。控制面单独保管回执与已冻结证据。
 
-首次独占物化 samplesheet、科学参数、平台配置及分析身份，此后逐件验原字节、规范路径和输入修订，保留 mtime。`cache_envelope_sha256` 是版本化清单的 RFC 8785 规范 JSON 字节的 SHA-256。清单包含 Pack 合约及上游提交、引擎/JDK/插件版本、容器 digest 或获准 SIF 摘要、科学配置和被消费的环境、样本映射和顺序、FASTQ/参考/索引的不可变修订与摘要、站点路径映射。文件大小及 mtime 还与准入时的观察值核对。不可信或可改写的来源需要重新验证内容。Attempt 名、日志路径和清场标签单独记录。平台准入摘要和引擎每个任务的哈希有各自的用途。[独占新建 L377](../../src/encode_pipeline/services/materialization.py#L377) · [重建时核对 L336](../../src/encode_pipeline/services/local_execution.py#L336)
+首次独占物化 samplesheet、科学参数、平台配置及分析身份，此后逐件验原字节、规范路径和输入修订，保留 mtime。`cache_envelope_sha256` 是版本化清单的 RFC 8785 规范 JSON 字节的 SHA-256。清单包含 Pack 合约及上游提交、引擎/JDK/插件版本、容器 digest 或获准 SIF 摘要、科学配置和被消费的环境、样本映射和顺序、FASTQ/参考/索引的不可变修订与摘要、站点路径映射。文件大小及 mtime 还与准入时的观察值核对。不可信或可改写的来源需要重新验证内容。Attempt 名、日志路径和清场标签单独记录。平台准入摘要和引擎每个任务的哈希有各自的用途。[独占新建 L377](../../src/encode_pipeline/services/materialization.py#L377) · [重建时核对 L336](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/src/encode_pipeline/services/local_execution.py#L336)
 
 | 引擎 | 受控启动及证据 | 不满足条件时 |
 | --- | --- | --- |

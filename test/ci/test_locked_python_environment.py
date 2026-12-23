@@ -19,11 +19,7 @@ REQUIRED_DIRECT_DEPENDENCIES = {
     "argon2-cffi",
     "coverage",
     "diff-cover",
-    "fakeredis",
-    "fastapi",
-    "httpx",
     "jsonschema",
-    "lupa",
     "mypy",
     "packaging",
     "pip",
@@ -31,13 +27,10 @@ REQUIRED_DIRECT_DEPENDENCIES = {
     "pytest-cov",
     "python-build",
     "pyyaml",
-    "redis-py",
-    "rq",
     "ruff",
     "setuptools",
     "snakemake-minimal",
     "sqlalchemy",
-    "uvicorn",
     "wheel",
 }
 REQUIRED_LINT_DEPENDENCIES = {
@@ -64,8 +57,6 @@ def test_ci_environment_declares_build_runtime_test_and_gate_dependencies():
     assert "diff-cover >=9,<10" in specifications
     assert "pytest-cov >=7,<8" in specifications
     assert "python-build >=1.2,<2" in specifications
-    assert "redis-py >=7,<9" in specifications
-    assert "rq >=2.10,<2.11" in specifications
     assert "ruff ==0.15.21" in specifications
     assert "packaging <26" in specifications
 

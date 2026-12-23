@@ -8,7 +8,9 @@
 
 Linux 打包直接读取 `src/encode_pipeline/contracts/nfcore_rnaseq/` 下的资源，保留版本、来源和许可。源码工具继续核对 `pyproject.toml`、`encode_pipeline/__init__.py` 和当前检出目录。样本、清单、QC 与产物目录由原生工具共用，产物定义直接取自 `encode_pipeline.artifacts`。
 
-插件沿用 `helixweave.sdk` 与 `helixweave.testing`。公开类型和插件自检只依赖共享定义、版本元数据和已有依赖。旧平台按原路径引用同一批对象。旧主机的执行准入、存储和历史校验仍由旧主机负责。SDK 自检要能在移除旧平台和内置适配器的副本中运行。现行 Pack、HelixFolio 和无插件站点的安装方式保持不变。
+P3 后，Linux 包由同一提交的 Go 命令和内嵌 Web 提供站点能力。工作流通过 Pack 声明，按需调用 Hook。演示启动器和计数脚本使用系统 Python，无需安装旧 SDK。HelixFolio 独立分发。旧 Python 启动器、Web、API、Worker、队列、Agent 和邮件发送链路已退役。旧库中的任务归属、队列标识、账户偏好及历史结果仍按原格式读取。
+
+`helixweave.sdk`、`helixweave.testing` 和适配器发现仅供旧适配器过渡。P4 退役适配器时核对实际使用者。若没有现行调用方、已知在用插件或存续接口承诺，P5 一并移除旧 SDK、自检、示例和专属注册依赖。旧服务、示例和自测不能单独作为保留依据。历史实现从 Git 取用。
 
 ## 定位与系统边界
 

@@ -18,7 +18,7 @@ from identity_upgrade_fixture import (
 )
 
 from encode_pipeline.persistence.runtime import open_existing_run_persistence
-from encode_pipeline.services import (
+from encode_pipeline.services.defaults import (
     create_default_run_service,
     create_default_validation_service,
     create_default_workflow_build_identity_provider,

@@ -147,24 +147,6 @@ def test_unknown_workflow_through_default_service_returns_workflow_not_found():
     )
 
 
-def test_services_package_exports_default_factory_functions():
-    code = """
-        from encode_pipeline.services import (
-            create_default_validation_service,
-            create_default_workflow_registry,
-        )
-        print(create_default_workflow_registry.__name__)
-        print(create_default_validation_service.__name__)
-    """
-    proc = _run_python(code)
-
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.splitlines() == [
-        "create_default_workflow_registry",
-        "create_default_validation_service",
-    ]
-
-
 def test_importing_services_defaults_does_not_import_heavy_workflow_modules():
     code = """
         import sys
@@ -245,16 +227,6 @@ def test_calling_default_registry_factory_intentionally_imports_encode_adapter()
     ]
 
 
-def test_create_default_local_run_driver_returns_instance():
-    from encode_pipeline.services import create_default_local_run_driver
-
-    registry = create_default_workflow_registry()
-    run_service = RunService(registry=registry)
-    driver = create_default_local_run_driver(run_service=run_service)
-
-    assert driver.__class__.__name__ == "LocalRunDriver"
-
-
 def test_default_indexers_consult_the_supplied_run_service(tmp_path):
     registry = create_default_workflow_registry(environ={})
     runs = RunService(registry=registry)
@@ -280,15 +252,8 @@ def test_default_indexers_consult_the_supplied_run_service(tmp_path):
     )
 
 
-def test_create_default_workspace_materializer_returns_instance():
-    from encode_pipeline.services import create_default_workspace_materializer
-
-    materializer = create_default_workspace_materializer()
-    assert materializer.__class__.__name__ == "WorkspaceMaterializer"
-
-
 def test_create_default_command_builder_returns_instance():
-    from encode_pipeline.services import create_default_command_builder
+    from encode_pipeline.services.defaults import create_default_command_builder
 
     builder = create_default_command_builder()
 
@@ -296,7 +261,7 @@ def test_create_default_command_builder_returns_instance():
 
 
 def test_create_default_command_builder_forwards_project_root(tmp_path):
-    from encode_pipeline.services import create_default_command_builder
+    from encode_pipeline.services.defaults import create_default_command_builder
 
     project_root = (tmp_path / "source").resolve()
     builder = create_default_command_builder(project_root=project_root)
@@ -306,7 +271,7 @@ def test_create_default_command_builder_forwards_project_root(tmp_path):
 
 
 def test_operator_paths_only_reach_trusted_registry_instances(tmp_path):
-    from encode_pipeline.services import create_default_command_builder
+    from encode_pipeline.services.defaults import create_default_command_builder
 
     trusted = create_default_workflow_registry(project_root=tmp_path)
     adapter = trusted.get(WORKFLOW_ID)

@@ -52,10 +52,6 @@ from encode_pipeline.services.reference_profile_runtime import (
 from encode_pipeline.services.reference_profiles import ReferenceProfileService
 from encode_pipeline.services.run_repositories import InMemoryRunRepository
 from encode_pipeline.services.runs import RunService
-from encode_pipeline.services.run_submission import (
-    RunSubmissionService,
-    RunExecutionUnavailableError,
-)
 from encode_pipeline.services.validated_inputs import (
     ValidatedInputService,
     ValidatedRunCreationService,
@@ -623,7 +619,7 @@ def test_staging_binding_mismatch_refuses_science_before_first_tool(
     assert json.loads((attempt / "private/outcome.json").read_text()) == result
 
 
-def test_public_start_refuses_even_a_planned_run_with_trusted_build(bound_case):
+def test_planned_run_with_trusted_build_does_not_grant_public_execution(bound_case):
     case = bound_case
     adapter = case["bound"]
     registry = _registry(adapter)
@@ -637,26 +633,10 @@ def test_public_start_refuses_even_a_planned_run_with_trusted_build(bound_case):
     assert planned.status is RunStatus.PLANNED
     before_events = repository.list_events(record.run_id)
 
-    class Queue:
-        backend = "rq"
-        queue_name = "not-connected"
-
-        def __init__(self):
-            self.calls = []
-
-        def enqueue_execution(self, assignment):
-            self.calls.append(assignment)
-            raise AssertionError("public H3 execution must not reach the queue")
-
-    queue = Queue()
-    submission = RunSubmissionService(
-        runs,
-        queue,
-        build_identity_provider=WorkflowBuildIdentityProvider(registry),
+    assert (
+        WorkflowBuildIdentityProvider(registry).capture_executable(WORKFLOW).is_failure
     )
-    with pytest.raises(RunExecutionUnavailableError):
-        submission.start_run(record.run_id)
-    assert queue.calls == []
+    assert runs.get_execution_assignment(record.run_id) is None
     assert runs.get_run(record.run_id) == planned
     assert repository.list_events(record.run_id) == before_events
     assert repository.get_workflow_build_identity(record.run_id) == identity.value
