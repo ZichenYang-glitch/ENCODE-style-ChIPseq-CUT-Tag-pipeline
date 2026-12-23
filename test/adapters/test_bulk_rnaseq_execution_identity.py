@@ -52,7 +52,7 @@ def test_qualification_is_independent_of_cross_layer_sources(tmp_path):
     assert expected.is_success
     assert verify_execution_implementation(package_root=root).value == expected.value
     for relative in (
-        "services/defaults.py",
+        "services/workflow_info.py",
         "adapters/hitrac_preprocess/qualification.py",
         "persistence/alembic/versions/20261126_40.py",
     ):

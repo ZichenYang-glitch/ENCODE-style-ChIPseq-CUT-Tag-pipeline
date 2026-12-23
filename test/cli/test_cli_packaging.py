@@ -51,7 +51,7 @@ def test_cli_module_does_not_import_scripts(module_name):
 def test_public_command_help_with_only_core_dependencies(tmp_path):
     probe = """
 import sys
-sys.modules.update(dict.fromkeys(('sqlalchemy', 'redis')))
+sys.modules.update(dict.fromkeys(('sqlalchemy', 'redis', 'encode_pipeline.adapters')))
 from encode_pipeline.cli import dag, manifest, validate
 for command in (dag, manifest, validate):
     try:

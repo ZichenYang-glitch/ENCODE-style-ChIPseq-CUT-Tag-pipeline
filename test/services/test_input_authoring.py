@@ -7,12 +7,11 @@ import io
 
 import yaml
 
+from encode_pipeline.services.runs import RunService
+from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.persistence import open_run_persistence
 from encode_pipeline.platform.adapters import WorkflowInputs
-from encode_pipeline.services.defaults import (
-    create_default_run_service,
-    create_default_workflow_registry,
-)
 from encode_pipeline.services.materialization import WorkspaceMaterializer
 from encode_pipeline.services.planning import ExecutionPlanner, WorkspacePlanner
 
@@ -35,10 +34,10 @@ def test_inline_snapshot_survives_sqlite_reopen_and_materializes_canonical_files
         "genome": "hs",
         "bowtie2_index": str((tmp_path / "indices/hs").resolve()),
     }
-    registry = create_default_workflow_registry()
+    registry = WorkflowRegistry([EncodeStyleWorkflowAdapter()])
     first = open_run_persistence(database_url)
     try:
-        run_service = create_default_run_service(
+        run_service = RunService(
             registry=registry,
             repository=first.repository,
         )
@@ -51,7 +50,7 @@ def test_inline_snapshot_survives_sqlite_reopen_and_materializes_canonical_files
 
     second = open_run_persistence(database_url)
     try:
-        run_service = create_default_run_service(
+        run_service = RunService(
             registry=registry,
             repository=second.repository,
         )

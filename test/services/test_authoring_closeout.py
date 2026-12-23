@@ -8,6 +8,8 @@ import json
 
 import pytest
 
+from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.persistence import (
     create_database_engine,
     create_session_factory,
@@ -53,7 +55,6 @@ from encode_pipeline.services.authoring_bridge import (
     BridgeStatus,
 )
 from encode_pipeline.services.data_registry import DataRegistryService
-from encode_pipeline.services.defaults import create_default_workflow_registry
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
 WORKFLOW = "encode-style-chipseq-cuttag-atac-mnase"
@@ -150,7 +151,7 @@ def stack(tmp_path):
     bridge = ScriptedBridge()
     service = AuthoringService(
         repository=repository,
-        registry=create_default_workflow_registry(),
+        registry=WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         data_registry=data,
         validated_inputs=SimpleNamespace(),
         snapshots=SimpleNamespace(),

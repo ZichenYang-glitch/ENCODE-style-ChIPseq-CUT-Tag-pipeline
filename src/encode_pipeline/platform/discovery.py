@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
 from importlib import metadata
 import logging
 import os
@@ -13,17 +12,6 @@ from packaging.utils import canonicalize_name
 
 from encode_pipeline.platform.adapters import SDK_API_VERSION, WorkflowSchema
 from encode_pipeline.platform.registry import WorkflowRegistry, normalize_adapter
-
-
-@dataclass(frozen=True)
-class BundledFactory:
-    """Internal factory accepting explicitly composed deployment settings."""
-
-    build: Callable[[Mapping[str, str] | None], object]
-    trusted_commands: bool = False
-
-    def __call__(self):
-        return self.build(None)
 
 
 class DiscoveryError(ValueError):
@@ -39,32 +27,20 @@ def _names(value):
     return {name.strip() for name in value.split(",") if name.strip()}
 
 
-def _load(entry, dist, values):
+def _load(entry, dist):
     try:
         target = entry.load()
-        bundled = dist == "helixweave" and isinstance(target, BundledFactory)
-        if bundled:
-            plugin = target.build(values)
-        elif isinstance(target, type) or not callable(
-            getattr(target, "describe", None)
-        ):
+        if isinstance(target, type) or not callable(getattr(target, "describe", None)):
             plugin = target()
         else:
             plugin = target
 
-        has_descriptor = callable(getattr(plugin, "describe", None))
-        if not bundled and not has_descriptor:
+        if not callable(getattr(plugin, "describe", None)):
             raise ValueError("External adapters must implement describe()")
         adapter = normalize_adapter(plugin)
-        if not bundled:
-            adapter.admitted_distribution = (dist, entry.dist.version)
-        elif not has_descriptor and adapter.metadata.sdk_api_version is None:
-            # Only legacy adapters supplied by the core factory inherit its SDK version.
-            adapter.metadata = replace(
-                adapter.metadata, sdk_api_version=SDK_API_VERSION
-            )
+        adapter.admitted_distribution = (dist, entry.dist.version)
         if isinstance(adapter.schema(), WorkflowSchema):
-            return adapter, bundled and target.trusted_commands
+            return adapter
     except Exception:
         pass
     raise DiscoveryError("ADAPTER_LOAD_FAILED")
@@ -75,14 +51,13 @@ def discover_registry(*, environ: Mapping[str, str] | None = None) -> WorkflowRe
     values = os.environ if environ is None else environ
     distributions = {
         canonicalize_name(name)
-        for name in _names(values.get("HELIXWEAVE_ALLOWED_ADAPTERS", "helixweave"))
+        for name in _names(values.get("HELIXWEAVE_ALLOWED_ADAPTERS", ""))
     }
     names = values.get("HELIXWEAVE_ALLOWED_ENTRY_POINTS")
     allowed_entries = None if names is None else _names(names)
     workflows = values.get("HELIXWEAVE_ALLOWED_WORKFLOWS")
     allowed_ids = None if workflows is None else _names(workflows)
     adapters = []
-    trusted = []
     seen = set()
     try:
         entries = metadata.entry_points(group="helixweave.adapters")
@@ -94,7 +69,7 @@ def discover_registry(*, environ: Mapping[str, str] | None = None) -> WorkflowRe
             if allowed_entries is not None and entry.name not in allowed_entries:
                 logging.getLogger(__name__).warning("ADAPTER_ENTRY_POINT_UNAUTHORIZED")
                 continue
-            adapter, trusted_commands = _load(entry, dist, values)
+            adapter = _load(entry, dist)
             version = getattr(adapter.metadata, "sdk_api_version", None)
             if (
                 not isinstance(version, str)
@@ -104,19 +79,16 @@ def discover_registry(*, environ: Mapping[str, str] | None = None) -> WorkflowRe
                 or version.split(".")[0] != SDK_API_VERSION.split(".")[0]
             ):
                 raise DiscoveryError("ADAPTER_SDK_INCOMPATIBLE")
-            distribution = getattr(adapter, "admitted_distribution", None)
-            if distribution is not None and distribution[1] != adapter.metadata.version:
+            if adapter.admitted_distribution[1] != adapter.metadata.version:
                 raise DiscoveryError("ADAPTER_DISTRIBUTION_VERSION_MISMATCH")
             workflow_id = adapter.metadata.workflow_id
-            if trusted_commands:
-                trusted.append(adapter)
             if allowed_ids is not None and workflow_id not in allowed_ids:
                 raise DiscoveryError("ADAPTER_WORKFLOW_UNAUTHORIZED")
             if workflow_id in seen:
                 raise DiscoveryError("ADAPTER_WORKFLOW_DUPLICATE")
             seen.add(workflow_id)
             adapters.append(adapter)
-        return WorkflowRegistry(adapters, trusted_command_adapters=trusted)
+        return WorkflowRegistry(adapters)
     except DiscoveryError:
         raise
     except Exception:

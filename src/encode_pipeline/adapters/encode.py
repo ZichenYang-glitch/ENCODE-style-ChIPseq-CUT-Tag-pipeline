@@ -23,10 +23,7 @@ from helixweave.sdk import (
     InputFileRevisionSelection,
     InputProvenanceMode,
     InputUseDeclaration,
-    TrackArtifact,
-    TrackDescriptor,
 )
-from encode_pipeline.adapters.encode_tracks import describe as describe_track
 from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline import __version__
 from encode_pipeline.adapters.encode_authoring import MAX_CORES
@@ -324,18 +321,8 @@ class EncodeStyleWorkflowAdapter:
             INPUT_BUNDLE_IMPORT_CAPABILITY,
             ARTIFACT_EXTRACT_CAPABILITY,
             QC_SUMMARY_EXTRACT_CAPABILITY,
-            "track_describe",
         )
     )
-
-    def track_descriptors(
-        self, artifacts: tuple[TrackArtifact, ...]
-    ) -> tuple[TrackDescriptor, ...]:
-        return tuple(
-            track
-            for artifact in artifacts
-            if (track := describe_track(artifact)) is not None
-        )
 
     def __init__(
         self,
@@ -355,20 +342,6 @@ class EncodeStyleWorkflowAdapter:
         self._artifacts_by_id = {artifact.id: artifact for artifact in loaded}
         if len(self._artifacts_by_id) != len(loaded):
             raise ValueError("artifact catalog contains duplicate ids")
-
-    def configure_execution(
-        self,
-        *,
-        project_root: Path | None = None,
-        snakemake_executable: Path | None = None,
-        conda_prefix: Path | None = None,
-    ) -> None:
-        """Bind operator coordinates to this admitted adapter at composition."""
-        self._execution_binding = EncodeExecutionBinding(
-            project_root=project_root,
-            snakemake_executable=snakemake_executable,
-            conda_prefix=conda_prefix,
-        )
 
     def execution_availability(self) -> WorkflowAvailability:
         if selected_build_coordinates(self._execution_binding) is None:

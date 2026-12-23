@@ -12,10 +12,6 @@ import sys
 
 import pytest
 
-from encode_pipeline.services.browser_derivatives import (
-    MAX_SOURCE_BYTES,
-    MAX_SOURCE_RECORDS,
-)
 from local_overlay_fixtures import (
     DEFAULT_FILLER_PAIRS,
     ONLINE_SOURCE_BYTES,
@@ -64,8 +60,8 @@ def test_chr7_matches_the_drawn_fixture_and_tp53_stays_inside_the_gene() -> None
     for item in spec["signals"] + spec["peaks"]:
         gene = egfr if item["chrom"] == "chr7" else tp53
         assert _inside(gene, item["start"], item["end"])
-    assert ONLINE_SOURCE_BYTES == MAX_SOURCE_BYTES
-    assert ONLINE_SOURCE_RECORDS == MAX_SOURCE_RECORDS
+    assert ONLINE_SOURCE_BYTES == 32 * 1024 * 1024
+    assert ONLINE_SOURCE_RECORDS == 2_000_000
 
 
 @pytest.fixture(scope="module")
@@ -129,8 +125,8 @@ def test_default_fixture_exceeds_both_online_caps(
     observation = _build(tmp_path, DEFAULT_FILLER_PAIRS, fixture_python)
     assert observation["filler_pairs"] == 1_010_000
     assert observation["record_count"] == 2_020_004
-    assert observation["record_count"] > MAX_SOURCE_RECORDS
-    assert observation["data_file_bytes"] > MAX_SOURCE_BYTES
+    assert observation["record_count"] > ONLINE_SOURCE_RECORDS
+    assert observation["data_file_bytes"] > ONLINE_SOURCE_BYTES
     assert observation["index_file_bytes"] != observation["data_file_bytes"]
     assert observation["window"]["hits"] == pair_lines(
         "chr7", spec["longrange_pairs"]["egfr"][0]

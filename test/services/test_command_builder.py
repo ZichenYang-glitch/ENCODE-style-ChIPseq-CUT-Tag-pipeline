@@ -530,9 +530,7 @@ def test_command_builder_command_spec_has_expected_argv(tmp_path):
 
 
 def test_supported_command_uses_admitted_scientific_runtime(tmp_path):
-    from encode_pipeline.services.defaults import (
-        create_default_command_builder as CommandBuilder,
-    )
+    from encode_pipeline.services.command_builder import CommandBuilder
 
     runtime_root = tmp_path / "scientific" / "runtime-identity"
     runner_root = runtime_root / "runner"
@@ -566,9 +564,10 @@ def test_supported_command_uses_admitted_scientific_runtime(tmp_path):
         directory.chmod(0o555)
 
     result = CommandBuilder(
-        registry=_make_registry(),
-        snakemake_executable=executable,
-        conda_prefix=conda_prefix,
+        registry=_make_registry(
+            snakemake_executable=executable,
+            conda_prefix=conda_prefix,
+        ),
     ).build_command(_make_pending_plan(), tmp_path.resolve())
 
     assert result.is_success
@@ -603,9 +602,7 @@ def test_supported_command_uses_admitted_scientific_runtime(tmp_path):
 
 
 def test_supported_command_fails_closed_without_the_activation_seam(tmp_path):
-    from encode_pipeline.services.defaults import (
-        create_default_command_builder as CommandBuilder,
-    )
+    from encode_pipeline.services.command_builder import CommandBuilder
 
     runtime_root = tmp_path / "scientific" / "runtime-identity"
     executable = runtime_root / "runner" / "bin" / "snakemake"
@@ -624,9 +621,10 @@ def test_supported_command_fails_closed_without_the_activation_seam(tmp_path):
     conda_prefix.mkdir()
 
     result = CommandBuilder(
-        registry=_make_registry(),
-        snakemake_executable=executable,
-        conda_prefix=conda_prefix,
+        registry=_make_registry(
+            snakemake_executable=executable,
+            conda_prefix=conda_prefix,
+        ),
     ).build_command(_make_pending_plan(), tmp_path.resolve())
 
     assert result.is_failure
@@ -634,14 +632,13 @@ def test_supported_command_fails_closed_without_the_activation_seam(tmp_path):
 
 
 def test_supported_command_fails_closed_when_runtime_is_missing(tmp_path):
-    from encode_pipeline.services.defaults import (
-        create_default_command_builder as CommandBuilder,
-    )
+    from encode_pipeline.services.command_builder import CommandBuilder
 
     result = CommandBuilder(
-        registry=_make_registry(),
-        snakemake_executable=tmp_path / "runner" / "bin" / "snakemake",
-        conda_prefix=tmp_path / "conda-envs",
+        registry=_make_registry(
+            snakemake_executable=tmp_path / "runner" / "bin" / "snakemake",
+            conda_prefix=tmp_path / "conda-envs",
+        ),
     ).build_command(_make_pending_plan(), tmp_path.resolve())
 
     assert result.is_failure
@@ -950,15 +947,14 @@ def test_command_builder_command_spec_has_empty_env_and_no_cwd(tmp_path):
 
 
 def test_command_builder_refuses_missing_snakefile(tmp_path):
-    from encode_pipeline.services.defaults import (
-        create_default_command_builder as CommandBuilder,
-    )
+    from encode_pipeline.services.command_builder import CommandBuilder
 
     fake_repo = tmp_path / "repo"
     fake_repo.mkdir()
     builder = CommandBuilder(
-        registry=_make_registry(),
-        project_root=fake_repo.resolve(),
+        registry=_make_registry(
+            project_root=fake_repo.resolve(),
+        ),
     )
 
     result = builder.build_command(_make_pending_plan(), tmp_path.resolve())
@@ -970,9 +966,7 @@ def test_command_builder_refuses_missing_snakefile(tmp_path):
 
 
 def test_command_builder_uses_snakefile_from_explicit_project_root(tmp_path):
-    from encode_pipeline.services.defaults import (
-        create_default_command_builder as CommandBuilder,
-    )
+    from encode_pipeline.services.command_builder import CommandBuilder
 
     project_root = tmp_path / "source"
     workflow_dir = project_root / "workflow"
@@ -980,8 +974,9 @@ def test_command_builder_uses_snakefile_from_explicit_project_root(tmp_path):
     snakefile = workflow_dir / "Snakefile"
     snakefile.write_text("rule all:\n    input: []\n", encoding="utf-8")
     builder = CommandBuilder(
-        registry=_make_registry(),
-        project_root=project_root.resolve(),
+        registry=_make_registry(
+            project_root=project_root.resolve(),
+        ),
     )
 
     result = builder.build_command(_make_pending_plan(), tmp_path.resolve())
@@ -991,17 +986,16 @@ def test_command_builder_uses_snakefile_from_explicit_project_root(tmp_path):
 
 
 def test_command_builder_requires_absolute_project_root():
-    from encode_pipeline.services.defaults import (
-        create_default_command_builder as CommandBuilder,
-    )
+    from encode_pipeline.services.command_builder import CommandBuilder
 
     with pytest.raises(
         ValueError,
         match="project_root must be an absolute pathlib.Path",
     ):
         CommandBuilder(
-            registry=_make_registry(),
-            project_root=Path("relative-source"),
+            registry=_make_registry(
+                project_root=Path("relative-source"),
+            ),
         )
 
 
@@ -1089,11 +1083,14 @@ def test_command_builder_import_boundary():
     )
 
 
-def _make_registry():
+def _make_registry(**coordinates):
     from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
+    from encode_pipeline.adapters.encode_execution import EncodeExecutionBinding
     from encode_pipeline.platform.registry import WorkflowRegistry
 
-    adapter = EncodeStyleWorkflowAdapter()
+    adapter = EncodeStyleWorkflowAdapter(
+        execution=EncodeExecutionBinding(**coordinates)
+    )
     return WorkflowRegistry(
         adapters=[adapter],
         trusted_command_adapters=(adapter,),

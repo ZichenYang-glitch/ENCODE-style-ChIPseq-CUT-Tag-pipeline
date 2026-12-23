@@ -12,6 +12,8 @@ import pytest
 
 import encode_pipeline.persistence.repositories as repository_module
 
+from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.persistence import (
     SqlAlchemyAuthenticationRepository,
     SqlAlchemyRunRepository,
@@ -25,7 +27,6 @@ from encode_pipeline.platform.builds import WorkflowBuildIdentity
 from encode_pipeline.platform.execution import RunExecutionAssignment
 from encode_pipeline.platform.results import Issue
 from encode_pipeline.platform.runs import RunArtifactRef, RunRecord, RunStatus
-from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.services.run_repositories import (
     ConcurrentRunUpdateError,
     RunEventDraft,
@@ -63,7 +64,7 @@ def test_run_service_round_trip_survives_repository_reopen(database_url):
     upgrade_database(database_url)
     first_engine = create_database_engine(database_url)
     first_service = RunService(
-        registry=create_default_workflow_registry(),
+        registry=WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         id_factory=lambda: "run-1",
         repository=SqlAlchemyRunRepository(create_session_factory(first_engine)),
     )
@@ -100,7 +101,7 @@ def test_run_service_round_trip_survives_repository_reopen(database_url):
 
     second_engine = create_database_engine(database_url)
     second_service = RunService(
-        registry=create_default_workflow_registry(),
+        registry=WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(second_engine)),
     )
 
@@ -1027,12 +1028,12 @@ def test_independent_services_concurrently_queue_one_status_event(database_url):
     first_engine = create_database_engine(database_url)
     second_engine = create_database_engine(database_url)
     first_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         id_factory=lambda: "run-1",
         repository=SqlAlchemyRunRepository(create_session_factory(first_engine)),
     )
     second_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(second_engine)),
     )
     first_service.create_run(WORKFLOW_ID, WorkflowInputs(config={}))
@@ -1079,12 +1080,12 @@ def test_recovery_and_dispatch_race_preserves_exactly_one_outcome(database_url):
     first_engine = create_database_engine(database_url)
     second_engine = create_database_engine(database_url)
     first_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         id_factory=lambda: "run-1",
         repository=SqlAlchemyRunRepository(create_session_factory(first_engine)),
     )
     second_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(second_engine)),
     )
     first_service.create_run(WORKFLOW_ID, WorkflowInputs(config={}))
@@ -1141,12 +1142,12 @@ def test_worker_claim_and_cancel_race_never_writes_after_cancellation(database_u
     first_engine = create_database_engine(database_url)
     second_engine = create_database_engine(database_url)
     first_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         id_factory=lambda: "run-1",
         repository=SqlAlchemyRunRepository(create_session_factory(first_engine)),
     )
     second_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(second_engine)),
     )
     first_service.create_run(WORKFLOW_ID, WorkflowInputs(config={}))
@@ -1221,7 +1222,7 @@ def test_sqlalchemy_cancellation_intent_and_acknowledgement_survive_reopen(
 
     second_engine = create_database_engine(database_url)
     second_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(second_engine)),
     )
     persisted = second_service.get_execution_assignment("run-1")
@@ -1243,7 +1244,7 @@ def test_sqlalchemy_cancellation_intent_and_acknowledgement_survive_reopen(
 
     third_engine = create_database_engine(database_url)
     third_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(third_engine)),
     )
     final_assignment = third_service.get_execution_assignment("run-1")
@@ -1267,7 +1268,7 @@ def test_sqlalchemy_cancellation_intent_rolls_back_when_event_insert_fails(
     setup_service, assignment = _running_service(engine)
     repository = SqlAlchemyRunRepository(create_session_factory(engine))
     service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=repository,
     )
     events_before = setup_service.list_events("run-1", limit=100)
@@ -1309,7 +1310,7 @@ def test_sqlalchemy_stop_ack_rolls_back_when_terminal_event_insert_fails(
     )
     repository = SqlAlchemyRunRepository(create_session_factory(engine))
     service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=repository,
     )
     events_before = setup_service.list_events("run-1", limit=100)
@@ -1347,11 +1348,11 @@ def test_sqlalchemy_concurrent_cancellation_requests_create_one_intent_event(
     first_engine = create_database_engine(database_url)
     second_engine = create_database_engine(database_url)
     first_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(first_engine)),
     )
     second_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(second_engine)),
     )
     barrier = Barrier(2)
@@ -1402,11 +1403,11 @@ def test_sqlalchemy_natural_completion_and_stop_ack_are_single_terminal_cas(
     completion_engine = create_database_engine(database_url)
     acknowledgement_engine = create_database_engine(database_url)
     completion_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(create_session_factory(completion_engine)),
     )
     acknowledgement_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         repository=SqlAlchemyRunRepository(
             create_session_factory(acknowledgement_engine)
         ),
@@ -1450,7 +1451,7 @@ def test_sqlalchemy_natural_completion_and_stop_ack_are_single_terminal_cas(
 
 def _running_service(engine):
     service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         id_factory=lambda: "run-1",
         repository=SqlAlchemyRunRepository(create_session_factory(engine)),
     )

@@ -11,6 +11,8 @@ import threading
 
 import pytest
 
+from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
+from encode_pipeline.services.runs import RunService
 from encode_pipeline.platform.adapters import (
     ExtractedArtifactCandidate,
     WorkflowInputs,
@@ -285,16 +287,10 @@ def test_capture_rejects_oversized_file_before_reading_it(
     adapter = ArtifactAdapter((candidate,))
     adapter.identity_root = project
     registry = WorkflowRegistry([adapter])
-    from encode_pipeline.services.defaults import (
-        create_default_run_service,
-        create_default_workflow_build_identity_provider,
-    )
     from encode_pipeline.services.artifact_downloads import ArtifactDownloadService
 
-    run_service = create_default_run_service(registry)
-    builds = create_default_workflow_build_identity_provider(
-        registry, project_root=project
-    )
+    run_service = RunService(registry)
+    builds = WorkflowBuildIdentityProvider(registry, project_root=project)
     workspace = scratch / "workspaces"
     downloads = ArtifactDownloadService(
         run_service=run_service, workspace_root=workspace, relocation_root=durable

@@ -32,8 +32,10 @@ counting script. Add workflows through Packs and optional Hooks.
 The Python wheel still provides `encode-validate`, `encode-manifest` and
 `encode-dag`. Its `legacy` extra groups SQLAlchemy, Alembic and Argon2 for
 legacy storage, account and adapter checks. The former `api` and `llm-openai`
-extras, platform launcher, API, web assets and Worker have retired. Adapter
-discovery and SDK self-tests remain during the adapter transition.
+extras, platform launcher, API, web assets and Worker have retired. The wheel
+registers no built-in adapters. Scientific comparisons use explicit adapters
+until each Pack meets its acceptance criteria. External plugin discovery
+requires an explicit allowlist. SDK self-tests remain during the transition.
 
 For a packaging change, check the installed wheel's entry points. Run the
 [offline demo](../../README.md#try-the-offline-demo) both with a clean `PATH`

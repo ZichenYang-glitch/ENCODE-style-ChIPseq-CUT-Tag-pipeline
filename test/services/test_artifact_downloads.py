@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.platform.result_generations import (
     ARTIFACT_PATH_IDENTITY_METADATA_KEY,
@@ -26,7 +28,6 @@ from encode_pipeline.services.artifact_downloads import (
     ArtifactDownloadService,
     ArtifactDownloadStreamError,
 )
-from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.services.run_repositories import ResultGenerationChangedError
 from encode_pipeline.services.runs import RunService
 
@@ -40,7 +41,7 @@ ARTIFACT_REVISION = f"artifactrev-{'0' * 64}"
 def _runtime(tmp_path: Path, *run_ids: str):
     identifiers = iter(run_ids or ("run-1",))
     run_service = RunService(
-        create_default_workflow_registry(),
+        WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         id_factory=lambda: next(identifiers),
     )
     for _run_id in run_ids or ("run-1",):
@@ -709,7 +710,7 @@ def test_stream_allows_unrelated_directory_content_changes(tmp_path):
 
 
 def test_service_rejects_noncanonical_workspace_root(tmp_path):
-    run_service = RunService(create_default_workflow_registry())
+    run_service = RunService(WorkflowRegistry([EncodeStyleWorkflowAdapter()]))
 
     with pytest.raises(ValueError, match="workspace_root"):
         ArtifactDownloadService(

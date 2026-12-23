@@ -2,7 +2,7 @@
 
 Covers public CLI (`validate_samples` / `encode-validate`, `make_manifest` /
 `encode-manifest`), `EncodeStyleWorkflowAdapter` (file-path, inline, workspace
-planning, artifact extraction, and WashU browser descriptions), real Snakemake
+planning and artifact extraction), real Snakemake
 dry-runs, run-identity isolation and resumption, and lightweight real consensus
 execution without real sequencing reads.
 """
@@ -20,8 +20,6 @@ import pytest
 import yaml
 
 from conftest import seed_run_identity
-from encode_pipeline.adapters.encode_tracks import describe
-from helixweave.sdk.tracks import TrackArtifact
 from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
 from encode_pipeline.config.scientific_policy import SCIENTIFIC_POLICY_REVISION
 from encode_pipeline.errors import ValidationError
@@ -666,17 +664,6 @@ def test_cuttag_independent_seacr_coexists_with_macs3_idr_d00_m00(
         "cuttag_macs3_narrow_idr_final_peak",
         "cuttag_seacr_consensus_final_peak",
     } <= extracted_types
-    for item in extracted.value:
-        desc = describe(
-            TrackArtifact(
-                artifact_id="test",
-                output_type=item.output_type,
-                name=Path(item.relative_path).name,
-            )
-        )
-        assert desc is not None
-        assert desc.format == "bed"
-        assert desc.role == "interval"
 
 
 # ---------------------------------------------------------------------------
@@ -849,17 +836,6 @@ def test_mixed_pipeline_assigns_each_published_final_to_its_group(
     assert {
         (item.metadata["experiment_id"], item.output_type) for item in final_artifacts
     } == expected
-    for item in final_artifacts:
-        desc = describe(
-            TrackArtifact(
-                artifact_id="test",
-                output_type=item.output_type,
-                name=Path(item.relative_path).name,
-            )
-        )
-        assert desc is not None and desc.available
-        assert (desc.format, desc.role) == ("bed", "interval")
-        assert desc.label and desc.detail and desc.score_meaning
 
 
 @pytest.mark.parametrize(
@@ -1535,14 +1511,3 @@ def test_per_group_fallback_lightweight_real_consensus_execution(
         and item.output_type == expected_final_type
     ]
     assert len(extracted_final) == 1
-    desc = describe(
-        TrackArtifact(
-            artifact_id="test",
-            output_type=extracted_final[0].output_type,
-            name=Path(extracted_final[0].relative_path).name,
-        )
-    )
-    assert desc is not None
-    assert desc.available is True
-    assert desc.format == "bed"
-    assert desc.role == "interval"

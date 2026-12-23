@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 
 import pytest
 
+from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.authentication import (
     AuthenticatedPrincipal,
     UserRole,
@@ -18,7 +20,6 @@ from encode_pipeline.platform.security_audit import (
     AuditOutcome,
     AuditResourceKind,
 )
-from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.services.run_repositories import InMemoryRunRepository
 from encode_pipeline.services.run_security_audit import (
     build_artifact_download_event,
@@ -40,7 +41,7 @@ def service() -> tuple[RunService, InMemoryRunRepository]:
     repository = InMemoryRunRepository()
     return (
         RunService(
-            registry=create_default_workflow_registry(),
+            registry=WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
             id_factory=lambda: "run-audit-1",
             repository=repository,
         ),
@@ -98,7 +99,7 @@ def test_create_run_records_the_audit_in_memory(service) -> None:
     assert event.actor_user_id == PRINCIPAL.user_id
 
     unauthenticated = RunService(
-        registry=create_default_workflow_registry(),
+        registry=WorkflowRegistry([EncodeStyleWorkflowAdapter()]),
         id_factory=lambda: "run-audit-2",
         repository=repository,
     )

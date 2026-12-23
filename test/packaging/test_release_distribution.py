@@ -27,6 +27,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_VERSION = "0.4.1"
 FRONTEND_VERSION = "1.0.0"
 RETIRED_PATHS = (
+    "encode_pipeline/adapters/composition.py",
+    "encode_pipeline/adapters/bulk_rnaseq/deployment.py",
+    "encode_pipeline/adapters/browser/",
+    "encode_pipeline/adapters/encode_tracks.py",
+    "encode_pipeline/adapters/hitrac_preprocess/tracks.py",
+    "encode_pipeline/services/defaults.py",
+    "encode_pipeline/services/browser_",
+    "encode_pipeline/services/track_descriptions.py",
     "encode_pipeline/__main__.py",
     "encode_pipeline/api/",
     "encode_pipeline/workers/",
@@ -326,9 +334,7 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             "openai",
         }
         assert dict(entry_points["console_scripts"]) == EXPECTED_CONSOLE_SCRIPTS
-        assert dict(entry_points["helixweave.adapters"]) == {
-            "01-encode": "encode_pipeline.adapters.composition:encode_factory",
-        }
+        assert "helixweave.adapters" not in entry_points
         assert dict(entry_points["console_scripts"]) == NATIVE_CONSOLE_SCRIPTS
         assert "helixweave.worker_policy" not in entry_points
         assert not any(name.startswith(RETIRED_PATHS) for name in names)
@@ -337,7 +343,6 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             "helixweave/sdk/__init__.py",
             "helixweave/testing/__init__.py",
             "encode_pipeline/__init__.py",
-            "encode_pipeline/adapters/composition.py",
         }.issubset(names)
         for module in ("dag", "manifest", "validate"):
             assert f"encode_pipeline/cli/{module}.py" in names
@@ -486,7 +491,7 @@ for entry in metadata.distribution("helixweave").entry_points:
     if entry.group == "console_scripts" and entry.name in ("encode-dag", "encode-manifest", "encode-validate"):
         assert callable(entry.load())
 registry = discover_registry(environ={})
-assert not any(name.startswith(("encode_pipeline.api", "encode_pipeline.workers")) for name in sys.modules)
+assert not any(name.startswith(("encode_pipeline.api", "encode_pipeline.workers", "encode_pipeline.adapters")) for name in sys.modules)
 print(json.dumps([item.workflow_id for item in registry.list_metadata()]))
 """
     environment = {
@@ -505,6 +510,4 @@ print(json.dumps([item.workflow_id for item in registry.list_metadata()]))
     )
 
     assert completed.returncode == 0, completed.stderr
-    assert json.loads(completed.stdout) == [
-        "encode-style-chipseq-cuttag-atac-mnase",
-    ]
+    assert json.loads(completed.stdout) == []

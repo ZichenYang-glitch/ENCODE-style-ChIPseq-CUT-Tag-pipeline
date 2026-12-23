@@ -10,7 +10,9 @@ Linux 打包直接读取 `src/encode_pipeline/contracts/nfcore_rnaseq/` 下的�
 
 P3 后，Linux 包由同一提交的 Go 命令和内嵌 Web 提供站点能力。工作流通过 Pack 声明，按需调用 Hook。演示启动器和计数脚本使用系统 Python，无需安装旧 SDK。HelixFolio 独立分发。旧 Python 启动器、Web、API、Worker、队列、Agent 和邮件发送链路已退役。旧库中的任务归属、队列标识、账户偏好及历史结果仍按原格式读取。
 
-`helixweave.sdk`、`helixweave.testing` 和适配器发现仅供旧适配器过渡。P4 退役适配器时核对实际使用者。若没有现行调用方、已知在用插件或存续接口承诺，P5 一并移除旧 SDK、自检、示例和专属注册依赖。旧服务、示例和自测不能单独作为保留依据。历史实现从 Git 取用。
+P4 已撤下 Bulk RNA-seq、Hi-TrAC、ENCODE 的 Python 入口注册、默认工厂和旧浏览器轨道处理。三套科学对照实现仍由原生对照或资格检查显式引用。整套退役仍按 [Pack 规范第 7 节](workflow-pack-and-hook-v1-spec.md) 分别核对双后端实测、适用的同版恢复和独立签收。Hi-TrAC 原版与修正版的锁和追溯证据分别保留。
+
+`helixweave.sdk`、`helixweave.testing` 和显式许可的外部插件发现仍在过渡期。若没有现行调用方、已知在用插件或存续接口承诺，P5 一并移除旧 SDK、自检、示例和专属注册依赖。旧服务、示例和自测不能单独作为保留依据。历史实现从 Git 取用。
 
 ## 定位与系统边界
 

@@ -1,12 +1,12 @@
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock, create_autospec
+from unittest.mock import Mock
 
 import pytest
 
+from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 from encode_pipeline.platform import discovery
 from helixweave.sdk import (
-    SDK_API_VERSION,
     AdapterDescriptor,
     WorkflowAvailability,
     WorkflowDescriptor,
@@ -44,17 +44,6 @@ def entry(load, distribution="example.pkg"):
     return SimpleNamespace(
         dist=SimpleNamespace(name=distribution, version="1"), name="test", load=load
     )
-
-
-def legacy_factory(schema, **declaration):
-    metadata = WorkflowMetadata("example", "Example", "1", **declaration)
-    adapter = SimpleNamespace(
-        metadata=metadata,
-        capabilities=metadata.capabilities,
-        schema=schema,
-        validate=Plugin().validate,
-    )
-    return discovery.BundledFactory(lambda _: adapter, trusted_commands=True)
 
 
 def test_distribution_checked_before_import(monkeypatch, caplog):
@@ -112,45 +101,12 @@ def test_external_sdk_version_declaration(monkeypatch, form, declaration):
             discover(monkeypatch, installed)
 
 
-def test_installed_bundled_schemas_are_checked_during_discovery(monkeypatch):
-    from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
-
-    checks = []
-    for adapter_type in (
-        EncodeStyleWorkflowAdapter,
-    ):
-        check = create_autospec(adapter_type.schema, side_effect=adapter_type.schema)
-        monkeypatch.setattr(adapter_type, "schema", check)
-        checks.append(check)
-
-    registry = discovery.discover_registry(environ={})
-    for check in checks:
-        check.assert_called_once()
-        (adapter,) = check.call_args.args
-        assert registry.get(adapter.metadata.workflow_id) is adapter
-        assert adapter.metadata.sdk_api_version == SDK_API_VERSION
-
-
-def test_legacy_metadata_fallback_is_limited_to_core_factory(monkeypatch):
-    factory = legacy_factory(Plugin().schema)
+def test_distribution_name_cannot_grant_legacy_adapter_privileges(monkeypatch):
+    plugin = SimpleNamespace(schema=Plugin().schema, validate=Plugin().validate)
     with pytest.raises(discovery.DiscoveryError, match="^ADAPTER_LOAD_FAILED$"):
-        discover(monkeypatch, entry(lambda: factory))
-    registry = discover(
-        monkeypatch,
-        entry(lambda: factory, "helixweave"),
-        HELIXWEAVE_ALLOWED_ADAPTERS="helixweave",
-    )
-    adapter = registry.get("example")
-    assert adapter.metadata.sdk_api_version == SDK_API_VERSION
-    assert registry.trusts_command_adapter(adapter)
-
-
-def test_bundled_legacy_rejects_incompatible_declared_version(monkeypatch):
-    factory = legacy_factory(Plugin().schema, sdk_api_version="2.0.0")
-    with pytest.raises(discovery.DiscoveryError, match="^ADAPTER_SDK_INCOMPATIBLE$"):
         discover(
             monkeypatch,
-            entry(lambda: factory, "helixweave"),
+            entry(lambda: lambda: plugin, "helixweave"),
             HELIXWEAVE_ALLOWED_ADAPTERS="helixweave",
         )
 
@@ -182,29 +138,18 @@ def test_safe_plugin_failure(monkeypatch, stage):
     assert error.value.__context__ is None
 
 
-@pytest.mark.parametrize(
-    ("bundled", "raises"),
-    [(False, False), (True, False), (True, True)],
-    ids=["external-wrong-type", "bundled-wrong-type", "bundled-exception"],
-)
-def test_schema_failure_is_controlled(monkeypatch, bundled, raises):
+@pytest.mark.parametrize("raises", [False, True])
+def test_schema_failure_is_controlled(monkeypatch, raises):
     schema = Mock(
         return_value={},
         side_effect=discovery.DiscoveryError("/private/path") if raises else None,
     )
-    if bundled:
-        installed = entry(lambda: legacy_factory(schema), "helixweave")
-    else:
-        plugin = Plugin()
-        plugin.schema = schema
-        installed = entry(lambda: plugin)
-
+    plugin = Plugin()
+    plugin.schema = schema
     with pytest.raises(
         discovery.DiscoveryError, match="^ADAPTER_LOAD_FAILED$"
     ) as error:
-        discover(
-            monkeypatch, installed, HELIXWEAVE_ALLOWED_ADAPTERS="helixweave,example.pkg"
-        )
+        discover(monkeypatch, entry(lambda: plugin))
     schema.assert_called_once_with()
     assert error.value.__context__ is None
 
@@ -239,9 +184,6 @@ def test_descriptor_cannot_substitute_distribution_version(monkeypatch):
 
 def test_external_plugin_identity(monkeypatch):
     from datetime import datetime, timezone
-    from encode_pipeline.services.defaults import (
-        create_default_workflow_build_identity_provider,
-    )
     from helixweave.sdk import Result, WorkflowBuildIdentity, WorkflowCapabilities
 
     class ExecutingPlugin(Plugin):
@@ -285,7 +227,7 @@ def test_external_plugin_identity(monkeypatch):
     plugin = ExecutingPlugin()
     registry = discover(monkeypatch, entry(lambda: plugin))
     assert "validation" in registry.get("example").capabilities.supports
-    provider = create_default_workflow_build_identity_provider(registry)
+    provider = WorkflowBuildIdentityProvider(registry)
     assert provider.capture("example").value == plugin.identity
     plugin.identity_changes = {"plugin_name": "substitute"}
     assert provider.capture("example").is_failure

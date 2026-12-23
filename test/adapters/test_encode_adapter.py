@@ -106,7 +106,6 @@ def test_metadata_and_capabilities_match_minimal_contract():
         "input_bundle_import",
         "artifact_extract",
         "qc_summary_extract",
-        "track_describe",
     )
 
 

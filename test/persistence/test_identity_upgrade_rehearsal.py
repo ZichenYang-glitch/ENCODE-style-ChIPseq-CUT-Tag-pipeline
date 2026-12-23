@@ -17,12 +17,10 @@ from identity_upgrade_fixture import (
     _upgrade,
 )
 
+from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
+from encode_pipeline.services.validation import ValidationService
+from encode_pipeline.services.runs import RunService
 from encode_pipeline.persistence.runtime import open_existing_run_persistence
-from encode_pipeline.services.defaults import (
-    create_default_run_service,
-    create_default_validation_service,
-    create_default_workflow_build_identity_provider,
-)
 from encode_pipeline.services.artifact_downloads import ArtifactDownloadService
 from encode_pipeline.services.validated_inputs import (
     ValidatedInputService,
@@ -108,13 +106,11 @@ def test_history_and_new_structured_writes(stopped_database):
     registry = WorkflowRegistry([StructuredAdapter()])
     persistence = open_existing_run_persistence(f"sqlite:///{database}")
     try:
-        service = create_default_run_service(
-            registry, repository=persistence.repository
-        )
-        builds = create_default_workflow_build_identity_provider(registry)
+        service = RunService(registry, repository=persistence.repository)
+        builds = WorkflowBuildIdentityProvider(registry)
         validation = ValidatedInputService(
             registry=registry,
-            validation_service=create_default_validation_service(registry),
+            validation_service=ValidationService(registry),
             build_identity_provider=builds,
             repository=persistence.repository,
         )

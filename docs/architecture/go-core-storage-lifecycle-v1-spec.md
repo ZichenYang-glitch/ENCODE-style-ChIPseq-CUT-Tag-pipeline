@@ -282,7 +282,7 @@ Nextflow 配置固定 `process.cache='standard'`，禁用 `lenient`。普通外�
 
 清场标签绑定 `(run_id, attempt_id, epoch, endpoint_id)`，其中 endpoint 取持久的 `cleanup_endpoint_id`。清场命令只作用于该元组对应的 cgroup、容器或作业，先核实端点，旧 A 的迟到清场不能触碰新 A。旧实现仅对绝对工作路径取摘要，复用 W 会得到相同标签。[旧标签 L13](../../src/encode_pipeline/platform/managed_containers.py#L13)
 
-持久 handoff pin 保护直接读盘的受控交接。不能登记读者的直接分发代默认保留，或交付独立导出副本。单持 BAM FD 无法保护下一个 BAI 请求，也无法维持旧实现逐块检查的目录链。旧代 GC 与 work GC 各按自己的条件领取，各自只删除所属卷上已登记的对象。[下载逐块复核 L143](../../src/encode_pipeline/services/artifact_downloads.py#L143) · [Range 读取 L89](../../src/encode_pipeline/services/browser_bytes.py#L89)
+持久 handoff pin 保护直接读盘的受控交接。不能登记读者的直接分发代默认保留，或交付独立导出副本。单持 BAM FD 无法保护下一个 BAI 请求，也无法维持旧实现逐块检查的目录链。旧代 GC 与 work GC 各按自己的条件领取，各自只删除所属卷上已登记的对象。[下载逐块复核 L143](../../src/encode_pipeline/services/artifact_downloads.py#L143) · [Range 读取 L89](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/src/encode_pipeline/services/browser_bytes.py#L89)
 
 ### 三级可控删除与保留策略
 

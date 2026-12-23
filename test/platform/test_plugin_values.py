@@ -6,7 +6,7 @@ import pytest
 
 from helixweave import sdk
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.services.track_descriptions import describe_tracks
+from helixweave._plugin_values import PluginOperationError
 from encode_pipeline.services.authoring import _sample_plan_adapter
 from encode_pipeline.platform.authoring import AuthoringRejected
 
@@ -159,14 +159,16 @@ def test_public_values_and_controlled_failures(name, registered, args, kwargs, i
         (replace(TRACK, detail="/private/host"),),
     ],
 )
-def test_browser_omits_entire_invalid_track_batch(invalid):
+def test_registry_rejects_entire_invalid_track_batch(invalid):
     plugin = Plugin()
-    assert describe_tracks(WorkflowRegistry([plugin]), "example", (OFFER,)) == {
-        OFFER.artifact_id: TRACK
-    }
+    assert WorkflowRegistry([plugin]).get("example").track_descriptors((OFFER,)) == (
+        TRACK,
+    )
     for method in (_fault, lambda artifacts: invalid):
         plugin.track_descriptors = method
-        assert describe_tracks(WorkflowRegistry([plugin]), "example", (OFFER,)) == {}
+        adapter = WorkflowRegistry([plugin]).get("example")
+        with pytest.raises(PluginOperationError, match="^ADAPTER_OPERATION_FAILED$"):
+            adapter.track_descriptors((OFFER,))
 
 
 @pytest.mark.parametrize("provider", [_fault, lambda: None])

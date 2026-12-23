@@ -76,12 +76,9 @@ def prepare_wheels(work, *, locked_test_dependencies):
             and "conflicting_example" not in declarations
         )
         entries.read_string(declarations)
-        assert all(
-            target.startswith("encode_pipeline.")
-            for target in entries["helixweave.adapters"].values()
-        )
+        assert "helixweave.adapters" not in entries
     print(
-        "Core wheel contains only Core adapter entries and neither external package.",
+        "Core wheel contains no adapter entries or external plugins.",
         flush=True,
     )
 
