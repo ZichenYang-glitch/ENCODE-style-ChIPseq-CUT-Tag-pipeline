@@ -27,6 +27,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_VERSION = "0.4.1"
 FRONTEND_VERSION = "1.0.0"
 RETIRED_PATHS = (
+    "helixweave/sdk/",
+    "helixweave/testing/",
+    "helixweave/_conformance.py",
+    "helixweave/_plugin_values.py",
+    "helixweave/_public_text.py",
+    "helixweave/_registry.py",
+    "encode_pipeline/testing/",
+    "encode_pipeline/platform/discovery.py",
     "encode_pipeline/adapters/composition.py",
     "encode_pipeline/adapters/bulk_rnaseq/deployment.py",
     "encode_pipeline/adapters/browser/",
@@ -340,8 +348,6 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         assert not any(name.startswith(RETIRED_PATHS) for name in names)
         assert {
             "helixweave/__init__.py",
-            "helixweave/sdk/__init__.py",
-            "helixweave/testing/__init__.py",
             "encode_pipeline/__init__.py",
         }.issubset(names)
         for module in ("dag", "manifest", "validate"):
@@ -463,7 +469,7 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
     assert not any(name.startswith("helixweave-0.4.1/test/") for name in names)
 
 
-def test_extracted_wheel_supports_sdk_and_registry_outside_source_tree(
+def test_extracted_wheel_supports_native_commands_without_sdk(
     tmp_path: Path,
     release_wheel: Path,
 ) -> None:
@@ -479,20 +485,19 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-import helixweave.sdk
-import helixweave.testing
-from encode_pipeline.platform.discovery import discover_registry
+import helixweave
+from encode_pipeline.platform import registry
 
 root = Path(sys.argv[1])
-for module in (helixweave.sdk, helixweave.testing):
+for module in (helixweave, registry):
     assert Path(module.__file__).resolve().is_relative_to(root)
 assert helixweave.__version__ == metadata.version("helixweave")
 for entry in metadata.distribution("helixweave").entry_points:
     if entry.group == "console_scripts" and entry.name in ("encode-dag", "encode-manifest", "encode-validate"):
         assert callable(entry.load())
-registry = discover_registry(environ={})
+adapters = registry.WorkflowRegistry()
 assert not any(name.startswith(("encode_pipeline.api", "encode_pipeline.workers", "encode_pipeline.adapters")) for name in sys.modules)
-print(json.dumps([item.workflow_id for item in registry.list_metadata()]))
+print(json.dumps([item.workflow_id for item in adapters.list_metadata()]))
 """
     environment = {
         **os.environ,

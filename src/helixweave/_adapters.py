@@ -1,4 +1,4 @@
-"""Shared SDK value types, capability names and structural protocols."""
+"""Shared legacy adapter value types, capability names and structural protocols."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from helixweave._inputs import (
     InputUseBindingEnvelope,
 )
 from helixweave._results import Result
-from helixweave import SDK_API_VERSION as SDK_API_VERSION
 
 if TYPE_CHECKING:
     from helixweave._references import (
@@ -49,7 +48,6 @@ _EXECUTION_AVAILABILITY_REASON_CODES = {
     "unavailable": "WORKFLOW_EXECUTION_UNAVAILABLE",
 }
 
-TRACK_DESCRIBE_CAPABILITY = "track_describe"
 REFERENCE_BINDING_CAPABILITY = "reference_binding"
 WORKFLOW_SAMPLE_PLAN_CAPABILITY = "workflow_sample_plan"
 EXECUTION_CAPABILITY = "execution"
@@ -65,7 +63,6 @@ ARTIFACT_EXTRACT_CAPABILITY = "artifact_extract"
 QC_SUMMARY_EXTRACT_CAPABILITY = "qc_summary_extract"
 WORKFLOW_CAPABILITY_NAMES = frozenset(
     {
-        TRACK_DESCRIBE_CAPABILITY,
         REFERENCE_BINDING_CAPABILITY,
         WORKFLOW_SAMPLE_PLAN_CAPABILITY,
         EXECUTION_CAPABILITY,
@@ -288,28 +285,6 @@ class WorkflowCapabilities:
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-ready representation."""
         return {"supports": list(self.supports)}
-
-
-@dataclass(frozen=True)
-class AdapterDescriptor:
-    """Versioned declaration returned by an independently packaged adapter."""
-
-    metadata: WorkflowMetadata
-    capabilities: WorkflowCapabilities
-    sdk_api_version: str | None = None
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.metadata, WorkflowMetadata):
-            raise ValueError("Adapter descriptor requires WorkflowMetadata")
-        if not isinstance(self.capabilities, WorkflowCapabilities):
-            raise ValueError("Adapter descriptor requires WorkflowCapabilities")
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "metadata": self.metadata.to_dict(),
-            "capabilities": self.capabilities.to_dict(),
-            "sdk_api_version": self.sdk_api_version,
-        }
 
 
 @dataclass(frozen=True)

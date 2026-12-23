@@ -63,8 +63,12 @@ from encode_pipeline.adapters.bulk_rnaseq.upstream import (
 from encode_pipeline.adapters.bulk_rnaseq.validation import (
     validate_bulk_rnaseq_inputs,
 )
-from encode_pipeline.platform.adapters import CommandSpec, WorkflowInputs, WorkspacePlan
-from helixweave import sdk_api_version
+from encode_pipeline.platform.adapters import (
+    SDK_API_VERSION,
+    CommandSpec,
+    WorkflowInputs,
+    WorkspacePlan,
+)
 from encode_pipeline.adapters.bulk_rnaseq.authoring import SCHEMA_VERSION
 from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.managed_containers import (
@@ -610,7 +614,7 @@ def capture_bulk_rnaseq_build_identity(
             scheme=IDENTITY_SCHEME,
             logical_entrypoint=LOGICAL_ENTRYPOINT,
             digest=None,
-            sdk_api_version=sdk_api_version,
+            sdk_api_version=SDK_API_VERSION,
             authoring_schema_version=SCHEMA_VERSION,
             workspace_schema_version=WORKSPACE_SCHEMA_VERSION,
             persistence_capability=implementation_result.value.persistence_contract.contract_version,

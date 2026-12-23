@@ -18,7 +18,6 @@ from encode_pipeline.platform.registry import (
     declares_workflow_execution,
 )
 from encode_pipeline.platform.results import Issue, Result
-from helixweave._plugin_values import PluginOperationError
 
 
 class WorkflowInfoService:
@@ -93,7 +92,7 @@ class WorkflowInfoService:
             return result
         try:
             return Result.success(result.value.schema())
-        except PluginOperationError:
+        except Exception:
             return Result.failure(
                 [
                     Issue(

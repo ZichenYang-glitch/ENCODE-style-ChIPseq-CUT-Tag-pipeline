@@ -12,7 +12,9 @@ P3 后，Linux 包由同一提交的 Go 命令和内嵌 Web 提供站点能力�
 
 P4 已撤下 Bulk RNA-seq、Hi-TrAC、ENCODE 的 Python 入口注册、默认工厂和旧浏览器轨道处理。三套科学对照实现仍由原生对照或资格检查显式引用。整套退役仍按 [Pack 规范第 7 节](workflow-pack-and-hook-v1-spec.md) 分别核对双后端实测、适用的同版恢复和独立签收。Hi-TrAC 原版与修正版的锁和追溯证据分别保留。
 
-`helixweave.sdk`、`helixweave.testing` 和显式许可的外部插件发现仍在过渡期。若没有现行调用方、已知在用插件或存续接口承诺，P5 一并移除旧 SDK、自检、示例和专属注册依赖。旧服务、示例和自测不能单独作为保留依据。历史实现从 Git 取用。
+P5 撤下 Python SDK、自检、FASTQ 示例和外部入口发现。新工作流使用 Pack 和按需 Hook。旧接口见[冻结基线](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/560565346103b3e5702e54c7b612080955e08a85)。私有值类型和显式实例注册表仍供科学对照及历史读取使用，构建坐标中的 `sdk_api_version` 原样保留。
+
+历史 SQLite 的仓储读取和结果下载仍需 SQLAlchemy、原迁移链与归属检查。下载还要核对结果代、修订和原件。Go 站点使用自己的存储与迁移，不接管旧库。
 
 ## 定位与系统边界
 

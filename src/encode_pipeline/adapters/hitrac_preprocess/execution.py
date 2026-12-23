@@ -11,12 +11,16 @@ import re
 import platform
 import sys
 
-from encode_pipeline.platform.adapters import CommandSpec, WorkflowInputs, WorkspacePlan
+from encode_pipeline.platform.adapters import (
+    SDK_API_VERSION,
+    CommandSpec,
+    WorkflowInputs,
+    WorkspacePlan,
+)
 from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
 from encode_pipeline.platform.results import Issue, Result
 
 from .authoring import SCHEMA_VERSION
-from helixweave import sdk_api_version
 
 from .admission import (
     AdmissionError,
@@ -206,7 +210,7 @@ def capture_identity(admission: RuntimeAdmission, version, upstream):
         scheme=IDENTITY_SCHEME,
         digest=None,
         logical_entrypoint="scripts/run_hitrac_preprocess.py",
-        sdk_api_version=sdk_api_version,
+        sdk_api_version=SDK_API_VERSION,
         authoring_schema_version=SCHEMA_VERSION,
         workspace_schema_version="hitrac-private-plan-v1",
         plugin_name="helixweave",

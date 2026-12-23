@@ -24,6 +24,7 @@ from encode_pipeline.adapters.bulk_rnaseq.authoring import (
     SCHEMA_VERSION,
 )
 from encode_pipeline.adapters.bulk_rnaseq.upstream import (
+    project_advanced_properties,
     ADVANCED_NATIVE_PARAMETERS,
     FIXED_PRODUCT_NATIVE_PARAMETERS,
     KNOWN_UPSTREAM_PARAMETERS,
@@ -56,10 +57,6 @@ from encode_pipeline.platform.adapters import (
     WorkflowInputs,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.testing.adapter_conformance import (
-    AdapterConformanceCase,
-    verify_adapter_conformance,
-)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -256,20 +253,14 @@ def test_results_adapter_rejects_missing_runtime_binding():
         BulkRnaSeqResultsWorkflowAdapter(execution=None)  # type: ignore[arg-type]
 
 
-def test_adapter_passes_reusable_conformance_suite(tmp_path: Path):
+def test_adapter_checks_reference_digest():
     valid = _inputs()
     invalid_config = _config()
     invalid_config["standard"]["reference"]["fasta_sha256"] = "not-a-digest"
 
-    verify_adapter_conformance(
-        AdapterConformanceCase(
-            adapter=BulkRnaSeqWorkflowAdapter(),
-            valid_inputs=valid,
-            invalid_inputs=_inputs(config=invalid_config),
-            planning_workspace=(tmp_path / "planning").resolve(),
-            artifact_workspace=(tmp_path / "artifacts").resolve(),
-        )
-    )
+    adapter = BulkRnaSeqWorkflowAdapter()
+    assert adapter.validate(valid).is_success
+    assert adapter.validate(_inputs(config=invalid_config)).is_failure
 
 
 def test_schema_is_complete_versioned_stable_and_fresh():
@@ -1702,3 +1693,30 @@ def test_reopening_qc_master_still_explains_disabled_rseqc_dependency():
         "and standard.qc.rseqc. Validate again after editing."
     )
     assert config["standard"]["qc"] == {"enabled": True, "rseqc": False}
+
+
+def test_project_advanced():
+    props = {"enabled": {"type": "boolean", "default": True}}
+    assert project_advanced_properties(props, ["enabled"]) == {
+        "enabled": {"type": "boolean"}
+    }
+    with pytest.raises(ValueError, match="Reserved"):
+        project_advanced_properties(props, ["executor"])
+
+
+def test_projection_preserves_literal_json_and_property_names():
+    schema = {
+        "properties": {"hidden": {"type": "boolean", "default": False}},
+        "const": {"default": 1},
+    }
+    assert project_advanced_properties({"nested": schema}, ["nested"]) == {
+        "nested": {
+            "properties": {"hidden": {"type": "boolean"}},
+            "const": {"default": 1},
+        }
+    }
+
+
+def test_managed_parameters_are_reserved_even_when_present_in_upstream_schema():
+    with pytest.raises(ValueError, match="Reserved"):
+        project_advanced_properties({"outdir": {"type": "string"}}, ["outdir"])

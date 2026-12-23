@@ -1,4 +1,4 @@
-"""Import-boundary tests for planning modules and the public SDK architecture."""
+"""Import-boundary tests for planning modules and shared legacy types."""
 
 import ast
 from importlib.util import resolve_name
@@ -50,7 +50,7 @@ EXTERNAL = {
     "typing_extensions",
     "yaml",
 }
-FACADE_FORBIDDEN = {
+SHARED_FORBIDDEN = {
     "encode_pipeline.platform",
     "encode_pipeline.testing",
     "encode_pipeline.services",
@@ -151,13 +151,13 @@ def _workflow_id_literals(tree):
 
 
 @pytest.mark.parametrize("module", (*CORE, "helixweave"))
-def test_sdk_architecture_boundaries(module):
+def test_shared_type_import_boundaries(module):
     root = SRC.joinpath(*module.split("."))
     paths = sorted(root.rglob("*.py"))
     assert paths, root
     forbidden = {"encode_pipeline.adapters"}
     if module == "helixweave":
-        forbidden.update(FACADE_FORBIDDEN)
+        forbidden.update(SHARED_FORBIDDEN)
     violations = []
     for path in paths:
         relative = path.relative_to(SRC)
@@ -179,7 +179,7 @@ def test_sdk_architecture_boundaries(module):
     assert not violations, "\n" + "\n".join(sorted(set(violations)))
 
 
-def test_public_imports_do_not_load_private_implementations():
+def test_shared_types_do_not_load_platform_implementations():
     # A fresh interpreter also catches reverse dependencies via internal re-exports.
     probe = subprocess.run(
         [
@@ -189,14 +189,13 @@ def test_public_imports_do_not_load_private_implementations():
             """
 import sys
 sys.path.insert(0, sys.argv[1])
-import helixweave.sdk
-import helixweave.testing
+from helixweave import _adapters, _authoring, _builds, _inputs, _references, _results
 for name in sorted(sys.modules):
     if any(name == prefix or name.startswith(prefix + ".") for prefix in sys.argv[2:]):
         print(name)
 """,
             str(SRC),
-            *sorted(FACADE_FORBIDDEN | {"encode_pipeline.adapters"}),
+            *sorted(SHARED_FORBIDDEN | {"encode_pipeline.adapters"}),
         ],
         capture_output=True,
         text=True,

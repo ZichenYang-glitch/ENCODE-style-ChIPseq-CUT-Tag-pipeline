@@ -16,9 +16,7 @@ from typing import Any
 
 import yaml
 
-from helixweave.sdk import (
-    MANAGED_INPUT_BINDING_CAPABILITY,
-    SDK_API_VERSION,
+from encode_pipeline.platform.input_registry import (
     AdapterInputUseContract,
     InputFileRevisionSelection,
     InputProvenanceMode,
@@ -40,6 +38,8 @@ from encode_pipeline.artifacts import (
     load_catalog,
 )
 from encode_pipeline.platform.adapters import (
+    MANAGED_INPUT_BINDING_CAPABILITY,
+    SDK_API_VERSION,
     ARTIFACT_EXTRACT_CAPABILITY,
     COMMAND_CAPABILITY,
     INPUT_AUTHORING_CAPABILITY,

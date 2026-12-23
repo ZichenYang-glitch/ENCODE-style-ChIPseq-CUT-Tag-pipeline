@@ -51,10 +51,6 @@ from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.results import Result
 from encode_pipeline.services.workflow_info import WorkflowInfoService
 from encode_pipeline.services.process_runner import _subprocess_environment
-from encode_pipeline.testing.adapter_conformance import (
-    AdapterConformanceCase,
-    verify_adapter_conformance,
-)
 
 
 def _sha256(value: bytes) -> str:
@@ -754,7 +750,7 @@ def test_multiqc_identity_conflict_fails_before_runtime_admission(
     ]
 
 
-def test_composed_adapter_passes_reusable_conformance(
+def test_composed_adapter_validates_and_plans(
     tmp_path: Path,
     composed_runtime,
     admitted_execution_implementation,
@@ -764,18 +760,17 @@ def test_composed_adapter_passes_reusable_conformance(
     invalid = _inputs(tmp_path / "invalid")
     invalid.config["standard"]["reference"]["fasta_sha256"] = "bad"
 
-    verify_adapter_conformance(
-        AdapterConformanceCase(
-            adapter=BulkRnaSeqWorkflowAdapter(execution=binding),
-            valid_inputs=valid,
-            invalid_inputs=invalid,
-            planning_workspace=(tmp_path / "workspace").resolve(),
-            artifact_workspace=(tmp_path / "artifacts").resolve(),
-        )
-    )
+    adapter = BulkRnaSeqWorkflowAdapter(execution=binding)
+    assert adapter.validate(valid).is_success
+    assert adapter.validate(invalid).is_failure
+    workspace = tmp_path / "workspace"
+    planned = adapter.plan_workspace(valid, workspace)
+    assert planned.is_success
+    assert adapter.build_command(planned.value, workspace).is_success
+    assert not workspace.exists()
 
 
-def test_results_adapter_passes_artifact_and_qc_conformance(
+def test_results_adapter_extracts_artifacts_and_qc(
     tmp_path: Path,
     composed_runtime,
     admitted_execution_implementation,
@@ -883,16 +878,18 @@ Number of chimeric reads | 0
         ),
     )
 
-    verify_adapter_conformance(
-        AdapterConformanceCase(
-            adapter=BulkRnaSeqResultsWorkflowAdapter(execution=binding),
-            valid_inputs=valid,
-            invalid_inputs=invalid,
-            planning_workspace=(tmp_path / "workspace").resolve(),
-            artifact_workspace=artifact_workspace,
-            qc_sources=qc_sources,
-        )
-    )
+    adapter = BulkRnaSeqResultsWorkflowAdapter(execution=binding)
+    assert adapter.validate(valid).is_success
+    assert adapter.validate(invalid).is_failure
+    workspace = tmp_path / "workspace"
+    planned = adapter.plan_workspace(valid, workspace)
+    assert planned.is_success
+    assert adapter.build_command(planned.value, workspace).is_success
+    assert not workspace.exists()
+    artifacts_result = adapter.extract_artifacts(valid, artifact_workspace)
+    assert artifacts_result.is_success and artifacts_result.value
+    metrics = adapter.extract_qc_metrics(valid, qc_sources)
+    assert metrics.is_success and metrics.value
 
 
 def test_results_composition_is_bound_into_build_and_workspace_identity(

@@ -202,11 +202,12 @@ assert util.find_spec("encode_pipeline") is None
         """
 import json
 from importlib import metadata, resources
-import helixweave.sdk
-import helixweave.testing
+import helixweave
+from importlib.util import find_spec
 
 assert helixweave.__version__ == metadata.version("helixweave")
-assert helixweave.SDK_API_VERSION == "1.0.0"
+assert find_spec("helixweave.sdk") is None
+assert find_spec("helixweave.testing") is None
 
 assert metadata.version("helixweave") == "0.4.1"
 try:

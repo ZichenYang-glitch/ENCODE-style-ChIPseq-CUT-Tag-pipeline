@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from encode_pipeline.platform.results import Result
-from helixweave import SDK_API_VERSION as SDK_API_VERSION
 from helixweave._adapters import (
     SamplePayload as SamplePayload,
     JSON_SCHEMA_DIALECT as JSON_SCHEMA_DIALECT,
@@ -14,7 +13,6 @@ from helixweave._adapters import (
     MAX_SAMPLE_COLUMNS as MAX_SAMPLE_COLUMNS,
     MAX_SAMPLE_COLUMN_NAME_LENGTH as MAX_SAMPLE_COLUMN_NAME_LENGTH,
     MAX_SAMPLE_CELL_LENGTH as MAX_SAMPLE_CELL_LENGTH,
-    TRACK_DESCRIBE_CAPABILITY as TRACK_DESCRIBE_CAPABILITY,
     REFERENCE_BINDING_CAPABILITY as REFERENCE_BINDING_CAPABILITY,
     WORKFLOW_SAMPLE_PLAN_CAPABILITY as WORKFLOW_SAMPLE_PLAN_CAPABILITY,
     EXECUTION_CAPABILITY as EXECUTION_CAPABILITY,
@@ -36,7 +34,6 @@ from helixweave._adapters import (
     WorkflowInputLimits as WorkflowInputLimits,
     WorkflowMetadata as WorkflowMetadata,
     WorkflowCapabilities as WorkflowCapabilities,
-    AdapterDescriptor as AdapterDescriptor,
     WorkflowUpstreamIdentity as WorkflowUpstreamIdentity,
     WorkflowAvailability as WorkflowAvailability,
     WorkflowDescriptor as WorkflowDescriptor,
@@ -58,6 +55,9 @@ from helixweave._adapters import (
     ManagedInputBindingAdapter as ManagedInputBindingAdapter,
     ManagedInputUseValidatingAdapter as ManagedInputUseValidatingAdapter,
 )
+
+# Frozen coordinate of existing adapter builds and historical snapshots.
+SDK_API_VERSION = "1.0.0"
 
 if TYPE_CHECKING:
     from encode_pipeline.platform.input_bundles import (

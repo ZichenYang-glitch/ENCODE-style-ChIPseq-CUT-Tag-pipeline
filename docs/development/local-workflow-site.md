@@ -34,8 +34,10 @@ The Python wheel still provides `encode-validate`, `encode-manifest` and
 legacy storage, account and adapter checks. The former `api` and `llm-openai`
 extras, platform launcher, API, web assets and Worker have retired. The wheel
 registers no built-in adapters. Scientific comparisons use explicit adapters
-until each Pack meets its acceptance criteria. External plugin discovery
-requires an explicit allowlist. SDK self-tests remain during the transition.
+until each Pack meets its acceptance criteria. The Python SDK, external plugin
+discovery, self-tests and FASTQ example retired with P5. The
+[frozen source](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/560565346103b3e5702e54c7b612080955e08a85)
+preserves the original interfaces.
 
 For a packaging change, check the installed wheel's entry points. Run the
 [offline demo](../../README.md#try-the-offline-demo) both with a clean `PATH`

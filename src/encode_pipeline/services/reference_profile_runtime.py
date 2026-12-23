@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Protocol, cast
 
@@ -21,7 +20,6 @@ from encode_pipeline.platform.reference_profiles import (
     ResolvedReferenceProfile,
     build_reference_profile_revision_binding,
 )
-from encode_pipeline.platform.registry import normalize_adapter
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.services.private_reference_profiles import (
     PrivateReferenceProfileConfig,
@@ -287,12 +285,6 @@ def _call_bind(
         return _failure("REFERENCE_PROFILE_BINDING_INVALID")
     if result.is_success and not isinstance(result.value, BoundWorkflowReference):
         return _failure("REFERENCE_PROFILE_BINDING_INVALID")
-    if result.is_success and callable(getattr(result.value.adapter, "describe", None)):
-        try:
-            bound = normalize_adapter(result.value.adapter)
-            return Result.success(replace(result.value, adapter=bound), result.issues)
-        except Exception:
-            return _failure("REFERENCE_PROFILE_BINDING_INVALID")
     return result
 
 
