@@ -1,5 +1,11 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-23 · 清理旧平台的剩余依赖
+
+**本地候选，基于 `8b949560` 单独复核。** Tibo 按[重构时同步退役旧实现](development-workflow.md#重构时同步退役旧实现)清理已停用的发布工具和旧前端容器，核对旧输入格式的最后使用者，缩小原生命令的默认安装依赖。复验 Python 分发物、当前输入入口、历史读取和 Linux 包。分仓整合的独立复审仍对应原提交。
+
+三套对照、原生工具及旧库读取的保留范围见[共享代码边界](../architecture/platform-overview.md#python-compatibility)。不迁移站点或历史数据。
+
 ## 2026-12-23 · HelixWeave 与 ENCODE 分仓
 
 **本地整合候选，待独立复审。** 在 IRENE-594 已签收的 `72825329` 上合入分仓分支 `54d4ee9a`。保留平台仓库历史，原生工作流拟独立为 `encode-style-workflows`。当前仍在同仓维护，尚未切换远端或已部署的站点。Tibo 负责集成，按[仓库边界](../architecture/platform-overview.md#encode-repositories)和[跨仓验收](../architecture/workflow-pack-and-hook-v1-spec.md#encode-checkouts)复核。阶段编号独立于 Python 退役。

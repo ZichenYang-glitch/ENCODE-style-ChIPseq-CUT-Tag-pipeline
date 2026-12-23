@@ -36,7 +36,4 @@ __pycache__/
 
 # --- Local build and runtime state ---
 .local/
-frontend/node_modules/
-frontend/dist/
-!frontend/index.html
-!frontend/viewer.html
+frontend/

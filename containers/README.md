@@ -3,8 +3,9 @@
 For the retired Compose demo, use the Linux kit's
 [offline demo](../README.md#try-the-offline-demo) in a fresh directory.
 For a configured lab site, use [`./start-site`](../README.md#start-a-local-site).
-Keep old volumes separate. `Dockerfile.frontend` is a standalone frontend
-build that still needs its own upstream API. The kit embeds its workbench.
+Keep old volumes separate. The Linux kit embeds the workbench in the Go
+binary. The separate frontend image and its proxy to the retired Compose API
+have been removed.
 
 This directory contains container definition files that produce a **runner-only**
 Snakemake image for the bundled ENCODE-style epigenomics workflow. The image

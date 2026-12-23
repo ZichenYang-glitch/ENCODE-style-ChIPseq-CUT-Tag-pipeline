@@ -27,6 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_VERSION = "0.4.1"
 FRONTEND_VERSION = "1.0.0"
 RETIRED_PATHS = (
+    "encode_pipeline/canonical.py",
+    "encode_pipeline/release_errors.py",
     "helixweave/sdk/",
     "helixweave/testing/",
     "helixweave/_conformance.py",
