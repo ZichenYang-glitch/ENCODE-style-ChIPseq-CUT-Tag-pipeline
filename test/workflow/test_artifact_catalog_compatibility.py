@@ -1,10 +1,9 @@
-"""Contracts for the artifact catalog seam imported by Snakemake code."""
+"""The native tools share the packaged artifact catalog and its inventory."""
 
 from dataclasses import asdict
 from pathlib import Path
 
-from encode_pipeline import artifacts as package_artifacts
-from workflow.lib import artifact as workflow_artifacts
+from encode_pipeline import artifacts as workflow_artifacts
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -23,9 +22,11 @@ WORKFLOW_EXPORTS = {
 
 
 def test_workflow_artifact_seam_reexports_package_catalog_objects():
-    assert set(workflow_artifacts.__all__) == WORKFLOW_EXPORTS
+    from encode_pipeline.artifacts import models
+
+    assert WORKFLOW_EXPORTS <= set(workflow_artifacts.__all__)
     for name in WORKFLOW_EXPORTS:
-        assert getattr(workflow_artifacts, name) is getattr(package_artifacts, name)
+        assert getattr(workflow_artifacts, name) is getattr(models, name)
 
 
 def test_workflow_artifact_seam_loads_and_indexes_the_real_inventory():
@@ -40,3 +41,4 @@ def test_workflow_artifact_seam_loads_and_indexes_the_real_inventory():
         for artifact in artifacts
     )
     assert len(workflow_artifacts.artifacts_by_id(artifacts)) == len(artifacts)
+    assert workflow_artifacts.load_catalog() == artifacts

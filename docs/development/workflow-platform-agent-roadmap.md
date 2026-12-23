@@ -1,5 +1,9 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-23 · 旧版 Python 退役，P2 分离共享代码
+
+**本地候选，基线 `f94c6b7b`。** 按[共享代码边界](../architecture/platform-overview.md#python-compatibility)先固定打包资源、来源识别和原生工具的行为，再移除无人使用的产物转发层，分离 SDK 契约与插件自检。验收比较固定生成件、原生工具输出、新旧类型身份和隔离安装的插件。保留现有服务、适配器与历史结果，后续按实际调用方退役。
+
 ## 2026-12-23 · 旧版 Python 退役，P1 统一命令入口
 
 **本地候选，基线 `f82ac494`。** [Linux 命令归属和验收](local-workflow-site.md#linux-command-ownership)明确由随包 Go 程序提供 `helixweave`。旧容器演示迁往 `./start-demo`，已配置站点继续用 `./start-site`。检查新 Python 安装、旧命令在前的环境、重启下载及旧模块的独立联测。仅退役同名注册和旧演示构建入口，保留原有站点、科学流程、SDK、辅助命令与历史结果。

@@ -28,7 +28,6 @@ include profiles/default/config.yaml
 include workflow/Snakefile
 include workflow/multiqc_config.yaml
 recursive-include workflow/envs *.lock *.yml
-recursive-include workflow/lib *.py
 recursive-include workflow/rules *.smk
 recursive-include workflow/schemas *.json *.yaml
 global-exclude __pycache__ *.py[cod]

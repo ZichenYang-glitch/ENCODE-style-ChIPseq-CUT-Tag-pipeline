@@ -94,7 +94,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["src/encode_pipeline", "scripts", "workflow/lib", "containers"]
+source = ["src/encode_pipeline", "src/helixweave", "scripts", "containers"]
 branch = true
 relative_files = true
 patch = ["subprocess"]

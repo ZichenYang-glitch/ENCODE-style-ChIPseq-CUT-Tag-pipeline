@@ -2,6 +2,14 @@
 
 **设计状态：`Accepted`。** 本文是 `refactor/go-core` 的 Go 时代架构入口；Python `refactor/public-core` 固定为科学对照基线 `560565346103b3e5702e54c7b612080955e08a85`，不再描述目标控制面。实施顺序与发布门禁见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
+<a id="python-compatibility"></a>
+
+## Python 共享代码边界
+
+Linux 打包直接读取 `src/encode_pipeline/contracts/nfcore_rnaseq/` 下的资源，保留版本、来源和许可。源码工具继续核对 `pyproject.toml`、`encode_pipeline/__init__.py` 和当前检出目录。样本、清单、QC 与产物目录由原生工具共用，产物定义直接取自 `encode_pipeline.artifacts`。
+
+插件沿用 `helixweave.sdk` 与 `helixweave.testing`。公开类型和插件自检只依赖共享定义、版本元数据和已有依赖。旧平台按原路径引用同一批对象。旧主机的执行准入、存储和历史校验仍由旧主机负责。SDK 自检要能在移除旧平台和内置适配器的副本中运行。现行 Pack、HelixFolio 和无插件站点的安装方式保持不变。
+
 ## 定位与系统边界
 
 核对冻结 Python 基线中的样本身份、数据来源和历史迁移时，参见当期的[数据基础架构决策](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/data-foundation-decision.md)。

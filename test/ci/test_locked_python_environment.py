@@ -109,6 +109,6 @@ def test_coverage_source_includes_all_authored_production_python_roots():
     assert set(config.config.source) == {
         "src/encode_pipeline",
         "scripts",
-        "workflow/lib",
+        "src/helixweave",
         "containers",
     }
