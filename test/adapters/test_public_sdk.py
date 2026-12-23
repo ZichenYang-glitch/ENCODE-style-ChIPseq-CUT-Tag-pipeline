@@ -19,6 +19,26 @@ from helixweave.testing import (
 )
 
 
+def test_shared_types_keep_legacy_host_identity():
+    from encode_pipeline.platform import (
+        adapters,
+        authoring,
+        builds,
+        input_registry,
+        reference_profiles,
+        results,
+    )
+    from helixweave import sdk
+
+    assert sdk.WorkflowInputs is adapters.WorkflowInputs
+    assert sdk.AuthoringFieldProjection is authoring.AuthoringFieldProjection
+    assert sdk.WorkflowBuildIdentity is builds.WorkflowBuildIdentity
+    assert sdk.InputUseBindingEnvelope is input_registry.InputUseBindingEnvelope
+    assert sdk.BoundWorkflowReference is reference_profiles.BoundWorkflowReference
+    assert sdk.Result is results.Result
+    assert sdk.Issue is results.Issue
+
+
 class Minimal:
     def describe(self):
         return WorkflowMetadata("example", "Example", "1", sdk_api_version="1.0.0")

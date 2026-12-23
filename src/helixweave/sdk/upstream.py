@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from typing import Any
 
-from encode_pipeline.platform.results import Issue
+from helixweave._results import Issue
 
 # Nextflow controls are not nf-core params, so the upstream schema cannot name
 # them. Keeping an explicit deny set gives callers a stable failure class.

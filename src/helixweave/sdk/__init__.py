@@ -1,6 +1,6 @@
 """Public adapter SDK v1 contracts."""
 
-from encode_pipeline.platform.adapters import (
+from helixweave._adapters import (
     ARTIFACT_EXTRACT_CAPABILITY,
     AdapterDescriptor,
     COMMAND_CAPABILITY,
@@ -43,7 +43,7 @@ from encode_pipeline.platform.adapters import (
     WorkflowUpstreamIdentity,
     WorkspacePlan,
 )
-from encode_pipeline.platform.input_registry import (
+from helixweave._inputs import (
     AdapterInputUseContract,
     InputBindingContractMode,
     InputFileRevisionBindingRef,
@@ -53,23 +53,23 @@ from encode_pipeline.platform.input_registry import (
     InputUseBindingEnvelope,
     InputUseDeclaration,
 )
-from encode_pipeline.platform.results import (
+from helixweave._results import (
     Issue,
     IssueSeverity,
     Result,
 )
-from encode_pipeline.platform.authoring import (
+from helixweave._authoring import (
     AuthoringField,
     AuthoringFieldProjectingAdapter,
     AuthoringFieldProjection,
     FieldConstraint,
     IssueLabel,
 )
-from encode_pipeline.platform.reference_profiles import (
+from helixweave._references import (
     AdapterReferenceBindingIdentity,
     BoundWorkflowReference,
 )
-from encode_pipeline.platform.builds import (
+from helixweave._builds import (
     WorkflowBuildIdentity,
 )
 from helixweave.sdk.protocols import (

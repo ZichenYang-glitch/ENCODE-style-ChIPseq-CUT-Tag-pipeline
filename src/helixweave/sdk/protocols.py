@@ -4,7 +4,7 @@ from pathlib import Path
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
-from encode_pipeline.platform.adapters import (
+from helixweave._adapters import (
     AdapterDescriptor,
     CommandSpec,
     DagPreview,
@@ -17,9 +17,9 @@ from encode_pipeline.platform.adapters import (
     WorkflowSchema,
     WorkspacePlan,
 )
-from encode_pipeline.platform.input_registry import InputFileRevisionSelection
-from encode_pipeline.platform.builds import WorkflowBuildIdentity
-from encode_pipeline.platform.results import Result
+from helixweave._inputs import InputFileRevisionSelection
+from helixweave._builds import WorkflowBuildIdentity
+from helixweave._results import Result
 from helixweave.sdk.tracks import TrackArtifact, TrackDescriptor
 
 
