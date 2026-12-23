@@ -23,7 +23,8 @@ def test_wheel_provenance_and_discovery(tmp_path, caplog, monkeypatch):
     for package in (helixweave.sdk, encode_pipeline, fastq_qc_example):
         assert Path(package.__file__).resolve().is_relative_to(Path(sys.prefix))
     monkeypatch.setenv("QC_TEST_PROBE_DIR", str(tmp_path))
-    monkeypatch.setenv("HELIXWEAVE_ALLOWED_ADAPTERS", f"helixweave,{PLUGIN}")
+    # Bundled adapters are exercised with their dependencies in the release suite.
+    monkeypatch.setenv("HELIXWEAVE_ALLOWED_ADAPTERS", PLUGIN)
     loads = []
     original = metadata.EntryPoint.load
 
@@ -33,7 +34,7 @@ def test_wheel_provenance_and_discovery(tmp_path, caplog, monkeypatch):
 
     monkeypatch.setattr(metadata.EntryPoint, "load", observe)
     assert discover_registry().has("fastq-qc")
-    assert loads.count(PLUGIN) == 1 and loads.count(CONFLICT) == 0
+    assert loads == [PLUGIN]
     assert "conflicting_example" not in sys.modules
     assert not (tmp_path / "import").exists() and not (tmp_path / "factory").exists()
     assert "ADAPTER_DISTRIBUTION_UNAUTHORIZED" in caplog.messages
