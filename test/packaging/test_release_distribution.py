@@ -28,6 +28,9 @@ RELEASE_VERSION = "0.4.1"
 FRONTEND_VERSION = "1.0.0"
 RETIRED_PATHS = (
     "encode_pipeline/canonical.py",
+    "encode_pipeline/contracts/omics_intake/",
+    "encode_pipeline/platform/input_bundles.py",
+    "encode_pipeline/services/input_bundle_imports.py",
     "encode_pipeline/release_errors.py",
     "helixweave/sdk/",
     "helixweave/testing/",

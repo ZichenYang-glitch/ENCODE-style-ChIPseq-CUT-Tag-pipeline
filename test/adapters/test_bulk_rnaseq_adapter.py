@@ -51,7 +51,6 @@ from encode_pipeline.adapters.bulk_rnaseq.upstream import (
 )
 from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
 from encode_pipeline.platform.adapters import (
-    InputBundleImportingAdapter,
     QcSummaryExtractingAdapter,
     WorkflowAdapter,
     WorkflowInputs,
@@ -166,7 +165,7 @@ def test_adapter_identity_and_capabilities_are_truthful():
 
     assert isinstance(adapter, WorkflowAdapter)
     assert not isinstance(adapter, QcSummaryExtractingAdapter)
-    assert not isinstance(adapter, InputBundleImportingAdapter)
+    assert not hasattr(adapter, "import_input_bundle")
     assert adapter.execution_availability().execution == "not_configured"
     assert adapter.metadata.workflow_id == "bulk-rnaseq"
     assert adapter.metadata.engines == ("nextflow",)

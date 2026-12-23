@@ -20,7 +20,6 @@ _CAPABILITY_METHODS = {
     "dag_preview": ("preview_dag",),
     "artifact_extract": ("extract_artifacts",),
     "qc_summary_extract": ("extract_qc_metrics", "qc_source_output_types"),
-    "input_bundle_import": ("import_input_bundle",),
     MANAGED_INPUT_BINDING_CAPABILITY: (
         "declare_input_uses",
         "locate_managed_input_path",
@@ -113,12 +112,11 @@ def _validate_adapter(adapter: WorkflowAdapter) -> None:
         for name in methods:
             if not callable(getattr(adapter, name, None)):
                 raise ValueError(f"{capability} requires {name} extractor or provider")
-    for capability in ("qc_summary_extract", "input_bundle_import"):
-        if capability not in supports and all(
-            callable(getattr(adapter, name, None))
-            for name in _CAPABILITY_METHODS[capability]
-        ):
-            raise ValueError(f"{capability} capability and protocol must agree")
+    if "qc_summary_extract" not in supports and all(
+        callable(getattr(adapter, name, None))
+        for name in _CAPABILITY_METHODS["qc_summary_extract"]
+    ):
+        raise ValueError("qc_summary_extract capability and protocol must agree")
     if not declares_workflow_execution(adapter):
         return
     if not {"workspace_plan", "command"}.issubset(supports):

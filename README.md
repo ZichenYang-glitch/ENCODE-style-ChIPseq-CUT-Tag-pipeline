@@ -42,7 +42,9 @@ sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 ```
 
 The CLI, embedded workbench and Packs need no legacy Python SDK.
-The Python adapter SDK and FASTQ plugin example have retired. Add workflows
+The Python adapter SDK, FASTQ plugin example and service-only
+[Omics Intake 0.2 preview](docs/architecture/omics-intake-bundle-consumption.md)
+have retired. Add workflows
 through [Packs and optional Hooks](docs/architecture/workflow-pack-and-hook-v1-spec.md).
 Use the kit's `./helixweave`. Installing the Python project no longer creates
 this command. If `type -a helixweave` shows an older command, keep that

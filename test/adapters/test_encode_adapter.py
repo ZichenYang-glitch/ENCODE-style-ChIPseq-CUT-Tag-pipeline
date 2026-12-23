@@ -88,6 +88,7 @@ def test_metadata_and_capabilities_match_minimal_contract():
     assert adapter.metadata.name == "ENCODE-style ChIP-seq/CUT&Tag/ATAC/MNase"
     assert adapter.metadata.version
     assert adapter.metadata.engines == ("snakemake",)
+    assert not hasattr(adapter, "import_input_bundle")
     assert adapter.metadata.tags == (
         "chipseq",
         "cuttag",
@@ -103,7 +104,6 @@ def test_metadata_and_capabilities_match_minimal_contract():
         "reference_binding",
         "workflow_sample_plan",
         "managed_input_binding",
-        "input_bundle_import",
         "artifact_extract",
         "qc_summary_extract",
     )

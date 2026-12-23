@@ -33,6 +33,6 @@ The Python release on `refactor/public-core` is frozen at `560565346103b3e5702e5
 - [同项目混合生物重复数（2 vs 3 生物重复）可重复性路由设计规格](development/mixed-replicate-reproducibility-contract.md)
 - [Hi-TrAC H1：固定预处理契约与 tiny 基线设计](development/hitrac-preprocess-contract.md)
 - [Bulk RNA-seq Offline Execution Boundary](architecture/bulk-rnaseq-adapter-decision.md)
-- [Omics Intake Bundle Consumption Boundary](architecture/omics-intake-bundle-consumption.md)
+- [Omics Intake integration and retirement of the Python preview](architecture/omics-intake-bundle-consumption.md)
 - [上游耦合与升级核对台账](development/upstream-coupling-ledger.md)
 - [Scientific qualification](development/real-execution-harness.md)

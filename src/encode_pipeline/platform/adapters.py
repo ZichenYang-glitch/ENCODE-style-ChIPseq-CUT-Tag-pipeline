@@ -18,7 +18,6 @@ from helixweave._adapters import (
     WORKSPACE_PLAN_CAPABILITY as WORKSPACE_PLAN_CAPABILITY,
     COMMAND_CAPABILITY as COMMAND_CAPABILITY,
     INPUT_AUTHORING_CAPABILITY as INPUT_AUTHORING_CAPABILITY,
-    INPUT_BUNDLE_IMPORT_CAPABILITY as INPUT_BUNDLE_IMPORT_CAPABILITY,
     MANAGED_INPUT_BINDING_CAPABILITY as MANAGED_INPUT_BINDING_CAPABILITY,
     MANAGED_INPUT_VALIDATION_CAPABILITY as MANAGED_INPUT_VALIDATION_CAPABILITY,
     ARTIFACT_EXTRACT_CAPABILITY as ARTIFACT_EXTRACT_CAPABILITY,
@@ -54,10 +53,6 @@ from helixweave._adapters import (
 SDK_API_VERSION = "1.0.0"
 
 if TYPE_CHECKING:
-    from encode_pipeline.platform.input_bundles import (
-        InputBundleMapping,
-        WorkflowInputBundle,
-    )
     from encode_pipeline.platform.builds import WorkflowBuildIdentity
 
 
@@ -101,14 +96,3 @@ class WorkflowUpstreamIdentityProvidingAdapter(Protocol):
     """Optional adapter contract for one safe public upstream identity."""
 
     upstream_identity: WorkflowUpstreamIdentity
-
-
-@runtime_checkable
-class InputBundleImportingAdapter(Protocol):
-    """Optional adapter contract for mapping one verified public input Bundle."""
-
-    def import_input_bundle(
-        self,
-        bundle: "WorkflowInputBundle",
-    ) -> "Result[InputBundleMapping]":
-        """Map verified public artifacts without mutating source or platform state."""
