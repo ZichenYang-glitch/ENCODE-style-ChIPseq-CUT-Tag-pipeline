@@ -45,7 +45,6 @@ EXTERNAL = {
     "alembic",
     "argon2",
     "jsonschema",
-    "packaging",
     "sqlalchemy",
     "typing_extensions",
     "yaml",

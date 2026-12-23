@@ -4,15 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from packaging.utils import canonicalize_name
-
 from encode_pipeline.platform.adapters import (
     WorkflowAdapter,
     WorkflowBuildIdentityProvidingAdapter,
 )
 
 from encode_pipeline.cli import SOURCE_CHECKOUT_ROOT
-from encode_pipeline.platform.builds import IDENTITY_SCHEME, WorkflowBuildIdentity
+from encode_pipeline.platform.builds import WorkflowBuildIdentity
 from encode_pipeline.platform.registry import (
     WorkflowRegistry,
     declares_workflow_execution,
@@ -70,7 +68,7 @@ class WorkflowBuildIdentityProvider:
             adapter, WorkflowBuildIdentityProvidingAdapter
         ):
             return _source_unavailable()
-        return self._capture_adapter_identity(adapter, registered=adapter)
+        return self._capture_adapter_identity(adapter)
 
     def capture_executable(
         self,
@@ -120,13 +118,11 @@ class WorkflowBuildIdentityProvider:
             return _source_unavailable()
         if not isinstance(adapter, WorkflowBuildIdentityProvidingAdapter):
             return _source_unavailable()
-        return self._capture_adapter_identity(adapter, registered=registered)
+        return self._capture_adapter_identity(adapter)
 
     @staticmethod
     def _capture_adapter_identity(
         adapter: WorkflowBuildIdentityProvidingAdapter,
-        *,
-        registered: WorkflowAdapter,
     ) -> Result[WorkflowBuildIdentity]:
         """Accept only a matching identity while hiding adapter internals."""
         try:
@@ -135,17 +131,6 @@ class WorkflowBuildIdentityProvider:
                 return _source_unavailable()
             identity = adapter_result.value
             if not isinstance(identity, WorkflowBuildIdentity):
-                return _source_unavailable()
-            distribution = getattr(registered, "admitted_distribution", None)
-            if distribution is not None and (
-                identity.scheme != IDENTITY_SCHEME
-                or not identity.plugin_name
-                or canonicalize_name(identity.plugin_name) != distribution[0]
-                or identity.adapter_version != distribution[1]
-                or identity.sdk_api_version != registered.metadata.sdk_api_version
-                or identity.authoring_schema_version
-                != registered.schema().schema_version
-            ):
                 return _source_unavailable()
             metadata = adapter.metadata
             if (

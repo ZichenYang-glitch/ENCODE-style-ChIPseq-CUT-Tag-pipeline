@@ -327,12 +327,13 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         requirements = tuple(
             Requirement(raw) for raw in metadata.get_all("Requires-Dist", [])
         )
-        runtime_requirements = {
-            requirement.name: requirement
-            for requirement in requirements
-            if requirement.marker is None
+        assert {req for req in requirements if req.marker is None} == {
+            Requirement("jsonschema>=4.23,<5"),
+            Requirement("pyyaml"),
         }
-        assert str(runtime_requirements["packaging"].specifier) == "<27,>=24.2"
+        assert {req for req in requirements if req.name.lower() == "packaging"} == {
+            Requirement('packaging>=24.2,<27; extra == "dev"')
+        }
         assert set(metadata.get_all("Provides-Extra")) == {"legacy", "dev"}
         assert not {req.name for req in requirements} & {
             "fastapi",

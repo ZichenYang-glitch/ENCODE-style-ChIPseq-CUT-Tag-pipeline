@@ -15,7 +15,6 @@ authors = [
 requires-python = ">=3.10"
 dependencies = [
     "jsonschema>=4.23,<5",
-    "packaging>=24.2,<27",
     "pyyaml",
 ]
 
@@ -32,6 +31,7 @@ legacy = [
 dev = [
     "coverage[toml]>=7.10.6,<8",
     "diff-cover>=9,<10",
+    "packaging>=24.2,<27",
     "pytest",
     "pytest-cov>=7,<8",
     "ruff==0.15.21",
