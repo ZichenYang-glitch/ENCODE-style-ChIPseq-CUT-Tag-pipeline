@@ -202,18 +202,23 @@ class Site(unittest.TestCase):
         for path in (self.entry, self.checkout / INVENTORY):
             text = path.read_text()
             path.write_text(text.replace("/03_bigwig/", "/tracks/")
+                            .replace(".CPM.bw", ".signal.bw")
                             .replace("/final/optimal.narrowPeak", "/final/choice.narrowPeak"))
         self.call(self.prepare)
         for folder in ("reads", "index"):
             shutil.copytree(FIXTURES / folder, self.attempt / folder)
         self.call(self.engine)
         upstream = self.attempt / "native/analysis_filtered"
-        for source, public in (
-            ("s000001/tracks/s000001.CPM.bw", "analysis/s000001.CPM.bw"),
-            ("experiments/E1/06_idr/final/choice.narrowPeak", "idr/E1.optimal.narrowPeak"),
-        ):
-            self.assertEqual((upstream / source).read_bytes(), (self.attempt / "results" / public).read_bytes())
-        self.assertFalse((self.attempt / "results/idr/E1.choice.narrowPeak").exists())
+        results = self.attempt / "results"
+        for token in ("s000001", "s000002", "s000003", "s000004"):
+            source = upstream / token / "tracks" / f"{token}.signal.bw"
+            public = results / "analysis" / f"{token}.CPM.bw"
+            self.assertEqual(source.read_bytes(), token.encode())
+            self.assertEqual(public.read_bytes(), source.read_bytes())
+        self.assertFalse(list(results.rglob("*.signal.bw")))
+        self.assertEqual((upstream / "experiments/E1/06_idr/final/choice.narrowPeak").read_bytes(),
+                         (results / "idr/E1.optimal.narrowPeak").read_bytes())
+        self.assertFalse((results / "idr/E1.choice.narrowPeak").exists())
 
     def idr_error(self, fault, reason):
         self.call(self.prepare)
@@ -257,7 +262,7 @@ class Site(unittest.TestCase):
             writer.writerows(row for row in rows if row["biological_replicate"] != "2")
         self.call(self.engine, "expected exactly two biological replicates for IDR")
 
-    def cuttag(self, mode="off", fault=None):
+    def cuttag(self, mode="off", fault=None, fragment_source="s000001.cuttag_fragment_size.tsv"):
         self.call(self.prepare)
         for folder in ("reads", "index"):
             shutil.copytree(FIXTURES / folder, self.attempt / folder)
@@ -280,9 +285,8 @@ class Site(unittest.TestCase):
             "s000001.CPM.bw", "s000001_peaks.broadPeak", "s000001.analysis.tsv",
             "s000001.cuttag_fragment_size.tsv",
         })
-        fragment = "s000001.cuttag_fragment_size.tsv"
-        self.assertEqual((folder / fragment).read_bytes(),
-                         (self.attempt / "native/s000001/01_qc" / fragment).read_bytes())
+        self.assertEqual((folder / "s000001.cuttag_fragment_size.tsv").read_bytes(),
+                         (self.attempt / "native/s000001/01_qc" / fragment_source).read_bytes())
         self.assertEqual((folder / "s000001_peaks.broadPeak").read_bytes(), b"toy\t0\t4\n")
         with (folder / "s000001.analysis.tsv").open() as stream:
             row, = csv.DictReader(stream, delimiter="\t")
@@ -291,6 +295,11 @@ class Site(unittest.TestCase):
 
     def test_cuttag_unfiltered(self):
         self.cuttag()
+
+    def test_native_fragment_name_does_not_rename_public_result(self):
+        for path in (self.entry, self.checkout / INVENTORY):
+            path.write_text(path.read_text().replace(".cuttag_fragment_size.tsv", ".fragment.tsv"))
+        self.cuttag(fragment_source="s000001.fragment.tsv")
 
     def test_cuttag_copies(self):
         self.cuttag("copies")

@@ -41,6 +41,8 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 
 ## 隔离站点的逐样本下载
 
+样本结果和实验结果的公开文件名均由 [结果声明](site/results.yaml) 按角色和归属生成。原生清单负责定位源文件。原生目录或文件名变化时，下载名及内容仍与相应的声明和源文件一致。
+
 执行副本在原演示包上增加[结果声明](site/results.yaml)。[站点入口](site/Snakefile)按[原生目标](../../workflow/rules/targets.smk)请求必要的文件，保留已确认的参数。对照[输出契约](../../docs/output-contract.md)核对当次清单和逐件完成记录。工作目录、日志、原始路径及带路径的汇总不发布。表中的文件数按每个样本计算。
 
 | 所属样本 | 可下载文件 |

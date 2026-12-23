@@ -634,6 +634,7 @@ def prepare(args):
         "genome_resources": {reference: resource},
         "delivery": delivery_digest,
         "paths": native_paths(native / INVENTORY, experiments),
+        "samples": {a["role"]: a["glob"] for a in results["artifacts"] if a["scope"] == "sample"},
         "experiments": experiments,
         "summary_columns": [c["name"] for c in results["formats"]["analysis_qc"]["columns"]],
     }

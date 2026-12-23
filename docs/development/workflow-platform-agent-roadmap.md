@@ -8,7 +8,7 @@
 
 ## 2026-12-23 · HelixWeave 与 ENCODE 分仓
 
-**本地整合候选，待独立复审。** 在 IRENE-594 已签收的 `72825329` 上合入分仓分支 `54d4ee9a`。保留平台仓库历史，原生工作流拟独立为 `encode-style-workflows`。当前仍在同仓维护，尚未切换远端或已部署的站点。Tibo 负责集成，按[仓库边界](../architecture/platform-overview.md#encode-repositories)和[跨仓验收](../architecture/workflow-pack-and-hook-v1-spec.md#encode-checkouts)复核。阶段编号独立于 Python 退役。
+**本地修订，待复审。** 在 IRENE-594 已签收的 `72825329` 上合入分仓分支 `54d4ee9a`。IRENE-599 对 `8b949560` 的复审要求暂缓切换。后续修订隔离联测中的旧版导入，按 Pack 声明固定公开文件名。修订提交仍需独立复审。保留平台仓库历史，原生工作流拟独立为 `encode-style-workflows`。当前仍在同仓维护，尚未切换远端或已部署的站点。Tibo 负责集成，按[仓库边界](../architecture/platform-overview.md#encode-repositories)和[跨仓验收](../architecture/workflow-pack-and-hook-v1-spec.md#encode-checkouts)复核。阶段编号独立于 Python 退役。
 
 1. **验证独立构建。** 已从 `e50e1e2c` 起用分开的源码目录验证平台打包和原生工具。整合后以 `72825329` 为对照复验，保留 Bulk 仍在读取的静态资料。
 2. **收拢重复判断（进行中）。** 原生清单和站点已共用四项样本路径、三项实验路径。路径由 ENCODE 的产物目录定义，允许下载的角色和公开名称由 Pack 定义。接着对照配置与分组在两端的语义，逐项替换重复判断，保持旧结果、权限和现行安装步骤。
