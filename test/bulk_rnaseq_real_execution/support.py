@@ -18,7 +18,7 @@ import re
 import stat
 import subprocess
 import tempfile
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from encode_pipeline.adapters.bulk_rnaseq import (
     BulkRnaSeqExecutionBinding,
@@ -72,15 +72,9 @@ from encode_pipeline.services.run_repositories import (
 )
 from encode_pipeline.services.runs import RunService
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
-from encode_pipeline.workers.settings import (
-    QUEUE_NAME_ENV,
-    REDIS_API_READ_TIMEOUT_SECONDS_ENV,
-    REDIS_CONNECT_TIMEOUT_SECONDS_ENV,
-    REDIS_URL_ENV,
-    WORKSPACE_ROOT_ENV,
-    WorkerSettings,
-    load_worker_settings,
-)
+
+if TYPE_CHECKING:
+    from encode_pipeline.workers.settings import WorkerSettings
 
 
 REQUIRE_REAL_EXECUTION_ENV = "HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION"
@@ -506,6 +500,15 @@ def _gate_redis_worker_settings(
     redis_url: str,
     environ: Mapping[str, str],
 ) -> WorkerSettings:
+    from encode_pipeline.workers.settings import (
+        QUEUE_NAME_ENV,
+        REDIS_API_READ_TIMEOUT_SECONDS_ENV,
+        REDIS_CONNECT_TIMEOUT_SECONDS_ENV,
+        REDIS_URL_ENV,
+        WORKSPACE_ROOT_ENV,
+        load_worker_settings,
+    )
+
     __tracebackhide__ = True
     payload = {
         DATABASE_URL_ENV: _GATE_REDIS_DATABASE_URL,

@@ -172,6 +172,31 @@ func TestGenerationTransport(t *testing.T) {
 			t.Fatal(got.Code, got.Body.String())
 		}
 	})
+	t.Run("result access follows run ACL and account status", func(t *testing.T) {
+		requireOK(t, f.db.PutUser(ctx, "reader", "reader", "fixture", "member"))
+		reader, err := auth.NewToken("reader", auth.Read, time.Now(), time.Now().Add(time.Hour))
+		requireOK(t, err)
+		requireOK(t, f.db.PutSession(ctx, reader.Record))
+		original := token
+		token = reader
+		defer func() { token = original }()
+		check := func(status int) {
+			t.Helper()
+			for _, path := range []string{"/artifacts?generation_id=g1", "/qc-metrics?generation_id=g1", download} {
+				got := request("GET", path, "", "")
+				if got.Code != status || status != 200 && (got.Header().Get("ETag") != "" || got.Header().Get("Content-Disposition") != "") {
+					t.Fatalf("%s: got %d, want %d", path, got.Code, status)
+				}
+			}
+		}
+		check(403)
+		sql := fixtureSQL(t, f)
+		sql.exec("UPDATE runs SET acl_json=? WHERE run_id=?", fmt.Sprintf(`{"reader":%d}`, auth.Read), f.runID)
+		defer sql.exec("UPDATE runs SET acl_json='{}' WHERE run_id=?", f.runID)
+		check(200)
+		sql.exec("UPDATE users SET disabled_at='2026-01-01T00:00:00.000000Z' WHERE user_id='reader'")
+		check(401)
+	})
 	t.Run("changed bytes never carry the sealed ETag", func(t *testing.T) {
 		data, err := f.roots[safefs.Bundle].Read("runs/" + f.runID + "/generations/g1/results/counts.tsv")
 		requireOK(t, err)

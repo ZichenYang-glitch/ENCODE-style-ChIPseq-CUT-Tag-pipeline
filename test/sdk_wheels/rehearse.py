@@ -18,7 +18,7 @@ PROBE = ROOT / "test/fixtures/conflicting_plugin"
 HERE = Path(__file__).resolve().parent
 
 
-def rehearse(work, *, locked_test_dependencies=False, redis_server=None):
+def prepare_wheels(work, *, locked_test_dependencies, legacy_host=False):
     work = work.resolve()
     wheels = work / "wheels"
     suite = work / "suite"
@@ -111,7 +111,7 @@ def rehearse(work, *, locked_test_dependencies=False, redis_server=None):
             "-m",
             "pip",
             "install",
-            f"{core}[api]",
+            f"{core}[api]" if legacy_host else core,
             plugin,
             probe,
             "pytest",
@@ -121,33 +121,25 @@ def rehearse(work, *, locked_test_dependencies=False, redis_server=None):
             "include-system-site-packages = false"
             in (prefix / "pyvenv.cfg").read_text()
         )
-    for filename in (
-        "identity_upgrade_fixture.py",
-        "test_migrations.py",
-        "test_qc_metrics_repository.py",
-    ):
-        shutil.copy(ROOT / "test/persistence" / filename, suite)
-    for source in (
-        HERE / "installed.py",
-        HERE / "runtime.py",
-        PLUGIN / "tests/test_fastq_qc.py",
-    ):
-        shutil.copy(source, suite)
-    schema = work / "http-schema.json"
     environment.update(
-        QC_TEST_SCHEMA_FILE=str(schema),
         QC_TEST_UPGRADE_WHEEL=str(updated),
         QC_TEST_BASE_WHEEL=str(plugin),
     )
-    if redis_server:
-        environment["QC_TEST_REDIS_SERVER"] = str(
-            Path(redis_server).resolve(strict=True)
-        )
-    run(
-        python,
-        "-I",
-        "-c",
-        """import sys
+    return python, suite, environment
+
+
+def rehearse(work, *, locked_test_dependencies=False):
+    python, suite, environment = prepare_wheels(
+        work, locked_test_dependencies=locked_test_dependencies
+    )
+    for source in (HERE / "installed.py", PLUGIN / "tests/test_fastq_qc.py"):
+        shutil.copy(source, suite)
+    subprocess.run(
+        [
+            python,
+            "-I",
+            "-c",
+            """import sys
 import unittest
 from pathlib import Path
 import encode_pipeline
@@ -161,50 +153,53 @@ tests = unittest.defaultTestLoader.discover(sys.argv[2])
 assert tests.countTestCases()
 if not unittest.TextTestRunner().run(tests).wasSuccessful():
     raise SystemExit(1)
+
+from fastq_qc_example.adapter import FastqQcAdapter
+from helixweave.sdk import WorkflowInputs
+from helixweave.testing import (
+    AdapterConformanceCase, AdapterConformanceError, verify_adapter_conformance,
+)
+
+class Broken(FastqQcAdapter):
+    extract_qc = None
+
+valid = WorkflowInputs({"fastq": "@r\\nAT\\n+\\nII\\n"}, [{"sample_id": "A"}])
+invalid = WorkflowInputs({"fastq": "invalid"}, [{"sample_id": "."}])
+with unittest.TestCase().assertRaisesRegex(AdapterConformanceError, r"^adapter[.]capabilities:"):
+    verify_adapter_conformance(AdapterConformanceCase(Broken(), valid, invalid))
 """,
-        PLUGIN / "src",
-        PLUGIN / "tests",
+            PLUGIN / "src",
+            PLUGIN / "tests",
+        ],
+        check=True,
+        cwd=work,
+        env=environment,
     )
-    extra_tests = []
-    if not locked_test_dependencies:
-        # Also run the existing reference-binding and canonical-input drift matrix
-        # against the installed Core; the FASTQ example needs no reference profile.
-        lifecycle = suite / "test_reference_profile_lifecycle.py"
-        shutil.copy(ROOT / "test/services" / lifecycle.name, lifecycle)
-        extra_tests.append(
-            f"{lifecycle}::test_structured_identity_drift_at_admission_boundaries"
-        )
-    run(
-        python,
-        "-I",
-        "-m",
-        "pytest",
-        "-q",
-        "-s",
-        "-o",
-        "markers=full_main: full deterministic contracts",
-        suite / "test_fastq_qc.py",
-        suite / "installed.py",
-        *extra_tests,
+    subprocess.run(
+        [
+            python,
+            "-I",
+            "-m",
+            "pytest",
+            "-q",
+            suite / "test_fastq_qc.py",
+            suite / "installed.py",
+        ],
+        check=True,
+        cwd=work,
+        env=environment,
     )
-    if not locked_test_dependencies:
-        subprocess.run(
-            [
-                ROOT / "frontend/node_modules/.bin/vite-node",
-                HERE / "workbench.ts",
-                schema,
-            ],
-            check=True,
-            cwd=ROOT / "frontend",
-            env=environment,
-        )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--redis-server", default=shutil.which("redis-server"))
+    parser.add_argument("--redis-server")
     arguments = parser.parse_args()
-    if not arguments.redis_server:
-        parser.error("provide --redis-server or put redis-server on PATH")
     with tempfile.TemporaryDirectory(prefix="sdk-wheels-") as directory:
-        rehearse(Path(directory), redis_server=arguments.redis_server)
+        if arguments.redis_server:
+            sys.path.insert(0, str(ROOT / "test"))
+            from workers.test_legacy_sdk_wheel import rehearse_legacy
+
+            rehearse_legacy(Path(directory), redis_server=arguments.redis_server)
+        else:
+            rehearse(Path(directory))

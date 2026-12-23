@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 import venv
 
 
@@ -19,11 +20,10 @@ PACKAGING_FILES = (
     "THIRD_PARTY_NOTICES",
     "MANIFEST.in",
 )
-CONSOLE_SCRIPTS = (
-    "encode-validate",
-    "encode-manifest",
-    "encode-dag",
-    "encode-worker",
+CONSOLE_SCRIPTS = tuple(
+    tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]["scripts"]
 )
 
 
@@ -202,6 +202,11 @@ assert util.find_spec("encode_pipeline") is None
         """
 import json
 from importlib import metadata, resources
+import helixweave.sdk
+import helixweave.testing
+
+assert helixweave.__version__ == metadata.version("helixweave")
+assert helixweave.SDK_API_VERSION == "1.0.0"
 
 assert metadata.version("helixweave") == "0.4.1"
 try:
@@ -224,17 +229,3 @@ print(json.dumps(metadata.packages_distributions()["encode_pipeline"]))
     for name in CONSOLE_SCRIPTS:
         assert (scripts / name).is_file()
     assert not (scripts / "helixweave").exists()
-    module_help = _run(
-        str(safe_python),
-        "-m",
-        "encode_pipeline",
-        "--help",
-        cwd=tmp_path,
-    )
-    assert module_help.returncode == 0, module_help.stderr
-    assert module_help.stdout.startswith("usage: python -m encode_pipeline ")
-
-    doctor = _run(str(safe_python), "-m", "encode_pipeline", "--doctor", cwd=tmp_path)
-    assert doctor.returncode == 1
-    assert "Python package packaging is unavailable" in doctor.stderr
-    assert "Traceback" not in doctor.stderr

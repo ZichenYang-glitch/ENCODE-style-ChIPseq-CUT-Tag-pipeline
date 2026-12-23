@@ -313,7 +313,7 @@ def test_installed_workflow_cli_with_redis(deployment, tmp_path, scripts, monkey
     )
     assert redis_server, "Set QC_TEST_REDIS_SERVER to the redis-server executable"
     monkeypatch.setenv("QC_TEST_REDIS_SERVER", redis_server)
-    queue_runtime = runpy.run_path(str(ROOT / "test/sdk_wheels/runtime.py"))[
+    queue_runtime = runpy.run_path(str(ROOT / "test/workers/legacy_runtime.py"))[
         "queue_runtime"
     ]
     with (

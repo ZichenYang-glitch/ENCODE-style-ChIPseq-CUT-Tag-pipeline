@@ -40,10 +40,7 @@ from encode_pipeline.platform.planning import ExecutionPlan, PlanStatus
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.runs import RunStatus
 from encode_pipeline.services.command_builder import CommandBuilder
-from encode_pipeline.services.defaults import (
-    create_default_process_runner,
-    create_default_workflow_registry,
-)
+from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.services.materialization import WorkspaceMaterializer
 from encode_pipeline.services.planning import WorkspacePlanner
 from encode_pipeline.services.private_reference_profiles import (
@@ -67,7 +64,6 @@ from encode_pipeline.services.validated_inputs import (
 from encode_pipeline.services.validation import ValidationService
 from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 from encode_pipeline.services.workflow_info import WorkflowInfoService
-from encode_pipeline.workers.settings import WorkerSettings
 
 WORKFLOW = "hitrac-preprocess"
 
@@ -454,6 +450,9 @@ def test_bad_reference_selection_never_becomes_execution_authority(bound_case, c
 
 
 def test_default_runner_authorizes_admitted_interpreter_without_docker(bound_case):
+    from encode_pipeline.services.defaults import create_default_process_runner
+    from encode_pipeline.workers.settings import WorkerSettings
+
     case = bound_case
     registry = _registry(case["adapter"])
     settings = WorkerSettings(

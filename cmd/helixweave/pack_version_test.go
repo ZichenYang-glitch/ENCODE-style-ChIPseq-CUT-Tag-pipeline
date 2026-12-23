@@ -124,12 +124,30 @@ func TestPackVersionBinding(t *testing.T) {
 		defer func() { _ = res.Body.Close() }()
 		bytes, err := io.ReadAll(res.Body)
 		requireOK(t, err)
-		if res.StatusCode != 200 || string(bytes) != "fragments\n8\n" {
-			t.Fatalf("historical download %d, %q", res.StatusCode, bytes)
+		if res.StatusCode != 200 || res.Header.Get("Content-Disposition") != "attachment" || string(bytes) != "fragments\n8\n" {
+			t.Fatalf("historical download %d, disposition %q, %q", res.StatusCode, res.Header.Get("Content-Disposition"), bytes)
 		}
-		return s.request("GET", path+"/generations/"+generation+"/handoff", nil, false, 200)
+		handoff := s.request("GET", path+"/generations/"+generation+"/handoff", nil, false, 200)
+		for _, resource := range []string{"artifacts", "qc-metrics"} {
+			page := s.request("GET", path+"/"+resource+"?generation_id="+generation, nil, false, 200)
+			if page["run_id"] != id || page["generation_id"] != generation || page["manifest_sha256"] != handoff["manifest_sha256"] {
+				t.Fatal("result belongs to a different publication", resource, page)
+			}
+		}
+		return handoff
 	}
 	originalHandoff := inspect()
+	// The same user owns both runs. A valid generation from one must not
+	// resolve under the other, even after the successful download above.
+	other := "runs/" + run["run_id"].(string)
+	for _, suffix := range []string{
+		"/artifacts?generation_id=" + generation,
+		"/qc-metrics?generation_id=" + generation,
+		"/artifacts/counts/download?generation_id=" + generation,
+		"/generations/" + generation + "/handoff",
+	} {
+		s.request("GET", other+suffix, nil, false, 404)
+	}
 	swap("3.0.0")
 	if !reflect.DeepEqual(originalHandoff, inspect()) || db.count("SELECT count(*) FROM run_attempts") != 1 {
 		t.Fatal("historical delivery changed with the active version")

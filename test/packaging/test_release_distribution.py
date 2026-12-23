@@ -21,18 +21,19 @@ import yaml
 from packaging.requirements import Requirement
 
 from encode_pipeline import __version__
-from encode_pipeline.api.main import create_app
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_VERSION = "0.4.1"
 FRONTEND_VERSION = "1.0.0"
-EXPECTED_CONSOLE_SCRIPTS = {
+NATIVE_CONSOLE_SCRIPTS = {
     "encode-dag": "encode_pipeline.cli.dag:main",
     "encode-manifest": "encode_pipeline.cli.manifest:main",
     "encode-validate": "encode_pipeline.cli.validate:main",
-    "encode-worker": "encode_pipeline.workers.cli:main",
 }
+EXPECTED_CONSOLE_SCRIPTS = tomllib.loads(
+    (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+)["project"]["scripts"]
 CHECKOUT_BOOTSTRAP = REPO_ROOT / "scripts" / "checkout_bootstrap.py"
 
 
@@ -239,9 +240,7 @@ print(json.dumps([encode_pipeline.__version__, scripts]))
     assert json.loads(imported.stdout) == [RELEASE_VERSION, EXPECTED_CONSOLE_SCRIPTS]
 
 
-def test_release_identity_is_consistent_across_public_metadata(
-    tmp_path: Path,
-) -> None:
+def test_release_identity_is_consistent_across_public_metadata() -> None:
     pyproject = tomllib.loads(
         (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
@@ -252,29 +251,18 @@ def test_release_identity_is_consistent_across_public_metadata(
         (REPO_ROOT / "frontend/package-lock.json").read_text(encoding="utf-8")
     )
     citation = yaml.safe_load((REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8"))
-    app = create_app(
-        database_url=f"sqlite:///{tmp_path / 'release-identity.db'}",
-        workspace_root=tmp_path / "workspaces",
-        project_root=REPO_ROOT,
-    )
-    try:
-        assert pyproject["project"]["name"] == "helixweave"
-        assert pyproject["project"]["version"] == RELEASE_VERSION
-        assert pyproject["project"]["description"].startswith("HelixWeave")
-        assert __version__ == RELEASE_VERSION
-        assert app.title == "HelixWeave API"
-        assert app.version == RELEASE_VERSION
-        assert frontend["name"] == "helixweave-frontend"
-        assert frontend["private"] is True
-        assert frontend["version"] == FRONTEND_VERSION
-        assert frontend_lock["version"] == FRONTEND_VERSION
-        assert frontend_lock["packages"][""]["version"] == FRONTEND_VERSION
-        assert citation["title"] == "HelixWeave"
-        assert citation["version"] == RELEASE_VERSION
-        assert citation["date-released"] == date(2026, 9, 9)
-    finally:
-        app.state.run_queue.close()
-        app.state.persistence.close()
+    assert pyproject["project"]["name"] == "helixweave"
+    assert pyproject["project"]["version"] == RELEASE_VERSION
+    assert pyproject["project"]["description"].startswith("HelixWeave")
+    assert __version__ == RELEASE_VERSION
+    assert frontend["name"] == "helixweave-frontend"
+    assert frontend["private"] is True
+    assert frontend["version"] == FRONTEND_VERSION
+    assert frontend_lock["version"] == FRONTEND_VERSION
+    assert frontend_lock["packages"][""]["version"] == FRONTEND_VERSION
+    assert citation["title"] == "HelixWeave"
+    assert citation["version"] == RELEASE_VERSION
+    assert citation["date-released"] == date(2026, 9, 9)
 
 
 def test_wheel_metadata_entrypoints_and_runtime_resources(
@@ -323,9 +311,12 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             "02-bulk-rnaseq": "encode_pipeline.adapters.composition:bulk_factory",
             "03-hitrac": "encode_pipeline.adapters.composition:hitrac_factory",
         }
-        assert entry_points["helixweave.worker_policy"]["bundled"] == (
-            "encode_pipeline.adapters.composition:BundledWorkerPolicy"
-        )
+        # The legacy host suite owns the worker script and policy while shipped.
+        assert {
+            name: target
+            for name, target in entry_points["console_scripts"].items()
+            if name != "encode-worker"
+        } == NATIVE_CONSOLE_SCRIPTS
         assert {
             "helixweave/__init__.py",
             "helixweave/sdk/__init__.py",
@@ -333,13 +324,8 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
             "encode_pipeline/__init__.py",
             "encode_pipeline/adapters/composition.py",
         }.issubset(names)
-        assert "encode_pipeline/__main__.py" in names
-        assert "encode_pipeline/cli/app.py" in names
-        assert "encode_pipeline/cli/admin.py" in names
-        assert "encode_pipeline/cli/local_platform.py" in names
-        assert "encode_pipeline/cli/results_visibility_fixture.py" in names
-        assert "encode_pipeline/cli/profiles/results_visibility/config.yaml" in names
-        assert "encode_pipeline/cli/profiles/results_visibility/samples.tsv" in names
+        for module in ("dag", "manifest", "validate"):
+            assert f"encode_pipeline/cli/{module}.py" in names
         assert not any(name.startswith("encode_pipeline/deployment/") for name in names)
         assert "encode_pipeline/artifacts/artifact-inventory.yaml" in names
         assert "encode_pipeline/persistence/alembic/script.py.mako" in names
@@ -456,7 +442,7 @@ def test_pep517_build_produces_bounded_wheel_and_sdist(tmp_path: Path) -> None:
     assert not any(name.startswith("helixweave-0.4.1/test/") for name in names)
 
 
-def test_extracted_wheel_supports_registry_and_openapi_outside_source_tree(
+def test_extracted_wheel_supports_sdk_and_registry_outside_source_tree(
     tmp_path: Path,
     release_wheel: Path,
 ) -> None:
@@ -466,56 +452,35 @@ def test_extracted_wheel_supports_registry_and_openapi_outside_source_tree(
         archive.extractall(installed)
     outside = tmp_path / "outside"
     outside.mkdir()
-    runtime = tmp_path / "runtime"
     code = """
 import json
+import sys
+from importlib import metadata
 from pathlib import Path
-from encode_pipeline.api.main import create_app
-from encode_pipeline.cli.local_platform import build_parser, prepare_runtime, run_workflow_doctor
-from encode_pipeline.services.defaults import create_default_workflow_registry
-from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvider
 
-runtime = Path(__import__("os").environ["RELEASE_RUNTIME_ROOT"])
-args = build_parser().parse_args(["--results-visibility-demo", "--runtime-root", str(runtime)])
-demo, inputs_path = prepare_runtime(args)
-assert not (demo.project_root / "docs").exists()
-registry = create_default_workflow_registry(project_root=demo.project_root, environ={})
-checks = run_workflow_doctor(demo.project_root, environ={})
-workflow_id = json.loads(inputs_path.read_text())["workflowId"]
-assert workflow_id in {check.workflow_id for check in checks}
-assert WorkflowBuildIdentityProvider(registry, project_root=demo.project_root).capture(workflow_id).is_success
-import os
-os.chdir(demo.project_root)
-assert WorkflowBuildIdentityProvider(registry).capture_executable(workflow_id).is_success
-metadata = registry.list_metadata()
-assert [item.workflow_id for item in metadata] == [
-    "encode-style-chipseq-cuttag-atac-mnase",
-    "bulk-rnaseq",
-    "hitrac-preprocess",
-]
-app = create_app(
-    database_url=f"sqlite:///{runtime / 'platform.db'}",
-    workspace_root=runtime / "workspaces",
-)
-try:
-    schema = app.openapi()
-    assert schema["info"]["title"] == "HelixWeave API"
-    assert schema["info"]["version"] == "0.4.1"
-    assert "/api/v1/workflows/" in schema["paths"]
-finally:
-    app.state.run_queue.close()
-    app.state.persistence.close()
-print(json.dumps([item.workflow_id for item in metadata]))
+import helixweave.sdk
+import helixweave.testing
+from encode_pipeline.platform.discovery import discover_registry
+
+root = Path(sys.argv[1])
+for module in (helixweave.sdk, helixweave.testing):
+    assert Path(module.__file__).resolve().is_relative_to(root)
+assert helixweave.__version__ == metadata.version("helixweave")
+for entry in metadata.distribution("helixweave").entry_points:
+    if entry.group == "console_scripts" and entry.name in ("encode-dag", "encode-manifest", "encode-validate"):
+        assert callable(entry.load())
+registry = discover_registry(environ={})
+assert not any(name.startswith(("encode_pipeline.api", "encode_pipeline.workers")) for name in sys.modules)
+print(json.dumps([item.workflow_id for item in registry.list_metadata()]))
 """
     environment = {
         **os.environ,
         "PYTHONPATH": str(installed),
         "PYTHONNOUSERSITE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "RELEASE_RUNTIME_ROOT": str(runtime),
     }
     completed = subprocess.run(
-        [sys.executable, "-c", code],
+        [sys.executable, "-c", code, str(installed)],
         cwd=outside,
         env=environment,
         capture_output=True,
