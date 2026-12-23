@@ -1,5 +1,14 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-23 · HelixWeave 与 ENCODE 分仓
+
+**已开始，本地候选。** 保留平台仓库历史，原生工作流拟独立为 `encode-style-workflows`。分仓与 IRENE-594 的 P3–P5 退役分开交付。Tibo 负责集成，按[仓库边界](../architecture/platform-overview.md#encode-repositories)和[跨仓验收](../architecture/workflow-pack-and-hook-v1-spec.md#encode-checkouts)复核。阶段编号独立于 Python 退役。
+
+1. **验证独立构建。** 从 P3.1 已签收的 `e50e1e2c` 开始，在分开的源码目录构建 Linux 包并复验 Pack。先保留 Bulk 仍在读取的静态资料和旧分发入口。
+2. **收拢重复判断。** ENCODE 维护配置语义、分组和交付文件选择。先比较同一输入在两端的解释，逐项替换已重复的判断，保持旧结果、权限和现行安装步骤。
+3. **提取并切换。** 对照退役后的最后调用者清单，迁出 Bulk 静态资料，按相关路径提取 ENCODE 历史并保留来源映射。在独立检出验证原生命令、平台打包和两端联调。通过独立复审后，按工作流版本切换 Pack，再移除主仓冗余副本。
+4. **发布交接。** 完成引用、许可、CI、文档与项目仓库地址核对。新仓公开、原仓改名为 `helixweave`、打标签和部署另行确认。HelixFolio 此轮留在原处。
+
 ## 2026-12-23 · 旧版 Python 退役，P2 分离共享代码
 
 **本地候选，基线 `f94c6b7b`。** 按[共享代码边界](../architecture/platform-overview.md#python-compatibility)先固定打包资源、来源识别和原生工具的行为，再移除无人使用的产物转发层，分离 SDK 契约与插件自检。验收比较固定生成件、原生工具输出、新旧类型身份和隔离安装的插件。保留现有服务、适配器与历史结果，后续按实际调用方退役。
