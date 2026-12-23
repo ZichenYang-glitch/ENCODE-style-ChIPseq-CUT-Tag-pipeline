@@ -4,8 +4,11 @@ rule synthetic_native:
     input: "plan/samples.tsv"
     output: manifest, list(reports.values())
     run:
+        import os
         import sys
         sys.dont_write_bytecode = True
+        if native_checkout:
+            os.environ["ENCODE_PIPELINE_REPO_ROOT"] = native_checkout
         sys.path.insert(0, fixture_dir)
         from test_native import synthetic_native
         synthetic_native(config, input[0], manifest, reports, fault)

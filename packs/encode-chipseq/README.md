@@ -58,6 +58,8 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 
 在 Linux 上从源码根目录执行。原生用例需要 Python 3.10+ 和 PyYAML。
 
+分仓联测时，先将 `ENCODE_PIPELINE_REPO_ROOT` 设为本机 ENCODE 源码根目录的绝对路径并导出，沿用原生 `encode-dag` 的设置。预览对照、交付回放和站点测试从该目录读取原生模块、脚本和规则，Pack 与测试样例仍取自 HelixWeave。分仓测试应在没有安装其他版本工作流的隔离环境中进行。省略变量时仍使用同仓的原生源码。站点制备继续使用 `--native`，普通用户无需设置环境变量。
+
 ```sh
 p=packs/encode-chipseq
 work=$(mktemp -d)

@@ -12,9 +12,19 @@ import tempfile
 import unittest
 
 PACK = Path(__file__).resolve().parents[1]
-REPO = PACK.parents[1]
+NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
 FIXTURES = PACK / "fixtures"
 SNAKEMAKE = os.environ.get("HELIXWEAVE_TEST_SNAKEMAKE", "snakemake")
+
+
+def stage_checkout(root):
+    (root / "workflow").mkdir(parents=True)
+    (root / "scripts").mkdir()
+    for script in ("make_manifest.py", "qc_common.py"):
+        shutil.copyfile(NATIVE / "scripts" / script, root / "scripts" / script)
+    shutil.copyfile(PACK / "testdata/site.smk", root / "workflow/Snakefile")
+    (root / "toy.bed").write_text("toy\t20\t25\n")
+    return root
 
 
 class Site(unittest.TestCase):
@@ -22,17 +32,10 @@ class Site(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.checkout = self.root / "approved checkout"
+        self.checkout = stage_checkout(self.root / "approved checkout")
         self.pack = self.root / "pack"
-        (self.checkout / "workflow").mkdir(parents=True)
-        (self.checkout / "scripts").mkdir()
-        (self.checkout / "src").symlink_to(REPO / "src")
-        script = "scripts/make_manifest.py"
-        shutil.copyfile(REPO / script, self.checkout / script)
-        shutil.copyfile(REPO / "scripts/qc_common.py", self.checkout / "scripts/qc_common.py")
+        (self.checkout / "src").symlink_to(NATIVE / "src", target_is_directory=True)
         self.entry = self.checkout / "workflow/Snakefile"
-        shutil.copyfile(PACK / "testdata/site.smk", self.entry)
-        (self.checkout / "toy.bed").write_text("toy\t20\t25\n")
         settings = self.root / "resources.yaml"
         settings.write_text(
             "genome_resources: {toy1: {effective_genome_size: 100, blacklist: toy.bed}}\n"
@@ -159,7 +162,7 @@ class Site(unittest.TestCase):
         for name in ("samples.tsv", "config.json"):
             shutil.copyfile(job / name, dry / name)
         self.call([
-            SNAKEMAKE, "--dry-run", "--snakefile", REPO / "workflow/Snakefile",
+            SNAKEMAKE, "--dry-run", "--snakefile", NATIVE / "workflow/Snakefile",
             "--workflow-profile", "none", "--configfile", "config.json",
             "--cores", "1", *targets,
         ], cwd=dry)
@@ -291,13 +294,7 @@ class SiteReuse(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.hw = os.environ["HELIXWEAVE_BIN"]
-        self.checkout = self.root / "approved-checkout"
-        (self.checkout / "workflow").mkdir(parents=True)
-        (self.checkout / "scripts").mkdir()
-        shutil.copyfile(REPO / "scripts/make_manifest.py", self.checkout / "scripts/make_manifest.py")
-        shutil.copyfile(REPO / "scripts/qc_common.py", self.checkout / "scripts/qc_common.py")
-        shutil.copyfile(PACK / "testdata/site.smk", self.checkout / "workflow/Snakefile")
-        (self.checkout / "toy.bed").write_text("toy\t20\t25\n")
+        self.checkout = stage_checkout(self.root / "approved-checkout")
         self.resources = self.root / "resources.yaml"
         self.resources.write_text(
             "samples: /private/old/samples.tsv\n"
@@ -336,7 +333,7 @@ class SiteReuse(unittest.TestCase):
             "closure_sha256": "c" * 64,
         }
         self.sample_count = self.root / "sample-count-pack"
-        shutil.copytree(REPO / "packs/sample-count", self.sample_count)
+        shutil.copytree(PACK.parent / "sample-count", self.sample_count)
         self.sample_count_lock = hashlib.sha256((self.sample_count / "pack.lock.json").read_bytes()).hexdigest()
         self.custom_profile = self.write_json(
             self.root / "custom-profile.json",

@@ -13,9 +13,12 @@ from unittest.mock import patch
 import yaml
 
 PACK = Path(__file__).resolve().parents[1]
-REPO = PACK.parents[1]
+NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
 FIXTURES = PACK / "fixtures"
-sys.path[:0] = [str(REPO / "src"), str(REPO / "scripts")]
+# A broken checkout must not silently pick up a globally installed workflow.
+if not (NATIVE / "src/encode_pipeline/__init__.py").is_file():
+    raise FileNotFoundError(f"Missing ENCODE sources under {NATIVE}")
+sys.path[:0] = [str(NATIVE / "src"), str(NATIVE / "scripts")]
 
 import calc_organelle_metrics  # noqa: E402
 from encode_pipeline.config.reference_policy import resolve_organelle_mode  # noqa: E402
@@ -158,7 +161,7 @@ class Preview(unittest.TestCase):
         os.chdir(folder.name)
 
     def test_projection(self):
-        native = json.loads((REPO / "workflow/schemas/config.schema.json").read_text())
+        native = json.loads((NATIVE / "workflow/schemas/config.schema.json").read_text())
         declaration = yaml.safe_load((PACK / "workflow.yaml").read_text())
         for group in declaration["schema"]["sections"]:
             for key in group["expose"]:

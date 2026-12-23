@@ -35,6 +35,12 @@ func TestEncodeDelivery(t *testing.T) {
 	requireOK(t, readFixtureJSON(fixtures, "conformance.json", &cases))
 	path, err := filepath.Abs(encodeDir + "/testdata")
 	requireOK(t, err)
+	// The runner isolates its environment. Pass the checkout only to the synthetic producer.
+	native := os.Getenv("ENCODE_PIPELINE_REPO_ROOT")
+	if native != "" {
+		native, err = filepath.Abs(native)
+		requireOK(t, err)
+	}
 	lock, err := pack.JSON([]byte(readFixture(t, encodeDir, "pack.lock.json")))
 	requireOK(t, err)
 	bin := buildService(t)
@@ -60,7 +66,7 @@ func TestEncodeDelivery(t *testing.T) {
 			requireOK(t, os.CopyFS(dir, os.DirFS(encodeDir)))
 			const entry = "workflow/Snakefile"
 			orig := readFixture(t, dir, entry)
-			rule := orig + fmt.Sprintf("\nfixture_dir = %q\nfault = %q\n", path, tc.fault) + readFixture(t, dir, "testdata/native.smk")
+			rule := orig + fmt.Sprintf("\nfixture_dir = %q\nnative_checkout = %q\nfault = %q\n", path, native, tc.fault) + readFixture(t, dir, "testdata/native.smk")
 			writeFixture(t, dir, entry, rule)
 			writeFixture(t, dir, "workflow.yaml", strings.Replace(readFixture(t, dir, "workflow.yaml"), pack.Digest([]byte(orig)), pack.Digest([]byte(rule)), 1))
 			a := lockInputPack(t, dir)
