@@ -5,7 +5,7 @@ from pathlib import Path
 import json
 import re
 
-from helixweave.testing._checks import (
+from helixweave._conformance import (
     AdapterConformanceError,
     _fail,
     _invoke,
@@ -19,7 +19,6 @@ from helixweave.testing._checks import (
     _verify_qc,
     _verify_workspace,
 )
-from helixweave._registry import WorkflowRegistry
 from helixweave.sdk import (
     SDK_API_VERSION,
     AdapterDescriptor,
@@ -84,6 +83,8 @@ def verify_adapter_conformance(case: AdapterConformanceCase) -> None:
     for issue in valid.issues + invalid.issues:
         if not re.fullmatch("[A-Z][A-Z0-9_]{0,127}", issue.code):
             _fail("adapter.validate.issue.code", "invalid plugin issue code")
+
+    from helixweave._registry import WorkflowRegistry
 
     registry = _invoke("adapter.capabilities", lambda: WorkflowRegistry((adapter,)))
     adapter = _invoke(

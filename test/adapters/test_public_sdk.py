@@ -212,6 +212,9 @@ def test_allowed_plugin_imports(tmp_path):
     check_plugin_imports(tmp_path)
     source.write_text("from helixweave.testing import verify_adapter_conformance")
     check_plugin_imports(tmp_path, testing=True)
+    source.write_text("from helixweave._conformance import _verify_workspace")
+    with pytest.raises(AssertionError, match="private plugin import"):
+        check_plugin_imports(tmp_path, testing=True)
 
 
 @pytest.mark.parametrize(

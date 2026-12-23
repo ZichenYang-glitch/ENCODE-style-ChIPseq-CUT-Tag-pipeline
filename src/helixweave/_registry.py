@@ -16,8 +16,6 @@ from helixweave._adapters import (
     WorkflowCapabilities,
     WorkflowMetadata,
 )
-
-
 from helixweave._plugin_values import guarded_value_method
 from helixweave._results import Issue, Result
 

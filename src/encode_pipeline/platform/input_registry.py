@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 import re
 
-
 from helixweave._inputs import (
     INPUT_CLOSURE_DIGEST_SCHEME as INPUT_CLOSURE_DIGEST_SCHEME,
     INPUT_USE_BINDING_DIGEST_SCHEME as INPUT_USE_BINDING_DIGEST_SCHEME,

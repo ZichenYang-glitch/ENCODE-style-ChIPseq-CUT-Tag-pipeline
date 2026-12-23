@@ -21,7 +21,7 @@ from encode_pipeline.platform.adapters import (
     WorkflowSchema,
 )
 from encode_pipeline.platform.builds import WorkflowBuildIdentity
-from helixweave.testing._checks import (
+from helixweave._conformance import (
     AdapterConformanceError as AdapterConformanceError,
     _fail,
     _invoke,
