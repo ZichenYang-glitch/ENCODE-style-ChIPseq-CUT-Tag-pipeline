@@ -32,7 +32,7 @@ def test_planning_service_does_not_import_forbidden_modules():
 SRC = Path(__file__).resolve().parents[2] / "src"
 CORE = tuple(
     f"encode_pipeline.{package}"
-    for package in ("platform", "services", "api", "cli", "persistence", "workers")
+    for package in ("platform", "services", "cli", "persistence")
 )
 WORKFLOW_IDS = {
     "bulk-rnaseq",
@@ -71,45 +71,16 @@ FACADE_FORBIDDEN = {
 }
 
 
-def _doctor_imports(tree):
-    """Resolve the CLI doctor's one computed import over its fixed dependency list."""
-    targets = {}
-    dependencies = ()
-    for node in tree.body:
-        if (
-            isinstance(node, ast.Assign)
-            and ast.unparse(node.targets[0]) == "RUNTIME_IMPORTS"
-        ):
-            dependencies = ast.literal_eval(node.value)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.For) and ast.unparse(node.iter) == "RUNTIME_IMPORTS":
-            for call in ast.walk(node):
-                if (
-                    isinstance(call, ast.Call)
-                    and ast.unparse(call) == "_import_runtime_dependency(module)"
-                ):
-                    targets[call] = dependencies
-        if (
-            isinstance(node, ast.FunctionDef)
-            and node.name == "_import_runtime_dependency"
-        ):
-            for call in ast.walk(node):
-                if (
-                    isinstance(call, ast.Call)
-                    and ast.unparse(call) == "importlib.import_module(module)"
-                ):
-                    targets[call] = ()
-    return targets
+@pytest.mark.parametrize("module", ["api", "workers"])
+def test_retired_host_modules_are_absent(module):
+    assert not (SRC / "encode_pipeline" / module).exists()
 
 
-def _import_targets(tree, package, *, doctor=False):
+def _import_targets(tree, package):
     loaders = {
         name: name
         for name in ("__import__", "import_module", "spec_from_file_location")
     }
-    resolved = _doctor_imports(tree) if doctor else {}
-    if doctor:
-        loaders["_import_runtime_dependency"] = "import_module"
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module in {
             "builtins",
@@ -131,10 +102,6 @@ def _import_targets(tree, package, *, doctor=False):
         elif isinstance(node, ast.Call):
             loader = loaders.get(ast.unparse(node.func).split(".")[-1])
             if loader is None:
-                continue
-            if node in resolved:
-                for target in resolved[node]:
-                    yield node, target
                 continue
             if loader == "spec_from_file_location":
                 yield node, "<file-based import>"
@@ -203,8 +170,7 @@ def test_sdk_architecture_boundaries(module):
         relative = path.relative_to(SRC)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
         package = ".".join(relative.parent.parts)
-        doctor = relative.as_posix() == "encode_pipeline/cli/local_platform.py"
-        for node, target in _import_targets(tree, package, doctor=doctor):
+        for node, target in _import_targets(tree, package):
             top = target.split(".", 1)[0]
             if top not in sys.stdlib_module_names | EXTERNAL | {
                 "encode_pipeline",

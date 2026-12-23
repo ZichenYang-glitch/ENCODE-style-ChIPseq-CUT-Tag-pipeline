@@ -32,6 +32,18 @@ if TYPE_CHECKING:
     )
 
 
+def _configure_commands(registry: WorkflowRegistry, **coordinates: Path | None) -> None:
+    """Only explicitly trusted command adapters receive operator paths."""
+    if not isinstance(registry, WorkflowRegistry):
+        raise ValueError("registry must be a WorkflowRegistry")
+    for metadata in registry.list_metadata():
+        adapter = registry.get(metadata.workflow_id)
+        if registry.trusts_command_adapter(adapter):
+            configure = getattr(adapter, "configure_execution", None)
+            if configure is not None:
+                configure(**coordinates)
+
+
 def create_default_workflow_registry(
     *,
     project_root: Path | None = None,
@@ -42,9 +54,7 @@ def create_default_workflow_registry(
 
     registry = discover_registry(environ=environ)
     if project_root is not None:
-        from encode_pipeline.adapters.encode import configure_encode_execution
-
-        configure_encode_execution(registry, project_root=project_root)
+        _configure_commands(registry, project_root=project_root)
     return registry
 
 
@@ -267,11 +277,10 @@ def create_default_command_builder(
             Omitted callers use the bundled project root.
     """
     from encode_pipeline.services.command_builder import CommandBuilder
-    from encode_pipeline.adapters.encode import configure_encode_execution
 
     if registry is None:
         registry = create_default_workflow_registry()
-    configure_encode_execution(
+    _configure_commands(
         registry,
         project_root=project_root,
         snakemake_executable=snakemake_executable,

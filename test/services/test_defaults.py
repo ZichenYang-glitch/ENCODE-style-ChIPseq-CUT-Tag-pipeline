@@ -305,6 +305,22 @@ def test_create_default_command_builder_forwards_project_root(tmp_path):
     assert adapter._execution_binding.project_root == project_root
 
 
+def test_operator_paths_only_reach_trusted_registry_instances(tmp_path):
+    from encode_pipeline.services import create_default_command_builder
+
+    trusted = create_default_workflow_registry(project_root=tmp_path)
+    adapter = trusted.get(WORKFLOW_ID)
+    assert adapter._execution_binding.project_root == tmp_path
+
+    untrusted = WorkflowRegistry([adapter])
+    create_default_command_builder(untrusted, project_root=tmp_path / "other")
+    assert adapter._execution_binding.project_root == tmp_path
+
+    create_default_command_builder(trusted, project_root=tmp_path / "selected")
+    assert trusted.get(WORKFLOW_ID) is adapter
+    assert adapter._execution_binding.project_root == tmp_path / "selected"
+
+
 def _run_python(code: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(SRC_ROOT)

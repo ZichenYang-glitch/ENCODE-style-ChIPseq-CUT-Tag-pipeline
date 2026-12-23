@@ -77,7 +77,6 @@ from encode_pipeline.platform.input_bundles import (
     validate_input_bundle_relative_path,
 )
 from encode_pipeline.platform.results import Issue, Result
-from encode_pipeline.platform.registry import WorkflowRegistry
 
 _WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
 _INPUT_BUNDLE_WORKFLOW_NAME = "encode-epigenomics"
@@ -356,6 +355,20 @@ class EncodeStyleWorkflowAdapter:
         self._artifacts_by_id = {artifact.id: artifact for artifact in loaded}
         if len(self._artifacts_by_id) != len(loaded):
             raise ValueError("artifact catalog contains duplicate ids")
+
+    def configure_execution(
+        self,
+        *,
+        project_root: Path | None = None,
+        snakemake_executable: Path | None = None,
+        conda_prefix: Path | None = None,
+    ) -> None:
+        """Bind operator coordinates to this admitted adapter at composition."""
+        self._execution_binding = EncodeExecutionBinding(
+            project_root=project_root,
+            snakemake_executable=snakemake_executable,
+            conda_prefix=conda_prefix,
+        )
 
     def execution_availability(self) -> WorkflowAvailability:
         if selected_build_coordinates(self._execution_binding) is None:
@@ -1665,26 +1678,3 @@ def _unsupported_method(method: str) -> Result[Any]:
             )
         ]
     )
-
-
-def configure_encode_execution(
-    registry: WorkflowRegistry,
-    *,
-    project_root: Path | None = None,
-    snakemake_executable: Path | None = None,
-    conda_prefix: Path | None = None,
-) -> None:
-    """Bind operator coordinates at composition without replacing registry instances."""
-    if not isinstance(registry, WorkflowRegistry):
-        raise ValueError("registry must be a WorkflowRegistry")
-    binding = EncodeExecutionBinding(
-        project_root=project_root,
-        snakemake_executable=snakemake_executable,
-        conda_prefix=conda_prefix,
-    )
-    for metadata in registry.list_metadata():
-        adapter = registry.get(metadata.workflow_id)
-        if registry.trusts_command_adapter(adapter) and isinstance(
-            adapter, EncodeStyleWorkflowAdapter
-        ):
-            adapter._execution_binding = binding
