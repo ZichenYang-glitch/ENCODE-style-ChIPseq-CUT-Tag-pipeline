@@ -148,10 +148,19 @@ def rehearse(work, *, locked_test_dependencies=False, redis_server=None):
         "-I",
         "-c",
         """import sys
+import unittest
 from pathlib import Path
+import encode_pipeline
+
+# Keep version metadata available but make every legacy subpackage unreachable.
+encode_pipeline.__path__ = []
 from helixweave.testing import check_plugin_imports
 check_plugin_imports(Path(sys.argv[1]))
 check_plugin_imports(Path(sys.argv[2]), testing=True)
+tests = unittest.defaultTestLoader.discover(sys.argv[2])
+assert tests.countTestCases()
+if not unittest.TextTestRunner().run(tests).wasSuccessful():
+    raise SystemExit(1)
 """,
         PLUGIN / "src",
         PLUGIN / "tests",

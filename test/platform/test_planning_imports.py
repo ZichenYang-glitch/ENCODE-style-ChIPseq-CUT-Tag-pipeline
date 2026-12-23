@@ -58,6 +58,9 @@ EXTERNAL = {
     "yaml",
 }
 FACADE_FORBIDDEN = {
+    "encode_pipeline.platform",
+    "encode_pipeline.testing",
+    "encode_pipeline.services",
     "encode_pipeline.api",
     "encode_pipeline.persistence",
     "encode_pipeline.workers",

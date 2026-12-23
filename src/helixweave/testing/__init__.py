@@ -5,7 +5,7 @@ from pathlib import Path
 import json
 import re
 
-from encode_pipeline.testing.adapter_conformance import (
+from helixweave.testing._checks import (
     AdapterConformanceError,
     _fail,
     _invoke,
@@ -19,6 +19,7 @@ from encode_pipeline.testing.adapter_conformance import (
     _verify_qc,
     _verify_workspace,
 )
+from helixweave._registry import WorkflowRegistry
 from helixweave.sdk import (
     SDK_API_VERSION,
     AdapterDescriptor,
@@ -84,8 +85,6 @@ def verify_adapter_conformance(case: AdapterConformanceCase) -> None:
         if not re.fullmatch("[A-Z][A-Z0-9_]{0,127}", issue.code):
             _fail("adapter.validate.issue.code", "invalid plugin issue code")
 
-    from encode_pipeline.platform.registry import WorkflowRegistry
-
     registry = _invoke("adapter.capabilities", lambda: WorkflowRegistry((adapter,)))
     adapter = _invoke(
         "adapter.metadata.workflow_id", lambda: registry.get(metadata.workflow_id)
@@ -107,11 +106,13 @@ def verify_adapter_conformance(case: AdapterConformanceCase) -> None:
         _require_success(identity, "adapter.build_identity")
         if not isinstance(identity.value, WorkflowBuildIdentity):
             _fail("adapter.build_identity", "must return WorkflowBuildIdentity")
-    plan = _verify_workspace(adapter, supports, case)
+    plan = _verify_workspace(
+        adapter, supports, case.valid_inputs, case.planning_workspace
+    )
     _verify_command(adapter, supports, plan, case.planning_workspace)
     _verify_dag(adapter, supports, case.valid_inputs)
-    _verify_artifacts(adapter, supports, case)
-    _verify_qc(adapter, supports, case)
+    _verify_artifacts(adapter, supports, case.valid_inputs, case.artifact_workspace)
+    _verify_qc(adapter, supports, case.valid_inputs, case.qc_sources)
 
 
 class AdapterConformanceSuite:
