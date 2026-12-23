@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "helixweave"
 version = "0.4.1"
-description = "HelixWeave native tools and legacy workflow adapters"
+description = "HelixWeave native tools, comparison adapters and historical storage support"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]

@@ -51,3 +51,16 @@ def test_encode_adapter_projection_matches_the_historical_field_catalog():
         issue.public_dict() for issue in explainable_issues()
     ]
     assert projected == direct
+
+
+def test_projection_identity_matches_stored_drafts():
+    from encode_pipeline.adapters.encode_authoring_projection import explainable_issues
+    from encode_pipeline.platform.authoring import projection_identity_digest
+
+    schema = build_encode_authoring_schema().to_dict()
+    fields = project_encode_fields(ENCODE_WORKFLOW_ID, schema)
+    assert fields is not None
+    assert (
+        projection_identity_digest(ENCODE_WORKFLOW_ID, fields, explainable_issues())
+        == "b3ea5bb01c2457fc788508187d967445c1eca0f1c95f26d0a6560b6a497ac71b"
+    )

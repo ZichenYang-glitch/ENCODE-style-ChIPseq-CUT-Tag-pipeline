@@ -12,10 +12,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from helixweave._inputs import (
-    AdapterInputUseContract,
-    InputUseBindingEnvelope,
-)
+from helixweave._inputs import AdapterInputUseContract
 from helixweave._results import Result
 
 if TYPE_CHECKING:
@@ -850,28 +847,6 @@ class InputUseDeclaringAdapter(Protocol):
         validated: object,
     ) -> Result[AdapterInputUseContract]:
         """Declare ordered uses without exposing or interpreting physical paths."""
-
-
-@runtime_checkable
-class ManagedInputBindingAdapter(InputUseDeclaringAdapter, Protocol):
-    """Declare input uses and identify the regular file validated for each selection."""
-
-    def locate_managed_input_path(
-        self, inputs: WorkflowInputs, *, key: str, occurrence: int
-    ) -> str:
-        """Return the candidate path for the host to bind to the selected revision."""
-
-
-@runtime_checkable
-class ManagedInputUseValidatingAdapter(Protocol):
-    """Optional scientific validation for a resolved path-free input envelope."""
-
-    def validate_managed_input_uses(
-        self,
-        inputs: WorkflowInputs,
-        binding: InputUseBindingEnvelope,
-    ) -> Result[object]:
-        """Validate adapter-owned closure semantics after platform verification."""
 
 
 def _normalize_required_string(value: str, name: str) -> str:

@@ -41,6 +41,8 @@ RETIRED_PATHS = (
     "encode_pipeline/adapters/encode_tracks.py",
     "encode_pipeline/adapters/hitrac_preprocess/tracks.py",
     "encode_pipeline/services/defaults.py",
+    "encode_pipeline/services/authoring.py",
+    "encode_pipeline/services/authoring_bridge.py",
     "encode_pipeline/services/browser_",
     "encode_pipeline/services/track_descriptions.py",
     "encode_pipeline/__main__.py",

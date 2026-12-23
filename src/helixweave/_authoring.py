@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 import json
 import re
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -78,26 +78,6 @@ class AuthoringFieldProjection:
         codes = [issue.code for issue in self.issues]
         if len(set(codes)) != len(codes):
             raise ValueError("authoring projection issue codes must be unique")
-
-
-@runtime_checkable
-class AuthoringFieldProjectingAdapter(Protocol):
-    """Optional adapter contract for suggestion fields.
-
-    The authoring service keeps authorization, draft revision, adoption, and
-    validation. The adapter names the fields, their bounds, and the issue
-    labels a suggestion may cite.
-
-    A class file already covered by a verified execution closure can omit this
-    method. The service then calls ``project_authoring_fields`` exported by
-    that package's ``authoring`` module.
-    """
-
-    def project_authoring_fields(
-        self,
-        schema_payload: Mapping[str, Any],
-    ) -> AuthoringFieldProjection | None:
-        """Project approved fields from the digested schema document."""
 
 
 def canonical_json(value: object) -> str:

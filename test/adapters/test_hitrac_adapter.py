@@ -209,6 +209,16 @@ def test_results_runtime_can_open_while_h3_base_and_invalid_runtime_stay_closed(
 ):
     case = bound_case
     loaded = HiTracPreprocessResultsAdapter(runtime=case["runtime"])
+    base = HiTracPreprocessAdapter()
+    projection = loaded.project_authoring_fields(loaded.schema().to_dict())
+    assert projection is not None
+    assert projection == base.project_authoring_fields(base.schema().to_dict())
+    assert projection.fields[0].public_dict() == {
+        "constraints": {"type": "integer", "minimum": 0, "maximum": 255},
+        "label": "MAPQ threshold",
+        "token": "options.mapq",
+        "type": "integer",
+    }
     assert isinstance(loaded, QcSummaryExtractingAdapter)
     assert loaded.requires_atomic_result_publication() is True
     ready = WorkflowInfoService(_registry(loaded)).get_descriptor(WORKFLOW).value
