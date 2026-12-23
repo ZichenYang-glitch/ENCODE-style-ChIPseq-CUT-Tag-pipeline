@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from helixweave.sdk import TrackArtifact, TrackDescriptor
-from encode_pipeline.adapters.hitrac_preprocess.tracks import describe as describe_track
 from encode_pipeline import __version__
 from encode_pipeline.platform.adapters import (
     WorkflowAvailability,
@@ -38,7 +36,6 @@ AUTHORING_CAPABILITIES = (
     "reference_binding",
     "validation",
     "input_authoring",
-    "track_describe",
 )
 EXECUTION_CAPABILITIES = ("workspace_plan", "command")
 
@@ -47,9 +44,7 @@ def declared_capabilities(runtime: RuntimeAdmission | None) -> WorkflowCapabilit
     """Declare execution ownership only once a runtime has been admitted.
 
     Authoring is available with no operator coordinates; the execution-owned
-    capabilities appear together with the admitted runtime, mirroring the
-    bundled bulk RNA-seq composition so an unconfigured workflow never declares
-    execution it cannot perform.
+    capabilities appear together with the admitted runtime.
     """
     if runtime is None:
         return WorkflowCapabilities(supports=AUTHORING_CAPABILITIES)
@@ -73,15 +68,6 @@ class HiTracPreprocessAdapter:
         revision="de6cc732fa00b408551b9f4272933640c08447f1",
     )
     capabilities = WorkflowCapabilities(supports=AUTHORING_CAPABILITIES)
-
-    def track_descriptors(
-        self, artifacts: tuple[TrackArtifact, ...]
-    ) -> tuple[TrackDescriptor, ...]:
-        return tuple(
-            track
-            for artifact in artifacts
-            if (track := describe_track(artifact)) is not None
-        )
 
     def __init__(
         self,

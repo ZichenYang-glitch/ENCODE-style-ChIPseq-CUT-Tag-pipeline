@@ -114,14 +114,10 @@ def test_external_sdk_version_declaration(monkeypatch, form, declaration):
 
 def test_installed_bundled_schemas_are_checked_during_discovery(monkeypatch):
     from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
-    from encode_pipeline.adapters.hitrac_preprocess.adapter import (
-        HiTracPreprocessAdapter,
-    )
 
     checks = []
     for adapter_type in (
         EncodeStyleWorkflowAdapter,
-        HiTracPreprocessAdapter,
     ):
         check = create_autospec(adapter_type.schema, side_effect=adapter_type.schema)
         monkeypatch.setattr(adapter_type, "schema", check)

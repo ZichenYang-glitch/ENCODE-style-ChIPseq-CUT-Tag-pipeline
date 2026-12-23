@@ -22,8 +22,8 @@ from encode_pipeline.adapters.hitrac_preprocess.admission import (
     INDEX_SUFFIXES,
     RuntimeBinding,
 )
-from encode_pipeline.adapters.hitrac_preprocess.deployment import (
-    load_default_hitrac_adapter,
+from encode_pipeline.adapters.hitrac_preprocess.results import (
+    HiTracPreprocessResultsAdapter,
 )
 from encode_pipeline.platform.adapters import (
     CommandSpec,
@@ -40,7 +40,6 @@ from encode_pipeline.platform.planning import ExecutionPlan, PlanStatus
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.runs import RunStatus
 from encode_pipeline.services.command_builder import CommandBuilder
-from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.services.materialization import WorkspaceMaterializer
 from encode_pipeline.services.planning import WorkspacePlanner
 from encode_pipeline.services.private_reference_profiles import (
@@ -173,8 +172,8 @@ def _catalog(case):
     return registry, reference, binder
 
 
-def test_default_registry_results_stay_unconfigured_without_runtime():
-    registry = create_default_workflow_registry(environ={})
+def test_results_stay_unconfigured_without_runtime():
+    registry = _registry(HiTracPreprocessAdapter())
     adapter = registry.get(WORKFLOW)
     assert isinstance(adapter, WorkflowAdapter)
     assert isinstance(adapter, ReferenceProfileBindingAdapter)
@@ -187,7 +186,6 @@ def test_default_registry_results_stay_unconfigured_without_runtime():
         "reference_binding",
         "validation",
         "input_authoring",
-        "track_describe",
     )
     descriptor = WorkflowInfoService(registry).get_descriptor(WORKFLOW).value
     assert descriptor.availability.execution == "not_configured"
@@ -196,7 +194,6 @@ def test_default_registry_results_stay_unconfigured_without_runtime():
         "reference_binding",
         "validation",
         "input_authoring",
-        "track_describe",
     )
     assert (
         descriptor.upstream_identity.revision
@@ -211,13 +208,7 @@ def test_results_runtime_can_open_while_h3_base_and_invalid_runtime_stay_closed(
     bound_case,
 ):
     case = bound_case
-    loaded = load_default_hitrac_adapter(
-        {
-            "HELIXWEAVE_HITRAC_RUNTIME_BINDING": str(case["runtime_path"]),
-            "HELIXWEAVE_HITRAC_RUNTIME_SHA256": case["runtime_sha"],
-        }
-    )
-    assert loaded._runtime is not None
+    loaded = HiTracPreprocessResultsAdapter(runtime=case["runtime"])
     assert isinstance(loaded, QcSummaryExtractingAdapter)
     assert loaded.requires_atomic_result_publication() is True
     ready = WorkflowInfoService(_registry(loaded)).get_descriptor(WORKFLOW).value
@@ -236,7 +227,6 @@ def test_results_runtime_can_open_while_h3_base_and_invalid_runtime_stay_closed(
             "reference_binding",
             "validation",
             "input_authoring",
-            "track_describe",
         )
         assert (
             WorkflowBuildIdentityProvider(_registry(adapter))
@@ -246,17 +236,8 @@ def test_results_runtime_can_open_while_h3_base_and_invalid_runtime_stay_closed(
     assert case["bound"].capture_build_identity().is_success
     case["runtime_path"].write_text("changed-runtime")
     assert loaded.execution_availability().execution == "unavailable"
-    assert (
-        load_default_hitrac_adapter(
-            {
-                "HELIXWEAVE_HITRAC_RUNTIME_BINDING": str(case["runtime_path"]),
-                "HELIXWEAVE_HITRAC_RUNTIME_SHA256": case["runtime_sha"],
-            }
-        )
-        .execution_availability()
-        .execution
-        == "not_configured"
-    )
+    with pytest.raises(execution.AdmissionError, match="runtime_drift"):
+        execution.admit_runtime(case["runtime_path"], case["runtime_sha"])
 
 
 def test_validation_with_real_reference_selection_cannot_issue_public_snapshot(
