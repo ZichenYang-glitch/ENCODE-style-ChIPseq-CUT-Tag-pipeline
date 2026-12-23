@@ -16,10 +16,6 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from encode_pipeline.adapters.bulk_rnaseq import BulkRnaSeqResultsWorkflowAdapter
-from encode_pipeline.adapters.bulk_rnaseq.deployment import (
-    CONTAINER_GID_ENV,
-    CONTAINER_UID_ENV,
-)
 from encode_pipeline.adapters.bulk_rnaseq.reference_closure import (
     REFERENCE_INDEX_MANIFEST,
     verify_reference_index,
@@ -31,10 +27,11 @@ from encode_pipeline.adapters.bulk_rnaseq.resource_closure import (
     verify_ribo_database_manifest,
     verify_sortmerna_index,
 )
-from encode_pipeline.services.defaults import create_default_workflow_registry
 
 from . import support as support_module
 from .support import (
+    CONTAINER_GID_ENV,
+    CONTAINER_UID_ENV,
     ACCEPTANCE_EVIDENCE_SCHEMA_VERSION,
     FIXTURE_MANIFEST_SCHEMA_VERSION,
     AcceptanceEvidence,
@@ -915,7 +912,7 @@ def test_fixture_manifest_rejects_a_resealed_false_index_closure(
 
 
 @pytest.mark.parametrize("container_ids", (None, (0, 0), (1234, 5678)))
-def test_results_registry_is_explicit_and_default_remains_authoring_only_without_env(
+def test_results_registry_uses_explicit_runtime_and_container_identity(
     tmp_path: Path,
     container_ids: tuple[int, int] | None,
 ) -> None:
@@ -934,17 +931,13 @@ def test_results_registry_is_explicit_and_default_remains_authoring_only_without
 
     composition = build_results_composition(settings)
 
-    default_bulk = create_default_workflow_registry(environ={}).get("bulk-rnaseq")
-    assert not isinstance(default_bulk, BulkRnaSeqResultsWorkflowAdapter)
-    assert default_bulk.capabilities.supports == (
-        "validation",
-        "input_authoring",
-        "reference_binding",
-        "track_describe",
-    )
     adapter = composition.registry.get("bulk-rnaseq")
     assert isinstance(adapter, BulkRnaSeqResultsWorkflowAdapter)
     assert composition.build_identity_provider.registry is composition.registry
+    assert (
+        composition.binding.transcriptome
+        == load_acceptance_fixture(settings.fixture_manifest).transcriptome
+    )
     assert composition.binding.assets.root == settings.runtime_root
     assert composition.binding.assets.docker_executable == settings.docker_executable
     assert composition.binding.assets.docker_socket == settings.docker_socket

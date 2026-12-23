@@ -42,7 +42,6 @@ from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.results import Issue, Result
 from encode_pipeline.platform.runs import RunStatus
 from encode_pipeline.services.artifact_extraction import ArtifactExtractionService
-from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.services.planning import WorkspacePlanner
 from encode_pipeline.services.qc_summary_indexing import QcSummaryIndexingService
 from encode_pipeline.services.runs import RunService
@@ -421,14 +420,16 @@ def test_encode_adapter_passes_same_reusable_conformance_suite(tmp_path, monkeyp
     verify_adapter_conformance(_encode_case(tmp_path, monkeypatch))
 
 
-def test_default_registry_exact_instances_pass_registry_conformance(
+def test_explicit_adapter_instances_pass_registry_conformance(
     tmp_path,
     monkeypatch,
 ):
-    registry = create_default_workflow_registry(environ={})
-    encode = registry.get("encode-style-chipseq-cuttag-atac-mnase")
-    bulk = registry.get("bulk-rnaseq")
-    hitrac = registry.get("hitrac-preprocess")
+    encode = EncodeStyleWorkflowAdapter()
+    bulk = BulkRnaSeqWorkflowAdapter()
+    hitrac = HiTracPreprocessAdapter()
+    registry = WorkflowRegistry(
+        (encode, bulk, hitrac), trusted_command_adapters=(encode,)
+    )
 
     cases = (
         _encode_case(tmp_path, monkeypatch, adapter=encode),

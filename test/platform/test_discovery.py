@@ -113,7 +113,6 @@ def test_external_sdk_version_declaration(monkeypatch, form, declaration):
 
 
 def test_installed_bundled_schemas_are_checked_during_discovery(monkeypatch):
-    from encode_pipeline.adapters.bulk_rnaseq.adapter import BulkRnaSeqWorkflowAdapter
     from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
     from encode_pipeline.adapters.hitrac_preprocess.adapter import (
         HiTracPreprocessAdapter,
@@ -122,7 +121,6 @@ def test_installed_bundled_schemas_are_checked_during_discovery(monkeypatch):
     checks = []
     for adapter_type in (
         EncodeStyleWorkflowAdapter,
-        BulkRnaSeqWorkflowAdapter,
         HiTracPreprocessAdapter,
     ):
         check = create_autospec(adapter_type.schema, side_effect=adapter_type.schema)

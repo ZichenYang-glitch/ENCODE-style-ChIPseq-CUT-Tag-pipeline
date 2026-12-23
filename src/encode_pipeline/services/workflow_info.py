@@ -140,12 +140,6 @@ def resolve_workflow_availability(
     """Return current safe availability, failing closed for provider faults."""
     declares_execution = declares_workflow_execution(adapter)
     if not declares_execution:
-        configured = getattr(adapter, "configured_availability", None)
-        if (
-            isinstance(configured, WorkflowAvailability)
-            and configured.execution == "unavailable"
-        ):
-            return configured
         return WorkflowAvailability(
             execution="not_configured", reason_code="WORKFLOW_EXECUTION_NOT_CONFIGURED"
         )

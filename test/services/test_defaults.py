@@ -8,9 +8,6 @@ from pathlib import Path
 
 
 from encode_pipeline.adapters.encode import EncodeStyleWorkflowAdapter
-from encode_pipeline.adapters.bulk_rnaseq import (
-    BulkRnaSeqWorkflowAdapter,
-)
 from encode_pipeline.platform.adapters import WorkflowInputs
 from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.results import Issue
@@ -28,7 +25,6 @@ from encode_pipeline.services.defaults import (
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src"
 WORKFLOW_ID = "encode-style-chipseq-cuttag-atac-mnase"
-BULK_WORKFLOW_ID = "bulk-rnaseq"
 
 
 def _write_samples(path: Path) -> Path:
@@ -47,20 +43,6 @@ def test_create_default_workflow_registry_returns_workflow_registry():
     assert isinstance(registry, WorkflowRegistry)
 
 
-def test_default_registry_lists_encode_bulk_and_hitrac_metadata_without_runtime():
-    registry = create_default_workflow_registry(environ={})
-
-    metadata = registry.list_metadata()
-
-    assert len(metadata) == 3
-    assert metadata[0].workflow_id == WORKFLOW_ID
-    assert metadata[0].name == "ENCODE-style ChIP-seq/CUT&Tag/ATAC/MNase"
-    assert metadata[1].workflow_id == BULK_WORKFLOW_ID
-    assert metadata[1].name == "Bulk RNA-seq"
-    assert metadata[2].workflow_id == "hitrac-preprocess"
-    assert metadata[2].name == "Hi-TrAC preprocessing"
-
-
 def test_default_registry_resolves_encode_adapter():
     registry = create_default_workflow_registry()
 
@@ -69,23 +51,6 @@ def test_default_registry_resolves_encode_adapter():
     assert isinstance(adapter, EncodeStyleWorkflowAdapter)
     assert registry.trusts_command_adapter(adapter)
     assert adapter.execution_availability().execution == "available"
-
-
-def test_default_registry_resolves_authoring_only_bulk_adapter_without_runtime():
-    registry = create_default_workflow_registry(environ={})
-
-    adapter = registry.get(BULK_WORKFLOW_ID)
-
-    assert isinstance(adapter, BulkRnaSeqWorkflowAdapter)
-    assert adapter.capabilities.supports == (
-        "validation",
-        "input_authoring",
-        "reference_binding",
-        "track_describe",
-    )
-    availability = adapter.execution_availability()
-    assert availability.execution == "not_configured"
-    assert availability.reason_code == "WORKFLOW_EXECUTION_NOT_CONFIGURED"
 
 
 def test_repeated_default_registry_calls_return_distinct_objects():

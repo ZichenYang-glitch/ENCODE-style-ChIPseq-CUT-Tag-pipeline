@@ -16,7 +16,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from encode_pipeline.adapters.bulk_rnaseq.adapter import WORKFLOW_ID as BULK_WORKFLOW
+from encode_pipeline.adapters.bulk_rnaseq.adapter import (
+    WORKFLOW_ID as BULK_WORKFLOW,
+    BulkRnaSeqWorkflowAdapter,
+)
 from encode_pipeline.adapters.encode_authoring import build_encode_authoring_schema
 from encode_pipeline.adapters.encode_authoring_projection import (
     explainable_issues,
@@ -52,7 +55,11 @@ from encode_pipeline.platform.authoring import (
     AuthoringRejected,
     projection_identity_digest,
 )
-from encode_pipeline.adapters.encode import _WORKFLOW_ID as ENCODE_WORKFLOW_ID
+from encode_pipeline.adapters.encode import (
+    _WORKFLOW_ID as ENCODE_WORKFLOW_ID,
+    EncodeStyleWorkflowAdapter,
+)
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.services.authentication import (
     Argon2idParameters,
     PasswordManager,
@@ -65,10 +72,7 @@ from encode_pipeline.services.authentication_service import (
 from encode_pipeline.services.authoring import AuthoringService
 from encode_pipeline.services.authoring_bridge import BridgeAdmission, BridgeStatus
 from encode_pipeline.services.data_registry import DataRegistryService
-from encode_pipeline.services.defaults import (
-    create_default_validation_service,
-    create_default_workflow_registry,
-)
+from encode_pipeline.services.validation import ValidationService
 from encode_pipeline.services.private_reference_profiles import (
     PrivateReferenceProfileConfig,
 )
@@ -183,7 +187,9 @@ def _bound_case_fixture():
 bound_case = _bound_case_fixture()
 
 
-def _authoring_stack(tmp_path: Path, environ: dict[str, str]) -> SimpleNamespace:
+def _authoring_stack(
+    tmp_path: Path, hitrac: HiTracPreprocessAdapter
+) -> SimpleNamespace:
     tmp_path.mkdir(parents=True, exist_ok=True)
     database_url = f"sqlite:///{tmp_path / 'authoring.db'}"
     upgrade_database(database_url)
@@ -212,7 +218,9 @@ def _authoring_stack(tmp_path: Path, environ: dict[str, str]) -> SimpleNamespace
         now_factory=clock,
     )
     project = data.create_project("Mapq")
-    registry = create_default_workflow_registry(environ=environ)
+    registry = WorkflowRegistry(
+        (EncodeStyleWorkflowAdapter(), BulkRnaSeqWorkflowAdapter(), hitrac)
+    )
     payload = _reference_payload(tmp_path)
     private = PrivateReferenceProfileConfig({"tiny": {HITRAC_WORKFLOW: payload}})
     catalog = ReferenceProfileService(
@@ -234,7 +242,7 @@ def _authoring_stack(tmp_path: Path, environ: dict[str, str]) -> SimpleNamespace
     )
     validated = ValidatedInputService(
         registry=registry,
-        validation_service=create_default_validation_service(registry=registry),
+        validation_service=ValidationService(registry=registry),
         build_identity_provider=WorkflowBuildIdentityProvider(registry),
         repository=InMemoryRunRepository(),
         reference_profile_binding_service=binder,
@@ -266,7 +274,7 @@ def _authoring_stack(tmp_path: Path, environ: dict[str, str]) -> SimpleNamespace
 
 @pytest.fixture
 def stack(tmp_path: Path):
-    built = _authoring_stack(tmp_path, {})
+    built = _authoring_stack(tmp_path, HiTracPreprocessAdapter())
     yield built
     built.engine.dispose()
 
@@ -462,13 +470,10 @@ def test_bulk_rnaseq_still_has_no_suggestion_catalog(stack) -> None:
 
 
 def test_results_adapter_adopts_the_same_mapq_projection(tmp_path: Path, bound_case):
-    base = _authoring_stack(tmp_path / "authoring-only", {})
+    base = _authoring_stack(tmp_path / "authoring-only", HiTracPreprocessAdapter())
     ready = _authoring_stack(
         tmp_path / "results-ready",
-        {
-            "HELIXWEAVE_HITRAC_RUNTIME_BINDING": str(bound_case["runtime_path"]),
-            "HELIXWEAVE_HITRAC_RUNTIME_SHA256": bound_case["runtime_sha"],
-        },
+        HiTracPreprocessResultsAdapter(runtime=bound_case["runtime"]),
     )
     try:
         base_adapter = base.registry.get(HITRAC_WORKFLOW)

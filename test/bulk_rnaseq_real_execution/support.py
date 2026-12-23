@@ -24,11 +24,6 @@ from encode_pipeline.adapters.bulk_rnaseq import (
     BulkRnaSeqTranscriptomeBinding,
     RuntimeAssetBinding,
 )
-from encode_pipeline.adapters.bulk_rnaseq.deployment import (
-    CONTAINER_GID_ENV,
-    CONTAINER_UID_ENV,
-    _container_identity,
-)
 from encode_pipeline.adapters.bulk_rnaseq.execution import WORKSPACE_SCHEMA_VERSION
 from encode_pipeline.adapters.bulk_rnaseq.execution_identity import (
     verify_execution_implementation,
@@ -65,6 +60,8 @@ from encode_pipeline.services.workflow_builds import WorkflowBuildIdentityProvid
 
 REQUIRE_REAL_EXECUTION_ENV = "HELIXWEAVE_REQUIRE_BULK_RNASEQ_REAL_EXECUTION"
 RUNTIME_ROOT_ENV = "HELIXWEAVE_BULK_RNASEQ_RUNTIME_ROOT"
+CONTAINER_UID_ENV = "ENCODE_PIPELINE_BULK_CONTAINER_UID"
+CONTAINER_GID_ENV = "ENCODE_PIPELINE_BULK_CONTAINER_GID"
 FIXTURE_MANIFEST_ENV = "HELIXWEAVE_BULK_RNASEQ_FIXTURE_MANIFEST"
 MANAGED_DOCKER_EXECUTABLE_ENV = "ENCODE_PIPELINE_MANAGED_DOCKER_EXECUTABLE"
 MANAGED_DOCKER_SOCKET_ENV = "ENCODE_PIPELINE_MANAGED_DOCKER_SOCKET"
@@ -418,6 +415,12 @@ class AcceptanceEvidence:
             raise ValueError("current must be AcceptanceEvidence")
         if self.evidence_sha256 != current.evidence_sha256:
             raise AcceptanceEvidenceStaleError("acceptance evidence is stale")
+
+
+def _container_identity(value: object) -> int:
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+        raise ValueError("container identity must be a non-negative integer")
+    return int(value)
 
 
 def require_gate_settings(

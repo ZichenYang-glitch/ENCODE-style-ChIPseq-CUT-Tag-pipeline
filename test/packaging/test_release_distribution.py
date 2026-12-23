@@ -328,7 +328,6 @@ def test_wheel_metadata_entrypoints_and_runtime_resources(
         assert dict(entry_points["console_scripts"]) == EXPECTED_CONSOLE_SCRIPTS
         assert dict(entry_points["helixweave.adapters"]) == {
             "01-encode": "encode_pipeline.adapters.composition:encode_factory",
-            "02-bulk-rnaseq": "encode_pipeline.adapters.composition:bulk_factory",
             "03-hitrac": "encode_pipeline.adapters.composition:hitrac_factory",
         }
         assert dict(entry_points["console_scripts"]) == NATIVE_CONSOLE_SCRIPTS
@@ -509,6 +508,5 @@ print(json.dumps([item.workflow_id for item in registry.list_metadata()]))
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout) == [
         "encode-style-chipseq-cuttag-atac-mnase",
-        "bulk-rnaseq",
         "hitrac-preprocess",
     ]

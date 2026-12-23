@@ -6,8 +6,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from helixweave.sdk import TrackArtifact, TrackDescriptor
-from encode_pipeline.adapters.browser.formats import describe as describe_track
 from encode_pipeline import __version__
 from encode_pipeline.adapters.bulk_rnaseq.authoring import (
     build_bulk_rnaseq_authoring_schema,
@@ -90,7 +88,6 @@ class BulkRnaSeqWorkflowAdapter:
             VALIDATION_CAPABILITY,
             INPUT_AUTHORING_CAPABILITY,
             "reference_binding",
-            "track_describe",
         )
     )
     upstream_identity = WorkflowUpstreamIdentity(
@@ -99,45 +96,20 @@ class BulkRnaSeqWorkflowAdapter:
         revision=NFCORE_RNASEQ_COMMIT,
     )
 
-    def track_descriptors(
-        self, artifacts: tuple[TrackArtifact, ...]
-    ) -> tuple[TrackDescriptor, ...]:
-        return tuple(
-            track
-            for artifact in artifacts
-            if (track := describe_track(artifact)) is not None
-        )
-
     def __init__(
         self,
         *,
         execution: BulkRnaSeqExecutionBinding | None = None,
-        configured_availability: WorkflowAvailability | None = None,
     ) -> None:
         if execution is not None and not isinstance(
             execution, BulkRnaSeqExecutionBinding
         ):
             raise ValueError("execution must be a BulkRnaSeqExecutionBinding or None")
-        if configured_availability is None:
-            configured_availability = WorkflowAvailability(
-                execution=("available" if execution is not None else "not_configured"),
-                reason_code=(
-                    "WORKFLOW_EXECUTION_READY"
-                    if execution is not None
-                    else "WORKFLOW_EXECUTION_NOT_CONFIGURED"
-                ),
-            )
-        if not isinstance(configured_availability, WorkflowAvailability):
-            raise ValueError("configured_availability must be WorkflowAvailability")
-        if execution is None and configured_availability.execution == "available":
-            raise ValueError("execution availability requires an execution binding")
         self._execution = execution
-        self.configured_availability = configured_availability
         supports = [
             VALIDATION_CAPABILITY,
             INPUT_AUTHORING_CAPABILITY,
             "reference_binding",
-            "track_describe",
         ]
         if execution is not None:
             supports.extend((WORKSPACE_PLAN_CAPABILITY, COMMAND_CAPABILITY))
@@ -244,7 +216,10 @@ class BulkRnaSeqWorkflowAdapter:
     def execution_availability(self) -> WorkflowAvailability:
         """Return path-free readiness while reusing the live admission authority."""
         if self._execution is None:
-            return self.configured_availability
+            return WorkflowAvailability(
+                execution="not_configured",
+                reason_code="WORKFLOW_EXECUTION_NOT_CONFIGURED",
+            )
         try:
             report = doctor_bulk_rnaseq_runtime(self._execution)
         except Exception:
@@ -263,14 +238,6 @@ class BulkRnaSeqWorkflowAdapter:
     def execution_binding(self) -> BulkRnaSeqExecutionBinding | None:
         """Return the deployment-owned binding for local service composition."""
         return self._execution
-
-    def disable_execution(self) -> None:
-        """Permanently fail closed when local runner composition is unavailable."""
-        self._execution = None
-        self.configured_availability = WorkflowAvailability(
-            execution="unavailable",
-            reason_code="WORKFLOW_EXECUTION_UNAVAILABLE",
-        )
 
     def extract_artifacts(
         self,

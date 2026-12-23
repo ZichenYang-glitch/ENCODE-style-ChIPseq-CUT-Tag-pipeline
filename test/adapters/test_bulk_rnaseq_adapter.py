@@ -56,7 +56,6 @@ from encode_pipeline.platform.adapters import (
     WorkflowInputs,
 )
 from encode_pipeline.platform.registry import WorkflowRegistry
-from encode_pipeline.services.defaults import create_default_workflow_registry
 from encode_pipeline.testing.adapter_conformance import (
     AdapterConformanceCase,
     verify_adapter_conformance,
@@ -171,6 +170,7 @@ def test_adapter_identity_and_capabilities_are_truthful():
     assert isinstance(adapter, WorkflowAdapter)
     assert not isinstance(adapter, QcSummaryExtractingAdapter)
     assert not isinstance(adapter, InputBundleImportingAdapter)
+    assert adapter.execution_availability().execution == "not_configured"
     assert adapter.metadata.workflow_id == "bulk-rnaseq"
     assert adapter.metadata.engines == ("nextflow",)
     assert adapter.metadata.version == __version__
@@ -178,7 +178,6 @@ def test_adapter_identity_and_capabilities_are_truthful():
         "validation",
         "input_authoring",
         "reference_binding",
-        "track_describe",
     )
 
 
@@ -205,7 +204,6 @@ def test_results_capabilities_require_explicit_runtime_composition(
         "validation",
         "input_authoring",
         "reference_binding",
-        "track_describe",
         "workspace_plan",
         "command",
         "artifact_extract",
@@ -215,18 +213,8 @@ def test_results_capabilities_require_explicit_runtime_composition(
         "validation",
         "input_authoring",
         "reference_binding",
-        "track_describe",
         "workspace_plan",
         "command",
-    )
-    default_bulk = create_default_workflow_registry(environ={}).get("bulk-rnaseq")
-    assert isinstance(default_bulk, BulkRnaSeqWorkflowAdapter)
-    assert not isinstance(default_bulk, BulkRnaSeqResultsWorkflowAdapter)
-    assert default_bulk.capabilities.supports == (
-        "validation",
-        "input_authoring",
-        "reference_binding",
-        "track_describe",
     )
 
 
@@ -1605,17 +1593,6 @@ def test_bulk_and_encode_adapters_coexist_in_explicit_test_registry():
         "bulk-rnaseq",
     ]
     assert registry.get("bulk-rnaseq").metadata.engines == ("nextflow",)
-
-
-def test_default_registry_registers_bulk_authoring_without_runtime():
-    registry = create_default_workflow_registry(environ={})
-
-    assert [item.workflow_id for item in registry.list_metadata()] == [
-        "encode-style-chipseq-cuttag-atac-mnase",
-        "bulk-rnaseq",
-        "hitrac-preprocess",
-    ]
-    assert registry.has("bulk-rnaseq") is True
 
 
 @pytest.mark.parametrize(

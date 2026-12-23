@@ -38,6 +38,7 @@ from encode_pipeline.adapters.bulk_rnaseq.runtime_assets import (
 from encode_pipeline.platform.adapters import (
     QcSourceArtifact,
     QcSourceDocument,
+    WorkflowAvailability,
     WorkflowInputs,
     WorkspacePlan,
 )
@@ -46,7 +47,9 @@ from encode_pipeline.platform.managed_containers import (
     managed_container_endpoint_identity,
     managed_container_scope,
 )
+from encode_pipeline.platform.registry import WorkflowRegistry
 from encode_pipeline.platform.results import Result
+from encode_pipeline.services.workflow_info import WorkflowInfoService
 from encode_pipeline.services.process_runner import _subprocess_environment
 from encode_pipeline.testing.adapter_conformance import (
     AdapterConformanceCase,
@@ -248,16 +251,58 @@ def test_runtime_capabilities_are_truthful_and_default_remains_contract_only(
         "validation",
         "input_authoring",
         "reference_binding",
-        "track_describe",
     )
     assert BulkRnaSeqWorkflowAdapter(execution=binding).capabilities.supports == (
         "validation",
         "input_authoring",
         "reference_binding",
-        "track_describe",
         "workspace_plan",
         "command",
     )
+
+
+def test_failed_admission_is_rechecked_without_declaring_public_execution_capabilities(
+    composed_runtime,
+    monkeypatch,
+):
+    ready = False
+
+    def current_availability(_self):
+        if ready:
+            return WorkflowAvailability()
+        return WorkflowAvailability(
+            execution="unavailable",
+            reason_code="WORKFLOW_EXECUTION_UNAVAILABLE",
+        )
+
+    monkeypatch.setattr(
+        BulkRnaSeqResultsWorkflowAdapter,
+        "execution_availability",
+        current_availability,
+    )
+
+    binding, _ = composed_runtime
+    adapter = BulkRnaSeqResultsWorkflowAdapter(execution=binding)
+
+    assert isinstance(adapter, BulkRnaSeqResultsWorkflowAdapter)
+    assert adapter.execution_availability().execution == "unavailable"
+    descriptor = WorkflowInfoService(WorkflowRegistry((adapter,))).get_descriptor(
+        "bulk-rnaseq"
+    )
+    assert descriptor.is_success
+    assert descriptor.value.capabilities.supports == (
+        "validation",
+        "input_authoring",
+        "reference_binding",
+    )
+
+    ready = True
+    recovered = WorkflowInfoService(WorkflowRegistry((adapter,))).get_descriptor(
+        "bulk-rnaseq"
+    )
+    assert recovered.is_success
+    assert recovered.value.availability.execution == "available"
+    assert recovered.value.capabilities.supports == adapter.capabilities.supports
 
 
 def test_execution_binding_owns_one_process_local_runtime_admission(
@@ -893,7 +938,6 @@ def test_rapid_quant_qualification_requires_server_runtime_and_stays_runtime_onl
         "validation",
         "input_authoring",
         "reference_binding",
-        "track_describe",
         "workspace_plan",
         "command",
     )

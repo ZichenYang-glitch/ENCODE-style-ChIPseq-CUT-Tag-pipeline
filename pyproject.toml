@@ -41,7 +41,6 @@ dev = [
 
 [project.entry-points."helixweave.adapters"]
 "01-encode" = "encode_pipeline.adapters.composition:encode_factory"
-"02-bulk-rnaseq" = "encode_pipeline.adapters.composition:bulk_factory"
 "03-hitrac" = "encode_pipeline.adapters.composition:hitrac_factory"
 
 [project.scripts]
