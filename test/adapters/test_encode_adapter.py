@@ -1676,6 +1676,15 @@ def test_build_identity_reads_the_selected_runner_version(tmp_path, monkeypatch)
     assert captured[-1].matches(adapter.capture_build_identity().value)
     history.write_text("# cmd: conda create --file workflow/envs/other.lock\n")
     assert not captured[-1].matches(adapter.capture_build_identity().value)
-    # An engine record on its own cannot admit a prefix which differs from its lock.
-    (prefix / "conda-meta/snakemake-minimal-8.31.0-0.json").write_text("{}")
+    # Equal-length writes can share an inode and timestamp on a coarse filesystem.
+    record = prefix / "conda-meta/snakemake-minimal-8.31.0-0.json"
+    original_stat, saved = Path.stat, record.stat()
+
+    def coarse_stat(path, *args, **kwargs):
+        return saved if path == record else original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", coarse_stat)
+    record.write_text(record.read_text().replace("a" * 32, "b" * 32))
+    assert adapter.capture_build_identity().is_failure
+    record.write_text("{}")
     assert adapter.capture_build_identity().is_failure

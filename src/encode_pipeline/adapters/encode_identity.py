@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from functools import lru_cache
 import hashlib
 from importlib.resources import files
 import json
@@ -57,10 +56,8 @@ def _checkout_commit(root: Path) -> str | None:
     return commit
 
 
-@lru_cache(maxsize=512)
-def _conda_record(path: Path, inode: int, ctime_ns: int) -> tuple[str, str, str]:
-    # Conda records can include large file lists. Retain only their coordinates
-    # and re-read a replaced or edited record on the next capture.
+def _conda_record(path: Path) -> tuple[str, str, str]:
+    # File timestamps can repeat across edits. Capture the current record.
     record = json.loads(path.read_bytes())
     name, version, build = record["name"], record["version"], record["build"]
     archive, md5 = record["fn"], record["md5"]
@@ -80,8 +77,7 @@ def _runner_packages(meta: Path) -> tuple[str, set[str]]:
     archives = set()
     engines = []
     for path in meta.glob("*.json"):
-        stat = path.stat()
-        name, version, archive = _conda_record(path, stat.st_ino, stat.st_ctime_ns)
+        name, version, archive = _conda_record(path)
         archives.add(archive)
         if name == "snakemake-minimal":
             engines.append(version)
