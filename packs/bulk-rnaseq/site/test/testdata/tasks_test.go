@@ -357,7 +357,7 @@ func TestBulkExecution(t *testing.T) {
 	emit(prep+"BBMAP_BBSPLIT", "")
 	emit(bamQuant, "s000001")
 	emit(bamQuant, "s000001")
-	rows, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, trace.Bytes(), pack.Digest(trace.Bytes()), true)
+	rows, err := parseTrace(filepath.Join(work, "runs/run"), site.TaskImages, trace.Bytes(), pack.Digest(trace.Bytes()), true, false)
 	traceOK(t, err)
 	if len(rows) != id {
 		t.Fatal("lost observed tasks")
