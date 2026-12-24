@@ -80,6 +80,8 @@ HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakem
   python3 -B "$p/testdata/test_site.py" -v
 ```
 
+维护者改动预览调用时，在已安装旧版原生包的隔离 Snakemake 环境中再跑 `Site.test_delivery`。同仓和分仓应都能完成最后一步预览。仅跑路径选择单测无法发现调用时漏传路径的问题。旧版包只用于复测，安装和运行本站点无需它。
+
 - 输入检查共三项，含核锁和两个样本表摘要。去掉 `--inputs-only` 做完整检查，预期四项通过。第四项验证合成 `chip-idr` 交付。测试在私有锁下通过 `TestEncodeDelivery/chip-idr/fresh` 运行 Snakemake 9.17.1，额外规则只生成合成原表。回放保存四份原件、完成事件序号和原生元数据摘要，使用演示锁核对计划。没有真实数据或引擎执行权限。
 - [原生用例](testdata/test_native.py)仅在临时目录把这两份预览的索引前缀补入行，补上 `samples` 和合成 `genome_resources`，再调用仓库的配置检查、样本检查和清单生成函数。普通输入检查不做这些补充，也不保证任意自选配置符合分组、IDR 或参考资源要求。预览文件不可直接交给 [Snakefile](../../workflow/Snakefile)。
 - `TestEncodeNamedOutputGap` 单独替换格式，复现 `invalid public output pattern`。具名模式要求每条产物声明引用公开格式，原有四条可选规则引用的 FRiP 和清单都是私有格式。它们保留在字典中，移出交付列表。Snakemake 暂不支持 `inventory_id` 和 `manifest_output_type` 声明，细胞器表由[交付规则](workflow/Snakefile)核对，新增角色由[站点入口](site/Snakefile)核对。
