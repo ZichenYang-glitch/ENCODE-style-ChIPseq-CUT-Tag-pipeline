@@ -1,8 +1,0 @@
-name: chipseq-align
-channels:
-  - conda-forge
-  - bioconda
-  - nodefaults
-dependencies:
-  - bowtie2 >=2.5,<3
-  - samtools >=1.16,<2

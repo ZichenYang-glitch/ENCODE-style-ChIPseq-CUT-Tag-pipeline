@@ -19,17 +19,12 @@ The Python release on `refactor/public-core` is frozen at `560565346103b3e5702e5
 
 ## Native workflows and scientific contracts
 
-- [ENCODE Scientific Quick Start](quickstart.md)
-- [Environment Guide](environments.md)
-- [Local ENCODE Runner Container Guide](container-usage.md)
-- [Sample Sheet Reference](sample-sheet.md)
-- [Configuration Reference](configuration.md)
-- [Assay Policy](assay-policy.md)
-- [Reference Resources](reference-resources.md)
-- [Output Contract](output-contract.md)
-- [QC Interpretation Guide](qc-interpretation.md)
-- [IDR Contract (v0.2)](idr-contract.md)
-- [Reproducibility Policy: Replicate-Validated Peak Outputs](reproducibility-policy.md)
+The native ENCODE checkout is maintained separately as `encode-style-workflows`.
+Its README links to the current configuration, sample sheet, tool environments
+and output contracts. The [ENCODE Pack](../packs/encode-chipseq/README.md)
+describes the integration boundary. Use the native guide that matches the
+revision selected for your installation.
+
 - [同项目混合生物重复数（2 vs 3 生物重复）可重复性路由设计规格](development/mixed-replicate-reproducibility-contract.md)
 - [Hi-TrAC H1：固定预处理契约与 tiny 基线设计](development/hitrac-preprocess-contract.md)
 - [Bulk RNA-seq Offline Execution Boundary](architecture/bulk-rnaseq-adapter-decision.md)

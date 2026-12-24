@@ -1,8 +1,0 @@
-name: chipseq-multiqc
-channels:
-  - conda-forge
-  - bioconda
-  - nodefaults
-dependencies:
-  - python >=3.10,<3.13
-  - multiqc >=1.20,<2

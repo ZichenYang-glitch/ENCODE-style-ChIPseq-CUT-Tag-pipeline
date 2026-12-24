@@ -1,8 +1,0 @@
-name: chipseq-picard
-channels:
-  - conda-forge
-  - bioconda
-  - nodefaults
-dependencies:
-  - picard >=3.0,<4
-  - openjdk >=17,<18

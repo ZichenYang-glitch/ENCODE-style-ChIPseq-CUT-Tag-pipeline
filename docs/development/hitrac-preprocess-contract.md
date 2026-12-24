@@ -180,7 +180,7 @@ H1没有该证据。H3–H5才覆盖平台执行/取消、QC与产物发布、�
 
 ### 准入、原始来源与公开范围
 
-[results.py](../../src/encode_pipeline/adapters/hitrac_preprocess/results.py)的Results子类
+[results.py](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/src/encode_pipeline/adapters/hitrac_preprocess/results.py)的Results子类
 提供实际artifact/QC能力，部署组合仅在服务器runtime准入成功后提供执行能力。
 未配置、绑定漂移、输入/参考/实现身份不匹配仍拒绝；H3基类仍保持关闭。
 未加入用户绕过开关。真实结果测试经过当前adapter、原planner/materializer、

@@ -381,3 +381,14 @@ receipts. Historical downloads remain tied to the Run and generation.
 The [multi-workflow site](../architecture/workflow-library-and-configuration-spec.md)
 has been tested with synthetic fixtures. Automatic installation and live
 executor switching remain outside this release.
+
+## A new session is briefly rejected
+
+If even a fresh login returns HTTP 401, check whether the host clock moved
+backwards. A session issued just before the change can appear to be in the
+future. Inspect `timedatectl timesync-status` and recent time service logs
+on Linux. On WSL2, also compare the guest clock with the Windows host.
+Once the clock has caught up, try a read-only request with the same session.
+Check the current run list before repeating a submission or any other write.
+A persistent error still needs the normal account, session and access checks.
+Keep the issue and expiry checks enabled.

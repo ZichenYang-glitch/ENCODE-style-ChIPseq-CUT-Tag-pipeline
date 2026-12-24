@@ -6,7 +6,7 @@
 
 ## 架构决策 · 平台与 ENCODE 原生工作流独立维护
 
-**2026-12-23，采用，迁移中。** 从 v0.3.0 起平台沿用现仓发行历史，Go 模块名已使用 `helixweave`。平台保留现仓、已有版本、讨论和提交引用。原生工作流拟在 `encode-style-workflows` 延续相关历史。保留旧仓库地址的重定向，不重新占用旧名。两个项目各自发版，过渡期同仓只维护一份实现。
+**2026-12-23，采用，迁移中。** 从 v0.3.0 起平台沿用现仓发行历史，Go 模块名已使用 `helixweave`。平台保留现仓、已有版本、讨论和提交引用。原生工作流在独立的 `encode-style-workflows` 本地候选中延续相关历史。本次仅验证仓库边界，未切换线上地址和站点。
 
 | 维护者 | 所有内容 | 与另一端的边界 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@
 
 Linux 打包只从平台的 [Bulk 静态资料](../../contracts/nfcore_rnaseq/) 读取源码清单、进程审计和结果契约。来源记录与运行身份供测试核对，原始模式、许可和镜像清单复用 Bulk Pack 已有文件。安装包只带生成的声明，不要求用户安装对照工具。
 
-旧 Python 对照发行物保留冻结版本的资源。同仓测试比对固定版本的字节，平台构建和联测不回读 `src/encode_pipeline/`。原生工具继续核对 `pyproject.toml`、`encode_pipeline/__init__.py` 和当前检出目录。样本、清单、QC 与产物目录由原生工具共用，产物定义直接取自 `encode_pipeline.artifacts`。
+旧 Python 对照发行物保留冻结版本的资源。同仓基线测试比对固定版本的字节，平台构建和联测不回读 `src/encode_pipeline/`。原生工具继续核对 `pyproject.toml`、`encode_pipeline/__init__.py` 和当前检出目录。样本、清单、QC 与产物目录由原生工具共用，产物定义直接取自 `encode_pipeline.artifacts`。
 
 P3 后，Linux 包由同一提交的 Go 命令和内嵌 Web 提供站点能力。工作流通过 Pack 声明，按需调用 Hook。演示启动器和计数脚本使用系统 Python，无需安装旧 SDK。HelixFolio 独立分发。旧 Python 启动器、Web、API、Worker、队列、Agent 和邮件发送链路已退役。旧库中的任务归属、队列标识、账户偏好及历史结果仍按原格式读取。
 
@@ -36,7 +36,7 @@ P5 撤下 Python SDK、自检、FASTQ 示例和外部入口发现。新工作流
 
 旧 Python 宿主的 Omics Intake 0.2 检查服务和专属 ENCODE 映射已退役。历史输入格式需由数据提供方或仓外插件适配为 `IntakeDraftV1`，见[导入边界](omics-intake-bundle-consumption.md)。旧库读取不使用这个检查服务。
 
-三个原生 Python 命令的默认安装只依赖 PyYAML。Bulk 对照和资源准备脚本使用的 Python `jsonschema` 随 `legacy` 安装。对照环境保留原锁，详见[环境说明](../environments.md#python-package-dependencies)。
+三个原生 Python 命令随原生仓维护。原生 Python 分发名为 `encode-style-workflows`。对照测试和历史读取仍从原来的同仓版本 `e55b46a1` 在独立环境运行。对照安装依赖保留在该提交，平台安装包无需加载它们。
 
 旧草稿建议服务和模型桥已退役，保留字段投影、历史草稿标识及仓储授权检查。历史 SQLite 的仓储读取和结果下载仍需 SQLAlchemy、原迁移链与归属检查。下载还要核对结果代、修订和原件。Go 站点使用自己的存储与迁移，不接管旧库。
 
