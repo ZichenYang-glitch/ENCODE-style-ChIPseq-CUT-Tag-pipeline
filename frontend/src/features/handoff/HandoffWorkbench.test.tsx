@@ -1077,6 +1077,20 @@ describe('Pinned result downloads', () => {
     expect(screen.getByRole('button', { name: 'Download selected ZIP' })).toBeDisabled();
   };
 
+  it('refreshes pinned results on reconnect after a backward clock adjustment', async () => {
+    const { page, zip } = await cancelledSelection();
+    runs.listRunArtifacts.mockResolvedValueOnce({ ...page, pruned_artifact_ids: ['bw'] });
+    const now = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => now() - 2_000);
+    await reconnect();
+    await waitFor(() => expect(screen.getByLabelText('Select file bw')).toBeDisabled());
+    expect(runs.listRunGenerations).toHaveBeenCalledTimes(2);
+    expect(runs.getRunGenerationHandoff).toHaveBeenCalledTimes(2);
+    expect(runs.listRunArtifacts).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'Retry same ZIP' })).not.toBeInTheDocument();
+    expect(zip).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['missing member', 'access denial'])('does not reuse either selection after %s', async change => {
     const { page, zip } = await cancelledSelection();
     if (change === 'missing member') {

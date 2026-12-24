@@ -47,10 +47,13 @@ export function HandoffWorkbench({ run }: { run: RunRecord }) {
     queryFn: ({ signal }) => getRun(run.run_id, { signal }),
     enabled: false,
   });
+  // A clock correction can make even zero-stale-time data look fresh.
+  // Recheck the generation, handoff and files together on reconnect.
   const generations = useQuery({
     queryKey: ['generations', run.run_id],
     queryFn: ({ signal }) => listRunGenerations(run.run_id, { signal }),
     staleTime: 0,
+    refetchOnReconnect: 'always',
   });
   if (generations.isPending) return <p role="status" className="text-sm text-ink-muted">Loading generations…</p>;
   if (generations.isError || generations.data.run_id !== run.run_id) {
@@ -178,6 +181,7 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
   const bundle = useQuery({
     queryKey: ['bundle-handoff', ...pin],
     staleTime: 0,
+    refetchOnReconnect: 'always',
     queryFn: async ({ signal }) => {
       const [handoff, qc, session] = await Promise.all([
         getRunGenerationHandoff(runId, generationId, undefined, { signal }),
@@ -197,6 +201,7 @@ function PinnedResults({ run, generation, access, returnToCurrent }: PinProps) {
   const files = useInfiniteQuery({
     queryKey: ['result-files', ...pin],
     staleTime: 0,
+    refetchOnReconnect: 'always',
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
       const result = await listRunArtifacts(runId, { generation_id: generationId, cursor: pageParam }, { signal });
