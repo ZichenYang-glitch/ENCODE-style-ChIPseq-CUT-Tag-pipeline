@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CONTRACTS = HERE.parents[3] / "src/encode_pipeline/contracts/nfcore_rnaseq"
+CONTRACTS = HERE.parents[3] / "contracts/nfcore_rnaseq"
 REVISION = "e7ca46272c8f9d5ceee3f71759f4ba551d3217a4"
 PREP = "NFCORE_RNASEQ:PREPARE_GENOME:"
 RNA = "NFCORE_RNASEQ:RNASEQ:"

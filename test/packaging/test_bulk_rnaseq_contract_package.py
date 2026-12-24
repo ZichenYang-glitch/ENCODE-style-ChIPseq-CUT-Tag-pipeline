@@ -107,6 +107,24 @@ def test_wheel_ships_exact_pinned_nfcore_contracts(tmp_path: Path) -> None:
             assert len(content) == size
             assert hashlib.sha256(content).hexdigest() == digest
         provenance = json.loads(archive.read(f"{RESOURCE_ROOT}/provenance.json"))
+        # Only the combined checkout compares the frozen wheel to the platform.
+        # A standalone platform build must never look inside the Python tree.
+        pack = REPO_ROOT / "packs/bulk-rnaseq"
+        contracts = REPO_ROOT / "contracts/nfcore_rnaseq"
+        for filename in (
+            "source-manifest-3.26.0.json",
+            "container-process-audit-3.26.0.json",
+            "results-contract-3.26.0.json",
+            "runtime-identity-3.26.0.json",
+            "provenance.json",
+        ):
+            assert (contracts / filename).read_bytes() == archive.read(f"{RESOURCE_ROOT}/{filename}")
+        for item in provenance["files"]:
+            assert (pack / "upstream" / item["path"]).read_bytes() == archive.read(
+                f"{RESOURCE_ROOT}/{item['vendored_as']}"
+            )
+        inventory = "container-inventory-3.26.0.json"
+        assert (pack / "site" / inventory).read_bytes() == archive.read(f"{RESOURCE_ROOT}/{inventory}")
         assert (
             f"{RESOURCE_ROOT}/execution-implementation-manifest-1.0.0.json"
             not in archive.namelist()

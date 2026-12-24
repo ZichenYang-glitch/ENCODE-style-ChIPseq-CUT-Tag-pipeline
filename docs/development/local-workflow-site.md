@@ -30,8 +30,9 @@ the Python wheel or its SDK. The demo uses system Python for its launcher and
 counting script. Add workflows through Packs and optional Hooks.
 
 The Python wheel still provides `encode-validate`, `encode-manifest` and
-`encode-dag`. Its `legacy` extra groups SQLAlchemy, Alembic and Argon2 for
-legacy storage, account and adapter checks. The former `api` and `llm-openai`
+`encode-dag`. Its `legacy` extra includes SQLAlchemy, Alembic and Argon2 for
+historical storage and account checks, plus jsonschema for the Bulk comparison
+adapter and asset checks. The former `api` and `llm-openai`
 extras, platform launcher, API, web assets and Worker have retired. The wheel
 registers no built-in adapters. Scientific comparisons use explicit adapters
 until each Pack meets its acceptance criteria. The Python SDK, external plugin

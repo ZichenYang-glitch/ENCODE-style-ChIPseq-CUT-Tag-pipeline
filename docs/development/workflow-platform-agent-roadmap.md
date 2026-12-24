@@ -1,14 +1,22 @@
 # HelixWeave Product Roadmap
 
+## 2026-12-24 · 分仓前的联测与打包
+
+范围为 `1a19b5f3` 的复审反馈。Tibo 负责修订与验证，gimi 复审修订提交。保持旧站点、锁和历史结果不变。
+
+1. **联测。** 解决 IRENE-601 确认的旧安装干扰。在同仓和分仓分别复测完整、缺件和路径污染场景。IRENE-600 的定向通过与未完成的全量测试分别记录。
+2. **构建。** 按 IRENE-602 将 Bulk 打包输入归到平台。独立检出排除整个 `src/`，比对四份锁及生成件，验证离线打包和已安装入口。前端证据页的测试等待路由更新后检查任务选择。
+3. **交接。** 对照[跨仓验收](../architecture/workflow-pack-and-hook-v1-spec.md#encode-checkouts)记录修订和剩余依赖。独立复核后再决定是否切换仓库。软件联测不替代各工作流的正式等价验收。
+
 ## 2026-12-23 · 清理旧平台的剩余依赖
 
-**本地候选，基于 `8b949560` 单独复核。** Tibo 按[重构时同步退役旧实现](development-workflow.md#重构时同步退役旧实现)清理已停用的发布工具和旧前端容器，核对旧输入格式的最后使用者，缩小原生命令的默认安装依赖。复验 Python 分发物、当前输入入口、历史读取和 Linux 包。分仓整合的独立复审仍对应原提交。
+**本地候选，基于 `8b949560` 单独复核。** Tibo 按[重构时同步退役旧实现](development-workflow.md#重构时同步退役旧实现)清理已停用的发布工具和旧前端容器，核对旧输入格式的最后使用者，缩小原生命令的默认安装依赖。复验 Python 分发物、当前输入入口、历史读取和 Linux 包。IRENE-600、602 对清理和架构的复核已交付。联测问题见 12 月 24 日记录。
 
 三套对照、原生工具及旧库读取的保留范围见[共享代码边界](../architecture/platform-overview.md#python-compatibility)。不迁移站点或历史数据。
 
 ## 2026-12-23 · HelixWeave 与 ENCODE 分仓
 
-**本地修订，待复审。** 在 IRENE-594 已签收的 `72825329` 上合入分仓分支 `54d4ee9a`。IRENE-599 对 `8b949560` 的复审要求暂缓切换。后续修订隔离联测中的旧版导入，按 Pack 声明固定公开文件名。修订提交仍需独立复审。保留平台仓库历史，原生工作流拟独立为 `encode-style-workflows`。当前仍在同仓维护，尚未切换远端或已部署的站点。Tibo 负责集成，按[仓库边界](../architecture/platform-overview.md#encode-repositories)和[跨仓验收](../architecture/workflow-pack-and-hook-v1-spec.md#encode-checkouts)复核。阶段编号独立于 Python 退役。
+**同仓过渡。** 在 IRENE-594 已签收的 `72825329` 上合入分仓分支 `54d4ee9a`。IRENE-599 对 `8b949560` 的复审要求暂缓切换。后续修订隔离联测中的旧版导入，按 Pack 声明固定公开文件名。IRENE-601 确认公开文件名和归属通过，旧包共存的联测仍需返修复验。保留平台仓库历史，原生工作流拟独立为 `encode-style-workflows`。当前仍在同仓维护，尚未切换远端或已部署的站点。Tibo 负责集成，按[仓库边界](../architecture/platform-overview.md#encode-repositories)和[跨仓验收](../architecture/workflow-pack-and-hook-v1-spec.md#encode-checkouts)复核。阶段编号独立于 Python 退役。
 
 1. **验证独立构建。** 已从 `e50e1e2c` 起用分开的源码目录验证平台打包和原生工具。整合后以 `72825329` 为对照复验，保留 Bulk 仍在读取的静态资料。
 2. **收拢重复判断（进行中）。** 原生清单和站点已共用四项样本路径、三项实验路径。路径由 ENCODE 的产物目录定义，允许下载的角色和公开名称由 Pack 定义。接着对照配置与分组在两端的语义，逐项替换重复判断，保持旧结果、权限和现行安装步骤。

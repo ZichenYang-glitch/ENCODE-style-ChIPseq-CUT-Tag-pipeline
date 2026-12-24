@@ -12,10 +12,10 @@
 - **固定版本**：bulk 使用 nf-core/rnaseq **3.26.0**，commit
   `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`（下文 NF）。已读取对应
   [schema][NF-schema]、[入口配置][NF-config]、[主工作流][NF-main]和实际模块源码；
-  下载的 NF 文件与本地 [source manifest](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)
+  下载的 NF 文件与本地 [source manifest](../../contracts/nfcore_rnaseq/source-manifest-3.26.0.json)
   中同路径的大小、SHA-256 核对。下文 bulk 条目均限定本地支持的 `star_salmon` 路径。
-- **工具声明与运行身份**：[results contract](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)
-  记录工具版本/格式；[container inventory](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json)
+- **工具声明与运行身份**：[results contract](../../contracts/nfcore_rnaseq/results-contract-3.26.0.json)
+  记录工具版本/格式；[container inventory](../../packs/bulk-rnaseq/site/container-inventory-3.26.0.json)
   记录上游镜像坐标和模块源码身份。镜像 tag 不等于 OCI digest；本轮没有读取部署侧
   availability lock、加载镜像或查询本机工具版本，**实际执行版本和部署 OCI digest 均未核实**。
   inventory 所列的可得坐标见文末，不能用它们冒充实际容器身份。

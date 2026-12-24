@@ -24,7 +24,9 @@
 
 旧发布模块退出后，同时移除其专属的序列化和错误类型。已退役的 Compose 服务所用的独立前端镜像及 Nginx 配置一并撤下。发行包继续由 Go 程序提供内嵌前端，开发时仍可使用 Vite。工作流运行镜像的定义及锁保持独立。
 
-Linux 打包直接读取 `src/encode_pipeline/contracts/nfcore_rnaseq/` 下的资源，保留版本、来源和许可。源码工具继续核对 `pyproject.toml`、`encode_pipeline/__init__.py` 和当前检出目录。样本、清单、QC 与产物目录由原生工具共用，产物定义直接取自 `encode_pipeline.artifacts`。
+Linux 打包只从平台的 [Bulk 静态资料](../../contracts/nfcore_rnaseq/) 读取源码清单、进程审计和结果契约。来源记录与运行身份供测试核对，原始模式、许可和镜像清单复用 Bulk Pack 已有文件。安装包只带生成的声明，不要求用户安装对照工具。
+
+旧 Python 对照发行物保留冻结版本的资源。同仓测试比对固定版本的字节，平台构建和联测不回读 `src/encode_pipeline/`。原生工具继续核对 `pyproject.toml`、`encode_pipeline/__init__.py` 和当前检出目录。样本、清单、QC 与产物目录由原生工具共用，产物定义直接取自 `encode_pipeline.artifacts`。
 
 P3 后，Linux 包由同一提交的 Go 命令和内嵌 Web 提供站点能力。工作流通过 Pack 声明，按需调用 Hook。演示启动器和计数脚本使用系统 Python，无需安装旧 SDK。HelixFolio 独立分发。旧 Python 启动器、Web、API、Worker、队列、Agent 和邮件发送链路已退役。旧库中的任务归属、队列标识、账户偏好及历史结果仍按原格式读取。
 
