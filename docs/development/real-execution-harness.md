@@ -2,6 +2,20 @@
 
 Run native and candidate workflows on the same inputs, reference identities, container locks and declared parameters. Record each command, tool version, normalized output digest and measured tolerance. The G2 comparison uses the [Pack contract](../architecture/workflow-pack-and-hook-v1-spec.md).
 
+## Comparison checkout
+
+All three paths in the table below and the Python setup immediately after it
+are relative to a separate checkout of the combined HelixWeave repository at
+`e55b46a1e9ca00ff3d11acee748e642f2829b5e7`. Keep that checkout and its
+environment separate from the current platform. The frozen scientific
+baseline remains `560565346103b3e5702e54c7b612080955e08a85`.
+
+The standalone `encode-style-workflows` repository owns the current native
+ENCODE tests and its own development instructions. For new cross-repository
+checks, record both commits and explicitly select the native checkout as
+described in the [ENCODE Pack guide](../../packs/encode-chipseq/README.md).
+The Bulk RNA-seq and Hi-TrAC Packs belong to HelixWeave.
+
 | Workflow | Native evidence and acceptance |
 | --- | --- |
 | ENCODE | Run the real-tool tests in `test/real_execution` using the locked runner and rule environments. Check DAG routing, per-sample QC and IDR outputs. |

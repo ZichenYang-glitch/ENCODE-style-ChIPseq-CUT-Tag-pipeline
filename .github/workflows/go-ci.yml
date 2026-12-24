@@ -2,9 +2,9 @@ name: Go CI
 
 on:
   pull_request:
-    branches: [refactor/go-core]
+    branches: [main, refactor/go-core]
   push:
-    branches: [refactor/go-core]
+    branches: [main, refactor/go-core]
 
 permissions:
   contents: read
@@ -171,7 +171,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
-          go test ./...
+          go test -count=1 ./...
           python3 scripts/ci/check_package_dag.py --depguard "$RUNNER_TEMP/depguard.json"
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         if: hashFiles('go.mod') != ''
