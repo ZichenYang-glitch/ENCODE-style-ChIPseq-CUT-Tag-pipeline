@@ -26,6 +26,8 @@ The Python checkout launcher uses a checkout-specific environment built from `wo
 
 ## Pre-registered native parity criteria
 
+下文的 Python 源码路径和行号均对应同仓对照版本 `e55b46a1`。平台当前实现和独立 ENCODE 检出各自记录版本。复验时请保留对照版本及其环境。
+
 ### 设计与边界（执行前预注册契约）
 
 所有输入文件、参考注释、参数、对比指标算法与通过阈值必须在运行前通过版本化 parity manifest 固定，**严禁根据运行结果事后放宽容差**。双路径（HelixWeave CLI 臂 vs. 原生上游 CLI 臂）必须使用**完全一致**的输入 FASTQ、参考基因组/GTF/Blacklist、样本表、科学参数、容器/Conda lock 身份与 CPU/内存资源上限。
@@ -40,14 +42,14 @@ The Python checkout launcher uses a checkout-specific environment built from `wo
      - **硬阈值**：merged-bp Jaccard `>= 0.999` 且双向 bp overlap `>= 0.999`；FRiP 分子（`reads_in_peaks`）与分母（`total_reads`，**严格保持 `scripts/calc_frip.py` L24–108 基于 `samtools view -c` 与 `bedtools intersect -u -abam ... | samtools view -c` 的 read-record 口径**）相对误差 `<= 1e-6`（确定性比对预期为 `0`）；mapped reads 整数差异 `= 0`；MultiQC 核心指标相对误差 `<= 1e-4`。
 2. **Bulk RNA-seq（Nextflow 路径）**：
    - **固定数据集与对齐输入**：（a）`nf-core/rnaseq 3.26.0`（commit `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`）官方 `test` profile；（b）公开 `GSE52778` 轻量 2 样本子集 **`SRR1039508` 与 `SRR1039509`**（两臂共用锁定 GRCh38 FASTA/GTF 注释、默认 `star_salmon` 路由参数及完全相同的容器/资源配置）。
-   - **资源限额可配置化**：将 `src/encode_pipeline/adapters/bulk_rnaseq/execution.py`（L78–80）当前写死的 `LOCAL_RESOURCE_LIMIT_CPUS = 4`、`LOCAL_RESOURCE_LIMIT_MEMORY = "24.GB"`、`LOCAL_RESOURCE_LIMIT_TIME = "2.h"` 改为可通过部署配置覆写（保持合理默认值），并要求两臂在同次对照中采用完全一致的 CPU/内存/时限配置。
+   - **资源限额**　同仓对照的 `src/encode_pipeline/adapters/bulk_rnaseq/execution.py` 第 85–87 行声明默认值，第 173–175 行用于绑定字段。第 937–939 行按实际绑定生成资源配置。两臂在同次对照中应采用完全一致的 CPU、内存和时限配置。
    - **比对目标、矩阵匹配与预注册阈值**：
      - **目标矩阵与匹配规则**：比对默认 STAR+Salmon 产出的基因级定量矩阵（如 `salmon.merged.gene_counts.tsv`），按完整 `gene_id`（保留原始 ID/版本号并按字典序排序）与样本列（`SRR1039508`、`SRR1039509` 等）严格对齐；
      - **缺失行与异常值规则**：两臂基因集合对称差必须为 `0`（零缺失行、零多出样本列），任何 `NaN`/`Inf` 直接判定失败；
      - **硬阈值**：逐基因定量计数相对误差 `<= 1e-4`（接近零的低计数浮点值允许绝对误差 `<= 1e-2`；整数计数矩阵差异 `= 0`）；MultiQC 核心指标（比对率、重复率、链特异性比例）相对误差 `<= 1e-4`。
    - **硬性禁令**：**禁止用 `rapid_quant` 模式验收外推默认 STAR+Salmon 路径**；默认 STAR+Salmon 路径与可选轻量定量路径必须独立跑通并各自报告证据。
 3. **跨机器等价摘要口径**：
-   - 核对 `src/encode_pipeline/platform/result_generations.py`（L21、L64–84、L99–120）：当前系统仅对 `<= 16 MiB` 的有界 QC 源文本使用 `bounded-content-sha256-v1`，而大型产物路径可能使用基于底层文件描述符元数据的 `build_artifact_path_identity`（`descriptor-relative-path-sha256-v1`）。
+   - 核对 `src/encode_pipeline/platform/result_generations.py`（L21、L64–84、L99–120）：同仓对照仅对 `<= 16 MiB` 的有界 QC 源文本使用 `bounded-content-sha256-v1`，而大型产物路径可能使用基于底层文件描述符元数据的 `build_artifact_path_identity`（`descriptor-relative-path-sha256-v1`）。
    - 因此，**跨机器等价验证禁止直接比对 `result_generations` 的 `artifact_revision` 字符串**，必须由等价对比脚本对科学输出文件额外计算规范化内容摘要（去除时间戳、运行路径等非确定性头注释后计算 SHA-256 或按上述预注册数值容差比对）。
 
 ### 验收
