@@ -20,16 +20,16 @@ import (
 func inputPack(t *testing.T, native bool) (string, *pack.AST) {
 	t.Helper()
 	dir, _, _ := observationPack(t, "zero")
-	upstream := "../../src/encode_pipeline/contracts/nfcore_rnaseq"
+	upstream := bulkDir + "/upstream"
 	replace := strings.NewReplacer(
 		"format: tsv", "format: csv",
 		"[sample, fragments]", "[sample, fastq_1, fastq_2, strandedness, percent_mapped]",
 		"path_columns: []", "path_columns: [fastq_2, fastq_1]\n    column_map: {sample_id: sample, lane_id: null}\n    internal_columns: [library_id, lane_id, layout, reference_id]",
 		"reference: null", "reference: {contract: ref-v1, bind_params: {sequence: fasta}}")
 	decl := replace.Replace(readFixture(t, dir, "workflow.yaml"))
-	writeFixture(t, dir, "upstream/sample.json", readFixture(t, upstream, "samplesheet-schema-3.26.0.json"))
+	writeFixture(t, dir, "upstream/sample.json", readFixture(t, upstream, "assets/schema_input.json"))
 	if native {
-		writeFixture(t, dir, "upstream/params.json", readFixture(t, upstream, "nextflow-schema-3.26.0.json"))
+		writeFixture(t, dir, "upstream/params.json", readFixture(t, upstream, "nextflow_schema.json"))
 		decl = strings.NewReplacer("sections: []", "sections: [{id: mapping, title: Threshold, expose: [min_mapped_reads]}]", "unit: fragments", "aligner: star_salmon").Replace(decl)
 	} else {
 		writeFixture(t, dir, "upstream/params.json", `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"unit":{"type":"string"},"fasta":{"type":"string","format":"file-path","exists":true}},"required":["unit","fasta"]}`)

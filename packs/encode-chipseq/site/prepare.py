@@ -14,6 +14,7 @@ import tempfile
 import yaml
 
 PACK = Path(__file__).resolve().parents[1]
+INVENTORY = "src/encode_pipeline/artifacts/artifact-inventory.yaml"
 DEFAULT_VERSION = "1.0.0-alpha.5"
 REFERENCE_CONTRACT = "encode-preview-v1"
 SEMVER_RE = re.compile(
@@ -129,6 +130,35 @@ def valid_reference_path(rel):
         return False
     parts = rel.split("/")
     return all(part and part not in (".", "..") for part in parts)
+
+
+def native_paths(inventory, experiments):
+    # Bind only the templates this Pack uses, not unrelated catalog metadata.
+    if not inventory.is_file() or inventory.resolve() != inventory:
+        raise ValueError(f"missing regular native entry {INVENTORY} in the approved checkout")
+    wanted = dict.fromkeys(("cpm_bigwig", "macs3_peak", "qc_summary", "cuttag_fragment_size"), "sample")
+    wanted.update(dict.fromkeys(experiments, "experiment"))
+    doc = yaml.load(inventory.read_bytes(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+    if not isinstance(doc, dict) or not isinstance(doc.get("artifacts"), list):
+        raise ValueError("invalid native artifact inventory")
+    paths = {}
+    for item in doc["artifacts"]:
+        role = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(role, str) or role not in wanted:
+            continue
+        scope = wanted[role]
+        token = f"<{scope}>"
+        template = item.get("path_template")
+        if (role in paths or item.get("scope") != scope or not isinstance(template, str)
+                or not template.startswith("results/") or token not in template):
+            raise ValueError(f"invalid native artifact template for {role}")
+        relative = template.removeprefix("results/").removesuffix("/")
+        if not all(IDENT_RE.fullmatch(part) for part in relative.replace(token, "owner").split("/")):
+            raise ValueError(f"invalid native artifact path for {role}")
+        paths[role] = relative.replace(token, "{" + scope + "}")
+    if missing := wanted.keys() - paths.keys():
+        raise ValueError(f"missing native artifact templates: {sorted(missing)}")
+    return paths
 
 
 def validate_snakemake_profile(path, raw_doc=None):
@@ -594,6 +624,7 @@ def prepare(args):
     if delivery_digest != declaration["upstream"]["revision"]:
         raise ValueError("delivery entry differs from the preview declaration")
     results = yaml.safe_load((PACK / "site/results.yaml").read_text())
+    experiments = {a["role"]: a["glob"] for a in results["artifacts"] if a["scope"] == "experiment"}
     declaration["outputs"]["artifacts"].extend(results["artifacts"])
     dictionary = json.loads((PACK / "dictionary.json").read_text())
     dictionary["formats"].update(results["formats"])
@@ -602,6 +633,9 @@ def prepare(args):
         "entries": entries,
         "genome_resources": {reference: resource},
         "delivery": delivery_digest,
+        "paths": native_paths(native / INVENTORY, experiments),
+        "samples": {a["role"]: a["glob"] for a in results["artifacts"] if a["scope"] == "sample"},
+        "experiments": experiments,
         "summary_columns": [c["name"] for c in results["formats"]["analysis_qc"]["columns"]],
     }
     if tool_dirs:

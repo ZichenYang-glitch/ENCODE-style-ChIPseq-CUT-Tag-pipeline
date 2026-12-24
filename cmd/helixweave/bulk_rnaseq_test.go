@@ -30,12 +30,12 @@ import (
 const bulkDir = "../../packs/bulk-rnaseq"
 
 func TestBulkRNASeqCompile(t *testing.T) {
-	const upstream = "../../src/encode_pipeline/contracts/nfcore_rnaseq"
+	const upstream = "../../contracts/nfcore_rnaseq"
 	var provenance struct {
 		Commit, Release string
 		Files           []struct {
 			Path, SHA256 string
-			Vendored     string `json:"vendored_as"`
+			Size         int `json:"size_bytes"`
 		}
 	}
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, upstream, "provenance.json")), &provenance))
@@ -44,7 +44,7 @@ func TestBulkRNASeqCompile(t *testing.T) {
 	}
 	for _, f := range provenance.Files {
 		src := readFixture(t, bulkDir, "upstream/"+f.Path)
-		if src != readFixture(t, upstream, f.Vendored) || pack.Digest([]byte(src)) != f.SHA256 {
+		if len(src) != f.Size || pack.Digest([]byte(src)) != f.SHA256 {
 			t.Fatalf("source drift in %s", f.Path)
 		}
 	}

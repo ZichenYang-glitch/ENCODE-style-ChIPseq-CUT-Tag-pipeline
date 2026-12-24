@@ -1,8 +1,17 @@
 HelixWeave third-party notices
 
-Qualified Linux x86-64 Python 3.12 resolution and frontend lock, including build tools.
+Qualified Linux x86-64 Python 3.12 resolution, including build tools.
 External Conda environments and base images are reported separately in the CycloneDX SBOM.
-Frontend copyright and permission notices ship in THIRD_PARTY_NOTICES.txt (SHA-256 d968be7e0b9ce1ab040fd8a6fd987c6bea7d5539651bd149a45ad992eceac80b).
+The python/retired-dev entries document the former pip dev selection at
+8b9495602bcd561020be16a96af065a1672d55c1. They are retained for attribution.
+
+Current frontend copyright and permission notices are in licenses/frontend.txt
+in the Linux package and frontend/notices/THIRD_PARTY_NOTICES.txt in the source tree.
+
+The npm/build and npm/runtime entries below are historical records from the
+frozen Python platform at commit 560565346103b3e5702e54c7b612080955e08a85.
+At that commit, frontend/notices/THIRD_PARTY_NOTICES.txt had SHA-256
+d968be7e0b9ce1ab040fd8a6fd987c6bea7d5539651bd149a45ad992eceac80b.
 
 Scope | Package | Version | License
 npm/build | @adobe/css-tools | 4.5.0 | MIT
@@ -684,60 +693,33 @@ npm/runtime | style-mod | 4.1.3 | MIT
 npm/runtime | tailwind-merge | 2.6.1 | MIT
 npm/runtime | w3c-keyname | 2.2.8 | MIT
 npm/runtime | yaml | 2.9.0 | ISC
-python/api | alembic | 1.20.1 | MIT
-python/api | annotated-doc | 0.0.7 | MIT
-python/api | argon2-cffi | 25.1.0 | MIT
-python/api | argon2-cffi-bindings | 26.2.0 | MIT
-python/api | certifi | 2026.11.20 | MPL-2.0
-python/api | cffi | 2.1.1 | MIT-0
-python/api | croniter | 7.0.0 | MIT
-python/api | fastapi | 0.166.0 | MIT
-python/api | httpcore | 1.0.9 | BSD-3-Clause
-python/api | httptools | 0.9.0 | MIT
-python/api | httpx | 0.29.0 | BSD-3-Clause
-python/api | mako | 1.4.3 | MIT
-python/api | opentelemetry-api | 1.46.1 | Apache-2.0
-python/api | pycparser | 3.12 | BSD-3-Clause
-python/api | python-dateutil | 4.0.0 | BSD-3-Clause
-python/api | python-dotenv | 1.2.4 | BSD-3-Clause
-python/api | rq | 2.10.0 | BSD-2-Clause
-python/api | sqlalchemy | 2.1.10 | MIT
-python/api | starlette | 1.10.0 | BSD-3-Clause
-python/api | tzdata | 2026.6 | Apache-2.0
-python/api | uvicorn | 0.56.0 | BSD-3-Clause
-python/api | uvloop | 0.24.0 | MIT OR Apache-2.0
-python/api | watchfiles | 1.3.0 | MIT
-python/api | websockets | 17.4 | BSD-3-Clause
-python/api,core | pyyaml | 6.0.4 | MIT
-python/api,core,dev,llm-openai | typing-extensions | 4.16.0 | PSF-2.0
-python/api,dev | click | 8.5.1 | BSD-3-Clause
-python/api,dev | markupsafe | 3.0.4 | BSD-3-Clause
-python/api,dev | redis | 8.2.0 | MIT
-python/api,llm-openai | annotated-types | 0.8.0 | MIT
-python/api,llm-openai | anyio | 4.16.0 | MIT
-python/api,llm-openai | h11 | 0.16.0 | MIT
-python/api,llm-openai | idna | 3.21 | BSD-3-Clause
-python/api,llm-openai | pydantic | 2.14.4 | MIT
-python/api,llm-openai | pydantic-core | 2.50.5 | MIT
-python/api,llm-openai | typing-inspection | 0.4.5 | MIT
+python/legacy | alembic | 1.20.1 | MIT
+python/legacy | argon2-cffi | 25.1.0 | MIT
+python/legacy | argon2-cffi-bindings | 26.2.0 | MIT
+python/legacy | cffi | 2.1.1 | MIT-0
+python/legacy | mako | 1.4.3 | MIT
+python/legacy | pycparser | 3.12 | BSD-3-Clause
+python/legacy | sqlalchemy | 2.1.10 | MIT
+python/core | pyyaml | 6.0.4 | MIT
+python/dev,legacy | typing-extensions | 4.16.0 | PSF-2.0
+python/dev | click | 8.5.1 | BSD-3-Clause
+python/legacy | markupsafe | 3.0.4 | BSD-3-Clause
 python/build | setuptools | 84.2.1 | MIT
-python/core | attrs | 26.1.0 | MIT
-python/core | jsonschema | 4.26.0 | MIT
-python/core | jsonschema-specifications | 2025.9.1 | MIT
-python/core | referencing | 0.37.0 | MIT
-python/core | rpds-py | 2026.9.1 | MIT
-python/core,dev | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause
-python/dev | ast-serialize | 0.13.1 | MIT
+python/legacy | attrs | 26.1.0 | MIT
+python/legacy | jsonschema | 4.26.0 | MIT
+python/legacy | jsonschema-specifications | 2025.9.1 | MIT
+python/legacy | referencing | 0.37.0 | MIT
+python/legacy | rpds-py | 2026.9.1 | MIT
+python/dev | packaging | 26.4 | Apache-2.0 OR BSD-2-Clause
+python/retired-dev | ast-serialize | 0.13.1 | MIT
 python/dev | black | 26.12.0 | MIT
-python/dev | chardet | 7.7.0 | 0BSD
+python/retired-dev | chardet | 7.7.0 | 0BSD
 python/dev | coverage | 7.18.0 | Apache-2.0
-python/dev | diff-cover | 9.7.2 | Apache-2.0
-python/dev | fakeredis | 2.41.0 | BSD-3-Clause
+python/retired-dev | diff-cover | 9.7.2 | Apache-2.0
 python/dev | iniconfig | 2.3.1 | MIT
-python/dev | jinja2 | 3.1.6 | BSD-3-Clause
-python/dev | librt | 0.17.0 | MIT
-python/dev | lupa | 2.8 | MIT
-python/dev | mypy | 2.4.1 | MIT
+python/retired-dev | jinja2 | 3.1.6 | BSD-3-Clause
+python/retired-dev | librt | 0.17.0 | MIT
+python/retired-dev | mypy | 2.4.1 | MIT
 python/dev | mypy-extensions | 1.2.0 | MIT
 python/dev | pathspec | 1.1.1 | MPL-2.0
 python/dev | platformdirs | 4.14.10 | MIT
@@ -749,11 +731,4 @@ python/dev | pytokens | 0.4.1 | MIT
 python/dev | ruff | 0.15.21 | MIT
 python/dev | shfmt-py | 4.3.0 | MIT AND BSD-3-Clause
 python/dev | snakefmt | 2.1.0 | MIT
-python/dev | sortedcontainers | 2.4.0 | Apache-2.0
-python/llm-openai | httpcore2 | 2.18.1 | BSD-3-Clause
-python/llm-openai | httpx2 | 2.18.1 | BSD-3-Clause
-python/llm-openai | jiter | 0.19.0 | MIT
-python/llm-openai | openai | 3.66.0 | Apache-2.0
-python/llm-openai | sniffio | 1.3.1 | MIT OR Apache-2.0
-python/llm-openai | truststore | 0.10.5 | MIT
 vendored contract | nf-core/rnaseq contracts | 3.26.0 | MIT

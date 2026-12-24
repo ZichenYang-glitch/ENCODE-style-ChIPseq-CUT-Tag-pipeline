@@ -18,6 +18,33 @@ browsing and `ExecutionPacks` for additional executable versions and recovery.
 Single-Pack sites can omit both arrays.
 **Restart `serve` after changing execution settings or references.**
 
+## Linux command ownership
+
+The Linux kit supplies the `helixweave` command and its embedded workbench.
+Both `./start-demo` and `./start-site` use the executable beside the launcher.
+An older Python installation earlier on `PATH` must not change which binary
+starts. Do not modify an existing environment or reuse an old demo database.
+
+The Linux kit runs the CLI, embedded workbench and Packs without installing
+the Python wheel or its SDK. The demo uses system Python for its launcher and
+counting script. Add workflows through Packs and optional Hooks.
+
+The Python wheel still provides `encode-validate`, `encode-manifest` and
+`encode-dag`. Its `legacy` extra includes SQLAlchemy, Alembic and Argon2 for
+historical storage and account checks, plus jsonschema for the Bulk comparison
+adapter and asset checks. The former `api` and `llm-openai`
+extras, platform launcher, API, web assets and Worker have retired. The wheel
+registers no built-in adapters. Scientific comparisons use explicit adapters
+until each Pack meets its acceptance criteria. The Python SDK, external plugin
+discovery, self-tests and FASTQ example retired with P5. The
+[frozen source](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/560565346103b3e5702e54c7b612080955e08a85)
+preserves the original interfaces.
+
+For a packaging change, check the installed wheel's entry points. Run the
+[offline demo](../../README.md#try-the-offline-demo) both with a clean `PATH`
+and with the old command first. Each must publish `17` from `example.tsv`,
+return the same result after restart and leave the old command untouched.
+
 ## Open a local site from the Linux package
 
 Run `./start-site ../my-site/site.json` with a trusted deployment and its
@@ -354,3 +381,14 @@ receipts. Historical downloads remain tied to the Run and generation.
 The [multi-workflow site](../architecture/workflow-library-and-configuration-spec.md)
 has been tested with synthetic fixtures. Automatic installation and live
 executor switching remain outside this release.
+
+## A new session is briefly rejected
+
+If even a fresh login returns HTTP 401, check whether the host clock moved
+backwards. A session issued just before the change can appear to be in the
+future. Inspect `timedatectl timesync-status` and recent time service logs
+on Linux. On WSL2, also compare the guest clock with the Windows host.
+Once the clock has caught up, try a read-only request with the same session.
+Check the current run list before repeating a submission or any other write.
+A persistent error still needs the normal account, session and access checks.
+Keep the issue and expiry checks enabled.

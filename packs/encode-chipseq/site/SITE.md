@@ -18,6 +18,8 @@
 
 **交付登记**　本版在独立的运行目录直接生成公开文件。HelixWeave 按本次运行结束时的清单核对结果、来源和必要质控。旧执行副本保留原锁与登记行为。请用同版工具制备新副本，勿混用旧宿主和新入口。
 
+制备新副本时，`--native` 指向包含 `src/encode_pipeline/artifacts/artifact-inventory.yaml` 的完整原生检出。制备工具自动读取其中四项样本、三项实验的路径模板，写入副本的 `workflow/native.json`。无需另填路径。增加原生输出不会自动增加下载项。旧副本和历史结果不需要重建。
+
 **如何读小样结果**　`alpha.5` 用公开 K562 CTCF 单端小样（见同版源码 `packs/encode-chipseq/README.md`）和共用 Input 复验。两个处理样本分别得到 6,876 和 4,502 个过滤后窄峰，FRiP 为 0.099654 和 0.066683。真实重复和混池伪重复的阈值峰数为 18,159 和 19,234，过滤后分别交付 18,139 和 19,218 个峰。两个自身伪重复比较的阈值峰数为 9,897 和 3,988，比值 2.482 超过界限。该次小样未通过重复性质控，仍可下载 10 件样本结果和 3 件实验结果。隔离站服务重启后同一代 13 件复读一致。取样深度有限，不能据此给原实验判级。`off` 和 `copies` 仅有合成核验。
 
 **历史复验**　`alpha.4` 在 Linux 隔离站点用 Snakemake 8.30.0、GRCh38 和双端小样核对了启动、授权下载及重启后复读。人源 ChIP-seq 两份处理样本交付 8 件。公开人源 CUT&Tag 的窄峰与宽峰两次各交付 5 件，分别有非空峰和空峰。均无对照，使用默认分析过滤。该版不提供实验级 IDR。
@@ -114,7 +116,7 @@ python3 packs/encode-chipseq/site/prepare.py --helixweave "$hw" \
   --config "$site_json" --version "$new_version" --lock-sha256 "$approved_lock" --json
 ```
 
-- **当前通用接口边界**：现行 `helixweave init DIR --pack` 与 `helixweave pack install` 仅接受无 Hook 的 Standard Nextflow 执行包，不接管 Snakemake；`pack add-execution` 也不直接从 `ReadOnlyPacks` 晋升且仅做静态离线核对，不探测本机 `-m snakemake`、原生依赖或容器镜像实物。运行环境仍须能执行 `-m snakemake` 并找到原生依赖，使用默认计划文件名，同一流程只保留一个活动版本。真实站点启动与预检留待现场验收。
+- **当前通用接口边界**　`helixweave init DIR --pack` 与 `helixweave pack install` 能识别本地 Standard Snakemake 执行包。只提供执行包目录时，按预览中的 `missing` 补齐本站环境和所需的参考绑定。使用 `--json` 预览不会修改站点。上面的 `pack add-execution` 读取制备好的条目，遇到同名只读登记时停止。它只做静态离线核对，不探测原生依赖或容器镜像实物。运行环境仍须能执行 `-m snakemake` 并找到原生依赖，使用默认计划文件名，同一流程只保留一个活动版本。真实站点启动与预检留待现场验收。
 
 ## 运行边界
 

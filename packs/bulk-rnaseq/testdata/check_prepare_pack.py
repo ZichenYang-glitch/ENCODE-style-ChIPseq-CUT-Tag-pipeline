@@ -19,9 +19,9 @@ def snapshot(root):
 
 
 def check_inventory(source, inventory):
-    contracts = source.parents[1] / "src/encode_pipeline/contracts/nfcore_rnaseq"
+    contracts = source.parents[1] / "contracts/nfcore_rnaseq"
     runtime = json.loads((contracts / "runtime-identity-3.26.0.json").read_bytes())["containers"]
-    assert inventory.read_bytes() == (contracts / runtime["inventory"]).read_bytes()
+    assert inventory.name == runtime["inventory"]
     assert digest(inventory) == runtime["inventory_sha256"]
     assert runtime["inventory_sha256"] in (source / "site/prepare-pack").read_text()
     doc = json.loads(inventory.read_bytes())

@@ -152,7 +152,7 @@ def execution(root, candidate, binary, git):
     assert len(contract["roles"]) == 23 and report["output_process_count"] == len(producers) == 12
     assert report["process_count"] == len(coords) and report["image_coordinates"] == len(set(coords.values()))
     assert not any(p.endswith((":RSEQC_TIN", ":SALMON_INDEX")) for p in coords)
-    audit = REPO / "src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json"
+    audit = REPO / "contracts/nfcore_rnaseq/container-process-audit-3.26.0.json"
     modules = {r["process"]: r for r in json.loads(audit.read_bytes())["processes"]}
     check_calls(dest / "upstream", coords, modules)
     for name, call in candidate["calls"].items():

@@ -2,6 +2,44 @@
 
 **设计状态：`Accepted`。** 本文是 `refactor/go-core` 的 Go 时代架构入口；Python `refactor/public-core` 固定为科学对照基线 `560565346103b3e5702e54c7b612080955e08a85`，不再描述目标控制面。实施顺序与发布门禁见 [Roadmap](../development/workflow-platform-agent-roadmap.md)。 维护者于 2026-12-11 批准方案 A：只允许自动清理到期的 ephemeral 历史代与符合条件的终态 work 缓存，删除 CURRENT 或整条 Run 须显式人工授权。
 
+<a id="encode-repositories"></a>
+
+## 架构决策 · 平台与 ENCODE 原生工作流独立维护
+
+**2026-12-23，采用，迁移中。** 从 v0.3.0 起平台沿用现仓发行历史，Go 模块名已使用 `helixweave`。平台保留现仓、已有版本、讨论和提交引用。原生工作流在独立的 `encode-style-workflows` 本地候选中延续相关历史。本次仅验证仓库边界，未切换线上地址和站点。
+
+| 维护者 | 所有内容 | 与另一端的边界 |
+| --- | --- | --- |
+| HelixWeave | Go、Web、CLI、MCP、站点、发布构建、`packs/encode-chipseq` 及其交付测试 | 选用固定版本，约束允许公开的结果，核对文件、归属与读取权限 |
+| ENCODE | 根 `workflow/`、原生配置与环境锁、原生命令、实际调用的脚本、样本规则、质控和清单 | 独立解释输入和声明输出，不导入平台服务。保持已发布格式可读 |
+| Bulk Pack | 上游来源、许可、固定的契约资料和验证工具 | 留在平台一侧。按调用者归类，避免随 `src/encode_pipeline/` 整目录移走 |
+
+沿用现有版本绑定和[站点入口](../../packs/encode-chipseq/site/SITE.md)，不增加子模块、常驻服务、强制 SDK 或用户确认。历史安装继续引用原有副本和锁。独立提交的版本与旧工作流版本分别记录，禁止把适配入口的摘要当成上游 Git 提交。见[跨仓验收](workflow-pack-and-hook-v1-spec.md#encode-checkouts)。
+
+跨仓使用 ENCODE 已随原生包发布的 `artifact-inventory.yaml`。清单从包内取路径，站点制备时从指定检出静态读取同一份定义，仅绑定已选角色的相对路径。原生新增产物不会自动公开，公开名称仍由 Pack 约定。制备过程不导入、执行原生代码。
+
+<a id="python-compatibility"></a>
+
+## Python 共享代码边界
+
+旧发布模块退出后，同时移除其专属的序列化和错误类型。已退役的 Compose 服务所用的独立前端镜像及 Nginx 配置一并撤下。发行包继续由 Go 程序提供内嵌前端，开发时仍可使用 Vite。工作流运行镜像的定义及锁保持独立。
+
+Linux 打包只从平台的 [Bulk 静态资料](../../contracts/nfcore_rnaseq/) 读取源码清单、进程审计和结果契约。来源记录与运行身份供测试核对，原始模式、许可和镜像清单复用 Bulk Pack 已有文件。安装包只带生成的声明，不要求用户安装对照工具。
+
+旧 Python 对照发行物保留冻结版本的资源。同仓基线测试比对固定版本的字节，平台构建和联测不回读 `src/encode_pipeline/`。原生工具继续核对 `pyproject.toml`、`encode_pipeline/__init__.py` 和当前检出目录。样本、清单、QC 与产物目录由原生工具共用，产物定义直接取自 `encode_pipeline.artifacts`。
+
+P3 后，Linux 包由同一提交的 Go 命令和内嵌 Web 提供站点能力。工作流通过 Pack 声明，按需调用 Hook。演示启动器和计数脚本使用系统 Python，无需安装旧 SDK。HelixFolio 独立分发。旧 Python 启动器、Web、API、Worker、队列、Agent 和邮件发送链路已退役。旧库中的任务归属、队列标识、账户偏好及历史结果仍按原格式读取。
+
+P4 已撤下 Bulk RNA-seq、Hi-TrAC、ENCODE 的 Python 入口注册、默认工厂和旧浏览器轨道处理。三套科学对照实现仍由原生对照或资格检查显式引用。整套退役仍按 [Pack 规范第 7 节](workflow-pack-and-hook-v1-spec.md) 分别核对双后端实测、适用的同版恢复和独立签收。Hi-TrAC 原版与修正版的锁和追溯证据分别保留。
+
+P5 撤下 Python SDK、自检、FASTQ 示例和外部入口发现。新工作流使用 Pack 和按需 Hook。旧接口见[冻结基线](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/tree/560565346103b3e5702e54c7b612080955e08a85)。私有值类型和显式实例注册表仍供科学对照及历史读取使用，构建坐标中的 `sdk_api_version` 原样保留。
+
+旧 Python 宿主的 Omics Intake 0.2 检查服务和专属 ENCODE 映射已退役。历史输入格式需由数据提供方或仓外插件适配为 `IntakeDraftV1`，见[导入边界](omics-intake-bundle-consumption.md)。旧库读取不使用这个检查服务。
+
+三个原生 Python 命令随原生仓维护。原生 Python 分发名为 `encode-style-workflows`。对照测试和历史读取仍从原来的同仓版本 `e55b46a1` 在独立环境运行。对照安装依赖保留在该提交，平台安装包无需加载它们。
+
+旧草稿建议服务和模型桥已退役，保留字段投影、历史草稿标识及仓储授权检查。历史 SQLite 的仓储读取和结果下载仍需 SQLAlchemy、原迁移链与归属检查。下载还要核对结果代、修订和原件。Go 站点使用自己的存储与迁移，不接管旧库。
+
 ## 定位与系统边界
 
 核对冻结 Python 基线中的样本身份、数据来源和历史迁移时，参见当期的[数据基础架构决策](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/docs/architecture/data-foundation-decision.md)。

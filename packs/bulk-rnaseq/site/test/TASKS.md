@@ -31,7 +31,7 @@ GOPROXY=off python3 -I packs/bulk-rnaseq/site/test/check_tasks.py --gap
 
 ## 证据和最小反例
 
-以仓内 3.26.0 审计（同版源码 `src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json`）、结果契约（同版源码 `src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json`） 和 源码清单（同版源码 `src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json`） 为准。IRENE-270 的 `review/summary.json`（`selected.test`）独立预览报 9 项远程参数缺件，提交 0 个任务。五项预览值沿用 `inputs.yaml`，其他默认值只经静态核对。生产比较限本版 `star_salmon` 配置，跳过 BBSplit、伪比对和 rRNA 去除，参考仅 fasta、gtf。审计中的生产模块名与实际调用路径分开记录。
+以仓内 3.26.0 审计（同版源码 `contracts/nfcore_rnaseq/container-process-audit-3.26.0.json`）、结果契约（同版源码 `contracts/nfcore_rnaseq/results-contract-3.26.0.json`） 和 源码清单（同版源码 `contracts/nfcore_rnaseq/source-manifest-3.26.0.json`） 为准。IRENE-270 的 `review/summary.json`（`selected.test`）独立预览报 9 项远程参数缺件，提交 0 个任务。五项预览值沿用 `inputs.yaml`，其他默认值只经静态核对。生产比较限本版 `star_salmon` 配置，跳过 BBSplit、伪比对和 rRNA 去除，参考仅 fasta、gtf。审计中的生产模块名与实际调用路径分开记录。
 
 [固定提交](https://github.com/nf-core/rnaseq/tree/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4) 的 23 个相关源码文件和两个随包 schema 均已按清单逐件核对 SHA-256。生成器离线读取审计、结果契约、清单和随包文件，无需联网。以下行号均指该提交。
 

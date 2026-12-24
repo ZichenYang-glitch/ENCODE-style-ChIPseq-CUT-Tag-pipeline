@@ -42,7 +42,7 @@ pandas、joblib、Biopython、Bowtie2、samtools、bedtools、gzip 的实际构�
 
 配对校验和参考闭包是 HelixWeave 的接入边界，不是上游已经保证的性质。
 空原始输入及执行后零结果的处理见第5节。先沿用可验证的外部输入模式；
-`services/managed_input_verification.py:68–83` 尚拒绝 managed uses 的执行，不能
+冻结基线 `56056534` 的 `services/managed_input_verification.py:68–83` 拒绝 managed uses 的执行，不能
 借新 adapter 自动解除总闸。`platform/adapters.py:653–661` 的 WorkspacePlan 不是
 现成 FASTQ symlink 接口；受控映射在后续启动器设计中落实。
 
@@ -180,7 +180,7 @@ H1没有该证据。H3–H5才覆盖平台执行/取消、QC与产物发布、�
 
 ### 准入、原始来源与公开范围
 
-[results.py](../../src/encode_pipeline/adapters/hitrac_preprocess/results.py)的Results子类
+[results.py](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/src/encode_pipeline/adapters/hitrac_preprocess/results.py)的Results子类
 提供实际artifact/QC能力，部署组合仅在服务器runtime准入成功后提供执行能力。
 未配置、绑定漂移、输入/参考/实现身份不匹配仍拒绝；H3基类仍保持关闭。
 未加入用户绕过开关。真实结果测试经过当前adapter、原planner/materializer、

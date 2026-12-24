@@ -14,9 +14,9 @@ from typing import Any
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-CONTRACT_ROOT = PROJECT_ROOT / "src/encode_pipeline/contracts/nfcore_rnaseq"
+CONTRACT_ROOT = PROJECT_ROOT / "contracts/nfcore_rnaseq"
 SOURCE_MANIFEST = CONTRACT_ROOT / "source-manifest-3.26.0.json"
-CONTAINER_INVENTORY = CONTRACT_ROOT / "container-inventory-3.26.0.json"
+CONTAINER_INVENTORY = PROJECT_ROOT / "packs/bulk-rnaseq/site/container-inventory-3.26.0.json"
 COMMITTED_AUDIT = CONTRACT_ROOT / "container-process-audit-3.26.0.json"
 
 PROJECT = "nf-core/rnaseq"

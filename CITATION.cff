@@ -8,10 +8,11 @@ authors:
 repository-code: "https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline"
 abstract: >
   A workflow-neutral local omics analysis platform with durable SQLite
-  lifecycle state, Redis/RQ execution, browser-based input authoring, indexed
-  artifacts, and machine-readable QC. Bundled scientific adapters support
-  ENCODE-style ChIP-seq, CUT&Tag, ATAC-seq, and MNase-seq through Snakemake,
-  plus Bulk RNA-seq through a pinned nf-core/rnaseq 3.26.0 runtime.
+  lifecycle state, a Go execution service, browser-based input authoring, indexed
+  artifacts, and machine-readable QC. The bundled ENCODE-style Pack previews
+  Snakemake configurations for ChIP-seq and CUT&Tag. The legacy Python adapter
+  also accepts ATAC-seq and MNase-seq inputs. The Bulk RNA-seq Pack targets
+  nf-core/rnaseq 3.26.0 on Nextflow.
 keywords:
   - HelixWeave
   - omics

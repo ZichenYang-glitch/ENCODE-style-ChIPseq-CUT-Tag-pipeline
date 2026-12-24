@@ -90,10 +90,10 @@ func TestEncodeSiteDelivery(t *testing.T) {
 		st["resume_eligible"] != false {
 		t.Fatal("missing execution evidence or unexpected resume capability")
 	}
-	t.Log("engine exit 0, drained, named completions", len(receipt.Snakemake), "resume disabled")
+	t.Log("engine exit 0, drained, recorded outputs", len(receipt.FileStamps), "resume disabled")
 
 	// Count mapped records independently of the native idxstats parser.
-	work := filepath.Join(s.volumes[safefs.Work], base, "cache/launch", attempt)
+	work := filepath.Join(s.volumes[safefs.Work], base, "cache/launch", attempt, "work")
 	var params record
 	requireOK(t, json.Unmarshal([]byte(readFixture(t, work, "plan/params.json")), &params))
 	mapped := make([]string, len(owners))
@@ -110,8 +110,8 @@ func TestEncodeSiteDelivery(t *testing.T) {
 	extra := map[string]encodeDownload{}
 	for i, owner := range owners {
 		token := fmt.Sprintf("s%06d", i+1)
-		if _, ok := receipt.Snakemake["qc/"+token+".mito_fraction.tsv"]; !ok {
-			t.Fatal("no current completion", token)
+		if receipt.FileStamps["qc/"+token+".mito_fraction.tsv"] == "" {
+			t.Fatal("no recorded output", token)
 		}
 		bam := filepath.Join(work, ".encode/native", token, "02_align", fmt.Sprintf("%s.mapq%v.bam", token, params["mapq"]))
 		out, err := exec.CommandContext(t.Context(), samtools, "view", "-c", "-F", "4", bam).Output()
@@ -119,8 +119,8 @@ func TestEncodeSiteDelivery(t *testing.T) {
 		mapped[i] = strings.TrimSpace(string(out))
 		dir := filepath.Join(work, native, token)
 		add := func(role, filename, data string) {
-			if _, ok := receipt.Snakemake["analysis/"+filename]; !ok {
-				t.Fatal("no current completion", role, token)
+			if receipt.FileStamps["analysis/"+filename] == "" {
+				t.Fatal("no recorded output", role, token)
 			}
 			extra[role+"."+token] = encodeDownload{owner, data}
 		}
@@ -197,16 +197,16 @@ func TestEncodeSiteDelivery(t *testing.T) {
 			seen[exp] = true
 			dir := filepath.Join(work, native, "experiments", exp, "06_idr")
 			for _, name := range []string{"conservative.narrowPeak", "optimal.narrowPeak", "reproducibility_summary.tsv"} {
-				if _, ok := receipt.Snakemake["idr/"+exp+"."+name]; !ok {
-					t.Fatal("missing IDR completion", exp, name)
+				if receipt.FileStamps["idr/"+exp+"."+name] == "" {
+					t.Fatal("missing IDR output", exp, name)
 				}
 				stem, _, _ := strings.Cut(name, ".")
 				extra["idr_"+stem+"."+exp] = encodeDownload{exp, readFixture(t, dir, "final/"+name)}
 			}
 		}
 	}
-	if len(receipt.Snakemake) != len(owners)+len(extra) {
-		t.Fatal("unexpected completion count")
+	if len(receipt.FileStamps) != len(owners)+len(extra) {
+		t.Fatal("unexpected output count")
 	}
 	gen := st["current_generation_id"].(string)
 	g := filepath.Join(s.volumes[safefs.Bundle], base, "generations", gen)

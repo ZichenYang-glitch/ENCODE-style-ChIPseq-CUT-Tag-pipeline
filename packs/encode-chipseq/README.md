@@ -37,11 +37,13 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 | 空集、缺件、未测 | 已有空峰文件为 `present` 且计 0。应有而缺为 `missing`，数量未知。关闭 IDR 时无该项，未测。FRiP 的 0/2 为 0，0/0 为 NA，缺必需行另报错。 |
 | `fragment_cpm`、`multiqc` | CUT&Tag 示例开启前者时有片段轨道角色，关闭时没有。关闭后者时 HTML 不适用。开启也不能据此推断已有报告。 |
 
-详见[结果解释](../../docs/qc-interpretation.md)和 [IDR 规则](../../docs/idr-contract.md)。表中是合成预期。独立 FRiP 原表和原生清单只供内部核对。
+详见[结果解释](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/f82ac4944ce2fe6ea9b106b9161d943cafe51f2d/docs/qc-interpretation.md)和 [IDR 规则](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/f82ac4944ce2fe6ea9b106b9161d943cafe51f2d/docs/idr-contract.md)。表中是合成预期。独立 FRiP 原表和原生清单只供内部核对。
 
 ## 隔离站点的逐样本下载
 
-执行副本在原演示包上增加[结果声明](site/results.yaml)。[站点入口](site/Snakefile)按[原生目标](../../workflow/rules/targets.smk)请求必要的文件，保留已确认的参数。对照[输出契约](../../docs/output-contract.md)核对当次清单和逐件完成记录。工作目录、日志、原始路径及带路径的汇总不发布。表中的文件数按每个样本计算。
+样本结果和实验结果的公开文件名均由 [结果声明](site/results.yaml) 按角色和归属生成。原生清单负责定位源文件。原生目录或文件名变化时，下载名及内容仍与相应的声明和源文件一致。
+
+执行副本在原演示包上增加[结果声明](site/results.yaml)。[站点入口](site/Snakefile)按[原生目标](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/workflow/rules/targets.smk)请求必要的文件，保留已确认的参数。对照[输出契约](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/f82ac4944ce2fe6ea9b106b9161d943cafe51f2d/docs/output-contract.md)核对当次清单和逐件完成记录。工作目录、日志、原始路径及带路径的汇总不发布。表中的文件数按每个样本计算。
 
 | 所属样本 | 可下载文件 |
 | --- | --- |
@@ -56,7 +58,11 @@ CGO_ENABLED=0 go test -count=1 -v -overlay=packs/encode-chipseq/testdata/overlay
 
 ## 复验和本地导入
 
+原生仓的配置、规则与输出说明以所选版本为准。此处指向旧仓的原生文件链接用于查阅拆分前的固定版本。
+
 在 Linux 上从源码根目录执行。原生用例需要 Python 3.10+ 和 PyYAML。
+
+平台独立检出中，联测前将 `ENCODE_PIPELINE_REPO_ROOT` 设为本机 ENCODE 源码根目录的绝对路径并导出，沿用原生 `encode-dag` 的设置。预览对照、合成交付和站点测试从该目录读取原生模块、脚本和规则。缺少源码或脚本时，联测会报错。其他版本的安装或 `PYTHONPATH` 不能替代缺件。Pack、历史回放和测试样例仍取自 HelixWeave。只在旧的同仓检出中可省略此变量。站点制备继续使用 `--native`，普通用户无需设置环境变量。
 
 ```sh
 p=packs/encode-chipseq
@@ -76,13 +82,15 @@ HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakem
   python3 -B "$p/testdata/test_site.py" -v
 ```
 
+维护者改动预览调用时，在已安装旧版原生包的隔离 Snakemake 环境中再跑 `Site.test_delivery`。同仓和分仓应都能完成最后一步预览。仅跑路径选择单测无法发现调用时漏传路径的问题。旧版包只用于复测，安装和运行本站点无需它。
+
 - 输入检查共三项，含核锁和两个样本表摘要。去掉 `--inputs-only` 做完整检查，预期四项通过。第四项验证合成 `chip-idr` 交付。测试在私有锁下通过 `TestEncodeDelivery/chip-idr/fresh` 运行 Snakemake 9.17.1，额外规则只生成合成原表。回放保存四份原件、完成事件序号和原生元数据摘要，使用演示锁核对计划。没有真实数据或引擎执行权限。
-- [原生用例](testdata/test_native.py)仅在临时目录把这两份预览的索引前缀补入行，补上 `samples` 和合成 `genome_resources`，再调用仓库的配置检查、样本检查和清单生成函数。普通输入检查不做这些补充，也不保证任意自选配置符合分组、IDR 或参考资源要求。预览文件不可直接交给 [Snakefile](../../workflow/Snakefile)。
+- [原生用例](testdata/test_native.py)仅在临时目录把这两份预览的索引前缀补入行，补上 `samples` 和合成 `genome_resources`，再调用仓库的配置检查、样本检查和清单生成函数。普通输入检查不做这些补充，也不保证任意自选配置符合分组、IDR 或参考资源要求。预览文件不可直接交给 [Snakefile](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/workflow/Snakefile)。
 - `TestEncodeNamedOutputGap` 单独替换格式，复现 `invalid public output pattern`。具名模式要求每条产物声明引用公开格式，原有四条可选规则引用的 FRiP 和清单都是私有格式。它们保留在字典中，移出交付列表。Snakemake 暂不支持 `inventory_id` 和 `manifest_output_type` 声明，细胞器表由[交付规则](workflow/Snakefile)核对，新增角色由[站点入口](site/Snakefile)核对。
 - 执行 `python3 -B "$p/testdata/probe_publication.py" "$work/helixweave"`，复算四份预期文件，核对完整回放和输入子集。无完成证据的旧外部声明与内联结果仍拒收。`TestEncodePublication` 另测缺表、未声明文件、串样、空指标、原字节和预期篡改。
-- [Python 项目](../../pyproject.toml)版本为 0.4.1。包内 `upstream.revision` 锁定交付入口的 SHA-256。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](../../workflow/schemas/config.schema.json)和[样本约定](../../workflow/schemas/samples.schema.yaml)的封闭子集。参考检查固定为 `strict`。Pack 不包含分析生产规则、引擎或站点运行锁。
+- 原生项目 `encode-style-workflows` 的版本为 0.4.1，见原生仓 `pyproject.toml`。包内 `upstream.revision` 锁定交付入口的 SHA-256。[参数](upstream/params.json)与[行定义](upstream/sample.json)为[原生配置](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/workflow/schemas/config.schema.json)和[样本约定](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/workflow/schemas/samples.schema.yaml)的封闭子集。参考检查固定为 `strict`。Pack 不包含分析生产规则、引擎或站点运行锁。
 
-如需复现早期宿主故障用例，另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。下方测试专用的临时生产规则不参与站点副本生成和运行。
+如需验证交付与拒收，另用普通用户和已安装的 Snakemake（含 PyYAML）做隔离交付检查。需要允许本机回环连接。下方测试专用的临时生产规则不参与站点副本生成和运行。
 
 ```sh
 HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
@@ -92,7 +100,7 @@ HELIXWEAVE_TEST_SNAKEMAKE="$(command -v snakemake)" CGO_ENABLED=0 \
 
 [站点测试](testdata/delivery_test.go)从扫描配对、草稿、确认快照和预检进入真实 Snakemake 驱动。只给临时副本追加[合成生产规则](testdata/native.smk)，重锁入口并核对公开结果契约摘要不变。夹具把原生输出根改为私有的 `native/`，用标记文件和合成参考补全配置，用预置计数替代 `idxstats`，调用仓库的 TSV 和清单写入函数。未做比对、峰调用、真实流程等价性验收或正式站点试跑。
 
-检查三个黑名单模式下结果列表、QC、下载原文与摘要及 `bundle verify`。错行、错清单、错分支、错阶段、夹带私有清单、只有旧文件和完成后原地覆盖均应零登记。宿主还核对本次尝试中每个具名文件的写入与完成记录。即便时间戳相同，完成后改写、替换或缺少证据也应整批拒收。故障检查只覆盖可信本机进程与 ext4 上的合成文件，共享卷待验。
+检查三个黑名单模式下结果列表、QC、下载原文与摘要及 `bundle verify`。错行、错清单、错分支、错阶段、夹带私有清单、只有旧文件和完成后原地覆盖均应零登记。新运行使用独立的工作目录，先检查结果目录为空，进程成功退出并排空后核对文件清单与身份。测试分别核对读取旧文件失败、受保护输出拒绝覆盖、意外文件进入清单但不能发布。历史回放仍按原生事件验读。故障检查只覆盖可信本机进程与 ext4 上的合成文件，共享卷待验。
 
 ### 用获准的小样复验站点
 
@@ -132,7 +140,7 @@ HELIXWEAVE_BIN="$work/helixweave" HELIXWEAVE_ENCODE_CASE="$case_dir" CGO_ENABLED
   -run '^TestEncodeSiteDelivery$' ./cmd/helixweave
 ```
 
-两个环境变量都用绝对路径。此测试为单核小样预留 20 分钟执行时间，另计服务启动及复读。先在临时站点上通过 `pack add-execution` 增装副本，不向副本追加规则。用 ENCODE 草稿标识、修订和契约摘要发起扫描。确认快照、预检和启动后，检查退出、排空和每件完成回执。按确认顺序核对授权下载、原生文件字节、BigWig 文件头、峰行数和选列内容。从 MAPQ BAM 独立计数，用分析 BAM 的 `samtools view -c` 及非空峰的 `-L` 核对 FRiP 分母和分子。启用 IDR 时还逐实验核对三件的完成记录、归属和原生字节。用 `bundle verify` 核验结果完整性，服务重启后再读同一结果代。此测试不提供同一运行续跑能力。合成回放另行核对。
+两个环境变量都用绝对路径。此测试为单核小样预留 20 分钟执行时间，另计服务启动及复读。先在临时站点上通过 `pack add-execution` 增装副本，不向副本追加规则。用 ENCODE 草稿标识、修订和契约摘要发起扫描。确认快照、预检和启动后，检查退出、排空和本次回执中的文件清单。按确认顺序核对授权下载、原生文件字节、BigWig 文件头、峰行数和选列内容。从 MAPQ BAM 独立计数，用分析 BAM 的 `samtools view -c` 及非空峰的 `-L` 核对 FRiP 分母和分子。启用 IDR 时还逐实验核对三件的文件记录、归属和原生字节。用 `bundle verify` 核验结果完整性，服务重启后再读同一结果代。此测试不提供同一运行续跑能力。合成回放另行核对。
 
 ### 只读导入
 

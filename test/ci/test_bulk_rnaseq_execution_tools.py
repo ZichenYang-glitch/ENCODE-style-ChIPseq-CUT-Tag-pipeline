@@ -9,9 +9,6 @@ from pathlib import Path
 import pytest
 
 import scripts.audit_bulk_rnaseq_container_processes as container_audit
-from encode_pipeline.adapters.bulk_rnaseq.upstream import (
-    PLATFORM_OWNED_NATIVE_PARAMETERS,
-)
 
 
 def _sha256(content: bytes) -> str:
@@ -138,8 +135,12 @@ def test_container_audit_normalizes_and_rejects_ambiguous_image_coordinates():
             container_audit._normalise_image_coordinate(invalid)
 
 
-def test_rsem_transcript_preparation_exclusion_requires_platform_owned_input():
-    assert "transcript_fasta" in PLATFORM_OWNED_NATIVE_PARAMETERS
+def test_rsem_exclusions_match_the_committed_snapshot():
+    # This developer tool audits the pinned snapshot. The legacy adapter has its own tests.
+    records = container_audit._load_object(container_audit.COMMITTED_AUDIT)["processes"]
+    for record in records:
+        if record["process"] in container_audit.EXCLUSIONS:
+            assert record["exclusion_reason"] == container_audit.EXCLUSIONS[record["process"]]
     assert container_audit.EXCLUSIONS["RSEM_PREPAREREFERENCE"] == (
         "platform_owned_transcript_fasta"
     )

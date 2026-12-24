@@ -1,8 +1,0 @@
-name: chipseq-macs3
-channels:
-  - conda-forge
-  - bioconda
-  - nodefaults
-dependencies:
-  - python >=3.10,<3.13
-  - macs3 >=3.0,<4

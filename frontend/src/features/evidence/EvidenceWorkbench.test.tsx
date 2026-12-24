@@ -560,9 +560,7 @@ describe('Task evidence availability', () => {
       api.getRunTaskEvidence.mockResolvedValueOnce(result);
       open();
       await expectUnavailable();
-      expect(search()).toBe('?view=evidence&attempt=A1');
-      expect(screen.queryByLabelText('Task Inspector')).toBeNull();
-      expect(grant()).toBe('');
+      await waitFor(expectWithdrawn);
     });
 
     it.each(['run', 'evidence'])('distinguishes loss of %s access from a missing task', async scope => {

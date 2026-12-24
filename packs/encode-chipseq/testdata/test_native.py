@@ -1,6 +1,7 @@
 """Cross-check just the Pack's synthetic plans against the checkout's native rules."""
 
 import csv
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,9 +14,18 @@ from unittest.mock import patch
 import yaml
 
 PACK = Path(__file__).resolve().parents[1]
-REPO = PACK.parents[1]
+NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
 FIXTURES = PACK / "fixtures"
-sys.path[:0] = [str(REPO / "src"), str(REPO / "scripts")]
+sys.path[:0] = [str(NATIVE / "src"), str(NATIVE / "scripts")]
+
+# Check the actual import origins, including helpers loaded as top-level scripts.
+helpers = ("calc_organelle_metrics", "qc_common", "chipseq_idr_summary", "blacklist_filter")
+for name in ("encode_pipeline", *helpers):
+    expected = NATIVE / ("src/encode_pipeline/__init__.py" if name == "encode_pipeline"
+                         else f"scripts/{name}.py")
+    spec = importlib.util.find_spec(name)
+    if not spec or not spec.origin or Path(spec.origin).resolve() != expected:
+        raise ImportError(f"Missing or foreign ENCODE module: {expected}")
 
 import calc_organelle_metrics  # noqa: E402
 from encode_pipeline.config.reference_policy import resolve_organelle_mode  # noqa: E402
@@ -158,7 +168,7 @@ class Preview(unittest.TestCase):
         os.chdir(folder.name)
 
     def test_projection(self):
-        native = json.loads((REPO / "workflow/schemas/config.schema.json").read_text())
+        native = json.loads((NATIVE / "workflow/schemas/config.schema.json").read_text())
         declaration = yaml.safe_load((PACK / "workflow.yaml").read_text())
         for group in declaration["schema"]["sections"]:
             for key in group["expose"]:

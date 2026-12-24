@@ -41,6 +41,17 @@ cd HelixWeave-candidate-*-linux-amd64 &&
 sha256sum --quiet -c SHA256SUMS && ./helixweave version --json
 ```
 
+The CLI, embedded workbench and Packs need no legacy Python SDK.
+The Python adapter SDK, FASTQ plugin example and service-only
+[Omics Intake 0.2 preview](docs/architecture/omics-intake-bundle-consumption.md)
+have retired. Add workflows
+through [Packs and optional Hooks](docs/architecture/workflow-pack-and-hook-v1-spec.md).
+Use the kit's `./helixweave`. Installing the Python project no longer creates
+this command. If `type -a helixweave` shows an older command, keep that
+environment intact and use the explicit path. For the former Compose demo,
+start a [fresh offline demo](#try-the-offline-demo) in the unpacked kit.
+Keep the old data directory separate. The launchers do not migrate it.
+
 Web admins manage ordinary members in **System** via the settings icon. For [administrator handover](packaging/linux/SITE.md#交接-web-管理员), the designated Linux maintainer appoints a successor, waits for them to sign in, then removes the former admin’s role.
 
 For executable Standard Nextflow Packs on Docker, including the official test execution Pack, [preview first-install settings](packaging/linux/SITE.md#用本站已确认的设置准备独立测试站点) with `./helixweave init DIR --pack PACK --config SITE`. The default preview asks the designated lab account to confirm the generated `--local-admin` command interactively. Only supply `--approval LOCK` to reuse a previously approved external lock. Approval saves a draft. Site readiness and execution still require separate checks.

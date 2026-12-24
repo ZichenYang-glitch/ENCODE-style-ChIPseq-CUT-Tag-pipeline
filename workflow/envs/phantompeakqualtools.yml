@@ -1,8 +1,0 @@
-name: chipseq-phantompeakqualtools
-channels:
-  - conda-forge
-  - bioconda
-  - nodefaults
-dependencies:
-  - phantompeakqualtools >=1.2,<2
-  - samtools >=1.16,<2

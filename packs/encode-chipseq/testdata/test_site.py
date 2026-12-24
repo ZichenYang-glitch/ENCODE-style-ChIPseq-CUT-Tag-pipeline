@@ -10,11 +10,45 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PACK = Path(__file__).resolve().parents[1]
-REPO = PACK.parents[1]
+NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
 FIXTURES = PACK / "fixtures"
+INVENTORY = Path("src/encode_pipeline/artifacts/artifact-inventory.yaml")
 SNAKEMAKE = os.environ.get("HELIXWEAVE_TEST_SNAKEMAKE", "snakemake")
+
+
+def stage_checkout(root):
+    (root / "workflow").mkdir(parents=True)
+    (root / "scripts").mkdir()
+    for script in ("make_manifest.py", "qc_common.py"):
+        shutil.copyfile(NATIVE / "scripts" / script, root / "scripts" / script)
+    (root / INVENTORY).parent.mkdir(parents=True)
+    shutil.copyfile(NATIVE / INVENTORY, root / INVENTORY)
+    shutil.copyfile(PACK / "testdata/site.smk", root / "workflow/Snakefile")
+    (root / "toy.bed").write_text("toy\t20\t25\n")
+    return root
+
+
+class CheckoutIsolation(unittest.TestCase):
+    def test_incomplete_checkout_cannot_use_another_tree_on_pythonpath(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            partial = stage_checkout(Path(tmp) / "partial")
+            env = dict(os.environ, ENCODE_PIPELINE_REPO_ROOT=str(partial),
+                       PYTHONPATH=os.pathsep.join(str(NATIVE / d) for d in ("scripts", "src")))
+            for script, case, message in (
+                ("test_site.py", "Site.test_cuttag_unfiltered", "Missing ENCODE package"),
+                ("test_native.py", "--help", "Missing or foreign ENCODE module"),
+            ):
+                with self.subTest(script=script):
+                    if script == "test_native.py":
+                        init = "src/encode_pipeline/__init__.py"
+                        shutil.copyfile(NATIVE / init, partial / init)
+                    probe = subprocess.run([sys.executable, "-B", PACK / "testdata" / script, case],
+                                           cwd=tmp, env=env, text=True, capture_output=True)
+                    self.assertNotEqual(probe.returncode, 0)
+                    self.assertIn(f"ImportError: {message}", probe.stderr)
 
 
 class Site(unittest.TestCase):
@@ -22,17 +56,14 @@ class Site(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.checkout = self.root / "approved checkout"
+        self.checkout = stage_checkout(self.root / "approved checkout")
         self.pack = self.root / "pack"
-        (self.checkout / "workflow").mkdir(parents=True)
-        (self.checkout / "scripts").mkdir()
-        (self.checkout / "src").symlink_to(REPO / "src")
-        script = "scripts/make_manifest.py"
-        shutil.copyfile(REPO / script, self.checkout / script)
-        shutil.copyfile(REPO / "scripts/qc_common.py", self.checkout / "scripts/qc_common.py")
+        # Without a regular package Python can silently use a different checkout.
+        if not (NATIVE / "src/encode_pipeline/__init__.py").is_file():
+            raise ImportError(f"Missing ENCODE package under {NATIVE}")
+        shutil.copytree(NATIVE / "src/encode_pipeline", self.checkout / "src/encode_pipeline",
+                        dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         self.entry = self.checkout / "workflow/Snakefile"
-        shutil.copyfile(PACK / "testdata/site.smk", self.entry)
-        (self.checkout / "toy.bed").write_text("toy\t20\t25\n")
         settings = self.root / "resources.yaml"
         settings.write_text(
             "genome_resources: {toy1: {effective_genome_size: 100, blacklist: toy.bed}}\n"
@@ -63,11 +94,17 @@ class Site(unittest.TestCase):
             "--directory", self.attempt, "--configfile", plan / "params.json", "--cores", "1",
         ]
 
-    def call(self, argv, failure=None, cwd=None):
+    def call(self, argv, failure=None, cwd=None, *, native_preview=False):
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        if native_preview:
+            # The engine may have an older wheel. Only the selected checkout belongs here.
+            env["PYTHONPATH"] = str(NATIVE / "src")
+        else:
+            env.pop("PYTHONPATH", None)
         process = subprocess.run(
             argv, cwd=cwd or self.attempt, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+            env=env,
         )
         if failure:
             self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)
@@ -77,6 +114,18 @@ class Site(unittest.TestCase):
             if argv == self.prepare:
                 self.assertIn("Missing: SiteProfile", process.stderr)
         return process.stdout
+
+    def test_native_preview_uses_selected_source_even_with_another_install(self):
+        other = self.checkout / "src"
+        # A second copy at the end of sys.path stands in for an installed wheel.
+        probe = [sys.executable, "-S", "-c",
+                 "import sys; sys.path.append(sys.argv[1]); "
+                 "import encode_pipeline; print(encode_pipeline.__file__)", other]
+        with patch.dict(os.environ, PYTHONPATH=str(other)):
+            self.assertEqual(Path(self.call(probe, native_preview=True).strip()),
+                             NATIVE / "src/encode_pipeline/__init__.py")
+            self.assertEqual(self.call([sys.executable, "-S", "-c",
+                                        "import os; print(os.getenv('PYTHONPATH', ''))"]).strip(), "")
 
     def test_delivery(self):
         candidate = json.loads(self.call(self.prepare))
@@ -159,11 +208,34 @@ class Site(unittest.TestCase):
         for name in ("samples.tsv", "config.json"):
             shutil.copyfile(job / name, dry / name)
         self.call([
-            SNAKEMAKE, "--dry-run", "--snakefile", REPO / "workflow/Snakefile",
+            SNAKEMAKE, "--dry-run", "--snakefile", NATIVE / "workflow/Snakefile",
             "--workflow-profile", "none", "--configfile", "config.json",
             "--cores", "1", *targets,
-        ], cwd=dry)
+        ], cwd=dry, native_preview=True)
         self.assertFalse(any((dry / target).exists() for target in targets))
+
+    def test_native_layout_can_change_without_renaming_public_results(self):
+        # Only the synthetic producer and the upstream inventory change.
+        for path in (self.entry, self.checkout / INVENTORY):
+            text = path.read_text()
+            path.write_text(text.replace("/03_bigwig/", "/tracks/")
+                            .replace(".CPM.bw", ".signal.bw")
+                            .replace("/final/optimal.narrowPeak", "/final/choice.narrowPeak"))
+        self.call(self.prepare)
+        for folder in ("reads", "index"):
+            shutil.copytree(FIXTURES / folder, self.attempt / folder)
+        self.call(self.engine)
+        upstream = self.attempt / "native/analysis_filtered"
+        results = self.attempt / "results"
+        for token in ("s000001", "s000002", "s000003", "s000004"):
+            source = upstream / token / "tracks" / f"{token}.signal.bw"
+            public = results / "analysis" / f"{token}.CPM.bw"
+            self.assertEqual(source.read_bytes(), token.encode())
+            self.assertEqual(public.read_bytes(), source.read_bytes())
+        self.assertFalse(list(results.rglob("*.signal.bw")))
+        self.assertEqual((upstream / "experiments/E1/06_idr/final/choice.narrowPeak").read_bytes(),
+                         (results / "idr/E1.optimal.narrowPeak").read_bytes())
+        self.assertFalse((results / "idr/E1.choice.narrowPeak").exists())
 
     def idr_error(self, fault, reason):
         self.call(self.prepare)
@@ -207,7 +279,7 @@ class Site(unittest.TestCase):
             writer.writerows(row for row in rows if row["biological_replicate"] != "2")
         self.call(self.engine, "expected exactly two biological replicates for IDR")
 
-    def cuttag(self, mode="off", fault=None):
+    def cuttag(self, mode="off", fault=None, fragment_source="s000001.cuttag_fragment_size.tsv"):
         self.call(self.prepare)
         for folder in ("reads", "index"):
             shutil.copytree(FIXTURES / folder, self.attempt / folder)
@@ -230,9 +302,8 @@ class Site(unittest.TestCase):
             "s000001.CPM.bw", "s000001_peaks.broadPeak", "s000001.analysis.tsv",
             "s000001.cuttag_fragment_size.tsv",
         })
-        fragment = "s000001.cuttag_fragment_size.tsv"
-        self.assertEqual((folder / fragment).read_bytes(),
-                         (self.attempt / "native/s000001/01_qc" / fragment).read_bytes())
+        self.assertEqual((folder / "s000001.cuttag_fragment_size.tsv").read_bytes(),
+                         (self.attempt / "native/s000001/01_qc" / fragment_source).read_bytes())
         self.assertEqual((folder / "s000001_peaks.broadPeak").read_bytes(), b"toy\t0\t4\n")
         with (folder / "s000001.analysis.tsv").open() as stream:
             row, = csv.DictReader(stream, delimiter="\t")
@@ -241,6 +312,11 @@ class Site(unittest.TestCase):
 
     def test_cuttag_unfiltered(self):
         self.cuttag()
+
+    def test_native_fragment_name_does_not_rename_public_result(self):
+        for path in (self.entry, self.checkout / INVENTORY):
+            path.write_text(path.read_text().replace(".cuttag_fragment_size.tsv", ".fragment.tsv"))
+        self.cuttag(fragment_source="s000001.fragment.tsv")
 
     def test_cuttag_copies(self):
         self.cuttag("copies")
@@ -291,13 +367,7 @@ class SiteReuse(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.hw = os.environ["HELIXWEAVE_BIN"]
-        self.checkout = self.root / "approved-checkout"
-        (self.checkout / "workflow").mkdir(parents=True)
-        (self.checkout / "scripts").mkdir()
-        shutil.copyfile(REPO / "scripts/make_manifest.py", self.checkout / "scripts/make_manifest.py")
-        shutil.copyfile(REPO / "scripts/qc_common.py", self.checkout / "scripts/qc_common.py")
-        shutil.copyfile(PACK / "testdata/site.smk", self.checkout / "workflow/Snakefile")
-        (self.checkout / "toy.bed").write_text("toy\t20\t25\n")
+        self.checkout = stage_checkout(self.root / "approved-checkout")
         self.resources = self.root / "resources.yaml"
         self.resources.write_text(
             "samples: /private/old/samples.tsv\n"
@@ -336,7 +406,7 @@ class SiteReuse(unittest.TestCase):
             "closure_sha256": "c" * 64,
         }
         self.sample_count = self.root / "sample-count-pack"
-        shutil.copytree(REPO / "packs/sample-count", self.sample_count)
+        shutil.copytree(PACK.parent / "sample-count", self.sample_count)
         self.sample_count_lock = hashlib.sha256((self.sample_count / "pack.lock.json").read_bytes()).hexdigest()
         self.custom_profile = self.write_json(
             self.root / "custom-profile.json",
@@ -521,6 +591,26 @@ class SiteReuse(unittest.TestCase):
             expect_fail="requires a reusable Snakemake profile",
         )
         self.assertFalse(fail_dest.exists())
+
+    def test_bind_only_selected_native_templates(self):
+        inventory = self.checkout / INVENTORY
+        original = inventory.read_text()
+        before = self.root / "before"
+        self.run_prepare(before)
+        binding = (before / "workflow/native.json").read_bytes()
+        self.assertEqual(len(json.loads(binding)["paths"]), 7)
+        inventory.write_text(original.replace("/02_align/", "/irrelevant/"))
+        after = self.root / "after"
+        self.run_prepare(after)
+        self.assertEqual(binding, (after / "workflow/native.json").read_bytes())
+        for invalid in ("../other", "<experiment>", "{wildcard}"):
+            with self.subTest(invalid=invalid):
+                inventory.write_text(original.replace("/03_bigwig/", f"/{invalid}/"))
+                dest = self.root / "invalid"
+                self.run_prepare(dest, expect_fail="invalid native artifact path")
+                self.assertFalse(dest.exists())
+        inventory.write_text(original.replace("id: cpm_bigwig\n", "id: unused_track\n"))
+        self.run_prepare(self.root / "missing", expect_fail="missing native artifact templates")
 
     def test_only_selected_native_resources_are_bound(self):
         profile = self.write_json(self.root / "source.json", self.base_snakemake_profile)
@@ -1189,7 +1279,7 @@ class SiteReuse(unittest.TestCase):
         )
         self.assertFalse((self.root / "dest-dangling-entry").exists())
 
-    def test_existing_generic_cli_gaps_documented(self):
+    def test_generic_cli_reports_missing_bindings_and_keeps_preview(self):
         # Confirm generic CLI boundaries directly against the built helixweave binary.
         prof = self.write_json(self.root / "gap.profile.json", self.base_snakemake_profile)
         ro_copy = self.root / "ro-encode-preview"
@@ -1206,15 +1296,21 @@ class SiteReuse(unittest.TestCase):
             extra_args=["--site", site_with_ro, "--profile", prof, "--entry-out", entry_path],
             reference=None,
         )
-        # 1. init --pack and pack install currently accept only Nextflow standard packs.
-        for cmd in (
-            ("init", str(self.root / "new-site-dir"), "--pack", str(dest), "--config", str(site_with_ro), "--json"),
-            ("pack", "install", str(dest), "--config", str(site_with_ro), "--json"),
-        ):
-            res = self.run_hw(*cmd, expect_ok=False)
-            self.assertEqual(res.get("missing"), ["Pack"])
+        # A valid local Pack without its separate execution profile is incomplete.
+        before = site_with_ro.read_bytes()
+        draft = self.run_hw(
+            "init", str(self.root / "new-site-dir"), "--pack", str(dest),
+            "--config", str(site_with_ro), "--json", expect_ok=False,
+        )
+        self.assertCountEqual(draft["missing"], ["SiteProfile", "ReferenceRevisions"])
+        install = self.run_hw(
+            "pack", "install", str(dest), "--config", str(site_with_ro),
+            "--json", expect_ok=False,
+        )
+        self.assertEqual(install["missing"], ["SiteProfile"])
+        self.assertEqual(site_with_ro.read_bytes(), before)
 
-        # 2. pack add-execution rejects READ_ONLY_PACK until pack disable removes ReadOnlyPacks first.
+        # add-execution cannot replace a read-only entry in place.
         blocked = self.run_hw(
             "pack", "add-execution", str(entry_path),
             "--config", str(site_with_ro),

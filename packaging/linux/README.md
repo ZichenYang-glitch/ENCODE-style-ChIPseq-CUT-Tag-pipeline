@@ -14,6 +14,8 @@
 
 **本机试用或建站前**，先对照交付记录核对压缩包摘要。用普通账号解压到空目录，进入包目录执行 `sha256sum --quiet -c SHA256SUMS && ./helixweave version --json`。确认校验成功且 `revision` 前八位为 `@ID@`。保留旧安装和状态目录。
 
+若装过旧 Python 版，可在 Bash 中用 `type -a helixweave` 查看同名命令。直接用 `./helixweave` 即可，无需卸载旧包。`./start-demo` 和 `./start-site` 都使用同目录的程序。从旧容器演示切换时请用新目录试用，原数据卷留在原处，启动器不会迁移旧库。
+
 ### 维护人首次准备站点
 
 需要系统 Python 3。制备 Bulk 执行包还需要 Git 和可信的本地离线源码。请在包外选择新目录。

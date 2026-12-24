@@ -28,9 +28,9 @@
 
 ### 核对普通 Bulk 镜像与交付范围
 
-普通 Bulk `1.0.0-alpha.4.execution.4.images.1` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`、`pipelines_testdata_base_path=.`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
+普通 Bulk `1.0.0-alpha.4.execution.4.images.1` 按普通 Bulk 固定参数（`aligner=star_salmon`、`skip_bbsplit=true`、`skip_pseudo_alignment=true`、`skip_stringtie=true`、`trimmer=trimgalore`、`rseqc_modules=…,tin`、`pipelines_testdata_base_path=.`）和双槽参考（`fasta`、`gtf`）声明 **55 个进程键**、**24 个上游镜像坐标**：其中 54 项来自随包[清单](site/container-inventory-3.26.0.json)，另补 1 项在无 `transcript_fasta` 时必经的 `NFCORE_RNASEQ:PREPARE_GENOME:MAKE_TRANSCRIPTS_FASTA`（模块 `RSEM_PREPAREREFERENCE`，已载入[同版审计](../../contracts/nfcore_rnaseq/container-process-audit-3.26.0.json)），以及自动推断链向时可达的 `SALMON_INDEX`。不含 `BBMAP_BBSPLIT`、`FASTQC_FILTERED`、伪比对或 `STRINGTIE_STRINGTIE`。
 
-1. 用独立发布记录核对版本、[提交与入口](../../src/encode_pipeline/contracts/nfcore_rnaseq/source-manifest-3.26.0.json)及 `candidate_lock_sha256`。将本站已确认的锁摘要设为下例的 `lock`（候选摘要不能自行授予执行权限）。
+1. 用独立发布记录核对版本、[提交与入口](../../contracts/nfcore_rnaseq/source-manifest-3.26.0.json)及 `candidate_lock_sha256`。将本站已确认的锁摘要设为下例的 `lock`（候选摘要不能自行授予执行权限）。
 2. **按坐标复用已有镜像绑定（可选）。** 若本站已有经核对的逐坐标镜像表（如旧版 `.production.3` 的 34 坐标 `coordinates.json`）或旧站点配置及对应坐标对照表（`production-images.json` 或制备摘要），可在制备普通 Bulk 时直接生成可供 `init --pack` 首装或 Docker 站点 `pack install` 增装使用的候选 `--profile` 文件（含 `IncludeNextflowConfig=true` 与命中的 `TaskImages`），无需手填全部 55 个完整进程键：
 
    ```sh
@@ -77,7 +77,7 @@
 
 普通执行版 `.execution.4.images.1` 报告每个样本的转录本完整性指数中位数。结果中的来源 ID 指向可下载的 `{sample}.summary.txt`。样本名按确认时的执行编号反查。以 `s000001` 为例，原表的 `Bam_file` 只能是该样本同批交付的 `s000001.markdup.sorted.bam`。[该版 Picard 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/modules/markduplicates.config#L1-L4) 指定 `REMOVE_DUPLICATES false`，BAM 保留已标记的重复读段。缺任一必交文件、换成另一份 BAM 名、表头不符、缺值、多行或分数越界均阻止交付。
 
-[nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../src/encode_pipeline/contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。
+[nf-core 的 TIN 模块](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/modules/nf-core/rseqc/tin/main.nf) 改名保留原表。[RSeQC 5.0.4](https://pypi.org/project/RSeQC/5.0.4/) 的 `scripts/tin.py` 摘要见[固定结果契约](../../contracts/nfcore_rnaseq/results-contract-3.26.0.json)。逐列核对均值和中位数在 0–100、总体标准差在 0–50，依据见 [UC-12](../../docs/development/upstream-coupling-ledger.md#uc-12--rseqc-native-文本tin-分数和文件名)。只展示中位数这一项，`74.500` 显示为 `74.5`，超过 12 位小数按最接近值舍入，正中取偶。下载保留原字节。实测为 `measured / unclassified`，不换算成百分比，不判合格，也不据此声称科学等价。
 
 在工作台打开 **Results → Quality checks**，按 **Scope** 确认样本。点同一行的 **Metric source** 定位原件，再点 **Download** 下载。旧版没有封存矩阵，仍按原清单读取。
 
@@ -309,7 +309,7 @@ mv "$work/pack/fixtures/reads/L01/A_R2.fq.gz" "$work/removed.fq.gz"
 
 ## 冻结契约与字段取舍
 
-[来源与许可记录](../../src/encode_pipeline/contracts/nfcore_rnaseq/provenance.json) 固定上游提交 `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`。以下文件与仓库冻结副本逐字节相同，编译只读取本地 schema。
+[来源与许可记录](../../contracts/nfcore_rnaseq/provenance.json) 固定上游提交 `e7ca46272c8f9d5ceee3f71759f4ba551d3217a4`。以下文件与仓库冻结副本逐字节相同，编译只读取本地 schema。
 
 | 文件 | 字节 | SHA-256 |
 | --- | ---: | --- |
@@ -333,7 +333,7 @@ mv "$work/pack/fixtures/reads/L01/A_R2.fq.gz" "$work/removed.fq.gz"
 ## 资格边界
 
 - [官方 test 配置](https://github.com/nf-core/rnaseq/blob/e7ca46272c8f9d5ceee3f71759f4ba551d3217a4/conf/test.config) 启用 BBSplit（`skip_bbsplit=false`），另含 `pseudo_aligner`、UMI 模式、附加参考及索引等设置。[固定样本表](https://github.com/nf-core/test-datasets/blob/626c8fab639062eade4b10747e919341cbf9b41a/samplesheet/v3.10/samplesheet_test.csv) 的 7 行、5 个样本只用作结构对照。表内文件引用仍指向可变分支。正式验证须使用获准的测试执行版及其安装锁，冻结每个 FASTQ 实字节、实际 selector、镜像、参考和有效配置，两臂一致。
-- [冻结生产适配器](../../src/encode_pipeline/adapters/bulk_rnaseq/validation.py) 固定 `skip_bbsplit=True`。[进程审计](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-process-audit-3.26.0.json) 排除 `BBMAP_BBSPLIT`。沿用 [56 个进程、34 个镜像](../../src/encode_pipeline/contracts/nfcore_rnaseq/container-inventory-3.26.0.json) 的生产锁处理官方数据只能记作“官方数据上的生产配置”。GSE52778 仍走生产资格。原生 schema 允许未压缩的读段路径，冻结生产入口的 gzip 限制未在这里证明。
+- [冻结生产适配器](https://github.com/ZichenYang-glitch/ENCODE-style-ChIPseq-CUT-Tag-pipeline/blob/560565346103b3e5702e54c7b612080955e08a85/src/encode_pipeline/adapters/bulk_rnaseq/validation.py) 固定 `skip_bbsplit=True`。[进程审计](../../contracts/nfcore_rnaseq/container-process-audit-3.26.0.json) 排除 `BBMAP_BBSPLIT`。沿用 [56 个进程、34 个镜像](site/container-inventory-3.26.0.json) 的生产锁处理官方数据只能记作“官方数据上的生产配置”。GSE52778 仍走生产资格。原生 schema 允许未压缩的读段路径，冻结生产入口的 gzip 限制未在这里证明。
 - 合成夹具验证注释类型的传递和五个样本均已定量时的矩阵归属。`mapping_counts.tsv` 与 `star_mapping.tsv` 是测试用公开投影。真实站点仍需确认同定义的证据来源、任务选择器、原生注释列和数值精度，特别是 tximport 汇总值与逐样本值的可比性。两张缩放表没有独立的逐值对照，单凭标签无法发现有效样本之间的数值互换。
 - 本版未接入剪切淘汰、缺少逐样本定量文件或全员淘汰的路线。上游进程标签和映射表列数与合成样例有差异，仍待 IRENE-206 在获授权的站点核验，见[转录本来源与边界](fixtures/transcripts/README.md#站点还需核对的来源)。
 - `publication=pass` 只表示合成结果通过当前声明的离线检查。复验前应从受信交接独立核对回执摘要。未验证生产默认配置、完整结果清单、站点部署、真实执行、恢复、生产发布、科学对照或双后端等价。
