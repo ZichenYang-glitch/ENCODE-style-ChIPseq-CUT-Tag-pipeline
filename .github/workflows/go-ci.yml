@@ -166,6 +166,22 @@ jobs:
         with:
           name: workbench-dist
           path: cmd/helixweave/dist
+      # Ubuntu 24.04 requires a userns rule for the private read-only plan mounts.
+      # Limit it to HelixWeave executables in this disposable job's test directory.
+      - &plan-mounts
+        name: Allow private plan mounts for the test binaries
+        if: runner.environment == 'github-hosted'
+        run: |
+          dir="$RUNNER_TEMP/hw-ci"
+          mkdir -m 700 "$dir"
+          sudo apparmor_parser -a <<EOF
+          abi <abi/4.0>,
+          profile helixweave-ci $dir/{helixweave,**/helixweave,**/helixweave.test,**/fault.test} flags=(unconfined) {
+            userns,
+          }
+          EOF
+          echo "TMPDIR=$dir" >> "$GITHUB_ENV"
+          echo "GOTMPDIR=$dir" >> "$GITHUB_ENV"
       - name: Run normal tests and validate direct imports
         if: hashFiles('go.mod') != ''
         env:
@@ -184,7 +200,7 @@ jobs:
   go-race:
     needs: frontend
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -199,17 +215,20 @@ jobs:
         with:
           name: workbench-dist
           path: cmd/helixweave/dist
+      - *plan-mounts
       - if: hashFiles('go.mod') != ''
         env:
           CGO_ENABLED: '1'
-        run: go test -race ./...
+          # Each instrumented supervisor re-exec would otherwise sleep a second on exit.
+          GORACE: 'atexit_sleep_ms=0'
+        run: go test -race -timeout=18m ./...
       - if: hashFiles('go.mod') == ''
         run: echo 'Pre-G1 — no root Go module to race-test'
 
   pack-and-fault-pr:
     needs: frontend
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -225,6 +244,7 @@ jobs:
         with:
           name: workbench-dist
           path: cmd/helixweave/dist
+      - *plan-mounts
       - name: Verify Pack and required PR fault cases
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -250,17 +270,19 @@ jobs:
         with:
           name: workbench-dist
           path: cmd/helixweave/dist
+      - *plan-mounts
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: steps.slice.outputs.ready == 'true'
         with:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Run all five workbench surfaces against the Go binary
+      - name: Run the workbench and HelixFolio handoff against the Go binary
         if: steps.slice.outputs.ready == 'true'
         working-directory: frontend
         env:
-          HELIXWEAVE_BINARY: ${{ runner.temp }}/helixweave
+          HELIXWEAVE_BINARY: ${{ runner.temp }}/hw-ci/helixweave
+          HELIXFOLIO_BINARY: ${{ github.workspace }}/plugins/helixfolio/helixfolio
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/browser.json
         run: |
           (cd .. && CGO_ENABLED=0 go build -trimpath -o "$HELIXWEAVE_BINARY" ./cmd/helixweave)
