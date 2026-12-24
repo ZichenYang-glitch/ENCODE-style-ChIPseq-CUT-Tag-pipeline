@@ -81,14 +81,6 @@ func TestValidateExitStatus(t *testing.T) {
 }
 
 func TestIsolatedValidate(t *testing.T) {
-	dir, r, site, inputs := validateFixture(t)
-	decl, e := os.ReadFile(filepath.Join(dir, "workflow.yaml"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = os.WriteFile(filepath.Join(dir, "workflow.yaml"), []byte(strings.Replace(string(decl), "validate: {interpreter: python", "validate: {timeout_s: 2, interpreter: python", 1)), 0600); e != nil {
-		t.Fatal(e)
-	}
 	t.Setenv("HELIXWEAVE_PRIVATE_SENTINEL", "private")
 	response := `{"schema_version":"helixweave-hook-v1","verb":"validate","ok":true,"issues":[],"result":{}}`
 	probe := `import os, socket
@@ -101,8 +93,32 @@ for action in [lambda: open('/work/extra', 'w'), os.fork, socket.socket]:
         continue
     raise AssertionError('unexpected capability')
 `
-	for _, tc := range []struct{ name, script, err string }{{"permissions", probe + "print('" + response + "')", ""}, {"wrong verb", "print('" + strings.Replace(response, "validate", "plan", 1) + "')", "HOOK_VERB_MISMATCH"}, {"trailing response", "print('" + response + response + "')", "HOOK_INVALID_ENVELOPE"}, {"exit after output", "print('" + response + "');raise SystemExit(3)", "HOOK_EXECUTION_FAILED"}, {"oversize", "print('x' * 1100000)", "HOOK_RESOURCE_LIMIT"}, {"deadline", "import time; time.sleep(60)", "HOOK_EXECUTION_FAILED"}} {
+	for _, tc := range []struct{ name, script, err string }{
+		{"permissions", probe + "print('" + response + "')", ""},
+		{"wrong verb", "print('" + strings.Replace(response, "validate", "plan", 1) + "')", "HOOK_VERB_MISMATCH"},
+		{"trailing response", "print('" + response + response + "')", "HOOK_INVALID_ENVELOPE"},
+		{"exit after output", "print('" + response + "');raise SystemExit(3)", "HOOK_EXECUTION_FAILED"},
+		{"oversize", "print('x' * 1100000)", "HOOK_RESOURCE_LIMIT"},
+		{"deadline", "import time; time.sleep(60)", "HOOK_EXECUTION_FAILED"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
+			dir, r, site, inputs := validateFixture(t)
+			// Only the deadline probe needs a short budget. Let protocol checks
+			// use the Pack default even when race-instrumented helpers start slowly.
+			if tc.name == "deadline" {
+				path := filepath.Join(dir, "workflow.yaml")
+				decl, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				short := strings.Replace(string(decl), "validate: {", "validate: {timeout_s: 2, ", 1)
+				if short == string(decl) {
+					t.Fatal("missing validate hook in fixture")
+				}
+				if err := os.WriteFile(path, []byte(short), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if e := os.WriteFile(filepath.Join(dir, "hooks/oneshot.py"), []byte(tc.script), 0600); e != nil {
 				t.Fatal(e)
 			}
