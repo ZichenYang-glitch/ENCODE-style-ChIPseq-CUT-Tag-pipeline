@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PACK = Path(__file__).resolve().parents[1]
 NATIVE = Path(os.environ.get("ENCODE_PIPELINE_REPO_ROOT") or PACK.parents[1]).resolve(strict=True)
@@ -93,9 +94,13 @@ class Site(unittest.TestCase):
             "--directory", self.attempt, "--configfile", plan / "params.json", "--cores", "1",
         ]
 
-    def call(self, argv, failure=None, cwd=None):
+    def call(self, argv, failure=None, cwd=None, *, native_preview=False):
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-        env.pop("PYTHONPATH", None)
+        if native_preview:
+            # The engine may have an older wheel. Only the selected checkout belongs here.
+            env["PYTHONPATH"] = str(NATIVE / "src")
+        else:
+            env.pop("PYTHONPATH", None)
         process = subprocess.run(
             argv, cwd=cwd or self.attempt, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -109,6 +114,18 @@ class Site(unittest.TestCase):
             if argv == self.prepare:
                 self.assertIn("Missing: SiteProfile", process.stderr)
         return process.stdout
+
+    def test_native_preview_uses_selected_source_even_with_another_install(self):
+        other = self.checkout / "src"
+        # A second copy at the end of sys.path stands in for an installed wheel.
+        probe = [sys.executable, "-S", "-c",
+                 "import sys; sys.path.append(sys.argv[1]); "
+                 "import encode_pipeline; print(encode_pipeline.__file__)", other]
+        with patch.dict(os.environ, PYTHONPATH=str(other)):
+            self.assertEqual(Path(self.call(probe, native_preview=True).strip()),
+                             NATIVE / "src/encode_pipeline/__init__.py")
+            self.assertEqual(self.call([sys.executable, "-S", "-c",
+                                        "import os; print(os.getenv('PYTHONPATH', ''))"]).strip(), "")
 
     def test_delivery(self):
         candidate = json.loads(self.call(self.prepare))
@@ -194,7 +211,7 @@ class Site(unittest.TestCase):
             SNAKEMAKE, "--dry-run", "--snakefile", NATIVE / "workflow/Snakefile",
             "--workflow-profile", "none", "--configfile", "config.json",
             "--cores", "1", *targets,
-        ], cwd=dry)
+        ], cwd=dry, native_preview=True)
         self.assertFalse(any((dry / target).exists() for target in targets))
 
     def test_native_layout_can_change_without_renaming_public_results(self):
