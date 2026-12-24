@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -275,9 +276,12 @@ func TestManagedInstallInterrupted(t *testing.T) {
 	preview := packInstall(t, true, args...)
 	confirm := initConfirmation(t, args, preview)
 	original := readFixture(t, filepath.Dir(cfg), "site.json")
-	// Limit only the disposable CLI child. The profile fits, but the
-	// larger replacement site document cannot reach rename.
-	cmd := []string{"-c", `ulimit -f 1 && exec "$@"`, "limit", buildService(t), "pack", "install"}
+	// Absolute paths vary with TMPDIR. Allow the child enough KiB for the
+	// indented profile and its newline, but not the larger site document.
+	profile, err := json.MarshalIndent(preview.Filled, "", "  ")
+	requireOK(t, err)
+	limit := strconv.Itoa(len(profile)/1024 + 1)
+	cmd := []string{"-c", `ulimit -f "$1" && shift && exec "$@"`, "limit", limit, buildService(t), "pack", "install"}
 	out, err := exec.CommandContext(t.Context(), "bash", append(cmd, confirm...)...).CombinedOutput()
 	if err == nil || readFixture(t, filepath.Dir(cfg), "site.json") != original {
 		t.Fatal(string(out), err)
